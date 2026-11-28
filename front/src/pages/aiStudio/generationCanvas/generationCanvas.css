@@ -444,3 +444,23 @@
 .generation-edges [data-assistant-highlight="true"] .canvas-edge-line {
   filter: drop-shadow(0 0 3px #15aa92) drop-shadow(0 0 2px #15aa92);
 }
+
+.generation-card .generation-title-button,
+.generation-card .generation-title-input {
+  max-width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  color: inherit;
+  text-align: start;
+  cursor: text;
+}
+.generation-card .generation-title-button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  vertical-align: top;
+}
+.generation-card .generation-title-input { width: 100%; }

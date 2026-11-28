@@ -9,6 +9,10 @@ export type LinkedResult = { id: string; output: CanvasResolvedOutput }
 const resultPrefix = (id: string) => `linked-result:${encodeURIComponent(id)}:`
 const slot = ({ source }: CanvasResolvedOutput) => JSON.stringify([source.port_id, source.position])
 
+export function resultPositionId({ source }: CanvasResolvedOutput) {
+  return `${resultPrefix(source.card_id)}${encodeURIComponent(source.port_id)}:${source.position}`
+}
+
 /** 历史只用于确认已有输出位置，不用旧内容填补当前缺失。 */
 export function knownResultPositions(runs: CanvasRunRead[]) {
   const known = new Map<string, Map<string, CanvasResolvedOutput>>()
@@ -40,7 +44,7 @@ export function linkedResultCards(cards: GenerationCard[], outputs: Record<strin
       const previous = detached.find(item => item.position === output.source.position)
       if (previous && output.result_set_id === previous.result_set_id) return []
       const lineage = previous ? ':' + encodeURIComponent(previous.content_card_id) : ''
-      let id = `${resultPrefix(card.id)}${encodeURIComponent(output.source.port_id)}:${output.source.position}${lineage}`
+      let id = resultPositionId(output) + lineage
       while (occupied.has(id)) id += ':'
       occupied.add(id)
       return [{ id, output }]

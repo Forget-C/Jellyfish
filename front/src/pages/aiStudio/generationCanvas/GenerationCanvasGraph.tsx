@@ -65,7 +65,7 @@ import { DescriptionCard, isDescriptionCard } from './DescriptionCard'
 import { ModelGenerationCard } from './ModelGenerationCard'
 import { availableDefaultModel, defaultVideoRatio } from './modelCardDefaults'
 import { designHeightBands, generationCardSize, useDesignCardSizes } from './cardGeometry'
-import { knownResultPositions, linkedResultCards, placeLinkedResults, retainedResultIds, type LinkedResult } from './linkedResults'
+import { knownResultPositions, linkedResultCards, placeLinkedResults, retainedResultIds, resultPositionId, type LinkedResult } from './linkedResults'
 import { resultScopeIncludes } from './resultConnections'
 import { capturedResult } from './detachedResults'
 import { LinkedResultPreview, linkedResultTitle } from './LinkedResultPreview'
@@ -688,6 +688,13 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
     return () => requests.clear()
   }, [document.id])
   const edit = (next: CanvasDocument) => { if (!readonly) onChange(next) }
+  const renameCard = (id: string, value: string) => {
+    const current = latest.current
+    const titles = { ...current.display_titles }
+    if (value) titles[id] = value
+    else delete titles[id]
+    edit({ ...current, display_titles: Object.keys(titles).length ? titles : undefined })
+  }
   const updateCard = (next: GenerationCard, source?: 'system-default', suppliedCapability?: CanvasModelCapability) => {
     const apply = (result: ReturnType<typeof updateStoryboardReference>) => {
       if (result.document) {
@@ -1758,6 +1765,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
         })}
         {linkedResults.map(result => {
           const { id, output } = result
+          const titleKey = resultPositionId(output)
           const title = linkedResultTitle(output)
           const openResult = (trigger: HTMLElement) => {
             if (promptEditing) return
@@ -1770,7 +1778,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
             : output.basis_current === false
               ? { code: 'RESULT_BASIS_CHANGED', message: uiText("此产物的生成依据已变"), severity: 'warning', target: output.source, blocks: [] }
               : undefined
-          return <CardShell key={id} id={id} type={`result.${output.modality}`} title={title} label={title} contextKey={document.id}
+          return <CardShell key={id} id={id} type={`result.${output.modality}`} displayTitle={document.display_titles?.[titleKey]} onRename={value => renameCard(titleKey, value)} title={title} label={title} contextKey={document.id}
             menu={cardMenuId === id} onMenuChange={open => setCardMenuId(open ? id : undefined)}
             onContextActions={trigger => openCardContext(id, trigger)} readonly={readonly}
             point={point(id)} scale={transform.scale} viewportOffset={transform}
@@ -1810,7 +1818,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
             issues.push({ code: 'DESIGN_NAME', message: requiresName ? uiText("请先填写验收要求名称") : uiText("该名称已被同类型卡片使用，请使用其他名称"), target: { card_id: card.id, path: ['name'] }, blocks: [] })
           }
           const openCheck = (trigger: HTMLElement) => { setSelected([card.id]); setSelectedEdgeId(undefined); setDetailTrigger(trigger); setDetailId(card.id) }
-          const cardNode = !showCard ? null : <CardShell menu={cardMenuId === card.id} onMenuChange={open => setCardMenuId(open ? card.id : undefined)} onContextActions={trigger => openCardContext(card.id, trigger)} key={`${document.id}:${card.id}`} id={card.id} type={card.type} name={'name' in card ? card.name : undefined} title={cardTitles[card.type || 'content.text']} contextKey={document.id} point={point(card.id)}
+          const cardNode = !showCard ? null : <CardShell menu={cardMenuId === card.id} onMenuChange={open => setCardMenuId(open ? card.id : undefined)} onContextActions={trigger => openCardContext(card.id, trigger)} key={`${document.id}:${card.id}`} id={card.id} type={card.type} displayTitle={document.display_titles?.[`card:${card.id}`]} onRename={value => renameCard(`card:${card.id}`, value)} name={'name' in card ? card.name : undefined} title={cardTitles[card.type || 'content.text']} contextKey={document.id} point={point(card.id)}
             issueIndicator={card.type === 'review.check' ? <CheckCardIssues diagnostics={issues} onOpen={openCheck} /> : issues.length > 0 && <CardIssueIndicator issues={issues} actionFor={issue => diagnosticCardAction(card, issue.target, cardDefinitions[card.type || '']?.fields || [])}
               relatedActionsFor={issue => diagnosticRelatedCards(issue.target).map((id, index) => {
                 const related = cards.find(item => item.id === id)

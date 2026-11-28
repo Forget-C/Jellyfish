@@ -29,11 +29,14 @@ const designIcons = {
 }
 
 /** 卡片仅管理阅读、布局和选择；编辑及采用仍由业务详情负责。 */
-export function CardShell({ id, title, name, label, type, contextKey, point, scale, width, height, selected, assistantHighlight, filterMatch, readonly, removeDisabled, onSelect, onMove, onRemove, connections, children, footer, sourceControl, issueIndicator, onOpen, onExpand, onConnect, multiSelectMode, onStartMultiSelect, onDragStart, onDragEnd, viewportOffset, menu, onMenuChange: setMenu, onContextActions, menuAction }:
-  { id: string; type?: string; title: string; name?: string; label?: string; contextKey: string; point: CanvasPoint; scale: number; width: number; height: number; selected: boolean; assistantHighlight?: boolean; filterMatch?: boolean; readonly?: boolean; removeDisabled?: boolean;
+export function CardShell({ id, title, name, displayTitle, onRename, label, type, contextKey, point, scale, width, height, selected, assistantHighlight, filterMatch, readonly, removeDisabled, onSelect, onMove, onRemove, connections, children, footer, sourceControl, issueIndicator, onOpen, onExpand, onConnect, multiSelectMode, onStartMultiSelect, onDragStart, onDragEnd, viewportOffset, menu, onMenuChange: setMenu, onContextActions, menuAction }:
+  { id: string; type?: string; title: string; name?: string; displayTitle?: string; onRename?: (value: string) => void; label?: string; contextKey: string; point: CanvasPoint; scale: number; width: number; height: number; selected: boolean; assistantHighlight?: boolean; filterMatch?: boolean; readonly?: boolean; removeDisabled?: boolean;
     menuAction?: ReactNode; onContextActions?: (trigger: HTMLElement) => void; menu: boolean; onMenuChange?: (open: boolean) => void; viewportOffset?: CanvasPoint; multiSelectMode?: boolean; onStartMultiSelect?: () => void; onDragStart: () => void; onDragEnd?: (cancelled?: boolean) => void; onConnect?: (trigger: HTMLElement) => void; onSelect: (selected: boolean) => void; onMove: (point: CanvasPoint) => void; onRemove?: () => void;
     connections: ReactNode; children: ReactNode; footer?: ReactNode; sourceControl?: ReactNode; issueIndicator?: ReactNode; onExpand?: (trigger: HTMLElement) => void; onOpen: (trigger: HTMLElement) => void }) {
   const uiText = useUiText()
+  const [draftTitle, setDraftTitle] = useState<string>()
+  const heading = displayTitle || name || title
+  const cancelled = useRef(false)
   const [holding, setHolding] = useState(false)
   const gesture = useRef<{ pointer: number; x: number; y: number; origin: CanvasPoint; viewport?: CanvasPoint; ready: boolean; tolerance: number; restore: () => void }>()
   const pendingTouchOpen = useRef(false)
@@ -96,9 +99,26 @@ export function CardShell({ id, title, name, label, type, contextKey, point, sca
   }} onPointerCancel={() => { pendingTouchOpen.current = false; if (gesture.current?.ready) onDragEnd?.(); gesture.current = undefined; setHolding(false) }} onLostPointerCapture={() => { if (gesture.current?.ready) onDragEnd?.(); gesture.current = undefined; setHolding(false) }} onKeyDown={event => {
     if (!event.defaultPrevented && !event.nativeEvent.isComposing && !gesture.current?.ready && event.target === event.currentTarget && event.key === 'Enter') { event.preventDefault(); if (multiSelectMode) onSelect(!selected); else onOpen(event.currentTarget) }
     if (!event.nativeEvent.isComposing && event.key === 'Escape' && menu) { event.preventDefault(); event.stopPropagation(); setMenu?.(false); menuTrigger.current?.focus({ preventScroll: true }) }
-  }} aria-label={label} data-card-id={id} data-card-type={type} data-canvas-node={id} data-selected={selected} data-assistant-highlight={assistantHighlight} data-filter-match={filterMatch} aria-description={filterMatch ? uiText("符合筛选") : undefined} className={`generation-card${holding ? ' generation-card-holding' : ''}`} style={{ left: point.x, top: point.y, width, height }}>
-    <header><button type="button" data-keyboard-move aria-label={uiText("移动布局：{{value1}}", { value1: name || title })} title={uiText("拖动卡片，或用方向键移动")}>{type?.startsWith('direction.') ? <DesignIcon /> : type?.endsWith('image') || type?.startsWith('reference.') ? <PictureOutlined /> : type?.endsWith('video') ? <VideoCameraOutlined /> : type?.endsWith('audio') ? <AudioOutlined /> : <FileTextOutlined />}</button>
-      <strong title={name || title}>{name || title}</strong>{name && <small>{title}</small>}
+  }} aria-label={displayTitle || label} data-card-id={id} data-card-type={type} data-canvas-node={id} data-selected={selected} data-assistant-highlight={assistantHighlight} data-filter-match={filterMatch} aria-description={filterMatch ? uiText("符合筛选") : undefined} className={`generation-card${holding ? ' generation-card-holding' : ''}`} style={{ left: point.x, top: point.y, width, height }}>
+    <header><button type="button" data-keyboard-move aria-label={uiText("移动布局：{{value1}}", { value1: heading })} title={uiText("拖动卡片，或用方向键移动")}>{type?.startsWith('direction.') ? <DesignIcon /> : type?.endsWith('image') || type?.startsWith('reference.') ? <PictureOutlined /> : type?.endsWith('video') ? <VideoCameraOutlined /> : type?.endsWith('audio') ? <AudioOutlined /> : <FileTextOutlined />}</button>
+      <strong title={heading}>{readonly || !onRename ? heading : draftTitle === undefined
+        ? <button className="generation-title-button" onClick={() => { cancelled.current = false; setDraftTitle(heading) }}>{heading}</button>
+        : <input className="generation-title-input" aria-label={uiText("卡片名称")} autoFocus value={draftTitle}
+          onFocus={event => event.currentTarget.select()} onChange={event => setDraftTitle(event.target.value)}
+          onBlur={() => {
+            const value = draftTitle.trim()
+            if (!cancelled.current && value !== heading) onRename(value)
+            setDraftTitle(undefined)
+          }}
+          onKeyDown={event => {
+            event.stopPropagation()
+            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+            if (event.key === 'Enter' || event.key === 'Escape') {
+              event.preventDefault()
+              cancelled.current = event.key === 'Escape'
+              event.currentTarget.blur()
+            }
+          }} />}</strong>{name && <small>{title}</small>}
       {issueIndicator}
       {setMenu && <WorkbenchIconButton ref={menuTrigger} data-card-menu-trigger label={uiText("卡片操作")} icon={<MoreOutlined />} variant="quiet" aria-expanded={menu} onClick={() => setMenu(!menu)} />}
       {menu && <div className="generation-card-menu" onPointerDown={event => event.stopPropagation()}>
@@ -112,6 +132,6 @@ export function CardShell({ id, title, name, label, type, contextKey, point, sca
       </div>}
     </header>
     {connections}
-    <CanvasCard className="generation-card-body" aria-label={uiText("{{value1}}详情", { value1: name || title })} >{children}{footer && <footer className="generation-card-footer">{footer}</footer>}{sourceControl}</CanvasCard>
+    <CanvasCard className="generation-card-body" aria-label={uiText("{{value1}}详情", { value1: heading })} >{children}{footer && <footer className="generation-card-footer">{footer}</footer>}{sourceControl}</CanvasCard>
   </article>
 }

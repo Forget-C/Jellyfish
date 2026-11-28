@@ -936,3 +936,32 @@ async def test_canvas_media_download_distinguishes_missing_object_from_storage_e
         assert denied.status_code == 404
         assert denied.json()['detail'] == 'File content not found'
     assert (await canvas_client.get(f'/files/{file_id}')).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_display_title_preserves_character_name(canvas_client):
+    from uuid import uuid4
+    canvas_id = str(uuid4())
+    draft = f'/canvases/drafts/{canvas_id}'
+    document = (await canvas_client.get(draft)).json()['data']['document']
+    document['cards'] = [{'id': 'person', 'type': 'content.character', 'name': '小雪'}]
+    document['display_titles'] = {'card:person': '雨夜近景'}
+    saved = await canvas_client.put(draft, json={'expected_revision': 0, 'request_id': 'rename', 'document': document})
+    assert saved.status_code == 200, saved.text
+    loaded = (await canvas_client.get(f'/canvases/{canvas_id}')).json()['data']['document']
+    assert loaded['cards'][0]['name'] == '小雪'
+    assert loaded['display_titles'] == {'card:person': '雨夜近景'}
+
+
+@pytest.mark.asyncio
+async def test_rename_fixed_source_keeps_evidence(canvas_client, scene_canvas_path):
+    canvas = (await canvas_client.post(scene_canvas_path, json={})).json()['data']
+    path = canvas_url(f"/canvases/p/{canvas['id']}")
+    document = (await canvas_client.get(path)).json()['data']['document']
+    titles = {f"card:{document['fixed_source']['card_id']}": '场次依据'}
+    saved = await canvas_client.put(path, json={'request_id': 'rename-source', 'expected_revision': 0,
+                                               'document': {**document, 'display_titles': titles}})
+    assert saved.status_code == 200, saved.text
+    loaded = (await canvas_client.get(path)).json()['data']['document']
+    assert loaded.pop('display_titles') == titles
+    assert loaded == document
