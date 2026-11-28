@@ -173,6 +173,7 @@ try {
   await thirdTitle.getByRole('textbox').fill('')
   await thirdTitle.getByRole('textbox').press('Enter')
   assert.equal(await thirdTitle.locator('strong').innerText(), '图片生成结果 3')
+  await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
   const observer = await context.newPage()
   await observer.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
   await observer.goto(page.url())
@@ -184,7 +185,7 @@ try {
   await observer.route(/\/api\/v1\/studio\/files\/[^/]+\/download$/, route => route.abort())
   await observer.getByRole('article', { name: '图片生成结果 1', exact: true }).press('Enter')
   const mobileReading = observer.getByRole('dialog', { name: '图片生成结果 1', exact: true })
-  await mobileReading.getByText('图片暂不可预览，文件仍保留', { exact: true }).waitFor()
+  await mobileReading.getByText('图片暂不可预览', { exact: true }).waitFor()
   await mobileReading.getByText('生成结果', { exact: true }).waitFor()
   await observer.close()
 
