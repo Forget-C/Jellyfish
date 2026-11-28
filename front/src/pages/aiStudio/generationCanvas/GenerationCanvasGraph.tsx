@@ -149,6 +149,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
     const name = source && ('name' in source && source.name)
     return `${name || cardTitles[source?.type || ''] || '未知卡片'} · ${id.slice(0, 8)}`
   }
+  const stackMemberTitle = (id: string) => document.display_titles?.[`card:${id}`] || cardLabel(id)
   const sourceItems = useMemo(() => {
     const byId = new Map(document.cards?.map(card => [card.id, card]))
     const items: Record<string, CanvasSourceItem[]> = Object.fromEntries(Object.entries(document.storyboard?.origins || {}).map(([id, origin]) => [id,
@@ -1498,7 +1499,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
           const card = cards.find(item => item.id === id)!
           const file = 'file_id' in card ? card.file_id : 'image_binding' in card ? card.image_binding?.file_id : undefined
           const fields = 'fields' in card ? Object.values((card as CompositionCard).fields || {}) : []
-          return <article key={id} data-filter-match={matched.has(id)} aria-description={matched.has(id) ? uiText("符合筛选") : undefined} aria-label={uiText("只读成员 {{value1}}", { value1: cardLabel(id) })}><h3>{cardLabel(id)}</h3>
+          return <article key={id} data-filter-match={matched.has(id)} aria-description={matched.has(id) ? uiText("符合筛选") : undefined} aria-label={uiText("只读成员 {{value1}}", { value1: stackMemberTitle(id) })}><h3>{stackMemberTitle(id)}</h3>
             {'text' in card && <p>{card.text || uiText("未填写正文")}</p>}
             {card.type?.startsWith('reference.') && <p>{(card as NamedImageReferenceCard).name} · {(card as NamedImageReferenceCard).angle || uiText("正面")}</p>}
             {fields.map((field, index) => <p key={index}>{designSummary([field], [])}</p>)}
@@ -1708,7 +1709,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
             <div className="generation-stack-actions"><span>{members.length} {uiText("张卡片")}{filterActive && uiText(" · 匹配 {{length}}", { length: members.filter(id => matched.has(id)).length })}</span><Button disabled={readonly} onClick={event => {
               event.stopPropagation(); edit({...document,groups:groups.filter(item=>item.id!==group.id)});setViewStackId(undefined);setSelected(members);setSelectedEdgeId(undefined);setDetailId(undefined)
             }}>{uiText("解除堆叠")}</Button></div>
-            <div className="generation-stack-face"><strong>{group.name}</strong><p>{cardLabel(members[0])}</p>{coverImage && <img alt={uiText("堆叠封面")} src={buildFileDownloadUrl(coverImage)} />}{coverText && <p className="canvas-card-summary">{coverText}</p>}<span>{filterActive ? uiText("匹配 {{value1}}／{{value2}}", { value1: members.filter(id => matched.has(id)).length, value2: members.length }) : members.length}</span></div>
+            <div className="generation-stack-face"><strong>{group.name}</strong><p>{stackMemberTitle(members[0])}</p>{coverImage && <img alt={uiText("堆叠封面")} src={buildFileDownloadUrl(coverImage)} />}{coverText && <p className="canvas-card-summary">{coverText}</p>}<span>{filterActive ? uiText("匹配 {{value1}}／{{value2}}", { value1: members.filter(id => matched.has(id)).length, value2: members.length }) : members.length}</span></div>
           </section>
         })}
         {viewGroups.filter(group => group.kind !== 'stack').map(group => {

@@ -40,10 +40,21 @@ try {
     { id: 'image', type: 'content.image' },
     { id: 'model-text', type: 'model.text', prompt: {segments: []} },
     { id: 'model-image', type: 'model.image', model_id: 'canvas-image-model', prompt: {segments: []} },
-  ], edges: [] }
+  ], edges: [], display_titles: { 'card:text': '开场旁白' },
+  groups: [{ id: 'opening', name: '开场素材', kind: 'stack', card_ids: ['text', 'image'] }] }
   const seeded = await fetch(`${base}/${canvas.id}`, { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify({request_id:'seed',expected_revision:0,document}) })
   assert.ok(seeded.ok, await seeded.text())
   await page.goto(`http://127.0.0.1:4455/canvases/${canvas.id}`)
+  const stack = page.getByRole('button', { name: '查看堆叠 开场素材', exact: true })
+  await stack.waitFor()
+  assert.match(await stack.innerText(), /开场旁白/)
+  await stack.press('Enter')
+  const reading = page.getByRole('dialog', { name: '堆叠内容（只读）' })
+  await reading.getByRole('heading', { name: /开场旁白/ }).waitFor()
+  await page.keyboard.press('Escape')
+  await reading.waitFor({ state: 'hidden' })
+  await stack.hover()
+  await stack.getByRole('button', { name: '解除堆叠' }).press('Enter')
   // Explicit fault scenarios exercise the public runner's failing exit and retained original error.
   if (process.env.CANVAS_CAPTURE_FAILURE) {
     assert.ok(['blocked-control', 'closed-page'].includes(process.env.CANVAS_CAPTURE_FAILURE), 'unknown capture fault scenario')
@@ -70,10 +81,12 @@ try {
   await titleEditor.fill('雨夜近景')
   await titleEditor.press('Enter')
   assert.equal(await heading.locator('strong').innerText(), '雨夜近景')
+  assert.ok(await heading.getByRole('button', { name: '雨夜近景', exact: true }).evaluate(button => button === document.activeElement))
   await heading.locator('.generation-title-button').click()
   await titleEditor.fill('取消的名称')
   await titleEditor.press('Escape')
   assert.equal(await heading.locator('strong').innerText(), '雨夜近景')
+  assert.ok(await heading.getByRole('button', { name: '雨夜近景', exact: true }).evaluate(button => button === document.activeElement))
   await heading.locator('.generation-title-button').click()
   await titleEditor.dispatchEvent('keydown', { key: 'Enter', isComposing: true })
   assert.ok(await titleEditor.isVisible())
@@ -182,6 +195,7 @@ try {
   const saved=(await(await fetch(`${base}/${canvas.id}`)).json()).data
   assert.equal(saved.document.cards.find(c=>c.id==='text').text,'会话与保存保持')
   await page.reload()
+  await heading.getByRole('button', { name: '雨夜近景', exact: true }).waitFor()
   await page.locator('[data-card-id="text"]').press('Enter')
   assert.equal(await page.getByRole('textbox',{name:'文本内容',exact:true}).inputValue(),'会话与保存保持')
   // A real overlay must fail initial hit testing, without scrolling the control into view.

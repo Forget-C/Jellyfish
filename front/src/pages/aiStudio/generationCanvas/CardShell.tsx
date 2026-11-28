@@ -28,7 +28,7 @@ const designIcons = {
   'direction.continuity': BranchesOutlined,
 }
 
-/** 卡片仅管理阅读、布局和选择；编辑及采用仍由业务详情负责。 */
+/** 卡片外壳管理标题改名、阅读、布局和选择。业务内容与采用由详情编辑。 */
 export function CardShell({ id, title, name, displayTitle, onRename, label, type, contextKey, point, scale, width, height, selected, assistantHighlight, filterMatch, readonly, removeDisabled, onSelect, onMove, onRemove, connections, children, footer, sourceControl, issueIndicator, onOpen, onExpand, onConnect, multiSelectMode, onStartMultiSelect, onDragStart, onDragEnd, viewportOffset, menu, onMenuChange: setMenu, onContextActions, menuAction }:
   { id: string; type?: string; title: string; name?: string; displayTitle?: string; onRename?: (value: string) => void; label?: string; contextKey: string; point: CanvasPoint; scale: number; width: number; height: number; selected: boolean; assistantHighlight?: boolean; filterMatch?: boolean; readonly?: boolean; removeDisabled?: boolean;
     menuAction?: ReactNode; onContextActions?: (trigger: HTMLElement) => void; menu: boolean; onMenuChange?: (open: boolean) => void; viewportOffset?: CanvasPoint; multiSelectMode?: boolean; onStartMultiSelect?: () => void; onDragStart: () => void; onDragEnd?: (cancelled?: boolean) => void; onConnect?: (trigger: HTMLElement) => void; onSelect: (selected: boolean) => void; onMove: (point: CanvasPoint) => void; onRemove?: () => void;
@@ -37,6 +37,7 @@ export function CardShell({ id, title, name, displayTitle, onRename, label, type
   const [draftTitle, setDraftTitle] = useState<string>()
   const heading = displayTitle || name || title
   const cancelled = useRef(false)
+  const returnFocusToTitle = useRef(false)
   const [holding, setHolding] = useState(false)
   const gesture = useRef<{ pointer: number; x: number; y: number; origin: CanvasPoint; viewport?: CanvasPoint; ready: boolean; tolerance: number; restore: () => void }>()
   const pendingTouchOpen = useRef(false)
@@ -102,7 +103,12 @@ export function CardShell({ id, title, name, displayTitle, onRename, label, type
   }} aria-label={displayTitle || label} data-card-id={id} data-card-type={type} data-canvas-node={id} data-selected={selected} data-assistant-highlight={assistantHighlight} data-filter-match={filterMatch} aria-description={filterMatch ? uiText("符合筛选") : undefined} className={`generation-card${holding ? ' generation-card-holding' : ''}`} style={{ left: point.x, top: point.y, width, height }}>
     <header><button type="button" data-keyboard-move aria-label={uiText("移动布局：{{value1}}", { value1: heading })} title={uiText("拖动卡片，或用方向键移动")}>{type?.startsWith('direction.') ? <DesignIcon /> : type?.endsWith('image') || type?.startsWith('reference.') ? <PictureOutlined /> : type?.endsWith('video') ? <VideoCameraOutlined /> : type?.endsWith('audio') ? <AudioOutlined /> : <FileTextOutlined />}</button>
       <strong title={heading}>{readonly || !onRename ? heading : draftTitle === undefined
-        ? <button className="generation-title-button" onClick={() => { cancelled.current = false; setDraftTitle(heading) }}>{heading}</button>
+        ? <button className="generation-title-button" ref={button => {
+          if (button && returnFocusToTitle.current) {
+            returnFocusToTitle.current = false
+            button.focus({ preventScroll: true })
+          }
+        }} onClick={() => { cancelled.current = false; setDraftTitle(heading) }}>{heading}</button>
         : <input className="generation-title-input" aria-label={uiText("卡片名称")} autoFocus value={draftTitle}
           onFocus={event => event.currentTarget.select()} onChange={event => setDraftTitle(event.target.value)}
           onBlur={() => {
@@ -115,6 +121,7 @@ export function CardShell({ id, title, name, displayTitle, onRename, label, type
             if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
             if (event.key === 'Enter' || event.key === 'Escape') {
               event.preventDefault()
+              returnFocusToTitle.current = true
               cancelled.current = event.key === 'Escape'
               event.currentTarget.blur()
             }

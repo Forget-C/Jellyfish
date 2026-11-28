@@ -464,3 +464,8 @@
   vertical-align: top;
 }
 .generation-card .generation-title-input { width: 100%; }
+.generation-card header .generation-title-button:focus-visible,
+.generation-card header .generation-title-input:focus-visible {
+  outline: 2px solid var(--wb-focus);
+  outline-offset: -2px;
+}
