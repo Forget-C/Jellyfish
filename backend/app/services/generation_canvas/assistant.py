@@ -67,7 +67,7 @@ from app.services.generation_canvas.assistant_versioned_approval import (
     can_submit_canvas_edit, canvas_operator_access, issue_canvas_edit_approval, withdraw_canvas_edit,
 )
 from app.services.generation_canvas.assistant_preview_submission import claim_preview, retain_preview
-from app.services.generation_canvas.model_adapter import CanvasModelAdapter, CanvasModelApprovalScope, INVALID_COMMAND, PREVIEW_TOOL
+from app.services.generation_canvas.model_adapter import CanvasModelAdapter, CanvasModelApprovalScope, INVALID_COMMAND, PREVIEW_TOOL, public_canvas_reply
 from app.services.generation_canvas.planning_tools import CanvasPlanningPreview, CanvasPlanningTools
 from app.services.generation_canvas.catalog import canvas_catalog
 from app.core.contracts.model_provider import UnsupportedModelInput
@@ -93,6 +93,8 @@ PROPOSAL_RETRY_GUIDANCE = (
     '以及同组引用是否先创建再使用。最多 8 组，按依赖划分并保持各组能独立审批。'
 )
 CANVAS_ASSISTANT_PROMPT = ('你是 Jellyfish 的画布助手。使用用户的语言回答影视创作问题。'
+                           '设计正文独立交付。在预演画布改动前，先用正文说明已经形成的设计。'
+                           '预演失败时仍交付设计，并说明未通过的操作。单纯讨论设计时可直接回答。'
                            '创建提案、写入与生成均以画布服务回执为准。没有回执时不得声称已提交、正在写入或已完成。'
                            '按用户指令理解画布任务，显式引用优先，选区用于解释指代。'
                            '若用户只说这张卡而没有可辨识的目标，先澄清。'
@@ -1128,8 +1130,11 @@ class CanvasAssistant:
                 layout_draft.proposal = None
             return '助手未能读取本轮画布上下文，尚未生成可审批的修改。', list(used_skills.values()), None
         raw_reply = history[-1].text.strip()
+        earlier_design = earlier_canvas_prose(history) if supports_tools else ''
         reply = reply_envelope(raw_reply)
         prefix = public_proposal_prefix(raw_reply) if reply.startswith('{') else ''
+        if not reply and earlier_design:
+            reply = earlier_design
         if not reply:
             raise HTTPException(502, MODEL_FAILED)
         if delegation and not supports_tools and reply.startswith('{'):
@@ -1173,7 +1178,8 @@ class CanvasAssistant:
             if on_phase:
                 await on_phase('validating_proposal')
             if supports_tools or edit_draft is None or model_adapter is None:
-                return "\n\n".join(filter(None, [prefix, '本轮收到无法用于画布预演的输出，尚未写入画布。'])), list(used_skills.values()), None
+                reply = '\n\n'.join(filter(None, (earlier_design, prefix, '本轮收到无法用于画布预演的输出，尚未写入画布。')))
+                return reply, list(used_skills.values()), None
             parsed = await model_adapter.text_reply(raw_reply)
             reply = parsed.reply
             observation = parsed.model_dump(mode='json', include={'canvas_page', 'compiled_input', 'approval_query'},
@@ -1233,14 +1239,14 @@ class CanvasAssistant:
                 reply = '本轮提案未通过预演，尚未写入画布。'
         elif write_plan or continue_plan:
             if (edit_draft and edit_draft.proposal) or (layout_draft and layout_draft.proposal):
-                if write_plan and not prefix:
+                if write_plan and not (prefix or earlier_design):
                     reply = '已准备提案，请核对待审批的改动。'
                 elif not reply:
                     reply = '已准备可审批的画布修改。'
             else:
                 reply = '本轮没有生成可审批的修改提案，也未写入画布。请补充要写入的内容，或指定需要修改的卡片。'
         if edit_draft and edit_draft.reused_cards and not edit_draft.proposal and not edit_draft.proposal_issues:
-            reply = '相关卡片已存在，本轮没有新增改动。'
+            reply = '\n\n'.join(filter(None, [reply, '相关卡片已存在，本轮没有新增改动。']))
         if not reply:
             reply = '本轮已结束，尚未写入画布。'
         observed = None
@@ -1253,6 +1259,8 @@ class CanvasAssistant:
                     await checkpoint.report_custom_event(CARDS_READ, {'cards': observed_cards})
                 if len(observed) < len(cards):
                     reply += f'\n\n本轮读取 {len(observed)}/{len(cards)} 张相关卡片，其他卡片未审看。可继续指定要审看的范围。'
+        if earlier_design and earlier_design not in reply:
+            reply = '\n\n'.join((earlier_design, reply))
         return reply, list(used_skills.values()), observed
 
 
@@ -1278,6 +1286,17 @@ class CanvasAssistant:
         check_new_question(state)
         _restore_tool_receipts(state['messages'], skills, layout)
         return state
+
+
+def earlier_canvas_prose(history):
+    """Retain public model prose leading up to tools in the current turn."""
+    earlier = []
+    for message in reversed(history[:-1]):
+        if isinstance(message, HumanMessage):
+            break
+        if isinstance(message, AIMessage) and message.tool_calls:
+            earlier.append(public_canvas_reply(message.text))
+    return '\n\n'.join(dict.fromkeys(filter(None, reversed(earlier))))
 
 
 def without_observed_cards(context):

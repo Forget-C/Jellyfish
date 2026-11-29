@@ -63,11 +63,19 @@ def reply_envelope(reply):
     return reply
 
 
+def _stream_prose(content):
+    boundary = _STRUCTURED_BOUNDARY.search(content)
+    prose = content[:boundary.start()] if boundary else content
+    start = prose.lstrip()
+    return prose if start and not start.startswith(('{', '`', '~')) else ''
+
+
 async def invoke_with_reply(agent, inputs, config, on_reply, *, on_phase=None, **options):
     """Coalesce real model chunks. Internal tool arguments and JSON envelopes remain private."""
     if on_reply is None:
         return await agent.ainvoke(inputs, config, **options)
     state, interrupts, message_id, content, published = {}, (), None, '', ''
+    earlier_prose = []
     last_update = 0.0
     phase = None
     async for mode, value in agent.astream(inputs, config, stream_mode=['messages', 'values', 'updates'], version='v1', **options):
@@ -81,17 +89,19 @@ async def invoke_with_reply(agent, inputs, config, on_reply, *, on_phase=None, *
         if (not isinstance(chunk, AIMessageChunk) or metadata.get('langgraph_node') != 'model'
                 or '|' in metadata.get('langgraph_checkpoint_ns', '')):
             continue
+        if chunk.id != message_id:
+            complete = _stream_prose(content).strip()
+            if complete and complete not in earlier_prose:
+                earlier_prose.append(complete)
+            message_id, content = chunk.id, ''
+        content += chunk.text
         if chunk.tool_call_chunks:
             if on_phase and phase != 'generating_proposal' and any(
                 call.get('name') in _PREVIEW_TOOLS for call in chunk.tool_call_chunks
             ):
                 phase = 'generating_proposal'
                 await on_phase(phase)
-            continue
-        if chunk.id != message_id:
-            message_id, content = chunk.id, ''
-        content += chunk.text
-        if on_phase:
+        elif on_phase:
             if phase != 'generating_proposal' and (
                 content.lstrip().startswith('{') or _PRIVATE_KEYS.search(content)
             ):
@@ -103,13 +113,10 @@ async def invoke_with_reply(agent, inputs, config, on_reply, *, on_phase=None, *
             ):
                 phase = 'reasoning'
                 await on_phase(phase)
-        boundary = _STRUCTURED_BOUNDARY.search(content)
-        public = content[:boundary.start()] if boundary else content
-        start = public.lstrip()
-        if not start or start.startswith(('{', '`', '~')):
-            continue
+        current = _stream_prose(content)
+        public = '\n\n'.join(part for part in [*earlier_prose, current] if part)
         now = time.monotonic()
-        if public != published and (not published or now - last_update >= .12):
+        if public and public != published and (not published or chunk.tool_call_chunks or now - last_update >= .12):
             await on_reply(public)
             published, last_update = public, now
     return {**state, '__interrupt__': interrupts} if interrupts else state
