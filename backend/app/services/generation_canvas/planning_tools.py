@@ -1,11 +1,13 @@
 """把当前会话范围内的创作请求转换成画布协议可核对的预演。"""
 
 import asyncio
+import json
 from copy import copy
 from dataclasses import dataclass
 from uuid import uuid4
 
 from fastapi import HTTPException
+from langchain_core.messages import ToolMessage
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -13,12 +15,15 @@ from app.schemas.canvas_assistant import CanvasAssistantReadContext
 from app.schemas.canvas_assistant_edit import (
     CanvasAssistantEditGroup, CanvasAssistantProposal, CanvasAssistantProposalIssue, ProposedCanvasBatchGroup,
 )
-from app.schemas.canvas_edit_intents import CanvasEditIntent
-from app.schemas.generation_canvas import CanvasCompiledInput, CanvasDocument, CanvasRead
-from app.services.chat.execution_budget import AttemptUsage
+from app.schemas.canvas_edit_intents import CanvasEditIntent, VideoDurationEdit
+from app.schemas.generation_canvas import CanvasCompiledInput, CanvasDocument, CanvasRead, VideoModelCard
+from app.services.chat.execution_budget import AttemptBudget, AttemptUsage
 from app.services.generation_canvas.assistant_context import context_page, prioritize_context_cards
 from app.services.generation_canvas.assistant_edits import CanvasAssistantEditDraft
-from app.services.generation_canvas.assistant_preview_budget import CanvasPreviewAttempts
+from app.services.generation_canvas.assistant_preview_budget import (
+    PREVIEW_ATTEMPT_LIMIT, CanvasPreviewAttempts, auxiliary_preview_scope, preview_fingerprint,
+)
+from app.services.generation_canvas.capabilities import model_capability, parameter_diagnostics
 from app.services.generation_canvas.catalog import canvas_catalog
 from app.services.generation_canvas.edits import (
     CanvasEditGroupPreview, CanvasEditPreview, canvas_edits, project_canvas_edit_group,
@@ -96,11 +101,11 @@ class CanvasPlanningTools:
             return
         async with self.sessions() as db:
             current = await self._current(db)
-        approved, summaries, candidates, issues = [], [], {}, list(self.latest.issues)
-        self._preserve_question_groups(current, approved, summaries, candidates, issues)
+            approved, summaries, candidates, issues = [], [], {}, list(self.latest.issues)
+            await self._preserve_question_groups(db, current, approved, summaries, candidates, issues)
         self.latest = self._result(current, approved, summaries, candidates, issues, self.latest.reused_cards)
 
-    def _preserve_question_groups(self, current, approved, summaries, candidates, issues, *, attempts=None):
+    async def _preserve_question_groups(self, db, current, approved, summaries, candidates, issues, *, attempts=None):
         previous = self._question_preview
         if attempts is not None and self.latest.issues:
             previous = self.latest
@@ -118,9 +123,21 @@ class CanvasPlanningTools:
                 continue
             try:
                 candidate = project_canvas_edit_group(current.document, checked)
-            except CanvasDomainError as exc:
+                duration_ids = {edit.card_id for edit in summary.edits if isinstance(edit.target, VideoDurationEdit)}
+                for card in candidate.cards:
+                    if card.id not in duration_ids or not isinstance(card, VideoModelCard) or not card.model_id:
+                        continue
+                    capability = await model_capability(db, card.model_id)
+                    invalid = any(issue['target']['path'] == ['config', 'seconds']
+                                  for issue in parameter_diagnostics(card, capability))
+                    if invalid:
+                        raise diagnostic('INVALID_EDIT_VALUE', '所选模型的当前时长范围已变化，请重新核对。', {})
+            except HTTPException as exc:
+                if not isinstance(exc, CanvasDomainError) and exc.status_code != 404:
+                    raise
+                message = exc.detail['message'] if isinstance(exc, CanvasDomainError) else '预演所选模型已不可用。'
                 issues.append(CanvasAssistantProposalIssue(
-                    group=int(summary.id) if summary.id.isdecimal() else None, message=exc.detail['message']))
+                    group=int(summary.id) if summary.id.isdecimal() else None, message=message))
                 continue
             group_id = summary.id if summary.id not in occupied else uuid4().hex
             occupied.add(group_id)
@@ -182,11 +199,42 @@ class CanvasPlanningTools:
                 if checked.differences:
                     approved.append(checked)
                     summaries.append(group)
-        reported = attempts.record(issues, blocked)
-        self._preserve_question_groups(current, approved, summaries, candidates, issues, attempts=attempts)
+            reported = attempts.record(issues, blocked)
+            await self._preserve_question_groups(db, current, approved, summaries, candidates, issues, attempts=attempts)
         self.latest = self._result(current, approved, summaries, candidates, issues, draft.reused_cards,
                                    attempt_state=attempts.budget.usage, preview_attempts=reported)
         return self.latest
+
+    async def auxiliary_preview(self, call, invoke):
+        """Limit structural and layout preview failures in the same durable ledger."""
+        async with self._preview_lock:
+            name, arguments = call['name'], call['args']
+            scope = auxiliary_preview_scope(name, arguments)
+            budget = AttemptBudget(PREVIEW_ATTEMPT_LIMIT, self.latest.attempt_state)
+            if budget.blocked(scope):
+                issue = CanvasPreviewAttempts.exhausted_issues({0: scope})[0].message
+            else:
+                result = await invoke()
+                if not isinstance(result, ToolMessage):
+                    return result
+                if result.status == 'error':
+                    issue = str(result.content)
+                else:
+                    try:
+                        contents = json.loads(result.content)
+                    except (TypeError, ValueError):
+                        return result
+                    issues = contents.get('proposal_issues') if isinstance(contents, dict) else None
+                    if not issues:
+                        return result
+                    issue = '；'.join(item['message'] for item in issues)
+                budget.spend(scope, fingerprint=preview_fingerprint(arguments, issue))
+            receipt = {'scope': scope, 'group': None, **budget.report(scope)}
+            self.latest = self.latest.model_copy(update={
+                'attempt_state': budget.usage, 'preview_attempts': (receipt,),
+            })
+            return ToolMessage(status='error', name=name, tool_call_id=call['id'],
+                               content=json.dumps({'issues': [issue], 'preview_attempts': [receipt]}, ensure_ascii=False))
 
     async def _check_group(self, db: AsyncSession, current: CanvasRead,
                            group: CanvasAssistantEditGroup) -> CanvasEditGroupPreview:

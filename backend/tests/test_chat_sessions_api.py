@@ -539,7 +539,8 @@ async def test_slow_canvas_turn_keeps_its_lease_and_can_be_stopped(canvas_client
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
-async def test_canvas_deadline_keeps_design_and_valid_preview(canvas_client, monkeypatch):
+@pytest.mark.parametrize('preview_mode', ['edit', 'layout'])
+async def test_canvas_deadline_keeps_design_and_valid_preview(canvas_client, monkeypatch, preview_mode):
     from app.models.llm import Model
     from app.services.chat import execution_budget
 
@@ -573,6 +574,11 @@ async def test_canvas_deadline_keeps_design_and_valid_preview(canvas_client, mon
                 'preview', 'preview_canvas_changes', {'groups': [{'title': '镜头', 'changes': [{
                     'kind': 'add_card', 'reference': 'notes', 'card': {'kind': 'add_text_card', 'text': '侧面构图'},
                 }]}]})
+            if identifier == 'preview' and preview_mode == 'layout':
+                name = 'preview_canvas_layout'
+                arguments = {'card_ids': ['positioned'], 'placement': {
+                    'kind': 'move', 'positions': {'positioned': {'x': 250, 'y': 90}},
+                }}
             message = {'role': 'assistant', 'content': design if identifier == 'preview' else None, 'tool_calls': [{
                 'id': identifier, 'type': 'function', 'function': {'name': name, 'arguments': json.dumps(arguments)},
             }]}
@@ -584,10 +590,20 @@ async def test_canvas_deadline_keeps_design_and_valid_preview(canvas_client, mon
     monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
     base = '/api/v1/studio'
     canvas = (await canvas_client.post(base + '/generation-canvases', json={'name': '预算到期'})).json()['data']
+    if preview_mode == 'layout':
+        draft = {**canvas['document'], 'cards': [{'id': 'positioned', 'type': 'content.text', 'text': '说明'}]}
+        saved = await canvas_client.put(f"{base}/generation-canvases/{canvas['id']}", json={
+            'request_id': 'seed', 'expected_revision': canvas['revision'], 'document': draft,
+        })
+        assert saved.is_success, saved.text
+        canvas = (await canvas_client.get(f"{base}/generation-canvases/{canvas['id']}")).json()['data']
     url = f"{base}/chat/sessions/canvas/{canvas['id']}"
+    context = {'draft': canvas['document'], 'revision': canvas['revision'], 'scope': 'canvas', 'card_ids': []}
+    if preview_mode == 'layout':
+        context['layout_positions'] = {'positioned': {'x': 110, 'y': 90}}
     response = await canvas_client.post(url + '/turns', json={
-        'request_id': 'deadline', 'text': '在画布新增一张镜头文本卡', 'stream_reply': True,
-        'context': {'draft': canvas['document'], 'revision': canvas['revision'], 'scope': 'canvas', 'card_ids': []},
+        'request_id': 'deadline', 'text': '把画布卡片移到右边' if preview_mode == 'layout' else '在画布新增一张镜头文本卡',
+        'stream_reply': True, 'context': context,
     })
     assert response.status_code == 202, response.text
     await wait_for_chat_event(canvas_client, url, 'deadline', 'turn.completed')
@@ -597,4 +613,7 @@ async def test_canvas_deadline_keeps_design_and_valid_preview(canvas_client, mon
     assert design in turn['reply']
     assert '超时' in turn['reply']
     assert '超过预算的正文' not in turn['reply']
-    assert turn.get('preview') or turn.get('proposal')
+    if preview_mode == 'layout':
+        assert turn['layout']['placement']['positions']['positioned']['x'] == 250
+    else:
+        assert turn.get('preview') or turn.get('proposal')

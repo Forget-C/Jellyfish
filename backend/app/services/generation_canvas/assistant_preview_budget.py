@@ -22,9 +22,47 @@ def _digest(value) -> str:
     return sha256(encoded).hexdigest()
 
 
+def auxiliary_preview_scope(name: str, arguments: dict) -> str:
+    """Group legacy preview edits by the kind and stable target of the operation."""
+    if name == 'preview_canvas_layout':
+        cards = arguments.get('card_ids')
+        cards = sorted({card for card in cards if isinstance(card, str)}) if isinstance(cards, list) else []
+        return _digest((name, cards))
+    change = arguments.get('change')
+    change = change if isinstance(change, dict) else {}
+    return _digest((name, *(change.get(key) if isinstance(change.get(key), str) else None for key in (
+        'kind', 'card_id', 'source_card', 'target_card', 'target_port', 'card_type',
+    ))))
+
+
+def preview_fingerprint(arguments, diagnostic) -> str:
+    """Compare the submitted input and diagnostic without storing either."""
+    return _digest((arguments, diagnostic))
+
+
 def _operation_data(operation: dict) -> dict:
     nested = operation.get('change')
     return nested if isinstance(nested, dict) else operation
+
+
+_TARGET_IDENTITIES = {
+    'video_prompt_segment': ('segment_id',),
+    'model_prompt_segment': ('segment_id',),
+    'design_text_field': ('field_name',),
+    'movement_field': ('field',),
+    'release_binding': ('binding_id',),
+    'disconnect_cards': ('edge_id',),
+}
+
+
+def _target_identity(target):
+    if not isinstance(target, dict):
+        return None
+    kind = target.get('kind')
+    if not isinstance(kind, str):
+        return None
+    identity = (target.get(key) for key in _TARGET_IDENTITIES.get(kind, ()))
+    return kind, tuple(value if isinstance(value, str) else None for value in identity)
 
 
 def _operation_scope(operation) -> str | None:
@@ -32,7 +70,7 @@ def _operation_scope(operation) -> str | None:
         return None
     data = _operation_data(operation)
     if isinstance(data.get('card_id'), str):
-        return _digest((data['card_id'], data.get('target')))
+        return _digest((data['card_id'], _target_identity(data.get('target'))))
     if isinstance(data.get('reference'), str):
         return _digest(('new_card', data['reference']))
     if isinstance(data.get('source_card'), str) and isinstance(data.get('target_card'), str):
@@ -94,7 +132,7 @@ class CanvasPreviewAttempts:
         for edit in summary.edits:
             if edit.origin_reference and _digest(('new_card', edit.origin_reference)) in requested:
                 return True
-            if _digest((edit.card_id, edit.target.model_dump(mode='json', exclude_none=True))) in requested:
+            if _digest((edit.card_id, _target_identity(edit.target.model_dump(mode='json')))) in requested:
                 return True
         return False
 
@@ -119,7 +157,7 @@ class CanvasPreviewAttempts:
             if issue.group in self.groups and issue.group not in blocked:
                 group = self.groups[issue.group]
                 failures[(issue.group, group.issue_scope(issue))].append(issue)
-        receipts = {number: self.budget.report(scope) for number, scope in blocked.items()}
+        receipts = {number: {'scope': scope, **self.budget.report(scope)} for number, scope in blocked.items()}
         counted = set()
         for (number, scope), detected in failures.items():
             if scope not in counted:
@@ -128,7 +166,7 @@ class CanvasPreviewAttempts:
                 ])
                 self.budget.spend(scope, fingerprint=fingerprint)
                 counted.add(scope)
-            status = self.budget.report(scope)
+            status = {'scope': scope, **self.budget.report(scope)}
             prior = receipts.get(number)
             if prior is None or status['remaining'] < prior['remaining']:
                 receipts[number] = status

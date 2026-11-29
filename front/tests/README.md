@@ -259,6 +259,14 @@ UX 回归另覆盖画布局部键盘焦点提示与方向键平移、输入后�
 
 使用 `pnpm --dir front run test:browser canvas-assistant-journey`。用例通过真实浏览器、HTTP API 和独立 Worker 跑自由画布与分镜画布，供应商响应和媒体存储使用本机隔离替身，视频观察使用 FFmpeg 生成的两秒无声样片。结果覆盖草稿选区、审批前无提交、分镜共享运镜保护、单次生成和按实际观察区间审看。需要已安装 FFmpeg 与 FFprobe。
 
+画布助手预算与交付的专项可在同一命令前设置单个环境变量。
+
+- `CANVAS_ASSISTANT_DESIGN_ONLY=1` 验证预演失败时交付设计。
+- `CANVAS_ASSISTANT_BUDGET_ONLY=1` 验证续租、到期和成果恢复。
+- `CANVAS_ASSISTANT_PAUSE_ONLY=1` 验证等待问题与续答计时。
+- `CANVAS_ASSISTANT_PARAMETER_ONLY=1` 验证参数取舍和暂缓。
+- `CANVAS_ASSISTANT_CONTINUATION_ONLY=1` 验证用户确认后的跨轮次续接。
+
 真实供应商另在配置了测试模型的 Jellyfish 环境按下列步骤验收。模型和测试素材都需允许在该环境发出实际调用。
 
 1. 在模型管理选定助手型号和接入配置，运行工具调用与所需媒体能力验证。记录各项声明和实测结论。工具项须确认供应商发出工具调用、应用返回结果、供应商基于该结果继续回答。媒体项记录实际送达的图片、静帧、连续画面或音轨。

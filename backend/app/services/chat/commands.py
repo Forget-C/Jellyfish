@@ -47,7 +47,7 @@ async def media_request_receipt(db, session_id: str, request_id: str) -> ChatTur
 
 
 async def answer(db, session_id, turn_id, owner, command):
-    """Continue the original paused turn or recover that answer's admission."""
+    """Resume a paused turn, admit an authorized successor, or replay the answer receipt."""
     kind, project = owner
     await db.rollback()
     if kind == 'canvas':

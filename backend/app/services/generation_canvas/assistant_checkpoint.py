@@ -4,6 +4,7 @@ import asyncio
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
+import logging
 from zlib import compress, decompress
 
 from fastapi import HTTPException
@@ -11,6 +12,7 @@ from langchain_core.messages import BaseMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from sqlalchemy import select, update
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.models.canvas_assistant import CanvasAssistantEvent, CanvasAssistantSession, CanvasAssistantTurn
@@ -24,9 +26,11 @@ CHECKPOINT_DATA_LIMIT = 32 * 1024 * 1024
 MEDIA_KEY = '__jellyfish_canvas_checkpoint_media__'
 
 
+logger = logging.getLogger(__name__)
+
 
 def assistant_lease_now():
-    """Return the database clock for the assistant lease."""
+    """Return the process UTC clock used by assistant lease comparisons."""
     return datetime.now(UTC).replace(tzinfo=None)
 
 
@@ -37,19 +41,26 @@ LEASE_HEARTBEAT_SECONDS = 15
 async def assistant_lease_heartbeat(db, canvas_id, owner, lease_seconds):
     """Keep a live turn owned even while no model tokens or tool events arrive."""
     sessions = async_sessionmaker(bind=db.bind, expire_on_commit=False)
+    execution = asyncio.current_task()
 
     async def renew():
         while True:
             await asyncio.sleep(LEASE_HEARTBEAT_SECONDS)
             now = assistant_lease_now()
-            async with sessions.begin() as session:
-                result = await session.execute(update(CanvasAssistantSession).where(
-                    CanvasAssistantSession.canvas_id == canvas_id,
-                    CanvasAssistantSession.pending_token == owner,
-                    CanvasAssistantSession.pending_until > now,
-                ).values(pending_until=now + timedelta(seconds=lease_seconds)))
-                if not result.rowcount:
-                    return
+            try:
+                async with sessions.begin() as session:
+                    result = await session.execute(update(CanvasAssistantSession).where(
+                        CanvasAssistantSession.canvas_id == canvas_id,
+                        CanvasAssistantSession.pending_token == owner,
+                        CanvasAssistantSession.pending_until > now,
+                    ).values(pending_until=now + timedelta(seconds=lease_seconds)))
+            except DBAPIError:
+                logger.warning('Canvas assistant lease renewal failed, will retry')
+                continue
+            if not result.rowcount:
+                if execution:
+                    execution.cancel()
+                return
 
     task = asyncio.create_task(renew())
     try:

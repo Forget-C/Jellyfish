@@ -4,6 +4,7 @@ import asyncio
 import json
 from datetime import UTC, datetime, timedelta
 import logging
+import re
 from typing import Annotated
 from uuid import uuid4
 
@@ -401,7 +402,7 @@ class CanvasAssistant:
 
     async def answer(self, canvas_id: str, source_id: str,
                      answer: CanvasAssistantQuestionAnswer, *, on_accepted=None) -> None:
-        """Continue the original turn for a known question, or replay the accepted answer."""
+        """Resume or explicitly replace a paused turn, or replay its answer receipt."""
         await self.store.get(canvas_id)
         session = await self._lock_session(canvas_id)
         if await self._answer_acceptance_cursor(canvas_id, source_id, answer) is not None:
@@ -723,6 +724,7 @@ class CanvasAssistant:
             checkpoint = None
             model_adapter = None
             attachments = []
+            recovering_failure = False
             try:
                 async with assistant_lease_heartbeat(self.db, canvas_id, token, TURN_LEASE_SECONDS), budget.timeout():
                     text = command.text + repair_note
@@ -792,116 +794,132 @@ class CanvasAssistant:
                     raise
                 return stopped
             except CreativeQuestionPending as pause:
-                return await self._pause_question(canvas_id, command, token, pause.question, reply=pause.reply, budget=budget, continue_for=pause.continue_for)
+                return await self._pause_question(canvas_id, command, token, pause.question, reply=pause.reply, budget=budget, continue_for=pause.continue_for,
+                                                  preview_scope=pause.preview_scope)
             except (HTTPException, TimeoutError) as error:
                 if isinstance(error, TimeoutError):
                     error = HTTPException(504, MODEL_TIMEOUT)
-                if edit_draft and edit_draft.proposal and isinstance(error.detail, str) and error.detail in MODEL_FAILURE_REPLIES:
+                has_preview = (edit_draft and edit_draft.proposal) or (layout_draft and layout_draft.proposal)
+                if has_preview and isinstance(error.detail, str) and error.detail in MODEL_FAILURE_REPLIES:
+                    recovering_failure = True
                     await self.db.rollback()
                     session = await self.db.get(CanvasAssistantSession, canvas_id, populate_existing=True)
                     progress = (session.pending_request or {}).get('progress') or {}
                     reply = '\n\n'.join(filter(None, [progress.get('reply'), MODEL_FAILURE_REPLIES[error.detail]]))
                     skills, observed = [], None
-                    if edit_draft and edit_draft.proposal:
-                        reply += '\n\n已有通过预演的改动可供审批。'
+                    reply += '\n\n已有通过预演的改动可供核对。'
                 else:
                     return await self._interrupt_reply(canvas_id, command, token, model_id, error, budget)
-            locked_canvas = await self.store.get(canvas_id, lock=True)
-            session = await self._lock_session(canvas_id)
-            if session.pending_token != token:
-                stopped = await self._stopped_exchange(canvas_id, command.request_id)
-                if stopped is not None:
-                    return stopped
-                raise HTTPException(409, 'Canvas assistant reply lease expired')
-            session.pending_token = session.pending_until = None
-            session.pending_request = session.pending_checkpoint = None
-            proposal = edit_draft.proposal if edit_draft else None
-            if proposal and model_adapter and (model_adapter.latest_preview.plan is None
-                                              or model_adapter.latest_preview.plan.revision != locked_canvas.revision):
-                proposal = None
-                edit_draft.proposal_issues.append(CanvasAssistantProposalIssue(message='画布已变化，请重新读取后预演。'))
-            if proposal and command.revises:
-                try:
-                    revised_proposal = await self._revised_proposal(canvas_id, command.revises, edit_draft, lock=True)
-                except HTTPException:
-                    if not on_accepted:
-                        await self.db.commit()
-                    raise
-                if command.revises_field:
+            async def finalize(*, allow_generation: bool):
+                nonlocal context
+                locked_canvas = await self.store.get(canvas_id, lock=True)
+                session = await self._lock_session(canvas_id)
+                if session.pending_token != token:
+                    stopped = await self._stopped_exchange(canvas_id, command.request_id)
+                    if stopped is not None:
+                        return stopped
+                    raise HTTPException(409, 'Canvas assistant reply lease expired')
+                session.pending_token = session.pending_until = None
+                session.pending_request = session.pending_checkpoint = None
+                proposal = edit_draft.proposal if edit_draft else None
+                if proposal and model_adapter and (model_adapter.latest_preview.plan is None
+                                                  or model_adapter.latest_preview.plan.revision != locked_canvas.revision):
+                    proposal = None
+                    edit_draft.proposal_issues.append(CanvasAssistantProposalIssue(message='画布已变化，请重新读取后预演。'))
+                if proposal and command.revises:
                     try:
-                        proposal, superseded = replace_proposed_field(
-                            revised_proposal.proposal, command.revises_field, proposal,
-                        )
-                        unchanged = CanvasAssistantProposal.model_validate(revised_proposal.proposal)
-                        remaining = [group for group in unchanged.groups
-                                     if group.state == 'pending' and group.id != command.revises_field.group_id]
-                        proposal.groups.extend(remaining)
-                        corrected = await model_adapter.planning.project_trusted_proposal(self.db, proposal)
-                        if corrected.plan is None or len(corrected.plan.groups) != len(proposal.groups):
-                            raise HTTPException(409, '修订后仍有改动无法预演，请保存画布后重新发起。')
-                        proposal = corrected.proposal
+                        revised_proposal = await self._revised_proposal(canvas_id, command.revises, edit_draft, lock=True)
                     except HTTPException:
                         if not on_accepted:
                             await self.db.commit()
                         raise
-                else:
-                    superseded = {**revised_proposal.proposal, 'state': 'superseded'}
-                    if superseded.get('groups'):
-                        superseded['groups'] = [{**group, 'state': 'superseded'} if group['state'] == 'pending'
-                                                else group for group in superseded['groups']]
-                superseded['state'] = 'superseded'
-                superseded['groups'] = [
-                    {**group, 'state': 'superseded'} if group['state'] == 'pending' else group
-                    for group in superseded.get('groups') or []
-                ]
-                revised_proposal.proposal = superseded
-                await update_generation_for_decision(self.db, canvas_id, command.revises, 'superseded')
-                publish_events(self.db, session, await self._exchange(revised_proposal), 'proposal.superseded')
-            session.sequence += 1
-            await retain_assistant_media(self.db, self.store.project_id, canvas_id, sources)
-            if context is not None and observed is not None:
-                context = {**context, 'observed_card_ids': observed}
-            turn = CanvasAssistantTurn(
-                canvas_id=canvas_id, sequence=session.sequence, request_id=command.request_id,
-                model_id=model_id, text=command.text, reply=reply, context=context, attachments=attachments,
-                skills=[skill.model_dump() for skill in skills], question_answers=answers or None,
-                subtasks=[item.model_dump(mode='json') for item in delegation.results.values()] if delegation else None,
-                instructions=instructions or None, revises_field=field_reference, canvas_references=card_references or None,
-                proposal=proposal.model_dump(mode='json') if proposal else None, revises=command.revises, repairs=command.repairs,
-                proposal_issues=[issue.model_dump(mode='json') for issue in edit_draft.proposal_issues] or None if edit_draft else None,
-                layout=layout_draft.proposal.model_dump(mode='json') if layout_draft and layout_draft.proposal else None,
-            )
-            self.db.add(turn)
-            await self.db.flush()
-            if proposal and model_adapter and model_adapter.latest_preview.plan:
-                allowed = can_submit_canvas_edit(command.text) or bool(command.revises or command.repairs)
-                if allowed and not planning_request(command.text):
-                    await issue_canvas_edit_approval(self.db, self.store.project_id, turn, model_adapter.latest_preview,
-                                                     revises=revised_proposal if command.revises else None)
-                else:
-                    public = retain_preview(self.db, model_adapter.latest_preview, edit_draft.visible_document,
-                                            source_id=turn.request_id, model_id=model_id, draft=False)
-                    turn.proposal_receipt = {**(turn.proposal_receipt or {}), '_preview': public.model_dump(mode='json')}
-                    turn.proposal = None
-            if turn.layout:
-                if can_submit_canvas_edit(command.text):
-                    await issue_canvas_layout_approval(self.db, turn)
-                else:
-                    turn.layout = None
-            if context and not card_references:
-                canvas = await self.store.get(canvas_id)
-                authorization = generation_authorization(turn, CanvasDocument.model_validate(canvas.document), canvas.revision)
-                if authorization is not None:
-                    self.db.add(authorization)
-                    await self.db.flush()
-                    if authorization.state == 'queued':
-                        await freeze_generation_basis(self.db, self.store.project_id, authorization)
-            exchange = await self._exchange(turn, session.approval_mode)
-            publish_events(self.db, session, exchange, 'turn.completed')
-            if exchange.proposal:
-                publish_events(self.db, session, exchange, 'proposal.created')
-            await complete_queued_turn(self.db, session, turn.request_id)
-            return exchange
+                    if command.revises_field:
+                        try:
+                            proposal, superseded = replace_proposed_field(
+                                revised_proposal.proposal, command.revises_field, proposal,
+                            )
+                            unchanged = CanvasAssistantProposal.model_validate(revised_proposal.proposal)
+                            remaining = [group for group in unchanged.groups
+                                         if group.state == 'pending' and group.id != command.revises_field.group_id]
+                            proposal.groups.extend(remaining)
+                            corrected = await model_adapter.planning.project_trusted_proposal(self.db, proposal)
+                            if corrected.plan is None or len(corrected.plan.groups) != len(proposal.groups):
+                                raise HTTPException(409, '修订后仍有改动无法预演，请保存画布后重新发起。')
+                            proposal = corrected.proposal
+                        except HTTPException:
+                            if not on_accepted:
+                                await self.db.commit()
+                            raise
+                    else:
+                        superseded = {**revised_proposal.proposal, 'state': 'superseded'}
+                        if superseded.get('groups'):
+                            superseded['groups'] = [{**group, 'state': 'superseded'} if group['state'] == 'pending'
+                                                    else group for group in superseded['groups']]
+                    superseded['state'] = 'superseded'
+                    superseded['groups'] = [
+                        {**group, 'state': 'superseded'} if group['state'] == 'pending' else group
+                        for group in superseded.get('groups') or []
+                    ]
+                    revised_proposal.proposal = superseded
+                    await update_generation_for_decision(self.db, canvas_id, command.revises, 'superseded')
+                    publish_events(self.db, session, await self._exchange(revised_proposal), 'proposal.superseded')
+                session.sequence += 1
+                await retain_assistant_media(self.db, self.store.project_id, canvas_id, sources)
+                if context is not None and observed is not None:
+                    context = {**context, 'observed_card_ids': observed}
+                turn = CanvasAssistantTurn(
+                    canvas_id=canvas_id, sequence=session.sequence, request_id=command.request_id,
+                    model_id=model_id, text=command.text, reply=reply, context=context, attachments=attachments,
+                    skills=[skill.model_dump() for skill in skills], question_answers=answers or None,
+                    subtasks=[item.model_dump(mode='json') for item in delegation.results.values()] if delegation else None,
+                    instructions=instructions or None, revises_field=field_reference, canvas_references=card_references or None,
+                    proposal=proposal.model_dump(mode='json') if proposal else None, revises=command.revises, repairs=command.repairs,
+                    proposal_issues=[issue.model_dump(mode='json') for issue in edit_draft.proposal_issues] or None if edit_draft else None,
+                    layout=layout_draft.proposal.model_dump(mode='json') if layout_draft and layout_draft.proposal else None,
+                )
+                self.db.add(turn)
+                await self.db.flush()
+                if proposal and model_adapter and model_adapter.latest_preview.plan:
+                    allowed = can_submit_canvas_edit(command.text) or bool(command.revises or command.repairs)
+                    if allowed and not planning_request(command.text):
+                        await issue_canvas_edit_approval(self.db, self.store.project_id, turn, model_adapter.latest_preview,
+                                                         revises=revised_proposal if command.revises else None)
+                    else:
+                        public = retain_preview(self.db, model_adapter.latest_preview, edit_draft.visible_document,
+                                                source_id=turn.request_id, model_id=model_id, draft=False)
+                        turn.proposal_receipt = {**(turn.proposal_receipt or {}), '_preview': public.model_dump(mode='json')}
+                        turn.proposal = None
+                if turn.layout:
+                    if can_submit_canvas_edit(command.text):
+                        await issue_canvas_layout_approval(self.db, turn)
+                    else:
+                        turn.layout = None
+                if allow_generation and context and not card_references:
+                    canvas = await self.store.get(canvas_id)
+                    authorization = generation_authorization(turn, CanvasDocument.model_validate(canvas.document), canvas.revision)
+                    if authorization is not None:
+                        self.db.add(authorization)
+                        await self.db.flush()
+                        if authorization.state == 'queued':
+                            await freeze_generation_basis(self.db, self.store.project_id, authorization)
+                exchange = await self._exchange(turn, session.approval_mode)
+                publish_events(self.db, session, exchange, 'turn.completed')
+                if exchange.proposal:
+                    publish_events(self.db, session, exchange, 'proposal.created')
+                await complete_queued_turn(self.db, session, turn.request_id)
+                return exchange
+
+            if recovering_failure:
+                return await finalize(allow_generation=False)
+            try:
+                async with assistant_lease_heartbeat(self.db, canvas_id, token, TURN_LEASE_SECONDS), budget.timeout():
+                    exchange = await finalize(allow_generation=True)
+                    budget.check()
+                    return exchange
+            except TimeoutError:
+                await self.db.rollback()
+                reply = '\n\n'.join(filter(None, [reply, MODEL_FAILURE_REPLIES[MODEL_TIMEOUT]]))
+                return await finalize(allow_generation=False)
         except Exception as error:
             if not on_accepted:
                 raise
@@ -1001,7 +1019,7 @@ class CanvasAssistant:
             return stopped
         raise error
 
-    async def _pause_question(self, canvas_id, command, token, question, *, reply, budget, continue_for):
+    async def _pause_question(self, canvas_id, command, token, question, *, reply, budget, continue_for, preview_scope):
         session = await self._lock_session(canvas_id)
         if session.pending_token != token:
             stopped = await self._stopped_exchange(canvas_id, command.request_id)
@@ -1012,8 +1030,13 @@ class CanvasAssistant:
         pending = session.pending_request
         preview = CanvasPlanningPreview.model_validate(pending.get('validated_preview') or {})
         if continue_for is not None:
-            exhausted = (any(usage.reason for usage in preview.attempt_state.values()) if continue_for == 'preview'
-                         else continue_for > budget.remaining_seconds)
+            if continue_for == 'preview':
+                recent_scopes = {receipt.get('scope') for receipt in preview.preview_attempts if receipt.get('scope')}
+                scope = preview_scope or (next(iter(recent_scopes)) if len(recent_scopes) == 1 else None)
+                usage = preview.attempt_state.get(scope)
+                exhausted = bool(usage and usage.reason)
+            else:
+                exhausted = continue_for > budget.remaining_seconds
             question = question.model_copy(update={'continuation': 'new_turn' if exhausted else 'same_turn'})
         if pending.get('validated_preview'):
             question = question.model_copy(update={
@@ -1227,14 +1250,17 @@ class CanvasAssistant:
                 name = request.tool_call['name']
                 if on_phase and name in (PREVIEW_TOOL, 'preview_canvas_structure'):
                     await on_phase('validating_proposal')
-                response = await handler(request)
-                if name == 'preview_canvas_structure' and model_adapter and edit_draft and edit_draft.proposal:
+                auxiliary = model_adapter and name in ('preview_canvas_structure', 'preview_canvas_layout')
+                response = (await model_adapter.planning.auxiliary_preview(request.tool_call, lambda: handler(request))
+                            if auxiliary else await handler(request))
+                if (name == 'preview_canvas_structure' and model_adapter and edit_draft and edit_draft.proposal
+                        and getattr(response, 'status', None) != 'error'):
                     async with model_adapter.planning.sessions() as db:
                         await model_adapter.planning.project_trusted_proposal(db, edit_draft.proposal)
                 if name in (PREVIEW_TOOL, 'preview_canvas_structure') and model_adapter:
                     _use_validated_preview(edit_draft, model_adapter.latest_preview)
-                    if checkpoint:
-                        await checkpoint.save_canvas_preview(model_adapter.latest_preview)
+                if checkpoint and model_adapter and (name == PREVIEW_TOOL or auxiliary):
+                    await checkpoint.save_canvas_preview(model_adapter.latest_preview)
                 return response
 
             middleware.append(observe_proposal_validation)
@@ -1416,7 +1442,8 @@ class CanvasAssistant:
                 elif not reply:
                     reply = '已准备可审批的画布修改。'
             else:
-                reply = '本轮没有生成可审批的修改提案，也未写入画布。请补充要写入的内容，或指定需要修改的卡片。'
+                prose = re.sub(r'(?m)^\s*已发起写入请求[^。！？\n]*[。！？]?\s*', '', reply)
+                reply = '\n\n'.join(filter(None, [prose, '本轮没有生成可审批的修改提案，也未写入画布。']))
         if edit_draft and edit_draft.reused_cards and not edit_draft.proposal and not edit_draft.proposal_issues:
             reply = '\n\n'.join(filter(None, [reply, '相关卡片已存在，本轮没有新增改动。']))
         if not reply:
