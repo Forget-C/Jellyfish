@@ -94,7 +94,7 @@ class CanvasCurrentState:
                 if not named:
                     result[card.id] = outputs
         from app.services.generation_canvas.media_processing import processing_outputs
-        result.update(await processing_outputs(self.db, document, stored))
+        result.update(await processing_outputs(self.db, document, stored, getattr(canvas, 'frame_selections', None)))
 
         async def resolve(card_id):
             if card_id in result or card_id in visiting or card_id not in stored or card_id not in cards:

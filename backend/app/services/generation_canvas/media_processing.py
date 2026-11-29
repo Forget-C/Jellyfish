@@ -25,11 +25,11 @@ from app.services.task_service import CANVAS_MEDIA_PROCESSING, TaskService
 BOUNDARY_EDGES = {'processor.first_frame': 'start', 'processor.last_frame': 'end'}
 
 
-def _sources(document, published):
+def processing_sources(document, published):
     cards = {card.id: card for card in document.cards}
     incoming = {edge.target_card: edge for edge in document.edges if edge.target_port == 'video'}
     for card in document.cards:
-        if card.type not in BOUNDARY_EDGES and card.type != 'processor.audio_track':
+        if not card.type.startswith('processor.'):
             continue
         edge = incoming.get(card.id)
         source = cards[edge.source_card] if edge else None
@@ -61,7 +61,7 @@ async def _jobs(db, keys):
     return {row.target_id: row for row in rows if row.id not in superseded}
 
 
-async def _published(db, document):
+async def published_videos(db, document):
     rows = await db.scalars(select(CanvasResultSet).join(CanvasCurrentOutput,
         CanvasCurrentOutput.result_set_id == CanvasResultSet.id).where(CanvasCurrentOutput.canvas_id == document.id))
     return {row.card_id: row for row in rows}
@@ -69,9 +69,9 @@ async def _published(db, document):
 
 async def enqueue_processing(db, project_id, document):
     """调用方在画布保存事务内持锁，按来源版本只入队一次。"""
-    if not any(card.type.startswith('processor.') for card in document.cards):
+    if not any(card.type in BOUNDARY_EDGES or card.type == 'processor.audio_track' for card in document.cards):
         return
-    pending = [(card, key, snapshot) for card, key, snapshot in _sources(document, await _published(db, document)) if key]
+    pending = [(card, key, snapshot) for card, key, snapshot in processing_sources(document, await published_videos(db, document)) if key and card.type != 'processor.pick_frame']
     existing = await _jobs(db, [key for _, key, _ in pending])
     for _, key, snapshot in pending:
         if key not in existing:
@@ -90,8 +90,8 @@ async def retry_processing(store, canvas_id, card_id, failed_task_id):
     db = store.db
     canvas = await store.get(canvas_id, lock=True)
     document = CanvasDocument.model_validate(canvas.document)
-    published = await _published(db, document)
-    sources = [(key, snapshot) for card, key, snapshot in _sources(document, published) if card.id == card_id]
+    published = await published_videos(db, document)
+    sources = [(key, snapshot) for card, key, snapshot in processing_sources(document, published) if card.id == card_id and card.type != 'processor.pick_frame']
     if not sources:
         raise HTTPException(404, '未找到媒体处理卡')
     key, snapshot = sources[0]
@@ -110,12 +110,16 @@ async def retry_processing(store, canvas_id, card_id, failed_task_id):
     return output
 
 
-async def processing_outputs(db, document, published):
+async def processing_outputs(db, document, published, selections=None):
     """只展示与当前来源匹配的任务，输出身份与文件及任务版本无关。"""
-    sources = list(_sources(document, published))
-    jobs = await _jobs(db, [key for _, key, _ in sources if key])
+    sources = list(processing_sources(document, published))
+    jobs = await _jobs(db, [key for card, key, _ in sources if key and card.type != 'processor.pick_frame'])
     outputs = {}
-    for card, key, _ in sources:
+    for card, key, snapshot in sources:
+        if card.type == 'processor.pick_frame':
+            from app.services.generation_canvas.picked_frames import picked_output
+            outputs[card.id] = [await picked_output(db, document.id, card.id, key, snapshot, (selections or {}).get(card.id))]
+            continue
         port, = card.output_ports
         task = jobs.get(key)
         status, file_id, error = 'waiting', None, None

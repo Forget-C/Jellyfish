@@ -5,7 +5,7 @@ FREE_CARD_TYPES = frozenset({
     'content.text', 'content.basis', 'content.image', 'content.video', 'content.audio',
     'content.character', 'content.place', 'content.prop', 'content.costume',
     'reference.character', 'reference.place', 'reference.prop', 'reference.costume',
-    'processor.audio_track', 'processor.first_frame', 'processor.last_frame', 'model.text', 'model.image', 'model.video',
+    'processor.pick_frame', 'processor.audio_track', 'processor.first_frame', 'processor.last_frame', 'model.text', 'model.image', 'model.video',
 })
 
 

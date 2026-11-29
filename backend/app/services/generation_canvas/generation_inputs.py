@@ -8,7 +8,7 @@ from app.core.contracts.directing.scene_storyboard import StoryboardBasis, Story
 from app.schemas.canvas_checks import CanvasCheckPreview, CanvasCheckProduct, CanvasPostCheckPreview
 from app.schemas.generation_canvas import (
     CanvasCompiledInput, CanvasDocument, CanvasModelCapability, CanvasPrecheck, CanvasPrecheckRequest,
-    CanvasResolvedOutput, CanvasVideoFrameRequest, ImageContentCard,
+    CanvasFrameConfirm, CanvasResolvedOutput, CanvasVideoFrameRequest, ImageContentCard,
 )
 from app.services.generation_canvas.assistant_video_inputs import video_input_context
 from app.services.generation_canvas.checks import CanvasChecks
@@ -41,6 +41,10 @@ class CanvasGenerationInputs(Protocol):
 
     async def precheck(self, canvas_id: str, command: CanvasPrecheckRequest) -> CanvasPrecheck:
         """校验单卡运行依据，可生成预检凭据，不提交运行。"""
+        ...
+
+    async def confirm_frame(self, canvas_id: str, card_id: str, command: CanvasFrameConfirm) -> CanvasResolvedOutput:
+        """确认当前播放器所见画面并更新选帧卡。"""
         ...
 
     async def prepare_video_frame(self, canvas_id: str, command: CanvasVideoFrameRequest) -> ImageContentCard:
@@ -97,6 +101,10 @@ class _ScopedGenerationInputs:
 
     async def precheck(self, canvas_id: str, command: CanvasPrecheckRequest) -> CanvasPrecheck:
         return await CanvasRuntime(self.db, self.project_id).precheck(canvas_id, command)
+
+    async def confirm_frame(self, canvas_id: str, card_id: str, command: CanvasFrameConfirm) -> CanvasResolvedOutput:
+        from app.services.generation_canvas.picked_frames import confirm_frame
+        return await confirm_frame(CanvasStore(self.db, self.project_id), canvas_id, card_id, command)
 
     async def prepare_video_frame(self, canvas_id: str, command: CanvasVideoFrameRequest) -> ImageContentCard:
         return await CanvasVideoFrames(self.db, self.project_id).prepare(canvas_id, command)

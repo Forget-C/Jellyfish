@@ -139,7 +139,8 @@ async def test_last_frame_rejects_two_simultaneous_sources(canvas_client):
 
 
 @pytest.mark.asyncio
-async def test_published_video_replaces_tail_without_changing_accepted_next_shot(runtime, image_storage, tmp_path, monkeypatch):
+@pytest.mark.parametrize('manual', [False, True])
+async def test_published_video_updates_frame_without_changing_accepted_next_shot(runtime, image_storage, tmp_path, monkeypatch, manual):
     import asyncio
     from datetime import timedelta
     import subprocess
@@ -165,7 +166,7 @@ async def test_published_video_replaces_tail_without_changing_accepted_next_shot
     def model_card(card_id):
         return {'id': card_id, 'type': 'model.video', 'model_id': runtime.model_id, 'config': {'ratio': '16:9', 'seconds': 5},
                 'prompt': {'segments': [{'id': 'p', 'kind': 'text', 'text': card_id}]}}
-    doc.update(cards=[model_card('a'), model_card('b'), {'id': 'tail', 'type': 'processor.last_frame'}],
+    doc.update(cards=[model_card('a'), model_card('b'), {'id': 'tail', 'type': 'processor.pick_frame' if manual else 'processor.last_frame'}],
         edges=[{'id': 'clip', 'source_card': 'a', 'source_port': 'video', 'target_card': 'tail', 'target_port': 'video'},
                {'id': 'first', 'source_card': 'tail', 'source_port': 'image', 'target_card': 'b', 'target_port': 'first_frame'}],
         input_order={'tail': {'video': ['clip']}, 'b': {'first_frame': ['first']}})
@@ -183,6 +184,16 @@ async def test_published_video_replaces_tail_without_changing_accepted_next_shot
         result = await runtime.client.post(runtime.url + '/runs', json=command)
         assert result.status_code == 200, result.text
         return result.json()['data']
+
+    async def picked():
+        response = await runtime.client.get(runtime.url + '/cards/tail/outputs')
+        return response.json()['data']['outputs'][0]
+
+    async def confirm(view, request_id):
+        state = view['frame_selection']
+        return await runtime.client.post(runtime.url + '/cards/tail/frames/confirm', json={
+            'request_id': request_id, 'source_version': state['source_version'],
+            'expected_selection_id': state['selection_id'], 'at_ms': 0})
 
     color = 'red'
     def provider(request):
@@ -209,6 +220,14 @@ async def test_published_video_replaces_tail_without_changing_accepted_next_shot
             await tick()
             await tick()
             await tick()
+            if manual:
+                old_view = await picked()
+                assert old_view['processing_status'] == 'awaiting_selection'
+                assert not (await precheck('b'))['can_run']
+                confirmed = await confirm(old_view, 'pick-red')
+                assert confirmed.status_code == 200, confirmed.text
+                assert confirmed.json()['data']['frame_selection']['at_ms'] == 0
+                assert (await confirm(old_view, 'pick-red')).json()['data'] == confirmed.json()['data']
             red = (await precheck('b'))['input']['video_media']['frames']['first']['file_id']
             doc['edges'][0]['result_scope'] = {'mode': 'only', 'positions': [0]}
             selected = await runtime.client.put(runtime.url, json={'request_id': 'result-0', 'expected_revision': 2, 'document': doc})
@@ -224,14 +243,36 @@ async def test_published_video_replaces_tail_without_changing_accepted_next_shot
             await tick()
             assert (await precheck('b'))['input']['video_media']['frames']['first']['file_id'] == red
             await tick()
-            assert not (await precheck('b'))['can_run']
+            if manual:
+                view = await picked()
+                assert view['frame_selection']['source_changed'] and view['file_id'] == red
+                assert view['frame_selection']['source_version'] != old_view['frame_selection']['source_version']
+                old_preview = await precheck('b')
+                assert old_preview['can_run'] and old_preview['input']['video_media']['frames']['first']['file_id'] == red
+                retained = await accept('b', 'retain-red-after-update')
+                assert (await confirm(old_view, 'late-red-confirm')).status_code == 409
+                changed = await confirm(view, 'pick-blue')
+                assert changed.status_code == 200, changed.text
+                assert not changed.json()['data']['frame_selection']['source_changed']
+                assert (await confirm(view, 'late-blue-confirm')).status_code == 409
+            else:
+                assert not (await precheck('b'))['can_run']
             await tick()
             new = await precheck('b')
             assert new['can_run'] and new['input']['video_media']['frames']['first']['file_id'] != red
             state = (await runtime.client.get(runtime.url + '/runtime')).json()['data']
             frozen = next(run for run in state['runs'] if run['id'] == accepted['run_id'])
             assert frozen['nodes'][0]['basis']['input']['video_media']['frames']['first']['file_id'] == red
-            assert len(state['runs']) == 4
+            if manual:
+                frozen_again = next(run for run in state['runs'] if run['id'] == retained['run_id'])
+                assert frozen_again['nodes'][0]['basis']['input']['video_media']['frames']['first']['file_id'] == red
+            assert len(state['runs']) == (5 if manual else 4)
+            if manual:
+                await tick()
+                latest = await accept('b', 'confirmed-blue')
+                state = (await runtime.client.get(runtime.url + '/runtime')).json()['data']
+                after = next(run for run in state['runs'] if run['id'] == latest['run_id'])
+                assert after['nodes'][0]['basis']['input']['video_media']['frames']['first']['file_id'] == new['input']['video_media']['frames']['first']['file_id']
             for file_id, channel in [(red, 0), (new['input']['video_media']['frames']['first']['file_id'], 2)]:
                 frame = await runtime.client.get('/files/' + file_id + '/download')
                 assert frame.status_code == 200, frame.text

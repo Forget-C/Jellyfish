@@ -142,8 +142,8 @@ def build_basis(document: CanvasDocument, card_id: str, outputs: dict[str, list[
     # 展示代号、片段 ID、传输 payload 不改变实际请求或既有成果的依据哈希。
     actual = {'card_id': card.id, 'type': card.type, 'model_id': card.model_id,
               'config': card.config.model_dump(), 'text': compiled.text,
-              'used': [item.model_dump(exclude={'token', 'basis_current', 'payload'}) for item in compiled.used],
-              'media': [item.model_dump(exclude={'token', 'basis_current', 'payload'}) for item in compiled.media]}
+              'used': [item.model_dump(exclude={'token', 'basis_current', 'payload', 'frame_selection'}) for item in compiled.used],
+              'media': [item.model_dump(exclude={'token', 'basis_current', 'payload', 'frame_selection'}) for item in compiled.media]}
     targets = [{'source': item.source.model_dump(), 'state': item.payload.frame_target_state.model_dump(exclude={'label'})}
                for item in compiled.used if getattr(item.payload, 'frame_target_state', None)]
     if targets:

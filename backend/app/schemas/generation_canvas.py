@@ -312,6 +312,13 @@ class FirstFrameCard(CardDefinition):
     output_ports: ClassVar[tuple[str, ...]] = ('image',)
 
 
+class PickFrameCard(CardDefinition):
+    """用户确认画面后，在固定图片位置发布该帧。"""
+    type: Literal['processor.pick_frame'] = 'processor.pick_frame'
+    input_ports: ClassVar[tuple[str, ...]] = ('video',)
+    output_ports: ClassVar[tuple[str, ...]] = ('image',)
+
+
 class AudioTrackCard(CardDefinition):
     """从一个视频来源持续提取第一条音轨。"""
     type: Literal['processor.audio_track'] = 'processor.audio_track'
@@ -935,6 +942,7 @@ CanvasCard = (
     | PropDescriptionCard
     | CostumeDescriptionCard
     | PlaceDescriptionCard
+    | PickFrameCard
     | AudioTrackCard
     | FirstFrameCard
     | LastFrameCard
@@ -1039,6 +1047,23 @@ class CanvasError(ApiResponse[CanvasDiagnostic]):
 
 
 
+class CanvasFrameConfirm(BaseModel):
+    """以播放器打开时的来源和已有选择为基准，确认所见画面。"""
+    request_id: str = Field(min_length=1, max_length=64)
+    source_version: str = Field(min_length=1, max_length=64)
+    expected_selection_id: str | None = Field(max_length=64)
+    at_ms: int = Field(ge=0, le=86_400_000)
+
+
+class CanvasFrameSelection(BaseModel):
+    """当前可选视频与最近确认的图片是两个独立状态。"""
+    source_file_id: str | None = None
+    source_version: str | None = None
+    selection_id: str | None = None
+    at_ms: int | None = None
+    source_changed: bool = False
+
+
 class CanvasProcessingRetry(BaseModel):
     """只重试用户看到的失败尝试，换源后旧命令失效。"""
     failed_task_id: str = Field(min_length=1, max_length=64)
@@ -1053,7 +1078,8 @@ class CanvasResolvedOutput(BaseModel):
     file_id: str | None = None
     token: str = ''
     audio_track_count: int | None = Field(default=None, ge=1, exclude_if=lambda value: value is None)
-    processing_status: Literal['waiting', 'processing', 'ready', 'failed'] | None = Field(default=None, exclude_if=lambda value: value is None)
+    frame_selection: CanvasFrameSelection | None = Field(default=None, exclude_if=lambda value: value is None)
+    processing_status: Literal['awaiting_selection', 'waiting', 'processing', 'ready', 'failed'] | None = Field(default=None, exclude_if=lambda value: value is None)
     processing_task_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     processing_error: str | None = Field(default=None, exclude_if=lambda value: value is None)
     available: bool = True
