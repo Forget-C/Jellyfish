@@ -1,0 +1,36 @@
+.wb-chat-turn-status { margin-block: 8px; }
+.wb-chat-turn-status [class$="-status-wrapper"] { pointer-events: none; }
+.wb-chat-turn-status [class*="-status-down-icon"] { display: none; }
+
+.wb-chat-turn-status-toggle {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wb-chat-turn-status *, .wb-chat-turn-status *::after {
+    animation-duration: 0s !important;
+    animation-iteration-count: 1 !important;
+  }
+}
+
+.wb-chat-reply-footer {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: space-between;
+  min-inline-size: 0;
+}
+
+.wb-chat-turn-copy .ant-typography-copy {
+  min-inline-size: 28px;
+  min-block-size: 28px;
+  margin: 0;
+  color: var(--wb-muted);
+}
+.wb-chat-turn-copy .ant-typography-copy:is(:hover, :focus-visible) { color: var(--wb-text); }

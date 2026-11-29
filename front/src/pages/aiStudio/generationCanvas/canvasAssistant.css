@@ -330,17 +330,6 @@
 .canvas-assistant-markdown :is(th, td) { border: 1px solid var(--wb-border); padding: 5px 6px; vertical-align: top; }
 .canvas-assistant-markdown :is(pre, code) { white-space: pre-wrap; overflow-wrap: anywhere; }
 
-.canvas-assistant-copy .ant-typography-copy {
-  min-inline-size: 28px;
-  min-block-size: 28px;
-  margin: 0;
-  color: var(--wb-muted);
-}
-.canvas-assistant-copy .ant-typography-copy:is(:hover, :focus-visible) { color: var(--wb-text); }
-
-.canvas-assistant-wait { margin-block: 8px; }
-.canvas-assistant-wait [class$="-status-wrapper"] { pointer-events: none; }
-.canvas-assistant-wait [class*="-status-down-icon"] { display: none; }
 .canvas-assistant-live-evidence { overflow-wrap: anywhere; }
 .canvas-assistant-turn .wb-action { max-inline-size: 100%; height: auto; white-space: normal; }
 
@@ -352,13 +341,4 @@
     animation-iteration-count: 1 !important;
     transition-duration: 0s !important;
   }
-}
-
-.canvas-assistant-think-toggle {
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
 }

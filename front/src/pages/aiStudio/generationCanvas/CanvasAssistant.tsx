@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowUpOutlined, CommentOutlined, CloseOutlined, StopOutlined } from '@ant-design/icons'
-import { Alert, Input, Select, Spin, Typography } from 'antd'
+import { Alert, Input, Select, Spin } from 'antd'
 import { XMarkdown } from '@ant-design/x-markdown'
-import { Sender, Suggestion, Think, ThoughtChain } from '@ant-design/x'
+import { Sender, Suggestion, ThoughtChain } from '@ant-design/x'
+import { WorkbenchChatCopy, WorkbenchChatReplyFooter, WorkbenchChatStatus } from '../../../components/workbench/WorkbenchChatTurn'
 import { WorkbenchConversation } from '../../../components/workbench/WorkbenchConversation'
 import { WorkbenchButton, WorkbenchIconButton } from '../../../components/workbench/WorkbenchButton'
 import { bindChatSession, chatClient } from '../../../services/chatSession'
@@ -107,7 +108,6 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
   const [confirmationHint, setConfirmationHint] = useState<string>()
   const composer = useRef<HTMLFormElement>(null)
   const [sendError, setSendError] = useState<AssistantSendError>()
-  const [thinkingExpanded, setThinkingExpanded] = useState(false)
   const [failedReplyId, setFailedReplyId] = useState<string>()
   const [preparing, setSending] = useState(false)
   const sending = preparing || lifecycle.commandPending
@@ -608,8 +608,6 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
     updateDraft(text)
     composer.current?.querySelector('textarea')?.focus()
   }
-  const copyMessage = (text: string) => <Typography.Text className="canvas-assistant-copy"
-    copyable={{ text, tooltips: [uiText('复制正文'), uiText('正文已复制')] }} />
   return <div className="canvas-assistant-dock" data-open={open}>
     <WorkbenchIconButton ref={trigger} label={uiText(open ? "收起画布助手" : "打开画布助手")} icon={<CommentOutlined />}
       aria-expanded={open} aria-controls={open ? panelId : undefined}
@@ -646,7 +644,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
               key: 'user', role: 'user', placement: 'end', variant: 'borderless',
               classNames: { content: 'canvas-assistant-question' },
               styles: { root: { paddingBlock: 4 }, content: { padding: '8px 12px', background: 'var(--wb-raised)', color: 'var(--wb-text)' } },
-              footer: copyMessage([turn.text, ...(turn.instructions ?? []).map(item => item.text)].join('\n\n')),
+              footer: <WorkbenchChatCopy text={[turn.text, ...(turn.instructions ?? []).map(item => item.text)].join('\n\n')} />,
               footerPlacement: 'outer-end',
               content: <>{turn.text}{!!turn.instructions?.length && <section aria-label={uiText('本轮补充指令')}>
                 <ul>{turn.instructions.map(instruction => <li key={instruction.request_id}>{instruction.text}</li>)}</ul>
@@ -656,7 +654,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
             },
             {
               key: 'assistant', role: 'ai', variant: 'borderless', streaming: turn === liveTurn && !!progress?.streaming && !pendingQuestion,
-              footer: turn.reply && copyMessage(turn.reply),
+              footer: turn !== liveTurn && turn.reply ? <WorkbenchChatReplyFooter text={turn.reply} /> : undefined,
               styles: { root: { paddingInlineEnd: 0, paddingBlock: 4 }, body: { width: '100%' }, content: { padding: 0, color: 'var(--wb-text)' } },
               content: <XMarkdown escapeRawHtml disableDefaultStyles={['table', 'th', 'td']}
                 components={{ table: AssistantMarkdownTable }} className="canvas-assistant-markdown" content={turn.reply}
@@ -824,14 +822,11 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
           <strong>{uiText('本轮已接收补充指令')}</strong>
           <ul>{pendingInstructions.map(instruction => <li key={instruction.request_id}>{instruction.text}</li>)}</ul>
         </div>}
-        {!pendingQuestion && (sending || progress?.streaming) && <div role="status">
-          {(!liveTurn || progress?.phase === 'generating_proposal' || progress?.phase === 'validating_proposal') && <Think className="canvas-assistant-wait"
-            loading blink expanded={thinkingExpanded} onExpand={setThinkingExpanded}
-            title={<button type="button" className="canvas-assistant-think-toggle" aria-expanded={thinkingExpanded}
-              onClick={event => { event.stopPropagation(); setThinkingExpanded(value => !value) }}>
-              {uiText(assistantPhaseLabels[progress?.phase ?? 'waiting_model'])}
-            </button>}>
-            {!!phaseSteps.length && <ol>
+        {!pendingQuestion && (sending || progress?.streaming) && <div>
+          {(!liveTurn || progress?.phase === 'generating_proposal' || progress?.phase === 'validating_proposal') && <WorkbenchChatStatus
+            key={progress?.request_id ?? activeRequestId ?? 'waiting'}
+            title={uiText(assistantPhaseLabels[progress?.phase ?? 'waiting_model'])}>
+            {phaseSteps.length ? <ol>
               {phaseSteps.map(([phase, at], index) => {
                 const next = phaseSteps[index + 1]?.[1]
                 const elapsed = next && (Date.parse(next) - Date.parse(at)) / 1000
@@ -840,8 +835,8 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
                   {typeof elapsed === 'number' && <span> · {elapsed.toFixed(1)} s</span>}
                 </li>
               })}
-            </ol>}
-          </Think>}
+            </ol> : undefined}
+          </WorkbenchChatStatus>}
           {progress && (!!Object.keys(progress.active_tasks ?? {}).length || !!progress.subtasks?.length) && <ThoughtChain items={[
           { key: progress.request_id,
             title: uiText('本轮执行进度'),

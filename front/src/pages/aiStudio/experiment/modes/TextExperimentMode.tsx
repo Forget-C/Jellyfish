@@ -20,6 +20,7 @@ import { useExperimentLeaveStatus } from '../ExperimentLeaveGuard'
 import { ExperimentComposer } from '../components/ExperimentComposer'
 import { ExperimentHistory } from '../components/ExperimentHistory'
 import { ExperimentHistoryRestoreButton } from '../components/ExperimentHistoryRestoreButton'
+import { WorkbenchChatReplyFooter, WorkbenchChatStatus } from '../../../../components/workbench/WorkbenchChatTurn'
 import { ExperimentMessageBubble } from '../components/ExperimentMessageBubble'
 import { ExperimentTaskStatus } from '../components/ExperimentTaskStatus'
 import { ExperimentOptionBar } from '../components/ExperimentOptionBar'
@@ -184,6 +185,8 @@ export function TextExperimentMode({
     else localMessages.splice(index + 1, 0, reply)
   }
 
+  const waitingForReply = liveRun && (!activeRunId || !confirmed.has(activeRunId) && !runs?.[activeRunId]?.text)
+
   const { models, modelsLoading, modelsFailed, loadModels } = useExperimentModels('text', setSoleModel)
 
   const currentPrompt = selectedTemplate
@@ -290,17 +293,19 @@ export function TextExperimentMode({
   }
 
   return render({
-    hasMessages: localMessages.length > 0,
+    hasMessages: localMessages.length > 0 || waitingForReply,
     clearContent: sessionId && localMessages.length && !busy ? handleClearSession : undefined,
     history: (
-      <ExperimentHistory key={sessionId ?? 'draft'} history={historyState} messageCount={localMessages.length || Number(submitting)} emptyDescription={uiText("选择模型并输入提示词，开始一轮文本实验")}>
+      <ExperimentHistory key={sessionId ?? 'draft'} history={historyState} messageCount={localMessages.length || Number(waitingForReply || submitting)} emptyDescription={uiText("选择模型并输入提示词，开始一轮文本实验")}>
         {localMessages.map((item) => (
           <ExperimentMessageBubble
             key={item.id}
-            footer={item.inputSnapshot ? <ExperimentHistoryRestoreButton disabled={busy} onRestore={() => restoreUserMessage(item)} /> : undefined}
+            footer={item.inputSnapshot ? <ExperimentHistoryRestoreButton disabled={busy} onRestore={() => restoreUserMessage(item)} />
+              : item.role === 'assistant' && item.status && item.status !== 'running' && item.content
+                ? <WorkbenchChatReplyFooter text={item.content} /> : undefined}
             identity={item.role === 'user' ? uiText("你") : uiText("模型")}
             status={<>
-              {item.status && <ExperimentTaskStatus status={item.status} progress={item.progress} />}
+              {item.status && item.status !== 'running' && <ExperimentTaskStatus status={item.status} progress={item.progress} />}
               <ExperimentElapsed milliseconds={item.elapsedMs} />
             </>}
             tone={item.role === 'user' ? 'user' : 'assistant'}
@@ -308,7 +313,7 @@ export function TextExperimentMode({
             {item.partial ? <><div>{item.content}</div><p className="experiment-result-note">{item.recoveredFromHistory ? uiText("已恢复部分回复，最终状态待核实") : uiText("流连接中断前收到的部分回复")}</p></> : item.content}{item.error ? <p className="experiment-result-error">{item.error}</p> : null}
           </ExperimentMessageBubble>
         ))}
-        {liveRun && !activeRunId ? <p className="experiment-history-loading" role="status">{uiText("正在发送…")}</p> : null}
+        {waitingForReply && <WorkbenchChatStatus />}
       </ExperimentHistory>
     ),
     composer: (

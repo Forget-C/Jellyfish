@@ -3,6 +3,7 @@ import { PlusOutlined, VideoCameraOutlined } from '@ant-design/icons'
 import { Suggestion } from '@ant-design/x'
 import { Alert, Button, Input, Upload } from 'antd'
 import { ExperimentHistory } from '../components/ExperimentHistory'
+import { WorkbenchChatReplyFooter, WorkbenchChatStatus } from '../../../../components/workbench/WorkbenchChatTurn'
 import { ExperimentMessageBubble } from '../components/ExperimentMessageBubble'
 import { applyReply, bindChatSession, chatClient } from '../../../../services/chatSession'
 import { observeChatRequest, useChatTurnLifecycle, type ChatTurnAdapter } from '../../../../services/chatTurnLifecycle'
@@ -295,7 +296,9 @@ export function LabChatMode({ sessionId, ensureSession, render }: Props) {
   const firstActiveMedia = partialReply && snapshot?.active_turn
     ? mediaByTurn.get(snapshot.active_turn)?.find(task => ['queued', 'running'].includes(task.media_receipt?.status ?? ''))
     : undefined
-  const hasMessages = messages.length > 0 || Boolean(snapshot?.active_turn || question || snapshot?.partial_reply)
+  const waitingForReply = !partialReply && !question && (sending || snapshot?.active_turn) &&
+    !mediaByTurn.get(snapshot?.active_turn ?? '')?.some(task => ['queued', 'running'].includes(task.media_receipt?.status ?? ''))
+  const hasMessages = messages.length > 0 || Boolean(waitingForReply || snapshot?.active_turn || question || snapshot?.partial_reply)
   const feedback = error || upload.uploadError?.message || (lifecycle.error ? failureText(lifecycle.error) : undefined)
   return render({
     hasMessages,
@@ -305,6 +308,8 @@ export function LabChatMode({ sessionId, ensureSession, render }: Props) {
         <ExperimentMessageBubble
           identity={uiText(row.role === 'user' ? '你' : row.role === 'task'
             ? mediaKind(row) === 'video' ? '视频生成' : '图片生成' : '模型')}
+          footer={row.role === 'assistant' && row.content && !row.payload?.tool_error
+            ? <WorkbenchChatReplyFooter text={row.content} /> : undefined}
           status={<ExperimentElapsed milliseconds={turnElapsed(row)} />}
           tone={row.role === 'user' ? 'user' : 'assistant'} result={row.role === 'task'}
           media={row.role === 'task' ? {kind: mediaKind(row), receipt: row.media_receipt ?? undefined, hideElapsed: true} : undefined}>
@@ -312,6 +317,7 @@ export function LabChatMode({ sessionId, ensureSession, render }: Props) {
         </ExperimentMessageBubble>
       </Fragment>)}
       {!firstActiveMedia && partialReply}
+      {waitingForReply && <WorkbenchChatStatus />}
       {question && <ExperimentMessageBubble identity={uiText('模型')} tone="assistant">
         <section aria-label={uiText('选择要修订的产物')}>
           <p>{uiText('选择要修订的产物')}</p>

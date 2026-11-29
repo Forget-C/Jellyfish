@@ -169,6 +169,9 @@ try {
   await page.goto('http://127.0.0.1:4917/lab?session=chat')
   const stop = page.getByRole('button', {name: '停止回复'})
   await stop.waitFor()
+  const waiting = page.getByText('等待模型响应', {exact:true})
+  await waiting.waitFor()
+  assert.equal(await waiting.count(), 1)
   const stopBounds = await stop.boundingBox()
   assert.equal(stopBounds.width, 36)
   assert.equal(stopBounds.height, stopBounds.width)
@@ -177,6 +180,7 @@ try {
   await stop.click()
   const send = page.getByRole('button', {name: '发送', exact: true})
   await send.waitFor()
+  assert.equal(await waiting.isVisible(), false)
   const sendBounds = await send.boundingBox()
   assert.equal(sendBounds.width, stopBounds.width)
   assert.equal(sendBounds.x, stopBounds.x)
@@ -184,6 +188,7 @@ try {
   await composer.fill('/')
   await page.getByText('/imagegen', {exact: true}).click()
   assert.equal((await composer.inputValue()).trim(), '/imagegen')
+  await page.getByText('/videogen', {exact:true}).waitFor({state:'hidden'})
   await composer.fill('/')
   await page.getByText('/videogen', {exact: true}).click()
   assert.equal((await composer.inputValue()).trim(), '/videogen')
@@ -227,6 +232,8 @@ try {
   await page.reload()
   await page.getByText('跨标签页回答已恢复', {exact:true}).waitFor()
   assert.equal(await page.evaluate(() => window.staleLabQuestionShown), false)
+  await page.getByRole('button', {name:'复制正文', exact:true}).waitFor()
+  assert.equal(await page.getByRole('button', {name:'调用详情', exact:true}).count(), 0)
   savedFailure = []
 
   // Leave the session feed pending after admission. The stop snapshot alone must
@@ -340,6 +347,7 @@ try {
   cursor = 20
   await page.reload()
   await page.getByText('断线前与重连后', {exact:true}).waitFor()
+  assert.equal(await waiting.isVisible(), false)
   assert.deepEqual(resumePositions.slice(0, 2), [20, 21])
   assert.equal(resumeSnapshots, 1)
 
