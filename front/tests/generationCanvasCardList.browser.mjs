@@ -70,6 +70,7 @@ try {
     assert.ok(await list.locator('button[draggable]').evaluateAll(buttons => buttons.every(button => button.scrollWidth <= button.clientWidth)), 'menu fits complete option labels')
     for (const text of await list.getByRole('button').allTextContents()) represented.add(text)
   }
+  assert.ok(represented.has('选帧为图片'))
   assert.ok(represented.has('提取音轨'))
   assert.ok(represented.has('提取尾帧'))
   assert.ok(represented.has('提取首帧'))
@@ -132,12 +133,13 @@ try {
   await page.reload()
   await categories.waitFor()
   assert.equal((await (await fetch(storyboardCanvasApi(base, id))).json()).data.document.cards.find(card => card.type === 'content.text').text, '点击添加的正文')
-  for (const [type, name] of [['processor.last_frame', '提取尾帧'], ['processor.first_frame', '提取首帧']]) {
+  for (const [type, name] of [['processor.last_frame', '提取尾帧'], ['processor.first_frame', '提取首帧'], ['processor.pick_frame', '选帧为图片']]) {
     await categories.getByRole('button', { name: '媒体处理', exact: true }).click()
     await list.getByRole('button', { name, exact: true }).click()
-    await page.locator('.wb-details:visible').getByText('等待连接视频', { exact: true }).waitFor()
+    const waiting = type === 'processor.pick_frame' ? '等待源视频' : '等待连接视频'
+    await page.locator('.wb-details:visible').getByText(waiting, { exact: true }).waitFor()
     await page.getByRole('button', { name: '关闭详情', exact: true }).click()
-    await page.locator(`[data-card-id][data-card-type="${type}"]`).getByText('等待连接视频', { exact: true }).waitFor()
+    await page.locator(`[data-card-id][data-card-type="${type}"]`).getByText(waiting, { exact: true }).waitFor()
   }
   await page.setViewportSize({ width: 390, height: 844 })
   await categories.getByRole('button', { name: '基础卡', exact: true }).click()

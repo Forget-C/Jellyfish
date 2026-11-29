@@ -297,7 +297,7 @@ async def set_control(body: dict = Body(...)):
 
 @asynccontextmanager
 async def lifespan(_app):
-    worker_module.ChatOpenAI = ControlledModel
+    worker_module.build_langchain_chat = ControlledModel
     from app.services.generation_canvas import stream
     original_stream = stream.stream_events
     async def controlled_stream(*args, **kwargs):

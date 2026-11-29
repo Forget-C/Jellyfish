@@ -139,22 +139,29 @@ try {
   await history.getByRole('button', { name: '另存为视频内容卡', exact: true }).click()
   await history.getByText('已另存为独立内容卡，保留原运行来源', { exact: true }).waitFor()
   await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
-  await history.getByRole('button', { name: '选帧为图片', exact: true }).click()
-  const picker = page.getByRole('dialog', { name: '选帧为图片', exact: true })
-  const slider = picker.getByRole('slider', { name: '视频时间位置' })
-  await slider.waitFor()
-  await page.waitForFunction(() => !document.querySelector('[aria-label="视频时间位置"]')?.disabled)
-  await slider.fill('800')
-  await picker.getByRole('button', { name: '保存为图片' }).click()
-  await picker.waitFor({ state: 'hidden' })
-  const result = (await (await fetch(storyboardCanvasApi(base, canvas.id))).json()).data.document
-  assert.equal(result.cards.filter(card => card.type === 'content.video' && card.origin?.run_id === run.run_id).length, 1)
-  const frame = result.cards.find(card => card.frame_origin?.result?.run_id === run.run_id)
-  const historyNode = (await (await fetch(storyboardCanvasApi(base, canvas.id, `/runtime`))).json()).data.runs
+  assert.equal(await history.getByRole('button', { name: '选帧为图片', exact: true }).count(), 0)
+  const url = storyboardCanvasApi(base, canvas.id)
+  const current = (await (await fetch(url)).json()).data
+  const result = current.document
+  const fixedVideo = result.cards.find(card => card.type === 'content.video' && card.origin?.run_id === run.run_id)
+  assert.ok(fixedVideo)
+  const original = (await (await fetch(storyboardCanvasApi(base, canvas.id, '/runtime'))).json()).data.runs
     .find(item => item.id === run.run_id).nodes[0]
-  assert.equal(frame.frame_origin.result_set_id, historyNode.result_set_id)
-  assert.equal(frame.frame_origin.source_file_id, historyNode.outputs[0].file_id)
-  assert.equal(frame.frame_origin.at_ms, 800)
+  assert.equal(fixedVideo.file_id, original.outputs[0].file_id)
+  result.cards.push({ id: 'pick-saved', type: 'processor.pick_frame' })
+  result.edges.push({ id: 'from-saved', source_card: fixedVideo.id, source_port: 'video', target_card: 'pick-saved', target_port: 'video' })
+  result.input_order['pick-saved'] = { video: ['from-saved'] }
+  const connected = await fetch(url, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ expected_revision: current.revision, request_id: 'connect-saved', document: result }) })
+  assert.ok(connected.ok, await connected.clone().text())
+  await page.reload()
+  await page.getByRole('button', { name: '适应全部', exact: true }).click()
+  await page.locator('[data-card-id="pick-saved"]').getByRole('button', { name: '选择画面', exact: true }).click()
+  const picker = page.getByRole('dialog', { name: '选帧为图片', exact: true })
+  await page.waitForFunction(() => document.querySelector('[aria-label="视频时间位置"]')?.disabled === false)
+  await picker.getByRole('slider').fill('800')
+  await picker.getByRole('button', { name: '使用此帧', exact: true }).click()
+  await page.locator('[data-card-id="pick-saved"]').getByText('已选 0.800 秒', { exact: true }).waitFor()
 
   await page.reload()
   await page.locator('[data-card-id="m"]').press('Enter')

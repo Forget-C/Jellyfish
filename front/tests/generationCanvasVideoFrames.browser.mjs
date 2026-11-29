@@ -56,18 +56,19 @@ try {
   await page.goto(`http://127.0.0.1:4679${storyboardCanvasPath(canvas)}`)
   const source = page.locator('[data-card-id="clip"]')
   await source.getByRole('button', { name: '卡片操作' }).click()
-  await source.getByRole('button', { name: '选帧为图片' }).click()
-  const picker = page.getByRole('dialog', { name: '选帧为图片' })
-  const slider = picker.getByRole('slider', { name: '视频时间位置' })
-  await slider.waitFor()
-  await page.waitForFunction(() => !document.querySelector('[aria-label="视频时间位置"]')?.disabled)
-  await slider.fill('1300')
-  assert.deepEqual((await read()).document.cards.map(card => card.id).sort(),
-    ['clip', canvas.document.fixed_source.card_id].sort(), 'preview does not create a card')
-  await picker.getByRole('button', { name: '保存为图片' }).click()
-  await picker.waitFor({ state: 'hidden' })
+  assert.equal(await source.getByRole('button', { name: '选帧为图片', exact: true }).count(), 0)
+  // Preserve a previously saved independent frame, including its original provenance.
+  const oldFrame = await fetch(storyboardCanvasApi(base, canvas.id, '/video-frames'), { method: 'POST',
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ request_id: 'old-frame',
+      source_card_id: 'clip', source_file_id: fileId, at_ms: 1300 }) })
+  assert.ok(oldFrame.ok, await oldFrame.clone().text())
+  const frame = (await oldFrame.json()).data
+  const prior = await read()
+  const persist = await fetch(url, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+    request_id: 'existing-still', expected_revision: prior.revision,
+    document: { ...prior.document, cards: [...prior.document.cards, frame] } }) })
+  assert.ok(persist.ok, await persist.clone().text())
   const state = await read()
-  const frame = state.document.cards.find(card => card.type === 'content.image')
   assert.equal(frame.frame_origin.at_ms, 1300)
   assert.equal(frame.frame_origin.source_file_id, fileId)
   const response = await fetch(`${api}/api/v1/studio/files/${frame.file_id}/download`)
@@ -112,7 +113,75 @@ try {
   assert.ok(kept.ok)
   assert.ok((await kept.arrayBuffer()).byteLength > 0)
   assert.equal((await deleteFile(frame.file_id)).status, 409, 'deleting the original video never releases the still')
-  console.log('Frame pixels, persisted provenance, missing-input validation and independent file protection verified')
+  const nextCanvas = await createStoryboardCanvas(base, '手动选帧')
+  const nextUrl = storyboardCanvasApi(base, nextCanvas.id)
+  const uploadClip = async (path, name) => {
+    form.set('file', new Blob([await readFile(path)], { type: 'video/mp4' }), name)
+    const response = await fetch(files + '/upload', { method: 'POST', body: form })
+    assert.ok(response.ok, await response.clone().text())
+    return (await response.json()).data.id
+  }
+  const frameSource = { canvas_id: nextCanvas.id, card_id: 'manual', port_id: 'image', position: 0 }
+  const manualDoc = withFixedSource(nextCanvas, { ...nextCanvas.document, cards: [
+    { id: 'video', type: 'content.video', file_id: await uploadClip(video, 'manual.mp4') },
+    { id: 'manual', type: 'processor.pick_frame' },
+    { id: 'next', type: 'model.video', input_bindings: [{ id: 'first', source: frameSource, input_port: 'first_frame' }] }],
+    edges: [{ id: 'from', source_card: 'video', source_port: 'video', target_card: 'manual', target_port: 'video' },
+      { id: 'use', source_card: 'manual', source_port: 'image', target_card: 'next', target_port: 'first_frame' }],
+    input_order: { manual: { video: ['from'] }, next: { first_frame: ['use'] } } })
+  const saveManual = async (revision, document) => {
+    const response = await fetch(nextUrl, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expected_revision: revision, document, request_id: randomUUID() }) })
+    assert.ok(response.ok, await response.clone().text())
+  }
+  const readOutput = async () => (await (await fetch(storyboardCanvasApi(base, nextCanvas.id,
+    '/cards/next/outputs'))).json()).data.candidates[0]
+  await saveManual(0, manualDoc)
+  await page.goto(`http://127.0.0.1:4679${storyboardCanvasPath(nextCanvas)}`)
+  const manual = page.locator('[data-card-id="manual"]')
+  const picker = page.getByRole('dialog', { name: '选帧为图片', exact: true })
+  const choose = async (action, atMs) => {
+    await manual.getByRole('button', { name: action, exact: true }).click()
+    const slider = picker.getByRole('slider', { name: '视频时间位置' })
+    await page.waitForFunction(() => document.querySelector('[aria-label="视频时间位置"]')?.disabled === false)
+    await slider.fill(String(atMs))
+  }
+  await choose('选择画面', 1300)
+  assert.equal((await readOutput()).available, false)
+  await picker.getByRole('button', { name: '使用此帧', exact: true }).click()
+  await manual.getByText('已选 1.300 秒', { exact: true }).waitFor()
+  const first = await readOutput()
+  assert.deepEqual(first.source, frameSource)
+  assert.ok(first.available)
+  const pixel = async fileId => {
+    const downloaded = await fetch(`${files}/${fileId}/download`)
+    assert.ok(downloaded.ok)
+    const decoded = spawnSync('ffmpeg', ['-v', 'error', '-i', 'pipe:0', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1'],
+      { input: Buffer.from(await downloaded.arrayBuffer()) })
+    assert.equal(decoded.status, 0)
+    return [...decoded.stdout.subarray(0, 3)]
+  }
+  assert.ok((await pixel(first.file_id))[2] > 240)
+  await choose('重新选帧', 200)
+  await picker.getByRole('button', { name: '取消', exact: true }).click()
+  assert.equal((await readOutput()).file_id, first.file_id)
+  const replacement = join(output, 'green.mp4')
+  assert.equal(spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=lime:s=32x24:r=10:d=2',
+    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', replacement]).status, 0)
+  const current = (await (await fetch(nextUrl)).json()).data
+  current.document.cards.find(card => card.id === 'video').file_id = await uploadClip(replacement, 'green.mp4')
+  await saveManual(current.revision, current.document)
+  await page.reload()
+  await manual.getByText('源视频已更新，可重新选帧', { exact: true }).waitFor()
+  assert.equal((await readOutput()).file_id, first.file_id)
+  await choose('重新选帧', 1300)
+  await picker.getByRole('button', { name: '使用此帧', exact: true }).click()
+  await picker.waitFor({ state: 'hidden' })
+  const second = await readOutput()
+  assert.deepEqual(second.source, frameSource)
+  assert.notEqual(second.file_id, first.file_id)
+  assert.ok((await pixel(second.file_id))[1] > 240)
+  console.log('Confirmed manual frame pixels, cancellation, source updates and independent legacy stills')
 } finally {
   await cleanup()
 }
