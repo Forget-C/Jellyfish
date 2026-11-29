@@ -1,6 +1,7 @@
 """Plain-text field operations used by canvas edit previews."""
 
 from dataclasses import dataclass
+import re
 
 from app.core.contracts.generation_canvas import DesignField
 from app.schemas.canvas_edit_intents import (
@@ -77,13 +78,14 @@ def normalize_text(target: CanvasEditTarget, text: str) -> str:
     if isinstance(target, ReferenceNameEdit) and len(text) > 255:
         raise diagnostic('INVALID_EDIT_VALUE', 'Reference names must be at most 255 characters', {})
     if isinstance(target, VideoDurationEdit):
+        equivalent = re.fullmatch(r'([+-]?\d+)\.0+', text.strip())
         try:
-            seconds = int(text)
+            seconds = int(equivalent.group(1) if equivalent else text)
             if seconds > 0:
                 return str(seconds)
         except ValueError:
             pass
-        raise diagnostic('INVALID_EDIT_VALUE', 'Enter the duration as a positive number of seconds', {})
+        raise diagnostic('INVALID_EDIT_VALUE', '视频时长须为正整数秒。', {})
     return text
 
 

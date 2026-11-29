@@ -2,11 +2,14 @@
 
 import json
 from collections.abc import Awaitable, Callable
+from typing import Annotated
 
 from fastapi import HTTPException
 from langchain_core.tools import StructuredTool, ToolException
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, StrictBool, ValidationError, model_validator
+from langchain_core.utils.json_schema import dereference_refs
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, StrictBool, ValidationError, WithJsonSchema, model_validator
 
+from app.schemas.canvas_assistant_edit import ProposedCanvasBatchGroup
 from app.schemas.generation_canvas import CanvasCompiledInput
 from app.services.approval import ApprovalAccess, ApprovalError, ApprovalRequestView, ApprovalService, Key
 from app.services.generation_canvas.approval_tools import (
@@ -44,8 +47,23 @@ class _ReadCanvas(_ToolArguments):
     limit: int = Field(default=20, ge=1, le=20)
 
 
+def _inline_tool_schema(value: JsonValue) -> JsonValue:
+    # Each inlined variant retains its literal kind. The discriminator points at removed definitions.
+    if isinstance(value, dict):
+        return {key: _inline_tool_schema(child) for key, child in value.items() if key not in ('$defs', 'discriminator')}
+    if isinstance(value, list):
+        return [_inline_tool_schema(child) for child in value]
+    return value
+
+
+# Advertise the canonical group contract while preserving raw groups for independent diagnostics.
+_preview_group_schema = _inline_tool_schema(dereference_refs(ProposedCanvasBatchGroup.model_json_schema(), skip_keys=('$defs',)))
+assert isinstance(_preview_group_schema, dict)
+_PreviewGroup = Annotated[JsonValue, WithJsonSchema(_preview_group_schema)]
+
+
 class _PreviewCanvas(_ToolArguments):
-    groups: list[JsonValue]
+    groups: list[_PreviewGroup]
 
 
 class _InspectCanvasInputs(_ToolArguments):
