@@ -69,6 +69,7 @@ from app.services.generation_canvas.approval_upgrade import APPROVAL_PROTOCOL_VE
 from app.services.generation_canvas.assistant_versioned_approval import (
     can_submit_canvas_edit, canvas_operator_access, issue_canvas_edit_approval, withdraw_canvas_edit,
 )
+from app.services.generation_canvas.assistant_preview_budget import PREVIEW_ATTEMPT_LIMIT
 from app.services.generation_canvas.assistant_preview_submission import claim_preview, retain_preview
 from app.services.generation_canvas.model_adapter import CanvasModelAdapter, CanvasModelApprovalScope, INVALID_COMMAND, PREVIEW_TOOL, public_canvas_reply
 from app.services.generation_canvas.planning_tools import CanvasPlanningPreview, CanvasPlanningTools
@@ -105,6 +106,7 @@ CANVAS_ASSISTANT_PROMPT = ('你是 Jellyfish 的画布助手。使用用户的�
 TEXT_PROPOSAL_PROMPT = (
     '需要展示具体画布预演时可返回 JSON 对象，不使用 Markdown 围栏，字段为 reply 和 groups。'
     '只要方案时也可返回候选预演，不能自行送审。'
+    f'同一未解决问题最多预演 {PREVIEW_ATTEMPT_LIMIT} 次，按回执余额决定是否修正，或用正文交付已有成果。'
     '只读工具也用 JSON：canvas_read 传 offset、limit，input_check 传 card_id（可选 group_id、preview_id），'
     'approval_query 传 request_id。每次只能选择一个工具；收到内部读数后用正文回答。'
     'groups 是数组，每组有 title 与 changes。change.kind 为 edit_field 时，change.change 包含 card_id、'
@@ -1351,32 +1353,57 @@ class CanvasAssistant:
                         logger.info('Canvas assistant tool observation synthesis ended: %s', type(error).__name__)
             if parsed.preview is not None:
                 _use_validated_preview(edit_draft, parsed.preview)
+                if checkpoint:
+                    await checkpoint.save_canvas_preview(parsed.preview)
+                if on_reply and reply and reply != INVALID_COMMAND:
+                    await on_reply(reply)
             elif reply.endswith(INVALID_COMMAND):
                 edit_draft.proposal_issues = [CanvasAssistantProposalIssue(message=INVALID_COMMAND)]
-            remaining = budget.remaining_seconds
-            if not edit_draft.proposal and edit_draft.proposal_issues and remaining > 0:
-                feedback = json.dumps([issue.model_dump(mode='json') for issue in edit_draft.proposal_issues], ensure_ascii=False)
-                correction = HumanMessage(content=PROPOSAL_RETRY_GUIDANCE + '\n工具回执：' + feedback)
+            for _ in range(PREVIEW_ATTEMPT_LIMIT - 1):
+                remaining = budget.remaining_seconds
+                attempts = parsed.preview.preview_attempts if parsed.preview else ()
+                if (edit_draft.proposal or not edit_draft.proposal_issues or remaining <= 0
+                        or (attempts and not any(entry['remaining'] for entry in attempts))):
+                    break
+                feedback = json.dumps({
+                    'issues': [issue.model_dump(mode='json') for issue in edit_draft.proposal_issues],
+                    'preview_attempts': attempts,
+                }, ensure_ascii=False)
+                correction = HumanMessage(content=(
+                    '上一份提案未通过校验。你可按剩余额度修正需要处理的组，或直接用正文说明已有成果。'
+                    '\n工具回执：' + feedback
+                ))
                 try:
                     if on_phase:
                         await on_phase('waiting_model')
                     async with asyncio.timeout(min(remaining, 15)):
                         repair = build_chat_agent(client, tools=[], middleware=[middleware[0]],
                                                   system_prompt=system_prompt, budget=budget)
-                        fixed = await invoke_with_reply(repair, {'messages': [*messages, correction]},
-                                                        None, on_reply, on_phase=on_phase)
-                    candidate = reply_envelope(fixed['messages'][-1].text.strip())
-                    if candidate.startswith('{'):
-                        if on_phase:
-                            await on_phase('validating_proposal')
-                        parsed = await model_adapter.text_reply(fixed['messages'][-1].text.strip())
-                        if parsed.preview is not None:
-                            _use_validated_preview(edit_draft, parsed.preview)
-                        reply = parsed.reply or reply
-                    elif candidate:
-                        reply = candidate
+                        fixed = await invoke_with_reply(
+                            repair, {'messages': [*messages, correction]}, None,
+                            (lambda text, retained=reply: on_reply('\n\n'.join(dict.fromkeys(filter(None, (retained, text))))))
+                            if on_reply else None, on_phase=on_phase,
+                        )
+                    raw_candidate = fixed['messages'][-1].text.strip()
+                    candidate = reply_envelope(raw_candidate)
+                    if not candidate.startswith('{'):
+                        reply = '\n\n'.join(dict.fromkeys(filter(None, (reply, candidate))))
+                        break
+                    if on_phase:
+                        await on_phase('validating_proposal')
+                    parsed = await model_adapter.text_reply(raw_candidate)
+                    if parsed.reply and parsed.reply != INVALID_COMMAND:
+                        reply = '\n\n'.join(dict.fromkeys(filter(None, (reply, parsed.reply))))
+                        if on_reply:
+                            await on_reply(reply)
+                    if parsed.preview is None:
+                        break
+                    _use_validated_preview(edit_draft, parsed.preview)
+                    if checkpoint:
+                        await checkpoint.save_canvas_preview(parsed.preview)
                 except Exception as error:
                     logger.info('Canvas assistant repair ended: %s', type(error).__name__)
+                    break
         if prefix and not reply.startswith(prefix):
             reply = '\n\n'.join(filter(None, [prefix, reply]))
         if edit_draft and edit_draft.proposal_issues:
