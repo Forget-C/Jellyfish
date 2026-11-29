@@ -37,6 +37,7 @@ const replyGates = new Map()
 const multipleToolRequest = '核对连续与并行画布读取'
 const parallelToolId = 'parallel-' + 'long-call-'.repeat(15)
 const longToken = 'abcdefghijklmnop'.repeat(14)
+const designDelivery = '先用空镜交代环境，再以近景跟随人物。'
 const layoutMarkdown = [
   '| 镜头 | 景别 | 动作 | 参考 |',
   '| --- | --- | --- | --- |',
@@ -147,7 +148,8 @@ const provider = createHttpServer(async (request, response) => {
   }
   if (streamedRegression) {
     assert.ok(stream)
-    const proposal = reading.endsWith('提案')
+    const delivery = reading.endsWith('预演交付')
+    const proposal = delivery || reading.endsWith('提案')
     const previewId = 'stream-preview'
     if (proposal && messages.some(message => message.role === 'tool' && message.tool_call_id === previewId)) {
       replyJson({
@@ -162,7 +164,7 @@ const provider = createHttpServer(async (request, response) => {
     }] }) + '\n\n')
     if (proposal) {
       assert.ok(tools.some(tool => tool.function.name === 'preview_canvas_changes'))
-      chunk({ role: 'assistant', tool_calls: [{
+      chunk({ role: 'assistant', ...(delivery ? { content: designDelivery } : {}), tool_calls: [{
         index: 0, id: previewId, type: 'function', function: { name: 'preview_canvas_changes', arguments: '{"groups":[' },
       }] })
     } else {
@@ -170,9 +172,17 @@ const provider = createHttpServer(async (request, response) => {
     }
     await new Promise(resolve => replyGates.set(reading, resolve))
     if (proposal) {
-      chunk({ tool_calls: [{ index: 0, function: {
-        arguments: '{"title":"镜头","changes":[{"kind":"add_card","reference":"shot","card":{"kind":"add_text_card","text":"定稿镜头"}}]}]}',
-      } }] }, 'tool_calls')
+      const groups = [{
+        title: '镜头', changes: [{ kind: 'add_card', reference: 'shot', card: { kind: 'add_text_card', text: '定稿镜头' } }],
+      }]
+      if (delivery) {
+        const invalid = { title: '目标不存在', changes: [{ kind: 'edit_field', change: {
+          card_id: 'missing', target: { kind: 'card_text' }, text: '不能写入',
+        } }] }
+        if (reading.includes('全部')) groups.splice(0, 1, invalid)
+        else groups.push(invalid)
+      }
+      chunk({ tool_calls: [{ index: 0, function: { arguments: JSON.stringify(groups).slice(1) + '}' } }] }, 'tool_calls')
     } else {
       chunk({ content: layoutMarkdown }, 'stop')
     }
@@ -650,6 +660,31 @@ try {
     const saved = (await readCanvasChat(canvas.id)).turns.find(turn => turn.request_id === body.request_id)
     assert.deepEqual(saved.tool_calls, recovered)
     console.log('Verified consecutive and parallel calls, active recovery, and open historical details.')
+  } else if (process.env.CANVAS_ASSISTANT_DESIGN_ONLY) {
+    for (const [canvas, outcome] of [[free, '全部'], [scene, '部分']]) {
+      await page.goto(base + (canvas.project_id ? storyboardCanvasPath(canvas) : '/canvases/' + canvas.id))
+      await open()
+      const text = '流式回归' + outcome + '预演交付'
+      await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill(text)
+      await panel.getByRole('button', { name: '发送消息' }).click()
+      const design = panel.getByText(designDelivery, { exact: true })
+      try {
+        await design.waitFor()
+        assert.ok(replyGates.has(text), 'design is visible while preview arguments are still streaming')
+        assert.equal(await panel.getByRole('region', { name: '修改建议' }).count(), 0)
+      } finally {
+        replyGates.get(text)?.()
+      }
+      await panel.getByText('待修正的画布操作', { exact: true }).waitFor()
+      await page.reload()
+      await open()
+      await design.waitFor()
+      await panel.getByText('待修正的画布操作', { exact: true }).waitFor()
+      const proposal = panel.getByRole('region', { name: '修改建议' })
+      if (outcome === '部分') await proposal.getByText('定稿镜头', { exact: true }).waitFor()
+      else assert.equal(await proposal.count(), 0)
+    }
+    console.log('Verified design retention and partial approval on both canvas kinds.')
   } else if (process.env.CANVAS_ASSISTANT_TOOL_DETAILS_ONLY) {
     for (const canvas of [free, scene]) {
       const path = base + (canvas.project_id ? storyboardCanvasPath(canvas) : '/canvases/' + canvas.id)
