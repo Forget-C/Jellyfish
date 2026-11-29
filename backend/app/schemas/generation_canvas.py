@@ -312,6 +312,13 @@ class FirstFrameCard(CardDefinition):
     output_ports: ClassVar[tuple[str, ...]] = ('image',)
 
 
+class AudioTrackCard(CardDefinition):
+    """从一个视频来源持续提取第一条音轨。"""
+    type: Literal['processor.audio_track'] = 'processor.audio_track'
+    input_ports: ClassVar[tuple[str, ...]] = ('video',)
+    output_ports: ClassVar[tuple[str, ...]] = ('audio',)
+
+
 class LastFrameCard(CardDefinition):
     """从一个视频来源持续提取最后展示的画面。"""
     type: Literal['processor.last_frame'] = 'processor.last_frame'
@@ -582,12 +589,17 @@ class EnvironmentActivityCard(SpatialDirectionCard):
     reason: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
     input_ports: ClassVar[tuple[str, ...]] = ('text', 'image', 'video', 'anchor')
 
+class ProcessingAudioExample(DesignMediaExample):
+    """随处理卡的稳定音轨出口更新，具体文件在读取候选时解析。"""
+    file_id: None = Field(default=None, exclude_if=lambda value: value is None)
+
+
 class SoundDirectionCard(CardDefinition):
-    """声音设计仅关联直接对象与固定素材，不新增模型音频输入。"""
+    """声音设计引用直接对象、固定素材或处理音轨。"""
     scope: DesignScope = Field(default_factory=DesignScope)
     source_locator: str = ''
     input_bindings: list[InputBinding] = Field(default_factory=list)
-    examples: list[DesignMediaExample] = Field(default_factory=list)
+    examples: list[DesignMediaExample | ProcessingAudioExample] = Field(default_factory=list)
     output_ports: ClassVar[tuple[str, ...]] = ('text',)
 
 
@@ -923,6 +935,7 @@ CanvasCard = (
     | PropDescriptionCard
     | CostumeDescriptionCard
     | PlaceDescriptionCard
+    | AudioTrackCard
     | FirstFrameCard
     | LastFrameCard
     | ImageContentCard
@@ -1039,6 +1052,7 @@ class CanvasResolvedOutput(BaseModel):
     text: str | None = None
     file_id: str | None = None
     token: str = ''
+    audio_track_count: int | None = Field(default=None, ge=1, exclude_if=lambda value: value is None)
     processing_status: Literal['waiting', 'processing', 'ready', 'failed'] | None = Field(default=None, exclude_if=lambda value: value is None)
     processing_task_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     processing_error: str | None = Field(default=None, exclude_if=lambda value: value is None)

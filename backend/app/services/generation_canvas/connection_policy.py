@@ -5,7 +5,7 @@ from app.core.contracts.canvas_catalog import CanvasConnectionPolicy
 
 
 SINGLE_SOURCE_PORTS = {
-    'processor.first_frame': ('video',), 'processor.last_frame': ('video',),
+    'processor.audio_track': ('video',), 'processor.first_frame': ('video',), 'processor.last_frame': ('video',),
     'situation': ('participant', 'beat', 'shot'), 'performance': ('participant', 'beat', 'shot'),
     'anchor': ('space', 'participant', 'area_anchor', 'change_event', 'trigger_event'),
     'blocking': ('space', 'participant', 'area_anchor', 'change_event', 'trigger_event'),
