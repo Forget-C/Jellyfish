@@ -4,15 +4,18 @@ import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
 import { useUiText } from '../../../uiText'
 import { useGraphRules } from './CanvasCatalogContext'
 import { pendingOutputLabel } from './associationSources'
+import { SaveVideoFrameDialog, type FramePickerSource } from './SaveVideoFrameDialog'
 import { MediaPreview } from './MediaContentEditor'
 import type { CardRendererProps } from './rendererRegistry'
 
-export function MediaProcessorPreview({ card, document, modelOutputs, disabled }: Pick<CardRendererProps, 'card' | 'document' | 'modelOutputs' | 'disabled'>) {
+export function MediaProcessorPreview({ card, document, modelOutputs, disabled, documentPending }: Pick<CardRendererProps, 'card' | 'document' | 'modelOutputs' | 'disabled' | 'documentPending'>) {
   const uiText = useUiText()
   const { cardTitles } = useGraphRules()
   const edge = document.edges?.find(item => item.target_card === card.id && item.target_port === 'video')
   const source = document.cards?.find(item => item.id === edge?.source_card)
   const output = modelOutputs?.[card.id]?.[0]
+  const selection = output?.frame_selection
+  const [picker, setPicker] = useState<FramePickerSource>()
   const [retrying, setRetrying] = useState(false)
   const [failedRetry, setFailedRetry] = useState<string>()
   const retry = async () => {
@@ -27,9 +30,20 @@ export function MediaProcessorPreview({ card, document, modelOutputs, disabled }
     finally { setRetrying(false) }
   }
   return <div className="generation-processor-preview">
-    <p>{source ? document.display_titles?.[`card:${source.id}`] || cardTitles[source.type || ''] : uiText("等待连接视频")}
+    <p>{source ? document.display_titles?.[`card:${source.id}`] || cardTitles[source.type || ''] : card.type === 'processor.pick_frame' ? uiText("等待源视频") : uiText("等待连接视频")}
       {edge?.result_scope && ' · ' + uiText("结果 {{position}}", { position: edge.result_scope.positions[0] + 1 })}</p>
     {output?.available && output.file_id ? <MediaPreview fileId={output.file_id} type={output.modality} /> : source && <p>{output ? pendingOutputLabel(output) : uiText("等待处理结果")}</p>}
+    {card.type === 'processor.pick_frame' && <>
+      {typeof selection?.at_ms === 'number' && <p>{uiText("已选 {{seconds}} 秒", { seconds: (selection.at_ms / 1000).toFixed(3) })}</p>}
+      {selection?.source_changed && <p>{uiText("源视频已更新，可重新选帧")}</p>}
+      <WorkbenchButton size="small" disabled={disabled || documentPending || !selection?.source_file_id || !selection.source_version}
+        onClick={() => { if (selection?.source_file_id && selection.source_version) setPicker({
+          fileId: selection.source_file_id, version: selection.source_version, selectionId: selection.selection_id ?? null }) }}>
+        {selection?.selection_id ? uiText("重新选帧") : uiText("选择画面")}
+      </WorkbenchButton>
+      {picker && <SaveVideoFrameDialog source={picker} projectId={document.project_id || ''} canvasId={document.id}
+        cardId={card.id} disabled={disabled || documentPending} onClose={() => setPicker(undefined)} />}
+    </>}
     {!!output?.audio_track_count && output.audio_track_count > 1 && <p>{uiText("共 {{count}} 条音轨，已提取第一条", { count: output.audio_track_count })}</p>}
     {output?.processing_status === 'failed' && output.processing_task_id && <div>
       <WorkbenchButton size="small" disabled={disabled || retrying} onClick={() => void retry()}>{uiText("重试处理")}</WorkbenchButton>

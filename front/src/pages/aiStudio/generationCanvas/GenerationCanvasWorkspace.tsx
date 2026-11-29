@@ -15,7 +15,6 @@ import { RunPreview } from './RunPreview'
 import { RunHistory } from './RunHistory'
 import { readAssistantHighlight, storeAssistantHighlight, type AssistantHighlight } from './assistantHighlight'
 import { CanvasAssistant } from './CanvasAssistant'
-import { SaveVideoFrameDialog, type VideoFrameSource } from './SaveVideoFrameDialog'
 import { CanvasAppearancePicker } from '../../../components/workbench/CanvasAppearancePicker'
 import { WorkbenchTheme } from '../../../components/workbench/WorkbenchTheme'
 import { WorkbenchButton as Button } from '../../../components/workbench/WorkbenchButton'
@@ -173,16 +172,7 @@ export function GenerationCanvasWorkspace({
   const persistedHighlight = useMemo(() => readAssistantHighlight(scope), [scope])
   const assistantHighlight = assistantMarks?.scope === scope ? assistantMarks.value : persistedHighlight
 
-  const [frameSelection, setFrameSelection] = useState<{ scope: string; source: VideoFrameSource }>()
   const frameDisabled = !ownership.editable || !!editor.recovery || editor.conflict || editor.initialApplying
-  const selectVideoFrame = (source: VideoFrameSource) => setFrameSelection({ scope, source })
-  const saveSelectedFrame = async (card: ImageContentCard) => {
-    if (latestScope.current !== scope || !ownership.canEdit()) return false
-    change(previous => ({ ...previous, cards: previous.cards?.some(item => item.id === card.id)
-      ? previous.cards : [...(previous.cards || []), card] }))
-    return save()
-  }
-
   const retainedCopies = useRef(new Map<string, TextContentCard | ImageContentCard | VideoContentCard>())
 
   const saveOutput = async (node: { id: string; run_id: string }, position: number) => {
@@ -262,7 +252,7 @@ export function GenerationCanvasWorkspace({
           editable: management.editable && !editor.recovery && !editor.conflict && !editor.initialApplying })}
         {document && <RunHistory onClose={() => { setAssistantHistoryTarget(undefined); onCloseRunHistory?.() }}
           key={document.id} runs={runtime.snapshot.runs} targetRun={assistantRun ?? targetRun} targetNode={assistantRun ? undefined : targetNode}
-          disabled={!ownership.editable || !!editor.recovery || editor.conflict} onSave={saveOutput} onSelectVideoFrame={selectVideoFrame} onCancel={runtime.cancel} cancelling={runtime.cancelling} />}
+          disabled={!ownership.editable || !!editor.recovery || editor.conflict} onSave={saveOutput} onCancel={runtime.cancel} cancelling={runtime.cancelling} />}
         <CanvasAppearancePicker compact />
         <TaskCenter workbench />
         <CanvasToolbarMenu label={uiText("更多操作")} icon={<MoreOutlined />} compact={!!renderCanvasManagement}>
@@ -292,8 +282,6 @@ export function GenerationCanvasWorkspace({
       }} open={previewOpen && !!runtime.preview && !editor.recovery && !editor.conflict} onCancel={() => setPreviewOpen(false)} footer={null}>
         {runtime.preview && <RunPreview canvas={document || undefined} catalog={catalog.current} preview={runtime.preview} submitting={runtime.submitting} disabled={!ownership.editable || !!runtime.pending || runtime.busyCards.has(runtime.preview.card_id)} onSubmit={() => void runtime.submit()} onLocate={target => { pendingInspect.current = { cardId: String(target.card_id || runtime.preview!.card_id), diagnostic: target, serial: Date.now() }; setPreviewOpen(false) }} />}
       </WorkbenchModal>
-    {canvasId && frameSelection?.scope === scope && <SaveVideoFrameDialog key={scope} projectId={projectId} canvasId={canvasId}
-      source={frameSelection.source} disabled={frameDisabled} onSave={saveSelectedFrame} onClose={() => setFrameSelection(undefined)} />}
     {!!promptEditors.size && <Alert type="info" message={uiText("提示词正在编辑，请保存修改或取消编辑后再离开、预检或生成。")} />}
     {!document || !current ? <Empty className="generation-empty" description={uiText("创建或选择一张画布")} /> : <div className="generation-stage">
       <PromptEditingContext.Provider value={reportPromptEditing}><PromptDraftContext.Provider value={reportPromptDraft}><PromptEditingActiveContext.Provider value={!!promptEditors.size}><GenerationCanvasGraph assistantLayout={assistantLayout}
@@ -302,7 +290,7 @@ export function GenerationCanvasWorkspace({
         <WorkbenchIconButton label={uiText("撤销操作")} variant="quiet" icon={<UndoOutlined />} disabled={!!promptEditors.size || !ownership.editable || !!editor.recovery || !editor.canUndo} onClick={() => { if (!promptEditors.size && editor.undo() === 'document') runtime.invalidate() }} />
         <WorkbenchIconButton label={uiText("重做操作")} variant="quiet" icon={<RedoOutlined />} disabled={!!promptEditors.size || !ownership.editable || !!editor.recovery || !editor.canRedo} onClick={() => { if (!promptEditors.size && editor.redo() === 'document') runtime.invalidate() }} />
       </div>} primaryHost={primaryHost} savedDocument={current.document} savedRevision={current.revision} key={document.id} document={document} onChange={change} inspectTarget={inspectTarget} diagnostics={[...(runtime.preview?.diagnostics || []), ...(editor.saveDiagnostic ? [editor.saveDiagnostic] : [])]} editingStatus={editor.error || (editor.conflict ? '修订冲突，请关闭详情处理' : saving ? '正在保存修改' : dirty ? '修改尚未保存' : undefined)} readonly={!ownership.editable || !!editor.recovery || editor.initialApplying}
-        renderModelCardAction={renderModelCardAction} modelCardSources={modelCardSources} onSelectVideoFrame={frameDisabled ? undefined : selectVideoFrame}
+        renderModelCardAction={renderModelCardAction} modelCardSources={modelCardSources}
         renderModelCardMenu={renderModelCardMenu && (context => renderModelCardMenu({ ...context, disabled: context.disabled || frameDisabled,
           prepare: editor.prepareCommittedEdit,
           commit: async (revision, requestId, transform) => {

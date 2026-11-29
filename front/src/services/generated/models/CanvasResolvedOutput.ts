@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { BasisTextOutputPayload } from './BasisTextOutputPayload';
+import type { CanvasFrameSelection } from './CanvasFrameSelection';
 import type { CriterionReferencePayload } from './CriterionReferencePayload';
 import type { DescriptionTextPayload } from './DescriptionTextPayload';
 import type { DesignMediaOrigin } from './DesignMediaOrigin';
@@ -26,7 +27,8 @@ export type CanvasResolvedOutput = {
     file_id?: (string | null);
     token?: string;
     audio_track_count?: (number | null);
-    processing_status?: ('waiting' | 'processing' | 'ready' | 'failed' | null);
+    frame_selection?: (CanvasFrameSelection | null);
+    processing_status?: ('awaiting_selection' | 'waiting' | 'processing' | 'ready' | 'failed' | null);
     processing_task_id?: (string | null);
     processing_error?: (string | null);
     available?: boolean;

@@ -38,6 +38,7 @@ import type { CanvasCheckRecheckRequest } from '../models/CanvasCheckRecheckRequ
 import type { CanvasCheckRequest } from '../models/CanvasCheckRequest';
 import type { CanvasCreate } from '../models/CanvasCreate';
 import type { CanvasDraftSave } from '../models/CanvasDraftSave';
+import type { CanvasFrameConfirm } from '../models/CanvasFrameConfirm';
 import type { CanvasPostCheckRequest } from '../models/CanvasPostCheckRequest';
 import type { CanvasPrecheckRequest } from '../models/CanvasPrecheckRequest';
 import type { CanvasProcessingRetry } from '../models/CanvasProcessingRetry';
@@ -753,6 +754,40 @@ export class StudioGenerationCanvasesService {
             url: '/api/v1/studio/generation-canvases/{canvas_id}/video-frames',
             path: {
                 'canvas_id': canvasId,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Confirm Canvas Frame
+     * 在手选帧卡固定画面，保留已受理下游使用的原图。
+     * @returns ApiResponse_CanvasResolvedOutput_ Successful Response
+     * @throws ApiError
+     */
+    public static canvasConfirmFrame({
+        canvasId,
+        cardId,
+        requestBody,
+        projectId = '',
+    }: {
+        canvasId: string,
+        cardId: string,
+        requestBody: CanvasFrameConfirm,
+        projectId?: string,
+    }): CancelablePromise<ApiResponse_CanvasResolvedOutput_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/generation-canvases/{canvas_id}/cards/{card_id}/frames/confirm',
+            path: {
+                'canvas_id': canvasId,
+                'card_id': cardId,
             },
             query: {
                 'project_id': projectId,

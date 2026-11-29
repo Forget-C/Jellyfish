@@ -1,4 +1,10 @@
 {
+  "等待选帧": "Waiting for frame selection",
+  "源视频已更新，可重新选帧": "Source video updated. You can select another frame.",
+  "已选 {{seconds}} 秒": "Selected at {{seconds}} s",
+  "选择画面": "Select a frame",
+  "重新选帧": "Select another frame",
+  "使用此帧": "Use this frame",
   "提取音轨": "Extract audio track",
   "共 {{count}} 条音轨，已提取第一条": "Extracted the first of {{count}} audio tracks",
   "源视频没有音轨": "Source video has no audio track",
