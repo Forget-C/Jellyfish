@@ -34,6 +34,6 @@
 }
 .generation-processor-placeholder > span { display: grid; justify-items: center; gap: 8px; padding: 12px; color: var(--wb-text); text-align: center; }
 .generation-processor-placeholder .anticon { color: var(--wb-muted); font-size: 24px; }
-.generation-processor-card-preview.generation-processor-placeholder { display: grid; place-items: center; min-height: 68px; border-radius: 8px; margin-bottom: 6px; }
+.generation-processor-card-preview { display: grid; place-items: center; grid-template: minmax(0, 1fr) / minmax(0, 1fr); flex: 1; min-height: 0; overflow: hidden; border-radius: 8px; }
 .generation-processor-card-preview.generation-processor-placeholder > span { padding: 6px; gap: 4px; font-size: 12px; }
 .generation-processor-card-preview.generation-processor-placeholder .anticon { font-size: 18px; }

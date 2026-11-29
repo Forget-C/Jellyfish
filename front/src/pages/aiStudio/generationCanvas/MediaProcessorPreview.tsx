@@ -35,17 +35,17 @@ export function MediaProcessorPreview({ card, document, modelOutputs, disabled, 
   const sourceLabel = source && (document.display_titles?.[`card:${source.id}`] || cardTitles[source.type || ''])
   const position = edge?.result_scope && ' · ' + uiText("结果 {{position}}", { position: edge.result_scope.positions[0] + 1 })
   const file = output?.available && output.file_id
-  const media = file && (output.modality === 'image' && !compact
+  const media = file && (output.modality === 'image'
     ? <ImageCardPreview fileId={file} /> : <MediaPreview fileId={file} type={output.modality} />)
   const actions = <>
     {card.type === 'processor.pick_frame' && <>
       {typeof selection?.at_ms === 'number' && <p>{uiText("已选 {{seconds}} 秒", { seconds: (selection.at_ms / 1000).toFixed(3) })}</p>}
       {selection?.source_changed && <p>{uiText("源视频已更新，可重新选帧")}</p>}
-      <WorkbenchButton size="small" disabled={disabled || documentPending || !source || !selection?.source_file_id || !selection.source_version}
+      {!compact && <WorkbenchButton size="small" disabled={disabled || documentPending || !source || !selection?.source_file_id || !selection.source_version}
         onClick={() => { if (selection?.source_file_id && selection.source_version) setPicker({
           fileId: selection.source_file_id, version: selection.source_version, selectionId: selection.selection_id ?? null }) }}>
         {selection?.selection_id ? uiText("重新选帧") : uiText("选择画面")}
-      </WorkbenchButton>
+      </WorkbenchButton>}
       {picker && <SaveVideoFrameDialog source={picker} projectId={document.project_id || ''} canvasId={document.id}
         cardId={card.id} disabled={disabled || documentPending} onClose={() => setPicker(undefined)} />}
     </>}

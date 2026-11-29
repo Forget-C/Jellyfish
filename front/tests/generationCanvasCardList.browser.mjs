@@ -151,6 +151,12 @@ try {
     await page.getByRole('button', { name: '关闭详情', exact: true }).click()
     const facePreview = page.locator(`[data-card-id][data-card-type="${type}"]`).getByRole('region', { name: '处理结果预览' })
     await facePreview.getByText('请连接视频来源', { exact: true }).waitFor()
+    assert.ok(await facePreview.evaluate(node => {
+      const body = node.closest('.generation-card-body')
+      const style = getComputedStyle(body)
+      return Math.abs(node.offsetHeight - (body.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom))) <= 1
+        && Math.abs(node.offsetWidth - (body.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight))) <= 1
+    }), type + ' preview fills the padded card body')
     assert.match(await facePreview.evaluate(node => getComputedStyle(node).backgroundImage), /conic-gradient/)
   }
   await page.setViewportSize({ width: 390, height: 844 })
