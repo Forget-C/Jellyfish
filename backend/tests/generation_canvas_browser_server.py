@@ -87,6 +87,11 @@ def configure_media_storage():
 
 
 if __name__ == '__main__':
+    if os.environ.get('CANVAS_ASSISTANT_BUDGET_ONLY'):
+        from app.services.generation_canvas import assistant, assistant_checkpoint
+        assistant.MODEL_DEADLINE_SECONDS = 5
+        assistant.TURN_LEASE_SECONDS = 1
+        assistant_checkpoint.LEASE_HEARTBEAT_SECONDS = .1
     configure_media_storage()
     asyncio.run(prepare())
     app.dependency_overrides[get_db] = database

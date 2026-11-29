@@ -1,7 +1,8 @@
 """Store LangGraph checkpoints for the one leased request on each canvas."""
 
 import asyncio
-from datetime import UTC, datetime
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from zlib import compress, decompress
 
@@ -21,6 +22,41 @@ from app.services.generation_canvas.assistant_events import append_custom_event,
 CHECKPOINT_LIMIT = 8 * 1024 * 1024
 CHECKPOINT_DATA_LIMIT = 32 * 1024 * 1024
 MEDIA_KEY = '__jellyfish_canvas_checkpoint_media__'
+
+
+
+def assistant_lease_now():
+    """Return the database clock for the assistant lease."""
+    return datetime.now(UTC).replace(tzinfo=None)
+
+
+LEASE_HEARTBEAT_SECONDS = 15
+
+
+@asynccontextmanager
+async def assistant_lease_heartbeat(db, canvas_id, owner, lease_seconds):
+    """Keep a live turn owned even while no model tokens or tool events arrive."""
+    sessions = async_sessionmaker(bind=db.bind, expire_on_commit=False)
+
+    async def renew():
+        while True:
+            await asyncio.sleep(LEASE_HEARTBEAT_SECONDS)
+            now = assistant_lease_now()
+            async with sessions.begin() as session:
+                result = await session.execute(update(CanvasAssistantSession).where(
+                    CanvasAssistantSession.canvas_id == canvas_id,
+                    CanvasAssistantSession.pending_token == owner,
+                    CanvasAssistantSession.pending_until > now,
+                ).values(pending_until=now + timedelta(seconds=lease_seconds)))
+                if not result.rowcount:
+                    return
+
+    task = asyncio.create_task(renew())
+    try:
+        yield
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
 
 
 class CheckpointMediaUnavailable(ValueError):

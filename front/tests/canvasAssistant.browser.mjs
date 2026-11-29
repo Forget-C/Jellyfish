@@ -149,9 +149,15 @@ const provider = createHttpServer(async (request, response) => {
   if (streamedRegression) {
     assert.ok(stream)
     const delivery = reading.endsWith('预演交付')
+    const budget = reading.endsWith('预算提案')
     const proposal = delivery || reading.endsWith('提案')
     const previewId = 'stream-preview'
     if (proposal && messages.some(message => message.role === 'tool' && message.tool_call_id === previewId)) {
+      if (budget) {
+        assert.ok(messages.some(message => message.role === 'system' && message.content.includes('上限 5 秒')))
+        await new Promise(resolve => response.once('close', resolve))
+        return
+      }
       replyJson({
         id: 'preview-reply', object: 'chat.completion.chunk', created: 1, model,
         choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '校验完成' } }],
@@ -164,7 +170,7 @@ const provider = createHttpServer(async (request, response) => {
     }] }) + '\n\n')
     if (proposal) {
       assert.ok(tools.some(tool => tool.function.name === 'preview_canvas_changes'))
-      chunk({ role: 'assistant', ...(delivery ? { content: designDelivery } : {}), tool_calls: [{
+      chunk({ role: 'assistant', ...(delivery || budget ? { content: designDelivery } : {}), tool_calls: [{
         index: 0, id: previewId, type: 'function', function: { name: 'preview_canvas_changes', arguments: '{"groups":[' },
       }] })
     } else {
@@ -685,6 +691,30 @@ try {
       else assert.equal(await proposal.count(), 0)
     }
     console.log('Verified design retention and partial approval on both canvas kinds.')
+  } else if (process.env.CANVAS_ASSISTANT_BUDGET_ONLY) {
+    for (const canvas of [free, scene]) {
+      await page.goto(base + (canvas.project_id ? storyboardCanvasPath(canvas) : '/canvases/' + canvas.id))
+      await open()
+      const text = '流式回归' + canvas.id + '预算提案'
+      await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill(text)
+      await panel.getByRole('button', { name: '发送消息' }).click()
+      const design = panel.getByText(designDelivery, { exact: false })
+      try {
+        await design.waitFor()
+        assert.ok(replyGates.has(text))
+      } finally {
+        replyGates.get(text)?.()
+      }
+      await delay(1200)
+      await page.reload()
+      await open()
+      await design.waitFor()
+      await panel.getByRole('button', { name: '停止回复' }).waitFor()
+      await panel.getByText(/助手处理超时/).waitFor()
+      await panel.getByRole('region', { name: '修改建议' }).getByText('定稿镜头', { exact: true }).waitFor()
+      await design.waitFor()
+    }
+    console.log('Verified detached long replies and retained design and preview when the budget expires.')
   } else if (process.env.CANVAS_ASSISTANT_TOOL_DETAILS_ONLY) {
     for (const canvas of [free, scene]) {
       const path = base + (canvas.project_id ? storyboardCanvasPath(canvas) : '/canvases/' + canvas.id)
