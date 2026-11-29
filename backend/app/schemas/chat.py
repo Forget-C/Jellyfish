@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, Field, RootModel
 
 from app.schemas.canvas_assistant import (
-    CanvasAssistantExchange, CanvasAssistantHistory, CanvasAssistantQueueItem, CanvasAssistantSkillLoad,
+    CanvasAssistantCardsRead, CanvasAssistantExchange, CanvasAssistantHistory, CanvasAssistantQueueItem, CanvasAssistantSkillLoad,
 )
 from app.schemas.interaction import InteractionEvent, InteractionSnapshot
 from app.schemas.media_task import MediaTaskReceipt
@@ -92,7 +92,7 @@ class ChatTaskEvent(InteractionEvent[TaskUpdate]):
 
 class ChatSceneEvent(InteractionEvent[None]):
     category: Literal['scene']
-    detail: CanvasAssistantExchange | CanvasAssistantQueueItem | CanvasAssistantSkillLoad | ArtifactQuestion | ArtifactAnswer | LabRecordedMessage
+    detail: CanvasAssistantCardsRead | CanvasAssistantExchange | CanvasAssistantQueueItem | CanvasAssistantSkillLoad | ArtifactQuestion | ArtifactAnswer | LabRecordedMessage
 
 
 class ChatEvent(RootModel[Annotated[

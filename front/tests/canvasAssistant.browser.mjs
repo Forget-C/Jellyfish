@@ -605,11 +605,20 @@ try {
       })
       assert.ok(model.ok, await model.clone().text())
       const draft = { ...canvas.document, cards: [...canvas.document.cards,
-        { id: 'tool-note', type: 'content.text', text: '调用详情验证' }] }
+        { id: 'tool-note', type: 'content.text', text: '调用详情验证' }],
+        display_titles: { ...canvas.document.display_titles, 'card:tool-note': '读取时的自定义卡名' } }
+      const canvasUrl = canvas.project_id ? storyboardCanvasApi(canvasApi, canvas.id) : canvasApi + '/' + canvas.id
+      const save = async (request_id, expected_revision, document) => {
+        const saved = await fetch(canvasUrl, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ request_id, expected_revision, document }) })
+        assert.ok(saved.ok, await saved.clone().text())
+        return (await saved.json()).data.revision
+      }
+      const revision = await save('read-card-title-seed', canvas.revision, draft)
       const response = await fetch(api + session + '/turns', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ request_id: 'tool-details', text: '分析当前选中的卡片', stream_reply: true,
-          context: { draft, revision: canvas.revision, scope: 'selection', card_ids: ['tool-note'] } }),
+          context: { draft, revision, scope: 'selection', card_ids: ['tool-note'] } }),
       })
       assert.equal(response.status, 202, await response.clone().text())
       await page.goto(path)
@@ -624,13 +633,19 @@ try {
       assert.equal(await details.getByText('context', { exact: true }).count(), 1)
       assert.match(await details.textContent(), /已完成.*[0-9.]+ 秒/)
       assert.equal(await details.getByText('参数', { exact: true }).count(), 0)
+      await details.getByText('已读取卡片', { exact: true }).waitFor()
+      await details.getByText('读取时的自定义卡名', { exact: true }).waitFor()
       const copy = panel.locator('[data-assistant-turn="tool-details"]').getByRole('button', { name: '复制正文' }).last()
       assert.ok((await copy.boundingBox()).x < (await toggle.boundingBox()).x)
+      const renamed = await save('read-card-title-renamed', revision,
+        { ...draft, display_titles: { ...draft.display_titles, 'card:tool-note': '修改后的名称' } })
+      await save('read-card-title-deleted', renamed, canvas.document)
       await page.reload()
       await open()
       await page.setViewportSize({ width: 375, height: 800 })
       await toggle.click()
       await details.getByText('read_canvas', { exact: true }).waitFor()
+      await details.getByText('读取时的自定义卡名', { exact: true }).waitFor()
       assert.ok(await details.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
       await page.setViewportSize({ width: 1440, height: 960 })
       const skillResponse = await fetch(api + session + '/turns', {

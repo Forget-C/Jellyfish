@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { CanvasAssistantAttachment } from './CanvasAssistantAttachment';
+import type { CanvasAssistantReadCard } from './CanvasAssistantReadCard';
 import type { CanvasAssistantSkillUse } from './CanvasAssistantSkillUse';
 import type { CanvasAssistantSubtask } from './CanvasAssistantSubtask';
 import type { ChatToolCall } from './ChatToolCall';
@@ -22,6 +23,7 @@ export type CanvasAssistantProgress = {
     revision?: (number | null);
     target_card_ids?: Array<string>;
     observed_card_ids?: Array<string>;
+    read_cards?: Array<CanvasAssistantReadCard>;
     model_id: string;
     skills?: Array<CanvasAssistantSkillUse>;
     attachments?: Array<CanvasAssistantAttachment>;

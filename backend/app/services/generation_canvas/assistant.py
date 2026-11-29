@@ -35,7 +35,7 @@ from app.schemas.generation_canvas import CanvasDocument
 from app.services.generation_canvas.assistant_budget import CONTEXT_LIMIT_ERROR, messages_within_budget, revision_subject
 from app.services.generation_canvas.assistant_checkpoint import CanvasCheckpointer, CheckpointMediaUnavailable
 from app.services.generation_canvas.assistant_context import (
-    CANVAS_PAGE_SIZE, context_page, prioritize_context_cards, read_context_coverage, read_text_context_coverage, resolve_assistant_context, resolve_external_canvas_cards,
+    CANVAS_PAGE_SIZE, card_read_details, context_page, prioritize_context_cards, read_context_coverage, read_text_context_coverage, resolve_assistant_context, resolve_external_canvas_cards,
 )
 from app.schemas.canvas_assistant_subtasks import TextDelegationResponse
 from app.services.generation_canvas.assistant_delegation import CanvasDelegation
@@ -44,7 +44,7 @@ from app.services.generation_canvas.assistant_approval import automatic_approval
 from app.services.generation_canvas.assistant_questions import (
     CreativeQuestionPending, ask_canvas_question, check_new_question, resume_question,
 )
-from app.services.generation_canvas.assistant_events import event_read, publish_events, tool_call_read
+from app.services.generation_canvas.assistant_events import CARDS_READ, event_read, publish_events, read_card_events, tool_call_read
 from app.services.generation_canvas.assistant_queue import (
     complete_queued_turn, pending_queue, queue_item,
 )
@@ -168,6 +168,7 @@ class CanvasAssistant:
             pending_question=session.pending_request.get('question') if pending and session else None,
             pending_progress={
                 **progress, 'tool_calls': (await self._turn_tool_calls(canvas_id, pending['request_id']))[0],
+                'read_cards': await read_card_events(self.db, canvas_id, pending['request_id']),
                 'error_code': session.pending_request.get('error_code'),
                 'reply': session.pending_request.get('failure_reply') or progress.get('reply'),
                 'streaming': bool(session.pending_until and session.pending_until > datetime.now(UTC).replace(tzinfo=None)),
@@ -239,6 +240,7 @@ class CanvasAssistant:
     async def _exchange(self, turn: CanvasAssistantTurn, approval_mode='manual') -> CanvasAssistantExchange:
         exchange = CanvasAssistantExchange.model_validate(turn)
         exchange.tool_calls, exchange.error_code = await self._turn_tool_calls(turn.canvas_id, turn.request_id)
+        exchange.read_cards = await read_card_events(self.db, turn.canvas_id, turn.request_id)
         loads = await self.db.scalars(select(CanvasAssistantEvent.payload).where(
             CanvasAssistantEvent.canvas_id == turn.canvas_id, CanvasAssistantEvent.source_id == turn.request_id,
             CanvasAssistantEvent.kind.in_(('skill.completed', 'skill.failed')),
@@ -653,6 +655,7 @@ class CanvasAssistant:
                     checkpoint=checkpoint, on_reply=(lambda text: checkpoint.report_progress(reply=text)) if command.stream_reply else None,
                     on_phase=(lambda phase: checkpoint.report_progress(phase=phase)) if command.stream_reply else None,
                     max_input_tokens=capability.max_input_tokens, question_answers=answers, delegation=delegation,
+                    read_names=(canvas_id, command.context.draft.get('display_titles', {})) if command.context else None,
                 )
                 reply, skills, observed = await run_reply_stream(canvas_id, command.request_id, result) if command.stream_reply else await result
             except asyncio.CancelledError:
@@ -928,6 +931,7 @@ class CanvasAssistant:
                      checkpoint: CanvasCheckpointer | None = None, on_reply=None, max_input_tokens: int | None = None,
                      question_answers: list[dict] | None = None, delegation: CanvasDelegation | None = None,
                      on_phase=None, model_adapter: CanvasModelAdapter | None = None,
+                     read_names: tuple[str, dict[str, str]] | None = None,
                      ) -> tuple[str, list[CanvasAssistantSkillUse], list[str] | None]:
         request_text = messages[-1].text
         planning = not can_submit_canvas_edit(request_text)
@@ -950,8 +954,9 @@ class CanvasAssistant:
             page = budgeted_tool_page(context, cards, offset=offset, limit=min(limit, page_size),
                                      runtime=runtime, tools=tools, system=CANVAS_ASSISTANT_PROMPT + guidance + professional,
                                      budget=max_input_tokens)
-            if checkpoint:
-                await checkpoint.report_progress(observed=[card['id'] for card in json.loads(page)['cards']])
+            if checkpoint and read_names:
+                observed_cards = card_read_details(read_names[0], json.loads(page)['cards'], read_names[1])
+                await checkpoint.report_custom_event(CARDS_READ, {'cards': observed_cards})
             return page
 
         guidance = ('本次请求包含已锁定的画布依据。先调用 read_canvas，再分析其中的目标及已采用来源。按 next_offset 分批读取必要范围。'
@@ -1227,6 +1232,9 @@ class CanvasAssistant:
             coverage = read_context_coverage(history) if supports_tools else read_text_context_coverage(history)
             if coverage is not None:
                 observed = [card['id'] for card in cards if card['id'] in coverage]
+                if not supports_tools and checkpoint and read_names:
+                    observed_cards = card_read_details(read_names[0], [card for card in cards if card['id'] in coverage], read_names[1])
+                    await checkpoint.report_custom_event(CARDS_READ, {'cards': observed_cards})
                 if len(observed) < len(cards):
                     reply += f'\n\n本轮读取 {len(observed)}/{len(cards)} 张相关卡片，其他卡片未审看。可继续指定要审看的范围。'
         return reply, list(used_skills.values()), observed

@@ -22,7 +22,7 @@ export function AssistantSkillDetails({ turn }: { turn: CanvasAssistantExchange 
   const uiText = useUiText()
   const skills = assistantSkillDetails(turn)
   if (!skills.length) return null
-  return <section className="canvas-assistant-skill-details">
+  return <section className="canvas-assistant-call-details-group">
     <h4>{uiText('本轮使用的技能')}</h4>
     <ul>{skills.map(skill => <li key={JSON.stringify([skill.id, skill.version])}>
       <span>{skill.name}</span> <small>{skill.version}</small>

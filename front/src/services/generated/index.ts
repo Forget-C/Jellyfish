@@ -189,6 +189,7 @@ export type { CanvasAssistantApprovalAudit } from './models/CanvasAssistantAppro
 export type { CanvasAssistantApprovalSetting } from './models/CanvasAssistantApprovalSetting';
 export type { CanvasAssistantAttachment } from './models/CanvasAssistantAttachment';
 export type { CanvasAssistantCardReference } from './models/CanvasAssistantCardReference';
+export type { CanvasAssistantCardsRead } from './models/CanvasAssistantCardsRead';
 export type { CanvasAssistantChange } from './models/CanvasAssistantChange';
 export type { CanvasAssistantDraftContext } from './models/CanvasAssistantDraftContext';
 export type { CanvasAssistantEditConflict } from './models/CanvasAssistantEditConflict';
@@ -221,6 +222,7 @@ export type { CanvasAssistantQuestion } from './models/CanvasAssistantQuestion';
 export type { CanvasAssistantQuestionAnswer } from './models/CanvasAssistantQuestionAnswer';
 export type { CanvasAssistantQueuedText } from './models/CanvasAssistantQueuedText';
 export type { CanvasAssistantQueueItem } from './models/CanvasAssistantQueueItem';
+export type { CanvasAssistantReadCard } from './models/CanvasAssistantReadCard';
 export type { CanvasAssistantReadContext } from './models/CanvasAssistantReadContext';
 export type { CanvasAssistantReadOnlyPreview } from './models/CanvasAssistantReadOnlyPreview';
 export type { CanvasAssistantReviewResult } from './models/CanvasAssistantReviewResult';
