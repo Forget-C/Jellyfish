@@ -1,4 +1,5 @@
 """Wire contracts shared by every chat session."""
+from datetime import datetime
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, RootModel
@@ -42,9 +43,11 @@ class ToolUpdate(BaseModel):
     tool_call_id: str
     tool: str
     state: Literal['started', 'completed', 'failed']
-    parameters: dict
-    model_id: str | None
-    error: str | None
+    started_at: datetime | None = None
+    duration_ms: int | None = Field(default=None, ge=0)
+    parameters: dict | None = None
+    model_id: str | None = None
+    error: str | None = None
     message: ExperimentMessageRead | None = Field(default=None, exclude_if=lambda value: value is None)
 
 

@@ -3,7 +3,7 @@ import { ArrowUpOutlined, CommentOutlined, CloseOutlined, StopOutlined } from '@
 import { Alert, Input, Select, Spin } from 'antd'
 import { XMarkdown } from '@ant-design/x-markdown'
 import { Sender, Suggestion, ThoughtChain } from '@ant-design/x'
-import { WorkbenchChatCopy, WorkbenchChatReplyFooter, WorkbenchChatStatus } from '../../../components/workbench/WorkbenchChatTurn'
+import { WorkbenchChatCopy, WorkbenchChatReplyFooter, WorkbenchChatStatus, WorkbenchChatToolCalls, workbenchToolLabel } from '../../../components/workbench/WorkbenchChatTurn'
 import { WorkbenchConversation } from '../../../components/workbench/WorkbenchConversation'
 import { WorkbenchButton, WorkbenchIconButton } from '../../../components/workbench/WorkbenchButton'
 import { bindChatSession, chatClient } from '../../../services/chatSession'
@@ -140,6 +140,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
   const pendingServerRequest = snapshot?.pending_request
   const liveRequest = pendingServerRequest
   const progress = snapshot?.pending_progress
+  const runningTool = progress?.tool_calls?.slice().reverse().find(call => call.state === 'started')
   const pendingQuestion = snapshot?.pending_question
   const [questionAnswer, setQuestionAnswer] = useState('')
   const pendingInstructions = snapshot?.pending_instructions ?? []
@@ -654,17 +655,14 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
             },
             {
               key: 'assistant', role: 'ai', variant: 'borderless', streaming: turn === liveTurn && !!progress?.streaming && !pendingQuestion,
-              footer: turn !== liveTurn && turn.reply ? <WorkbenchChatReplyFooter text={turn.reply} /> : undefined,
+              footer: turn !== liveTurn ? <WorkbenchChatReplyFooter text={turn.reply}
+                details={turn.tool_calls?.length ? <WorkbenchChatToolCalls calls={turn.tool_calls} /> : undefined} /> : undefined,
               styles: { root: { paddingInlineEnd: 0, paddingBlock: 4 }, body: { width: '100%' }, content: { padding: 0, color: 'var(--wb-text)' } },
               content: <XMarkdown escapeRawHtml disableDefaultStyles={['table', 'th', 'td']}
                 components={{ table: AssistantMarkdownTable }} className="canvas-assistant-markdown" content={turn.reply}
                 streaming={{ hasNextChunk: turn === liveTurn && !!progress?.streaming && !pendingQuestion }} />,
             },
           ]} />
-            {!!turn.tool_calls?.length && <details><summary>{uiText('工具调用')} · {turn.model_id}</summary>
-              {turn.tool_calls.map(call => <p key={call.id}>{call.name} · {uiText(call.state === 'failed' ? '失败' : call.state === 'completed' ? '已完成' : '运行中')}
-                {Object.entries(call.parameters ?? {}).map(([key, value]) => <span key={key}> · {key}={value}</span>)}</p>)}
-            </details>}
             {!!turn.attachments?.length && <CanvasAssistantEvidence attachments={turn.attachments} />}
             {!!turn.proposal_issues?.length && <details open className="canvas-assistant-evidence">
               <summary>{uiText('待修正的画布操作')}</summary>
@@ -817,16 +815,16 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
               item?.querySelector('[aria-label="' + CSS.escape(label) + '"]')?.scrollIntoView({ block: 'nearest' })
             }} />}
         </article>)}
-        {progress?.tool_call && <p role="status">{uiText('工具调用')} · {progress.model_id} · {progress.tool_call.name}</p>}
         {!!pendingInstructions.length && <div role="status">
           <strong>{uiText('本轮已接收补充指令')}</strong>
           <ul>{pendingInstructions.map(instruction => <li key={instruction.request_id}>{instruction.text}</li>)}</ul>
         </div>}
         {!pendingQuestion && (sending || progress?.streaming) && <div>
-          {(!liveTurn || progress?.phase === 'generating_proposal' || progress?.phase === 'validating_proposal') && <WorkbenchChatStatus
+          {(runningTool || !liveTurn || progress?.phase === 'generating_proposal' || progress?.phase === 'validating_proposal') && <WorkbenchChatStatus
             key={progress?.request_id ?? activeRequestId ?? 'waiting'}
-            title={uiText(assistantPhaseLabels[progress?.phase ?? 'waiting_model'])}>
-            {phaseSteps.length ? <ol>
+            title={runningTool ? uiText('正在调用 {{tool}}', { tool: uiText(workbenchToolLabel(runningTool.name)) })
+              : uiText(assistantPhaseLabels[progress?.phase ?? 'waiting_model'])}>
+            {runningTool && progress?.tool_calls ? <WorkbenchChatToolCalls calls={progress.tool_calls} /> : phaseSteps.length ? <ol>
               {phaseSteps.map(([phase, at], index) => {
                 const next = phaseSteps[index + 1]?.[1]
                 const elapsed = next && (Date.parse(next) - Date.parse(at)) / 1000

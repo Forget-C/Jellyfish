@@ -1,4 +1,7 @@
 """Shared Deep Agents loop with scene-provided tools, policy and progress sink."""
+from datetime import UTC, datetime
+from time import monotonic
+
 from deepagents import create_deep_agent
 from langchain.agents.middleware import wrap_tool_call
 
@@ -10,19 +13,16 @@ def build_chat_agent(model, *, tools, middleware, system_prompt, checkpointer=No
         @wrap_tool_call
         async def observe_tool(request, handler):
             call = request.tool_call
-            # Only publish explicitly user-facing identifiers and paging parameters.
-            parameters = {key: value for key, value in call.get('args', {}).items()
-                          if key in ('card_id', 'offset', 'limit', 'file_id', 'group_id', 'preview_id')
-                          and isinstance(value, (int, str))}
-            identity = {'id': call['id'], 'name': call['name'], 'parameters': parameters}
+            identity = {'id': call['id'], 'name': call['name'], 'started_at': datetime.now(UTC)}
             await on_tool(**identity, state='started')
+            start = monotonic()
             try:
                 response = await handler(request)
             except Exception:
-                await on_tool(**identity, state='failed')
+                await on_tool(**identity, state='failed', duration_ms=round((monotonic() - start) * 1000))
                 raise
             state = 'failed' if getattr(response, 'status', None) == 'error' else 'completed'
-            await on_tool(**identity, state=state)
+            await on_tool(**identity, state=state, duration_ms=round((monotonic() - start) * 1000))
             return response
         layers.append(observe_tool)
     return create_deep_agent(model=model, tools=tools, middleware=layers,

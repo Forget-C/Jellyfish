@@ -1,6 +1,7 @@
 """Project stored scene records onto the product's shared SSE contract."""
 from app.schemas.canvas_assistant import CanvasAssistantExchange
 from app.schemas.chat import ChatEvent
+from app.schemas.interaction import ChatToolCall
 
 
 def public_event(event):
@@ -17,13 +18,16 @@ def public_event(event):
                    'text': source['text_delta'] if delta else (progress.get('reply') if canvas else source['text']) or ''}
     elif kind in ('tool.started', 'tool.completed', 'tool.failed'):
         category = 'tool'
-        call = progress.get('tool_call') or {}
-        payload = {'tool_call_id': call.get('id') or source['tool_call_id'], 'tool': call.get('name') or source['tool'],
-                   'state': kind.split('.')[1], 'model_id': source.get('model_id'),
-                   'parameters': call.get('parameters') or source.get('parameters') or {},
-                   'error': source.get('error') if isinstance(source.get('error'), str) else None}
-        if source.get('message'):
-            payload['message'] = source['message']
+        if isinstance(event.payload, ChatToolCall):
+            payload = {'tool_call_id': source['id'], 'tool': source['name'], 'state': source['state']}
+            payload.update({key: source[key] for key in ('started_at', 'duration_ms') if source.get(key) is not None})
+            detail = None
+        else:
+            payload = {'tool_call_id': source['tool_call_id'], 'tool': source['tool'], 'state': kind.split('.')[1],
+                       'model_id': source.get('model_id'), 'parameters': source.get('parameters') or {},
+                       'error': source.get('error') if isinstance(source.get('error'), str) else None}
+            if source.get('message'):
+                payload['message'] = source['message']
     elif kind in ('turn.accepted', 'turn.completed', 'turn.failed', 'turn.stopped'):
         category = 'turn'
         error = source.get('error')

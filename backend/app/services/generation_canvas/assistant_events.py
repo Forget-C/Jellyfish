@@ -3,7 +3,7 @@
 from datetime import UTC, datetime
 
 from app.models.canvas_assistant import CanvasAssistantEvent, CanvasAssistantSession
-from app.schemas.interaction import InteractionEvent
+from app.schemas.interaction import ChatToolCall, InteractionEvent
 from app.schemas.canvas_assistant import CanvasAssistantEventPayload, CanvasAssistantExchange, CanvasAssistantQueueItem
 
 
@@ -30,6 +30,22 @@ def publish_queue_event(db, session, item: CanvasAssistantQueueItem, kind: str) 
     _publish(db, session, item.request_id, kind, item.model_dump(mode='json'))
 
 
+def publish_tool_event(db, session, turn_id, call):
+    """Append only the public facts for one tool transition."""
+    _publish(db, session, turn_id, f'tool.{call.state}', call.model_dump(mode='json', exclude_none=True))
+
+
+def tool_call_read(event):
+    """Decode current and legacy canvas tool records."""
+    payload = event.payload
+    if 'progress' in payload:
+        payload = payload['progress']['tool_call']
+    call = ChatToolCall.model_validate(payload)
+    if call.state == 'started' and call.started_at is None and event.created_at:
+        call.started_at = event.created_at.replace(tzinfo=UTC)
+    return call
+
+
 def _publish(db, session, source_id, kind, payload):
     session.event_cursor += 1
     db.add(CanvasAssistantEvent(canvas_id=session.canvas_id, cursor=session.event_cursor,
@@ -38,8 +54,12 @@ def _publish(db, session, source_id, kind, payload):
 
 def event_read(event: CanvasAssistantEvent) -> InteractionEvent[CanvasAssistantEventPayload]:
     """Return the saved event without recomputing historical decisions."""
-    payload = (CanvasAssistantQueueItem.model_validate(event.payload) if event.kind.startswith('queue.')
-               else CanvasAssistantExchange.model_validate(event.payload))
+    if event.kind.startswith('tool.'):
+        payload = tool_call_read(event)
+    elif event.kind.startswith('queue.'):
+        payload = CanvasAssistantQueueItem.model_validate(event.payload)
+    else:
+        payload = CanvasAssistantExchange.model_validate(event.payload)
     return InteractionEvent[CanvasAssistantEventPayload](
         session_id=event.canvas_id, turn_id=payload.turn_id if isinstance(payload, CanvasAssistantQueueItem) else event.source_id,
         cursor=event.cursor, type=event.kind, payload=payload, **event.payload.get('_event', {}),

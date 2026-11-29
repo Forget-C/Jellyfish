@@ -245,7 +245,11 @@ async def test_canvas_turn_can_be_replayed_through_session_events(canvas_client,
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
-async def test_read_card_tool_is_identified_before_reply(canvas_client, monkeypatch):
+@pytest.mark.parametrize('valid', [True, False])
+async def test_read_card_tool_is_identified_before_reply(canvas_client, monkeypatch, valid):
+    import asyncio
+
+    provider_ready, release_provider = asyncio.Event(), asyncio.Event()
     async with canvas_client.canvas_sessions.begin() as db:
         (await db.get(Provider, 'canvas-provider')).api_key = 'local'
         from app.models.llm import Model
@@ -263,11 +267,14 @@ async def test_read_card_tool_is_identified_before_reply(canvas_client, monkeypa
         result = next((item for item in payload['messages'] if item['role'] == 'tool'), None)
         if result:
             assert result['tool_call_id'] == 'read-note'
-            assert '实际卡片文字' in result['content']
+            if valid:
+                assert '实际卡片文字' in result['content']
+            provider_ready.set()
+            await release_provider.wait()
             message = {'role': 'assistant', 'content': '已读取实际卡片文字'}
         else:
             message = {'role': 'assistant', 'tool_calls': [{'id': 'read-note', 'type': 'function',
-                       'function': {'name': 'read_canvas', 'arguments': '{}'}}]}
+                       'function': {'name': 'read_canvas', 'arguments': '{}' if valid else '{"offset": -1}'}}]}
         return httpx.Response(200, request=request, json={'id': 'model-reply', 'choices': [{
             'index': 0, 'finish_reason': 'stop' if result else 'tool_calls', 'message': message}]})
 
@@ -280,16 +287,33 @@ async def test_read_card_tool_is_identified_before_reply(canvas_client, monkeypa
             'context': {'draft': draft, 'revision': canvas['revision'], 'scope': 'selection', 'card_ids': ['note']}}
     response = await canvas_client.post(url + '/turns', json=body)
     assert response.status_code == 202, response.text
+    try:
+        await asyncio.wait_for(provider_ready.wait(), timeout=5)
+        active = (await canvas_client.get(url + '/snapshot')).json()['data']['history']['pending_progress']
+        active_tool, = active['tool_calls']
+        assert active_tool['id'] == 'read-note'
+        assert active_tool['state'] == ('completed' if valid else 'failed')
+        assert active_tool['duration_ms'] >= 0
+    finally:
+        release_provider.set()
     await wait_for_chat_event(canvas_client, url, body['request_id'], 'turn.completed')
     stream = await canvas_client.get(url + '/events', params={'follow': 'false'})
     events = [json.loads(line[6:]) for line in stream.text.splitlines() if line.startswith('data: ')]
     tool_events = [e for e in events if e['type'].startswith('tool.')]
     assert [(e['type'], e['payload']['tool_call_id']) for e in tool_events] == [
-        ('tool.started', 'read-note'), ('tool.completed', 'read-note')]
+        ('tool.started', 'read-note'), ('tool.completed' if valid else 'tool.failed', 'read-note')]
     assert tool_events[-1]['cursor'] < events[-1]['cursor']
+    for event in tool_events:
+        assert event['detail'] is None
+        assert 'parameters' not in event['payload']
+        assert event['payload']['started_at']
+    assert tool_events[-1]['payload']['duration_ms'] >= 0
     snapshot = (await canvas_client.get(url + '/snapshot')).json()['data']['history']
     tool, = snapshot['turns'][0]['tool_calls']
-    assert (tool['id'], tool['name'], tool['state']) == ('read-note', 'read_canvas', 'completed')
+    assert (tool['id'], tool['name'], tool['state']) == ('read-note', 'read_canvas', 'completed' if valid else 'failed')
+    assert tool['started_at'] == tool_events[0]['payload']['started_at']
+    assert tool['duration_ms'] == tool_events[-1]['payload']['duration_ms']
+    assert 'parameters' not in tool
     assert snapshot['turns'][0]['model_id'] == 'canvas-text'
 
 

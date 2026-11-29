@@ -40,4 +40,5 @@ class ChatToolCall(BaseModel):
     id: str
     name: str
     state: Literal['started', 'completed', 'failed']
-    parameters: dict[str, int | str] = Field(default_factory=dict)
+    started_at: datetime | None = Field(default=None, exclude_if=lambda value: value is None)
+    duration_ms: int | None = Field(default=None, ge=0, exclude_if=lambda value: value is None)

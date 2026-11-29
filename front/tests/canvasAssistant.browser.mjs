@@ -515,7 +515,48 @@ try {
     await attachment.waitFor()
     assert.equal(await panel.getByRole('button', { name: '发送消息' }).isEnabled(), true)
   }
-  if (process.env.CANVAS_ASSISTANT_REPLAY_ONLY) {
+  if (process.env.CANVAS_ASSISTANT_TOOL_DETAILS_ONLY) {
+    for (const canvas of [free, scene]) {
+      const path = base + (canvas.project_id ? storyboardCanvasPath(canvas) : '/canvases/' + canvas.id)
+      const session = '/api/v1/studio/chat/sessions/canvas/' + canvas.id
+      const modelUrl = canvas.project_id ? storyboardCanvasApi(canvasApi, canvas.id, '/assistant/model', canvas.project_id)
+        : canvasApi + '/' + canvas.id + '/assistant/model'
+      const model = await fetch(modelUrl, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model_id: 'browser-tool-model' }),
+      })
+      assert.ok(model.ok, await model.clone().text())
+      const draft = { ...canvas.document, cards: [...canvas.document.cards,
+        { id: 'tool-note', type: 'content.text', text: '调用详情验证' }] }
+      const response = await fetch(api + session + '/turns', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ request_id: 'tool-details', text: '分析当前选中的卡片', stream_reply: true,
+          context: { draft, revision: canvas.revision, scope: 'selection', card_ids: ['tool-note'] } }),
+      })
+      assert.equal(response.status, 202, await response.clone().text())
+      await page.goto(path)
+      await open()
+      const toggle = panel.getByRole('button', { name: '调用详情' })
+      await toggle.waitFor()
+      assert.equal(await toggle.getAttribute('aria-expanded'), 'false')
+      await toggle.focus()
+      await page.keyboard.press('Enter')
+      await panel.getByText('read_canvas', { exact: true }).waitFor()
+      const details = panel.locator('[id=' + JSON.stringify(await toggle.getAttribute('aria-controls')) + ']')
+      assert.equal(await details.getByText('context', { exact: true }).count(), 1)
+      assert.match(await details.textContent(), /已完成.*[0-9.]+ 秒/)
+      assert.equal(await details.getByText('参数', { exact: true }).count(), 0)
+      const copy = panel.locator('[data-assistant-turn="tool-details"]').getByRole('button', { name: '复制正文' }).last()
+      assert.ok((await copy.boundingBox()).x < (await toggle.boundingBox()).x)
+      await page.reload()
+      await open()
+      await page.setViewportSize({ width: 375, height: 800 })
+      await toggle.click()
+      await details.getByText('read_canvas', { exact: true }).waitFor()
+      assert.ok(await details.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+      await page.setViewportSize({ width: 1440, height: 960 })
+    }
+    console.log('Verified persistent tool details in free and storyboard canvases.')
+  } else if (process.env.CANVAS_ASSISTANT_REPLAY_ONLY) {
     await verifyAnsweredQuestionReplay()
     await verifyStopWhileCheckingQuestion()
     await verifyDetachedCanvasReply()
@@ -838,6 +879,10 @@ try {
     await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill('分析当前选中的卡片')
     await panel.getByRole('button', { name: '发送消息' }).click()
     await panel.getByText('找到原先的草稿').waitFor()
+    const callDetails = panel.getByRole('button', { name: '调用详情', exact: true }).last()
+    await callDetails.click()
+    await panel.getByText('read_canvas', { exact: true }).last().waitFor()
+    await callDetails.click()
     assert.deepEqual(observed.at(-1).target_card_ids, ['other'])
     await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill('只从摄影角度看')
     await panel.getByRole('button', { name: '发送消息' }).click()

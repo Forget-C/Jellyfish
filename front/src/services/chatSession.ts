@@ -12,12 +12,6 @@ export function canvasPayload(event: ChatEvent) {
     const reply = applyReply(scene.reply, event.payload)
     return {...scene, reply, progress: scene.progress ? {...scene.progress, reply} : scene.progress}
   }
-  if (event.category === 'tool' && scene.progress) {
-    const call = event.payload
-    return {...scene, progress: {...scene.progress, tool_call: {
-      id: call.tool_call_id, name: call.tool, state: call.state, parameters: call.parameters,
-    }}}
-  }
   if (event.category === 'turn') return {...scene, reply: event.payload.text || scene.reply, error_code: event.payload.error ?? scene.error_code}
   return scene
 }

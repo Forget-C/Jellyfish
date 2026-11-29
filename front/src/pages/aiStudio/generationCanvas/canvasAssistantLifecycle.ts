@@ -37,6 +37,15 @@ export function canvasAssistantLifecycle(projectId: string): ChatTurnAdapter<Can
     events: (sessionId, cursor, signal, connected) => bindChatSession('canvas', sessionId).events(cursor, signal, connected),
     async apply(snapshot, event, signal) {
       const next = {...snapshot, cursor: event.cursor}
+      if (event.category === 'tool') {
+        const progress = snapshot.pending_progress
+        if (!progress || progress.request_id !== event.turn_id) return next
+        const { tool_call_id: id, tool: name, state, started_at, duration_ms } = event.payload
+        const calls = new Map((progress.tool_calls ?? []).map(call => [call.id, call]))
+        calls.set(id, { id, name, state, started_at, duration_ms })
+        next.pending_progress = { ...progress, tool_calls: [...calls.values()] }
+        return next
+      }
       const change = canvasPayload(event)
       if (!('reply' in change)) return next
       if (event.type === 'question.asked') {
@@ -46,12 +55,14 @@ export function canvasAssistantLifecycle(projectId: string): ChatTurnAdapter<Can
         return current
       }
       if (event.type === 'turn.accepted' || event.type === 'turn.progress' ||
-          event.type === 'message.updated' || event.category === 'tool') {
+          event.type === 'message.updated') {
         if (change.progress) {
           if (snapshot.pending_request?.request_id !== change.request_id) {
             next.pending_request = {request_id: change.request_id, text: change.text}
           }
-          next.pending_progress = change.progress
+          const previous = snapshot.pending_progress
+          next.pending_progress = { ...change.progress, tool_calls: change.progress.tool_calls ??
+            (previous?.request_id === change.request_id ? previous.tool_calls : undefined) }
         }
         if (change.question_answers?.some(answer => answer.question_id === snapshot.pending_question?.id)) {
           next.pending_question = null

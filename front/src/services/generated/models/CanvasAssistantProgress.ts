@@ -14,6 +14,7 @@ export type CanvasAssistantProgress = {
     streaming?: (boolean | null);
     error_code?: (string | null);
     tool_call?: (ChatToolCall | null);
+    tool_calls?: Array<ChatToolCall>;
     phase?: ('waiting_model' | 'reasoning' | 'generating_proposal' | 'validating_proposal' | null);
     phase_started_at?: Record<string, string>;
     request_id: string;

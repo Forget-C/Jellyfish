@@ -14,7 +14,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.models.canvas_assistant import CanvasAssistantSession
 from app.schemas.canvas_assistant import CanvasAssistantExchange, CanvasAssistantProgress
-from app.services.generation_canvas.assistant_events import publish_events
+from app.schemas.interaction import ChatToolCall
+from app.services.generation_canvas.assistant_events import publish_events, publish_tool_event
 
 CHECKPOINT_LIMIT = 8 * 1024 * 1024
 CHECKPOINT_DATA_LIMIT = 32 * 1024 * 1024
@@ -126,7 +127,13 @@ class CanvasCheckpointer(CanvasGraphSnapshot):
 
     async def report_tool(self, **call):
         """Commit a public tool identity before the next model step."""
-        await self.report_progress(tool_call=call)
+        async with self._lock, self._sessions() as db:
+            session = await db.get(CanvasAssistantSession, self._canvas_id, with_for_update=True, populate_existing=True)
+            if session is None or session.pending_token != self._token:
+                raise HTTPException(409, 'Canvas assistant reply lease expired')
+            publish_tool_event(db, session, session.pending_request['command']['request_id'],
+                               ChatToolCall.model_validate(call))
+            await self._commit(db)
 
     async def report_progress(self, **changes):
         """Commit observed facts only while this execution owns the turn lease."""
@@ -154,11 +161,7 @@ class CanvasCheckpointer(CanvasGraphSnapshot):
             value = progress.model_dump(mode='json')
             if previous != value:
                 session.pending_request = {**pending, 'progress': value}
-                event = 'turn.progress'
-                if 'tool_call' in changes:
-                    event = f"tool.{changes['tool_call']['state']}"
-                elif 'reply' in changes:
-                    event = 'message.updated'
+                event = 'message.updated' if 'reply' in changes else 'turn.progress'
                 publish_events(db, session, CanvasAssistantExchange(
                     request_id=progress.request_id, text=pending['command']['text'], sequence=session.sequence + 1,
                     model_id=progress.model_id, reply='', progress=progress,

@@ -149,6 +149,7 @@ class CanvasAssistantProgress(BaseModel):
     streaming: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     error_code: str | None = Field(default=None, exclude_if=lambda value: value is None)
     tool_call: ChatToolCall | None = Field(default=None, exclude_if=lambda value: value is None)
+    tool_calls: list[ChatToolCall] = Field(default_factory=list, exclude_if=lambda calls: not calls)
     phase: CanvasAssistantPhase | None = None
     phase_started_at: dict[str, datetime] = Field(default_factory=dict)
     request_id: str
@@ -243,4 +244,4 @@ class CanvasAssistantHistory(InteractionSnapshot):
     approval_mode: Literal['manual', 'automatic'] = 'manual'
 
 
-CanvasAssistantEventPayload = CanvasAssistantExchange | CanvasAssistantQueueItem
+CanvasAssistantEventPayload = CanvasAssistantExchange | CanvasAssistantQueueItem | ChatToolCall
