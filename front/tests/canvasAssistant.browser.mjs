@@ -451,7 +451,7 @@ try {
     await panel.getByText(replayedReply, { exact: true }).waitFor()
     await panel.getByRole('button', {name: '调用详情', exact: true}).click()
     for (const id of ['mood', 'viewpoint']) {
-      await panel.locator('li').filter({has: panel.getByText(id, {exact: true})}).getByText('已完成', {exact: true}).waitFor()
+      await panel.locator('.wb-chat-tool-calls li').filter({has: page.getByText(id, {exact: true})}).getByText('已完成', {exact: true}).waitFor()
     }
 
     assert.equal(await panel.getByRole('form', { name: '创作问题' }).count(), 0)
@@ -481,6 +481,9 @@ try {
       await panel.getByRole('button', { name: '停止回复', exact: true }).click()
       assert.equal((await stopping).status(), 200)
       await panel.getByText('助手已停止', { exact: true }).waitFor()
+      await panel.getByRole('button', {name: '调用详情', exact: true}).click()
+      await panel.locator('.wb-chat-tool-calls').getByText('结果未确认', {exact: true}).waitFor()
+
 
       const composer = panel.getByRole('textbox', { name: '给画布助手发消息' })
       await composer.fill('停止后继续聊天', { timeout: 2000 })
