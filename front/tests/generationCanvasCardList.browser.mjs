@@ -136,7 +136,6 @@ try {
   for (const [type, name] of [['processor.last_frame', '提取尾帧'], ['processor.first_frame', '提取首帧'], ['processor.pick_frame', '选帧为图片'], ['processor.audio_track', '提取音轨']]) {
     await categories.getByRole('button', { name: '媒体处理', exact: true }).click()
     await list.getByRole('button', { name, exact: true }).click()
-    const waiting = type === 'processor.pick_frame' ? '等待源视频' : '等待连接视频'
     const editor = page.locator('.wb-details:visible')
     const preview = editor.getByRole('region', { name: '处理结果预览' })
     await preview.getByText('请连接视频来源', { exact: true }).waitFor()
@@ -150,7 +149,9 @@ try {
       await page.setViewportSize({ width: 1440, height: 960 })
     }
     await page.getByRole('button', { name: '关闭详情', exact: true }).click()
-    await page.locator(`[data-card-id][data-card-type="${type}"]`).getByText(waiting, { exact: true }).waitFor()
+    const facePreview = page.locator(`[data-card-id][data-card-type="${type}"]`).getByRole('region', { name: '处理结果预览' })
+    await facePreview.getByText('请连接视频来源', { exact: true }).waitFor()
+    assert.match(await facePreview.evaluate(node => getComputedStyle(node).backgroundImage), /conic-gradient/)
   }
   await page.setViewportSize({ width: 390, height: 844 })
   await categories.getByRole('button', { name: '基础卡', exact: true }).click()

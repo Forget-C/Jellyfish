@@ -55,18 +55,20 @@ export function MediaProcessorPreview({ card, document, modelOutputs, disabled, 
       {failedRetry === output.processing_task_id && <small role="alert">{uiText("未能重试，请再试一次")}</small>}
     </div>}
   </>
-  if (compact) return <div className="generation-processor-preview">
-    <p>{sourceLabel || (card.type === 'processor.pick_frame' ? uiText("等待源视频") : uiText("等待连接视频"))}{position}</p>
-    {media || (source && <p>{output ? pendingOutputLabel(output) : uiText("等待处理结果")}</p>)}
-    {actions}
-  </div>
   const status = !source ? uiText("请连接视频来源") : output?.processing_status === 'processing'
     ? uiText({ 'processor.first_frame': '正在提取首帧', 'processor.last_frame': '正在提取尾帧', 'processor.audio_track': '正在提取音轨' }[card.type || ''] || '正在更新')
     : output ? pendingOutputLabel(output) : uiText("等待源视频")
+  const preview = <section aria-label={uiText("处理结果预览")}
+    className={`${compact ? 'generation-processor-card-preview' : 'generation-image-preview'}${media ? '' : ' generation-processor-placeholder'}`}>
+    {media || <span role="status">{card.type === 'processor.audio_track' ? <SoundOutlined aria-hidden /> : <PictureOutlined aria-hidden />}{status}</span>}
+  </section>
+  if (compact) return <div className="generation-processor-preview">
+    {source && <p>{sourceLabel}{position}</p>}
+    {preview}
+    {actions}
+  </div>
   return <div className="generation-image-content">
-    <section aria-label={uiText("处理结果预览")} className={`generation-image-preview${media ? '' : ' generation-processor-placeholder'}`}>
-      {media || <span role="status">{card.type === 'processor.audio_track' ? <SoundOutlined aria-hidden /> : <PictureOutlined aria-hidden />}{status}</span>}
-    </section>
+    {preview}
     <div className="generation-image-file-info">
       <dl><dt>{uiText("视频来源")}</dt><dd>{sourceLabel || uiText("未连接")}{position}</dd></dl>
       <div className="generation-image-actions">{actions}</div>
