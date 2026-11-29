@@ -377,3 +377,56 @@ async def test_late_old_extraction_cannot_replace_new_source(runtime, image_stor
         release.set()
         await asyncio.gather(*worker.jobs.values())
         worker.text_pool.shutdown(wait=False)
+
+
+@pytest.mark.asyncio
+async def test_deletion_waits_for_saved_media_processing(runtime, image_storage, tmp_path, monkeypatch):
+    import asyncio
+    import subprocess
+    from app.api.v1.routes.studio.files import router
+    from app.core import storage
+    from app.task_worker import TaskWorker
+    from tests.canvas_urls import canvas_params
+    runtime.app.include_router(router, prefix='/files')
+    clip = tmp_path / 'video.mp4'
+    subprocess.run(['ffmpeg', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=red:s=16x16:r=1:d=1',
+                    '-c:v', 'libx264', str(clip)], check=True)
+    uploaded = await runtime.client.post('/files/upload', files={'file': ('video.mp4', clip.read_bytes(), 'video/mp4')},
+        data={'project_id': runtime.project_id, 'usage_kind': 'canvas_upload', 'source_ref': runtime.canvas_id})
+    doc = runtime.document
+    doc.update(cards=[{'id': 'clip', 'type': 'content.video', 'file_id': uploaded.json()['data']['id']},
+                      {'id': 'frame', 'type': 'processor.first_frame'}],
+               edges=[{'id': 'in', 'source_card': 'clip', 'source_port': 'video', 'target_card': 'frame', 'target_port': 'video'}],
+               input_order={'frame': {'video': ['in']}})
+    saved = await runtime.client.put(runtime.url, json={'request_id': 'process', 'expected_revision': 1, 'document': doc})
+    assert saved.status_code == 200, saved.text
+    async def delete_canvas():
+        return await runtime.client.delete(runtime.url, params={**canvas_params(runtime.url), 'expected_revision': 2})
+    async def assert_busy():
+        for response in (await delete_canvas(), await runtime.client.delete('/projects/' + runtime.project_id)):
+            assert response.status_code == 409 and response.json()['detail']['code'] == 'CANVAS_TASK_BUSY', response.text
+
+    await assert_busy()
+    started, release = asyncio.Event(), asyncio.Event()
+    download = storage.download_file
+    async def wait_for_download(*, key):
+        started.set()
+        await release.wait()
+        return await download(key=key)
+    monkeypatch.setattr(storage, 'download_file', wait_for_download)
+    worker = TaskWorker(runtime.sessions)
+    try:
+        await worker.tick()
+        await asyncio.wait_for(started.wait(), 5)
+        await assert_busy()
+    finally:
+        release.set()
+        await asyncio.gather(*worker.jobs.values())
+        worker.text_pool.shutdown(wait=False)
+    frame, = (await runtime.client.get(runtime.url + '/cards/frame/outputs')).json()['data']['outputs']
+    assert frame['available']
+    deleted = await delete_canvas()
+    assert deleted.status_code == 200, deleted.text
+    details = (await runtime.client.get('/files/' + frame['file_id'])).json()['data']
+    assert not details['usages']
+    assert (await runtime.client.delete('/projects/' + runtime.project_id)).status_code in (200, 204)

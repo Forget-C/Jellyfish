@@ -405,7 +405,7 @@ class CanvasStore:
                              {'canvas_id': canvas_id}, status=409, blocks=['delete'])
         from app.services.generation_canvas.runtime import active_canvas_task
         if await active_canvas_task(self.db, [canvas_id]):
-            raise diagnostic('CANVAS_TASK_BUSY', '画布仍有活动检查或派发任务，请等待任务结束',
+            raise diagnostic('CANVAS_TASK_BUSY', '画布仍有活动任务，请等待任务结束后再删除',
                              {'canvas_id': canvas_id}, status=409, blocks=['delete'])
         if canvas.sequence_id:
             from app.services.directing.storyboard_assembly import STORYBOARD_KIND

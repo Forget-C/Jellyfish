@@ -8,4 +8,3 @@
 export type CanvasProcessingRetry = {
     failed_task_id: string;
 };
-
