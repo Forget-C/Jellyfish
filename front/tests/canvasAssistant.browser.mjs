@@ -21,6 +21,10 @@ const readCanvasChat = async (id, query = '') => (
   await (await fetch(api + '/api/v1/studio/chat/sessions/canvas/' + id + '/snapshot' + query)).json()
 ).data.history
 const journey = '把镜头三的推近放慢并整理目标卡片布局，生成一版，再审看'
+const parameterRequest = '确认 2.5 秒设计时长并更新构图说明'
+const parameterDesign = '用 2.5 秒留出半拍，再切到近景。'
+const parameterQuestion = '保留 2.5 秒的设计值，还是将参数改为 3 秒？'
+const parameterChoices = ['改为 3 秒', '暂缓这一项']
 const consecutiveQuestions = '/plan 依次确认情绪和视角'
 const replayedQuestion = '这一段要用哪种视角？'
 const replayedReply = '已确认情绪和视角'
@@ -232,6 +236,32 @@ const provider = createHttpServer(async (request, response) => {
       answer = { role: 'assistant', tool_calls: [{
         id: 'context', type: 'function', function: { name: 'read_canvas', arguments: '{}' },
       }] }
+    } else if (draftText?.includes(parameterRequest)) {
+      const received = new Map(messages.filter(message => message.role === 'tool')
+        .map(message => [message.tool_call_id, message.content]))
+      const duration = value => ({ title: '镜头时长', changes: [editChange({
+        card_id: 'parameter-shot', target: { kind: 'video_duration' }, text: value,
+      })] })
+      let call
+      let content
+      if (!received.has('parameter-preview')) {
+        call = ['parameter-preview', preview([duration('2.5'), {
+          title: '构图说明', changes: [editChange({
+            card_id: 'parameter-notes', target: { kind: 'card_text' }, text: '确认右侧构图',
+          })],
+        }])]
+        content = parameterDesign
+      } else if (!received.has('parameter-answer')) {
+        call = ['parameter-answer', { name: 'ask_canvas_question', arguments: JSON.stringify({
+          question: parameterQuestion, options: parameterChoices,
+        }) }]
+      } else if (received.get('parameter-answer') === parameterChoices[0] && !received.has('parameter-update')) {
+        call = ['parameter-update', preview([duration('3')])]
+      } else {
+        content = received.get('parameter-answer')
+      }
+      answer = call ? { role: 'assistant', content, tool_calls: [{ id: call[0], type: 'function', function: call[1] }] }
+        : { role: 'assistant', content }
     } else if (turns.at(-1) === consecutiveQuestions) {
       const next = ['mood', 'viewpoint'].find(id => !messages.some(message => message.tool_call_id === id))
       answer = next ? { role: 'assistant', tool_calls: [{
@@ -660,6 +690,52 @@ try {
     const saved = (await readCanvasChat(canvas.id)).turns.find(turn => turn.request_id === body.request_id)
     assert.deepEqual(saved.tool_calls, recovered)
     console.log('Verified consecutive and parallel calls, active recovery, and open historical details.')
+  } else if (process.env.CANVAS_ASSISTANT_PARAMETER_ONLY) {
+    for (const [canvas, choice] of [[free, parameterChoices[0]], [scene, parameterChoices[1]]]) {
+      const path = base + (canvas.project_id ? storyboardCanvasPath(canvas) : '/canvases/' + canvas.id)
+      const canvasUrl = canvas.project_id ? storyboardCanvasApi(canvasApi, canvas.id) : canvasApi + '/' + canvas.id
+      const modelUrl = canvas.project_id ? storyboardCanvasApi(canvasApi, canvas.id, '/assistant/model', canvas.project_id)
+        : canvasApi + '/' + canvas.id + '/assistant/model'
+      const model = await fetch(modelUrl, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model_id: 'browser-tool-model' }),
+      })
+      assert.ok(model.ok, await model.clone().text())
+      const draft = { ...canvas.document, cards: [...canvas.document.cards,
+        { id: 'parameter-shot', type: 'model.video', config: { seconds: 8 } },
+        { id: 'parameter-notes', type: 'content.text', text: '构图初稿' },
+      ] }
+      const saved = await fetch(canvasUrl, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ request_id: 'parameter-seed', expected_revision: canvas.revision, document: draft }) })
+      assert.ok(saved.ok, await saved.clone().text())
+      const { revision } = (await saved.json()).data
+      const session = '/api/v1/studio/chat/sessions/canvas/' + canvas.id
+      const response = await fetch(api + session + '/turns', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ request_id: 'parameter-choice', text: parameterRequest, stream_reply: true,
+          context: { draft, revision, scope: 'selection', card_ids: ['parameter-shot', 'parameter-notes'] } }),
+      })
+      assert.equal(response.status, 202, await response.clone().text())
+      await page.goto(path)
+      await open()
+      const question = panel.getByRole('form', { name: '创作问题' })
+      await question.getByText(parameterQuestion).waitFor()
+      const design = panel.getByText(parameterDesign, { exact: true })
+      const independentPreview = panel.getByRole('region', { name: '修改预演' }).getByText('确认右侧构图', { exact: true })
+      await design.waitFor()
+      await independentPreview.waitFor()
+      assert.equal(await panel.getByRole('button', { name: '送审', exact: true }).count(), 0)
+      await page.reload()
+      await open()
+      await design.waitFor()
+      await independentPreview.waitFor()
+      await question.getByRole('button', { name: choice }).click()
+      await question.waitFor({ state: 'hidden' })
+      const proposal = panel.getByRole('region', { name: '修改建议' })
+      await proposal.getByRole('checkbox', { name: '构图说明' }).waitFor()
+      await design.waitFor()
+      if (choice === parameterChoices[0]) await proposal.getByRole('checkbox', { name: '镜头时长' }).waitFor()
+    }
+    console.log('Verified parameter choice and deferral across both canvas kinds.')
   } else if (process.env.CANVAS_ASSISTANT_DESIGN_ONLY) {
     for (const [canvas, outcome] of [[free, '全部'], [scene, '部分']]) {
       await page.goto(base + (canvas.project_id ? storyboardCanvasPath(canvas) : '/canvases/' + canvas.id))
