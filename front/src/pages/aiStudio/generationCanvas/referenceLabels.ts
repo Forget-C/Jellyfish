@@ -28,7 +28,7 @@ export function referenceLabels(document: CanvasDocument, sources: Pick<CanvasRe
     if (!card || !referenceTypes[card.type || '']) continue
     const reference = card as NamedImageReferenceCard
     const linked = reference.name_binding?.canvas_id === document.id ? cards.get(reference.name_binding.card_id) : undefined
-    const objectName = ((linked && 'name' in linked ? linked.name : reference.name) || '').trim()
+    const objectName = ((linked && 'name' in linked && typeof linked.name === 'string' ? linked.name : reference.name) || '').trim()
     if (!objectName) continue
     const view = reference.scene_object_source && output.source.port_id === 'image' ? sceneImageViewLabels[output.source.position] : undefined
     const name = view && output.source.position > 0 ? `${objectName}-${view}` : objectName

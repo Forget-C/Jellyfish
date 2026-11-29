@@ -9,10 +9,16 @@ export type AssociationSource = {
   outputs: CanvasResolvedOutput[]
 }
 
+export function pendingOutputLabel(output: CanvasResolvedOutput) {
+  if (output.processing_status === 'failed') return output.processing_error || uiText("处理失败")
+  if (output.processing_status === 'processing') return uiText("正在处理")
+  return output.processing_status ? uiText("等待源视频") : uiText("来源输出缺失")
+}
+
 /** 来源可读与其内部引用有效分别判断，错误同时供方块和溢出入口展示。 */
 export function associationIssues(output: CanvasResolvedOutput): { message: string; fieldId?: string }[] {
   const issues: { message: string; fieldId?: string }[] = []
-  if (output.available === false) issues.push({ message: uiText("来源输出缺失") })
+  if (output.available === false) issues.push({ message: pendingOutputLabel(output) })
   if (output.basis_current === false) issues.push({ message: uiText("依据已变") })
   const payload = output.payload
   if (payload && 'reference_issues' in payload) {

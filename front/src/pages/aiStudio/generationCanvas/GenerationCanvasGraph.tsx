@@ -69,6 +69,7 @@ import { knownResultPositions, linkedResultCards, placeLinkedResults, retainedRe
 import { resultScopeIncludes } from './resultConnections'
 import { capturedResult } from './detachedResults'
 import { LinkedResultPreview, linkedResultTitle } from './LinkedResultPreview'
+import { MediaProcessorPreview } from './MediaProcessorPreview'
 import { PlaybackCardPreview } from './PlaybackCardPreview'
 import { rendererRegistry } from './rendererRegistry'
 import { visibleSourceEdges, sourceConnectionEdges } from './graphRules'
@@ -159,8 +160,8 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
         const fieldCard = source.source_field_id ? target : byId.get(id)
         const fieldId = source.source_field_id || source.field_id
         const field = cardDefinitions[fieldCard?.type || '']?.fields.find(item => item.id === fieldId)?.label
-          || (fieldCard && 'phases' in fieldCard ? fieldCard.phases?.find(item => 'phase:' + item.id === fieldId)?.name : undefined)
-        return { source, label: target ? ('name' in target && target.name || cardTitles[target.type || ''] || uiText("来源卡片")) : uiText("失效来源"),
+          || (fieldCard && 'phases' in fieldCard && Array.isArray(fieldCard.phases) ? fieldCard.phases?.find(item => 'phase:' + item.id === fieldId)?.name : undefined)
+        return { source, label: target ? ('name' in target && typeof target.name === 'string' && target.name || cardTitles[target.type || ''] || uiText("来源卡片")) : uiText("失效来源"),
           position: field || (typeof source.start === 'number' && typeof source.end === 'number' ? `正文 ${source.start + 1}–${source.end}` : undefined), issue, missing: !target }
       }),
     ]))
@@ -887,6 +888,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
       : type === 'direction.dialogue' ? { id: crypto.randomUUID(), type, type_version: 1, dialogue_id: crypto.randomUUID(), input_bindings: [], examples: [], scope: {} }
       : type.startsWith('direction.') ? { id: crypto.randomUUID(), type, type_version: 1, input_bindings: [], examples: [], scope: {} }
       : type.startsWith('reference.') ? { id: crypto.randomUUID(), type, type_version: 2, name: '', angle: '正面' }
+      : type.startsWith('processor.') ? { id: crypto.randomUUID(), type, type_version: 1 }
       : type === 'review.check' ? { id: crypto.randomUUID(), type, type_version: 1, disabled_items: [] }
       : type.startsWith('model.') ? { id: crypto.randomUUID(), type, type_version: 1, model_id: null, prompt: { segments: [] }, config: {} }
       : { id: crypto.randomUUID(), type, type_version: 1, file_id: null, uploading: false }
@@ -1800,6 +1802,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
           const designSizing = designHeightBands(card.type) ? designSizes.sizing(card.id) : undefined
           const isReference = card.type?.startsWith('reference.')
           const isDescription = isDescriptionCard(card)
+          const isProcessor = card.type?.startsWith('processor.')
           const isTextContent = card.type === 'content.text' || card.type === 'content.basis'
           const playbackType = card.type === 'content.audio' ? 'audio' : card.type === 'content.video' ? 'video' : undefined
           const playbackFile = playbackType && 'file_id' in card ? card.file_id ?? undefined : undefined
@@ -1845,14 +1848,15 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
               },
             }))}
             sourceControl={sources.length ? <CanvasSourcePopover items={sources} onLocate={locateSource} /> : undefined}
-            footer={card.type === 'review.check' || isModel || isReference || isDescription || visualDesign && (!readonly || designSizing) || card.type === 'content.image' || isTextContent || playbackType ? undefined : <CardStatusSummary card={card} node={node} outputs={outputs} readonly={readonly} missingImage={false} />}>
+            footer={card.type === 'review.check' || isProcessor || isModel || isReference || isDescription || visualDesign && (!readonly || designSizing) || card.type === 'content.image' || isTextContent || playbackType ? undefined : <CardStatusSummary card={card} node={node} outputs={outputs} readonly={readonly} missingImage={false} />}>
 
             {card.type === 'review.check' && <CheckCardFace onOpen={openCheck} />}
             {isTextContent && <TextCardPreview label={uiText("正文预览")} text={'text' in card && card.text || '未填写正文'}
               status={<CardStatusSummary card={card} outputs={[]} readonly={readonly} missingImage={false} />} />}
             {playbackType && <PlaybackCardPreview key={playbackFile} type={playbackType} fileId={playbackFile} label={uiText("媒体预览")}
               status={<>{playbackFile && <span>{uiText("固定媒体")}</span>}<CardStatusSummary card={card} outputs={[]} readonly={readonly} missingImage={false} /></>} />}
-            {!isModel && !isReference && !isDescription && !isTextContent && !playbackType && card.type !== 'review.check' && <>            {card.type === 'content.image' ? <ImageContentCardSummary card={card as ImageContentCard} readonly={readonly} /> : isVisualDesign(card) ? <VisualDesignCard card={card} document={document} outputs={summaryOutputs} sizing={designSizing} /> : isFlatDesign(card) ? <FlatDesignCardBody card={card} document={document} outputs={summaryOutputs} sizing={designSizing} /> : <p className="canvas-card-summary">{['direction.anchor', 'direction.blocking', 'direction.activity', 'direction.environment'].includes(card.type || '') ? spatialSummary(card as SpatialCard) : card.type?.startsWith('direction.') ? performanceSummary(card as PerformanceCard)  : 'text' in card ? card.text || uiText("未填写正文") : 'model_id' in card ? uiText("尚未生成") : 'file_id' in card && card.file_id ? uiText("固定媒体") : uiText("未选择媒体")}</p>}
+            {isProcessor && <MediaProcessorPreview card={card} document={document} modelOutputs={runtime?.outputs} />}
+            {!isProcessor && !isModel && !isReference && !isDescription && !isTextContent && !playbackType && card.type !== 'review.check' && <>            {card.type === 'content.image' ? <ImageContentCardSummary card={card as ImageContentCard} readonly={readonly} /> : isVisualDesign(card) ? <VisualDesignCard card={card} document={document} outputs={summaryOutputs} sizing={designSizing} /> : isFlatDesign(card) ? <FlatDesignCardBody card={card} document={document} outputs={summaryOutputs} sizing={designSizing} /> : <p className="canvas-card-summary">{['direction.anchor', 'direction.blocking', 'direction.activity', 'direction.environment'].includes(card.type || '') ? spatialSummary(card as SpatialCard) : card.type?.startsWith('direction.') ? performanceSummary(card as PerformanceCard)  : 'text' in card ? card.text || uiText("未填写正文") : 'model_id' in card ? uiText("尚未生成") : 'file_id' in card && card.file_id ? uiText("固定媒体") : uiText("未选择媒体")}</p>}
               {card.type !== 'content.image' && 'file_id' in card && card.file_id && <MediaPreview fileId={card.file_id} type={card.type?.split('.')[1] || 'image'} />}
             </>}
             {isDescription && <DescriptionCard card={card} readonly={readonly} />}

@@ -52,7 +52,10 @@ try {
   const canvasId = new URL(page.url()).pathname.split('/').at(-1)
   const toolbar = page.getByRole('toolbar', { name: '卡片分类', exact: true })
   await toolbar.waitFor()
-  assert.equal(await toolbar.getByRole('button').count(), 3)
+  assert.equal(await toolbar.getByRole('button').count(), 4)
+  await openCardList(page, '媒体处理')
+  await page.getByRole('button', { name: '提取尾帧', exact: true }).waitFor()
+  await page.keyboard.press('Escape')
   for (const category of ['画面设计', '表演与调度', '叙事与镜头', '声音设计', '连续性与约束', '检查']) {
     assert.equal(await toolbar.getByRole('button', { name: category, exact: true }).count(), 0)
   }
@@ -125,7 +128,7 @@ try {
   assert.equal((await (await fetch(`${studio}/generation-canvases`)).json()).data.pagination.total, 0)
   await page.goto(`http://127.0.0.1:4471/projects/${project}/chapters/${chapter}/sequences/${sequence.id}/canvas-workbench?canvas=${scene.id}`)
   await page.getByRole('toolbar', { name: '卡片分类', exact: true }).waitFor()
-  assert.equal(await page.getByRole('toolbar', { name: '卡片分类', exact: true }).getByRole('button').count(), 9)
+  assert.equal(await page.getByRole('toolbar', { name: '卡片分类', exact: true }).getByRole('button').count(), 10)
   await openCardList(page, '基础卡')
   await page.getByRole('button', { name: '文本卡', exact: true }).click()
   await page.getByRole('button', { name: '保存画布', exact: true }).click()

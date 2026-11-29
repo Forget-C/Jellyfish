@@ -54,7 +54,7 @@ try {
     }
   }
   await categories.waitFor()
-  assert.equal(await categories.getByRole('button').count(), 9)
+  assert.equal(await categories.getByRole('button').count(), 10)
   assert.equal(await list.isVisible(), false)
   const before = await page.locator('.generation-world').evaluate(node => node.style.transform)
   await categories.getByRole('button', { name: '基础卡', exact: true }).click()
@@ -64,12 +64,13 @@ try {
   const catalog = (await (await fetch(storyboardCanvasApi(base, id, `/catalog`))).json()).data
   const represented = new Set()
   const menuWidths = []
-  for (const name of ['基础卡', '参考卡', '模型生成', '画面设计', '表演与调度', '叙事与镜头', '声音设计', '连续性与约束', '检查']) {
+  for (const name of ['基础卡', '参考卡', '媒体处理', '模型生成', '画面设计', '表演与调度', '叙事与镜头', '声音设计', '连续性与约束', '检查']) {
     if (name !== '基础卡') await categories.getByRole('button', { name, exact: true }).click()
     menuWidths.push((await list.boundingBox()).width)
     assert.ok(await list.locator('button[draggable]').evaluateAll(buttons => buttons.every(button => button.scrollWidth <= button.clientWidth)), 'menu fits complete option labels')
     for (const text of await list.getByRole('button').allTextContents()) represented.add(text)
   }
+  assert.ok(represented.has('提取尾帧'))
   assert.equal(represented.size, catalog.cards.reduce((count, card) => count + (card.entries.length || 1), 1), 'catalog entries and the close control cover the complete menu')
   assert.ok(menuWidths.every(width => width < 280), `menus shrink from their previous fixed width: ${menuWidths}`)
   assert.ok([...represented].every(title => !title.startsWith('添加')), 'card creation options show names without the add prefix')
@@ -129,6 +130,11 @@ try {
   await page.reload()
   await categories.waitFor()
   assert.equal((await (await fetch(storyboardCanvasApi(base, id))).json()).data.document.cards.find(card => card.type === 'content.text').text, '点击添加的正文')
+  await categories.getByRole('button', { name: '媒体处理', exact: true }).click()
+  await list.getByRole('button', { name: '提取尾帧', exact: true }).click()
+  await page.locator('.wb-details:visible').getByText('等待连接视频', { exact: true }).waitFor()
+  await page.getByRole('button', { name: '关闭详情', exact: true }).click()
+  await page.locator('[data-card-id]').getByText('等待连接视频', { exact: true }).waitFor()
   await page.setViewportSize({ width: 390, height: 844 })
   await categories.getByRole('button', { name: '基础卡', exact: true }).click()
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)

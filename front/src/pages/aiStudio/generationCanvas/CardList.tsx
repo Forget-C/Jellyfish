@@ -1,7 +1,7 @@
 import { useUiText } from '../../../uiText'
 import { useRef, useState } from 'react'
 import { Input } from 'antd'
-import { AppstoreOutlined, CloseOutlined, IdcardOutlined, ThunderboltOutlined, CameraOutlined, NodeIndexOutlined, VideoCameraOutlined, SoundOutlined, SafetyCertificateOutlined, FileTextOutlined, PictureOutlined, PlaySquareOutlined, FileSearchOutlined } from '@ant-design/icons'
+import { AppstoreOutlined, ScissorOutlined, CloseOutlined, IdcardOutlined, ThunderboltOutlined, CameraOutlined, NodeIndexOutlined, VideoCameraOutlined, SoundOutlined, SafetyCertificateOutlined, FileTextOutlined, PictureOutlined, PlaySquareOutlined, FileSearchOutlined } from '@ant-design/icons'
 import type { CanvasCatalog } from '../../../services/generated'
 import { WorkbenchButton, WorkbenchIconButton } from '../../../components/workbench/WorkbenchButton'
 
@@ -11,14 +11,14 @@ export const cardDragType = 'application/x-jellyfish-card-type'
 export const cardDragEntry = 'application/x-jellyfish-card-entry'
 export const cardCategories = [
   { title: '基础卡', icon: <AppstoreOutlined /> }, { title: '参考卡', icon: <IdcardOutlined /> },
-  { title: '模型生成', icon: <ThunderboltOutlined /> }, { title: '画面设计', icon: <CameraOutlined /> },
+  { title: '媒体处理', icon: <ScissorOutlined /> }, { title: '模型生成', icon: <ThunderboltOutlined /> }, { title: '画面设计', icon: <CameraOutlined /> },
   { title: '表演与调度', icon: <NodeIndexOutlined /> }, { title: '叙事与镜头', icon: <VideoCameraOutlined /> },
   { title: '声音设计', icon: <SoundOutlined /> }, { title: '连续性与约束', icon: <SafetyCertificateOutlined /> }, { title: '检查', icon: <FileSearchOutlined /> },
 ]
 
 /** 左侧添加与右键菜单共用目录投影，包括摄影的独立创建入口。 */
 export function cardCategoryEntries(catalog: CanvasCatalog, category?: string): CardEntry[] {
-  const cards = catalog.cards.filter(card => category === '基础卡' ? card.type.startsWith('content.') : category === '参考卡' ? card.type.startsWith('reference.') : category === '模型生成' ? card.group === category : card.category === category)
+  const cards = catalog.cards.filter(card => category === '基础卡' ? card.type.startsWith('content.') : category === '参考卡' ? card.type.startsWith('reference.') : category === '媒体处理' ? card.type.startsWith('processor.') : category === '模型生成' ? card.group === category : card.category === category)
   const entries: CardEntry[] = cards.map(card => ({ type: card.type, title: card.title, entry: undefined, modality: card.modality }))
   return category === '基础卡' ? [...entries.filter(entry => entry.modality === 'text'), ...entries.filter(entry => entry.modality !== 'text')] : entries
 }
@@ -41,7 +41,7 @@ export function CardList({ catalog, readonly, onAdd, active, onActiveChange: set
   }} onDragEnd={event => { if (event.dataTransfer.dropEffect !== 'none') setActive(undefined) }} onClick={() => add(entry.type, entry.entry)}>{uiText(entry.title.replace('内容', ''))}</WorkbenchButton>
   return <div className="generation-card-list-host" onKeyDown={event => { if (event.key === 'Escape' && active) { event.stopPropagation(); close() } }}>
     <div className="generation-card-categories" role="toolbar" aria-label={uiText("卡片分类")}>
-      {cardCategories.filter(category => cardCategoryEntries(catalog, category.title).length > 0).map((category, index) => <WorkbenchIconButton key={category.title} ref={element => { triggers.current[category.title] = element }} variant="quiet" label={uiText(category.title)} icon={category.icon} className={index === 3 ? 'generation-director-category' : undefined} aria-pressed={active === category.title} aria-expanded={active === category.title} onClick={() => { if (active === category.title) close(); else { setActive(category.title); setQuery('') } }} />)}
+      {cardCategories.filter(category => cardCategoryEntries(catalog, category.title).length > 0).map(category => <WorkbenchIconButton key={category.title} ref={element => { triggers.current[category.title] = element }} variant="quiet" label={uiText(category.title)} icon={category.icon} className={category.title === '画面设计' ? 'generation-director-category' : undefined} aria-pressed={active === category.title} aria-expanded={active === category.title} onClick={() => { if (active === category.title) close(); else { setActive(category.title); setQuery('') } }} />)}
     </div>
     {active && <nav className="generation-card-list" aria-label={uiText("添加卡片")}>
       <header><h2>{uiText(active)}</h2><WorkbenchIconButton label={uiText("关闭卡片列表")} icon={<CloseOutlined />} onClick={close} /></header>

@@ -41,6 +41,31 @@ try {
   page.setDefaultTimeout(12000)
   page.on('pageerror', error => console.log('PAGE ERROR', error.message))
   await page.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
+  const waiting = await createStoryboardCanvas(base, '尾帧占位')
+  const waitingDoc = { ...waiting.document, cards: [
+    { id: 'tail', type: 'processor.last_frame' },
+    { id: 'next', type: 'model.video', model_id: 'video-frames', config: { ratio: '16:9', seconds: 5 } }],
+    edges: [{ id: 'use', source_card: 'tail', source_port: 'image', target_card: 'next', target_port: 'first_frame' }],
+    input_order: { next: { first_frame: ['use'] } } }
+  const waitingUrl = storyboardCanvasApi(base, waiting.id)
+  const seeded = await fetch(waitingUrl, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ request_id: 'seed-tail', expected_revision: 0, document: withFixedSource(waiting, waitingDoc) }) })
+  assert.ok(seeded.ok, await seeded.text())
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await page.goto(`http://127.0.0.1:4279${storyboardCanvasPath(waiting)}`)
+  await page.locator('[data-card-id="next"]').press('Enter')
+  await page.locator('.wb-details:visible .generation-material-composer').waitFor()
+  await openModelInspection(page)
+  await page.locator('.wb-details:visible').getByRole('region', { name: '视频实际输入' }).getByRole('button', { name: /^采用 .* 为首帧$/ }).click()
+  await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
+  const persisted = (await (await fetch(waitingUrl)).json()).data.document.cards.find(card => card.id === 'next')
+  assert.equal(persisted.input_bindings[0].input_port, 'first_frame')
+  assert.equal(persisted.input_bindings[0].source.card_id, 'tail')
+  await page.reload()
+  await page.locator('[data-card-id="next"]').press('Enter')
+  await page.locator('.wb-details:visible .generation-material-composer').waitFor()
+  await openModelInspection(page)
+  await page.locator('.wb-details:visible').getByRole('region', { name: '视频实际输入' }).getByRole('button', { name: /^取消首帧 / }).waitFor()
   const canvas = await createStoryboardCanvas(base, '视频用途')
   const fileIds = []
   for (let i = 0; i < 2; i++) {
@@ -114,7 +139,7 @@ try {
   assert.equal(frame.frame_origin.source_file_id, historyNode.outputs[0].file_id)
   assert.equal(frame.frame_origin.at_ms, 800)
 
-  await page.getByRole('button', { name: '运行历史', exact: true }).click()
+  await page.reload()
   await page.locator('[data-card-id="m"]').press('Enter')
   await page.locator('.generation-material-composer').waitFor(); await openModelInspection(page)
   await uses.getByText('关键帧 · @图片2', { exact: true }).waitFor()

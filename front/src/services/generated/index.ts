@@ -462,6 +462,7 @@ export type { KnowledgeDocument } from './models/KnowledgeDocument';
 export type { LabChatCommand } from './models/LabChatCommand';
 export type { LabChatSnapshot } from './models/LabChatSnapshot';
 export type { LabModels } from './models/LabModels';
+export type { LastFrameCard } from './models/LastFrameCard';
 export type { LedgerAction } from './models/LedgerAction';
 export type { LedgerExecution } from './models/LedgerExecution';
 export type { LedgerRead } from './models/LedgerRead';
