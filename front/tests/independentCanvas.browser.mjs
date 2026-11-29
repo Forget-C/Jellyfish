@@ -90,6 +90,15 @@ try {
   assert.equal(firstSaves[1], firstSaves[0])
   assert.equal(await listCount(), 1)
   await page.unroute(draftUrl)
+  const createFirstFrameFromMenu = async () => {
+    await page.getByLabel('生成画布视口', { exact: true }).press('Shift+F10')
+    await page.getByRole('menuitem', { name: '新建节点', exact: true }).hover()
+    await page.getByRole('menuitem', { name: '媒体处理', exact: true }).hover()
+    await page.getByRole('menuitem', { name: '提取尾帧', exact: true }).waitFor()
+    await page.getByRole('menuitem', { name: '提取首帧', exact: true }).click()
+    await page.locator('[data-card-type="processor.first_frame"]').getByText('等待连接视频', { exact: true }).waitFor()
+  }
+  await createFirstFrameFromMenu()
   await renameFreeCanvas(page, '独立画布验收')
   await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
   await page.getByRole('button', { name: '返回画布列表', exact: true }).click()
@@ -103,6 +112,7 @@ try {
   const data = (await (await fetch(`${api}/api/v1/studio/generation-canvases/${canvasId}`)).json()).data
   assert.equal(data.project_id, null)
   assert.equal(data.document.cards[0].type, 'content.text')
+  assert.ok(data.document.cards.some(card => card.type === 'processor.first_frame'))
   await page.screenshot({ path: join(output, 'canvas-list.png') })
   await page.setViewportSize({ width: 390, height: 844 })
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true)
@@ -129,12 +139,14 @@ try {
   await page.goto(`http://127.0.0.1:4471/projects/${project}/chapters/${chapter}/sequences/${sequence.id}/canvas-workbench?canvas=${scene.id}`)
   await page.getByRole('toolbar', { name: '卡片分类', exact: true }).waitFor()
   assert.equal(await page.getByRole('toolbar', { name: '卡片分类', exact: true }).getByRole('button').count(), 10)
+  await createFirstFrameFromMenu()
   await openCardList(page, '基础卡')
   await page.getByRole('button', { name: '文本卡', exact: true }).click()
   await page.getByRole('button', { name: '保存画布', exact: true }).click()
   await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
   const savedScene = (await (await fetch(`${studio}/generation-canvases/${scene.id}?project_id=${project}`)).json()).data
   assert.ok(savedScene.document.fixed_source)
+  assert.ok(savedScene.document.cards.some(card => card.type === 'processor.first_frame'))
   assert.ok(savedScene.document.cards.some(card => card.type === 'content.text'))
   await page.getByRole('button', { name: '返回工作台管理', exact: true }).click()
   await page.waitForURL(/workbench-management/)
