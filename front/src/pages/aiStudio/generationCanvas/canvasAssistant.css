@@ -343,9 +343,9 @@
   }
 }
 
-.canvas-assistant-skill-details { margin-block-start: 10px; }
-.wb-chat-details > .canvas-assistant-skill-details:first-child { margin-block-start: 0; }
-.canvas-assistant-skill-details h4 { margin: 0 0 4px; font-size: 12px; font-weight: 600; }
-.canvas-assistant-skill-details ul { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: 0; padding: 0; list-style: none; }
-.canvas-assistant-skill-details li { min-inline-size: 0; overflow-wrap: anywhere; font-size: 13px; }
-.canvas-assistant-skill-details small { margin-inline-start: 3px; color: var(--wb-muted); font-size: 12px; }
+.canvas-assistant-call-details-group { margin-block-start: 10px; }
+.wb-chat-details > .canvas-assistant-call-details-group:first-child { margin-block-start: 0; }
+.canvas-assistant-call-details-group h4 { margin: 0 0 4px; font-size: 12px; font-weight: 600; }
+.canvas-assistant-call-details-group ul { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: 0; padding: 0; list-style: none; }
+.canvas-assistant-call-details-group li { min-inline-size: 0; overflow-wrap: anywhere; font-size: 13px; }
+.canvas-assistant-call-details-group small { margin-inline-start: 3px; color: var(--wb-muted); font-size: 12px; }

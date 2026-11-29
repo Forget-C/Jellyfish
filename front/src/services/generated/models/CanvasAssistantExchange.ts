@@ -14,6 +14,7 @@ import type { CanvasAssistantProposal } from './CanvasAssistantProposal';
 import type { CanvasAssistantProposalIssue } from './CanvasAssistantProposalIssue';
 import type { CanvasAssistantQuestion } from './CanvasAssistantQuestion';
 import type { CanvasAssistantQuestionAnswer } from './CanvasAssistantQuestionAnswer';
+import type { CanvasAssistantReadCard } from './CanvasAssistantReadCard';
 import type { CanvasAssistantReadContext } from './CanvasAssistantReadContext';
 import type { CanvasAssistantReadOnlyPreview } from './CanvasAssistantReadOnlyPreview';
 import type { CanvasAssistantSkillLoad } from './CanvasAssistantSkillLoad';
@@ -47,6 +48,7 @@ export type CanvasAssistantExchange = {
     generation?: (CanvasAssistantGenerationRead | null);
     stopped?: boolean;
     tool_calls?: Array<ChatToolCall>;
+    read_cards?: Array<CanvasAssistantReadCard>;
     progress?: (CanvasAssistantProgress | null);
     error_code?: (string | null);
     layout?: (CanvasAssistantLayout | null);

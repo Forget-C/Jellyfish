@@ -660,8 +660,17 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
             {
               key: 'assistant', role: 'ai', variant: 'borderless', streaming: turn === liveTurn && !!progress?.streaming && !pendingQuestion,
               footer: turn !== liveTurn || progress?.error_code ? <WorkbenchChatReplyFooter text={turn.reply}
-                details={turn.tool_calls?.length || assistantSkillDetails(turn).length ? <>
+                details={turn.tool_calls?.length || assistantSkillDetails(turn).length || turn.read_cards?.length ||
+                  turn.context?.observed_card_ids?.length ? <>
                   {!!turn.tool_calls?.length && <WorkbenchChatToolCalls calls={turn.tool_calls} />}
+                  {!!(turn.read_cards?.length || turn.context?.observed_card_ids?.length) &&
+                    <section className="canvas-assistant-call-details-group">
+                      <h4>{uiText('已读取卡片')}</h4>
+                      <ul>{turn.read_cards?.length
+                        ? turn.read_cards.map(card => <li key={JSON.stringify([card.canvas_id, card.card_id])}>{card.name}</li>)
+                        : turn.context?.cards.filter(card => turn.context?.observed_card_ids?.includes(card.id))
+                          .map(card => <li key={card.id}>{String(card.name || card.title || cardTitles[card.type] || card.id)}</li>)}</ul>
+                    </section>}
                   <AssistantSkillDetails turn={turn} />
                 </> : undefined}
                 {...toolDisclosure(turn.request_id)} /> : undefined,
@@ -698,13 +707,6 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
           {!!turn.canvas_references?.length && <details className="canvas-assistant-evidence">
             <summary>{uiText('其他画布的只读引用')}</summary>
             <ul>{turn.canvas_references.map(ref => <li key={ref.canvas_id}>{ref.canvas_id} · {ref.groups?.map(group => group.name).join('、') || ref.card_ids.join('、')}</li>)}</ul>
-          </details>}
-          {turn.context?.observed_card_ids && <details className="canvas-assistant-evidence">
-            <summary>{uiText('本轮读取 {{count}}/{{total}} 张卡片', {
-              count: turn.context.observed_card_ids.length, total: turn.context.cards.length,
-            })}</summary>
-            <ul>{turn.context.cards.filter(card => turn.context?.observed_card_ids?.includes(card.id))
-              .map(card => <li key={card.id}>{String(card.name || card.title || card.id)}</li>)}</ul>
           </details>}
           {turn.generation && <AssistantGeneration generation={turn.generation}
             openRun={runId => { close(); openRun(runId) }} cancelRun={cancelRun} approvalDisabled={approvalDisabled}
@@ -847,7 +849,8 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
             content: <div className="canvas-assistant-live-evidence">
               <p>{uiText('助手模型')} · {models.find(model => model.id === progress.model_id)?.name ?? progress.model_id}</p>
               {typeof progress.revision === 'number' && <p>{uiText('画布修订')} {progress.revision}</p>}
-              {!!progress.observed_card_ids?.length && <p>{uiText('已读取卡片')} · {progress.observed_card_ids.join('、')}</p>}
+              {progress.read_cards?.length ? <p>{uiText('已读取卡片')} · {progress.read_cards.map(card => card.name).join('、')}</p>
+                : !!progress.observed_card_ids?.length && <p>{uiText('已读取卡片')} · {progress.observed_card_ids.join('、')}</p>}
               {!!progress.skills?.length && <p>{uiText('本轮使用的技能')} · {progress.skills.map(skill => skill.name).join('、')}</p>}
               {!!progress.attachments?.length && <CanvasAssistantEvidence attachments={progress.attachments} prepared />}
               {Object.entries(progress.active_tasks ?? {}).map(([id, task]) => <p key={id}>{uiText('正在处理')} · {task}</p>)}

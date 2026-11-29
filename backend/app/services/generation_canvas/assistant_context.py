@@ -10,6 +10,7 @@ from app.models.generation_canvas import GenerationCanvas
 from app.schemas.canvas_assistant import CanvasAssistantDraftContext, CanvasAssistantReadContext
 from app.schemas.generation_canvas import CanvasDocument
 from app.services.generation_canvas.allowed_cards import validate_canvas_cards
+from app.services.generation_canvas.catalog import CARD_TITLES
 from app.services.generation_canvas.assistant_targets import named_shot_cards
 
 
@@ -56,6 +57,15 @@ def resolve_assistant_context(canvas: GenerationCanvas, request: CanvasAssistant
         layout_positions={card_id: request.layout_positions[card_id] for card_id in targets
                           if card_id in request.layout_positions} if request.layout_positions is not None else None,
     )
+
+
+def card_read_details(canvas_id, cards, display_titles):
+    """Resolve names from the same draft that supplied the cards."""
+    return [{
+        'canvas_id': canvas_id, 'card_id': card['id'],
+        'name': display_titles.get('card:' + card['id']) or card.get('name') or card.get('title')
+        or CARD_TITLES.get(card['type'], card['id']),
+    } for card in cards]
 
 
 def automatic_targets(draft, intent, supplements):

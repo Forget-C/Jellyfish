@@ -142,6 +142,24 @@ class CanvasAssistantInstruction(BaseModel):
 CanvasAssistantPhase = Literal['waiting_model', 'reasoning', 'generating_proposal', 'validating_proposal']
 
 
+class CanvasAssistantReadCard(BaseModel):
+    """A card identity and its display name at the time it was read."""
+
+    model_config = ConfigDict(extra='forbid')
+
+    canvas_id: str
+    card_id: CardId
+    name: str
+
+
+class CanvasAssistantCardsRead(BaseModel):
+    """The cards newly observed in one assistant read."""
+
+    model_config = ConfigDict(extra='forbid')
+
+    cards: list[CanvasAssistantReadCard]
+
+
 class CanvasAssistantProgress(BaseModel):
     """Evidence available while the leased turn is still running."""
 
@@ -157,6 +175,7 @@ class CanvasAssistantProgress(BaseModel):
     revision: int | None = None
     target_card_ids: list[str] = Field(default_factory=list)
     observed_card_ids: list[str] = Field(default_factory=list)
+    read_cards: list[CanvasAssistantReadCard] = Field(default_factory=list, exclude_if=lambda cards: not cards)
     model_id: str
     skills: list[CanvasAssistantSkillUse] = Field(default_factory=list)
     attachments: list[CanvasAssistantAttachment] = Field(default_factory=list)
@@ -211,6 +230,7 @@ class CanvasAssistantExchange(BaseModel):
     generation: CanvasAssistantGenerationRead | None = None
     stopped: bool = False
     tool_calls: list[ChatToolCall] = Field(default_factory=list, exclude_if=lambda calls: not calls)
+    read_cards: list[CanvasAssistantReadCard] = Field(default_factory=list, exclude_if=lambda cards: not cards)
     progress: CanvasAssistantProgress | None = None
     error_code: str | None = Field(default=None, exclude_if=lambda value: value is None)
     layout: CanvasAssistantLayout | None = None
@@ -256,4 +276,4 @@ class CanvasAssistantHistory(InteractionSnapshot):
     approval_mode: Literal['manual', 'automatic'] = 'manual'
 
 
-CanvasAssistantEventPayload = CanvasAssistantExchange | CanvasAssistantQueueItem | ChatToolCall | CanvasAssistantSkillLoad
+CanvasAssistantEventPayload = CanvasAssistantCardsRead | CanvasAssistantExchange | CanvasAssistantQueueItem | ChatToolCall | CanvasAssistantSkillLoad

@@ -55,6 +55,17 @@ export function canvasAssistantLifecycle(projectId: string): ChatTurnAdapter<Can
         }
         return next
       }
+      if (event.category === 'scene' && event.type === 'canvas.cards_read' && 'cards' in event.detail) {
+        const progress = snapshot.pending_progress
+        if (!progress || progress.request_id !== event.turn_id) return next
+        const cards = new Map((progress.read_cards ?? []).map(card => [JSON.stringify([card.canvas_id, card.card_id]), card]))
+        for (const card of event.detail.cards) {
+          const key = JSON.stringify([card.canvas_id, card.card_id])
+          if (!cards.has(key)) cards.set(key, card)
+        }
+        next.pending_progress = { ...progress, read_cards: [...cards.values()] }
+        return next
+      }
       if (event.type === 'skill.completed' || event.type === 'skill.failed') return next
       const change = canvasPayload(event)
       if (!('reply' in change)) return next
@@ -71,8 +82,9 @@ export function canvasAssistantLifecycle(projectId: string): ChatTurnAdapter<Can
             next.pending_request = {request_id: change.request_id, text: change.text}
           }
           const previous = snapshot.pending_progress
-          next.pending_progress = { ...change.progress, tool_calls: change.progress.tool_calls ??
-            (previous?.request_id === change.request_id ? previous.tool_calls : undefined) }
+          const sameTurn = previous?.request_id === change.request_id ? previous : undefined
+          next.pending_progress = { ...change.progress, tool_calls: change.progress.tool_calls ?? sameTurn?.tool_calls,
+            read_cards: change.progress.read_cards ?? sameTurn?.read_cards }
         }
         if (change.question_answers?.some(answer => answer.question_id === snapshot.pending_question?.id)) {
           next.pending_question = null

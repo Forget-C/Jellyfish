@@ -16,7 +16,7 @@ from app.models.canvas_assistant import CanvasAssistantEvent, CanvasAssistantSes
 from app.schemas.canvas_assistant import CanvasAssistantExchange, CanvasAssistantProgress
 from app.schemas.interaction import ChatToolCall
 from app.services.chat.tool_calls import TOOL_EVENTS, advance_tool_call
-from app.services.generation_canvas.assistant_events import publish_events, publish_skill_event, publish_tool_event, tool_call_read
+from app.services.generation_canvas.assistant_events import append_custom_event, publish_events, publish_skill_event, publish_tool_event, tool_call_read
 
 CHECKPOINT_LIMIT = 8 * 1024 * 1024
 CHECKPOINT_DATA_LIMIT = 32 * 1024 * 1024
@@ -156,6 +156,15 @@ class CanvasCheckpointer(CanvasGraphSnapshot):
             publish_skill_event(db, session, session.pending_request['command']['request_id'], load)
             await self._commit(db)
 
+    async def report_custom_event(self, kind, payload):
+        """Append a declared fact while this execution owns the turn lease."""
+        async with self._lock, self._sessions() as db:
+            session = await db.get(CanvasAssistantSession, self._canvas_id, with_for_update=True, populate_existing=True)
+            if session is None or session.pending_token != self._token:
+                raise HTTPException(409, 'Canvas assistant reply lease expired')
+            await append_custom_event(db, session, session.pending_request['command']['request_id'], kind, payload)
+            await self._commit(db)
+
     async def report_progress(self, **changes):
         """Commit observed facts only while this execution owns the turn lease."""
         async with self._lock, self._sessions() as db:
@@ -171,8 +180,6 @@ class CanvasCheckpointer(CanvasGraphSnapshot):
             if completed := changes.pop('finished_task', None):
                 active_tasks.pop(completed['id'], None)
                 changes['subtasks'] = [*previous.get('subtasks', []), completed]
-            if observed := changes.pop('observed', None):
-                changes['observed_card_ids'] = list(dict.fromkeys([*previous.get('observed_card_ids', []), *observed]))
             if (phase := changes.get('phase')) and phase != previous.get('phase'):
                 changes['phase_started_at'] = {**previous.get('phase_started_at', {}), phase: datetime.now(UTC)}
             progress = CanvasAssistantProgress.model_validate({
