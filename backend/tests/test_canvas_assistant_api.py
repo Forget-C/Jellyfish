@@ -74,8 +74,11 @@ async def test_assistant_reopens_isolated_canvas_history_and_replays_turn(canvas
         events = await read_canvas_events(canvas_client, url)
         assert [item['cursor'] for item in events] == list(range(1, len(events) + 1))
         assert [item['payload']['text'] for item in events if item['type'] == 'turn.completed'] == replies
-        assert all(item['session_id'] == snapshot['session_id'] and item['turn_id'] == item['detail']['request_id']
-                   for item in events)
+        assert all(item['session_id'] == snapshot['session_id'] for item in events)
+        assert all(item['turn_id'] == item['detail']['request_id'] for item in events
+                   if not item['type'].startswith('skill.'))
+        assert all(item['turn_id'] in {turn['request_id'] for turn in snapshot['turns']} for item in events
+                   if item['type'].startswith('skill.'))
         assert [item['type'] for item in events if item['category'] == 'turn'] == [
             kind for _ in replies for kind in ('turn.accepted', 'turn.completed')
         ]
@@ -688,6 +691,10 @@ async def test_registered_specialists_keep_independent_work_when_review_fails(ca
     if not native_tools:
         assert result['reply'].startswith('主助手复核')
     assert sorted(consulted) == ['审看素材', '规划独立的节拍']
+    specialist_skills = {skill['id'] for task in result['subtasks'] for skill in task['skills']}
+    assert specialist_skills == {'footage-review', 'script-planning', 'shot-staging'}
+    assert specialist_skills <= {load['id'] for load in result['skill_loads']
+                                 if load['state'] == 'completed' and load['duration_ms'] >= 0}
     assert (await read_canvas_chat_snapshot(canvas_client, url)).json()['data']['history']['turns'][0]['subtasks'] == result['subtasks']
 
 
