@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { CanvasAssistantAttachment } from './CanvasAssistantAttachment';
+import type { CanvasAssistantExecutionBudget } from './CanvasAssistantExecutionBudget';
 import type { CanvasAssistantReadCard } from './CanvasAssistantReadCard';
 import type { CanvasAssistantSkillLoad } from './CanvasAssistantSkillLoad';
 import type { CanvasAssistantSkillUse } from './CanvasAssistantSkillUse';
@@ -15,6 +16,7 @@ export type CanvasAssistantProgress = {
     reply?: (string | null);
     streaming?: (boolean | null);
     error_code?: (string | null);
+    execution_budget?: (CanvasAssistantExecutionBudget | null);
     tool_call?: (ChatToolCall | null);
     tool_calls?: Array<ChatToolCall>;
     phase?: ('waiting_model' | 'reasoning' | 'generating_proposal' | 'validating_proposal' | null);

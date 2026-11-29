@@ -36,6 +36,12 @@ class ExecutionBudget:
         """Bound an operation by the remaining turn time."""
         return asyncio.timeout(self.remaining_seconds)
 
+    def view(self, *, running: bool = True) -> dict[str, int | bool]:
+        """Project model-facing precision for observable turn events."""
+        used = int(self.used_seconds)
+        return {'limit_seconds': self.limit_seconds, 'used_seconds': used,
+                'remaining_seconds': self.limit_seconds - used, 'running': running}
+
     def model_middleware(self):
         """Supply current accounting on every model decision, including resumed calls."""
         @wrap_model_call

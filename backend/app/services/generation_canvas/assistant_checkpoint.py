@@ -135,11 +135,12 @@ class CanvasGraphSnapshot(InMemorySaver):
 class CanvasCheckpointer(CanvasGraphSnapshot):
     """Flush the pinned LangGraph saver state before releasing each step."""
 
-    def __init__(self, db, canvas_id, request_id, token, snapshot, content):
+    def __init__(self, db, canvas_id, request_id, token, snapshot, content, *, execution_budget=None):
         super().__init__(request_id, snapshot, content)
         self._sessions = async_sessionmaker(bind=db.bind, expire_on_commit=False)
         self._canvas_id, self._token = canvas_id, token
         self._lock = asyncio.Lock()
+        self._execution_budget = execution_budget
 
     @staticmethod
     async def _commit(db):
@@ -218,6 +219,8 @@ class CanvasCheckpointer(CanvasGraphSnapshot):
                 changes['subtasks'] = [*previous.get('subtasks', []), completed]
             if (phase := changes.get('phase')) and phase != previous.get('phase'):
                 changes['phase_started_at'] = {**previous.get('phase_started_at', {}), phase: datetime.now(UTC)}
+            if self._execution_budget:
+                changes['execution_budget'] = self._execution_budget.view()
             progress = CanvasAssistantProgress.model_validate({
                 **previous, **changes, 'active_tasks': active_tasks, 'streaming': True,
                 'request_id': pending['command']['request_id'], 'model_id': pending['model_id'],

@@ -181,12 +181,22 @@ class CanvasAssistantSkillLoad(BaseModel):
     duration_ms: int = Field(ge=0)
 
 
+class CanvasAssistantExecutionBudget(BaseModel):
+    """The observed active time and available capacity for the pending turn."""
+
+    limit_seconds: int = Field(gt=0)
+    used_seconds: int = Field(ge=0)
+    remaining_seconds: int = Field(ge=0)
+    running: bool
+
+
 class CanvasAssistantProgress(BaseModel):
     """Evidence available while the leased turn is still running."""
 
     reply: str | None = Field(default=None, exclude_if=lambda value: value is None)
     streaming: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     error_code: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    execution_budget: CanvasAssistantExecutionBudget | None = Field(default=None, exclude_if=lambda value: value is None)
     tool_call: ChatToolCall | None = Field(default=None, exclude_if=lambda value: value is None)
     tool_calls: list[ChatToolCall] = Field(default_factory=list, exclude_if=lambda calls: not calls)
     phase: CanvasAssistantPhase | None = None

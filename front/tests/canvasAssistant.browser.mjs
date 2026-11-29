@@ -511,7 +511,14 @@ try {
     const replayCanvas = await openConsecutiveQuestions('连续追问回放')
     const firstQuestion = await readCanvasChat(replayCanvas)
     assert.deepEqual(firstQuestion.pending_progress.tool_calls.filter(call => call.name === 'ask_canvas_question').map(call => call.state), ['paused'])
+    const pausedBudget = firstQuestion.pending_progress.execution_budget
+    assert.equal(pausedBudget.limit_seconds, 300)
+    assert.equal(pausedBudget.running, false)
     assert.equal(await panel.getByText('等待模型响应', {exact: true}).count(), 0)
+    await page.reload()
+    await open()
+    await panel.getByRole('form', { name: '创作问题' }).getByText('先确认情绪').waitFor()
+    assert.deepEqual((await readCanvasChat(replayCanvas)).pending_progress.execution_budget, pausedBudget)
 
     const sessionPath = '/api/v1/studio/chat/sessions/canvas/' + replayCanvas
     const answerPath = sessionPath + '/turns/' + firstQuestion.pending_request.request_id + '/answer'
@@ -535,8 +542,12 @@ try {
     }, replayedQuestion)
     const waitForSnapshot = async ready => {
       for (let retry = 0; retry < 100; retry++) {
-        const snapshot = await readCanvasChat(replayCanvas)
-        if (ready(snapshot)) return snapshot
+        const response = await fetch(api + sessionPath + '/snapshot')
+        if (response.status !== 503) {
+          assert.ok(response.ok, await response.clone().text())
+          const snapshot = (await response.json()).data.history
+          if (ready(snapshot)) return snapshot
+        }
         await delay(30)
       }
       throw new Error('Canvas replay snapshot did not reach the expected state')
@@ -547,6 +558,8 @@ try {
       const next = await waitForSnapshot(snapshot =>
         snapshot.pending_question && snapshot.pending_question.id !== firstQuestion.pending_question.id)
       assert.equal(next.pending_question.text, replayedQuestion)
+      assert.equal(next.pending_progress.execution_budget.running, false)
+      assert.ok(next.pending_progress.execution_budget.remaining_seconds <= pausedBudget.remaining_seconds)
       const second = await fetch(api + answerPath, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ question_id: next.pending_question.id, answer: '侧面' }),

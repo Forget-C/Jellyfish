@@ -433,11 +433,16 @@ async def test_explicit_plan_uses_named_skills_without_available_writes(canvas_c
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("canvas_client", ["app-handler-file"], indirect=True)
-@pytest.mark.parametrize("outcome", ["completed", "interrupted", "stopped", "legacy", "consecutive"])
+@pytest.mark.parametrize("outcome", ["completed", "interrupted", "stopped", "legacy", "consecutive", "budget"])
 async def test_creative_question_resumes_original_turn_and_replays_answer(canvas_client, monkeypatch, outcome):
     import asyncio
     from tests.chat_events import read_chat_events
     from app.models.llm import Model
+    from app.services.chat import execution_budget
+
+    elapsed = 0
+    if outcome == 'budget':
+        monkeypatch.setattr(execution_budget, 'monotonic', lambda: elapsed)
 
     async with canvas_client.canvas_sessions.begin() as db:
         provider = await db.get(Provider, 'canvas-provider')
@@ -450,6 +455,7 @@ async def test_creative_question_resumes_original_turn_and_replays_answer(canvas
     resumed, release = asyncio.Event(), asyncio.Event()
 
     async def respond(client, request, **kwargs):
+        nonlocal elapsed
         if request.url.host != 'example.test':
             return await original(client, request, **kwargs)
         body = json.loads(request.content)
@@ -472,6 +478,8 @@ async def test_creative_question_resumes_original_turn_and_replays_answer(canvas
                 assert ('横屏' if outcome == 'consecutive' else '紧张逼近') in tool_messages[-1]['content']
                 answer = {'role': 'assistant', 'content': '保留紧张逼近的镜头。'}
         else:
+            if outcome == 'budget':
+                elapsed = 80
             answer = {'role': 'assistant', 'tool_calls': [{
                 'id': 'ask-dramatic-intent', 'type': 'function',
                 'function': {'name': 'ask_canvas_question', 'arguments': json.dumps({
@@ -500,6 +508,13 @@ async def test_creative_question_resumes_original_turn_and_replays_answer(canvas
     assert [(call['id'], call['state']) for call in paused] == [('ask-dramatic-intent', 'paused')]
     assert paused[0]['duration_ms'] >= 0
 
+    if outcome == 'budget':
+        frozen = {'limit_seconds': 300, 'used_seconds': 80, 'remaining_seconds': 220, 'running': False}
+        assert question_event['detail']['progress']['execution_budget'] == frozen
+        elapsed += 1800
+        history = (await canvas_client.get(url + '/snapshot')).json()['data']['history']
+        assert history['pending_progress']['execution_budget'] == frozen
+
 
     await asyncio.sleep(0.2)
     body = {'question_id': question['id'], 'answer': '紧张逼近'}
@@ -526,6 +541,13 @@ async def test_creative_question_resumes_original_turn_and_replays_answer(canvas
         original_retry = await canvas_client.post(url + '/turns', json={'request_id': 'same-turn', 'text': '设置场景情绪'})
         assert original_retry.status_code == 202 and original_retry.json() == started.json()
         assert (await canvas_client.post(endpoint, json=body)).json() == accepted.json()
+        if outcome == 'budget':
+            admission = (await read_chat_events(canvas_client, url, after=receipt['cursor']))[0]
+            assert admission['detail']['progress']['execution_budget'] == {**frozen, 'running': True}
+            prompt = ' '.join(str(message['content']) for message in model_calls[-1] if message['role'] == 'system')
+            assert '已用 80 秒，剩余 220 秒' in prompt
+            assert len(model_calls) == 2
+            elapsed += 220
         if outcome == 'stopped':
             stop = await canvas_client.post(f"{base}/chat/sessions/canvas/{canvas['id']}/turns/same-turn/stop/snapshot")
             assert stop.status_code == 200 and stop.json()['data']['turns'][-1]['stopped']
@@ -551,10 +573,14 @@ async def test_creative_question_resumes_original_turn_and_replays_answer(canvas
                 assert replayed['detail']['question_answers'] == [item]
         assert len(model_calls) == 3
         return
-    terminal_kind = 'turn.interrupted' if outcome == 'interrupted' else 'turn.completed'
+    terminal_kind = 'turn.interrupted' if outcome in ('interrupted', 'budget') else 'turn.completed'
     terminal = await wait_for_chat_event(canvas_client, url, 'same-turn', terminal_kind, after=receipt['cursor'])
     if outcome in ('completed', 'legacy'):
         assert terminal['payload']['text'] == '保留紧张逼近的镜头。'
+    if outcome == 'budget':
+        assert terminal['detail']['progress']['execution_budget'] == {
+            **frozen, 'used_seconds': 300, 'remaining_seconds': 0,
+        }
     expected_cursor = receipt['cursor']
     if outcome == 'legacy':
         from sqlalchemy import delete
