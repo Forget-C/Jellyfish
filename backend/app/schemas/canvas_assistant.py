@@ -115,12 +115,22 @@ class CanvasAssistantMessage(BaseModel):
         return self
 
 
+class CanvasAssistantReadOnlyPreview(BaseModel):
+    """The exact candidate displayed before the user sends it for approval."""
+
+    id: str
+    revision: int
+    proposal: CanvasAssistantProposal
+
+
 class CanvasAssistantQuestion(BaseModel):
     """One creative decision requested by a paused assistant turn."""
 
     id: str
     text: str
     options: list[str]
+    preview: CanvasAssistantReadOnlyPreview | None = Field(default=None, exclude_if=lambda value: value is None)
+    proposal_issues: list[CanvasAssistantProposalIssue] | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class CanvasAssistantQuestionAnswer(BaseModel):
@@ -203,14 +213,6 @@ class CanvasAssistantProgress(BaseModel):
     attachments: list[CanvasAssistantAttachment] = Field(default_factory=list)
     active_tasks: dict[str, str] = Field(default_factory=dict)
     subtasks: list[CanvasAssistantSubtask] = Field(default_factory=list)
-
-
-class CanvasAssistantReadOnlyPreview(BaseModel):
-    """The exact candidate displayed before the user sends it for approval."""
-
-    id: str
-    revision: int
-    proposal: CanvasAssistantProposal
 
 
 class CanvasAssistantExchange(BaseModel):

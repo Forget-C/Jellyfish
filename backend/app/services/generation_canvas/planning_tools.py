@@ -62,6 +62,7 @@ class CanvasPlanningTools:
         self.planner = planner
         self.draft = draft
         self.latest = CanvasPlanningPreview()
+        self._question_preview: CanvasPlanningPreview | None = None
         self._previews: dict[str, _PlanningSnapshot] = {}
 
     async def _current(self, db: AsyncSession) -> CanvasRead:
@@ -81,6 +82,54 @@ class CanvasPlanningTools:
         cards = prioritize_context_cards(self.context, self.planner.user_request)
         page = context_page(self.context, cards, offset=max(0, offset), limit=max(1, min(20, limit)))
         return {**page, 'catalog': [{'type': card.type, 'title': card.title} for card in catalog.cards]}
+
+    async def restore_question_preview(self) -> None:
+        """Carry prior valid edits across an answer with current source guards."""
+        self._question_preview = self.latest
+        if self.latest.plan is None:
+            return
+        async with self.sessions() as db:
+            current = await self._current(db)
+        approved, summaries, candidates, issues = [], [], {}, list(self.latest.issues)
+        self._preserve_question_groups(current, approved, summaries, candidates, issues)
+        self.latest = self._result(current, approved, summaries, candidates, issues, self.latest.reused_cards)
+
+    def _preserve_question_groups(self, current, approved, summaries, candidates, issues):
+        previous = self._question_preview
+        if not previous or not previous.plan or not previous.proposal:
+            return
+        occupied = {group.id for group in approved}
+        paths = {change.path for group in approved for change in group.differences}
+        for summary, checked in zip(previous.proposal.groups or (), previous.plan.groups, strict=True):
+            if any(
+                path[:len(change.path)] == change.path or change.path[:len(path)] == path
+                for path in paths for change in checked.differences
+            ):
+                continue
+            try:
+                candidate = project_canvas_edit_group(current.document, checked)
+            except CanvasDomainError as exc:
+                issues.append(CanvasAssistantProposalIssue(
+                    group=int(summary.id) if summary.id.isdecimal() else None, message=exc.detail['message']))
+                continue
+            group_id = summary.id if summary.id not in occupied else uuid4().hex
+            occupied.add(group_id)
+            approved.append(checked.model_copy(update={'id': group_id}))
+            summaries.append(summary.model_copy(update={'id': group_id}))
+            candidates[group_id] = candidate
+
+    def _result(self, current, approved, summaries, candidates, issues, reused) -> CanvasPlanningPreview:
+        preview_id = uuid4().hex if approved else None
+        result = CanvasPlanningPreview(
+            preview_id=preview_id, issues=tuple(issues), reused_cards=tuple(sorted(reused)),
+            plan=CanvasEditPreview(canvas_id=self.canvas_id, revision=current.revision, groups=tuple(approved))
+                 if approved else None,
+            proposal=CanvasAssistantProposal(**summaries[0].edits[0].model_dump(), groups=summaries)
+                     if summaries else None,
+        )
+        if preview_id:
+            self._previews[preview_id] = _PlanningSnapshot(result.model_copy(deep=True), candidates)
+        return result
 
     async def preview(self, groups: list[ProposedCanvasBatchGroup | dict]) -> CanvasPlanningPreview:
         """在原范围内复用创作语义，逐组用画布协议核实差异。"""
@@ -113,18 +162,9 @@ class CanvasPlanningTools:
                 if checked.differences:
                     approved.append(checked)
                     summaries.append(group)
-        preview_id = uuid4().hex if approved else None
-        result = CanvasPlanningPreview(
-            preview_id=preview_id, issues=tuple(issues), reused_cards=tuple(sorted(draft.reused_cards)),
-            plan=CanvasEditPreview(canvas_id=self.canvas_id, revision=current.revision, groups=tuple(approved))
-                 if approved else None,
-            proposal=CanvasAssistantProposal(**summaries[0].edits[0].model_dump(), groups=summaries)
-                     if summaries else None,
-        )
-        if preview_id:
-            self._previews[preview_id] = _PlanningSnapshot(result.model_copy(deep=True), candidates)
-        self.latest = result
-        return result
+        self._preserve_question_groups(current, approved, summaries, candidates, issues)
+        self.latest = self._result(current, approved, summaries, candidates, issues, draft.reused_cards)
+        return self.latest
 
     async def _check_group(self, db: AsyncSession, current: CanvasRead,
                            group: CanvasAssistantEditGroup) -> CanvasEditGroupPreview:

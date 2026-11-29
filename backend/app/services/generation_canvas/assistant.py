@@ -29,7 +29,8 @@ from app.models.llm import ModelCategoryKey
 from app.schemas.interaction import ChatToolCall, InteractionEvent
 from app.schemas.canvas_assistant import (CanvasAssistantApprovalSetting, CanvasAssistantExchange, CanvasAssistantHistory, CanvasAssistantMessage,
                                           CanvasAssistantModelSelection, CanvasAssistantProgress, CanvasAssistantSkillLoad, CanvasAssistantQuestion, CanvasAssistantQuestionAnswer,
-                                          CanvasAssistantReadContext, CanvasAssistantSkillUse, CanvasAssistantEventPayload)
+                                          CanvasAssistantReadContext, CanvasAssistantReadOnlyPreview, CanvasAssistantSkillUse,
+                                          CanvasAssistantEventPayload)
 from app.schemas.canvas_assistant_edit import CanvasAssistantProposal, CanvasAssistantProposalIssue
 from app.schemas.canvas_assistant_layout import CanvasAssistantLayout
 from app.schemas.generation_canvas import CanvasDocument
@@ -670,6 +671,9 @@ class CanvasAssistant:
                         )
                         if resuming and pending.get('validated_preview'):
                             model_adapter.planning.latest = CanvasPlanningPreview.model_validate(pending['validated_preview'])
+                            if question and answer:
+                                await model_adapter.planning.restore_question_preview()
+                                await checkpoint.save_canvas_preview(model_adapter.latest_preview)
                             _use_validated_preview(edit_draft, model_adapter.latest_preview)
                     if scoped or attachments:
                         await checkpoint.report_progress(
@@ -697,7 +701,7 @@ class CanvasAssistant:
                     raise
                 return stopped
             except CreativeQuestionPending as pause:
-                return await self._pause_question(canvas_id, command, token, pause.question, budget)
+                return await self._pause_question(canvas_id, command, token, pause.question, reply=pause.reply, budget=budget)
             except (HTTPException, TimeoutError) as error:
                 if isinstance(error, TimeoutError):
                     error = HTTPException(504, MODEL_TIMEOUT)
@@ -906,7 +910,7 @@ class CanvasAssistant:
             return stopped
         raise error
 
-    async def _pause_question(self, canvas_id, command, token, question, budget):
+    async def _pause_question(self, canvas_id, command, token, question, *, reply, budget):
         session = await self._lock_session(canvas_id)
         if session.pending_token != token:
             stopped = await self._stopped_exchange(canvas_id, command.request_id)
@@ -914,7 +918,18 @@ class CanvasAssistant:
                 return stopped
             raise HTTPException(409, 'Canvas assistant reply lease expired')
         session.pending_token = session.pending_until = None
-        session.pending_request = {**session.pending_request, 'question': question.model_dump(),
+        pending = session.pending_request
+        if saved := pending.get('validated_preview'):
+            preview = CanvasPlanningPreview.model_validate(saved)
+            question = question.model_copy(update={
+                'preview': CanvasAssistantReadOnlyPreview(id=preview.preview_id, revision=preview.plan.revision,
+                    proposal=preview.proposal) if preview.preview_id and preview.plan and preview.proposal else None,
+                'proposal_issues': list(preview.issues) or None,
+            })
+        progress = pending.get('progress') or {}
+        if reply:
+            progress = {**progress, 'request_id': command.request_id, 'model_id': pending['model_id'], 'reply': reply}
+        session.pending_request = {**pending, 'progress': progress, 'question': question.model_dump(mode='json'),
                                    'execution_budget': {'used_seconds': budget.used_seconds}}
         exchange = self._question_exchange(command, session, session.pending_request, question)
         publish_events(self.db, session, exchange, 'question.asked')
@@ -927,10 +942,11 @@ class CanvasAssistant:
 
     @staticmethod
     def _question_exchange(command, session, pending, question):
-        progress = pending.get('progress')
+        progress = pending.get('progress') or {}
         return CanvasAssistantExchange(
             request_id=command.request_id, text=command.text, sequence=session.sequence + 1,
-            model_id=pending['model_id'], reply='', question=question, question_answers=pending.get('answers'),
+            model_id=pending['model_id'], reply=progress.get('reply') or '',
+            question=question, question_answers=pending.get('answers'),
             progress={**progress, 'streaming': False, 'execution_budget': pending_budget_state(pending, None)}
             if progress else None,
             instructions=pending.get('instructions'),
@@ -1074,7 +1090,9 @@ class CanvasAssistant:
             if checkpoint is not None:
                 tools.append(ask_canvas_question)
                 guidance += ('当不同创作方向会实质改变交付且信息不足时，用 ask_canvas_question 提问，'
-                             '独立调用该工具并等待答复。创作问题的回答不代表用户批准画布写入或生成。')
+                             '先交付已有设计，再独立调用该工具并等待答复。'
+                             '参数有取舍时提供实际支持的选项和暂缓选项。答复后只重验受影响的改动组及依赖。'
+                             '创作问题的回答不代表用户批准画布写入或生成。')
             guidance += skill_guidance()
             guidance += ('审批分组以可独立执行的依赖为单位，最多 8 组，每组建议约 8 项。'
                          '保留同组引用与连线的依赖，必要时每组可以超过 8 项。')
@@ -1163,7 +1181,7 @@ class CanvasAssistant:
                 layout_draft.proposal = None
             return '助手未能读取本轮画布上下文，尚未生成可审批的修改。', list(used_skills.values()), None
         raw_reply = history[-1].text.strip()
-        earlier_design = earlier_canvas_prose(history) if supports_tools else ''
+        earlier_design = earlier_canvas_prose(history[:-1]) if supports_tools else ''
         reply = reply_envelope(raw_reply)
         prefix = public_proposal_prefix(raw_reply) if reply.startswith('{') else ''
         if not reply and earlier_design:
@@ -1316,8 +1334,12 @@ class CanvasAssistant:
             state = prior.values
         else:
             input_ = resume_question(prior, answers) if prior.values else {'messages': messages}
-            state = await invoke_with_reply(agent, input_, config, on_reply, on_phase=on_phase, durability='sync')
-        check_new_question(state)
+            prefix = earlier_canvas_prose(prior.values.get('messages', ())) if prior.interrupts else ''
+            async def reply_with_design(text):
+                await on_reply('\n\n'.join(dict.fromkeys(filter(None, (prefix, text)))))
+            state = await invoke_with_reply(agent, input_, config, reply_with_design if prefix and on_reply else on_reply,
+                                            on_phase=on_phase, durability='sync')
+        check_new_question(state, earlier_canvas_prose(state.get('messages', ())))
         _restore_tool_receipts(state['messages'], skills, layout)
         return state
 
@@ -1325,7 +1347,7 @@ class CanvasAssistant:
 def earlier_canvas_prose(history):
     """Retain public model prose leading up to tools in the current turn."""
     earlier = []
-    for message in reversed(history[:-1]):
+    for message in reversed(history):
         if isinstance(message, HumanMessage):
             break
         if isinstance(message, AIMessage) and message.tool_calls:

@@ -14,15 +14,16 @@ QuestionText = Annotated[str, StringConstraints(strip_whitespace=True, min_lengt
 class CreativeQuestionPending(Exception):
     """The graph stopped at a creative question and is ready for user input."""
 
-    def __init__(self, question: CanvasAssistantQuestion):
+    def __init__(self, question: CanvasAssistantQuestion, reply: str = ''):
         super().__init__(question.id)
         self.question = question
+        self.reply = reply
 
 
 @tool
 def ask_canvas_question(question: QuestionText,
                         options: Annotated[list[QuestionText], Field(max_length=5)] | None = None) -> str:
-    """Ask one consequential creative question. Wait for a choice or free answer."""
+    """Ask one consequential creative question after sharing the available design. For parameter trade-offs, give supported choices or offer to defer the affected edit."""
     return interrupt({'text': question, 'options': list(dict.fromkeys(options or []))})
 
 
@@ -38,8 +39,8 @@ def resume_question(prior, answers):
     return Command(resume=resumed)
 
 
-def check_new_question(state):
+def check_new_question(state, reply: str = ''):
     """Expose the first unanswered creative interrupt from the current graph result."""
     if pauses := state.get('__interrupt__'):
         pause = pauses[0]
-        raise CreativeQuestionPending(CanvasAssistantQuestion(id=pause.id, **pause.value))
+        raise CreativeQuestionPending(CanvasAssistantQuestion(id=pause.id, **pause.value), reply)
