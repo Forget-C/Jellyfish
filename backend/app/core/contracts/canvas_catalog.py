@@ -40,7 +40,7 @@ class CanvasCardTypeDefinition(BaseModel):
     type: str
     type_version: Literal[1] = 1
     title: str
-    group: Literal['基础内容', '模型生成', '导演工具箱']
+    group: Literal['基础内容', '媒体处理', '模型生成', '导演工具箱']
     category: Literal['画面设计', '表演与调度', '叙事与镜头', '声音设计', '连续性与约束', '检查'] | None = None
     modality: Literal['text', 'image', 'video', 'audio']
     inputs: list[CanvasInputPortDefinition]

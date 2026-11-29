@@ -290,6 +290,8 @@ class CanvasStore:
                 card_types=prepared.identities, detached_proofs=prepared.detached_proofs, check_edge_revisions=check_edge_revisions))
         if result.rowcount != 1:
             raise diagnostic('REVISION_CONFLICT', '服务端已有新修订，请重新读取', {'canvas_id': canvas_id}, status=409)
+        from app.services.generation_canvas.media_processing import enqueue_processing
+        await enqueue_processing(self.db, self.project_id, prepared.document)
         await CanvasChecks(self.db, self.project_id).cancel_changed_targets(canvas_id, changed)
         response = {'request_id': command.request_id, 'canvas_id': canvas_id, 'revision': command.expected_revision + 1}
         if include_document:

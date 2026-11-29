@@ -17,12 +17,13 @@ from app.core.contracts.provider_media import RemoteCancellation
 from app.models.studio import FileItem
 from app.models.task import Task, TaskInput, TaskOutput
 
+CANVAS_MEDIA_PROCESSING = 'canvas_media_processing'
 AUTO_CHECK_DISPATCH = 'canvas_auto_check'
 SUBMISSION_IN_FLIGHT = 'submission_in_flight'
 SUBMISSION_UNKNOWN = 'submission_unknown'
 REMOTE_CANCEL_SENT = {"cancel_sending", "cancel_accepted"}
 TASK_KINDS = frozenset({
-    "text_chat", "canvas_check", AUTO_CHECK_DISPATCH, "image_generation", "video_generation",
+    "text_chat", "canvas_check", CANVAS_MEDIA_PROCESSING, AUTO_CHECK_DISPATCH, "image_generation", "video_generation",
     "script_consistency",
     "script_character_portrait", "script_prop_info", "script_scene_info", "script_costume_info",
     "script_optimize", "script_simplify",
@@ -372,6 +373,13 @@ class TaskService:
         if row.target_type == 'canvas_node':
             from app.services.generation_canvas.settlement import sync_task_fact
             await sync_task_fact(self.db, row, delta=delta)
+        elif row.kind == CANVAS_MEDIA_PROCESSING and row.status in TERMINAL_TASK_STATUSES:
+            from app.services.generation_canvas.events import append_event, event_head
+            from app.models.generation_canvas import CanvasEventHead
+            canvas_id = row.input_snapshot['canvas_id']
+            if await self.db.get(CanvasEventHead, canvas_id):
+                await append_event(self.db, await event_head(self.db, canvas_id), 'processor.updated',
+                                   payload={'card_id': row.input_snapshot['card_id']})
         elif row.target_type == "experiment_session" and row.kind in MEDIA_KINDS:
             from app.services.studio.media_receipts import publish_media_fact
             await publish_media_fact(self.db, row.id, row.target_id)

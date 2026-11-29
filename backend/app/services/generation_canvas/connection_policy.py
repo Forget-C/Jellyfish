@@ -5,6 +5,7 @@ from app.core.contracts.canvas_catalog import CanvasConnectionPolicy
 
 
 SINGLE_SOURCE_PORTS = {
+    'processor.last_frame': ('video',),
     'situation': ('participant', 'beat', 'shot'), 'performance': ('participant', 'beat', 'shot'),
     'anchor': ('space', 'participant', 'area_anchor', 'change_event', 'trigger_event'),
     'blocking': ('space', 'participant', 'area_anchor', 'change_event', 'trigger_event'),
@@ -43,6 +44,7 @@ def connection_policies(cards):
         for target in cards:
             options = [(output.id, port.id) for output in source.outputs for port in target.inputs
                        if output.value_kind in port.accepts
+                       and not (target.type.startswith('processor.') and source.type != 'content.video')
                        and not (target.type.startswith('reference.') and port.id == 'image_source' and source.type != 'content.image')
                        and not (target.type.startswith('reference.') and port.id == 'name' and source.type != target.type.replace('reference.', 'content.'))
                        and not (source.type == 'direction.criterion' and target.type.startswith('direction.') and output.id == 'text')]

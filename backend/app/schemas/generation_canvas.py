@@ -305,6 +305,13 @@ class CanvasModelCapability(BaseModel):
     max_total_subject_videos: int | None = None
 
 
+class LastFrameCard(CardDefinition):
+    """从一个视频来源持续提取最后展示的画面。"""
+    type: Literal['processor.last_frame'] = 'processor.last_frame'
+    input_ports: ClassVar[tuple[str, ...]] = ('video',)
+    output_ports: ClassVar[tuple[str, ...]] = ('image',)
+
+
 class MediaContentCard(CardDefinition):
     """媒体内容固定引用一份项目文件；上传期间已有文件仍受保护但不发布输出。"""
     file_id: str | None = Field(default=None, min_length=1, max_length=36)
@@ -909,6 +916,7 @@ CanvasCard = (
     | PropDescriptionCard
     | CostumeDescriptionCard
     | PlaceDescriptionCard
+    | LastFrameCard
     | ImageContentCard
     | VideoContentCard
     | AudioContentCard
@@ -1018,6 +1026,8 @@ class CanvasResolvedOutput(BaseModel):
     text: str | None = None
     file_id: str | None = None
     token: str = ''
+    processing_status: Literal['waiting', 'processing', 'ready', 'failed'] | None = Field(default=None, exclude_if=lambda value: value is None)
+    processing_error: str | None = Field(default=None, exclude_if=lambda value: value is None)
     available: bool = True
     basis_current: bool = True
     result_set_id: str | None = None
@@ -1146,7 +1156,7 @@ class CanvasRuntimeEvent(BaseModel):
     """共用连接复用所有运行，按画布游标去重。"""
     version: Literal[1] = 1
     cursor: int
-    type: Literal['snapshot', 'node.updated', 'text.delta', 'node.finished', 'run.finished']
+    type: Literal['snapshot', 'node.updated', 'text.delta', 'node.finished', 'run.finished', 'processor.updated']
     canvas_id: str
     run_id: str | None = None
     node_id: str | None = None
