@@ -1,4 +1,11 @@
 {
+  "结果 {{position}}": "Result {{position}}",
+  "替换视频来源？": "Replace video source?",
+  "替换来源": "Replace source",
+  "替换后，已连接的下游卡片将使用新来源的处理结果。": "Connected downstream cards will use the result from the new source.",
+  "重试处理": "Retry processing",
+  "未能重试，请再试一次": "Could not retry. Please try again.",
+  "正在更新": "Updating",
   "等待源视频": "Waiting for source video",
   "媒体处理": "Media processing",
   "提取尾帧": "Extract last frame",

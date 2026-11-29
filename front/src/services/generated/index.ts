@@ -45,6 +45,7 @@ export type { ApiResponse_CanvasModelCapability_ } from './models/ApiResponse_Ca
 export type { ApiResponse_CanvasPostCheckPreview_ } from './models/ApiResponse_CanvasPostCheckPreview_';
 export type { ApiResponse_CanvasPrecheck_ } from './models/ApiResponse_CanvasPrecheck_';
 export type { ApiResponse_CanvasRead_ } from './models/ApiResponse_CanvasRead_';
+export type { ApiResponse_CanvasResolvedOutput_ } from './models/ApiResponse_CanvasResolvedOutput_';
 export type { ApiResponse_CanvasRunAccepted_ } from './models/ApiResponse_CanvasRunAccepted_';
 export type { ApiResponse_CanvasRunRead_ } from './models/ApiResponse_CanvasRunRead_';
 export type { ApiResponse_CanvasSaved_ } from './models/ApiResponse_CanvasSaved_';
@@ -267,6 +268,7 @@ export type { CanvasPostCheckPreview } from './models/CanvasPostCheckPreview';
 export type { CanvasPostCheckRequest } from './models/CanvasPostCheckRequest';
 export type { CanvasPrecheck } from './models/CanvasPrecheck';
 export type { CanvasPrecheckRequest } from './models/CanvasPrecheckRequest';
+export type { CanvasProcessingRetry } from './models/CanvasProcessingRetry';
 export type { CanvasRead } from './models/CanvasRead';
 export type { CanvasRename } from './models/CanvasRename';
 export type { CanvasResolvedOutput } from './models/CanvasResolvedOutput';

@@ -229,6 +229,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
   const [invalidRequirementNames, setInvalidRequirementNames] = useState<Set<string>>(() => new Set())
   const [sourceTarget, setSourceTarget] = useState<string>()
   const [uploadSource, setUploadSource] = useState<string>()
+  const [processorReplacement, setProcessorReplacement] = useState<{ previousId: string; edge: GenerationEdge; position?: number }>()
   const [pendingFrameDisconnect, setPendingFrameDisconnect] = useState<GenerationEdge>()
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | { resultId: string }>()
   const detachPending = useRef(false)
@@ -1035,8 +1036,10 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
   }
   const existingSource = (sourceId: string, targetId: string) => {
     const result = resultsById.get(sourceId)?.output.source
+    const processor = cards.find(card => card.id === targetId)?.type?.startsWith('processor.')
     return latest.current.edges?.find(edge => edge.source_card === (result?.card_id || sourceId) && edge.target_card === targetId
-      && (!result || edge.source_port === result.port_id && resultScopeIncludes(edge.result_scope, result.position)))
+      && (processor ? (edge.result_scope?.positions[0] ?? 0) === (result?.position ?? 0)
+        : !result || edge.source_port === result.port_id && resultScopeIncludes(edge.result_scope, result.position)))
   }
   const compatibleOptions = (sourceId: string, targetId: string) => {
     const result = resultsById.get(sourceId)?.output
@@ -1075,6 +1078,10 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
     if (issue) { showConnectionIssue(issue, option.source_card); return }
     const edge = { ...option, id: crypto.randomUUID() }
     const target = latest.current.cards?.find(card => card.id === edge.target_card)
+    if (target?.type?.startsWith('processor.')) {
+      const previous = latest.current.edges?.find(item => item.target_card === target.id && item.target_port === 'video')
+      if (previous) { setProcessorReplacement({ previousId: previous.id, edge, position }); return }
+    }
     if (position !== undefined) {
       const added = operations.connectResult(latest.current, edge, position, target && capability(target))
       if (!added.document) { setReason(added.reason); return }
@@ -1101,6 +1108,20 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
     }
     edit(added.document)
     setReason(uiText(connectionPolicy(before, option)?.message || "来源已连接"))
+  }
+  const replaceProcessorSource = () => {
+    const replacement = processorReplacement
+    setProcessorReplacement(undefined)
+    if (!replacement || readonly) return
+    const current = latest.current
+    const previous = current.edges?.find(item => item.id === replacement.previousId)
+    if (!previous) return
+    const removed = operations.disconnect(current, previous)
+    if (!removed.document) { setReason(removed.reason); return }
+    const added = replacement.position === undefined ? operations.connect(removed.document, replacement.edge)
+      : operations.connectResult(removed.document, replacement.edge, replacement.position)
+    if (!added.document) { setReason(added.reason); return }
+    edit(added.document)
   }
   const finishDrag = (event: PointerEvent) => {
     if (!drag) return
@@ -1489,6 +1510,13 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
       add(type,{x:(contextMenu.x-box.left-transform.x)/transform.scale,y:(contextMenu.y-box.top-transform.y)/transform.scale},entry,true)
       setContextMenu(undefined)
     }} />}
+    <WorkbenchModal title={uiText("替换视频来源？")} open={!!processorReplacement} onCancel={() => setProcessorReplacement(undefined)}
+      footer={<WorkbenchDialogActions secondary={<Button onClick={() => setProcessorReplacement(undefined)}>{uiText("取消")}</Button>}>
+        <Button onClick={replaceProcessorSource}>{uiText("替换来源")}</Button></WorkbenchDialogActions>}>
+      <p>{uiText("替换后，已连接的下游卡片将使用新来源的处理结果。")}</p>
+      <ul>{[...new Set(edges.filter(edge => edge.source_card === processorReplacement?.edge.target_card).map(edge => edge.target_card))]
+        .map(id => <li key={id}>{stackMemberTitle(id)}</li>)}</ul>
+    </WorkbenchModal>
     <WorkbenchModal title={uiText("解除定位并断开？")} open={!!pendingFrameDisconnect} onCancel={() => setPendingFrameDisconnect(undefined)} footer={<WorkbenchDialogActions secondary={<Button onClick={() => setPendingFrameDisconnect(undefined)}>{uiText("取消")}</Button>}><Button variant="danger" onClick={() => { const edge = pendingFrameDisconnect; setPendingFrameDisconnect(undefined); if (edge) removeEdge(edge, true) }}>{uiText("解除定位并断开")}</Button></WorkbenchDialogActions>}><p>{uiText("当前构图使用此运镜画面定位，可通过撤销恢复。")}</p></WorkbenchModal>
     <WorkbenchModal title={uiText("删除 {{value1}} 张卡片？", { value1: pendingDeletion?.length || 0 })} open={!!pendingDeletion} width={480} onCancel={() => setPendingDeletion(undefined)} footer={<WorkbenchDialogActions secondary={<Button onClick={() => setPendingDeletion(undefined)}>{uiText("取消")}</Button>}><Button variant="danger" onClick={() => { const ids = pendingDeletion; setPendingDeletion(undefined); if (ids) removeCards(ids, true) }}>{uiText("确认删除")}</Button></WorkbenchDialogActions>}>
       {uiText("相关连线将一并移除，可撤销恢复；已生成的媒体文件保留。")}
@@ -1855,7 +1883,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
               status={<CardStatusSummary card={card} outputs={[]} readonly={readonly} missingImage={false} />} />}
             {playbackType && <PlaybackCardPreview key={playbackFile} type={playbackType} fileId={playbackFile} label={uiText("媒体预览")}
               status={<>{playbackFile && <span>{uiText("固定媒体")}</span>}<CardStatusSummary card={card} outputs={[]} readonly={readonly} missingImage={false} /></>} />}
-            {isProcessor && <MediaProcessorPreview card={card} document={document} modelOutputs={runtime?.outputs} />}
+            {isProcessor && <MediaProcessorPreview card={card} document={document} modelOutputs={runtime?.outputs} disabled={readonly} />}
             {!isProcessor && !isModel && !isReference && !isDescription && !isTextContent && !playbackType && card.type !== 'review.check' && <>            {card.type === 'content.image' ? <ImageContentCardSummary card={card as ImageContentCard} readonly={readonly} /> : isVisualDesign(card) ? <VisualDesignCard card={card} document={document} outputs={summaryOutputs} sizing={designSizing} /> : isFlatDesign(card) ? <FlatDesignCardBody card={card} document={document} outputs={summaryOutputs} sizing={designSizing} /> : <p className="canvas-card-summary">{['direction.anchor', 'direction.blocking', 'direction.activity', 'direction.environment'].includes(card.type || '') ? spatialSummary(card as SpatialCard) : card.type?.startsWith('direction.') ? performanceSummary(card as PerformanceCard)  : 'text' in card ? card.text || uiText("未填写正文") : 'model_id' in card ? uiText("尚未生成") : 'file_id' in card && card.file_id ? uiText("固定媒体") : uiText("未选择媒体")}</p>}
               {card.type !== 'content.image' && 'file_id' in card && card.file_id && <MediaPreview fileId={card.file_id} type={card.type?.split('.')[1] || 'image'} />}
             </>}

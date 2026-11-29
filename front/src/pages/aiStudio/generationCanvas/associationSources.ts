@@ -11,7 +11,7 @@ export type AssociationSource = {
 
 export function pendingOutputLabel(output: CanvasResolvedOutput) {
   if (output.processing_status === 'failed') return output.processing_error || uiText("处理失败")
-  if (output.processing_status === 'processing') return uiText("正在处理")
+  if (output.processing_status === 'processing') return uiText("正在更新")
   return output.processing_status ? uiText("等待源视频") : uiText("来源输出缺失")
 }
 

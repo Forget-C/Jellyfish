@@ -17,6 +17,7 @@ import type { ApiResponse_CanvasModelCapability_ } from '../models/ApiResponse_C
 import type { ApiResponse_CanvasPostCheckPreview_ } from '../models/ApiResponse_CanvasPostCheckPreview_';
 import type { ApiResponse_CanvasPrecheck_ } from '../models/ApiResponse_CanvasPrecheck_';
 import type { ApiResponse_CanvasRead_ } from '../models/ApiResponse_CanvasRead_';
+import type { ApiResponse_CanvasResolvedOutput_ } from '../models/ApiResponse_CanvasResolvedOutput_';
 import type { ApiResponse_CanvasRunAccepted_ } from '../models/ApiResponse_CanvasRunAccepted_';
 import type { ApiResponse_CanvasRunRead_ } from '../models/ApiResponse_CanvasRunRead_';
 import type { ApiResponse_CanvasSaved_ } from '../models/ApiResponse_CanvasSaved_';
@@ -39,6 +40,7 @@ import type { CanvasCreate } from '../models/CanvasCreate';
 import type { CanvasDraftSave } from '../models/CanvasDraftSave';
 import type { CanvasPostCheckRequest } from '../models/CanvasPostCheckRequest';
 import type { CanvasPrecheckRequest } from '../models/CanvasPrecheckRequest';
+import type { CanvasProcessingRetry } from '../models/CanvasProcessingRetry';
 import type { CanvasRename } from '../models/CanvasRename';
 import type { CanvasRunSubmit } from '../models/CanvasRunSubmit';
 import type { CanvasRuntimeEvent } from '../models/CanvasRuntimeEvent';
@@ -751,6 +753,40 @@ export class StudioGenerationCanvasesService {
             url: '/api/v1/studio/generation-canvases/{canvas_id}/video-frames',
             path: {
                 'canvas_id': canvasId,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Retry Canvas Processing
+     * 重新提交当前来源的失败尝试。
+     * @returns ApiResponse_CanvasResolvedOutput_ Successful Response
+     * @throws ApiError
+     */
+    public static canvasRetryProcessing({
+        canvasId,
+        cardId,
+        requestBody,
+        projectId = '',
+    }: {
+        canvasId: string,
+        cardId: string,
+        requestBody: CanvasProcessingRetry,
+        projectId?: string,
+    }): CancelablePromise<ApiResponse_CanvasResolvedOutput_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/generation-canvases/{canvas_id}/cards/{card_id}/processing/retry',
+            path: {
+                'canvas_id': canvasId,
+                'card_id': cardId,
             },
             query: {
                 'project_id': projectId,

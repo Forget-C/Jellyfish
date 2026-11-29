@@ -44,9 +44,11 @@ try {
   const waiting = await createStoryboardCanvas(base, '尾帧占位')
   const waitingDoc = { ...waiting.document, cards: [
     { id: 'tail', type: 'processor.last_frame' },
+    { id: 'old', type: 'content.video' }, { id: 'new', type: 'model.video' },
     { id: 'next', type: 'model.video', model_id: 'video-frames', config: { ratio: '16:9', seconds: 5 } }],
-    edges: [{ id: 'use', source_card: 'tail', source_port: 'image', target_card: 'next', target_port: 'first_frame' }],
-    input_order: { next: { first_frame: ['use'] } } }
+    edges: [{ id: 'old-source', source_card: 'old', source_port: 'video', target_card: 'tail', target_port: 'video' },
+      { id: 'use', source_card: 'tail', source_port: 'image', target_card: 'next', target_port: 'first_frame' }],
+    input_order: { tail: { video: ['old-source'] }, next: { first_frame: ['use'] } } }
   const waitingUrl = storyboardCanvasApi(base, waiting.id)
   const seeded = await fetch(waitingUrl, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ request_id: 'seed-tail', expected_revision: 0, document: withFixedSource(waiting, waitingDoc) }) })
@@ -66,6 +68,21 @@ try {
   await page.locator('.wb-details:visible .generation-material-composer').waitFor()
   await openModelInspection(page)
   await page.locator('.wb-details:visible').getByRole('region', { name: '视频实际输入' }).getByRole('button', { name: /^取消首帧 / }).waitFor()
+  await closeCanvasDetails(page)
+  const replaceSource = async () => {
+    await page.locator('[data-card-id="new"]').getByRole('button', { name: '右侧连接点', exact: true }).press('Enter')
+    await page.locator('[data-card-id="tail"]').press('Enter')
+  }
+  await replaceSource()
+  const replaceDialog = page.getByRole('dialog', { name: '替换视频来源？' })
+  await replaceDialog.getByText(/视频模型卡/).waitFor()
+  await replaceDialog.getByRole('button', { name: '取消', exact: true }).click()
+  const tailSource = async () => (await (await fetch(waitingUrl)).json()).data.document.edges.find(edge => edge.target_card === 'tail')
+  assert.equal((await tailSource()).source_card, 'old')
+  await replaceSource()
+  await replaceDialog.getByRole('button', { name: '替换来源' }).click()
+  await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
+  assert.equal((await tailSource()).source_card, 'new')
   const canvas = await createStoryboardCanvas(base, '视频用途')
   const fileIds = []
   for (let i = 0; i < 2; i++) {

@@ -26,6 +26,7 @@ export type CanvasResolvedOutput = {
     file_id?: (string | null);
     token?: string;
     processing_status?: ('waiting' | 'processing' | 'ready' | 'failed' | null);
+    processing_task_id?: (string | null);
     processing_error?: (string | null);
     available?: boolean;
     basis_current?: boolean;
