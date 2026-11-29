@@ -3,7 +3,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from app.schemas.interaction import InteractionSnapshot
+from app.schemas.interaction import ChatToolCall, InteractionSnapshot
 from app.schemas.studio.experiment_sessions import ExperimentMessageRead
 
 
@@ -43,5 +43,12 @@ class LabChatSnapshot(InteractionSnapshot):
     active_turn: str | None
     models: LabModels
     messages: list[ExperimentMessageRead]
+    tool_calls: dict[str, list[ChatToolCall]] = Field(default_factory=dict)
     partial_reply: str = ''
     question: ArtifactQuestion | None = None
+
+
+class LabRecordedMessage(BaseModel):
+    """A standalone message saved while a laboratory turn is active."""
+
+    message: ExperimentMessageRead

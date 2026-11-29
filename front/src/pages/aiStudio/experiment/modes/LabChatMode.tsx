@@ -3,11 +3,11 @@ import { PlusOutlined, VideoCameraOutlined } from '@ant-design/icons'
 import { Suggestion } from '@ant-design/x'
 import { Alert, Button, Input, Upload } from 'antd'
 import { ExperimentHistory } from '../components/ExperimentHistory'
-import { WorkbenchChatReplyFooter, WorkbenchChatStatus } from '../../../../components/workbench/WorkbenchChatTurn'
+import { WorkbenchChatReplyFooter, WorkbenchChatStatus, WorkbenchChatToolCalls, workbenchToolLabel } from '../../../../components/workbench/WorkbenchChatTurn'
 import { ExperimentMessageBubble } from '../components/ExperimentMessageBubble'
 import { applyReply, bindChatSession, chatClient } from '../../../../services/chatSession'
 import { observeChatRequest, useChatTurnLifecycle, type ChatTurnAdapter } from '../../../../services/chatTurnLifecycle'
-import { ApiError, FilmService, LlmService, type ChatEvent, type ExperimentMessageRead, type ExperimentSessionRead, type LabChatSnapshot, type LabModels, type FileRead } from '../../../../services/generated'
+import { ApiError, FilmService, LlmService, type ChatEvent, type ChatToolCall, type ExperimentMessageRead, type ExperimentSessionRead, type LabChatSnapshot, type LabModels, type FileRead } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import { useExperimentLeaveStatus } from '../ExperimentLeaveGuard'
 import { ExperimentMediaTask } from '../components/ExperimentMediaTask'
@@ -62,8 +62,14 @@ function applyChatEvent(snapshot: LabChatSnapshot, event: ChatEvent): LabChatSna
       next.question = null
     }
     if (event.payload.message) next.messages = mergeMessages(snapshot.messages, [event.payload.message])
-  } else if (event.category === 'tool' && event.payload.message) {
-    next.messages = mergeMessages(snapshot.messages, [event.payload.message])
+  } else if (event.category === 'tool' && event.turn_id) {
+    const {tool_call_id, tool, state, started_at, duration_ms, message} = event.payload
+    const calls = new Map((snapshot.tool_calls?.[event.turn_id] ?? []).map(call => [call.id, call]))
+    calls.set(tool_call_id, {id: tool_call_id, name: tool, state, started_at, duration_ms})
+    next.tool_calls = {...snapshot.tool_calls, [event.turn_id]: [...calls.values()]}
+    if (message) next.messages = mergeMessages(snapshot.messages, [message])
+  } else if (event.category === 'scene' && event.type === 'message.recorded' && 'message' in event.detail && 'role' in event.detail.message) {
+    next.messages = mergeMessages(snapshot.messages, [event.detail.message])
   } else if (event.category === 'task') {
     const {messages, ...receipt} = event.payload
     next.messages = mergeMessages(snapshot.messages, messages ?? []).map(message =>
@@ -236,9 +242,6 @@ export function LabChatMode({ sessionId, ensureSession, render }: Props) {
       return <div className="experiment-media-task">
         <p role="status">{uiText(title)}</p>
         {row.content && <p className="experiment-result-error">{errorText(row.content)}</p>}
-        <details className="experiment-media-details"><summary>{uiText('生成详情')}</summary>
-          <p>{[tool, row.payload.tool_call_id].filter(Boolean).join(' · ')}</p>
-        </details>
       </div>
     }
     if (row.status !== 'failed') return row.content || ''
@@ -290,6 +293,13 @@ export function LabChatMode({ sessionId, ensureSession, render }: Props) {
     }
     return elapsedBetween(timing.accepted_at_ms, finished)
   }
+  const activeCalls = snapshot?.active_turn ? snapshot.tool_calls?.[snapshot.active_turn] ?? [] : []
+  const runningTool = [...activeCalls].reverse().find(call => call.state === 'started')
+  const callsForReply = (row: ExperimentMessageRead): ChatToolCall[] => {
+    const turnId = row.payload?.turn_id
+    return row.role === 'assistant' && !row.payload?.tool_error && turnId !== snapshot?.active_turn
+      ? snapshot?.tool_calls?.[turnId] ?? [] : []
+  }
   const partialReply = snapshot?.partial_reply ? <ExperimentMessageBubble identity={uiText('模型')} tone="assistant">
     {snapshot.partial_reply}
   </ExperimentMessageBubble> : null
@@ -303,21 +313,28 @@ export function LabChatMode({ sessionId, ensureSession, render }: Props) {
   return render({
     hasMessages,
     history: <ExperimentHistory messageCount={messages.length || Number(hasMessages)} emptyDescription={uiText('暂无会话消息')}>
-      {messages.map(row => <Fragment key={row.id}>
-        {firstActiveMedia?.id === row.id && partialReply}
-        <ExperimentMessageBubble
-          identity={uiText(row.role === 'user' ? '你' : row.role === 'task'
-            ? mediaKind(row) === 'video' ? '视频生成' : '图片生成' : '模型')}
-          footer={row.role === 'assistant' && row.content && !row.payload?.tool_error
-            ? <WorkbenchChatReplyFooter text={row.content} /> : undefined}
-          status={<ExperimentElapsed milliseconds={turnElapsed(row)} />}
-          tone={row.role === 'user' ? 'user' : 'assistant'} result={row.role === 'task'}
-          media={row.role === 'task' ? {kind: mediaKind(row), receipt: row.media_receipt ?? undefined, hideElapsed: true} : undefined}>
-          {renderMessage(row, firstActiveMedia?.id === row.id)}
-        </ExperimentMessageBubble>
-      </Fragment>)}
+      {messages.map(row => {
+        const calls = callsForReply(row)
+        return <Fragment key={row.id}>
+          {firstActiveMedia?.id === row.id && partialReply}
+          <ExperimentMessageBubble
+            identity={uiText(row.role === 'user' ? '你' : row.role === 'task'
+              ? mediaKind(row) === 'video' ? '视频生成' : '图片生成' : '模型')}
+            footer={row.role === 'assistant' && !row.payload?.tool_error
+              ? <WorkbenchChatReplyFooter text={row.content}
+                details={calls.length > 0 ? <WorkbenchChatToolCalls calls={calls} /> : undefined} /> : undefined}
+            status={<ExperimentElapsed milliseconds={turnElapsed(row)} />}
+            tone={row.role === 'user' ? 'user' : 'assistant'} result={row.role === 'task'}
+            media={row.role === 'task' ? {kind: mediaKind(row), receipt: row.media_receipt ?? undefined, hideElapsed: true} : undefined}>
+            {renderMessage(row, firstActiveMedia?.id === row.id)}
+          </ExperimentMessageBubble>
+        </Fragment>
+      })}
       {!firstActiveMedia && partialReply}
-      {waitingForReply && <WorkbenchChatStatus />}
+      {!question && (runningTool || waitingForReply) && <WorkbenchChatStatus
+        title={runningTool ? uiText('正在调用 {{tool}}', {tool: uiText(workbenchToolLabel(runningTool.name))}) : undefined}>
+        {runningTool && <WorkbenchChatToolCalls calls={activeCalls} />}
+      </WorkbenchChatStatus>}
       {question && <ExperimentMessageBubble identity={uiText('模型')} tone="assistant">
         <section aria-label={uiText('选择要修订的产物')}>
           <p>{uiText('选择要修订的产物')}</p>

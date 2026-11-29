@@ -2,12 +2,17 @@
 from sqlalchemy import func, select, update
 
 from app.models.experiment_sessions import ExperimentSession, ExperimentSessionEvent
-from app.schemas.interaction import InteractionEvent
+from app.schemas.interaction import ChatToolCall, InteractionEvent
 
 
 def _read(row):
+    payload = row.payload
+    if row.kind in ('tool.started', 'tool.completed', 'tool.failed') and 'id' in payload:
+        return InteractionEvent[ChatToolCall](session_id=row.session_id, turn_id=row.turn_id, cursor=row.cursor,
+                                               type=row.kind, payload=ChatToolCall.model_validate(payload),
+                                               occurred_at=payload.get('occurred_at'))
     return InteractionEvent(session_id=row.session_id, turn_id=row.turn_id, cursor=row.cursor,
-                            type=row.kind, payload=row.payload)
+                            type=row.kind, payload=payload)
 
 
 async def append_session_event(db, session_id, turn_id, kind, payload):
@@ -33,3 +38,20 @@ async def turn_replay_cursor(db, session_id, turn_id):
     first = await db.scalar(select(func.min(ExperimentSessionEvent.cursor)).where(
         ExperimentSessionEvent.session_id == session_id, ExperimentSessionEvent.turn_id == turn_id))
     return first - 1 if first is not None else 0
+
+
+async def session_tool_calls(db, session_id):
+    """Restore calls in their first observed order, including legacy events without timing."""
+    calls = {}
+    events = await db.scalars(select(ExperimentSessionEvent).where(
+        ExperimentSessionEvent.session_id == session_id,
+        ExperimentSessionEvent.kind.in_(('tool.started', 'tool.completed', 'tool.failed')),
+    ).order_by(ExperimentSessionEvent.cursor))
+    for event in events:
+        payload = event.payload
+        if 'id' in payload:
+            call = ChatToolCall.model_validate(payload)
+        else:
+            call = ChatToolCall(id=payload['tool_call_id'], name=payload['tool'], state=event.kind.split('.')[1])
+        calls.setdefault(event.turn_id, {})[call.id] = call
+    return {turn_id: list(turn.values()) for turn_id, turn in calls.items()}
