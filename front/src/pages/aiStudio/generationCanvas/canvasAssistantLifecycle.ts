@@ -1,6 +1,4 @@
-import { closeWorkbenchChatCalls } from '../../../components/workbench/WorkbenchChatTurn'
-import type { ChatToolCall } from '../../../services/generated'
-import { bindChatSession, canvasPayload, chatClient } from '../../../services/chatSession'
+import { bindChatSession, canvasPayload, chatClient, closeChatToolCalls, updateChatToolCalls } from '../../../services/chatSession'
 import { observeChatRequest, type ChatTurnAdapter } from '../../../services/chatTurnLifecycle'
 import type { CanvasAssistantExchange, CanvasAssistantFieldRevision, CanvasAssistantHistory } from '../../../services/generated'
 
@@ -41,17 +39,11 @@ export function canvasAssistantLifecycle(projectId: string): ChatTurnAdapter<Can
       const next = {...snapshot, cursor: event.cursor}
       if (event.category === 'tool') {
         const progress = snapshot.pending_progress
-        const { tool_call_id: id, tool: name, state, started_at, active_since, duration_ms } = event.payload
-        const updateCalls = (previous: ChatToolCall[] = []) => {
-          const calls = new Map(previous.map(call => [call.id, call]))
-          calls.set(id, { id, name, state, started_at, active_since, duration_ms })
-          return [...calls.values()]
-        }
         if (progress && progress.request_id === event.turn_id) {
-          next.pending_progress = { ...progress, tool_calls: updateCalls(progress.tool_calls) }
+          next.pending_progress = { ...progress, tool_calls: updateChatToolCalls(progress.tool_calls, event.payload) }
         } else {
           next.turns = snapshot.turns.map(turn => turn.request_id === event.turn_id
-            ? { ...turn, tool_calls: updateCalls(turn.tool_calls) } : turn)
+            ? { ...turn, tool_calls: updateChatToolCalls(turn.tool_calls, event.payload) } : turn)
         }
         return next
       }
@@ -66,7 +58,13 @@ export function canvasAssistantLifecycle(projectId: string): ChatTurnAdapter<Can
         next.pending_progress = { ...progress, read_cards: [...cards.values()] }
         return next
       }
-      if (event.type === 'skill.completed' || event.type === 'skill.failed') return next
+      if (event.category === 'scene' && (event.type === 'skill.completed' || event.type === 'skill.failed')) {
+        const progress = snapshot.pending_progress
+        if (progress?.request_id === event.turn_id && 'duration_ms' in event.detail) {
+          next.pending_progress = { ...progress, skill_loads: [...(progress.skill_loads ?? []), event.detail] }
+        }
+        return next
+      }
       const change = canvasPayload(event)
       if (!('reply' in change)) return next
       if (event.type === 'question.asked') {
@@ -84,7 +82,8 @@ export function canvasAssistantLifecycle(projectId: string): ChatTurnAdapter<Can
           const previous = snapshot.pending_progress
           const sameTurn = previous?.request_id === change.request_id ? previous : undefined
           next.pending_progress = { ...change.progress, tool_calls: change.progress.tool_calls ?? sameTurn?.tool_calls,
-            read_cards: change.progress.read_cards ?? sameTurn?.read_cards }
+            read_cards: change.progress.read_cards ?? sameTurn?.read_cards,
+            skill_loads: change.progress.skill_loads ?? sameTurn?.skill_loads }
         }
         if (change.question_answers?.some(answer => answer.question_id === snapshot.pending_question?.id)) {
           next.pending_question = null
@@ -100,7 +99,9 @@ export function canvasAssistantLifecycle(projectId: string): ChatTurnAdapter<Can
         next.pending_progress = {...(change.progress ?? snapshot.pending_progress ?? {
           request_id: change.request_id, model_id: change.model_id,
         }), streaming: false, error_code: change.error_code,
-          tool_calls: closeWorkbenchChatCalls(change.progress?.tool_calls ?? snapshot.pending_progress?.tool_calls ?? [])}
+          read_cards: change.progress?.read_cards ?? snapshot.pending_progress?.read_cards,
+          skill_loads: change.progress?.skill_loads ?? snapshot.pending_progress?.skill_loads,
+          tool_calls: closeChatToolCalls(change.progress?.tool_calls ?? snapshot.pending_progress?.tool_calls ?? [])}
         return next
       }
       if (event.type === 'turn.completed' || event.type === 'turn.stopped' || event.type === 'turn.archived') {

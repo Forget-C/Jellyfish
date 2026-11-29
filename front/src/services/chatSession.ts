@@ -1,7 +1,19 @@
-import { ChatService, CancelablePromise, type ChatEvent, type ChatTurnReceipt, type ReplyUpdate } from './generated'
+import { ChatService, CancelablePromise, type ChatEvent, type ChatToolCall, type ToolUpdate, type ChatTurnReceipt, type ReplyUpdate } from './generated'
 
 export function applyReply(previous: string, update: ReplyUpdate) {
   return update.mode === 'append' ? previous + update.text : update.text
+}
+
+export function updateChatToolCalls(previous: readonly ChatToolCall[] = [], update: ToolUpdate): ChatToolCall[] {
+  const { tool_call_id: id, tool: name, state, started_at, active_since, duration_ms } = update
+  const calls = new Map(previous.map(call => [call.id, call]))
+  calls.set(id, { id, name, state, started_at, active_since, duration_ms })
+  return [...calls.values()]
+}
+
+export function closeChatToolCalls(calls: readonly ChatToolCall[]): ChatToolCall[] {
+  return calls.map(call => call.state === 'started' || call.state === 'paused'
+    ? { ...call, state: 'unconfirmed', active_since: undefined } : call)
 }
 
 export function canvasPayload(event: ChatEvent) {

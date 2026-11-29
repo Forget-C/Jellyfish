@@ -39,6 +39,7 @@ class LaboratoryMediaTools:
         self.owner = owner
         self.models = models
         self.file_ids = set(file_ids)
+        self._recovered_tool_starts: dict[str, datetime] = {}
 
     async def require_active(self, db):
         session = await db.get(ExperimentSession, self.session_id, with_for_update=True, populate_existing=True)
@@ -85,6 +86,13 @@ class LaboratoryMediaTools:
     async def _append_tool(self, db, update, *, live, previous=None):
         if previous is None:
             previous = await self._latest_tool(db, update.id)
+        if live and update.state == 'started' and previous and previous.state == 'started' and previous.active_since:
+            # The replacement worker is still waiting on the original execution.
+            self._recovered_tool_starts[update.id] = previous.active_since
+            return
+        if update.state in ('completed', 'failed') and (recovered := self._recovered_tool_starts.pop(update.id, None)):
+            elapsed = max(0, round((datetime.now(UTC) - recovered).total_seconds() * 1000))
+            update = update.model_copy(update={'started_at': recovered, 'duration_ms': elapsed})
         if call := advance_tool_call(previous, update, live=live):
             await append_session_event(db, self.session_id, self.turn_id, f'tool.{call.state}', {
                 **call.model_dump(mode='json'),

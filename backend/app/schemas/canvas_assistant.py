@@ -160,6 +160,17 @@ class CanvasAssistantCardsRead(BaseModel):
     cards: list[CanvasAssistantReadCard]
 
 
+class CanvasAssistantSkillLoad(BaseModel):
+    """Public timing and result for a single load of product skill guidance."""
+
+    id: str
+    name: str
+    version: str | None = None
+    state: Literal['completed', 'failed']
+    started_at: datetime
+    duration_ms: int = Field(ge=0)
+
+
 class CanvasAssistantProgress(BaseModel):
     """Evidence available while the leased turn is still running."""
 
@@ -178,6 +189,7 @@ class CanvasAssistantProgress(BaseModel):
     read_cards: list[CanvasAssistantReadCard] = Field(default_factory=list, exclude_if=lambda cards: not cards)
     model_id: str
     skills: list[CanvasAssistantSkillUse] = Field(default_factory=list)
+    skill_loads: list[CanvasAssistantSkillLoad] = Field(default_factory=list, exclude_if=lambda loads: not loads)
     attachments: list[CanvasAssistantAttachment] = Field(default_factory=list)
     active_tasks: dict[str, str] = Field(default_factory=dict)
     subtasks: list[CanvasAssistantSubtask] = Field(default_factory=list)
@@ -189,17 +201,6 @@ class CanvasAssistantReadOnlyPreview(BaseModel):
     id: str
     revision: int
     proposal: CanvasAssistantProposal
-
-
-class CanvasAssistantSkillLoad(BaseModel):
-    """Public timing and result for a single load of product skill guidance."""
-
-    id: str
-    name: str
-    version: str | None = None
-    state: Literal['completed', 'failed']
-    started_at: datetime
-    duration_ms: int = Field(ge=0)
 
 
 class CanvasAssistantExchange(BaseModel):

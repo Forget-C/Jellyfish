@@ -151,10 +151,13 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
   const history = useRef<HTMLDivElement>(null)
   const historyPosition = useRef({ top: 0, follow: true })
   const [readingEarlier, setReadingEarlier] = useState(false)
-  const liveTurn: CanvasAssistantExchange | undefined = progress && (progress.reply || progress.error_code && progress.tool_calls?.length)
+  const liveTurn: CanvasAssistantExchange | undefined = progress && (progress.reply || progress.error_code &&
+    (progress.tool_calls?.length || progress.read_cards?.length || progress.skills?.length ||
+      progress.skill_loads?.some(skill => skill.state === 'completed') || progress.subtasks?.some(task => task.skills.length)))
     && liveRequest?.request_id === progress.request_id
     && !turns?.some(turn => turn.request_id === progress.request_id)
-    ? { request_id: liveRequest.request_id, text: liveRequest.text, sequence: 0, model_id: progress.model_id, reply: progress.reply ?? '', tool_calls: progress.tool_calls } : undefined
+    ? { request_id: liveRequest.request_id, text: liveRequest.text, sequence: 0, model_id: progress.model_id, reply: progress.reply ?? '', tool_calls: progress.tool_calls,
+      read_cards: progress.read_cards, skill_loads: progress.skill_loads, skills: progress.skills, subtasks: progress.subtasks } : undefined
   const replyRecovered = !localDraft && !!failedReplyId && turns?.some(turn => turn.request_id === failedReplyId)
   const phaseSteps = Object.entries(progress?.phase_started_at ?? {})
     .sort(([, first], [, second]) => Date.parse(first) - Date.parse(second))

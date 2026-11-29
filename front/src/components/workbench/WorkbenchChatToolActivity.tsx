@@ -7,7 +7,9 @@ import { workbenchToolLabel } from './WorkbenchChatTurn'
 export function useWorkbenchChatToolActivity(calls?: readonly ChatToolCall[]) {
   const uiText = useUiText()
   const running = calls?.filter(call => call.state === 'started') ?? []
-  const current = running[running.length - 1]
+  const current = running.reduce<ChatToolCall | undefined>((latest, call) =>
+    latest && (latest.active_since ?? latest.started_at ?? '') > (call.active_since ?? call.started_at ?? '') ? latest : call,
+  undefined)
   const tool = current && uiText(workbenchToolLabel(current.name))
   const title = tool ? running.length > 1
     ? uiText('正在调用 {{tool}} · 另有 {{count}} 项执行中', { tool, count: running.length - 1 })

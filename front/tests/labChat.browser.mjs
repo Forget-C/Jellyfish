@@ -432,16 +432,19 @@ try {
   active = true
   activeId = 'activity-turn'
   savedFailure = []
-  savedCalls = {[activeId]: [videoCall, {...videoCall, id:'video-other'}]}
+  savedCalls = {[activeId]: [{...videoCall, state:'paused', duration_ms:100},
+    {...videoCall, id:'video-other', name:'generate_image', active_since:'2026-01-01T00:00:02Z'}]}
   const emit = (category, type, payload) => activityFrames.push({
     session_id: existing.id, turn_id: activeId, cursor: ++cursor, category, type, payload,
   })
   await page.reload()
-  const parallelDetails = page.getByRole('button', {name:'正在调用 生成视频 · 另有 1 项执行中', exact:true})
-  await parallelDetails.press('Enter')
+  await page.getByRole('button', {name:'正在调用 生成图片', exact:true}).press('Enter')
+  emit('tool', 'tool.started', {tool_call_id:'video-wait', tool:'generate_video', state:'started',
+    started_at:'2026-01-01T00:00:01Z', active_since:'2026-01-01T00:00:03Z', duration_ms:100})
+  await page.getByRole('button', {name:'正在调用 生成视频 · 另有 1 项执行中', exact:true}).waitFor()
   await page.getByText('video-wait', {exact:true}).waitFor()
   await page.getByText('video-other', {exact:true}).waitFor()
-  emit('tool', 'tool.completed', {tool_call_id:'video-other', tool:'generate_video', state:'completed', duration_ms:900})
+  emit('tool', 'tool.completed', {tool_call_id:'video-other', tool:'generate_image', state:'completed', duration_ms:900})
   await activeDetails.waitFor()
   assert.equal(await activeDetails.getAttribute('aria-expanded'), 'true')
   assert.equal(await activeDetails.evaluate(node => node === document.activeElement), true)

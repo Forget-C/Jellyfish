@@ -173,6 +173,7 @@ class CanvasAssistant:
             pending_progress={
                 **progress, 'tool_calls': pending_calls,
                 'read_cards': await read_card_events(self.db, canvas_id, pending['request_id']),
+                'skill_loads': await self._turn_skill_loads(canvas_id, pending['request_id']),
                 'error_code': session.pending_request.get('error_code'),
                 'reply': session.pending_request.get('failure_reply') or progress.get('reply'),
                 'streaming': bool(session.pending_until and session.pending_until > datetime.now(UTC).replace(tzinfo=None)),
@@ -241,16 +242,19 @@ class CanvasAssistant:
             calls[call.id] = call
         return list(calls.values()), error_code
 
+    async def _turn_skill_loads(self, canvas_id, turn_id):
+        loads = await self.db.scalars(select(CanvasAssistantEvent.payload).where(
+            CanvasAssistantEvent.canvas_id == canvas_id, CanvasAssistantEvent.source_id == turn_id,
+            CanvasAssistantEvent.kind.in_(('skill.completed', 'skill.failed')),
+        ).order_by(CanvasAssistantEvent.cursor))
+        return [CanvasAssistantSkillLoad.model_validate(load) for load in loads]
+
     async def _exchange(self, turn: CanvasAssistantTurn, approval_mode='manual') -> CanvasAssistantExchange:
         exchange = CanvasAssistantExchange.model_validate(turn)
         exchange.tool_calls, exchange.error_code = await self._turn_tool_calls(turn.canvas_id, turn.request_id)
         exchange.tool_calls = close_unconfirmed_calls(exchange.tool_calls)
         exchange.read_cards = await read_card_events(self.db, turn.canvas_id, turn.request_id)
-        loads = await self.db.scalars(select(CanvasAssistantEvent.payload).where(
-            CanvasAssistantEvent.canvas_id == turn.canvas_id, CanvasAssistantEvent.source_id == turn.request_id,
-            CanvasAssistantEvent.kind.in_(('skill.completed', 'skill.failed')),
-        ).order_by(CanvasAssistantEvent.cursor))
-        exchange.skill_loads = [CanvasAssistantSkillLoad.model_validate(load) for load in loads]
+        exchange.skill_loads = await self._turn_skill_loads(turn.canvas_id, turn.request_id)
         exchange.generation = await read_generation(self.db, turn.canvas_id, turn.request_id)
         if approval_mode == 'automatic' and not (exchange.instructions or exchange.canvas_references) and exchange.proposal and exchange.proposal.state == 'pending':
             canvas = await self.store.get(turn.canvas_id)
@@ -550,9 +554,13 @@ class CanvasAssistant:
             raise HTTPException(409, 'The assistant is not waiting on this question')
         if pending and not resuming and pending.get("failure_reply"):
             await self._archive_failed_reply(session, pending)
-        referenced = pending.get('referenced') if resuming else await resolve_external_canvas_cards(
-            self.store, canvas_id, command.canvas_references,
-        )
+        if resuming:
+            referenced = pending.get('referenced')
+            referenced_cards = pending.get('referenced_cards', [])
+        else:
+            referenced, referenced_cards = await resolve_external_canvas_cards(
+                self.store, canvas_id, command.canvas_references,
+            )
         model, provider, capability = await self._resolve_model(
             pending['model_id'] if resuming and not pending.get('reselect_model') else session.model_id,
         )
@@ -580,6 +588,7 @@ class CanvasAssistant:
         session.pending_token = token
         session.pending_until = now + timedelta(seconds=TURN_LEASE_SECONDS)
         session.pending_request = {'command': request, 'model_id': model_id, 'context': context, 'referenced': referenced,
+                                   'referenced_cards': referenced_cards,
                                    'approval_protocol': APPROVAL_PROTOCOL_VERSION}
         if resuming and pending.get('validated_preview'):
             session.pending_request = {**session.pending_request, 'validated_preview': pending['validated_preview']}
@@ -631,6 +640,8 @@ class CanvasAssistant:
                 )
                 messages.append(HumanMessage(content=content))
                 checkpoint = CanvasCheckpointer(self.db, canvas_id, command.request_id, token, snapshot, content)
+                if referenced_cards:
+                    await checkpoint.report_custom_event(CARDS_READ, {'cards': referenced_cards})
                 scoped = CanvasAssistantReadContext.model_validate(context) if context else None
                 if scoped and edit_draft:
                     model_adapter = CanvasModelAdapter(

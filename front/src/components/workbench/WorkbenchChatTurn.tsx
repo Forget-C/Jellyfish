@@ -74,11 +74,6 @@ const toolStates = {
   started: '运行中', paused: '等待用户', completed: '已完成', failed: '失败', unconfirmed: '结果未确认',
 } as const
 
-export function closeWorkbenchChatCalls(calls: readonly ChatToolCall[]): ChatToolCall[] {
-  return calls.map(call => call.state === 'started' || call.state === 'paused'
-    ? { ...call, state: 'unconfirmed', active_since: undefined } : call)
-}
-
 export function WorkbenchChatToolCalls({ calls }: { calls: readonly ChatToolCall[] }) {
   const uiText = useUiText()
   const [now, setNow] = useState(Date.now)

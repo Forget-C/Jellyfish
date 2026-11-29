@@ -4,6 +4,7 @@
 /* eslint-disable */
 import type { CanvasAssistantAttachment } from './CanvasAssistantAttachment';
 import type { CanvasAssistantReadCard } from './CanvasAssistantReadCard';
+import type { CanvasAssistantSkillLoad } from './CanvasAssistantSkillLoad';
 import type { CanvasAssistantSkillUse } from './CanvasAssistantSkillUse';
 import type { CanvasAssistantSubtask } from './CanvasAssistantSubtask';
 import type { ChatToolCall } from './ChatToolCall';
@@ -26,6 +27,7 @@ export type CanvasAssistantProgress = {
     read_cards?: Array<CanvasAssistantReadCard>;
     model_id: string;
     skills?: Array<CanvasAssistantSkillUse>;
+    skill_loads?: Array<CanvasAssistantSkillLoad>;
     attachments?: Array<CanvasAssistantAttachment>;
     active_tasks?: Record<string, string>;
     subtasks?: Array<CanvasAssistantSubtask>;

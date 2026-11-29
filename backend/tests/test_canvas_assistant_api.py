@@ -723,7 +723,8 @@ async def test_cross_canvas_reference_observes_allowed_source_and_rejects_other_
     updated = await canvas_client.put(f"/canvases/{source['id']}", json={
         'request_id': 'set-evidence', 'expected_revision': source['revision'],
         'document': {**source['document'], 'cards': [{'id': 'notes', 'type': 'content.text', 'text': '海面在晨雾里'}],
-                     'groups': [{'id': 'coast', 'name': '岸边', 'card_ids': ['notes']}]},
+                     'groups': [{'id': 'coast', 'name': '岸边', 'card_ids': ['notes']}],
+                     'display_titles': {'card:notes': '晨雾笔记'}},
     })
     assert updated.status_code == 200, updated.text
     original = httpx.AsyncClient.send
@@ -750,6 +751,7 @@ async def test_cross_canvas_reference_observes_allowed_source_and_rejects_other_
     assert allowed.receipt.status_code == 202, allowed.receipt.text
     assert '海面在晨雾里' in prompt[0] and '岸边' in prompt[0]
     assert allowed.detail['canvas_references'] == message['canvas_references']
+    assert allowed.detail['read_cards'] == [{'canvas_id': source['id'], 'card_id': 'notes', 'name': '晨雾笔记'}]
     assert allowed.detail['proposal'] is None
     assert (await observe_canvas_turn(canvas_client, url, json=message)).detail == allowed.detail
     denied = await observe_canvas_turn(canvas_client, url, json={

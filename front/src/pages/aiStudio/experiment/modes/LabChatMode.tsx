@@ -3,10 +3,10 @@ import { PlusOutlined, VideoCameraOutlined } from '@ant-design/icons'
 import { Suggestion } from '@ant-design/x'
 import { Alert, Button, Input, Upload } from 'antd'
 import { ExperimentHistory } from '../components/ExperimentHistory'
-import { closeWorkbenchChatCalls, WorkbenchChatReplyFooter, WorkbenchChatStatus, WorkbenchChatToolCalls } from '../../../../components/workbench/WorkbenchChatTurn'
+import { WorkbenchChatReplyFooter, WorkbenchChatStatus, WorkbenchChatToolCalls } from '../../../../components/workbench/WorkbenchChatTurn'
 import { useWorkbenchChatToolActivity, useWorkbenchChatToolDisclosure } from '../../../../components/workbench/WorkbenchChatToolActivity'
 import { ExperimentMessageBubble } from '../components/ExperimentMessageBubble'
-import { applyReply, bindChatSession, chatClient } from '../../../../services/chatSession'
+import { applyReply, bindChatSession, chatClient, closeChatToolCalls, updateChatToolCalls } from '../../../../services/chatSession'
 import { observeChatRequest, useChatTurnLifecycle, type ChatTurnAdapter } from '../../../../services/chatTurnLifecycle'
 import { ApiError, FilmService, LlmService, type ChatEvent, type ChatToolCall, type ExperimentMessageRead, type ExperimentSessionRead, type LabChatSnapshot, type LabModels, type FileRead } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
@@ -62,16 +62,13 @@ function applyChatEvent(snapshot: LabChatSnapshot, event: ChatEvent): LabChatSna
       next.partial_reply = ''
       next.question = null
       if (event.type !== 'turn.accepted' && event.turn_id && snapshot.tool_calls?.[event.turn_id]) {
-        next.tool_calls = {...snapshot.tool_calls, [event.turn_id]: closeWorkbenchChatCalls(snapshot.tool_calls[event.turn_id])}
+        next.tool_calls = {...snapshot.tool_calls, [event.turn_id]: closeChatToolCalls(snapshot.tool_calls[event.turn_id])}
       }
     }
     if (event.payload.message) next.messages = mergeMessages(snapshot.messages, [event.payload.message])
   } else if (event.category === 'tool' && event.turn_id) {
-    const {tool_call_id, tool, state, started_at, active_since, duration_ms, message} = event.payload
-    const calls = new Map((snapshot.tool_calls?.[event.turn_id] ?? []).map(call => [call.id, call]))
-    calls.set(tool_call_id, {id: tool_call_id, name: tool, state, started_at, active_since, duration_ms})
-    next.tool_calls = {...snapshot.tool_calls, [event.turn_id]: [...calls.values()]}
-    if (message) next.messages = mergeMessages(snapshot.messages, [message])
+    next.tool_calls = {...snapshot.tool_calls, [event.turn_id]: updateChatToolCalls(snapshot.tool_calls?.[event.turn_id], event.payload)}
+    if (event.payload.message) next.messages = mergeMessages(snapshot.messages, [event.payload.message])
   } else if (event.category === 'scene' && event.type === 'message.recorded' && 'message' in event.detail && 'role' in event.detail.message) {
     next.messages = mergeMessages(snapshot.messages, [event.detail.message])
   } else if (event.category === 'task') {
