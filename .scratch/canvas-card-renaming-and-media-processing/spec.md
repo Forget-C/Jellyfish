@@ -1,6 +1,7 @@
 # 自由画布与分镜画布的卡片改名和视频处理
 
 Status: ready-for-agent
+Completion: integrated
 
 ## Problem Statement
 
