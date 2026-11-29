@@ -1269,8 +1269,7 @@ class CanvasAssistant:
             for _ in range(PREVIEW_ATTEMPT_LIMIT - 1):
                 remaining = budget.remaining_seconds
                 attempts = parsed.preview.preview_attempts if parsed.preview else ()
-                if (not edit_draft.proposal_issues or remaining <= 0
-                        or (edit_draft.proposal and not attempts)
+                if (edit_draft.proposal or not edit_draft.proposal_issues or remaining <= 0
                         or (attempts and not any(entry['remaining'] for entry in attempts))):
                     break
                 feedback = json.dumps({
