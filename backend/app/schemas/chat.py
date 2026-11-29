@@ -8,7 +8,7 @@ from app.schemas.canvas_assistant import CanvasAssistantExchange, CanvasAssistan
 from app.schemas.interaction import InteractionEvent, InteractionSnapshot
 from app.schemas.media_task import MediaTaskReceipt
 from app.schemas.studio.experiment_sessions import ExperimentMessageRead
-from app.schemas.studio.lab_chat import ArtifactAnswer, ArtifactQuestion, LabChatSnapshot
+from app.schemas.studio.lab_chat import ArtifactAnswer, ArtifactQuestion, LabChatSnapshot, LabRecordedMessage
 
 
 ChatSessionKind = Literal['canvas', 'chat', 'text', 'image', 'video']
@@ -90,7 +90,7 @@ class ChatTaskEvent(InteractionEvent[TaskUpdate]):
 
 class ChatSceneEvent(InteractionEvent[None]):
     category: Literal['scene']
-    detail: CanvasAssistantExchange | CanvasAssistantQueueItem | ArtifactQuestion | ArtifactAnswer
+    detail: CanvasAssistantExchange | CanvasAssistantQueueItem | ArtifactQuestion | ArtifactAnswer | LabRecordedMessage
 
 
 class ChatEvent(RootModel[Annotated[

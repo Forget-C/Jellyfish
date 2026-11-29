@@ -216,7 +216,13 @@ async def test_chat_model_submits_requested_image_and_receives_task_receipt(canv
         assert failed['content'] == 'Unknown image reference'
         assert failed['payload']['tool_call_id'] == 'rain-one'
         failure, = [event for event in tool_events if event['type'] == 'tool.failed']
-        assert failure['payload']['message'] == failed
+        assert set(failure['payload']) == {'tool_call_id', 'tool', 'state', 'started_at', 'duration_ms'}
+        assert failure['occurred_at']
+        notice, = [event for event in tool_events if event['type'] == 'message.recorded']
+        assert notice['detail']['message'] == failed
+        call, = snapshot['tool_calls']['illustrate']
+        assert call['id'] == 'rain-one' and call['state'] == 'failed'
+        assert call['duration_ms'] >= 0
         started, = [event for event in tool_events if event['type'] == 'tool.started']
         assert 'message' not in started['payload']
         return
@@ -228,6 +234,8 @@ async def test_chat_model_submits_requested_image_and_receives_task_receipt(canv
                     break
                 await asyncio.sleep(.04)
         assert snap['active_turn'] == 'illustrate'
+        running, = snap['tool_calls']['illustrate']
+        assert running['state'] == 'started' and running['started_at']
         if action == 'stop':
             await canvas_client.post(lab_url + '/turns/illustrate/stop')
         else:
@@ -270,6 +278,12 @@ async def test_chat_model_submits_requested_image_and_receives_task_receipt(canv
     assert len(calls) == (1 if action == 'stop' else 2)
     events = (await canvas_client.get(url + '/events', params={'follow': False})).text
     assert 'event: task.accepted' in events
+    call, = snap['tool_calls']['illustrate']
+    assert call['id'] == 'rain-one' and call['name'] == 'generate_image'
+    if action in ('submit', 'wait'):
+        assert call['state'] == 'completed' and call['duration_ms'] >= 0
+    if action == 'wait':
+        assert call['duration_ms'] >= 100
     if action != 'stop':
         assert ('event: tool.failed' if action == 'fail' else 'event: tool.completed') in events
 
