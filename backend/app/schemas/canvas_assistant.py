@@ -172,6 +172,17 @@ class CanvasAssistantReadOnlyPreview(BaseModel):
     proposal: CanvasAssistantProposal
 
 
+class CanvasAssistantSkillLoad(BaseModel):
+    """Public timing and result for a single load of product skill guidance."""
+
+    id: str
+    name: str
+    version: str | None = None
+    state: Literal['completed', 'failed']
+    started_at: datetime
+    duration_ms: int = Field(ge=0)
+
+
 class CanvasAssistantExchange(BaseModel):
     """A completed turn in the order visible to the user."""
 
@@ -193,6 +204,7 @@ class CanvasAssistantExchange(BaseModel):
     revises_field: CanvasAssistantFieldRevision | None = None
     repairs: str | None = Field(default=None, min_length=1, max_length=64, exclude_if=lambda value: value is None)
     skills: list[CanvasAssistantSkillUse] | None = None
+    skill_loads: list[CanvasAssistantSkillLoad] = Field(default_factory=list, exclude_if=lambda loads: not loads)
     subtasks: list[CanvasAssistantSubtask] | None = None
     automatic_approval: bool = False
     approval_audit: list[CanvasAssistantApprovalAudit] | None = None
@@ -244,4 +256,4 @@ class CanvasAssistantHistory(InteractionSnapshot):
     approval_mode: Literal['manual', 'automatic'] = 'manual'
 
 
-CanvasAssistantEventPayload = CanvasAssistantExchange | CanvasAssistantQueueItem | ChatToolCall
+CanvasAssistantEventPayload = CanvasAssistantExchange | CanvasAssistantQueueItem | ChatToolCall | CanvasAssistantSkillLoad

@@ -4,7 +4,9 @@ from datetime import UTC, datetime
 
 from app.models.canvas_assistant import CanvasAssistantEvent, CanvasAssistantSession
 from app.schemas.interaction import ChatToolCall, InteractionEvent
-from app.schemas.canvas_assistant import CanvasAssistantEventPayload, CanvasAssistantExchange, CanvasAssistantQueueItem
+from app.schemas.canvas_assistant import (
+    CanvasAssistantEventPayload, CanvasAssistantExchange, CanvasAssistantQueueItem, CanvasAssistantSkillLoad,
+)
 
 
 def publish_events(db, session: CanvasAssistantSession, exchange: CanvasAssistantExchange, *kinds: str,
@@ -35,6 +37,11 @@ def publish_tool_event(db, session, turn_id, call):
     _publish(db, session, turn_id, f'tool.{call.state}', call.model_dump(mode='json', exclude_none=True))
 
 
+def publish_skill_event(db, session, turn_id, load):
+    """Append the result of one load without its skill body."""
+    _publish(db, session, turn_id, f'skill.{load.state}', load.model_dump(mode='json', exclude_none=True))
+
+
 def tool_call_read(event):
     """Decode current and legacy canvas tool records."""
     payload = event.payload
@@ -56,6 +63,8 @@ def event_read(event: CanvasAssistantEvent) -> InteractionEvent[CanvasAssistantE
     """Return the saved event without recomputing historical decisions."""
     if event.kind.startswith('tool.'):
         payload = tool_call_read(event)
+    elif event.kind.startswith('skill.'):
+        payload = CanvasAssistantSkillLoad.model_validate(event.payload)
     elif event.kind.startswith('queue.'):
         payload = CanvasAssistantQueueItem.model_validate(event.payload)
     else:

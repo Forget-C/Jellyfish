@@ -120,6 +120,7 @@
   "写入所选 {{count}} 组": "Apply {{count}} selected groups",
   "拒绝所选": "Reject selected",
   "本轮使用的技能": "Skills used",
+  "加载耗时 {{duration}} ms": "Load time {{duration}} ms",
   "输入想讨论的镜头、画面或提示词…": "Describe a shot, visual, or prompt to discuss…",
   "帮我看看这个镜头的推进节奏": "Review the pacing of this push-in",
   "帮我检查选中卡片的连续性": "Check continuity across the selected cards",

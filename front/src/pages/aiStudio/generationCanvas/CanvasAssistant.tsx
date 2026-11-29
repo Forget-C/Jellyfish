@@ -1,3 +1,4 @@
+import { assistantSkillDetails, AssistantSkillDetails } from './AssistantSkillDetails'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowUpOutlined, CommentOutlined, CloseOutlined, StopOutlined } from '@ant-design/icons'
 import { Alert, Input, Select, Spin } from 'antd'
@@ -658,7 +659,10 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
             {
               key: 'assistant', role: 'ai', variant: 'borderless', streaming: turn === liveTurn && !!progress?.streaming && !pendingQuestion,
               footer: turn !== liveTurn ? <WorkbenchChatReplyFooter text={turn.reply}
-                details={turn.tool_calls?.length ? <WorkbenchChatToolCalls calls={turn.tool_calls} /> : undefined}
+                details={turn.tool_calls?.length || assistantSkillDetails(turn).length ? <>
+                  {!!turn.tool_calls?.length && <WorkbenchChatToolCalls calls={turn.tool_calls} />}
+                  <AssistantSkillDetails turn={turn} />
+                </> : undefined}
                 {...toolDisclosure(turn.request_id)} /> : undefined,
               styles: { root: { paddingInlineEnd: 0, paddingBlock: 4 }, body: { width: '100%' }, content: { padding: 0, color: 'var(--wb-text)' } },
               content: <XMarkdown escapeRawHtml disableDefaultStyles={['table', 'th', 'td']}
@@ -787,12 +791,6 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
               <small>{[entry.review.policy, entry.review.reviewer_model_id, entry.group_ids?.join('、')].filter(Boolean).join(' · ')}</small>
             </details>}
           </div>)}
-          {!!turn.skills?.length && <ThoughtChain items={[{
-            key: 'skills', title: uiText("本轮使用的技能"), status: 'success',
-            collapsible: true, content: <ul>{turn.skills.map(skill => <li key={skill.id}>
-              <span>{skill.name}</span> <small>{skill.version}</small>
-            </li>)}</ul>,
-          }]} />}
           {!!turn.subtasks?.length && <details className="canvas-assistant-evidence">
             <summary>{uiText('专项任务结果')}</summary>
             {turn.subtasks.map(task => <section key={task.id}>

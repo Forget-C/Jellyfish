@@ -10,7 +10,7 @@ from langchain_core.tools import ToolException, tool
 from app.schemas.canvas_assistant_media import CanvasAssistantAttachment
 from app.schemas.canvas_assistant_subtasks import CanvasAssistantSubtask, CanvasDelegationBatch
 from app.services.generation_canvas.assistant_auto_review import review_without_tools
-from app.services.generation_canvas.assistant_skills import skill_catalog
+from app.services.generation_canvas.assistant_skills import load_skill, skill_catalog
 from app.services.generation_canvas.store import CanvasStore
 
 _ROLE_SKILLS = {
@@ -96,12 +96,17 @@ class CanvasDelegation:
     async def _consult(self, result, prerequisites):
         skills = [skill_catalog()[skill_id] for skill_id in _ROLE_SKILLS[result.role]]
         restrictions = '按实际提供的资料给出依据和候选建议。分清没有读取的材料。不得写入画布、审批、提交生成或继续委派。'
-        system = '\n'.join([restrictions, *(skill.instructions() for skill in skills)])
+        instructions = []
+        for skill in skills:
+            body = await load_skill(skill, self._checkpoint.report_skill_load if self._checkpoint else None)
+            if body:
+                instructions.append(body)
+                result.skills.append(skill.receipt())
+        system = '\n'.join([restrictions, *instructions])
         payload = json.dumps({
             '任务': result.task, '卡片': [self._cards[key] for key in result.card_ids],
             '前置结果': [item.result for item in prerequisites],
         }, ensure_ascii=False)
-        result.skills = [item.receipt() for item in skills]
         if len(payload) > 16000:
             result.status, result.result = 'failed', '所选卡片超出专项任务读取上限'
             return

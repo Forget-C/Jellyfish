@@ -16,6 +16,7 @@ import type { CanvasAssistantQuestion } from './CanvasAssistantQuestion';
 import type { CanvasAssistantQuestionAnswer } from './CanvasAssistantQuestionAnswer';
 import type { CanvasAssistantReadContext } from './CanvasAssistantReadContext';
 import type { CanvasAssistantReadOnlyPreview } from './CanvasAssistantReadOnlyPreview';
+import type { CanvasAssistantSkillLoad } from './CanvasAssistantSkillLoad';
 import type { CanvasAssistantSkillUse } from './CanvasAssistantSkillUse';
 import type { CanvasAssistantSubtask } from './CanvasAssistantSubtask';
 import type { ChatToolCall } from './ChatToolCall';
@@ -39,6 +40,7 @@ export type CanvasAssistantExchange = {
     revises_field?: (CanvasAssistantFieldRevision | null);
     repairs?: (string | null);
     skills?: (Array<CanvasAssistantSkillUse> | null);
+    skill_loads?: Array<CanvasAssistantSkillLoad>;
     subtasks?: (Array<CanvasAssistantSubtask> | null);
     automatic_approval?: boolean;
     approval_audit?: (Array<CanvasAssistantApprovalAudit> | null);

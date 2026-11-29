@@ -6,7 +6,7 @@ import pytest
 
 from app.models.llm import Model, ModelSettings, Provider
 from tests.test_generation_canvas_api import canvas_client, canvas_file_store  # pylint: disable=unused-import
-from tests.chat_events import observe_canvas_turn, read_canvas_chat_snapshot
+from tests.chat_events import observe_canvas_turn, read_canvas_chat_snapshot, read_canvas_events
 
 
 @pytest.mark.asyncio
@@ -18,6 +18,8 @@ async def test_assistant_loads_requested_professional_skills_and_retains_their_v
         '先调整走位，再改写视频提示词': ['shot-staging', 'video-generation'],
         '按现有色调给一条关键帧生图提示词': ['image-generation'],
         '保留景别，只改运镜': ['video-generation'],
+        '/shot-staging 预加载并再次调用': ['shot-staging'],
+        '请求未收录的指引': ['missing-skill'],
     }
 
     async def respond(client, request, **kwargs):
@@ -35,7 +37,7 @@ async def test_assistant_loads_requested_professional_skills_and_retains_their_v
             assert not {'write_file', 'edit_file', 'execute', 'task'}.intersection(tool_names)
             system = next(message['content'] for message in messages if message['role'] == 'system')
             assert all(skill in system for skill in ('shot-staging', 'image-generation', 'video-generation'))
-            assert '固定机位' not in system
+            assert ('固定机位' in system) == question.startswith('/shot-staging')
             answer = {'role': 'assistant', 'tool_calls': [{
                 'id': f'skill-{index}', 'type': 'function', 'function': {
                     'name': 'load_canvas_skill', 'arguments': json.dumps({'skill_id': skill}),
@@ -55,7 +57,10 @@ async def test_assistant_loads_requested_professional_skills_and_retains_their_v
             if question == '只从摄影角度看':
                 assert '钥匙' in loaded[-1]['content']
                 loaded = loaded[:-1]
-            calls.append([json.loads(item['content'])['id'] for item in loaded])
+            if question == '请求未收录的指引':
+                assert 'unavailable canvas skill' in loaded[0]['content']
+            else:
+                calls.append([json.loads(item['content'])['id'] for item in loaded])
         return httpx.Response(200, request=request, json={
             'id': 'test-reply', 'object': 'chat.completion', 'created': 1, 'model': body['model'],
             'choices': [{'index': 0, 'finish_reason': reason, 'message': answer}],
@@ -75,12 +80,23 @@ async def test_assistant_loads_requested_professional_skills_and_retains_their_v
         response = await observe_canvas_turn(canvas_client, url, json=command)
         assert response.receipt.status_code == 202, response.receipt.text
         result = response.detail
-        assert {entry['id'] for entry in result['skills']} == set(selected)
+        assert {entry['id'] for entry in result['skills']} == set(selected) - {'missing-skill'}
         assert all(entry['name'] and entry['version'] == ('1.2.0' if entry['id'] == 'video-generation' else '1.0.0') for entry in result['skills'])
         assert '景别' in result['reply']
         assert (await observe_canvas_turn(canvas_client, url, json=command)).detail == result
     turns = (await read_canvas_chat_snapshot(canvas_client, url)).json()['data']['history']['turns']
-    assert [{entry['id'] for entry in turn['skills']} for turn in turns] == [set(items) for items in cases.values()]
-    assert calls == list(cases.values())
+    assert [{entry['id'] for entry in turn['skills']} for turn in turns] == [set(items) - {'missing-skill'} for items in cases.values()]
+    events = await read_canvas_events(canvas_client, url)
+    records = [event['detail'] for event in events if event['type'] == 'skill.completed']
+    assert len(records) == sum(map(len, cases.values()))
+    assert all(item['state'] == 'completed' and item['started_at'] and item['duration_ms'] >= 0 for item in records)
+    assert all(set(item) == {'id', 'name', 'version', 'state', 'started_at', 'duration_ms'} for item in records)
+    assert [len(turn['skill_loads']) for turn in turns] == [1, 2, 1, 1, 2, 1]
+    assert [load['id'] for load in turns[-2]['skill_loads']] == ['shot-staging', 'shot-staging']
+    assert turns[-1]['skill_loads'][0]['state'] == 'failed'
+    assert turns[-1]['tool_calls'][0]['state'] == 'failed'
+    failed, = [event['detail'] for event in events if event['type'] == 'skill.failed']
+    assert failed['id'] == 'unknown-skill' and failed['state'] == 'failed'
+    assert calls == list(cases.values())[:-1]
     assert (await canvas_client.get(url)).json()['data']['document'] == canvas['document']
     assert (await canvas_client.get(url + '/runtime')).json()['data']['runs'] == []

@@ -155,7 +155,7 @@ const provider = createHttpServer(async (request, response) => {
     const requestLocalMovement = turns.at(-1) === '只把 target 的推近放慢'
     const reference = Array.isArray(turns.at(-1)) && turns.at(-1).find(block => block.text?.startsWith('参考素材 1 '))
     const layoutRequest = typeof turns.at(-1) === 'string' && turns.at(-1).startsWith('把布局卡')
-    const useSkill = turns.at(-1) === '只从摄影角度看'
+    const useSkill = ['只从摄影角度看', '/shot-staging 只从摄影角度看'].includes(turns.at(-1))
     const loaded = messages.some(message => message.role === 'tool' && message.tool_call_id === 'load_canvas_skill')
     const proposed = messages.some(message => message.role === 'tool' && message.tool_call_id === 'proposal')
     const proposedLayout = messages.some(message => message.role === 'tool' && message.tool_call_id === 'layout')
@@ -633,6 +633,23 @@ try {
       await details.getByText('read_canvas', { exact: true }).waitFor()
       assert.ok(await details.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
       await page.setViewportSize({ width: 1440, height: 960 })
+      const skillResponse = await fetch(api + session + '/turns', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ request_id: 'skill-details', text: '/shot-staging 只从摄影角度看', stream_reply: true,
+          context: { draft, revision: canvas.revision, scope: 'selection', card_ids: ['tool-note'] } }),
+      })
+      assert.equal(skillResponse.status, 202, await skillResponse.clone().text())
+      const skillTurn = panel.locator('[data-assistant-turn="skill-details"]')
+      const skillDetails = skillTurn.getByRole('button', { name: '调用详情' })
+      await skillDetails.click()
+      await skillTurn.getByText('本轮使用的技能', { exact: true }).waitFor()
+      assert.equal(await skillTurn.getByText('镜头与场面调度', { exact: true }).count(), 1)
+      await skillTurn.getByText(/加载耗时/).waitFor()
+      await page.reload()
+      await open()
+      await skillDetails.click()
+      await skillTurn.getByText(/加载耗时/).waitFor()
+      assert.equal(await skillTurn.getByText('镜头与场面调度', { exact: true }).count(), 1)
     }
     console.log('Verified persistent tool details in free and storyboard canvases.')
   } else if (process.env.CANVAS_ASSISTANT_REPLAY_ONLY) {
@@ -966,8 +983,10 @@ try {
     await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill('只从摄影角度看')
     await panel.getByRole('button', { name: '发送消息' }).click()
     await panel.getByText('建议保持景别，再选择机位。', { exact: true }).waitFor()
-    await panel.getByText('本轮使用的技能', { exact: true }).last().click()
+    await panel.getByRole('button', { name: '调用详情', exact: true }).last().click()
+    await panel.getByText('本轮使用的技能', { exact: true }).waitFor()
     await panel.getByText('镜头与场面调度', { exact: true }).waitFor()
+    await panel.getByText(/加载耗时/).waitFor()
     await page.locator('[data-card-id="other"]').click()
     const assistantDraft = panel.getByRole('textbox', { name: '给画布助手发消息' })
     await assistantDraft.fill('继续检查这张卡')
