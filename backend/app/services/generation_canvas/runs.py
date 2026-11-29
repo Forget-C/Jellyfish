@@ -10,7 +10,7 @@ from app.core.contracts.directing.scene_storyboard import (
 )
 from app.schemas.canvas_checks import CanvasCheckRecheckRequest, CanvasCheckReportRead, CanvasCheckRequest, CanvasPostCheckRequest
 from app.schemas.generation_canvas import (
-    CanvasCardOutputs, CanvasRunAccepted, CanvasRunRead, CanvasRunSubmit, CanvasRuntimeEvent, CanvasSnapshot,
+    CanvasCardOutputs, CanvasResolvedOutput, CanvasRunAccepted, CanvasRunRead, CanvasRunSubmit, CanvasRuntimeEvent, CanvasSnapshot,
     ImageContentCard, TextContentCard, VideoContentCard,
 )
 from app.services.generation_canvas.check_rechecks import CanvasCheckRechecks
@@ -50,6 +50,10 @@ class CanvasRuns(Protocol):
 
     async def card_outputs(self, canvas_id: str, card_id: str) -> CanvasCardOutputs:
         """查询当前成果及直接候选。"""
+        ...
+
+    async def retry_processing(self, canvas_id: str, card_id: str, failed_task_id: str) -> CanvasResolvedOutput:
+        """按当前失败版本重试媒体处理。"""
         ...
 
     async def prepare_output_content(
@@ -146,6 +150,10 @@ class _ScopedCanvasRuns:
 
     async def card_outputs(self, canvas_id: str, card_id: str) -> CanvasCardOutputs:
         return await self.store.card_outputs(canvas_id, card_id)
+
+    async def retry_processing(self, canvas_id: str, card_id: str, failed_task_id: str) -> CanvasResolvedOutput:
+        from app.services.generation_canvas.media_processing import retry_processing
+        return await retry_processing(self.store, canvas_id, card_id, failed_task_id)
 
     async def prepare_output_content(
         self, canvas_id: str, run_id: str, node_id: str, position: int,

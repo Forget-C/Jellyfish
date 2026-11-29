@@ -1018,6 +1018,11 @@ class CanvasError(ApiResponse[CanvasDiagnostic]):
 
 
 
+class CanvasProcessingRetry(BaseModel):
+    """只重试用户看到的失败尝试，换源后旧命令失效。"""
+    failed_task_id: str = Field(min_length=1, max_length=64)
+
+
 class CanvasResolvedOutput(BaseModel):
     """已发布的实际输出，运行层可注入模型当前输出而无需虚构未来结果。"""
     source: OutputIdentity
@@ -1027,6 +1032,7 @@ class CanvasResolvedOutput(BaseModel):
     file_id: str | None = None
     token: str = ''
     processing_status: Literal['waiting', 'processing', 'ready', 'failed'] | None = Field(default=None, exclude_if=lambda value: value is None)
+    processing_task_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     processing_error: str | None = Field(default=None, exclude_if=lambda value: value is None)
     available: bool = True
     basis_current: bool = True

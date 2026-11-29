@@ -121,3 +121,202 @@ async def test_last_frame_rejects_two_simultaneous_sources(canvas_client):
     res = await canvas_client.put(url, json={'expected_revision': 0, 'request_id': 'two', 'document': document})
     assert res.status_code == 422, res.text
     assert res.json()['detail']['target']['card_id'] == 'tail'
+
+
+@pytest.mark.asyncio
+async def test_published_video_replaces_tail_without_changing_accepted_next_shot(runtime, image_storage, tmp_path, monkeypatch):
+    import asyncio
+    from datetime import timedelta
+    import subprocess
+    import httpx
+    from app.api.v1.routes.studio.files import router
+    from app.models.llm import Model, Provider
+    from app.services.task_service import utcnow
+    from app.task_worker import TaskWorker
+
+    runtime.app.include_router(router, prefix='/files')
+    clips = {}
+    for color in ['red', 'blue']:
+        path = tmp_path / (color + '.mp4')
+        subprocess.run(['ffmpeg', '-loglevel', 'error', '-f', 'lavfi', '-i', f'color={color}:s=16x16:d=0.1',
+                        '-c:v', 'libx264', str(path)], check=True)
+        clips[color] = path.read_bytes()
+    async with runtime.sessions.begin() as db:
+        model = await db.get(Model, runtime.model_id)
+        model.category, model.name, model.params = 'video', 'doubao-seedance', {}
+        (await db.get(Provider, runtime.provider_id)).provider_key = 'volcengine'
+    doc = runtime.document
+    src = {'canvas_id': runtime.canvas_id, 'card_id': 'tail', 'port_id': 'image', 'position': 0}
+    def model_card(card_id):
+        return {'id': card_id, 'type': 'model.video', 'model_id': runtime.model_id, 'config': {'ratio': '16:9', 'seconds': 5},
+                'prompt': {'segments': [{'id': 'p', 'kind': 'text', 'text': card_id}]}}
+    doc.update(cards=[model_card('a'), model_card('b'), {'id': 'tail', 'type': 'processor.last_frame'}],
+        edges=[{'id': 'clip', 'source_card': 'a', 'source_port': 'video', 'target_card': 'tail', 'target_port': 'video'},
+               {'id': 'first', 'source_card': 'tail', 'source_port': 'image', 'target_card': 'b', 'target_port': 'first_frame'}],
+        input_order={'tail': {'video': ['clip']}, 'b': {'first_frame': ['first']}})
+    doc['cards'][1]['input_bindings'] = [{'id': 'f', 'source': src, 'input_port': 'first_frame'}]
+    res = await runtime.client.put(runtime.url, json={'expected_revision': 1, 'request_id': 'save-chain', 'document': doc})
+    assert res.status_code == 200, res.text
+
+    async def precheck(card_id):
+        return (await runtime.client.post(runtime.url + '/precheck', json={'card_id': card_id})).json()['data']
+
+    async def accept(card_id, request):
+        preview = await precheck(card_id)
+        assert preview['can_run'], preview
+        command = {'request_id': request, 'preview_token': preview['preview_token']}
+        result = await runtime.client.post(runtime.url + '/runs', json=command)
+        assert result.status_code == 200, result.text
+        return result.json()['data']
+
+    color = 'red'
+    def provider(request):
+        if request.method == 'POST':
+            return httpx.Response(200, json={'id': color})
+        if request.url.path.endswith('/fail'):
+            return httpx.Response(200, json={'status': 'failed', 'error': {'message': 'failed video'}})
+        if request.url.host == 'media.test':
+            return httpx.Response(200, content=clips[request.url.path[1:]], headers={'Content-Type': 'video/mp4'})
+        return httpx.Response(200, json={'status': 'succeeded', 'content': {'video_url': 'https://media.test/' + request.url.path.split('/')[-1]}})
+    clock = [utcnow()]
+    monkeypatch.setattr('app.task_worker.utcnow', lambda: clock[0])
+    monkeypatch.setattr('app.services.task_service.utcnow', lambda: clock[0])
+    assert not (await precheck('b'))['can_run']
+    async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
+        worker = TaskWorker(runtime.sessions, client=client)
+        async def tick():
+            clock[0] += timedelta(seconds=10)
+            await worker.tick()
+            await asyncio.gather(*worker.jobs.values())
+            await asyncio.sleep(0)
+        try:
+            await accept('a', 'red-video')
+            await tick()
+            await tick()
+            await tick()
+            red = (await precheck('b'))['input']['video_media']['frames']['first']['file_id']
+            doc['edges'][0]['result_scope'] = {'mode': 'only', 'positions': [0]}
+            selected = await runtime.client.put(runtime.url, json={'request_id': 'result-0', 'expected_revision': 2, 'document': doc})
+            assert selected.status_code == 200, selected.text
+            color = 'fail'
+            await accept('a', 'failed-rerun')
+            await tick()
+            await tick()
+            assert (await precheck('b'))['input']['video_media']['frames']['first']['file_id'] == red
+            accepted = await accept('b', 'frozen')
+            color = 'blue'
+            await accept('a', 'blue-video')
+            await tick()
+            assert (await precheck('b'))['input']['video_media']['frames']['first']['file_id'] == red
+            await tick()
+            assert not (await precheck('b'))['can_run']
+            await tick()
+            new = await precheck('b')
+            assert new['can_run'] and new['input']['video_media']['frames']['first']['file_id'] != red
+            state = (await runtime.client.get(runtime.url + '/runtime')).json()['data']
+            frozen = next(run for run in state['runs'] if run['id'] == accepted['run_id'])
+            assert frozen['nodes'][0]['basis']['input']['video_media']['frames']['first']['file_id'] == red
+            assert len(state['runs']) == 4
+            for file_id, channel in [(red, 0), (new['input']['video_media']['frames']['first']['file_id'], 2)]:
+                frame = await runtime.client.get('/files/' + file_id + '/download')
+                assert frame.status_code == 200, frame.text
+                pixel = subprocess.run(['ffmpeg', '-loglevel', 'error', '-i', 'pipe:0', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1'],
+                                       input=frame.content, capture_output=True, check=True).stdout
+                assert pixel[channel] > 220 and pixel[2 - channel] < 30
+        finally:
+            worker.text_pool.shutdown(wait=False)
+
+
+@pytest.mark.asyncio
+async def test_retry_is_scoped_to_the_failed_attempt(runtime, image_storage):
+    import asyncio
+    from app.api.v1.routes.studio.files import router
+    from app.task_worker import TaskWorker
+    runtime.app.include_router(router, prefix='/files')
+    uploaded = await runtime.client.post('/files/upload', files={'file': ('broken.mp4', b'broken fixture', 'video/mp4')},
+        data={'project_id': runtime.project_id, 'usage_kind': 'canvas_upload', 'source_ref': runtime.canvas_id})
+    doc = runtime.document
+    doc.update(cards=[{'id': 'tail', 'type': 'processor.last_frame'},
+                      {'id': 'clip', 'type': 'content.video', 'file_id': uploaded.json()['data']['id']}],
+        edges=[{'id': 'in', 'source_card': 'clip', 'source_port': 'video', 'target_card': 'tail', 'target_port': 'video'}],
+        input_order={'tail': {'video': ['in']}})
+    saved = await runtime.client.put(runtime.url, json={'request_id': 'bad-video', 'expected_revision': 1, 'document': doc})
+    assert saved.status_code == 200, saved.text
+    worker = TaskWorker(runtime.sessions)
+    try:
+        await worker.tick()
+        await asyncio.gather(*worker.jobs.values())
+        output, = (await runtime.client.get(runtime.url + '/cards/tail/outputs')).json()['data']['outputs']
+        assert output['processing_status'] == 'failed' and output['processing_error']
+        body = {'failed_task_id': output['processing_task_id']}
+        url = runtime.url + '/cards/tail/processing/retry'
+        first = await runtime.client.post(url, json=body)
+        assert first.status_code == 200, first.text
+        new = first.json()['data']
+        assert new['processing_status'] == 'processing' and new['processing_task_id'] != body['failed_task_id']
+        assert (await runtime.client.post(url, json=body)).json()['data']['processing_task_id'] == new['processing_task_id']
+        doc.update(edges=[], input_order={})
+        assert (await runtime.client.put(runtime.url, json={'request_id': 'unlink', 'expected_revision': 2, 'document': doc})).status_code == 200
+        assert (await runtime.client.post(url, json=body)).status_code == 409
+    finally:
+        worker.text_pool.shutdown(wait=False)
+
+
+@pytest.mark.asyncio
+async def test_late_old_extraction_cannot_replace_new_source(runtime, image_storage, tmp_path, monkeypatch):
+    import asyncio
+    import subprocess
+    from app.api.v1.routes.studio.files import router
+    from app.core import storage
+    from app.task_worker import TaskWorker
+    runtime.app.include_router(router, prefix='/files')
+    cards = [{'id': 'tail', 'type': 'processor.last_frame'}]
+    for color in ('red', 'blue'):
+        video = tmp_path / (color + '.mp4')
+        subprocess.run(['ffmpeg', '-loglevel', 'error', '-f', 'lavfi', '-i', f'color={color}:s=16x16:d=0.1',
+                        '-c:v', 'libx264', str(video)], check=True)
+        upload = await runtime.client.post('/files/upload', files={'file': (video.name, video.read_bytes(), 'video/mp4')},
+            data={'project_id': runtime.project_id, 'usage_kind': 'canvas_upload', 'source_ref': runtime.canvas_id})
+        cards.append({'id': color, 'type': 'content.video', 'file_id': upload.json()['data']['id']})
+    doc = runtime.document
+    doc.update(cards=cards, input_order={'tail': {'video': ['clip']}})
+    async def save(color, revision):
+        doc['edges'] = [{'id': 'clip', 'source_card': color, 'source_port': 'video', 'target_card': 'tail', 'target_port': 'video'}]
+        response = await runtime.client.put(runtime.url, json={'request_id': color, 'expected_revision': revision, 'document': doc})
+        assert response.status_code == 200, response.text
+
+    red_started, release = asyncio.Event(), asyncio.Event()
+    original_download = storage.download_file
+    async def download(*, key):
+        data = await original_download(key=key)
+        if data == (tmp_path / 'red.mp4').read_bytes():
+            red_started.set()
+            await release.wait()
+        return data
+    monkeypatch.setattr(storage, 'download_file', download)
+    async def current():
+        return (await runtime.client.get(runtime.url + '/cards/tail/outputs')).json()['data']['outputs'][0]
+    worker = TaskWorker(runtime.sessions)
+    try:
+        await save('red', 1)
+        await worker.tick()
+        await asyncio.wait_for(red_started.wait(), 5)
+        old_jobs = set(worker.jobs.values())
+        await save('blue', 2)
+        await save('blue', 2)
+        await worker.tick()
+        await asyncio.gather(*(set(worker.jobs.values()) - old_jobs))
+        blue = await current()
+        assert blue['available']
+        release.set()
+        await asyncio.gather(*old_jobs)
+        assert await current() == blue
+        response = await runtime.client.get('/files/' + blue['file_id'] + '/download')
+        assert response.status_code == 200, response.text
+        rgb = subprocess.run(['ffmpeg', '-loglevel', 'error', '-i', 'pipe:0', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1'],
+                             input=response.content, capture_output=True, check=True).stdout
+        assert rgb[2] > 220 and rgb[0] < 30
+    finally:
+        release.set()
+        await asyncio.gather(*worker.jobs.values())
+        worker.text_pool.shutdown(wait=False)

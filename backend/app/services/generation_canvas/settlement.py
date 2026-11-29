@@ -18,6 +18,10 @@ async def sync_task_fact(db: AsyncSession, task, *, delta: str | None = None):
     node = await db.get(CanvasRunNode, task.target_id, populate_existing=True)
     if node is None:
         return
+    if task.kind == 'video_generation' and task.status == 'succeeded':
+        # 与文档保存串行，防止同时发布和新建处理卡漏掉后台任务。
+        from app.services.generation_canvas.store import CanvasStore
+        await CanvasStore(db, task.project_id).get(node.canvas_id, lock=True)
     head = await event_head(db, node.canvas_id)
     if node.status in TERMINAL:
         return
@@ -71,6 +75,9 @@ async def sync_task_fact(db: AsyncSession, task, *, delta: str | None = None):
                     db.add(CanvasCurrentOutput(canvas_id=node.canvas_id, card_id=node.card_id, result_set_id=result.id))
                 node.current_output_updated = True
     await db.flush()
+    if terminal and node.current_output_updated and task.kind == 'video_generation':
+        from app.services.generation_canvas.media_processing import enqueue_processing
+        await enqueue_processing(db, canvas.project_id, context.document)
     payload = {'node': CanvasNodeRead.model_validate(node).model_dump()}
     if terminal and node.current_output_updated:
         # Publication also changes downstream validity; the shared stream must

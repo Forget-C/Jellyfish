@@ -8,28 +8,40 @@ from fastapi import HTTPException
 from sqlalchemy import select
 
 from app.core import storage
+from app.models.generation_canvas import CanvasCurrentOutput, CanvasResultSet
 from app.models.studio import FileItem
 from app.models.task import Task
 from app.models.types import FileType
-from app.schemas.generation_canvas import CanvasResolvedOutput, OutputIdentity
+from app.schemas.generation_canvas import CanvasDocument, CanvasResolvedOutput, OutputIdentity
 from app.services.directing.media import extract_boundary_frame
 from app.services.studio.file_usages import upsert_file_usage
 from app.services.studio.files import require_available_file
 from app.services.task_service import CANVAS_MEDIA_PROCESSING, TaskService
 
 
-def _sources(document):
+def _sources(document, published):
     cards = {card.id: card for card in document.cards}
-    incoming = {edge.target_card: cards[edge.source_card] for edge in document.edges if edge.target_port == 'video'}
+    incoming = {edge.target_card: edge for edge in document.edges if edge.target_port == 'video'}
     for card in document.cards:
         if card.type != 'processor.last_frame':
             continue
-        source = incoming.get(card.id)
-        if not source or not source.file_id or source.uploading:
+        edge = incoming.get(card.id)
+        source = cards[edge.source_card] if edge else None
+        file_id = None
+        version = {}
+        if source and source.type == 'content.video' and not source.uploading:
+            file_id = source.file_id
+        elif source and source.type == 'model.video' and source.id in published:
+            result = published[source.id]
+            position = edge.result_scope.positions[0] if edge.result_scope else 0
+            file_id = next((item.get('file_id') for item in result.outputs
+                            if item['source']['position'] == position and item.get('available', True)), None)
+            version = {'source_result_set_id': result.id, 'source_position': position}
+        if not file_id:
             yield card, None, None
             continue
         snapshot = {'canvas_id': document.id, 'card_id': card.id, 'operation': card.type,
-                    'source_card_id': source.id, 'source_file_id': source.file_id}
+                    'source_card_id': source.id, 'source_file_id': file_id, **version}
         key = sha256(json.dumps(snapshot, sort_keys=True).encode()).hexdigest()[:32]
         yield card, key, snapshot
 
@@ -37,25 +49,64 @@ def _sources(document):
 async def _jobs(db, keys):
     if not keys:
         return {}
-    rows = await db.scalars(select(Task).where(Task.kind == CANVAS_MEDIA_PROCESSING, Task.target_id.in_(keys))
-                            .order_by(Task.created_at))
-    return {row.target_id: row for row in rows}
+    query = select(Task).where(Task.kind == CANVAS_MEDIA_PROCESSING, Task.target_id.in_(keys))
+    rows = (await db.scalars(query)).all()
+    superseded = {row.retry_of_task_id for row in rows}
+    return {row.target_id: row for row in rows if row.id not in superseded}
+
+
+async def _published(db, document):
+    rows = await db.scalars(select(CanvasResultSet).join(CanvasCurrentOutput,
+        CanvasCurrentOutput.result_set_id == CanvasResultSet.id).where(CanvasCurrentOutput.canvas_id == document.id))
+    return {row.card_id: row for row in rows}
 
 
 async def enqueue_processing(db, project_id, document):
     """调用方在画布保存事务内持锁，按来源版本只入队一次。"""
-    pending = [(card, key, snapshot) for card, key, snapshot in _sources(document) if key]
+    if not any(card.type.startswith('processor.') for card in document.cards):
+        return
+    pending = [(card, key, snapshot) for card, key, snapshot in _sources(document, await _published(db, document)) if key]
     existing = await _jobs(db, [key for _, key, _ in pending])
     for _, key, snapshot in pending:
         if key not in existing:
-            await TaskService(db).submit(kind=CANVAS_MEDIA_PROCESSING, project_id=project_id,
-                target_type='canvas_processor', target_id=key, snapshot=snapshot, title='提取尾帧',
-                inputs=[('source_video', 0, snapshot['source_file_id'])])
+            await _submit(db, project_id, key, snapshot)
 
 
-async def processing_outputs(db, document):
+async def _submit(db, project_id, key, snapshot, previous=None):
+    return await TaskService(db).submit(kind=CANVAS_MEDIA_PROCESSING, project_id=project_id,
+        target_type='canvas_processor', target_id=key, snapshot=snapshot, title='提取尾帧', retry_of_task_id=previous,
+        inputs=[('source_video', 0, snapshot['source_file_id'])])
+
+
+async def retry_processing(store, canvas_id, card_id, failed_task_id):
+    """串行核对当前来源及失败尝试，重放可观察当前状态。"""
+    from app.services.generation_canvas.events import event_head, append_event
+    db = store.db
+    canvas = await store.get(canvas_id, lock=True)
+    document = CanvasDocument.model_validate(canvas.document)
+    published = await _published(db, document)
+    sources = [(key, snapshot) for card, key, snapshot in _sources(document, published) if card.id == card_id]
+    if not sources:
+        raise HTTPException(404, '未找到媒体处理卡')
+    key, snapshot = sources[0]
+    failed = await db.get(Task, failed_task_id)
+    if not key or not failed or failed.kind != CANVAS_MEDIA_PROCESSING or failed.target_id != key:
+        raise HTTPException(409, '视频来源或处理版本已改变')
+    outputs = await processing_outputs(db, document, published)
+    output = outputs[card_id][0]
+    if failed_task_id == output.processing_task_id:
+        if output.processing_status != 'failed':
+            raise HTTPException(409, '当前处理结果无需重试')
+        head = await event_head(db, canvas_id)
+        task = await _submit(db, canvas.project_id, key, snapshot, failed_task_id)
+        await append_event(db, head, 'processor.updated', payload={'card_id': card_id})
+        return output.model_copy(update={'processing_task_id': task.id, 'processing_status': 'processing', 'processing_error': None})
+    return output
+
+
+async def processing_outputs(db, document, published):
     """只展示与当前来源匹配的任务，输出身份与文件及任务版本无关。"""
-    sources = list(_sources(document))
+    sources = list(_sources(document, published))
     jobs = await _jobs(db, [key for _, key, _ in sources if key])
     outputs = {}
     for card, key, _ in sources:
@@ -74,7 +125,7 @@ async def processing_outputs(db, document):
             status = 'processing'
         outputs[card.id] = [CanvasResolvedOutput(source=OutputIdentity(canvas_id=document.id, card_id=card.id,
             port_id='image', position=0), modality='image', file_id=file_id, available=status == 'ready',
-            processing_status=status, processing_error=error)]
+            processing_status=status, processing_error=error, processing_task_id=task.id if task else None)]
     return outputs
 
 
@@ -86,7 +137,7 @@ async def execute_processing(sessions, task):
         source_key = source.storage_key
     video = await storage.download_file(key=source_key)
     frame, _ = await asyncio.to_thread(extract_boundary_frame, video, 0, None, 'end')
-    file_id = task.target_id
+    file_id = task.id
     storage_key = f'files/{file_id}.png'
     await storage.upload_file(key=storage_key, data=BytesIO(frame), content_type='image/png')
 

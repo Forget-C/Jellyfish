@@ -206,7 +206,15 @@ async def prepare_video_frame(canvas_id: str, body: CanvasVideoFrameRequest,
     return success_response(await canvas_generation_inputs(db, project_id).prepare_video_frame(canvas_id, body))
 
 
-from app.schemas.generation_canvas import CanvasCardOutputs
+from app.schemas.generation_canvas import CanvasCardOutputs, CanvasProcessingRetry, CanvasResolvedOutput
+
+
+@router.post('/{canvas_id}/cards/{card_id}/processing/retry', response_model=ApiResponse[CanvasResolvedOutput],
+             operation_id='canvas_retry_processing')
+async def retry_canvas_processing(canvas_id: str, card_id: str, body: CanvasProcessingRetry,
+                                  project_id: str = '', db: AsyncSession = Depends(get_db, scope='function')):
+    """重新提交当前来源的失败尝试。"""
+    return success_response(await canvas_runs(db, project_id).retry_processing(canvas_id, card_id, body.failed_task_id))
 
 
 @router.get('/{canvas_id}/cards/{card_id}/outputs', response_model=ApiResponse[CanvasCardOutputs],
