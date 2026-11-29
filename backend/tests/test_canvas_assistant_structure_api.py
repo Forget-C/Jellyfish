@@ -1207,3 +1207,44 @@ async def test_failed_preview_attempts_are_bounded_and_preserve_other_groups(can
                        'reason': 'unchanged' if repeated else 'limit_reached'}
     assert design in exchange['reply']
     assert [group['title'] for group in exchange['proposal']['groups']] == ['镜头备注']
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures('assistant_edit_model')
+@pytest.mark.parametrize('repeated,attempts', [(True, 2), (False, 3)])
+async def test_text_preview_repair_receives_the_remaining_attempts(canvas_client, monkeypatch, repeated, attempts):
+    async with canvas_client.canvas_sessions.begin() as db:
+        model = await db.get(Model, 'canvas-text')
+        model.capability_profile = {'tool_calling': {'declaration': 'unsupported'}}
+    canvas = (await canvas_client.post('/canvases', json={'name': '文本预演预算'})).json()['data']
+    design = '以俯拍展示街道和人物的关系。'
+    requests = []
+    original = httpx.AsyncClient.send
+
+    async def respond(client, request, **kwargs):
+        if request.url.host != 'example.test':
+            return await original(client, request, **kwargs)
+        body = json.loads(request.content)
+        assert not body.get('tools')
+        requests.append(body['messages'])
+        index = len(requests)
+        groups = [{'title': '镜头说明', 'changes': [{'kind': 'edit_field', 'change': {
+            'card_id': 'missing', 'target': {'kind': 'card_text'}, 'text': '俯拍' if repeated else f'俯拍 {index}',
+        }}]}]
+        content = json.dumps({'reply': design if index == 1 else '', 'groups': groups}, ensure_ascii=False)
+        return httpx.Response(200, request=request, json={
+            'id': f'text-preview-{index}', 'object': 'chat.completion', 'created': 1, 'model': body['model'],
+            'choices': [{'index': 0, 'finish_reason': 'stop', 'message': {'role': 'assistant', 'content': content}}],
+        })
+
+    monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
+    exchange = await send_structure(canvas_client, f"/canvases/{canvas['id']}", canvas, '把镜头设计写入画布')
+    assert len(requests) == attempts
+    for used, messages in enumerate(requests[1:], start=1):
+        feedback = json.loads(messages[-1]['content'].split('工具回执：', 1)[1])
+        assert feedback['preview_attempts'] == [
+            {'group': 1, 'limit': 3, 'used': used, 'remaining': 3 - used, 'reason': None},
+        ]
+    assert design in exchange['reply']
+    assert exchange['proposal'] is None
+    assert exchange['proposal_issues']
