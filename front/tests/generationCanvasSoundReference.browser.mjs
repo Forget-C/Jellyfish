@@ -2,10 +2,10 @@ import { createStoryboardCanvas, storyboardCanvasApi, storyboardCanvasPath, with
 import { openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { browserOutput, browserCleanup, captureBackend } from './browser-runtime.mjs'
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createServer } from 'vite'
@@ -92,5 +92,53 @@ try {
   await relation.getByText(note,{exact:true}).waitFor()
   await relation.fill('')
   await poll(state=>savedRelation(state)?.state==='empty' && !savedRelation(state).text?.trim())
+  const processing = await createStoryboardCanvas(base, '预先采用音轨')
+  const url = storyboardCanvasApi(base, processing.id)
+  const soundDoc = { ...processing.document, cards: [{ id: 'track', type: 'processor.audio_track' },
+    { id: 'sound', type: 'direction.sound' }], edges: [
+    { id: 'track-use', source_card: 'track', source_port: 'audio', target_card: 'sound', target_port: 'audio_example' }],
+    input_order: { sound: { audio_example: ['track-use'] } } }
+  const create = await fetch(url, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ request_id: 'audio', expected_revision: 0, document: withFixedSource(processing, soundDoc) }) })
+  assert.ok(create.ok, await create.text())
+  await page.goto(`http://127.0.0.1:4289${storyboardCanvasPath(processing)}`)
+  const openReference = async () => {
+    await openCanvasCard(page, 'sound')
+    await detail.locator('[data-design-source]').first().click()
+  }
+  await openReference()
+  await popup.getByRole('button', { name: '设为本地参考', exact: true }).click()
+  await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
+  await page.reload()
+  await openReference()
+  await popup.getByRole('button', { name: '取消本地参考', exact: true }).waitFor()
+  const example = (await (await fetch(url)).json()).data.document.cards.find(card => card.id === 'sound').examples[0]
+  assert.equal(example.source.card_id, 'track')
+  assert.equal(example.source.port_id, 'audio')
+  await page.goto('about:blank')
+  const clip = join(output, 'two-tracks.mp4')
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'color=blue:s=32x32:d=1',
+    '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', '-f', 'lavfi', '-i', 'sine=frequency=880:duration=1',
+    '-map', '0:v', '-map', '1:a', '-map', '2:a', '-c:v', 'libx264', '-c:a', 'aac', clip])
+  const media = new FormData()
+  media.append('project_id', 'canvas-project')
+  media.append('usage_kind', 'generation_upload')
+  media.append('file', new Blob([readFileSync(clip)], { type: 'video/mp4' }), 'two-tracks.mp4')
+  const uploaded = await fetch(`${api}/api/v1/studio/files/upload`, { method: 'POST', body: media })
+  assert.ok(uploaded.ok, await uploaded.clone().text())
+  const current = (await (await fetch(url)).json()).data
+  current.document.cards.push({ id: 'clip', type: 'content.video', file_id: (await uploaded.json()).data.id })
+  current.document.edges.push({ id: 'source', source_card: 'clip', source_port: 'video', target_card: 'track', target_port: 'video' })
+  current.document.input_order.track = { video: ['source'] }
+  const attached = await fetch(url, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ request_id: 'attach', expected_revision: current.revision, document: current.document }) })
+  assert.ok(attached.ok, await attached.text())
+  await page.goto(`http://127.0.0.1:4289${storyboardCanvasPath(processing)}`)
+  const track = page.locator('[data-card-id="track"]')
+  await track.getByText('共 2 条音轨，已提取第一条', { exact: true }).waitFor()
+  await track.locator('audio').evaluate(async media => { media.muted = true; await media.play(); media.pause() })
+  await openReference()
+  assert.equal(await popup.locator('audio').getAttribute('src'), await track.locator('audio').getAttribute('src'))
+  await popup.getByRole('button', { name: '取消本地参考', exact: true }).waitFor()
   console.log('Sound reference adoption and dialogue audiovisual relation save, reopen and clear passed:',output)
 } finally { await cleanup() }

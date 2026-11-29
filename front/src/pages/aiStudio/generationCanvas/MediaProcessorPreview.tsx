@@ -30,6 +30,7 @@ export function MediaProcessorPreview({ card, document, modelOutputs, disabled }
     <p>{source ? document.display_titles?.[`card:${source.id}`] || cardTitles[source.type || ''] : uiText("等待连接视频")}
       {edge?.result_scope && ' · ' + uiText("结果 {{position}}", { position: edge.result_scope.positions[0] + 1 })}</p>
     {output?.available && output.file_id ? <MediaPreview fileId={output.file_id} type={output.modality} /> : source && <p>{output ? pendingOutputLabel(output) : uiText("等待处理结果")}</p>}
+    {!!output?.audio_track_count && output.audio_track_count > 1 && <p>{uiText("共 {{count}} 条音轨，已提取第一条", { count: output.audio_track_count })}</p>}
     {output?.processing_status === 'failed' && output.processing_task_id && <div>
       <WorkbenchButton size="small" disabled={disabled || retrying} onClick={() => void retry()}>{uiText("重试处理")}</WorkbenchButton>
       {failedRetry === output.processing_task_id && <small role="alert">{uiText("未能重试，请再试一次")}</small>}

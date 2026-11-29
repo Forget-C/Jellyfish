@@ -94,6 +94,7 @@ try {
     await page.getByLabel('生成画布视口', { exact: true }).press('Shift+F10')
     await page.getByRole('menuitem', { name: '新建节点', exact: true }).hover()
     await page.getByRole('menuitem', { name: '媒体处理', exact: true }).hover()
+    await page.getByRole('menuitem', { name: '提取音轨', exact: true }).waitFor()
     await page.getByRole('menuitem', { name: '提取尾帧', exact: true }).waitFor()
     await page.getByRole('menuitem', { name: '提取首帧', exact: true }).click()
     await page.locator('[data-card-type="processor.first_frame"]').getByText('等待连接视频', { exact: true }).waitFor()

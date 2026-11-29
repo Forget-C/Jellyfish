@@ -57,6 +57,7 @@ export const rendererRegistry: Record<string, ComponentType<CardRendererProps>> 
   'content.video': ({ card, onChange, projectId, disabled }) => <MediaContentEditor card={card as MediaCard} projectId={projectId} onChange={onChange} disabled={disabled} />,
   'content.audio': ({ card, onChange, projectId, disabled }) => <MediaContentEditor card={card as MediaCard} projectId={projectId} onChange={onChange} disabled={disabled} />,
   'processor.first_frame': MediaProcessorPreview,
+  'processor.audio_track': MediaProcessorPreview,
   'processor.last_frame': MediaProcessorPreview,
   'review.check': CheckCardEditor,
   'model.text': ModelRenderer,

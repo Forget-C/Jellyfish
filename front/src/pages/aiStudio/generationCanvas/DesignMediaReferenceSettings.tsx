@@ -4,8 +4,10 @@ import { Alert, Input, InputNumber, Select, Space } from 'antd'
 import type { DesignMediaExample } from '../../../services/generated'
 import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
 
+type ReferenceSettings = Pick<DesignMediaExample, 'source' | 'description' | 'purpose' | 'field_id' | 'start_ms' | 'end_ms'>
+
 /** Reference ranges are a local draft until both endpoints are explicitly applied. */
-export function DesignMediaReferenceSettings({ example, fields, disabled, duration, onChange }: { example: DesignMediaExample; fields: { id: string; label: string }[]; disabled?: boolean; duration?: number; onChange: (patch: Partial<DesignMediaExample>) => void }) {
+export function DesignMediaReferenceSettings({ example, fields, disabled, duration, onChange }: { example: ReferenceSettings; fields: { id: string; label: string }[]; disabled?: boolean; duration?: number; onChange: (patch: Partial<Omit<ReferenceSettings, 'source'>>) => void }) {
   const uiText = useUiText()
   const [start, setStart] = useState<number | null>((example.start_ms === null || example.start_ms === undefined) ? null : example.start_ms / 1000)
   const [end, setEnd] = useState<number | null>((example.end_ms === null || example.end_ms === undefined) ? null : example.end_ms / 1000)

@@ -70,6 +70,7 @@ try {
     assert.ok(await list.locator('button[draggable]').evaluateAll(buttons => buttons.every(button => button.scrollWidth <= button.clientWidth)), 'menu fits complete option labels')
     for (const text of await list.getByRole('button').allTextContents()) represented.add(text)
   }
+  assert.ok(represented.has('提取音轨'))
   assert.ok(represented.has('提取尾帧'))
   assert.ok(represented.has('提取首帧'))
   assert.equal(represented.size, catalog.cards.reduce((count, card) => count + (card.entries.length || 1), 1), 'catalog entries and the close control cover the complete menu')

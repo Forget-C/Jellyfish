@@ -1,4 +1,7 @@
 {
+  "提取音轨": "Extract audio track",
+  "共 {{count}} 条音轨，已提取第一条": "Extracted the first of {{count}} audio tracks",
+  "源视频没有音轨": "Source video has no audio track",
   "结果 {{position}}": "Result {{position}}",
   "替换视频来源？": "Replace video source?",
   "替换来源": "Replace source",
