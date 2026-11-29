@@ -1,4 +1,10 @@
 {
+  "处理结果预览": "Processing result preview",
+  "请连接视频来源": "Connect a video source",
+  "未连接": "Not connected",
+  "正在提取首帧": "Extracting the first frame",
+  "正在提取尾帧": "Extracting the last frame",
+  "正在提取音轨": "Extracting the audio track",
   "等待选帧": "Waiting for frame selection",
   "源视频已更新，可重新选帧": "Source video updated. You can select another frame.",
   "已选 {{seconds}} 秒": "Selected at {{seconds}} s",

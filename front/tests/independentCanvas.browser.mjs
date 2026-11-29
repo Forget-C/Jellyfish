@@ -99,6 +99,9 @@ try {
     await page.getByRole('menuitem', { name: '提取尾帧', exact: true }).waitFor()
     await page.getByRole('menuitem', { name, exact: true }).click()
     await page.locator(`[data-card-type="${type}"]`).getByText(waiting, { exact: true }).waitFor()
+    await page.locator(`[data-card-type="${type}"]`).press('Enter')
+    await page.locator('.wb-details:visible').getByRole('region', { name: '处理结果预览' }).getByText('请连接视频来源', { exact: true }).waitFor()
+    await page.getByRole('button', { name: '关闭详情', exact: true }).click()
   }
   await createFrameFromMenu('提取首帧', 'processor.first_frame', '等待连接视频')
   await createFrameFromMenu('选帧为图片', 'processor.pick_frame', '等待源视频')

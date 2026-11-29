@@ -91,7 +91,7 @@ const emptyCards: NonNullable<CanvasDocument['cards']> = []
 const emptyGroups: NonNullable<CanvasDocument['groups']> = []
 const emptyEdges: NonNullable<CanvasDocument['edges']> = []
 
-const focusCardTypes = ['content.text', 'content.image', 'model.text', 'model.image']
+const focusCardTypes = ['content.text', 'content.image', 'model.text', 'model.image', 'processor.pick_frame', 'processor.audio_track', 'processor.first_frame', 'processor.last_frame']
 const connectionPointAt = (x: number, y: number) => window.document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-connection-side]')
 
 const arrange: GraphArrange = (nodes, _sizes, _width, _anchor, retained = {}) => Object.fromEntries(nodes.map((node, index) =>
@@ -1876,7 +1876,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
               status={<CardStatusSummary card={card} outputs={[]} readonly={readonly} missingImage={false} />} />}
             {playbackType && <PlaybackCardPreview key={playbackFile} type={playbackType} fileId={playbackFile} label={uiText("媒体预览")}
               status={<>{playbackFile && <span>{uiText("固定媒体")}</span>}<CardStatusSummary card={card} outputs={[]} readonly={readonly} missingImage={false} /></>} />}
-            {isProcessor && <MediaProcessorPreview card={card} document={document} modelOutputs={runtime?.outputs} documentPending={!!editingStatus} disabled={readonly} />}
+            {isProcessor && <MediaProcessorPreview compact card={card} document={document} modelOutputs={runtime?.outputs} documentPending={!!editingStatus} disabled={readonly} />}
             {!isProcessor && !isModel && !isReference && !isDescription && !isTextContent && !playbackType && card.type !== 'review.check' && <>            {card.type === 'content.image' ? <ImageContentCardSummary card={card as ImageContentCard} readonly={readonly} /> : isVisualDesign(card) ? <VisualDesignCard card={card} document={document} outputs={summaryOutputs} sizing={designSizing} /> : isFlatDesign(card) ? <FlatDesignCardBody card={card} document={document} outputs={summaryOutputs} sizing={designSizing} /> : <p className="canvas-card-summary">{['direction.anchor', 'direction.blocking', 'direction.activity', 'direction.environment'].includes(card.type || '') ? spatialSummary(card as SpatialCard) : card.type?.startsWith('direction.') ? performanceSummary(card as PerformanceCard)  : 'text' in card ? card.text || uiText("未填写正文") : 'model_id' in card ? uiText("尚未生成") : 'file_id' in card && card.file_id ? uiText("固定媒体") : uiText("未选择媒体")}</p>}
               {card.type !== 'content.image' && 'file_id' in card && card.file_id && <MediaPreview fileId={card.file_id} type={card.type?.split('.')[1] || 'image'} />}
             </>}

@@ -26,3 +26,11 @@
 
 /* Desktop expansion measures the bounded preview and metadata, independent of the original image dimensions. */
 @media(min-width:768px){.generation-card-editor.wb-details[data-card-type="content.image"][data-expanded="true"]{height:auto}}
+
+.generation-processor-placeholder {
+  background-color: var(--wb-inset);
+  background-image: conic-gradient(color-mix(in srgb, var(--wb-muted) 9%, transparent) 25%, transparent 0 50%, color-mix(in srgb, var(--wb-muted) 9%, transparent) 0 75%, transparent 0);
+  background-size: 20px 20px;
+}
+.generation-processor-placeholder > span { display: grid; justify-items: center; gap: 8px; padding: 12px; color: var(--wb-text); text-align: center; }
+.generation-processor-placeholder .anticon { color: var(--wb-muted); font-size: 24px; }
