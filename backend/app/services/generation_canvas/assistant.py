@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from datetime import UTC, timedelta
+from datetime import UTC, datetime, timedelta
 import logging
 from typing import Annotated
 from uuid import uuid4
@@ -181,6 +181,7 @@ class CanvasAssistant:
                 'error_code': session.pending_request.get('error_code'),
                 'reply': session.pending_request.get('failure_reply') or progress.get('reply'),
                 'streaming': bool(session.pending_until and session.pending_until > assistant_lease_now()),
+                'execution_budget': pending_budget_state(session.pending_request, session.pending_until),
             } if pending and session and (progress := session.pending_request.get('progress')) else None,
             pending_instructions=session.pending_request.get('instructions', []) if pending and session else [],
             queue=[queue_item(entry) for entry in await pending_queue(self.db, canvas_id)] if session else [],
@@ -588,12 +589,17 @@ class CanvasAssistant:
         sources = await resolve_assistant_media(self.db, self.store.project_id, command.attachment_file_ids)
         structure_tool = structural_preview_tool(edit_draft, canvas.kind, sources) if edit_draft else None
 
-        budget = ExecutionBudget(MODEL_DEADLINE_SECONDS)
+        # An expired lease still accounts for the remaining observed portion of its active segment.
+        used = pending_budget_elapsed(pending, session.pending_until) if resuming else None
+        used = used if used is not None else 0
+        budget = ExecutionBudget(MODEL_DEADLINE_SECONDS, used_seconds=used)
+        started_at = assistant_lease_now()
         token = uuid4().hex
         session.pending_token = token
-        session.pending_until = assistant_lease_now() + timedelta(seconds=TURN_LEASE_SECONDS)
+        session.pending_until = started_at + timedelta(seconds=TURN_LEASE_SECONDS)
         session.pending_request = {'command': request, 'model_id': model_id, 'context': context, 'referenced': referenced,
                                    'referenced_cards': referenced_cards,
+                                   'execution_budget': {'used_seconds': used, 'active_since': started_at.isoformat()},
                                    'approval_protocol': APPROVAL_PROTOCOL_VERSION}
         if resuming and pending.get('validated_preview'):
             session.pending_request = {**session.pending_request, 'validated_preview': pending['validated_preview']}
@@ -611,10 +617,12 @@ class CanvasAssistant:
             session.pending_checkpoint = None
         first_cursor = session.event_cursor
         if not resuming or on_accepted:
-            progress = CanvasAssistantProgress(request_id=command.request_id, model_id=model_id, streaming=True,
-                                               revision=(context or {}).get('revision'))
-            if not resuming:
-                session.pending_request = {**session.pending_request, 'progress': progress.model_dump(mode='json')}
+            progress = CanvasAssistantProgress.model_validate({
+                **session.pending_request.get('progress', {}), 'request_id': command.request_id, 'model_id': model_id,
+                'streaming': True, 'revision': (context or {}).get('revision'),
+                'execution_budget': budget.view(),
+            })
+            session.pending_request = {**session.pending_request, 'progress': progress.model_dump(mode='json')}
             publish_events(self.db, session, CanvasAssistantExchange(
                 request_id=command.request_id, text=command.text, sequence=session.sequence + 1,
                 model_id=model_id, reply='', progress=progress, question_answers=[answer] if answer else None,
@@ -645,7 +653,8 @@ class CanvasAssistant:
                         text, command.attachment_file_ids, sources, capability=capability,
                     )
                     messages.append(HumanMessage(content=content))
-                    checkpoint = CanvasCheckpointer(self.db, canvas_id, command.request_id, token, snapshot, content)
+                    checkpoint = CanvasCheckpointer(self.db, canvas_id, command.request_id, token, snapshot, content,
+                                                   execution_budget=budget)
                     if referenced_cards:
                         await checkpoint.report_custom_event(CARDS_READ, {'cards': referenced_cards})
                     scoped = CanvasAssistantReadContext.model_validate(context) if context else None
@@ -688,7 +697,7 @@ class CanvasAssistant:
                     raise
                 return stopped
             except CreativeQuestionPending as pause:
-                return await self._pause_question(canvas_id, command, token, pause.question)
+                return await self._pause_question(canvas_id, command, token, pause.question, budget)
             except (HTTPException, TimeoutError) as error:
                 if isinstance(error, TimeoutError):
                     error = HTTPException(504, MODEL_TIMEOUT)
@@ -701,7 +710,7 @@ class CanvasAssistant:
                     if edit_draft and edit_draft.proposal:
                         reply += '\n\n已有通过预演的改动可供审批。'
                 else:
-                    return await self._interrupt_reply(canvas_id, command, token, model_id, error)
+                    return await self._interrupt_reply(canvas_id, command, token, model_id, error, budget)
             locked_canvas = await self.store.get(canvas_id, lock=True)
             session = await self._lock_session(canvas_id)
             if session.pending_token != token:
@@ -805,7 +814,7 @@ class CanvasAssistant:
             interrupted = await self.db.get(CanvasAssistantSession, canvas_id, populate_existing=True)
             if interrupted is not None and interrupted.pending_token == token:
                 reason = error if isinstance(error, HTTPException) else HTTPException(500, MODEL_FAILED)
-                return await self._interrupt_reply(canvas_id, command, token, model_id, reason)
+                return await self._interrupt_reply(canvas_id, command, token, model_id, reason, budget)
             raise
 
     async def _submit_read_only_preview(self, canvas_id, command):
@@ -865,7 +874,7 @@ class CanvasAssistant:
         publish_events(self.db, session, exchange, 'turn.archived')
         await complete_queued_turn(self.db, session, turn.request_id)
 
-    async def _interrupt_reply(self, canvas_id, command, token, model_id, error):
+    async def _interrupt_reply(self, canvas_id, command, token, model_id, error, budget):
         """Release a failed execution while retaining data needed for resumption."""
         await self.db.rollback()
         failed_session = await self._lock_session(canvas_id)
@@ -883,11 +892,13 @@ class CanvasAssistant:
                 progress.get('reply'), MODEL_FAILURE_REPLIES.get(error_code),
             ]))
             failed_session.pending_request = {**pending, 'error_code': error_code, 'progress': progress,
+                                              'execution_budget': {'used_seconds': budget.used_seconds},
                                               'failure_reply': failure_reply}
             publish_events(self.db, failed_session, CanvasAssistantExchange(
                 request_id=command.request_id, text=command.text, sequence=failed_session.sequence + 1,
                 model_id=model_id, reply=failure_reply, error_code=error_code,
-                progress={**progress, 'reply': failure_reply, 'streaming': False, 'error_code': error_code},
+                progress={**progress, 'reply': failure_reply, 'streaming': False, 'error_code': error_code,
+                          'execution_budget': budget.view(running=False)},
             ), 'turn.interrupted', subject='turn')
         await self.db.commit()
         stopped = await self._stopped_exchange(canvas_id, command.request_id)
@@ -895,7 +906,7 @@ class CanvasAssistant:
             return stopped
         raise error
 
-    async def _pause_question(self, canvas_id, command, token, question):
+    async def _pause_question(self, canvas_id, command, token, question, budget):
         session = await self._lock_session(canvas_id)
         if session.pending_token != token:
             stopped = await self._stopped_exchange(canvas_id, command.request_id)
@@ -903,7 +914,8 @@ class CanvasAssistant:
                 return stopped
             raise HTTPException(409, 'Canvas assistant reply lease expired')
         session.pending_token = session.pending_until = None
-        session.pending_request = {**session.pending_request, 'question': question.model_dump()}
+        session.pending_request = {**session.pending_request, 'question': question.model_dump(),
+                                   'execution_budget': {'used_seconds': budget.used_seconds}}
         exchange = self._question_exchange(command, session, session.pending_request, question)
         publish_events(self.db, session, exchange, 'question.asked')
         await self.db.flush()
@@ -915,9 +927,12 @@ class CanvasAssistant:
 
     @staticmethod
     def _question_exchange(command, session, pending, question):
+        progress = pending.get('progress')
         return CanvasAssistantExchange(
             request_id=command.request_id, text=command.text, sequence=session.sequence + 1,
             model_id=pending['model_id'], reply='', question=question, question_answers=pending.get('answers'),
+            progress={**progress, 'streaming': False, 'execution_budget': pending_budget_state(pending, None)}
+            if progress else None,
             instructions=pending.get('instructions'),
         )
 
@@ -1321,6 +1336,28 @@ def earlier_canvas_prose(history):
 def without_observed_cards(context):
     """Compare replay commands against the requested scope, excluding server-produced evidence."""
     return {key: value for key, value in context.items() if key != 'observed_card_ids'} if context is not None else None
+
+
+def pending_budget_elapsed(pending, lease_until, *, now=None):
+    """Bound the active segment by its observed lease, excluding time without ownership."""
+    if not (saved := pending.get('execution_budget')):
+        return None
+    used = saved['used_seconds']
+    if lease_until is not None and (active_since := saved.get('active_since')):
+        now = now or assistant_lease_now()
+        used += max(0, (min(now, lease_until) - datetime.fromisoformat(active_since)).total_seconds())
+    return min(MODEL_DEADLINE_SECONDS, used)
+
+
+def pending_budget_state(pending, lease_until):
+    """Expose the same budget precision for a live or paused snapshot."""
+    now = assistant_lease_now()
+    elapsed = pending_budget_elapsed(pending, lease_until, now=now)
+    if elapsed is None:
+        return None
+    used = int(elapsed)
+    return {'limit_seconds': MODEL_DEADLINE_SECONDS, 'used_seconds': used,
+            'remaining_seconds': MODEL_DEADLINE_SECONDS - used, 'running': bool(lease_until and now < lease_until)}
 
 
 def budgeted_tool_page(context, cards, *, offset, limit, runtime, tools, system, budget):

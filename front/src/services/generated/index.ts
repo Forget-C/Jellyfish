@@ -195,6 +195,7 @@ export type { CanvasAssistantDraftContext } from './models/CanvasAssistantDraftC
 export type { CanvasAssistantEditConflict } from './models/CanvasAssistantEditConflict';
 export type { CanvasAssistantEditGroup } from './models/CanvasAssistantEditGroup';
 export type { CanvasAssistantExchange } from './models/CanvasAssistantExchange';
+export type { CanvasAssistantExecutionBudget } from './models/CanvasAssistantExecutionBudget';
 export type { CanvasAssistantFieldRevision } from './models/CanvasAssistantFieldRevision';
 export type { CanvasAssistantGenerationApproval } from './models/CanvasAssistantGenerationApproval';
 export type { CanvasAssistantGenerationDifference } from './models/CanvasAssistantGenerationDifference';
