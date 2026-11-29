@@ -39,6 +39,7 @@ class ChatToolCall(BaseModel):
 
     id: str
     name: str
-    state: Literal['started', 'completed', 'failed']
+    state: Literal['started', 'paused', 'completed', 'failed', 'unconfirmed']
+    active_since: datetime | None = Field(default=None, exclude_if=lambda value: value is None)
     started_at: datetime | None = Field(default=None, exclude_if=lambda value: value is None)
     duration_ms: int | None = Field(default=None, ge=0, exclude_if=lambda value: value is None)

@@ -254,7 +254,8 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None):
             if reference_only:
                 prompt += '附件仅提供文件引用。可以把引用传给生成工具。若请求需要理解文件内容，请说明当前模型无法查看素材。'
             agent = build_chat_agent(client, tools=tools, middleware=[laboratory_tools(tools, media, reference_only and not shortcut), observe_rejected_tool(media)],
-                                     system_prompt=prompt, on_tool=media.report_tool)
+                                     system_prompt=prompt, on_tool=media.report_tool,
+                                     tool_control_flow=(ArtifactQuestionPending, ChatTurnStopped))
             if streaming:
                 async with aclosing(agent.astream({'messages': conversation}, stream_mode='messages')) as stream:
                     # Opaque file references can be forwarded to tools but cannot support

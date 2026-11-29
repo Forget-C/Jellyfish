@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.services.chat.admission import command_digest
 from app.services.chat.harness import build_chat_agent
+from app.services.chat.tool_calls import TOOL_EVENTS, close_unconfirmed_calls
 from app.models.canvas_assistant import (
     CanvasAssistantEvent, CanvasAssistantGeneration, CanvasAssistantSession, CanvasAssistantTurn,
 )
@@ -159,6 +160,9 @@ class CanvasAssistant:
         pending = session.pending_request['command'] if session and session.pending_request else None
         if pending and any(turn.request_id == pending['request_id'] for turn in turns):
             pending = None
+        pending_calls = (await self._turn_tool_calls(canvas_id, pending['request_id']))[0] if pending else []
+        if pending and session and session.pending_request.get('error_code'):
+            pending_calls = close_unconfirmed_calls(pending_calls)
         return CanvasAssistantHistory(
             session_id=canvas_id,
             cursor=session.event_cursor if session else 0,
@@ -167,7 +171,7 @@ class CanvasAssistant:
             pending_request=pending,
             pending_question=session.pending_request.get('question') if pending and session else None,
             pending_progress={
-                **progress, 'tool_calls': (await self._turn_tool_calls(canvas_id, pending['request_id']))[0],
+                **progress, 'tool_calls': pending_calls,
                 'error_code': session.pending_request.get('error_code'),
                 'reply': session.pending_request.get('failure_reply') or progress.get('reply'),
                 'streaming': bool(session.pending_until and session.pending_until > datetime.now(UTC).replace(tzinfo=None)),
@@ -219,7 +223,7 @@ class CanvasAssistant:
         error_code = None
         events = await self.db.scalars(select(CanvasAssistantEvent).where(
             CanvasAssistantEvent.canvas_id == canvas_id, CanvasAssistantEvent.source_id == turn_id,
-            CanvasAssistantEvent.kind.in_(('tool.started', 'tool.failed', 'tool.completed', 'turn.archived')),
+            CanvasAssistantEvent.kind.in_((*TOOL_EVENTS, 'turn.archived')),
         ).order_by(CanvasAssistantEvent.cursor))
         for event in events:
             if event.kind == 'turn.archived':
@@ -239,6 +243,7 @@ class CanvasAssistant:
     async def _exchange(self, turn: CanvasAssistantTurn, approval_mode='manual') -> CanvasAssistantExchange:
         exchange = CanvasAssistantExchange.model_validate(turn)
         exchange.tool_calls, exchange.error_code = await self._turn_tool_calls(turn.canvas_id, turn.request_id)
+        exchange.tool_calls = close_unconfirmed_calls(exchange.tool_calls)
         exchange.generation = await read_generation(self.db, turn.canvas_id, turn.request_id)
         if approval_mode == 'automatic' and not (exchange.instructions or exchange.canvas_references) and exchange.proposal and exchange.proposal.state == 'pending':
             canvas = await self.store.get(turn.canvas_id)

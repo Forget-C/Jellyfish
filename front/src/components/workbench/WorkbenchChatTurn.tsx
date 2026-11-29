@@ -70,6 +70,15 @@ export function workbenchToolLabel(name: string) {
   return toolLabels[name] ?? name
 }
 
+const toolStates = {
+  started: '运行中', paused: '等待用户', completed: '已完成', failed: '失败', unconfirmed: '结果未确认',
+} as const
+
+export function closeWorkbenchChatCalls(calls: readonly ChatToolCall[]): ChatToolCall[] {
+  return calls.map(call => call.state === 'started' || call.state === 'paused'
+    ? { ...call, state: 'unconfirmed', active_since: undefined } : call)
+}
+
 export function WorkbenchChatToolCalls({ calls }: { calls: readonly ChatToolCall[] }) {
   const uiText = useUiText()
   const [now, setNow] = useState(Date.now)
@@ -82,8 +91,9 @@ export function WorkbenchChatToolCalls({ calls }: { calls: readonly ChatToolCall
   return <ul className="wb-chat-tool-calls">
     {calls.map(call => {
       const label = workbenchToolLabel(call.name)
-      const elapsed = call.duration_ms ?? (call.state === 'started' && call.started_at
-        ? Math.max(0, now - Date.parse(call.started_at)) : undefined)
+      const activeSince = call.active_since ?? call.started_at
+      const elapsed = call.state === 'started' && activeSince
+        ? (call.duration_ms ?? 0) + Math.max(0, now - Date.parse(activeSince)) : call.duration_ms
       return <li key={call.id}>
         <div className="wb-chat-tool-row">
           <div className="wb-chat-tool-name">
@@ -91,7 +101,7 @@ export function WorkbenchChatToolCalls({ calls }: { calls: readonly ChatToolCall
             {label !== call.name && <small>{call.name}</small>}
           </div>
           <div className="wb-chat-tool-metrics">
-            <span>{uiText(call.state === 'failed' ? '失败' : call.state === 'completed' ? '已完成' : '运行中')}</span>
+            <span>{uiText(toolStates[call.state])}</span>
             <span>{typeof elapsed === 'number' && Number.isFinite(elapsed)
               ? uiText('{{seconds}} 秒', { seconds: (elapsed / 1000).toFixed(1) })
               : uiText('耗时未记录')}</span>

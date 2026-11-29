@@ -23,6 +23,9 @@ from app.services.studio.session_events import append_session_event
 from app.services.task_queries import TaskQueries
 
 
+from app.services.chat.tool_calls import TOOL_EVENTS, advance_tool_call
+
+
 class ChatTurnStopped(Exception):
     """The active tool loop was ended through the session stop operation."""
 
@@ -49,20 +52,44 @@ class LaboratoryMediaTools:
         async with self.sessions.begin() as db:
             try:
                 await self.require_active(db)
+                live = True
             except ChatTurnStopped:
-                return
-            kind = f'tool.{call.state}'
-            existing = await db.scalar(select(ExperimentSessionEvent.cursor).where(
-                ExperimentSessionEvent.session_id == self.session_id,
-                ExperimentSessionEvent.turn_id == self.turn_id,
-                ExperimentSessionEvent.payload['id'].as_string() == call.id,
-                ExperimentSessionEvent.kind.in_((kind, 'tool.completed', 'tool.failed')),
-            ).limit(1))
-            if existing is None:
-                await append_session_event(db, self.session_id, self.turn_id, kind, {
-                    **call.model_dump(mode='json'),
-                    'occurred_at': datetime.now(UTC).isoformat(),
-                })
+                stopped = await db.scalar(select(ExperimentSessionEvent.cursor).where(
+                    ExperimentSessionEvent.session_id == self.session_id,
+                    ExperimentSessionEvent.turn_id == self.turn_id,
+                    ExperimentSessionEvent.kind == 'turn.stopped',
+                ).limit(1))
+                if stopped is None:
+                    return
+                live = False
+            await self._append_tool(db, call, live=live)
+
+    async def _latest_tool(self, db, call_id):
+        payload = await db.scalar(select(ExperimentSessionEvent.payload).where(
+            ExperimentSessionEvent.session_id == self.session_id,
+            ExperimentSessionEvent.turn_id == self.turn_id,
+            ExperimentSessionEvent.payload['id'].as_string() == call_id,
+            ExperimentSessionEvent.kind.in_(TOOL_EVENTS),
+        ).order_by(ExperimentSessionEvent.cursor.desc()).limit(1))
+        return ChatToolCall.model_validate(payload) if payload else None
+
+    async def pause_tool(self, db, call_id):
+        """Freeze the current segment in the same transaction that publishes the question."""
+        previous = await self._latest_tool(db, call_id)
+        if previous and previous.active_since:
+            elapsed = max(0, round((datetime.now(UTC) - previous.active_since).total_seconds() * 1000))
+            await self._append_tool(db, ChatToolCall(id=call_id, name=previous.name, state='paused',
+                                                    started_at=previous.active_since, duration_ms=elapsed),
+                                    live=True, previous=previous)
+
+    async def _append_tool(self, db, update, *, live, previous=None):
+        if previous is None:
+            previous = await self._latest_tool(db, update.id)
+        if call := advance_tool_call(previous, update, live=live):
+            await append_session_event(db, self.session_id, self.turn_id, f'tool.{call.state}', {
+                **call.model_dump(mode='json'),
+                'occurred_at': datetime.now(UTC).isoformat(),
+            })
 
     async def execute(self, call_id, name, modality, request, submit_only, *, source_file_id=None):
         identity = {'turn_id': self.turn_id, 'tool_call_id': call_id, 'tool': name, 'model_id': request.model_id,

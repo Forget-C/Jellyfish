@@ -150,9 +150,10 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
   const history = useRef<HTMLDivElement>(null)
   const historyPosition = useRef({ top: 0, follow: true })
   const [readingEarlier, setReadingEarlier] = useState(false)
-  const liveTurn: CanvasAssistantExchange | undefined = progress?.reply && liveRequest?.request_id === progress.request_id
+  const liveTurn: CanvasAssistantExchange | undefined = progress && (progress.reply || progress.error_code && progress.tool_calls?.length)
+    && liveRequest?.request_id === progress.request_id
     && !turns?.some(turn => turn.request_id === progress.request_id)
-    ? { request_id: liveRequest.request_id, text: liveRequest.text, sequence: 0, model_id: progress.model_id, reply: progress.reply } : undefined
+    ? { request_id: liveRequest.request_id, text: liveRequest.text, sequence: 0, model_id: progress.model_id, reply: progress.reply ?? '', tool_calls: progress.tool_calls } : undefined
   const replyRecovered = !localDraft && !!failedReplyId && turns?.some(turn => turn.request_id === failedReplyId)
   const phaseSteps = Object.entries(progress?.phase_started_at ?? {})
     .sort(([, first], [, second]) => Date.parse(first) - Date.parse(second))
@@ -657,7 +658,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
             },
             {
               key: 'assistant', role: 'ai', variant: 'borderless', streaming: turn === liveTurn && !!progress?.streaming && !pendingQuestion,
-              footer: turn !== liveTurn ? <WorkbenchChatReplyFooter text={turn.reply}
+              footer: turn !== liveTurn || progress?.error_code ? <WorkbenchChatReplyFooter text={turn.reply}
                 details={turn.tool_calls?.length ? <WorkbenchChatToolCalls calls={turn.tool_calls} /> : undefined}
                 {...toolDisclosure(turn.request_id)} /> : undefined,
               styles: { root: { paddingInlineEnd: 0, paddingBlock: 4 }, body: { width: '100%' }, content: { padding: 0, color: 'var(--wb-text)' } },

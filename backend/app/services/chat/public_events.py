@@ -16,11 +16,11 @@ def public_event(event):
         delta = 'text_delta' in source
         payload = {'mode': 'append' if delta else 'replace',
                    'text': source['text_delta'] if delta else (progress.get('reply') if canvas else source['text']) or ''}
-    elif kind in ('tool.started', 'tool.completed', 'tool.failed'):
+    elif kind in ('tool.started', 'tool.paused', 'tool.completed', 'tool.failed'):
         category = 'tool'
         if isinstance(event.payload, ChatToolCall):
             payload = {'tool_call_id': source['id'], 'tool': source['name'], 'state': source['state']}
-            payload.update({key: source[key] for key in ('started_at', 'duration_ms') if source.get(key) is not None})
+            payload.update({key: source[key] for key in ('started_at', 'active_since', 'duration_ms') if source.get(key) is not None})
             detail = None
         else:
             payload = {'tool_call_id': source['tool_call_id'], 'tool': source['tool'], 'state': kind.split('.')[1],

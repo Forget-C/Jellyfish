@@ -398,6 +398,9 @@ try {
   const verifyAnsweredQuestionReplay = async () => {
     const replayCanvas = await openConsecutiveQuestions('连续追问回放')
     const firstQuestion = await readCanvasChat(replayCanvas)
+    assert.deepEqual(firstQuestion.pending_progress.tool_calls.filter(call => call.name === 'ask_canvas_question').map(call => call.state), ['paused'])
+    assert.equal(await panel.getByText('等待模型响应', {exact: true}).count(), 0)
+
     const sessionPath = '/api/v1/studio/chat/sessions/canvas/' + replayCanvas
     const answerPath = sessionPath + '/turns/' + firstQuestion.pending_request.request_id + '/answer'
     let finished = false
@@ -446,6 +449,11 @@ try {
     })
     await panel.getByRole('form', { name: '创作问题' }).getByRole('button', { name: '紧张', exact: true }).click()
     await panel.getByText(replayedReply, { exact: true }).waitFor()
+    await panel.getByRole('button', {name: '调用详情', exact: true}).click()
+    for (const id of ['mood', 'viewpoint']) {
+      await panel.locator('li').filter({has: panel.getByText(id, {exact: true})}).getByText('已完成', {exact: true}).waitFor()
+    }
+
     assert.equal(await panel.getByRole('form', { name: '创作问题' }).count(), 0)
     assert.equal(await page.evaluate(() => window.replayedQuestionWasShown), false)
   }

@@ -9,13 +9,14 @@ from fastapi import HTTPException
 from langchain_core.messages import BaseMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from app.models.canvas_assistant import CanvasAssistantSession
+from app.models.canvas_assistant import CanvasAssistantEvent, CanvasAssistantSession, CanvasAssistantTurn
 from app.schemas.canvas_assistant import CanvasAssistantExchange, CanvasAssistantProgress
 from app.schemas.interaction import ChatToolCall
-from app.services.generation_canvas.assistant_events import publish_events, publish_tool_event
+from app.services.chat.tool_calls import TOOL_EVENTS, advance_tool_call
+from app.services.generation_canvas.assistant_events import publish_events, publish_tool_event, tool_call_read
 
 CHECKPOINT_LIMIT = 8 * 1024 * 1024
 CHECKPOINT_DATA_LIMIT = 32 * 1024 * 1024
@@ -129,11 +130,22 @@ class CanvasCheckpointer(CanvasGraphSnapshot):
         """Commit a public tool identity before the next model step."""
         async with self._lock, self._sessions() as db:
             session = await db.get(CanvasAssistantSession, self._canvas_id, with_for_update=True, populate_existing=True)
-            if session is None or session.pending_token != self._token:
-                raise HTTPException(409, 'Canvas assistant reply lease expired')
-            publish_tool_event(db, session, session.pending_request['command']['request_id'],
-                               ChatToolCall.model_validate(call))
-            await self._commit(db)
+            if session is None:
+                return
+            turn_id = self.config['configurable']['thread_id']
+            live = session.pending_token == self._token
+            if not live:
+                ended = await db.get(CanvasAssistantTurn, (self._canvas_id, turn_id), populate_existing=True)
+                if ended is None or not ended.stopped:
+                    return
+            event = await db.scalar(select(CanvasAssistantEvent).where(
+                CanvasAssistantEvent.canvas_id == self._canvas_id, CanvasAssistantEvent.source_id == turn_id,
+                CanvasAssistantEvent.kind.in_(TOOL_EVENTS), CanvasAssistantEvent.payload['id'].as_string() == call['id'],
+            ).order_by(CanvasAssistantEvent.cursor.desc()).limit(1))
+            if transition := advance_tool_call(tool_call_read(event) if event else None,
+                                               ChatToolCall.model_validate(call), live=live):
+                publish_tool_event(db, session, turn_id, transition)
+                await self._commit(db)
 
     async def report_progress(self, **changes):
         """Commit observed facts only while this execution owns the turn lease."""

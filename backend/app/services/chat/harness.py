@@ -4,9 +4,10 @@ from time import monotonic
 
 from deepagents import create_deep_agent
 from langchain.agents.middleware import wrap_tool_call
+from langgraph.errors import GraphInterrupt
 
 
-def build_chat_agent(model, *, tools, middleware, system_prompt, checkpointer=None, on_tool=None):
+def build_chat_agent(model, *, tools, middleware, system_prompt, checkpointer=None, on_tool=None, tool_control_flow=()):
     """Report actual tool executions while leaving authorization to the scene."""
     layers = list(middleware)
     if on_tool is not None:
@@ -18,6 +19,11 @@ def build_chat_agent(model, *, tools, middleware, system_prompt, checkpointer=No
             start = monotonic()
             try:
                 response = await handler(request)
+            except GraphInterrupt:
+                await on_tool(**identity, state='paused', duration_ms=round((monotonic() - start) * 1000))
+                raise
+            except tool_control_flow:
+                raise
             except Exception:
                 await on_tool(**identity, state='failed', duration_ms=round((monotonic() - start) * 1000))
                 raise

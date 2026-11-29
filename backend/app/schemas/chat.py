@@ -42,7 +42,8 @@ class ReplyUpdate(BaseModel):
 class ToolUpdate(BaseModel):
     tool_call_id: str
     tool: str
-    state: Literal['started', 'completed', 'failed']
+    state: Literal['started', 'paused', 'completed', 'failed', 'unconfirmed']
+    active_since: datetime | None = Field(default=None, exclude_if=lambda value: value is None)
     started_at: datetime | None = None
     duration_ms: int | None = Field(default=None, ge=0)
     parameters: dict | None = None
@@ -72,7 +73,7 @@ class ChatMessageEvent(InteractionEvent[ReplyUpdate]):
 
 class ChatToolEvent(InteractionEvent[ToolUpdate]):
     category: Literal['tool']
-    type: Literal['tool.started', 'tool.completed', 'tool.failed']
+    type: Literal['tool.started', 'tool.paused', 'tool.completed', 'tool.failed']
     detail: CanvasAssistantExchange | None = None
 
 

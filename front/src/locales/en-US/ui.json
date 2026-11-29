@@ -151,6 +151,8 @@
   "读取画布": "Read canvas",
   "加载技能": "Load skill",
   "耗时未记录": "Duration unavailable",
+  "等待用户": "Waiting for user",
+  "结果未确认": "Result unconfirmed",
   "{{seconds}} 秒": "{{seconds}} s",
   "请检查供应商配置、模型名称和调用类型，本次未提交。": "Check the configuration, model name, and request type. The call was not submitted.",
   "测试调用": "Test call",

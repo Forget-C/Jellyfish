@@ -493,7 +493,12 @@ async def test_creative_question_resumes_original_turn_and_replays_answer(canvas
     question_event = await wait_for_chat_event(canvas_client, url, 'same-turn', 'question.asked')
     question = question_event['detail']['question']
     assert question['options'] == ['紧张逼近', '保持疏离']
+    paused = (await canvas_client.get(url + '/snapshot')).json()['data']['history']['pending_progress']['tool_calls']
+    assert [(call['id'], call['state']) for call in paused] == [('ask-dramatic-intent', 'paused')]
+    assert paused[0]['duration_ms'] >= 0
 
+
+    await asyncio.sleep(0.2)
     body = {'question_id': question['id'], 'answer': '紧张逼近'}
     endpoint = url + '/turns/same-turn/answer'
     try:
@@ -505,6 +510,14 @@ async def test_creative_question_resumes_original_turn_and_replays_answer(canvas
         assert set(receipt) == {'session_id', 'turn_id', 'cursor'}
         assert receipt['turn_id'] == 'same-turn' and receipt['cursor'] >= question_event['cursor']
         await asyncio.wait_for(resumed.wait(), 4)
+        events = await read_chat_events(canvas_client, url, after=question_event['cursor'])
+        continued, completed = [event['payload'] for event in events if event['category'] == 'tool']
+        assert continued['state'] == 'started' and completed['state'] == 'completed'
+        assert continued['tool_call_id'] == completed['tool_call_id'] == paused[0]['id']
+        assert continued['started_at'] == completed['started_at'] == paused[0]['started_at']
+        assert continued['active_since'] > continued['started_at']
+        assert continued['duration_ms'] == paused[0]['duration_ms']
+        assert paused[0]['duration_ms'] <= completed['duration_ms'] < paused[0]['duration_ms'] + 200
         replay = await canvas_client.get(url + '/events', params={'after': receipt['cursor'], 'follow': False})
         assert 'event: turn.accepted' in replay.text and 'event: turn.completed' not in replay.text
         original_retry = await canvas_client.post(url + '/turns', json={'request_id': 'same-turn', 'text': '设置场景情绪'})

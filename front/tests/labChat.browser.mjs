@@ -96,10 +96,13 @@ try {
       if (selected && Number(url.searchParams.get('after')) < 4) {
         const event = {category: 'turn', type: 'turn.completed', cursor: 4, session_id: existing.id,
           turn_id: 'active', payload: {text: '续答已完成', message: {
-            id: 'answered', role: 'assistant', content: '续答已完成', sequence: 2,
+            id: 'answered', role: 'assistant', content: '续答已完成', sequence: 2, payload: {turn_id: 'active'},
           }}}
+        const completedTool = {category: 'tool', type: 'tool.completed', cursor: 3, session_id: existing.id,
+          turn_id: 'active', payload: {tool_call_id: 'pick', tool: 'revise_artifact', state: 'completed', duration_ms: 24}}
         return route.fulfill({contentType: 'text/event-stream',
-          body: 'id: 4\nevent: turn.completed\ndata: ' + JSON.stringify(event) + '\n\n'})
+          body: [completedTool, event].map(record =>
+            'id: ' + record.cursor + '\nevent: ' + record.type + '\ndata: ' + JSON.stringify(record) + '\n\n').join('')})
       }
       const turn = !question && requests.length > 1 && Number(url.searchParams.get('after')) < 2 ? requests.at(-1) : undefined
       const event = {category: 'turn', type: 'turn.completed', cursor: 2, session_id: existing.id,
@@ -112,7 +115,7 @@ try {
       selected = route.request().postDataJSON()
       question = undefined
       active = false
-      return route.fulfill({status: 202, json: {data: {session_id: existing.id, turn_id: 'active', cursor: 3}}})
+      return route.fulfill({status: 202, json: {data: {session_id: existing.id, turn_id: 'active', cursor: 2}}})
     }
     if (url.pathname.endsWith('/turns') && route.request().method() === 'POST') {
       assert.equal(url.pathname, '/api/v1/studio/chat/sessions/chat/chat/turns')
@@ -217,6 +220,10 @@ try {
   await page.getByRole('button', {name: /雨夜二/}).click()
   await page.getByText('续答已完成', {exact: true}).waitFor()
   assert.deepEqual(selected, {question_id: 'pick', file_id: 'v2'})
+  await page.getByRole('button', {name: '调用详情', exact: true}).click()
+  await page.getByText('pick', {exact: true}).waitFor()
+  await page.locator('.wb-chat-tool-calls').getByText('已完成', {exact: true}).waitFor()
+  savedCalls = {}
 
   // Another page answers after the first snapshot, before this feed catches up.
   await page.addInitScript(() => {
