@@ -136,7 +136,18 @@ const provider = createHttpServer(async (request, response) => {
         function: { name: 'read_canvas', arguments: '{}' } }] }
     } else if (successor) {
       assert.ok(messages.some(({ content }) => typeof content === 'string' && content.includes('已有的缓慢推镜设计。')))
+      assert.ok(messages.some(({ content }) => typeof content === 'string' && content.includes('续接可保留的改动')))
       message = { role: 'assistant', content: '已在新轮次接续设计。' }
+    } else if (!messages.some(item => item.tool_call_id === 'continuation-preview')) {
+      message = { role: 'assistant', tool_calls: [{ index: 0, id: 'continuation-preview', type: 'function',
+        function: { name: 'preview_canvas_changes', arguments: JSON.stringify({ groups: [
+          { title: '可保留的构图记录', changes: [{
+            kind: 'add_card', reference: 'budget-note', card: { kind: 'add_text_card', text: '续接可保留的改动' },
+          }] },
+          { title: '未完成的调整', changes: [{ kind: 'edit_field', change: {
+            card_id: 'missing', target: { kind: 'card_text' }, text: '不可应用的改动',
+          } }] },
+        ] }) } }] }
     } else {
       message = { role: 'assistant', content: '已有的缓慢推镜设计。', tool_calls: [{
         index: 0, id: 'budget-consent', type: 'function', function: { name: 'ask_canvas_question',
@@ -769,6 +780,7 @@ try {
       await panel.getByText('已有的缓慢推镜设计。', { exact: true }).waitFor()
       await page.reload()
       await open()
+      await panel.getByRole('region', { name: '修改预演' }).getByText('续接可保留的改动', { exact: true }).waitFor()
       const button = question.getByRole('button', { name: continueWork ? '开启新轮次继续' : '暂缓', exact: true })
       const receipt = page.waitForResponse(response => response.url().endsWith('/answer') && response.status() === 202)
       await button.click()
@@ -777,8 +789,13 @@ try {
       assert.equal(admitted.turn_id !== oldId, continueWork)
       await question.waitFor({ state: 'hidden' })
       await panel.getByText('已有的缓慢推镜设计。', { exact: true }).waitFor()
-      if (continueWork) await panel.getByText('已在新轮次接续设计。', { exact: true }).waitFor()
-      else assert.equal(await panel.getByText('继续上一轮未完成的设计（只做预演）', { exact: true }).count(), 0)
+      const finished = panel.locator('[data-assistant-turn="' + admitted.turn_id + '"]')
+      if (continueWork) {
+        await finished.getByText('已在新轮次接续设计。', { exact: true }).waitFor()
+        await finished.getByText('待修正的画布操作', { exact: true }).waitFor()
+      } else assert.equal(await panel.getByText('继续上一轮未完成的设计（只做预演）', { exact: true }).count(), 0)
+      await finished.getByRole('region', { name: '修改预演' }).getByText('续接可保留的改动', { exact: true }).waitFor()
+      assert.equal(await panel.getByRole('region', { name: '修改建议', exact: true }).count(), 0)
     }
     console.log('Verified explicit budget continuation and deferral across both canvas kinds.')
   } else if (process.env.CANVAS_ASSISTANT_PARAMETER_ONLY) {
