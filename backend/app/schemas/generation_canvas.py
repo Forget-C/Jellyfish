@@ -305,6 +305,13 @@ class CanvasModelCapability(BaseModel):
     max_total_subject_videos: int | None = None
 
 
+class FirstFrameCard(CardDefinition):
+    """从一个视频来源持续提取最先展示的画面。"""
+    type: Literal['processor.first_frame'] = 'processor.first_frame'
+    input_ports: ClassVar[tuple[str, ...]] = ('video',)
+    output_ports: ClassVar[tuple[str, ...]] = ('image',)
+
+
 class LastFrameCard(CardDefinition):
     """从一个视频来源持续提取最后展示的画面。"""
     type: Literal['processor.last_frame'] = 'processor.last_frame'
@@ -916,6 +923,7 @@ CanvasCard = (
     | PropDescriptionCard
     | CostumeDescriptionCard
     | PlaceDescriptionCard
+    | FirstFrameCard
     | LastFrameCard
     | ImageContentCard
     | VideoContentCard

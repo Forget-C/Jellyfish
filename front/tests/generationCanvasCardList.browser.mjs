@@ -71,6 +71,7 @@ try {
     for (const text of await list.getByRole('button').allTextContents()) represented.add(text)
   }
   assert.ok(represented.has('提取尾帧'))
+  assert.ok(represented.has('提取首帧'))
   assert.equal(represented.size, catalog.cards.reduce((count, card) => count + (card.entries.length || 1), 1), 'catalog entries and the close control cover the complete menu')
   assert.ok(menuWidths.every(width => width < 280), `menus shrink from their previous fixed width: ${menuWidths}`)
   assert.ok([...represented].every(title => !title.startsWith('添加')), 'card creation options show names without the add prefix')
@@ -130,11 +131,13 @@ try {
   await page.reload()
   await categories.waitFor()
   assert.equal((await (await fetch(storyboardCanvasApi(base, id))).json()).data.document.cards.find(card => card.type === 'content.text').text, '点击添加的正文')
-  await categories.getByRole('button', { name: '媒体处理', exact: true }).click()
-  await list.getByRole('button', { name: '提取尾帧', exact: true }).click()
-  await page.locator('.wb-details:visible').getByText('等待连接视频', { exact: true }).waitFor()
-  await page.getByRole('button', { name: '关闭详情', exact: true }).click()
-  await page.locator('[data-card-id]').getByText('等待连接视频', { exact: true }).waitFor()
+  for (const [type, name] of [['processor.last_frame', '提取尾帧'], ['processor.first_frame', '提取首帧']]) {
+    await categories.getByRole('button', { name: '媒体处理', exact: true }).click()
+    await list.getByRole('button', { name, exact: true }).click()
+    await page.locator('.wb-details:visible').getByText('等待连接视频', { exact: true }).waitFor()
+    await page.getByRole('button', { name: '关闭详情', exact: true }).click()
+    await page.locator(`[data-card-id][data-card-type="${type}"]`).getByText('等待连接视频', { exact: true }).waitFor()
+  }
   await page.setViewportSize({ width: 390, height: 844 })
   await categories.getByRole('button', { name: '基础卡', exact: true }).click()
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)

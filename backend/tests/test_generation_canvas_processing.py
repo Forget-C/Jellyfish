@@ -33,7 +33,8 @@ async def test_last_frame_can_be_adopted_before_video_is_connected(canvas_client
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('variable_rate', [False, True])
-async def test_saved_source_supplies_real_last_frame_to_provider(runtime, image_storage, tmp_path, variable_rate):
+@pytest.mark.parametrize(('operation', 'channel'), [('processor.last_frame', 2), ('processor.first_frame', 0)])
+async def test_saved_source_supplies_real_boundary_frame_to_provider(runtime, image_storage, tmp_path, variable_rate, operation, channel):
     import asyncio
     import base64
     import json
@@ -57,15 +58,20 @@ async def test_saved_source_supplies_real_last_frame_to_provider(runtime, image_
         model = await db.get(Model, runtime.model_id)
         model.category, model.name, model.params = 'video', 'doubao-seedance', {}
         (await db.get(Provider, runtime.provider_id)).provider_key = 'volcengine'
-    source = {'canvas_id': runtime.canvas_id, 'card_id': 'tail', 'port_id': 'image', 'position': 0}
+        db.add(Provider(id='image-provider', provider_key='openai', name='Image', api_key='secret', base_url='https://images.test/v1'))
+        await db.flush()
+        db.add(Model(id='image-model', category='image', name='image-model', provider_id='image-provider',
+                     capability_profile={'image_modes': {'edit': {'supported': True}}}))
+    source = {'canvas_id': runtime.canvas_id, 'card_id': 'frame', 'port_id': 'image', 'position': 0}
     video = {'id': 'v', 'type': 'model.video', 'model_id': runtime.model_id, 'config': {'ratio': '16:9', 'seconds': 5},
         'prompt': {'segments': [{'id': 'p', 'kind': 'text', 'text': 'Continue.'}]}}
     doc = runtime.document
-    doc.update(cards=[video, {'id': 'tail', 'type': 'processor.last_frame'},
+    doc.update(cards=[video, {'id': 'frame', 'type': operation},
         {'id': 'clip', 'type': 'content.video', 'file_id': uploaded.json()['data']['id']},
-        {'id': 'other', 'type': 'model.image', 'input_bindings': [{'id': 'also', 'source': source, 'input_port': 'image'}]}],
-        edges=[{'id': 'use', 'source_card': 'tail', 'source_port': 'image', 'target_card': 'v', 'target_port': 'first_frame'},
-               {'id': 'other-use', 'source_card': 'tail', 'source_port': 'image', 'target_card': 'other', 'target_port': 'image'}],
+        {'id': 'other', 'type': 'model.image', 'model_id': 'image-model', 'prompt': {'segments': [{'id': 'p', 'kind': 'text', 'text': 'Continue.'}]},
+         'config': {'count': 1, 'target_ratio': '1:1', 'resolution_profile': 'standard'}, 'input_bindings': [{'id': 'also', 'source': source, 'input_port': 'image'}]}],
+        edges=[{'id': 'use', 'source_card': 'frame', 'source_port': 'image', 'target_card': 'v', 'target_port': 'first_frame'},
+               {'id': 'other-use', 'source_card': 'frame', 'source_port': 'image', 'target_card': 'other', 'target_port': 'image'}],
         input_order={'v': {'first_frame': ['use']}, 'other': {'image': ['other-use']}})
     async def save(revision):
         res = await runtime.client.put(runtime.url, json={'expected_revision': revision, 'request_id': str(revision), 'document': doc})
@@ -76,14 +82,16 @@ async def test_saved_source_supplies_real_last_frame_to_provider(runtime, image_
     candidate_only = await precheck()
     assert candidate_only['can_run'], candidate_only['diagnostics']
     video['input_bindings'] = [{'id': 'first', 'source': source, 'input_port': 'first_frame'}]
-    doc['edges'].append({'id': 'from', 'source_card': 'clip', 'source_port': 'video', 'target_card': 'tail', 'target_port': 'video'})
-    doc['input_order']['tail'] = {'video': ['from']}
+    doc['edges'].append({'id': 'from', 'source_card': 'clip', 'source_port': 'video', 'target_card': 'frame', 'target_port': 'video'})
+    doc['input_order']['frame'] = {'video': ['from']}
     await save(2)
     blocked = await precheck()
     assert not blocked['can_run']
     requests = []
     def provider(request):
         requests.append(json.loads(request.content))
+        if request.url.host == 'images.test':
+            return httpx.Response(200, json={'data': [{'b64_json': 'eA=='}]})
         return httpx.Response(200, json={'id': 'remote-video'})
     async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
         worker = TaskWorker(runtime.sessions, client=client)
@@ -98,15 +106,22 @@ async def test_saved_source_supplies_real_last_frame_to_provider(runtime, image_
             assert other['source'] == source and other['file_id'] == first['file_id']
             accepted = await runtime.client.post(runtime.url + '/runs', json={'request_id': 'run', 'preview_token': preview['preview_token']})
             assert accepted.status_code == 200, accepted.text
+            img_preview = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'other'})).json()['data']
+            assert img_preview['can_run'], img_preview
+            img_accepted = await runtime.client.post(runtime.url + '/runs', json={'request_id': 'run-image', 'preview_token': img_preview['preview_token']})
+            assert img_accepted.status_code == 200, img_accepted.text
             await worker.tick()
             await asyncio.gather(*worker.jobs.values())
         finally:
             worker.text_pool.shutdown(wait=False)
-    first_image, = [item for item in requests[0]['content'] if item.get('role') == 'first_frame']
+    video_request, = [request for request in requests if 'content' in request]
+    image_request, = [request for request in requests if 'images' in request]
+    first_image, = [item for item in video_request['content'] if item.get('role') == 'first_frame']
     png = base64.b64decode(first_image['image_url']['url'].split(',')[1])
+    assert [base64.b64decode(item['image_url'].split(',')[1]) for item in image_request['images']] == [png]
     rgb = subprocess.run(['ffmpeg', '-loglevel', 'error', '-i', 'pipe:0', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1'],
                           input=png, capture_output=True, check=True).stdout
-    assert rgb[2] > 220 and rgb[0] < 30
+    assert rgb[channel] > 220 and rgb[2 - channel] < 30
 
 
 @pytest.mark.asyncio
@@ -263,14 +278,15 @@ async def test_retry_is_scoped_to_the_failed_attempt(runtime, image_storage):
 
 
 @pytest.mark.asyncio
-async def test_late_old_extraction_cannot_replace_new_source(runtime, image_storage, tmp_path, monkeypatch):
+@pytest.mark.parametrize('operation', ['processor.last_frame', 'processor.first_frame'])
+async def test_late_old_extraction_cannot_replace_new_source(runtime, image_storage, tmp_path, monkeypatch, operation):
     import asyncio
     import subprocess
     from app.api.v1.routes.studio.files import router
     from app.core import storage
     from app.task_worker import TaskWorker
     runtime.app.include_router(router, prefix='/files')
-    cards = [{'id': 'tail', 'type': 'processor.last_frame'}]
+    cards = [{'id': 'tail', 'type': operation}]
     for color in ('red', 'blue'):
         video = tmp_path / (color + '.mp4')
         subprocess.run(['ffmpeg', '-loglevel', 'error', '-f', 'lavfi', '-i', f'color={color}:s=16x16:d=0.1',

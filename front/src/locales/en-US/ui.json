@@ -8,6 +8,7 @@
   "正在更新": "Updating",
   "等待源视频": "Waiting for source video",
   "媒体处理": "Media processing",
+  "提取首帧": "Extract first frame",
   "提取尾帧": "Extract last frame",
   "等待连接视频": "Waiting for a video connection",
   "等待处理结果": "Waiting for processing",

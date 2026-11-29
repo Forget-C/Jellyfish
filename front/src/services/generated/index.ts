@@ -427,6 +427,7 @@ export type { FileTypeEnum } from './models/FileTypeEnum';
 export type { FileUpdate } from './models/FileUpdate';
 export type { FileUsageRead } from './models/FileUsageRead';
 export type { FileUsageWrite } from './models/FileUsageWrite';
+export type { FirstFrameCard } from './models/FirstFrameCard';
 export type { FocusCard } from './models/FocusCard';
 export type { FocusDesignFields } from './models/FocusDesignFields';
 export type { FrameState } from './models/FrameState';

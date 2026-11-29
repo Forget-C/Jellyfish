@@ -14,16 +14,20 @@ from app.models.task import Task
 from app.models.types import FileType
 from app.schemas.generation_canvas import CanvasDocument, CanvasResolvedOutput, OutputIdentity
 from app.services.directing.media import extract_boundary_frame
+from app.services.generation_canvas.catalog import CARD_TITLES
 from app.services.studio.file_usages import upsert_file_usage
 from app.services.studio.files import require_available_file
 from app.services.task_service import CANVAS_MEDIA_PROCESSING, TaskService
+
+
+BOUNDARY_EDGES = {'processor.first_frame': 'start', 'processor.last_frame': 'end'}
 
 
 def _sources(document, published):
     cards = {card.id: card for card in document.cards}
     incoming = {edge.target_card: edge for edge in document.edges if edge.target_port == 'video'}
     for card in document.cards:
-        if card.type != 'processor.last_frame':
+        if card.type not in BOUNDARY_EDGES:
             continue
         edge = incoming.get(card.id)
         source = cards[edge.source_card] if edge else None
@@ -74,7 +78,7 @@ async def enqueue_processing(db, project_id, document):
 
 async def _submit(db, project_id, key, snapshot, previous=None):
     return await TaskService(db).submit(kind=CANVAS_MEDIA_PROCESSING, project_id=project_id,
-        target_type='canvas_processor', target_id=key, snapshot=snapshot, title='提取尾帧', retry_of_task_id=previous,
+        target_type='canvas_processor', target_id=key, snapshot=snapshot, title=CARD_TITLES[snapshot['operation']], retry_of_task_id=previous,
         inputs=[('source_video', 0, snapshot['source_file_id'])])
 
 
@@ -136,13 +140,13 @@ async def execute_processing(sessions, task):
         source = await require_available_file(db, file_id=snapshot['source_file_id'], expected_type='video', lock=False)
         source_key = source.storage_key
     video = await storage.download_file(key=source_key)
-    frame, _ = await asyncio.to_thread(extract_boundary_frame, video, 0, None, 'end')
+    frame, _ = await asyncio.to_thread(extract_boundary_frame, video, 0, None, BOUNDARY_EDGES[snapshot['operation']])
     file_id = task.id
     storage_key = f'files/{file_id}.png'
     await storage.upload_file(key=storage_key, data=BytesIO(frame), content_type='image/png')
 
     async def publish(db, _row):
-        db.add(FileItem(id=file_id, type=FileType.image, name='视频尾帧', content_type='image/png',
+        db.add(FileItem(id=file_id, type=FileType.image, name='视频首帧' if snapshot['operation'] == 'processor.first_frame' else '视频尾帧', content_type='image/png',
                         size_bytes=len(frame), tags=[], storage_key=storage_key))
         await db.flush()
         await upsert_file_usage(db, file_id=file_id, project_id=task.project_id, chapter_id=None,
