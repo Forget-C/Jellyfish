@@ -644,9 +644,10 @@ try {
       await open()
       await page.setViewportSize({ width: 375, height: 800 })
       await toggle.click()
-      await details.getByText('read_canvas', { exact: true }).waitFor()
-      await details.getByText('读取时的自定义卡名', { exact: true }).waitFor()
-      assert.ok(await details.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+      const recoveredDetails = panel.locator('[id=' + JSON.stringify(await toggle.getAttribute('aria-controls')) + ']')
+      await recoveredDetails.getByText('read_canvas', { exact: true }).waitFor()
+      await recoveredDetails.getByText('读取时的自定义卡名', { exact: true }).waitFor()
+      assert.ok(await recoveredDetails.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
       await page.setViewportSize({ width: 1440, height: 960 })
       const skillResponse = await fetch(api + session + '/turns', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
