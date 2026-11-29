@@ -141,7 +141,14 @@ try {
     const preview = editor.getByRole('region', { name: '处理结果预览' })
     await preview.getByText('请连接视频来源', { exact: true }).waitFor()
     const info = editor.getByText('未连接', { exact: true })
-    assert.ok((await preview.boundingBox()).x + (await preview.boundingBox()).width <= (await info.boundingBox()).x)
+    const desktopPreview = await preview.boundingBox()
+    assert.ok(desktopPreview.x + desktopPreview.width <= (await info.boundingBox()).x)
+    if (type === 'processor.audio_track') {
+      await page.setViewportSize({ width: 390, height: 844 })
+      const mobilePreview = await preview.boundingBox()
+      assert.ok(mobilePreview.y + mobilePreview.height <= (await info.boundingBox()).y)
+      await page.setViewportSize({ width: 1440, height: 960 })
+    }
     await page.getByRole('button', { name: '关闭详情', exact: true }).click()
     await page.locator(`[data-card-id][data-card-type="${type}"]`).getByText(waiting, { exact: true }).waitFor()
   }

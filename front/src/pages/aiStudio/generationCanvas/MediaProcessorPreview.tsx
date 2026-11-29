@@ -16,7 +16,7 @@ export function MediaProcessorPreview({ card, document, modelOutputs, disabled, 
   const { cardTitles } = useGraphRules()
   const edge = document.edges?.find(item => item.target_card === card.id && item.target_port === 'video')
   const source = document.cards?.find(item => item.id === edge?.source_card)
-  const output = modelOutputs?.[card.id]?.[0]
+  const output = source || card.type === 'processor.pick_frame' ? modelOutputs?.[card.id]?.[0] : undefined
   const selection = output?.frame_selection
   const [picker, setPicker] = useState<FramePickerSource>()
   const [retrying, setRetrying] = useState(false)
@@ -41,7 +41,7 @@ export function MediaProcessorPreview({ card, document, modelOutputs, disabled, 
     {card.type === 'processor.pick_frame' && <>
       {typeof selection?.at_ms === 'number' && <p>{uiText("已选 {{seconds}} 秒", { seconds: (selection.at_ms / 1000).toFixed(3) })}</p>}
       {selection?.source_changed && <p>{uiText("源视频已更新，可重新选帧")}</p>}
-      <WorkbenchButton size="small" disabled={disabled || documentPending || !selection?.source_file_id || !selection.source_version}
+      <WorkbenchButton size="small" disabled={disabled || documentPending || !source || !selection?.source_file_id || !selection.source_version}
         onClick={() => { if (selection?.source_file_id && selection.source_version) setPicker({
           fileId: selection.source_file_id, version: selection.source_version, selectionId: selection.selection_id ?? null }) }}>
         {selection?.selection_id ? uiText("重新选帧") : uiText("选择画面")}
@@ -65,7 +65,7 @@ export function MediaProcessorPreview({ card, document, modelOutputs, disabled, 
     : output ? pendingOutputLabel(output) : uiText("等待源视频")
   return <div className="generation-image-content">
     <section aria-label={uiText("处理结果预览")} className={`generation-image-preview${media ? '' : ' generation-processor-placeholder'}`}>
-      {media || <span role="status">{card.type === 'processor.audio_track' ? <SoundOutlined /> : <PictureOutlined />}{status}</span>}
+      {media || <span role="status">{card.type === 'processor.audio_track' ? <SoundOutlined aria-hidden /> : <PictureOutlined aria-hidden />}{status}</span>}
     </section>
     <div className="generation-image-file-info">
       <dl><dt>{uiText("视频来源")}</dt><dd>{sourceLabel || uiText("未连接")}{position}</dd></dl>
