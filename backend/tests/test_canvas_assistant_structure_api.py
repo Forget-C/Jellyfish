@@ -463,6 +463,86 @@ async def test_revise_one_duration_keeps_dependent_changes_and_independent_decis
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures('assistant_edit_model')
+async def test_preview_reports_duration_and_structure_errors_without_losing_independent_group(canvas_client, monkeypatch):
+    from app.models.llm import Provider
+    async with canvas_client.canvas_sessions.begin() as db:
+        db.add(Provider(id='duration-provider', provider_key='vidu', name='vidu', base_url='https://video.test'))
+        await db.flush()
+        db.add(Model(id='fixed-duration-video', name='vidu2.0', category='video', provider_id='duration-provider'))
+    created = (await canvas_client.post('/canvases', json={'name': '时长诊断'})).json()['data']
+    url = f"/canvases/{created['id']}"
+    document = {**created['document'], 'cards': [
+        {'id': 'integral', 'type': 'model.video', 'config': {'seconds': 8}},
+        {'id': 'fractional', 'type': 'model.video', 'config': {'seconds': 8}},
+        {'id': 'restricted', 'type': 'model.video', 'model_id': 'fixed-duration-video', 'config': {'seconds': 4}},
+        {'id': 'note', 'type': 'content.text', 'text': '初稿'},
+    ]}
+    saved = await canvas_client.put(url, json={
+        'request_id': 'setup-duration-diagnostics', 'expected_revision': created['revision'], 'document': document,
+    })
+    assert saved.status_code == 200, saved.text
+    canvas = (await canvas_client.get(url)).json()['data']
+    groups = [
+        {'title': '等值整数', 'changes': [{'kind': 'edit_field', 'change': {
+            'card_id': 'integral', 'target': {'kind': 'video_duration'}, 'text': '3.0',
+        }}]},
+        {'title': '保留设计时长', 'changes': [{'kind': 'edit_field', 'change': {
+            'card_id': 'fractional', 'target': {'kind': 'video_duration'}, 'text': '2.5',
+        }}]},
+        {'title': '结构不完整', 'changes': [{'kind': 'edit_field', 'change': {
+            'card_id': 'note', 'target': {'kind': 'card_text'},
+        }}]},
+        {'title': '模型限制', 'changes': [{'kind': 'edit_field', 'change': {
+            'card_id': 'restricted', 'target': {'kind': 'video_duration'}, 'text': '3.0',
+        }}]},
+    ]
+    tool_receipts = []
+    original_send = httpx.AsyncClient.send
+
+    async def respond(client, request, **kwargs):
+        if request.url.host != 'example.test':
+            return await original_send(client, request, **kwargs)
+        body = json.loads(request.content)
+        completed = {m['tool_call_id']: m['content'] for m in body['messages'] if m['role'] == 'tool'}
+        if 'batch-diagnostics' in completed:
+            tool_receipts.append(json.loads(completed['batch-diagnostics']))
+            message = {'role': 'assistant', 'content': '设计时长保留 2.5 秒。'}
+        else:
+            name, identity, args = ('preview_canvas_changes', 'batch-diagnostics', {'groups': groups}) if completed else (
+                'read_canvas', 'duration-context', {},
+            )
+            message = {'role': 'assistant', 'tool_calls': [{
+                'id': identity, 'type': 'function', 'function': {'name': name, 'arguments': json.dumps(args)},
+            }]}
+        return httpx.Response(200, request=request, json={
+            'id': 'duration-diagnostics', 'object': 'chat.completion', 'created': 1, 'model': body['model'],
+            'choices': [{'index': 0, 'finish_reason': 'tool_calls' if 'tool_calls' in message else 'stop',
+                         'message': message}],
+        })
+
+    monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
+    turn = await send_structure(canvas_client, url, canvas, '更新时长并核对参数')
+    assert '2.5 秒' in turn['reply']
+    edit, = turn['proposal']['groups'][0]['edits']
+    assert (edit['card_id'], edit['after']) == ('integral', '3')
+    receipt, = tool_receipts
+    indexed = {(item['group'], item['operation'], item['field']): item['message'] for item in receipt['issues']}
+    assert '2.5' in indexed[2, 1, 'change.text']
+    assert '正整数秒' in indexed[2, 1, 'change.text']
+    assert any(group == 3 and operation == 1 and field.endswith('change.text') for group, operation, field in indexed)
+    assert '3.0' in indexed[4, 1, 'change.text']
+    assert '至少 4 秒、至多 4 秒' in indexed[4, 1, 'change.text']
+    assert turn['proposal_issues'] == receipt['issues']
+    approval = await approve_structure(canvas_client, url, canvas, turn['proposal'])
+    assert approval.status_code == 200, approval.text
+    written = approval.json()['data']['canvas']['document']
+    assert {card['id']: card['config']['seconds'] for card in written['cards'] if card['type'] == 'model.video'} == {
+        'integral': 3, 'fractional': 8, 'restricted': 4,
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures('assistant_edit_model')
 @pytest.mark.parametrize('surface', ['free', 'scene', 'draft'])
 async def test_large_canvas_proposal_recovers_from_invalid_output(canvas_client, monkeypatch, surface):
     import asyncio
@@ -602,7 +682,16 @@ async def test_batch_merges_references_and_preserves_independent_groups(canvas_c
         calls += 1
         answer = {'role': 'assistant', 'content': json.dumps({'reply': '建议按镜头推进。', 'groups': groups})}
         if native:
-            history = json.loads(request.content)['messages']
+            body = json.loads(request.content)
+            schema = next(tool['function']['parameters'] for tool in body['tools']
+                          if tool['function']['name'] == 'preview_canvas_changes')
+            group_schema = schema['properties']['groups']['items']
+            assert set(group_schema['required']) == {'title', 'changes'}
+            changes = group_schema['properties']['changes']['items']['oneOf']
+            fields = next(item for item in changes if item['properties']['kind'].get('const') == 'edit_field')
+            assert set(fields['properties']['change']['required']) == {'card_id', 'target', 'text'}
+            assert any(item['properties']['kind'].get('const') == 'connect_cards' for item in changes)
+            history = body['messages']
             recent = history[max(i for i, message in enumerate(history) if message['role'] == 'user'):]
             completed = {message['tool_call_id'] for message in recent if message['role'] == 'tool'}
             if 'preview' in completed:
