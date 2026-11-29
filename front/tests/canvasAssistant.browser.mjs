@@ -120,17 +120,62 @@ const provider = createHttpServer(async (request, response) => {
   }
   const combined = turns.at(-1) === journey
   const reading = typeof turns.at(-1) === 'string' ? turns.at(-1).split('\n\n用户请求：\n').at(-1) : undefined
-  if (reading?.startsWith('流式回归')) {
+  const streamedRegression = reading?.startsWith('流式回归')
+  const lostReplyReceipt = /^(?:草稿)?完成回执丢失(?:自由|分镜)?$/.test(reading ?? '')
+  if (streamedRegression || lostReplyReceipt) {
+    const readId = 'stream-context'
+    if (tools?.some(tool => tool.function.name === 'read_canvas')) {
+      const result = messages.find(message => message.role === 'tool' && message.tool_call_id === readId)
+      if (!result) {
+        replyJson({
+          id: readId, object: 'chat.completion.chunk', created: 1, model,
+          choices: [{ index: 0, finish_reason: 'tool_calls', message: { role: 'assistant', tool_calls: [{
+            index: 0, id: readId, type: 'function', function: { name: 'read_canvas', arguments: '{}' },
+          }] } }],
+        })
+        return
+      }
+      assert.ok(Array.isArray(JSON.parse(result.content).cards), 'streamed reply receives the canvas read result')
+    }
+  }
+  if (lostReplyReceipt) {
+    replyJson({
+      id: 'receipt-reply', object: 'chat.completion', created: 1, model,
+      choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '答复 ' + reading } }],
+    })
+    return
+  }
+  if (streamedRegression) {
     assert.ok(stream)
-    response.writeHead(200, { 'Content-Type': 'text/event-stream' })
-    const chunk = content => response.write('data: ' + JSON.stringify({ id: 'live-reply', model, choices: [{
-      index: 0, delta: { role: 'assistant', content }, finish_reason: null,
-    }] }) + '\n\n')
     const proposal = reading.endsWith('提案')
-    chunk(proposal ? '预览正在整理\n\n  ```json\n{"reply":"校验完成","groups":[' : '## 已到达的首段\n\n')
+    const previewId = 'stream-preview'
+    if (proposal && messages.some(message => message.role === 'tool' && message.tool_call_id === previewId)) {
+      replyJson({
+        id: 'preview-reply', object: 'chat.completion.chunk', created: 1, model,
+        choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '校验完成' } }],
+      })
+      return
+    }
+    response.writeHead(200, { 'Content-Type': 'text/event-stream' })
+    const chunk = (delta, finish_reason = null) => response.write('data: ' + JSON.stringify({ id: 'live-reply', model, choices: [{
+      index: 0, delta, finish_reason,
+    }] }) + '\n\n')
+    if (proposal) {
+      assert.ok(tools.some(tool => tool.function.name === 'preview_canvas_changes'))
+      chunk({ role: 'assistant', tool_calls: [{
+        index: 0, id: previewId, type: 'function', function: { name: 'preview_canvas_changes', arguments: '{"groups":[' },
+      }] })
+    } else {
+      chunk({ role: 'assistant', content: '## 已到达的首段\n\n' })
+    }
     await new Promise(resolve => replyGates.set(reading, resolve))
-    chunk(proposal ? '{"title":"镜头","changes":[{"kind":"add_card","reference":"shot","card":{"kind":"add_text_card","text":"定稿镜头"}}]}]}\n  ```'
-      : layoutMarkdown)
+    if (proposal) {
+      chunk({ tool_calls: [{ index: 0, function: {
+        arguments: '{"title":"镜头","changes":[{"kind":"add_card","reference":"shot","card":{"kind":"add_text_card","text":"定稿镜头"}}]}]}',
+      } }] }, 'tool_calls')
+    } else {
+      chunk({ content: layoutMarkdown }, 'stop')
+    }
     response.end('data: [DONE]\n\n')
     return
   }
@@ -754,6 +799,8 @@ try {
       const stream = new AbortController()
       const next = await followTurn(receipt, AbortSignal.any([stream.signal, AbortSignal.timeout(20000)]))
       await next('turn.accepted')
+      const read = await next('tool.completed')
+      assert.equal(read.payload.tool, 'read_canvas')
       assert.match((await next('message.updated')).payload.text, /已到达的首段/)
       await first.waitFor()
       assert.equal(await panel.getByText('已接收本轮上下文', { exact: true }).count(), 0)
