@@ -28,7 +28,7 @@ from app.core.contracts.model_capabilities import ModelCapabilityProfile
 from app.models.llm import ModelCategoryKey
 from app.schemas.interaction import ChatToolCall, InteractionEvent
 from app.schemas.canvas_assistant import (CanvasAssistantApprovalSetting, CanvasAssistantExchange, CanvasAssistantHistory, CanvasAssistantMessage,
-                                          CanvasAssistantModelSelection, CanvasAssistantProgress, CanvasAssistantQuestion, CanvasAssistantQuestionAnswer,
+                                          CanvasAssistantModelSelection, CanvasAssistantProgress, CanvasAssistantSkillLoad, CanvasAssistantQuestion, CanvasAssistantQuestionAnswer,
                                           CanvasAssistantReadContext, CanvasAssistantSkillUse, CanvasAssistantEventPayload)
 from app.schemas.canvas_assistant_edit import CanvasAssistantProposal, CanvasAssistantProposalIssue
 from app.schemas.canvas_assistant_layout import CanvasAssistantLayout
@@ -60,7 +60,7 @@ from app.services.generation_canvas.assistant_media import (
     describe_assistant_media, resolve_assistant_media, retain_assistant_media,
 )
 from app.services.generation_canvas.assistant_skills import (
-    planning_request, requested_skills, skill_guidance, skill_tools, text_skill_context,
+    load_skill, planning_request, requested_skills, skill_guidance, skill_tools, text_skill_context,
 )
 from app.services.generation_canvas.approval_upgrade import APPROVAL_PROTOCOL_VERSION
 from app.services.generation_canvas.assistant_versioned_approval import (
@@ -244,6 +244,11 @@ class CanvasAssistant:
         exchange = CanvasAssistantExchange.model_validate(turn)
         exchange.tool_calls, exchange.error_code = await self._turn_tool_calls(turn.canvas_id, turn.request_id)
         exchange.tool_calls = close_unconfirmed_calls(exchange.tool_calls)
+        loads = await self.db.scalars(select(CanvasAssistantEvent.payload).where(
+            CanvasAssistantEvent.canvas_id == turn.canvas_id, CanvasAssistantEvent.source_id == turn.request_id,
+            CanvasAssistantEvent.kind.in_(('skill.completed', 'skill.failed')),
+        ).order_by(CanvasAssistantEvent.cursor))
+        exchange.skill_loads = [CanvasAssistantSkillLoad.model_validate(load) for load in loads]
         exchange.generation = await read_generation(self.db, turn.canvas_id, turn.request_id)
         if approval_mode == 'automatic' and not (exchange.instructions or exchange.canvas_references) and exchange.proposal and exchange.proposal.state == 'pending':
             canvas = await self.store.get(turn.canvas_id)
@@ -964,9 +969,14 @@ class CanvasAssistant:
                     else text_skill_context(request_text, planning=planning))
         if planning and supports_tools and not assigned:
             assigned = requested_skills('/script-planning')
+        skill_report = checkpoint.report_skill_load if checkpoint else None
+        skill_prompt = []
         for skill in assigned:
-            used_skills[skill.id] = skill.receipt()
-        professional = ''.join(f'\n[专业技能 {skill.id}]\n{skill.instructions()}\n' for skill in assigned)
+            body = await load_skill(skill, skill_report)
+            if body:
+                used_skills[skill.id] = skill.receipt()
+                skill_prompt.append(f'\n[专业技能 {skill.id}]\n{body}\n')
+        professional = ''.join(skill_prompt)
         if edit_draft and edit_draft.applied_cards:
             professional += ('按历史审批回执定位原卡，补充字段或连线用真实 ID。只有用户明确要求另建副本时，'
                              '使用批量 add_card 并指定 copy_of 原卡 ID，在审批摘要显式说明复制。')
@@ -1017,7 +1027,7 @@ class CanvasAssistant:
                 professional += ('需要委派时仅返回 JSON：{"delegations":[{"id":"名称","role":"角色标识",'
                                  '"task":"具体任务","card_ids":[],"depends_on":[]}]}。')
         if supports_tools:
-            tools.extend(skill_tools(used_skills, checkpoint.report_progress if checkpoint else None))
+            tools.extend(skill_tools(used_skills, skill_report))
             if delegation:
                 tools.append(delegation.tool())
             if checkpoint is not None:

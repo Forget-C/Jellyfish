@@ -55,6 +55,7 @@ export function canvasAssistantLifecycle(projectId: string): ChatTurnAdapter<Can
         }
         return next
       }
+      if (event.type === 'skill.completed' || event.type === 'skill.failed') return next
       const change = canvasPayload(event)
       if (!('reply' in change)) return next
       if (event.type === 'question.asked') {

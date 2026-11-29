@@ -224,6 +224,7 @@ export type { CanvasAssistantQueueItem } from './models/CanvasAssistantQueueItem
 export type { CanvasAssistantReadContext } from './models/CanvasAssistantReadContext';
 export type { CanvasAssistantReadOnlyPreview } from './models/CanvasAssistantReadOnlyPreview';
 export type { CanvasAssistantReviewResult } from './models/CanvasAssistantReviewResult';
+export type { CanvasAssistantSkillLoad } from './models/CanvasAssistantSkillLoad';
 export type { CanvasAssistantSkillUse } from './models/CanvasAssistantSkillUse';
 export type { CanvasAssistantSubtask } from './models/CanvasAssistantSubtask';
 export type { CanvasAutomaticCheckEstimate } from './models/CanvasAutomaticCheckEstimate';

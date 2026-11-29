@@ -16,7 +16,7 @@ from app.models.canvas_assistant import CanvasAssistantEvent, CanvasAssistantSes
 from app.schemas.canvas_assistant import CanvasAssistantExchange, CanvasAssistantProgress
 from app.schemas.interaction import ChatToolCall
 from app.services.chat.tool_calls import TOOL_EVENTS, advance_tool_call
-from app.services.generation_canvas.assistant_events import publish_events, publish_tool_event, tool_call_read
+from app.services.generation_canvas.assistant_events import publish_events, publish_skill_event, publish_tool_event, tool_call_read
 
 CHECKPOINT_LIMIT = 8 * 1024 * 1024
 CHECKPOINT_DATA_LIMIT = 32 * 1024 * 1024
@@ -146,6 +146,15 @@ class CanvasCheckpointer(CanvasGraphSnapshot):
                                                ChatToolCall.model_validate(call), live=live):
                 publish_tool_event(db, session, turn_id, transition)
                 await self._commit(db)
+
+    async def report_skill_load(self, load):
+        """Commit a skill load while this execution owns the canvas turn lease."""
+        async with self._lock, self._sessions() as db:
+            session = await db.get(CanvasAssistantSession, self._canvas_id, with_for_update=True, populate_existing=True)
+            if session is None or session.pending_token != self._token:
+                raise HTTPException(409, 'Canvas assistant reply lease expired')
+            publish_skill_event(db, session, session.pending_request['command']['request_id'], load)
+            await self._commit(db)
 
     async def report_progress(self, **changes):
         """Commit observed facts only while this execution owns the turn lease."""

@@ -31,6 +31,7 @@ try {
   let failureFrames = ''
   let savedFailure = []
   let savedCalls = {}
+  let activityFrames
   let releaseStream
   const blocked = new Promise(resolve => { releaseStream = resolve })
   let markBlocked
@@ -58,6 +59,12 @@ try {
     }
     if (url.pathname.endsWith('/events')) {
       assert.equal(url.pathname, '/api/v1/studio/chat/sessions/chat/chat/events')
+      if (activityFrames) {
+        const after = Number(url.searchParams.get('after'))
+        const body = activityFrames.filter(frame => frame.cursor > after).map(event =>
+          'id: ' + event.cursor + '\nevent: ' + event.type + '\ndata: ' + JSON.stringify(event) + '\n\n').join('')
+        return route.fulfill({contentType: 'text/event-stream', body: body || ': keep-alive\n\n'})
+      }
       if (exerciseResume) {
         const after = Number(url.searchParams.get('after'))
         resumePositions.push(after)
@@ -420,6 +427,34 @@ try {
   await videoTask.getByText('用时 12 秒',{exact:true}).waitFor()
   assert.equal(await videoTask.locator('header').getByText(/用时/).count(),0)
   assert.equal(await page.locator('.experiment-media-placeholder').count(),0)
+
+  activityFrames = []
+  active = true
+  activeId = 'activity-turn'
+  savedFailure = []
+  savedCalls = {[activeId]: [videoCall, {...videoCall, id:'video-other'}]}
+  const emit = (category, type, payload) => activityFrames.push({
+    session_id: existing.id, turn_id: activeId, cursor: ++cursor, category, type, payload,
+  })
+  await page.reload()
+  const parallelDetails = page.getByRole('button', {name:'正在调用 生成视频 · 另有 1 项执行中', exact:true})
+  await parallelDetails.press('Enter')
+  await page.getByText('video-wait', {exact:true}).waitFor()
+  await page.getByText('video-other', {exact:true}).waitFor()
+  emit('tool', 'tool.completed', {tool_call_id:'video-other', tool:'generate_video', state:'completed', duration_ms:900})
+  await activeDetails.waitFor()
+  assert.equal(await activeDetails.getAttribute('aria-expanded'), 'true')
+  assert.equal(await activeDetails.evaluate(node => node === document.activeElement), true)
+  emit('tool', 'tool.completed', {tool_call_id:'video-wait', tool:'generate_video', state:'completed', duration_ms:1500})
+  const nextPhase = page.getByRole('button', {name:'正在生成回复', exact:true})
+  await nextPhase.waitFor()
+  assert.equal(await nextPhase.getAttribute('aria-expanded'), 'true')
+  const finished = {...reply, id:'activity-reply', payload:{turn_id:activeId}}
+  emit('turn', 'turn.completed', {text:finished.content, message:finished})
+  const finishedDetails = page.getByRole('article').filter({hasText:finished.content}).getByRole('button', {name:'调用详情'})
+  await finishedDetails.waitFor()
+  assert.equal(await finishedDetails.getAttribute('aria-expanded'), 'true')
+  await page.getByText('video-other', {exact:true}).waitFor()
 
 } finally {
   await cleanup()

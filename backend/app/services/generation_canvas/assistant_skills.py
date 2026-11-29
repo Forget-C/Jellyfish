@@ -1,14 +1,18 @@
 """Product-owned creative guidance exposed through two narrowly scoped tools."""
 
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from functools import cache
 import json
 import re
 from pathlib import Path
+from time import monotonic
 
+from langchain.tools import ToolRuntime
+from langchain_core.messages import ToolMessage
 from langchain_core.tools import tool
 
-from app.schemas.canvas_assistant import CanvasAssistantSkillUse
+from app.schemas.canvas_assistant import CanvasAssistantSkillLoad, CanvasAssistantSkillUse
 
 SKILL_ROOT = Path(__file__).resolve().parents[2] / 'assistant_skills'
 
@@ -94,21 +98,38 @@ def text_skill_context(text: str, *, planning: bool) -> list[ProductSkill]:
             if (planning and skill_id == 'script-planning') or any(keyword in text for keyword in keywords)]
 
 
+async def load_skill(skill: ProductSkill | None, report=None) -> str | None:
+    """Read guidance and report a timed load, including unavailable skills."""
+    start, started_at = monotonic(), datetime.now(UTC)
+    identity = skill.receipt().model_dump() if skill else {'id': 'unknown-skill', 'name': '未知技能'}
+    state = 'failed'
+    try:
+        if skill is None:
+            return None
+        instructions = skill.instructions()
+        if instructions:
+            state = 'completed'
+        return instructions or None
+    finally:
+        if report:
+            await report(CanvasAssistantSkillLoad(**identity, state=state, started_at=started_at,
+                                                  duration_ms=round((monotonic() - start) * 1000)))
+
+
 def skill_tools(used: dict[str, CanvasAssistantSkillUse], report=None) -> list:
     """Expose product guidance and track successfully loaded versions for this reply."""
     catalog = skill_catalog()
 
     @tool
-    async def load_canvas_skill(skill_id: str) -> str:
+    async def load_canvas_skill(skill_id: str, runtime: ToolRuntime) -> str | ToolMessage:
         """Load the instructions for a professional skill from the listed canvas skill catalog."""
-        if skill_id not in catalog:
-            return 'Unknown canvas skill. Choose an identifier from the supplied catalog.'
-        skill = catalog[skill_id]
-        body = skill.instructions()
+        skill = catalog.get(skill_id)
+        body = await load_skill(skill, report)
+        if skill is None or body is None:
+            return ToolMessage(content='Unknown or unavailable canvas skill. Choose an identifier from the supplied catalog.',
+                               tool_call_id=runtime.tool_call_id, name='load_canvas_skill', status='error')
         receipt = skill.receipt()
         used[skill_id] = receipt
-        if report:
-            await report(skills=list(used.values()))
         return json.dumps({**receipt.model_dump(), 'instructions': body}, ensure_ascii=False)
 
     @tool

@@ -6,6 +6,7 @@ import type { ArtifactAnswer } from './ArtifactAnswer';
 import type { ArtifactQuestion } from './ArtifactQuestion';
 import type { CanvasAssistantExchange } from './CanvasAssistantExchange';
 import type { CanvasAssistantQueueItem } from './CanvasAssistantQueueItem';
+import type { CanvasAssistantSkillLoad } from './CanvasAssistantSkillLoad';
 import type { LabRecordedMessage } from './LabRecordedMessage';
 export type ChatSceneEvent = {
     session_id: string;
@@ -18,5 +19,5 @@ export type ChatSceneEvent = {
     group_ids?: (Array<string> | null);
     subject?: (string | null);
     category: 'scene';
-    detail: (CanvasAssistantExchange | CanvasAssistantQueueItem | ArtifactQuestion | ArtifactAnswer | LabRecordedMessage);
+    detail: (CanvasAssistantExchange | CanvasAssistantQueueItem | CanvasAssistantSkillLoad | ArtifactQuestion | ArtifactAnswer | LabRecordedMessage);
 };
