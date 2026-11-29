@@ -1,0 +1,56 @@
+"""Runtime accounting shared by assistants that declare an execution limit."""
+
+import asyncio
+from time import monotonic
+
+from langchain.agents.middleware import wrap_model_call
+from langchain_core.messages import SystemMessage
+
+
+class ExecutionBudget:
+    """Spend one elapsed budget across model calls and tool work."""
+
+    def __init__(self, limit_seconds: int, *, used_seconds: float = 0):
+        self.limit_seconds = limit_seconds
+        self.started = monotonic()
+        self.previously_used = used_seconds
+
+    @property
+    def used_seconds(self) -> float:
+        """Return the active time spent in this and earlier execution segments."""
+        return min(self.limit_seconds, self.previously_used + monotonic() - self.started)
+
+    @property
+    def remaining_seconds(self) -> float:
+        """Return the time left in this turn."""
+        return self.limit_seconds - self.used_seconds
+
+    def check(self):
+        """Stop additional work once the shared deadline expires."""
+        if self.remaining_seconds <= 0:
+            raise TimeoutError
+
+    def timeout(self):
+        """Bound an operation by the remaining turn time."""
+        return asyncio.timeout(self.remaining_seconds)
+
+    def model_middleware(self):
+        """Supply current accounting on every model decision, including resumed calls."""
+        @wrap_model_call
+        async def report_budget(request, handler):
+            self.check()
+            used = int(self.used_seconds)
+            budget = {'type': 'text', 'text': (
+                f'本轮执行预算：上限 {self.limit_seconds} 秒，已用 {used} 秒，'
+                f'剩余 {self.limit_seconds - used} 秒（约）。'
+            )}
+            original = request.system_message
+            if original and isinstance(original.content, str):
+                message = original.model_copy(update={'content': f"{original.content}\n\n{budget['text']}"})
+            else:
+                message = SystemMessage(content_blocks=[*(original.content_blocks if original else []), budget])
+            response = await handler(request.override(system_message=message))
+            self.check()
+            return response
+
+        return report_budget

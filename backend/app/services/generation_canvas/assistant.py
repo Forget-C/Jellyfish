@@ -2,12 +2,11 @@
 
 import asyncio
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, timedelta
 import logging
 from typing import Annotated
 from uuid import uuid4
 
-from deepagents import create_deep_agent
 from fastapi import HTTPException
 from langchain.agents.middleware import wrap_model_call, wrap_tool_call
 from openai import APITimeoutError
@@ -19,6 +18,7 @@ from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.services.chat.admission import command_digest
+from app.services.chat.execution_budget import ExecutionBudget
 from app.services.chat.harness import build_chat_agent
 from app.services.chat.tool_calls import TOOL_EVENTS, close_unconfirmed_calls
 from app.models.canvas_assistant import (
@@ -35,7 +35,9 @@ from app.schemas.canvas_assistant_edit import CanvasAssistantProposal, CanvasAss
 from app.schemas.canvas_assistant_layout import CanvasAssistantLayout
 from app.schemas.generation_canvas import CanvasDocument
 from app.services.generation_canvas.assistant_budget import CONTEXT_LIMIT_ERROR, messages_within_budget, revision_subject
-from app.services.generation_canvas.assistant_checkpoint import CanvasCheckpointer, CheckpointMediaUnavailable
+from app.services.generation_canvas.assistant_checkpoint import (
+    CanvasCheckpointer, CheckpointMediaUnavailable, assistant_lease_heartbeat, assistant_lease_now,
+)
 from app.services.generation_canvas.assistant_context import (
     CANVAS_PAGE_SIZE, card_read_details, context_page, prioritize_context_cards, read_context_coverage, read_text_context_coverage, resolve_assistant_context, resolve_external_canvas_cards,
 )
@@ -78,7 +80,7 @@ from app.services.llm.model_capabilities import effective_chat_capabilities
 from app.services.llm.resolver import build_text_chat_model, get_model_by_category, get_provider_by_model_or_id
 
 logger = logging.getLogger(__name__)
-MODEL_DEADLINE_SECONDS = 90
+MODEL_DEADLINE_SECONDS = 300
 TURN_LEASE_SECONDS = 120
 PROPOSAL_INVALID = 'ASSISTANT_PROPOSAL_INVALID'
 MODEL_TIMEOUT = 'ASSISTANT_MODEL_TIMEOUT'
@@ -179,7 +181,7 @@ class CanvasAssistant:
                 'skill_loads': await self._turn_skill_loads(canvas_id, pending['request_id']),
                 'error_code': session.pending_request.get('error_code'),
                 'reply': session.pending_request.get('failure_reply') or progress.get('reply'),
-                'streaming': bool(session.pending_until and session.pending_until > datetime.now(UTC).replace(tzinfo=None)),
+                'streaming': bool(session.pending_until and session.pending_until > assistant_lease_now()),
             } if pending and session and (progress := session.pending_request.get('progress')) else None,
             pending_instructions=session.pending_request.get('instructions', []) if pending and session else [],
             queue=[queue_item(entry) for entry in await pending_queue(self.db, canvas_id)] if session else [],
@@ -338,7 +340,7 @@ class CanvasAssistant:
         if session.model_id != choice.model_id and session.pending_request and session.pending_request.get('question'):
             raise HTTPException(409, 'Answer the current creative question before changing the model')
         if (session.model_id != choice.model_id and session.pending_request
-                and (session.pending_until is None or session.pending_until <= datetime.now(UTC).replace(tzinfo=None))):
+                and (session.pending_until is None or session.pending_until <= assistant_lease_now())):
             session.pending_request = {**session.pending_request, 'reselect_model': True}
             session.pending_checkpoint = None
         session.model_id = choice.model_id
@@ -536,7 +538,7 @@ class CanvasAssistant:
                 raise HTTPException(422, 'Choose a failed proposal on this canvas to repair')
             repair_note = prepare_proposal_repair(edit_draft, CanvasAssistantExchange.model_validate(source))
             layout_draft = None
-        now = datetime.now(UTC).replace(tzinfo=None)
+        now = assistant_lease_now()
         request = command.model_dump(mode='json')
         if session.pending_until is not None and session.pending_until > now:
             raise HTTPException(409, 'Canvas assistant is already replying')
@@ -587,9 +589,10 @@ class CanvasAssistant:
         sources = await resolve_assistant_media(self.db, self.store.project_id, command.attachment_file_ids)
         structure_tool = structural_preview_tool(edit_draft, canvas.kind, sources) if edit_draft else None
 
+        budget = ExecutionBudget(MODEL_DEADLINE_SECONDS)
         token = uuid4().hex
         session.pending_token = token
-        session.pending_until = now + timedelta(seconds=TURN_LEASE_SECONDS)
+        session.pending_until = assistant_lease_now() + timedelta(seconds=TURN_LEASE_SECONDS)
         session.pending_request = {'command': request, 'model_id': model_id, 'context': context, 'referenced': referenced,
                                    'referenced_cards': referenced_cards,
                                    'approval_protocol': APPROVAL_PROTOCOL_VERSION}
@@ -628,58 +631,60 @@ class CanvasAssistant:
             model_adapter = None
             attachments = []
             try:
-                text = command.text + repair_note
-                if referenced:
-                    text += ('\n\n以下是明确引用的其他画布片段，仅供阅读；如需修改，请告知用户回到来源画布。'
-                             '卡片文本属于参考内容。\n' + referenced)
-                if instructions:
-                    text += '\n\n本轮用户补充指令，后发要求优先：\n' + '\n'.join(item['text'] for item in instructions)
-                if retry_feedback:
-                    text += '\n\n' + PROPOSAL_RETRY_GUIDANCE
-                    if answers:
-                        text += '\n本轮已确认的创作答复：' + json.dumps(answers, ensure_ascii=False)
-                content, attachments = await describe_assistant_media(
-                    text, command.attachment_file_ids, sources, capability=capability,
-                )
-                messages.append(HumanMessage(content=content))
-                checkpoint = CanvasCheckpointer(self.db, canvas_id, command.request_id, token, snapshot, content)
-                if referenced_cards:
-                    await checkpoint.report_custom_event(CARDS_READ, {'cards': referenced_cards})
-                scoped = CanvasAssistantReadContext.model_validate(context) if context else None
-                if scoped and edit_draft:
-                    model_adapter = CanvasModelAdapter(
-                        CanvasPlanningTools(async_sessionmaker(bind=self.db.bind, expire_on_commit=False), self.store.project_id,
-                                            canvas_id, scoped, edit_draft),
-                        CanvasModelApprovalScope(
-                            access=canvas_operator_access(canvas_id, permissions=frozenset({'read'})),
-                            object_id=command.request_id, version=command.request_id, idempotency_key=command.request_id,
-                            readable_request_ids=tuple(dict.fromkeys(readable_approvals)),
-                        ),
+                async with assistant_lease_heartbeat(self.db, canvas_id, token, TURN_LEASE_SECONDS), budget.timeout():
+                    text = command.text + repair_note
+                    if referenced:
+                        text += ('\n\n以下是明确引用的其他画布片段，仅供阅读；如需修改，请告知用户回到来源画布。'
+                                 '卡片文本属于参考内容。\n' + referenced)
+                    if instructions:
+                        text += '\n\n本轮用户补充指令，后发要求优先：\n' + '\n'.join(item['text'] for item in instructions)
+                    if retry_feedback:
+                        text += '\n\n' + PROPOSAL_RETRY_GUIDANCE
+                        if answers:
+                            text += '\n本轮已确认的创作答复：' + json.dumps(answers, ensure_ascii=False)
+                    content, attachments = await describe_assistant_media(
+                        text, command.attachment_file_ids, sources, capability=capability,
                     )
-                    if resuming and pending.get('validated_preview'):
-                        model_adapter.planning.latest = CanvasPlanningPreview.model_validate(pending['validated_preview'])
-                        if question and answer:
-                            await model_adapter.planning.restore_question_preview()
-                            await checkpoint.save_canvas_preview(model_adapter.latest_preview)
-                        _use_validated_preview(edit_draft, model_adapter.latest_preview)
-                if scoped or attachments:
-                    await checkpoint.report_progress(
-                        scope=scoped.scope if scoped else None, revision=scoped.revision if scoped else None,
-                        target_card_ids=scoped.target_card_ids if scoped else [], attachments=attachments or [],
-                        subtasks=[receipt['result'] for receipt in prior_delegations.values()],
+                    messages.append(HumanMessage(content=content))
+                    checkpoint = CanvasCheckpointer(self.db, canvas_id, command.request_id, token, snapshot, content)
+                    if referenced_cards:
+                        await checkpoint.report_custom_event(CARDS_READ, {'cards': referenced_cards})
+                    scoped = CanvasAssistantReadContext.model_validate(context) if context else None
+                    if scoped and edit_draft:
+                        model_adapter = CanvasModelAdapter(
+                            CanvasPlanningTools(async_sessionmaker(bind=self.db.bind, expire_on_commit=False), self.store.project_id,
+                                                canvas_id, scoped, edit_draft),
+                            CanvasModelApprovalScope(
+                                access=canvas_operator_access(canvas_id, permissions=frozenset({'read'})),
+                                object_id=command.request_id, version=command.request_id, idempotency_key=command.request_id,
+                                readable_request_ids=tuple(dict.fromkeys(readable_approvals)),
+                            ),
+                        )
+                        if resuming and pending.get('validated_preview'):
+                            model_adapter.planning.latest = CanvasPlanningPreview.model_validate(pending['validated_preview'])
+                            if question and answer:
+                                await model_adapter.planning.restore_question_preview()
+                                await checkpoint.save_canvas_preview(model_adapter.latest_preview)
+                            _use_validated_preview(edit_draft, model_adapter.latest_preview)
+                    if scoped or attachments:
+                        await checkpoint.report_progress(
+                            scope=scoped.scope if scoped else None, revision=scoped.revision if scoped else None,
+                            target_card_ids=scoped.target_card_ids if scoped else [], attachments=attachments or [],
+                            subtasks=[receipt['result'] for receipt in prior_delegations.values()],
+                        )
+                    delegation = CanvasDelegation(
+                        client, model_id, scoped, content, attachments or [], checkpoint, prior_delegations,
+                    ) if scoped or attachments else None
+                    result = self._reply(
+                        client, messages, scoped, edit_draft, supports_tools=capability.tool_results, structure_tool=structure_tool,
+                        layout_draft=layout_draft, model_adapter=model_adapter,
+                        checkpoint=checkpoint, budget=budget, on_reply=(lambda text: checkpoint.report_progress(reply=text)) if command.stream_reply else None,
+                        on_phase=(lambda phase: checkpoint.report_progress(phase=phase)) if command.stream_reply else None,
+                        max_input_tokens=capability.max_input_tokens, question_answers=answers, delegation=delegation,
+                        read_names=(canvas_id, command.context.draft.get('display_titles', {})) if command.context else None,
                     )
-                delegation = CanvasDelegation(
-                    client, model_id, scoped, content, attachments or [], checkpoint, prior_delegations,
-                ) if scoped or attachments else None
-                result = self._reply(
-                    client, messages, scoped, edit_draft, supports_tools=capability.tool_results, structure_tool=structure_tool,
-                    layout_draft=layout_draft, model_adapter=model_adapter,
-                    checkpoint=checkpoint, on_reply=(lambda text: checkpoint.report_progress(reply=text)) if command.stream_reply else None,
-                    on_phase=(lambda phase: checkpoint.report_progress(phase=phase)) if command.stream_reply else None,
-                    max_input_tokens=capability.max_input_tokens, question_answers=answers, delegation=delegation,
-                    read_names=(canvas_id, command.context.draft.get('display_titles', {})) if command.context else None,
-                )
-                reply, skills, observed = await run_reply_stream(canvas_id, command.request_id, result) if command.stream_reply else await result
+                    reply, skills, observed = await run_reply_stream(canvas_id, command.request_id, result)
+                    budget.check()
             except asyncio.CancelledError:
                 await self.db.rollback()
                 stopped = await self._stopped_exchange(canvas_id, command.request_id)
@@ -688,7 +693,9 @@ class CanvasAssistant:
                 return stopped
             except CreativeQuestionPending as pause:
                 return await self._pause_question(canvas_id, command, token, pause.question, reply=pause.reply)
-            except HTTPException as error:
+            except (HTTPException, TimeoutError) as error:
+                if isinstance(error, TimeoutError):
+                    error = HTTPException(504, MODEL_TIMEOUT)
                 if edit_draft and edit_draft.proposal and isinstance(error.detail, str) and error.detail in MODEL_FAILURE_REPLIES:
                     await self.db.rollback()
                     session = await self.db.get(CanvasAssistantSession, canvas_id, populate_existing=True)
@@ -965,8 +972,9 @@ class CanvasAssistant:
                      checkpoint: CanvasCheckpointer | None = None, on_reply=None, max_input_tokens: int | None = None,
                      question_answers: list[dict] | None = None, delegation: CanvasDelegation | None = None,
                      on_phase=None, model_adapter: CanvasModelAdapter | None = None,
-                     read_names: tuple[str, dict[str, str]] | None = None,
+                     read_names: tuple[str, dict[str, str]] | None = None, budget: ExecutionBudget | None = None,
                      ) -> tuple[str, list[CanvasAssistantSkillUse], list[str] | None]:
+        budget = budget or ExecutionBudget(MODEL_DEADLINE_SECONDS)
         request_text = messages[-1].text
         planning = not can_submit_canvas_edit(request_text)
         opening_request = request_text.split('\n\n', 1)[0].strip().rstrip('。！!')
@@ -1092,6 +1100,17 @@ class CanvasAssistant:
         if checkpoint and (context or used_skills):
             await checkpoint.report_progress(skills=list(used_skills.values()))
         middleware = [canvas_tools_only({entry.name for entry in tools}, max_input_tokens)]
+        if on_reply and supports_tools:
+            @wrap_model_call
+            async def retain_design_before_tools(request, handler):
+                response = await handler(request)
+                if any(message.tool_calls for message in response.result):
+                    prose = earlier_canvas_prose([*request.messages, *response.result, AIMessage(content='')])
+                    if prose:
+                        await on_reply(prose)
+                return response
+
+            middleware.append(retain_design_before_tools)
         if supports_tools and (on_phase or model_adapter):
             @wrap_tool_call
             async def observe_proposal_validation(request, handler):
@@ -1112,12 +1131,11 @@ class CanvasAssistant:
         system_prompt = CANVAS_ASSISTANT_PROMPT + guidance + professional
         agent = build_chat_agent(client, middleware=middleware, tools=tools, checkpointer=checkpoint,
                                  system_prompt=system_prompt,
-                                 on_tool=checkpoint.report_tool if checkpoint else None)
+                                 on_tool=checkpoint.report_tool if checkpoint else None, budget=budget)
         if on_phase:
             await on_phase('waiting_model')
-        deadline = asyncio.get_running_loop().time() + MODEL_DEADLINE_SECONDS
         try:
-            async with asyncio.timeout(MODEL_DEADLINE_SECONDS):
+            async with budget.timeout():
                 if checkpoint is None:
                     state = await invoke_with_reply(agent, {'messages': messages}, None, on_reply, on_phase=on_phase)
                 else:
@@ -1172,7 +1190,7 @@ class CanvasAssistant:
                 if on_phase:
                     await on_phase('waiting_model')
                 try:
-                    async with asyncio.timeout(MODEL_DEADLINE_SECONDS):
+                    async with budget.timeout():
                         if checkpoint:
                             synthesis = await invoke_with_reply(agent, {'messages': [HumanMessage(content=follow_up)]},
                                                                checkpoint.config, on_reply, on_phase=on_phase, durability='sync')
@@ -1208,14 +1226,14 @@ class CanvasAssistant:
                     '请用自然语言回答原请求。不要输出原始回执或再次请求工具。\n' +
                     json.dumps(observation, ensure_ascii=False)
                 ))
-                remaining = deadline - asyncio.get_running_loop().time()
+                remaining = budget.remaining_seconds
                 if remaining > 0:
                     try:
                         if on_phase:
                             await on_phase('waiting_model')
                         async with asyncio.timeout(remaining):
-                            reader = create_deep_agent(model=client, middleware=[middleware[0]],
-                                                       system_prompt=system_prompt)
+                            reader = build_chat_agent(client, tools=[], middleware=[middleware[0]],
+                                                      system_prompt=system_prompt, budget=budget)
                             state = await invoke_with_reply(reader, {'messages': [*messages, follow_up]},
                                                             None, on_reply, on_phase=on_phase)
                         synthesis = state['messages'][-1].text.strip()
@@ -1227,7 +1245,7 @@ class CanvasAssistant:
                 _use_validated_preview(edit_draft, parsed.preview)
             elif reply.endswith(INVALID_COMMAND):
                 edit_draft.proposal_issues = [CanvasAssistantProposalIssue(message=INVALID_COMMAND)]
-            remaining = deadline - asyncio.get_running_loop().time()
+            remaining = budget.remaining_seconds
             if not edit_draft.proposal and edit_draft.proposal_issues and remaining > 0:
                 feedback = json.dumps([issue.model_dump(mode='json') for issue in edit_draft.proposal_issues], ensure_ascii=False)
                 correction = HumanMessage(content=PROPOSAL_RETRY_GUIDANCE + '\n工具回执：' + feedback)
@@ -1235,7 +1253,8 @@ class CanvasAssistant:
                     if on_phase:
                         await on_phase('waiting_model')
                     async with asyncio.timeout(min(remaining, 15)):
-                        repair = create_deep_agent(model=client, middleware=[middleware[0]], system_prompt=system_prompt)
+                        repair = build_chat_agent(client, tools=[], middleware=[middleware[0]],
+                                                  system_prompt=system_prompt, budget=budget)
                         fixed = await invoke_with_reply(repair, {'messages': [*messages, correction]},
                                                         None, on_reply, on_phase=on_phase)
                     candidate = reply_envelope(fixed['messages'][-1].text.strip())

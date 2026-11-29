@@ -7,9 +7,10 @@ from langchain.agents.middleware import wrap_tool_call
 from langgraph.errors import GraphInterrupt
 
 
-def build_chat_agent(model, *, tools, middleware, system_prompt, checkpointer=None, on_tool=None, tool_control_flow=()):
+def build_chat_agent(model, *, tools, middleware, system_prompt, checkpointer=None, on_tool=None, tool_control_flow=(), budget=None):
     """Report actual tool executions while leaving authorization to the scene."""
-    layers = list(middleware)
+    layers = [budget.model_middleware()] if budget else []
+    layers.extend(middleware)
     if on_tool is not None:
         @wrap_tool_call
         async def observe_tool(request, handler):
