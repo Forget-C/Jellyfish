@@ -11,6 +11,7 @@ export type CanvasAssistantQuestion = {
     id: string;
     text: string;
     options: Array<string>;
+    continuation?: ('same_turn' | 'new_turn' | null);
     preview?: (CanvasAssistantReadOnlyPreview | null);
     proposal_issues?: (Array<CanvasAssistantProposalIssue> | null);
 };

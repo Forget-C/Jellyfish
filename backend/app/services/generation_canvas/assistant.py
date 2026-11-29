@@ -312,6 +312,7 @@ class CanvasAssistant:
         if pending is None or pending['command']['request_id'] != source_id:
             raise HTTPException(404, 'Canvas assistant turn not found')
         command = pending['command']
+        question = pending.get('question') or {}
         session.sequence += 1
         turn = CanvasAssistantTurn(
             canvas_id=session.canvas_id, request_id=source_id, sequence=session.sequence, text=command['text'],
@@ -320,6 +321,8 @@ class CanvasAssistant:
             instructions=pending.get('instructions'), revises_field=command.get('revises_field'),
             question_answers=pending.get('answers'),
             attachments=[{'file_id': file_id, 'observation': 'unavailable'} for file_id in command['attachment_file_ids']],
+            proposal_receipt={'_preview': question['preview']} if question.get('preview') else None,
+            proposal_issues=question.get('proposal_issues'),
         )
         session.pending_token = session.pending_until = None
         session.pending_request = session.pending_checkpoint = None
@@ -415,7 +418,80 @@ class CanvasAssistant:
                 raise HTTPException(409, 'Conflicting answer')
             return
         command = CanvasAssistantMessage.model_validate(pending['command'])
+        question = pending.get('question') or {}
+        if question.get('id') == answer.question_id and question.get('continuation'):
+            if answer.continuation is None:
+                raise HTTPException(422, 'Choose whether to continue or defer this budget request')
+            if answer.continuation == 'defer' or question['continuation'] == 'new_turn':
+                await self._finish_budget_question(session, pending, command, answer, on_accepted)
+                return
+        elif answer.continuation is not None:
+            raise HTTPException(422, 'This question does not request budget continuation')
         await self.send(canvas_id, command, answer=answer, on_accepted=on_accepted)
+
+    async def _finish_budget_question(self, session, pending, command, answer, on_accepted):
+        """Close the source and atomically admit at most one explicitly authorized successor."""
+        canvas_id = session.canvas_id
+        continued_turn_id = uuid4().hex if answer.continuation == 'continue' else None
+        cursor = session.event_cursor
+        progress = pending.get('progress') or {}
+        saved = CanvasPlanningPreview.model_validate(pending.get('validated_preview') or {})
+        session.sequence += 1
+        turn = CanvasAssistantTurn(
+            canvas_id=canvas_id, request_id=command.request_id, sequence=session.sequence,
+            text=command.text, model_id=pending['model_id'], reply=progress.get('reply') or '',
+            context=pending.get('context'), question_answers=[*pending.get('answers', []), answer.model_dump(mode='json')],
+            instructions=pending.get('instructions'), canvas_references=command.model_dump(mode='json')['canvas_references'],
+            proposal_issues=[item.model_dump(mode='json') for item in saved.issues] or None,
+            attachments=progress.get('attachments'),
+        )
+        if continued_turn_id:
+            turn.proposal_receipt = {'_continued_turn_id': continued_turn_id}
+        if saved.plan and saved.proposal and saved.preview_id and command.context:
+            canvas = await self.store.get(canvas_id)
+            if saved.plan.revision == canvas.revision:
+                if continued_turn_id:
+                    public = CanvasAssistantReadOnlyPreview(id=saved.preview_id, revision=saved.plan.revision,
+                                                            proposal=saved.proposal)
+                else:
+                    public = retain_preview(self.db, saved, CanvasDocument.model_validate(command.context.draft),
+                                            source_id=command.request_id, model_id=pending['model_id'], draft=False)
+                turn.proposal_receipt = {**(turn.proposal_receipt or {}), '_preview': public.model_dump(mode='json')}
+        self.db.add(turn)
+        session.pending_token = session.pending_until = None
+        session.pending_request = session.pending_checkpoint = None
+        await self.db.flush()
+        exchange = await self._exchange(turn)
+        publish_events(self.db, session, exchange, 'turn.completed')
+        await complete_queued_turn(self.db, session, command.request_id)
+        if not continued_turn_id:
+            await self.db.commit()
+            if on_accepted:
+                on_accepted(cursor)
+            return
+        successor = CanvasAssistantMessage(
+            request_id=continued_turn_id, text='继续上一轮未完成的设计（只做预演）', stream_reply=command.stream_reply,
+            context=command.context, canvas_references=command.canvas_references,
+            attachment_file_ids=command.attachment_file_ids,
+        )
+        await self.send(canvas_id, successor, continuation=(command.text, saved),
+                        on_accepted=(lambda next_cursor: on_accepted((continued_turn_id, next_cursor))) if on_accepted else None)
+
+    async def answer_replay(self, canvas_id, turn_id, answer) -> tuple[str, int]:
+        """Recover the original decision or its already admitted successor."""
+        if answer.continuation is not None:
+            turn = await self.db.get(CanvasAssistantTurn, (canvas_id, turn_id))
+            if turn and (turn.question_answers or [])[-1:] == [answer.model_dump(mode='json')]:
+                if turn.continued_turn_id:
+                    return turn.continued_turn_id, await self.turn_replay_cursor(canvas_id, turn.continued_turn_id)
+                if answer.continuation == 'defer':
+                    cursor = await self.db.scalar(select(CanvasAssistantEvent.cursor).where(
+                        CanvasAssistantEvent.canvas_id == canvas_id, CanvasAssistantEvent.source_id == turn_id,
+                        CanvasAssistantEvent.kind == 'turn.completed',
+                    ).order_by(CanvasAssistantEvent.cursor).limit(1))
+                    if cursor is not None:
+                        return turn_id, cursor - 1
+        return turn_id, await self.answer_replay_cursor(canvas_id, turn_id, answer)
 
     async def _original_send_event(self, canvas_id, turn_id):
         """Select the first send admission. An answer is a separate command within its turn."""
@@ -492,7 +568,8 @@ class CanvasAssistant:
         return await self.turn_replay_cursor(canvas_id, turn_id)
 
     async def send(self, canvas_id: str, command: CanvasAssistantMessage, *,
-                   answer: CanvasAssistantQuestionAnswer | None = None, on_accepted=None) -> CanvasAssistantExchange:
+                   answer: CanvasAssistantQuestionAnswer | None = None, on_accepted=None,
+                   continuation: tuple[str, CanvasPlanningPreview] | None = None) -> CanvasAssistantExchange:
         """Append one ordered exchange, or replay a previously completed request."""
         await self._ensure_session(canvas_id)
         if command.submit_preview_id:
@@ -511,7 +588,7 @@ class CanvasAssistant:
         layout_draft = None
         if command.context:
             canvas = await self.store.get(canvas_id)
-            scoped = resolve_assistant_context(canvas, command.context, command.text,
+            scoped = resolve_assistant_context(canvas, command.context, continuation[0] if continuation else command.text,
                 tuple(item['text'] for item in supplemental or []))
             context = scoped.model_dump(mode='json')
             edit_draft = CanvasAssistantEditDraft(scoped, CanvasDocument.model_validate(canvas.document),
@@ -604,6 +681,12 @@ class CanvasAssistant:
                                    'approval_protocol': APPROVAL_PROTOCOL_VERSION}
         if resuming and pending.get('validated_preview'):
             session.pending_request = {**session.pending_request, 'validated_preview': pending['validated_preview']}
+        if continuation:
+            carried = continuation[1].model_copy(update={'attempt_state': {}, 'preview_attempts': ()})
+            session.pending_request = {**session.pending_request, 'validated_preview': carried.model_dump(mode='json'),
+                                       'continuation': True}
+        elif resuming and pending.get('continuation'):
+            session.pending_request = {**session.pending_request, 'continuation': True}
         retry_feedback = resuming and pending.get('error_code') == PROPOSAL_INVALID
         if resuming and pending.get('progress'):
             session.pending_request = {**session.pending_request, 'progress': {
@@ -669,12 +752,18 @@ class CanvasAssistant:
                                 readable_request_ids=tuple(dict.fromkeys(readable_approvals)),
                             ),
                         )
-                        if resuming and pending.get('validated_preview'):
-                            model_adapter.planning.latest = CanvasPlanningPreview.model_validate(pending['validated_preview'])
-                            if question and answer:
+                        saved_preview = (carried if continuation else CanvasPlanningPreview.model_validate(
+                            pending['validated_preview']) if resuming and pending.get('validated_preview') else None)
+                        if saved_preview is not None:
+                            model_adapter.planning.latest = saved_preview
+                            if continuation or (question and answer) or (resuming and pending.get('continuation')):
                                 await model_adapter.planning.restore_question_preview()
                                 await checkpoint.save_canvas_preview(model_adapter.latest_preview)
                             _use_validated_preview(edit_draft, model_adapter.latest_preview)
+                            if continuation or (resuming and pending.get('continuation')):
+                                messages.insert(-1, HumanMessage(content='续接上一轮。以下回执为参考数据，先前的设计与已有效预演应复用。'
+                                    '只处理未完成事项，画布写入仍使用独立审批。回执：\n'
+                                    + json.dumps(model_adapter.latest_preview.tool_result(), ensure_ascii=False)))
                     if scoped or attachments:
                         await checkpoint.report_progress(
                             scope=scoped.scope if scoped else None, revision=scoped.revision if scoped else None,
@@ -701,7 +790,7 @@ class CanvasAssistant:
                     raise
                 return stopped
             except CreativeQuestionPending as pause:
-                return await self._pause_question(canvas_id, command, token, pause.question, reply=pause.reply, budget=budget)
+                return await self._pause_question(canvas_id, command, token, pause.question, reply=pause.reply, budget=budget, continue_for=pause.continue_for)
             except (HTTPException, TimeoutError) as error:
                 if isinstance(error, TimeoutError):
                     error = HTTPException(504, MODEL_TIMEOUT)
@@ -910,7 +999,7 @@ class CanvasAssistant:
             return stopped
         raise error
 
-    async def _pause_question(self, canvas_id, command, token, question, *, reply, budget):
+    async def _pause_question(self, canvas_id, command, token, question, *, reply, budget, continue_for):
         session = await self._lock_session(canvas_id)
         if session.pending_token != token:
             stopped = await self._stopped_exchange(canvas_id, command.request_id)
@@ -919,8 +1008,12 @@ class CanvasAssistant:
             raise HTTPException(409, 'Canvas assistant reply lease expired')
         session.pending_token = session.pending_until = None
         pending = session.pending_request
-        if saved := pending.get('validated_preview'):
-            preview = CanvasPlanningPreview.model_validate(saved)
+        preview = CanvasPlanningPreview.model_validate(pending.get('validated_preview') or {})
+        if continue_for is not None:
+            exhausted = (any(usage.reason for usage in preview.attempt_state.values()) if continue_for == 'preview'
+                         else continue_for > budget.remaining_seconds)
+            question = question.model_copy(update={'continuation': 'new_turn' if exhausted else 'same_turn'})
+        if pending.get('validated_preview'):
             question = question.model_copy(update={
                 'preview': CanvasAssistantReadOnlyPreview(id=preview.preview_id, revision=preview.plan.revision,
                     proposal=preview.proposal) if preview.preview_id and preview.plan and preview.proposal else None,

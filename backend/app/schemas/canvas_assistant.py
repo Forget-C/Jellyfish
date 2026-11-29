@@ -129,6 +129,7 @@ class CanvasAssistantQuestion(BaseModel):
     id: str
     text: str
     options: list[str]
+    continuation: Literal['same_turn', 'new_turn'] | None = Field(default=None, exclude_if=lambda value: value is None)
     preview: CanvasAssistantReadOnlyPreview | None = Field(default=None, exclude_if=lambda value: value is None)
     proposal_issues: list[CanvasAssistantProposalIssue] | None = Field(default=None, exclude_if=lambda value: value is None)
 
@@ -139,6 +140,7 @@ class CanvasAssistantQuestionAnswer(BaseModel):
     model_config = ConfigDict(extra='forbid')
     question_id: Annotated[str, StringConstraints(min_length=1, max_length=128)]
     answer: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+    continuation: Literal['continue', 'defer'] | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class CanvasAssistantInstruction(BaseModel):
@@ -221,6 +223,7 @@ class CanvasAssistantExchange(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     request_id: str
+    continued_turn_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     text: str
     context: CanvasAssistantReadContext | None = None
     attachments: list[CanvasAssistantAttachment] | None = None

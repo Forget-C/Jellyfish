@@ -8,4 +8,5 @@
 export type CanvasAssistantQuestionAnswer = {
     question_id: string;
     answer: string;
+    continuation?: ('continue' | 'defer' | null);
 };

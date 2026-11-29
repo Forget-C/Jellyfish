@@ -125,6 +125,28 @@ const provider = createHttpServer(async (request, response) => {
   }
   const combined = turns.at(-1) === journey
   const reading = typeof turns.at(-1) === 'string' ? turns.at(-1).split('\n\n用户请求：\n').at(-1) : undefined
+  if (reading === '准备预算续接' || reading === '继续上一轮未完成的设计（只做预演）') {
+    const successor = reading !== '准备预算续接'
+    const readId = successor ? 'continuation-read' : 'budget-source-read'
+    const needsRead = tools?.some(tool => tool.function.name === 'read_canvas') &&
+      !messages.some(message => message.tool_call_id === readId)
+    let message
+    if (needsRead) {
+      message = { role: 'assistant', tool_calls: [{ index: 0, id: readId, type: 'function',
+        function: { name: 'read_canvas', arguments: '{}' } }] }
+    } else if (successor) {
+      assert.ok(messages.some(({ content }) => typeof content === 'string' && content.includes('已有的缓慢推镜设计。')))
+      message = { role: 'assistant', content: '已在新轮次接续设计。' }
+    } else {
+      message = { role: 'assistant', content: '已有的缓慢推镜设计。', tool_calls: [{
+        index: 0, id: 'budget-consent', type: 'function', function: { name: 'ask_canvas_question',
+          arguments: JSON.stringify({ question: '要继续完成这份设计吗？', continue_for: 300 }) },
+      }] }
+    }
+    replyJson({ id: 'budget-consent-reply', object: 'chat.completion.chunk', created: 1, model,
+      choices: [{ index: 0, finish_reason: message.tool_calls ? 'tool_calls' : 'stop', message }] })
+    return
+  }
   const streamedRegression = reading?.startsWith('流式回归')
   const lostReplyReceipt = /^(?:草稿)?完成回执丢失(?:自由|分镜)?$/.test(reading ?? '')
   if (streamedRegression || lostReplyReceipt) {
@@ -730,6 +752,35 @@ try {
     const saved = (await readCanvasChat(canvas.id)).turns.find(turn => turn.request_id === body.request_id)
     assert.deepEqual(saved.tool_calls, recovered)
     console.log('Verified consecutive and parallel calls, active recovery, and open historical details.')
+  } else if (process.env.CANVAS_ASSISTANT_CONTINUATION_ONLY) {
+    for (const [canvas, continueWork] of [[free, true], [scene, false]]) {
+      const modelUrl = canvas.project_id ? storyboardCanvasApi(canvasApi, canvas.id, '/assistant/model', canvas.project_id)
+        : canvasApi + '/' + canvas.id + '/assistant/model'
+      const model = await fetch(modelUrl, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model_id: 'browser-tool-model' }),
+      })
+      assert.ok(model.ok, await model.clone().text())
+      await page.goto(base + (canvas.project_id ? storyboardCanvasPath(canvas) : '/canvases/' + canvas.id))
+      await open()
+      await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill('准备预算续接')
+      await panel.getByRole('button', { name: '发送消息' }).click()
+      const question = panel.getByRole('form', { name: '创作问题' })
+      await question.getByText('要继续完成这份设计吗？').waitFor()
+      await panel.getByText('已有的缓慢推镜设计。', { exact: true }).waitFor()
+      await page.reload()
+      await open()
+      const button = question.getByRole('button', { name: continueWork ? '开启新轮次继续' : '暂缓', exact: true })
+      const receipt = page.waitForResponse(response => response.url().endsWith('/answer') && response.status() === 202)
+      await button.click()
+      const admitted = (await (await receipt).json()).data
+      const oldId = new URL((await receipt).url()).pathname.split('/').at(-2)
+      assert.equal(admitted.turn_id !== oldId, continueWork)
+      await question.waitFor({ state: 'hidden' })
+      await panel.getByText('已有的缓慢推镜设计。', { exact: true }).waitFor()
+      if (continueWork) await panel.getByText('已在新轮次接续设计。', { exact: true }).waitFor()
+      else assert.equal(await panel.getByText('继续上一轮未完成的设计（只做预演）', { exact: true }).count(), 0)
+    }
+    console.log('Verified explicit budget continuation and deferral across both canvas kinds.')
   } else if (process.env.CANVAS_ASSISTANT_PARAMETER_ONLY) {
     for (const [canvas, choice] of [[free, parameterChoices[0]], [scene, parameterChoices[1]]]) {
       const path = base + (canvas.project_id ? storyboardCanvasPath(canvas) : '/canvases/' + canvas.id)

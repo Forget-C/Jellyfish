@@ -115,8 +115,9 @@ export function bindChatSession(kind: BoundSend['kind'], sessionId: string) {
     send(command: Omit<BoundSend, 'kind' | 'sessionId'>) {
       return receiveTurn(ChatService.chatBoundSend({...command, kind, sessionId}), sessionId)
     },
-    answer(command: Omit<BoundAnswer, 'kind' | 'sessionId'>) {
-      return receiveTurn(ChatService.chatBoundAnswer({...command, kind, sessionId}), sessionId, command.turnId)
+    answer(command: Omit<BoundAnswer, 'kind' | 'sessionId'>, mayOpenNewTurn = false) {
+      return receiveTurn(ChatService.chatBoundAnswer({...command, kind, sessionId}), sessionId,
+        mayOpenNewTurn ? undefined : command.turnId)
     },
     mediaReceipt(requestId: string) {
       return receiveTurn(ChatService.chatBoundMediaReceipt({kind, sessionId, requestId}), sessionId, requestId)

@@ -54,7 +54,9 @@ async def answer(db, session_id, turn_id, owner, command):
         cursor = await admit_turn(db.bind, lambda worker_db, accept: CanvasAssistant(worker_db, project or '').answer(
             session_id, turn_id, command, on_accepted=accept))
         if cursor is None:
-            cursor = await CanvasAssistant(db, project or '').answer_replay_cursor(session_id, turn_id, command)
+            turn_id, cursor = await CanvasAssistant(db, project or '').answer_replay(session_id, turn_id, command)
+        elif isinstance(cursor, tuple):
+            turn_id, cursor = cursor
     elif kind == 'chat':
         cursor = await admit_turn(db.bind, lambda worker_db, accept: laboratory.answer_turn(
             worker_db, session_id, turn_id, command, on_accepted=accept))

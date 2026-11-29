@@ -26,6 +26,7 @@ import type { ChatToolCall } from './ChatToolCall';
  */
 export type CanvasAssistantExchange = {
     request_id: string;
+    continued_turn_id?: (string | null);
     text: string;
     context?: (CanvasAssistantReadContext | null);
     attachments?: (Array<CanvasAssistantAttachment> | null);

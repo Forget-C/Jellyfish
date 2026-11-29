@@ -515,7 +515,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
     }
   }
 
-  const answerQuestion = async (answer: string) => {
+  const answerQuestion = async (answer: string, continuation?: 'continue' | 'defer') => {
     const turnId = pendingServerRequest?.request_id
     if (!turnId || !pendingQuestion || !answer.trim() || sendingNow.current) return
     const bound = bindChatSession('canvas', canvasId)
@@ -527,7 +527,8 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
       const result = await lifecycle.submit(canvasId, {
         turnId,
         questionId,
-        send: () => bound.answer({turnId, requestBody: {question_id: questionId, answer}}),
+        send: () => bound.answer({turnId, requestBody: {question_id: questionId, answer, continuation}},
+          continuation === 'continue' && pendingQuestion.continuation === 'new_turn'),
       })
       if (!result || !panelOpen.current) return
       setQuestionAnswer('')
@@ -752,7 +753,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
             <AssistantEditGroups groups={turn.preview.proposal.groups} readOnly
               current={() => readDraft().draft} undone={[]} selected={[]} editDisabled />
             {turns?.some(other => other.submitted_preview_id === turn.preview?.id) ?
-              <small>{uiText('此预演已送审')}</small> : turn !== liveTurn && !turn.stopped && <WorkbenchButton variant="secondary"
+              <small>{uiText('此预演已送审')}</small> : turn !== liveTurn && !turn.stopped && !turn.continued_turn_id && <WorkbenchButton variant="secondary"
                 disabled={approvalDisabled || sending || !!runningId}
                 onClick={() => void send({ request_id: crypto.randomUUID(), text: '送审',
                   submit_preview_id: turn.preview?.id, context: { ...readDraft(), scope: 'canvas' } })}>
@@ -870,13 +871,23 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
           }}>
             <strong>{pendingServerRequest.text}</strong>
             <p>{pendingQuestion.text}</p>
-            <div className="canvas-assistant-edit-actions">
-              {pendingQuestion.options.map(option => <WorkbenchButton key={option} variant="quiet" disabled={sending}
-                onClick={() => { void answerQuestion(option) }}>{option}</WorkbenchButton>)}
-            </div>
-            <Input aria-label={uiText('自定义回答')} value={questionAnswer} maxLength={2000}
-              onChange={event => setQuestionAnswer(event.target.value)} disabled={sending} />
-            <WorkbenchButton htmlType="submit" disabled={sending || !questionAnswer.trim()}>{uiText('提交回答')}</WorkbenchButton>
+            {pendingQuestion.continuation ? <div className="canvas-assistant-edit-actions">
+              <WorkbenchButton variant="secondary" disabled={sending}
+                onClick={() => { void answerQuestion('继续', 'continue') }}>
+                {uiText(pendingQuestion.continuation === 'new_turn' ? '开启新轮次继续' : '继续本轮')}
+              </WorkbenchButton>
+              <WorkbenchButton variant="quiet" disabled={sending} onClick={() => { void answerQuestion('暂缓', 'defer') }}>
+                {uiText('暂缓')}
+              </WorkbenchButton>
+            </div> : <>
+              <div className="canvas-assistant-edit-actions">
+                {pendingQuestion.options.map(option => <WorkbenchButton key={option} variant="quiet" disabled={sending}
+                  onClick={() => { void answerQuestion(option) }}>{option}</WorkbenchButton>)}
+              </div>
+              <Input aria-label={uiText('自定义回答')} value={questionAnswer} maxLength={2000}
+                onChange={event => setQuestionAnswer(event.target.value)} disabled={sending} />
+              <WorkbenchButton htmlType="submit" disabled={sending || !questionAnswer.trim()}>{uiText('提交回答')}</WorkbenchButton>
+            </>}
           </form> : null}
           {!runningId && <WorkbenchButton variant="quiet" loading={stopping === pendingServerRequest.request_id}
             onClick={() => { void stopTurn(pendingServerRequest.request_id) }}>{uiText("停止助手")}</WorkbenchButton>}
