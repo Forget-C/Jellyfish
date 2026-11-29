@@ -6,12 +6,16 @@ import type { ChatToolCall } from '../../services/generated'
 import { useUiText } from '../../uiText'
 import './workbenchChatTurn.css'
 
-export function WorkbenchChatStatus({ title, children }: {
+type ChatDisclosure = { expanded?: boolean; onExpand?: (expanded: boolean) => void }
+
+export function WorkbenchChatStatus({ title, children, expanded: controlled, onExpand }: {
   title?: ReactNode
   children?: ReactNode
-}) {
+} & ChatDisclosure) {
   const uiText = useUiText()
-  const [expanded, setExpanded] = useState(false)
+  const [localExpanded, setLocalExpanded] = useState(false)
+  const expanded = controlled ?? localExpanded
+  const setExpanded = onExpand ?? setLocalExpanded
   const detailsId = useId()
   const label = title ?? uiText('等待模型响应')
   const hasDetails = Boolean(children)
@@ -21,7 +25,7 @@ export function WorkbenchChatStatus({ title, children }: {
       title={hasDetails ? <button type="button" className="wb-chat-turn-status-toggle"
         aria-expanded={expanded} aria-controls={detailsId} onClick={event => {
           event.stopPropagation()
-          setExpanded(open => !open)
+          setExpanded(!expanded)
         }}>{label}</button> : label}>
       {hasDetails ? <div id={detailsId}>{children}</div> : undefined}
     </Think>
@@ -34,16 +38,20 @@ export function WorkbenchChatCopy({ text }: { text: string }) {
     copyable={{ text, tooltips: [uiText('复制正文'), uiText('正文已复制')] }} />
 }
 
-export function WorkbenchChatReplyFooter({ text, details }: { text?: string; details?: ReactNode }) {
+export function WorkbenchChatReplyFooter({ text, details, expanded: controlled, onExpand }: {
+  text?: string; details?: ReactNode
+} & ChatDisclosure) {
   const uiText = useUiText()
-  const [expanded, setExpanded] = useState(false)
+  const [localExpanded, setLocalExpanded] = useState(false)
+  const expanded = controlled ?? localExpanded
+  const setExpanded = onExpand ?? setLocalExpanded
   const detailsId = useId()
   if (!text && !details) return null
   return <div className="wb-chat-reply-footer">
     <div className="wb-chat-reply-actions">
       {text && <WorkbenchChatCopy text={text} />}
       {details && <button type="button" className="wb-chat-details-toggle"
-        aria-controls={detailsId} aria-expanded={expanded} onClick={() => setExpanded(open => !open)}>
+        aria-controls={detailsId} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
         {uiText('调用详情')} <DownOutlined aria-hidden="true" />
       </button>}
     </div>

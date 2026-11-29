@@ -146,6 +146,8 @@
   "未收到助手回复，请检查助手模型后重试": "No assistant reply. Check the assistant model and try again.",
   "调用详情": "Call details",
   "正在调用 {{tool}}": "Calling {{tool}}",
+  "正在调用 {{tool}} · 另有 {{count}} 项执行中": "Calling {{tool}} · {{count}} more running",
+  "正在生成回复": "Generating reply",
   "读取画布": "Read canvas",
   "加载技能": "Load skill",
   "耗时未记录": "Duration unavailable",

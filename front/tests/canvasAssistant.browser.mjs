@@ -34,6 +34,8 @@ const reviewInputs = []
 const prompts = []
 const observed = []
 const replyGates = new Map()
+const multipleToolRequest = '核对连续与并行画布读取'
+const parallelToolId = 'parallel-' + 'long-call-'.repeat(15)
 const longToken = 'abcdefghijklmnop'.repeat(14)
 const layoutMarkdown = [
   '| 镜头 | 景别 | 动作 | 参考 |',
@@ -160,7 +162,18 @@ const provider = createHttpServer(async (request, response) => {
     const editChange = change => ({ kind: 'edit_field', change })
     const preview = groups => ({ name: 'preview_canvas_changes', arguments: JSON.stringify({ groups }) })
     let answer = { role: 'assistant', content: requestEdit ? '已给出修改建议' : useSkill ? '建议保持景别，再选择机位。' : '找到原先的草稿' }
-    if (!result) {
+    if (draftText?.includes(multipleToolRequest)) {
+      const received = messages.filter(message => message.role === 'tool').map(message => message.tool_call_id)
+      const read = id => ({ id, type: 'function', function: { name: 'read_canvas', arguments: '{}' } })
+      if (!received.includes('context')) {
+        answer = { role: 'assistant', tool_calls: [read('context'), read(parallelToolId)] }
+      } else if (!received.includes('sequential-read')) {
+        await new Promise(resolve => replyGates.set('parallel-finished', resolve))
+        answer = { role: 'assistant', tool_calls: [read('sequential-read')] }
+      } else {
+        await new Promise(resolve => replyGates.set('sequential-finished', resolve))
+      }
+    } else if (!result) {
       answer = { role: 'assistant', tool_calls: [{
         id: 'context', type: 'function', function: { name: 'read_canvas', arguments: '{}' },
       }] }
@@ -515,7 +528,73 @@ try {
     await attachment.waitFor()
     assert.equal(await panel.getByRole('button', { name: '发送消息' }).isEnabled(), true)
   }
-  if (process.env.CANVAS_ASSISTANT_TOOL_DETAILS_ONLY) {
+  if (process.env.CANVAS_ASSISTANT_PARALLEL_TOOLS_ONLY) {
+    const canvas = free
+    const session = '/api/v1/studio/chat/sessions/canvas/' + canvas.id
+    const model = await fetch(canvasApi + '/' + canvas.id + '/assistant/model', {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model_id: 'browser-tool-model' }),
+    })
+    assert.ok(model.ok, await model.clone().text())
+    await page.goto(base + '/canvases/' + canvas.id)
+    await open()
+    const draft = { ...canvas.document, cards: [{ id: 'tool-note', type: 'content.text', text: '并行调用验证' }] }
+    const body = { request_id: 'multiple-tools', text: multipleToolRequest, stream_reply: true,
+      context: { draft, revision: canvas.revision, scope: 'selection', card_ids: ['tool-note'] } }
+    const submit = () => fetch(api + session + '/turns', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    })
+    assert.equal((await submit()).status, 202)
+    const waiting = panel.getByRole('button', { name: '正在生成回复', exact: true })
+    const waitGate = async name => {
+      for (let attempt = 0; attempt < 80 && !replyGates.has(name); attempt++) await delay(50)
+      assert.ok(replyGates.has(name), name)
+    }
+    await waitGate('parallel-finished')
+    const firstSnapshot = await readCanvasChat(canvas.id)
+    const active = firstSnapshot.pending_progress
+    assert.deepEqual(new Set(active.tool_calls.map(call => call.id)), new Set(['context', parallelToolId]))
+    assert.ok(active.tool_calls.every(call => call.state === 'completed' && call.duration_ms >= 0))
+    await waiting.click()
+    await waiting.focus()
+    await panel.getByText(parallelToolId, { exact: true }).waitFor()
+    replyGates.get('parallel-finished')()
+    await waitGate('sequential-finished')
+    await panel.getByText('sequential-read', { exact: true }).waitFor()
+    assert.equal(await waiting.getAttribute('aria-expanded'), 'true')
+    assert.equal(await waiting.evaluate(node => document.activeElement === node), true)
+
+    // Reopen an active turn using its snapshot, then retry the same request.
+    await page.reload()
+    await open()
+    await waiting.click()
+    await panel.getByText('sequential-read', { exact: true }).waitFor()
+    assert.equal((await submit()).status, 202)
+    const recovered = (await readCanvasChat(canvas.id)).pending_progress.tool_calls
+    assert.deepEqual(recovered.map(call => call.id), [...active.tool_calls.map(call => call.id), 'sequential-read'])
+    const replay = async () => {
+      const stream = await fetch(api + session + '/events?follow=false&after=' + firstSnapshot.cursor)
+      assert.ok(stream.ok, await stream.clone().text())
+      return (await stream.text()).split('\n').filter(line => line.startsWith('data: '))
+        .map(line => JSON.parse(line.slice(6))).filter(event => event.category === 'tool')
+    }
+    const replayed = await replay()
+    assert.deepEqual(replayed.map(event => [event.type, event.payload.tool_call_id]),
+      [['tool.started', 'sequential-read'], ['tool.completed', 'sequential-read']])
+    assert.deepEqual(await replay(), replayed)
+    assert.equal(replayed.at(-1).payload.duration_ms, recovered.at(-1).duration_ms)
+    replyGates.get('sequential-finished')()
+    const toggle = panel.getByRole('button', { name: '调用详情' })
+    await toggle.waitFor()
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'true')
+    await page.setViewportSize({ width: 375, height: 800 })
+    const details = panel.locator('[id=' + JSON.stringify(await toggle.getAttribute('aria-controls')) + ']')
+    assert.deepEqual(await details.locator('code').allTextContents(), recovered.map(call => call.id))
+    assert.ok(await details.evaluate(element => element.scrollWidth <= element.clientWidth + 1))
+    assert.equal(await details.getByText(parallelToolId, { exact: true }).evaluate(node => getComputedStyle(node).userSelect), 'text')
+    const saved = (await readCanvasChat(canvas.id)).turns.find(turn => turn.request_id === body.request_id)
+    assert.deepEqual(saved.tool_calls, recovered)
+    console.log('Verified consecutive and parallel calls, active recovery, and open historical details.')
+  } else if (process.env.CANVAS_ASSISTANT_TOOL_DETAILS_ONLY) {
     for (const canvas of [free, scene]) {
       const path = base + (canvas.project_id ? storyboardCanvasPath(canvas) : '/canvases/' + canvas.id)
       const session = '/api/v1/studio/chat/sessions/canvas/' + canvas.id

@@ -3,7 +3,8 @@ import { ArrowUpOutlined, CommentOutlined, CloseOutlined, StopOutlined } from '@
 import { Alert, Input, Select, Spin } from 'antd'
 import { XMarkdown } from '@ant-design/x-markdown'
 import { Sender, Suggestion, ThoughtChain } from '@ant-design/x'
-import { WorkbenchChatCopy, WorkbenchChatReplyFooter, WorkbenchChatStatus, WorkbenchChatToolCalls, workbenchToolLabel } from '../../../components/workbench/WorkbenchChatTurn'
+import { WorkbenchChatCopy, WorkbenchChatReplyFooter, WorkbenchChatStatus, WorkbenchChatToolCalls } from '../../../components/workbench/WorkbenchChatTurn'
+import { useWorkbenchChatToolActivity, useWorkbenchChatToolDisclosure } from '../../../components/workbench/WorkbenchChatToolActivity'
 import { WorkbenchConversation } from '../../../components/workbench/WorkbenchConversation'
 import { WorkbenchButton, WorkbenchIconButton } from '../../../components/workbench/WorkbenchButton'
 import { bindChatSession, chatClient } from '../../../services/chatSession'
@@ -140,7 +141,8 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
   const pendingServerRequest = snapshot?.pending_request
   const liveRequest = pendingServerRequest
   const progress = snapshot?.pending_progress
-  const runningTool = progress?.tool_calls?.slice().reverse().find(call => call.state === 'started')
+  const toolActivity = useWorkbenchChatToolActivity(progress?.tool_calls)
+  const toolDisclosure = useWorkbenchChatToolDisclosure(canvasId)
   const pendingQuestion = snapshot?.pending_question
   const [questionAnswer, setQuestionAnswer] = useState('')
   const pendingInstructions = snapshot?.pending_instructions ?? []
@@ -656,7 +658,8 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
             {
               key: 'assistant', role: 'ai', variant: 'borderless', streaming: turn === liveTurn && !!progress?.streaming && !pendingQuestion,
               footer: turn !== liveTurn ? <WorkbenchChatReplyFooter text={turn.reply}
-                details={turn.tool_calls?.length ? <WorkbenchChatToolCalls calls={turn.tool_calls} /> : undefined} /> : undefined,
+                details={turn.tool_calls?.length ? <WorkbenchChatToolCalls calls={turn.tool_calls} /> : undefined}
+                {...toolDisclosure(turn.request_id)} /> : undefined,
               styles: { root: { paddingInlineEnd: 0, paddingBlock: 4 }, body: { width: '100%' }, content: { padding: 0, color: 'var(--wb-text)' } },
               content: <XMarkdown escapeRawHtml disableDefaultStyles={['table', 'th', 'td']}
                 components={{ table: AssistantMarkdownTable }} className="canvas-assistant-markdown" content={turn.reply}
@@ -820,11 +823,13 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
           <ul>{pendingInstructions.map(instruction => <li key={instruction.request_id}>{instruction.text}</li>)}</ul>
         </div>}
         {!pendingQuestion && (sending || progress?.streaming) && <div>
-          {(runningTool || !liveTurn || progress?.phase === 'generating_proposal' || progress?.phase === 'validating_proposal') && <WorkbenchChatStatus
+          {(toolActivity.running || !liveTurn || progress?.phase === 'generating_proposal' || progress?.phase === 'validating_proposal') && <WorkbenchChatStatus
             key={progress?.request_id ?? activeRequestId ?? 'waiting'}
-            title={runningTool ? uiText('正在调用 {{tool}}', { tool: uiText(workbenchToolLabel(runningTool.name)) })
-              : uiText(assistantPhaseLabels[progress?.phase ?? 'waiting_model'])}>
-            {runningTool && progress?.tool_calls ? <WorkbenchChatToolCalls calls={progress.tool_calls} /> : phaseSteps.length ? <ol>
+            {...toolDisclosure(progress?.request_id)}
+            title={toolActivity.running || !progress?.phase || progress.phase === 'waiting_model'
+              ? toolActivity.title ?? uiText(assistantPhaseLabels.waiting_model)
+              : uiText(assistantPhaseLabels[progress.phase])}>
+            {progress?.tool_calls?.length ? <WorkbenchChatToolCalls calls={progress.tool_calls} /> : phaseSteps.length ? <ol>
               {phaseSteps.map(([phase, at], index) => {
                 const next = phaseSteps[index + 1]?.[1]
                 const elapsed = next && (Date.parse(next) - Date.parse(at)) / 1000
