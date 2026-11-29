@@ -62,6 +62,11 @@ Validated revision: fece53fc
 
 验收版本 `fece53fc` 已合入 `codex-canvas-media-processing`。7 张票据均已完成。
 
-该版本的后端回归结果为 78 项通过、4 项跳过。5 项 Chromium 专项验收和前端类型检查通过。另有一项画布流式测试的既有终态断言在基线 `f791b70a` 同样失败，测试供应商未调用 `read_canvas`。
+该版本的后端回归结果为 78 项通过、4 项跳过。5 项 Chromium 专项验收和前端类型检查通过。
+
+提交 `46159bbd` 补齐了测试供应商的 `read_canvas` 调用和分段提案预演。两项 Chromium 专项重跑均通过。
+
+- 画布流式专项（`CANVAS_ASSISTANT_STREAM_ONLY=1`）通过，覆盖自由画布、分镜画布和草稿的流式输出、刷新续接、停止回复与提案审批隔离。
+- 画布回放专项（`CANVAS_ASSISTANT_REPLAY_ONLY=1`）通过，覆盖连续提问的回放，以及断开事件订阅后重新打开助手并恢复回复与输入草稿。
 
 架构依据见 [ADR 0023](../../docs/development/adr/0023-shared-chat-call-events.md)；交互轮次与工具调用耗时沿用[领域术语表](../../GLOSSARY.md)。
