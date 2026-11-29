@@ -16,6 +16,7 @@ from app.services.generation_canvas.approval_tools import (
     CanvasApprovalQueryResult, CanvasApprovalTools, QueryCanvasApproval, StagedCanvasApproval, SubmitCanvasApproval,
 )
 from app.services.generation_canvas.approved_edits import OBJECT_TYPE
+from app.services.generation_canvas.assistant_preview_budget import PREVIEW_ATTEMPT_LIMIT
 from app.services.generation_canvas.assistant_stream import public_proposal_prefix, reply_envelope
 from app.services.generation_canvas.planning_tools import CanvasPlanningPreview, CanvasPlanningTools
 from app.services.generation_canvas.store import CanvasStore
@@ -176,7 +177,10 @@ class CanvasModelAdapter:
         """仅注册创作角色可用的工具，模型无法签发审批决定。"""
         tools = [
             _tool(READ_TOOL, '分页读取当前画布的目标、来源和可用卡片。', _ReadCanvas, self._read),
-            _tool(PREVIEW_TOOL, '预演独立改动组并返回核对结果。此调用只预演。', _PreviewCanvas, self._preview),
+            _tool(PREVIEW_TOOL, (
+                f'预演独立改动组。同一未解决问题最多预演 {PREVIEW_ATTEMPT_LIMIT} 次，回执给出剩余次数。'
+                '额度用完后交付已有成果，或询问用户是否继续。'
+            ), _PreviewCanvas, self._preview),
             _tool('inspect_canvas_inputs', '检查目标卡实际使用的正文和素材。', _InspectCanvasInputs, self._inspect),
         ]
         if self.approval and 'read' in self.approval.access.permissions:

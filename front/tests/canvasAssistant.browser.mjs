@@ -162,6 +162,27 @@ const provider = createHttpServer(async (request, response) => {
         await new Promise(resolve => response.once('close', resolve))
         return
       }
+      if (delivery && reading.includes('部分')) {
+        const receipts = messages.filter(message => message.role === 'tool' &&
+          [previewId, 'preview-repeat', 'preview-exhausted'].includes(message.tool_call_id))
+        const last = JSON.parse(receipts.at(-1).content).preview_attempts[0]
+        assert.equal(last.remaining, receipts.length === 1 ? 2 : 0)
+        if (receipts.length < 3) {
+          replyJson({
+            id: 'preview-retry', object: 'chat.completion.chunk', created: 1, model,
+            choices: [{ index: 0, finish_reason: 'tool_calls', message: { role: 'assistant', tool_calls: [{
+              index: 0, id: receipts.length === 1 ? 'preview-repeat' : 'preview-exhausted', type: 'function',
+              function: { name: 'preview_canvas_changes', arguments: JSON.stringify({ groups: [{
+                title: '目标不存在', changes: [{ kind: 'edit_field', change: {
+                  card_id: 'missing', target: { kind: 'card_text' }, text: '不能写入',
+                } }],
+              }] }) },
+            }] } }],
+          })
+          return
+        }
+        assert.equal(last.reason, 'unchanged')
+      }
       replyJson({
         id: 'preview-reply', object: 'chat.completion.chunk', created: 1, model,
         choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '校验完成' } }],
@@ -763,8 +784,10 @@ try {
       await design.waitFor()
       await panel.getByText('待修正的画布操作', { exact: true }).waitFor()
       const proposal = panel.getByRole('region', { name: '修改建议' })
-      if (outcome === '部分') await proposal.getByText('定稿镜头', { exact: true }).waitFor()
-      else assert.equal(await proposal.count(), 0)
+      if (outcome === '部分') {
+        await proposal.getByText('定稿镜头', { exact: true }).waitFor()
+        await panel.getByText(/此问题的预演额度已用完/).waitFor()
+      } else assert.equal(await proposal.count(), 0)
     }
     console.log('Verified design retention and partial approval on both canvas kinds.')
   } else if (process.env.CANVAS_ASSISTANT_BUDGET_ONLY) {

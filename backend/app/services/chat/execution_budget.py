@@ -2,9 +2,11 @@
 
 import asyncio
 from time import monotonic
+from typing import Literal
 
 from langchain.agents.middleware import wrap_model_call
 from langchain_core.messages import SystemMessage
+from pydantic import BaseModel, ConfigDict
 
 
 class ExecutionBudget:
@@ -54,3 +56,42 @@ class ExecutionBudget:
             return response
 
         return report_budget
+
+
+class AttemptUsage(BaseModel):
+    """Persisted accounting for one caller-defined attempt scope."""
+
+    model_config = ConfigDict(frozen=True)
+
+    used: int = 0
+    fingerprint: str | None = None
+    reason: Literal['unchanged', 'limit_reached'] | None = None
+
+
+class AttemptBudget:
+    """Count failed attempts against caller-declared scopes and restore prior usage."""
+
+    def __init__(self, limit: int, previous: dict[str, AttemptUsage]) -> None:
+        self.limit = limit
+        self.usage = dict(previous)
+
+    def blocked(self, scope: str) -> bool:
+        """Return whether a previously attempted scope is now exhausted."""
+        usage = self.usage.get(scope)
+        return bool(usage and usage.reason)
+
+    def spend(self, scope: str, *, fingerprint: str | None = None) -> None:
+        """Record an attempt, with optional early exhaustion for unchanged input."""
+        prior = self.usage.get(scope, AttemptUsage())
+        if prior.reason:
+            return
+        used = prior.used + 1
+        reason = ('unchanged' if fingerprint and fingerprint == prior.fingerprint else
+                  'limit_reached' if used >= self.limit else None)
+        self.usage[scope] = AttemptUsage(used=used, fingerprint=fingerprint, reason=reason)
+
+    def report(self, scope: str) -> dict:
+        """Expose allowance and exhaustion without publishing private fingerprints."""
+        usage = self.usage[scope]
+        return {'limit': self.limit, 'used': usage.used,
+                'remaining': 0 if usage.reason else self.limit - usage.used, 'reason': usage.reason}

@@ -1134,3 +1134,76 @@ async def test_parameter_question_preserves_design_and_independent_preview(canva
     if change_target:
         assert any('已变化' in issue['message'] for issue in result['proposal_issues'])
     assert (await canvas_client.get(path)).json()['data']['document'] == current_document
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures('assistant_edit_model')
+@pytest.mark.parametrize('repeated,used,pause', [(False, 3, False), (True, 2, False), (True, 2, True)])
+async def test_failed_preview_attempts_are_bounded_and_preserve_other_groups(canvas_client, monkeypatch, repeated, used, pause):
+    from tests.chat_events import canvas_chat_url, wait_for_chat_event
+
+    canvas = (await canvas_client.post('/canvases', json={'name': '预演重试'})).json()['data']
+    url = f"/canvases/{canvas['id']}/assistant"
+    design = '节奏由慢转快。'
+    responses = {}
+    original = httpx.AsyncClient.send
+
+    async def respond(client, request, **kwargs):
+        if request.url.host != 'example.test':
+            return await original(client, request, **kwargs)
+        payload = json.loads(request.content)
+        receipts = {m['tool_call_id']: m['content'] for m in payload['messages'] if m['role'] == 'tool'}
+        responses.update({key: json.loads(value) for key, value in receipts.items() if key.startswith('attempt-')})
+        answer = {'role': 'assistant', 'content': '请核对可用结果。'}
+        call = None
+        index = len(responses)
+        if not receipts:
+            call = ('read', 'read_canvas', {})
+        elif pause and 'preview-choice' not in receipts:
+            call = ('preview-choice', 'ask_canvas_question', {'question': '要继续尝试预演吗？', 'options': ['继续']})
+        elif index <= used:
+            bad = {'title': f'问题重试 {index}', 'changes': [{'kind': 'edit_field', 'change': {
+                'card_id': 'missing', 'target': {'kind': 'card_text'},
+                'text': '尝试' if repeated else f'尝试 {index}',
+            }}]}
+            groups = [bad]
+            if index == 0:
+                groups.insert(0, {'title': '镜头备注', 'changes': [{'kind': 'add_card', 'reference': 'note',
+                               'card': {'kind': 'add_text_card', 'text': '远景留白'}}]})
+            call = (f'attempt-{index}', 'preview_canvas_changes', {'groups': groups})
+        if call:
+            answer = {'role': 'assistant', 'content': design if call[0] == 'attempt-0' else None, 'tool_calls': [{
+                'id': call[0], 'type': 'function', 'function': {'name': call[1], 'arguments': json.dumps(call[2])},
+            }]}
+        return httpx.Response(200, request=request, json={'id': 'budget-preview', 'object': 'chat.completion',
+            'created': 1, 'model': payload['model'], 'choices': [{'index': 0, 'message': answer,
+            'finish_reason': 'tool_calls' if call else 'stop'}]})
+
+    monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
+    outcome = await observe_canvas_turn(canvas_client, url, json={
+        'request_id': 'preview-budget', 'text': '把这套镜头设计写入画布', 'context': {
+            'draft': canvas['document'], 'revision': canvas['revision'], 'scope': 'canvas',
+        },
+    })
+    assert outcome.receipt.status_code == 202, outcome.receipt.text
+    exchange = outcome.detail
+    if pause:
+        assert outcome.event['type'] == 'question.asked'
+        path = url.removesuffix('/assistant')
+        refreshed = (await read_canvas_chat_snapshot(canvas_client, path)).json()['data']['history']
+        question = refreshed['pending_question']
+        session = canvas_chat_url(path)
+        admitted = await canvas_client.post(session + '/turns/preview-budget/answer',
+                                           json={'question_id': question['id'], 'answer': '继续'})
+        assert admitted.status_code == 202, admitted.text
+        completed = await wait_for_chat_event(canvas_client, session, 'preview-budget', 'turn.completed',
+                                              after=admitted.json()['data']['cursor'])
+        exchange = completed['detail']
+    assert responses['attempt-0']['preview_attempts'][-1] == {
+        'group': 2, 'limit': 3, 'used': 1, 'remaining': 2, 'reason': None,
+    }
+    stopped = responses[f'attempt-{used}']['preview_attempts'][0]
+    assert stopped == {'group': 1, 'limit': 3, 'used': used, 'remaining': 0,
+                       'reason': 'unchanged' if repeated else 'limit_reached'}
+    assert design in exchange['reply']
+    assert [group['title'] for group in exchange['proposal']['groups']] == ['镜头备注']

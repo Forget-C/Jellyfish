@@ -195,11 +195,12 @@ class CanvasAssistantEditDraft:
         allowed = f" 当前模型允许{'、'.join(constraints)}。" if constraints else ''
         return f'{message} 收到 {value}。{allowed}'
 
-    def preview_batch(self, groups: list) -> CanvasAssistantProposal | None:
+    def preview_batch(self, groups: list, *, blocked: list[CanvasAssistantProposalIssue] | None = None) -> CanvasAssistantProposal | None:
         """Preview independent groups atomically and report failures against original positions."""
         if self.proposal:
             raise ToolException('A preview has already been prepared for this turn')
-        self.proposal_issues = []
+        self.proposal_issues = list(blocked or ())
+        blocked_groups = {issue.group for issue in self.proposal_issues}
         if not 1 <= len(groups) <= 8:
             self.proposal_issues.append(CanvasAssistantProposalIssue(message='提案须包含 1 至 8 个审批组。'))
             return None
@@ -221,6 +222,8 @@ class CanvasAssistantEditDraft:
                     known_operations.setdefault(index, []).append((position, operation))
                 except ValidationError:
                     pass
+            if index in blocked_groups:
+                continue
             try:
                 parsed[index] = ProposedCanvasBatchGroup.model_validate(group_data)
             except ValidationError as error:
