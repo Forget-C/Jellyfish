@@ -3,7 +3,8 @@ import { PlusOutlined, VideoCameraOutlined } from '@ant-design/icons'
 import { Suggestion } from '@ant-design/x'
 import { Alert, Button, Input, Upload } from 'antd'
 import { ExperimentHistory } from '../components/ExperimentHistory'
-import { WorkbenchChatReplyFooter, WorkbenchChatStatus, WorkbenchChatToolCalls, workbenchToolLabel } from '../../../../components/workbench/WorkbenchChatTurn'
+import { WorkbenchChatReplyFooter, WorkbenchChatStatus, WorkbenchChatToolCalls } from '../../../../components/workbench/WorkbenchChatTurn'
+import { useWorkbenchChatToolActivity, useWorkbenchChatToolDisclosure } from '../../../../components/workbench/WorkbenchChatToolActivity'
 import { ExperimentMessageBubble } from '../components/ExperimentMessageBubble'
 import { applyReply, bindChatSession, chatClient } from '../../../../services/chatSession'
 import { observeChatRequest, useChatTurnLifecycle, type ChatTurnAdapter } from '../../../../services/chatTurnLifecycle'
@@ -294,7 +295,8 @@ export function LabChatMode({ sessionId, ensureSession, render }: Props) {
     return elapsedBetween(timing.accepted_at_ms, finished)
   }
   const activeCalls = snapshot?.active_turn ? snapshot.tool_calls?.[snapshot.active_turn] ?? [] : []
-  const runningTool = [...activeCalls].reverse().find(call => call.state === 'started')
+  const toolActivity = useWorkbenchChatToolActivity(activeCalls)
+  const toolDisclosure = useWorkbenchChatToolDisclosure(sessionId)
   const callsForReply = (row: ExperimentMessageRead): ChatToolCall[] => {
     const turnId = row.payload?.turn_id
     return row.role === 'assistant' && !row.payload?.tool_error && turnId !== snapshot?.active_turn
@@ -307,7 +309,8 @@ export function LabChatMode({ sessionId, ensureSession, render }: Props) {
     ? mediaByTurn.get(snapshot.active_turn)?.find(task => ['queued', 'running'].includes(task.media_receipt?.status ?? ''))
     : undefined
   const waitingForReply = !partialReply && !question && (sending || snapshot?.active_turn) &&
-    !mediaByTurn.get(snapshot?.active_turn ?? '')?.some(task => ['queued', 'running'].includes(task.media_receipt?.status ?? ''))
+    (activeCalls.length > 0 ||
+      !mediaByTurn.get(snapshot?.active_turn ?? '')?.some(task => ['queued', 'running'].includes(task.media_receipt?.status ?? '')))
   const hasMessages = messages.length > 0 || Boolean(waitingForReply || snapshot?.active_turn || question || snapshot?.partial_reply)
   const feedback = error || upload.uploadError?.message || (lifecycle.error ? failureText(lifecycle.error) : undefined)
   return render({
@@ -322,7 +325,8 @@ export function LabChatMode({ sessionId, ensureSession, render }: Props) {
               ? mediaKind(row) === 'video' ? '视频生成' : '图片生成' : '模型')}
             footer={row.role === 'assistant' && !row.payload?.tool_error
               ? <WorkbenchChatReplyFooter text={row.content}
-                details={calls.length > 0 ? <WorkbenchChatToolCalls calls={calls} /> : undefined} /> : undefined}
+                details={calls.length > 0 ? <WorkbenchChatToolCalls calls={calls} /> : undefined}
+                {...toolDisclosure(row.payload?.turn_id)} /> : undefined}
             status={<ExperimentElapsed milliseconds={turnElapsed(row)} />}
             tone={row.role === 'user' ? 'user' : 'assistant'} result={row.role === 'task'}
             media={row.role === 'task' ? {kind: mediaKind(row), receipt: row.media_receipt ?? undefined, hideElapsed: true} : undefined}>
@@ -331,9 +335,9 @@ export function LabChatMode({ sessionId, ensureSession, render }: Props) {
         </Fragment>
       })}
       {!firstActiveMedia && partialReply}
-      {!question && (runningTool || waitingForReply) && <WorkbenchChatStatus
-        title={runningTool ? uiText('正在调用 {{tool}}', {tool: uiText(workbenchToolLabel(runningTool.name))}) : undefined}>
-        {runningTool && <WorkbenchChatToolCalls calls={activeCalls} />}
+      {!question && (toolActivity.running || waitingForReply) && <WorkbenchChatStatus
+        title={toolActivity.title} {...toolDisclosure(snapshot?.active_turn ?? undefined)}>
+        {activeCalls.length > 0 && <WorkbenchChatToolCalls calls={activeCalls} />}
       </WorkbenchChatStatus>}
       {question && <ExperimentMessageBubble identity={uiText('模型')} tone="assistant">
         <section aria-label={uiText('选择要修订的产物')}>
