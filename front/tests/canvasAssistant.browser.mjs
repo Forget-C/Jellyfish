@@ -679,10 +679,10 @@ try {
       assert.equal(await skillTurn.getByText('镜头与场面调度', { exact: true }).count(), 1)
     }
     console.log('Verified persistent tool details in free and storyboard canvases.')
-  } else if (process.env.CANVAS_ASSISTANT_REPLAY_ONLY) {
+  } else if (process.env.CANVAS_ASSISTANT_REPLAY_ONLY || process.env.CANVAS_ASSISTANT_PAUSE_ONLY) {
     await verifyAnsweredQuestionReplay()
     await verifyStopWhileCheckingQuestion()
-    await verifyDetachedCanvasReply()
+    if (!process.env.CANVAS_ASSISTANT_PAUSE_ONLY) await verifyDetachedCanvasReply()
   } else if (process.env.CANVAS_ASSISTANT_STREAM_ONLY) {
     const sendLive = async text => {
       await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill(text)
