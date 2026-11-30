@@ -8,7 +8,7 @@ import { useUiText } from '../../../uiText'
 
 type Decision = 'approve' | 'reject'
 
-export type CardReviewScope = { cardId: string; groupIds: string[]; reviewCard?: string }
+export type CardReviewScope = { cardId: string; groupIds: string[]; reviewCard?: string; disabled: boolean }
 
 const movementFields = {
   movement_type: '运镜类型', movement_start: '运动起点', movement_trigger: '运动触发',
@@ -68,7 +68,7 @@ export function groupIsPending(group: Pick<CanvasAssistantEditGroup, 'id' | 'sta
     !audit?.some(entry => entry.outcome === 'approved' && entry.group_ids?.includes(group.id))
 }
 
-/** Review changed cards and generated companions, including the destination of a pure connection. */
+/** Match CanvasAssistantEditGroup.review_cards for proposal previews and saved groups. */
 export function reviewCardsForGroup(group: CanvasAssistantEditGroup) {
   const ids = group.edits.flatMap(({ card_id, target }) => {
     if (target.kind === 'connect_cards') return []
@@ -112,7 +112,7 @@ export function AssistantEditGroups({ groups, undone, selected, onSelectionChang
   const [firstGroupId] = useState(() => groups.find(group => groupIsPending(group, audit))?.id)
   const [busy, setBusy] = useState<Decision>()
   const [error, setError] = useState(false)
-  const [cardFeedback, setCardFeedback] = useState<string>()
+  const [cardFeedback, setCardFeedback] = useState<{ cardId: string; text: string }>()
   const [revisingCard, setRevisingCard] = useState(false)
   const [pendingRejection, setPendingRejection] = useState<string[]>()
   const [reviewing, setReviewing] = useState(() => {
@@ -136,13 +136,14 @@ export function AssistantEditGroups({ groups, undone, selected, onSelectionChang
   const activeReview = reviewing && reviewCards[reviewIndex]
   const activeGroups = activeReview ? activeReview[1].filter(group => awaitingReview(activeReview[0], group)) : []
   const activeGroupIds = activeGroups.map(group => group.id)
+  const activeFeedback = cardFeedback && activeReview && cardFeedback.cardId === activeReview[0] ? cardFeedback : undefined
   const activeDependents = activeGroups.filter(group => reviewCardsForGroup(group).length > 1)
   const reviewCard = activeReview && activeDependents.length ? activeReview[0] : undefined
   useLayoutEffect(() => {
     if (!activeReview) return
-    onReviewScopeChange?.({ cardId: activeReview[0], groupIds: activeGroupIds, reviewCard })
+    onReviewScopeChange?.({ cardId: activeReview[0], groupIds: activeGroupIds, reviewCard, disabled: editDisabled || !!busy || !!activeFeedback })
     return () => onReviewScopeChange?.()
-  }, [activeReview, activeGroupIds, reviewCard, onReviewScopeChange])
+  }, [activeReview, activeGroupIds, reviewCard, editDisabled, busy, activeFeedback, onReviewScopeChange])
   const hasProgress = pending.length < groups.length || pending.some(group => !!group.reviewed_cards?.length)
   const pendingCardCount = reviewCards.filter(([id, cardGroups]) => cardGroups.some(group => awaitingReview(id, group))).length
   const edits = pending.flatMap(group => group.edits)
@@ -342,28 +343,28 @@ export function AssistantEditGroups({ groups, undone, selected, onSelectionChang
     </small>}
     {groupDetails}
     {rejectionNotice}
-    {cardFeedback !== undefined && <form onSubmit={async event => {
+    {activeFeedback && <form onSubmit={async event => {
       event.preventDefault()
-      if (!reviseCard || !cardFeedback.trim() || revisingCard) return
+      if (!reviseCard || !activeFeedback.text.trim() || revisingCard) return
       setRevisingCard(true)
-      try { await reviseCard(activeReview[0], cardFeedback.trim()) }
+      try { await reviseCard(activeFeedback.cardId, activeFeedback.text.trim()) }
       finally { setRevisingCard(false) }
     }}>
-      <Input.TextArea aria-label={uiText('本卡修订意见')} value={cardFeedback} rows={2} maxLength={16000}
-        onChange={event => setCardFeedback(event.target.value)} />
+      <Input.TextArea aria-label={uiText('本卡修订意见')} value={activeFeedback.text} rows={2} maxLength={16000}
+        onChange={event => setCardFeedback({ ...activeFeedback, text: event.target.value })} />
       <div className="wb-chat-decision-actions">
-        <WorkbenchButton htmlType="submit" loading={revisingCard} disabled={!cardFeedback.trim() || editDisabled}
+        <WorkbenchButton htmlType="submit" loading={revisingCard} disabled={!activeFeedback.text.trim() || editDisabled}
           variant="primary">{uiText('提交修订意见')}</WorkbenchButton>
         <WorkbenchButton variant="quiet" disabled={revisingCard}
           onClick={() => setCardFeedback(undefined)}>{uiText('取消修订')}</WorkbenchButton>
       </div>
     </form>}
     <div className="wb-chat-decision-actions">
-      <WorkbenchButton variant="primary" loading={busy === 'approve'} disabled={editDisabled || !!busy || cardFeedback !== undefined}
+      <WorkbenchButton variant="primary" loading={busy === 'approve'} disabled={editDisabled || !!busy || !!activeFeedback}
         onClick={() => void confirm('approve', activeGroupIds, reviewCard)}>{uiText('批准本卡')}</WorkbenchButton>
-      {reviseCard && cardFeedback === undefined && <WorkbenchButton variant="quiet" disabled={editDisabled || !!busy}
-        onClick={() => setCardFeedback('')}>{uiText('修订本卡')}</WorkbenchButton>}
-      <WorkbenchButton variant="quiet" loading={busy === 'reject'} disabled={!!busy || cardFeedback !== undefined}
+      {reviseCard && !activeFeedback && <WorkbenchButton variant="quiet" disabled={editDisabled || !!busy}
+        onClick={() => setCardFeedback({ cardId: activeReview[0], text: '' })}>{uiText('修订本卡')}</WorkbenchButton>}
+      <WorkbenchButton variant="quiet" loading={busy === 'reject'} disabled={!!busy || !!activeFeedback}
         onClick={() => void confirm('reject', activeGroupIds)}>{uiText('拒绝本卡')}</WorkbenchButton>
       <WorkbenchButton variant="quiet" disabled={!!busy}
         onClick={() => { setCardFeedback(undefined); setPendingRejection(undefined); showReview(false) }}>{uiText('返回总览')}</WorkbenchButton>

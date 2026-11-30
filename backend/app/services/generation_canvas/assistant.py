@@ -683,7 +683,7 @@ class CanvasAssistant:
                 'card_id': conflict.card_id, 'group': conflict_group.model_dump(mode='json'),
             }))
         if revised_proposal:
-            revision = revised_proposal.proposal
+            revision = _revision_scope(revised_proposal)
             if command.revises_card_id:
                 _, groups = pending_card_revision(revision, command.revises_card_id)
                 revision = {
@@ -871,9 +871,10 @@ class CanvasAssistant:
                         if not on_accepted:
                             await self.db.commit()
                         raise
+                    revision = _revision_scope(revised_proposal)
                     if command.revises_card_id:
                         try:
-                            proposal = replace_proposed_card(revised_proposal.proposal, command.revises_card_id, proposal)
+                            proposal = replace_proposed_card(revision, command.revises_card_id, proposal)
                             corrected = await model_adapter.planning.project_trusted_proposal(self.db, proposal)
                             if corrected.plan is None or len(corrected.plan.groups) != len(proposal.groups):
                                 raise HTTPException(409, '修订后仍有改动无法预演，请保存画布后重新发起。')
@@ -881,13 +882,10 @@ class CanvasAssistant:
                         except HTTPException as error:
                             proposal = None
                             edit_draft.proposal_issues.append(CanvasAssistantProposalIssue(message=str(error.detail)))
-                        superseded = dict(revised_proposal.proposal)
                     elif command.revises_field:
                         try:
-                            proposal, superseded = replace_proposed_field(
-                                revised_proposal.proposal, command.revises_field, proposal,
-                            )
-                            unchanged = CanvasAssistantProposal.model_validate(revised_proposal.proposal)
+                            proposal, _ = replace_proposed_field(revision, command.revises_field, proposal)
+                            unchanged = CanvasAssistantProposal.model_validate(revision)
                             remaining = [group for group in unchanged.groups
                                          if group.state == 'pending' and group.id != command.revises_field.group_id]
                             proposal.groups.extend(remaining)
@@ -899,17 +897,13 @@ class CanvasAssistant:
                             if not on_accepted:
                                 await self.db.commit()
                             raise
-                    else:
-                        superseded = {**revised_proposal.proposal, 'state': 'superseded'}
-                        if superseded.get('groups'):
-                            superseded['groups'] = [{**group, 'state': 'superseded'} if group['state'] == 'pending'
-                                                    else group for group in superseded['groups']]
                     if proposal is not None:
-                        superseded['state'] = 'superseded'
-                        superseded['groups'] = [
-                            {**group, 'state': 'superseded'} if group['state'] == 'pending' else group
-                            for group in superseded.get('groups') or []
-                        ]
+                        original = revised_proposal.proposal
+                        revisable_ids = {group['id'] for group in revision.get('groups') or ()}
+                        superseded = {**original, 'state': 'superseded', 'groups': [
+                            {**group, 'state': 'superseded'} if group['id'] in revisable_ids else group
+                            for group in original.get('groups') or ()
+                        ]}
                         revised_proposal.proposal = superseded
                         await update_generation_for_decision(self.db, canvas_id, command.revises, 'superseded')
                         publish_events(self.db, session, await self._exchange(revised_proposal), 'proposal.superseded')
@@ -1157,10 +1151,10 @@ class CanvasAssistant:
         if source_id is None:
             return None
         turn = await self.db.get(CanvasAssistantTurn, (canvas_id, source_id), with_for_update=lock, populate_existing=lock)
-        proposal = turn.proposal if turn and not turn.stopped else None
+        proposal = _revision_scope(turn) if turn and turn.proposal and not turn.stopped else None
         groups = proposal.get('groups') if proposal else None
         pending_cards = ({edit['card_id'] for group in groups if group['state'] == 'pending' for edit in group['edits']}
-                         if groups else {proposal['card_id']} if proposal else set())
+                         if groups is not None else {proposal['card_id']} if proposal else set())
         pending_creation = any(edit['target']['kind'] == 'add_canvas_card' for group in (groups or ())
                                if group['state'] == 'pending' for edit in group['edits'])
         if not (proposal and proposal['state'] == 'pending' and edit_draft
@@ -1576,6 +1570,18 @@ class CanvasAssistant:
         check_new_question(state, earlier_canvas_prose(state.get('messages', ())))
         _restore_tool_receipts(state['messages'], skills, layout)
         return state
+
+
+def _revision_scope(turn):
+    """Exclude signed and completed groups even before their execution receipt arrives."""
+    proposal = turn.proposal
+    if proposal.get('groups') is None:
+        return proposal
+    signed = {group_id for entry in turn.approval_audit or () if entry['outcome'] == 'approved'
+              for group_id in entry.get('group_ids') or ()}
+    groups = [group for group in proposal['groups'] if group['state'] == 'pending' and group['id'] not in signed]
+    first = groups[0]['edits'][0] if groups else {}
+    return {**proposal, **first, 'groups': groups}
 
 
 def historical_edit_outcomes(turn: CanvasAssistantTurn) -> list[dict]:

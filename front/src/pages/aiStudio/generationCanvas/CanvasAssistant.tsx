@@ -167,7 +167,8 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
     .sort(([, first], [, second]) => Date.parse(first) - Date.parse(second))
   const displayedTurns = liveTurn ? [...(turns ?? []), liveTurn] : turns
   const visibleProposalIssues = (turn: CanvasAssistantExchange) => turn.proposal_issues?.filter(issue =>
-    issue.group == null || issue.operation != null || !turn.approval_audit?.some(entry =>
+    issue.group === null || issue.group === undefined ||
+    (issue.operation !== null && issue.operation !== undefined) || !turn.approval_audit?.some(entry =>
       entry.outcome === 'conflict' && entry.decision_id && entry.group_ids?.includes(String(issue.group)))) ?? []
   const runningId = pendingQuestion ? undefined : lifecycle.stoppableTurn
   const activeRequestId = lifecycle.commandPending ? lifecycle.stoppableTurn : undefined
@@ -180,9 +181,10 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
   const revisionChains = useMemo(() => {
     const rootByVersion = new Map<string, string>()
     const linkedTurns = new Map<string, CanvasAssistantExchange[]>()
+    const visibleProposals = new Set(turns?.filter(turn => turn.proposal).map(turn => turn.request_id))
     for (const turn of turns ?? []) {
-      const parent = turn.conflict_retry?.source_id ?? (turn.revises_card_id ? turn.revises : undefined)
-      if (!turn.proposal || !parent) continue
+      const parent = turn.conflict_retry?.source_id ?? turn.revises
+      if (!turn.proposal || !parent || !visibleProposals.has(parent)) continue
       const root = rootByVersion.get(parent) ?? parent
       rootByVersion.set(turn.request_id, root)
       const chain = linkedTurns.get(root) ?? []
@@ -403,6 +405,9 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
             : uiText('当前没有可以确认的修改建议，请核对最新对话。'))
           return
         }
+      } else if (reviewScope?.disabled) {
+        setConfirmationHint(uiText('请先完成当前修订或审批操作。'))
+        return
       } else if (intent === 'revise') {
         if (reviewScope) {
           if (localDraft) {
@@ -421,9 +426,9 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
           reviewCardsForGroup(group).filter(id => !group.reviewed_cards?.includes(id))))
         const currentReview = intent === 'selected' ? reviewScope : undefined
         const groups = currentReview?.groupIds ?? (intent === 'all' || cardsToReview.size === 1
-          ? available : checked(target))
+          ? available : undefined)
         if (available && !groups?.length) {
-          setConfirmationHint(uiText('请先勾选要批准的改动组，或回复「全部确认」。'))
+          setConfirmationHint(uiText('请使用建议卡上的批准按钮，或回复「全部确认」。'))
           return
         }
         if (approvalDisabled) {

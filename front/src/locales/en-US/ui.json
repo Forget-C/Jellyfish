@@ -4182,7 +4182,7 @@
   "已收到审批结果，正在重新读取对话。": "Decision received. Refreshing the conversation.",
   "有多份待审批建议，请先勾选要确认的建议，或使用该建议的确认按钮。": "Several proposals are pending. Select groups in one proposal or use its approval button.",
   "当前没有可以确认的修改建议，请核对最新对话。": "Check the latest conversation for a proposal to approve.",
-  "请先勾选要批准的改动组，或回复「全部确认」。": "Select the groups to approve, or reply with 「全部确认」 to approve them all.",
+  "请使用建议卡上的批准按钮，或回复「全部确认」。": "Use an approval button on the proposal, or reply with 「全部确认」 to approve all remaining items.",
   "可读画布与提出修改": "Canvas reading and edit proposals",
   "可读画布文字": "Canvas text reading",
   "返回最新进展": "Jump to latest activity",
@@ -4337,5 +4337,7 @@
   "断开 {{count}} 条连线": "Disconnect {{count}} connections",
   "删除 {{count}} 张卡片": "Delete {{count}} cards",
   "提交生成 {{count}} 次": "Submit {{count}} generations",
-  "断开连线": "Disconnect"
+  "断开连线": "Disconnect",
+  "写入冲突待重新批准": "Write conflict awaiting reapproval",
+  "请先完成当前修订或审批操作。": "Finish the current revision or approval first."
 }

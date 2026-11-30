@@ -13,7 +13,8 @@ from app.schemas.canvas_assistant_edit import (
     CanvasAssistantApprovalAudit, CanvasAssistantEditConflict, CanvasAssistantIndependentReview,
     CanvasAssistantProposal, CanvasAssistantProposalIssue, CanvasAssistantProposalResult,
 )
-from app.schemas.canvas_assistant_structure import AddCanvasCardTarget, AdjustShotMovementTarget
+from app.schemas.canvas_assistant_structure import AddCanvasCardTarget, AdjustShotMovementTarget, ConnectCardsTarget
+from app.schemas.canvas_edit_intents import DisconnectCardsEdit
 from app.schemas.generation_canvas import CanvasDocument, CanvasRead, CanvasSaved
 from app.services.approval import ApprovalDecisionView
 from app.services.generation_canvas.assistant_events import publish_events
@@ -155,6 +156,11 @@ def assistant_edit_result(
             path = conflict.difference.path
             card_id = path[1] if len(path) > 1 and path[0] == 'cards' else None
             changes = [edit for edit in group.edits if edit.card_id == card_id]
+            if path[0] == 'edges' and len(path) > 1:
+                changes = [edit for edit in group.edits if (
+                    isinstance(edit.target, ConnectCardsTarget) and edit.target.connection_id == path[1]
+                    or isinstance(edit.target, DisconnectCardsEdit) and edit.target.edge_id == path[1]
+                )]
             change = next((edit for edit in changes if _matches_conflict_field(edit.target, path)),
                           (changes or group.edits)[0])
             difference = conflict.difference

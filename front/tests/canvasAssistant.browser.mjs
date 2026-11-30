@@ -894,7 +894,7 @@ try {
       await panel.getByRole('button', {name: '发送消息'}).click()
       if (textApproval) {
         await sendApprovalText('确认')
-        await panel.getByText('请先勾选要批准的改动组，或回复「全部确认」。', {exact: true}).waitFor()
+        await panel.getByText('请使用建议卡上的批准按钮，或回复「全部确认」。', {exact: true}).waitFor()
         const untouched = (await readCanvasChat(canvas.id, query)).turns.find(turn => turn.text === initial)
         assert.ok(untouched.proposal.groups.every(group => group.state === 'pending' && !group.reviewed_cards?.length))
       }
@@ -902,8 +902,15 @@ try {
       if (textApproval) await sendApprovalText('确认')
       else await review(initial).getByRole('button', {name: '批准本卡'}).click()
       await review(initial).getByText('第 2 / 3 张', {exact: true}).waitFor()
-      if (textApproval) await sendApprovalText(feedback)
-      else {
+      if (textApproval) {
+        await review(initial).getByRole('button', {name: '修订本卡'}).click()
+        await review(initial).getByRole('textbox', {name: '本卡修订意见'}).fill('本卡草稿暂存')
+        await sendApprovalText('确认')
+        await panel.getByText('请先完成当前修订或审批操作。', {exact: true}).waitFor()
+        assert.equal(await review(initial).getByRole('textbox', {name: '本卡修订意见'}).inputValue(), '本卡草稿暂存')
+        await review(initial).getByRole('button', {name: '取消修订'}).click()
+        await sendApprovalText(feedback)
+      } else {
         await review(initial).getByRole('button', {name: '修订本卡'}).click()
         await review(initial).getByRole('textbox', {name: '本卡修订意见'}).fill(feedback)
         await review(initial).getByRole('button', {name: '提交修订意见'}).click()
@@ -1941,7 +1948,7 @@ try {
       assert.ok(await proposal.getByRole('button', { name: '写入所选 0 组' }).isDisabled())
       await confirmation.fill('确认')
       await confirmation.press('Enter')
-      await panel.getByText('请先勾选要批准的改动组，或回复「全部确认」。', { exact: true }).waitFor()
+      await panel.getByText('请使用建议卡上的批准按钮，或回复「全部确认」。', { exact: true }).waitFor()
       assert.equal(await storedText(), original)
       const pathDifference = proposal.locator('dl').filter({ hasText: '直线' })
       await pathDifference.getByRole('button', { name: '修订此字段' }).click()

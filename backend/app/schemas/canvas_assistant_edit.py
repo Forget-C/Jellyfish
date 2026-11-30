@@ -66,7 +66,7 @@ class CanvasAssistantEditGroup(BaseModel):
 
     @property
     def review_cards(self) -> list[str]:
-        """Review modified cards and synthetic new cards. A pure connection uses its destination."""
+        """Review modified cards and their new companions, matching reviewCardsForGroup in the browser."""
         cards = []
         for edit in self.edits:
             if isinstance(edit.target, ConnectCards):

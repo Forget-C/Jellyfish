@@ -1,3 +1,4 @@
+import { Input } from 'antd'
 import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
@@ -47,6 +48,8 @@ export function AssistantProposalResult({ turn, undone, document, keepCurrent, r
       ['rejected', 'failed', 'blocked'].includes(entry.outcome))) return []
     return [conflictIdentity(reference.source_id, reference.group_id, reference.decision_id)]
   }))
+  const awaitingReapproval = linkedTurns.some(version => version.conflict_retry && !version.stopped
+    && version.proposal?.groups?.some(group => groupIsPending(group, version.approval_audit)))
   const pendingConflicts: WriteConflict[] = []
   if (showResult) {
     for (const [index, version] of [turn, ...linkedTurns].entries()) {
@@ -79,6 +82,7 @@ export function AssistantProposalResult({ turn, undone, document, keepCurrent, r
     const count = outcomes.get(outcome)?.size
     return count ? [uiText(label, { count })] : []
   })
+  if (awaitingReapproval) segments.push(uiText('写入冲突待重新批准'))
   if (!segments.length && audit?.some(item => item.outcome === 'manual_required')) segments.push(uiText('等待人工审批'))
 
   return <>
@@ -217,7 +221,7 @@ function AssistantWriteConflicts({ document, conflicts, keepCurrent, retryConfli
                 if (!retryConflict || !feedback.text.trim()) return
                 void handle(() => retryConflict(turn.request_id, groupId, decisionId, item.card_id, feedback.text.trim()))
               }}>
-                <textarea aria-label={uiText('修订意见')} value={feedback.text}
+                <Input.TextArea autoFocus rows={2} maxLength={16000} aria-label={uiText('修订意见')} value={feedback.text}
                   onChange={event => setFeedback({ key: field, text: event.target.value })} />
                 <WorkbenchButton htmlType="submit" variant="secondary" disabled={busy || !retryConflict || !feedback.text.trim()}>
                   {uiText('提交修订意见')}

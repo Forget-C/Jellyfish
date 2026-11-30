@@ -79,6 +79,8 @@ node front/tests/shellFocus.browser.mjs
 
 ### 生成画布综合验收
 
+`pnpm --dir front run test:browser canvas-assistant-approval` 使用 4462/8462，在自由画布与分镜画布中验证审批总览、逐卡核对、关联组整批写入、本卡修订、文字确认及冲突重审。各场景单独启动真实应用并使用受控模型响应。
+
 `node front/tests/run-browser.mjs generation-canvas-acceptance` 使用4283/8283、真实HTTP/TaskWorker与受控图片供应商/对象存储，检查1440/375宽度下的媒体解码与视口边界、长正文保留、底部参数键盘焦点和独立画布入口。截图使用保存的可读缩放布局，按媒体/长文/参数分别核查卡内滚动；不将截图存在视为视觉验收。
 
 `backend/tests/test_generation_canvas_journey.py` 使用显式 `JELLYFISH_TEST_MYSQL_URL` 的隔离MySQL库，依次真实生成文本、图片、视频，前一成果完成后才创建下一引用，并比对预检与真实供应商payload；无真实模型费用。

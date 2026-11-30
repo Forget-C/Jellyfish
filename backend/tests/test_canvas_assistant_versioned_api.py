@@ -6,14 +6,18 @@ import httpx
 import pytest
 
 from app.models.llm import Model, Provider
+from app.services.generation_canvas import assistant_versioned_approval
 from tests.canvas_urls import seed_scene_canvas
 from tests.chat_events import observe_canvas_turn, read_canvas_events
 from tests.test_generation_canvas_api import canvas_client, canvas_file_store  # noqa: F401
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(('scene', 'native'), [(False, True), (True, False)])
-async def test_assistant_partial_approval_uses_original_version_and_actual_receipt(canvas_client, monkeypatch, scene, native):
+@pytest.mark.parametrize(('scene', 'native', 'delayed'), [(False, True, False), (True, False, False),
+                                                         (False, True, True), (True, False, True)])
+async def test_assistant_partial_approval_uses_original_version_and_actual_receipt(
+    canvas_client, monkeypatch, scene, native, delayed,
+):
     async with canvas_client.canvas_sessions.begin() as db:
         model = await db.get(Model, 'canvas-text')
         model.capability_profile = {'tool_calling': {'declaration': 'supported'}} if native else {'tool_calling': False}
@@ -99,6 +103,28 @@ async def test_assistant_partial_approval_uses_original_version_and_actual_recei
     assert (await canvas_client.get(path, params=params)).json()['data']['revision'] == canvas['revision']
     choice = {'action': 'approve', 'expected_revision': canvas['revision'], 'group_ids': [first['id']], 'decision_id': 'click'}
     decision_path = path + '/assistant/proposals/two-shots'
+    if delayed:
+        async def delay_execution(*_args):
+            return None
+
+        with monkeypatch.context() as delayed_worker:
+            delayed_worker.setattr(assistant_versioned_approval, 'execute_assistant_edit_request', delay_execution)
+            signed = await canvas_client.post(decision_path, params=params, json=choice)
+        assert signed.is_success and signed.json()['data']['receipt'] is None
+        revision = await observe_canvas_turn(canvas_client, path, json={
+            'request_id': 'revise-while-writing', 'text': '改成侧面',
+            'revises': 'two-shots', 'revises_card_id': second['edits'][0]['card_id'],
+            'context': {'scope': 'canvas', 'revision': canvas['revision'], 'draft': canvas['document']},
+        })
+        assert revision.receipt.is_success, revision.receipt.text
+        [revised] = revision.detail['proposal']['groups']
+        assert revised['id'] == second['id']
+        assert revised['edits'][0]['target']['card']['text'] == '第二镜侧面'
+        original_receipt = await canvas_client.post(decision_path, params=params, json=choice)
+        assert original_receipt.is_success and original_receipt.json()['data']['receipt']
+        saved = (await canvas_client.get(path, params=params)).json()['data']
+        assert [card['text'] for card in saved['document']['cards']] == ['第一镜晨光']
+        return
     response = await canvas_client.post(decision_path, params=params, json=choice)
     assert response.status_code == 200, response.text
     applied = response.json()['data']
