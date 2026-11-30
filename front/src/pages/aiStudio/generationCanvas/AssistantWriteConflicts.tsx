@@ -1,7 +1,8 @@
 import { Input } from 'antd'
+import { WarningOutlined } from '@ant-design/icons'
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
-import { WorkbenchChatChoice, WorkbenchChatDecision } from '../../../components/workbench/WorkbenchChatDecision'
+import { WorkbenchChatChoice, WorkbenchChatDecision, WorkbenchChatDecisionEntry, type WorkbenchChatDecisionPlacement } from '../../../components/workbench/WorkbenchChatDecision'
 import type { CanvasAssistantConflictConfirmationChoice, CanvasAssistantEditConflict, CanvasAssistantEditGroup, CanvasAssistantReadContext, CanvasDocument, GenerationCanvasEdge } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
 import { AssistantCardSummary } from './AssistantCardSummary'
@@ -38,10 +39,11 @@ export type WriteConflict = {
   waiting?: { requestId: string; writing: boolean; pendingGroup?: CanvasAssistantEditGroup }
 }
 
-export function AssistantWriteConflicts({ document, cardTitles, storageKey, conflicts, cardOrder, onBatchReady, onBatchInvalidated, onReviewScopeChange, retryBlockedReason,
+export function AssistantWriteConflicts({ document, cardTitles, placement, storageKey, conflicts, cardOrder, onBatchReady, onBatchInvalidated, onReviewScopeChange, retryBlockedReason,
   openApproval, focusResult }: {
   document: CanvasDocument
   cardTitles: Readonly<Record<string, string>>
+  placement: WorkbenchChatDecisionPlacement
   storageKey: string
   conflicts: WriteConflict[]
   cardOrder: string[]
@@ -61,13 +63,15 @@ export function AssistantWriteConflicts({ document, cardTitles, storageKey, conf
   const [selectedId, setSelectedId] = useState<string>()
   const [detailsOpen, setDetailsOpen] = useState(false)
   const presentedSummary = useRef(false)
-  const container = useRef<HTMLDivElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
-  const startButton = useRef<HTMLElement>(null)
-  const abandonButton = useRef<HTMLElement>(null)
+  const startButton = useRef<HTMLButtonElement>(null)
+  const abandonButton = useRef<HTMLButtonElement>(null)
+  const previewButton = useRef<HTMLButtonElement>(null)
   const choiceButtons = useRef(new Map<string, HTMLButtonElement>())
   const returnToCard = useRef<string | undefined>(undefined)
   const moveFocus = useRef(false)
+  const returnAction = useRef<'repreview' | 'abandon'>()
+  const visible = placement.open && !!placement.target
 
   const byCard = new Map<string, WriteConflict[]>()
   const proposedNames = new Map<string, string>()
@@ -101,7 +105,7 @@ export function AssistantWriteConflicts({ document, cardTitles, storageKey, conf
     const unresolved = active.filter(group => !choices[group.identity])
     const group = active.length === 1 ? active[0] : unresolved.length === 1 ? unresolved[0] : undefined
     onReviewScopeChange?.({
-      active: !!currentId,
+      active: visible && !!currentId,
       disabled: !!retryBlockedReason,
       choose: currentId && active.length ? (action, text) => {
         if (!group || (action === 'revise' && !group.group.edits.some(edit => edit.card_id === currentId))) return false
@@ -129,12 +133,18 @@ export function AssistantWriteConflicts({ document, cardTitles, storageKey, conf
       showReview(false)
       return
     }
-    if (moveFocus.current || (advanced && selectedId && (focused === window.document.body || container.current?.contains(focused)))) {
+    if (visible && (moveFocus.current || (advanced && selectedId &&
+      (focused === window.document.body || heading.current?.closest('section')?.contains(focused))))) {
       moveFocus.current = false
       if (currentId) heading.current?.focus()
       else (choiceButtons.current.get(returnToCard.current ?? '') ?? startButton.current)?.focus()
     }
-  }, [currentId, selectedId, reviewing, focusResult, showReview])
+    if (visible && returnAction.current) {
+      const target = returnAction.current === 'abandon' ? abandonButton : previewButton
+      returnAction.current = undefined
+      target.current?.focus()
+    }
+  }, [currentId, selectedId, reviewing, focusResult, showReview, visible])
 
   useLayoutEffect(() => {
     if (draft !== savedDraft) {
@@ -218,8 +228,7 @@ export function AssistantWriteConflicts({ document, cardTitles, storageKey, conf
       reopen: () => {
         presentedSummary.current = false
         if (!reopenCard) {
-          if (abandoning) abandonButton.current?.focus()
-          else startButton.current?.focus()
+          returnAction.current = abandoning ? 'abandon' : 'repreview'
           return
         }
         setSavedDraft(previous => ({ ...previous, summary: false }))
@@ -252,9 +261,11 @@ export function AssistantWriteConflicts({ document, cardTitles, storageKey, conf
 
   if (!cardIds.length) return null
 
-  return <div ref={container}>
+  const summary = <AssistantCardSummary names={cardIds.map(cardName)} showSingleCount={false} />
+  return <WorkbenchChatDecisionEntry title={uiText('处理写入冲突')} summary={summary} placement={placement}>
     <WorkbenchChatDecision key={currentId ?? 'overview'} title={currentId ? uiText(cardName(currentId)) : uiText('处理写入冲突')}
       ariaLabel={uiText('处理写入冲突')} headingRef={currentId ? heading : undefined}
+      kind={currentId ? { label: uiText('写入冲突'), icon: <WarningOutlined aria-hidden="true" /> } : undefined}
       meta={currentId ? progressIndex < 0 ? undefined
         : uiText('第 {{step}} / {{total}} 张', { step: progressIndex + 1, total: actionable.length })
         : uiText('{{count}} 张卡待处理', { count: cardIds.length })}>
@@ -297,18 +308,17 @@ export function AssistantWriteConflicts({ document, cardTitles, storageKey, conf
                 {!waiting.writing && <WorkbenchButton variant="secondary" onClick={() => openApproval(waiting.requestId)}>
                   {uiText('查看新差异')}
                 </WorkbenchButton>}
-              </div> : <div className="wb-chat-decision-actions">
-                <WorkbenchButton variant="quiet" aria-pressed={selection?.action === 'keep_current'}
-                  onClick={() => choose(conflict, 'keep_current')}>
+              </div> : <div className="wb-chat-decision-choices">
+                <WorkbenchChatChoice selected={selection?.action === 'keep_current'} onChoose={() => choose(conflict, 'keep_current')}>
                   {uiText(wholeGroup ? '整组保留当前值' : '保留当前值')}
-                </WorkbenchButton>
-                <WorkbenchButton variant="secondary" disabled={!!retryBlockedReason} aria-pressed={selection?.action === 'repreview'}
-                  onClick={() => choose(conflict, 'repreview')}>
+                </WorkbenchChatChoice>
+                <WorkbenchChatChoice disabled={!!retryBlockedReason} selected={selection?.action === 'repreview'}
+                  onChoose={() => choose(conflict, 'repreview')}>
                   {uiText(wholeGroup ? '重新预演整组' : '仍采用建议值')}
-                </WorkbenchButton>
+                </WorkbenchChatChoice>
                 {note === undefined && group.edits.some(edit => edit.card_id === currentId) &&
-                  <WorkbenchButton variant="quiet" disabled={!!retryBlockedReason}
-                    onClick={() => updateFeedback(fieldKey, '')}>{uiText('输入修订意见')}</WorkbenchButton>}
+                  <WorkbenchChatChoice disabled={!!retryBlockedReason}
+                    onChoose={() => updateFeedback(fieldKey, '')}>{uiText('输入修订意见')}</WorkbenchChatChoice>}
               </div>}
               {!waiting && note !== undefined && <form className="canvas-assistant-conflict-feedback" onSubmit={event => {
                 event.preventDefault()
@@ -345,7 +355,7 @@ export function AssistantWriteConflicts({ document, cardTitles, storageKey, conf
           <WorkbenchButton variant="quiet" onClick={() => showReview(false)}>{uiText('返回总览')}</WorkbenchButton>
         </div>
       </> : <>
-        <AssistantCardSummary names={cardIds.map(cardName)} showSingleCount={false} />
+        {summary}
         <details className="canvas-assistant-approval-details" open={detailsOpen}>
           <summary onClick={event => { event.preventDefault(); setDetailsOpen(open => !open) }}>
             {uiText('查看冲突明细')}
@@ -365,21 +375,21 @@ export function AssistantWriteConflicts({ document, cardTitles, storageKey, conf
             })}
           </div>
         </details>
-        <div className="wb-chat-decision-actions">
-          <WorkbenchButton ref={startButton} variant="primary" onClick={() => showReview(true)}>{uiText('逐卡处理')}</WorkbenchButton>
+        <div className="wb-chat-decision-choices">
+          <WorkbenchChatChoice buttonRef={startButton} onChoose={() => showReview(true)}>{uiText('逐卡处理')}</WorkbenchChatChoice>
           {!!previewable.length && <>
             <small>{uiText('本次可重新预演 {{count}} 组', { count: previewable.length })}</small>
-            <WorkbenchButton variant="secondary" disabled={!!retryBlockedReason} onClick={() => chooseRemaining('repreview')}>
+            <WorkbenchChatChoice buttonRef={previewButton} disabled={!!retryBlockedReason} onChoose={() => chooseRemaining('repreview')}>
               {uiText('全部重新预演')}
-            </WorkbenchButton>
-            <WorkbenchButton ref={abandonButton} variant="quiet" onClick={() => chooseRemaining('abandon')}>
+            </WorkbenchChatChoice>
+            <WorkbenchChatChoice buttonRef={abandonButton} onChoose={() => chooseRemaining('abandon')}>
               {uiText('放弃剩余改动')}
-            </WorkbenchButton>
+            </WorkbenchChatChoice>
           </>}
         </div>
       </>}
     </WorkbenchChatDecision>
-  </div>
+  </WorkbenchChatDecisionEntry>
 }
 
 type ScopeEdge = Pick<GenerationCanvasEdge, 'source_card' | 'target_card'> & Partial<Pick<GenerationCanvasEdge, 'source_port' | 'target_port'>>

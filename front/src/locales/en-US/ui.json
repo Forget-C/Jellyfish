@@ -1,4 +1,9 @@
 {
+  "收起确认卡": "Collapse confirmation",
+  "问题": "Question",
+  "修改审批": "Edit approval",
+  "逐卡审批": "Review card by card",
+  "写入冲突": "Write conflict",
   "本轮确认选择": "Selections for this confirmation",
   "确认批次正在处理，请稍后重试。": "This confirmation batch is still being processed. Try again shortly.",
   "提交本轮确认": "Submit confirmation",

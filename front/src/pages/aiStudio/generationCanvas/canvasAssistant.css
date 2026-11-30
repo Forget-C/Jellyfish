@@ -110,6 +110,12 @@
   outline-offset: 2px;
 }
 
+.canvas-assistant-decision-slot {
+  flex: 0 1 auto;
+  max-block-size: min(60%, 45dvh);
+  margin: 0 10px 8px;
+}
+
 .canvas-assistant-composer {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -266,18 +272,18 @@
   color: var(--wb-muted);
 }
 
-.canvas-assistant-turn .wb-chat-decision dl {
+.canvas-assistant-panel .wb-chat-decision dl {
   display: grid;
   grid-template-columns: minmax(0, min(30%, 110px)) minmax(0, 1fr);
   gap: 4px 8px;
   margin: 0;
 }
 
-.canvas-assistant-turn .wb-chat-decision dd {
+.canvas-assistant-panel .wb-chat-decision dd {
   margin: 0;
   white-space: pre-wrap;
 }
-.canvas-assistant-turn .wb-chat-decision dt { color: var(--wb-muted); font-weight: 400; }
+.canvas-assistant-panel .wb-chat-decision dt { color: var(--wb-muted); font-weight: 400; }
 .canvas-assistant-field-diff { display: grid; gap: 4px; margin-block-start: 8px; }
 .canvas-assistant-field-diff > strong { font-size: 13px; }
 
@@ -338,7 +344,8 @@
 .canvas-assistant-markdown :is(pre, code) { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .canvas-assistant-live-evidence { overflow-wrap: anywhere; }
-.canvas-assistant-turn .wb-action { max-inline-size: 100%; height: auto; white-space: normal; }
+.canvas-assistant-turn .wb-action,
+.canvas-assistant-decision-slot .wb-action { max-inline-size: 100%; height: auto; white-space: normal; }
 
 @media (prefers-reduced-motion: reduce) {
   .canvas-assistant-panel,

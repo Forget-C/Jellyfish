@@ -67,6 +67,8 @@
 .experiment-toolbar .ant-btn { flex-shrink: 0; height: var(--experiment-control-height); font-size: 13px; }
 .experiment-toolbar .experiment-icon-action { width: 36px; }
 
+.experiment-chat-decision-slot { margin-block-end: 8px; }
+
 .experiment-composer {
   flex: 0 0 auto;
   min-width: 0;

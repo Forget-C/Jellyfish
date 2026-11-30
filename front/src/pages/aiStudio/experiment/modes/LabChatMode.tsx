@@ -1,10 +1,10 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { PlusOutlined, VideoCameraOutlined } from '@ant-design/icons'
+import { MessageOutlined, PlusOutlined, VideoCameraOutlined } from '@ant-design/icons'
 import { Suggestion } from '@ant-design/x'
 import { Alert, Button, Input, Upload } from 'antd'
 import { ExperimentHistory } from '../components/ExperimentHistory'
 import { WorkbenchChatReplyFooter, WorkbenchChatStatus, WorkbenchChatToolCalls } from '../../../../components/workbench/WorkbenchChatTurn'
-import { WorkbenchChatChoice, WorkbenchChatDecision } from '../../../../components/workbench/WorkbenchChatDecision'
+import { WorkbenchChatChoice, WorkbenchChatDecision, WorkbenchChatDecisionEntry } from '../../../../components/workbench/WorkbenchChatDecision'
 import { useWorkbenchChatToolActivity, useWorkbenchChatToolDisclosure } from '../../../../components/workbench/WorkbenchChatToolActivity'
 import { ExperimentMessageBubble } from '../components/ExperimentMessageBubble'
 import { applyReply, bindChatSession, chatClient, closeChatToolCalls, updateChatToolCalls } from '../../../../services/chatSession'
@@ -214,6 +214,9 @@ export function LabChatMode({ sessionId, ensureSession, render }: Props) {
     }
   }
   const question = snapshot?.question
+  const [decisionTarget, setDecisionTarget] = useState<HTMLDivElement | null>(null)
+  const [closedQuestion, setClosedQuestion] = useState<string>()
+  const questionKey = question && JSON.stringify([sessionId, snapshot.active_turn, question.id])
   const answer = async (fileId: string) => {
     if (!sessionId || !snapshot?.active_turn || !question || inFlight.current) return
     inFlight.current = true
@@ -340,8 +343,11 @@ export function LabChatMode({ sessionId, ensureSession, render }: Props) {
         title={toolActivity.title} {...toolDisclosure(snapshot?.active_turn ?? undefined)}>
         {activeCalls.length > 0 && <WorkbenchChatToolCalls calls={activeCalls} />}
       </WorkbenchChatStatus>}
-      {question && <ExperimentMessageBubble identity={uiText('模型')} tone="assistant">
-        <WorkbenchChatDecision title={uiText('选择要修订的产物')}>
+      {question && questionKey && <WorkbenchChatDecisionEntry key={questionKey} title={uiText('选择要修订的产物')}
+        placement={{ target: decisionTarget, open: closedQuestion !== questionKey,
+          setOpen: open => setClosedQuestion(open ? undefined : questionKey) }}>
+        <WorkbenchChatDecision title={uiText('选择要修订的产物')}
+          kind={{ label: uiText('问题'), icon: <MessageOutlined aria-hidden="true" /> }}>
           <div className="wb-chat-decision-choices">
             {question.options.map(option => <WorkbenchChatChoice key={option.file_id} disabled={sending}
               description={option.prompt} onChoose={() => void answer(option.file_id)}>
@@ -349,9 +355,10 @@ export function LabChatMode({ sessionId, ensureSession, render }: Props) {
             </WorkbenchChatChoice>)}
           </div>
         </WorkbenchChatDecision>
-      </ExperimentMessageBubble>}
+      </WorkbenchChatDecisionEntry>}
     </ExperimentHistory>,
-    composer: <ExperimentComposer inline options={modelSelect('text',
+    composer: <><div ref={setDecisionTarget} className="wb-chat-decision-slot experiment-chat-decision-slot" />
+    <ExperimentComposer inline options={modelSelect('text',
       <details className="experiment-modality-settings"><summary>{uiText('模态配置')}</summary>
         {modelSelect('image')} {modelSelect('video')}
       </details>)} onSubmit={() => void send()}
@@ -382,6 +389,6 @@ export function LabChatMode({ sessionId, ensureSession, render }: Props) {
           onKeyDown={event => { if (open) onKeyDown(event) }}
           onPressEnter={event => { if (!open && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send() } }} />}
       </Suggestion>
-    </ExperimentComposer>,
+    </ExperimentComposer></>,
   })
 }

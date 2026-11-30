@@ -1,4 +1,5 @@
 import { useCallback, useRef, type ReactNode } from 'react'
+import type { WorkbenchChatDecisionPlacement } from '../../../components/workbench/WorkbenchChatDecision'
 import type { CanvasAssistantApprovalAudit, CanvasAssistantConfirmationIssue, CanvasAssistantEditGroup, CanvasAssistantExchange, CanvasDocument } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
 import { groupIsPending } from './AssistantProposal'
@@ -16,11 +17,12 @@ const outcomeLabels = {
 } as const
 
 /** Keep the result anchored to the original proposal while decisions and receipts arrive. */
-export function AssistantProposalResult({ turn, undone, document, cardTitles, onConflictBatchReady, onConflictBatchInvalidated, onConflictReviewScopeChange, retryBlockedReason, openApproval, failures, children, linkedTurns = [], showResult = true, versionDetails }: {
+export function AssistantProposalResult({ turn, undone, document, cardTitles, conflictPlacement, onConflictBatchReady, onConflictBatchInvalidated, onConflictReviewScopeChange, retryBlockedReason, openApproval, failures, children, linkedTurns = [], showResult = true, versionDetails }: {
   turn: CanvasAssistantExchange
   undone: string[]
   document: CanvasDocument
   cardTitles: Readonly<Record<string, string>>
+  conflictPlacement: WorkbenchChatDecisionPlacement
   onConflictBatchReady?: (selection: ConflictBatchSelection) => void
   onConflictBatchInvalidated?: () => void
   onConflictReviewScopeChange?: (scope?: ConflictReviewScope) => void
@@ -133,6 +135,7 @@ export function AssistantProposalResult({ turn, undone, document, cardTitles, on
     </div>}
     {showResult && onConflictBatchReady && pendingConflicts.some(group => !group.waiting?.writing) &&
       <AssistantWriteConflicts document={document} cardTitles={cardTitles}
+      placement={conflictPlacement}
       storageKey={'jellyfish:assistant-conflict-review:' + document.id + ':' + turn.request_id}
       conflicts={pendingConflicts} cardOrder={[...cardOrder].filter(id => conflictCardIds.has(id))}
       onBatchReady={onConflictBatchReady} onBatchInvalidated={onConflictBatchInvalidated}

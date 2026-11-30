@@ -1,11 +1,11 @@
 import { assistantSkillDetails, AssistantSkillDetails } from './AssistantSkillDetails'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ArrowUpOutlined, CommentOutlined, CloseOutlined, StopOutlined } from '@ant-design/icons'
+import { ArrowUpOutlined, CommentOutlined, CloseOutlined, MessageOutlined, StopOutlined } from '@ant-design/icons'
 import { Alert, Input, Select, Spin } from 'antd'
 import { XMarkdown } from '@ant-design/x-markdown'
 import { Sender, Suggestion, ThoughtChain } from '@ant-design/x'
 import { WorkbenchChatCopy, WorkbenchChatReplyFooter, WorkbenchChatStatus, WorkbenchChatToolCalls } from '../../../components/workbench/WorkbenchChatTurn'
-import { WorkbenchChatChoice, WorkbenchChatDecision } from '../../../components/workbench/WorkbenchChatDecision'
+import { WorkbenchChatChoice, WorkbenchChatDecision, WorkbenchChatDecisionEntry, type WorkbenchChatDecisionPlacement } from '../../../components/workbench/WorkbenchChatDecision'
 import { useWorkbenchChatToolActivity, useWorkbenchChatToolDisclosure } from '../../../components/workbench/WorkbenchChatToolActivity'
 import { WorkbenchConversation } from '../../../components/workbench/WorkbenchConversation'
 import { WorkbenchButton, WorkbenchIconButton } from '../../../components/workbench/WorkbenchButton'
@@ -175,6 +175,38 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
   const toolDisclosure = useWorkbenchChatToolDisclosure(canvasId)
   const pendingQuestion = snapshot?.pending_question
   const [questionAnswer, setQuestionAnswer] = useState('')
+  const [decisionTarget, setDecisionTarget] = useState<HTMLDivElement | null>(null)
+  const decisionStorageKey = 'jellyfish:assistant-open-decision:' + canvasId
+  const [openDecision, setOpenDecision] = useState<string | undefined>(() => {
+    try { return sessionStorage.getItem(decisionStorageKey) ?? undefined } catch { return undefined }
+  })
+  const [closedQuestion, setClosedQuestion] = useState<string>()
+  const questionKey = pendingQuestion && pendingServerRequest
+    ? 'question:' + JSON.stringify([pendingServerRequest.request_id, pendingQuestion.id]) : undefined
+  const activeQuestion = questionKey !== closedQuestion ? questionKey : undefined
+  const batchPending = !!(approvalBatch || recoveryBatch)
+  const activeDecision = activeQuestion ?? openDecision
+  const showDecision = (key?: string) => {
+    setOpenDecision(key)
+    try {
+      if (key) sessionStorage.setItem(decisionStorageKey, key)
+      else sessionStorage.removeItem(decisionStorageKey)
+    } catch { /* The panel can be reopened from its message. */ }
+  }
+  const decisionPlacement = (key: string): WorkbenchChatDecisionPlacement => ({
+    target: decisionTarget,
+    open: !batchPending && activeDecision === key,
+    disabled: batchPending,
+    setOpen: value => {
+      if (key === questionKey) {
+        setClosedQuestion(value ? undefined : key)
+        if (!value) showDecision()
+      } else {
+        if (questionKey) setClosedQuestion(questionKey)
+        showDecision(value ? key : undefined)
+      }
+    },
+  })
   const pendingInstructions = snapshot?.pending_instructions ?? []
   const panel = useRef<HTMLElement>(null)
   const history = useRef<HTMLDivElement>(null)
@@ -437,9 +469,10 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
           }
         }
       } else if (approvalBatch && !('conflictChoices' in approvalBatch)) {
-        accepted = await approveProposal(approvalBatch.sourceId, approvalBatch.groupIds, undefined, undefined,
-          transcript(approvalBatch.lines), 'versionChoices' in approvalBatch ? undefined : approvalBatch.choices,
-          'versionChoices' in approvalBatch ? approvalBatch.versionChoices : undefined)
+        const text = transcript(approvalBatch.lines)
+        accepted = 'versionChoices' in approvalBatch
+          ? await approveProposal(approvalBatch.sourceId, undefined, undefined, undefined, text, undefined, approvalBatch.versionChoices)
+          : await approveProposal(approvalBatch.sourceId, approvalBatch.groupIds, undefined, undefined, text, approvalBatch.choices)
         if (accepted) setApprovalBatch(undefined)
       } else return
       if (!accepted) setApprovalBatchError(true)
@@ -799,15 +832,9 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
       .map(group => [version.request_id + ':' + group.id, { version, group }] as const))
     const mapping = new Map(entries)
     if (!mapping.size) return null
-    const submit = async (choices: CanvasAssistantConfirmationChoice[], lines: string[]) => {
-      const exact = choices.map(choice => {
-        const candidate = mapping.get(choice.group_id)!
-        return { ...choice, source_id: candidate.version.request_id, group_id: candidate.group.id }
-      })
-      return approveProposal(turn.request_id, undefined, undefined, undefined, transcript(lines), undefined, exact)
-    }
     return <section aria-label={uiText('重新预演审批')}>
       <AssistantEditGroups groups={entries.map(([id, { group }]) => ({ ...group, id }))} undone={[]}
+        placement={decisionPlacement('preview:' + turn.request_id)}
         reviewStorageKey={'jellyfish:assistant-card-review:' + canvasId + ':' + turn.request_id}
         selected={selectedGroups[turn.request_id] ?? []} cardTitles={cardTitles}
         onSelectionChange={ids => setSelectedGroups(current => ({ ...current, [turn.request_id]: ids }))}
@@ -824,21 +851,23 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
           })
           setApprovalBatch({ ...selection, versionChoices, sourceId: turn.request_id })
         }}
-        onBatchInvalidated={() => setApprovalBatch(current => current?.sourceId === turn.request_id ? undefined : current)}
-        decide={(action, ids) => submit(ids.map(group_id => ({ group_id, action })),
-          ids.map(id => uiText(action === 'approve' ? '{{name}}：批准' : '{{name}}：拒绝',
-            { name: uiText(mapping.get(id)!.group.title) })))} />
+        onBatchInvalidated={() => setApprovalBatch(current => current?.sourceId === turn.request_id ? undefined : current)} />
     </section>
   }
 
-  const openConflictApproval = (requestId: string) => {
-    requestId = previewBatches.get(requestId) ?? requestId
-    const article = history.current?.querySelector<HTMLElement>('article[data-assistant-turn="' + CSS.escape(requestId) + '"]')
-    const details = article?.querySelector<HTMLDetailsElement>('.canvas-assistant-approval-details')
-    if (details) details.open = true
-    const entry = details?.querySelector('summary') ?? article?.querySelector<HTMLElement>('[data-approval-review-heading]')
-    entry?.scrollIntoView({ block: 'nearest' })
-    entry?.focus({ preventScroll: true })
+  const openProposalDecision = (requestId: string) => {
+    if (batchPending) {
+      batchSubmit.current?.focus()
+      return
+    }
+    const root = previewBatches.get(requestId)
+    decisionPlacement(root ? 'preview:' + root : 'approval:' + requestId).setOpen(true)
+    requestAnimationFrame(() => {
+      const details = decisionTarget?.querySelector<HTMLDetailsElement>('.canvas-assistant-approval-details')
+      if (details) details.open = true
+      const entry = details?.querySelector('summary') ?? decisionTarget?.querySelector<HTMLElement>('h4')
+      entry?.focus()
+    })
   }
   const proposalActions = (turn: CanvasAssistantExchange) => turn.proposal && <div className="canvas-assistant-edit-actions">
     <WorkbenchButton variant="quiet" aria-pressed={highlight?.sourceId === turn.request_id && !highlight.hidden}
@@ -991,7 +1020,8 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
           </> : null}
           {!!turn.conflict_preview_versions?.length && previewApproval(turn)}
           <AssistantProposalResult turn={turn} undone={assistantUndone} document={document} cardTitles={cardTitles}
-            openApproval={openConflictApproval} failures={previewFailures}
+            conflictPlacement={decisionPlacement('conflict:' + turn.request_id)}
+            openApproval={openProposalDecision} failures={previewFailures}
             linkedTurns={revisionChains.linkedTurns.get(turn.request_id)}
             versionDetails={version => <>
               {proposalActions(version)}
@@ -1016,6 +1046,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
               && 'conflictChoices' in current && recoveryBatch?.sourceId !== current.sourceId ? undefined : current)}>
           {proposalActions(turn)}
           {previewBatches.has(turn.request_id) ? null : turn.proposal?.groups?.length ? <AssistantEditGroups groups={turn.proposal.groups} audit={turn.approval_audit}
+            placement={decisionPlacement('approval:' + turn.request_id)}
             reviewStorageKey={'jellyfish:assistant-card-review:' + canvasId + ':' + turn.request_id}
             resumeCardReview={!!turn.revises_card_id && !turn.revises_group_id}
             onReviewScopeChange={scope => {
@@ -1049,6 +1080,8 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
               if (action === 'approve') return approveProposal(turn.request_id, groupIds, undefined, reviewCard)
               return await rejectProposal(turn.request_id, groupIds) && await refreshDecision(turn.request_id)
             }} /> : turn.proposal && <AssistantProposal proposal={turn.proposal} undone={assistantUndone.includes(turn.request_id + ':')} current={() => readDraft().draft} editDisabled={approvalDisabled || sending && !activeRequestId}
+            placement={turn.approval_audit?.some(entry => entry.outcome !== 'manual_required')
+              ? undefined : decisionPlacement('approval:' + turn.request_id)}
             revise={() => {
               setRevising(turn); setRevisingField(undefined); pending.current = undefined; setSendError(undefined)
               composer.current?.querySelector('textarea')?.focus()
@@ -1069,7 +1102,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
             </section>)}
           </details>}
           {!turn.stopped && !previewBatches.has(turn.request_id) && <AssistantActionSummary turn={turn}
-            canApprove={!approvalDisabled && !sending && (!turn.proposal?.groups ||
+            canApprove={!approvalDisabled && !sending && !batchPending && !submittingBatch && (!turn.proposal?.groups ||
               turn.proposal.groups.some(group => groupIsPending(group, turn.approval_audit) && selectedGroups[turn.request_id]?.includes(group.id)))}
             approve={async includeLayout => {
               const groups = turn.proposal?.groups?.filter(group => groupIsPending(group, turn.approval_audit) && selectedGroups[turn.request_id]?.includes(group.id))
@@ -1077,6 +1110,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
               const approved = await approveProposal(turn.request_id, groups, includeLayout)
               if (!approved) throw new Error('proposal remains pending')
             }}
+            openProposal={() => openProposalDecision(turn.request_id)}
             locate={label => {
               const item = history.current?.querySelector('article[data-assistant-turn="' + CSS.escape(turn.request_id) + '"]')
               item?.querySelector('[aria-label="' + CSS.escape(label) + '"]')?.scrollIntoView({ block: 'nearest' })
@@ -1124,28 +1158,35 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
             </div> },
         ]} />}</div>}
         {!activeRequestId && pendingServerRequest && <div>
-          {pendingQuestion ? <form aria-label={uiText('创作问题')} onSubmit={event => {
-            event.preventDefault(); void answerQuestion(questionAnswer)
-          }}>
-            <WorkbenchChatDecision context={pendingServerRequest.text} title={pendingQuestion.text}
-              actions={!pendingQuestion.continuation && <>
-                <Input aria-label={uiText('自定义回答')} placeholder={uiText('自定义回答')} value={questionAnswer} maxLength={2000}
-                  onChange={event => setQuestionAnswer(event.target.value)} disabled={sending} />
-                <WorkbenchButton variant="primary" htmlType="submit" disabled={sending || !questionAnswer.trim()}>{uiText('提交回答')}</WorkbenchButton>
-              </>}>
-              <div className="wb-chat-decision-choices">
-                {pendingQuestion.continuation ? <>
-                  <WorkbenchChatChoice disabled={sending} onChoose={() => void answerQuestion('继续', 'continue')}>
-                    {uiText(pendingQuestion.continuation === 'new_turn' ? '开启新轮次继续' : '继续本轮')}
-                  </WorkbenchChatChoice>
-                  <WorkbenchChatChoice disabled={sending} onChoose={() => void answerQuestion('暂缓', 'defer')}>
-                    {uiText('暂缓')}
-                  </WorkbenchChatChoice>
-                </> : pendingQuestion.options.map(option => <WorkbenchChatChoice key={option} disabled={sending}
-                  onChoose={() => void answerQuestion(option)}>{option}</WorkbenchChatChoice>)}
-              </div>
-            </WorkbenchChatDecision>
-          </form> : null}
+          {pendingQuestion && questionKey ? <WorkbenchChatDecisionEntry key={questionKey} title={uiText('创作问题')}
+            summary={<span>{pendingQuestion.text}</span>} placement={decisionPlacement(questionKey)}>
+            <form aria-label={uiText('创作问题')} onSubmit={event => {
+              event.preventDefault()
+              void answerQuestion(questionAnswer)
+            }}>
+              <WorkbenchChatDecision context={pendingServerRequest.text} title={pendingQuestion.text}
+                kind={{ label: uiText('问题'), icon: <MessageOutlined aria-hidden="true" /> }}
+                actions={!pendingQuestion.continuation && <>
+                  <Input aria-label={uiText('自定义回答')} placeholder={uiText('自定义回答')} value={questionAnswer} maxLength={2000}
+                    onChange={event => setQuestionAnswer(event.target.value)} disabled={sending} />
+                  <WorkbenchButton variant="primary" htmlType="submit" disabled={sending || !questionAnswer.trim()}>
+                    {uiText('提交回答')}
+                  </WorkbenchButton>
+                </>}>
+                <div className="wb-chat-decision-choices">
+                  {pendingQuestion.continuation ? <>
+                    <WorkbenchChatChoice disabled={sending} onChoose={() => void answerQuestion('继续', 'continue')}>
+                      {uiText(pendingQuestion.continuation === 'new_turn' ? '开启新轮次继续' : '继续本轮')}
+                    </WorkbenchChatChoice>
+                    <WorkbenchChatChoice disabled={sending} onChoose={() => void answerQuestion('暂缓', 'defer')}>
+                      {uiText('暂缓')}
+                    </WorkbenchChatChoice>
+                  </> : pendingQuestion.options.map(option => <WorkbenchChatChoice key={option} disabled={sending}
+                    onChoose={() => void answerQuestion(option)}>{option}</WorkbenchChatChoice>)}
+                </div>
+              </WorkbenchChatDecision>
+            </form>
+          </WorkbenchChatDecisionEntry> : null}
           {!runningId && <WorkbenchButton variant="quiet" loading={stopping === pendingServerRequest.request_id}
             onClick={() => { void stopTurn(pendingServerRequest.request_id) }}>{uiText("停止助手")}</WorkbenchButton>}
         </div>}
@@ -1156,12 +1197,15 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
           if (log) log.scrollTop = log.scrollHeight
           setReadingEarlier(false)
         }}>{uiText('返回最新进展')}</WorkbenchButton>}
+      <div className="wb-chat-decision-slot canvas-assistant-decision-slot" ref={setDecisionTarget} />
       <form className="canvas-assistant-composer" ref={composer} onSubmit={event => { event.preventDefault(); if (canSend) void send() }}>
         {(approvalBatch || recoveryBatch) && <div className="canvas-assistant-batch-summary" role="group" aria-label={uiText('本轮确认选择')}>
           <ul>{(recoveryBatch?.lines ?? recoveryBatch?.requestBody.confirmation_text.split('\n') ?? approvalBatch?.lines)?.map((line, index) =>
             <li key={index}>{line}</li>)}</ul>
           <div className="wb-chat-decision-actions">
             {!recoveryBatch && approvalBatch && <WorkbenchButton variant="quiet" disabled={submittingBatch} onClick={() => {
+              const kind = 'conflictChoices' in approvalBatch ? 'conflict:' : 'versionChoices' in approvalBatch ? 'preview:' : 'approval:'
+              decisionPlacement(kind + approvalBatch.sourceId).setOpen(true)
               approvalBatch.reopen()
               setApprovalBatch(undefined)
               setApprovalBatchError(false)

@@ -5,10 +5,11 @@ import { WorkbenchChatChoice, WorkbenchChatDecision } from '../../../components/
 import { useUiText } from '../../../uiText'
 import { groupIsPending } from './AssistantProposal'
 
-export function AssistantActionSummary({ turn, canApprove, approve, locate }: {
+export function AssistantActionSummary({ turn, canApprove, approve, openProposal, locate }: {
   turn: CanvasAssistantExchange
   canApprove: boolean
   approve: (layout: boolean) => Promise<void>
+  openProposal: () => void
   locate: (label: string) => void
 }) {
   const uiText = useUiText()
@@ -41,7 +42,7 @@ export function AssistantActionSummary({ turn, canApprove, approve, locate }: {
   return <WorkbenchChatDecision title={uiText('本轮执行摘要')}>
     <ul>
       {pending > 0 && <li>
-        <WorkbenchButton variant="quiet" onClick={() => locate(uiText('修改建议'))}>{uiText('修改建议')}</WorkbenchButton>
+        <WorkbenchButton variant="quiet" onClick={openProposal}>{uiText('修改建议')}</WorkbenchButton>
         <span>{uiText('{{count}} 组待审批', { count: pending })}</span>
       </li>}
       {layout && <li>

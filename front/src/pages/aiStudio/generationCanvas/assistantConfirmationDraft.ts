@@ -11,6 +11,7 @@ export type ConfirmationDraft<Choice extends ChoiceWithFeedback = CanvasAssistan
   notes: Record<string, string>
   feedback?: RevisionDraft
   summary?: boolean
+  overview?: boolean
 }
 
 const emptyDraft = <Choice extends ChoiceWithFeedback>(): ConfirmationDraft<Choice> => ({ choices: {}, reviewed: [], basis: {}, notes: {} })
