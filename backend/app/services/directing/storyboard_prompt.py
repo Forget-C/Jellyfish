@@ -60,6 +60,7 @@ def write_video_prompt(llm, inputs):
         'designs 必须逐一列出输入 designs 的 card.id，不重不漏。body 表示已融合到文字，不再追加；reference 表示正文引用整卡且不重复转述；before/after 表示独立附加。'
         '动作、节拍、事件、表演、站位、活动、对白、运镜默认融入正文；整体风格、摄影机、灯光、情境、锚点、叙事、环境默认前置；规则、事实、创作控制、指导、验收默认后置。'
         '具体阶段、动作、目标画面优先于类型，焦点、构图、连续性、声音按实际作用判断；制作片段指导融入正文。保留未定和适用范围。'
+        '局部修正时遵循 review_findings 的具体建议，参考 creator_opinion，排除 rejected_approaches。'
         '只返回 JSON。', '视频提示词生成结果无效，请重试提示词生成', response_label='提示词响应')
     if any(part.kind == 'text' and re.search(r'(?<!\\)@', part.text) for part in result.segments):
         raise DirectingOutputError('提示词中的 @ 引用尚未绑定，请重试提示词生成')

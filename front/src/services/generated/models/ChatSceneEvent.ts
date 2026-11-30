@@ -9,6 +9,8 @@ import type { CanvasAssistantExchange } from './CanvasAssistantExchange';
 import type { CanvasAssistantQueueItem } from './CanvasAssistantQueueItem';
 import type { CanvasAssistantSkillLoad } from './CanvasAssistantSkillLoad';
 import type { LabRecordedMessage } from './LabRecordedMessage';
+import type { StoryboardDialogueMessage } from './StoryboardDialogueMessage';
+import type { StoryboardQuestion } from './StoryboardQuestion';
 export type ChatSceneEvent = {
     session_id: string;
     turn_id: (string | null);
@@ -20,5 +22,5 @@ export type ChatSceneEvent = {
     group_ids?: (Array<string> | null);
     subject?: (string | null);
     category: 'scene';
-    detail: (CanvasAssistantCardsRead | CanvasAssistantExchange | CanvasAssistantQueueItem | CanvasAssistantSkillLoad | ArtifactQuestion | ArtifactAnswer | LabRecordedMessage);
+    detail: (CanvasAssistantCardsRead | CanvasAssistantExchange | CanvasAssistantQueueItem | CanvasAssistantSkillLoad | ArtifactQuestion | ArtifactAnswer | LabRecordedMessage | StoryboardQuestion | StoryboardDialogueMessage);
 };

@@ -9,6 +9,7 @@ from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
+from fastapi import HTTPException
 from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -16,7 +17,9 @@ from app.core.contracts.task import TERMINAL_TASK_STATUSES, TaskExecutionMode, T
 from app.core.contracts.provider_media import RemoteCancellation
 from app.models.studio import FileItem
 from app.models.task import Task, TaskInput, TaskOutput
+from app.schemas.storyboard_interaction import StoryboardAnswer, StoryboardDialogueMessage
 
+AWAITING_STORYBOARD_ANSWER = 'awaiting_storyboard_answer'
 CANVAS_MEDIA_PROCESSING = 'canvas_media_processing'
 AUTO_CHECK_DISPATCH = 'canvas_auto_check'
 SUBMISSION_IN_FLIGHT = 'submission_in_flight'
@@ -243,6 +246,81 @@ class TaskService:
         await self.db.flush()
         return True
 
+    @staticmethod
+    def _storyboard_event(row: Task, event: str, payload: dict, **state) -> None:
+        previous = row.storyboard_interaction or {}
+        row.storyboard_interaction = {**previous, **state,
+            'events': [*previous.get('events', []), {'type': event, 'payload': payload}]}
+
+    async def publish_storyboard_tool(self, task_id: str, worker_id: str, *, event: str, payload: dict) -> None:
+        """Record a public lifecycle update for a tool selected in the active loop."""
+        row = await self._lock(task_id)
+        if row and row.status == TaskStatus.running and row.worker_instance_id == worker_id:
+            self._storyboard_event(row, event, payload)
+            await self.db.flush()
+
+    async def pause_storyboard(self, task_id: str, worker_id: str, *, draft: dict, question: dict,
+                               question_scope: str, used_seconds: float, phase: str = 'review') -> bool:
+        """Release the Worker slot and keep the current draft and question in one commit."""
+        row = await self._lock(task_id)
+        if row is None or row.status != TaskStatus.running or row.worker_instance_id != worker_id:
+            return False
+        if row.cancel_requested_at is not None:
+            await self.finish(task_id, cancelled=True)
+            return False
+        row.stage = AWAITING_STORYBOARD_ANSWER
+        row.worker_instance_id = row.deadline_at = None
+        row.result = deepcopy(draft)
+        self._storyboard_event(row, 'storyboard.question', question, pending=question,
+                               pending_scope=question_scope, pending_phase=phase, resume=None, used_seconds=used_seconds)
+        await self.db.flush()
+        return True
+
+    async def answer_storyboard_question(self, task_id: str, command: StoryboardAnswer, *, current_scene: bool) -> int:
+        """Commit one answer per question and make the same task claimable again."""
+        row = await self._lock(task_id)
+        if row is None:
+            raise HTTPException(404, 'Chat session not found')
+        state = row.storyboard_interaction or {}
+        answers = state.get('answers', {})
+        answer = command.model_dump(mode='json')
+        if previous := answers.get(command.question_id):
+            if previous['answer'] == answer:
+                return previous['cursor']
+            raise HTTPException(409, '此问题已收到答复')
+        question = state.get('pending')
+        if (not current_scene or row.stage != AWAITING_STORYBOARD_ANSWER or row.cancel_requested_at
+                or question is None or (command.question_id, command.draft_revision) !=
+                (question['id'], question['draft_revision'])):
+            raise HTTPException(409, '问题或草案版本已更新，请刷新后重试')
+        cursor = len(state.get('events', []))
+        label = {'agree': '同意建议', 'reject': '拒绝建议', 'opinion': '其他意见'}[command.action]
+        text = f"「{question['question']}」：{label}。"
+        if command.opinion:
+            text = f"{text} {command.opinion}"
+        message = StoryboardDialogueMessage(id=uuid4().hex, role='user', text=text, question_id=command.question_id)
+        resume = {'answer': answer, 'question': question, 'scope': state['pending_scope'],
+                  'phase': state.get('pending_phase', 'review'), 'cursor': cursor}
+        self._storyboard_event(row, 'storyboard.message', message.model_dump(mode='json'),
+                               pending=None, resume=resume, answers={**answers, command.question_id: resume})
+        paused = next((event['payload'] for event in reversed(state.get('events', [])) if event['type'] == 'tool.paused'), None)
+        if paused:
+            self._storyboard_event(row, 'tool.completed', {**paused, 'state': 'completed'})
+        row.status, row.stage = TaskStatus.queued, 'queued'
+        row.started_at = None
+        row.deadline_at = utcnow() + timedelta(days=1)
+        await self.db.flush()
+        return cursor
+
+    async def record_storyboard_outcome(self, task: Task, text: str) -> None:
+        """Project an actual result in the same transaction as the task outcome."""
+        state = task.storyboard_interaction or {}
+        question = (state.get('resume') or {}).get('question') or state.get('pending')
+        message = StoryboardDialogueMessage(id=uuid4().hex, role='assistant', text=text,
+                                           question_id=question['id'] if question else None)
+        self._storyboard_event(task, 'storyboard.message', message.model_dump(mode='json'), pending=None)
+        await self.db.flush()
+
     async def request_cancel(self, task_id: str, *, reason: str | None = None) -> Task | None:
         """排队任务立即取消，执行任务只登记意图，由统一终结规则裁决。"""
         row = await self._lock(task_id)
@@ -251,7 +329,7 @@ class TaskService:
         if row.cancel_requested_at is None:
             row.cancel_requested_at = utcnow()
             row.cancel_reason = (reason or "")[:255] or None
-        if row.status == TaskStatus.queued or row.stage == SUBMISSION_UNKNOWN:
+        if row.status == TaskStatus.queued or row.stage in (SUBMISSION_UNKNOWN, AWAITING_STORYBOARD_ANSWER):
             return await self.finish(task_id, cancelled=True)
         await self.db.flush()
         await self._sync_target(row)
@@ -317,6 +395,8 @@ class TaskService:
         if status == TaskStatus.succeeded:
             row.progress = 100
         await self.db.flush()
+        if status != TaskStatus.succeeded and 'interactive_initial_revision' in row.input_snapshot:
+            await self.record_storyboard_outcome(row, error or '分镜生成失败。')
         await self._sync_target(row)
         return row
 
@@ -328,7 +408,7 @@ class TaskService:
     async def interrupt_previous_workers(self, *, worker_id: str) -> int:
         """单 Worker 启动时中断旧本地请求；有远端 ID 的媒体继续查询。"""
         rows = list(await self.db.scalars(select(Task).where(
-            Task.status == TaskStatus.running,
+            Task.status == TaskStatus.running, Task.stage != AWAITING_STORYBOARD_ANSWER,
             or_(Task.worker_instance_id.is_(None), Task.worker_instance_id != worker_id),
             or_(Task.execution_mode == TaskExecutionMode.direct, Task.provider_task_id.is_(None)),
         )))

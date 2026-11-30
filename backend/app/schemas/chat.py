@@ -13,7 +13,10 @@ from app.schemas.studio.experiment_sessions import ExperimentMessageRead
 from app.schemas.studio.lab_chat import ArtifactAnswer, ArtifactQuestion, LabChatSnapshot, LabRecordedMessage
 
 
-ChatSessionKind = Literal['canvas', 'chat', 'text', 'image', 'video']
+from app.schemas.storyboard_interaction import StoryboardDialogueMessage, StoryboardHistory, StoryboardQuestion
+
+
+ChatSessionKind = Literal['canvas', 'chat', 'text', 'image', 'video', 'storyboard']
 
 
 class TrialChatHistory(BaseModel):
@@ -27,7 +30,7 @@ class ChatSessionSnapshot(InteractionSnapshot):
     """Common history checkpoint returned when opening a typed chat session."""
 
     kind: ChatSessionKind
-    history: CanvasAssistantHistory | LabChatSnapshot | TrialChatHistory
+    history: CanvasAssistantHistory | LabChatSnapshot | TrialChatHistory | StoryboardHistory
 
 
 class ChatTurnReceipt(BaseModel):
@@ -93,7 +96,7 @@ class ChatTaskEvent(InteractionEvent[TaskUpdate]):
 
 class ChatSceneEvent(InteractionEvent[None]):
     category: Literal['scene']
-    detail: CanvasAssistantCardsRead | CanvasAssistantExchange | CanvasAssistantQueueItem | CanvasAssistantSkillLoad | ArtifactQuestion | ArtifactAnswer | LabRecordedMessage
+    detail: CanvasAssistantCardsRead | CanvasAssistantExchange | CanvasAssistantQueueItem | CanvasAssistantSkillLoad | ArtifactQuestion | ArtifactAnswer | LabRecordedMessage | StoryboardQuestion | StoryboardDialogueMessage
 
 
 class ChatEvent(RootModel[Annotated[

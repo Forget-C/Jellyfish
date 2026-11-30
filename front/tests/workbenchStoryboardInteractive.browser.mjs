@@ -105,6 +105,46 @@ try {
   await page.locator(`[data-card-id="${video.id}"]`).waitFor()
   await page.screenshot({ path: join(output, 'interactive-storyboard-canvas.png'), animations: 'disabled' })
   assert.deepEqual(applications, [])
+  await control({ storyboard_repair_on: 2, storyboard_repair_release: true, storyboard_recheck_release: true })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(location)
+  await page.getByRole('button', { name: '生成新分镜画布', exact: true }).click()
+  await creation.getByRole('textbox', { name: '画布名称', exact: true }).fill('等待意见的分镜')
+  const [questionResponse] = await Promise.all([
+    page.waitForResponse(response => response.request().method() === 'POST' && response.url().endsWith('/storyboards')),
+    creation.getByRole('button', { name: '开始生成', exact: true }).click(),
+  ])
+  const questioned = (await questionResponse.json()).data
+  const question = assistant.getByRole('region', { name: '待确认的分镜问题' })
+  await question.getByText('前门的镜头使用固定机位吗？', { exact: true }).waitFor()
+  await question.getByText('镜头 1', { exact: true }).waitFor()
+  await question.getByText('保持原地，固定机位切近', { exact: true }).waitFor()
+  const [agree, reject, opinion] = ['同意', '拒绝', '输入其他意见'].map(name => question.getByRole('button', { name, exact: true }))
+  assert.ok(await agree.isEnabled() && await reject.isEnabled())
+  assert.equal(await page.getByRole('textbox', { name: '其他意见', exact: true }).count(), 0)
+  await page.screenshot({ path: join(output, 'interactive-storyboard-question-mobile.png'), animations: 'disabled' })
+  await opinion.click()
+  const notes = question.getByRole('textbox', { name: '其他意见', exact: true })
+  await notes.waitFor()
+  assert.equal(await notes.evaluate(element => document.activeElement === element), true)
+  await question.getByRole('button', { name: '取消', exact: true }).click()
+  assert.equal(await opinion.evaluate(element => document.activeElement === element), true)
+  await opinion.click()
+  await notes.fill('保持原地，固定机位切近')
+  const [answerResponse] = await Promise.all([
+    page.waitForResponse(response => response.request().method() === 'POST' && response.url().endsWith('/answer')),
+    question.getByRole('button', { name: '确认', exact: true }).click(),
+  ])
+  assert.ok(answerResponse.url().includes('/storyboard/' + questioned.task_id + '/turns/' + questioned.task_id))
+  assert.equal(answerResponse.request().postDataJSON().action, 'opinion')
+  assert.equal(answerResponse.request().postDataJSON().opinion, '保持原地，固定机位切近')
+  await question.waitFor({ state: 'hidden' })
+  await assistant.getByText('「前门的镜头使用固定机位吗？」：其他意见。 保持原地，固定机位切近', { exact: true }).waitFor()
+  await assistant.getByText('分镜已通过复查并写入画布。', { exact: true }).waitFor()
+  await page.screenshot({ path: join(output, 'interactive-storyboard-answer-mobile.png'), animations: 'disabled' })
+  const applied = await data(`${studio}/generation-canvases/${questioned.canvas_id}?project_id=${project}`)
+  assert.equal(applied.document.storyboard.task_id, questioned.task_id)
+  assert.deepEqual(applications, [])
   process.stdout.write(JSON.stringify({ output, passed: true }) + '\n')
 
 } finally {

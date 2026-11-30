@@ -1,4 +1,8 @@
 {
+  "建议处理方式": "Suggested approach",
+  "待确认的分镜问题": "Storyboard decision needed",
+  "正在重新连接分镜助手。": "Reconnecting to the storyboard assistant.",
+  "分镜已通过复查并写入画布。": "Storyboard passed recheck and was saved to the canvas.",
   "当前问题": "Current issue",
   "本卡": "This card",
   "画布内容已变化": "The canvas has changed",

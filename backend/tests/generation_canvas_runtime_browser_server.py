@@ -312,7 +312,22 @@ class HarnessProvider(BaseChatModel):
     def _llm_type(self) -> str:
         return 'controlled-storyboard-provider'
 
+    def bind_tools(self, tools, **kwargs):
+        return self.bind(tools=tools, **kwargs)
+
     def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        if kwargs.get('tools'):
+            inputs = json.loads(next(message.content for message in reversed(messages) if message.type == 'human'))
+            if any(message.type == 'tool' for message in messages):
+                message = AIMessage(content='已处理问题。')
+            elif answer := inputs.get('answer'):
+                assert answer['opinion'] == '保持原地，固定机位切近'
+                message = AIMessage(content='', tool_calls=[{'id': 'browser-repair', 'name': 'repair_storyboard_issue',
+                    'args': {'issue': 0, 'approach': answer['opinion']}}])
+            else:
+                message = AIMessage(content='', tool_calls=[{'id': 'browser-question', 'name': 'ask_storyboard_question',
+                    'args': {'issue': 0, 'question': '前门的镜头使用固定机位吗？', 'suggestion': '保持原地，固定机位切近'}}])
+            return ChatResult(generations=[ChatGeneration(message=message)])
         response = self._controlled.invoke(messages)
         return ChatResult(generations=[ChatGeneration(message=AIMessage(content=response.content))])
 

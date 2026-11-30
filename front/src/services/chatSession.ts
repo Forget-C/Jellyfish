@@ -144,7 +144,7 @@ export async function readTrialHistory(
     const {data} = await request
     signal?.throwIfAborted()
     if (!data || data.session_id !== sessionId || data.kind !== kind ||
-        !('messages' in data.history) || 'models' in data.history) {
+        !('messages' in data.history) || 'models' in data.history || 'pending_question' in data.history) {
       throw new Error('Invalid trial history snapshot')
     }
     return {data: data.history.messages, meta: {cursor: data.cursor, activeTurnIds: data.history.active_turn_ids}}

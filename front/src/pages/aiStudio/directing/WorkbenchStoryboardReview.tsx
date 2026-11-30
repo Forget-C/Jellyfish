@@ -8,7 +8,7 @@ import { SceneStoryboardReview, StoryboardReviewFindings } from './SceneStoryboa
 import { WorkbenchStoryboardRetry } from './WorkbenchStoryboardRetry'
 import { apiErrorMessage } from '../../../services/apiErrorMessage'
 import { WorkbenchChatStatus } from '../../../components/workbench/WorkbenchChatTurn'
-import { WorkbenchConversation } from '../../../components/workbench/WorkbenchConversation'
+import { StoryboardConversation } from './StoryboardConversation'
 
 /** 管理页处理候选；共同编辑器保留保存、修订、应用回执与撤销校验。 */
 export function WorkbenchStoryboardReview({ projectId, chapterId, sequenceId, canvas, historical, onClose, onChange, onSubmissionChange, onEnter, onReviewSource, candidateId, quickEntry = false, interactiveEntry }: {
@@ -73,16 +73,11 @@ export function WorkbenchStoryboardReview({ projectId, chapterId, sequenceId, ca
       <h3>{canvas.name}</h3>
       {interactive ? <>
         {error && <Alert showIcon type="error" message={error} action={<Button onClick={() => setRefresh(value => value + 1)}>{uiText("重试读取任务")}</Button>} />}
-        {(!task && !error || active) && <WorkbenchChatStatus title={uiText("分镜正在生成，关闭助手后会继续。")}/>}
-        {task && !active && <WorkbenchConversation items={[{ key: task.task_id, role: 'ai', content: applied
-          ? <Space direction="vertical">
-            <span>{uiText("分镜已通过审查并保存。")}</span>
-            <Button type="primary" onClick={onEnter}>{uiText("进入画布")}</Button>
-          </Space>
-          : <Space direction="vertical">
-            <span>{task.error || uiText("分镜尚未写入画布，请核对处理结果。")}</span>
-            {task.review && <StoryboardReviewFindings report={task.review} candidate={task.candidate} />}
-          </Space> }]} />}
+        {taskId ? <StoryboardConversation key={taskId} taskId={taskId} active={!task || active}
+          applied={applied} onEnter={onEnter} />
+          : !error && <WorkbenchChatStatus title={uiText("分镜正在生成，关闭助手后会继续。")} />}
+        {task && !active && !applied && task.review &&
+          <StoryboardReviewFindings report={task.review} candidate={task.candidate} />}
       </> : <>
       <p>{uiText("修正与风险确认只影响候选，应用后才更新画布。")}</p>
       {(error || editor.error) && <Alert showIcon type="error" message={error || editor.error} action={error && <Button onClick={() => setRefresh(value => value + 1)}>{uiText("重试读取任务")}</Button>} />}

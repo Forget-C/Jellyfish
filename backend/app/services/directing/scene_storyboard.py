@@ -724,7 +724,7 @@ class SceneStoryboardService(SceneObjectService):
             digest, chapter_version=sha256(chapter.raw_text.encode()).hexdigest(), evidence=evidence)
 
     async def finish_interactive_storyboard(self, task: Task, result: dict) -> None:
-        """Publish the result and apply a safe plan to the originally authorized revision."""
+        """Finish, adopt and report the task's verified result in one transaction."""
         snapshot = task.input_snapshot
         chapter_id = snapshot['chapter_id']
         initial_revision = snapshot['interactive_initial_revision']
@@ -734,15 +734,20 @@ class SceneStoryboardService(SceneObjectService):
         if current is None or current.status != TaskStatus.succeeded:
             return
         if result['review_state'] != 'passed' or snapshot.get('review_exact_plan') or snapshot.get('review_targeted_repair'):
-            return
-        try:
-            async with self.db.begin_nested():
-                await self.apply_storyboard(chapter_id, task.target_id, task.id,
-                    StoryboardApplication(expected_revision=initial_revision, overwrite_card_ids=[]))
-        except (ValueError, HTTPException) as error:
-            detail = error.detail if isinstance(error, HTTPException) else str(error)
-            reason = detail.get('message', str(detail)) if isinstance(detail, dict) else str(detail)
-            await service.record_storyboard_application_error(current, reason)
+            text = result.get('decision_reason') or '分镜审查已完成，草案已保留，等待处理审查结果。'
+        else:
+            try:
+                async with self.db.begin_nested():
+                    await self.apply_storyboard(chapter_id, task.target_id, task.id,
+                        StoryboardApplication(expected_revision=initial_revision, overwrite_card_ids=[]))
+            except (ValueError, HTTPException) as error:
+                detail = error.detail if isinstance(error, HTTPException) else str(error)
+                reason = detail.get('message', str(detail)) if isinstance(detail, dict) else str(detail)
+                await service.record_storyboard_application_error(current, reason)
+                text = f'分镜已通过审查，画布保存未完成。{reason}'
+            else:
+                text = '分镜已通过复查并写入画布。' if result.get('repair_details') else '分镜已通过审查并保存。'
+        await service.record_storyboard_outcome(current, text)
 
     async def plan_extraction(self, task: Task, current: CanvasDocument, candidate: CanvasDocument,
                               body: StoryboardApplication) -> tuple[CanvasDocument, StoryboardDiff]:

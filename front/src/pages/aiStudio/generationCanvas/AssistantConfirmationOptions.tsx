@@ -1,6 +1,5 @@
-import { Input } from 'antd'
 import { useEffect, useRef, useState } from 'react'
-import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
+import { WorkbenchConfirmationActions } from '../../../components/workbench/WorkbenchConfirmationActions'
 import { useUiText } from '../../../uiText'
 import type { CanvasAssistantConfirmationQuestion, CanvasAssistantExchange } from '../../../services/generated'
 import type { ConfirmationFeedbackSubmission } from './assistantConfirmationDraft'
@@ -30,18 +29,10 @@ export function AssistantConfirmationOptions({ count, last, disabled, feedbackSt
   const [submitting, setSubmitting] = useState(false)
   const inFlight = useRef(false)
   const consumed = useRef<string>()
-  const feedbackButton = useRef<HTMLElement>(null)
-  const restoreFocus = useRef(false)
   const requestId = submission?.scopeKey === feedbackKey ? submission.requestId : undefined
   const outcome = requestId && note ? feedbackState?.outcome(requestId, note.trim()) : undefined
   const processing = submitting || (!!requestId && requestId === feedbackState?.pendingId)
   const cannotSubmitFeedback = feedbackState?.disabled || !onFeedback
-  useEffect(() => {
-    if (note !== undefined || !restoreFocus.current) return
-    restoreFocus.current = false
-    if (!cannotSubmitFeedback) feedbackButton.current?.focus()
-  }, [note, cannotSubmitFeedback])
-
   useEffect(() => {
     if (processing || cannotSubmitFeedback || !requestId || !outcome || !note || consumed.current === requestId) return
     consumed.current = requestId
@@ -51,15 +42,10 @@ export function AssistantConfirmationOptions({ count, last, disabled, feedbackSt
       onNote()
       onChoose('revise', note.trim())
     } else {
-      restoreFocus.current = true
       onNote()
     }
   }, [processing, cannotSubmitFeedback, requestId, outcome, note, disabled, onChoose, onNote])
 
-  const closeInput = () => {
-    restoreFocus.current = true
-    onNote()
-  }
   const submitFeedback = async () => {
     const text = note?.trim()
     if (inFlight.current || processing || outcome || cannotSubmitFeedback || !text || !onFeedback) return
@@ -78,22 +64,7 @@ export function AssistantConfirmationOptions({ count, last, disabled, feedbackSt
     {last && <p className="canvas-assistant-confirmation-notice">
       {uiText('作出决定后将提交本轮 {{count}} 张卡。', { count })}
     </p>}
-    {note === undefined ? <div className="canvas-assistant-confirmation-controls">
-      <WorkbenchButton autoInsertSpace={false} disabled={disabled} onClick={() => onChoose('approve')}>{uiText('同意')}</WorkbenchButton>
-      <WorkbenchButton variant="quiet" autoInsertSpace={false} disabled={disabled} onClick={() => onChoose('reject')}>{uiText('拒绝')}</WorkbenchButton>
-      <WorkbenchButton variant="quiet" ref={feedbackButton} disabled={cannotSubmitFeedback} onClick={() => onNote('')}>{uiText('输入其他意见')}</WorkbenchButton>
-    </div> : <form className="canvas-assistant-confirmation-feedback" aria-busy={processing} onSubmit={event => {
-      event.preventDefault()
-      void submitFeedback()
-    }}>
-      <Input.TextArea autoFocus rows={2} maxLength={16000} aria-label={uiText('其他意见')}
-        value={note} disabled={processing} onChange={event => onNote(event.target.value)} />
-      <div className="canvas-assistant-confirmation-controls">
-        <WorkbenchButton variant="quiet" autoInsertSpace={false} disabled={processing} onClick={closeInput}>{uiText('取消')}</WorkbenchButton>
-        <WorkbenchButton className="canvas-assistant-feedback-submit" autoInsertSpace={false} loading={processing} htmlType="submit"
-          disabled={cannotSubmitFeedback || processing || !!outcome || !note.trim()}>{uiText('确认')}
-        </WorkbenchButton>
-      </div>
-    </form>}
+    <WorkbenchConfirmationActions note={note} disabled={disabled} feedbackDisabled={cannotSubmitFeedback}
+      submitDisabled={!!outcome} busy={processing} onNote={onNote} onChoose={onChoose} onFeedback={() => void submitFeedback()} />
   </>
 }
