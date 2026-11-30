@@ -71,6 +71,7 @@ function ModeSelector({ modes, selected, onChange }: {
   return <div className="model-cap-scope">
     <span id="model-cap-scope-label">{uiText('适用模式')}</span>
     <Select size="small" aria-labelledby="model-cap-scope-label" value={selected} onChange={onChange}
+      styles={{ root: { minHeight: 30, fontSize: 12 }, popup: { listItem: { fontSize: 12 } } }}
       options={modes.map(([value, label]) => ({ value, label: uiText(label) }))} />
   </div>
 }
