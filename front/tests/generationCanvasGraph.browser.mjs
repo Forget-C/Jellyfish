@@ -165,7 +165,7 @@ try {
   await openModelInspection(page)
   await page.getByText('当前模型不支持，候选保留', { exact: true }).first().waitFor()
   assert.equal(await page.getByRole('textbox', { name: '模型正文', exact: true }).textContent(), '保留正文')
-  await page.getByText('当前模型不支持已有视频画幅，配置已保留', { exact: true }).waitFor()
+  await page.getByText('当前模式不支持已有视频画幅，配置已保留', { exact: true }).waitFor()
   await page.getByText('视频时长超出模型范围，配置已保留', { exact: true }).waitFor()
   await closeCanvasDetails(page)
   await dragPort('j', 'image', 'v', 'subject_image')
