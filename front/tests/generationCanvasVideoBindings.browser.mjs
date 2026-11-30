@@ -203,15 +203,16 @@ try {
   assert.deepEqual(tailIssue?.target.path, ['input_bindings', savedTail[0].id])
   await audioDetails.getByLabel('输入区', { exact: true }).getByText('当前模型使用尾帧时需要先采用首帧', { exact: true }).waitFor()
   assert.equal((await providerSubmissions()).length, 0, 'a blocked tail-only preview sends no provider request')
-  const modeModel = await fetch(`${api}/api/v1/llm/models`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+  const videoModes = {
+    text_to_video: { ratios: ['16:9'] },
+    first_frame: { ratios: ['9:16'], duration_by_resolution: { '720p': { min_seconds: 4, max_seconds: 8 }, '1080p': [5, 10] } },
+    first_last_frames: { supported: false },
+    key_frames: { max_references: 2 },
+    subject_reference: { max_references: 3 },
+  }
+  const modeModel = await fetch(`${api}/api/v1/llm/models`, { method: 'POST', headers: jsonHeaders,
     body: JSON.stringify({ id: 'video-effective-modes', name: 'viduq2-pro-effective', category: 'video', provider_id: 'subjects-provider',
-      capability_profile: { video_modes: {
-        text_to_video: { ratios: ['16:9'] },
-        first_frame: { ratios: ['9:16'], duration_by_resolution: { '720p': { min_seconds: 4, max_seconds: 8 }, '1080p': [5, 10] } },
-        first_last_frames: { supported: false },
-        key_frames: { max_references: 2 },
-        subject_reference: { max_references: 3 },
-      } } }) })
+      capability_profile: { video_modes: videoModes } }) })
   assert.ok(modeModel.ok, await modeModel.clone().text())
   const modes = await createStoryboardCanvas(base, '视频有效模式')
   const modeDoc = { ...modes.document, cards: [
@@ -271,6 +272,8 @@ try {
   const repeated = await fetch(modeUrl, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ request_id: 'repeated-keyframes', expected_revision: modeCurrent.revision, document: modeCurrent.document }) })
   assert.ok(repeated.ok, await repeated.clone().text())
+  const modeCompilePath = '/cards/mode-model/compile'
+  const savedCompilation = page.waitForResponse(response => new URL(response.url()).pathname.endsWith(modeCompilePath))
   await page.reload()
   await page.locator('[data-card-id="mode-model"]').press('Enter')
   await page.locator('.wb-details:visible .generation-material-composer').waitFor()
@@ -280,6 +283,34 @@ try {
   const nextKeyframe = modeUses.getByRole('button', { name: '采用 @图片2 为关键帧', exact: true })
   await modeUses.getByText('实际提交参考素材数量超出当前模式范围', { exact: true }).first().waitFor()
   assert.equal(await nextKeyframe.isEnabled(), false, 'repeated direct keyframes still consume two reference slots')
+  const previousCompilation = (await (await savedCompilation).json()).data
+  assert.equal(previousCompilation.video_media.frames.keys.length, 2)
+  assert.ok(!previousCompilation.diagnostics.some(issue => issue.code === 'VIDEO_REFERENCE_LIMIT_EXCEEDED'))
+  const changeKeyframeLimit = async maxReferences => {
+    const response = await fetch(`${api}/api/v1/llm/models/video-effective-modes`, {
+      method: 'PATCH', headers: jsonHeaders, body: JSON.stringify({ capability_profile: {
+        video_modes: { ...videoModes, key_frames: { max_references: maxReferences } },
+      } }),
+    })
+    assert.ok(response.ok, await response.clone().text())
+  }
+  const blockedReads = []
+  const modeReads = /\/cards\/mode-model\/(?:compile|outputs)\?/
+  await page.route(modeReads, route => {
+    blockedReads.push(new URL(route.request().url()).pathname.split('/').at(-1))
+    return route.fulfill({ status: 503, json: { detail: 'isolated refresh failure' } })
+  })
+  await changeKeyframeLimit(1)
+  await modeDetails.getByRole('combobox', { name: '选择模型', exact: true }).click()
+  await visibleOptions.getByText('viduq2-pro-effective', { exact: true }).click()
+  await modeDetails.getByText(/^已保存输入(?:诊断)?读取失败，请保存或重开后重试$/).first().waitFor()
+  const fallbackWarning = modeDetails.getByLabel('输入区', { exact: true })
+    .getByText('实际提交参考素材数量超出当前模式范围', { exact: true })
+  assert.deepEqual({ warnings: await fallbackWarning.count(), requests: blockedReads.sort() },
+    { warnings: 1, requests: ['compile'] }, 'capability-only refresh recompiles, with current local feedback on failure')
+  await page.unroute(modeReads)
+  await changeKeyframeLimit(2)
+  await page.reload()
   const repeatedRun = await submitVideo(modes, 'mode-model', 'run-repeated-keyframes')
   assert.deepEqual(repeatedRun.preview.input.video_media.frames.keys.map(frame => [frame.file_id, frame.ordinal]), [
     [fileIds[0], 0], [fileIds[0], 1],

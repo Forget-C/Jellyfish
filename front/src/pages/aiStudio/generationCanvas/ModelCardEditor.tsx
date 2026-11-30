@@ -81,7 +81,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
   const formalOutputs = resolved.loading ? modelOutputs?.[card.id] || [] : resolved.outputs
   const videoOutputs = [...resolved.candidates, ...(resolved.compiled?.media || [])]
   const savedVideo = videoCard && savedCard?.type === 'model.video' && 'model_id' in savedCard && savedCard.model_id === videoCard.model_id
-    && !documentPending && !resolved.loading && savedRevision !== undefined && resolved.compiled?.revision === savedRevision
+    && !documentPending && !resolved.loading && !resolved.error && savedRevision !== undefined && resolved.compiled?.revision === savedRevision
     ? compiledVideoReferences(videoCard, resolved.compiled) : undefined
   const videoUses = videoCard && !savedVideo ? videoReferenceUses(videoCard, videoOutputs) : []
   const videoMode = savedVideo?.mode ?? videoReferenceMode(videoUses)
