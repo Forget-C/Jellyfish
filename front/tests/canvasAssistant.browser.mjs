@@ -299,6 +299,14 @@ const provider = createHttpServer(async (request, response) => {
       answer = { role: 'assistant', tool_calls: [{
         id: 'context', type: 'function', function: { name: 'read_canvas', arguments: '{}' },
       }] }
+    } else if (draftText?.includes('逐卡审批验收')) {
+      const groups = Array.from({ length: 6 }, (_, index) => ({
+        title: '镜头 ' + (index + 1),
+        changes: [{ kind: 'add_card', reference: 'review-shot-' + index,
+          card: { kind: 'add_text_card', text: '逐卡写入 ' + (index + 1) } }],
+      }))
+      answer = proposed ? { role: 'assistant', content: '六张卡待核对' }
+        : { role: 'assistant', tool_calls: [{ id: 'proposal', type: 'function', function: preview(groups) }] }
     } else if (draftText?.includes('审批总览验收')) {
       const note = (card_id, text) => editChange({ card_id, target: { kind: 'card_text' }, text })
       const disconnect = { kind: 'remove', card_id: 'approval-target',
@@ -823,6 +831,55 @@ try {
       assert.equal(await panel.getByRole('region', { name: '修改建议', exact: true }).count(), 0)
     }
     console.log('Verified explicit budget continuation and deferral across both canvas kinds.')
+  } else if (process.env.CANVAS_ASSISTANT_CARD_REVIEW_ONLY) {
+    for (const canvas of [free, scene]) {
+      const path = base + (canvas.project_id ? storyboardCanvasPath(canvas) : '/canvases/' + canvas.id)
+      const canvasUrl = canvas.project_id ? storyboardCanvasApi(canvasApi, canvas.id) : canvasApi + '/' + canvas.id
+      const modelUrl = canvas.project_id ? storyboardCanvasApi(canvasApi, canvas.id, '/assistant/model', canvas.project_id)
+        : canvasApi + '/' + canvas.id + '/assistant/model'
+      const model = await fetch(modelUrl, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model_id: 'browser-tool-model' }),
+      })
+      assert.ok(model.ok, await model.clone().text())
+      await page.goto(path)
+      await open()
+      const request = '逐卡审批验收'
+      await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill(request)
+      await panel.getByRole('button', { name: '发送消息' }).click()
+      const proposal = panel.getByRole('article').filter({ hasText: request }).last()
+        .getByRole('region', { name: '修改建议', exact: true })
+      await proposal.getByRole('button', { name: '分卡依次批准', exact: true }).click({ timeout: 5000 })
+      const decide = async (step, button) => {
+        await proposal.getByText(`第 ${step} / 6 张`, { exact: true }).waitFor()
+        await proposal.getByText('逐卡写入 ' + step, { exact: true }).waitFor()
+        const response = page.waitForResponse(result => result.request().method() === 'POST' &&
+          new URL(result.url()).pathname.includes('/proposals/'))
+        await proposal.getByRole('button', { name: button, exact: true }).click()
+        const receipt = await response
+        assert.ok(receipt.ok(), await receipt.text())
+      }
+      await decide(1, '批准本卡')
+      await decide(2, '批准本卡')
+      await proposal.getByRole('button', { name: '返回总览', exact: true }).click()
+      await proposal.getByRole('button', { name: '同意剩余 4 张', exact: true }).waitFor()
+      await proposal.getByRole('button', { name: '修订剩余建议', exact: true }).waitFor()
+      await proposal.getByRole('button', { name: '拒绝剩余 4 张', exact: true }).waitFor()
+      await proposal.getByRole('button', { name: '分卡依次批准', exact: true }).click()
+      await page.reload()
+      await open()
+      await decide(3, '拒绝本卡')
+      await proposal.getByText('第 4 / 6 张', { exact: true }).waitFor()
+      const persisted = (await (await fetch(canvasUrl)).json()).data.document.cards
+        .map(card => card.text).filter(value => value?.startsWith('逐卡写入 '))
+      assert.deepEqual(persisted.sort(), ['逐卡写入 1', '逐卡写入 2'])
+      const query = canvas.project_id ? '?project_id=' + canvas.project_id : ''
+      const history = await readCanvasChat(canvas.id, query)
+      const turn = history.turns.find(item => item.text === request)
+      assert.deepEqual(turn.proposal.groups.map(group => group.state),
+        ['applied', 'applied', 'rejected', 'pending', 'pending', 'pending'])
+    }
+    console.log('Verified independent card decisions and reload on both canvas kinds.')
   } else if (process.env.CANVAS_ASSISTANT_APPROVAL_OVERVIEW_ONLY) {
     for (const canvas of [free, scene]) {
       const path = base + (canvas.project_id ? storyboardCanvasPath(canvas) : '/canvases/' + canvas.id)

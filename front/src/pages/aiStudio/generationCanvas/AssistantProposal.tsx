@@ -66,15 +66,36 @@ export function groupIsPending(group: Pick<CanvasAssistantEditGroup, 'id' | 'sta
     !audit?.some(entry => entry.outcome === 'approved' && entry.group_ids?.includes(group.id))
 }
 
+/** A review step keeps every independently approvable group for the same card together. */
+function reviewableCards(groups: CanvasAssistantEditGroup[]) {
+  const cards = new Map<string, CanvasAssistantEditGroup[]>()
+  const shared = new Set<string>()
+  for (const group of groups) {
+    const ids = new Set(group.edits.map(edit => edit.card_id))
+    const hasRelatedChanges = group.edits.some(({ target }) =>
+      'source_card' in target || 'reference_card_id' in target || 'movement_card_id' in target || 'use' in target ||
+      ['delete_card', 'disconnect_cards', 'release_binding'].includes(target.kind))
+    if (ids.size !== 1 || hasRelatedChanges) {
+      for (const id of ids) shared.add(id)
+      continue
+    }
+    const [id] = ids
+    cards.set(id, [...(cards.get(id) ?? []), group])
+  }
+  for (const id of shared) cards.delete(id)
+  return [...cards.entries()]
+}
+
 /** Select independent groups while preserving a single save and undo for the chosen set. */
 export function AssistantEditGroups({ groups, undone, selected, onSelectionChange, current, editDisabled, revise, reviseField, decide,
-  readOnly = false, audit, cardTitles, generationCount = 0 }: {
+  readOnly = false, audit, cardTitles, generationCount = 0, reviewStorageKey }: {
   groups: CanvasAssistantEditGroup[]
   undone: string[]
   selected: string[]
   onSelectionChange?: (ids: string[]) => void
   audit?: CanvasAssistantApprovalAudit[] | null
   readOnly?: boolean
+  reviewStorageKey?: string
   cardTitles?: Readonly<Record<string, string>>
   generationCount?: number
   current: () => Record<string, unknown>
@@ -87,9 +108,26 @@ export function AssistantEditGroups({ groups, undone, selected, onSelectionChang
   const [firstGroupId] = useState(() => groups.find(group => groupIsPending(group, audit))?.id)
   const [busy, setBusy] = useState<Decision>()
   const [error, setError] = useState(false)
+  const [reviewing, setReviewing] = useState(() => {
+    try { return !!reviewStorageKey && localStorage.getItem(reviewStorageKey) === '1' }
+    catch { return false }
+  })
+  function showReview(value: boolean) {
+    setReviewing(value)
+    if (!reviewStorageKey) return
+    try {
+      if (value) localStorage.setItem(reviewStorageKey, '1')
+      else localStorage.removeItem(reviewStorageKey)
+    } catch { /* Continue reviewing while the panel is open. */ }
+  }
   const currentDraft = current()
   const document = currentDraft as CanvasDocument
   const pending = groups.filter(group => groupIsPending(group, audit))
+  const reviewCards = readOnly ? [] : reviewableCards(groups)
+  const reviewIndex = reviewCards.findIndex(([, cardGroups]) => cardGroups.some(group => pending.includes(group)))
+  const activeReview = reviewing && reviewCards[reviewIndex]
+  const activeGroupIds = activeReview ? activeReview[1].filter(group => pending.includes(group)).map(group => group.id) : []
+  const hasProgress = pending.length < groups.length
   const edits = pending.flatMap(group => group.edits)
   const proposedNames = new Map(groups.flatMap(group => group.edits).map(edit => [edit.card_id, edit.card_name]))
   const cardName = (id: string) => {
@@ -159,7 +197,7 @@ export function AssistantEditGroups({ groups, undone, selected, onSelectionChang
     }
   }
 
-  const groupDetails = groups.map(group => {
+  const groupDetails = (activeReview ? pending.filter(group => activeGroupIds.includes(group.id)) : groups).map(group => {
     const isPending = pending.includes(group)
     const checked = selectedPending.includes(group.id)
     const outcome = [...(audit ?? [])].reverse().find(entry => entry.group_ids?.includes(group.id))?.outcome
@@ -169,11 +207,11 @@ export function AssistantEditGroups({ groups, undone, selected, onSelectionChang
         && !newCards.has(edit.card_id) && currentText(currentDraft, edit) !== edit.before
     })
     return <div key={group.id} className="canvas-assistant-edit-group">
-      {isPending && !readOnly && <WorkbenchChatChoice disabled={!!busy} checked={checked}
+      {isPending && !readOnly && !activeReview && <WorkbenchChatChoice disabled={!!busy} checked={checked}
         onChoose={() => onSelectionChange?.(checked ? selectedPending.filter(id => id !== group.id) : [...selectedPending, group.id])}>
         {uiText(group.title)}
       </WorkbenchChatChoice>}
-      <details open={outcome === 'conflict' || (isPending && (group.id === firstGroupId || conflict))}>
+      <details open={!!activeReview || outcome === 'conflict' || (isPending && (group.id === firstGroupId || conflict))}>
         <summary>{isPending ? readOnly ? uiText(group.title) : conflict ? uiText('与当前画布冲突') : uiText('查看差异')
           : <>{uiText(group.title)} · <span>{uiText(group.state === 'applied' ? (undone.includes(group.id) ? '曾写入，后已撤销' : '已写入画布')
             : outcome === 'approved' ? '已批准，等待执行'
@@ -246,6 +284,21 @@ export function AssistantEditGroups({ groups, undone, selected, onSelectionChang
       </details>
     </div>
   })
+  if (activeReview) return <WorkbenchChatDecision title={uiText('修改建议')}
+    meta={uiText('第 {{step}} / {{total}} 张', { step: reviewIndex + 1, total: reviewCards.length })}>
+    <strong>{uiText(cardName(activeReview[0]))}</strong>
+    {groupDetails}
+    <div className="wb-chat-decision-actions">
+      <WorkbenchButton variant="primary" loading={busy === 'approve'} disabled={editDisabled || !!busy}
+        onClick={() => void confirm('approve', activeGroupIds)}>{uiText('批准本卡')}</WorkbenchButton>
+      <WorkbenchButton variant="quiet" loading={busy === 'reject'} disabled={!!busy}
+        onClick={() => void confirm('reject', activeGroupIds)}>{uiText('拒绝本卡')}</WorkbenchButton>
+      <WorkbenchButton variant="quiet" disabled={!!busy}
+        onClick={() => showReview(false)}>{uiText('返回总览')}</WorkbenchButton>
+    </div>
+    {editDisabled && <small>{uiText('请完成当前编辑并取得画布编辑权后再确认。')}</small>}
+    {error && <Alert type="warning" message={uiText('未能完成审批，请核对画布状态后重试。')} />}
+  </WorkbenchChatDecision>
   const pendingIds = pending.map(group => group.id)
   return <WorkbenchChatDecision title={uiText(readOnly ? '修改预演' : '修改建议')}
     meta={!!pending.length && uiText(readOnly ? '{{count}} 组候选改动' : '{{count}} 组待审批', { count: pending.length })}>
@@ -270,10 +323,15 @@ export function AssistantEditGroups({ groups, undone, selected, onSelectionChang
     </details> : groupDetails}
     {!readOnly && !!pending.length && <div className="wb-chat-decision-actions">
       <WorkbenchButton variant="primary" loading={busy === 'approve'} disabled={editDisabled || !!busy}
-        onClick={() => void confirm('approve', pendingIds)}>{uiText('同意全部')}</WorkbenchButton>
-      <WorkbenchButton variant="secondary" disabled={!!busy} onClick={revise}>{uiText('修订建议')}</WorkbenchButton>
+        onClick={() => void confirm('approve', pendingIds)}>{hasProgress && !onlyLinks
+          ? uiText('同意剩余 {{count}} 张', { count: affectedCards.size }) : uiText('同意全部')}</WorkbenchButton>
+      {reviewIndex >= 0 && <WorkbenchButton variant="secondary" disabled={!!busy}
+        onClick={() => showReview(true)}>{uiText('分卡依次批准')}</WorkbenchButton>}
+      <WorkbenchButton variant="secondary" disabled={!!busy} onClick={revise}>
+        {uiText(hasProgress ? '修订剩余建议' : '修订建议')}</WorkbenchButton>
       <WorkbenchButton variant="quiet" loading={busy === 'reject'} disabled={!!busy}
-        onClick={() => void confirm('reject', pendingIds)}>{uiText('拒绝全部')}</WorkbenchButton>
+        onClick={() => void confirm('reject', pendingIds)}>{hasProgress && !onlyLinks
+          ? uiText('拒绝剩余 {{count}} 张', { count: affectedCards.size }) : uiText('拒绝全部')}</WorkbenchButton>
     </div>}
     {!readOnly && !!pending.length && editDisabled && <small>{uiText('请完成当前编辑并取得画布编辑权后再确认。')}</small>}
     {error && <Alert type="warning" message={uiText('未能完成审批，请核对画布状态后重试。')} />}
