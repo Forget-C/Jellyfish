@@ -318,6 +318,7 @@ class CanvasModelCapability(BaseModel):
     video_default_outputs: dict[VideoOperationMode, CanvasVideoModeDefaultOutput] = Field(default_factory=dict)
     supports_seed: bool = False
     supports_subject_reference_with_frame_reference: bool = False
+    requires_first_frame_for_last_frame: bool = False
     max_subjects: int | None = None
     max_images_per_subject: int | None = None
     max_videos_per_subject: int | None = None

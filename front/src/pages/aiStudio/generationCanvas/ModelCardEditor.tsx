@@ -114,10 +114,11 @@ export function ModelRenderer({ card: raw, savedRevision, document, disabled, on
     }
     for (const output of resolved.candidates) {
       const key = sourceKey(output.source)
-      if (output.modality === 'image' && output.available !== false && direct.has(key)) adoptedImages.set(key, output)
+      if (output.modality === 'image' && (output.available !== false || output.processing_status) && direct.has(key)) adoptedImages.set(key, output)
     }
   }
-  const imageMode = adoptedImages.size ? imageReferenceMode : capability?.image_modes?.text_to_image
+  const hasReadyImage = [...adoptedImages.values()].some(output => output.available !== false)
+  const imageMode = hasReadyImage ? imageReferenceMode : capability?.image_modes?.text_to_image
   const maxImageReferences = imageReferenceMode?.max_reference_images ?? capability?.max_reference_images
   const imageReferenceIssue = (output: CanvasResolvedOutput) => {
     if (card.type !== 'model.image' || output.modality !== 'image' || adoptedImages.has(sourceKey(output.source))) return undefined
@@ -148,7 +149,7 @@ export function ModelRenderer({ card: raw, savedRevision, document, disabled, on
     if (imageMode && !imageMode.supported) {
       diagnostics.push(adoptedImages.size ? uiText("当前模型不支持采用参考图，已有采用已保留") : uiText("当前模型不支持文生图"))
     } else {
-      const files = [...adoptedImages.values()].map(output => output.file_id)
+      const files = [...adoptedImages.values()].map(output => output.file_id).filter(Boolean)
       if (typeof maxImageReferences === 'number' && adoptedImages.size > maxImageReferences) diagnostics.push(uiText("实际提交图片数量超出模型允许范围"))
       if (!capability.supports_duplicate_reference_images && new Set(files).size < files.length) diagnostics.push(uiText("当前模型不支持不同来源使用同一图片文件"))
       const profiles = value.target_ratio ? (imageMode?.resolution_profiles || capability.resolution_profiles)?.[value.target_ratio] : undefined

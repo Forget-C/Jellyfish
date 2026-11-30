@@ -149,13 +149,16 @@ async def test_direct_and_carried_video_purposes_share_identity_and_apply_merged
     doc['input_order']['style']['image'] = ['other']
     doc['input_order']['model']['first_frame'] = ['direct']
     model = doc['cards'][-1]
-    model.update(type='model.video', model_id='canvas-video', config={'ratio': '16:9'},
+    model.update(type='model.video', model_id=None, config={'ratio': '16:9'},
         design_media_uses=[{'id': 'same', 'source': source('image'), 'input_port': 'first_frame'},
             {'id': 'conflict', 'source': source('other'), 'input_port': 'first_frame'},
             {'id': 'unsupported', 'source': source('other'), 'input_port': 'key_frame'}])
     model['input_bindings'].insert(0, {'id': 'direct', 'source': source('image'), 'input_port': 'first_frame'})
     response = await client.put(url, json={'request_id': 'merged', 'expected_revision': 0, 'document': doc})
     assert response.status_code == 200, response.text
+    model['model_id'] = 'canvas-video'
+    selected = await client.put(url, json={'request_id': 'select-video', 'expected_revision': 1, 'document': doc})
+    assert selected.status_code == 200, selected.text
     preview = (await client.post(url + '/precheck', json={'card_id': 'model'})).json()['data']
     assert not preview['can_run']
     assert len(preview['input']['media']) == 2, 'two identities survive even when backed by one file'
@@ -166,7 +169,7 @@ async def test_direct_and_carried_video_purposes_share_identity_and_apply_merged
     assert issues['UNSUPPORTED_INPUT']['target']['path'] == ['design_media_uses', 'unsupported']
     model['design_media_uses'] = model['design_media_uses'][:1]
     doc['cards'][2]['fields']['notes']['state'] = 'empty'
-    assert (await client.put(url, json={'request_id': 'reuse', 'expected_revision': 1, 'document': doc})).status_code == 200
+    assert (await client.put(url, json={'request_id': 'reuse', 'expected_revision': 2, 'document': doc})).status_code == 200
     compiled = (await client.get(url + '/cards/model/compile')).json()['data']
     assert compiled['can_run'], compiled
     assert len(compiled['media']) == 1

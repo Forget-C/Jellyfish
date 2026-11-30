@@ -73,6 +73,7 @@ async def model_capability(db: AsyncSession, model_id: str) -> CanvasModelCapabi
         operation = model_operation_capabilities(model, provider, "video_generation")
         result.video_modes = canvas_video_modes(key, operation.video_modes)
         cap = resolve_video_capability(provider=key, model=model.name)
+        result.requires_first_frame_for_last_frame = key == 'vidu'
         result.video_default_outputs = {mode: CanvasVideoModeDefaultOutput(resolution=resolution, seconds=seconds)
                                         for mode, (resolution, seconds) in cap.default_output_by_mode.items()}
         result.native_audio_output = cap.native_audio_output
@@ -142,6 +143,8 @@ def canvas_video_parameters(config: dict, capability: CanvasModelCapability, med
 def video_reference_issues(capability: CanvasModelCapability, media: VideoMediaInput) -> list[tuple[str, str]]:
     """Checks that require the complete set of actual canvas references."""
     frames = media.frames
+    if frames.last and not frames.first and capability.requires_first_frame_for_last_frame:
+        return [('FIRST_FRAME_REQUIRED', '当前模型使用尾帧时需要先采用首帧')]
     mode = canvas_video_mode(media)
     rule = capability.video_modes.get(mode)
     if rule is None:
@@ -170,7 +173,7 @@ def image_reference_issues(capability: CanvasModelCapability, media: list[Canvas
     issues = []
     if limit is not None and len(media) > limit:
         issues.append(('REFERENCE_COUNT_EXCEEDED', '实际提交图片数量超出模型允许范围'))
-    files = [item.file_id for item in media]
+    files = [item.file_id for item in media if item.file_id]
     if not capability.supports_duplicate_reference_images and len(files) != len(set(files)):
         issues.append(('DUPLICATE_MEDIA_UNSUPPORTED', '当前模型不支持不同来源使用同一图片文件'))
     return issues

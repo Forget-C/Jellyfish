@@ -132,6 +132,9 @@ try {
   await persistedAudio(true)
   await openModelInspection(page)
   const audioUses = audioDetails.getByRole('region', { name: '视频实际输入' })
+  const tailChoice = audioUses.getByRole('button', { name: '采用 @图片2 为尾帧', exact: true })
+  await tailChoice.waitFor()
+  assert.equal(await tailChoice.isEnabled(), false, 'Vidu keeps the tail candidate until a first frame is adopted')
   await audioUses.getByRole('button', { name: '采用 @图片1 为首帧', exact: true }).click()
   await audioDetails.getByText('当前视频模式支持原生音轨，音轨由供应商决定', { exact: true }).waitFor()
   await audioDetails.getByText('当前视频模式无法切换音轨，已有设置已保留', { exact: true }).waitFor()
@@ -153,6 +156,7 @@ try {
         text_to_video: { ratios: ['16:9'] },
         first_frame: { ratios: ['9:16'], duration_by_resolution: { '720p': { min_seconds: 4, max_seconds: 8 }, '1080p': [5, 10] } },
         first_last_frames: { supported: false },
+        key_frames: { max_references: 2 },
       } } }) })
   assert.ok(modeModel.ok, await modeModel.clone().text())
   const modes = await createStoryboardCanvas(base, '视频有效模式')
@@ -194,6 +198,30 @@ try {
   await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
   const modePersisted = (await (await fetch(modeUrl)).json()).data.document.cards.find(card => card.id === 'mode-model')
   assert.deepEqual([modePersisted.config.ratio, modePersisted.config.resolution, modePersisted.config.seconds], ['9:16', '1080p', 10])
+  await modeUses.getByRole('button', { name: '取消首帧 @图片1', exact: true }).click()
+  const subjectGroup = modeUses.getByRole('textbox', { name: '主体分组 @图片2', exact: true })
+  await subjectGroup.fill('Straße')
+  await subject.click()
+  await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
+  await subjectGroup.fill('STRASSE')
+  assert.equal(await subject.isEnabled(), false, 'Unicode-equivalent spellings select the same adopted group')
+  const modeCurrent = (await (await fetch(modeUrl)).json()).data
+  const keyframeSource = { canvas_id: modes.id, card_id: 'mode-source-0', port_id: 'image', position: 0 }
+  modeCurrent.document.cards.find(card => card.id === 'mode-model').input_bindings = ['first-key', 'second-key'].map(id => ({
+    id, source: keyframeSource, input_port: 'key_frame',
+  }))
+  const repeated = await fetch(modeUrl, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ request_id: 'repeated-keyframes', expected_revision: modeCurrent.revision, document: modeCurrent.document }) })
+  assert.ok(repeated.ok, await repeated.clone().text())
+  await page.reload()
+  await page.locator('[data-card-id="mode-model"]').press('Enter')
+  await page.locator('.wb-details:visible .generation-material-composer').waitFor()
+  await openModelInspection(page)
+  await modeUses.locator('[data-input-binding-id="first-key"]').waitFor()
+  await modeUses.locator('[data-input-binding-id="second-key"]').waitFor()
+  const nextKeyframe = modeUses.getByRole('button', { name: '采用 @图片2 为关键帧', exact: true })
+  await modeUses.getByText('实际提交参考素材数量超出当前模式范围', { exact: true }).first().waitFor()
+  assert.equal(await nextKeyframe.isEnabled(), false, 'repeated direct keyframes still consume two reference slots')
   await closeCanvasDetails(page)
 
   const document = { ...canvas.document, cards: [{ id: 'm', type: 'model.video', model_id: 'video-frames', prompt: { segments: [] }, config: { ratio: '16:9', seconds: 5, seed: 7 } }, ...fileIds.map((file_id, i) => ({ id: `s${i}`, type: 'content.image', file_id })), { id: 'text-source', type: 'content.text', text: '原文' }],

@@ -1,11 +1,10 @@
 import { Select, type SelectProps } from 'antd'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { StudioGenerationCanvasesService as Canvases, type CanvasModelOptionPage, type ModelCategoryKey } from '../../../services/generated'
-import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
 import { useUiText } from '../../../uiText'
 
 type Query = Parameters<typeof Canvases.canvasModelOptions>[0]
-type Props = Omit<SelectProps<string>, 'options' | 'onChange'> & {
+type Props = Omit<SelectProps<string | number>, 'options' | 'onChange'> & {
   category: ModelCategoryKey
   purpose?: Query['purpose']
   modelName?: string | null
@@ -20,6 +19,7 @@ export function CanvasModelSelect({ category, purpose, modelName, onChange, ...s
   const [page, setPage] = useState<CanvasModelOptionPage>()
   const [loading, setLoading] = useState(false)
   const [failed, setFailed] = useState(false)
+  const keepOpen = useRef(false)
   const request = useRef<ReturnType<typeof Canvases.canvasModelOptions>>()
   const q = search.trim().slice(0, 255)
   const read = useCallback((cursor?: string) => {
@@ -49,16 +49,25 @@ export function CanvasModelSelect({ category, purpose, modelName, onChange, ...s
     }
   }, [open, q, read])
 
-  return <Select<string> {...selectProps} open={open} title={modelName ?? undefined} loading={open && loading}
+  const options: { value: string | number; label: string; disabled?: boolean }[] =
+    page?.items.map(model => ({ value: model.id, label: model.name })) || []
+  if (page?.next_cursor || failed) options.push({ value: 0, disabled: loading,
+    label: failed ? uiText("重试读取模型") : uiText("加载更多模型") })
+
+  return <Select<string | number> {...selectProps} open={open} title={modelName ?? undefined} loading={open && loading}
     showSearch={{ searchValue: search, onSearch: setSearch, filterOption: false }}
-    onOpenChange={visible => { setOpen(visible); if (!visible) setSearch('') }}
+    onOpenChange={visible => {
+      if (!visible && keepOpen.current) { keepOpen.current = false; return }
+      setOpen(visible)
+      if (!visible) setSearch('')
+    }}
     labelRender={({ label, value }) => modelName ?? label ?? value}
     notFoundContent={loading ? uiText("正在读取模型") : failed ? uiText("模型列表读取失败") : uiText("没有符合条件的模型")}
-    options={page?.items.map(model => ({ value: model.id, label: model.name }))}
-    onSelect={id => onChange(id)} onClear={() => onChange(undefined)}
-    popupRender={menu => <>{menu}{(page?.next_cursor || failed) && <div onMouseDown={event => event.preventDefault()}>
-      <WorkbenchButton variant="quiet" size="small" block loading={loading} onClick={() => read(page?.next_cursor ?? undefined)}>
-        {failed ? uiText("重试读取模型") : uiText("加载更多模型")}
-      </WorkbenchButton>
-    </div>}</>} />
+    options={options}
+    onSelect={value => {
+      if (typeof value === 'string') { onChange(value); return }
+      // Ant Select closes a single-choice popup on selection. Pagination stays open.
+      keepOpen.current = true
+      read(page?.next_cursor ?? undefined)
+    }} onClear={() => onChange(undefined)} />
 }
