@@ -63,7 +63,7 @@ async def test_storyboard_optional_empty_reference_and_explicit_media_admission(
                         Provider(id='video-provider', provider_key='vidu', name='vidu', base_url='https://video.test', api_key='test')])
             await db.flush()
             db.add_all([Model(id='text', name='text', category='text', provider_id='image-provider'),
-                        Model(id='image', name='image-model', category='image', provider_id='image-provider'),
+                        Model(id='image', name='gpt-image-fixture', category='image', provider_id='image-provider'),
                         Model(id='video', name='viduq2', category='video', provider_id='video-provider')])
         root = '/api/v1/studio/projects/p1/directing/chapters/ch1'
         chapter = (await client.get(root)).json()['data']
