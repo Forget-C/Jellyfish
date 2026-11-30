@@ -628,21 +628,12 @@ try {
     await page.getByRole('button', { name: '打开画布助手', exact: true }).click()
     await panel.getByRole('textbox', { name: '给画布助手发消息' }).waitFor()
   }
-  const incompleteTools = await fetch(api + '/api/v1/llm/models', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      id: 'tool-calls-without-results', name: 'tool-calls-without-results', category: 'text',
-      provider_id: 'browser-assistant-provider',
-      capability_profile: { tool_calling: true, tool_results: false },
-    }),
-  })
-  assert.ok(incompleteTools.ok, await incompleteTools.clone().text())
   await page.goto(base + '/canvases/' + free.id)
   await open()
   await panel.getByRole('combobox', { name: '助手模型' }).click()
-  const textContextOnly = page.locator('.ant-select-item-option').getByText(/^tool-calls-without-results/)
-  await textContextOnly.waitFor()
-  assert.equal(await textContextOnly.textContent(), 'tool-calls-without-results · 可读画布文字')
+  await page.locator('.ant-select-item-option').getByText(
+    'browser-assistant-model · 可读画布文字 · 可读图片与视频静帧', { exact: true },
+  ).waitFor()
   await panel.getByRole('combobox', { name: '助手模型' }).press('Escape')
   await panel.getByRole('button', { name: '关闭画布助手' }).click()
   await panel.waitFor({ state: 'hidden' })
