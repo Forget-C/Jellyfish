@@ -4318,6 +4318,7 @@
   "分卡依次批准": "Review cards one at a time",
   "第 {{step}} / {{total}} 张": "Card {{step}} of {{total}}",
   "拒绝影响": "Rejection impact",
+  "确认拒绝": "Confirm rejection",
   "拒绝后，以下整组改动将暂不写入。": "Rejecting will prevent these groups from being written.",
   "已核对部分卡片，等待核对 {{name}}": "Partially reviewed. Waiting for {{name}}.",
   "本卡与关联卡片和连线将在整组核对通过后一起写入。": "This card, its related cards, and their connections are written together after review.",
