@@ -18,6 +18,7 @@ import { AssistantEditGroups, AssistantProposal, groupIsPending, type ApprovalBa
 import { AssistantMarkdownTable } from './AssistantMarkdownTable'
 import { AssistantProposalResult } from './AssistantProposalResult'
 import type { ConflictBatchSelection } from './AssistantWriteConflicts'
+import { readConflictSubmission, writeConflictSubmission, type ConflictSubmission } from './assistantConflictSubmission'
 import { AssistantLayout } from './AssistantLayout'
 import type { AssistantLayoutOutcome } from './assistantLayoutEditor'
 import { AssistantGeneration } from './AssistantGeneration'
@@ -113,13 +114,14 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
   const [confirmationHint, setConfirmationHint] = useState<string>()
   const composer = useRef<HTMLFormElement>(null)
   const [approvalBatch, setApprovalBatch] = useState<((ApprovalBatchSelection | ConflictBatchSelection | (ApprovalBatchSelection & { versionChoices: CanvasAssistantVersionConfirmationChoice[] })) & { sourceId: string })>()
-  const pendingConflictBatch = useRef<{ selection: ConflictBatchSelection; id: string; revision: number }>()
+  const [pendingConflictBatch, setPendingConflictBatch] = useState(() => localDraft ? undefined : readConflictSubmission(canvasId, projectId))
+  const recoveryBatch = pendingConflictBatch?.rejected ? undefined : pendingConflictBatch
   const [submittingBatch, setSubmittingBatch] = useState(false)
   const [approvalBatchError, setApprovalBatchError] = useState(false)
   const batchSubmit = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
-    if (approvalBatch) batchSubmit.current?.focus()
-  }, [approvalBatch])
+    if (open && (approvalBatch || recoveryBatch)) batchSubmit.current?.focus()
+  }, [open, approvalBatch, recoveryBatch])
   const [sendError, setSendError] = useState<AssistantSendError>()
   const [failedReplyId, setFailedReplyId] = useState<string>()
   const [preparing, setSending] = useState(false)
@@ -392,32 +394,46 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
   })
 
   const submitApprovalBatch = async () => {
-    if (!approvalBatch || submittingBatch || approvalDisabled) return
+    if ((!approvalBatch && !recoveryBatch) || submittingBatch || approvalDisabled) return
     setSubmittingBatch(true)
     setApprovalBatchError(false)
+    let attempt: ConflictSubmission | undefined = recoveryBatch
     try {
       let accepted: boolean
-      if ('conflictChoices' in approvalBatch) {
-        const attempt = pendingConflictBatch.current?.selection === approvalBatch ? pendingConflictBatch.current
-          : { selection: approvalBatch, id: crypto.randomUUID(), revision: readDraft().revision }
-        pendingConflictBatch.current = attempt
-        const { data } = await chatClient.canvasDecide({ canvasId, projectId, sourceId: approvalBatch.sourceId,
-          requestBody: { action: approvalBatch.previewAll ? 'repreview_conflicts' : 'resolve_conflicts', decision_id: attempt.id, expected_revision: attempt.revision,
+      if (!attempt && approvalBatch && 'conflictChoices' in approvalBatch) {
+        attempt = {
+          sourceId: approvalBatch.sourceId,
+          requestBody: { action: approvalBatch.previewAll ? 'repreview_conflicts' : 'resolve_conflicts', decision_id: crypto.randomUUID(), expected_revision: readDraft().revision,
             confirmation_text: approvalBatch.lines.join('\n'), conflict_choices: approvalBatch.conflictChoices },
-        })
+        }
+        writeConflictSubmission(canvasId, projectId, attempt)
+        setPendingConflictBatch(attempt)
+      }
+      if (attempt) {
+        const { sourceId, requestBody } = attempt
+        const { data } = await chatClient.canvasDecide({ canvasId, projectId, sourceId, requestBody })
         accepted = !!data && await refresh() && !data.confirmation_in_progress
         if (accepted) {
-          pendingConflictBatch.current = undefined
-          approvalBatch.complete()
+          writeConflictSubmission(canvasId, projectId)
+          setPendingConflictBatch(undefined)
+          if (approvalBatch && 'conflictChoices' in approvalBatch && approvalBatch.sourceId === sourceId) {
+            approvalBatch.complete()
+            setApprovalBatch(current => current === approvalBatch ? undefined : current)
+          }
         }
-      } else {
+      } else if (approvalBatch && !('conflictChoices' in approvalBatch)) {
         accepted = await approveProposal(approvalBatch.sourceId, approvalBatch.groupIds, undefined, undefined,
           approvalBatch.lines.join('\n'), 'versionChoices' in approvalBatch ? undefined : approvalBatch.choices,
           'versionChoices' in approvalBatch ? approvalBatch.versionChoices : undefined)
+        if (accepted) setApprovalBatch(undefined)
+      } else return
+      if (!accepted) setApprovalBatchError(true)
+    } catch (error) {
+      if (attempt && !recoveryBatch && error instanceof ApiError && error.status === 422) {
+        const rejected = { ...attempt, rejected: true }
+        writeConflictSubmission(canvasId, projectId, rejected)
+        setPendingConflictBatch(rejected)
       }
-      if (accepted) setApprovalBatch(undefined)
-      else setApprovalBatchError(true)
-    } catch {
       setApprovalBatchError(true)
     } finally {
       setSubmittingBatch(false)
@@ -944,7 +960,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
               setApprovalBatch({ ...selection, sourceId: turn.request_id })
             }}
             onConflictBatchInvalidated={() => setApprovalBatch(current => current?.sourceId === turn.request_id
-              && 'conflictChoices' in current && pendingConflictBatch.current?.selection !== current ? undefined : current)}>
+              && 'conflictChoices' in current && recoveryBatch?.sourceId !== current.sourceId ? undefined : current)}>
           {proposalActions(turn)}
           {previewBatches.has(turn.request_id) ? null : turn.proposal?.groups?.length ? <AssistantEditGroups groups={turn.proposal.groups} audit={turn.approval_audit}
             reviewStorageKey={'jellyfish:assistant-card-review:' + canvasId + ':' + turn.request_id}
@@ -1088,16 +1104,19 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
           setReadingEarlier(false)
         }}>{uiText('返回最新进展')}</WorkbenchButton>}
       <form className="canvas-assistant-composer" ref={composer} onSubmit={event => { event.preventDefault(); if (canSend) void send() }}>
-        {approvalBatch && <div className="canvas-assistant-batch-summary" role="group" aria-label={uiText('本轮确认选择')}>
-          <ul>{approvalBatch.lines.map((line, index) => <li key={approvalBatch.groupIds[index]}>{line}</li>)}</ul>
+        {(approvalBatch || recoveryBatch) && <div className="canvas-assistant-batch-summary" role="group" aria-label={uiText('本轮确认选择')}>
+          <ul>{(recoveryBatch?.requestBody.confirmation_text.split('\n') ?? approvalBatch?.lines)?.map((line, index) =>
+            <li key={index}>{line}</li>)}</ul>
           <div className="wb-chat-decision-actions">
-            <WorkbenchButton variant="quiet" disabled={submittingBatch} onClick={() => {
+            {!recoveryBatch && approvalBatch && <WorkbenchButton variant="quiet" disabled={submittingBatch} onClick={() => {
               approvalBatch.reopen()
               setApprovalBatch(undefined)
               setApprovalBatchError(false)
-            }}>{uiText('返回修改')}</WorkbenchButton>
+            }}>{uiText('返回修改')}</WorkbenchButton>}
             <WorkbenchButton ref={batchSubmit} variant="primary" disabled={approvalDisabled}
-              loading={submittingBatch} onClick={() => void submitApprovalBatch()}>{uiText('提交本轮确认')}</WorkbenchButton>
+              loading={submittingBatch} onClick={() => void submitApprovalBatch()}>
+              {uiText(recoveryBatch ? '重试本轮确认' : '提交本轮确认')}
+            </WorkbenchButton>
           </div>
           {approvalBatchError && <Alert type="warning" message={uiText('未能完成审批，请核对画布状态后重试。')} />}
         </div>}
