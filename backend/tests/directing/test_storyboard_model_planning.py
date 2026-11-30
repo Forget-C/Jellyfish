@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from copy import deepcopy
 
 import httpx
 import pytest
@@ -161,6 +162,16 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
                 assert card['prompt']['segments'][0]['text'] == excerpt
             preview = data(await client.post(canvas_path + '/precheck', json={'card_id': shot['model_card_ids'][0]}))
             assert preview['can_run'], preview
+            successor = shot['segments'][1]['model_card_id']
+            blocked = data(await client.post(canvas_path + '/precheck', json={'card_id': successor}))
+            assert not blocked['can_run'], blocked
+            assert any(issue['code'] == 'STORYBOARD_TAIL_FRAME_REQUIRED' and issue['target']['card_id'] == successor
+                       for issue in blocked['diagnostics']), blocked
+            altered = deepcopy(document)
+            altered['storyboard']['shots'][0]['segments'][1]['mode'] = 'text_to_video'
+            forbidden = await client.put(canvas_path, json={'request_id': 'drop-tail-requirement',
+                'expected_revision': canvas['revision'], 'document': altered})
+            assert forbidden.status_code == 409, forbidden.text
             chat = f"/api/v1/studio/chat/sessions/storyboard/{accepted['task_id']}/snapshot"
             messages = data(await client.get(chat))['history']['messages']
             assert any('预计 10 秒' in message['text'] and '5 秒' in message['text'] for message in messages)

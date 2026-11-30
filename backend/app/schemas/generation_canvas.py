@@ -400,18 +400,27 @@ class CanvasVideoFrameSource(BaseModel):
     model_config = ConfigDict(extra='forbid')
     source_card_id: str = Field(min_length=1, max_length=64)
     source_file_id: str = Field(min_length=1, max_length=36)
-    at_ms: int = Field(ge=0, lt=86_400_000, strict=True)
     result: CanvasVideoFrameResult | None = None
 
 
 class CanvasVideoFrameRequest(CanvasVideoFrameSource):
     """准备选帧素材的可重试请求，不直接保存画布文档。"""
     request_id: str = Field(min_length=1, max_length=64)
+    at_ms: int | None = Field(default=None, ge=0, lt=86_400_000, strict=True)
+    boundary: Literal['end'] | None = None
+
+    @model_validator(mode='after')
+    def require_frame_position(self):
+        if (self.at_ms is None) == (self.boundary is None):
+            raise ValueError('请只指定选帧时刻或实际末帧')
+        return self
 
 
 class CanvasVideoFrameOrigin(CanvasVideoFrameSource):
     """图片来源与提取时的视频结果集合身份；原视频不构成图片的运行依赖。"""
+    at_ms: int = Field(ge=0, lt=86_400_000, strict=True)
     result_set_id: str | None = None
+    boundary: Literal['end'] | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class ImageContentCard(MediaContentCard):

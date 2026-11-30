@@ -1,11 +1,37 @@
 """Preserve explicit frame adoption independently of regenerated model cards."""
 
-from app.schemas.generation_canvas import ImageContentCard, VideoModelCard
+from app.schemas.generation_canvas import CanvasDiagnostic, ImageContentCard, VideoModelCard
 from app.services.directing.storyboard_reference_cleanup import card_name, clean_lost_references
 
 
 _FRAME_PORTS = {'first_frame', 'last_frame', 'key_frame'}
 _SUBJECT_PORTS = {'subject_image', 'subject_video'}
+
+
+def planned_tail_predecessors(storyboard):
+    """Use the previous production segment in the same story shot, independent of layout."""
+    return {segment.model_card_id: previous.model_card_id for shot in (storyboard.shots if storyboard else ())
+            for previous, segment in zip(shot.segments, shot.segments[1:]) if segment.mode == 'first_frame'}
+
+
+def required_tail_frame_issue(document, card, cards, media):
+    """Validate the image actually compiled for a planned same-shot handoff."""
+    previous = planned_tail_predecessors(document.storyboard).get(card.id)
+    if previous is None:
+        return None
+    relation = document.storyboard.visual_continuity.get(card.id)
+    binding = next((item for item in card.input_bindings if relation and item.id == relation.binding_id), None)
+    frame = cards.get(binding.source.card_id) if binding else None
+    first = media.frames.first
+    origin = frame.frame_origin if isinstance(frame, ImageContentCard) else None
+    verified_tail = origin and origin.boundary == 'end' and origin.result and origin.result_set_id and origin.source_card_id == previous
+    if verified_tail and binding.input_port == 'first_frame' and first and first.file_id == frame.file_id:
+        return None
+    message = ('已采用的前段末帧已失效，请重新采用' if relation and relation.binding_id
+               else '请采用同一镜头前一制作片段的实际末帧作为首帧')
+    return CanvasDiagnostic(code='STORYBOARD_TAIL_FRAME_REQUIRED', message=message,
+                            target={'card_id': card.id, 'path': ['input_bindings', binding.id if binding else 'first_frame'],
+                                    'source_card_id': previous}, blocks=['run'])
 
 
 def adopted_frames(document, cards):

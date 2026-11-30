@@ -9,7 +9,8 @@ import type { CanvasVideoFrameResult } from './CanvasVideoFrameResult';
 export type CanvasVideoFrameRequest = {
     source_card_id: string;
     source_file_id: string;
-    at_ms: number;
     result?: (CanvasVideoFrameResult | null);
     request_id: string;
+    at_ms?: (number | null);
+    boundary?: (string | null);
 };

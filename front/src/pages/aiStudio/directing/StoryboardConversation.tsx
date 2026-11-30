@@ -1,5 +1,5 @@
 import { Alert, Button, Space } from 'antd'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { WorkbenchConfirmationActions } from '../../../components/workbench/WorkbenchConfirmationActions'
 import { WorkbenchChatDecision } from '../../../components/workbench/WorkbenchChatDecision'
 import { WorkbenchChatReplyFooter, WorkbenchChatStatus, WorkbenchChatToolCalls } from '../../../components/workbench/WorkbenchChatTurn'
@@ -11,11 +11,12 @@ import { observeChatRequest } from '../../../services/chatTurnLifecycle'
 import type { StoryboardAnswer, StoryboardDialogueMessage, StoryboardHistory } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
 
-export function StoryboardConversation({ taskId, active, applied, onEnter }: {
+export function StoryboardConversation({ taskId, active, applied, onEnter, resultDetails }: {
   taskId: string
   active: boolean
   applied: boolean
   onEnter: () => void
+  resultDetails?: ReactNode
 }) {
   const uiText = useUiText()
   const session = useMemo(() => bindChatSession('storyboard', taskId), [taskId])
@@ -104,6 +105,7 @@ export function StoryboardConversation({ taskId, active, applied, onEnter }: {
       placement: message.role === 'user' ? 'end' : 'start',
       content: applied && message.role === 'assistant' && index === messages.length - 1 ? <Space direction="vertical">
         <span>{uiText(message.text)}</span>
+        {resultDetails}
         <Button type="primary" onClick={onEnter}>{uiText('进入画布')}</Button>
       </Space> : uiText(message.text),
     }))} />}

@@ -5,7 +5,7 @@ import { createGraphRules } from '../generationCanvas/graphRules'
 import { bindingReferences } from '../generationCanvas/inputBindings'
 import { createCanvasOperations } from '../generationCanvas/canvasOperations'
 import type { CanvasSourceItem } from '../generationCanvas/CanvasSourcePopover'
-type VideoFrameSource = Omit<CanvasVideoFrameRequest, 'request_id' | 'at_ms'>
+type VideoFrameSource = Omit<CanvasVideoFrameRequest, 'request_id' | 'at_ms' | 'boundary'>
 
 export const continuityPorts = {
   first_frame: '首帧', last_frame: '尾帧', key_frame: '关键帧', subject_image: '主体参考图',
@@ -16,23 +16,51 @@ export function storyboardShotIndex(document: CanvasDocument, cardId: string) {
   return document.storyboard?.shots.findIndex(shot => shot.model_card_ids.includes(cardId)) ?? -1
 }
 
-/** 结果按前序镜头距离及最新成功运行排序，避免误用同镜片段或当前动态输出。 */
+/** 已规划首帧承接的片段只接续同镜内紧邻的前段。 */
+export function plannedTailPredecessor(document: CanvasDocument, targetId: string) {
+  const shot = document.storyboard?.shots.find(item => item.model_card_ids.includes(targetId))
+  const segments = shot?.segments ?? []
+  const index = segments.findIndex(item => item.model_card_id === targetId)
+  return index > 0 && segments[index].mode === 'first_frame' ? segments[index - 1].model_card_id : undefined
+}
+
+function allowedContinuitySource(document: CanvasDocument, sourceId: string, targetId: string) {
+  const precedingSegment = plannedTailPredecessor(document, targetId)
+  if (precedingSegment) return sourceId === precedingSegment
+  const source = storyboardShotIndex(document, sourceId)
+  return source >= 0 && source < storyboardShotIndex(document, targetId)
+}
+
+/** 按前序镜头距离及最新成功运行排列固定成果。 */
 export function continuityResults(document: CanvasDocument, targetId: string, runs: CanvasRunRead[]) {
   const target = storyboardShotIndex(document, targetId)
+  const precedingSegment = plannedTailPredecessor(document, targetId)
   return runs.slice().reverse().flatMap(run => run.nodes.flatMap(node => {
     const index = storyboardShotIndex(document, node.card_id)
-    if (index < 0 || index >= target || node.status !== 'succeeded' || !node.result_set_id ||
+    if (index < 0 || !allowedContinuitySource(document, node.card_id, targetId) || node.status !== 'succeeded' || !node.result_set_id ||
       !document.cards?.some(card => card.id === node.card_id && card.type === 'model.video')) return []
     const shot = document.storyboard!.shots[index]
     const shotCard = document.cards?.find(card => card.id === shot.card_id)
-    const shotName = shotCard && 'name' in shotCard && shotCard.name || `镜头 ${index + 1}`
+    const name = shotCard && 'name' in shotCard && shotCard.name || `镜头 ${index + 1}`
+    const shotName = precedingSegment ? uiText("{{name}} · 片段 {{value2}}", { name,
+      value2: (shot.segments?.findIndex(segment => segment.model_card_id === node.card_id) ?? -1) + 1 }) : name
     return node.outputs.flatMap((output, position) => output.modality === 'video' && output.file_id && output.available !== false ? [{
-      id: `${node.id}:${position}`, resultSetId: node.result_set_id, index, recommended: index === target - 1,
+      id: `${node.id}:${position}`, resultSetId: node.result_set_id, index, recommended: !precedingSegment && index === target - 1,
       label: uiText("{{shotName}} · 运行 {{value2}} · 成果 {{value3}}", { shotName, value2: run.id.slice(0, 8), value3: position + 1 }),
       source: { source_card_id: node.card_id, source_file_id: output.file_id,
         result: { run_id: run.id, node_id: node.id, position } } satisfies VideoFrameSource,
     }] : [])
   })).sort((left, right) => right.index - left.index)
+}
+
+export function plannedTailStatus(document: CanvasDocument, targetId: string, runs: CanvasRunRead[]) {
+  const predecessor = plannedTailPredecessor(document, targetId)
+  if (!predecessor) return undefined
+  const adopted = activeVisualContinuity(document, targetId)
+  if (adopted?.binding.input_port === 'first_frame' && adopted.origin.source_card_id === predecessor && adopted.origin.boundary === 'end')
+    return { state: 'adopted', label: uiText("已采用前一片段末帧") }
+  return continuityResults(document, targetId, runs).length ? { state: 'waiting', label: uiText("待采用前一片段末帧") }
+    : { state: 'planned', label: uiText("计划采用前一片段末帧") }
 }
 
 export function activeVisualContinuity(document: CanvasDocument, targetId: string) {
@@ -66,8 +94,7 @@ export function visualContinuitySources(card: GenerationCard, document: CanvasDo
   const adopted = activeVisualContinuity(document, card.id)
   if (!adopted) return []
   const { origin } = adopted
-  const sourceIndex = storyboardShotIndex(document, origin.source_card_id)
-  const missing = sourceIndex < 0 || sourceIndex >= storyboardShotIndex(document, card.id) ||
+  const missing = !allowedContinuitySource(document, origin.source_card_id, card.id) ||
     !document.cards?.some(item => item.id === origin.source_card_id)
   return [{ source: { card_id: origin.source_card_id }, label: uiText("来源视频"), fileId: origin.source_file_id, position: `${(origin.at_ms / 1000).toFixed(3)} 秒`,
     missing, issue: missing ? '来源卡片已删除或不可用' : undefined }]
@@ -122,10 +149,11 @@ export function subjectSuspensionLabels(document: CanvasDocument, card: VideoMod
 export function applyVisualContinuity(document: CanvasDocument, catalog: CanvasCatalog, capability: CanvasModelCapability,
   targetId: string, frame: ImageContentCard, port: ContinuityPort, subjectName: string, bindingId: string, suspension?: CanvasContinuitySuspension) {
   const target = document.cards?.find(card => card.id === targetId) as VideoModelCard | undefined
-  const source = frame.frame_origin && storyboardShotIndex(document, frame.frame_origin.source_card_id)
-  const index = storyboardShotIndex(document, targetId)
+  const origin = frame.frame_origin
   if (!document.storyboard || target?.type !== 'model.video' || target.model_id !== capability.model_id ||
-    typeof source !== 'number' || source < 0 || source >= index) throw new Error(uiText("当前镜头或模型已变化，请重新选择来源"))
+    !origin || !allowedContinuitySource(document, origin.source_card_id, targetId) ||
+    (plannedTailPredecessor(document, targetId) && (origin.boundary !== 'end' || port !== 'first_frame')))
+    throw new Error(uiText("当前镜头或模型已变化，请重新选择来源"))
   const existing = activeVisualContinuity(document, targetId)
   if (existing && (existing.binding.input_port !== port || suspension)) throw new Error(uiText("重新采用时须保留当前参考用途"))
   const previous = document.storyboard.visual_continuity?.[targetId]

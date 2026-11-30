@@ -67,7 +67,8 @@ async def test_fractional_tail_and_publication_after_storage_io(canvas_client, t
 
 
 @pytest.mark.asyncio
-async def test_video_frame_is_independent_idempotent_and_preserves_provenance(canvas_client, tmp_path, monkeypatch):
+@pytest.mark.parametrize('selection', ['position', 'end'])
+async def test_video_frame_is_independent_idempotent_and_preserves_provenance(canvas_client, tmp_path, monkeypatch, selection):
     async def upload(*, key, data, **_kwargs):
         (tmp_path / key.rsplit('/', 1)[-1]).write_bytes(data.read())
 
@@ -89,14 +90,16 @@ async def test_video_frame_is_independent_idempotent_and_preserves_provenance(ca
     document = {**canvas['document'], 'cards': [{'id': 'clip', 'type': 'content.video', 'file_id': file_id}]}
     assert (await client.put(url, json={'request_id': 'clip', 'expected_revision': 0, 'document': document})).status_code == 200
     before = (await client.get(url)).json()['data']
-    request = {'request_id': 'select-frame', 'source_card_id': 'clip', 'source_file_id': file_id, 'at_ms': 1300}
+    request = {'request_id': 'select-frame', 'source_card_id': 'clip', 'source_file_id': file_id,
+               **({'boundary': 'end'} if selection == 'end' else {'at_ms': 1300})}
     response = await client.post(url + '/video-frames', json=request)
     assert response.status_code == 200, response.text
     frame = response.json()['data']
     assert (await client.post(url + '/video-frames', json=request)).json()['data'] == frame
     assert (await client.get(url)).json()['data'] == before
     assert frame['frame_origin']['source_file_id'] == file_id
-    assert frame['frame_origin']['at_ms'] == 1300
+    assert frame['frame_origin']['at_ms'] == (1900 if selection == 'end' else 1300)
+    assert frame['frame_origin'].get('boundary') == ('end' if selection == 'end' else None)
     assert frame['type'] == 'content.image'
     result = await client.get(f"/files/{frame['file_id']}/download")
     assert result.headers['content-type'] == 'image/png'
@@ -107,7 +110,8 @@ async def test_video_frame_is_independent_idempotent_and_preserves_provenance(ca
     invalid = await client.post(url + '/video-frames', json={**request, 'at_ms': 5000})
     assert invalid.status_code == 422, invalid.text
     assert (await client.get(url)).json()['data'] == before
-    forged = {**frame, 'frame_origin': {**frame['frame_origin'], 'at_ms': 0}}
+    forged_origin = {**frame['frame_origin'], **({'at_ms': 0} if selection == 'end' else {'boundary': 'end'})}
+    forged = {**frame, 'frame_origin': forged_origin}
     document['cards'].append(forged)
     rejected = await client.put(url, json={'request_id': 'forged', 'expected_revision': 1, 'document': document})
     assert rejected.status_code == 422, rejected.text

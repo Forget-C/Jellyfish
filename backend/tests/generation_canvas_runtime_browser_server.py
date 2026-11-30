@@ -448,7 +448,8 @@ async def prepare():
         db.add(Provider(id=provider_id, provider_key='openai', name=provider_id, api_key='fixture-private', base_url='https://fixture.test/v1'))
         await db.flush()
         db.add(Model(id=model_id, name=model_id if database_url else 'controlled-text', provider_id=provider_id, category='text', params={'temperature': 0.2}))
-        if storyboard_video_fixture or storyboard_design_stacks or os.environ.get('CANVAS_BROWSER_STORYBOARD_REEXTRACT') == '1':
+        if ((storyboard_video_fixture and not storyboard_planning_fixture) or storyboard_design_stacks
+                or os.environ.get('CANVAS_BROWSER_STORYBOARD_REEXTRACT') == '1'):
             db.add(Provider(id='story-video-provider', provider_key='vidu', name='vidu', api_key='test', base_url='https://video.test'))
             await db.flush()
             db.add(Model(id='story-video-model', name='viduq2', category='video', provider_id='story-video-provider'))

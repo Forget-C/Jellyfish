@@ -10,6 +10,7 @@ import { apiErrorMessage } from '../../../services/apiErrorMessage'
 import { WorkbenchChatStatus } from '../../../components/workbench/WorkbenchChatTurn'
 import { StoryboardConversation } from './StoryboardConversation'
 import { StoryboardProductionChoice } from './StoryboardProductionChoice'
+import { StoryboardContinuitySummary } from './StoryboardContinuitySummary'
 
 /** 管理页处理候选；共同编辑器保留保存、修订、应用回执与撤销校验。 */
 export function WorkbenchStoryboardReview({ projectId, chapterId, sequenceId, canvas, historical, onClose, onChange, onSubmissionChange, onEnter, onReviewSource, candidateId, quickEntry = false, interactiveEntry }: {
@@ -76,9 +77,10 @@ export function WorkbenchStoryboardReview({ projectId, chapterId, sequenceId, ca
       {interactive ? <>
         {error && <Alert showIcon type="error" message={error} action={<Button onClick={() => setRefresh(value => value + 1)}>{uiText("重试读取任务")}</Button>} />}
         {taskId ? <StoryboardConversation key={taskId} taskId={taskId} active={!task || active}
-          applied={applied} onEnter={onEnter} />
+          applied={applied} onEnter={onEnter}
+          resultDetails={applied && <StoryboardContinuitySummary projectId={projectId} canvasId={canvas.id} taskId={taskId} />} />
           : !error && <WorkbenchChatStatus title={uiText("分镜正在生成，关闭助手后会继续。")} />}
-        {task?.production_base_revision != null && applied && !historical &&
+        {typeof task?.production_base_revision === 'number' && applied && !historical &&
           <StoryboardProductionChoice key={task.task_id} scope={{ projectId, chapterId, sequenceId, taskId: task.task_id }}
             revision={task.production_base_revision} onAccepted={result => {
               setTask(result); setProductionTaskId(result.task_id); onChange(result.task_id)

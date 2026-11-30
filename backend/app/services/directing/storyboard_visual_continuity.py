@@ -1,5 +1,6 @@
 """工作台固定帧采用的来源与实际生成用途检查。"""
 from app.models.generation_canvas import CanvasSaveReceipt
+from app.services.directing.storyboard_continuity_choices import planned_tail_predecessors
 from app.schemas.generation_canvas import (
     CanvasContinuitySuspension, ImageContentCard, ModelCard, PromptDocument, PromptInstruction, PromptReference, VideoModelCard,
 )
@@ -165,6 +166,7 @@ async def validate_visual_continuity(db, canvas, document, previous, context, *,
     prior = previous.storyboard.visual_continuity if previous.storyboard else {}
     old_cards = {item.id: item for item in previous.cards}
     shot_index = {card_id: index for index, shot in enumerate(storyboard.shots) for card_id in shot.model_card_ids}
+    predecessors = planned_tail_predecessors(storyboard)
     published = None
     for target_id, relation in storyboard.visual_continuity.items():
         if target_id in restored:
@@ -187,8 +189,11 @@ async def validate_visual_continuity(db, canvas, document, previous, context, *,
             raise diagnostic('INVALID_VISUAL_CONTINUITY', '请选择工作台中完整视频成果的画面', target)
         source_index, target_index = shot_index.get(origin.source_card_id), shot_index.get(target_id)
         source_card = context.cards.get(origin.source_card_id)
-        source_is_earlier = (target_index is not None and source_index is not None and source_index < target_index
-                             and isinstance(source_card, VideoModelCard))
+        previous_segment = predecessors.get(target_id)
+        if previous_segment and (origin.source_card_id != previous_segment or origin.boundary != 'end' or binding.input_port != 'first_frame'):
+            raise diagnostic('INVALID_VISUAL_CONTINUITY', '请将同一镜头前一制作片段的实际末帧采用为首帧', target)
+        source_is_earlier = (target_index is not None and isinstance(source_card, VideoModelCard)
+                             and (origin.source_card_id == previous_segment or source_index is not None and source_index < target_index))
         if target_index is None or (not source_is_earlier
                                     and not await _was_released(db, document.id, card, relation, binding, frame)):
             raise diagnostic('INVALID_VISUAL_CONTINUITY', '请选择当前画布前序镜头的完整视频帧', target)

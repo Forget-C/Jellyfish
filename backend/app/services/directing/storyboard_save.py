@@ -10,7 +10,7 @@ from app.models.task import Task
 from app.schemas.generation_canvas import CanvasDocument
 from app.services.directing.existing_storyboard_check import STORYBOARD_CHECK_KIND
 from app.services.directing.storyboard_assembly import STORYBOARD_KIND
-from app.services.directing.storyboard_continuity_choices import visual_continuity_state
+from app.services.directing.storyboard_continuity_choices import planned_tail_predecessors, visual_continuity_state
 from app.services.directing.storyboard_review import require_storyboard_review
 from app.services.directing.storyboard_review_basis import canvas_review_fingerprint, evidence_digest
 from app.services.generation_canvas.document_save import fixed_source_state
@@ -108,6 +108,12 @@ async def require_ordinary_save(db: AsyncSession, canvas: GenerationCanvas,
         raise diagnostic('STORYBOARD_REVIEW_REQUIRED', '分镜检查只能通过确认应用或撤销恢复',
                          {'canvas_id': canvas.id}, status=409)
     if not storyboard or before and storyboard.task_id == before.task_id:
+        planned = planned_tail_predecessors(storyboard)
+        cards = {card.id for card in document.cards}
+        for target, previous_card in planned_tail_predecessors(before).items():
+            if target in cards and planned.get(target) != previous_card:
+                raise diagnostic('STORYBOARD_REVIEW_REQUIRED', '同镜片段承接计划只能通过分镜应用更改',
+                                 {'card_id': target, 'path': ['storyboard', 'shots']}, status=409)
         return
     task = await db.get(Task, storyboard.task_id)
     if (not task or task.kind != STORYBOARD_KIND or task.project_id != canvas.project_id

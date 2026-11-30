@@ -1,21 +1,28 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createServer } from 'vite'
 import { browserOutput, browserCleanup, captureBackend } from './browser-runtime.mjs'
+import { closePrecheck } from './generationCanvasWorkbench.browser-helpers.mjs'
 
 const { chromium } = createRequire(import.meta.url)('playwright')
 const root = fileURLToPath(new URL('..', import.meta.url))
 const output = await browserOutput('jellyfish-storyboard-planning-')
+const clip = join(output, 'production-fixture.mp4')
+execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=red:s=160x90:r=10:d=1',
+  '-f', 'lavfi', '-i', 'color=c=blue:s=160x90:r=10:d=1', '-filter_complex', '[0:v][1:v]concat=n=2:v=1:a=0',
+  '-c:v', 'libx264', '-y', clip])
 const api = 'http://127.0.0.1:8404', studio = api + '/api/v1/studio'
 const project = 'canvas-project', chapter = 'workbench-planning'
 const backend = spawn('uv', ['run', '--no-sync', 'python', '-m', 'tests.generation_canvas_runtime_browser_server'], {
   cwd: join(root, '../backend'),
   env: { ...process.env, PYTHONPATH: join(root, '../backend'), UV_CACHE_DIR: '/tmp/jellyfish-uv-cache',
-    CANVAS_BROWSER_STORYBOARD_PLANNING: '1', CANVAS_BROWSER_DATABASE: join(output, 'browser.sqlite'), CANVAS_BROWSER_PORT: '8404' },
+    CANVAS_BROWSER_STORYBOARD_PLANNING: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: clip,
+    CANVAS_BROWSER_MEDIA_STORAGE: join(output, 'media'), CANVAS_BROWSER_DATABASE: join(output, 'browser.sqlite'), CANVAS_BROWSER_PORT: '8404' },
   stdio: ['ignore', 'pipe', 'pipe'],
 })
 captureBackend(backend, output)
@@ -25,6 +32,16 @@ const data = async (url, method = 'GET', body) => {
   const response = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) })
   assert.ok(response.ok, await response.clone().text())
   return (await response.json()).data
+}
+
+const poll = async (read, condition) => {
+  let state
+  for (let attempt = 0; attempt < 150; attempt++) {
+    state = await read()
+    if (condition(state)) return state
+    await delay(100)
+  }
+  assert.fail('Expected visible state: ' + JSON.stringify(state).slice(0, 1200))
 }
 
 try {
@@ -79,7 +96,109 @@ try {
   await drawer.getByText(/镜头 1 预计 10 秒/).waitFor()
   await page.screenshot({ animations: 'disabled', path: join(output, 'storyboard-split-summary.png') })
   const defaultCanvas = await readCanvas(defaulted.canvas_id)
-  assert.deepEqual(defaultCanvas.document.storyboard.shots[0].segments.map(segment => segment.seconds), [5, 5])
+  const planned = defaultCanvas.document.storyboard.shots[0].segments
+  assert.deepEqual(planned.map(segment => segment.seconds), [5, 5])
+  await drawer.getByRole('button', { name: '进入画布', exact: true }).click()
+  await page.waitForURL(url => url.pathname.endsWith('/canvas-workbench'))
+  const [predecessor, successor] = planned.map(segment => segment.model_card_id)
+  const card = id => page.locator(`[data-card-id="${id}"]`)
+  const fit = () => page.getByRole('button', { name: '适应全部', exact: true }).click()
+  await fit()
+  const precheck = page.getByRole('dialog', { name: '运行预检', exact: true })
+  const confirm = precheck.getByRole('button', { name: '确认执行', exact: true })
+  const canvasApi = suffix => studio + '/generation-canvases/' + defaulted.canvas_id + suffix + '?project_id=' + project
+  const verifyNoAutomaticRuns = async count => assert.equal((await data(canvasApi('/runtime'))).runs.length, count)
+  const run = async id => {
+    await card(id).getByRole('button', { name: '生成视频', exact: true }).click()
+    const request = page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith('/runs'))
+    await confirm.click()
+    const sent = await request
+    assert.ok(sent.ok(), await sent.text())
+    const { run_id: runId } = (await sent.json()).data
+    const runtime = await poll(() => data(canvasApi('/runtime')), snapshot => snapshot.runs.some(run => run.id === runId && run.lifecycle === 'finished'))
+    const node = runtime.runs.find(run => run.id === runId).nodes[0]
+    assert.equal(node.status, 'succeeded')
+    return { runId, node }
+  }
+  await card(successor).getByText('计划采用前一片段末帧', { exact: true }).waitFor()
+  await card(successor).getByRole('button', { name: '生成视频', exact: true }).click()
+  await precheck.getByText(/请采用同一镜头前一制作片段的实际末帧作为首帧/).first().waitFor()
+  assert.equal(await confirm.isEnabled(), false)
+  await page.screenshot({ animations: 'disabled', path: join(output, 'storyboard-tail-missing-precheck.png') })
+  await closePrecheck(page)
+  await verifyNoAutomaticRuns(0)
+  const { runId, node } = await run(predecessor)
+  await page.reload()
+  await fit()
+  await card(successor).getByText('待采用前一片段末帧', { exact: true }).waitFor()
+  const openContinuity = async () => {
+    await card(successor).getByRole('button', { name: '卡片操作' }).click()
+    await card(successor).getByRole('button', { name: '视觉承接', exact: true }).click()
+  }
+  const continuity = page.getByRole('dialog', { name: '视觉承接', exact: true })
+  await openContinuity()
+  assert.match(await continuity.getByRole('combobox', { name: '视频来源' }).locator('option:checked').textContent(), /片段 1/)
+  await continuity.getByRole('button', { name: '预览实际末帧', exact: true }).click()
+  await continuity.getByRole('img', { name: '前一片段的实际末帧' }).evaluate(image => image.decode())
+  await page.screenshot({ animations: 'disabled', path: join(output, 'storyboard-tail-adoption.png') })
+  await continuity.getByRole('button', { name: '确认采用', exact: true }).click()
+  await continuity.waitFor({ state: 'hidden' })
+  const adoptedCanvas = await readCanvas(defaulted.canvas_id)
+  const bindingId = adoptedCanvas.document.storyboard.visual_continuity[successor].binding_id
+  const binding = adoptedCanvas.document.cards.find(item => item.id === successor).input_bindings.find(item => item.id === bindingId)
+  const frame = adoptedCanvas.document.cards.find(item => item.id === binding.source.card_id)
+  assert.equal(binding.input_port, 'first_frame')
+  assert.deepEqual(frame.frame_origin, { source_card_id: predecessor, source_file_id: node.outputs[0].file_id,
+    result: { run_id: runId, node_id: node.id, position: 0 }, at_ms: 1900, result_set_id: node.result_set_id, boundary: 'end' })
+  const png = Buffer.from(await (await fetch(studio + '/files/' + frame.file_id + '/download')).arrayBuffer())
+  const rgb = execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-i', 'pipe:0', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1'], { input: png })
+  assert.ok(rgb[2] > 240 && rgb[0] < 10, 'the actual final frame is blue')
+  await card(successor).getByText('已采用前一片段末帧', { exact: true }).waitFor()
+  const arbitrary = await data(canvasApi('/video-frames'), 'POST', { request_id: randomUUID(),
+    source_card_id: predecessor, source_file_id: node.outputs[0].file_id, at_ms: 0,
+    result: { run_id: runId, node_id: node.id, position: 0 } })
+  const rejectWrongFrame = async candidate => {
+    const invalidDocument = structuredClone(adoptedCanvas.document)
+    invalidDocument.cards.push(candidate)
+    const replacement = invalidDocument.cards.find(item => item.id === successor).input_bindings.find(item => item.id === bindingId)
+    replacement.source.card_id = candidate.id
+    invalidDocument.edges.filter(edge => edge.source_card === frame.id && edge.target_card === successor)
+      .forEach(edge => { edge.source_card = candidate.id })
+    const invalidAdoption = await fetch(canvasApi(''), { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ request_id: randomUUID(), expected_revision: adoptedCanvas.revision, document: invalidDocument }) })
+    assert.equal(invalidAdoption.status, 422, await invalidAdoption.clone().text())
+    assert.equal((await invalidAdoption.json()).data?.code, 'INVALID_VISUAL_CONTINUITY')
+  }
+  await rejectWrongFrame(arbitrary)
+  const modelApi = api + '/api/v1/llm/models/planning-default'
+  const { capability_profile: profile } = await data(modelApi)
+  await data(modelApi, 'PATCH', { capability_profile: { ...profile, video_modes: { ...profile.video_modes,
+    first_frame: { ...profile.video_modes.first_frame, supported: false } } } })
+  await fit()
+  await card(successor).getByRole('button', { name: '生成视频', exact: true }).click()
+  await precheck.getByText(/当前模型不支持已采用素材对应的视频模式/).first().waitFor()
+  assert.equal(await confirm.isEnabled(), false)
+  await page.screenshot({ animations: 'disabled', path: join(output, 'storyboard-tail-unsupported-mode.png') })
+  await closePrecheck(page)
+  await data(modelApi, 'PATCH', { capability_profile: profile })
+  const expected = await data(canvasApi('/precheck'), 'POST', { card_id: successor })
+  assert.ok(expected.can_run, JSON.stringify(expected.diagnostics))
+  assert.equal(expected.input.video_media.frames.first.file_id, frame.file_id)
+  await verifyNoAutomaticRuns(1)
+  const completed = await run(successor)
+  const successorFrame = await data(canvasApi('/video-frames'), 'POST', { request_id: randomUUID(), boundary: 'end',
+    source_card_id: successor, source_file_id: completed.node.outputs[0].file_id,
+    result: { run_id: completed.runId, node_id: completed.node.id, position: 0 } })
+  await rejectWrongFrame(successorFrame)
+  const media = await (await fetch(api + '/test/runtime-controls', { method: 'POST',
+    headers: { 'Content-Type': 'application/json' }, body: '{}' })).json()
+  assert.equal(media.media_calls.at(-1).path, '/ent/v2/img2video')
+  assert.equal(media.media_calls.at(-1).body.images[0], 'data:image/png;base64,' + png.toString('base64'))
+  await page.getByRole('button', { name: '返回工作台管理', exact: true }).click()
+  await page.waitForURL(url => url.pathname.endsWith('/workbench-management'))
+  await page.goto(location + '&canvas=' + defaulted.canvas_id + '&storyboardTask=' + defaulted.task_id)
+  await drawer.locator('.ant-bubble').getByText(/镜头 1 · 片段 2 · 已采用前一片段末帧/).waitFor()
+  await page.screenshot({ animations: 'disabled', path: join(output, 'storyboard-tail-saved-summary.png') })
   await drawer.getByRole('button', { name: '关闭助手', exact: true }).click()
 
   await origin.click()
@@ -91,6 +210,11 @@ try {
   const [video] = changedCanvas.document.cards.filter(card => card.type === 'model.video')
   assert.equal(video.config.seconds, 10)
   assert.equal(video.model_id, 'planning-alternate')
+  const foreignFrame = await fetch(studio + '/generation-canvases/' + changed.canvas_id + '/video-frames?project_id=' + project,
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ request_id: randomUUID(), boundary: 'end',
+      source_card_id: predecessor, source_file_id: node.outputs[0].file_id, result: { run_id: runId, node_id: node.id, position: 0 } }) })
+  assert.equal(foreignFrame.status, 422, await foreignFrame.clone().text())
+  assert.equal((await foreignFrame.json()).data?.code, 'OUTPUT_NOT_AVAILABLE')
   await drawer.getByRole('button', { name: '关闭助手', exact: true }).click()
 
   await data(settings, 'PUT', { default_text_model_id: 'canvas-runtime-text', default_video_model_id: null })
