@@ -14,7 +14,7 @@ import { useChatTurnLifecycle } from '../../../services/chatTurnLifecycle'
 import { canvasAssistantLifecycle } from './canvasAssistantLifecycle'
 import { ApiError, LlmService, StudioGenerationCanvasesService as Canvases } from '../../../services/generated'
 import type { CanvasDocument, CanvasAssistantDraftContext, CanvasAssistantExchange, CanvasAssistantFieldRevision, CanvasAssistantGroupReference, CanvasAssistantLayout, CanvasAssistantMessage, FileRead, ModelRead } from '../../../services/generated'
-import { AssistantEditGroups, AssistantProposal, groupIsPending } from './AssistantProposal'
+import { AssistantEditGroups, AssistantProposal, groupIsPending, reviewCardsForGroup, type CardReviewScope } from './AssistantProposal'
 import { AssistantMarkdownTable } from './AssistantMarkdownTable'
 import { AssistantProposalResult } from './AssistantProposalResult'
 import { AssistantLayout } from './AssistantLayout'
@@ -29,7 +29,7 @@ import { readCardReference } from './cardClipboard'
 import './canvasAssistant.css'
 
 function confirmationKind(text: string) {
-  if (/^全部确认[。！!]?$/.test(text)) return 'all'
+  if (/^(全部确认|同意全部)[。！!]?$/.test(text)) return 'all'
   if (/^确认[。！!]?$/.test(text)) return 'selected'
   if (/^写入画布[。！!]?$/.test(text)) return 'write'
   if (/^确认[，,]\s*(不过|但是|但)\s*.+/.test(text)) return 'revise'
@@ -141,6 +141,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
     return !!data
   }
   const sendingNow = useRef(false)
+  const cardReviewScopes = useRef(new Map<string, CardReviewScope>())
   const pendingServerRequest = snapshot?.pending_request
   const liveRequest = pendingServerRequest
   const progress = snapshot?.pending_progress
@@ -363,6 +364,12 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
     return accepted
   }
 
+  const reviseCardMessage = (turn: CanvasAssistantExchange, cardId: string, text: string): CanvasAssistantMessage => ({
+    request_id: crypto.randomUUID(), text, revises: turn.request_id, revises_card_id: cardId,
+    stream_reply: true, context: { ...readDraft(), scope: 'canvas' },
+    attachment_file_ids: turn.attachments?.map(file => file.file_id) ?? [],
+  })
+
   const send = async (resume?: CanvasAssistantMessage, replan = false) => {
     const text = (resume?.text ?? draft).trim()
     if (!resume && /^(按此方案继续|写入画布|送审)[。！!]?$/.test(text)) {
@@ -384,8 +391,10 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
       const checked = (turn: CanvasAssistantExchange) => turn.proposal?.groups
         ?.filter(group => groupIsPending(group, turn.approval_audit) && selectedGroups[turn.request_id]?.includes(group.id))
         .map(group => group.id) ?? []
-      const highlighted = candidates.filter(turn => checked(turn).length)
+      const visibleReviews = candidates.filter(turn => cardReviewScopes.current.has(turn.request_id))
+      const highlighted = visibleReviews.length ? visibleReviews : candidates.filter(turn => checked(turn).length)
       const target = candidates.length === 1 ? candidates[0] : highlighted.length === 1 ? highlighted[0] : undefined
+      const reviewScope = target && cardReviewScopes.current.get(target.request_id)
       if (!target?.proposal) {
         if (intent !== 'write' || candidates.length) {
           setConfirmationHint(candidates.length
@@ -394,13 +403,24 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
           return
         }
       } else if (intent === 'revise') {
-        revision = target
-        if (target.request_id !== revising?.request_id) fieldRevision = undefined
-      }
-      else {
-        const available = target.proposal.groups?.filter(group => groupIsPending(group, target.approval_audit))
-          .map(group => group.id)
-        const groups = intent === 'all' || available?.length === 1 ? available : checked(target)
+        if (reviewScope) {
+          if (localDraft) {
+            setConfirmationHint(uiText('请先保存画布，再修订本卡。'))
+            return
+          }
+          resume = reviseCardMessage(target, reviewScope.cardId, text)
+        } else {
+          revision = target
+          if (target.request_id !== revising?.request_id) fieldRevision = undefined
+        }
+      } else {
+        const pendingGroups = target.proposal.groups?.filter(group => groupIsPending(group, target.approval_audit))
+        const available = pendingGroups?.map(group => group.id)
+        const cardsToReview = new Set(pendingGroups?.flatMap(group =>
+          reviewCardsForGroup(group).filter(id => !group.reviewed_cards?.includes(id))))
+        const currentReview = intent === 'selected' ? reviewScope : undefined
+        const groups = currentReview?.groupIds ?? (intent === 'all' || cardsToReview.size === 1
+          ? available : checked(target))
         if (available && !groups?.length) {
           setConfirmationHint(uiText('请先勾选要批准的改动组，或回复「全部确认」。'))
           return
@@ -413,7 +433,9 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
         setSending(true)
         setConfirmationHint(undefined)
         try {
-          if (!await approveProposal(target.request_id, available ? groups : undefined)) throw new Error('approval failed')
+          if (!await approveProposal(target.request_id, available ? groups : undefined, undefined, currentReview?.reviewCard)) {
+            throw new Error('approval failed')
+          }
           setDraft('')
           pending.current = undefined
         } catch {
@@ -458,7 +480,8 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
             ...readDraft(), scope: 'auto', card_ids: selectedCards,
           },
         }
-    const consumeDraft = !resume || (!!resume.submit_preview_id && draft.trim() === text) || (replan && pending.current === resume && draft.trim() === text)
+    const consumeDraft = !resume || (!!(resume.submit_preview_id || resume.revises_card_id) && draft.trim() === text)
+      || (replan && pending.current === resume && draft.trim() === text)
     pending.current = requestBody
     if (consumeDraft) {
       setRepairSource(undefined)
@@ -790,11 +813,11 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
           {turn.proposal?.groups?.length ? <AssistantEditGroups groups={turn.proposal.groups} audit={turn.approval_audit}
             reviewStorageKey={'jellyfish:assistant-card-review:' + canvasId + ':' + turn.request_id}
             resumeCardReview={!!turn.revises_card_id}
-            reviseCard={!localDraft && !lifecycle.busy ? (id, feedback) => send({
-              request_id: crypto.randomUUID(), text: feedback, revises: turn.request_id, revises_card_id: id,
-              stream_reply: true, context: { ...readDraft(), scope: 'canvas' },
-              attachment_file_ids: turn.attachments?.map(file => file.file_id) ?? [],
-            }) : undefined}
+            onReviewScopeChange={scope => {
+              if (scope) cardReviewScopes.current.set(turn.request_id, scope)
+              else cardReviewScopes.current.delete(turn.request_id)
+            }}
+            reviseCard={!localDraft && !lifecycle.busy ? (id, feedback) => send(reviseCardMessage(turn, id, feedback)) : undefined}
             cardTitles={cardTitles} generationCount={turn.generation?.state === 'waiting_approval' ? turn.generation.requested_count : 0}
             undone={turn.proposal.groups.filter(group => assistantUndone.includes(turn.request_id + ':' + group.id)).map(group => group.id)}
             selected={selectedGroups[turn.request_id] ?? []}
