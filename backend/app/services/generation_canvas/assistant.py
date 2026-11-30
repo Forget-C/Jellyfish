@@ -910,8 +910,7 @@ class CanvasAssistant:
                 if proposal and conflict:
                     try:
                         _, group, _ = await conflict_retry_basis(self.db, canvas_id, conflict)
-                        original = CanvasAssistantProposal(**group.edits[0].model_dump(), groups=[group])
-                        revised = replace_proposed_card(original, conflict.card_id, proposal)
+                        revised = replace_proposed_card(group, conflict.card_id, proposal)
                         conflict_preview = await preview_conflict_group(self.db, self.store.project_id, canvas_id, revised.groups[0])
                         proposal = conflict_preview.proposal
                     except HTTPException as error:

@@ -23,6 +23,7 @@ const readCanvasChat = async (id, query = '') => (
 ).data.history
 const journey = '把镜头三的推近放慢并整理目标卡片布局，生成一版，再审看'
 const conflictRequest = '请修改四张测试构图卡的正文'
+const linkRevisionNote = '将冲突连线改用关联参考'
 const parameterRequest = '确认 2.5 秒设计时长并更新构图说明'
 const parameterDesign = '用 2.5 秒留出半拍，再切到近景。'
 const parameterQuestion = '保留 2.5 秒的设计值，还是将参数改为 3 秒？'
@@ -95,10 +96,11 @@ const provider = createHttpServer(async (request, response) => {
       '这次会影响哪些卡': { intent: 'answer', reply: '这次只涉及界面所示的关联卡。' },
       '构图要不要调整一下？': { intent: 'clarify', reply: '你希望了解冲突值，还是希望调整构图？' },
       '将冲突构图改成侧面': { intent: 'revise', reply: '' },
+      [linkRevisionNote]: { intent: 'revise', reply: '' },
       '侧面角色参考验收': { intent: 'revise', reply: '' },
     }
     assert.ok(results[feedbackText], feedbackText)
-    if (['明确一下冲突值', '将冲突构图改成侧面'].includes(feedbackText) && process.env.CANVAS_ASSISTANT_CONFLICT_RETRY_ONLY) {
+    if (['明确一下冲突值', linkRevisionNote].includes(feedbackText) && process.env.CANVAS_ASSISTANT_CONFLICT_RETRY_ONLY) {
       await new Promise(resolve => replyGates.set(feedbackText, resolve))
     }
     const content = JSON.stringify(results[feedbackText])
@@ -367,6 +369,12 @@ const provider = createHttpServer(async (request, response) => {
       ] }]
       answer = proposed ? { role: 'assistant', content: '修订连线等待核对' }
         : { role: 'assistant', tool_calls: [{ id: 'proposal', type: 'function', function: preview(groups) }] }
+    } else if (draftText?.includes(linkRevisionNote)) {
+      const groups = [{ title: '调整参考连线', changes: [
+        { kind: 'connect_cards', source_card: 'linked-reference', source_port: 'text', target_card: 'linked-model', target_port: 'text' },
+      ] }]
+      answer = proposed ? { role: 'assistant', content: '修订连线等待核对' }
+        : { role: 'assistant', tool_calls: [{ id: 'proposal', type: 'function', function: preview(groups) }] }
     } else if (draftText?.includes('将冲突构图改成侧面')) {
       const card = draftText.includes('错误范围') ? 'conflict-1' : 'conflict-4'
       answer = proposed ? { role: 'assistant', content: '侧面构图等待核对' } : {
@@ -392,6 +400,11 @@ const provider = createHttpServer(async (request, response) => {
         groups.splice(2, 0, { title: '独立改名', changes: [
           editChange({ card_id: 'conflict-2', target: { kind: 'card_display_title' }, text: '建议卡名 2' }),
         ] })
+      }
+      if (process.env.CANVAS_ASSISTANT_CONFLICT_RETRY_ONLY) {
+        const link = source_card => ({ kind: 'connect_cards', source_card, source_port: 'text', target_card: 'linked-model', target_port: 'text' })
+        groups[2].changes.push(link('conflict-3'))
+        groups[3].changes.unshift(link('conflict-4'))
       }
       answer = proposed ? { role: 'assistant', content: '请核对四张构图卡' } : {
         role: 'assistant', tool_calls: [{ id: 'proposal', type: 'function',
@@ -1137,10 +1150,11 @@ try {
       }
       assert.ok(original, JSON.stringify(history.turns.at(-1)))
       assert.equal(original.groups.length, retryConflicts ? 4 : 5)
+      const manualLink = { id: 'manual-link', source_card: 'conflict-1', source_port: 'text', target_card: 'linked-model', target_port: 'text' }
       const modified = await writeJson(canvasUrl(''), 'PUT', {
         request_id: 'conflict-edit', expected_revision: revision,
-        document: { ...draft, edges: draft.edges.filter(edge => edge.id !== 'edge-from-removed-card'),
-          input_order: canvas.document.input_order,
+        document: { ...draft, edges: retryConflicts ? [...draft.edges, manualLink] : draft.edges.filter(edge => edge.id !== 'edge-from-removed-card'),
+          input_order: retryConflicts ? { ...canvas.document.input_order, 'linked-model': { text: [manualLink.id] } } : canvas.document.input_order,
           display_titles: retryConflicts ? draft.display_titles : {
           ...draft.display_titles, 'card:conflict-2': '手动卡名 2',
         }, cards: draft.cards.filter(card => retryConflicts || card.id !== 'conflict-4').map(card =>
@@ -1153,8 +1167,13 @@ try {
         group_ids: original.groups.map(group => group.id),
       })
       assert.ok(decision.ok, await decision.clone().text())
-      const initialConflicts = (await decision.json()).data.conflicts.length
+      const conflicts = (await decision.json()).data.conflicts
+      const initialConflicts = new Set(conflicts.map(conflict => conflict.group_id)).size
       assert.equal(initialConflicts, retryConflicts ? 3 : 4)
+      if (retryConflicts) {
+        assert.ok(conflicts.some(conflict => conflict.group_id === original.groups[3].id && conflict.card_id === 'linked-model'))
+        assert.ok(!original.groups[3].review_cards.includes('linked-model'))
+      }
       const conflicted = (await (await fetch(canvasUrl(''))).json()).data
       const fresh = await writeJson(canvasUrl(''), 'PUT', {
         request_id: 'conflict-edit-again', expected_revision: conflicted.revision,
@@ -1193,6 +1212,7 @@ try {
       }
       await page.route(batchUrl, observeBatch)
       if (retryConflicts) {
+        await card.getByRole('heading', { name: '关联模型卡' }).waitFor()
         await page.setViewportSize({ width: 390, height: 960 })
         await confirmationRow(card)
         const other = button('输入其他意见')
@@ -1223,19 +1243,18 @@ try {
         await progress(3)
         assert.equal(requests.length, 0)
         await button('输入其他意见').click()
-        await card.getByRole('textbox', { name: '其他意见' }).fill('将冲突构图改成侧面')
+        await card.getByRole('textbox', { name: '其他意见' }).fill(linkRevisionNote)
         assert.equal(requests.length, 0)
         await button('确认').click()
-        const revisionNote = '将冲突构图改成侧面'
-        for (let attempt = 0; attempt < 60 && !replyGates.has(revisionNote); attempt++) await delay(50)
-        assert.ok(replyGates.has(revisionNote))
+        for (let attempt = 0; attempt < 60 && !replyGates.has(linkRevisionNote); attempt++) await delay(50)
+        assert.ok(replyGates.has(linkRevisionNote))
         if (canvas.project_id) await page.reload()
         else await panel.getByRole('button', { name: '关闭画布助手' }).click()
-        replyGates.get(revisionNote)()
-        replyGates.delete(revisionNote)
+        replyGates.get(linkRevisionNote)()
+        replyGates.delete(linkRevisionNote)
         let savedFeedback
         for (let attempt = 0; attempt < 60 && !savedFeedback; attempt++) {
-          savedFeedback = (await snapshot()).turns.find(turn => turn.text === revisionNote && turn.confirmation_feedback_intent === 'revise')
+          savedFeedback = (await snapshot()).turns.find(turn => turn.text === linkRevisionNote && turn.confirmation_feedback_intent === 'revise')
           if (!savedFeedback) await delay(50)
         }
         assert.ok(savedFeedback)
@@ -1262,6 +1281,8 @@ try {
       assert.equal(firstResult.length, 1)
       assert.equal(firstResult[0].confirmation_outcomes.length, initialConflicts)
       if (retryConflicts) {
+        assert.equal(requests[0].conflict_choices.find(choice => choice.action === 'revise').card_id, 'linked-model')
+        assert.equal(firstResult[0].conflict_preview_versions.length, 2)
         assert.equal((await snapshot()).turns.filter(turn => turn.confirmation_feedback_intent === 'revise').length, 1)
         const approval = activeDecision(approvalTitle)
         await approval.getByText('第 1 / 2 张', { exact: true }).waitFor()
@@ -1275,9 +1296,12 @@ try {
       const abandoned = originalTurn.approval_audit.filter(entry => entry.abandoned)
       assert.equal(abandoned.length, retryConflicts ? 2 : initialConflicts)
       await card.waitFor({ state: 'hidden' })
-      const updated = (await (await fetch(canvasUrl(''))).json()).data.document.cards
-      if (retryConflicts) assert.equal(updated.find(card => card.id === 'conflict-4').text, '侧面构图 4')
-      assert.equal(updated.find(card => card.id === 'conflict-2').text, '再次编辑构图 2')
+      const updated = (await (await fetch(canvasUrl(''))).json()).data.document
+      if (retryConflicts) {
+        assert.equal(updated.cards.find(card => card.id === 'conflict-4').text, '建议构图 4')
+        assert.ok(updated.edges.some(edge => edge.source_card === 'linked-reference' && edge.target_card === 'linked-model'))
+      }
+      assert.equal(updated.cards.find(card => card.id === 'conflict-2').text, '再次编辑构图 2')
     }
     console.log('Verified forward conflict choices, lost-response replay and terminal rejection on both canvases.')
   } else if (process.env.CANVAS_ASSISTANT_CARD_REVIEW_ONLY) {
