@@ -21,6 +21,7 @@ class StoryboardRequest(Contract):
     mode: CanvasStoryboardMode = 'complete'
     basis_token: str | None = Field(default=None, min_length=64, max_length=64, exclude_if=lambda value: value is None)
     use_saved_objects: bool = Field(default=False, exclude_if=lambda value: not value)
+    interactive: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
 class StoryboardBasisObject(Contract):
@@ -274,6 +275,7 @@ class StoryboardRepairDetails(Contract):
 class StoryboardTaskRead(StoryboardTaskSummary):
     """真实任务状态及成功后可读取的候选。"""
 
+    interactive: bool = Field(default=False, exclude_if=lambda value: not value)
     structure_issues: list[str] = Field(default_factory=list)
     repair_details: StoryboardRepairDetails | None = None
     pending_application: bool = False

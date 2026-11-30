@@ -320,6 +320,11 @@ class TaskService:
         await self._sync_target(row)
         return row
 
+    async def record_storyboard_application_error(self, task: Task, reason: str) -> None:
+        """Attach a save rejection to the completed draft in its terminal transaction."""
+        task.result = {**task.result, 'application_error': reason}
+        await self.db.flush()
+
     async def interrupt_previous_workers(self, *, worker_id: str) -> int:
         """单 Worker 启动时中断旧本地请求；有远端 ID 的媒体继续查询。"""
         rows = list(await self.db.scalars(select(Task).where(

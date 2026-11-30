@@ -126,13 +126,10 @@ try {
   await visible.waitFor()
   assert.equal(await visible.innerText(), result.text)
   await page.screenshot({ path: join(output, 'storyboard-edited.png'), animations: 'disabled' })
+  await request(`${scenes}/${sequence.id}/storyboards`, 'POST', {
+    request_id: 'historical-faithful-storyboard', name: '忠实分镜验收', mode: 'faithful', pending_modality: 'video',
+  })
   await page.goto(prep)
-  await page.getByRole('button', { name: '生成新分镜画布', exact: true }).click()
-  const config = page.getByRole('dialog', { name: '生成新分镜画布' })
-  await config.getByRole('radio', { name: '忠实提取', exact: true }).check()
-  await config.getByRole('textbox', { name: '画布名称' }).fill('忠实分镜验收')
-  await config.getByRole('button', { name: '下一步：确认生成', exact: true }).click()
-  await config.getByRole('button', { name: '确认生成', exact: true }).click()
   await openReadyStoryboard(page, '忠实分镜验收')
   const faithfulId = new URL(page.url()).searchParams.get('canvas')
   assert.notEqual(faithfulId, id)

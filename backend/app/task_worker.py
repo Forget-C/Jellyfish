@@ -37,6 +37,7 @@ from app.services.file_cleanup import FileCleaner, ORPHAN_AUDIT_LOGGER
 from app.services.directing.errors import DirectingOutputError
 from app.services.directing.review_revision import ReviewRevisionService
 from app.services.directing.storyboard_assembly import validate_storyboard
+from app.services.directing.storyboard_harness import StoryboardHarness, draft_storyboard
 from app.services.directing.storyboard_prompt import prompt_units
 from app.services.directing.storyboard_repair import apply_repair, merge_recheck, repair_fields, repair_storyboard
 from app.services.directing.storyboard_review import review_storyboard
@@ -425,6 +426,8 @@ class TaskWorker:
             await self._canvas_text(task)
             return
         stopped = Event()
+        interactive = (task.kind == 'directing_storyboard' and
+                       task.input_snapshot.get('storyboard_request', {}).get('interactive', False))
         async with self.sessions() as db:
             model = await db.get(Model, task.input_snapshot.get("model_id"))
             provider = await db.get(Provider, task.provider_id) if task.provider_id else None
@@ -436,7 +439,7 @@ class TaskWorker:
             params = dict(model.params or {})
             params.update(model=task.input_snapshot["model_name"], api_key=cfg.api_key, base_url=cfg.base_url,
                           max_retries=0, timeout=self.limits.request_seconds)
-            if task.kind == "text_chat":
+            if task.kind == "text_chat" or interactive:
                 params["http_async_client"] = self.client
             if task.kind != "text_chat":
                 params["callbacks"] = [ScriptStopHandler(stopped, monotonic() + self.limits.execution_seconds)]
@@ -458,7 +461,8 @@ class TaskWorker:
                 await TaskService(db).report_progress(task.id, progress=None, stage=stage)
                 await db.commit()
         if task.kind == 'directing_storyboard':
-            await self._storyboard_task(task, llm, stopped)
+            harness = StoryboardHarness(llm, self.limits.execution_seconds) if interactive else None
+            await self._storyboard_task(task, harness or llm, stopped, harness=harness)
             return
         if task.kind == STORYBOARD_CHECK_KIND:
             await self._saved_storyboard_check(task, llm, stopped)
@@ -505,11 +509,13 @@ class TaskWorker:
             await TaskService(db).finish(task.id, result=result, deliver=deliver)
             await db.commit()
 
-    async def _storyboard_task(self, task: Task, llm, stopped: Event) -> None:
+    async def _storyboard_task(self, task: Task, llm, stopped: Event, *, harness: StoryboardHarness | None = None) -> None:
         """Review the frozen draft, optionally repair once, then publish only the verified candidate."""
         args = task.input_snapshot['run_args']
         targeted = task.input_snapshot.get('review_targeted_repair')
         repair = None
+        if harness:
+            await harness.load_design_guidance()
         if source_id := task.input_snapshot.get('review_retry_from'):
             async with self.sessions() as db:
                 source = await db.get(Task, source_id)
@@ -519,7 +525,7 @@ class TaskWorker:
                 generated.attach_production(StoryboardOrganization.model_validate({'shots': saved['review_production']}))
             repair = None if targeted else saved.get('review_repair')
         else:
-            generated = await self._run_script(task, llm, args, stopped)
+            generated = await self._run_script(task, llm, args, stopped, execute=draft_storyboard if harness else None)
             async with self.sessions() as db:
                 await TaskService(db).report_progress(task.id, progress=None, stage='assembling_storyboard')
                 await db.commit()
@@ -531,6 +537,8 @@ class TaskWorker:
                 checkpoint['structure_history'] = structure_history
             if source_id and not targeted and saved.get('repair_details'):
                 checkpoint['repair_details'] = saved['repair_details']
+            if harness:
+                checkpoint['skills'] = harness.skills
             stage = 'rechecking_storyboard' if repair else 'repairing_storyboard' if targeted else 'reviewing_storyboard'
             if not await self._save_storyboard_checkpoint(db, task, checkpoint, stage):
                 return
@@ -551,17 +559,23 @@ class TaskWorker:
                                  '修正已完成，复查仍有依据不足的提示。')
         async with self.sessions() as db:
             candidate = {key: checkpoint[key] for key in ('base_revision', 'document')}
-            if review.state == 'conflict' or task.input_snapshot.get('reextract_canvas_id'):
+            if harness or review.state == 'conflict' or task.input_snapshot.get('reextract_canvas_id'):
                 candidate.update({key: checkpoint[key] for key in ('review_draft', 'review_production')})
             if 'reviewed_plan_fingerprint' in checkpoint:
                 candidate['reviewed_plan_fingerprint'] = checkpoint['reviewed_plan_fingerprint']
-            await TaskService(db).finish(task.id, result={**candidate, 'review_state': review.state,
+            result = {**candidate, 'review_state': review.state,
                 'review': review.model_dump(mode='json'),
                 'prompt_inputs': checkpoint.get('prompt_inputs', {}), 'prompt_state': checkpoint.get('prompt_state'),
                 'prompt_repair': checkpoint.get('prompt_repair', {}),
                 'review_repair': checkpoint.get('review_repair'),
                 'repair_details': checkpoint.get('repair_details'),
-                'structure_history': checkpoint.get('structure_history')})
+                'structure_history': checkpoint.get('structure_history')}
+            if harness:
+                from app.services.directing.scene_storyboard import SceneStoryboardService
+                await SceneStoryboardService(db, task.project_id).finish_interactive_storyboard(
+                    task, {**result, 'skills': harness.skills})
+            else:
+                await TaskService(db).finish(task.id, result=result)
             await db.commit()
 
     async def _write_storyboard_prompts(self, task, llm, stopped, checkpoint, prior):
@@ -589,6 +603,7 @@ class TaskWorker:
                 async with self.sessions() as db:
                     if not await self._save_storyboard_checkpoint(db, task, checkpoint, 'writing_video_prompts'):
                         raise DirectingOutputError('任务已取消')
+                stopped.clear()
                 result = await self._run_script(task, llm, inputs, stopped, execute=write_video_prompt)
                 apply_video_prompt(card, result)
             checkpoint['prompt_inputs'][card.id] = input_identity(inputs, card.generated_prompt.model_dump(mode='json'))

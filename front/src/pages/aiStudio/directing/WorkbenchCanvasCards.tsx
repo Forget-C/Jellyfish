@@ -43,9 +43,9 @@ function taskLabel(task: StoryboardTaskSummary) {
 }
 
 /** 按本场读取轻量画布卡；任务完成只更新卡片，打开画布仍由用户发起。 */
-export function WorkbenchCanvasCards({ projectId, chapterId, sequenceId, sceneName, historical, canCreate, actionHost, filterHost,
+export function WorkbenchCanvasCards({ projectId, chapterId, sequenceId, historical, canCreate, actionHost, filterHost,
   sceneNotices, targetCanvas, targetTask, onCloseTask, onChange, onReviewSource }: Scope & {
-  sceneName: string; filterHost: HTMLDivElement | null; historical: boolean; canCreate: boolean; actionHost: HTMLDivElement | null; onChange: () => void
+  filterHost: HTMLDivElement | null; historical: boolean; canCreate: boolean; actionHost: HTMLDivElement | null; onChange: () => void
   targetCanvas?: string | null; targetTask?: string | null; onCloseTask: (canvasId?: string) => void
   sceneNotices: ReactNode
   onReviewSource: (canvasId?: string) => void
@@ -74,7 +74,7 @@ export function WorkbenchCanvasCards({ projectId, chapterId, sequenceId, sceneNa
   const previousPage = useRef<{ size: number; start: number; firstId?: string }>()
   const restoredScroll = useRef(false)
   useEffect(() => { saveManagementBrowse(browseKey, { query }) }, [browseKey, query])
-  const [candidateSelection, setCandidateSelection] = useState<{ id: string; quickEntry: boolean }>()
+  const [candidateSelection, setCandidateSelection] = useState<{ id: string; quickEntry?: boolean; interactive?: boolean }>()
   const [reviewCanvas, setReviewCanvas] = useState<string>()
   const [acceptedReviewTask, setAcceptedReviewTask] = useState<string>()
   const [submittingReviewTask, setSubmittingReviewTask] = useState<StoryboardTaskSummary>()
@@ -323,8 +323,12 @@ export function WorkbenchCanvasCards({ projectId, chapterId, sequenceId, sceneNa
   }
   return <section aria-labelledby="management-canvas-list-title" className="management-canvas-cards">
     {noticeContext}
-    <WorkbenchCanvasCreation {...{ projectId, chapterId, sequenceId, sceneName, actionHost, onReviewSource }} editable={canCreate} onAccepted={id => {
+    <WorkbenchCanvasCreation {...{ projectId, chapterId, sequenceId, actionHost, onReviewSource }} editable={canCreate} onAccepted={(id, taskId) => {
       setCreated(id)
+      if (taskId) {
+        setCandidateSelection({ id: taskId, interactive: true })
+        setReviewCanvas(id)
+      }
       setRevision(value => value + 1)
       onChange()
     }} />
@@ -414,7 +418,8 @@ export function WorkbenchCanvasCards({ projectId, chapterId, sequenceId, sceneNa
     <CardListPagination label={uiText("本场画布分页")} page={currentPage} pageSize={pageSize} total={matchCount}
       compact={compact} disabled={false} onChange={setPage} />
     {activeReview && <WorkbenchStoryboardReview key={activeReview.id}
-      {...{ projectId, chapterId, sequenceId, historical }} candidateId={candidateSelection?.id} quickEntry={candidateSelection?.quickEntry} canvas={activeReview}
+      {...{ projectId, chapterId, sequenceId, historical }} candidateId={candidateSelection?.id} quickEntry={candidateSelection?.quickEntry}
+      interactiveEntry={candidateSelection?.interactive} canvas={activeReview}
       onClose={() => { setReviewCanvas(undefined); setRevision(value => value + 1); if (taskTarget) onCloseTask(activeReview.id) }}
       onChange={acceptedTaskId => {
         if (currentEntry.current !== routeEntry) return

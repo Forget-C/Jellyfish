@@ -14,4 +14,5 @@ export type StoryboardRequest = {
     mode?: 'complete' | 'faithful';
     basis_token?: (string | null);
     use_saved_objects?: boolean;
+    interactive?: boolean;
 };

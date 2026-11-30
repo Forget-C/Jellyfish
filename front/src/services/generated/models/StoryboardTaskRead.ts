@@ -18,6 +18,7 @@ export type StoryboardTaskRead = {
     candidate_available?: boolean;
     retry_of_task_id?: (string | null);
     review_state?: ('pending' | 'incomplete' | 'passed' | 'warning' | 'conflict' | 'accepted' | 'stale' | null);
+    interactive?: boolean;
     structure_issues?: Array<string>;
     repair_details?: (StoryboardRepairDetails | null);
     pending_application?: boolean;

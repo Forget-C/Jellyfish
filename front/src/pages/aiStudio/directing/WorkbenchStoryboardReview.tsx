@@ -7,17 +7,19 @@ import { useGenerationCanvasEditor } from '../generationCanvas/useGenerationCanv
 import { SceneStoryboardReview, StoryboardReviewFindings } from './SceneStoryboardReview'
 import { WorkbenchStoryboardRetry } from './WorkbenchStoryboardRetry'
 import { apiErrorMessage } from '../../../services/apiErrorMessage'
+import { WorkbenchChatStatus } from '../../../components/workbench/WorkbenchChatTurn'
+import { WorkbenchConversation } from '../../../components/workbench/WorkbenchConversation'
 
 /** 管理页处理候选；共同编辑器保留保存、修订、应用回执与撤销校验。 */
-export function WorkbenchStoryboardReview({ projectId, chapterId, sequenceId, canvas, historical, onClose, onChange, onSubmissionChange, onEnter, onReviewSource, candidateId, quickEntry = false }: {
+export function WorkbenchStoryboardReview({ projectId, chapterId, sequenceId, canvas, historical, onClose, onChange, onSubmissionChange, onEnter, onReviewSource, candidateId, quickEntry = false, interactiveEntry }: {
   candidateId?: string
   quickEntry?: boolean
+  interactiveEntry?: boolean
   projectId: string; chapterId: string; sequenceId: string; canvas: SceneCanvasSummary; historical: boolean
   onClose: () => void; onChange: (acceptedTaskId?: string) => void; onEnter: () => void; onReviewSource: () => void
   onSubmissionChange: (submitting: boolean) => void
 }) {
   const uiText = useUiText()
-  const editor = useGenerationCanvasEditor(projectId, canvas.id, false, persistSceneChange)
   const [loadedTask, setTask] = useState<StoryboardTaskRead>()
   const [error, setError] = useState('')
   const [actionHost, setActionHost] = useState<HTMLDivElement | null>(null)
@@ -37,6 +39,11 @@ export function WorkbenchStoryboardReview({ projectId, chapterId, sequenceId, ca
     return () => { active = false; request.cancel() }
   }, [projectId, chapterId, sequenceId, taskId, displayedTask?.status, displayedTask?.stage, refresh])
   const task = loadedTask?.task_id === taskId ? loadedTask : undefined
+  const interactive = task?.interactive ?? interactiveEntry
+  const editor = useGenerationCanvasEditor(projectId, task && !interactive ? canvas.id : null, false, persistSceneChange)
+  const applied = task?.status === 'succeeded' && canvas.applied_storyboard_task_id === task.task_id
+  const active = task?.status === 'queued' || task?.status === 'running'
+  const title = uiText(interactive ? '分镜生成助手' : '处理分镜提取结果')
   const ownership = editor.ownership
   const matched = editor.current?.scene?.chapter_id === chapterId && editor.current.scene.sequence_id === sequenceId
   const finishApplication = () => {
@@ -53,17 +60,30 @@ export function WorkbenchStoryboardReview({ projectId, chapterId, sequenceId, ca
     }
   }
   useEffect(() => {
-    if (quickEntry && matched && task?.status === 'succeeded' && task.candidate &&
+    if (quickEntry && matched && task?.status === 'succeeded' && !task.interactive && task.candidate &&
       !task.pending_application && !task.repair_details && !task.structure_issues?.length && !task.retry_of_task_id && ownership.editable && !editor.recovery && !editor.conflict) void enter()
   })
-  return <Drawer className="app-detail-drawer management-storyboard-review" open aria-label={uiText("处理分镜提取结果")} title={uiText("处理分镜提取结果")} width="min(720px, 100vw)" onClose={onClose}
+  return <Drawer className="app-detail-drawer management-storyboard-review" open aria-label={title} title={title} width="min(720px, 100vw)" onClose={onClose}
     footer={<div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
-      <Button onClick={onClose}>{uiText("暂不处理")}</Button><div ref={setActionHost} />
+      <Button onClick={onClose}>{uiText(interactive ? '关闭助手' : '暂不处理')}</Button><div ref={setActionHost} />
     </div>}>
     {/* 当前 Drawer 版本不透传可访问名称到 dialog 面板。 */}
-    <div ref={node => node?.closest('[role="dialog"]')?.setAttribute('aria-label', uiText('处理分镜提取结果'))}>
+    <div ref={node => node?.closest('[role="dialog"]')?.setAttribute('aria-label', title)}>
     <Space direction="vertical" style={{ width: '100%' }}>
       <h3>{canvas.name}</h3>
+      {interactive ? <>
+        {error && <Alert showIcon type="error" message={error} action={<Button onClick={() => setRefresh(value => value + 1)}>{uiText("重试读取任务")}</Button>} />}
+        {(!task && !error || active) && <WorkbenchChatStatus title={uiText("分镜正在生成，关闭助手后会继续。")}/>}
+        {task && !active && <WorkbenchConversation items={[{ key: task.task_id, role: 'ai', content: applied
+          ? <Space direction="vertical">
+            <span>{uiText("分镜已通过审查并保存。")}</span>
+            <Button type="primary" onClick={onEnter}>{uiText("进入画布")}</Button>
+          </Space>
+          : <Space direction="vertical">
+            <span>{task.error || uiText("分镜尚未写入画布，请核对处理结果。")}</span>
+            {task.review && <StoryboardReviewFindings report={task.review} candidate={task.candidate} />}
+          </Space> }]} />}
+      </> : <>
       <p>{uiText("修正与风险确认只影响候选，应用后才更新画布。")}</p>
       {(error || editor.error) && <Alert showIcon type="error" message={error || editor.error} action={error && <Button onClick={() => setRefresh(value => value + 1)}>{uiText("重试读取任务")}</Button>} />}
       {!task && !error && <Spin aria-label={uiText("正在读取分镜问题")} />}
@@ -108,6 +128,7 @@ export function WorkbenchStoryboardReview({ projectId, chapterId, sequenceId, ca
       {editor.current?.document.storyboard && !editor.recovery && <Button onClick={() => {
         editor.handoffStoryboardApplication(); onEnter()
       }}>{uiText("进入当前画布")}</Button>}
+      </>}
       {displayedTask && <WorkbenchStoryboardRetry inline actionHost={actionHost} {...{ projectId, chapterId, sequenceId, canvas, historical, onReviewSource }}
         onAccepted={onChange} onSubmissionChange={onSubmissionChange} />}
     </Space>

@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { createRequire } from 'node:module'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { setTimeout as delay } from 'node:timers/promises'
+import { createServer } from 'vite'
+import { browserOutput, browserCleanup, captureBackend } from './browser-runtime.mjs'
+
+const { chromium } = createRequire(import.meta.url)('playwright')
+const root = fileURLToPath(new URL('..', import.meta.url))
+const output = await browserOutput('jellyfish-workbench-storyboard-interactive-')
+const api = 'http://127.0.0.1:8397', studio = api + '/api/v1/studio'
+const project = 'canvas-project', chapter = 'workbench-interactive-storyboard'
+const backend = spawn('uv', ['run', '--no-sync', 'python', '-m', 'tests.generation_canvas_runtime_browser_server'], {
+  cwd: join(root, '../backend'),
+  env: { ...process.env, PYTHONPATH: join(root, '../backend'), UV_CACHE_DIR: '/tmp/jellyfish-uv-cache',
+    CANVAS_BROWSER_SCENE_OBJECTS: '1', CANVAS_BROWSER_STORYBOARD_RECOVERY: '1',
+    CANVAS_BROWSER_MEDIA_STORAGE: join(output, 'media'), CANVAS_BROWSER_DATABASE: join(output, 'browser.sqlite'),
+    CANVAS_BROWSER_PORT: '8397' },
+  stdio: ['ignore', 'pipe', 'pipe'],
+})
+captureBackend(backend, output)
+let server, browser
+const cleanup = browserCleanup(() => ({ browser, server, backend }))
+const request = async (url, method = 'GET', body) => {
+  const response = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) })
+  assert.ok(response.ok, await response.clone().text())
+  return await response.json()
+}
+const data = async (...args) => (await request(...args)).data
+
+try {
+  let ready = false
+  for (let attempt = 0; attempt < 80; attempt++) {
+    if (backend.exitCode !== null) throw new Error('isolated backend exited')
+    try { if ((await fetch(api + '/health')).ok) { ready = true; break } } catch {}
+    await delay(250)
+  }
+  assert.ok(ready, 'isolated backend is ready')
+  const raw = '前门的阿同拿着信封。后门的阿同等待。'
+  await data(studio + '/chapters', 'POST', { id: chapter, project_id: project, index: 0, title: '画布方案', raw_text: raw })
+  const chapterApi = studio + '/projects/' + project + '/directing/chapters/' + chapter
+  const source = await data(chapterApi)
+  const sequence = await data(chapterApi + '/sequences', 'POST', {
+    title: '候车', position: 0, source_version: source.source_version, span: { start: 0, end: raw.length },
+  })
+  const sceneApi = chapterApi + '/sequences/' + sequence.id
+  const control = body => request(api + '/test/runtime-controls', 'POST', body)
+  await data(sceneApi + '/objects/extractions', 'POST', { request_id: 'prepare-cards' })
+  let prepared
+  for (let attempt = 0; attempt < 80; attempt++) {
+    prepared = await data(sceneApi + '/objects')
+    if (prepared.task?.status === 'succeeded') break
+    await delay(100)
+  }
+  assert.equal(prepared.task?.status, 'succeeded')
+  server = await createServer({ root, cacheDir: join(output, 'vite-cache'), server: {
+    host: '127.0.0.1', port: 4397, strictPort: true, hmr: false, proxy: { '/api': api },
+  } })
+  await server.listen()
+  browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL })
+  const context = await browser.newContext({ viewport: { width: 1366, height: 900 } })
+  await context.addInitScript(() => {
+    window.__ENV = { BACKEND_URL: window.location.origin }
+    localStorage.setItem('jellyfish_language', 'zh-CN')
+  })
+  const page = await context.newPage()
+  page.setDefaultTimeout(12000)
+  const location = 'http://127.0.0.1:4397/projects/' + project + '/chapters/' + chapter + '/workbench-management?sequence=' + sequence.id + '&step=storyboard'
+  const list = page.getByRole('list', { name: '本场画布' })
+  const card = name => list.getByRole('listitem').filter({ has: page.getByRole('heading', { name, exact: true }) })
+  await control({ storyboard_release: 100, legacy_storyboard_disabled: true, storyboard_review_release: 0 })
+  await page.goto(location)
+  await page.getByRole('button', { name: '生成新分镜画布', exact: true }).click()
+  const creation = page.getByRole('dialog', { name: '生成新分镜画布', exact: true })
+  await creation.getByRole('textbox', { name: '画布名称', exact: true }).fill('助手生成的分镜')
+  await creation.getByText('本次采用的场次摘录', { exact: true }).waitFor()
+  assert.equal(await creation.getByText('忠实提取', { exact: true }).count(), 0)
+  const [interactiveResponse] = await Promise.all([
+    page.waitForResponse(response => response.request().method() === 'POST' && response.url().endsWith('/storyboards')),
+    creation.getByRole('button', { name: '开始生成', exact: true }).click(),
+  ])
+  assert.equal(interactiveResponse.request().postDataJSON().interactive, true)
+  const interactive = (await interactiveResponse.json()).data
+  const assistant = page.getByRole('dialog', { name: '分镜生成助手', exact: true })
+  await assistant.waitFor()
+  await assistant.getByRole('button', { name: '关闭助手', exact: true }).click()
+  await assistant.waitFor({ state: 'hidden' })
+  const interactiveCard = card('助手生成的分镜')
+  await interactiveCard.getByRole('button', { name: '查看提取进度', exact: true }).click()
+  await assistant.waitFor()
+  const applications = []
+  page.on('request', request => { if (request.method() === 'POST' && request.url().endsWith('/apply')) applications.push(request.url()) })
+  await control({ storyboard_review_release: 100 })
+  await assistant.getByText('分镜已通过审查并保存。', { exact: true }).waitFor()
+  await page.screenshot({ path: join(output, 'interactive-storyboard-saved.png'), animations: 'disabled' })
+  assert.equal(new URL(page.url()).searchParams.get('canvas'), null)
+  await assistant.getByRole('button', { name: '进入画布', exact: true }).click()
+  await page.waitForURL(url => url.searchParams.get('canvas') === interactive.canvas_id)
+  const saved = await data(`${studio}/generation-canvases/${interactive.canvas_id}?project_id=${project}`)
+  assert.equal(saved.document.storyboard.task_id, interactive.task_id)
+  assert.equal(saved.document.cards.filter(card => card.type === 'direction.shot').length, 2)
+  const video = saved.document.cards.find(card => card.type === 'model.video')
+  await page.locator(`[data-card-id="${video.id}"]`).waitFor()
+  await page.screenshot({ path: join(output, 'interactive-storyboard-canvas.png'), animations: 'disabled' })
+  assert.deepEqual(applications, [])
+  process.stdout.write(JSON.stringify({ output, passed: true }) + '\n')
+
+} finally {
+  if (backend.exitCode === null) {
+    await request(api + '/test/runtime-controls', 'POST', { disconnect: true, storyboard_release: 100 }).catch(() => {})
+  }
+  await cleanup()
+}

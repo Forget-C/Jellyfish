@@ -47,6 +47,15 @@ def storyboard_design_fields() -> dict[str, list[str]]:
             if card.type.startswith('direction.') and card.type != 'direction.shot'}
 
 
+def storyboard_design_inputs(args: dict) -> dict:
+    """Expose only frozen evidence and the shared design vocabulary to the model."""
+    return {'mode': args['mode'], 'script_text': args['script_text'],
+            'objects': [{key: item[key] for key in ('id', 'kind', 'name', 'excerpt')} for item in args['objects']],
+            'source_explanations': args.get('source_explanations', []), 'source_start': args.get('source_start'),
+            'shooting_notes': args.get('shooting_notes', []), 'supported_design_fields': storyboard_design_fields(),
+            'subject_card_types': sorted(SUBJECT_PORTS), 'required_subject_card_types': sorted(REQUIRED_SUBJECTS)}
+
+
 def validate_storyboard(result: SceneStoryboard, args: dict) -> None:
     """在模型纠错周期内拒绝无出处、非法身份与无法表达的字段。"""
     source = args['script_text']

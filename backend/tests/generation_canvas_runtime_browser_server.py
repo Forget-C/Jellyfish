@@ -8,6 +8,10 @@ from time import monotonic, sleep
 from types import SimpleNamespace
 import uvicorn
 from fastapi import Body
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import AIMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+from pydantic import PrivateAttr
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 from app.core.db import Base
@@ -42,7 +46,7 @@ if object_candidate_fixture:
     control['object_extraction_calls'] = 0
 storyboard_recovery_fixture = os.environ.get('CANVAS_BROWSER_STORYBOARD_RECOVERY') == '1'
 if storyboard_recovery_fixture:
-    control.update(storyboard_calls=0, storyboard_release=0, storyboard_fail_on=0)
+    control.update(storyboard_calls=0, storyboard_release=0, storyboard_fail_on=0, legacy_storyboard_disabled=False)
     control.update(storyboard_review_calls=0, storyboard_review_release=100, storyboard_review_fail_on=0,
                    storyboard_review_conflict_on=0)
     control.update(storyboard_repair_on=0, storyboard_repair_calls=0, storyboard_repair_release=False,
@@ -168,7 +172,7 @@ class ControlledModel:
                     'state': 'proposal', 'text': '低机位跟拍', 'excerpt': '前门的阿同拿着信封。', 'reason': '突出手部动作',
                 }}})
             missed = {'id': 'door', 'kind': 'scene', 'name': '前门', 'excerpt': '前门的阿同拿着信封。'}
-            if args['mode'] == 'complete' and len(messages) == 2:
+            if args['mode'] == 'complete' and len(messages) == 2 and not self.params.get('interactive_fixture'):
                 missed = {'id': 'door', 'kind': 'character', 'name': '阿同', 'excerpt': '前门的阿同'}
             result = {'missed_objects': [missed], 'shots': [
                 {'id': 'front', 'excerpt': '前门的阿同拿着信封。', 'object_ids': [front, objects['拿着信封'], 'door'], 'designs': designs},
@@ -287,7 +291,7 @@ async def set_control(body: dict = Body(...)):
     if storyboard_design_stacks and 'add_storyboard_content' in body:
         control['add_storyboard_content'] = body['add_storyboard_content']
     if storyboard_recovery_fixture:
-        for key in ('storyboard_release', 'storyboard_fail_on', 'storyboard_review_release',
+        for key in ('storyboard_release', 'storyboard_fail_on', 'legacy_storyboard_disabled', 'storyboard_review_release',
                     'storyboard_review_fail_on', 'storyboard_review_conflict_on', 'storyboard_repair_on',
                     'storyboard_repair_release', 'storyboard_recheck_release', 'storyboard_structure_choices'):
             if key in body:
@@ -295,9 +299,41 @@ async def set_control(body: dict = Body(...)):
     return control
 
 
+class HarnessProvider(BaseChatModel):
+    """Respond to the real harness at the model boundary."""
+
+    _controlled: ControlledModel = PrivateAttr()
+
+    def __init__(self, **params):
+        super().__init__()
+        self._controlled = ControlledModel(**params, interactive_fixture=True)
+
+    @property
+    def _llm_type(self) -> str:
+        return 'controlled-storyboard-provider'
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        response = self._controlled.invoke(messages)
+        return ChatResult(generations=[ChatGeneration(message=AIMessage(content=response.content))])
+
+
+def controlled_model(**params):
+    if params.get('streaming') and params.get('callbacks') and 'http_async_client' in params:
+        return HarnessProvider(**params)
+    return ControlledModel(**params)
+
+
 @asynccontextmanager
 async def lifespan(_app):
-    worker_module.build_langchain_chat = ControlledModel
+    worker_module.build_langchain_chat = controlled_model
+    original_script = worker_module.generate_script_result
+
+    def controlled_script(kind, *args):
+        if kind == 'directing_storyboard' and control.get('legacy_storyboard_disabled'):
+            raise AssertionError('The old storyboard extraction Agent is disabled')
+        return original_script(kind, *args)
+
+    worker_module.generate_script_result = controlled_script
     from app.services.generation_canvas import stream
     original_stream = stream.stream_events
     async def controlled_stream(*args, **kwargs):
