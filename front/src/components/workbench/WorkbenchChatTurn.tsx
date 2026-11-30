@@ -22,6 +22,7 @@ export function WorkbenchChatStatus({ title, children, expanded: controlled, onE
 
   return <div role="status" className="wb-chat-turn-status">
     <Think loading blink expanded={hasDetails && expanded} onExpand={hasDetails ? setExpanded : undefined}
+      classNames={{ status: 'wb-chat-turn-status-heading', content: 'wb-chat-turn-status-content' }}
       title={hasDetails ? <button type="button" className="wb-chat-turn-status-toggle"
         aria-expanded={expanded} aria-controls={detailsId} onClick={event => {
           event.stopPropagation()

@@ -1,6 +1,16 @@
 .wb-chat-turn-status { margin-block: 8px; }
 .wb-chat-turn-status [class$="-status-wrapper"] { pointer-events: none; }
 .wb-chat-turn-status [class*="-status-down-icon"] { display: none; }
+.wb-chat-turn-status .wb-chat-turn-status-heading {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  column-gap: 8px;
+}
+.wb-chat-turn-status .wb-chat-turn-status-content {
+  box-sizing: border-box;
+  border-inline-start-width: 2px;
+  padding-inline-start: 22px;
+}
 
 .wb-chat-turn-status-toggle {
   padding: 0;

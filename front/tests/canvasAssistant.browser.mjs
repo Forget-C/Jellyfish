@@ -165,6 +165,9 @@ const provider = createHttpServer(async (request, response) => {
     if (tools?.some(tool => tool.function.name === 'read_canvas')) {
       const result = messages.find(message => message.role === 'tool' && message.tool_call_id === readId)
       if (!result) {
+        if (reading === '流式回归自由' || reading === '流式回归分镜') {
+          await new Promise(resolve => replyGates.set(reading + '-read', resolve))
+        }
         replyJson({
           id: readId, object: 'chat.completion.chunk', created: 1, model,
           choices: [{ index: 0, finish_reason: 'tool_calls', message: { role: 'assistant', tool_calls: [{
@@ -1038,7 +1041,19 @@ try {
       await page.route(requestUrl, holdFirstReply)
       const accepted = page.waitForResponse(response => requestUrl.test(response.url()) &&
         response.request().method() === 'POST' && response.status() === 202)
-      await sendLive(text)
+      const sending = sendLive(text)
+      const phaseToggle = panel.getByRole('button', { name: '等待模型响应', exact: true })
+      await phaseToggle.click()
+      const phase = panel.locator('.canvas-assistant-phase-steps > li').first()
+      await phase.waitFor()
+      const titleBounds = await phaseToggle.boundingBox()
+      const phaseBounds = await phase.boundingBox()
+      assert.ok(Math.abs(phaseBounds.x - titleBounds.x) <= 1, 'expanded phase text aligns with the status title')
+      await phaseToggle.click()
+      for (let i = 0; i < 80 && !replyGates.has(text + '-read'); i++) await delay(50)
+      assert.ok(replyGates.has(text + '-read'))
+      replyGates.get(text + '-read')()
+      await sending
       const receipt = (await (await accepted).json()).data
       assert.deepEqual(Object.keys(receipt).sort(), ['cursor', 'session_id', 'turn_id'])
       const stream = new AbortController()

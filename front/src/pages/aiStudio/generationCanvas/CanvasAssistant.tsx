@@ -835,7 +835,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
             title={toolActivity.running || !progress?.phase || progress.phase === 'waiting_model'
               ? toolActivity.title ?? uiText(assistantPhaseLabels.waiting_model)
               : uiText(assistantPhaseLabels[progress.phase])}>
-            {progress?.tool_calls?.length ? <WorkbenchChatToolCalls calls={progress.tool_calls} /> : phaseSteps.length ? <ol>
+            {progress?.tool_calls?.length ? <WorkbenchChatToolCalls calls={progress.tool_calls} /> : phaseSteps.length ? <ol className="canvas-assistant-phase-steps">
               {phaseSteps.map(([phase, at], index) => {
                 const next = phaseSteps[index + 1]?.[1]
                 const elapsed = next && (Date.parse(next) - Date.parse(at)) / 1000
