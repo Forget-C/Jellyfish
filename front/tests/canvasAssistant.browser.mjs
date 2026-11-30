@@ -628,6 +628,16 @@ try {
     await page.getByRole('button', { name: '打开画布助手', exact: true }).click()
     await panel.getByRole('textbox', { name: '给画布助手发消息' }).waitFor()
   }
+  await page.goto(base + '/canvases/' + free.id)
+  await open()
+  await panel.getByRole('combobox', { name: '助手模型' }).click()
+  await page.locator('.ant-select-item-option').getByText(
+    'browser-assistant-model · 可读画布文字 · 可读图片与视频静帧', { exact: true },
+  ).waitFor()
+  await panel.getByRole('combobox', { name: '助手模型' }).press('Escape')
+  await panel.getByRole('button', { name: '关闭画布助手' }).click()
+  await panel.waitFor({ state: 'hidden' })
+
   const showProposalDetails = async proposal => {
     const summary = proposal.getByText('查看修改明细', { exact: true })
     await summary.waitFor()

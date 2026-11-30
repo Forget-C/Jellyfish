@@ -38,8 +38,8 @@ async def prepare():
             await db.flush()
             db.add(Model(id='browser-assistant-model', name='browser-assistant-model', category='text',
                          provider_id='browser-assistant-provider',
-                         capability_profile={'image_inputs': {'declaration': 'supported'}}
-                         if os.environ.get('CANVAS_BROWSER_MEDIA_STORAGE') else None))
+                         capability_profile={'tool_calling': True, 'tool_results': False,
+                                             'image_inputs': bool(os.environ.get('CANVAS_BROWSER_MEDIA_STORAGE'))}))
             db.add(Model(id='browser-tool-model', name='browser-tool-model', category='text',
                          provider_id='browser-assistant-provider',
                          capability_profile={'tool_calling': {'declaration': 'supported'}}))

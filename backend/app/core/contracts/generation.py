@@ -146,6 +146,10 @@ class FrozenGenerationConfig(BaseModel):
     model_name: str = Field(min_length=1)
     model_params: dict = Field(default_factory=dict)
     capability_profile: dict | None = Field(default=None, exclude_if=lambda value: value is None)
+    # Omission keeps the original canvas stream entry point and saved model parameters.
+    text_response_mode: Literal["streaming", "non_streaming"] | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
     provider_id: str = Field(min_length=1)
     provider_key: str = Field(min_length=1)
     api_key: str = Field(min_length=1, repr=False)
