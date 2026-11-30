@@ -11,7 +11,7 @@ from app.models.llm import Model, ModelCategoryKey, Provider, ProviderStatus
 from app.schemas.generation_canvas import (
     CanvasModelOption, CanvasModelOptionDetail, CanvasModelOptionPage, CanvasModelPurpose, CanvasModelUnavailableReason,
 )
-from app.services.generation_canvas.capabilities import canvas_text_response_mode, model_capability
+from app.services.generation_canvas.capabilities import canvas_text_response_mode, canvas_video_modes, model_capability
 from app.services.llm.model_capabilities import model_operation_capabilities
 from app.services.llm.provider_bootstrap import bootstrap_builtin_providers
 from app.services.llm.provider_registry import list_registered_providers
@@ -28,12 +28,8 @@ def _supports_canvas_operation(model: Model, provider: Provider, purpose: Canvas
             name == 'text_to_image' or rule.max_reference_images != 0)}
     else:
         operation = model_operation_capabilities(model, provider, 'video_generation')
-        modes = {name for name, rule in operation.video_modes.items() if rule.supported and rule.ratios != [] and (
-            name == 'text_to_video' or (rule.reference_kinds and (
-                rule.max_references is None or rule.max_references >= (2 if name == 'first_last_frames' else 1))))}
-        # 场次画布与自由画布都只接入 OpenAI 的首帧参考。
-        if provider.provider_key == 'openai':
-            modes.intersection_update({'text_to_video', 'first_frame'})
+        modes = {name for name, rule in canvas_video_modes(
+            provider.provider_key, operation.video_modes).items() if rule.supported}
     return (operation.features.remote_task or operation.features.direct_result) and (
         purpose in modes if purpose is not None else bool(modes))
 

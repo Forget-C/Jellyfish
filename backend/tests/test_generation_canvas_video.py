@@ -304,14 +304,18 @@ def test_seed_outside_standard_video_dto_range_blocks_before_acceptance():
 
 
 @pytest.mark.asyncio
-async def test_video_output_options_apply_to_adopted_mode_and_provider_request(runtime, image_storage):
-    accepted, _ = await setup_video(runtime, 'vidu', [instruction('首帧参考', ['a'])])
+@pytest.mark.parametrize(('command', 'mode', 'endpoint'), [
+    ('首帧参考', 'first_frame', 'img2video'),
+    ('关键帧参考', 'key_frames', 'reference2video'),
+])
+async def test_video_output_options_apply_to_adopted_mode_and_provider_request(runtime, image_storage, command, mode, endpoint):
+    accepted, _ = await setup_video(runtime, 'vidu', [instruction(command, ['a'])])
     await runtime.client.post(runtime.url + f"/runs/{accepted['run_id']}/cancel")
     async with runtime.sessions.begin() as db:
         model = await db.get(Model, runtime.model_id)
         model.capability_profile = {'video_modes': {
             'text_to_video': {'ratios': ['16:9']},
-            'first_frame': {
+            mode: {
                 'ratios': ['9:16'],
                 'duration_by_resolution': {'720p': {'min_seconds': 4, 'max_seconds': 8}, '1080p': [5, 10]},
             },
@@ -345,7 +349,7 @@ async def test_video_output_options_apply_to_adopted_mode_and_provider_request(r
         await asyncio.gather(*worker.jobs.values())
         worker.text_pool.shutdown(wait=False)
     path, body = requests[0]
-    assert path.endswith('/ent/v2/img2video')
+    assert path.endswith(f'/ent/v2/{endpoint}')
     assert body['resolution'] == '720p' and body['duration'] == 8
     assert body['aspect_ratio'] == '9:16'
     assert body['images'] == ['data:image/png;base64,' + base64.b64encode(b'first-image').decode()]

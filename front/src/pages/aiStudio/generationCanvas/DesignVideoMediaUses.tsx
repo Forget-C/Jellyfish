@@ -7,8 +7,8 @@ import { useGraphRules } from './CanvasCatalogContext'
 import { sourceKey } from './promptRules'
 
 /** 用途只配置接收方式；设计引用决定素材是否参与，不创建额外连线。 */
-export function DesignVideoMediaUses({ card, output, label, capability, disabled, onChange }: {
-  card: VideoModelCard; output: CanvasResolvedOutput; label: string; capability?: CanvasModelCapability; disabled?: boolean; onChange: (card: VideoModelCard) => void
+export function DesignVideoMediaUses({ card, output, label, capability, disabled, onChange, adoptionIssue }: {
+  card: VideoModelCard; output: CanvasResolvedOutput; label: string; capability?: CanvasModelCapability; disabled?: boolean; onChange: (card: VideoModelCard) => void; adoptionIssue: (next: VideoModelCard) => string | undefined
 }) {
   const uiText = useUiText()
   const { portLabels } = useGraphRules()
@@ -26,7 +26,12 @@ export function DesignVideoMediaUses({ card, output, label, capability, disabled
     <Space wrap>{supported.map(port => {
       const subject = port.startsWith('subject_') ? name.trim() : undefined
       const selected = [...direct, ...current].some(use => use.input_port === port && (use.subject_name || '').trim().toLocaleLowerCase() === (subject || '').toLocaleLowerCase())
-      return <WorkbenchButton key={port} size="small" disabled={disabled || !output.available || selected || port.startsWith('subject_') && !subject} onClick={() => change([...uses, { id: crypto.randomUUID(), source: output.source, input_port: port, subject_name: subject }])}>{uiText("设置")} {label} {uiText("为")}{portLabels[port]}</WorkbenchButton>
+      const next = (id: string): VideoModelCard => ({ ...card, design_media_uses: [
+        ...uses, { id, source: output.source, input_port: port, subject_name: subject },
+      ] })
+      const reason = selected || port.startsWith('subject_') && !subject ? undefined : adoptionIssue(next(''))
+      return <div key={port}><WorkbenchButton size="small" title={reason} disabled={disabled || !output.available || selected || !!reason || port.startsWith('subject_') && !subject}
+        onClick={() => onChange(next(crypto.randomUUID()))}>{uiText("设置")} {label} {uiText("为")}{portLabels[port]}</WorkbenchButton>{reason && <small>{reason}</small>}</div>
     })}</Space>
     {!supported.length && <small>{uiText("当前模型不支持此素材的用途")}</small>}
     {direct.map(binding => <small key={binding.id}>{uiText("沿用直接采用：")}{portLabels[binding.input_port]} {binding.subject_name}</small>)}

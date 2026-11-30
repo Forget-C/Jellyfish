@@ -746,7 +746,8 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
     const initial = findCard()
     if (!initial) return
     const video = liveVideo()
-    if (!video || (video.model_id && video.config?.ratio)) { runtime.precheck(id); return }
+    const hasVideoReferences = (card: VideoModelCard) => card.input_bindings?.some(binding => binding.input_port !== 'text') || Boolean(card.design_media_uses?.length)
+    if (!video || (video.model_id && (video.config?.ratio || hasVideoReferences(video)))) { runtime.precheck(id); return }
     const live = () => mounted.current && !currentReadonly.current && latest.current.id === document.id
     const configure = () => { if (live() && liveVideo()) openCardEditor(id, trigger) }
     preparingModelCard.current = id; setPreparingModel(id)
@@ -760,9 +761,10 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
       const current = liveVideo()
       if (!live() || !current) return
       if (!resolved || resolved.modality !== 'video' || (current.model_id && current.model_id !== modelId) || pendingModelAssignments.current.has(id)) { configure(); return }
-      const ratio = current.config?.ratio || defaultVideoRatio(resolved)
-      if (!ratio) { configure(); return }
-      if (!current.model_id || !current.config?.ratio) {
+      // With adopted references, preflight knows the actually resolved combination and chooses the default there.
+      const ratio = current.config?.ratio || (hasVideoReferences(current) ? undefined : defaultVideoRatio(resolved))
+      if (!ratio && !hasVideoReferences(current)) { configure(); return }
+      if (!current.model_id || (ratio && !current.config?.ratio)) {
         if (!updateCard({ ...current, model_id: modelId, config: { ...current.config, ratio } }, resolved)) {
           configure(); return
         }

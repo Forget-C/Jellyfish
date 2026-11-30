@@ -70,7 +70,8 @@ async def model_capability(db: AsyncSession, model_id: str) -> CanvasModelCapabi
         result.max_reference_images = reference.max_reference_images if reference else None
         result.supports_duplicate_reference_images = cap.supports_duplicate_reference_images
     if model.category == 'video':
-        result.video_modes = canvas_video_modes(model, provider)
+        operation = model_operation_capabilities(model, provider, "video_generation")
+        result.video_modes = canvas_video_modes(key, operation.video_modes)
         cap = resolve_video_capability(provider=key, model=model.name)
         result.video_default_outputs = {mode: CanvasVideoModeDefaultOutput(resolution=resolution, seconds=seconds)
                                         for mode, (resolution, seconds) in cap.default_output_by_mode.items()}
@@ -99,17 +100,18 @@ async def model_capability(db: AsyncSession, model_id: str) -> CanvasModelCapabi
     return result
 
 
-def canvas_video_modes(model: Model, provider: Provider) -> dict[VideoOperationMode, VideoModeDeclaration]:
+def canvas_video_modes(
+    provider_key: str, modes: dict[VideoOperationMode, VideoModeDeclaration],
+) -> dict[VideoOperationMode, VideoModeDeclaration]:
     """Project the effective modes through the canvas's own reference policies."""
-    operation = model_operation_capabilities(model, provider, 'video_generation')
     return {mode: rule.model_copy(update={
         'supported': bool(rule.supported and rule.ratios != []
-                          and (provider.provider_key != 'openai' or mode in ('text_to_video', 'first_frame'))
+                          and (provider_key != 'openai' or mode in ('text_to_video', 'first_frame'))
                           and (mode == 'text_to_video' or (rule.reference_kinds and (
                               rule.max_references is None
                               or rule.max_references >= (2 if mode == 'first_last_frames' else 1))))),
         'combine_subjects_and_frames': False,
-    }) for mode, rule in operation.video_modes.items()}
+    }) for mode, rule in modes.items()}
 
 
 def canvas_video_mode(media: VideoMediaInput) -> VideoOperationMode:

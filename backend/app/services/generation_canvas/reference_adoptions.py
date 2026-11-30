@@ -62,10 +62,13 @@ async def validate_video_adoptions(db, canvas, previous_document, context, moved
                 and card.model_id and card.model_id == prior.model_id):
             continue
         old_uses = [*prior.input_bindings, *prior.design_media_uses]
-        old_purposes = {(identity_key(use.source), use.input_port) for use in old_uses}
+        old_ids = {use.id for use in old_uses}
+        def purpose(use):
+            return identity_key(use.source), use.input_port, (use.subject_name or '').strip().casefold()
+        old_purposes = {purpose(use) for use in old_uses}
         old_sources = {identity_key(use.source) for use in old_uses}
         additions = [use for use in [*card.input_bindings, *card.design_media_uses]
-                     if use.input_port != 'text' and (identity_key(use.source), use.input_port) not in old_purposes
+                     if use.input_port != 'text' and use.id not in old_ids and purpose(use) not in old_purposes
                      and not _replaced_result(use, card.id, old_sources, moved_sources, restored_slots)]
         if not additions:
             continue
