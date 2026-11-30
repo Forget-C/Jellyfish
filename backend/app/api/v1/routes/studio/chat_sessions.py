@@ -12,7 +12,7 @@ from app.schemas.common import ApiResponse, success_response
 from app.services.chat.snapshots import stop_canvas_snapshot
 from app.services.generation_canvas.assistant_generation import reapprove_generation
 from app.services.generation_canvas.assistant_layout import decide_assistant_layout
-from app.services.generation_canvas.assistant_versioned_approval import decide_canvas_assistant_proposal
+from app.services.generation_canvas.assistant_proposal_decisions import decide_canvas_assistant_proposal
 
 router = APIRouter()
 

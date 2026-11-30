@@ -1,4 +1,4 @@
-"""Bind the existing assistant HTTP surface to durable versioned decisions."""
+"""Sign and execute versioned canvas assistant approvals."""
 
 import re
 from uuid import uuid4
@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.models.canvas_assistant import CanvasAssistantSession, CanvasAssistantTurn
 from app.schemas.canvas_assistant import CanvasAssistantConflictRetry, CanvasAssistantExchange, CanvasAssistantMessage
 from app.schemas.canvas_assistant_edit import (
-    CanvasAssistantApprovalAudit, CanvasAssistantConfirmationIssue, CanvasAssistantConfirmationOutcome,
+    CanvasAssistantApprovalAudit, CanvasAssistantConfirmationIssue,
     CanvasAssistantEditGroup, CanvasAssistantIndependentReview, CanvasAssistantProposal,
     CanvasAssistantProposalDecision,
     CanvasAssistantProposalResult,
@@ -29,6 +29,10 @@ from app.services.generation_canvas.approved_edits import CanvasEditApprovals, e
 from app.services.generation_canvas.assistant_approval import automatic_approval_allowed, explicit_canvas_effects
 from app.services.generation_canvas.assistant_auto_review import canvas_approval_reviewer
 from app.services.generation_canvas.assistant_checkpoint import assistant_lease_now
+from app.services.generation_canvas.assistant_confirmation_receipts import (
+    confirmation_action_key, confirmation_outcome, confirmation_write_result, has_confirmation_submission,
+    record_confirmation_outcomes, record_confirmation_submission,
+)
 from app.services.generation_canvas.assistant_edit_projection import assistant_edit_result, record_assistant_edit_decision
 from app.services.generation_canvas.assistant_events import publish_events
 from app.services.generation_canvas.assistant_layout import decide_assistant_layout
@@ -432,61 +436,6 @@ async def _keep_current(db, session, turn, body):
     raise HTTPException(409, '这项写入冲突已不可用')
 
 
-def record_confirmation_submission(db, session, source, *, batch_id, text, digest):
-    """Associate one transcript message and one immutable user submission with the proposal."""
-    state = source.proposal_receipt or {}
-    submissions = state.get('_confirmation_batches', {})
-    identity = 'confirmation:' + CanvasStore.command_digest({'source': source.request_id, 'batch': batch_id})[:48]
-    if batch_id in submissions:
-        if not text or submissions[batch_id] != digest:
-            raise ApprovalError('idempotency_conflict', '原确认批次的选择已变化')
-        return identity
-    if text is None:
-        return
-    if batch_id in state.get('_decision_layout', {}):
-        raise ApprovalError('idempotency_conflict', '审批决定已用于其他提交')
-    source.proposal_receipt = {**state, '_confirmation_batches': {**submissions, batch_id: digest}}
-    session.sequence += 1
-    message = CanvasAssistantTurn(
-        canvas_id=session.canvas_id, request_id=identity, sequence=session.sequence,
-        model_id=source.model_id, text=text, reply='', stopped=False,
-        proposal_receipt={'_confirmation_submission': True, '_confirmation_source_id': source.request_id},
-    )
-    db.add(message)
-    publish_events(db, session, CanvasAssistantExchange.model_validate(message), 'turn.completed')
-    return identity
-
-
-def confirmation_outcome(source_id, group, status, reason=None):
-    """Use the cards and title from the submitted proposal version."""
-    return CanvasAssistantConfirmationOutcome(
-        source_id=source_id, group_id=group.id, card_ids=group.review_cards,
-        title=group.title, status=status, reason=reason,
-    )
-
-
-def confirmation_write_result(result, group_id):
-    """Describe the exact execution receipt, including writes that changed nothing."""
-    state, reason = result.execution_result(group_id)
-    statuses = {'applied': 'applied', 'no_change': 'already_satisfied',
-                'conflict': 'pending_confirmation', 'failed': 'failed', 'blocked': 'failed'}
-    return statuses.get(state, 'processing'), reason
-
-
-def record_confirmation_outcomes(db, session, message, outcomes):
-    """Update the result bubble only when the durable group results change."""
-    values = [outcome.model_dump(mode='json') for outcome in outcomes]
-    if values == message.confirmation_outcomes:
-        return
-    message.proposal_receipt = {**message.proposal_receipt, '_confirmation_outcomes': values}
-    publish_events(db, session, CanvasAssistantExchange.model_validate(message), 'turn.completed')
-
-
-def confirmation_action_key(source_id, batch_id, action):
-    """Give each action a stable, independent identity within the user's submission."""
-    return 'choice-' + CanvasStore.command_digest([source_id, batch_id, action])[:52]
-
-
 def _revision_slot_occupied(session):
     if not session or not session.pending_request:
         return False
@@ -559,7 +508,7 @@ def _record_confirmation_issues(db, session, message, groups, failures):
         publish_events(db, session, CanvasAssistantExchange.model_validate(message), 'turn.completed')
 
 
-async def _decide_confirmation_choices(db, project_id, canvas_id, source_id, body):
+async def decide_confirmation_choices(db, project_id, canvas_id, source_id, body):
     """Record the user's choices once and apply exactly the chosen groups."""
     from app.services.generation_canvas.assistant_generation import advance_waiting_assistant_generation, read_generation
 
@@ -586,13 +535,12 @@ async def _decide_confirmation_choices(db, project_id, canvas_id, source_id, bod
     if any(choice.card_id not in proposal_groups[choice.group_id].review_cards for choice in revisions):
         raise HTTPException(422, '请选择本组所见的修订卡片')
 
-    replay = body.decision_id in (turn.proposal_receipt or {}).get('_confirmation_batches', {})
+    replay = has_confirmation_submission(turn, body.decision_id)
     if not replay and not request.active:
         raise expired_approval()
     decisions = {}
     try:
-        identity = record_confirmation_submission(db, session, turn, batch_id=body.decision_id,
-            text=body.confirmation_text, digest=CanvasStore.command_digest(body.model_dump(mode='json')))
+        identity = record_confirmation_submission(db, session, turn, body, batch_id=body.decision_id)
         await db.flush()
         message = await db.get(CanvasAssistantTurn, (canvas_id, identity))
         failed = {issue['group_id']: issue['reason'] for issue in message.confirmation_issues}
@@ -663,20 +611,10 @@ async def _decide_confirmation_choices(db, project_id, canvas_id, source_id, bod
     return result
 
 
-async def decide_canvas_assistant_proposal(
+async def decide_proposal_version(
     db: AsyncSession, project_id: str | None, canvas_id: str, source_id: str, body: CanvasAssistantProposalDecision,
 ) -> CanvasAssistantProposalResult:
-    """Sign the exact linked source and execute via the same receipt path as the Worker."""
-    if body.action == 'approve_conflict_versions':
-        from app.services.generation_canvas.assistant_conflict_confirmation import approve_conflict_versions
-        return await approve_conflict_versions(db, project_id, canvas_id, source_id, body)
-    if body.action in ('resolve_conflicts', 'repreview_conflicts'):
-        from app.services.generation_canvas.assistant_conflict_confirmation import decide_conflict_confirmation
-        return await decide_conflict_confirmation(db, project_id, canvas_id, source_id, body)
-    if body.conflict_choices is not None or body.confirmation_version_choices is not None:
-        raise HTTPException(422, '写入冲突需要独立提交确认批次')
-    if body.confirmation_choices is not None:
-        return await _decide_confirmation_choices(db, project_id, canvas_id, source_id, body)
+    """Sign a decision for one linked version and execute it through the Worker receipt path."""
     from app.services.generation_canvas.assistant_generation import advance_waiting_assistant_generation, read_generation
 
     sessions = async_sessionmaker(bind=db.bind, expire_on_commit=False)
@@ -721,8 +659,7 @@ async def decide_canvas_assistant_proposal(
         elif groups:
             choice = DecideCanvasApproval(request_id=request.id, version=request.version, group_ids=groups, action=body.action)
             key = body.decision_id or CanvasStore.command_digest({'source': source_id, 'decision': choice.model_dump(mode='json')})
-            record_confirmation_submission(db, session, turn, batch_id=key, text=body.confirmation_text,
-                                           digest=CanvasStore.command_digest(body.model_dump(mode='json')))
+            record_confirmation_submission(db, session, turn, body, batch_id=key)
             state = turn.proposal_receipt or {}
             layout_options = state.get('_decision_layout', {})
             if key in layout_options and layout_options[key] != body.approve_layout:

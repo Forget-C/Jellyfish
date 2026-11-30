@@ -585,10 +585,19 @@ async def test_repreview_remaining_conflicts_and_approve_only_the_reviewed_versi
         **approval, 'confirmation_version_choices': [*choices, {**choices[0], 'source_id': initial_turn['request_id']}],
     })
     assert invalid.status_code == 422
-    for _ in range(2):
-        executed = await canvas_client.post(proposal_path + summary['request_id'], params=params, json=approval)
-        assert executed.is_success, executed.text
-        assert len(executed.json()['data']['confirmation_applied_groups']) == (1 if converge else 2)
+    approval_path = proposal_path + summary['request_id']
+    executed = await canvas_client.post(approval_path, params=params, json=approval)
+    assert executed.is_success, executed.text
+    recorded = executed.json()['data']
+    assert len(recorded['confirmation_applied_groups']) == (1 if converge else 2)
+    replay = await canvas_client.post(approval_path, params=params, json=approval)
+    assert replay.is_success, replay.text
+    assert replay.json()['data']['receipt'] == recorded['receipt']
+    assert replay.json()['data']['confirmation_applied_groups'] == recorded['confirmation_applied_groups']
+    altered = await canvas_client.post(approval_path, params=params, json={
+        **approval, 'confirmation_version_choices': [{**choices[0], 'action': 'reject'}, *choices[1:]],
+    })
+    assert altered.status_code == 409, altered.text
     final = (await canvas_client.get(path, params=params)).json()['data']
     assert final['revision'] == current + (1 if converge else 2)
     if reuse_versions:

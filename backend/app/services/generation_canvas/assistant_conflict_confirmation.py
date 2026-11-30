@@ -10,15 +10,16 @@ from app.schemas.canvas_assistant_edit import (
 )
 from app.schemas.canvas_assistant_structure import ConnectCardsTarget
 from app.services.approval import ApprovalError, ApprovalService
+from app.services.generation_canvas.assistant_confirmation_receipts import (
+    confirmation_action_key, confirmation_outcome, confirmation_write_result,
+    record_confirmation_outcomes, record_confirmation_submission,
+)
 from app.services.generation_canvas.assistant_events import publish_events
 from app.services.generation_canvas.assistant_versioned_approval import (
     _http_error, _keep_current, _locked_turn, _resume_confirmation_revisions, _revision_slot_occupied,
-    canvas_operator_access, close_pending_conflict_version, confirmation_action_key, confirmation_card_ids, confirmation_outcome,
-    confirmation_write_result,
-    conflict_group_snapshot,
-    conflict_retry_basis, conflict_retry_versions, decide_canvas_assistant_proposal, displayed_conflicts, preview_conflict_group,
-    preview_original_conflict, publish_conflict_preview, record_abandoned_conflict, record_confirmation_outcomes, record_confirmation_submission,
-    record_satisfied_conflict,
+    canvas_operator_access, close_pending_conflict_version, confirmation_card_ids, conflict_group_snapshot,
+    conflict_retry_basis, conflict_retry_versions, decide_proposal_version, displayed_conflicts, preview_conflict_group,
+    preview_original_conflict, publish_conflict_preview, record_abandoned_conflict, record_satisfied_conflict,
 )
 from app.services.generation_canvas.store import CanvasStore
 
@@ -206,8 +207,7 @@ async def decide_conflict_confirmation(db, project_id, canvas_id, source_id, bod
         raise HTTPException(409, '这项写入冲突已不可用，请核对最新对话。')
     groups = await _conflict_groups(db, root, choices)
     try:
-        submission_id = record_confirmation_submission(db, session, root, batch_id=body.decision_id,
-            text=body.confirmation_text, digest=CanvasStore.command_digest(body.model_dump(mode='json')))
+        submission_id = record_confirmation_submission(db, session, root, body, batch_id=body.decision_id)
     except ApprovalError as error:
         raise _http_error(error) from error
     if any(choice.action in ('repreview', 'revise') for choice in choices):
@@ -335,8 +335,7 @@ async def approve_conflict_versions(db, project_id, canvas_id, summary_id, body)
         groups[choice.source_id, choice.group_id] = group
 
     try:
-        submission_id = record_confirmation_submission(db, session, summary, batch_id=body.decision_id,
-            text=body.confirmation_text, digest=CanvasStore.command_digest(body.model_dump(mode='json')))
+        submission_id = record_confirmation_submission(db, session, summary, body, batch_id=body.decision_id)
     except ApprovalError as error:
         raise _http_error(error) from error
     await db.commit()
@@ -362,7 +361,7 @@ async def approve_conflict_versions(db, project_id, canvas_id, summary_id, body)
                     choice.source_id, group, 'processing' if busy else 'pending_confirmation',
                 ))
                 continue
-            result = await decide_canvas_assistant_proposal(db, project_id, canvas_id, choice.source_id, command)
+            result = await decide_proposal_version(db, project_id, canvas_id, choice.source_id, command)
             conflicts.extend(result.conflicts)
             status, reason = ('rejected', None) if choice.action == 'reject' else confirmation_write_result(result, choice.group_id)
             if result.receipt and choice.action == 'approve':
