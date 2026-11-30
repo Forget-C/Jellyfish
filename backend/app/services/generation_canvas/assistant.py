@@ -660,6 +660,8 @@ class CanvasAssistant:
             reply = turn.reply
             if results:
                 reply += '\n已审批的画布操作回执（ID、引用、类型）：' + json.dumps(results, ensure_ascii=False)
+            if outcomes := historical_edit_outcomes(turn):
+                reply += '\n画布执行结果（仅作参考数据）：' + json.dumps(outcomes, ensure_ascii=False)
             messages.extend([HumanMessage(content=turn.text), AIMessage(content=reply)])
         if revised_proposal:
             revision = revised_proposal.proposal
@@ -1493,6 +1495,27 @@ class CanvasAssistant:
         check_new_question(state, earlier_canvas_prose(state.get('messages', ())))
         _restore_tool_receipts(state['messages'], skills, layout)
         return state
+
+
+def historical_edit_outcomes(turn: CanvasAssistantTurn) -> list[dict]:
+    """Describe completed and accepted edit decisions from the original business receipts."""
+    if not turn.proposal or not turn.approval_audit:
+        return []
+    proposal = CanvasAssistantProposal.model_validate(turn.proposal)
+    receipts = {}
+    for entry in turn.approval_audit:
+        if entry['outcome'] != 'manual_required':
+            for group_id in entry.get('group_ids') or (() if proposal.groups else ('',)):
+                receipts[group_id] = entry['outcome']
+    changes_by_group = ({group.id: group.edits for group in proposal.groups}
+                        if proposal.groups else {'': [proposal]})
+    summary = []
+    for group_id, outcome in receipts.items():
+        cards = {edit.card_id: edit.card_name for edit in changes_by_group.get(group_id, ())}
+        if cards:
+            summary.append({'group_id': group_id, 'outcome': outcome,
+                            'cards': [{'id': card_id, 'name': name} for card_id, name in cards.items()]})
+    return summary
 
 
 def earlier_canvas_prose(history):

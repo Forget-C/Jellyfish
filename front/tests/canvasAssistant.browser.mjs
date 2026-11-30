@@ -882,7 +882,22 @@ try {
       await proposal.evaluate(el => el.scrollIntoView({ block: 'center' }))
       await proposal.screenshot({ path: join(output, storyboard ? 'approval-narrow-dark.png' : 'approval-desktop-light.png') })
       await write.click()
-      await proposal.getByText('已写入画布', { exact: true }).waitFor()
+      const result = panel.getByRole('status', { name: '画布执行结果' })
+      await result.getByText('已写入 1 张', { exact: true }).waitFor()
+      if (choice === parameterChoices[0]) {
+        await proposal.getByRole('checkbox', { name: '镜头时长' }).check()
+        await write.click()
+      }
+      const written = choice === parameterChoices[0] ? 2 : 1
+      const receipt = result.getByText('已写入 ' + written + ' 张', { exact: true })
+      await receipt.waitFor()
+      await proposal.waitFor({ state: 'hidden' })
+      await page.reload()
+      await open()
+      await receipt.waitFor()
+      assert.equal(await result.count(), 1)
+      await result.getByText('查看详情', { exact: true }).click()
+      assert.equal(await result.getByText('人工审批 · 已写入画布', { exact: true }).count(), written)
     }
     console.log('Verified parameter choice and deferral across both canvas kinds.')
   } else if (process.env.CANVAS_ASSISTANT_DESIGN_ONLY) {
@@ -1468,7 +1483,7 @@ try {
     assert.equal(approvalRequests.length, 0)
     assert.equal(await storedText(), original)
     await confirmation.press('Enter')
-    await proposal.getByText('已写入画布', { exact: true }).waitFor()
+    await panel.getByRole('status', { name: '画布执行结果' }).last().getByText(/已写入 [1-9]/).waitFor()
     assert.equal(approvalRequests.length, 1)
     page.off('request', trackApproval)
     assert.equal(await storedText(), '缓慢推近')
@@ -1521,7 +1536,7 @@ try {
       await isolated.getByText('other', { exact: true }).waitFor()
       await isolated.getByRole('checkbox', { name: '只修改所选镜头的运镜' }).check()
       await isolated.getByRole('button', { name: '写入所选 1 组' }).click()
-      await isolated.getByText('已写入画布', { exact: true }).waitFor()
+      await panel.getByRole('status', { name: '画布执行结果' }).last().getByText(/已写入 [1-9]/).waitFor()
       const shotBindings = async () => {
         const current = (await (await fetch(url)).json()).data.document
         return ['target', 'other'].map(id => current.cards.find(card => card.id === id).input_bindings[0].source.card_id)
@@ -1547,7 +1562,7 @@ try {
       await structure.getByRole('checkbox', { name: '建卡、连线并采用首帧' }).check()
       await page.screenshot({ path: join(output, 'assistant-first-frame-preview.png') })
       await structure.getByRole('button', { name: '写入所选 1 组' }).click()
-      await structure.getByText('已写入画布', { exact: true }).waitFor()
+      await panel.getByRole('status', { name: '画布执行结果' }).last().getByText(/已写入 [1-9]/).waitFor()
       const inspectGraph = async () => (await (await fetch(url)).json()).data.document
       const adopted = await inspectGraph()
       assert.equal(adopted.cards.filter(card => card.type === 'content.image').length, 1)
@@ -1571,7 +1586,9 @@ try {
       await setMode('自动审批明确请求')
       await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill('把这张卡的推近放慢')
       await panel.getByRole('button', { name: '发送消息' }).click()
-      await panel.getByText('自动审批明确请求 · 已写入画布', { exact: true }).waitFor()
+      const lastResult = panel.getByRole('status', { name: '画布执行结果' }).last()
+      await lastResult.getByText('查看详情', { exact: true }).click()
+      await lastResult.getByText('自动审批明确请求 · 已写入画布', { exact: true }).waitFor()
       assert.equal(await storedText(), '缓慢推近')
       await panel.getByRole('button', { name: '关闭画布助手' }).click()
       await page.getByRole('button', { name: '撤销操作', exact: true }).click()
@@ -1579,7 +1596,8 @@ try {
       assert.equal(await storedText(), original)
       await page.reload()
       await open()
-      await panel.getByText('自动审批明确请求 · 已写入画布', { exact: true }).waitFor()
+      await lastResult.getByText('查看详情', { exact: true }).click()
+      await lastResult.getByText('自动审批明确请求 · 已写入画布', { exact: true }).waitFor()
       await panel.getByText('自动审批', { exact: true }).waitFor()
       await setMode('手动审批')
     } else {
@@ -1784,7 +1802,7 @@ try {
     const actions = panel.getByRole('region', { name: '本轮执行摘要' }).last()
     await actions.getByRole('checkbox', { name: '一并批准布局' }).check()
     await actions.getByRole('button', { name: '批准所选动作' }).click()
-    await proposal.getByText('已写入画布', { exact: true }).waitFor()
+    await panel.getByRole('status', { name: '画布执行结果' }).last().getByText(/已写入 [1-9]/).waitFor()
     await panel.getByText('连续画面 0–2 秒为红色，没有音轨，无法判断声画同步。', { exact: true })
       .last().waitFor({ timeout: 30_000 })
     const after = (await read()).document
@@ -1849,7 +1867,7 @@ try {
   assert.equal(await totalCanvases(), beforeDrafts + 2)
   await draftProposal.getByRole('checkbox', { name: '新建文本', exact: false }).check()
   await draftProposal.getByRole('button', { name: '写入所选 1 组' }).click()
-  await draftProposal.getByText('已写入画布', { exact: true }).waitFor()
+  await panel.getByRole('status', { name: '画布执行结果' }).last().getByText(/已写入 [1-9]/).waitFor()
   const storedDraft = (await (await fetch(canvasApi + '/' + cardDraft)).json()).data
   assert.equal(storedDraft.document.cards.filter(card => card.text === '潮水涌入').length, 1)
   assert.equal(await totalCanvases(), beforeDrafts + 2)
@@ -1871,7 +1889,7 @@ try {
   await writeProposal.getByText('镜头 01 用慢速推近。', { exact: true }).last().waitFor()
   assert.equal((await (await fetch(writePath)).json()).data.revision, writeCanvas.revision)
   await sendWrite()
-  await writeProposal.getByText('已写入画布', { exact: true }).waitFor()
+  await panel.getByRole('status', { name: '画布执行结果' }).last().getByText(/已写入 [1-9]/).waitFor()
   const savedPlan = (await (await fetch(writePath)).json()).data
   assert.equal(savedPlan.document.cards.filter(card => card.text === '镜头 01 用慢速推近。').length, 1)
   const existingId = savedPlan.document.cards[0].id
@@ -1937,7 +1955,7 @@ try {
   const exactProposal = panel.getByRole('region', { name: '修改建议' })
   await exactProposal.getByRole('checkbox', { name: '新建文本', exact: false }).check()
   await exactProposal.getByRole('button', { name: '写入所选 1 组' }).click()
-  await exactProposal.getByText('已写入画布', { exact: true }).waitFor()
+  await panel.getByRole('status', { name: '画布执行结果' }).last().getByText(/已写入 [1-9]/).waitFor()
   assert.equal((await (await fetch(exactPath)).json()).data.document.cards.filter(card => card.text === '潮水涌入').length, 1)
 
   await verifyAnsweredQuestionReplay()

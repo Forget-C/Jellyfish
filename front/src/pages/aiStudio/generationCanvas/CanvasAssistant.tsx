@@ -16,6 +16,7 @@ import { ApiError, LlmService, StudioGenerationCanvasesService as Canvases } fro
 import type { CanvasDocument, CanvasAssistantDraftContext, CanvasAssistantExchange, CanvasAssistantFieldRevision, CanvasAssistantGroupReference, CanvasAssistantLayout, CanvasAssistantMessage, FileRead, ModelRead } from '../../../services/generated'
 import { AssistantEditGroups, AssistantProposal, groupIsPending } from './AssistantProposal'
 import { AssistantMarkdownTable } from './AssistantMarkdownTable'
+import { AssistantProposalResult } from './AssistantProposalResult'
 import { AssistantLayout } from './AssistantLayout'
 import type { AssistantLayoutOutcome } from './assistantLayoutEditor'
 import { AssistantGeneration } from './AssistantGeneration'
@@ -736,6 +737,18 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
             onClick={() => { void stopTurn(turn.request_id) }}>{uiText("停止助手")}</WorkbenchButton>}
           {turn.layout && <AssistantLayout layout={turn.layout} disabled={approvalDisabled || sending && !activeRequestId}
             decide={action => decideLayout(turn.request_id, action)} />}
+          {turn.preview?.proposal.groups?.length ? <>
+            <AssistantEditGroups groups={turn.preview.proposal.groups} readOnly
+              current={() => readDraft().draft} undone={[]} selected={[]} editDisabled />
+            {turns?.some(other => other.submitted_preview_id === turn.preview?.id) ?
+              <small>{uiText('此预演已送审')}</small> : turn !== liveTurn && !turn.stopped && !turn.continued_turn_id && <WorkbenchButton variant="secondary"
+                disabled={approvalDisabled || sending || !!runningId}
+                onClick={() => void send({ request_id: crypto.randomUUID(), text: '送审',
+                  submit_preview_id: turn.preview?.id, context: { ...readDraft(), scope: 'canvas' } })}>
+                {uiText('送审')}
+              </WorkbenchButton>}
+          </> : null}
+          <AssistantProposalResult turn={turn} undone={assistantUndone}>
           {turn.proposal && <div className="canvas-assistant-edit-actions">
             <WorkbenchButton variant="quiet" aria-pressed={highlight?.sourceId === turn.request_id && !highlight.hidden}
               onClick={() => {
@@ -750,17 +763,6 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
                 onClick={() => onLocate(cardId)}>{uiText('定位 {{value1}}', { value1: name })}</WorkbenchButton>
             })}
           </div>}
-          {turn.preview?.proposal.groups?.length ? <>
-            <AssistantEditGroups groups={turn.preview.proposal.groups} readOnly
-              current={() => readDraft().draft} undone={[]} selected={[]} editDisabled />
-            {turns?.some(other => other.submitted_preview_id === turn.preview?.id) ?
-              <small>{uiText('此预演已送审')}</small> : turn !== liveTurn && !turn.stopped && !turn.continued_turn_id && <WorkbenchButton variant="secondary"
-                disabled={approvalDisabled || sending || !!runningId}
-                onClick={() => void send({ request_id: crypto.randomUUID(), text: '送审',
-                  submit_preview_id: turn.preview?.id, context: { ...readDraft(), scope: 'canvas' } })}>
-                {uiText('送审')}
-              </WorkbenchButton>}
-          </> : null}
           {turn.proposal?.groups?.length ? <AssistantEditGroups groups={turn.proposal.groups} audit={turn.approval_audit}
             undone={turn.proposal.groups.filter(group => assistantUndone.includes(turn.request_id + ':' + group.id)).map(group => group.id)}
             selected={selectedGroups[turn.request_id] ?? []}
@@ -787,19 +789,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
               if (action === 'approve') return approveProposal(turn.request_id)
               return await rejectProposal(turn.request_id) && await refreshDecision(turn.request_id)
             }} />}
-          {turn.approval_audit?.map((entry, index) => <div key={index}>
-            <small>{uiText(entry.mode === 'automatic' ? '自动审批明确请求' : '人工审批')} · {
-              uiText(entry.outcome === 'manual_required' ? '等待人工审批' :
-                entry.outcome === 'rejected' ? '建议已拒绝' : entry.outcome === 'conflict'
-                  ? '与当前画布冲突' : entry.outcome === 'approved' ? '已批准，等待执行' :
-                    entry.outcome === 'failed' ? '执行失败' : entry.outcome === 'blocked' ? '执行受阻' :
-                      entry.outcome === 'partial' ? '部分建议已写入' : '已写入画布')
-            }</small>
-            {entry.review && <details><summary>{uiText('独立审批复核')}</summary>
-              <p>{entry.review.reason}</p>
-              <small>{[entry.review.policy, entry.review.reviewer_model_id, entry.group_ids?.join('、')].filter(Boolean).join(' · ')}</small>
-            </details>}
-          </div>)}
+          </AssistantProposalResult>
           {!!turn.subtasks?.length && <details className="canvas-assistant-evidence">
             <summary>{uiText('专项任务结果')}</summary>
             {turn.subtasks.map(task => <section key={task.id}>
