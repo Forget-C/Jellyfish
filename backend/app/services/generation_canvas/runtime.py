@@ -17,7 +17,7 @@ from app.schemas.generation_canvas import (
     CanvasRunRead, CanvasRunAccepted, CanvasRunSubmit, CanvasRuntimeEvent, CanvasSnapshot,
 )
 from app.services.generation_canvas.automatic_checks import automatic_check_plan
-from app.services.generation_canvas.execution_basis import digest
+from app.services.generation_canvas.execution_basis import CanvasBasis, digest
 from app.services.generation_canvas.errors import diagnostic
 from app.services.generation_canvas.store import CanvasStore
 from app.services.generation_canvas.current_state import CanvasCurrentState
@@ -28,6 +28,38 @@ from app.services.generation_canvas.events import event_head, append_event
 
 def _admission_hash(generation_hash: str, checks: dict) -> str:
     return digest({'generation': generation_hash, 'automatic_checks': checks}) if checks else generation_hash
+
+
+_CAPABILITY_CHANGES = {
+    'text_response': ('当前文本响应能力已变，请重新预检', ['model_id']),
+    'media_delivery': ('当前模型的生成交付能力已变，请重新预检', ['model_id']),
+    'image_reference': ('当前图片模式的参考能力已变，请重新预检', ['model_id']),
+    'image_output': ('当前图片模式的输出规格已变，请重新预检', ['config', 'target_ratio']),
+    'video_reference': ('当前视频模式的参考能力已变，请重新预检', ['model_id']),
+    'video_output': ('当前视频模式的输出规格已变，请重新预检', ['config', 'ratio']),
+    'video_audio': ('当前视频模式的音轨能力已变，请重新预检', ['config', 'audio']),
+}
+
+
+def _require_current_capability(basis: CanvasBasis, previous: dict) -> None:
+    """Return the affected capability, preferring an actual blocked field or binding."""
+    current = basis.submission_capability_hashes()
+    if not current:
+        return
+    for name, (message, path) in _CAPABILITY_CHANGES.items():
+        if current.get(name) == previous.get(name):
+            continue
+        target = {'card_id': basis.card.id, 'path': path}
+        for issue in basis.compiled.diagnostics:
+            actual_path = issue.target.get('path') or []
+            reference = name.endswith('_reference') and actual_path[:1] in (
+                ['input_bindings'], ['design_media_uses'], ['prompt'],
+            )
+            output = name.endswith('_output') and actual_path[:1] == ['config'] and actual_path[1:] != ['audio']
+            if 'run' in issue.blocks and (actual_path == path or reference or output):
+                target = issue.target
+                break
+        raise diagnostic('PREVIEW_STALE', message, {**target, 'capability': name}, status=409, blocks=['run'])
 
 
 class CanvasRuntime:
@@ -44,8 +76,10 @@ class CanvasRuntime:
         automatic, estimates = await automatic_check_plan(self.db, canvas, prepared['nodes'])
         token = uuid4().hex if prepared['can_run'] else None
         if token:
+            basis = prepared['basis']
             self.db.add(CanvasPreview(token=token, canvas_id=canvas_id, card_id=card_id,
-                revision=canvas.revision, basis_hash=_admission_hash(prepared['basis'].basis_hash, automatic), expires_at=utcnow() + timedelta(minutes=10)))
+                revision=canvas.revision, basis_hash=_admission_hash(basis.submission_inputs_hash(), automatic),
+                capability_hashes=basis.submission_capability_hashes(), expires_at=utcnow() + timedelta(minutes=10)))
             await self.db.flush()
         target = prepared['nodes'][card_id]
         return CanvasPrecheck(revision=canvas.revision, card_id=card_id, execution_nodes=list(prepared['nodes']),
@@ -67,8 +101,18 @@ class CanvasRuntime:
             raise diagnostic('PREVIEW_STALE', '执行预检已过期，请重新预检', {'canvas_id': canvas_id}, status=409, blocks=['run'])
         prepared = await plan(CanvasCurrentState(self.db, self.project_id), canvas, CanvasPrecheckRequest(card_id=preview.card_id), lock_config=True)
         automatic, _ = await automatic_check_plan(self.db, canvas, prepared['nodes'])
-        if not prepared['can_run'] or _admission_hash(prepared['basis'].basis_hash, automatic) != preview.basis_hash:
-            raise diagnostic('PREVIEW_STALE', '实际输入或有效模型配置已变，请重新预检', {'card_id': preview.card_id}, status=409, blocks=['run'])
+        basis = prepared['basis']
+        basis_hash = basis.basis_hash if preview.capability_hashes is None else basis.submission_inputs_hash()
+        unavailable = next((issue for issue in basis.compiled.diagnostics if issue.code == 'MODEL_UNAVAILABLE'), None)
+        if unavailable:
+            raise diagnostic('PREVIEW_STALE', '所选模型或供应商不可用，请重新预检',
+                             {**unavailable.target, 'capability': 'model_availability'}, status=409, blocks=['run'])
+        same_inputs = _admission_hash(basis_hash, automatic) == preview.basis_hash
+        if same_inputs and preview.capability_hashes is not None:
+            _require_current_capability(basis, preview.capability_hashes)
+        if not same_inputs or not prepared['can_run']:
+            raise diagnostic('PREVIEW_STALE', '实际输入或有效模型配置已变，请重新预检',
+                             {'card_id': preview.card_id}, status=409, blocks=['run'])
         card_id = preview.card_id
         occupancy = await self.db.get(CanvasScopeOccupancy, (canvas_id, card_id))
         if occupancy:
@@ -82,7 +126,6 @@ class CanvasRuntime:
         head = await event_head(self.db, canvas_id)
         from app.services.studio.file_usages import upsert_file_usage
         from app.services.studio.files import require_available_file
-        basis = prepared['basis']
         known_files = sorted({media.file_id for media in basis.compiled.media})
         for file_id in known_files:
             await require_available_file(self.db, file_id=file_id)

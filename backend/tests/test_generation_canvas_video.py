@@ -308,6 +308,7 @@ def test_seed_outside_standard_video_dto_range_blocks_before_acceptance():
     ('首帧参考', 'first_frame', 'img2video'),
     ('关键帧参考', 'key_frames', 'reference2video'),
 ])
+@pytest.mark.parametrize('runtime', ['app-handler'], indirect=True)
 async def test_video_output_options_apply_to_adopted_mode_and_provider_request(runtime, image_storage, command, mode, endpoint):
     accepted, _ = await setup_video(runtime, 'vidu', [instruction(command, ['a'])])
     await runtime.client.post(runtime.url + f"/runs/{accepted['run_id']}/cancel")
@@ -337,6 +338,18 @@ async def test_video_output_options_apply_to_adopted_mode_and_provider_request(r
     assert preview['can_run'], preview
     accepted = await runtime.client.post(runtime.url + '/runs', json={'request_id': 'active-mode', 'preview_token': preview['preview_token']})
     assert accepted.status_code == 200, accepted.text
+    changed = await runtime.client.patch(f'/api/v1/llm/models/{runtime.model_id}', json={
+        'capability_profile': {'video_modes': {mode: {'supported': False}}},
+    })
+    assert changed.status_code == 200, changed.text
+    stale = await runtime.client.post(runtime.url + '/runs', json={
+        'request_id': 'outdated-mode', 'preview_token': preview['preview_token'],
+    })
+    assert stale.status_code == 409, stale.text
+    issue = stale.json()['data']
+    assert issue['code'] == 'PREVIEW_STALE' and issue['target']['card_id'] == 'v'
+    assert issue['target']['capability'] == 'video_reference'
+    assert issue['target']['path'][0] in ('prompt', 'input_bindings')
 
     requests = []
     def provider(request):
@@ -385,9 +398,33 @@ async def test_video_audio_rejects_unavailable_explicit_choice_and_retains_draft
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('runtime', ['app-handler'], indirect=True)
+async def test_stale_video_audio_locates_setting_without_admitting_run(runtime):
+    before = await save_video_audio(runtime, True, {})
+    assert before['can_run']
+    changed = await runtime.client.patch(f'/api/v1/llm/models/{runtime.model_id}', json={
+        'capability_profile': {'video_modes': {'text_to_video': {'audio_switch': False}}},
+    })
+    assert changed.status_code == 200, changed.text
+    response = await runtime.client.post(runtime.url + '/runs', json={
+        'request_id': 'outdated-audio', 'preview_token': before['preview_token'],
+    })
+    assert response.status_code == 409, response.text
+    issue = response.json()['data']
+    assert issue['code'] == 'PREVIEW_STALE'
+    assert issue['target'] == {'card_id': 'v', 'path': ['config', 'audio'], 'capability': 'video_audio'}
+    assert '重新预检' in issue['message']
+    assert not (await runtime.client.get(runtime.url + '/runtime')).json()['data']['runs']
+    saved = (await runtime.client.get(runtime.url)).json()['data']
+    assert saved['revision'] == before['revision']
+    assert saved['document']['cards'][0]['config']['audio'] is True
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(('audio', 'declaration'), [
     (None, {'audio_switch': False}), (True, {}), (False, {'native_audio_output': False}),
 ])
+@pytest.mark.parametrize('runtime', ['app-handler'], indirect=True)
 async def test_video_audio_sends_default_or_explicit_choice_to_supplier(runtime, audio, declaration):
     preview = await save_video_audio(runtime, audio, declaration)
     assert preview['can_run'], preview
@@ -395,6 +432,10 @@ async def test_video_audio_sends_default_or_explicit_choice_to_supplier(runtime,
         'request_id': 'audio-run', 'preview_token': preview['preview_token'],
     })
     assert accepted.status_code == 200, accepted.text
+    changed = await runtime.client.patch(f'/api/v1/llm/models/{runtime.model_id}', json={
+        'capability_profile': {'video_modes': {'text_to_video': {'supported': False}}},
+    })
+    assert changed.status_code == 200, changed.text
     requests = []
     def supplier(request):
         requests.append((request.url.path, json.loads(request.content)))
