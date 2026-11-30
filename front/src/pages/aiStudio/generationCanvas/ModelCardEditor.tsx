@@ -3,9 +3,9 @@ import { CanvasAssociations, type AssociationEntry, type AssociationDetailContex
 import { associationSources, includeConnectedSources, pendingOutputLabel, associationIssues } from './associationSources'
 import { InputBindingReferences } from './InputBindingReferences'
 import { DesignVideoMediaUses } from './DesignVideoMediaUses'
-import { Alert, Select, Space, Switch } from 'antd'
+import { Alert, Space, Switch } from 'antd'
 import { ArrowUpOutlined } from '@ant-design/icons'
-import type { AudioCapability, CanvasResolvedOutput, ImageModelCard, TextModelCard, VideoModelCard } from '../../../services/generated'
+import type { AudioCapability, CanvasResolvedOutput, ImageModelCard, ModelCategoryKey, TextModelCard, VideoModelCard } from '../../../services/generated'
 import type { CardRendererProps } from './rendererRegistry'
 import { useGraphRules } from './CanvasCatalogContext'
 import { PhotographyInputScope } from './PhotographyInputScope'
@@ -29,7 +29,8 @@ import { PromptDraftContext, PromptEditingContext } from './PromptEditingContext
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { CardComposer } from './CardComposer'
-import { availableDefaultModel, defaultVideoRatio } from './modelCardDefaults'
+import { defaultVideoRatio } from './modelCardDefaults'
+import { CanvasModelSelect } from './CanvasModelSelect'
 import './materialComposer.css'
 
 function audioCapabilityStatus(capability?: AudioCapability) {
@@ -38,7 +39,7 @@ function audioCapabilityStatus(capability?: AudioCapability) {
 }
 
 /** 模型卡共享受控 Composer 布局，参数由各模态组件表达。 */
-export function ModelRenderer({ card: raw, savedRevision, document, disabled, onChange, models, capability, capabilityError, references, modelOutputs, node, busy, checking, runDisabled, onPrecheck, sourceActions, defaultModelId, onLocateDesign, editorOpen, suppressAutomaticDefaults }: CardRendererProps) {
+export function ModelRenderer({ card: raw, savedRevision, document, disabled, onChange, onModelSelect, modelName, defaultModelReason, capability, capabilityError, references, modelOutputs, node, busy, checking, runDisabled, onPrecheck, sourceActions, defaultModelId, onLocateDesign, editorOpen, suppressAutomaticDefaults }: CardRendererProps) {
   const uiText = useUiText()
   const promptEditor = useRef<PromptEditorHandle>(null)
   const management = useRef<HTMLDetailsElement>(null)
@@ -76,21 +77,20 @@ export function ModelRenderer({ card: raw, savedRevision, document, disabled, on
   const { isIndependentDesignEdge, cardTitles, cardDefinitions, candidatePorts } = useGraphRules()
   const adopted = card.input_bindings || []
   const formalOutputs = resolved.loading ? modelOutputs?.[card.id] || [] : resolved.outputs
-  const category = card.type?.split('.')[1]
+  const category = card.type?.split('.')[1] as ModelCategoryKey
   useEffect(() => {
     if (disabled || suppressAutomaticDefaults) {
       attemptedDefault.current = undefined
       return
     }
-    const modelId = availableDefaultModel(card, defaultModelId, models)
-    if (modelId && attemptedDefault.current !== modelId) {
-      attemptedDefault.current = modelId
-      onChange({ ...card, model_id: modelId }, 'system-default')
+    if (!card.model_id && defaultModelId && attemptedDefault.current !== defaultModelId) {
+      attemptedDefault.current = defaultModelId
+      onModelSelect?.(defaultModelId, 'system-default')
       return
     }
     const ratio = defaultVideoRatio(capability)
     if (card.type === 'model.video' && !(card as VideoModelCard).config?.ratio && ratio) onChange({ ...card, config: { ...card.config, ratio } })
-  }, [capability, card, defaultModelId, disabled, models, onChange, suppressAutomaticDefaults])
+  }, [capability, card, defaultModelId, disabled, onChange, onModelSelect, suppressAutomaticDefaults])
   let parameters: ReactNode = null
   if (card.type === 'model.image') parameters = <ImageModelParameters hasReference={!!resolved.compiled?.media?.length} card={card as ImageModelCard} capability={capability} disabled={disabled} onChange={onChange} />
   if (card.type === 'model.video') {
@@ -164,9 +164,9 @@ export function ModelRenderer({ card: raw, savedRevision, document, disabled, on
   }
   const submitDisabled = !!(disabled || busy || checking || runDisabled || promptDraft || !hasInput)
   const submit = () => { if (!submitDisabled) onPrecheck?.() }
-  const modelParameters = <><Select className="generation-material-model" title={models?.find(model => model.id === card.model_id)?.name} size="small" bordered={false} aria-label={uiText("选择模型")} data-diagnostic-control="model_id" placeholder={uiText("选择模型")} disabled={disabled} value={card.model_id || undefined}
-      options={models?.filter(model => model.category === category).map(model => ({ value: model.id, label: model.name }))}
-      onChange={id => onChange({ ...card, model_id: id })} />{parameters}</>
+  const modelParameters = <><CanvasModelSelect className="generation-material-model" modelName={modelName} category={category}
+    size="small" variant="borderless" aria-label={uiText("选择模型")} data-diagnostic-control="model_id" placeholder={uiText("选择模型")}
+    disabled={disabled} value={card.model_id || undefined} onChange={id => { if (id) onModelSelect?.(id) }} />{parameters}</>
   const resultDisplay = <label className="generation-result-display"><Switch size="small" aria-label={uiText("显示结果卡")} checked={!!card.show_result_cards} disabled={disabled}
     onChange={checked => onChange({ ...card, show_result_cards: checked })} />{uiText("显示结果卡")}</label>
   const compiledCriteria = resolved.compiled?.used?.filter(item => item.payload && 'design_type' in item.payload && item.payload.design_type === 'direction.criterion') || []
@@ -275,8 +275,9 @@ export function ModelRenderer({ card: raw, savedRevision, document, disabled, on
     {card.type === 'model.video' && card.model_id && <small aria-label={uiText("音频参考输入能力")}>
       {uiText("音频参考输入：")}{audioCapabilityStatus(capability?.audio_reference_input)}
     </small>}
-    {capabilityError && <Alert type="warning" message={capabilityError} />}
-    {card.model_id && !models?.some(model => model.id === card.model_id) && <Alert type="warning" message={uiText("已选模型当前不可用，原配置和连线已保留")} />}
+    {capabilityError && <Alert type="warning" message={uiText("{{reason}}，原配置和连线已保留", { reason: capabilityError })} />}
+    {!card.model_id && defaultModelReason && <Alert type="warning" message={uiText("默认模型不可用，请手动选择模型")}
+      description={defaultModelReason} />}
     {node?.error_message && <Alert type="error" message={uiText("{{error_message}} · 可在素材管理或运行历史查看详情", { error_message: node.error_message })} />}
 
 

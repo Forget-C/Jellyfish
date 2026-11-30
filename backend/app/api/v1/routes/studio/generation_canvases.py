@@ -5,6 +5,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.dependencies import get_db
+from app.models.llm import ModelCategoryKey
 from app.schemas.canvas_assistant import CanvasAssistantApprovalSetting, CanvasAssistantModelSelection
 from app.schemas.canvas_assistant_draft import CanvasDraftSave, CanvasDraftSaved
 from app.schemas.common import PaginatedData, paginated_response, ApiResponse, created_response, empty_response, success_response
@@ -12,6 +13,8 @@ from app.schemas.generation_canvas import CanvasRename, CanvasSummary, CanvasCre
 from app.services.generation_canvas.lifecycle import canvas_lifecycle, free_canvas_lifecycle
 from app.services.generation_canvas.edits import canvas_edits, free_canvas_edits
 from app.services.generation_canvas.generation_inputs import canvas_generation_inputs
+from app.schemas.generation_canvas import CanvasModelOptionDetail, CanvasModelOptionPage, CanvasModelPurpose
+from app.services.generation_canvas.model_options import get_canvas_model_option, list_canvas_model_options
 from app.schemas.canvas_assistant_edit import CanvasAssistantProposalDecision, CanvasAssistantProposalResult
 from app.services.generation_canvas.assistant import CanvasAssistant
 from app.schemas.canvas_assistant_layout import CanvasAssistantLayout, CanvasAssistantLayoutDecision
@@ -54,6 +57,23 @@ async def save_free_draft(canvas_id: UUID, body: CanvasDraftSave, db: AsyncSessi
 async def rename_canvas(canvas_id: str, body: CanvasRename, db: AsyncSession = Depends(get_db, scope='function')):
     """按修订重命名独立画布，复用完整保存校验。"""
     return success_response(await free_canvas_lifecycle(db).rename(canvas_id, body.name, body.expected_revision))
+
+
+@router.get('/model-options', response_model=ApiResponse[CanvasModelOptionPage], operation_id='canvas_model_options')
+async def model_options(category: ModelCategoryKey,
+                        purpose: CanvasModelPurpose | None = None, q: str = Query('', max_length=255),
+                        cursor: str | None = Query(None, max_length=2048), page_size: int = Query(24, ge=1, le=100),
+                        db: AsyncSession = Depends(get_db, scope='function')):
+    """查询两种画布可用的选模摘要，显式用途仅在入口要求时传入。"""
+    return success_response(await list_canvas_model_options(
+        db, category=category, purpose=purpose, q=q, cursor=cursor, page_size=page_size))
+
+
+@router.get('/models/{model_id}/capability', response_model=ApiResponse[CanvasModelOptionDetail],
+            operation_id='canvas_model_option')
+async def model_option(model_id: str, db: AsyncSession = Depends(get_db, scope='function')):
+    """读取选定模型的当前有效能力，支持尚未保存的自由画布草稿。"""
+    return success_response(await get_canvas_model_option(db, model_id))
 
 
 @router.get('/{canvas_id}', response_model=ApiResponse[CanvasRead], operation_id='canvas_get')

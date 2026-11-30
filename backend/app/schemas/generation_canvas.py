@@ -6,8 +6,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from app.core.contracts.directing.storyboard_prompt import GeneratedVideoPrompt
 from app.schemas.common import ApiResponse
 from app.core.contracts.media import VideoMediaInput
-from app.core.contracts.model_capabilities import VideoModeDeclaration, VideoOperationMode
+from app.core.contracts.model_capabilities import ImageOperationMode, VideoModeDeclaration, VideoOperationMode
 from app.core.contracts.video_generation import AudioCapability
+from app.models.llm import ModelCategoryKey
 from app.core.contracts.generation_canvas import DesignMediaUse, CompositionDesignFields, DesignFrameTarget, DesignMediaOrigin, BasisTextOutputPayload, DialogueReferencePayload, OutputIdentity, InputBinding, TextOutputPayload, MediaOutputPayload, ObjectReferencePayload, DescriptionTextPayload, ReferenceImageBinding, NamedImagePayload, CanvasSourceMapping, NamedImageMapping, DesignScope, CriterionReferencePayload, DesignTextPayload, SpatialReferencePayload, NarrativeReferencePayload
 
 
@@ -303,6 +304,31 @@ class CanvasModelCapability(BaseModel):
     max_videos_per_subject: int | None = None
     max_media_per_subject: int | None = None
     max_total_subject_videos: int | None = None
+
+
+CanvasModelPurpose = ImageOperationMode | VideoOperationMode
+CanvasModelUnavailableReason = Literal['model_not_found', 'provider_disabled', 'provider_unavailable', 'operation_unavailable']
+
+
+class CanvasModelOption(BaseModel):
+    """Summary returned for a selectable model only."""
+    id: str
+    name: str
+
+
+class CanvasModelOptionPage(BaseModel):
+    """A filtered page with a continuation only when another match exists."""
+    items: list[CanvasModelOption]
+    next_cursor: str | None = None
+
+
+class CanvasModelOptionDetail(BaseModel):
+    """Current capability or a reason the pinned or default model cannot be used."""
+    id: str
+    name: str | None = None
+    category: ModelCategoryKey | None = None
+    unavailable_reason: CanvasModelUnavailableReason | None = None
+    capability: CanvasModelCapability | None = None
 
 
 class FirstFrameCard(CardDefinition):
