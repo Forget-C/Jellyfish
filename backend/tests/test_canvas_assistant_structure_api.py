@@ -114,6 +114,53 @@ async def test_design_survives_a_failed_native_preview(canvas_client, monkeypatc
             assert turn['proposal'] is None
 
 
+@pytest.mark.asyncio
+@pytest.mark.usefixtures('assistant_edit_model')
+@pytest.mark.parametrize('final_prose', ['收尾用远景保留余韵。', ''])
+async def test_design_survives_missing_canvas_read(canvas_client, monkeypatch, final_prose):
+    canvas = (await canvas_client.post('/canvases', json={'name': '创作交付'})).json()['data']
+    path = f"/canvases/{canvas['id']}"
+    design = '从空镜切到人物近景。'
+    groups = [{'title': '镜头备注', 'changes': [{'kind': 'add_card', 'reference': 'note',
+               'card': {'kind': 'add_text_card', 'text': design}}]}]
+    original = httpx.AsyncClient.send
+
+    async def respond(client, request, **kwargs):
+        if request.url.host != 'example.test':
+            return await original(client, request, **kwargs)
+        payload = json.loads(request.content)
+        preview = next((message for message in payload['messages'] if message.get('tool_call_id') == 'preview'), None)
+        if preview:
+            assert json.loads(preview['content'])['proposal']
+            answer = {'role': 'assistant', 'content': f'{final_prose}\n\n```json\n{{"groups":[]}}\n```'}
+        else:
+            answer = {'role': 'assistant', 'content': design, 'tool_calls': [{
+                'id': 'preview', 'type': 'function',
+                'function': {'name': 'preview_canvas_changes', 'arguments': json.dumps({'groups': groups})},
+            }]}
+        return httpx.Response(200, request=request, json={'id': 'missing-read', 'object': 'chat.completion',
+            'created': 1, 'model': payload['model'], 'choices': [{'index': 0, 'message': answer,
+            'finish_reason': 'tool_calls' if 'tool_calls' in answer else 'stop'}]})
+
+    monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
+    result = await observe_canvas_turn(canvas_client, path, json={
+        'request_id': 'missing-read', 'text': '把这套镜头设计写入画布', 'context': {
+            'draft': canvas['document'], 'revision': canvas['revision'], 'scope': 'canvas',
+        },
+    })
+    assert result.receipt.status_code == 202, result.receipt.text
+    assert result.event['type'] == 'turn.completed'
+    history = (await read_canvas_chat_snapshot(canvas_client, path)).json()['data']['history']
+    for turn in (result.detail, history['turns'][0]):
+        assert turn['reply'].count(design) == 1
+        if final_prose:
+            assert final_prose in turn['reply']
+        assert '"groups"' not in turn['reply']
+        assert '尚未生成可审批的修改' in turn['reply']
+        assert turn['proposal'] is None
+    saved = (await canvas_client.get(path)).json()['data']
+    assert saved['revision'] == canvas['revision'] and saved['document']['cards'] == []
+
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures('assistant_edit_model')

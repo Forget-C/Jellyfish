@@ -1292,6 +1292,8 @@ class CanvasAssistant:
         history = state['messages']
         if checkpoint is None:
             _restore_tool_receipts(history, used_skills, layout_draft)
+        raw_reply = history[-1].text.strip()
+        earlier_design = earlier_canvas_prose(history[:-1]) if supports_tools else ''
         if supports_tools and context is not None and not any(
             isinstance(message, ToolMessage) and message.name == 'read_canvas' and message.status == 'success'
             for message in history
@@ -1300,9 +1302,11 @@ class CanvasAssistant:
                 edit_draft.proposal = None
             if layout_draft:
                 layout_draft.proposal = None
-            return '助手未能读取本轮画布上下文，尚未生成可审批的修改。', list(used_skills.values()), None
-        raw_reply = history[-1].text.strip()
-        earlier_design = earlier_canvas_prose(history[:-1]) if supports_tools else ''
+            prose = public_canvas_reply(raw_reply)
+            if earlier_design and earlier_design not in prose:
+                prose = '\n\n'.join(filter(None, (earlier_design, prose)))
+            notice = '助手未能读取本轮画布上下文，尚未生成可审批的修改。'
+            return '\n\n'.join(filter(None, (prose, notice))), list(used_skills.values()), None
         reply = reply_envelope(raw_reply)
         prefix = public_proposal_prefix(raw_reply) if reply.startswith('{') else ''
         if not reply and earlier_design:
