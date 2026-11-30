@@ -200,6 +200,108 @@ async def test_submit_mixed_conflict_confirmation_batch(canvas_client, monkeypat
 @pytest.mark.asyncio
 @pytest.mark.usefixtures('assistant_edit_model')
 @pytest.mark.parametrize('scene', [False, True])
+async def test_revise_displayed_connection_conflict(canvas_client, monkeypatch, scene):
+    created = await (seed_scene_canvas(canvas_client, '/canvases/p', json={'name': '分镜画布'}) if scene
+                     else canvas_client.post('/canvases', json={'name': '自由画布'}))
+    canvas = created.json()['data']
+    path = canvas_url(f"/canvases/p/{canvas['id']}") if scene else f"/canvases/{canvas['id']}"
+    params = {'project_id': 'p'} if scene else {}
+    draft = {**canvas['document'], 'cards': [*canvas['document']['cards'],
+        {'id': 'original-reference', 'type': 'content.text', 'text': '原参考'},
+        {'id': 'manual-reference', 'type': 'content.text', 'text': '手动参考'},
+        {'id': 'revised-reference', 'type': 'content.text', 'text': '修订参考'},
+        {'id': 'model-target', 'type': 'model.text'},
+    ]}
+
+    async def save(request_id, revision):
+        response = await canvas_client.put(path, params=params, json={
+            'request_id': request_id, 'expected_revision': revision, 'document': draft,
+        })
+        assert response.is_success, response.text
+        return response.json()['data']['revision']
+
+    def connection(source_card):
+        return {'source_card': source_card, 'source_port': 'text', 'target_card': 'model-target', 'target_port': 'text'}
+
+    original_send = httpx.AsyncClient.send
+    note = '把连线改用修订参考'
+
+    async def respond(client, request, **kwargs):
+        if request.url.host != 'example.test':
+            return await original_send(client, request, **kwargs)
+        body = json.loads(request.content)
+        latest = next(item['content'] for item in reversed(body['messages']) if item['role'] == 'user')
+        called = {item.get('tool_call_id') for item in body['messages'] if item['role'] == 'tool'}
+        message = {'role': 'assistant', 'content': '请核对新差异'}
+        if 'link-preview' not in called:
+            changes = [{'kind': 'connect_cards', **connection('revised-reference' if latest == note else 'original-reference')}]
+            if latest != note:
+                changes.extend(_batch_field({'card_id': 'original-reference',
+                    'target': {'kind': 'card_text'}, 'text': '更新参考'})['groups'][0]['changes'])
+            read = 'link-read' in called
+            message = {'role': 'assistant', 'tool_calls': [{'id': 'link-preview' if read else 'link-read', 'type': 'function',
+                'function': {'name': 'preview_canvas_changes' if read else 'read_canvas',
+                    'arguments': json.dumps({'groups': [{'title': '参考及绑定', 'changes': changes}]} if read else {})}}]}
+        return httpx.Response(200, request=request, json={
+            'id': 'controlled', 'object': 'chat.completion', 'created': 1, 'model': body['model'],
+            'choices': [{'index': 0, 'message': message, 'finish_reason': 'stop' if 'content' in message else 'tool_calls'}],
+        })
+
+    monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
+    revision = await save('seed-link-conflict', canvas['revision'])
+    source = await observe_canvas_turn(canvas_client, path, json={
+        'request_id': 'link-proposal', 'text': '更新参考并连接到模型',
+        'context': {'scope': 'canvas', 'revision': revision, 'draft': draft},
+    })
+    assert source.receipt.is_success, source.receipt.text
+    [group] = source.detail['proposal']['groups']
+    assert group['review_cards'] == ['original-reference']
+    draft['edges'] = [{'id': 'manual-link', **connection('manual-reference')}]
+    draft['input_order'] = {'model-target': {'text': ['manual-link']}}
+    current_revision = await save('edit-link-before-approval', revision)
+    proposal_path = canvas_chat_action_url(path, '/proposals/link-proposal')
+    original = await canvas_client.post(proposal_path, params=params, json={
+        'action': 'approve', 'decision_id': 'link-approval', 'expected_revision': revision, 'group_ids': [group['id']],
+    })
+    assert original.is_success, original.text
+    assert {field['card_id'] for field in original.json()['data']['conflicts']} == {'model-target'}
+
+    async def history():
+        return (await read_canvas_chat_snapshot(canvas_client, path, params=params)).json()['data']['history']['turns']
+
+    [turn] = await history()
+    [conflict] = [entry for entry in turn['approval_audit'] if entry['outcome'] == 'conflict']
+    choice = {'source_id': 'link-proposal', 'group_id': group['id'], 'decision_id': conflict['decision_id'],
+              'action': 'revise', 'card_id': 'model-target', 'feedback': note}
+    batch = {'action': 'resolve_conflicts', 'decision_id': 'revise-link', 'expected_revision': current_revision,
+             'confirmation_text': note, 'conflict_choices': [choice]}
+    unrelated = await canvas_client.post(proposal_path, params=params, json={
+        **batch, 'conflict_choices': [{**choice, 'card_id': 'manual-reference'}],
+    })
+    assert unrelated.status_code == 422, unrelated.text
+    wrong_decision = await canvas_client.post(proposal_path, params=params, json={
+        **batch, 'conflict_choices': [{**choice, 'card_id': 'original-reference', 'decision_id': 'another-decision'}],
+    })
+    assert wrong_decision.status_code == 422, wrong_decision.text
+    assert len(await history()) == 1
+
+    for _ in range(2):
+        result = await canvas_client.post(proposal_path, params=params, json=batch)
+        assert result.is_success, result.text
+    _, submission, preview = await history()
+    assert submission['confirmation_submission'] and submission['text'] == note
+    assert [outcome['status'] for outcome in submission['confirmation_outcomes']] == ['pending_confirmation']
+    assert preview['conflict_retry']['card_id'] == 'model-target'
+    [revised_group] = preview['proposal']['groups']
+    [link, text] = revised_group['edits']
+    assert link['target']['source_card'] == 'revised-reference'
+    assert text['card_id'] == 'original-reference' and text['after'] == '更新参考'
+    assert (await canvas_client.get(path, params=params)).json()['data']['revision'] == current_revision
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures('assistant_edit_model')
+@pytest.mark.parametrize('scene', [False, True])
 @pytest.mark.parametrize(('reuse_versions', 'abandon', 'converge'), [
     (False, False, False), (True, False, False), pytest.param(True, True, False, id='abandon'),
     pytest.param(False, False, True, id='converged-preview'),
