@@ -41,6 +41,6 @@
 
 ## 场次工作台
 
-- 修改章节划分与历史时，读取[章节划分架构](docs/development/architecture/chapter-division.md)；修改方案保存、恢复或复制时，读取[场次版本架构](docs/development/architecture/scene-versions.md)。
-- 修改场次页面职责、设计、生产单元、指令或任务来源时，读取[场次工作台架构](docs/development/architecture/directing-foundation.md)和适用的[六部门专业输出契约](docs/development/reference/six-department-contracts.md)。
-- 修改 Take、素材审查、剪辑采用、前段依赖或章节交付时，读取[场次素材、剪辑与交付](docs/development/architecture/directing-edit-delivery.md)。涉及旧生产计划及不可变修订时，读取[固定版本与历史素材契约](docs/development/architecture/directing-fixed-records.md)。
+- 章节划分及版本恢复见[章节划分架构](docs/development/architecture/chapter-division.md)。
+- 场次入口、对象准备和分镜任务见[场次工作台架构](docs/development/architecture/directing-foundation.md)。画布保存、恢复和运行见[生成画布架构](docs/development/architecture/generation-canvas.md)。
+- 固定修订、Take 与文件保护见[场次固定记录与文件保护](docs/development/architecture/directing-fixed-records.md)。设计或审查字段见[六部门专业输出契约](docs/development/reference/six-department-contracts.md)。

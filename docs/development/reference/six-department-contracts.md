@@ -1,6 +1,6 @@
 # 六部门专业输出契约
 
-本文保留六岗工作单、审稿、审片与返工的专业语义。现行场次画布及旧四画布退役边界见[场次架构](../architecture/directing-foundation.md#旧四画布退役范围)。下文专业语义不表示旧前端仍可操作。旧 `SceneDesignRevision`、`PromptRevision` 和 `ReviewPacket` 表述属于仍可读取的固定版本契约，不表示当前画布需要逐层确认版本。
+本文定义六岗工作单、审稿、审片与返工的专业语义。`SceneDesignRevision`、`PromptRevision` 和 `ReviewPacket` 属于[场次固定记录](../architecture/directing-fixed-records.md)。分镜卡片、文档保存和生成执行见[生成画布架构](../architecture/generation-canvas.md)。
 
 工作单、界面和执行文本使用同一份有来源的业务内容；模型输出不等于用户批准，生成成功不等于素材采用。声音设计不等于声音已生成；自动视频理解和自动会议提炼不由这些人工工作单能力推定为已实现。
 
@@ -69,7 +69,7 @@
 
 字段类别核对依据为原仓库的[连续性账](https://github.com/MasterLeos/leos-six-department-directing-team-skill-v1/blob/main/assets/continuity-ledger-template.csv)、[提示词账](https://github.com/MasterLeos/leos-six-department-directing-team-skill-v1/blob/main/assets/prompt-version-log-template.csv)、[Take 账](https://github.com/MasterLeos/leos-six-department-directing-team-skill-v1/blob/main/assets/take-prompt-log-template.csv)。文件列在产品里改用可解析的记录 ID / file_id；下载台账时再渲染可读名称和来源链接。
 
-各岗工作单共享场次设计内容，不建立六套可独立改写的副本。当前场次版本保存可编辑内容；任务、检查和素材记录保留固定执行依据。旧 revision 记录仅按其原身份读取。
+各岗工作单共享场次设计内容，不建立六套可独立改写的副本。设计修订、任务、检查和素材记录各自保留固定执行依据。分镜的可编辑内容保存在画布文档中。
 
 ### 4.7 提示词导演：编译产物及解释
 

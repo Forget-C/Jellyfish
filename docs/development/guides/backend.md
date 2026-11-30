@@ -15,7 +15,7 @@
 - `studio` 提供项目、章节、场次、资产、文件、实验室与生成画布接口。场次业务位于 `services/directing`，生成画布位于 `services/generation_canvas`。
 - `llm` 管理供应商、模型及设置；`film` 提供生成任务查询、结果和取消。
 - `script-processing` 提供脚本处理与提取。
-- `services/common` 存放通用校验、CRUD 和错误文案；`services/generation` 承接生成提交、输入准备及结果交付。详见 [AI 工作流](../architecture/ai-workflow.md)。
+- `services/common` 存放通用校验、CRUD 和错误文案；`services/generation` 承接生成提交、输入准备及结果交付。详见[任务执行架构](../architecture/task-execution.md)。
 
 ## 响应与测试
 

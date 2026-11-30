@@ -1,10 +1,10 @@
 # 工作台前端设计标准
 
-适用于现行场次分镜画布、独立自由画布及其共享工具栏、弹窗和任务抽屉。全站浅色页面与全站任务中心沿用各自的主题。新增或修改这些区域时优先复用现有共享组件；确需例外时说明原因、范围及验证方式。旧导演、单元、指令和剪辑前端已退役，边界见[场次工作台架构](../architecture/directing-foundation.md#旧四画布退役范围)。
+适用于现行场次分镜画布、独立自由画布及其共享工具栏、弹窗和任务抽屉。全站浅色页面与全站任务中心沿用各自的主题。新增或修改这些区域时优先复用现有共享组件；确需例外时说明原因、范围及验证方式。
 
 ## 当前画布配色
 
-当前分镜画布与生成画布共用 `GenerationCanvasWorkspace`，通过 `WorkbenchTheme adaptive` 提供个人配色；已废弃的导演、单元、指令与剪辑画布不作为本轮适配或验收范围。
+当前分镜画布与生成画布共用 `GenerationCanvasWorkspace`，通过 `WorkbenchTheme adaptive` 提供个人配色。
 
 画布顶部与设置页共用配色偏好：跟随主站（默认）、经典深色、雾蓝微渐变、雾蓝纯色。浏览器本地记忆，不写入画布文档、修订或撤销历史。只有跟随模式响应主站外观变化；切换不重建编辑器，不改变输入、视角、选中和任务状态。
 
@@ -123,7 +123,7 @@ pnpm --dir front run typecheck
 PLAYWRIGHT_CHANNEL=chrome pnpm --dir front run test:workbench-ui
 ```
 
-若使用 Playwright 已安装的自带浏览器，可省略 `PLAYWRIGHT_CHANNEL`。命令先预检依赖、监听及浏览器启动能力，再运行现行 `workbench` 套件。旧四画布样式、单元和指令流程不再作为验收范围，已移除的 `test:design-scope` 不可使用。现行用例与范围以[测试清单](../../../front/tests/browser-suites.json)及[测试说明](../../../front/tests/README.md)为准。
+若使用 Playwright 已安装的自带浏览器，可省略 `PLAYWRIGHT_CHANNEL`。命令先预检依赖、监听及浏览器启动能力，再运行现行 `workbench` 套件。现行用例与范围以[测试清单](../../../front/tests/browser-suites.json)及[测试说明](../../../front/tests/README.md)为准。
 
 验收清单：
 

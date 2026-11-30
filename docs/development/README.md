@@ -17,8 +17,7 @@
 
 ## 设计
 
-- [章节划分与场次版本设计](design/chapter-and-scene-versions.md)
-- [旧场次设计、生产与交付交互参考](design/scene-production.md)
+- [章节划分与历史设计](design/chapter-and-scene-versions.md)
 - [场次工作台与共同画布设计](design/shared-canvas-workbench.md)
 - [对象参考卡片与资源选用设计](design/scene-object-resource-selection.md)
 - [生成画布首版检查项目录](design/generation-canvas-check-catalog.md)
@@ -28,14 +27,10 @@
 
 - [项目结构](architecture/project-structure.md)
 - [前端基础布局](architecture/frontend-layout.md)
-- [AI 工作流](architecture/ai-workflow.md)
 - [章节划分架构](architecture/chapter-division.md)
-- [旧场次版本后端契约与历史编辑说明](architecture/scene-versions.md)
-- [场次工作台架构与旧四画布退役范围](architecture/directing-foundation.md#旧四画布退役范围)
-- [场次素材、剪辑与交付后端契约](architecture/directing-edit-delivery.md)
-- [场次固定版本与历史素材契约](architecture/directing-fixed-records.md)
+- [场次工作台架构](architecture/directing-foundation.md)
+- [场次固定记录与文件保护](architecture/directing-fixed-records.md)
 - [资产图片管理架构](architecture/asset-image-management.md)
-- [生成准备架构](architecture/generation-workspace.md)
 - [生成画布架构与执行边界](architecture/generation-canvas.md)
 - [生成实验室架构](architecture/generation-labs.md)
 - [LLM 默认模型解析](architecture/llm-default-model-resolution.md)
@@ -78,16 +73,13 @@
 - [后端说明](guides/backend.md)
 - [OpenAPI](guides/openapi.md)
 - [LLM 供应商注册与扩展](guides/llm-provider-registration.md)
-- [旧场次版本 graph 契约与接入参考](guides/canvas-graph.md)
 - [运行与排查异步任务](guides/task-operations.md)
 - [数据库升级与回退](guides/database-upgrade.md)
-- [旧版身份参考存量整理（历史参考）](guides/identity-reference-cleanup.md)
 - [站点维护](../../site/README.md)
 
 ## 技术参考
 
 - [接口与 OpenAPI](reference/api.md)
-- [旧四画布退役清单（接口、函数与类、测试、文件）](reference/four-canvas-retirement/README.md)
 - [数据模型](reference/data-model.md)
 - [环境变量](reference/env.md)
 - [六部门专业输出契约](reference/six-department-contracts.md)
