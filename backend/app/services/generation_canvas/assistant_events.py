@@ -1,18 +1,50 @@
 """Append canvas assistant events atomically with their business state."""
 
+from collections import defaultdict
+from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
 
 from sqlalchemy import select
 
-from app.models.canvas_assistant import CanvasAssistantEvent, CanvasAssistantSession
+from app.models.canvas_assistant import CanvasAssistantEvent, CanvasAssistantSession, CanvasAssistantTurn
 from app.schemas.interaction import ChatToolCall, InteractionEvent
 from app.schemas.canvas_assistant import (
     CanvasAssistantCardsRead, CanvasAssistantEventPayload, CanvasAssistantExchange, CanvasAssistantQueueItem, CanvasAssistantSkillLoad,
 )
+from app.services.chat.tool_calls import TOOL_EVENTS
 
 
 CARDS_READ = 'canvas.cards_read'
 CUSTOM_EVENTS = {CARDS_READ: CanvasAssistantCardsRead}
+TOOL_HISTORY_EVENTS = (*TOOL_EVENTS, 'turn.archived')
+SKILL_HISTORY_EVENTS = ('skill.completed', 'skill.failed')
+
+
+async def archived_turn_events(db, canvas_id: str) -> dict[str, list[CanvasAssistantEvent]]:
+    """Read archived turns' evidence in one query, ordered by session cursor."""
+    turn_ids = select(CanvasAssistantTurn.request_id).where(CanvasAssistantTurn.canvas_id == canvas_id)
+    events = await db.scalars(select(CanvasAssistantEvent).where(
+        CanvasAssistantEvent.canvas_id == canvas_id,
+        CanvasAssistantEvent.source_id.in_(turn_ids),
+        CanvasAssistantEvent.kind.in_((*TOOL_HISTORY_EVENTS, CARDS_READ, *SKILL_HISTORY_EVENTS)),
+    ).order_by(CanvasAssistantEvent.cursor))
+    by_turn = defaultdict(list)
+    for row in events:
+        by_turn[row.source_id].append(row)
+    return by_turn
+
+
+def apply_archived_turn_events(exchange: CanvasAssistantExchange, events: Sequence[CanvasAssistantEvent]) -> None:
+    """Restore the evidence for one archived exchange from its cursor-ordered events."""
+    exchange.tool_calls, exchange.error_code = project_tool_history(
+        row for row in events if row.kind in TOOL_HISTORY_EVENTS)
+    exchange.read_cards = _project_read_cards(row.payload for row in events if row.kind == CARDS_READ)
+    exchange.skill_loads = [CanvasAssistantSkillLoad.model_validate(row.payload)
+                            for row in events if row.kind in SKILL_HISTORY_EVENTS]
+
+
+def _project_read_cards(payloads):
+    return [card for payload in payloads for card in CanvasAssistantCardsRead.model_validate(payload).cards]
 
 
 async def read_card_events(db, canvas_id, turn_id):
@@ -21,7 +53,7 @@ async def read_card_events(db, canvas_id, turn_id):
         CanvasAssistantEvent.canvas_id == canvas_id, CanvasAssistantEvent.source_id == turn_id,
         CanvasAssistantEvent.kind == CARDS_READ,
     ).order_by(CanvasAssistantEvent.cursor))
-    return [card for payload in payloads for card in CanvasAssistantCardsRead.model_validate(payload).cards]
+    return _project_read_cards(payloads)
 
 
 async def append_custom_event(db, session, turn_id, kind, payload):
@@ -86,6 +118,26 @@ def tool_call_read(event):
     if call.state == 'started' and call.started_at is None and event.created_at:
         call.started_at = event.created_at.replace(tzinfo=UTC)
     return call
+
+
+def project_tool_history(events: Iterable[CanvasAssistantEvent]) -> tuple[list[ChatToolCall], str | None]:
+    """Fold ordered tool records, restoring timing for legacy results when available."""
+    calls = {}
+    error_code = None
+    for event in events:
+        if event.kind == 'turn.archived':
+            error_code = event.payload.get('error_code')
+            continue
+        call = tool_call_read(event)
+        previous = calls.get(call.id)
+        if previous and call.started_at is None:
+            call.started_at = previous.started_at
+            if call.started_at and event.created_at and call.state != 'started':
+                elapsed = event.created_at.replace(tzinfo=UTC) - call.started_at
+                if elapsed.total_seconds() >= 0:
+                    call.duration_ms = round(elapsed.total_seconds() * 1000)
+        calls[call.id] = call
+    return list(calls.values()), error_code
 
 
 def _publish(db, session, source_id, kind, payload):

@@ -1,9 +1,12 @@
 """Unified chat transport contract over the production router."""
+from datetime import datetime, timedelta
 import json
 
 import httpx
 import pytest
+from sqlalchemy import event
 
+from app.models.canvas_assistant import CanvasAssistantEvent, CanvasAssistantSession, CanvasAssistantTurn
 from app.models.llm import ModelSettings, Provider
 from tests.chat_events import wait_for_chat_event
 from tests.test_generation_canvas_api import canvas_client, canvas_file_store  # pylint: disable=unused-import
@@ -11,10 +14,69 @@ from tests.test_generation_canvas_api import canvas_client, canvas_file_store  #
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
+@pytest.mark.parametrize('turn_count', [5, 25])
+async def test_canvas_snapshot_reads_archived_events_in_one_query(canvas_client, turn_count):
+    base = '/api/v1/studio'
+    created = await canvas_client.post(base + '/generation-canvases', json={'name': '已归档交互轮次'})
+    assert created.is_success, created.text
+    canvas_id = created.json()['data']['id']
+    first, last = 'turn-1', f'turn-{turn_count}'
+    cards = [{'canvas_id': canvas_id, 'card_id': card_id, 'name': name}
+             for card_id, name in [('notes', '初次读卡时的名称'), ('shot', '镜头'), ('other', '末轮卡片')]]
+    started_at = datetime(2026, 1, 1)
+    call = {'id': 'read', 'name': 'read_canvas'}
+    skill = {'name': '画布规划', 'started_at': '2026-01-01T00:00:00Z', 'duration_ms': 14}
+    records = [
+        (first, 'tool.started', {'progress': {'tool_call': {**call, 'state': 'started'}}}),
+        (last, 'canvas.cards_read', {'cards': [cards[2]]}),
+        (first, 'canvas.cards_read', {'cards': [cards[0]]}),
+        (first, 'skill.failed', {**skill, 'id': 'first-load', 'state': 'failed'}),
+        (first, 'turn.archived', {'error_code': 'ASSISTANT_MODEL_FAILED'}),
+        (first, 'tool.completed', {'progress': {'tool_call': {**call, 'state': 'completed'}}}),
+        (first, 'skill.completed', {**skill, 'id': 'second-load', 'state': 'completed'}),
+        (first, 'canvas.cards_read', {'cards': [cards[1]]}),
+    ]
+    async with canvas_client.canvas_sessions.begin() as db:
+        db.add(CanvasAssistantSession(canvas_id=canvas_id, sequence=turn_count, event_cursor=len(records)))
+        await db.flush()
+        db.add_all(CanvasAssistantTurn(canvas_id=canvas_id, request_id=f'turn-{sequence}', sequence=sequence,
+                                       model_id='canvas-text', text='查看画布', reply='已归档')
+                   for sequence in range(1, turn_count + 1))
+        db.add_all(CanvasAssistantEvent(canvas_id=canvas_id, cursor=cursor, source_id=source_id, kind=kind,
+                                        payload=payload, created_at=started_at + timedelta(seconds=cursor - 1))
+                   for cursor, (source_id, kind, payload) in enumerate(records, 1))
+    event_selects = []
+
+    def record_select(_connection, _cursor, statement, _parameters, _context, _executemany):
+        if statement.lstrip().upper().startswith('SELECT') and CanvasAssistantEvent.__tablename__ in statement:
+            event_selects.append(statement)
+
+    engine = canvas_client.canvas_sessions.kw['bind'].sync_engine
+    event.listen(engine, 'before_cursor_execute', record_select)
+    try:
+        response = await canvas_client.get(f'{base}/chat/sessions/canvas/{canvas_id}/snapshot')
+    finally:
+        event.remove(engine, 'before_cursor_execute', record_select)
+    assert response.status_code == 200, response.text
+    snapshot = response.json()['data']
+    turns = snapshot['history']['turns']
+    assert snapshot['cursor'] == len(records)
+    assert [turn['sequence'] for turn in turns] == list(range(1, turn_count + 1))
+    assert turns[0]['tool_calls'] == [
+        {**call, 'state': 'completed', 'started_at': '2026-01-01T00:00:00Z', 'duration_ms': 5000}]
+    assert turns[0]['read_cards'] == cards[:2]
+    assert turns[-1]['read_cards'] == cards[2:]
+    assert [(load['id'], load['state']) for load in turns[0]['skill_loads']] == [
+        ('first-load', 'failed'), ('second-load', 'completed')]
+    assert turns[0]['error_code'] == 'ASSISTANT_MODEL_FAILED'
+    assert len(event_selects) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
 async def test_canvas_snapshot_projects_history_at_its_committed_cursor(canvas_client, monkeypatch):
     import asyncio
     from sqlalchemy.ext.asyncio import AsyncSession
-    from app.models.canvas_assistant import CanvasAssistantSession
 
     async with canvas_client.canvas_sessions.begin() as db:
         (await db.get(Provider, 'canvas-provider')).api_key = 'local'

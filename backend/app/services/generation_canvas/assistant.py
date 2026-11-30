@@ -1,6 +1,7 @@
 """Conversation and replay for the shared canvas assistant."""
 
 import asyncio
+from collections.abc import Sequence
 import json
 from datetime import UTC, datetime, timedelta
 import logging
@@ -21,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.services.chat.admission import command_digest
 from app.services.chat.execution_budget import ExecutionBudget
 from app.services.chat.harness import build_chat_agent
-from app.services.chat.tool_calls import TOOL_EVENTS, close_unconfirmed_calls
+from app.services.chat.tool_calls import close_unconfirmed_calls
 from app.models.canvas_assistant import (
     CanvasAssistantEvent, CanvasAssistantGeneration, CanvasAssistantSession, CanvasAssistantTurn,
 )
@@ -54,7 +55,10 @@ from app.services.generation_canvas.assistant_approval import automatic_approval
 from app.services.generation_canvas.assistant_questions import (
     CreativeQuestionPending, ask_canvas_question, check_new_question, resume_question,
 )
-from app.services.generation_canvas.assistant_events import CARDS_READ, event_read, publish_events, read_card_events, tool_call_read
+from app.services.generation_canvas.assistant_events import (
+    CARDS_READ, SKILL_HISTORY_EVENTS, TOOL_HISTORY_EVENTS, apply_archived_turn_events, archived_turn_events,
+    event_read, project_tool_history, publish_events, read_card_events,
+)
 from app.services.generation_canvas.assistant_queue import (
     complete_queued_turn, pending_queue, queue_item,
 )
@@ -191,6 +195,7 @@ class CanvasAssistant:
 
     async def _history_at(self, canvas_id: str, session: CanvasAssistantSession | None) -> CanvasAssistantHistory:
         turns = await self._turns(canvas_id, refresh=True)
+        events_by_turn = await archived_turn_events(self.db, canvas_id) if turns else {}
         pending = session.pending_request['command'] if session and session.pending_request else None
         if pending and any(turn.request_id == pending['request_id'] for turn in turns):
             pending = None
@@ -201,7 +206,7 @@ class CanvasAssistant:
             session_id=canvas_id,
             cursor=session.event_cursor if session else 0,
             capabilities=('snapshot', 'send', 'events', 'stop', 'approval', 'question'),
-            turns=[await self._exchange(turn) for turn in turns],
+            turns=[await self._exchange(turn, events=events_by_turn.get(turn.request_id, ())) for turn in turns],
             pending_request=pending,
             pending_question=session.pending_request.get('question') if pending and session else None,
             pending_progress={
@@ -256,40 +261,29 @@ class CanvasAssistant:
         return choice
 
     async def _turn_tool_calls(self, canvas_id, turn_id) -> tuple[list[ChatToolCall], str | None]:
-        calls = {}
-        error_code = None
         events = await self.db.scalars(select(CanvasAssistantEvent).where(
             CanvasAssistantEvent.canvas_id == canvas_id, CanvasAssistantEvent.source_id == turn_id,
-            CanvasAssistantEvent.kind.in_((*TOOL_EVENTS, 'turn.archived')),
+            CanvasAssistantEvent.kind.in_(TOOL_HISTORY_EVENTS),
         ).order_by(CanvasAssistantEvent.cursor))
-        for event in events:
-            if event.kind == 'turn.archived':
-                error_code = event.payload.get('error_code')
-                continue
-            call = tool_call_read(event)
-            previous = calls.get(call.id)
-            if previous and call.started_at is None:
-                call.started_at = previous.started_at
-                if call.started_at and event.created_at and call.state != 'started':
-                    elapsed = event.created_at.replace(tzinfo=UTC) - call.started_at
-                    if elapsed.total_seconds() >= 0:
-                        call.duration_ms = round(elapsed.total_seconds() * 1000)
-            calls[call.id] = call
-        return list(calls.values()), error_code
+        return project_tool_history(events)
 
     async def _turn_skill_loads(self, canvas_id, turn_id):
         loads = await self.db.scalars(select(CanvasAssistantEvent.payload).where(
             CanvasAssistantEvent.canvas_id == canvas_id, CanvasAssistantEvent.source_id == turn_id,
-            CanvasAssistantEvent.kind.in_(('skill.completed', 'skill.failed')),
+            CanvasAssistantEvent.kind.in_(SKILL_HISTORY_EVENTS),
         ).order_by(CanvasAssistantEvent.cursor))
         return [CanvasAssistantSkillLoad.model_validate(load) for load in loads]
 
-    async def _exchange(self, turn: CanvasAssistantTurn, approval_mode='manual') -> CanvasAssistantExchange:
+    async def _exchange(self, turn: CanvasAssistantTurn, approval_mode='manual', *,
+                        events: Sequence[CanvasAssistantEvent] | None = None) -> CanvasAssistantExchange:
         exchange = CanvasAssistantExchange.model_validate(turn)
-        exchange.tool_calls, exchange.error_code = await self._turn_tool_calls(turn.canvas_id, turn.request_id)
+        if events is None:
+            exchange.tool_calls, exchange.error_code = await self._turn_tool_calls(turn.canvas_id, turn.request_id)
+            exchange.read_cards = await read_card_events(self.db, turn.canvas_id, turn.request_id)
+            exchange.skill_loads = await self._turn_skill_loads(turn.canvas_id, turn.request_id)
+        else:
+            apply_archived_turn_events(exchange, events)
         exchange.tool_calls = close_unconfirmed_calls(exchange.tool_calls)
-        exchange.read_cards = await read_card_events(self.db, turn.canvas_id, turn.request_id)
-        exchange.skill_loads = await self._turn_skill_loads(turn.canvas_id, turn.request_id)
         exchange.generation = await read_generation(self.db, turn.canvas_id, turn.request_id)
         if approval_mode == 'automatic' and not (exchange.instructions or exchange.canvas_references or exchange.revises_card_id or exchange.conflict_retry) and exchange.proposal and exchange.proposal.state == 'pending':
             canvas = await self.store.get(turn.canvas_id)
