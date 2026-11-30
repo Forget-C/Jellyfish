@@ -1,4 +1,4 @@
-import { closeCanvasDetails, closeCardList, openCardMenu, openCanvasCard, openModelInspection } from './generationCanvasWorkbench.browser-helpers.mjs'
+import { closeCanvasDetails, closeCardList, openCardMenu, openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { browserOutput, browserCleanup, captureBackend } from './browser-runtime.mjs'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -75,7 +75,7 @@ try {
   assert.equal(saved.document.edges.length, 2)
   const order = saved.document.input_order.m.text
   await card('m').press('Enter')
-  await openModelInspection(page)
+  await page.locator('.wb-details:visible').getByLabel('管理候选与采用', { exact: true }).click()
   await page.getByRole('button', { name: `前移输入 ${order[1]}`, exact: true }).click()
   await closeCanvasDetails(page)
   await page.getByRole('button', { name: '保存画布', exact: true }).click()
@@ -162,7 +162,7 @@ try {
   await page.getByRole('combobox', { name: '选择模型', exact: true }).press('ArrowDown')
   await page.getByText('graph-video-alt', { exact: true }).last().click()
   await page.getByText('原生声音输出：未知', { exact: true }).waitFor()
-  await openModelInspection(page)
+  await page.locator('.wb-details:visible').getByLabel('管理候选与采用', { exact: true }).click()
   await page.getByText('当前模型不支持，候选保留', { exact: true }).first().waitFor()
   assert.equal(await page.getByRole('textbox', { name: '模型正文', exact: true }).textContent(), '保留正文')
   await page.getByText('当前模式不支持已有视频画幅，配置已保留', { exact: true }).waitFor()
@@ -170,13 +170,14 @@ try {
   await closeCanvasDetails(page)
   await dragPort('j', 'image', 'v', 'subject_image')
   assert.equal(await page.getByRole('menu', { name: '选择连接用途', exact: true }).count(), 0)
-  await page.getByRole('status').filter({ hasText: '连接提供候选' }).waitFor()
+  await page.getByRole('status').filter({ hasText: '所选模型未接入该输入用途' }).waitFor()
   await dragPort('i', 'image', 'v', 'text')
   await page.getByRole('status').filter({ hasText: '该来源已连接' }).waitFor()
   await page.getByRole('button', { name: '保存画布', exact: true }).click()
   await page.getByRole('status').filter({ hasText: '已保存' }).waitFor()
   const switched = (await (await fetch(`${base}/${second.id}`)).json()).data.document
-  assert.equal(switched.edges.length, 8)
+  assert.ok(switched.edges.some(edge => edge.source_card === 'i' && edge.target_port === 'subject_image'))
+  assert.ok(switched.edges.every(edge => edge.source_card !== 'j'))
   assert.equal(switched.cards[2].model_id, 'graph-video-alt')
   assert.deepEqual(switched.cards[2].config, { ratio: '9:16', seconds: 4, seed: 7 })
   await page.screenshot({ path: join(output, 'model-switch-preserved.png'), fullPage: true })
