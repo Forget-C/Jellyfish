@@ -5,7 +5,7 @@ import type { CanvasModelCapability, CanvasResolvedOutput, DesignMediaUse, Video
 import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
 import { useGraphRules } from './CanvasCatalogContext'
 import { sourceKey } from './promptRules'
-import { videoSubjectKey } from './videoCardOptions'
+import { trimVideoSubjectName, videoSubjectKey } from './videoCardOptions'
 
 /** 用途只配置接收方式；设计引用决定素材是否参与，不创建额外连线。 */
 export function DesignVideoMediaUses({ card, output, label, capability, disabled, onChange, adoptionIssue }: {
@@ -25,7 +25,7 @@ export function DesignVideoMediaUses({ card, output, label, capability, disabled
     {!current.length && !direct.length && <small role="alert">{uiText("请选择视频用途；主体参考需明确填写分组")}</small>}
     {supported.some(port => port.startsWith('subject_')) && <Input aria-label={uiText("携带素材新主体分组 {{label}}", { label })} placeholder={uiText("主体分组名称")} value={name} disabled={disabled} onChange={event => setName(event.target.value)} />}
     <Space wrap>{supported.map(port => {
-      const subject = port.startsWith('subject_') ? name.trim() : undefined
+      const subject = port.startsWith('subject_') ? trimVideoSubjectName(name) : undefined
       const selected = [...direct, ...current].some(use => use.input_port === port && videoSubjectKey(use.subject_name || '') === videoSubjectKey(subject))
       const next = (id: string): VideoModelCard => ({ ...card, design_media_uses: [
         ...uses, { id, source: output.source, input_port: port, subject_name: subject },

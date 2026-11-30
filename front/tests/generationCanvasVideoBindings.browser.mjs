@@ -157,6 +157,7 @@ try {
         first_frame: { ratios: ['9:16'], duration_by_resolution: { '720p': { min_seconds: 4, max_seconds: 8 }, '1080p': [5, 10] } },
         first_last_frames: { supported: false },
         key_frames: { max_references: 2 },
+        subject_reference: { max_references: 3 },
       } } }) })
   assert.ok(modeModel.ok, await modeModel.clone().text())
   const modes = await createStoryboardCanvas(base, '视频有效模式')
@@ -205,6 +206,10 @@ try {
   await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
   await subjectGroup.fill('STRASSE')
   assert.equal(await subject.isEnabled(), false, 'Unicode-equivalent spellings select the same adopted group')
+  await subjectGroup.fill('\u0085STRASSE\u0085')
+  assert.equal(await subject.isEnabled(), false, 'NEL padding follows server trimming')
+  await subjectGroup.fill('\ufeffSTRASSE')
+  assert.equal(await subject.isEnabled(), true, 'BOM remains part of the subject name')
   const modeCurrent = (await (await fetch(modeUrl)).json()).data
   const keyframeSource = { canvas_id: modes.id, card_id: 'mode-source-0', port_id: 'image', position: 0 }
   modeCurrent.document.cards.find(card => card.id === 'mode-model').input_bindings = ['first-key', 'second-key'].map(id => ({
@@ -222,6 +227,35 @@ try {
   const nextKeyframe = modeUses.getByRole('button', { name: '采用 @图片2 为关键帧', exact: true })
   await modeUses.getByText('实际提交参考素材数量超出当前模式范围', { exact: true }).first().waitFor()
   assert.equal(await nextKeyframe.isEnabled(), false, 'repeated direct keyframes still consume two reference slots')
+
+  const subjectState = (await (await fetch(modeUrl)).json()).data
+  const subjectCard = subjectState.document.cards.find(card => card.id === 'mode-model')
+  subjectCard.input_bindings = ['first-subject', 'second-subject'].map((id, index) => ({
+    id, source: keyframeSource, input_port: 'subject_image', subject_name: ['北', '南'][index],
+  }))
+  subjectCard.prompt = { segments: [{ id: 'body-subject', kind: 'reference', binding_id: 'first-subject' }] }
+  const putSubjects = requestId => fetch(modeUrl, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ request_id: requestId, expected_revision: subjectState.revision, document: subjectState.document }) })
+  const grouped = await putSubjects('implicit-subject')
+  assert.ok(grouped.ok, await grouped.clone().text())
+  const compiledSubjects = (await (await fetch(storyboardCanvasApi(base, modes.id, '/cards/mode-model/compile'))).json()).data.video_media.subjects
+  assert.deepEqual(compiledSubjects.map(group => group.name), ['北', '南', 'media1'])
+  await page.reload()
+  await page.locator('[data-card-id="mode-model"]').press('Enter')
+  await page.locator('.wb-details:visible .generation-material-composer').waitFor()
+  await openModelInspection(page)
+  await modeUses.locator('[data-input-binding-id="second-subject"]').waitFor()
+  await subjectGroup.fill('北')
+  await subject.waitFor()
+  assert.equal(await subject.isEnabled(), false, 'the body reference adds a third group and uses the last reference slot')
+
+  subjectState.revision += 1
+  subjectCard.input_bindings.push({
+    id: 'third-image', source: { ...keyframeSource, card_id: 'mode-source-1' }, input_port: 'subject_image', subject_name: '北',
+  })
+  const rejected = await putSubjects('above-implicit-limit')
+  assert.equal(rejected.status, 422, await rejected.clone().text())
+  assert.equal((await rejected.json()).data.code, 'VIDEO_REFERENCE_LIMIT_EXCEEDED')
   await closeCanvasDetails(page)
 
   const document = { ...canvas.document, cards: [{ id: 'm', type: 'model.video', model_id: 'video-frames', prompt: { segments: [] }, config: { ratio: '16:9', seconds: 5, seed: 7 } }, ...fileIds.map((file_id, i) => ({ id: `s${i}`, type: 'content.image', file_id })), { id: 'text-source', type: 'content.text', text: '原文' }],
