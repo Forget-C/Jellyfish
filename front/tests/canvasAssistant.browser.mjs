@@ -1309,8 +1309,28 @@ try {
         await showCard('手动卡名 2 已选择')
         assert.equal(await card.getByRole('textbox', { name: '修订意见' }).inputValue(), '尚未提交的修订意见')
         await card.getByRole('button', { name: '继续核对' }).click()
+        const conflictBatchPath = '**/chat/sessions/canvas/*/proposals/four-conflicts*'
+        let originalBody
+        await page.route(conflictBatchPath, async route => {
+          originalBody = route.request().postDataJSON()
+          const processed = await route.fetch()
+          assert.ok(processed.ok(), await processed.text())
+          await route.abort('failed')
+        }, { times: 1 })
+        await submit.click()
+        await batch.getByRole('alert').waitFor()
+        assert.equal((await readHistory()).turns.filter(turn => turn.confirmation_submission).length, 1)
+        await page.reload()
+        await open()
+        const retrySubmission = batch.getByRole('button', { name: '重试本轮确认', exact: true })
+        await retrySubmission.waitFor()
+        const submittedAgain = page.waitForRequest(request => request.method() === 'POST'
+          && request.url().includes('/proposals/four-conflicts'))
+        await retrySubmission.click()
+        assert.deepEqual((await submittedAgain).postDataJSON(), originalBody)
+      } else {
+        await submit.click()
       }
-      await submit.click()
       await batch.waitFor({ state: 'hidden' })
       const submitted = (await readHistory()).turns.filter(turn => turn.confirmation_submission)
       assert.equal(submitted.length, 1)
@@ -1414,6 +1434,9 @@ try {
       await card.waitFor({ state: 'hidden' })
       await result.getByText('已写入 1 张 · 3 张保留画布当前值', { exact: true }).waitFor()
       assert.equal(await result.count(), 1)
+      await page.reload()
+      await open()
+      assert.equal(await batch.count(), 0)
     }
     console.log('Verified grouped write conflicts and keep-current recovery on both canvas kinds.')
   } else if (process.env.CANVAS_ASSISTANT_CARD_REVIEW_ONLY) {

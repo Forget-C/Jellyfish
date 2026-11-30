@@ -2,6 +2,7 @@
   "本轮确认选择": "Selections for this confirmation",
   "确认批次正在处理，请稍后重试。": "This confirmation batch is still being processed. Try again shortly.",
   "提交本轮确认": "Submit confirmation",
+  "重试本轮确认": "Retry confirmation",
   "返回修改": "Review choices",
   "上一张卡": "Previous card",
   "{{name}}：拒绝": "{{name}}: Reject",
