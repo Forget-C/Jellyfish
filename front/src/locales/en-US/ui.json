@@ -10,6 +10,7 @@
   "待处理": "To review",
   "待重新批准": "Awaiting reapproval",
   "正在写入": "Applying changes",
+  "正在提交另一改动组的决定。": "Submitting a decision for another change group.",
   "查看新差异": "Review the new changes",
   "请先回答当前问题，再重新预演。": "Answer the current question before requesting a new preview.",
   "助手正在处理当前请求，请稍候。": "The assistant is processing the current request.",

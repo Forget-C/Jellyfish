@@ -670,7 +670,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
     const article = history.current?.querySelector<HTMLElement>('article[data-assistant-turn="' + CSS.escape(requestId) + '"]')
     const details = article?.querySelector<HTMLDetailsElement>('.canvas-assistant-approval-details')
     if (details) details.open = true
-    const entry = details?.querySelector('summary') ?? article
+    const entry = details?.querySelector('summary') ?? article?.querySelector<HTMLElement>('[data-approval-review-heading]')
     entry?.scrollIntoView({ block: 'nearest' })
     entry?.focus({ preventScroll: true })
   }

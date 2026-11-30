@@ -135,6 +135,9 @@ export function AssistantWriteConflicts({ document, cardTitles, storageKey, conf
             const { identity: key, sourceId, groupId, decisionId, group, fields, waiting } = conflict
             const fieldKey = JSON.stringify([key, currentId])
             const draft = feedback[fieldKey]
+            const blockedReason = operation
+              ? operation.key === key ? undefined : uiText('正在提交另一改动组的决定。')
+              : retryBlockedReason
             const { affected, links } = groupScope(conflict, document.edges ?? [], cardName)
             const wholeGroup = affected.size > 1 || links.size > 0
             const currentFields = fields.filter(field => field.card_id === currentId)
@@ -190,7 +193,7 @@ export function AssistantWriteConflicts({ document, cardTitles, storageKey, conf
                 <WorkbenchButton htmlType="submit" variant="secondary" disabled={!!operation || !retryConflict || !draft.trim()}
                   loading={operation?.key === key && operation.action === 'revise'}>{uiText('提交修订意见')}</WorkbenchButton>
               </form>}
-              {!waiting && retryBlockedReason && <small>{retryBlockedReason}</small>}
+              {!waiting && blockedReason && <small>{blockedReason}</small>}
               {errors.has(key) && <p role="alert">{uiText('未能处理写入冲突，请重试。')}</p>}
             </section>
           })}

@@ -1196,10 +1196,20 @@ try {
         await textGroup.getByRole('button', { name: '输入修订意见' }).click()
         const feedback = textGroup.getByRole('textbox', { name: '修订意见' })
         await feedback.fill('保留这条尚未提交的修订意见')
-        await page.route('**/chat/sessions/canvas/*/proposals/four-conflicts*', route => route.fulfill({ status: 422 }), { times: 1 })
+        let failDecision
+        const held = new Promise(resolve => { failDecision = resolve })
+        await page.route('**/chat/sessions/canvas/*/proposals/four-conflicts*', async route => {
+          await held
+          await route.fulfill({ status: 422 })
+        }, { times: 1 })
         await textDecision.click()
-        await textGroup.getByRole('alert').waitFor()
         await overview.click()
+        await card.getByRole('button', { name: /手动卡名 2.*正在处理/ }).waitFor()
+        await card.getByRole('button', { name: '构图卡 3 待处理', exact: true }).click()
+        await card.getByText('正在提交另一改动组的决定。', { exact: true }).waitFor()
+        assert.ok(await keep.isDisabled())
+        await overview.click()
+        failDecision()
         await card.getByRole('button', { name: /手动卡名 2.*处理失败/ }).click()
         await textGroup.getByRole('alert').waitFor()
         assert.equal(await feedback.inputValue(), '保留这条尚未提交的修订意见')
@@ -1229,6 +1239,10 @@ try {
         await approval.getByText('建议构图 3', { exact: true }).waitFor()
         const source = (await readCanvasChat(canvas.id, projectQuery)).turns.find(turn => turn.conflict_retry)
         assert.equal(await approval.locator('summary:focus').evaluate(element => element.closest('article').dataset.assistantTurn), source.request_id)
+        await approval.getByRole('button', { name: '分卡依次批准', exact: true }).press('Enter')
+        await openReapproval.press('Enter')
+        assert.equal(await approval.locator('[data-approval-review-heading]:focus').textContent(), '构图卡 3')
+        await approval.getByRole('button', { name: '返回总览', exact: true }).press('Enter')
         const stalePath = canvasUrl('/assistant/proposals/' + source.request_id)
         const approvalPath = new URL(stalePath).pathname
         const isApprovalRequest = url => new URL(url).pathname === approvalPath

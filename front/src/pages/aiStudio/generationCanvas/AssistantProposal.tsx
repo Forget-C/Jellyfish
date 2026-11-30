@@ -342,7 +342,7 @@ export function AssistantEditGroups({ groups, undone, selected, onSelectionChang
   if (historical) return <>{groupDetails}</>
   if (activeReview) return <WorkbenchChatDecision title={uiText('修改建议')}
     meta={uiText('第 {{step}} / {{total}} 张', { step: reviewIndex + 1, total: reviewCards.length })}>
-    <strong ref={reviewHeading} tabIndex={-1}>{uiText(cardName(activeReview[0]))}</strong>
+    <strong ref={reviewHeading} tabIndex={-1} data-approval-review-heading>{uiText(cardName(activeReview[0]))}</strong>
     {!!activeDependents.length && <small>
       {activeDependents.some(group => group.reviewed_cards?.length)
         ? uiText('已核对部分卡片，等待核对 {{name}}', { name: cardName(activeReview[0]) })
