@@ -156,6 +156,7 @@ class CanvasAssistantProposalResult(BaseModel):
     conflicts: list[CanvasAssistantEditConflict] = Field(default_factory=list)
     generation: CanvasAssistantGenerationRead | None = None
     confirmation_applied_groups: list[str] | None = Field(default=None, exclude_if=lambda value: value is None)
+    confirmation_in_progress: bool = Field(default=False, exclude_if=lambda value: not value)
     automatic_review: CanvasAssistantIndependentReview | None = None
     graph_resumed: bool = False
     replayed: bool = Field(default=False, exclude=True)

@@ -218,6 +218,7 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
           approval_mode: command.assistantAutomatic ? 'automatic' : 'manual', approve_layout: command.assistantApproveLayout, review_card_id: command.assistantReviewCard,
           confirmation_text: command.assistantConfirmationText, confirmation_choices: command.assistantConfirmationChoices },
       })
+      if (data?.confirmation_in_progress) throw new Error(uiText('确认批次正在处理，请稍后重试。'))
       const manualReview = data?.automatic_review?.status === 'manual_required' ||
         data?.automatic_review?.status === 'unavailable'
       const reviewedCard = !!command.assistantReviewCard && data?.proposal.groups?.some(group =>
@@ -316,6 +317,7 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
       // 先重放未明请求取得原回执，再读取最新服务端；恢复不产生新的保存意图。
       let baseline = saved.baseline
       let assistantReceiptRevision: number | undefined
+      let assistantAppliedGroups: string[] | undefined
       let recovered = saved.document
       const command = saved.pending
       let staged = !!command && (!!command.draftAssistantApproval || renameSave(command.request_id) || settingsSave(command.request_id) || initialStoryboardSave(command.request_id) || visualContinuitySave(command.request_id) || !!command.scene || !!command.assistantProposalId)
@@ -324,6 +326,7 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
         try {
           const committed = await send(baseline, command)
           assistantReceiptRevision = committed.assistantReceiptRevision
+          assistantAppliedGroups = committed.assistantAppliedGroups
           baseline = committed
           if (staged) recovered = baseline.document
         } catch (reason) {
@@ -362,9 +365,11 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
       }
       s.current = response.data; s.document = cleaner.current!(recovered); s.pending = undefined; s.recovery = undefined
       history.current = { scope: key, past: [], future: [] }
-      if (!changed && staged && saved.pending && (!saved.pending.assistantProposalId ||
-        assistantReceiptRevision === saved.baseline.revision + 1 && response.data.revision === assistantReceiptRevision)) {
-        recordConfirmedSave(saved.pending, saved.baseline.document, s.document)
+      const approvedRevisions = command?.assistantConfirmationText ? assistantAppliedGroups?.length ?? 0 : 1
+      if (!changed && staged && command && (!command.assistantProposalId ||
+        assistantReceiptRevision === saved.baseline.revision + approvedRevisions &&
+        response.data.revision === assistantReceiptRevision)) {
+        recordConfirmedSave(command, saved.baseline.document, s.document, assistantAppliedGroups)
       }
       setSettingsDraft(recoveredSettings)
       setCurrent(s.current); setDocument(s.document); setRecovery(undefined); persist()

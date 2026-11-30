@@ -16,12 +16,13 @@ const outcomeLabels = {
 } as const
 
 /** Keep the result anchored to the original proposal while decisions and receipts arrive. */
-export function AssistantProposalResult({ turn, undone, document, cardTitles, onConflictBatchReady, retryBlockedReason, openApproval, children, linkedTurns = [], showResult = true, versionDetails }: {
+export function AssistantProposalResult({ turn, undone, document, cardTitles, onConflictBatchReady, onConflictBatchInvalidated, retryBlockedReason, openApproval, children, linkedTurns = [], showResult = true, versionDetails }: {
   turn: CanvasAssistantExchange
   undone: string[]
   document: CanvasDocument
   cardTitles: Readonly<Record<string, string>>
   onConflictBatchReady?: (selection: ConflictBatchSelection) => void
+  onConflictBatchInvalidated?: () => void
   retryBlockedReason?: string
   openApproval: (requestId: string) => void
   children: ReactNode
@@ -126,7 +127,7 @@ export function AssistantProposalResult({ turn, undone, document, cardTitles, on
     {showResult && onConflictBatchReady && <AssistantWriteConflicts document={document} cardTitles={cardTitles}
       storageKey={'jellyfish:assistant-conflict-review:' + document.id + ':' + turn.request_id}
       conflicts={pendingConflicts} cardOrder={[...cardOrder].filter(id => conflictCardIds.has(id))}
-      onBatchReady={onConflictBatchReady} retryBlockedReason={retryBlockedReason}
+      onBatchReady={onConflictBatchReady} onBatchInvalidated={onConflictBatchInvalidated} retryBlockedReason={retryBlockedReason}
       openApproval={openApproval} focusResult={focusResult} />}
   </>
 }

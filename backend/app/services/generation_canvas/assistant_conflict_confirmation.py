@@ -11,7 +11,7 @@ from app.schemas.canvas_assistant_edit import (
 from app.services.approval import ApprovalError
 from app.services.generation_canvas.assistant_events import publish_events
 from app.services.generation_canvas.assistant_versioned_approval import (
-    _http_error, _keep_current, _locked_turn, confirmation_action_key, record_confirmation_submission,
+    _http_error, _keep_current, _locked_turn, _revision_slot_occupied, confirmation_action_key, record_confirmation_submission,
 )
 from app.services.generation_canvas.store import CanvasStore
 
@@ -52,6 +52,8 @@ async def resolve_conflict_choice(db, project_id, canvas_id, choice, request_id)
         return CanvasAssistantExchange.model_validate(previous)
 
     session = await db.get(CanvasAssistantSession, canvas_id, populate_existing=True)
+    if _revision_slot_occupied(session):
+        raise HTTPException(409, '确认批次正在处理，请稍后重试。')
     pending = (session.pending_request or {}).get('command') if session else None
     if pending and pending.get('request_id') == request_id:
         command = CanvasAssistantMessage.model_validate(pending)
@@ -62,7 +64,7 @@ async def resolve_conflict_choice(db, project_id, canvas_id, choice, request_id)
             context={'scope': 'canvas', 'revision': current.revision, 'draft': current.document.model_dump(mode='json')},
         )
     await db.rollback()
-    return await CanvasAssistant(db, project_id).send(canvas_id, command, confirmation_child=True)
+    return await CanvasAssistant(db, project_id).send(canvas_id, command, confirmation_child=True, resume_interrupted=True)
 
 
 async def _conflict_group_titles(db, root, choices):
@@ -100,6 +102,7 @@ async def decide_conflict_confirmation(db, project_id, canvas_id, source_id, bod
         raise _http_error(error) from error
     await db.commit()
 
+    in_progress = False
     for choice in choices:
         identity = _conflict_identity(choice)
         request_id = confirmation_action_key(source_id, body.decision_id, identity)
@@ -114,16 +117,19 @@ async def decide_conflict_confirmation(db, project_id, canvas_id, source_id, bod
             version = await resolve_conflict_choice(db, project_id, canvas_id, choice, request_id)
             if version and version.proposal:
                 version_id = version.request_id
+            elif version and version.question:
+                in_progress = True
+                await db.commit()
+                break
             elif version:
                 reason = next((issue.message for issue in version.proposal_issues or ()), '未生成可审批的新差异')
         except HTTPException as error:
             await db.rollback()
             waiting = await db.get(CanvasAssistantSession, canvas_id, populate_existing=True)
-            pending = (waiting.pending_request or {}) if waiting else {}
-            if (pending.get('command', {}).get('request_id') == request_id and waiting.pending_token
-                    and not pending.get('error_code')):
+            if choice.action != 'keep_current' and _revision_slot_occupied(waiting):
+                in_progress = True
                 await db.rollback()
-                continue
+                break
             reason = error.detail if isinstance(error.detail, str) else '暂时无法处理该组写入冲突'
 
         _, session, _ = await _locked_turn(db, project_id, canvas_id, source_id)
@@ -147,4 +153,5 @@ async def decide_conflict_confirmation(db, project_id, canvas_id, source_id, bod
 
     root = await db.get(CanvasAssistantTurn, (canvas_id, source_id), populate_existing=True)
     return CanvasAssistantProposalResult(proposal=CanvasAssistantProposal.model_validate(root.proposal),
-                                         canvas=await CanvasStore(db, project_id).read(canvas_id))
+                                         canvas=await CanvasStore(db, project_id).read(canvas_id),
+                                         confirmation_in_progress=in_progress)

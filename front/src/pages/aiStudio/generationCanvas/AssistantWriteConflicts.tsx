@@ -5,6 +5,8 @@ import { WorkbenchChatChoice, WorkbenchChatDecision } from '../../../components/
 import type { CanvasAssistantConflictConfirmationChoice, CanvasAssistantEditConflict, CanvasAssistantEditGroup, CanvasAssistantReadContext, CanvasDocument, GenerationCanvasEdge } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
 import { AssistantCardSummary } from './AssistantCardSummary'
+import { confirmationGroupBasis } from './AssistantProposal'
+import { readConfirmationDraft, reconcileConfirmationDraft, writeConfirmationDraft } from './assistantConfirmationDraft'
 
 export type ConflictBatchSelection = {
   groupIds: string[]
@@ -26,7 +28,7 @@ export type WriteConflict = {
   waiting?: { requestId: string; writing: boolean }
 }
 
-export function AssistantWriteConflicts({ document, cardTitles, storageKey, conflicts, cardOrder, onBatchReady, retryBlockedReason,
+export function AssistantWriteConflicts({ document, cardTitles, storageKey, conflicts, cardOrder, onBatchReady, onBatchInvalidated, retryBlockedReason,
   openApproval, focusResult }: {
   document: CanvasDocument
   cardTitles: Readonly<Record<string, string>>
@@ -34,19 +36,20 @@ export function AssistantWriteConflicts({ document, cardTitles, storageKey, conf
   conflicts: WriteConflict[]
   cardOrder: string[]
   onBatchReady: (selection: ConflictBatchSelection) => void
+  onBatchInvalidated?: () => void
   retryBlockedReason?: string
   openApproval: (requestId: string) => void
   focusResult: () => void
 }) {
   const uiText = useUiText()
+  const [savedDraft, setSavedDraft] = useState(() => readConfirmationDraft<CanvasAssistantConflictConfirmationChoice>(storageKey))
   const [reviewing, setReviewing] = useState(() => {
+    if (savedDraft.summary) return false
     try { return localStorage.getItem(storageKey) === '1' } catch { return false }
   })
   const [selectedId, setSelectedId] = useState<string>()
   const [detailsOpen, setDetailsOpen] = useState(false)
-  const [choices, setChoices] = useState<Record<string, CanvasAssistantConflictConfirmationChoice>>({})
-  const [reviewed, setReviewed] = useState<ReadonlySet<string>>(new Set())
-  const [feedback, setFeedback] = useState<Record<string, string>>({})
+  const presentedSummary = useRef(false)
   const container = useRef<HTMLDivElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const startButton = useRef<HTMLElement>(null)
@@ -67,9 +70,15 @@ export function AssistantWriteConflicts({ document, cardTitles, storageKey, conf
     }
   }
   const cardIds = cardOrder.filter(id => byCard.has(id))
+  const basis = Object.fromEntries(conflicts.filter(group => !group.waiting).map(group => [group.identity,
+    JSON.stringify([group.fields, confirmationGroupBasis(document, group.group)]),
+  ]))
+  const draft = reconcileConfirmationDraft(savedDraft, basis,
+    identity => cardIds.filter(id => byCard.get(id)?.some(group => group.identity === identity)))
+  const { choices, reviewed, notes: feedback } = draft
   const actionable = cardIds.filter(id => byCard.get(id)?.some(group => !group.waiting))
   const previousPosition = selectedId ? cardOrder.indexOf(selectedId) : -1
-  const unreviewed = actionable.filter(id => !reviewed.has(id))
+  const unreviewed = actionable.filter(id => !reviewed.includes(id))
   const first = unreviewed.find(id => cardOrder.indexOf(id) > previousPosition) ?? unreviewed[0] ?? actionable[0] ?? cardIds[0]
   const currentId = reviewing ? (selectedId && byCard.has(selectedId) ? selectedId : first) : undefined
   const currentGroups = currentId ? byCard.get(currentId) ?? [] : []
@@ -98,6 +107,24 @@ export function AssistantWriteConflicts({ document, cardTitles, storageKey, conf
     }
   }, [currentId, selectedId, reviewing, focusResult, showReview])
 
+  useLayoutEffect(() => {
+    if (draft !== savedDraft) {
+      setSavedDraft(draft)
+      if (savedDraft.summary) {
+        presentedSummary.current = false
+        onBatchInvalidated?.()
+        if (actionable.length) showReview(true)
+      }
+    }
+    writeConfirmationDraft(storageKey, { ...draft, basis })
+  }, [draft, savedDraft, basis, storageKey, onBatchInvalidated, actionable.length, showReview])
+
+  useLayoutEffect(() => {
+    if (draft.summary && !presentedSummary.current && actionable.length) {
+      presentBatch(choices, reviewed[reviewed.length - 1])
+    }
+  })
+
   function cardName(id: string) {
     const card = document.cards?.find(item => item.id === id)
     return document.display_titles?.['card:' + id] || (card && 'name' in card && card.name)
@@ -110,25 +137,34 @@ export function AssistantWriteConflicts({ document, cardTitles, storageKey, conf
       source_id: sourceId, group_id: groupId, decision_id: decisionId, action,
       ...(draft ? { card_id: currentId, feedback: draft } : {}),
     } }
-    setChoices(selection)
     advance(selection)
   }
 
   function advance(selection: Record<string, CanvasAssistantConflictConfirmationChoice>) {
-    if (currentGroups.some(group => !group.waiting && !selection[group.identity])) return
     if (!currentId) return
+    const next = { ...draft, choices: selection, basis, summary: false }
+    if (currentGroups.some(group => !group.waiting && !selection[group.identity])) {
+      setSavedDraft(next)
+      return
+    }
     const review = new Set([...reviewed, currentId])
-    setReviewed(review)
     const pending = actionable.filter(id => !review.has(id))
     if (pending.length) {
+      setSavedDraft({ ...next, reviewed: [...review] })
       moveFocus.current = true
       setSelectedId(pending.find(id => cardOrder.indexOf(id) > cardOrder.indexOf(currentId)) ?? pending[0])
       return
     }
-    const chosen = conflicts.filter(group => !group.waiting && selection[group.identity])
-    if (!chosen.length) return
     setSelectedId(undefined)
     setReviewing(false)
+    setSavedDraft({ ...next, reviewed: [...review], summary: true })
+    presentBatch(selection, currentId)
+  }
+
+  function presentBatch(selection: Record<string, CanvasAssistantConflictConfirmationChoice>, reopenCard?: string) {
+    const chosen = conflicts.filter(group => !group.waiting && selection[group.identity])
+    if (!chosen.length) return
+    presentedSummary.current = true
     onBatchReady({
       groupIds: chosen.map(group => group.identity),
       conflictChoices: chosen.map(group => selection[group.identity]),
@@ -140,9 +176,23 @@ export function AssistantWriteConflicts({ document, cardTitles, storageKey, conf
         return uiText('{{name}}：{{reason}}', { name: names.join('、') + ' · ' + uiText(group.group.title),
           reason: value.feedback ? label + ' · ' + value.feedback : label })
       }),
-      reopen: () => showReview(true, currentId),
-      complete: () => { setChoices({}); setReviewed(new Set()) },
+      reopen: () => {
+        presentedSummary.current = false
+        setSavedDraft(previous => ({ ...previous, summary: false }))
+        showReview(true, reopenCard)
+      },
+      complete: () => {
+        presentedSummary.current = false
+        setSavedDraft({ choices: {}, reviewed: [], basis: {}, notes: {} })
+        if (storageKey) {
+          try { localStorage.setItem(storageKey, '0') } catch { /* Keep the current view in memory. */ }
+        }
+      },
     })
+  }
+
+  function updateFeedback(key: string, text: string) {
+    setSavedDraft({ ...draft, notes: { ...feedback, [key]: text } })
   }
 
   if (!cardIds.length) return null
@@ -157,7 +207,7 @@ export function AssistantWriteConflicts({ document, cardTitles, storageKey, conf
           {currentGroups.map(conflict => {
             const { identity: key, group, fields, waiting } = conflict
             const fieldKey = JSON.stringify([key, currentId])
-            const draft = feedback[fieldKey]
+            const note = feedback[fieldKey] ?? feedback[key]
             const selection = choices[key]
             const { affected, links } = groupScope(conflict, document.edges ?? [], cardName)
             const wholeGroup = affected.size > 1 || links.size > 0
@@ -200,18 +250,18 @@ export function AssistantWriteConflicts({ document, cardTitles, storageKey, conf
                   onClick={() => choose(conflict, 'repreview')}>
                   {uiText(wholeGroup ? '重新预演整组' : '仍采用建议值')}
                 </WorkbenchButton>
-                {draft === undefined && group.edits.some(edit => edit.card_id === currentId) &&
+                {note === undefined && group.edits.some(edit => edit.card_id === currentId) &&
                   <WorkbenchButton variant="quiet" disabled={!!retryBlockedReason}
-                    onClick={() => setFeedback(current => ({ ...current, [fieldKey]: '' }))}>{uiText('输入修订意见')}</WorkbenchButton>}
+                    onClick={() => updateFeedback(fieldKey, '')}>{uiText('输入修订意见')}</WorkbenchButton>}
               </div>}
-              {!waiting && draft !== undefined && <form className="canvas-assistant-conflict-feedback" onSubmit={event => {
+              {!waiting && note !== undefined && <form className="canvas-assistant-conflict-feedback" onSubmit={event => {
                 event.preventDefault()
-                if (retryBlockedReason || !draft.trim()) return
-                choose(conflict, 'revise', draft.trim())
+                if (retryBlockedReason || !note.trim()) return
+                choose(conflict, 'revise', note.trim())
               }}>
-                <Input.TextArea autoFocus rows={2} maxLength={16000} aria-label={uiText('修订意见')} value={draft}
-                  onChange={event => setFeedback(current => ({ ...current, [fieldKey]: event.target.value }))} />
-                <WorkbenchButton htmlType="submit" variant="secondary" disabled={!!retryBlockedReason || !draft.trim()}>
+                <Input.TextArea autoFocus rows={2} maxLength={16000} aria-label={uiText('修订意见')} value={note}
+                  onChange={event => updateFeedback(fieldKey, event.target.value)} />
+                <WorkbenchButton htmlType="submit" variant="secondary" disabled={!!retryBlockedReason || !note.trim()}>
                   {uiText('记录修订意见')}
                 </WorkbenchButton>
               </form>}

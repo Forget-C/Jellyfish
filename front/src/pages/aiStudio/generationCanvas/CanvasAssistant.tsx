@@ -405,7 +405,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
           requestBody: { action: 'resolve_conflicts', decision_id: attempt.id, expected_revision: attempt.revision,
             confirmation_text: approvalBatch.lines.join('\n'), conflict_choices: approvalBatch.conflictChoices },
         })
-        accepted = !!data && await refresh()
+        accepted = !!data && await refresh() && !data.confirmation_in_progress
         if (accepted) {
           pendingConflictBatch.current = undefined
           approvalBatch.complete()
@@ -900,7 +900,9 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
             onConflictBatchReady={localDraft ? undefined : selection => {
               setApprovalBatchError(false)
               setApprovalBatch({ ...selection, sourceId: turn.request_id })
-            }}>
+            }}
+            onConflictBatchInvalidated={() => setApprovalBatch(current => current?.sourceId === turn.request_id
+              && 'conflictChoices' in current && pendingConflictBatch.current?.selection !== current ? undefined : current)}>
           {proposalActions(turn)}
           {turn.proposal?.groups?.length ? <AssistantEditGroups groups={turn.proposal.groups} audit={turn.approval_audit}
             reviewStorageKey={'jellyfish:assistant-card-review:' + canvasId + ':' + turn.request_id}
@@ -919,6 +921,8 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
               setApprovalBatchError(false)
               setApprovalBatch({ ...selection, sourceId: turn.request_id })
             }}
+            onBatchInvalidated={() => setApprovalBatch(current => current?.sourceId === turn.request_id
+              && !('conflictChoices' in current) ? undefined : current)}
             reviseField={!localDraft ? (groupId, index) => {
               setRevising(turn); setRevisingField({ group_id: groupId, change_index: index })
               pending.current = undefined; setSendError(undefined)
