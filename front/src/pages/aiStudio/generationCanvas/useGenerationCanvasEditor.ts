@@ -13,7 +13,7 @@ export const canvasRecoveryKey = (projectId: string, canvasId: string | null) =>
 
 export type StoryboardScope = { chapterId: string; sequenceId: string; taskId: string }
 type SceneChange = StoryboardScope & ({ action: 'apply'; choices: StoryboardApplication } | { action: 'undo' | 'redo' })
-export type PendingSave = CanvasSave & { scene?: SceneChange; assistantProposalId?: string; assistantDecisionId?: string; assistantGroupIds?: string[]; assistantAutomatic?: boolean; assistantApproveLayout?: boolean; startAssistant?: boolean; draftAssistant?: CanvasDraftSave['assistant']; draftAssistantApproval?: CanvasDraftSave['assistant_approval'] }
+export type PendingSave = CanvasSave & { scene?: SceneChange; assistantProposalId?: string; assistantDecisionId?: string; assistantGroupIds?: string[]; assistantAutomatic?: boolean; assistantApproveLayout?: boolean; assistantReviewCard?: string; startAssistant?: boolean; draftAssistant?: CanvasDraftSave['assistant']; draftAssistantApproval?: CanvasDraftSave['assistant_approval'] }
 type StoryboardApplicationReceipt = { taskId: string; before: CanvasDocument }
 export type StoryboardReviewPreparation = { revision: number; appliedTaskId?: string }
 export type CanvasSettingsChanges = Partial<Pick<CanvasDocument, 'name' | 'cover_file_id'>>
@@ -215,11 +215,14 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
       const { data } = await Canvases.canvasAssistantDecideProposal({
         projectId, canvasId: canvas.id, sourceId: command.assistantProposalId,
         requestBody: { action: 'approve', decision_id: command.assistantDecisionId, expected_revision: command.expected_revision, group_ids: command.assistantGroupIds,
-          approval_mode: command.assistantAutomatic ? 'automatic' : 'manual', approve_layout: command.assistantApproveLayout },
+          approval_mode: command.assistantAutomatic ? 'automatic' : 'manual', approve_layout: command.assistantApproveLayout, review_card_id: command.assistantReviewCard },
       })
       const manualReview = data?.automatic_review?.status === 'manual_required' ||
         data?.automatic_review?.status === 'unavailable'
-      if (!data?.canvas || (data.receipt ? data.receipt.canvas_id !== canvas.id : !data.conflicts?.length && !manualReview)) {
+      const reviewedCard = !!command.assistantReviewCard && data?.proposal.groups?.some(group =>
+        group.reviewed_cards?.includes(command.assistantReviewCard!))
+      if (!data?.canvas || (data.receipt ? data.receipt.canvas_id !== canvas.id
+        : !data.conflicts?.length && !manualReview && !reviewedCard)) {
         throw new Error('invalid assistant edit receipt')
       }
       return { ...data.canvas, assistantReceiptRevision: data.receipt?.revision,
@@ -504,14 +507,16 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
     commitTransformedDocument(revision, `visual-continuity:${requestId}`, transform)
   const commitAssistantLayoutGroup = (revision: number, group: NonNullable<CanvasDocument['groups']>[number]) =>
     commitTransformedDocument(revision, `assistant-layout:${group.id}`, before => ({ ...before, groups: [...(before.groups || []), group] }))
-  const commitAssistantProposal = async (sourceId: string, groupIds?: string[], automatic?: boolean, approveLayout?: boolean) => {
+  const commitAssistantProposal = async (sourceId: string, groupIds?: string[], automatic?: boolean, approveLayout?: boolean, reviewCard?: string) => {
     const s = state.current
     if (s.pending?.assistantProposalId === sourceId) {
-      return same(s.pending.assistantGroupIds, groupIds) && !!s.pending.assistantApproveLayout === !!approveLayout ? save() : false
+      return same(s.pending.assistantGroupIds, groupIds) && !!s.pending.assistantApproveLayout === !!approveLayout
+        && s.pending.assistantReviewCard === reviewCard ? save() : false
     }
     if (s.pending?.draftAssistantApproval?.source_id === sourceId) {
       return same(s.pending.draftAssistantApproval?.group_ids, groupIds) ? save() : false
     }
+    if (reviewCard && s.current?.revision === -1 && !await save(true, true)) return false
     const before = await prepareCommittedEdit()
     if (!before || s !== state.current || !s.document || !ownership.canEdit() || s.pending || s.recovery ||
       s.conflict || s.scope !== key || inFlight.current || !same(s.document, before.document)) return false
@@ -521,7 +526,8 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
       s.pending = { request_id: crypto.randomUUID(), expected_revision: -1, document: s.document,
         draftAssistant: draftAssistantSnapshot(before.id), draftAssistantApproval: { source_id: sourceId, group_ids: groupIds } }
     } else s.pending = { request_id: crypto.randomUUID(), expected_revision: before.revision, document: s.document,
-      assistantProposalId: sourceId, assistantDecisionId: crypto.randomUUID(), assistantGroupIds: groupIds, assistantAutomatic: automatic, assistantApproveLayout: approveLayout }
+      assistantProposalId: sourceId, assistantDecisionId: crypto.randomUUID(), assistantGroupIds: groupIds, assistantAutomatic: automatic,
+      assistantApproveLayout: approveLayout, assistantReviewCard: reviewCard }
     setInitialApplying(true); persist()
     return save()
   }

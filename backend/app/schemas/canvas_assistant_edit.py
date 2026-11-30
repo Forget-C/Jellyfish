@@ -61,6 +61,20 @@ class CanvasAssistantEditGroup(BaseModel):
     title: str
     edits: list[CanvasAssistantChange]
     state: ProposalState = 'pending'
+    reviewed_cards: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
+
+    @property
+    def review_cards(self) -> list[str]:
+        """Review modified cards and synthetic new cards. A pure connection uses its destination."""
+        cards = []
+        for edit in self.edits:
+            if isinstance(edit.target, ConnectCards):
+                continue
+            cards.append(edit.card_id)
+            added = getattr(edit.target, 'reference_card_id', None) or getattr(edit.target, 'copy_card_id', None)
+            if added:
+                cards.append(added)
+        return list(dict.fromkeys(cards or [edit.card_id for edit in self.edits]))
 
 
 class CanvasAssistantProposal(CanvasAssistantChange):
@@ -80,6 +94,7 @@ class CanvasAssistantProposalDecision(BaseModel):
     group_ids: list[str] | None = Field(None, min_length=1, max_length=8)
     approval_mode: Literal['manual', 'automatic'] = 'manual'
     approve_layout: bool = False
+    review_card_id: str | None = Field(None, min_length=1, max_length=200)
 
 
 class CanvasAssistantEditConflict(BaseModel):

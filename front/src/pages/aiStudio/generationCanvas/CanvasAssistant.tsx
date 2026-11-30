@@ -75,7 +75,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
   saveForAssistant: () => Promise<number | undefined>
   draftPromoting?: boolean
   selectedCards: string[]
-  approve: (sourceId: string, groupIds?: string[], automatic?: boolean, approveLayout?: boolean) => Promise<boolean>
+  approve: (sourceId: string, groupIds?: string[], automatic?: boolean, approveLayout?: boolean, reviewCard?: string) => Promise<boolean>
   approvalDisabled: boolean
   applyLayout: (sourceId: string, proposal: CanvasAssistantLayout, claim: () => Promise<void>) => Promise<AssistantLayoutOutcome>
   openRun: (runId: string) => void
@@ -340,8 +340,8 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
     return true
   }
 
-  const approveProposal = async (sourceId: string, groups?: string[], includeLayout?: boolean) => {
-    const accepted = await approve(sourceId, groups, false, includeLayout)
+  const approveProposal = async (sourceId: string, groups?: string[], includeLayout?: boolean, reviewCard?: string) => {
+    const accepted = await approve(sourceId, groups, false, includeLayout, reviewCard)
     const refreshed = await refreshDecision(sourceId, accepted)
     if (accepted && !refreshed) setConfirmationHint(uiText('已收到审批结果，正在重新读取对话。'))
     return accepted
@@ -780,8 +780,8 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
               setRevising(turn); setRevisingField(undefined); pending.current = undefined; setSendError(undefined)
               composer.current?.querySelector('textarea')?.focus()
             }}
-            decide={async (action, groupIds) => {
-              if (action === 'approve') return approveProposal(turn.request_id, groupIds)
+            decide={async (action, groupIds, reviewCard) => {
+              if (action === 'approve') return approveProposal(turn.request_id, groupIds, undefined, reviewCard)
               return await rejectProposal(turn.request_id, groupIds) && await refreshDecision(turn.request_id)
             }} /> : turn.proposal && <AssistantProposal proposal={turn.proposal} undone={assistantUndone.includes(turn.request_id + ':')} current={() => readDraft().draft} editDisabled={approvalDisabled || sending && !activeRequestId}
             revise={() => {

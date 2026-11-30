@@ -311,7 +311,25 @@ async def test_batch_proposal_edits_creates_and_connects_atomically(canvas_clien
                for item in creation if item['type'] == 'turn.accepted')
     assert creation[-1]['detail']['proposal']['state'] == 'pending'
 
-    approved = await approve_structure(canvas_client, url, canvas, proposal)
+    group = proposal['groups'][0]
+    def review_command(card_id, decision_id):
+        return {'action': 'approve', 'expected_revision': canvas['revision'], 'group_ids': [group['id']],
+                'review_card_id': card_id, 'decision_id': decision_id}
+    proposal_url = f"{url}/assistant/proposals/{exchange['request_id']}"
+    invalid = await canvas_client.post(proposal_url, json=review_command('outside-group', 'invalid-review'))
+    assert invalid.status_code == 422
+    for index, card_id in enumerate(['notes', new_card_id, changes[3]['card_id']]):
+        response = await canvas_client.post(proposal_url, json=review_command(card_id, f'review-{index}'))
+        assert response.status_code == 200, response.text
+        if index < 2:
+            assert response.json()['data']['receipt'] is None
+            assert (await canvas_client.get(url)).json()['data']['document'] == canvas['document']
+            history = (await read_canvas_chat_snapshot(canvas_client, url)).json()['data']['history']
+            assert history['turns'][-1]['proposal']['groups'][0]['reviewed_cards'] == ['notes', new_card_id][:index + 1]
+    replay = await canvas_client.post(proposal_url, json=review_command('notes', 'review-0'))
+    assert replay.status_code == 200
+    assert replay.json()['data']['receipt'] is None
+    approved = response
     assert approved.status_code == 200, approved.text
     events = await read_canvas_events(canvas_client, url, after=snapshot['cursor'])
     assert [item['type'] for item in events if item['type'] in ('turn.completed', 'proposal.created', 'approval.decided', 'execution.blocked', 'execution.succeeded')] == [
@@ -336,7 +354,7 @@ async def test_batch_proposal_edits_creates_and_connects_atomically(canvas_clien
         assert next(card for card in actual['document']['cards'] if card['id'] == changes[3]['card_id'])['name'] == '主角'
         edge, = actual['document']['edges']
         assert edge['source_card'] == new_card_id and edge['target_card'] == 'target'
-        replay = await approve_structure(canvas_client, url, canvas, proposal)
+        replay = await canvas_client.post(proposal_url, json=review_command(changes[3]['card_id'], 'review-2'))
         assert replay.status_code == 200 and replay.json()['data']['receipt'] == result['receipt']
         assert (await canvas_client.get(url)).json()['data'] == actual
 

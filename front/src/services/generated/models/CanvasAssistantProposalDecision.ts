@@ -12,4 +12,5 @@ export type CanvasAssistantProposalDecision = {
     group_ids?: (Array<string> | null);
     approval_mode?: 'manual' | 'automatic';
     approve_layout?: boolean;
+    review_card_id?: (string | null);
 };

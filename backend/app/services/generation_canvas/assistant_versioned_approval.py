@@ -193,6 +193,39 @@ async def _automatic_decisions(db, sessions, project_id, turn, request, groups):
     raise HTTPException(409, 'Automatic approval requires an explicit user request for this change')
 
 
+def _review_card(turn, request, groups, body):
+    """Record one visible card review and return only the newly completed groups."""
+    state = turn.proposal_receipt or {}
+    reviews = state.get('_card_review_decisions', {})
+    requested = list(groups)
+    prior = reviews.get(body.decision_id)
+    if prior:
+        if prior['card_id'] != body.review_card_id or prior['groups'] != requested:
+            raise ApprovalError('idempotency_conflict', '逐卡核对的原决定范围已变化')
+        return tuple(prior['completed']), False
+    proposal = CanvasAssistantProposal.model_validate(turn.proposal)
+    selected = [group for group in proposal.groups or [] if group.id in groups]
+    if len(selected) != len(groups) or any(body.review_card_id not in group.review_cards for group in selected):
+        raise ApprovalError('invalid_groups', '请选择改动组内待核对的卡片')
+    if not request.active or any(request.group_states[group.id] != 'pending' for group in selected):
+        raise expired_approval()
+    completed = []
+    changed = False
+    for group in selected:
+        if body.review_card_id in group.reviewed_cards:
+            continue
+        changed = True
+        group.reviewed_cards.append(body.review_card_id)
+        if set(group.review_cards).issubset(group.reviewed_cards):
+            completed.append(group.id)
+    if changed:
+        turn.proposal = proposal.model_dump(mode='json')
+        turn.proposal_receipt = {**state, '_card_review_decisions': {
+            **reviews, body.decision_id: {'card_id': body.review_card_id, 'groups': requested, 'completed': completed},
+        }}
+    return tuple(completed), changed
+
+
 async def decide_canvas_assistant_proposal(
     db: AsyncSession, project_id: str | None, canvas_id: str, source_id: str, body: CanvasAssistantProposalDecision,
 ) -> CanvasAssistantProposalResult:
@@ -214,13 +247,22 @@ async def decide_canvas_assistant_proposal(
         raise HTTPException(422, '布局必须通过具有重试标识的人工批准')
     automatic = body.approval_mode == 'automatic'
     review = None
+    choices = []
     try:
+        if body.review_card_id:
+            if body.action != 'approve' or automatic or body.approve_layout or not body.decision_id:
+                raise HTTPException(422, '逐卡核对需要具有重试标识的人工批准')
+            original_groups = groups
+            groups, changed = _review_card(turn, request, groups, body)
+            if changed:
+                publish_events(db, session, CanvasAssistantExchange.model_validate(turn), 'proposal.reviewed',
+                               subject='edit', group_ids=list(original_groups))
         if automatic:
             if body.action != 'approve' or body.approve_layout:
                 raise HTTPException(422, '自动审批仅能批准已明确授权的改动')
             choices, review = await _automatic_decisions(db, sessions, project_id, turn, request, groups)
             _, session, turn = await _locked_turn(db, project_id, canvas_id, source_id)
-        else:
+        elif groups:
             choice = DecideCanvasApproval(request_id=request.id, version=request.version, group_ids=groups, action=body.action)
             key = body.decision_id or CanvasStore.command_digest({'source': source_id, 'decision': choice.model_dump(mode='json')})
             state = turn.proposal_receipt or {}
