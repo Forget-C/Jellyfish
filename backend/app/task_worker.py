@@ -14,7 +14,7 @@ from uuid import uuid4
 import httpx
 from fastapi import HTTPException
 from langchain_core.callbacks import BaseCallbackHandler
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from langchain_core.language_models.chat_models import BaseChatModel
 from openai import APIStatusError, APITimeoutError
 from sqlalchemy import func, or_, select
@@ -826,7 +826,7 @@ class TaskWorker:
         checkpoint = await self._write_storyboard_prompts(task, llm, stopped, checkpoint, prior_prompts)
         return checkpoint, await self._review_storyboard_checkpoint(task, llm, stopped, checkpoint)
 
-    def _frozen_text_model(self, task: Task) -> BaseChatModel:
+    def _frozen_text_model(self, task: Task, *, streaming: bool | None = None) -> BaseChatModel:
         """Use only the provider and model configuration captured at admission."""
         from app.core.contracts.generation import FrozenGenerationConfig
         from app.services.generation_canvas.check_models import check_model_parameters
@@ -837,6 +837,8 @@ class TaskWorker:
             params = dict(frozen.model_params)
             if not params.get('use_responses_api'):
                 params['extra_body'] = {**params.get('extra_body', {}), 'enable_thinking': False}
+        if streaming is not None:
+            params.update(streaming=streaming, disable_streaming=not streaming)
         params.update(model=frozen.model_name, api_key=frozen.api_key, base_url=frozen.base_url,
                       max_retries=0, timeout=self.limits.request_seconds, http_async_client=self.client)
         capability = describe_operation(frozen.provider_key, frozen.model_name, ModelCapabilityProfile.model_validate(
@@ -971,11 +973,27 @@ class TaskWorker:
         return parse_product_video(observation, reply.content, sequence)
 
     async def _canvas_text(self, task: Task) -> None:
-        """Use the admitted private config and persist chunks in short transactions."""
-        llm = self._frozen_text_model(task)
+        """Deliver an incremental stream or publish one full result from the admitted mode."""
+        response_mode = task.input_snapshot['execution_config'].get('text_response_mode')
+        streaming = response_mode == 'streaming' if response_mode else None
+        llm = self._frozen_text_model(task, streaming=streaming)
         roles = {'system': SystemMessage, 'user': HumanMessage, 'assistant': AIMessage}
         messages = [roles[item['role']](content=item['content']) for item in sorted(
             task.input_snapshot['operation_input']['messages'], key=lambda item: item['sequence'])]
+        if streaming is not False:
+            text = await self._stream_canvas_text(task.id, llm, messages)
+            if text is None:
+                return
+        else:
+            text = (await llm.ainvoke(messages)).text
+        if not text.strip():
+            raise ProviderDataError('text_result_empty')
+        async with self.sessions() as db:
+            await TaskService(db).finish(task.id, result={'text': text, 'model_id': task.input_snapshot['model_id']})
+            await db.commit()
+
+    async def _stream_canvas_text(self, task_id: str, llm: BaseChatModel, messages: list[BaseMessage]) -> str | None:
+        """Publish chunks in short transactions. A cancelled task stops delivery."""
         text = ''
         async for chunk in llm.astream(messages):
             content = chunk.content
@@ -984,16 +1002,12 @@ class TaskWorker:
             if not isinstance(content, str) or not content:
                 continue
             async with self.sessions() as db:
-                active = await TaskService(db).append_canvas_text(task.id, content)
+                active = await TaskService(db).append_canvas_text(task_id, content)
                 await db.commit()
             if not active:
-                return
+                return None
             text += content
-        if not text.strip():
-            raise ProviderDataError('text_result_empty')
-        async with self.sessions() as db:
-            await TaskService(db).finish(task.id, result={'text': text, 'model_id': task.input_snapshot['model_id']})
-            await db.commit()
+        return text
 
     async def _run_script(self, task: Task, llm, args: dict, stopped: Event, *, execute=None):
         """等待超时不代表线程退出；线程实际结束前继续占用文本名额。"""
