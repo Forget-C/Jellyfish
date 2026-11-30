@@ -12,7 +12,7 @@ from app.core.contracts.directing.scene_canvas import SceneCanvasCreate
 from app.core.contracts.directing.scene_objects import SceneObjectsRead
 from app.core.contracts.directing.scene_storyboard import (SceneStoryboard, StoryboardApplication, StoryboardBasis,
     StoryboardBasisObject, StoryboardCandidate, StoryboardCheckRequest, StoryboardConflictChoice, StoryboardContinuityDiff,
-    StoryboardDiff, StoryboardDiffCard, StoryboardProductionRequest, StoryboardReextractRequest, StoryboardRepairResult, StoryboardRequest,
+    StoryboardDiff, StoryboardDiffCard, StoryboardFrozenBasis, StoryboardProductionRequest, StoryboardReextractRequest, StoryboardRepairResult, StoryboardRequest,
     StoryboardRestore, StoryboardReviewReport,
     StoryboardRetry, StoryboardRetryBasis, StoryboardTaskRead, StoryboardTaskSummary)
 from app.core.contracts.task import TERMINAL_TASK_STATUSES, TaskStatus
@@ -971,6 +971,10 @@ class SceneStoryboardService(SceneObjectService):
                 pending = bool(candidate and (task.result.get('check_patches') or task.result.get('review_state') == 'conflict'))
             elif summary['review_state'] is None:
                 summary['review_state'] = review_state(task.status, 'pending')
+        if interactive:
+            args = task.input_snapshot['run_args']
+            summary['frozen_basis'] = StoryboardFrozenBasis(source_text=args['script_text'],
+                shooting_notes=args.get('shooting_notes', []), objects=args['objects'])
         return StoryboardTaskRead(**summary, candidate=candidate, pending_application=pending, interactive=interactive,
             structure_issues=((task.result or {}).get('storyboard_structure') or (task.result or {}).get('structure_history') or {}).get('issues', []),
             repair_details=(task.result or {}).get('repair_details'),

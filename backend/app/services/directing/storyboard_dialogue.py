@@ -52,7 +52,8 @@ def storyboard_snapshot(task):
     events = state.get('events', [])
     pending = state.get('pending') if task.stage == AWAITING_STORYBOARD_ANSWER else None
     calls = {event['payload']['id']: event['payload'] for event in events if event['type'].startswith('tool.')}
-    messages = [event['payload'] for event in events if event['type'] == 'storyboard.message']
+    answers = state.get('answers', {})
+    messages = [_answered_message(event['payload'], answers) for event in events if event['type'] == 'storyboard.message']
     if not state and task.status in TERMINAL_TASK_STATUSES:
         # Tasks completed before dialogue storage still have their original domain result.
         result = task.result or {}
@@ -65,10 +66,24 @@ def storyboard_snapshot(task):
     return len(events), StoryboardHistory(pending_question=pending, tool_calls=list(calls.values()), messages=messages)
 
 
+def _answered_message(payload, answers):
+    if payload['role'] == 'user' and (answer := answers.get(payload.get('question_id'))):
+        return {**payload, 'answered_question': answer['question']}
+    return payload
+
+
 async def storyboard_event_page(db, task_id, after):
     """Read persisted public events without exposing task checkpoint fields."""
     task = await storyboard_session(db, task_id)
-    events = (task.storyboard_interaction or {}).get('events', [])
-    return [InteractionEvent(session_id=task_id, turn_id=task_id, cursor=cursor, type=event['type'],
-                             payload=ChatToolCall.model_validate(event['payload']) if event['type'].startswith('tool.') else event['payload'])
-            for cursor, event in enumerate(events[after:after + 100], start=after + 1)]
+    state = task.storyboard_interaction or {}
+    events = state.get('events', [])
+    answers = state.get('answers', {})
+    page = []
+    for cursor, event in enumerate(events[after:after + 100], start=after + 1):
+        kind, payload = event['type'], event['payload']
+        if kind.startswith('tool.'):
+            payload = ChatToolCall.model_validate(payload)
+        elif kind == 'storyboard.message':
+            payload = _answered_message(payload, answers)
+        page.append(InteractionEvent(session_id=task_id, turn_id=task_id, cursor=cursor, type=kind, payload=payload))
+    return page

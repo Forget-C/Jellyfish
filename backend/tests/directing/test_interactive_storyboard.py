@@ -70,6 +70,7 @@ async def test_interactive_storyboard_protects_first_save_with_legacy_agent_disa
         command = {'request_id': 'interactive-start', 'name': '店内分镜', 'text_model_id': 'storyboard-model',
                    'pending_modality': 'video', 'basis_token': basis['token'], 'interactive': True}
         accepted = await data(await client.post(tasks, json=command))
+        assert accepted['frozen_basis']['source_text'] == '兄弟在店中交谈'
         replay = await data(await client.post(tasks, json=command))
         assert (replay['task_id'], replay['canvas_id']) == (accepted['task_id'], accepted['canvas_id'])
         canvas_path = canvas_url('/api/v1/studio/generation-canvases/p1/') + accepted['canvas_id']
@@ -86,6 +87,7 @@ async def test_interactive_storyboard_protects_first_save_with_legacy_agent_disa
             worker.text_pool.shutdown(wait=False)
 
         task = await data(await client.get(tasks + '/' + accepted['task_id']))
+        assert task['frozen_basis'] == accepted['frozen_basis']
         assert task['status'] == 'succeeded', task
         [summary] = (await data(await client.get(scenes + '/canvases')))['canvases']
         canvas = await data(await client.get(canvas_path))
@@ -329,6 +331,8 @@ async def test_interactive_storyboard_answers_resume_the_same_draft(tmp_path, mo
         assert history.get('pending_question') is None
         assert [message['role'] for message in history['messages']] == (
             ['assistant'] if action in ('auto', 'structure') else ['user', 'assistant'])
+        if action not in ('auto', 'structure'):
+            assert history['messages'][0]['answered_question'] == question
         assert all(call['duration_ms'] >= 0 for call in history['tool_calls'] if call['state'] == 'completed')
         event_stream = await client.get(chat + '/events?follow=false')
         assert event_stream.is_success and 'event: storyboard.message' in event_stream.text

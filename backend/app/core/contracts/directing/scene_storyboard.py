@@ -39,17 +39,22 @@ class StoryboardBasisObject(Contract):
     reference_state: Literal['ready', 'unassociated', 'missing', 'unavailable'] | None = None
 
 
-class StoryboardBasis(Contract):
+class StoryboardFrozenBasis(Contract):
+    """原任务采用的场次摘录、拍摄解释和对象身份。"""
+
+    source_text: str
+    shooting_notes: list[dict] = Field(default_factory=list)
+    objects: list[StoryboardBasisObject]
+
+
+class StoryboardBasis(StoryboardFrozenBasis):
     """提交时以同一来源、准备修订及参考身份重新核对。"""
 
     token: str
-    source_text: str
-    shooting_notes: list[dict] = Field(default_factory=list)
     source_changed: bool
     preparation_revision: int
     preparation_stale: bool
     object_task_active: bool
-    objects: list[StoryboardBasisObject]
 
 
 class StoryboardScope(Contract):
@@ -309,6 +314,7 @@ class StoryboardTaskRead(StoryboardTaskSummary):
     """真实任务状态及可核对的保留草案或审查候选。"""
 
     interactive: bool = Field(default=False, exclude_if=lambda value: not value)
+    frozen_basis: StoryboardFrozenBasis | None = Field(default=None, exclude_if=lambda value: value is None)
     structure_issues: list[str] = Field(default_factory=list)
     repair_details: StoryboardRepairDetails | None = None
     pending_application: bool = False

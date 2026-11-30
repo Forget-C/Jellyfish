@@ -15,6 +15,7 @@ import { WorkbenchCanvasRename } from './WorkbenchCanvasRename'
 import { useWorkspaceDraftStatus } from './WorkspaceDrafts'
 import './workbench-canvas-cards.css'
 import { canOpenStoryboardCanvas } from './storyboardCanvasAccess'
+import { storyboardTaskStage } from './storyboardTaskStage'
 import { managementBrowseKey, readManagementBrowse, saveManagementBrowse } from './managementBrowse'
 import { WorkbenchStoryboardReview } from './WorkbenchStoryboardReview'
 import { CardListPagination } from '../../../components/layout/CardListPagination'
@@ -29,16 +30,12 @@ function activeTask(task?: StoryboardTaskSummary | null) {
 
 function taskLabel(task: StoryboardTaskSummary) {
   if (task.status === 'queued') return uiText("分镜排队中")
-  if (task.stage === 'awaiting_storyboard_answer') return uiText("待你确认")
-  if (task.stage === 'replanning_storyboard') return uiText("正在按确认结果重新规划分镜")
-  if (task.stage === 'writing_video_prompts') return uiText("正在编写视频提示词")
-  if (task.stage === 'reviewing_storyboard') return uiText("正在审查分镜连续性")
-  if (task.stage === 'repairing_storyboard') return uiText("正在定向修正分镜")
-  if (task.stage === 'rechecking_storyboard') return uiText("正在复核分镜连续性")
+  const stage = storyboardTaskStage(task.stage)
+  if (stage) return stage
   if (task.review_state === 'incomplete') return uiText("分镜审查未完成，草案已保留")
   if (task.review_state === 'conflict') return uiText("分镜存在设计冲突")
   if (task.review_state === 'warning') return uiText("部分连续性依据不足")
-  if (task.status === 'running') return task.stage === 'assembling_storyboard' ? uiText("正在校验并组装画布") : uiText("正在提取分镜")
+  if (task.status === 'running') return uiText("正在提取分镜")
   if (task.status === 'failed') return uiText("分镜失败")
   if (task.status === 'cancelled') return uiText("分镜已取消")
   return uiText("分镜生成成功")

@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { StoryboardQuestion } from './StoryboardQuestion';
 /**
  * One committed result or creator decision displayed in a chat bubble.
  */
@@ -10,4 +11,5 @@ export type StoryboardDialogueMessage = {
     role: 'user' | 'assistant';
     text: string;
     question_id?: (string | null);
+    answered_question?: (StoryboardQuestion | null);
 };

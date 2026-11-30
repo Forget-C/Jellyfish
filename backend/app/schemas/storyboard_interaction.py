@@ -43,6 +43,7 @@ class StoryboardDialogueMessage(BaseModel):
     role: Literal['user', 'assistant']
     text: str
     question_id: str | None = None
+    answered_question: StoryboardQuestion | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class StoryboardHistory(BaseModel):

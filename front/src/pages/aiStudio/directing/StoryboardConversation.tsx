@@ -8,12 +8,13 @@ import { apiErrorMessage } from '../../../services/apiErrorMessage'
 import { bindChatSession, updateChatToolCalls } from '../../../services/chatSession'
 import { observeChatSession } from '../../../services/chatSessionObservation'
 import { observeChatRequest } from '../../../services/chatTurnLifecycle'
-import type { StoryboardAnswer, StoryboardDialogueMessage, StoryboardHistory } from '../../../services/generated'
+import type { StoryboardAnswer, StoryboardDialogueMessage, StoryboardHistory, StoryboardQuestion } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
 
-export function StoryboardConversation({ taskId, active, applied, onEnter, resultDetails }: {
+export function StoryboardConversation({ taskId, active, progress, applied, onEnter, resultDetails }: {
   taskId: string
   active: boolean
+  progress?: string
   applied: boolean
   onEnter: () => void
   resultDetails?: ReactNode
@@ -97,27 +98,34 @@ export function StoryboardConversation({ taskId, active, applied, onEnter, resul
   const running = active && !messages.some(message => message.role === 'assistant')
   const calls = history?.tool_calls ?? []
   const callDetails = calls.length ? <WorkbenchChatToolCalls calls={calls} /> : undefined
+  const questionContext = (detail: StoryboardQuestion) => <>
+    <div><strong>{uiText('影响范围')}</strong><div>{detail.impact}</div></div>
+    <div><strong>{uiText('建议处理方式')}</strong><div>{detail.suggestion}</div></div>
+  </>
   return <>
     {connectionError && <Alert showIcon type="warning" message={uiText('正在重新连接分镜助手。')} />}
-    {messages.length > 0 && <WorkbenchConversation items={messages.map((message, index) => ({
-      key: message.id,
-      role: message.role === 'user' ? 'user' : 'ai',
-      placement: message.role === 'user' ? 'end' : 'start',
-      content: applied && message.role === 'assistant' && index === messages.length - 1 ? <Space direction="vertical">
-        <span>{uiText(message.text)}</span>
-        {resultDetails}
-        <Button type="primary" onClick={onEnter}>{uiText('进入画布')}</Button>
-      </Space> : uiText(message.text),
-    }))} />}
+    {messages.length > 0 && <WorkbenchConversation items={messages.map((message, index) => {
+      const isUser = message.role === 'user'
+      let content: ReactNode = uiText(message.text)
+      if (isUser && message.answered_question) {
+        content = <><div>{content}</div><details><summary>{uiText('查看已处理问题')}</summary>
+          {questionContext(message.answered_question)}
+        </details></>
+      } else if (applied && !isUser && index === messages.length - 1) {
+        content = <Space direction="vertical"><span>{content}</span>{resultDetails}
+          <Button type="primary" onClick={onEnter}>{uiText('进入画布')}</Button>
+        </Space>
+      }
+      return { key: message.id, role: isUser ? 'user' : 'ai', placement: isUser ? 'end' : 'start', content }
+    })} />}
     {(question || !running) && callDetails && <WorkbenchChatReplyFooter details={callDetails} />}
     {question ? <WorkbenchChatDecision title={question.question} ariaLabel={uiText('待确认的分镜问题')}
       headingRef={heading} actions={<WorkbenchConfirmationActions note={note} disabled={false} busy={busy} onNote={setNote}
         onChoose={action => void answer(action === 'approve' ? 'agree' : 'reject')}
         onFeedback={() => void answer('opinion', note?.trim())} />}>
-      <div><strong>{uiText('影响范围')}</strong><div>{question.impact}</div></div>
-      <div><strong>{uiText('建议处理方式')}</strong><div>{question.suggestion}</div></div>
+      {questionContext(question)}
       {answerError && <Alert showIcon type="error" message={answerError} />}
     </WorkbenchChatDecision> : running &&
-      <WorkbenchChatStatus title={uiText('分镜正在生成，关闭助手后会继续。')}>{callDetails}</WorkbenchChatStatus>}
+      <WorkbenchChatStatus title={progress ?? uiText('分镜正在生成，关闭助手后会继续。')}>{callDetails}</WorkbenchChatStatus>}
   </>
 }

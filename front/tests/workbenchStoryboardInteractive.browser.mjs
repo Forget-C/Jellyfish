@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import { writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -47,6 +48,8 @@ try {
   })
   const sceneApi = chapterApi + '/sequences/' + sequence.id
   const control = body => request(api + '/test/runtime-controls', 'POST', body)
+  const storyboard = id => `${sceneApi}/storyboards/${id}`
+  const canvas = id => `${studio}/generation-canvases/${id}?project_id=${project}`
   await data(sceneApi + '/objects/extractions', 'POST', { request_id: 'prepare-cards' })
   let prepared
   for (let attempt = 0; attempt < 80; attempt++) {
@@ -102,20 +105,54 @@ try {
   await assistant.waitFor()
   const applications = []
   page.on('request', request => { if (request.method() === 'POST' && request.url().endsWith('/apply')) applications.push(request.url()) })
+  const enterSavedCanvas = async (accepted, before, screenshot, expectedViewpoint) => {
+    assert.deepEqual(applications, [], 'the workbench did not apply the draft from the browser')
+    assert.equal(new URL(page.url()).searchParams.get('canvas'), null)
+    const persisted = await data(canvas(accepted.canvas_id))
+    assert.equal(persisted.revision, before.revision + 1)
+    assert.equal(persisted.document.storyboard.task_id, accepted.task_id)
+    assert.equal(persisted.document.cards.filter(card => card.type === 'direction.shot').length, 2)
+    if (expectedViewpoint) {
+      const camera = persisted.document.cards.find(card => card.type === 'direction.camera')
+      assert.equal(camera.fields.viewpoint.text, expectedViewpoint)
+    }
+    const finished = await data(storyboard(accepted.task_id))
+    assert.equal(finished.status, 'succeeded')
+    assert.equal(finished.review_state, 'passed')
+    assert.equal(finished.pending_application, false)
+    assert.equal(finished.candidate, null)
+    const { result } = await data(`${api}/api/v1/film/tasks/${accepted.task_id}/result`)
+    assert.ok(result.skills.some(skill => skill.id === 'storyboard-creation' && skill.version))
+    await assistant.getByRole('button', { name: '进入画布', exact: true }).click()
+    await page.waitForURL(url => url.searchParams.get('canvas') === accepted.canvas_id)
+    const video = persisted.document.cards.find(card => card.type === 'model.video')
+    await page.locator(`[data-card-id="${video.id}"]`).waitFor()
+    await page.screenshot({ path: join(output, screenshot), animations: 'disabled' })
+    assert.deepEqual(applications, [])
+    // The previous read already proved persistence; applying at the old revision only replays its receipt.
+    const receipt = await data(storyboard(accepted.task_id) + '/apply', 'POST', {
+      expected_revision: before.revision, overwrite_card_ids: [],
+    })
+    assert.equal(receipt.revision, persisted.revision)
+    assert.deepEqual(receipt.document, persisted.document)
+    return { taskId: accepted.task_id, canvasId: accepted.canvas_id, savedRevision: receipt.revision,
+      opened: true, skills: result.skills.map(({ id, version }) => ({ id, version })) }
+  }
+  await assistant.getByRole('status').getByText('正在审查分镜连续性', { exact: true }).waitFor({ timeout: 5000 })
+  assert.equal((await data(storyboard(interactive.task_id))).stage, 'reviewing_storyboard')
+  assert.equal(await assistant.getByRole('button', { name: '进入画布', exact: true }).count(), 0)
+  const normalBefore = await data(canvas(interactive.canvas_id))
+  assert.ok(!normalBefore.document.storyboard, 'the reviewed design is still a draft')
   await control({ storyboard_review_release: 100 })
   await assistant.getByText('分镜已通过审查并保存。', { exact: true }).waitFor()
   await page.screenshot({ path: join(output, 'interactive-storyboard-saved.png'), animations: 'disabled' })
-  assert.equal(new URL(page.url()).searchParams.get('canvas'), null)
-  await assistant.getByRole('button', { name: '进入画布', exact: true }).click()
-  await page.waitForURL(url => url.searchParams.get('canvas') === interactive.canvas_id)
-  const saved = await data(`${studio}/generation-canvases/${interactive.canvas_id}?project_id=${project}`)
-  assert.equal(saved.document.storyboard.task_id, interactive.task_id)
-  assert.equal(saved.document.cards.filter(card => card.type === 'direction.shot').length, 2)
-  const video = saved.document.cards.find(card => card.type === 'model.video')
-  await page.locator(`[data-card-id="${video.id}"]`).waitFor()
-  await page.screenshot({ path: join(output, 'interactive-storyboard-canvas.png'), animations: 'disabled' })
-  assert.deepEqual(applications, [])
-  await control({ storyboard_repair_on: 2, storyboard_repair_release: true, storyboard_recheck_release: true })
+  const normal = await enterSavedCanvas(interactive, normalBefore, 'interactive-storyboard-canvas.png')
+  const normalCalls = await request(api + '/test/runtime-controls')
+  assert.equal(normalCalls.legacy_storyboard_disabled, true)
+  assert.equal(normalCalls.legacy_storyboard_attempts, 0)
+  assert.equal(normalCalls.storyboard_calls, 1)
+  assert.equal(normalCalls.storyboard_review_calls, 1)
+  await control({ storyboard_repair_on: 2, storyboard_repair_release: true })
   await page.goto(location)
   await page.getByRole('button', { name: '生成新分镜画布', exact: true }).click()
   await creation.getByRole('textbox', { name: '画布名称', exact: true }).fill('等待意见的分镜')
@@ -127,7 +164,12 @@ try {
   const question = assistant.getByRole('region', { name: '待确认的分镜问题' })
   await question.getByText('前门的镜头使用固定机位吗？', { exact: true }).waitFor()
   const chat = `${studio}/chat/sessions/storyboard/${questioned.task_id}`
-  const pending = (await data(chat + '/snapshot')).history.pending_question
+  const paused = await data(chat + '/snapshot')
+  const pending = paused.history.pending_question
+  assert.equal((await data(storyboard(questioned.task_id))).stage, 'awaiting_storyboard_answer')
+  assert.ok(paused.history.tool_calls.some(call => call.name === 'ask_storyboard_question' && call.state === 'paused'))
+  const questionedBefore = await data(canvas(questioned.canvas_id))
+  assert.ok(!questionedBefore.document.storyboard)
   const waitingCard = card('等待意见的分镜')
   const waitingButton = waitingCard.getByRole('button', { name: '查看提取进度', exact: true })
   const closeAssistant = async () => {
@@ -139,7 +181,7 @@ try {
   await waitingButton.click()
   await question.getByText(pending.question, { exact: true }).waitFor()
   await closeAssistant()
-  assert.equal(await waitingButton.evaluate(element => document.activeElement === element), true)
+  await waitingButton.and(page.locator(':focus')).waitFor()
   await page.reload()
   await waitingCard.getByText('待你确认', { exact: true }).waitFor()
   await page.getByRole('button', { name: '任务中心', exact: true }).click()
@@ -152,6 +194,10 @@ try {
   await question.getByText(pending.question, { exact: true }).waitFor()
   await page.reload()
   await question.getByText(pending.question, { exact: true }).waitFor()
+  const frozenBasis = assistant.getByText('本次分镜依据', { exact: true })
+  await frozenBasis.click()
+  await assistant.getByText(raw, { exact: true }).waitFor()
+  await frozenBasis.click()
   await question.getByRole('button', { name: '同意', exact: true }).waitFor()
   await page.screenshot({ path: join(output, 'interactive-storyboard-question-desktop.png'), animations: 'disabled' })
   await page.setViewportSize({ width: 390, height: 844 })
@@ -183,11 +229,24 @@ try {
   assert.equal(answerResponse.request().postDataJSON().opinion, '保持原地，固定机位切近')
   assert.equal(answerResponse.request().postDataJSON().question_id, pending.id)
   assert.equal(answerResponse.request().postDataJSON().draft_revision, pending.draft_revision)
+  const answerReceipt = (await answerResponse.json()).data
+  assert.equal(answerReceipt.session_id, questioned.task_id)
+  assert.equal(answerReceipt.turn_id, questioned.task_id)
+  assert.ok(answerReceipt.cursor >= paused.cursor)
   await question.waitFor({ state: 'hidden' })
   await assistant.getByText('「前门的镜头使用固定机位吗？」：其他意见。 保持原地，固定机位切近', { exact: true }).waitFor()
+  await assistant.getByRole('status').getByText('正在复核分镜连续性', { exact: true }).waitFor()
+  assert.equal((await data(storyboard(questioned.task_id))).stage, 'rechecking_storyboard')
+  await control({ storyboard_recheck_release: true })
   await assistant.getByText('分镜已通过复查并写入画布。', { exact: true }).waitFor()
   await assistant.getByRole('button', { name: '进入画布', exact: true }).waitFor()
   const committed = await data(chat + '/snapshot')
+  const { messages, tool_calls: calls } = committed.history
+  const answerMessage = messages.find(message => message.role === 'user' && message.question_id === pending.id)
+  assert.deepEqual(answerMessage.answered_question, pending)
+  assert.ok(messages.some(message => message.role === 'assistant' && message.question_id === pending.id && message.text.includes('写入画布')))
+  assert.ok(calls.some(call => call.name === 'ask_storyboard_question' && call.state === 'completed'))
+  assert.ok(calls.some(call => call.name === 'repair_storyboard_issue' && call.state === 'completed'))
   const replayConnection = page.waitForRequest(request => {
     const url = new URL(request.url())
     return url.pathname.endsWith('/storyboard/' + questioned.task_id + '/events') && Number(url.searchParams.get('after')) === committed.cursor
@@ -198,15 +257,35 @@ try {
   assert.equal(await assistant.getByText('「前门的镜头使用固定机位吗？」：其他意见。 保持原地，固定机位切近', { exact: true }).count(), 1)
   assert.equal(await assistant.getByText('分镜已通过复查并写入画布。', { exact: true }).count(), 1)
   assert.equal(await assistant.getByText('分镜正在生成，关闭助手后会继续。', { exact: true }).count(), 0)
+  const answeredQuestion = assistant.getByText('查看已处理问题', { exact: true })
+  await answeredQuestion.click()
+  await assistant.getByText(pending.impact, { exact: true }).waitFor()
+  await assistant.getByText(pending.suggestion, { exact: true }).waitFor()
+  await answeredQuestion.click()
   await page.screenshot({ path: join(output, 'interactive-storyboard-answer-mobile.png'), animations: 'disabled' })
-  const applied = await data(`${studio}/generation-canvases/${questioned.canvas_id}?project_id=${project}`)
-  assert.equal(applied.document.storyboard.task_id, questioned.task_id)
-  assert.deepEqual(applications, [])
+  const resumed = await enterSavedCanvas(questioned, questionedBefore, 'interactive-storyboard-resumed-canvas.png',
+    answerResponse.request().postDataJSON().opinion)
+  const finalCalls = await request(api + '/test/runtime-controls')
+  assert.equal(finalCalls.legacy_storyboard_disabled, true)
+  assert.equal(finalCalls.legacy_storyboard_attempts, 0)
+  assert.equal(finalCalls.storyboard_calls, 2, 'continuing the second task reused its draft')
+  assert.equal(finalCalls.storyboard_review_calls, 2)
+  assert.equal(finalCalls.storyboard_repair_calls, 1)
+  assert.equal(finalCalls.storyboard_recheck_calls, 1)
+  await writeFile(join(output, 'harness-cutover.json'), JSON.stringify({
+    legacyDisabled: finalCalls.legacy_storyboard_disabled,
+    legacyAttempts: finalCalls.legacy_storyboard_attempts,
+    normal: { ...normal, draftCalls: normalCalls.storyboard_calls, reviews: normalCalls.storyboard_review_calls },
+    resumed: { ...resumed, questionId: pending.id, draftRevision: pending.draft_revision, answerCursor: answerReceipt.cursor,
+      finalCursor: committed.cursor, questionAndResult: messages.filter(message => message.question_id === pending.id),
+      toolCalls: calls.map(({ name, state }) => ({ name, state })), rechecks: finalCalls.storyboard_recheck_calls },
+  }, null, 2) + '\n')
   process.stdout.write(JSON.stringify({ output, passed: true }) + '\n')
 
 } finally {
   if (backend.exitCode === null) {
-    await request(api + '/test/runtime-controls', 'POST', { disconnect: true, storyboard_release: 100 }).catch(() => {})
+    await request(api + '/test/runtime-controls', 'POST', { disconnect: true, storyboard_release: 100,
+      storyboard_review_release: 100, storyboard_recheck_release: true }).catch(() => {})
   }
   await cleanup()
 }

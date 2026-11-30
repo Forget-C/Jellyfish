@@ -47,11 +47,12 @@ if object_candidate_fixture:
     control['object_extraction_calls'] = 0
 storyboard_recovery_fixture = os.environ.get('CANVAS_BROWSER_STORYBOARD_RECOVERY') == '1'
 if storyboard_recovery_fixture:
-    control.update(storyboard_calls=0, storyboard_release=0, storyboard_fail_on=0, legacy_storyboard_disabled=False)
+    control.update(storyboard_calls=0, storyboard_release=0, storyboard_fail_on=0, legacy_storyboard_disabled=False,
+                   legacy_storyboard_attempts=0)
     control.update(storyboard_review_calls=0, storyboard_review_release=100, storyboard_review_fail_on=0,
                    storyboard_review_conflict_on=0)
     control.update(storyboard_repair_on=0, storyboard_repair_calls=0, storyboard_repair_release=False,
-                   storyboard_recheck_release=False, saved_storyboard_check_calls=0)
+                   storyboard_recheck_calls=0, storyboard_recheck_release=False, saved_storyboard_check_calls=0)
 
 if storyboard_planning_fixture:
     control.update(legacy_storyboard_disabled=True, storyboard_planning_drafts=0, storyboard_planning_models=[],
@@ -123,6 +124,7 @@ class ControlledModel:
             if storyboard_recovery_fixture:
                 from httpx import ReadTimeout
                 if 'recheck_shot_ids' in args:
+                    control['storyboard_recheck_calls'] += 1
                     deadline = monotonic() + 45
                     while not control['storyboard_recheck_release'] and monotonic() < deadline:
                         sleep(.03)
@@ -395,6 +397,7 @@ async def lifespan(_app):
 
     def controlled_script(kind, *args):
         if kind == 'directing_storyboard' and control.get('legacy_storyboard_disabled'):
+            control['legacy_storyboard_attempts'] = control.get('legacy_storyboard_attempts', 0) + 1
             raise AssertionError('The old storyboard extraction Agent is disabled')
         return original_script(kind, *args)
 

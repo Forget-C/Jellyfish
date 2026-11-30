@@ -1028,6 +1028,10 @@ class TaskWorker:
                 # Kept manual dependencies can carry a change across the raw draft's shot scopes.
                 scope = [shot['id'] for shot in inputs['effective_canvas']['shots']]
             inputs['recheck_shot_ids'] = scope
+        if isinstance(llm, StoryboardHarness):
+            async with self.sessions.begin() as db:
+                await TaskService(db).report_progress(task.id, progress=None,
+                    stage='rechecking_storyboard' if repair else 'reviewing_storyboard')
         stopped.clear()
         review = await self._run_script(task, llm, inputs, stopped, execute=review_storyboard)
         if repair:

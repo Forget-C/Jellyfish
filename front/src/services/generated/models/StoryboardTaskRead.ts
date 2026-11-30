@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { StoryboardCandidate } from './StoryboardCandidate';
+import type { StoryboardFrozenBasis } from './StoryboardFrozenBasis';
 import type { StoryboardProductionConflict } from './StoryboardProductionConflict';
 import type { StoryboardRepairDetails } from './StoryboardRepairDetails';
 import type { StoryboardReviewReport } from './StoryboardReviewReport';
@@ -20,6 +21,7 @@ export type StoryboardTaskRead = {
     retry_of_task_id?: (string | null);
     review_state?: ('pending' | 'incomplete' | 'passed' | 'warning' | 'conflict' | 'accepted' | 'stale' | null);
     interactive?: boolean;
+    frozen_basis?: (StoryboardFrozenBasis | null);
     structure_issues?: Array<string>;
     repair_details?: (StoryboardRepairDetails | null);
     pending_application?: boolean;
