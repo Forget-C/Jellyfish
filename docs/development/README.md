@@ -69,6 +69,7 @@
 - [共享聊天 harness 记录工具调用与技能加载](adr/0023-shared-chat-call-events.md)
 - [共享 harness 提供模型可见的执行预算](adr/0024-shared-harness-execution-budgets.md)
 - [退役旧生产计划 HTTP 接口](adr/0025-retire-legacy-production-plan-api.md)
+- [新建分镜画布的任务内确认与首次应用](adr/0026-interactive-storyboard-creation.md)
 
 ## 开发与维护指南
 
