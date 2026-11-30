@@ -82,15 +82,20 @@ export function AssistantProposalResult({ turn, undone, document, keepCurrent, r
   if (!segments.length && audit?.some(item => item.outcome === 'manual_required')) segments.push(uiText('等待人工审批'))
 
   return <>
-    {(isPending || !showResult) && children}
+    {isPending && children}
     {showResult && (segments.length > 0 || !isPending && !linkedTurns.some(version => version.proposal?.state === 'pending')) && <div className="canvas-assistant-proposal-result" role="status"
       aria-label={uiText('画布执行结果')}>
       <p>{segments.join(' · ') || uiText('助手已停止')}</p>
       <details className="canvas-assistant-evidence">
         <summary>{uiText('查看详情')}</summary>
         {!isPending && children}
-        {[turn, ...linkedTurns].flatMap(version => version.approval_audit?.map((entry, index) =>
-          <ApprovalAuditDetail key={version.request_id + ':' + index} entry={entry} />) ?? [])}
+        {[turn, ...linkedTurns].filter(version => version.approval_audit?.length).map(version =>
+          <div key={version.request_id}>
+            {version.conflict_retry && version.proposal?.groups?.flatMap(group => group.edits.map((edit, index) =>
+              <p key={group.id + ':' + index}>{uiText(edit.card_name)} · {edit.before || '—'} → {edit.after || '—'}</p>))}
+            {version.approval_audit?.map((entry, index) => <ApprovalAuditDetail key={index} entry={entry} />)}
+          </div>)}
+
       </details>
     </div>}
     {showResult && keepCurrent && <AssistantWriteConflicts document={document}
