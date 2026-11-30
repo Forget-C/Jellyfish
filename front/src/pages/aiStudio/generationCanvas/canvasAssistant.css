@@ -284,6 +284,19 @@
   display: block;
 }
 
+.canvas-assistant-card-summary {
+  display: flex;
+  align-items: baseline;
+  gap: 4px 8px;
+  line-height: 1.5;
+}
+.canvas-assistant-card-summary > small { display: flex; min-inline-size: 0; white-space: nowrap; gap: 3px; }
+.canvas-assistant-card-summary > small + small::before { content: '·'; }
+.canvas-assistant-card-summary > small > span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
+.canvas-assistant-card-summary > small:last-child:not(:has(span)) { flex: none; }
+.canvas-assistant-approval-details > summary { color: var(--wb-muted); font-size: 13px; cursor: pointer; }
+.canvas-assistant-approval-details[open] > summary { margin-block-end: 8px; }
+
 .canvas-assistant-edit-group details { padding-inline: 4px; }
 .canvas-assistant-edit-group .wb-chat-choice + details { margin-block-start: 4px; }
 .canvas-assistant-edit-group summary { color: var(--wb-muted); font-size: 13px; }
