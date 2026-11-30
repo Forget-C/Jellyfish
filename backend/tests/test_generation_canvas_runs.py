@@ -124,12 +124,43 @@ async def test_text_model_precheck_explains_unavailable_capability(runtime, decl
 
 
 @pytest.mark.asyncio
-async def test_non_streaming_text_model_delivers_a_complete_result(runtime):
+@pytest.mark.parametrize('runtime', ['app-handler'], indirect=True)
+async def test_stale_text_response_requires_new_preview_and_preserves_saved_input(runtime):
+    before = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'm'})).json()['data']
+    assert before['can_run']
+    changed = await runtime.client.patch(f'/api/v1/llm/models/{runtime.model_id}', json={
+        'capability_profile': {'native_streaming': False},
+    })
+    assert changed.status_code == 200, changed.text
+
+    response = await runtime.client.post(runtime.url + '/runs', json={
+        'request_id': 'outdated-text', 'preview_token': before['preview_token'],
+    })
+    assert response.status_code == 409, response.text
+    issue = response.json()['data']
+    assert issue['code'] == 'PREVIEW_STALE'
+    assert issue['target'] == {'card_id': 'm', 'path': ['model_id'], 'capability': 'text_response'}
+    assert issue['message'] == '当前文本响应能力已变，请重新预检'
+    assert not (await runtime.client.get(runtime.url + '/runtime')).json()['data']['runs']
+
+    accepted, fresh = await accept(runtime, 'fresh-text')
+    assert accepted['run_id']
+    assert fresh['revision'] == before['revision']
+    assert fresh['input']['text'] == before['input']['text'] == 'Frozen prompt'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('runtime', ['app-handler'], indirect=True)
+async def test_non_streaming_text_model_keeps_accepted_response_mode(runtime):
     async with runtime.sessions.begin() as db:
         model = await db.get(Model, runtime.model_id)
         model.capability_profile = {'native_streaming': False}
         model.params = {'streaming': True}
     accepted, _ = await accept(runtime)
+    changed = await runtime.client.patch(f'/api/v1/llm/models/{runtime.model_id}', json={
+        'capability_profile': {'native_streaming': True},
+    })
+    assert changed.status_code == 200, changed.text
     requests = []
 
     def provider_reply(request):

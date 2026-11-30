@@ -71,6 +71,33 @@ async def test_canvas_image_capability_exposes_only_requestable_ratio_profiles(r
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('runtime', ['app-handler'], indirect=True)
+@pytest.mark.parametrize('changed_mode', ['edit', 'text_to_image'])
+async def test_preview_rechecks_only_the_image_mode_used_in_this_run(runtime, changed_mode):
+    await image_card(runtime, 1)
+    before = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'image'})).json()['data']
+    assert before['can_run']
+    changed = await runtime.client.patch(f'/api/v1/llm/models/{runtime.model_id}', json={
+        'capability_profile': {'image_modes': {changed_mode: {'ratios': ['1:1']}}},
+    })
+    assert changed.status_code == 200, changed.text
+    response = await runtime.client.post(runtime.url + '/runs', json={
+        'request_id': 'changed-image-mode', 'preview_token': before['preview_token'],
+    })
+    if changed_mode == 'edit':
+        assert response.status_code == 200, response.text
+    else:
+        assert response.status_code == 409, response.text
+        issue = response.json()['data']
+        assert issue['code'] == 'PREVIEW_STALE'
+        assert issue['target'] == {'card_id': 'image', 'path': ['config', 'target_ratio'], 'capability': 'image_output'}
+        assert '重新预检' in issue['message']
+        accepted, fresh = await accept(runtime, 'fresh-image-mode')
+        assert accepted['run_id'] and fresh['revision'] == before['revision']
+        assert fresh['model']['params'] == before['model']['params']
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize('runtime', [None, 'mysql'], indirect=True)
 async def test_image_worker_publishes_all_ordered_results_and_history_content(runtime, image_storage):
     await image_card(runtime)
@@ -150,6 +177,7 @@ async def test_actual_image_subset_uses_identity_order_and_never_replaces_litera
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('runtime', ['app-handler'], indirect=True)
 async def test_image_edit_checks_new_adoption_and_sends_mode_size(runtime, image_storage):
     from app.models.studio_prompts_files_timeline import FileItem
     from app.services.studio.file_usages import upsert_file_usage
@@ -194,6 +222,10 @@ async def test_image_edit_checks_new_adoption_and_sends_mode_size(runtime, image
     card['config'].update(target_ratio='16:9', resolution_profile='high')
     assert (await save('one-adopted', 3)).status_code == 200
     await accept(runtime)
+    changed = await runtime.client.patch(f'/api/v1/llm/models/{runtime.model_id}', json={
+        'capability_profile': {'image_modes': {'edit': {'supported': False}}},
+    })
+    assert changed.status_code == 200, changed.text
     requests = []
     def provider(request):
         requests.append(request)
@@ -210,8 +242,6 @@ async def test_image_edit_checks_new_adoption_and_sends_mode_size(runtime, image
     assert payload['size'] == '2048x1152' and payload['n'] == 1
     assert [base64.b64decode(item['image_url'].split(',')[1]) for item in payload['images']] == [b'one']
 
-    async with runtime.sessions.begin() as db:
-        (await db.get(Model, runtime.model_id)).capability_profile = {'image_modes': {'edit': {'supported': False}}}
     assert (await save('keep-existing', 4)).status_code == 200
     preview = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'image'})).json()['data']
     assert not preview['can_run']

@@ -14,3 +14,16 @@
 前端统一使用 `front/src/services/generated` 客户端。接口契约变化时按 [OpenAPI 同步指南](../guides/openapi.md)操作。状态语义见[任务执行架构](../architecture/task-execution.md)。
 
 章节一致性检查与四类资产描述分析统一使用 `/api/v1/script-processing/*-async` 任务接口；对应的五个同步入口已退役。演员图片生成参数统一使用 `/api/v1/film/tasks/asset-images/{entity_type}/{entity_id}/{image_id}/parameters`，演员专用旧入口已退役。
+
+## 画布选模与运行
+
+以下路径以 `/api/v1/studio/generation-canvases` 为前缀。
+
+| 路径 | 查询或操作 |
+| --- | --- |
+| `GET /model-options` | 按必填 `category`、可选 `q` 和明确用途 `purpose` 查询可用模型摘要。传入上页 `next_cursor` 可继续读取，`page_size` 默认为 24。 |
+| `GET /models/{model_id}/capability` | 按 ID 核对已绑定或默认型号。可用时返回完整模型有效能力，不可用时以 `unavailable_reason` 说明原因。 |
+| `POST /{canvas_id}/precheck` | 编译保存后的单卡实际输入。成功预检可取得十分钟有效的 `preview_token`。项目画布指定 `project_id`。 |
+| `POST /{canvas_id}/runs` | 以 `request_id` 和 `preview_token` 受理单卡运行。受理后继续使用当时绑定的输入和供应商配置。 |
+
+提交时服务端重新核对当时的修订、输入、供应商配置和本次操作的有效能力。过期或变化返回 HTTP 409 和 `data.code = PREVIEW_STALE`。能力变化时 `data.target` 提供 `card_id`、定位路径 `path` 及发生变化的 `capability`，可用它定位模型选择、参考采用或输出参数。重新预检仍使用保留的画布内容。相同 `request_id` 和正文可以重放已受理回执，改用同一身份提交不同正文返回 `IDEMPOTENCY_CONFLICT`。卡片被活动运行占用时返回 `RUN_SCOPE_BUSY`。上游输出失效在预检中报告为 `INPUT_STALE`。

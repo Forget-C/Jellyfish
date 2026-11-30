@@ -115,6 +115,7 @@ class CanvasPreview(Base):
     card_id: Mapped[str] = mapped_column(String(64), nullable=False)
     revision: Mapped[int] = mapped_column(Integer, nullable=False)
     basis_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    capability_hashes: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     expires_at: Mapped[Any] = mapped_column(DateTime, nullable=False)
 
 

@@ -163,7 +163,8 @@ async def precheck_canvas(canvas_id: str, body: CanvasPrecheckRequest, project_i
     return success_response(await canvas_generation_inputs(db, project_id).precheck(canvas_id, body))
 
 
-@router.post('/{canvas_id}/runs', response_model=ApiResponse[CanvasRunAccepted], operation_id='canvas_run_submit')
+@router.post('/{canvas_id}/runs', response_model=ApiResponse[CanvasRunAccepted], operation_id='canvas_run_submit',
+             responses={409: {'model': CanvasError}})
 async def submit_canvas_run(canvas_id: str, body: CanvasRunSubmit, project_id: str = '', db: AsyncSession = Depends(get_db, scope='function')):
     """原子受理并返回原或新运行；不在 HTTP 请求中调用供应商。"""
     return success_response(await canvas_runs(db, project_id).submit(canvas_id, body))
