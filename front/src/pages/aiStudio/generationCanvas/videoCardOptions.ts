@@ -1,12 +1,20 @@
 import type { CanvasModelCapability, CanvasResolvedOutput, InputBinding, VideoModelCard } from '../../../services/generated'
 import { sourceKey } from './promptRules'
 
-type VideoReferenceUse = Pick<InputBinding, 'source' | 'input_port' | 'subject_name'>
+type VideoReferenceUse = Pick<InputBinding, 'id' | 'source' | 'input_port' | 'subject_name'>
 export type CanvasVideoMode = 'text_to_video' | 'first_frame' | 'first_last_frames' | 'key_frames' | 'subject_reference'
+
+// Python str.strip includes four additional ASCII separators and preserves U+FEFF.
+const subjectWhitespace = `[\\p{White_Space}${String.fromCharCode(0x1c)}-${String.fromCharCode(0x1f)}]`
+const subjectPadding = new RegExp(`^${subjectWhitespace}+|${subjectWhitespace}+$`, 'gu')
+
+export function trimVideoSubjectName(name = '') {
+  return name.replace(subjectPadding, '')
+}
 
 /** Match default Unicode case folding used for subject names in the compiler. */
 export function videoSubjectKey(name = '') {
-  return Array.from(name.trim(), character => {
+  return Array.from(trimVideoSubjectName(name), character => {
     // Default folding retains dotless i, expands capital sharp S, and uses uppercase Cherokee.
     if (character === 'ı') return character
     if (character === 'ẞ') return 'ss'
@@ -30,7 +38,7 @@ export function videoReferenceUses(card: VideoModelCard, outputs: CanvasResolved
   for (const use of card.design_media_uses || []) {
     const key = videoUseKey(use)
     if (!carried.has(sourceKey(use.source)) || purposes.has(key)) continue
-    bindings.push(use)
+    bindings.push({ ...use, id: 'design-use:' + use.id })
     purposes.add(key)
   }
   return bindings.filter(use => use.input_port !== 'text' && (use.input_port === 'subject_video' ? 'video' : 'image') === use.source.port_id)
@@ -58,7 +66,7 @@ export function videoRatios(capability: CanvasModelCapability | undefined, mode:
 }
 
 /** Check the prospective combination after adding or replacing a reference from a candidate. */
-export function videoReferenceIssue(capability: CanvasModelCapability, uses: VideoReferenceUse[]) {
+export function videoReferenceIssue(capability: CanvasModelCapability, uses: VideoReferenceUse[], prompt: VideoModelCard['prompt']) {
   const frames = uses.filter(use => !use.input_port.startsWith('subject_'))
   const subjects = uses.filter(use => use.input_port.startsWith('subject_'))
   if (['first_frame', 'last_frame'].some(port => frames.filter(use => use.input_port === port).length > 1)) {
@@ -72,13 +80,28 @@ export function videoReferenceIssue(capability: CanvasModelCapability, uses: Vid
     return '当前模型不支持已采用素材对应的视频模式'
   }
   const groups = new Map<string, Map<string, string>>()
+  const subjectByBinding = new Map(subjects.map(use => [use.id, use]))
+  const namedGroupsBySource = new Map<string, number>()
   for (const use of subjects) {
-    const key = sourceKey(use.source)
     const name = videoSubjectKey(use.subject_name || '')
-    const groupKey = name ? 'name:' + name : 'source:' + key
+    if (!name) continue
+    const key = sourceKey(use.source)
+    const groupKey = 'name:' + name
     const media = groups.get(groupKey) || new Map<string, string>()
+    if (!media.has(key)) namedGroupsBySource.set(key, (namedGroupsBySource.get(key) ?? 0) + 1)
     media.set(key, use.input_port)
     groups.set(groupKey, media)
+  }
+  // A body reference uses an additional implicit group when its source has no single named group.
+  for (const segment of prompt?.segments || []) {
+    if (segment.kind !== 'reference' || !segment.binding_id) continue
+    const use = subjectByBinding.get(segment.binding_id)
+    if (!use) continue
+    const key = sourceKey(use.source)
+    const groupKey = 'source:' + key
+    if (namedGroupsBySource.get(key) !== 1 && !groups.has(groupKey)) {
+      groups.set(groupKey, new Map([[key, use.input_port]]))
+    }
   }
   const counts = [...groups.values()].map(media => {
     const videos = [...media.values()].filter(port => port === 'subject_video').length

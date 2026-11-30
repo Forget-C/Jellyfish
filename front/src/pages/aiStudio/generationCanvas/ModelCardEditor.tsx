@@ -85,7 +85,7 @@ export function ModelRenderer({ card: raw, savedRevision, document, disabled, on
   const { audioSwitch, nativeAudio } = videoAudioCapabilities(capability, videoMode)
   const someModeHasNativeAudio = Object.values(capability?.video_modes || {}).some(rule => rule.supported && rule.native_audio_output)
   const videoAdoptionIssue = (next: VideoModelCard) => {
-    const issue = capability && videoReferenceIssue(capability, videoReferenceUses(next, videoOutputs, true))
+    const issue = capability && videoReferenceIssue(capability, videoReferenceUses(next, videoOutputs, true), next.prompt)
     return issue ? uiText(issue) : undefined
   }
   const category = card.type?.split('.')[1] as ModelCategoryKey
@@ -161,7 +161,7 @@ export function ModelRenderer({ card: raw, savedRevision, document, disabled, on
   }
   if (capability && videoCard) {
     const value = videoCard.config || {}
-    const referenceIssue = videoReferenceIssue(capability, videoUses)
+    const referenceIssue = videoReferenceIssue(capability, videoUses, videoCard.prompt)
     if (referenceIssue) diagnostics.push(uiText(referenceIssue))
     if (value.ratio && !videoRatios(capability, videoMode).includes(value.ratio)) diagnostics.push(uiText("当前模式不支持已有视频画幅，配置已保留"))
     const output = videoOutputChoices(value, capability, videoMode)
