@@ -16,7 +16,7 @@ from fastapi import HTTPException
 from app.models.llm import Model, ModelSettings, Provider
 from app.services.generation_canvas import assistant_conflict_confirmation, assistant_versioned_approval
 from tests.canvas_urls import append_canvas_path, canvas_url, seed_scene_canvas
-from tests.chat_events import observe_canvas_turn, read_canvas_chat_snapshot
+from tests.chat_events import canvas_chat_action_url, canvas_chat_url, observe_canvas_turn, read_canvas_chat_snapshot
 from tests.isolated_mysql import isolated_storage_environment
 from tests.services.test_task_mysql import isolated_database_url
 from tests.worker_process import start_test_worker, validate_worker_environment
@@ -90,7 +90,7 @@ async def test_submit_mixed_conflict_confirmation_batch(canvas_client, monkeypat
     })
     assert changed.is_success, changed.text
     current_revision = changed.json()['data']['revision']
-    decision_path = path + '/assistant/proposals/original-conflicts'
+    decision_path = canvas_chat_action_url(path, '/proposals/original-conflicts')
     signed = await canvas_client.post(decision_path, params=params, json={
         'action': 'approve', 'decision_id': 'original-approved', 'expected_revision': revision, 'group_ids': group_ids,
     })
@@ -129,7 +129,7 @@ async def test_submit_mixed_conflict_confirmation_batch(canvas_client, monkeypat
     assert retries[group_ids[2]]['proposal']['groups'][0]['edits'][0]['after'] == '侧面构图'
     for group_id in group_ids[1:]:
         child = retries[group_id]
-        approved = await canvas_client.post(path + '/assistant/proposals/' + child['request_id'], params=params, json={
+        approved = await canvas_client.post(canvas_chat_action_url(path, '/proposals/' + child['request_id']), params=params, json={
             'action': 'approve', 'decision_id': f'approve-{group_id}', 'expected_revision': current_revision,
             'group_ids': [child['proposal']['groups'][0]['id']],
         })
@@ -218,7 +218,7 @@ async def test_repreview_remaining_conflicts_and_approve_only_the_reviewed_versi
     for card in cards:
         card['text'] = '手动改动'
     changed = await save('manually-change-all', revision, draft)
-    proposal_path = path + '/assistant/proposals/'
+    proposal_path = canvas_chat_url(path) + '/proposals/'
     source_path = proposal_path + 'proposal-to-repreview'
     signed = await canvas_client.post(source_path, params=params, json={
         'action': 'approve', 'decision_id': 'sign-stale-proposal', 'expected_revision': revision, 'group_ids': group_ids,
@@ -510,7 +510,7 @@ async def test_assistant_edits_catalog_text_fields(canvas_client, monkeypatch, c
     assert response.receipt.status_code == 202, response.receipt.text
     assert response.detail['proposal']['before'] == '旧正文'
     assert value((await canvas_client.get(url)).json()['data']['document']) == '旧正文'
-    decided = await canvas_client.post(append_canvas_path(url, '/assistant/proposals/edit-text'), json={
+    decided = await canvas_client.post(canvas_chat_action_url(url, '/proposals/edit-text'), json={
         'action': 'approve', 'expected_revision': saved['revision'],
     })
     assert decided.status_code == 200, decided.text
@@ -595,7 +595,7 @@ async def test_assistant_edit_requires_approval_and_replays_original_save(canvas
         })
         assert change.status_code == 200, change.text
         if scene_owned == 'conflict-replay':
-            decision_url = assistant + '/proposals/edit-speed'
+            decision_url = canvas_chat_action_url(assistant, '/proposals/edit-speed')
             decision = {'action': 'approve', 'expected_revision': revision,
                         'group_ids': [groups[0]['id']], 'decision_id': 'first-approval'}
             first = await canvas_client.post(decision_url, json=decision)
@@ -621,7 +621,7 @@ async def test_assistant_edit_requires_approval_and_replays_original_save(canvas
             assert (await observe_canvas_turn(canvas_client, url, json={
                 **retry_command, 'request_id': 'different-click-for-same-conflict',
             })).receipt.status_code == 409
-            child_url = assistant + '/proposals/fresh-conflict'
+            child_url = canvas_chat_action_url(assistant, '/proposals/fresh-conflict')
             fresh_decision = {'expected_revision': retry_context['revision'], 'group_ids': [groups[0]['id']]}
             automated = await canvas_client.post(child_url, json={
                 **fresh_decision, 'action': 'approve', 'approval_mode': 'automatic',
@@ -662,7 +662,7 @@ async def test_assistant_edit_requires_approval_and_replays_original_save(canvas
             fresh = await observe_canvas_turn(canvas_client, assistant, json={**source, 'request_id': 'refreshed-edit',
                 'context': {**source['context'], 'revision': current['revision'], 'draft': current['document']}})
             assert fresh.receipt.status_code == 202, fresh.receipt.text
-            refreshed = await canvas_client.post(assistant + '/proposals/refreshed-edit', json={
+            refreshed = await canvas_client.post(canvas_chat_action_url(assistant, '/proposals/refreshed-edit'), json={
                 **decision, 'decision_id': 'new-preview-approval', 'expected_revision': current['revision'],
             })
             assert refreshed.status_code == 200, refreshed.text
@@ -675,7 +675,7 @@ async def test_assistant_edit_requires_approval_and_replays_original_save(canvas
             reused = await canvas_client.post(decision_url, json={**decision, 'action': 'reject'})
             assert reused.status_code == 409
             return
-        decision_url = assistant + '/proposals/edit-speed'
+        decision_url = canvas_chat_action_url(assistant, '/proposals/edit-speed')
         decision = {'action': 'approve', 'expected_revision': revision,
                     'group_ids': [group['id'] for group in groups]}
         if scene_owned == 'restart':
@@ -705,15 +705,15 @@ async def test_assistant_edit_requires_approval_and_replays_original_save(canvas
     )
     assert (await canvas_client.get(url)).json()['data']['revision'] == revision
     decision = {'action': 'approve', 'expected_revision': revision}
-    superseded = append_canvas_path(url, '/assistant/proposals/edit-speed')
+    superseded = canvas_chat_action_url(url, '/proposals/edit-speed')
     assert (await canvas_client.post(superseded, json=decision)).status_code == 409
     unwanted = await observe_canvas_turn(canvas_client, assistant, json={**source, 'request_id': 'unwanted'})
     assert unwanted.receipt.status_code == 202, unwanted.receipt.text
-    rejections = append_canvas_path(url, '/assistant/proposals/unwanted')
+    rejections = canvas_chat_action_url(url, '/proposals/unwanted')
     rejected = await canvas_client.post(rejections, json={**decision, 'action': 'reject'})
     assert rejected.json()['data']['proposal']['state'] == 'rejected'
     assert (await canvas_client.get(url)).json()['data']['revision'] == revision
-    decision_url = append_canvas_path(url, '/assistant/proposals/revised')
+    decision_url = canvas_chat_action_url(url, '/proposals/revised')
     confirmed = await canvas_client.post(decision_url, json=decision)
     assert confirmed.status_code == 200, confirmed.text
     confirmation = confirmed.json()['data']
@@ -784,7 +784,7 @@ async def _restart_and_replay(tmp_path, url, decision, groups):
         history = (await read_canvas_chat_snapshot(client, path)).json()['data']['history']['turns']
         assert history[0]['proposal']['groups'] == groups
 
-    decision_url = path + '/proposals/edit-speed'
+    decision_url = canvas_chat_action_url(path, '/proposals/edit-speed')
     async with _live_mysql_app(tmp_path, storage_env) as client:
         waiting = asyncio.create_task(client.post(decision_url, json=decision, headers={'x-test-drop-receipt': '1'}))
         try:
@@ -898,7 +898,7 @@ async def test_auto_approval_follows_user_words_and_preserves_conflicts(canvas_c
     assert inferred.detail['automatic_approval'] is False
     group = {'group_ids': ['1']} if action != 'edit' else {}
     decision = {'action': 'approve', 'approval_mode': 'automatic', 'expected_revision': revision, **group}
-    inferred_decision = assistant + '/proposals/inferred'
+    inferred_decision = canvas_chat_action_url(assistant, '/proposals/inferred')
     assert (await canvas_client.post(inferred_decision, json=decision)).status_code == (404 if action == 'edit' else 409)
     if action != 'edit':
         rejected = await canvas_client.post(inferred_decision, json={**decision, 'action': 'reject', 'approval_mode': 'manual'})
@@ -912,7 +912,7 @@ async def test_auto_approval_follows_user_words_and_preserves_conflicts(canvas_c
     assert explicit.receipt.status_code == 202, explicit.receipt.text
     if extra_change:
         assert len(explicit.detail['proposal']['groups'][0]['edits']) == 2, explicit.receipt.text
-        denied = await canvas_client.post(assistant + '/proposals/explicit', json=decision)
+        denied = await canvas_client.post(canvas_chat_action_url(assistant, '/proposals/explicit'), json=decision)
         assert denied.status_code == 409, denied.text
         assert (await canvas_client.get(url)).json()['data']['document']['cards'][1]['text'] == '保持原文'
         return
@@ -935,7 +935,7 @@ async def test_auto_approval_follows_user_words_and_preserves_conflicts(canvas_c
             return await execute(*args)
 
         monkeypatch.setattr(approvals, 'execute_assistant_edit_request', change_before_execution)
-    approval = await canvas_client.post(assistant + '/proposals/explicit', json=decision)
+    approval = await canvas_client.post(canvas_chat_action_url(assistant, '/proposals/explicit'), json=decision)
     assert approval.status_code == (409 if conflict else 200), approval.text
     turn = (await read_canvas_chat_snapshot(canvas_client, assistant)).json()['data']['history']['turns'][1]
     if conflict:
@@ -944,7 +944,7 @@ async def test_auto_approval_follows_user_words_and_preserves_conflicts(canvas_c
         entry = turn['approval_audit'][0]
         assert (entry['mode'], entry['outcome']) == ('automatic', 'conflict')
         current = (await canvas_client.get(url)).json()['data']
-        kept = await canvas_client.post(assistant + '/proposals/explicit', json={
+        kept = await canvas_client.post(canvas_chat_action_url(assistant, '/proposals/explicit'), json={
             'action': 'keep_current', 'expected_revision': current['revision'],
             'decision_id': entry['decision_id'], 'group_ids': entry['group_ids'],
         })
@@ -974,7 +974,7 @@ async def test_independent_review_does_not_override_user_or_canvas_changes(canva
     canvas = (await canvas_client.post('/canvases', json={'name': '独立复核'})).json()['data']
     url = f"/canvases/{canvas['id']}"
     assistant = url + '/assistant'
-    proposal_url = assistant + '/proposals/reviewable'
+    proposal_url = canvas_chat_action_url(assistant, '/proposals/reviewable')
     document = {**canvas['document'], 'cards': [{
         'id': 'target', 'type': 'model.video', 'prompt': {'segments': [
             {'kind': 'text', 'id': 'first', 'text': '快速推近'},

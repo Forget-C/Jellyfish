@@ -2,6 +2,7 @@ import { useUiText } from '../../../uiText'
 import { createGraphRules } from './graphRules'
 import { createCanvasOperations } from './canvasOperations'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { chatClient } from '../../../services/chatSession'
 import { ApiError, StudioGenerationCanvasesService as Canvases } from '../../../services/generated'
 import type { CanvasCatalog, CanvasDiagnostic, CanvasDocument, CanvasAssistantConfirmationChoice, CanvasAssistantVersionConfirmationChoice, CanvasDraftSave, CanvasRead, CanvasSave, StoryboardApplication, StoryboardCandidate } from '../../../services/generated'
 import { clearDraftAssistant, draftAssistantSnapshot } from './draftAssistant'
@@ -212,7 +213,7 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
   }
   const send = async (canvas: CanvasRead, command: PendingSave): Promise<CanvasRead & { assistantReceiptRevision?: number; assistantAppliedGroups?: string[] }> => {
     if (command.assistantProposalId) {
-      const { data } = await Canvases.canvasAssistantDecideProposal({
+      const { data } = await chatClient.canvasDecide({
         projectId, canvasId: canvas.id, sourceId: command.assistantProposalId,
         requestBody: { action: command.assistantConfirmationVersionChoices ? 'approve_conflict_versions' : 'approve', decision_id: command.assistantDecisionId, expected_revision: command.expected_revision, group_ids: command.assistantGroupIds,
           approval_mode: command.assistantAutomatic ? 'automatic' : 'manual', approve_layout: command.assistantApproveLayout, review_card_id: command.assistantReviewCard,

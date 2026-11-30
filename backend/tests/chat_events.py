@@ -15,6 +15,12 @@ def canvas_chat_url(canvas_url):
     return f'{CHAT_SESSIONS}/canvas/{canvas_id}'
 
 
+def canvas_chat_action_url(canvas_url, suffix):
+    """Retain the project query when sending a scoped canvas chat action."""
+    query = urlsplit(canvas_url).query
+    return canvas_chat_url(canvas_url) + suffix + ('?' + query if query else '')
+
+
 async def read_chat_events(client, session_url, *, after=0):
     response = await client.get(session_url + '/events', params={'follow': False, 'after': after})
     assert response.is_success, response.text

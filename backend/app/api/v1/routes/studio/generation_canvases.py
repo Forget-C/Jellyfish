@@ -12,13 +12,7 @@ from app.schemas.generation_canvas import CanvasRename, CanvasSummary, CanvasCre
 from app.services.generation_canvas.lifecycle import canvas_lifecycle, free_canvas_lifecycle
 from app.services.generation_canvas.edits import canvas_edits, free_canvas_edits
 from app.services.generation_canvas.generation_inputs import canvas_generation_inputs
-from app.schemas.canvas_assistant_edit import CanvasAssistantProposalDecision, CanvasAssistantProposalResult
 from app.services.generation_canvas.assistant import CanvasAssistant
-from app.schemas.canvas_assistant_layout import CanvasAssistantLayout, CanvasAssistantLayoutDecision
-from app.services.generation_canvas.assistant_layout import decide_assistant_layout
-from app.schemas.canvas_assistant_generation import CanvasAssistantGenerationApproval, CanvasAssistantGenerationRead
-from app.services.generation_canvas.assistant_generation import reapprove_generation
-from app.services.generation_canvas.assistant_versioned_approval import decide_canvas_assistant_proposal
 
 router = APIRouter()
 
@@ -76,30 +70,6 @@ async def set_assistant_approval(canvas_id: str, body: CanvasAssistantApprovalSe
                                  db: AsyncSession = Depends(get_db, scope='function')):
     """Set the assistant approval mode for this canvas."""
     return success_response(await CanvasAssistant(db, project_id).set_approval(canvas_id, body))
-
-
-@router.post('/{canvas_id}/assistant/proposals/{source_id}', response_model=ApiResponse[CanvasAssistantProposalResult],
-             operation_id='canvas_assistant_decide_proposal')
-async def decide_assistant_proposal(canvas_id: str, source_id: str, body: CanvasAssistantProposalDecision,
-                                    project_id: str = '', db: AsyncSession = Depends(get_db, scope='function')):
-    """Approve a saved preview through the existing canvas save transaction, or reject it."""
-    return success_response(await decide_canvas_assistant_proposal(db, project_id, canvas_id, source_id, body))
-
-
-@router.post('/{canvas_id}/assistant/generations/{source_id}/approval',
-             response_model=ApiResponse[CanvasAssistantGenerationRead], operation_id='canvas_assistant_reapprove_generation')
-async def reapprove_canvas_generation(canvas_id: str, source_id: str, body: CanvasAssistantGenerationApproval,
-                                     project_id: str = '', db: AsyncSession = Depends(get_db, scope='function')):
-    """Accept the exact changed generation input without resubmitting earlier versions."""
-    return success_response(await reapprove_generation(db, project_id, canvas_id, source_id, body))
-
-
-@router.post('/{canvas_id}/assistant/layout/{source_id}', response_model=ApiResponse[CanvasAssistantLayout],
-             operation_id='canvas_assistant_decide_layout')
-async def decide_layout(canvas_id: str, source_id: str, body: CanvasAssistantLayoutDecision,
-                        project_id: str = '', db: AsyncSession = Depends(get_db)):
-    """Approve a local layout or record the editing browser's result."""
-    return success_response(await decide_assistant_layout(db, project_id, canvas_id, source_id, body.action))
 
 
 @router.put('/{canvas_id}', response_model=ApiResponse[CanvasSaved], operation_id='canvas_save',
