@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -16,6 +18,7 @@ from app.models.llm import ModelCategoryKey
 from app.schemas.common import ApiResponse, PaginatedData, created_response, empty_response, success_response
 from app.schemas.llm import (
     ImageGenerationOptionsRead,
+    MediaModelDefaultsRead,
     ModelCreate,
     ModelRead,
     ModelSettingsRead,
@@ -43,6 +46,7 @@ from app.services.llm.manage import (
     get_model_settings as get_model_settings_service,
     get_provider as get_provider_service,
     get_image_generation_options as get_image_generation_options_service,
+    get_local_media_model_defaults as get_local_media_model_defaults_service,
     get_provider_model_catalog as get_provider_model_catalog_service,
     get_video_generation_options as get_video_generation_options_service,
     list_supported_providers as list_supported_providers_service,
@@ -114,6 +118,23 @@ async def get_provider_model_catalog(
 ) -> ApiResponse[ProviderModelCatalogRead]:
     """由后端使用 Provider 密钥刷新目录，避免向浏览器暴露密钥。"""
     data = await get_provider_model_catalog_service(db, provider_id=provider_id)
+    return success_response(data)
+
+
+@router.get(
+    "/providers/{provider_id}/models/catalog/defaults",
+    response_model=ApiResponse[MediaModelDefaultsRead],
+    summary="读取媒体型号的本地预设与接入能力",
+)
+async def get_local_media_model_defaults(
+    provider_id: str,
+    category: Literal["image", "video"],
+    name: str = Query(..., min_length=1, max_length=255),
+    db: AsyncSession = Depends(get_db),
+) -> ApiResponse[MediaModelDefaultsRead]:
+    data = await get_local_media_model_defaults_service(
+        db, provider_id=provider_id, name=name.strip(), category=ModelCategoryKey(category),
+    )
     return success_response(data)
 
 

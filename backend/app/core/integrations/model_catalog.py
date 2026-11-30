@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, get_args
 
 from urllib.parse import urlsplit
 
 import httpx
+from pydantic import ValidationError
 
-from app.core.contracts.model_capabilities import ModelCapabilityProfile
-from app.core.integrations.model_capabilities import model_profile
-
+from app.core.contracts.model_capabilities import (
+    ImageModeDeclaration, ImageOperationMode, ModelCapabilityProfile, VideoDurationRange, VideoModeDeclaration,
+    VideoOperationMode,
+)
 from app.core.contracts.model_catalog import ProviderModelCandidate, ProviderModelCatalog
 from app.core.contracts.model_provider import ModelProviderConfig, ModelProviderConfigurationError
+from app.core.integrations.model_capabilities import model_profile
 from app.models.llm import ModelCategoryKey
 
 
@@ -62,7 +65,7 @@ class BuiltinModelCatalog:
             provider_key=self._provider,
             source="provider_catalog",
             models=[model.model_copy(update={"capability_profile": model_profile(
-                self._provider, model.name, model.category)}) for model in self._models],
+                self._provider, model.name, model.category, model.capability_profile)}) for model in self._models],
         )
 
 
@@ -79,20 +82,53 @@ def _parse_remote_catalog(provider: str, payload: dict[str, Any]) -> ProviderMod
         tags = row.get("capabilities") or []
         if not domain:
             domain = next((kind for tag, kind in (("VG", "video"), ("IG", "image"), ("TG", "text")) if tag in tags), None)
+        image_modes = _published_media_modes(row.get("image_modes"), get_args(ImageOperationMode), ImageModeDeclaration)
+        video_modes = _published_media_modes(row.get("video_modes"), get_args(VideoOperationMode), VideoModeDeclaration)
+        declared_category = None
+        if bool(image_modes) != bool(video_modes):
+            declared_category = "image" if image_modes else "video"
         category = next((kind for kind in ("video", "image", "text") if values.get(kind + "_outputs")),
-                        domain or _infer_category(name))
+                        domain or declared_category or _infer_category(name))
         if row.get("domain") in {"Embedding", "Audio", "3DGeneration"} or (
             "text_outputs" in values and not any(values[k + "_outputs"] for k in ("text", "video", "image"))
         ):
             continue
         if (provider == "volcengine" and category == "text") or (provider == "aliyun_bailian" and category != "text"):
             continue
+        if category == "image":
+            values["image_modes"] = image_modes
+        elif category == "video":
+            values["video_modes"] = video_modes
         candidates[name, category] = ProviderModelCandidate(
             name=name, category=category, description=row.get("description") or "",
             capability_profile=model_profile(provider, name, category, ModelCapabilityProfile.model_validate(values)),
         )
     return ProviderModelCatalog(provider_key=provider, source="provider_api",
                                 models=[candidates[key] for key in sorted(candidates)])
+
+
+def _published_media_modes(
+    values: object, modes: tuple[str, ...], declaration: type[ImageModeDeclaration | VideoModeDeclaration],
+) -> dict:
+    """Read known mode fields independently so malformed metadata leaves local defaults intact."""
+    if not isinstance(values, dict):
+        return {}
+    result = {}
+    for mode in modes:
+        options = values.get(mode)
+        if not isinstance(options, dict):
+            continue
+        fields = {}
+        for key, value in options.items():
+            if key not in declaration.model_fields or value is None:
+                continue
+            try:
+                fields.update(declaration.model_validate({key: value}, strict=True).model_dump(exclude_unset=True))
+            except ValidationError:
+                continue
+        if fields:
+            result[mode] = fields
+    return result
 
 
 
@@ -144,7 +180,16 @@ VIDU_MODELS = [
     ProviderModelCandidate(name="viduq3-drama", category="video", description="短剧/漫画场景视频"),
     ProviderModelCandidate(name="viduq3-ad", category="video", description="广告场景视频"),
     ProviderModelCandidate(name="viduq3-turbo", category="video", description="快速视频生成"),
-    ProviderModelCandidate(name="viduq2-pro", category="video", description="参考图与视频编辑"),
+    ProviderModelCandidate(
+        name="viduq2-pro", category="video", description="参考图与视频编辑",
+        # https://platform.vidu.com/docs/api-reference/video-models/vidu-q2/reference-to-video
+        capability_profile=ModelCapabilityProfile(video_modes={"subject_reference": VideoModeDeclaration(
+            duration_by_resolution={
+                resolution: VideoDurationRange(min_seconds=1, max_seconds=10)
+                for resolution in ("540p", "720p", "1080p")
+            },
+        )}),
+    ),
     ProviderModelCandidate(name="viduq2", category="video", description="文生与多参考图视频"),
     ProviderModelCandidate(name="viduq2-turbo", category="video", description="快速单图视频"),
     ProviderModelCandidate(name="viduq1", category="video", description="稳定镜头视频"),

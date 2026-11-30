@@ -45,6 +45,12 @@ async def test_vidu_catalog_uses_official_model_map_without_network() -> None:
     assert result.source == "provider_catalog"
     assert ("viduq2", "image") in {(item.name, item.category.value) for item in result.models}
     assert ("viduq3-turbo", "video") in {(item.name, item.category.value) for item in result.models}
+    q2_pro = next(item for item in result.models if item.name == "viduq2-pro").capability_profile
+    reference = q2_pro.video_modes["subject_reference"]
+    assert reference.reference_kinds == ["image", "video"]
+    assert {resolution: bounds.model_dump() for resolution, bounds in reference.duration_by_resolution.items()} == {
+        resolution: {"min_seconds": 1, "max_seconds": 10} for resolution in ("540p", "720p", "1080p")
+    }
 
 
 @pytest.mark.asyncio
@@ -74,6 +80,36 @@ async def test_catalog_preserves_explicit_provider_values_and_fills_gaps():
     assert profile.image_inputs and profile.native_streaming
     assert not profile.tool_calling and not profile.video_inputs
     assert (profile.context_window, profile.max_output_tokens) == (8192, 4096)
+
+
+@pytest.mark.asyncio
+async def test_media_catalog_combines_published_options_with_local_model_defaults():
+    async def handler(_request):
+        return httpx.Response(200, json={"data": [
+            {"id": "gpt-image-1", "image_modes": {"edit": {"supported": False, "max_reference_images": 2}}},
+            {"id": "sora-2", "video_modes": {"text_to_video": {
+                "ratios": ["9:16"], "native_audio_output": False,
+                "duration_by_resolution": {"720p": [5, 10]},
+            }, "first_frame": {"supported": True, "max_references": -1}}},
+            {"id": "studio-custom", "video_modes": {"text_to_video": {"ratios": ["1:1"]}}},
+        ]})
+
+    catalog = await list_provider_models(
+        ModelProviderConfig(provider="openai", api_key="test", base_url="https://gateway.test/v1"),
+        client_factory=lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+    image, video, custom = (entry.capability_profile for entry in catalog.models)
+    assert image.image_modes["text_to_image"].supported is True
+    assert image.image_modes["edit"].supported is False
+    assert image.image_modes["edit"].max_reference_images == 2
+    assert video.video_modes["text_to_video"].supported is True
+    assert video.video_modes["text_to_video"].ratios == ["9:16"]
+    assert video.video_modes["text_to_video"].duration_by_resolution == {"720p": [5, 10]}
+    assert video.video_modes["text_to_video"].native_audio_output is False
+    assert video.video_modes["first_frame"].supported is True
+    assert video.video_modes["first_frame"].max_references is None
+    assert catalog.models[2].category == "video"
+    assert custom.video_modes["text_to_video"].ratios == ["1:1"]
 
 
 @pytest.mark.asyncio

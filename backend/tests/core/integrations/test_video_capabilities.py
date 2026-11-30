@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import pytest
 
+from app.core.contracts.generation import FrozenGenerationConfig, VideoGenerationOperationInput
 from app.core.contracts.provider_media import ProviderVideoInput, ProviderVideoSubject, ProviderVideoFrames
 from app.core.contracts.video_generation import VideoFrameReferences, VideoGenerationInput, VideoSubjectReference
-from app.core.contracts.media import MediaReference
+from app.core.contracts.media import MediaReference, VideoMediaInput
+from app.core.integrations.media_validation import validate_media_parameters
 from app.core.integrations.video_capabilities import (
     VideoModelCapability,
     clear_video_model_capability_overrides,
@@ -22,6 +24,38 @@ def test_infer_ratio_from_size_supports_ratio_and_resolution() -> None:
     assert infer_ratio_from_size("1920x1080") == "16:9"
     assert infer_ratio_from_size("720x1280") == "9:16"
     assert infer_ratio_from_size("abc") is None
+
+
+def test_unconnected_resolution_declaration_does_not_disable_video_generation() -> None:
+    config = FrozenGenerationConfig(
+        model_name="sora-2", provider_id="provider", provider_key="openai", api_key="test", base_url=None,
+        capability_profile={"video_modes": {"text_to_video": {
+            "supported": True, "duration_by_resolution": {"720p": [5, 10]},
+        }}},
+    )
+    operation = VideoGenerationOperationInput(ratio="16:9", seconds=5)
+    validate_media_parameters(config, operation, None, "a coastal landscape")
+    with pytest.raises(ValueError, match="resolution is not supported"):
+        validate_media_parameters(config, operation.model_copy(update={"resolution": "720p"}), None, "a coastal landscape")
+
+
+def test_vidu_subject_declared_rules_accept_known_implicit_output_parameters() -> None:
+    config = FrozenGenerationConfig(
+        model_name="viduq2-pro", provider_id="provider", provider_key="vidu", api_key="test", base_url=None,
+        capability_profile={"video_modes": {"subject_reference": {
+            "supported": True, "duration_by_resolution": {"720p": [5, 8], "1080p": [5]},
+        }}},
+    )
+    media = VideoMediaInput.model_validate({"subjects": [
+        {"name": "hero", "media": [{"file_id": "reference", "media_kind": "image"}]},
+    ]})
+    operation = VideoGenerationOperationInput(ratio="16:9")
+    validate_media_parameters(config, operation, media, "@hero on a coast")
+    validate_media_parameters(config, operation.model_copy(update={"seconds": 8}), media, "@hero on a coast")
+    with pytest.raises(ValueError, match="seconds are outside"):
+        validate_media_parameters(
+            config, operation.model_copy(update={"resolution": "1080p", "seconds": 8}), media, "@hero on a coast",
+        )
 
 
 def test_resolve_video_capability_prefers_longest_prefix() -> None:

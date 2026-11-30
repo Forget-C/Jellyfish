@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.core.db import Base
+from app.core.contracts.model_capabilities import ModelCapabilityProfile, VideoModeDeclaration
 from app.core.contracts.model_catalog import ProviderModelCandidate
 from app.models.llm import LogLevel, Model, ModelCategoryKey, ModelSettings, Provider
 from app.schemas.llm import ModelCreate, ModelSettingsUpdate, ModelUpdate, ProviderCreate
@@ -308,11 +309,20 @@ async def test_import_provider_models_creates_and_skips_duplicates() -> None:
             candidates=[
                 ProviderModelCandidate(name="viduq2", category=ModelCategoryKey.video),
                 ProviderModelCandidate(name="viduq2", category=ModelCategoryKey.image),
+                ProviderModelCandidate(
+                    name="viduq2-pro", category=ModelCategoryKey.video,
+                    capability_profile=ModelCapabilityProfile(video_modes={
+                        "subject_reference": VideoModeDeclaration(ratios=["9:16"]),
+                    }),
+                ),
             ],
         )
 
-        assert [item.name for item in result.created] == ["viduq2"]
+        assert [item.name for item in result.created] == ["viduq2", "viduq2-pro"]
         assert result.created[0].category == ModelCategoryKey.image
+        subject = result.created[1].effective_video_modes["subject_reference"]
+        assert subject.ratios == ["9:16"]
+        assert subject.duration_by_resolution["720p"].max_seconds == 10
         assert [(item.name, item.category) for item in result.skipped] == [
             ("viduq2", ModelCategoryKey.video)
         ]

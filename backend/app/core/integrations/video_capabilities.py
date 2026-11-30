@@ -68,14 +68,19 @@ def describe_video_modes(
         ratios = capability.allowed_ratios
         if rule.ratios is not None:
             ratios = set(rule.ratios) if ratios is None else ratios.intersection(rule.ratios)
-        exposed_kinds = set(usage.subject_media_kinds) if mode == "subject_reference" else (
-            set() if mode == "text_to_video" else {"image"}
-        )
+        if mode == "subject_reference":
+            exposed_kinds = set(usage.subject_media_kinds)
+            if not capability.supports_subject_image_reference:
+                exposed_kinds.discard("image")
+            if not capability.supports_subject_video_reference:
+                exposed_kinds.discard("video")
+        else:
+            exposed_kinds = set() if mode == "text_to_video" else {"image"}
         if rule.reference_kinds is not None:
             exposed_kinds.intersection_update(rule.reference_kinds)
         options[mode] = rule.model_copy(update={
             "supported": (rule.supported is not False and usage.model_supported and mode in supported_modes
-                          and (not rule.duration_by_resolution or bool(duration_options))),
+                          and (provider != "vidu" or not rule.duration_by_resolution or bool(duration_options))),
             "ratios": sorted(ratios) if ratios is not None else None,
             "duration_by_resolution": duration_options,
             "reference_kinds": sorted(exposed_kinds),
@@ -132,10 +137,15 @@ def validate_video_declaration(
     if input_.audio is not None and rule.audio_switch is False:
         raise ValueError("audio is unsupported in this video mode")
     if rule.duration_by_resolution:
-        duration = rule.duration_by_resolution.get(input_.resolution or "")
+        resolution, seconds = input_.resolution, input_.seconds
+        if resolution is None or seconds is None:
+            defaults = resolve_video_capability(provider=provider, model=input_.model).default_output_by_mode.get(mode)
+            if defaults:
+                resolution = resolution or defaults[0]
+                seconds = seconds if seconds is not None else defaults[1]
+        duration = rule.duration_by_resolution.get(resolution or "")
         if duration is None:
             raise ValueError("resolution is outside the declared video options")
-        seconds = input_.seconds
         if isinstance(duration, VideoDurationRange):
             allowed = seconds is not None and duration.min_seconds <= seconds <= duration.max_seconds
         else:
@@ -186,6 +196,7 @@ class VideoModelCapability:
     audio_switch: AudioCapability = field(default_factory=AudioCapability)
     audio_reference_input: AudioCapability = field(default_factory=AudioCapability)
     seconds_by_resolution: dict[str, tuple[int, ...]] = field(default_factory=dict)
+    default_output_by_mode: dict[VideoOperationMode, tuple[str, int]] = field(default_factory=dict)
 
 
 def register_video_model_capability(

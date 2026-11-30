@@ -7,6 +7,7 @@ from typing import Any
 import httpx
 
 from app.core.contracts.model_catalog import ProviderModelCatalog
+from app.core.contracts.model_capabilities import ModelCapabilityProfile
 from app.core.contracts.model_provider import (
     ModelProvider,
     ModelProviderConfig,
@@ -19,6 +20,7 @@ from app.core.integrations.model_catalog import (
     BuiltinModelCatalog,
     OpenAICompatibleModelCatalog,
 )
+from app.core.integrations.model_capabilities import model_profile
 from app.core.integrations.openai.chat import OpenAICompatibleChat
 from app.core.integrations.openai.responses import OpenAIResponses
 
@@ -34,6 +36,14 @@ _BUILTIN_CATALOGS = {"vidu": VIDU_MODELS, "kling": KLING_MODELS}
 def has_remote_model_catalog(provider: str) -> bool:
     """返回操作注册表是否提供实时模型目录。"""
     return provider in _REMOTE_CATALOGS
+
+
+def local_catalog_profile(provider: str, name: str, category: str,
+                          overrides: ModelCapabilityProfile | None = None) -> ModelCapabilityProfile:
+    """Resolve built-in catalog and model defaults without querying the provider."""
+    entry = next((item for item in _BUILTIN_CATALOGS.get(provider, ())
+                  if item.name == name and item.category == category), None)
+    return model_profile(provider, name, category, overrides, preset=entry.capability_profile if entry else None)
 
 
 def bind_text_provider(

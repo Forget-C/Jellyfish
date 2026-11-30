@@ -297,6 +297,25 @@ def test_catalog_uses_default_endpoint_when_base_url_is_blank(client: TestClient
     assert requests == [("https://api.openai.com/v1/models", "Bearer secret")]
 
 
+def test_media_defaults_resolve_named_model_and_adapter_without_remote_catalog(client: TestClient, monkeypatch) -> None:
+    db = _FakeLlmDB()
+    provider = _seed_provider(db, "p-local")
+    provider.api_key = ""
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **_: pytest.fail("Local defaults must not call the provider"))
+    llm_app.dependency_overrides[get_db] = _override_db(db)
+    try:
+        response = client.get("/api/v1/llm/providers/p-local/models/catalog/defaults", params={
+            "category": "video", "name": "sora-2",
+        })
+    finally:
+        llm_app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["capability_profile"]["video_modes"]["first_frame"]["supported"] is True
+    assert data["adapter_capabilities"]["video_modes"]["subject_reference"]["supported"] is False
+
+
 def test_get_video_generation_options_returns_ratio_capability(client: TestClient) -> None:
     db = _FakeLlmDB()
     _seed_video_model(db)

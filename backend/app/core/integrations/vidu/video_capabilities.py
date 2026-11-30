@@ -83,6 +83,7 @@ _VIDU_Q2_PRO = VideoModelCapability(
     max_videos_per_subject=2,
     max_media_per_subject=3,
     max_total_subject_videos=2,
+    default_output_by_mode={"subject_reference": ("720p", 5)},
 )
 
 _VIDU_MODEL_OVERRIDES: dict[str, VideoModelCapability] = {

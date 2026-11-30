@@ -94,6 +94,7 @@ export type { ApiResponse_list_ProviderSupportedRead__ } from './models/ApiRespo
 export type { ApiResponse_list_SequenceRead__ } from './models/ApiResponse_list_SequenceRead__';
 export type { ApiResponse_list_SourceRead__ } from './models/ApiResponse_list_SourceRead__';
 export type { ApiResponse_list_StoryboardTaskSummary__ } from './models/ApiResponse_list_StoryboardTaskSummary__';
+export type { ApiResponse_MediaModelDefaultsRead_ } from './models/ApiResponse_MediaModelDefaultsRead_';
 export type { ApiResponse_MediaRead_ } from './models/ApiResponse_MediaRead_';
 export type { ApiResponse_ModelCapabilityVerificationRead_ } from './models/ApiResponse_ModelCapabilityVerificationRead_';
 export type { ApiResponse_ModelRead_ } from './models/ApiResponse_ModelRead_';
@@ -489,6 +490,7 @@ export type { LightingDesignFields } from './models/LightingDesignFields';
 export type { LogLevel } from './models/LogLevel';
 export type { MediaArtifactRead } from './models/MediaArtifactRead';
 export type { MediaCutItem } from './models/MediaCutItem';
+export type { MediaModelDefaultsRead } from './models/MediaModelDefaultsRead';
 export type { MediaOutputPayload } from './models/MediaOutputPayload';
 export type { MediaRange } from './models/MediaRange';
 export type { MediaRead } from './models/MediaRead';
@@ -503,6 +505,7 @@ export type { ModelCapabilityVerificationRead } from './models/ModelCapabilityVe
 export type { ModelCapabilityVerificationRequest } from './models/ModelCapabilityVerificationRequest';
 export type { ModelCategoryKey } from './models/ModelCategoryKey';
 export type { ModelCreate } from './models/ModelCreate';
+export type { ModelOperationCapabilities } from './models/ModelOperationCapabilities';
 export type { ModelPromptSegmentEdit } from './models/ModelPromptSegmentEdit';
 export type { ModelRead } from './models/ModelRead';
 export type { ModelSettingsRead } from './models/ModelSettingsRead';
