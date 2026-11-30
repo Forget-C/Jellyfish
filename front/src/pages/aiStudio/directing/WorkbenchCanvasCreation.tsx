@@ -162,7 +162,7 @@ export function WorkbenchCanvasCreation({ projectId, chapterId, sequenceId, edit
     {actionHost && (editable || pending) && createPortal(actions, actionHost)}
     {pending && !draft && !submitting && <Alert type="warning" showIcon message={uiText("画布提交结果待核实，将使用原请求身份。")} />}
     {!draft && error && <Alert type="error" showIcon message={error} />}
-    <Modal wrapClassName="canvas-creation-wrap" className={`canvas-creation-dialog${needsBasis ? ' canvas-creation-storyboard' : ''}`} title={title} width={720} centered open={!!draft}
+    <Modal wrapClassName="canvas-creation-wrap" className={`canvas-creation-dialog${needsBasis ? ' canvas-creation-storyboard' : ''}`} title={title} width={720} centered open={!!draft} destroyOnHidden
       maskClosable={false} closable={!submitting} keyboard={!submitting && !pendingNavigation} onCancel={close}
       footer={<Space wrap>
         <Button aria-label={uiText("取消")} disabled={submitting} onClick={close}>{uiText("取消")}</Button>
