@@ -102,13 +102,27 @@ class CanvasAssistantConfirmationIssue(BaseModel):
     group_id: str
     title: str
     reason: str
+    source_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    decision_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+class CanvasAssistantConflictConfirmationChoice(BaseModel):
+    """One decision about a specific execution conflict."""
+
+    model_config = ConfigDict(extra='forbid')
+    source_id: str = Field(min_length=1, max_length=64)
+    group_id: str = Field(min_length=1, max_length=64)
+    decision_id: str = Field(min_length=1, max_length=64)
+    action: Literal['keep_current', 'repreview', 'revise']
+    card_id: str | None = Field(None, min_length=1, max_length=200)
+    feedback: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=16000)] | None = None
 
 
 class CanvasAssistantProposalDecision(BaseModel):
     """Decide on a stored proposal at the editor's current saved revision."""
 
     model_config = ConfigDict(extra='forbid')
-    action: Literal['approve', 'reject', 'keep_current']
+    action: Literal['approve', 'reject', 'keep_current', 'resolve_conflicts']
     expected_revision: int = Field(ge=0)
     decision_id: Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=r'^[A-Za-z0-9_-]+$')] | None = None
     group_ids: list[str] | None = Field(None, min_length=1, max_length=8)
@@ -117,6 +131,9 @@ class CanvasAssistantProposalDecision(BaseModel):
     review_card_id: str | None = Field(None, min_length=1, max_length=200)
     confirmation_text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=16000)] | None = None
     confirmation_choices: list[CanvasAssistantConfirmationChoice] | None = Field(None, min_length=1, max_length=8, exclude_if=lambda value: value is None)
+    conflict_choices: list[CanvasAssistantConflictConfirmationChoice] | None = Field(
+        None, min_length=1, exclude_if=lambda value: value is None,
+    )
 
 
 class CanvasAssistantEditConflict(BaseModel):

@@ -351,6 +351,7 @@ class CanvasAssistant:
                 **({'_preview': question['preview']} if question.get('preview') else {}),
                 **({'_revises_card_id': command['revises_card_id']} if command.get('revises_card_id') else {}),
                 **({'_revises_group_id': command['revises_group_id']} if command.get('revises_group_id') else {}),
+                **({'_confirmation_child': True} if pending.get('confirmation_child') else {}),
             } or None,
             proposal_issues=question.get('proposal_issues'),
         )
@@ -599,16 +600,19 @@ class CanvasAssistant:
 
     async def send(self, canvas_id: str, command: CanvasAssistantMessage, *,
                    answer: CanvasAssistantQuestionAnswer | None = None, on_accepted=None,
-                   continuation: tuple[str, CanvasPlanningPreview] | None = None) -> CanvasAssistantExchange:
+                   continuation: tuple[str, CanvasPlanningPreview] | None = None,
+                   confirmation_child: bool = False) -> CanvasAssistantExchange:
         """Append one ordered exchange, or replay a previously completed request."""
         await self._ensure_session(canvas_id)
         if command.submit_preview_id:
             return await self._submit_read_only_preview(canvas_id, command)
         if command.conflict_retry and not command.conflict_retry.card_id:
-            return await self._submit_conflict_retry(canvas_id, command)
+            return await self._submit_conflict_retry(canvas_id, command, confirmation_child=confirmation_child)
         session = await self._lock_session(canvas_id)
         pending = session.pending_request
         resuming = pending is not None and pending['command']['request_id'] == command.request_id
+        if resuming and pending.get('confirmation_child'):
+            confirmation_child = True
         if answer is None:
             replay = await self._replayed_send(session, command, pending if resuming else None)
             if replay is not None:
@@ -735,6 +739,8 @@ class CanvasAssistant:
                                    'referenced_cards': referenced_cards,
                                    'execution_budget': {'used_seconds': used, 'active_since': started_at.isoformat()},
                                    'approval_protocol': APPROVAL_PROTOCOL_VERSION}
+        if confirmation_child:
+            session.pending_request = {**session.pending_request, 'confirmation_child': True}
         if resuming and pending.get('validated_preview'):
             session.pending_request = {**session.pending_request, 'validated_preview': pending['validated_preview']}
         if continuation:
@@ -959,6 +965,8 @@ class CanvasAssistant:
                     proposal_receipt['_revises_card_id'] = command.revises_card_id
                 if command.revises_group_id:
                     proposal_receipt['_revises_group_id'] = command.revises_group_id
+                if confirmation_child:
+                    proposal_receipt['_confirmation_child'] = True
                 turn = CanvasAssistantTurn(
                     canvas_id=canvas_id, sequence=session.sequence, request_id=command.request_id,
                     model_id=model_id, text=command.text, reply=reply, context=context, attachments=attachments,
@@ -1025,7 +1033,7 @@ class CanvasAssistant:
                 return await self._interrupt_reply(canvas_id, command, token, model_id, reason, budget)
             raise
 
-    async def _submit_conflict_retry(self, canvas_id, command):
+    async def _submit_conflict_retry(self, canvas_id, command, *, confirmation_child=False):
         """Re-preview the original group without granting approval or recalling the model."""
         canvas = await self.store.get(canvas_id, lock=True)
         session = await self._lock_session(canvas_id)
@@ -1044,7 +1052,10 @@ class CanvasAssistant:
             canvas_id=canvas_id, request_id=command.request_id, sequence=session.sequence, model_id=source.model_id,
             text=command.text, reply='已按当前画布重新预演，请核对新差异。',
             proposal=preview.proposal.model_dump(mode='json'),
-            proposal_receipt={'_conflict_retry': command.conflict_retry.model_dump(mode='json')},
+            proposal_receipt={
+                '_conflict_retry': command.conflict_retry.model_dump(mode='json'),
+                **({'_confirmation_child': True} if confirmation_child else {}),
+            },
         )
         self.db.add(turn)
         await issue_canvas_edit_approval(self.db, self.store.project_id, turn, preview, revises=None)
@@ -1102,6 +1113,7 @@ class CanvasAssistant:
             proposal_receipt={
                 **({'_revises_card_id': command.revises_card_id} if command.revises_card_id else {}),
                 **({'_revises_group_id': command.revises_group_id} if command.revises_group_id else {}),
+                **({'_confirmation_child': True} if pending.get('confirmation_child') else {}),
             } or None,
             canvas_references=[item.model_dump(mode='json') for item in command.canvas_references] or None,
             attachments=[{'file_id': file_id, 'observation': 'unavailable'} for file_id in command.attachment_file_ids],

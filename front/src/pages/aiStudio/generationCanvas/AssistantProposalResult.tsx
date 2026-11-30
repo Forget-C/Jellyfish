@@ -2,7 +2,7 @@ import { useCallback, useRef, type ReactNode } from 'react'
 import type { CanvasAssistantApprovalAudit, CanvasAssistantEditGroup, CanvasAssistantExchange, CanvasDocument } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
 import { groupIsPending } from './AssistantProposal'
-import { AssistantWriteConflicts, type KeepCurrent, type Retry, type WriteConflict } from './AssistantWriteConflicts'
+import { AssistantWriteConflicts, type ConflictBatchSelection, type WriteConflict } from './AssistantWriteConflicts'
 
 const outcomeLabels = {
   approved: '已批准，等待执行',
@@ -16,13 +16,12 @@ const outcomeLabels = {
 } as const
 
 /** Keep the result anchored to the original proposal while decisions and receipts arrive. */
-export function AssistantProposalResult({ turn, undone, document, cardTitles, keepCurrent, retryConflict, retryBlockedReason, openApproval, children, linkedTurns = [], showResult = true, versionDetails }: {
+export function AssistantProposalResult({ turn, undone, document, cardTitles, onConflictBatchReady, retryBlockedReason, openApproval, children, linkedTurns = [], showResult = true, versionDetails }: {
   turn: CanvasAssistantExchange
   undone: string[]
   document: CanvasDocument
   cardTitles: Readonly<Record<string, string>>
-  keepCurrent?: KeepCurrent
-  retryConflict?: Retry
+  onConflictBatchReady?: (selection: ConflictBatchSelection) => void
   retryBlockedReason?: string
   openApproval: (requestId: string) => void
   children: ReactNode
@@ -70,6 +69,7 @@ export function AssistantProposalResult({ turn, undone, document, cardTitles, ke
           cardOrder.add(card_id)
           conflictCardIds.add(card_id)
         }
+        for (const id of group.review_cards) conflictCardIds.add(id)
         if (entry.kept_current) continue
 
         const sourceId = version.request_id
@@ -123,10 +123,10 @@ export function AssistantProposalResult({ turn, undone, document, cardTitles, ke
 
       </details>
     </div>}
-    {showResult && keepCurrent && <AssistantWriteConflicts document={document} cardTitles={cardTitles}
+    {showResult && onConflictBatchReady && <AssistantWriteConflicts document={document} cardTitles={cardTitles}
       storageKey={'jellyfish:assistant-conflict-review:' + document.id + ':' + turn.request_id}
       conflicts={pendingConflicts} cardOrder={[...cardOrder].filter(id => conflictCardIds.has(id))}
-      keepCurrent={keepCurrent} retryConflict={retryConflict} retryBlockedReason={retryBlockedReason}
+      onBatchReady={onConflictBatchReady} retryBlockedReason={retryBlockedReason}
       openApproval={openApproval} focusResult={focusResult} />}
   </>
 }

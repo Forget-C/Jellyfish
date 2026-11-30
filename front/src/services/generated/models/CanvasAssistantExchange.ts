@@ -38,6 +38,7 @@ export type CanvasAssistantExchange = {
     reply: string;
     revises_group_id?: (string | null);
     confirmation_submission?: boolean;
+    confirmation_child?: boolean;
     confirmation_issues?: Array<CanvasAssistantConfirmationIssue>;
     proposal?: (CanvasAssistantProposal | null);
     preview?: (CanvasAssistantReadOnlyPreview | null);

@@ -17,6 +17,7 @@ import type { CanvasDocument, CanvasAssistantConfirmationChoice, CanvasAssistant
 import { AssistantEditGroups, AssistantProposal, groupIsPending, type ApprovalBatchSelection, type CardReviewScope } from './AssistantProposal'
 import { AssistantMarkdownTable } from './AssistantMarkdownTable'
 import { AssistantProposalResult } from './AssistantProposalResult'
+import type { ConflictBatchSelection } from './AssistantWriteConflicts'
 import { AssistantLayout } from './AssistantLayout'
 import type { AssistantLayoutOutcome } from './assistantLayoutEditor'
 import { AssistantGeneration } from './AssistantGeneration'
@@ -111,7 +112,8 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
   const [selectedGroups, setSelectedGroups] = useState<Record<string, string[]>>({})
   const [confirmationHint, setConfirmationHint] = useState<string>()
   const composer = useRef<HTMLFormElement>(null)
-  const [approvalBatch, setApprovalBatch] = useState<(ApprovalBatchSelection & { sourceId: string })>()
+  const [approvalBatch, setApprovalBatch] = useState<((ApprovalBatchSelection | ConflictBatchSelection) & { sourceId: string })>()
+  const pendingConflictBatch = useRef<{ selection: ConflictBatchSelection; id: string; revision: number }>()
   const [submittingBatch, setSubmittingBatch] = useState(false)
   const [approvalBatchError, setApprovalBatchError] = useState(false)
   const batchSubmit = useRef<HTMLElement>(null)
@@ -394,8 +396,24 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
     setSubmittingBatch(true)
     setApprovalBatchError(false)
     try {
-      const accepted = await approveProposal(approvalBatch.sourceId, approvalBatch.groupIds, undefined, undefined,
-        approvalBatch.lines.join('\n'), approvalBatch.choices)
+      let accepted: boolean
+      if ('conflictChoices' in approvalBatch) {
+        const attempt = pendingConflictBatch.current?.selection === approvalBatch ? pendingConflictBatch.current
+          : { selection: approvalBatch, id: crypto.randomUUID(), revision: readDraft().revision }
+        pendingConflictBatch.current = attempt
+        const { data } = await chatClient.canvasDecide({ canvasId, projectId, sourceId: approvalBatch.sourceId,
+          requestBody: { action: 'resolve_conflicts', decision_id: attempt.id, expected_revision: attempt.revision,
+            confirmation_text: approvalBatch.lines.join('\n'), conflict_choices: approvalBatch.conflictChoices },
+        })
+        accepted = !!data && await refresh()
+        if (accepted) {
+          pendingConflictBatch.current = undefined
+          approvalBatch.complete()
+        }
+      } else {
+        accepted = await approveProposal(approvalBatch.sourceId, approvalBatch.groupIds, undefined, undefined,
+          approvalBatch.lines.join('\n'), approvalBatch.choices)
+      }
       if (accepted) setApprovalBatch(undefined)
       else setApprovalBatchError(true)
     } catch {
@@ -764,7 +782,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
         {!turns && !historyError && <Spin aria-label={uiText("正在读取助手对话")} />}
         {displayedTurns?.map(turn => <article className="canvas-assistant-turn" data-assistant-turn={turn.request_id} key={turn.request_id}>
           <WorkbenchConversation items={[
-            ...(!turn.revises_group_id ? [{
+            ...(!turn.revises_group_id && !turn.confirmation_child ? [{
               key: 'user', role: 'user' as const, placement: 'end' as const, variant: 'borderless' as const,
               classNames: { content: 'canvas-assistant-question' },
               styles: { root: { paddingBlock: 4 }, content: { padding: '8px 12px', background: 'var(--wb-raised)',
@@ -801,7 +819,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
             }] : []),
           ]} />
             {!!turn.confirmation_issues?.length && <div role="alert"><ul>
-              {turn.confirmation_issues.map(issue => <li key={issue.group_id}>{uiText('{{name}}：{{reason}}',
+              {turn.confirmation_issues.map(issue => <li key={JSON.stringify([issue.source_id, issue.group_id, issue.decision_id])}>{uiText('{{name}}：{{reason}}',
                 { name: uiText(issue.title), reason: uiText(issue.reason) })}</li>)}
             </ul></div>}
             {!!turn.attachments?.length && <CanvasAssistantEvidence attachments={turn.attachments} />}
@@ -879,17 +897,10 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
             retryBlockedReason={pendingQuestion ? uiText('请先回答当前问题，再重新预演。')
               : lifecycle.busy ? uiText('助手正在处理当前请求，请稍候。')
                 : approvalDisabled ? uiText('请完成当前编辑并取得画布编辑权后再确认。') : undefined}
-            keepCurrent={!localDraft ? async (sourceId, groupId, decisionId) => {
-              const { data } = await chatClient.canvasDecide({ canvasId, projectId, sourceId,
-                requestBody: { action: 'keep_current', expected_revision: readDraft().revision,
-                  group_ids: [groupId], decision_id: decisionId } })
-              return !!data && await refresh()
-            } : undefined}
-            retryConflict={!localDraft && !lifecycle.busy && !approvalDisabled && !pendingQuestion ? async (sourceId, groupId, decisionId, cardId, feedback) => !!(await send({
-              request_id: crypto.randomUUID(), text: feedback || uiText('仍采用建议值'),
-              conflict_retry: { source_id: sourceId, group_id: groupId, decision_id: decisionId, card_id: cardId },
-              context: { ...readDraft(), scope: 'canvas' }, stream_reply: !!feedback,
-            })) : undefined}>
+            onConflictBatchReady={localDraft ? undefined : selection => {
+              setApprovalBatchError(false)
+              setApprovalBatch({ ...selection, sourceId: turn.request_id })
+            }}>
           {proposalActions(turn)}
           {turn.proposal?.groups?.length ? <AssistantEditGroups groups={turn.proposal.groups} audit={turn.approval_audit}
             reviewStorageKey={'jellyfish:assistant-card-review:' + canvasId + ':' + turn.request_id}

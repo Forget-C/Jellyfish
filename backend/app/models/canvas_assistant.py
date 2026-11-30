@@ -79,6 +79,11 @@ class CanvasAssistantTurn(Base):
         return bool((self.proposal_receipt or {}).get('_confirmation_submission'))
 
     @property
+    def confirmation_child(self):
+        """Identify follow-up work started by an existing user confirmation."""
+        return bool((self.proposal_receipt or {}).get('_confirmation_child'))
+
+    @property
     def preview(self):
         """Project only the public display of the server-held preview."""
         return (self.proposal_receipt or {}).get('_preview')

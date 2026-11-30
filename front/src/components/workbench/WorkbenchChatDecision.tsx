@@ -4,17 +4,19 @@ import { Checkbox } from 'antd'
 import './workbenchChatDecision.css'
 
 /** Shared presentation for a chat question or approval. The caller owns the decision and its timing. */
-export function WorkbenchChatDecision({ title, context, meta, children, actions }: {
+export function WorkbenchChatDecision({ title, context, meta, children, actions, ariaLabel, headingRef }: {
   title: string
   context?: string
   meta?: ReactNode
   children: ReactNode
   actions?: ReactNode
+  ariaLabel?: string
+  headingRef?: Ref<HTMLHeadingElement>
 }) {
-  return <section className="wb-chat-decision" aria-label={title}>
+  return <section className="wb-chat-decision" aria-label={ariaLabel ?? title}>
     <header className="wb-chat-decision-heading">
       {context && <small className="wb-chat-decision-context">{context}</small>}
-      <h4>{title}</h4>
+      <h4 ref={headingRef} tabIndex={headingRef ? -1 : undefined}>{title}</h4>
       {meta && <small>{meta}</small>}
     </header>
     {children}

@@ -481,6 +481,11 @@ async def decide_canvas_assistant_proposal(
     db: AsyncSession, project_id: str | None, canvas_id: str, source_id: str, body: CanvasAssistantProposalDecision,
 ) -> CanvasAssistantProposalResult:
     """Sign the exact linked source and execute via the same receipt path as the Worker."""
+    if body.action == 'resolve_conflicts':
+        from app.services.generation_canvas.assistant_conflict_confirmation import decide_conflict_confirmation
+        return await decide_conflict_confirmation(db, project_id, canvas_id, source_id, body)
+    if body.conflict_choices is not None:
+        raise HTTPException(422, '写入冲突需要独立提交确认批次')
     if body.confirmation_choices is not None:
         return await _decide_confirmation_choices(db, project_id, canvas_id, source_id, body)
     from app.services.generation_canvas.assistant_generation import advance_waiting_assistant_generation, read_generation

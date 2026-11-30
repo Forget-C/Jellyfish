@@ -254,6 +254,7 @@ class CanvasAssistantExchange(BaseModel):
     reply: str
     revises_group_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     confirmation_submission: bool = Field(default=False, exclude_if=lambda value: not value)
+    confirmation_child: bool = Field(default=False, exclude_if=lambda value: not value)
     confirmation_issues: list[CanvasAssistantConfirmationIssue] = Field(default_factory=list, exclude_if=lambda value: not value)
     proposal: CanvasAssistantProposal | None = None
     preview: CanvasAssistantReadOnlyPreview | None = Field(default=None, exclude_if=lambda value: value is None)
