@@ -41,9 +41,12 @@ import {
 import { PageToolbar, WorkspaceScrollPanel } from '../../../components'
 import { ApiError, LlmService } from '../../../services/generated'
 import './modelCapabilities.css'
+import { IMAGE_MODES, VIDEO_MODES, ImageCapabilityFields, VideoCapabilityFields } from './MediaCapabilityFields'
+import { durationRules, durationRulesChanged, type DurationRow } from './VideoDurationFields'
 import { ModelCapabilityVerifications, useCapabilityTests } from './ModelCapabilityVerifications'
 import type {
   ModelRead,
+  MediaModelDefaultsRead,
   ModelCapabilityProfile_Input,
   ModelCategoryKey,
   ProviderRead,
@@ -136,157 +139,6 @@ function ModelCapabilityFields({ defaults, model }: { defaults: CapabilityProfil
   </div>
 }
 
-const IMAGE_MODES = [
-  ['text_to_image', '文生图'],
-  ['reference_image', '参考图生图'],
-  ['edit', '图片编辑'],
-] as const
-
-function CapabilitySwitch({ name, fallback, label }: { name: string[]; fallback?: boolean | null; label: string }) {
-  return <label className="inline-flex items-center gap-2">
-    <Form.Item noStyle name={name} valuePropName="checked" getValueProps={value => ({ checked: value ?? fallback ?? false })}>
-      <Switch size="small" />
-    </Form.Item>
-    {label}
-  </label>
-}
-
-function MediaCapabilityMode({ label, enabled, effective, support, children }: {
-  label: string
-  enabled: boolean
-  effective?: { supported?: boolean | null; sizes?: string[] | null }
-  support: ReactNode
-  children: ReactNode
-}) {
-  const parameters = useRef<HTMLDetailsElement>(null)
-  const [showSizes, setShowSizes] = useState(false)
-  useEffect(() => {
-    if (!enabled && parameters.current) parameters.current.open = false
-  }, [enabled])
-  const status = effective?.supported === true ? uiText('接入支持') : effective?.supported === false ? uiText('接入不支持') : uiText('接入状态未知')
-  const sizes = effective?.sizes?.join(', ')
-  return <div className="model-cap-mode" role="group" aria-label={uiText(label)}>
-    <div className="model-cap-row model-cap-mode-row">
-      <span className="model-cap-label">{uiText(label)}</span>
-      <div className="model-cap-options">
-        {support}
-        {effective && (sizes
-          ? <Tooltip title={sizes} trigger="click" open={showSizes} onOpenChange={setShowSizes}>
-            <button type="button" className="model-cap-status" aria-label={uiText('{{status}}，查看接入尺寸', { status })}
-              aria-expanded={showSizes} onKeyDown={event => {
-                if (event.key !== 'Escape' || !showSizes) return
-                event.stopPropagation()
-                setShowSizes(false)
-              }}>{status} <InfoCircleOutlined aria-hidden="true" /></button>
-          </Tooltip>
-          : <span className="model-cap-status">{status}</span>)}
-      </div>
-    </div>
-    <details className="model-cap-parameters" ref={parameters}>
-      <summary hidden={!enabled} aria-label={uiText('{{mode}}参数', { mode: uiText(label) })}>
-        {uiText('参数')} <DownOutlined aria-hidden="true" />
-      </summary>
-      <div className="model-cap-parameter-fields">{children}</div>
-    </details>
-  </div>
-}
-
-function ImageCapabilityFields({ model, providerKey, defaults }: { model: ModelRead | null; providerKey?: string; defaults: CapabilityProfile }) {
-  const modes = Form.useWatch(['capability_profile', 'image_modes'], Form.useFormInstance())
-  return IMAGE_MODES.filter(([mode]) => mode === 'text_to_image' ||
-    (providerKey === 'openai' ? mode === 'edit' : mode === 'reference_image')).map(([mode, label]) => {
-    const modeDefaults = defaults.image_modes?.[mode]
-    const name = ['capability_profile', 'image_modes', mode]
-    const enabled = modes?.[mode]?.supported ?? modeDefaults?.supported ?? false
-    return (
-      <MediaCapabilityMode key={mode} label={label} enabled={enabled} effective={model?.effective_image_modes?.[mode]}
-        support={<CapabilitySwitch name={[...name, 'supported']} fallback={modeDefaults?.supported} label={uiText('声明支持')} />}>
-        <div className="model-cap-options">
-          <CapabilitySwitch name={[...name, 'seed']} fallback={modeDefaults?.seed} label={uiText('随机种子')} />
-          <CapabilitySwitch name={[...name, 'watermark']} fallback={modeDefaults?.watermark} label={uiText('水印')} />
-        </div>
-        <div className="model-cap-limits">
-          {([['sizes', '尺寸'], ['ratios', '宽高比'], ['resolution_profiles', '分辨率档位']] as const).map(([key, fieldLabel]) => (
-            <Form.Item key={key} name={[...name, key]} getValueProps={value => ({ value: value ?? modeDefaults?.[key] })}
-              label={uiText(fieldLabel)}>
-              <Select mode="tags" tokenSeparators={[',']} placeholder={uiText('未知')} />
-            </Form.Item>
-          ))}
-          <Form.Item name={[...name, 'max_outputs']} getValueProps={value => ({ value: value ?? modeDefaults?.max_outputs })} label={uiText('最大出图数')}>
-            <InputNumber min={1} max={10} precision={0} className="w-full" />
-          </Form.Item>
-          <Form.Item name={[...name, 'max_reference_images']} getValueProps={value => ({ value: value ?? modeDefaults?.max_reference_images })} label={uiText('最大参考图数')}>
-            <InputNumber min={0} precision={0} className="w-full" />
-          </Form.Item>
-        </div>
-      </MediaCapabilityMode>
-    )
-  })
-}
-
-const VIDEO_MODES = [
-  ['text_to_video', '文生视频'],
-  ['first_frame', '首帧'],
-  ['first_last_frames', '首尾帧'],
-  ['key_frames', '关键帧'],
-  ['subject_reference', '主体参考'],
-] as const
-
-function VideoCapabilityFields({ model, providerKey, defaults }: { model: ModelRead | null; providerKey?: string; defaults: CapabilityProfile }) {
-  const modes = Form.useWatch(['capability_profile', 'video_modes'], Form.useFormInstance())
-  return VIDEO_MODES.map(([mode, label]) => {
-    const modeDefaults = defaults.video_modes?.[mode]
-    const name = ['capability_profile', 'video_modes', mode]
-    const enabled = modes?.[mode]?.supported ?? modeDefaults?.supported ?? false
-    return <MediaCapabilityMode key={mode} label={label} enabled={enabled} effective={model?.effective_video_modes?.[mode]}
-      support={<CapabilitySwitch name={[...name, 'supported']} fallback={modeDefaults?.supported} label={uiText('声明支持')} />}>
-      <div className="model-cap-parameter-group">
-        <span className="model-cap-subheading">{uiText('生成规格')}</span>
-        <div className="model-cap-limits">
-          <Form.Item name={[...name, 'ratios']} getValueProps={value => ({ value: value ?? modeDefaults?.ratios })} label={uiText('宽高比')}>
-            <Select mode="tags" tokenSeparators={[',']} placeholder={uiText('未知')} />
-          </Form.Item>
-        </div>
-      </div>
-      <div className="model-cap-parameter-group">
-        <span className="model-cap-subheading">{uiText('参考素材')}</span>
-        <div className="model-cap-limits">
-          <Form.Item name={[...name, 'reference_kinds']} getValueProps={value => ({ value: value ?? modeDefaults?.reference_kinds })} label={uiText('参考素材类型')}>
-            <Select mode="multiple" options={([
-              ['image', '图片'], ['video', '视频'], ['audio', '音频'],
-            ] as const).map(([value, item]) => ({ value, label: uiText(item) }))} />
-          </Form.Item>
-          <Form.Item name={[...name, 'max_references']} getValueProps={value => ({ value: value ?? modeDefaults?.max_references })} label={uiText('最大参考素材数')}>
-            <InputNumber min={0} precision={0} className="w-full" />
-          </Form.Item>
-        </div>
-        <div className="model-cap-options">
-          <CapabilitySwitch name={[...name, 'combine_subjects_and_frames']} fallback={modeDefaults?.combine_subjects_and_frames} label={uiText('组合主体与帧参考')} />
-        </div>
-      </div>
-      <div className="model-cap-parameter-group">
-        <span className="model-cap-subheading">{uiText('音轨')}</span>
-        <div className="model-cap-options">
-          <CapabilitySwitch name={[...name, 'audio_reference_input']} fallback={modeDefaults?.audio_reference_input} label={uiText('音频参考输入')} />
-          <CapabilitySwitch name={[...name, 'native_audio_output']} fallback={modeDefaults?.native_audio_output} label={uiText('原生音轨输出')} />
-          <CapabilitySwitch name={[...name, 'audio_switch']} fallback={modeDefaults?.audio_switch} label={uiText('音轨开关')} />
-        </div>
-      </div>
-      {providerKey === 'vidu' && <Form.Item name={['videoDurationRules', mode]} label={uiText('按分辨率声明时长（JSON）')}
-        rules={[{ validator: async (_, value?: string) => {
-          if (!value?.trim()) return
-          try {
-            const rules: unknown = JSON.parse(value)
-            if (!rules || typeof rules !== 'object' || Array.isArray(rules)) throw new Error()
-          } catch {
-            throw new Error(uiText('参数必须为 JSON 对象'))
-          }
-        } }]}>
-        <Input.TextArea rows={2} placeholder='{"720p":{"min_seconds":5,"max_seconds":15},"1080p":[5,10]}' />
-      </Form.Item>}
-    </MediaCapabilityMode>
-  })
-}
 
 /** 选择器读取完整目录，独立于表格的搜索条件和当前页。 */
 async function loadOptions<T>(
@@ -310,7 +162,7 @@ interface ModelFormValues {
   description?: string
   params?: string
   capability_profile?: ModelCapabilityProfile_Input
-  videoDurationRules?: Partial<Record<(typeof VIDEO_MODES)[number][0], string>>
+  videoDurationRules?: Partial<Record<(typeof VIDEO_MODES)[number][0], DurationRow[]>>
 }
 
 export default function ModelsTab({ header }: { header: ReactNode }) {
@@ -348,6 +200,8 @@ export default function ModelsTab({ header }: { header: ReactNode }) {
   const [providerOptionsLoading, setProviderOptionsLoading] = useState(true)
   const [providerOptionsFailed, setProviderOptionsFailed] = useState(false)
   const [providerOptionsRevision, setProviderOptionsRevision] = useState(0)
+  const [mediaMode, setMediaMode] = useState<string>()
+  const [mediaDefaults, setMediaDefaults] = useState<{ key: string; data: MediaModelDefaultsRead | null }>()
   const [formCatalog, setFormCatalog] = useState<ProviderModelCatalogRead | null>(null)
   const [formCatalogLoading, setFormCatalogLoading] = useState(false)
   const [savingModel, setSavingModel] = useState(false)
@@ -509,8 +363,16 @@ export default function ModelsTab({ header }: { header: ReactNode }) {
   const editedName = Form.useWatch<string>('name', form)
   const categoryDefaults = (selectedFormCategory && selectedProviderSpec?.capability_defaults?.[selectedFormCategory]) || {}
   const currentName = modelEditing ? editedName : selectedNames?.[0]
+  const mediaModel = modelEditing?.provider_id === selectedFormProviderId && modelEditing?.name === currentName
+    && modelEditing?.category === selectedFormCategory ? modelEditing : null
   const catalogDefaults = formCatalog?.models?.find(item => item.name === currentName && item.category === selectedFormCategory)?.capability_profile
-  const defaults = (!modelEditing && (selectedNames?.length ?? 0) > 1 ? categoryDefaults : catalogDefaults) ?? categoryDefaults
+  const mediaCategory = selectedFormCategory === 'image' || selectedFormCategory === 'video' ? selectedFormCategory : undefined
+  const singleModel = !!modelEditing || selectedNames?.length === 1
+  const localName = currentName?.trim()
+  const mediaDefaultsKey = singleModel && selectedFormProviderId && mediaCategory && localName
+    ? JSON.stringify([selectedFormProviderId, mediaCategory, localName]) : undefined
+  const localDefaults = mediaDefaults?.key === mediaDefaultsKey ? mediaDefaults?.data : null
+  const defaults = (singleModel ? catalogDefaults ?? localDefaults?.capability_profile : undefined) ?? categoryDefaults
   const unsupportedProviderWarning = selectedFormProvider && selectedFormCategory
     && selectedProviderSpec && !supportedFormCategories.includes(selectedFormCategory)
     ? uiText("供应商「{{name}}」不支持「{{value2}}」类别，请调整供应商或类别。", { name: selectedFormProvider.name, value2: uiText(categoryLabelMap[selectedFormCategory]) })
@@ -542,6 +404,28 @@ export default function ModelsTab({ header }: { header: ReactNode }) {
     }
   }, [modelEditorOpen, modelEditing, selectedFormProviderId])
 
+  useEffect(() => {
+    if (!modelEditorOpen || !mediaDefaultsKey || !selectedFormProviderId || !mediaCategory || !localName) return
+    let active = true
+    const timer = window.setTimeout(() => {
+      const request = LlmService.getLocalMediaModelDefaultsApiV1LlmProvidersProviderIdModelsCatalogDefaultsGet({
+        providerId: selectedFormProviderId, category: mediaCategory, name: localName,
+      })
+      void request.then(({ data }) => {
+        if (active) setMediaDefaults({ key: mediaDefaultsKey, data: data ?? null })
+      }).catch(() => {
+        if (active) setMediaDefaults({ key: mediaDefaultsKey, data: null })
+      })
+      cancel = () => request.cancel()
+    }, 150)
+    let cancel: (() => void) | undefined
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+      cancel?.()
+    }
+  }, [modelEditorOpen, mediaDefaultsKey, selectedFormProviderId, mediaCategory, localName])
+
   const closeModelEditor = () => {
     const trigger = editorTrigger.current
     editorTrigger.current = null
@@ -562,10 +446,16 @@ export default function ModelsTab({ header }: { header: ReactNode }) {
     const current = form.getFieldsValue(true) as ModelFormValues
     const baseline = initialFields.current
     const normalize = (value: unknown) => JSON.stringify(value ?? '')
-    const changed = (Object.keys({ ...baseline, ...current }) as (keyof ModelFormValues)[]).some(field =>
-      field === 'names'
-        ? JSON.stringify(current.names ?? []) !== JSON.stringify(baseline.names ?? [])
-        : normalize(current[field]) !== normalize(baseline[field]))
+    const changed = (Object.keys({ ...baseline, ...current }) as (keyof ModelFormValues)[]).some(field => {
+      if (field === 'names') return normalize(current.names ?? []) !== normalize(baseline.names ?? [])
+      if (field === 'videoDurationRules') return VIDEO_MODES.some(([mode]) => {
+        const rows = current.videoDurationRules?.[mode]
+        const original = baseline.capability_profile?.video_modes?.[mode]?.duration_by_resolution
+          ?? defaults.video_modes?.[mode]?.duration_by_resolution
+        return rows !== undefined && durationRulesChanged(rows, original)
+      })
+      return normalize(current[field]) !== normalize(baseline[field])
+    })
     if (changed || pendingName.current.trim()) setDiscardOpen(true)
     else closeModelEditor()
   }
@@ -577,12 +467,13 @@ export default function ModelsTab({ header }: { header: ReactNode }) {
     try {
       const params = values.params?.trim() ? JSON.parse(values.params) as Record<string, unknown> : {}
       let capabilities: CapabilityProfile | undefined = form.getFieldValue('capability_profile')
-      if (values.category === 'video' && values.videoDurationRules) {
+      const durationDraft: ModelFormValues['videoDurationRules'] = form.getFieldValue('videoDurationRules')
+      if (values.category === 'video' && durationDraft) {
         const modes = { ...capabilities?.video_modes }
         for (const [mode] of VIDEO_MODES) {
-          const text = values.videoDurationRules[mode]?.trim()
-          if (values.videoDurationRules[mode] !== undefined) modes[mode] = {
-            ...modes[mode], duration_by_resolution: text ? JSON.parse(text) : {},
+          const rows = durationDraft[mode]
+          if (rows !== undefined) modes[mode] = {
+            ...modes[mode], duration_by_resolution: durationRules(rows),
           }
         }
         capabilities = { ...capabilities, video_modes: modes }
@@ -620,7 +511,7 @@ export default function ModelsTab({ header }: { header: ReactNode }) {
           const candidate = catalogByName.get(name) ?? {
             name, category: values.category, description: values.description?.trim() || undefined, params,
           }
-          const base = catalogByName.get(name)?.capability_profile ?? categoryDefaults
+          const base = catalogByName.get(name)?.capability_profile ?? (values.category === 'text' ? categoryDefaults : {})
           const profile = { ...base, ...capabilityProfile }
           for (const [mode] of IMAGE_MODES) {
             if (base.image_modes?.[mode] || capabilityProfile.image_modes?.[mode]) {
@@ -688,6 +579,8 @@ export default function ModelsTab({ header }: { header: ReactNode }) {
 
   const openModelEditor = (model?: ModelRead, copy = false) => {
     editorTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    setMediaMode(undefined)
+    setMediaDefaults(undefined)
     setModelEditing(copy ? null : model ?? null)
     setFormCatalog(null)
     form.resetFields()
@@ -698,10 +591,6 @@ export default function ModelsTab({ header }: { header: ReactNode }) {
       description: model.description ?? '',
       params: JSON.stringify(model.params ?? {}, null, 2),
       capability_profile: model.capability_profile ?? undefined,
-      videoDurationRules: model.category === 'video' ? Object.fromEntries(VIDEO_MODES.flatMap(([mode]) => {
-        const rules = model.capability_profile?.video_modes?.[mode]?.duration_by_resolution
-        return rules && Object.keys(rules).length ? [[mode, JSON.stringify(rules, null, 2)]] : []
-      })) : undefined,
     } : {}
     form.setFieldsValue(initialFields.current)
     setModelEditorOpen(true)
@@ -928,8 +817,9 @@ export default function ModelsTab({ header }: { header: ReactNode }) {
             const first = errorFields[0]?.name
             if (!first) return
             if (first[0] === 'params' && advanced.current) advanced.current.open = true
-            const control = document.getElementById(form.getFieldInstance(first)?.id ?? '')
-              ?? form.getFieldInstance(first)?.nativeElement
+            if (first[0] === 'videoDurationRules') setMediaMode(String(first[1]))
+            const instance = form.getFieldInstance(first)
+            const control = document.getElementById(instance?.id ?? '') ?? instance?.nativeElement
             if (control instanceof HTMLElement) {
               let parent = control.closest('details')
               while (parent) {
@@ -939,7 +829,7 @@ export default function ModelsTab({ header }: { header: ReactNode }) {
             }
             requestAnimationFrame(() => {
               form.scrollToField(first)
-              form.getFieldInstance(first)?.focus?.()
+              instance?.focus?.()
             })
           }}>
           {providerOptionsFailed && <Alert
@@ -971,6 +861,7 @@ export default function ModelsTab({ header }: { header: ReactNode }) {
                   notFoundContent={providerOptionsLoading ? uiText("加载中…") : providerOptionsFailed ? uiText("读取失败") : uiText("暂无供应商")}
                   onChange={() => {
                     setFormCatalog(null)
+                    setMediaMode(undefined)
                     form.setFieldsValue({ category: undefined, names: [], videoDurationRules: undefined })
                     form.setFieldValue('capability_profile', {})
                   }}
@@ -982,7 +873,7 @@ export default function ModelsTab({ header }: { header: ReactNode }) {
                   disabled={!selectedFormProviderId}
                   placeholder={selectedFormProviderId ? uiText("选择模型类别") : uiText("请先选择供应商")}
                   options={categorySelectOptions}
-                  onChange={() => { form.setFieldValue('names', []); form.setFieldValue('capability_profile', {}); form.setFieldValue('videoDurationRules', undefined) }}
+                  onChange={() => { setMediaMode(undefined); form.setFieldValue('names', []); form.setFieldValue('capability_profile', {}); form.setFieldValue('videoDurationRules', undefined) }}
                 />
               </Form.Item>
             </div>
@@ -1053,19 +944,13 @@ export default function ModelsTab({ header }: { header: ReactNode }) {
           {selectedFormCategory && <section className="project-settings-group" aria-labelledby="model-capabilities-heading">
             <details className="model-editor-disclosure">
               <summary><h2 id="model-capabilities-heading">{uiText('模型能力')} <DownOutlined aria-hidden="true" /></h2></summary>
-              <div className="model-cap-actions"><CapabilityReset key={JSON.stringify([selectedFormProviderId,selectedFormCategory,editedName,selectedNames])} defaults={defaults} loading={formCatalogLoading} editing={!!modelEditing} /></div>
+              <div className="model-cap-actions"><CapabilityReset key={JSON.stringify([selectedFormProviderId,selectedFormCategory,editedName,selectedNames])} defaults={defaults} loading={formCatalogLoading || (!!mediaDefaultsKey && !catalogDefaults && mediaDefaults?.key !== mediaDefaultsKey)} editing={!!modelEditing} /></div>
               {selectedFormCategory === 'text' ? <ModelCapabilityFields defaults={defaults} model={modelEditing} /> :
-                <div className="model-cap-media">
-                  {selectedFormCategory === 'image'
-                    ? <ImageCapabilityFields model={modelEditing} providerKey={selectedFormProvider?.provider_key} defaults={defaults} />
-                    : <VideoCapabilityFields model={modelEditing} providerKey={selectedFormProvider?.provider_key} defaults={defaults} />}
-                  {selectedFormProvider?.provider_key === 'vidu' && <div className="model-cap-row">
-                    <span className="model-cap-label">{uiText('任务操作')}</span>
-                    <div className="model-cap-options">
-                      <CapabilitySwitch name={['capability_profile', 'remote_cancel']} fallback={defaults.remote_cancel} label={uiText('远端取消')} />
-                    </div>
-                  </div>}
-                </div>}
+                selectedFormCategory === 'image'
+                  ? <ImageCapabilityFields model={mediaModel} providerKey={selectedFormProvider?.provider_key}
+                    defaults={defaults} adapter={localDefaults?.adapter_capabilities} selectedMode={mediaMode} onSelectMode={setMediaMode} />
+                  : <VideoCapabilityFields model={mediaModel} providerKey={selectedFormProvider?.provider_key}
+                    defaults={defaults} adapter={localDefaults?.adapter_capabilities} selectedMode={mediaMode} onSelectMode={setMediaMode} />}
             </details>
           </section>}
 

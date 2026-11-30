@@ -1,13 +1,25 @@
 """从已接入 DTO 和适配器能力派生画布选项，不依赖界面示例模型名。"""
+from typing import Literal
+
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.core.contracts.model_capabilities import EffectiveModelCapabilities, VideoModeDeclaration, VideoOperationMode
+from app.core.contracts.media import VideoMediaInput
 from app.core.contracts.video_generation import AudioCapability
 from app.services.llm.model_capabilities import model_operation_capabilities
 from app.core.integrations.image_capabilities import resolve_image_capability, resolve_image_mode, DEFAULT_VIDEO_REFERENCE_RATIO_SIZE_MAP
-from app.core.integrations.video_capabilities import resolve_video_capability
-from app.core.integrations.video_adapter_usage import resolve_video_adapter_usage
+from app.core.integrations.video_capabilities import resolve_video_capability, video_audio_issue, video_output_issue, video_reference_mode
 from app.models.llm import Model, Provider
-from app.schemas.generation_canvas import CanvasModelCapability, ModelCard
+from app.schemas.generation_canvas import CanvasImageModeCapability, CanvasModelCapability, CanvasResolvedOutput, CanvasVideoModeDefaultOutput, ModelCard
 from app.services.common import get_or_404
+
+
+def canvas_text_response_mode(capabilities: EffectiveModelCapabilities) -> Literal['streaming', 'non_streaming'] | None:
+    """文本卡优先使用原生流式，且输入与输出都有效时才可执行。"""
+    if not capabilities.text_inputs or not capabilities.text_outputs:
+        return None
+    if capabilities.native_streaming:
+        return 'streaming'
+    return 'non_streaming' if capabilities.non_streaming else None
 
 
 async def model_capability(db: AsyncSession, model_id: str) -> CanvasModelCapability:
@@ -20,36 +32,66 @@ async def model_capability(db: AsyncSession, model_id: str) -> CanvasModelCapabi
         result.native_audio_output = AudioCapability(declaration='unsupported')
         result.audio_switch = AudioCapability(declaration='unsupported')
         result.audio_reference_input = AudioCapability(declaration='unsupported')
+    if model.category == 'text':
+        result.text_capabilities = model_operation_capabilities(model, provider, 'chat').features
+        if not result.text_capabilities.text_inputs:
+            result.input_ports = []
     if model.category == 'image':
         cap = resolve_image_capability(provider=key, model=model.name)
         profiles = cap.ratio_size_profiles or DEFAULT_VIDEO_REFERENCE_RATIO_SIZE_MAP
-        result.input_ports.append('image')
-        result.ratios = sorted(cap.supported_ratios or profiles.keys())
-        result.resolution_profiles = profiles
         modes = model_operation_capabilities(model, provider, "image_generation").image_modes
+        reference_mode = resolve_image_mode(key, 1)
+        for mode, limits in modes.items():
+            supported = limits.supported is not False and (mode != reference_mode or limits.max_reference_images != 0)
+            available_profiles = {}
+            if supported:
+                for ratio, sizes in profiles.items():
+                    if limits.ratios is not None and ratio not in limits.ratios:
+                        continue
+                    available = {profile: size for profile, size in sizes.items()
+                                 if (limits.resolution_profiles is None or profile in limits.resolution_profiles)
+                                 and (limits.sizes is None or size in limits.sizes)}
+                    if available:
+                        available_profiles[ratio] = available
+            result.image_modes[mode] = CanvasImageModeCapability(
+                supported=supported, resolution_profiles=available_profiles,
+                default_resolution_profile=cap.default_resolution_profile or "standard",
+                max_count=limits.max_outputs or cap.max_n or 10, max_reference_images=limits.max_reference_images,
+            )
+        reference = result.image_modes.get(reference_mode)
+        if reference and reference.supported:
+            result.input_ports.append('image')
+        generation = result.image_modes.get('text_to_image')
+        result.resolution_profiles = generation.resolution_profiles if generation else {}
+        result.ratios = sorted(result.resolution_profiles)
         result.min_count = cap.min_n or 1
-        if modes:
-            result.max_count = modes["text_to_image"].max_outputs
-            result.reference_max_count = modes[resolve_image_mode(key, 1)].max_outputs
-        else:
-            result.max_count = cap.max_n or 10
-        result.max_reference_images = cap.max_reference_images
+        result.max_count = generation.max_count if generation else cap.max_n or 10
+        result.reference_max_count = reference.max_count if reference else None
+        result.max_reference_images = reference.max_reference_images if reference else None
         result.supports_duplicate_reference_images = cap.supports_duplicate_reference_images
     if model.category == 'video':
-        result.video_modes = model_operation_capabilities(model, provider, "video_generation").video_modes
+        operation = model_operation_capabilities(model, provider, "video_generation")
+        result.video_modes = canvas_video_modes(key, operation.video_modes)
         cap = resolve_video_capability(provider=key, model=model.name)
-        usage = resolve_video_adapter_usage(provider=key, model=model.name)
+        result.requires_first_frame_for_last_frame = key == 'vidu'
+        result.video_default_outputs = {mode: CanvasVideoModeDefaultOutput(resolution=resolution, seconds=seconds)
+                                        for mode, (resolution, seconds) in cap.default_output_by_mode.items()}
         result.native_audio_output = cap.native_audio_output
         result.audio_switch = cap.audio_switch
         result.audio_reference_input = cap.audio_reference_input
-        # 画布用途按原展示顺序投影；OpenAI 有意只开放首帧。
-        roles = [role for role in ('first_frame', 'last_frame', 'key_frame') if role in usage.frame_roles
-                 and (key != 'openai' or role == 'first_frame')]
-        result.input_ports.extend(roles)
-        if 'image' in usage.subject_media_kinds and cap.supports_subject_image_reference:
-            result.input_ports.append('subject_image')
-        if 'video' in usage.subject_media_kinds and cap.supports_subject_video_reference:
-            result.input_ports.append('subject_video')
+        modes = {name for name, rule in result.video_modes.items() if rule.supported}
+        for port, viable_modes in (
+            ('first_frame', {'first_frame', 'first_last_frames'}),
+            ('last_frame', {'first_last_frames'}),
+            ('key_frame', {'key_frames'}),
+        ):
+            if viable_modes & modes:
+                result.input_ports.append(port)
+        subject_mode = result.video_modes.get('subject_reference')
+        if subject_mode and subject_mode.supported:
+            for kind in ('image', 'video'):
+                if kind in (subject_mode.reference_kinds or []):
+                    result.input_ports.append('subject_' + kind)
         result.ratios = sorted(cap.allowed_ratios or {'16:9'})
         result.min_seconds, result.max_seconds = cap.min_seconds, cap.max_seconds
         result.supports_seed = cap.supports_seed
@@ -59,7 +101,86 @@ async def model_capability(db: AsyncSession, model_id: str) -> CanvasModelCapabi
     return result
 
 
-def parameter_diagnostics(card: ModelCard, capability: CanvasModelCapability, *, has_reference: bool = False) -> list[dict]:
+def canvas_video_modes(
+    provider_key: str, modes: dict[VideoOperationMode, VideoModeDeclaration],
+) -> dict[VideoOperationMode, VideoModeDeclaration]:
+    """Project the effective modes through the canvas's own reference policies."""
+    return {mode: rule.model_copy(update={
+        'supported': bool(rule.supported and rule.ratios != []
+                          and (provider_key != 'openai' or mode in ('text_to_video', 'first_frame'))
+                          and (mode == 'text_to_video' or (rule.reference_kinds and (
+                              rule.max_references is None
+                              or rule.max_references >= (2 if mode == 'first_last_frames' else 1))))),
+        'combine_subjects_and_frames': False,
+    }) for mode, rule in modes.items()}
+
+
+def canvas_video_mode(media: VideoMediaInput) -> VideoOperationMode:
+    """Classify the media actually included in canvas input compilation."""
+    frames = media.frames
+    return video_reference_mode(first=bool(frames.first), last=bool(frames.last),
+                                keys=bool(frames.keys), subjects=bool(media.subjects))
+
+
+def canvas_video_ratios(capability: CanvasModelCapability, mode: VideoOperationMode | None) -> list[str]:
+    """Use each effective mode's ratios, inheriting the adapter defaults when none are declared."""
+    rule = capability.video_modes.get(mode) if mode else None
+    return rule.ratios if rule and rule.ratios is not None else capability.ratios
+
+
+def canvas_video_parameters(config: dict, capability: CanvasModelCapability, media: VideoMediaInput) -> dict:
+    """Resolve an empty ratio to the current mode without changing the saved card."""
+    if config.get('ratio'):
+        return config
+    mode = canvas_video_mode(media)
+    rule = capability.video_modes.get(mode)
+    ratios = canvas_video_ratios(capability, mode)
+    if ratios and (rule is None or rule.supported):
+        return {**config, 'ratio': '16:9' if '16:9' in ratios else ratios[0]}
+    return config
+
+
+def video_reference_issues(capability: CanvasModelCapability, media: VideoMediaInput) -> list[tuple[str, str]]:
+    """Checks that require the complete set of actual canvas references."""
+    frames = media.frames
+    if frames.last and not frames.first and capability.requires_first_frame_for_last_frame:
+        return [('FIRST_FRAME_REQUIRED', '当前模型使用尾帧时需要先采用首帧')]
+    mode = canvas_video_mode(media)
+    rule = capability.video_modes.get(mode)
+    if rule is None:
+        return []
+    if not rule.supported:
+        return [('VIDEO_MODE_UNSUPPORTED', '当前模型不支持已采用素材对应的视频模式')]
+    frame_count = int(bool(frames.first)) + int(bool(frames.last)) + len(frames.keys)
+    subject_references = [reference for group in media.subjects for reference in group.media]
+    if rule.max_references is not None and frame_count + len(subject_references) > rule.max_references:
+        return [('VIDEO_REFERENCE_LIMIT_EXCEEDED', '实际提交参考素材数量超出当前模式范围')]
+    return []
+
+
+def image_mode_capability(capability: CanvasModelCapability, has_reference: bool) -> CanvasImageModeCapability | None:
+    """图片卡只在实际输入包含参考后进入适配器的参考操作。"""
+    modes = capability.image_modes
+    if has_reference:
+        return modes.get('edit') or modes.get('reference_image')
+    return modes.get('text_to_image')
+
+
+def image_reference_issues(capability: CanvasModelCapability, media: list[CanvasResolvedOutput]) -> list[tuple[str, str]]:
+    """校验同一次图片请求中实际采用的参考图，保留各项可修复的诊断。"""
+    reference = image_mode_capability(capability, True)
+    limit = reference.max_reference_images if reference else capability.max_reference_images
+    issues = []
+    if limit is not None and len(media) > limit:
+        issues.append(('REFERENCE_COUNT_EXCEEDED', '实际提交图片数量超出模型允许范围'))
+    files = [item.file_id for item in media if item.file_id]
+    if not capability.supports_duplicate_reference_images and len(files) != len(set(files)):
+        issues.append(('DUPLICATE_MEDIA_UNSUPPORTED', '当前模型不支持不同来源使用同一图片文件'))
+    return issues
+
+
+def parameter_diagnostics(card: ModelCard, capability: CanvasModelCapability, *, has_reference: bool = False,
+                          video_mode: VideoOperationMode | None = None) -> list[dict]:
     """保存允许不完整配置；编译/预检和界面共享有效参数诊断。"""
     issues = []
     def issue(field, message):
@@ -69,23 +190,47 @@ def parameter_diagnostics(card: ModelCard, capability: CanvasModelCapability, *,
         issue('model_id', '模型类别与卡片不匹配')
     config = card.config.model_dump()
     ratio = config.get('ratio', config.get('target_ratio'))
-    if ratio and ratio not in capability.ratios:
+    image_mode = image_mode_capability(capability, has_reference) if card.type == 'model.image' else None
+    profiles = image_mode.resolution_profiles if image_mode else capability.resolution_profiles
+    if image_mode and not image_mode.supported:
+        if not has_reference:
+            issue('model_id', '当前模型不支持文生图')
+        return issues
+    ratios = profiles if image_mode else canvas_video_ratios(capability, video_mode)
+    if ratio and ratio not in ratios:
         issue('ratio' if card.type == 'model.video' else 'target_ratio', '当前模型不支持该画幅')
-    if card.type == 'model.video' and not ratio:
+    if card.type == 'model.video' and not ratio and not (video_mode and ratios):
         issue('ratio', '请选择视频画幅')
     seconds = config.get('seconds')
     if seconds is not None and ((capability.min_seconds is not None and seconds < capability.min_seconds)
                                 or (capability.max_seconds is not None and seconds > capability.max_seconds)):
         issue('seconds', '时长超出模型允许范围')
+    video_rule = capability.video_modes.get(video_mode) if video_mode else None
+    if video_mode:
+        audio_issue = video_audio_issue(video_rule, config.get('audio'))
+        if audio_issue == 'switch':
+            issue('audio', '当前视频模式无法切换音轨，已有设置已保留')
+        elif audio_issue == 'native_output':
+            issue('audio', '当前视频模式不支持带音轨，已有设置已保留')
+    if video_rule and video_rule.supported:
+        declared_default = capability.video_default_outputs.get(video_mode)
+        defaults = (declared_default.resolution, declared_default.seconds) if declared_default else None
+        output_issue = video_output_issue(video_rule, config.get('resolution'), seconds, defaults)
+        if output_issue == 'resolution':
+            issue('resolution', '当前视频模式不支持该分辨率，请选择有效分辨率')
+        elif output_issue == 'seconds':
+            issue('seconds', '时长超出当前视频模式及分辨率允许范围')
     if config.get('seed') is not None and not capability.supports_seed:
         issue('seed', '当前模型不支持随机种子')
     if card.type == 'model.video' and config.get('seed') is not None and not -1 <= config['seed'] <= 4294967295:
         issue('seed', '随机种子须为 -1 或 [0, 2^32-1]')
     count = config.get('count')
-    maximum = capability.reference_max_count if has_reference and capability.reference_max_count is not None else capability.max_count
+    maximum = image_mode.max_count if image_mode else capability.max_count
+    if not image_mode and has_reference and capability.reference_max_count is not None:
+        maximum = capability.reference_max_count
     if count is not None and not capability.min_count <= count <= maximum:
         issue('count', '图片数量超出模型允许范围')
-    profile = config.get('resolution_profile')
-    if profile and ratio and profile not in capability.resolution_profiles.get(ratio, {}):
+    profile = config.get('resolution_profile') or (image_mode.default_resolution_profile if image_mode else None)
+    if profile and ratio in ratios and profile not in profiles.get(ratio, {}):
         issue('resolution_profile', '当前模型不支持该分辨率档位')
     return issues

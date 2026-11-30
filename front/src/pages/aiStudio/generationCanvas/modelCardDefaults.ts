@@ -1,11 +1,8 @@
-import type { CanvasModelCapability, ModelRead } from '../../../services/generated'
+import type { CanvasModelCapability } from '../../../services/generated'
+import { videoRatios, type CanvasVideoMode } from './videoCardOptions'
 
-/** 两个入口使用相同的默认模型资格，已有模型不被覆盖。 */
-export function availableDefaultModel(card: { type?: string; model_id?: string | null }, id?: string | null, models?: ModelRead[]) {
-  return !card.model_id && id && models?.some(model => model.id === id && model.category === card.type?.split('.')[1])
-    ? id : undefined
-}
-
-export function defaultVideoRatio(capability?: CanvasModelCapability) {
-  return capability?.ratios?.includes('16:9') ? '16:9' : capability?.ratios?.[0]
+export function defaultVideoRatio(capability?: CanvasModelCapability, mode: CanvasVideoMode = 'text_to_video') {
+  if (capability?.video_modes?.[mode]?.supported === false) return undefined
+  const ratios = videoRatios(capability, mode)
+  return ratios.includes('16:9') ? '16:9' : ratios[0]
 }

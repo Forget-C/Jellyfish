@@ -166,6 +166,8 @@ export function GenerationCanvasWorkspace({
   }, [canvasId, current?.id, checkCardId, checkReportId, liveCheck])
   const uncreated = current?.revision === -1
   const runtime = useGenerationCanvasRuntime(projectId, (!current || uncreated) ? null : canvasId, save, ownership.canEdit, current?.revision)
+  const staleIssue = runtime.staleIssue
+  const staleCard = document?.cards?.find(card => card.id === staleIssue?.target.card_id)
   useEffect(() => { if (runtime.preview) setPreviewOpen(true) }, [runtime.preview])
   const change: typeof edit = (next, arrangement) => { runtime.invalidate(); edit(next, arrangement) }
   const scope = `${projectId}:${canvasId}`, latestScope = useRef(scope); latestScope.current = scope
@@ -274,6 +276,8 @@ export function GenerationCanvasWorkspace({
     {canvasId && !ownership.editable && <Alert type="warning" message={ownership.message || (ownership.state === 'unsupported' ? uiText("浏览器不支持编辑所有权保护，当前只读") : uiText("此画布当前只读"))} action={<Space><Button onClick={ownership.takeEditing}>{uiText("取得编辑权")}</Button>{ownership.state === 'choice' && <><Button onClick={() => ownership.chooseHandoff('save')}>{uiText("保存后交接")}</Button><Button onClick={() => ownership.chooseHandoff('discard')}>{uiText("放弃后交接")}</Button></>}</Space>} />}
 
       {runtime.error && <Alert type="error" message={runtime.error} />}
+      {staleIssue && <Alert type="warning" message={uiText(staleIssue.message)}
+        action={staleCard && <Button size="small" onClick={() => setInspectTarget({ cardId: staleCard.id, diagnostic: staleIssue.target, serial: Date.now() })}>{uiText("定位问题")}</Button>} />}
       {runtime.pending && <Alert type="warning" message={uiText("运行请求结果待核实；将使用原请求身份取得回执")} action={<Button loading={runtime.submitting} disabled={!ownership.editable} onClick={() => void runtime.submit()}>{uiText("核实运行请求")}</Button>} />}
     </div>
       <WorkbenchModal title={uiText("核对画布内容")} open={(!!editor.recovery && !assistantApprovalRecovery) || editor.conflict} closable={false} footer={null}>
@@ -293,7 +297,7 @@ export function GenerationCanvasWorkspace({
         assistantLocate={assistantTarget?.scope === scope ? assistantTarget : undefined} onAssistantSelection={setSelectedCards} layoutPolicy={layoutPolicy?.(document, beforeApplication)} onCatalogReady={configureCatalog} history={{ canUndo: editor.canUndo, canUndoArrangement: editor.canUndoArrangement, record: editor.recordAction, undo: () => { if (!promptEditors.size && editor.undo() === 'document') runtime.invalidate() }, redo: () => { if (!promptEditors.size && editor.redo() === 'document') runtime.invalidate() } }} contentHistory={<div className="canvas-history-controls" aria-label={uiText("画布操作历史")}>
         <WorkbenchIconButton label={uiText("撤销操作")} variant="quiet" icon={<UndoOutlined />} disabled={!!promptEditors.size || !ownership.editable || !!editor.recovery || !editor.canUndo} onClick={() => { if (!promptEditors.size && editor.undo() === 'document') runtime.invalidate() }} />
         <WorkbenchIconButton label={uiText("重做操作")} variant="quiet" icon={<RedoOutlined />} disabled={!!promptEditors.size || !ownership.editable || !!editor.recovery || !editor.canRedo} onClick={() => { if (!promptEditors.size && editor.redo() === 'document') runtime.invalidate() }} />
-      </div>} primaryHost={primaryHost} savedDocument={current.document} savedRevision={current.revision} key={document.id} document={document} onChange={change} inspectTarget={inspectTarget} diagnostics={[...(runtime.preview?.diagnostics || []), ...(editor.saveDiagnostic ? [editor.saveDiagnostic] : [])]} editingStatus={editor.error || (editor.conflict ? '修订冲突，请关闭详情处理' : saving ? '正在保存修改' : dirty ? '修改尚未保存' : undefined)} readonly={!ownership.editable || !!editor.recovery || editor.initialApplying}
+      </div>} primaryHost={primaryHost} savedDocument={current.document} savedRevision={current.revision} key={document.id} document={document} onChange={change} inspectTarget={inspectTarget} diagnostics={[...(runtime.preview?.diagnostics || []), ...(staleIssue ? [staleIssue] : []), ...(editor.saveDiagnostic ? [editor.saveDiagnostic] : [])]} editingStatus={editor.error || (editor.conflict ? '修订冲突，请关闭详情处理' : saving ? '正在保存修改' : dirty ? '修改尚未保存' : undefined)} readonly={!ownership.editable || !!editor.recovery || editor.initialApplying}
         renderModelCardAction={renderModelCardAction} modelCardSources={modelCardSources}
         renderModelCardMenu={renderModelCardMenu && (context => renderModelCardMenu({ ...context, disabled: context.disabled || frameDisabled,
           prepare: editor.prepareCommittedEdit,

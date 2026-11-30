@@ -21,10 +21,11 @@ from app.core.integrations.image_capabilities import (
 from app.core.integrations.video_capabilities import resolve_default_ratio, resolve_video_capability
 from app.core.contracts.model_catalog import ProviderModelCandidate
 from app.core.contracts.model_provider import ModelProviderConfig, ModelProviderConfigurationError
-from app.core.integrations.model_provider_registry import has_remote_model_catalog, list_provider_models
+from app.core.integrations.model_provider_registry import has_remote_model_catalog, list_provider_models, local_catalog_profile
 from app.schemas.common import ApiResponse, PaginatedData, paginated_response
 from app.schemas.llm import (
     ImageGenerationOptionsRead,
+    MediaModelDefaultsRead,
     ModelCreate,
     ModelRead,
     ModelSettingsUpdate,
@@ -42,7 +43,7 @@ from app.services.llm.provider_registry import (
     is_provider_category_supported,
     list_registered_providers,
 )
-from app.core.integrations.model_capabilities import model_profile
+from app.core.integrations.model_capabilities import describe_media_adapter, model_profile
 from app.services.llm.model_capabilities import model_operation_capabilities
 from app.bootstrap import bootstrap_all_registries
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
@@ -196,6 +197,18 @@ async def get_provider_model_catalog(
     )
 
 
+async def get_local_media_model_defaults(
+    db: AsyncSession, *, provider_id: str, name: str, category: ModelCategoryKey,
+) -> MediaModelDefaultsRead:
+    """Return local model settings and adapter support without using provider credentials."""
+    provider = await get_or_404(db, Provider, provider_id, detail=entity_not_found("Provider"))
+    _ensure_provider_supports_category(provider=provider, category=category)
+    return MediaModelDefaultsRead(
+        capability_profile=local_catalog_profile(provider.provider_key, name, category),
+        adapter_capabilities=describe_media_adapter(provider.provider_key, name, category),
+    )
+
+
 async def import_provider_models(
     db: AsyncSession,
     *,
@@ -216,13 +229,16 @@ async def import_provider_models(
             skipped.append(candidate)
             continue
         _ensure_provider_supports_category(provider=provider, category=candidate.category)
+        profile = candidate.capability_profile
+        if candidate.category in (ModelCategoryKey.image, ModelCategoryKey.video):
+            profile = local_catalog_profile(provider.provider_key, candidate.name, candidate.category, profile)
         model = Model(
             id=uuid4().hex,
             name=candidate.name,
             category=candidate.category,
             provider_id=provider.id,
             params=candidate.params,
-            capability_profile=candidate.capability_profile.model_dump(exclude_unset=True) if candidate.capability_profile else None,
+            capability_profile=profile.model_dump(exclude_unset=True) if profile else None,
             description=candidate.description,
             created_by="model_catalog",
         )

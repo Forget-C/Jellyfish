@@ -97,6 +97,167 @@ try {
     form.append('project_id', 'canvas-project'); form.append('usage_kind', 'generation_upload')
     fileIds.push((await (await fetch(`${api}/api/v1/studio/files/upload`, { method: 'POST', body: form })).json()).data.id)
   }
+  const audioModel = await fetch(`${api}/api/v1/llm/models`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: 'video-audio-modes', name: 'viduq3-pro', category: 'video', provider_id: 'subjects-provider',
+      capability_profile: { video_modes: {
+        first_frame: { audio_switch: false },
+        first_last_frames: { native_audio_output: false },
+      } } }) })
+  assert.ok(audioModel.ok, await audioModel.clone().text())
+  const audioCanvas = await createStoryboardCanvas(base, '视频音轨模式')
+  const audioDoc = { ...audioCanvas.document, cards: [
+    { id: 'audio-model', type: 'model.video', model_id: 'video-audio-modes', config: { ratio: '16:9' } },
+    ...fileIds.map((file_id, index) => ({ id: `audio-source-${index}`, type: 'content.image', file_id })),
+  ], edges: ['first_frame', 'last_frame'].map((port, index) => ({ id: `audio-${port}`, source_card: `audio-source-${index}`,
+    source_port: 'image', target_card: 'audio-model', target_port: port })),
+  input_order: { 'audio-model': { first_frame: ['audio-first_frame'], last_frame: ['audio-last_frame'] } } }
+  const audioUrl = storyboardCanvasApi(base, audioCanvas.id)
+  const savedAudio = await fetch(audioUrl, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ request_id: 'seed-audio', expected_revision: 0, document: withFixedSource(audioCanvas, audioDoc) }) })
+  assert.ok(savedAudio.ok, await savedAudio.clone().text())
+  await page.goto(`http://127.0.0.1:4279${storyboardCanvasPath(audioCanvas)}`)
+  await page.locator('[data-card-id="audio-model"]').press('Enter')
+  const audioDetails = page.locator('.wb-details:visible')
+  const audioControl = audioDetails.getByRole('combobox', { name: '视频音轨', exact: true })
+  const audioOption = name => page.locator('.ant-select-dropdown:visible .ant-select-item-option').filter({ hasText: name })
+  const persistedAudio = async expected => {
+    await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
+    const card = (await (await fetch(audioUrl)).json()).data.document.cards.find(card => card.id === 'audio-model')
+    assert.equal(card.config.audio, expected)
+  }
+  await audioControl.click()
+  await audioOption('默认').waitFor()
+  await audioOption('静音').waitFor()
+  await audioOption('带音轨').click()
+  await persistedAudio(true)
+  await openModelInspection(page)
+  const audioUses = audioDetails.getByRole('region', { name: '视频实际输入' })
+  const tailChoice = audioUses.getByRole('button', { name: '采用 @图片2 为尾帧', exact: true })
+  await tailChoice.waitFor()
+  assert.equal(await tailChoice.isEnabled(), false, 'Vidu keeps the tail candidate until a first frame is adopted')
+  await audioUses.getByRole('button', { name: '采用 @图片1 为首帧', exact: true }).click()
+  await audioDetails.getByText('当前视频模式支持原生音轨，音轨由供应商决定', { exact: true }).waitFor()
+  await audioDetails.getByText('当前视频模式无法切换音轨，已有设置已保留', { exact: true }).waitFor()
+  await persistedAudio(true)
+  await audioControl.click()
+  assert.equal(await audioOption('带音轨').getAttribute('aria-disabled'), 'true')
+  await audioOption('默认').click()
+  await persistedAudio(undefined)
+  await audioControl.waitFor({ state: 'hidden' })
+  await audioUses.getByRole('button', { name: '采用 @图片2 为尾帧', exact: true }).click()
+  await audioControl.click()
+  await audioOption('静音').waitFor()
+  assert.equal(await audioOption('带音轨').count(), 0)
+  await audioOption('静音').click()
+  await persistedAudio(false)
+  const modeModel = await fetch(`${api}/api/v1/llm/models`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: 'video-effective-modes', name: 'viduq2-pro-effective', category: 'video', provider_id: 'subjects-provider',
+      capability_profile: { video_modes: {
+        text_to_video: { ratios: ['16:9'] },
+        first_frame: { ratios: ['9:16'], duration_by_resolution: { '720p': { min_seconds: 4, max_seconds: 8 }, '1080p': [5, 10] } },
+        first_last_frames: { supported: false },
+        key_frames: { max_references: 2 },
+        subject_reference: { max_references: 3 },
+      } } }) })
+  assert.ok(modeModel.ok, await modeModel.clone().text())
+  const modes = await createStoryboardCanvas(base, '视频有效模式')
+  const modeDoc = { ...modes.document, cards: [
+    { id: 'mode-model', type: 'model.video', model_id: 'video-effective-modes', config: { ratio: '16:9', seconds: 8 } },
+    ...fileIds.map((file_id, index) => ({ id: `mode-source-${index}`, type: 'content.image', file_id })),
+  ], edges: ['first_frame', 'subject_image'].map((port, index) => ({ id: port, source_card: `mode-source-${index}`,
+    source_port: 'image', target_card: 'mode-model', target_port: port })),
+  input_order: { 'mode-model': { first_frame: ['first_frame'], subject_image: ['subject_image'] } } }
+  const modeUrl = storyboardCanvasApi(base, modes.id)
+  const savedModes = await fetch(modeUrl, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ request_id: 'seed-modes', expected_revision: 0, document: withFixedSource(modes, modeDoc) }) })
+  assert.ok(savedModes.ok, await savedModes.clone().text())
+  await page.goto(`http://127.0.0.1:4279${storyboardCanvasPath(modes)}`)
+  await page.locator('[data-card-id="mode-model"]').press('Enter')
+  await page.locator('.wb-details:visible .generation-material-composer').waitFor()
+  await openModelInspection(page)
+  const modeDetails = page.locator('.wb-details:visible')
+  const modeUses = modeDetails.getByRole('region', { name: '视频实际输入' })
+  await modeUses.getByRole('button', { name: '采用 @图片1 为首帧', exact: true }).click()
+  await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
+  await modeUses.getByRole('textbox', { name: '主体分组 @图片2', exact: true }).fill('演员')
+  const subject = modeUses.getByRole('button', { name: '采用 @图片2 为主体图片', exact: true })
+  await subject.waitFor()
+  assert.equal(await subject.isEnabled(), false, 'the candidate remains, but cannot be adopted together with the first frame')
+  await modeDetails.getByText('当前模式不支持已有视频画幅，配置已保留', { exact: true }).waitFor()
+  const resolution = modeDetails.getByRole('combobox', { name: '分辨率', exact: true })
+  await resolution.click()
+  const visibleOptions = page.locator('.ant-select-dropdown:visible .ant-select-item-option')
+  await visibleOptions.filter({ hasText: /^1080p$/ }).click()
+  await modeDetails.getByText('时长超出当前视频模式及分辨率允许范围', { exact: true }).waitFor()
+  const duration = modeDetails.getByRole('combobox', { name: '视频时长（秒）', exact: true })
+  await duration.click()
+  await visibleOptions.filter({ hasText: /^10$/ }).waitFor()
+  assert.equal(await visibleOptions.filter({ hasText: /^8$/ }).count(), 0)
+  await visibleOptions.filter({ hasText: /^10$/ }).click()
+  await modeDetails.getByRole('combobox', { name: '视频画幅', exact: true }).click()
+  await visibleOptions.filter({ hasText: /^9:16$/ }).click()
+  await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
+  const modePersisted = (await (await fetch(modeUrl)).json()).data.document.cards.find(card => card.id === 'mode-model')
+  assert.deepEqual([modePersisted.config.ratio, modePersisted.config.resolution, modePersisted.config.seconds], ['9:16', '1080p', 10])
+  await modeUses.getByRole('button', { name: '取消首帧 @图片1', exact: true }).click()
+  const subjectGroup = modeUses.getByRole('textbox', { name: '主体分组 @图片2', exact: true })
+  await subjectGroup.fill('Straße')
+  await subject.click()
+  await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
+  await subjectGroup.fill('STRASSE')
+  assert.equal(await subject.isEnabled(), false, 'Unicode-equivalent spellings select the same adopted group')
+  await subjectGroup.fill('\u0085STRASSE\u0085')
+  assert.equal(await subject.isEnabled(), false, 'NEL padding follows server trimming')
+  await subjectGroup.fill('\ufeffSTRASSE')
+  assert.equal(await subject.isEnabled(), true, 'BOM remains part of the subject name')
+  const modeCurrent = (await (await fetch(modeUrl)).json()).data
+  const keyframeSource = { canvas_id: modes.id, card_id: 'mode-source-0', port_id: 'image', position: 0 }
+  modeCurrent.document.cards.find(card => card.id === 'mode-model').input_bindings = ['first-key', 'second-key'].map(id => ({
+    id, source: keyframeSource, input_port: 'key_frame',
+  }))
+  const repeated = await fetch(modeUrl, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ request_id: 'repeated-keyframes', expected_revision: modeCurrent.revision, document: modeCurrent.document }) })
+  assert.ok(repeated.ok, await repeated.clone().text())
+  await page.reload()
+  await page.locator('[data-card-id="mode-model"]').press('Enter')
+  await page.locator('.wb-details:visible .generation-material-composer').waitFor()
+  await openModelInspection(page)
+  await modeUses.locator('[data-input-binding-id="first-key"]').waitFor()
+  await modeUses.locator('[data-input-binding-id="second-key"]').waitFor()
+  const nextKeyframe = modeUses.getByRole('button', { name: '采用 @图片2 为关键帧', exact: true })
+  await modeUses.getByText('实际提交参考素材数量超出当前模式范围', { exact: true }).first().waitFor()
+  assert.equal(await nextKeyframe.isEnabled(), false, 'repeated direct keyframes still consume two reference slots')
+
+  const subjectState = (await (await fetch(modeUrl)).json()).data
+  const subjectCard = subjectState.document.cards.find(card => card.id === 'mode-model')
+  subjectCard.input_bindings = ['first-subject', 'second-subject'].map((id, index) => ({
+    id, source: keyframeSource, input_port: 'subject_image', subject_name: ['北', '南'][index],
+  }))
+  subjectCard.prompt = { segments: [{ id: 'body-subject', kind: 'reference', binding_id: 'first-subject' }] }
+  const putSubjects = requestId => fetch(modeUrl, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ request_id: requestId, expected_revision: subjectState.revision, document: subjectState.document }) })
+  const grouped = await putSubjects('implicit-subject')
+  assert.ok(grouped.ok, await grouped.clone().text())
+  const compiledSubjects = (await (await fetch(storyboardCanvasApi(base, modes.id, '/cards/mode-model/compile'))).json()).data.video_media.subjects
+  assert.deepEqual(compiledSubjects.map(group => group.name), ['北', '南', 'media1'])
+  await page.reload()
+  await page.locator('[data-card-id="mode-model"]').press('Enter')
+  await page.locator('.wb-details:visible .generation-material-composer').waitFor()
+  await openModelInspection(page)
+  await modeUses.locator('[data-input-binding-id="second-subject"]').waitFor()
+  await subjectGroup.fill('北')
+  await subject.waitFor()
+  assert.equal(await subject.isEnabled(), false, 'the body reference adds a third group and uses the last reference slot')
+
+  subjectState.revision += 1
+  subjectCard.input_bindings.push({
+    id: 'third-image', source: { ...keyframeSource, card_id: 'mode-source-1' }, input_port: 'subject_image', subject_name: '北',
+  })
+  const rejected = await putSubjects('above-implicit-limit')
+  assert.equal(rejected.status, 422, await rejected.clone().text())
+  assert.equal((await rejected.json()).data.code, 'VIDEO_REFERENCE_LIMIT_EXCEEDED')
+  await closeCanvasDetails(page)
+
   const document = { ...canvas.document, cards: [{ id: 'm', type: 'model.video', model_id: 'video-frames', prompt: { segments: [] }, config: { ratio: '16:9', seconds: 5, seed: 7 } }, ...fileIds.map((file_id, i) => ({ id: `s${i}`, type: 'content.image', file_id })), { id: 'text-source', type: 'content.text', text: '原文' }],
     edges: fileIds.map((_, i) => ({ id: `e${i}`, source_card: `s${i}`, source_port: 'image', target_card: 'm', target_port: i ? 'key_frame' : 'first_frame' })), input_order: { m: { first_frame: ['e0'], key_frame: ['e1'], text: ['et'] } } }
   document.edges.push({ id: 'et', source_card: 'text-source', source_port: 'text', target_card: 'm', target_port: 'text' })

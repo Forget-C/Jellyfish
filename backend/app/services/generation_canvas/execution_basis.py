@@ -6,11 +6,15 @@ from fastapi import HTTPException
 from app.core.contracts.generation_canvas import DesignTextPayload, InputBinding
 from app.core.contracts.generation import FrozenGenerationConfig, ImageGenerationOperationInput, VideoGenerationOperationInput
 from app.core.contracts.media import ImageMediaInput, MediaReference
+from app.core.contracts.model_capabilities import ModelCapabilityProfile
+from app.core.integrations.image_capabilities import resolve_image_mode
+from app.core.integrations.model_capabilities import describe_operation
 from app.core.integrations.media_validation import validate_media_parameters
 from app.schemas.generation_canvas import (
     CanvasCompiledInput, CanvasDiagnostic, CanvasDocument, CanvasModelCapability,
     CanvasResolvedOutput, ModelCard,
 )
+from app.services.generation_canvas.capabilities import canvas_text_response_mode, canvas_video_mode, canvas_video_parameters, canvas_video_ratios
 from app.services.generation_canvas.compiler import compile_card, prompt_references
 from app.services.generation_canvas.output_resolution import CanvasOutputContext
 
@@ -52,6 +56,7 @@ class CanvasBasis:
     _document: CanvasDocument = field(repr=False)
     _outputs: dict[str, list[CanvasResolvedOutput]] = field(repr=False)
     _model_context: CanvasModelContext = field(repr=False)
+    _actual: dict = field(repr=False)
     _include_acceptance: bool = field(default=True, repr=False)
     _include_dependencies: bool = field(default=True, repr=False)
 
@@ -59,6 +64,62 @@ class CanvasBasis:
     def capability(self) -> CanvasModelCapability | None:
         """供检查和预览复用已解析的公开能力。"""
         return self._model_context.capability
+
+    def submission_inputs_hash(self) -> str:
+        """Bind the input and private route independently of the effective capability hashes."""
+        execution = self._model_context.execution_config
+        route = ({name: value for name, value in execution.items()
+                  if name not in {'capability_profile', 'text_response_mode'}} if execution is not None else None)
+        actual = {**self._actual, 'config': self.card.config.model_dump()}
+        return digest({'basis': actual, 'execution': route})
+
+    def submission_capability_hashes(self) -> dict[str, str]:
+        """Track only the capabilities used by this card's generation operation."""
+        capability = self.capability
+        if capability is None:
+            return {}
+        if capability.text_capabilities is not None:
+            text = capability.text_capabilities
+            return {'text_response': digest([text.text_inputs, text.text_outputs, canvas_text_response_mode(text)])}
+        config = self._model_context.execution_config
+        operation = 'image_generation' if self.card.type == 'model.image' else 'video_generation'
+        effective = describe_operation(config['provider_key'], config['model_name'],
+                                       ModelCapabilityProfile.model_validate(config.get('capability_profile') or {}), operation)
+        hashes = {'media_delivery': digest([effective.features.direct_result, effective.features.remote_task])}
+        if self.card.type == 'model.image':
+            references = len(self.compiled.media)
+            mode = resolve_image_mode(config['provider_key'], references)
+            rule = effective.image_modes.get(mode)
+            if rule is None:
+                return hashes
+            if references:
+                hashes['image_reference'] = digest([mode, rule.supported, rule.max_reference_images,
+                                                    capability.supports_duplicate_reference_images])
+            output = rule.model_dump(exclude={'max_reference_images'})
+            for field_name in ('sizes', 'ratios', 'resolution_profiles'):
+                if output[field_name] is not None:
+                    output[field_name] = sorted(set(output[field_name]))
+            hashes['image_output'] = digest([output, capability.min_count, capability.image_modes[mode].model_dump(
+                exclude={'supported', 'max_reference_images'})])
+        else:
+            mode = canvas_video_mode(self.compiled.video_media)
+            rule = capability.video_modes.get(mode)
+            output_default = capability.video_default_outputs.get(mode)
+            hashes.update(
+                video_reference=digest([mode, rule.model_dump(include={
+                    'supported', 'reference_kinds', 'max_references', 'combine_subjects_and_frames',
+                }) if rule else None]),
+                video_output=digest([canvas_video_ratios(capability, mode), capability.min_seconds,
+                    capability.max_seconds, capability.supports_seed,
+                    rule.model_dump(include={'duration_by_resolution'}) if rule else None,
+                    output_default.model_dump() if output_default else None]),
+                video_audio=digest([rule.native_audio_output, rule.audio_switch] if rule else None),
+            )
+        return hashes
+
+    def video_parameters(self) -> dict:
+        """Supply the same video parameters used by preflight to the admitted task."""
+        return _video_parameters(self.card.config.model_dump(), self.compiled, self.capability)
 
     def adopted_design_bindings(self) -> dict[str, list[InputBinding]]:
         """Stable direct relations of available designs included in the compiled input."""
@@ -102,6 +163,12 @@ class CanvasBasis:
             'capability': context.capability.model_dump() if context.execution_config and context.capability else None}
 
 
+def _video_parameters(config: dict, compiled: CanvasCompiledInput, capability: CanvasModelCapability | None) -> dict:
+    if capability and compiled.video_media is not None:
+        return canvas_video_parameters(config, capability, compiled.video_media)
+    return config
+
+
 def build_basis(document: CanvasDocument, card_id: str, outputs: dict[str, list[CanvasResolvedOutput]],
                 *, revision: int, model_context: CanvasModelContext, context: CanvasOutputContext | None = None,
                 include_acceptance: bool = True, include_dependencies: bool = True) -> CanvasBasis:
@@ -119,12 +186,15 @@ def build_basis(document: CanvasDocument, card_id: str, outputs: dict[str, list[
         issues.append(CanvasDiagnostic(code="INPUT_STALE", message="实际引用的模型输出依据已变，请先执行来源",
             target={"card_id": card_id}, blocks=["run"]))
     config = model_context.execution_config
+    parameters = card.config.model_dump()
+    if card.type == 'model.video':
+        parameters = _video_parameters(parameters, compiled, model_context.capability)
     if compiled.can_run and config and card.type in ('model.image', 'model.video') and (
         compiled.text.strip() or (card.type == 'model.video' and compiled.media)
     ):
         try:
             if card.type == 'model.video':
-                operation = VideoGenerationOperationInput(**card.config.model_dump())
+                operation = VideoGenerationOperationInput(**parameters)
                 media = compiled.video_media
             else:
                 operation = ImageGenerationOperationInput(**card.config.model_dump())
@@ -138,10 +208,10 @@ def build_basis(document: CanvasDocument, card_id: str, outputs: dict[str, list[
     compiled.can_run = compiled.can_run and not issues
     model = model_context.model
     public = {'card': card.model_dump(exclude={'show_result_cards', 'detached_results'}), 'input': compiled.model_dump(exclude={'revision', 'diagnostics', 'can_run'}),
-              'model': {'id': model['id'], 'name': model['name'], 'params': _public_parameters(model['params']) if card.type == 'model.text' else card.config.model_dump()} if model else {}}
+              'model': {'id': model['id'], 'name': model['name'], 'params': _public_parameters(model['params']) if card.type == 'model.text' else parameters} if model else {}}
     # 展示代号、片段 ID、传输 payload 不改变实际请求或既有成果的依据哈希。
     actual = {'card_id': card.id, 'type': card.type, 'model_id': card.model_id,
-              'config': card.config.model_dump(), 'text': compiled.text,
+              'config': parameters, 'text': compiled.text,
               'used': [item.model_dump(exclude={'token', 'basis_current', 'payload', 'frame_selection'}) for item in compiled.used],
               'media': [item.model_dump(exclude={'token', 'basis_current', 'payload', 'frame_selection'}) for item in compiled.media]}
     targets = [{'source': item.source.model_dump(), 'state': item.payload.frame_target_state.model_dump(exclude={'label'})}
@@ -151,4 +221,4 @@ def build_basis(document: CanvasDocument, card_id: str, outputs: dict[str, list[
     if card.type == 'model.video':
         actual['video_media'] = compiled.video_media.model_dump()
     return CanvasBasis(card, compiled, public, digest({'basis': actual, 'execution': model_context.execution_config}),
-                       document, outputs, model_context, include_acceptance, include_dependencies)
+                       document, outputs, model_context, actual, include_acceptance, include_dependencies)

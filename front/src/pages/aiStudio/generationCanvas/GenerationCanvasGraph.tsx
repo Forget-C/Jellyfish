@@ -63,7 +63,8 @@ import { referenceNameError } from './referenceCardRules'
 import { ReferenceCard } from './ReferenceCard'
 import { DescriptionCard, isDescriptionCard } from './DescriptionCard'
 import { ModelGenerationCard } from './ModelGenerationCard'
-import { availableDefaultModel, defaultVideoRatio } from './modelCardDefaults'
+import { defaultVideoRatio } from './modelCardDefaults'
+import { useCanvasModelDetails } from './useCanvasModelDetails'
 import { designHeightBands, generationCardSize, useDesignCardSizes } from './cardGeometry'
 import { knownResultPositions, linkedResultCards, placeLinkedResults, retainedResultIds, resultPositionId, type LinkedResult } from './linkedResults'
 import { resultScopeIncludes } from './resultConnections'
@@ -270,18 +271,28 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
   const [selecting, setSelecting] = useState(false)
   const [storageError, setStorageError] = useState('')
   const [modelDefaults, setModelDefaults] = useState<ModelSettingsRead>()
-  const [models, setModels] = useState<ModelRead[]>([])
-  const modelOptions = useRef<Promise<{ settings?: ModelSettingsRead; models?: ModelRead[] }>>()
+  const [checkModels, setCheckModels] = useState<ModelRead[]>([])
+  const modelSettings = useRef<Promise<ModelSettingsRead | undefined>>()
   const preparingModelCard = useRef<string>()
   const [preparingModel, setPreparingModel] = useState<string>()
-  const [capabilities, setCapabilities] = useState<Record<string, CanvasModelCapability>>({})
+  const { details: modelDetails, read: readModelOption } = useCanvasModelDetails()
   const pendingModelAssignments = useRef(new Map<string, symbol>())
-  const [capabilityErrors, setCapabilityErrors] = useState<Record<string, string>>({})
+  const modelIssue = (card: GenerationCard, modelId: string) => {
+    const detail = modelDetails.get(modelId)
+    if (detail?.failed) return uiText("模型能力读取失败")
+    const option = detail?.option
+    if (option?.unavailable_reason === 'model_not_found') return uiText("所选模型已不存在")
+    if (option?.unavailable_reason === 'provider_disabled') return uiText("所选模型的供应商已停用")
+    if (option?.unavailable_reason === 'provider_unavailable') return uiText("所选模型的供应商配置不可用")
+    if (option?.unavailable_reason === 'operation_unavailable') return uiText("所选模型没有可用的画布生成能力")
+    if (option?.category && card.type !== 'model.' + option.category) return uiText("所选模型的类别与卡片不匹配")
+    return undefined
+  }
   const filterActive = !!(displayFilter.group || displayFilter.modality || displayFilter.problems)
   const matched = new Set(cards.filter(card => {
     const definition = cardDefinitions[card.type || '']
     const node = runtime?.nodes[card.id]
-    const problem = !!runtime?.outputs[card.id]?.some(output => output.basis_current === false) || !!(node && ['failed', 'blocked', 'cancelled'].includes(node.status)) || !!('model_id' in card && card.model_id && capabilityErrors[card.model_id])
+    const problem = !!runtime?.outputs[card.id]?.some(output => output.basis_current === false) || !!(node && ['failed', 'blocked', 'cancelled'].includes(node.status)) || !!('model_id' in card && card.model_id && modelIssue(card, card.model_id))
     return filterActive && (!displayFilter.group || definition?.group === displayFilter.group) && (!displayFilter.modality || definition?.modality === displayFilter.modality) && (!displayFilter.problems || problem)
   }).map(card => card.id))
   const cancelConnection = useCallback(() => connection.cancel(), [connection])
@@ -657,34 +668,30 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
     frame = requestAnimationFrame(tick); window.addEventListener('pointermove', pointer)
     return () => { cancelAnimationFrame(frame); window.removeEventListener('pointermove', pointer) }
   }, [])
-  const modelIds = cards.filter(card => 'model_id' in card).map(card => 'model_id' in card ? card.model_id : '').filter(Boolean).join('|')
+  const modelIds = JSON.stringify(Array.from(new Set(cards.flatMap(card => 'model_id' in card && card.model_id ? [card.model_id] : []))).sort())
   useEffect(() => {
     let active = true
-    const settings = LlmService.getModelSettingsApiV1LlmModelSettingsGet().then(response => {
+    setModelDefaults(undefined)
+    const settings = LlmService.getModelSettingsApiV1LlmModelSettingsGet()
+    modelSettings.current = settings.then(response => {
       const value = response.data || undefined
       if (active) setModelDefaults(value)
       return value
     }).catch(() => { if (active) setReason(uiText("默认模型读取失败，请手动选择模型")); return undefined })
-    const listed = LlmService.listModelsApiV1LlmModelsGet({ pageSize: 100 }).then(response => {
-      const value = response.data?.items || []
-      if (active) setModels(value)
-      return value
-    }).catch(() => { if (active) setReason(uiText("模型列表读取失败，请刷新后重试")); return undefined })
-    modelOptions.current = Promise.all([settings, listed]).then(([settings, models]) => ({ settings, models }))
-    return () => { active = false }
+    return () => { active = false; settings.cancel() }
   }, [uiText, document.id])
-  const uncreated = savedRevision === -1
+  const inspectingCheck = cards.some(card => card.id === detailId && card.type === 'review.check')
   useEffect(() => {
-    if (uncreated) return
+    if (!inspectingCheck) return
     let active = true
-    setCapabilities({}); setCapabilityErrors({})
-    for (const modelId of new Set(modelIds.split('|').filter(Boolean))) {
-      Canvases.canvasModelCapability({ projectId: (document.project_id || ''), canvasId: document.id, modelId }).then(response => {
-        if (active && response.data) setCapabilities(previous => ({ ...previous, [modelId]: response.data! }))
-      }).catch(() => { if (active) setCapabilityErrors(previous => ({ ...previous, [modelId]: '模型能力读取失败，原配置和连接已保留' })) })
-    }
-    return () => { active = false }
-  }, [document.id, document.project_id, modelIds, uncreated])
+    const request = LlmService.listModelsApiV1LlmModelsGet({ category: 'text', pageSize: 100 })
+    void request.then(response => { if (active) setCheckModels(response.data?.items || []) })
+      .catch(() => { if (active) setReason(uiText("模型列表读取失败，请刷新后重试")) })
+    return () => { active = false; request.cancel() }
+  }, [document.id, inspectingCheck, uiText])
+  useEffect(() => {
+    for (const modelId of JSON.parse(modelIds) as string[]) void readModelOption(modelId, false)
+  }, [modelIds, readModelOption])
   useEffect(() => {
     const requests = pendingModelAssignments.current
     return () => requests.clear()
@@ -697,40 +704,33 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
     else delete titles[id]
     edit({ ...current, display_titles: Object.keys(titles).length ? titles : undefined })
   }
-  const updateCard = (next: GenerationCard, source?: 'system-default', suppliedCapability?: CanvasModelCapability) => {
-    const apply = (result: ReturnType<typeof updateStoryboardReference>) => {
-      if (result.document) {
-        edit(result.document)
-        if (invalidRequirementNames.has(next.id) && next.type === 'direction.criterion' && 'name' in next && next.name?.trim() && reason === '请先填写验收要求名称') setReason('')
-        return true
-      }
-      setReason(result.reason); return false
-    }
+  const updateCard = (next: GenerationCard, suppliedCapability?: CanvasModelCapability) => {
     const current = latest.current
-    if (!firstStoryboardModelAssignment(current, next) || !('model_id' in next) || !next.model_id) {
-      return apply(updateStoryboardReference(current, next, operations, suppliedCapability ? () => suppliedCapability : capability))
-    }
-    const choices = pendingModelAssignments.current, known = suppliedCapability ?? capability(next), modelId = next.model_id
-    if (source === 'system-default' && choices.has(next.id)) return false
-    if (known) {
-      choices.delete(next.id)
-      return apply(assignStoryboardModel(current, next, operations, known))
-    }
-    // Resolve the model before binding references. The latest card preserves edits made while loading.
-    const token = Symbol(next.id)
-    choices.set(next.id, token)
-    void Canvases.canvasModelCapability({ projectId: (current.project_id || ''), canvasId: current.id, modelId }).then(response => {
-      if (choices.get(next.id) !== token || currentReadonly.current) return
-      const document = latest.current
-      const previous = document.cards?.find(card => card.id === next.id)
-      if (!previous || !('model_id' in previous)) return
-      const selected = { ...previous, model_id: modelId }
-      if (!firstStoryboardModelAssignment(document, selected)) return
-      if (!response.data) throw new Error('missing capability')
-      apply(assignStoryboardModel(document, selected, operations, response.data))
-    }).catch(() => { if (choices.get(next.id) === token) setReason(uiText("模型能力读取失败，请重新选择模型")) })
-      .finally(() => { if (choices.get(next.id) === token) choices.delete(next.id) })
+    const result = suppliedCapability && firstStoryboardModelAssignment(current, next)
+      ? assignStoryboardModel(current, next, operations, suppliedCapability)
+      : updateStoryboardReference(current, next, operations, card => suppliedCapability ?? capability(card))
+    if (!result.document) { setReason(result.reason); return false }
+    edit(result.document)
+    if (invalidRequirementNames.has(next.id) && next.type === 'direction.criterion' && 'name' in next && next.name?.trim() && reason === '请先填写验收要求名称') setReason('')
     return true
+  }
+  const selectModel = async (cardId: string, modelId: string, source?: 'system-default') => {
+    const choices = pendingModelAssignments.current
+    if (source === 'system-default' && choices.has(cardId)) return
+    const token = Symbol(cardId)
+    choices.set(cardId, token)
+    try {
+      const selected = await readModelOption(modelId)
+      if (choices.get(cardId) !== token || currentReadonly.current) return
+      const card = latest.current.cards?.find(item => item.id === cardId)
+      if (!card || !('model_id' in card) || (source === 'system-default' && card.model_id)) return
+      const resolved = selected?.capability
+      if (!resolved || card.type !== 'model.' + resolved.modality) {
+        if (source !== 'system-default') setReason(uiText("所选模型当前不可用，请重新选择模型"))
+        return
+      }
+      if (card.model_id !== modelId) updateCard({ ...card, model_id: modelId }, resolved)
+    } finally { if (choices.get(cardId) === token) choices.delete(cardId) }
   }
   const openCardEditor = (id: string, trigger?: HTMLElement) => {
     if (promptEditing) return
@@ -746,26 +746,26 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
     const initial = findCard()
     if (!initial) return
     const video = liveVideo()
-    if (!video || (video.model_id && video.config?.ratio)) { runtime.precheck(id); return }
+    const hasVideoReferences = (card: VideoModelCard) => card.input_bindings?.some(binding => binding.input_port !== 'text') || Boolean(card.design_media_uses?.length)
+    if (!video || (video.model_id && (video.config?.ratio || hasVideoReferences(video)))) { runtime.precheck(id); return }
     const live = () => mounted.current && !currentReadonly.current && latest.current.id === document.id
     const configure = () => { if (live() && liveVideo()) openCardEditor(id, trigger) }
     preparingModelCard.current = id; setPreparingModel(id)
     try {
-      const defaults = video.model_id ? undefined : await modelOptions.current
+      const defaults = video.model_id ? undefined : await modelSettings.current
       const card = liveVideo()
       if (!live() || !card) return
-      const modelId = card.model_id || availableDefaultModel(card, defaults?.settings?.default_video_model_id, defaults?.models)
+      const modelId = card.model_id || defaults?.default_video_model_id
       if (!modelId) { configure(); return }
-      const resolved = capabilities[modelId] || (await Canvases.canvasModelCapability({
-        projectId: (document.project_id || ''), canvasId: document.id, modelId,
-      })).data
+      const resolved = (await readModelOption(modelId))?.capability
       const current = liveVideo()
       if (!live() || !current) return
-      if (!resolved || resolved.modality !== 'video' || (current.model_id && current.model_id !== modelId)) { configure(); return }
-      const ratio = current.config?.ratio || defaultVideoRatio(resolved)
-      if (!ratio) { configure(); return }
-      if (!current.model_id || !current.config?.ratio) {
-        if (!updateCard({ ...current, model_id: modelId, config: { ...current.config, ratio } }, 'system-default', resolved)) {
+      if (!resolved || resolved.modality !== 'video' || (current.model_id && current.model_id !== modelId) || pendingModelAssignments.current.has(id)) { configure(); return }
+      // With adopted references, preflight knows the actually resolved combination and chooses the default there.
+      const ratio = current.config?.ratio || (hasVideoReferences(current) ? undefined : defaultVideoRatio(resolved))
+      if (!ratio && !hasVideoReferences(current)) { configure(); return }
+      if (!current.model_id || (ratio && !current.config?.ratio)) {
+        if (!updateCard({ ...current, model_id: modelId, config: { ...current.config, ratio } }, resolved)) {
           configure(); return
         }
       }
@@ -1018,7 +1018,10 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
     if(key==='v')void pasteCards(readCardClipboard((document.project_id || '')));else copyCards(selected,key==='d')
   }
   useEffect(()=>{const handler=(event:KeyboardEvent)=>clipboardKey.current?.(event);window.addEventListener('keydown',handler,true);return()=>window.removeEventListener('keydown',handler,true)},[])
-  const capability = (card: GenerationCard) => 'model_id' in card && card.model_id ? capabilities[card.model_id] : undefined
+  const capability = (card: GenerationCard) => {
+    const option = 'model_id' in card && card.model_id ? modelDetails.get(card.model_id)?.option : undefined
+    return option?.category && card.type === 'model.' + option.category ? option.capability ?? undefined : undefined
+  }
   const check = (edge: GenerationEdge, position?: number) => {
     const target = latest.current.cards?.find(card => card.id === edge.target_card)
     return operations.check(latest.current, edge, target ? capability(target) : undefined, position)
@@ -1451,6 +1454,9 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
         && observedNode.automatic_check_card_ids?.includes(detailCard.id) ? observedNode.run_id : undefined
       // 新卡先完成测量和创建视口恢复，避免覆盖首次让位（尤其是减少动态效果模式）。
       const isCheck = detailCard.type === 'review.check'
+      const defaultModelId = detailCard.type === 'model.text' ? modelDefaults?.default_text_model_id
+        : detailCard.type === 'model.image' ? modelDefaults?.default_image_model_id : detailCard.type === 'model.video' ? modelDefaults?.default_video_model_id : undefined
+      const selectedModelId = 'model_id' in detailCard ? detailCard.model_id : undefined
       const longForm = isCheck || detailCard.type === 'direction.performance' || detailCard.type === 'direction.activity'
       const showEditorStatus = !(isCheck || isReferenceDesign(detailCard)) || !['修改尚未保存', '正在保存修改'].includes(editingStatus || '')
       return <AssociationInspectionContext.Provider key={detailCard.id} value={{
@@ -1462,8 +1468,11 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
         {control?.action === '查看卡片' && <div role="status">{uiText("无法定位原位置。问题所指的正文片段已不可用。")}</div>}
         {designDestination?.action === '查看卡片' && <div role="status">{uiText("无法定位原位置。问题所指的设计字段、运镜阶段或引用已不可用。")}</div>}
         {/* 只读文本仍可聚焦选取；写入由正文readOnly和导入禁用保护。 */}
-        {DetailRenderer && <ConfigProvider componentDisabled={detailReadonly}><fieldset disabled={detailReadonly && !(detailCard.type === 'review.check' || detailCard.type === 'content.text' || !!source && detailCard.type === 'content.basis' || detailCard.type?.startsWith('model.') || isReferenceDesign(detailCard))} className="generation-card-body" data-canvas-details={document.id} data-card-details={detailCard.id}><DesignReferenceBoundary onChange={updateCard} onDisconnect={id => { const edge = latest.current.edges?.find(item => item.id === id); if (edge) removeEdge(edge) }} onLocateDesign={(cardId, fieldId) => { setDesignFieldTarget({ cardId, fieldId, serial: Date.now() }); navigateInspection.current(cardId) }} targetField={targetField} card={detailCard} document={document} savedRevision={savedRevision} modelOutputs={runtime?.outputs} sourceActions={sourceStack ? undefined : modelSources(detailCard)} disabled={detailReadonly} editorOpen={detailId === detailCard.id}><DetailRenderer suppressAutomaticDefaults={!!diagnostic || !!source || detailCard.id !== detailId} requirementNameValidationRequested={invalidRequirementNames.has(detailCard.id)} onLocateDesign={(cardId, fieldId) => { setDesignFieldTarget({ cardId, fieldId, serial: Date.now() }); navigateInspection.current(cardId) }} onUndoDesign={history?.canUndo && !detailReadonly ? history.undo : undefined} editorOpen={detailId === detailCard.id} savedCard={savedDocument?.cards?.find(card => card.id === detailCard.id)} savedRevision={savedRevision} documentPending={!!editingStatus} key={detailCard.id} card={detailCard} document={document} projectId={(document.project_id || '')} onChange={updateCard} defaultModelId={detailCard.type === 'model.text' ? modelDefaults?.default_text_model_id : detailCard.type === 'model.image' ? modelDefaults?.default_image_model_id : modelDefaults?.default_video_model_id} models={models} capability={capability(detailCard)}
-          automaticCheckRunId={automaticCheckRunId} capabilityError={'model_id' in detailCard && detailCard.model_id ? capabilityErrors[detailCard.model_id] : undefined} references={sourceStack ? undefined : references(detailCard)} disabled={detailReadonly} modelOutputs={runtime?.outputs} node={runtime?.nodes[detailCard.id]} busy={runtime?.busyCards.has(detailCard.id)} checking={runtime?.checking === detailCard.id} runDisabled={sourceStack || runtime?.disabled} onPrecheck={sourceStack ? undefined : () => runtime?.precheck(detailCard.id)} sourceActions={sourceStack ? undefined : modelSources(detailCard)} /></DesignReferenceBoundary></fieldset></ConfigProvider>}
+        {DetailRenderer && <ConfigProvider componentDisabled={detailReadonly}><fieldset disabled={detailReadonly && !(detailCard.type === 'review.check' || detailCard.type === 'content.text' || !!source && detailCard.type === 'content.basis' || detailCard.type?.startsWith('model.') || isReferenceDesign(detailCard))} className="generation-card-body" data-canvas-details={document.id} data-card-details={detailCard.id}><DesignReferenceBoundary onChange={updateCard} onDisconnect={id => { const edge = latest.current.edges?.find(item => item.id === id); if (edge) removeEdge(edge) }} onLocateDesign={(cardId, fieldId) => { setDesignFieldTarget({ cardId, fieldId, serial: Date.now() }); navigateInspection.current(cardId) }} targetField={targetField} card={detailCard} document={document} savedRevision={savedRevision} modelOutputs={runtime?.outputs} sourceActions={sourceStack ? undefined : modelSources(detailCard)} disabled={detailReadonly} editorOpen={detailId === detailCard.id}><DetailRenderer suppressAutomaticDefaults={!!diagnostic || !!source || detailCard.id !== detailId} requirementNameValidationRequested={invalidRequirementNames.has(detailCard.id)} onLocateDesign={(cardId, fieldId) => { setDesignFieldTarget({ cardId, fieldId, serial: Date.now() }); navigateInspection.current(cardId) }} onUndoDesign={history?.canUndo && !detailReadonly ? history.undo : undefined} editorOpen={detailId === detailCard.id} savedCard={savedDocument?.cards?.find(card => card.id === detailCard.id)} savedRevision={savedRevision} documentPending={!!editingStatus} key={detailCard.id} card={detailCard} document={document} projectId={(document.project_id || '')} onChange={updateCard}
+          onModelSelect={(id, source) => void selectModel(detailCard.id, id, source)} defaultModelId={defaultModelId}
+          defaultModelReason={defaultModelId ? modelIssue(detailCard, defaultModelId) : undefined}
+          modelName={selectedModelId ? modelDetails.get(selectedModelId)?.option?.name : undefined} capability={capability(detailCard)}
+          automaticCheckRunId={automaticCheckRunId} capabilityError={selectedModelId ? modelIssue(detailCard, selectedModelId) : undefined} references={sourceStack ? undefined : references(detailCard)} disabled={detailReadonly} modelOutputs={runtime?.outputs} node={runtime?.nodes[detailCard.id]} busy={runtime?.busyCards.has(detailCard.id)} checking={runtime?.checking === detailCard.id} runDisabled={sourceStack || runtime?.disabled} onPrecheck={sourceStack ? undefined : () => runtime?.precheck(detailCard.id)} sourceActions={sourceStack ? undefined : modelSources(detailCard)} /></DesignReferenceBoundary></fieldset></ConfigProvider>}
       </EditorContainer></AssociationInspectionContext.Provider>
   }
   return <div className="generation-graph" ref={container} onContextMenu={event => {
@@ -1891,7 +1900,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
           const observedNode = observedTarget ? runtime?.nodes[observedTarget] : undefined
           return <CheckCardSession key={`${document.id}:${card.id}`} card={card} document={document} projectId={(document.project_id || '')}
             onChange={updateCard} savedCard={savedDocument?.cards?.find(row => row.id === card.id)} savedRevision={savedRevision}
-            documentPending={!!editingStatus} disabled={readonly} editorOpen={detailId === card.id} models={models} modelOutputs={runtime?.outputs}
+            documentPending={!!editingStatus} disabled={readonly} editorOpen={detailId === card.id} models={checkModels} modelOutputs={runtime?.outputs}
             reportTarget={diagnosticTarget?.cardId === card.id ? diagnosticTarget : undefined}
             onLocateDesign={(cardId, fieldId) => { setDesignFieldTarget({ cardId, fieldId, serial: Date.now() }); navigateInspection.current(cardId) }}
             automaticCheckRunId={observedNode?.status === 'succeeded' && observedNode.automatic_check_card_ids?.includes(card.id) ? observedNode.run_id : undefined}>

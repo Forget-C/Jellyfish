@@ -61,6 +61,26 @@ try {
   // once the preview is closed, and must not save a content revision.
   assert.equal(await card.evaluate(element => element.inert), true)
   assert.equal(await execute().isEnabled(), true)
+  const setStreaming = async native_streaming => {
+    const response = await fetch(api + '/api/v1/llm/models/canvas-runtime-text', {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ capability_profile: { native_streaming } }),
+    })
+    assert.ok(response.ok, await response.clone().text())
+  }
+  const beforeCapabilityChange = (await (await fetch(`${base}/${canvas.id}`)).json()).data.revision
+  await setStreaming(false)
+  await execute().click()
+  const stale = page.getByRole('alert').filter({ hasText: '当前文本响应能力已变，请重新预检' })
+  await stale.getByRole('button', { name: '定位问题', exact: true }).click()
+  await preview.waitFor({ state: 'hidden' })
+  await page.waitForFunction(() => document.activeElement?.closest('[data-diagnostic-control="model_id"]'))
+  assert.equal(await prompt.textContent(), '原始提示词')
+  assert.equal((await control()).calls.length, 0)
+  assert.equal((await (await fetch(`${base}/${canvas.id}`)).json()).data.revision, beforeCapabilityChange)
+  await setStreaming(true)
+  await precheck().click(); await preview.waitFor()
+  assert.equal(await page.getByRole('region', { name: '实际提交文本' }).textContent(), '原始提示词')
   await closePrecheck(page)
   const layoutRevision = (await (await fetch(`${base}/${canvas.id}`)).json()).data.revision
   await page.getByRole('button', { name: '放大', exact: true }).click()
@@ -105,8 +125,10 @@ try {
     if (drop) { drop = false; await route.abort('failed') } else await route.fulfill({ response })
   })
   await execute().click()
-  await closePrecheck(page)
   await page.getByRole('button', { name: '核实运行请求', exact: true }).waitFor()
+  const lostReceiptPreview = page.getByRole('dialog', { name: '运行预检', exact: true })
+  await lostReceiptPreview.locator('.ant-modal-close').click()
+  await lostReceiptPreview.waitFor({ state: 'hidden' })
   await waitText(card.getByRole('region', { name: '运行正文', exact: true }), '第一段')
   assert.equal(await card.getByRole('region', { name: '当前正式输出' }).count(), 0)
   await openSummaryMenu(sourceSummary)

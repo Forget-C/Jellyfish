@@ -6,6 +6,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from app.core.integrations.video_adapter_usage import ordered_video_frames, resolve_video_adapter_usage
+from app.core.integrations.video_capabilities import video_reference_mode
 from app.core.contracts.video_generation import VideoGenerationInput, _strip_optional_b64
 from app.core.integrations.openai.video_payload import to_image_data_url
 from app.core.integrations.vidu.video_capabilities import validate_vidu_video_options
@@ -44,16 +45,19 @@ def build_create_video_request(input_: VideoGenerationInput) -> tuple[str, dict[
         ]
         return "/ent/v2/reference2video", body
 
-    if not references:
+    frames = input_.frame_references
+    mode = video_reference_mode(first=bool(_strip_optional_b64(frames.first_frame)),
+                                last=bool(_strip_optional_b64(frames.last_frame)),
+                                keys=any(_strip_optional_b64(value) for value in frames.key_frames), subjects=False)
+    if mode == 'text_to_video':
         return "/ent/v2/text2video", body
-    if len(references) == 2 and _strip_optional_b64(input_.frame_references.first_frame) and _strip_optional_b64(input_.frame_references.last_frame) and not input_.frame_references.key_frames:
-        body["images"] = references
-        return "/ent/v2/start-end2video", body
-    if len(references) == 1:
-        body["images"] = references
-        return "/ent/v2/img2video", body
     body["images"] = references
-    return "/ent/v2/reference2video", body
+    paths = {
+        'first_frame': '/ent/v2/img2video',
+        'first_last_frames': '/ent/v2/start-end2video',
+        'key_frames': '/ent/v2/reference2video',
+    }
+    return paths[mode], body
 
 
 def _validate_subject_media(values: list[str], *, media_kind: str) -> None:

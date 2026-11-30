@@ -11,7 +11,7 @@ export type CanvasInspectTarget = {
 }
 
 const imageFields = ['target_ratio', 'resolution_profile', 'count']
-const videoFields = ['ratio', 'seconds', 'seed']
+const videoFields = ['ratio', 'resolution', 'seconds', 'seed', 'audio']
 
 /** 只为诊断中的明确控件提供动作；失效片段仍可查看原卡。 */
 export function diagnosticControl(card: GenerationCard | undefined, target: CanvasDiagnostic['target']): { action: string; selector?: string } | undefined {

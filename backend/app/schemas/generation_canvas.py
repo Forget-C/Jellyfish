@@ -6,8 +6,11 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from app.core.contracts.directing.storyboard_prompt import GeneratedVideoPrompt
 from app.schemas.common import ApiResponse
 from app.core.contracts.media import VideoMediaInput
-from app.core.contracts.model_capabilities import VideoModeDeclaration, VideoOperationMode
+from app.core.contracts.model_capabilities import (
+    EffectiveModelCapabilities, ImageOperationMode, VideoModeDeclaration, VideoOperationMode,
+)
 from app.core.contracts.video_generation import AudioCapability
+from app.models.llm import ModelCategoryKey
 from app.core.contracts.generation_canvas import DesignMediaUse, CompositionDesignFields, DesignFrameTarget, DesignMediaOrigin, BasisTextOutputPayload, DialogueReferencePayload, OutputIdentity, InputBinding, TextOutputPayload, MediaOutputPayload, ObjectReferencePayload, DescriptionTextPayload, ReferenceImageBinding, NamedImagePayload, CanvasSourceMapping, NamedImageMapping, DesignScope, CriterionReferencePayload, DesignTextPayload, SpatialReferencePayload, NarrativeReferencePayload
 
 
@@ -184,7 +187,7 @@ class ImageModelConfig(BaseModel):
 
 
 class VideoModelConfig(BaseModel):
-    """视频仅开放已接入的画幅、时长和随机种子。"""
+    """视频输出参数按实际参考模式校验，空音轨设置沿用供应商默认值。"""
     model_config = ConfigDict(extra='forbid')
     ratio: str | None = None
     seconds: int | None = None
@@ -278,6 +281,21 @@ class GenerationCanvasGroup(BaseModel):
     collapsed: bool = False
 
 
+class CanvasImageModeCapability(BaseModel):
+    """画布图片操作允许的画幅、档位及其实际提交尺寸。"""
+    supported: bool
+    resolution_profiles: dict[str, dict[str, str]]
+    default_resolution_profile: str
+    max_count: int
+    max_reference_images: int | None = None
+
+
+class CanvasVideoModeDefaultOutput(BaseModel):
+    """Supplier default output used when resolution or duration is omitted."""
+    resolution: str
+    seconds: int
+
+
 class CanvasModelCapability(BaseModel):
     """当前适配器真正接入的模态、用途、组合、数量及参数范围。"""
     model_id: str
@@ -288,6 +306,7 @@ class CanvasModelCapability(BaseModel):
     audio_reference_input: AudioCapability = Field(default_factory=AudioCapability)
     ratios: list[str] = Field(default_factory=list)
     resolution_profiles: dict[str, dict[str, str]] = Field(default_factory=dict)
+    image_modes: dict[ImageOperationMode, CanvasImageModeCapability] = Field(default_factory=dict)
     min_count: int = 1
     max_count: int = 10
     reference_max_count: int | None = None
@@ -296,13 +315,41 @@ class CanvasModelCapability(BaseModel):
     min_seconds: int | None = None
     max_seconds: int | None = None
     video_modes: dict[VideoOperationMode, VideoModeDeclaration] = Field(default_factory=dict)
+    video_default_outputs: dict[VideoOperationMode, CanvasVideoModeDefaultOutput] = Field(default_factory=dict)
     supports_seed: bool = False
     supports_subject_reference_with_frame_reference: bool = False
+    requires_first_frame_for_last_frame: bool = False
     max_subjects: int | None = None
     max_images_per_subject: int | None = None
     max_videos_per_subject: int | None = None
     max_media_per_subject: int | None = None
     max_total_subject_videos: int | None = None
+    text_capabilities: EffectiveModelCapabilities | None = None
+
+
+CanvasModelPurpose = ImageOperationMode | VideoOperationMode
+CanvasModelUnavailableReason = Literal['model_not_found', 'provider_disabled', 'provider_unavailable', 'operation_unavailable']
+
+
+class CanvasModelOption(BaseModel):
+    """Summary returned for a selectable model only."""
+    id: str
+    name: str
+
+
+class CanvasModelOptionPage(BaseModel):
+    """A filtered page with a continuation only when another match exists."""
+    items: list[CanvasModelOption]
+    next_cursor: str | None = None
+
+
+class CanvasModelOptionDetail(BaseModel):
+    """Current capability or a reason the pinned or default model cannot be used."""
+    id: str
+    name: str | None = None
+    category: ModelCategoryKey | None = None
+    unavailable_reason: CanvasModelUnavailableReason | None = None
+    capability: CanvasModelCapability | None = None
 
 
 class FirstFrameCard(CardDefinition):

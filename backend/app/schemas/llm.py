@@ -11,7 +11,7 @@ from pydantic.json_schema import SkipJsonSchema
 
 from app.core.contracts.model_capabilities import (
     EffectiveModelCapabilities, ImageModeDeclaration, ImageOperationMode, ModelCapabilityProfile,
-    VideoModeDeclaration, VideoOperationMode,
+    ModelOperationCapabilities, VideoModeDeclaration, VideoOperationMode,
 )
 from app.core.contracts.model_catalog import ModelCatalogSource, ProviderModelCandidate
 from app.models.llm import LogLevel, ModelCategoryKey, ProviderStatus
@@ -140,6 +140,13 @@ class ProviderModelImportRequest(BaseModel):
     """从已刷新供应商目录中选择并导入模型。"""
 
     models: list[ProviderModelCandidate] = Field(..., min_length=1, max_length=100, description="用户选中的模型")
+
+
+class MediaModelDefaultsRead(BaseModel):
+    """型号的本地预设及独立于声明的适配器能力。"""
+
+    capability_profile: ModelCapabilityProfile
+    adapter_capabilities: ModelOperationCapabilities
 
 
 class ProviderModelImportResult(BaseModel):

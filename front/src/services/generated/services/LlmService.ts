@@ -5,6 +5,7 @@
 import type { ApiResponse_ImageGenerationOptionsRead_ } from '../models/ApiResponse_ImageGenerationOptionsRead_';
 import type { ApiResponse_list_ModelCapabilityVerificationRead__ } from '../models/ApiResponse_list_ModelCapabilityVerificationRead__';
 import type { ApiResponse_list_ProviderSupportedRead__ } from '../models/ApiResponse_list_ProviderSupportedRead__';
+import type { ApiResponse_MediaModelDefaultsRead_ } from '../models/ApiResponse_MediaModelDefaultsRead_';
 import type { ApiResponse_ModelCapabilityVerificationRead_ } from '../models/ApiResponse_ModelCapabilityVerificationRead_';
 import type { ApiResponse_ModelRead_ } from '../models/ApiResponse_ModelRead_';
 import type { ApiResponse_ModelSettingsRead_ } from '../models/ApiResponse_ModelSettingsRead_';
@@ -138,6 +139,35 @@ export class LlmService {
             url: '/api/v1/llm/providers/{provider_id}/models/catalog',
             path: {
                 'provider_id': providerId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * 读取媒体型号的本地预设与接入能力
+     * @returns ApiResponse_MediaModelDefaultsRead_ Successful Response
+     * @throws ApiError
+     */
+    public static getLocalMediaModelDefaultsApiV1LlmProvidersProviderIdModelsCatalogDefaultsGet({
+        providerId,
+        category,
+        name,
+    }: {
+        providerId: string,
+        category: 'image' | 'video',
+        name: string,
+    }): CancelablePromise<ApiResponse_MediaModelDefaultsRead_> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/llm/providers/{provider_id}/models/catalog/defaults',
+            path: {
+                'provider_id': providerId,
+            },
+            query: {
+                'category': category,
+                'name': name,
             },
             errors: {
                 422: `Validation Error`,

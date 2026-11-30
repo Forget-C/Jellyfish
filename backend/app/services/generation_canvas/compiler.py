@@ -7,7 +7,7 @@ from app.schemas.generation_canvas import (
     DesignTextPayload, ModelCard, SoundDirectionCard, PerformanceDirectionCard, NamedImageReferenceCard, NamedImagePayload, CanvasSourceMapping, NamedImageMapping, PromptReference, PromptInstruction,
     CanvasModelCapability,
 )
-from app.services.generation_canvas.capabilities import parameter_diagnostics
+from app.services.generation_canvas.capabilities import canvas_video_mode, image_reference_issues, parameter_diagnostics, video_reference_issues
 from app.services.generation_canvas.output_resolution import CanvasOutputContext, identity_key, prompt_references
 from app.services.generation_canvas.reference_rules import reference_name_issue
 
@@ -75,6 +75,7 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
     # 已解析视图不能再次校验，否则 payload 会覆盖本次动态输出字段。
     result.used, result.media = prepared.used, prepared.media
     by_source, refs, video = prepared.by_source, prepared.references, prepared.video
+    video_mode = canvas_video_mode(video.video_media) if video else None
     def issue(code, message, segment_id, path=None, warning=False):
         if path and path[0] == 'input_bindings' and len(path) > 1 and path[1].startswith('design-use:'):
             segment_id = path[1].removeprefix('design-use:')
@@ -98,9 +99,11 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
     generated = getattr(card, 'generated_prompt', None)
     placements = {row.card_id: row.placement for row in generated.designs} if generated else {}
     primary_designs = [item for item in result.used if isinstance(item.payload, DesignTextPayload) and item.payload.design_type in REFERENCE_DESIGN_TYPES]
-    if card.type == 'model.video' and capability:
+    if video_mode and capability:
+        rule = capability.video_modes.get(video_mode)
         audio = capability.native_audio_output
-        if not audio.connected and any(isinstance(item.payload, DesignTextPayload)
+        native_audio = rule.supported and rule.native_audio_output if rule else audio.connected
+        if not native_audio and any(isinstance(item.payload, DesignTextPayload)
                                        and item.payload.design_type in ('direction.dialogue', 'direction.sound')
                                        and item.available and item.text for item in result.used):
             detail = {
@@ -108,6 +111,10 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
                 'unsupported': '当前模型不支持原生声音输出',
                 'unknown': '当前模型的原生声音输出能力未知',
             }[audio.declaration]
+            if audio.connected or (rule and rule.audio_switch) or any(
+                mode.supported and mode.native_audio_output for mode in capability.video_modes.values()
+            ):
+                detail = '当前视频模式不支持原生声音输出'
             issue('NATIVE_AUDIO_OUTPUT_UNAVAILABLE', f'已采用声音设计：{detail}。', None, ['model_id'], warning=True)
     rendered_designs = set()
     def design_text(item):
@@ -277,14 +284,22 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
                           (capability.max_total_subject_videos, total_videos))
                 if any(limit is not None and count > limit for limit, count in limits):
                     issue('SUBJECT_LIMIT_EXCEEDED', '主体参考数量超出模型限制', target_id, target_path)
+            mode_port = {
+                'first_frame': ('first_frame', 'last_frame'),
+                'first_last_frames': ('last_frame',), 'key_frames': ('key_frame',),
+                'subject_reference': ('subject_image', 'subject_video'),
+            }.get(video_mode, ())
+            adopted = next((binding for binding in reversed(card.input_bindings) if binding.input_port in mode_port), None)
+            for code, message in video_reference_issues(capability, media):
+                path = ['input_bindings', adopted.id] if adopted else ['model_id']
+                issue(code, message, adopted.id if adopted else None, path)
     if capability:
         if card.type == 'model.image':
-            if capability.max_reference_images is not None and len(result.media) > capability.max_reference_images:
-                issue('REFERENCE_COUNT_EXCEEDED', '实际提交图片数量超出模型允许范围', '', ['prompt'])
-            files = [item.file_id for item in result.media]
-            if not capability.supports_duplicate_reference_images and len(files) != len(set(files)):
-                issue('DUPLICATE_MEDIA_UNSUPPORTED', '当前模型不支持不同来源使用同一图片文件', '', ['prompt'])
-        result.diagnostics.extend(CanvasDiagnostic.model_validate(item) for item in parameter_diagnostics(card, capability, has_reference=bool(result.media)))
+            for code, message in image_reference_issues(capability, result.media):
+                issue(code, message, '', ['input_bindings'])
+        result.diagnostics.extend(CanvasDiagnostic.model_validate(item) for item in parameter_diagnostics(
+            card, capability, has_reference=bool(result.media),
+            video_mode=video_mode))
     from app.services.generation_canvas.composition import validate_composition_requirements
     validate_composition_requirements(card, result, issue)
     result.can_run = not any('run' in item.blocks for item in result.diagnostics)

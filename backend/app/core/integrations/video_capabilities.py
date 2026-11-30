@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Literal
 
 from app.core.contracts.model_capabilities import VideoDurationRange, VideoModeDeclaration, VideoOperationMode
 from app.core.contracts.provider import ProviderKey
@@ -68,14 +69,19 @@ def describe_video_modes(
         ratios = capability.allowed_ratios
         if rule.ratios is not None:
             ratios = set(rule.ratios) if ratios is None else ratios.intersection(rule.ratios)
-        exposed_kinds = set(usage.subject_media_kinds) if mode == "subject_reference" else (
-            set() if mode == "text_to_video" else {"image"}
-        )
+        if mode == "subject_reference":
+            exposed_kinds = set(usage.subject_media_kinds)
+            if not capability.supports_subject_image_reference:
+                exposed_kinds.discard("image")
+            if not capability.supports_subject_video_reference:
+                exposed_kinds.discard("video")
+        else:
+            exposed_kinds = set() if mode == "text_to_video" else {"image"}
         if rule.reference_kinds is not None:
             exposed_kinds.intersection_update(rule.reference_kinds)
         options[mode] = rule.model_copy(update={
             "supported": (rule.supported is not False and usage.model_supported and mode in supported_modes
-                          and (not rule.duration_by_resolution or bool(duration_options))),
+                          and (provider != "vidu" or not rule.duration_by_resolution or bool(duration_options))),
             "ratios": sorted(ratios) if ratios is not None else None,
             "duration_by_resolution": duration_options,
             "reference_kinds": sorted(exposed_kinds),
@@ -86,6 +92,48 @@ def describe_video_modes(
             "audio_switch": (capability.audio_switch.connected or audio) and rule.audio_switch is not False,
         })
     return options
+
+
+def video_reference_mode(*, first: bool, last: bool, keys: bool, subjects: bool) -> VideoOperationMode:
+    """Use the same reference mode when describing and validating a video request."""
+    if subjects:
+        return "subject_reference"
+    if keys:
+        return "key_frames"
+    if first and last:
+        return "first_last_frames"
+    if first or last:
+        return "first_frame"
+    return "text_to_video"
+
+
+def video_output_issue(
+    rule: VideoModeDeclaration, resolution: str | None, seconds: int | None,
+    defaults: tuple[str, int] | None = None,
+) -> Literal["resolution", "seconds"] | None:
+    """Validate declared output choices, including any omitted adapter defaults."""
+    if not rule.duration_by_resolution:
+        return None
+    if defaults:
+        resolution = resolution or defaults[0]
+        seconds = seconds if seconds is not None else defaults[1]
+    duration = rule.duration_by_resolution.get(resolution or "")
+    if duration is None:
+        return "resolution"
+    if isinstance(duration, VideoDurationRange):
+        return None if seconds is not None and duration.min_seconds <= seconds <= duration.max_seconds else "seconds"
+    return None if seconds in duration else "seconds"
+
+
+def video_audio_issue(rule: VideoModeDeclaration | None, audio: bool | None) -> Literal["switch", "native_output"] | None:
+    """Omit audio for supplier defaults; explicit choices must be supported in this mode."""
+    if audio is None:
+        return None
+    if rule is None or rule.supported is False or rule.audio_switch is not True:
+        return "switch"
+    if audio and rule.native_audio_output is not True:
+        return "native_output"
+    return None
 
 
 def validate_video_declaration(
@@ -101,16 +149,14 @@ def validate_video_declaration(
     frames = input_.frame_references
     frame_count = int(bool(frames.first_frame)) + int(bool(frames.last_frame)) + len(frames.key_frames)
     subjects = input_.subject_references
-    mode: VideoOperationMode = "text_to_video"
-    if subjects:
-        mode = "subject_reference"
-    elif frames.key_frames:
-        mode = "key_frames"
-    elif frames.first_frame and frames.last_frame:
-        mode = "first_last_frames"
-    elif frame_count:
-        mode = "first_frame"
+    mode = video_reference_mode(first=bool(frames.first_frame), last=bool(frames.last_frame),
+                                keys=bool(frames.key_frames), subjects=bool(subjects))
     rule = modes.get(mode)
+    audio_issue = video_audio_issue(rule, input_.audio)
+    if audio_issue == "switch":
+        raise ValueError("audio is unsupported in this video mode")
+    if audio_issue == "native_output":
+        raise ValueError("native audio output is unsupported in this video mode")
     if rule is None:
         return
     if rule.supported is False:
@@ -129,18 +175,12 @@ def validate_video_declaration(
         raise ValueError("reference media type is unsupported in this video mode")
     if rule.max_references is not None and len(reference_kinds) > rule.max_references:
         raise ValueError("reference count exceeds the declared video limit")
-    if input_.audio is not None and rule.audio_switch is False:
-        raise ValueError("audio is unsupported in this video mode")
     if rule.duration_by_resolution:
-        duration = rule.duration_by_resolution.get(input_.resolution or "")
-        if duration is None:
+        defaults = resolve_video_capability(provider=provider, model=input_.model).default_output_by_mode.get(mode)
+        issue = video_output_issue(rule, input_.resolution, input_.seconds, defaults)
+        if issue == "resolution":
             raise ValueError("resolution is outside the declared video options")
-        seconds = input_.seconds
-        if isinstance(duration, VideoDurationRange):
-            allowed = seconds is not None and duration.min_seconds <= seconds <= duration.max_seconds
-        else:
-            allowed = seconds in duration
-        if not allowed:
+        if issue == "seconds":
             raise ValueError("seconds are outside the declared options for this resolution")
 
 
@@ -186,6 +226,7 @@ class VideoModelCapability:
     audio_switch: AudioCapability = field(default_factory=AudioCapability)
     audio_reference_input: AudioCapability = field(default_factory=AudioCapability)
     seconds_by_resolution: dict[str, tuple[int, ...]] = field(default_factory=dict)
+    default_output_by_mode: dict[VideoOperationMode, tuple[str, int]] = field(default_factory=dict)
 
 
 def register_video_model_capability(

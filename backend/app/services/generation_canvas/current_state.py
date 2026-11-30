@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.generation_canvas import CanvasCurrentOutput, CanvasResultSet
 from app.models.llm import Model, ModelCategoryKey, Provider
 from app.schemas.generation_canvas import CanvasDocument, CanvasDiagnostic, CanvasResolvedOutput, MediaContentCard, ModelCard, OutputIdentity
-from app.services.generation_canvas.capabilities import model_capability
+from app.services.generation_canvas.capabilities import canvas_text_response_mode, model_capability
 from app.services.generation_canvas.execution_basis import CanvasModelContext, build_basis
 from app.services.generation_canvas.output_resolution import CanvasOutputContext
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
@@ -43,12 +43,26 @@ class CanvasCurrentState:
                 issues.append(CanvasDiagnostic(code='MODEL_UNAVAILABLE', message='所选模型或供应商不可用', target={'card_id': card_id, 'path': ['model_id']}, blocks=['run']))
         else:
             issues.append(CanvasDiagnostic(code='MODEL_REQUIRED', message='请选择模型', target={'card_id': card_id, 'path': ['model_id']}, blocks=['run']))
+        text_capabilities = cap.text_capabilities if cap else None
+        text_mode = canvas_text_response_mode(text_capabilities) if text_capabilities is not None else None
+        if text_capabilities is not None and text_mode is None:
+            if not text_capabilities.text_inputs:
+                message = '当前模型不支持文本输入'
+            elif not text_capabilities.text_outputs:
+                message = '当前模型不支持文本输出'
+            else:
+                message = '当前模型没有可用的文本响应方式'
+            issues.append(CanvasDiagnostic(code='TEXT_CAPABILITY_UNAVAILABLE', message=message,
+                                           target={'card_id': card_id, 'path': ['model_id']}, blocks=['run']))
         frozen = None
         if config and model and provider:
             frozen = {'model_name': model.name, 'model_params': model.params or {}, 'provider_key': config.provider_key,
                       'provider_id': provider.id, 'api_key': config.api_key, 'base_url': config.base_url}
             if model.capability_profile and category in (ModelCategoryKey.image, ModelCategoryKey.video):
                 frozen['capability_profile'] = model.capability_profile
+            # Legacy snapshots already stream unless the model disabled streaming.
+            if text_mode and (text_mode == 'non_streaming' or frozen['model_params'].get('disable_streaming')):
+                frozen['text_response_mode'] = text_mode
         model_context = CanvasModelContext(
             model={'id': model.id, 'name': model.name, 'params': model.params} if model else None,
             execution_config=frozen, capability=cap, diagnostics=issues)

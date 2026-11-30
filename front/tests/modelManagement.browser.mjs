@@ -23,7 +23,7 @@ const model = {
 const provider = { provider_key: 'openai', id: 'provider1', name: '验收供应商', base_url: 'https://example.invalid' }
 const vidu = { provider_key: 'vidu', id: 'provider-vidu', name: 'Vidu 验收供应商', base_url: 'https://example.invalid' }
 const videoName = '验收 Vidu 视频模型'
-const durationRules = { '720p': { min_seconds: 5, max_seconds: 10 } }
+const durationRules = { '720p': { min_seconds: 5, max_seconds: 10 }, '1080p': [5, 10] }
 const videoMode = { supported: true, ratios: ['16:9', '9:16'], reference_kinds: ['image'], max_references: 3 }
 const videoDefaults = {
   remote_cancel: true,
@@ -115,14 +115,33 @@ try {
       return respond(null)
     }
     if (pathname.endsWith('/providers')) return respond({ items: [provider, vidu], pagination: { total: 2 } })
+    if (pathname.endsWith('/models/catalog/defaults')) {
+      if (searchParams.get('category') === 'image') return respond({
+        capability_profile: { image_modes: { text_to_image: imageMode, edit: imageMode } },
+        adapter_capabilities: { image_modes: { text_to_image: imageMode, edit: { supported: false } } },
+      })
+      return respond({
+        capability_profile: videoDefaults,
+        adapter_capabilities: { video_modes: { subject_reference: { supported: true, reference_kinds: ['image'] } } },
+      })
+    }
     if (pathname.endsWith('/providers/provider-vidu/models/catalog')) {
-      return respond({ provider_id: vidu.id, provider_key: vidu.provider_key, source: 'provider_catalog', models: [] })
+      return respond({ provider_id: vidu.id, provider_key: vidu.provider_key, source: 'provider_catalog', models: [
+        { name: videoName, category: 'video', capability_profile: {
+          ...videoDefaults,
+          video_modes: { ...videoDefaults.video_modes, text_to_video: {
+            ...videoMode, native_audio_output: true, duration_by_resolution: { '720p': { min_seconds: 5, max_seconds: 8 } },
+          } },
+        } },
+      ] })
     }
     if (pathname.endsWith('/providers/provider-vidu/models/import')) {
       const { models: [entry] } = route.request().postDataJSON()
       assert.equal(entry.name, videoName)
       assert.deepEqual(entry.capability_profile.video_modes.text_to_video.duration_by_resolution, durationRules)
       assert.equal(entry.capability_profile.video_modes.first_last_frames.supported, true)
+      assert.equal(entry.capability_profile.video_modes.first_last_frames.max_references, 2)
+      assert.deepEqual(entry.capability_profile.video_modes.subject_reference.reference_kinds, ['video'])
       assert.equal(entry.capability_profile.remote_cancel, true)
       const created = { ...entry, id: 'vidu-video', provider_id: vidu.id }
       rows.unshift(created)
@@ -557,32 +576,22 @@ try {
   await page.getByRole('button', { name: images[0].name, exact: true }).click()
   await disclosure.click()
   const capabilitySection = editor.getByRole('region', { name: '模型能力', exact: true })
-  const imageModeGroup = editor.getByRole('group', { name: '文生图', exact: true })
-  const imageEditGroup = editor.getByRole('group', { name: '图片编辑', exact: true })
-  await imageModeGroup.getByText('接入支持', { exact: true }).waitFor()
-  await imageEditGroup.getByText('接入不支持', { exact: true }).waitFor()
+  const imageReferences = capabilitySection.getByRole('group', { name: '参考模式', exact: true })
+  assert.ok(await editor.getByRole('checkbox', { name: '文生图', exact: true }).isChecked())
+  assert.ok(await imageReferences.getByRole('checkbox', { name: '图片编辑', exact: true }).isChecked())
+  await imageReferences.getByLabel('当前接入无法使用此能力').waitFor()
   const imageSummaryHeight = Math.round((await capabilitySection.boundingBox()).height)
-  assert.ok(imageSummaryHeight <= 180, `图片能力摘要应不超过 180px，实测 ${imageSummaryHeight}px`)
+  assert.ok(imageSummaryHeight <= 240, `图片能力摘要应不超过 240px，实测 ${imageSummaryHeight}px`)
   await capabilitySection.screenshot({ path: output + '/image-capabilities-desktop.png', animations: 'disabled' })
-  assert.ok(await imageEditGroup.getByRole('switch', { name: '声明支持' }).isChecked())
-  const imageSupport = imageModeGroup.getByRole('button', { name: '接入支持，查看接入尺寸' })
-  const sizeHint = page.getByRole('tooltip').getByText(imageMode.sizes.join(', '), { exact: true })
-  await imageSupport.press('Enter')
-  await sizeHint.waitFor()
-  await imageSupport.press('Escape')
-  await sizeHint.waitFor({ state: 'hidden' })
-  assert.ok(await editor.isVisible(), 'Esc 应只收起尺寸提示')
-  const parameters = imageModeGroup.getByText('参数', { exact: true })
-  const outputLimit = imageModeGroup.getByRole('spinbutton', { name: '最大出图数' })
+  const parameters = editor.getByLabel('编辑输出规格', { exact: true })
+  const outputLimit = editor.getByRole('spinbutton', { name: '最大出图数' })
   assert.equal(await outputLimit.isVisible(), false)
   await parameters.press('Enter')
   await outputLimit.fill('3')
-  assert.equal(await imageEditGroup.getByRole('spinbutton', { name: '最大出图数' }).isVisible(), false)
   await parameters.press('Space')
   await outputLimit.waitFor({ state: 'hidden' })
   await page.setViewportSize({ width: 375, height: 812 })
   await parameters.press('Enter')
-  await outputLimit.waitFor()
   assert.equal(await outputLimit.inputValue(), '3')
   assert.ok(await capabilitySection.evaluate(node => node.scrollWidth <= node.clientWidth + 1))
   await capabilitySection.screenshot({ path: output + '/image-capabilities-narrow.png', animations: 'disabled' })
@@ -600,31 +609,63 @@ try {
   await modelNames.press('Enter')
   await addDisclosure.click()
   const videoSummary = add.getByRole('region', { name: '模型能力', exact: true })
-  const textVideo = add.getByRole('group', { name: '文生视频', exact: true })
-  const duration = textVideo.getByRole('textbox', { name: '按分辨率声明时长（JSON）' })
+  const specifications = add.getByRole('group', { name: '输出规格', exact: true })
+  const videoParameters = add.getByLabel('编辑输出规格', { exact: true })
+  const references = add.getByRole('group', { name: '参考模式', exact: true })
+  assert.ok(await references.getByRole('checkbox', { name: '首尾帧', exact: true }).isChecked())
+  assert.equal(await references.getByRole('checkbox', { name: '关键帧', exact: true }).isChecked(), false)
+  assert.ok(await add.getByRole('checkbox', { name: '远端取消' }).isChecked())
+  assert.ok(await add.getByRole('checkbox', { name: '视频带音轨' }).isChecked())
   const videoSummaryHeight = Math.round((await videoSummary.boundingBox()).height)
-  assert.ok(videoSummaryHeight <= 340, `视频能力摘要应不超过 340px，实测 ${videoSummaryHeight}px`)
+  assert.ok(videoSummaryHeight <= 240, `视频能力摘要应不超过 240px，实测 ${videoSummaryHeight}px`)
   await videoSummary.screenshot({ path: output + '/video-capabilities-desktop.png', animations: 'disabled' })
-  assert.ok(await add.getByRole('switch', { name: '远端取消' }).isChecked())
-  assert.equal(await add.getByRole('group', { name: '关键帧', exact: true }).getByText('参数', { exact: true }).isVisible(), false)
-  assert.equal(await duration.isVisible(), false)
-  const videoParameters = textVideo.getByText('参数', { exact: true })
+  assert.equal(await references.getByRole('checkbox', { name: '视频参考', exact: true }).isVisible(), false)
+  await references.getByRole('checkbox', { name: '主体参考', exact: true }).check()
+  await references.getByText('参考参数', { exact: true }).click()
+  await references.getByRole('checkbox', { name: '视频参考', exact: true }).check()
+  await references.getByLabel('当前接入无法使用此能力').waitFor()
+  await references.getByText('参考参数', { exact: true }).click()
+
+  const resolution = specifications.getByRole('textbox', { name: '分辨率', exact: true })
+  const minimum = specifications.getByRole('spinbutton', { name: '最短时长（秒）' })
+  const maximum = specifications.getByRole('spinbutton', { name: '最长时长（秒）' })
+  assert.equal(await resolution.isVisible(), false)
   await videoParameters.click()
-  await duration.fill('[]')
+  assert.equal(await resolution.inputValue(), '720p')
+  assert.equal(await maximum.inputValue(), '8')
+  await minimum.fill('10')
   await videoParameters.click()
-  const declaresVideo = textVideo.getByRole('switch', { name: '声明支持' })
-  await declaresVideo.click()
-  await videoParameters.waitFor({ state: 'hidden' })
   await addDisclosure.click()
   await submit.click()
-  await textVideo.getByText('参数必须为 JSON 对象').waitFor()
-  await duration.and(page.locator(':focus')).waitFor()
-  await duration.fill(JSON.stringify(durationRules))
-  await declaresVideo.click()
+  await specifications.getByText('最长时长必须大于或等于最短时长').waitFor()
+  await maximum.and(page.locator(':focus')).waitFor()
+  await minimum.fill('5')
+  await maximum.fill('10')
+
+  const selectVideoMode = async label => {
+    await add.getByRole('combobox', { name: '适用模式' }).click()
+    await page.locator('.ant-select-item-option').filter({ hasText: label }).click()
+  }
+  await selectVideoMode('首尾帧')
+  assert.equal(await maximum.isVisible(), false)
+  await references.getByText('帧参考参数', { exact: true }).click()
+  await references.getByRole('spinbutton', { name: '最大参考素材数' }).fill('2')
+  await selectVideoMode('文生视频')
+  assert.equal(await maximum.inputValue(), '10')
   await add.getByRole('button', { name: '恢复模型能力默认值' }).click()
-  assert.equal(await duration.inputValue(), '')
+  assert.equal(await maximum.inputValue(), '8')
   await add.getByRole('button', { name: '撤销' }).click()
-  assert.deepEqual(JSON.parse(await duration.inputValue()), durationRules)
+  assert.equal(await maximum.inputValue(), '10')
+
+  await specifications.getByRole('button', { name: '添加分辨率' }).click()
+  await resolution.last().fill('1080p')
+  await specifications.getByRole('combobox', { name: '时长规则' }).last().click()
+  await page.locator('.ant-select-item-option').filter({ hasText: '指定时长' }).click()
+  const discrete = specifications.getByRole('combobox', { name: '指定时长（秒）' })
+  await discrete.fill('5')
+  await discrete.press('Enter')
+  await discrete.fill('10')
+  await discrete.press('Enter')
   await videoParameters.click()
   await submit.click()
   await add.waitFor({ state: 'hidden' })
@@ -638,15 +679,14 @@ try {
   await englishAdd.getByText(videoName + '-复制', { exact: true }).waitFor()
   const englishVideoSummary = englishAdd.getByRole('region', { name: 'Model capabilities', exact: true })
   await englishVideoSummary.getByText('Model capabilities', { exact: true }).click()
-  const firstLastFrames = englishVideoSummary.getByRole('group', { name: 'First and last frames', exact: true })
-  assert.equal(Math.round((await firstLastFrames.boundingBox()).height), 32, '英文桌面模式名应保持单行')
-  const englishTextVideo = englishVideoSummary.getByRole('group', { name: 'Text-to-video', exact: true })
-  const copiedDuration = englishTextVideo.getByRole('textbox', { name: 'Duration by resolution (JSON)' })
-  assert.equal(await copiedDuration.isVisible(), false)
+  assert.ok(await englishVideoSummary.getByRole('checkbox', { name: 'First and last frames', exact: true }).isChecked())
   await page.setViewportSize({ width: 375, height: 812 })
-  await englishTextVideo.getByText('Parameters', { exact: true }).click()
-  await copiedDuration.scrollIntoViewIfNeeded()
-  assert.deepEqual(JSON.parse(await copiedDuration.inputValue()), durationRules)
+  await englishVideoSummary.getByLabel('Edit output specifications').click()
+  const copiedResolution = englishVideoSummary.getByRole('textbox', { name: 'Resolution', exact: true })
+  assert.deepEqual(await copiedResolution.evaluateAll(inputs => inputs.map(input => input.value)), ['720p', '1080p'])
+  const copiedMaximum = englishVideoSummary.getByRole('spinbutton', { name: 'Maximum duration (seconds)' })
+  await copiedMaximum.fill('11')
+  await copiedMaximum.fill('10')
   assert.ok(await englishVideoSummary.evaluate(node => node.scrollWidth <= node.clientWidth + 1))
   await englishAdd.screenshot({ path: output + '/video-capabilities-narrow.png', animations: 'disabled' })
   await englishAdd.getByRole('button', { name: 'Back', exact: true }).click()

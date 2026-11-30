@@ -9,10 +9,11 @@ import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
 import { bindingReferences, withoutInputBinding } from './inputBindings'
 import { sourceKey } from './promptRules'
 import { useGraphRules } from './CanvasCatalogContext'
+import { trimVideoSubjectName, videoSubjectKey } from './videoCardOptions'
 
 /** 直接候选只在明确选择用途和主体后采用；所有实际顺序及分组保存在绑定中。 */
-export function VideoInputBindings({ document, card, candidates, labels, capability, loading, disabled, onChange, sourceOnly, onLocate }: {
-  document: CanvasDocument; sourceOnly?: Set<string>; onLocate?: () => void; card: VideoModelCard; candidates: CanvasResolvedOutput[]; labels: Map<string, string>; capability?: CanvasModelCapability; loading?: boolean; disabled?: boolean; onChange: (card: VideoModelCard) => void
+export function VideoInputBindings({ document, card, candidates, labels, capability, loading, disabled, onChange, sourceOnly, onLocate, adoptionIssue }: {
+  document: CanvasDocument; sourceOnly?: Set<string>; onLocate?: () => void; card: VideoModelCard; candidates: CanvasResolvedOutput[]; labels: Map<string, string>; capability?: CanvasModelCapability; loading?: boolean; disabled?: boolean; onChange: (card: VideoModelCard) => void; adoptionIssue: (next: VideoModelCard) => string | undefined
 }) {
   const uiText = useUiText()
   const { portLabels, cardDefinitions, candidatePorts } = useGraphRules()
@@ -34,13 +35,19 @@ export function VideoInputBindings({ document, card, candidates, labels, capabil
         {supported.some(port => port.startsWith('subject_')) && <Input aria-label={uiText("主体分组 {{label}}", { label })} placeholder={uiText("明确填写主体分组名称")} value={names[key] || ''}
           disabled={disabled} onChange={event => setNames({ ...names, [key]: event.target.value })} />}
         <Space wrap>{supported.map(port => {
-          const subject_name = port.startsWith('subject_') ? (names[key] || '').trim() : undefined
-          const selected = bindings.some(binding => sourceKey(binding.source) === key && binding.input_port === port && (binding.subject_name || '') === (subject_name || ''))
+          const subject_name = port.startsWith('subject_') ? trimVideoSubjectName(names[key]) : undefined
+          const selected = bindings.some(binding => sourceKey(binding.source) === key && binding.input_port === port && videoSubjectKey(binding.subject_name || '') === videoSubjectKey(subject_name))
           const single = cardDefinitions[card.type || '']?.inputs.some(input => input.id === port && input.max_sources === 1)
           const prior = single ? bindings.filter(binding => binding.input_port === port) : []
           const protectedBinding = prior.find(binding => bindingReferences(card, binding.id).length)
-          return <div key={port}><WorkbenchButton size="small" disabled={disabled || loading || (!output.available && !output.processing_status) || selected || !!protectedBinding || port.startsWith('subject_') && !subject_name}
-            onClick={() => change([...bindings.filter(binding => !prior.includes(binding)), { id: crypto.randomUUID(), prompt_owned: false, source: output.source, input_port: port, subject_name }])}>{prior.length && !selected ? uiText("替换{{value1}}为 {{label}}", { value1: uiText(portLabels[port]), label }) : uiText("采用 {{label}} 为{{value2}}", { label, value2: uiText(portLabels[port]) })}</WorkbenchButton>
+          const next = (id: string): VideoModelCard => ({ ...card, input_bindings: [
+            ...bindings.filter(binding => !prior.includes(binding)),
+            { id, prompt_owned: false, source: output.source, input_port: port, subject_name },
+          ] })
+          const reason = port === 'text' || selected || port.startsWith('subject_') && !subject_name ? undefined : adoptionIssue(next(''))
+          return <div key={port}><WorkbenchButton size="small" title={reason} disabled={disabled || loading || (!output.available && !output.processing_status) || selected || !!protectedBinding || !!reason || port.startsWith('subject_') && !subject_name}
+            onClick={() => onChange(next(crypto.randomUUID()))}>{prior.length && !selected ? uiText("替换{{value1}}为 {{label}}", { value1: uiText(portLabels[port]), label }) : uiText("采用 {{label}} 为{{value2}}", { label, value2: uiText(portLabels[port]) })}</WorkbenchButton>
+            {reason && <small>{reason}</small>}
             {protectedBinding && !selected && <InputBindingReferences card={card} bindingId={protectedBinding.id} onLocate={onLocate} />}
           </div>
         })}</Space>

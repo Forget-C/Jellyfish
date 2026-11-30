@@ -724,7 +724,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
   const modelLabel = (model: ModelRead) => {
     const capability = model.effective_capabilities
     const modes = [
-      ...(capability?.tool_calling ? [uiText("可读画布与提出修改")]
+      ...(capability?.tool_calling && capability.tool_results ? [uiText("可读画布与提出修改")]
         : capability?.text_inputs && capability.text_outputs ? [uiText("可读画布文字")] : []),
       ...(capability?.image_inputs ? [uiText("可读图片与视频静帧")] : []),
       ...(capability?.video_inputs

@@ -41,7 +41,8 @@ async def canvas_client(request, monkeypatch, canvas_file_store, tmp_path):
         db.add(Provider(id='canvas-provider', provider_key='openai', name='openai', base_url='https://example.test'))
         await db.flush()
         profiles = {'text': {'tool_calling': False}, 'image': {'image_modes': {'edit': {'supported': True}}}}
-        db.add_all([Model(id=f'canvas-{kind}', name=f'canvas-{kind}', category=kind, provider_id='canvas-provider',
+        db.add_all([Model(id=f'canvas-{kind}', name='sora-2' if kind == 'video' else f'canvas-{kind}',
+                          category=kind, provider_id='canvas-provider',
                           capability_profile=profiles.get(kind))
                     for kind in ('text', 'image', 'video')])
         await db.commit()
@@ -361,23 +362,24 @@ async def test_canvas_uses_registered_image_output_limit(canvas_client):
 @pytest.mark.asyncio
 async def test_capability_declarations_match_real_dtos_and_video_adapter(canvas_client):
     from app.core.integrations.video_capabilities import VideoModelCapability, register_video_model_capability, clear_video_model_capability_overrides
-    register_video_model_capability(provider='vidu', model_prefix='canvas-video', capability=VideoModelCapability(
+    register_video_model_capability(provider='vidu', model_prefix='viduq2-pro-canvas-test', capability=VideoModelCapability(
         supports_seed=False, allowed_ratios={'9:16'}, min_seconds=4, max_seconds=8,
         supports_subject_video_reference=True, max_subjects=2))
     try:
         # Subject fields are delivered by Vidu; OpenAI never serializes them.
-        from app.models.llm import Provider
+        from app.models.llm import Model, Provider
         from app.dependencies import get_db
         dependency = canvas_client._transport.app.dependency_overrides[get_db]
-        async for db in dependency():
-            provider = await db.get(Provider, 'canvas-provider')
-            provider.provider_key = 'vidu'
-            await db.commit()
         canvas = (await seed_scene_canvas(canvas_client, '/canvases/p', json={})).json()['data']
         base = canvas_url(f"/canvases/p/{canvas['id']}")
         text = (await canvas_client.get(base + '/models/canvas-text/capability')).json()['data']
         assert text['input_ports'] == ['text']
         assert not text['supports_seed']
+        async for db in dependency():
+            provider = await db.get(Provider, 'canvas-provider')
+            provider.provider_key = 'vidu'
+            (await db.get(Model, 'canvas-video')).name = 'viduq2-pro-canvas-test'
+            await db.commit()
         video = (await canvas_client.get(base + '/models/canvas-video/capability')).json()['data']
         assert video['ratios'] == ['9:16']
         assert video['min_seconds'] == 4 and video['max_seconds'] == 8
@@ -389,7 +391,7 @@ async def test_capability_declarations_match_real_dtos_and_video_adapter(canvas_
                'input_order': {'m': {'subject_video': ['e']}}}
         assert (await canvas_client.put(base, json={'request_id': 'video', 'expected_revision': 0, 'document': doc})).status_code == 200
         # 去掉支持后，已有候选仍能保存；相同结构的新连接须拒绝。
-        register_video_model_capability(provider='vidu', model_prefix='canvas-video', capability=VideoModelCapability())
+        register_video_model_capability(provider='vidu', model_prefix='viduq2-pro-canvas-test', capability=VideoModelCapability())
         assert (await canvas_client.put(base, json={'request_id': 'switch', 'expected_revision': 1, 'document': doc})).status_code == 200
         doc['cards'].append({'id': 'b', 'type': 'model.video'})
         doc['edges'].append({'id': 'f', 'source_card': 'b', 'source_port': 'video', 'target_card': 'm', 'target_port': 'subject_video'})
@@ -724,14 +726,34 @@ async def test_unavailable_saved_media_has_no_usable_output_and_locates_adopted_
 
 
 @pytest.mark.asyncio
+async def test_video_candidate_ports_respect_effective_modes(canvas_client):
+    from app.dependencies import get_db
+    from app.models.llm import Model, Provider
+
+    async for db in canvas_client._transport.app.dependency_overrides[get_db]():
+        (await db.get(Provider, 'canvas-provider')).provider_key = 'vidu'
+        model = await db.get(Model, 'canvas-video')
+        model.name = 'viduq2-pro'
+        model.capability_profile = {'video_modes': {
+            'first_last_frames': {'supported': False},
+            'subject_reference': {'reference_kinds': ['image']},
+        }}
+        await db.commit()
+    canvas = (await seed_scene_canvas(canvas_client, '/canvases/p', json={})).json()['data']
+    response = await canvas_client.get(canvas_url(f"/canvases/p/{canvas['id']}/models/canvas-video/capability"))
+    assert response.status_code == 200
+    assert response.json()['data']['input_ports'] == ['text', 'first_frame', 'key_frame', 'subject_image']
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(('provider_name', 'model_name', 'ports'), [
     ('openai', 'sora-2', ['text', 'first_frame']),
     ('kling', ' Kling-3.0 ', ['text', 'first_frame', 'last_frame']),
     ('kling', 'kling-3.0-turbo', ['text']),
     ('kling', 'unknown', ['text']),
     ('vidu', 'viduq2-pro', ['text', 'first_frame', 'last_frame', 'key_frame', 'subject_image', 'subject_video']),
-    ('vidu', 'unknown', ['text', 'first_frame', 'last_frame', 'key_frame']),
-    ('volcengine', 'unknown', ['text', 'first_frame', 'last_frame', 'key_frame']),
+    ('vidu', 'unknown', ['text']),
+    ('volcengine', 'unknown', ['text']),
 ])
 async def test_video_usage_capability_keeps_canvas_policy(canvas_client, provider_name, model_name, ports):
     from app.models.llm import Model, Provider
@@ -749,8 +771,7 @@ async def test_video_usage_capability_keeps_canvas_policy(canvas_client, provide
         response = await canvas_client.get(canvas_url(f"/canvases/p/{canvas['id']}/models/canvas-video/capability"))
         assert response.status_code == 200
         actual = response.json()['data']
-        expected = ports + (['subject_image', 'subject_video'] if provider_name == 'vidu' and model_name == 'unknown' else [])
-        assert actual['input_ports'] == expected
+        assert actual['input_ports'] == ports
         assert actual['supports_subject_reference_with_frame_reference'] is False
     finally:
         clear_video_model_capability_overrides(provider=provider_name)
@@ -965,3 +986,48 @@ async def test_rename_fixed_source_keeps_evidence(canvas_client, scene_canvas_pa
     loaded = (await canvas_client.get(path)).json()['data']['document']
     assert loaded.pop('display_titles') == titles
     assert loaded == document
+
+
+@pytest.mark.asyncio
+async def test_model_options_filter_before_paging_and_resolve_unlisted_models_by_id(canvas_client, canvas_file_store):
+    from app.models.llm import Model, Provider
+
+    async with canvas_file_store['sessions'].begin() as db:
+        db.add_all([
+            Provider(id='selectable', provider_key='vidu', name='已配置', base_url='https://vidu.example.test', api_key='fixture'),
+            Provider(id='disabled', provider_key='vidu', name='已停用', base_url='https://vidu.example.test', api_key='fixture',
+                     status='disabled'),
+            Provider(id='openai', provider_key='openai', name='OpenAI fixture', base_url='https://openai.example.test', api_key='fixture'),
+        ])
+        await db.flush()
+        db.add_all([
+            Model(id='disabled-early', name='viduq2-pro-disabled', category='video', provider_id='disabled'),
+            Model(id='openai-only-first', name='sora-2', category='video', provider_id='openai'),
+            Model(id='text-only', name='viduq2-pro-a', category='video', provider_id='selectable',
+                  capability_profile={'video_modes': {'first_last_frames': {'supported': False}}}),
+            Model(id='first', name='viduq2-pro-b', category='video', provider_id='selectable'),
+            Model(id='later', name='viduq2-pro-c', category='video', provider_id='selectable', description='后页标记'),
+            Model(id='cannot-run', name='viduq2-pro-d', category='video', provider_id='selectable',
+                  capability_profile={'remote_task': False}),
+        ])
+
+    path = '/canvases/model-options'
+    params = {'category': 'video', 'purpose': 'first_last_frames', 'page_size': 1}
+    response = await canvas_client.get(path, params=params)
+    assert response.status_code == 200, response.text
+    first = response.json()['data']
+    assert first['items'] == [{'id': 'first', 'name': 'viduq2-pro-b'}]
+    assert first['next_cursor']
+    second = (await canvas_client.get(path, params={**params, 'cursor': first['next_cursor']})).json()['data']
+    assert second['items'] == [{'id': 'later', 'name': 'viduq2-pro-c'}]
+    assert second['next_cursor'] is None
+    searched = (await canvas_client.get(path, params={**params, 'q': '后页标记'})).json()['data']
+    assert searched['items'] == second['items']
+
+    general = (await canvas_client.get(path, params={'category': 'video'})).json()['data']
+    assert {item['id'] for item in general['items']} == {'first', 'later', 'text-only', 'openai-only-first'}
+    current = (await canvas_client.get('/canvases/models/later/capability')).json()['data']
+    assert current['name'] == 'viduq2-pro-c' and current['unavailable_reason'] is None
+    assert current['capability']['video_modes']['first_last_frames']['supported'] is True
+    disabled = (await canvas_client.get('/canvases/models/disabled-early/capability')).json()['data']
+    assert disabled['name'] == 'viduq2-pro-disabled' and disabled['unavailable_reason'] == 'provider_disabled'

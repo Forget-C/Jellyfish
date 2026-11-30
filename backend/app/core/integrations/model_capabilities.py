@@ -42,10 +42,21 @@ def require_media_operation(provider: str, model: str, profile: ModelCapabilityP
     return effective
 
 
+def describe_media_adapter(provider: str, model: str, category: str) -> ModelOperationCapabilities:
+    """Describe adapter support independently from an administrator's declarations."""
+    if category == "image":
+        return ModelOperationCapabilities(image_modes=describe_image_modes(provider, model, {}))
+    return ModelOperationCapabilities(video_modes=describe_video_modes(
+        provider, model, {mode: VideoModeDeclaration() for mode in get_args(VideoOperationMode)},
+    ))
+
+
 def model_profile(provider: str, model: str, category: str,
-                  overrides: ModelCapabilityProfile | None = None) -> ModelCapabilityProfile:
+                  overrides: ModelCapabilityProfile | None = None, *,
+                  preset: ModelCapabilityProfile | None = None) -> ModelCapabilityProfile:
     """Resolve sparse saved or catalog settings against the current model defaults."""
     values = overrides.model_dump(exclude_unset=True) if overrides else {}
+    preset_values = preset.model_dump(exclude_unset=True) if preset else {}
     if category == "text":
         from app.core.integrations.text_capabilities import check_media_support, supports_synchronized_video_audio
         image, video = check_media_support(provider, model)
@@ -79,17 +90,19 @@ def model_profile(provider: str, model: str, category: str,
         "kling": ("kling-v3", "kling-3.0"),
     }
     families = known_families.get(provider, ())
-    if not any(model.lower() == prefix.rstrip("-") or model.lower().startswith(prefix) for prefix in families):
+    name = model.strip().lower()
+    if not any(name == prefix.rstrip("-") or name.startswith(prefix) for prefix in families):
         for name, mode in modes.items():
             mode.supported = name in {"text_to_image", "text_to_video"}
             for field in type(mode).model_fields:
                 if field != "supported" and isinstance(getattr(mode, field), bool):
                     setattr(mode, field, False)
-    for name, options in values.pop(mode_key, {}).items():
-        if name in modes:
-            inherited = modes[name].model_dump()
-            inherited.update({key: value for key, value in options.items() if value is not None})
-            modes[name] = type(modes[name]).model_validate(inherited)
+    for declarations in (preset_values.pop(mode_key, {}), values.pop(mode_key, {})):
+        for name, options in declarations.items():
+            if name in modes:
+                inherited = modes[name].model_dump()
+                inherited.update({key: value for key, value in options.items() if value is not None})
+                modes[name] = type(modes[name]).model_validate(inherited)
     defaults["image_inputs"] = any(mode.supported for key, mode in modes.items()
                                    if key not in {"text_to_image", "text_to_video"})
-    return ModelCapabilityProfile.model_validate({**defaults, **values})
+    return ModelCapabilityProfile.model_validate({**defaults, **preset_values, **values})

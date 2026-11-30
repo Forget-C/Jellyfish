@@ -88,7 +88,7 @@ try {
   await actualImages.getByRole('img', { name: '图片预览', exact: true }).nth(1).waitFor()
   assert.equal(await actualImages.getByRole('img', { name: '图片预览', exact: true }).count(), 2)
   assert.match(await actualImages.textContent(), /参考图片 1.*参考图片 2/s)
-  await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click()
+  await page.getByRole('dialog', { name: '运行预检', exact: true }).locator('button.ant-modal-close').click()
   await inputs.getByRole('button', { name: '取消采用 @图片1', exact: true }).click()
   await inputs.getByRole('button', { name: '取消采用 @文本1', exact: true }).click()
   await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
@@ -145,5 +145,54 @@ try {
   const box = await detail.boundingBox()
   assert.ok(box.x >= 0 && box.x + box.width <= 391, 'mobile detail stays inside viewport')
   await page.screenshot({ path: join(output, 'mobile-independent-adoption.png'), fullPage: true })
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  const modeCanvas = (await (await fetch(base, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: '按采用切换图片模式' }) })).json()).data
+  const modeDocument = { ...modeCanvas.document, cards: [
+    { id: 'mode', type: 'model.image', model_id: 'canvas-image-mode-options', config: { count: 2, target_ratio: '1:1' } },
+    { id: 'one', type: 'content.image', file_id: original[0].file_id },
+    { id: 'two', type: 'content.image', file_id: original[1].file_id },
+  ], edges: ['one', 'two'].map(id => ({
+    id, source_card: id, source_port: 'image', target_card: 'mode', target_port: 'image',
+  })), input_order: { mode: { image: ['one', 'two'] } } }
+  const savedMode = await fetch(`${base}/${modeCanvas.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ request_id: 'mode', expected_revision: 0, document: modeDocument }) })
+  assert.ok(savedMode.ok, await savedMode.text())
+  await page.goto(`http://127.0.0.1:4277/canvases/${modeCanvas.id}`)
+  await open('mode')
+  const ratio = card.getByRole('combobox', { name: '图片画幅' })
+  const option = label => page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option-content')
+    .filter({ hasText: new RegExp(`^${label}$`) })
+  await ratio.locator('..').locator('..').click()
+  await option('1:1').waitFor()
+  assert.equal(await option('16:9').count(), 0, 'text-to-image respects the effective size and ratio')
+  await ratio.press('Escape')
+  await inputs.getByRole('button', { name: '采用 @图片1', exact: true }).click()
+  await card.getByText('当前模型不支持已有图片画幅，配置已保留', { exact: true }).waitFor()
+  assert.equal(await card.getByRole('spinbutton', { name: '图片数量' }).getAttribute('aria-valuemax'), '1')
+  assert.ok(await inputs.getByRole('button', { name: '采用 @图片2', exact: true }).isDisabled(), 'edit reference limit controls new adoption')
+  await ratio.locator('..').locator('..').click()
+  await option('16:9').click()
+  const resolution = card.getByRole('combobox', { name: '图片分辨率' })
+  await resolution.locator('..').locator('..').click()
+  await option('high').waitFor()
+  assert.equal(await option('standard').count(), 0, 'only profiles whose implied size can be requested are offered')
+  await option('high').click()
+  await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
+  const disableEdit = await fetch(`${api}/api/v1/llm/models/canvas-image-mode-options`, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ capability_profile: { image_modes: {
+      text_to_image: { ratios: ['1:1'], sizes: ['1024x1024'], max_outputs: 3 },
+      edit: { supported: false },
+    } } }),
+  })
+  assert.ok(disableEdit.ok, await disableEdit.text())
+  await page.reload()
+  await open('mode')
+  await card.getByText('当前模型不支持采用参考图，已有采用已保留', { exact: true }).waitFor()
+  assert.ok(await inputs.getByRole('button', { name: '取消采用 @图片1', exact: true }).isEnabled())
+  assert.ok(await inputs.getByRole('button', { name: '采用 @图片2', exact: true }).isDisabled())
+  const persisted = (await (await fetch(`${base}/${modeCanvas.id}`)).json()).data.document.cards.find(item => item.id === 'mode')
+  assert.deepEqual(persisted.config, { count: 2, target_ratio: '16:9', resolution_profile: 'high' }, 'mode changes keep the prior configuration')
   console.log('PASS actual multi-image output selection/history/partial/save/independent reference/one SSE', output)
 } finally { await cleanup() }

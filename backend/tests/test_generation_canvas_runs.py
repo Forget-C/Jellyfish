@@ -105,12 +105,100 @@ async def accept(runtime, request_id='run'):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(('declaration', 'message'), [
+    ({'text_inputs': False}, '当前模型不支持文本输入'),
+    ({'text_outputs': False}, '当前模型不支持文本输出'),
+    ({'native_streaming': False, 'non_streaming': False}, '当前模型没有可用的文本响应方式'),
+])
+async def test_text_model_precheck_explains_unavailable_capability(runtime, declaration, message):
+    async with runtime.sessions.begin() as db:
+        model = await db.get(Model, runtime.model_id)
+        model.capability_profile = declaration
+
+    response = await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'm'})
+    assert response.status_code == 200, response.text
+    precheck = response.json()['data']
+    assert not precheck['can_run'] and precheck['preview_token'] is None
+    assert any(diagnostic['message'] == message and diagnostic['target']['path'] == ['model_id']
+               for diagnostic in precheck['diagnostics'])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('runtime', ['app-handler'], indirect=True)
+async def test_stale_text_response_requires_new_preview_and_preserves_saved_input(runtime):
+    before = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'm'})).json()['data']
+    assert before['can_run']
+    changed = await runtime.client.patch(f'/api/v1/llm/models/{runtime.model_id}', json={
+        'capability_profile': {'native_streaming': False},
+    })
+    assert changed.status_code == 200, changed.text
+
+    response = await runtime.client.post(runtime.url + '/runs', json={
+        'request_id': 'outdated-text', 'preview_token': before['preview_token'],
+    })
+    assert response.status_code == 409, response.text
+    issue = response.json()['data']
+    assert issue['code'] == 'PREVIEW_STALE'
+    assert issue['target'] == {'card_id': 'm', 'path': ['model_id'], 'capability': 'text_response'}
+    assert issue['message'] == '当前文本响应能力已变，请重新预检'
+    assert not (await runtime.client.get(runtime.url + '/runtime')).json()['data']['runs']
+
+    accepted, fresh = await accept(runtime, 'fresh-text')
+    assert accepted['run_id']
+    assert fresh['revision'] == before['revision']
+    assert fresh['input']['text'] == before['input']['text'] == 'Frozen prompt'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('runtime', ['app-handler'], indirect=True)
+async def test_non_streaming_text_model_keeps_accepted_response_mode(runtime):
+    async with runtime.sessions.begin() as db:
+        model = await db.get(Model, runtime.model_id)
+        model.capability_profile = {'native_streaming': False}
+        model.params = {'streaming': True}
+    accepted, _ = await accept(runtime)
+    changed = await runtime.client.patch(f'/api/v1/llm/models/{runtime.model_id}', json={
+        'capability_profile': {'native_streaming': True},
+    })
+    assert changed.status_code == 200, changed.text
+    requests = []
+
+    def provider_reply(request):
+        requests.append(json.loads(request.content))
+        return httpx.Response(200, json={
+            'id': 'non-streaming-reply', 'choices': [{'index': 0, 'finish_reason': 'stop',
+                'message': {'role': 'assistant', 'content': 'Complete supplier response'}}],
+        })
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(provider_reply)) as transport:
+        worker = TaskWorker(runtime.sessions, client=transport)
+        try:
+            await worker.tick()
+            await asyncio.gather(*worker.jobs.values())
+        finally:
+            worker.text_pool.shutdown(wait=False)
+
+    assert len(requests) == 1
+    assert requests[0]['stream'] is False
+    assert requests[0]['messages'] == [{'role': 'user', 'content': 'Frozen prompt'}]
+    state = (await runtime.client.get(runtime.url + '/runtime')).json()['data']
+    node = state['runs'][0]['nodes'][0]
+    assert node['task_id'] == accepted['task_ids'][0]
+    assert node['status'] == 'succeeded' and node['text'] == 'Complete supplier response'
+    assert node['result_set_id']
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("responses", [False, True])
-async def test_ordinary_omni_text_generation_keeps_its_frozen_request_without_check_options(runtime, responses):
+@pytest.mark.parametrize("disabled_in_params", [False, True])
+async def test_ordinary_omni_text_generation_keeps_its_frozen_request_without_check_options(
+    runtime, responses, disabled_in_params,
+):
     async with runtime.sessions.begin() as db:
         model = await db.get(Model, runtime.model_id)
         model.name = 'qwen3.8-omni-flash'
-        model.params = {'temperature': 0.3, 'use_responses_api': responses}
+        model.params = {'temperature': 0.3, 'use_responses_api': responses,
+                        'disable_streaming': disabled_in_params}
         provider = await db.get(Provider, runtime.provider_id)
         provider.provider_key = 'aliyun_bailian'
     await accept(runtime)
@@ -122,6 +210,7 @@ async def test_ordinary_omni_text_generation_keeps_its_frozen_request_without_ch
     def provider_reply(request):
         body = json.loads(request.content)
         requests.append(body)
+        assert body['stream'] is True
         if responses:
             assert request.url.path == '/v1/responses'
             assert 'enable_thinking' not in body
@@ -131,7 +220,7 @@ async def test_ordinary_omni_text_generation_keeps_its_frozen_request_without_ch
                                   text=''.join(f'data: {json.dumps(event)}\n\n' for event in events))
         assert request.url.path == '/v1/chat/completions'
         assert body['model'] == 'qwen3.8-omni-flash' and body['temperature'] == 0.3
-        assert body['stream'] is True and body['enable_thinking'] is False
+        assert body['enable_thinking'] is False
         assert not {'modalities', 'reasoning_effort', 'response_format'} & body.keys()
         chunk = {'choices': [{'index': 0, 'delta': {'role': 'assistant', 'content': 'Ordinary text'},
                               'finish_reason': None}]}
