@@ -142,43 +142,84 @@ const IMAGE_MODES = [
   ['edit', '图片编辑'],
 ] as const
 
+function CapabilitySwitch({ name, fallback, label }: { name: string[]; fallback?: boolean | null; label: string }) {
+  return <label className="inline-flex items-center gap-2">
+    <Form.Item noStyle name={name} valuePropName="checked" getValueProps={value => ({ checked: value ?? fallback ?? false })}>
+      <Switch size="small" />
+    </Form.Item>
+    {label}
+  </label>
+}
+
+function MediaCapabilityMode({ label, enabled, effective, support, children }: {
+  label: string
+  enabled: boolean
+  effective?: { supported?: boolean | null; sizes?: string[] | null }
+  support: ReactNode
+  children: ReactNode
+}) {
+  const parameters = useRef<HTMLDetailsElement>(null)
+  const [showSizes, setShowSizes] = useState(false)
+  useEffect(() => {
+    if (!enabled && parameters.current) parameters.current.open = false
+  }, [enabled])
+  const status = effective?.supported === true ? uiText('接入支持') : effective?.supported === false ? uiText('接入不支持') : uiText('接入状态未知')
+  const sizes = effective?.sizes?.join(', ')
+  return <div className="model-cap-mode" role="group" aria-label={uiText(label)}>
+    <div className="model-cap-row model-cap-mode-row">
+      <span className="model-cap-label">{uiText(label)}</span>
+      <div className="model-cap-options">
+        {support}
+        {effective && (sizes
+          ? <Tooltip title={sizes} trigger="click" open={showSizes} onOpenChange={setShowSizes}>
+            <button type="button" className="model-cap-status" aria-label={uiText('{{status}}，查看接入尺寸', { status })}
+              aria-expanded={showSizes} onKeyDown={event => {
+                if (event.key !== 'Escape' || !showSizes) return
+                event.stopPropagation()
+                setShowSizes(false)
+              }}>{status} <InfoCircleOutlined aria-hidden="true" /></button>
+          </Tooltip>
+          : <span className="model-cap-status">{status}</span>)}
+      </div>
+    </div>
+    <details className="model-cap-parameters" ref={parameters}>
+      <summary hidden={!enabled} aria-label={uiText('{{mode}}参数', { mode: uiText(label) })}>
+        {uiText('参数')} <DownOutlined aria-hidden="true" />
+      </summary>
+      <div className="model-cap-parameter-fields">{children}</div>
+    </details>
+  </div>
+}
+
 function ImageCapabilityFields({ model, providerKey, defaults }: { model: ModelRead | null; providerKey?: string; defaults: CapabilityProfile }) {
   const modes = Form.useWatch(['capability_profile', 'image_modes'], Form.useFormInstance())
   return IMAGE_MODES.filter(([mode]) => mode === 'text_to_image' ||
     (providerKey === 'openai' ? mode === 'edit' : mode === 'reference_image')).map(([mode, label]) => {
-    const effective = model?.effective_image_modes?.[mode]
-    const enabled = modes?.[mode]?.supported ?? defaults.image_modes?.[mode]?.supported
+    const modeDefaults = defaults.image_modes?.[mode]
+    const name = ['capability_profile', 'image_modes', mode]
+    const enabled = modes?.[mode]?.supported ?? modeDefaults?.supported ?? false
     return (
-      <fieldset key={mode} className="mb-4">
-        <legend className="mb-2 text-sm">{uiText(label)}</legend>
-        {effective && <p className="mb-2 text-xs">
-          {uiText('当前接入可用')} · {uiText(effective.supported ? '支持' : '不支持')}
-          {effective.sizes?.length ? ` · ${effective.sizes.join(', ')}` : ''}
-        </p>}
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          {(['supported', 'seed', 'watermark'] as const).map((key, index) => (
-            <Form.Item key={key} name={['capability_profile', 'image_modes', mode, key]} hidden={key !== 'supported' && !enabled} valuePropName="checked"
-              getValueProps={value => ({ checked: value ?? defaults.image_modes?.[mode]?.[key] ?? false })}
-              label={uiText(['是否支持此操作', '随机种子', '水印'][index])}>
-              <Switch size="small" />
-            </Form.Item>
-          ))}
-          {(['sizes', 'ratios', 'resolution_profiles'] as const).map((key, index) => (
-            <Form.Item key={key} name={['capability_profile', 'image_modes', mode, key]} hidden={!enabled}
-              getValueProps={value => ({ value: value ?? defaults.image_modes?.[mode]?.[key] })}
-              label={uiText(['尺寸', '宽高比', '分辨率档位'][index])}>
+      <MediaCapabilityMode key={mode} label={label} enabled={enabled} effective={model?.effective_image_modes?.[mode]}
+        support={<CapabilitySwitch name={[...name, 'supported']} fallback={modeDefaults?.supported} label={uiText('声明支持')} />}>
+        <div className="model-cap-options">
+          <CapabilitySwitch name={[...name, 'seed']} fallback={modeDefaults?.seed} label={uiText('随机种子')} />
+          <CapabilitySwitch name={[...name, 'watermark']} fallback={modeDefaults?.watermark} label={uiText('水印')} />
+        </div>
+        <div className="model-cap-limits">
+          {([['sizes', '尺寸'], ['ratios', '宽高比'], ['resolution_profiles', '分辨率档位']] as const).map(([key, fieldLabel]) => (
+            <Form.Item key={key} name={[...name, key]} getValueProps={value => ({ value: value ?? modeDefaults?.[key] })}
+              label={uiText(fieldLabel)}>
               <Select mode="tags" tokenSeparators={[',']} placeholder={uiText('未知')} />
             </Form.Item>
           ))}
-          {(['max_outputs', 'max_reference_images'] as const).map((key, index) => (
-            <Form.Item key={key} name={['capability_profile', 'image_modes', mode, key]} hidden={!enabled}
-              getValueProps={value => ({ value: value ?? defaults.image_modes?.[mode]?.[key] })}
-              label={uiText(['最大出图数', '最大参考图数'][index])}>
-              <InputNumber min={index === 0 ? 1 : 0} max={index === 0 ? 10 : undefined} precision={0} className="w-full" />
-            </Form.Item>
-          ))}
+          <Form.Item name={[...name, 'max_outputs']} getValueProps={value => ({ value: value ?? modeDefaults?.max_outputs })} label={uiText('最大出图数')}>
+            <InputNumber min={1} max={10} precision={0} className="w-full" />
+          </Form.Item>
+          <Form.Item name={[...name, 'max_reference_images']} getValueProps={value => ({ value: value ?? modeDefaults?.max_reference_images })} label={uiText('最大参考图数')}>
+            <InputNumber min={0} precision={0} className="w-full" />
+          </Form.Item>
         </div>
-      </fieldset>
+      </MediaCapabilityMode>
     )
   })
 }
@@ -194,38 +235,44 @@ const VIDEO_MODES = [
 function VideoCapabilityFields({ model, providerKey, defaults }: { model: ModelRead | null; providerKey?: string; defaults: CapabilityProfile }) {
   const modes = Form.useWatch(['capability_profile', 'video_modes'], Form.useFormInstance())
   return VIDEO_MODES.map(([mode, label]) => {
-    const enabled = modes?.[mode]?.supported ?? defaults.video_modes?.[mode]?.supported
-    return (<fieldset key={mode} className="mb-4">
-      <legend className="mb-2 text-sm">{uiText(label)}</legend>
-      {model?.effective_video_modes?.[mode] && <p className="mb-2 text-xs">
-        {uiText('当前接入可用')} · {uiText(model.effective_video_modes[mode].supported ? '支持' : '不支持')}
-      </p>}
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-        {([
-          ['supported', '是否支持此操作'],
-          ['combine_subjects_and_frames', '组合主体与帧参考'],
-          ['audio_reference_input', '音频参考输入'],
-          ['native_audio_output', '原生音轨输出'],
-          ['audio_switch', '音轨开关'],
-        ] as const).map(([key, fieldLabel]) => (
-          <Form.Item key={key} name={['capability_profile', 'video_modes', mode, key]} hidden={key !== 'supported' && !enabled} valuePropName="checked"
-            getValueProps={value => ({ checked: value ?? defaults.video_modes?.[mode]?.[key] ?? false })} label={uiText(fieldLabel)}>
-            <Switch size="small" />
+    const modeDefaults = defaults.video_modes?.[mode]
+    const name = ['capability_profile', 'video_modes', mode]
+    const enabled = modes?.[mode]?.supported ?? modeDefaults?.supported ?? false
+    return <MediaCapabilityMode key={mode} label={label} enabled={enabled} effective={model?.effective_video_modes?.[mode]}
+      support={<CapabilitySwitch name={[...name, 'supported']} fallback={modeDefaults?.supported} label={uiText('声明支持')} />}>
+      <div className="model-cap-parameter-group">
+        <span className="model-cap-subheading">{uiText('生成规格')}</span>
+        <div className="model-cap-limits">
+          <Form.Item name={[...name, 'ratios']} getValueProps={value => ({ value: value ?? modeDefaults?.ratios })} label={uiText('宽高比')}>
+            <Select mode="tags" tokenSeparators={[',']} placeholder={uiText('未知')} />
           </Form.Item>
-        ))}
-        <Form.Item name={['capability_profile', 'video_modes', mode, 'ratios']} hidden={!enabled} getValueProps={value => ({ value: value ?? defaults.video_modes?.[mode]?.ratios })} label={uiText('宽高比')}>
-          <Select mode="tags" tokenSeparators={[',']} placeholder={uiText('未知')} />
-        </Form.Item>
-        <Form.Item name={['capability_profile', 'video_modes', mode, 'reference_kinds']} hidden={!enabled} getValueProps={value => ({ value: value ?? defaults.video_modes?.[mode]?.reference_kinds })} label={uiText('参考素材类型')}>
-          <Select mode="multiple" options={([
-            ['image', '图片'], ['video', '视频'], ['audio', '音频'],
-          ] as const).map(([value, item]) => ({ value, label: uiText(item) }))} />
-        </Form.Item>
-        <Form.Item name={['capability_profile', 'video_modes', mode, 'max_references']} hidden={!enabled} getValueProps={value => ({ value: value ?? defaults.video_modes?.[mode]?.max_references })} label={uiText('最大参考素材数')}>
-          <InputNumber min={0} precision={0} className="w-full" />
-        </Form.Item>
+        </div>
       </div>
-      {providerKey === 'vidu' && <Form.Item hidden={!enabled} name={['videoDurationRules', mode]} label={uiText('按分辨率声明时长（JSON）')}
+      <div className="model-cap-parameter-group">
+        <span className="model-cap-subheading">{uiText('参考素材')}</span>
+        <div className="model-cap-limits">
+          <Form.Item name={[...name, 'reference_kinds']} getValueProps={value => ({ value: value ?? modeDefaults?.reference_kinds })} label={uiText('参考素材类型')}>
+            <Select mode="multiple" options={([
+              ['image', '图片'], ['video', '视频'], ['audio', '音频'],
+            ] as const).map(([value, item]) => ({ value, label: uiText(item) }))} />
+          </Form.Item>
+          <Form.Item name={[...name, 'max_references']} getValueProps={value => ({ value: value ?? modeDefaults?.max_references })} label={uiText('最大参考素材数')}>
+            <InputNumber min={0} precision={0} className="w-full" />
+          </Form.Item>
+        </div>
+        <div className="model-cap-options">
+          <CapabilitySwitch name={[...name, 'combine_subjects_and_frames']} fallback={modeDefaults?.combine_subjects_and_frames} label={uiText('组合主体与帧参考')} />
+        </div>
+      </div>
+      <div className="model-cap-parameter-group">
+        <span className="model-cap-subheading">{uiText('音轨')}</span>
+        <div className="model-cap-options">
+          <CapabilitySwitch name={[...name, 'audio_reference_input']} fallback={modeDefaults?.audio_reference_input} label={uiText('音频参考输入')} />
+          <CapabilitySwitch name={[...name, 'native_audio_output']} fallback={modeDefaults?.native_audio_output} label={uiText('原生音轨输出')} />
+          <CapabilitySwitch name={[...name, 'audio_switch']} fallback={modeDefaults?.audio_switch} label={uiText('音轨开关')} />
+        </div>
+      </div>
+      {providerKey === 'vidu' && <Form.Item name={['videoDurationRules', mode]} label={uiText('按分辨率声明时长（JSON）')}
         rules={[{ validator: async (_, value?: string) => {
           if (!value?.trim()) return
           try {
@@ -237,7 +284,7 @@ function VideoCapabilityFields({ model, providerKey, defaults }: { model: ModelR
         } }]}>
         <Input.TextArea rows={2} placeholder='{"720p":{"min_seconds":5,"max_seconds":15},"1080p":[5,10]}' />
       </Form.Item>}
-    </fieldset>)
+    </MediaCapabilityMode>
   })
 }
 
@@ -1003,18 +1050,22 @@ export default function ModelsTab({ header }: { header: ReactNode }) {
               </Form.Item>
             </details>
           </section>
-          {selectedFormCategory && <section className="project-settings-group">
+          {selectedFormCategory && <section className="project-settings-group" aria-labelledby="model-capabilities-heading">
             <details className="model-editor-disclosure">
-              <summary><h2>{uiText('模型能力')} <DownOutlined aria-hidden="true" /></h2></summary>
+              <summary><h2 id="model-capabilities-heading">{uiText('模型能力')} <DownOutlined aria-hidden="true" /></h2></summary>
               <div className="model-cap-actions"><CapabilityReset key={JSON.stringify([selectedFormProviderId,selectedFormCategory,editedName,selectedNames])} defaults={defaults} loading={formCatalogLoading} editing={!!modelEditing} /></div>
-              {selectedFormCategory === 'text' && <ModelCapabilityFields defaults={defaults} model={modelEditing} />}
-              {selectedFormCategory === 'image' && <ImageCapabilityFields model={modelEditing} providerKey={selectedFormProvider?.provider_key} defaults={defaults} />}
-              {selectedFormCategory === 'video' && <VideoCapabilityFields model={modelEditing} providerKey={selectedFormProvider?.provider_key} defaults={defaults} />}
-              {(selectedFormCategory === 'image' || selectedFormCategory === 'video') && selectedFormProvider?.provider_key === 'vidu' &&
-                <Form.Item name={['capability_profile', 'remote_cancel']} label={uiText('远端取消')}
-                  valuePropName="checked" getValueProps={value => ({ checked: value ?? defaults.remote_cancel ?? false })}>
-                  <Switch size="small" />
-                </Form.Item>}
+              {selectedFormCategory === 'text' ? <ModelCapabilityFields defaults={defaults} model={modelEditing} /> :
+                <div className="model-cap-media">
+                  {selectedFormCategory === 'image'
+                    ? <ImageCapabilityFields model={modelEditing} providerKey={selectedFormProvider?.provider_key} defaults={defaults} />
+                    : <VideoCapabilityFields model={modelEditing} providerKey={selectedFormProvider?.provider_key} defaults={defaults} />}
+                  {selectedFormProvider?.provider_key === 'vidu' && <div className="model-cap-row">
+                    <span className="model-cap-label">{uiText('任务操作')}</span>
+                    <div className="model-cap-options">
+                      <CapabilitySwitch name={['capability_profile', 'remote_cancel']} fallback={defaults.remote_cancel} label={uiText('远端取消')} />
+                    </div>
+                  </div>}
+                </div>}
             </details>
           </section>}
 

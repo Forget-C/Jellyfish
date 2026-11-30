@@ -21,9 +21,28 @@ const model = {
   storyboard_inspection_capabilities: { image_inputs: true, video_inputs: false },
 }
 const provider = { provider_key: 'openai', id: 'provider1', name: '验收供应商', base_url: 'https://example.invalid' }
+const vidu = { provider_key: 'vidu', id: 'provider-vidu', name: 'Vidu 验收供应商', base_url: 'https://example.invalid' }
+const videoName = '验收 Vidu 视频模型'
+const durationRules = { '720p': { min_seconds: 5, max_seconds: 10 } }
+const videoMode = { supported: true, ratios: ['16:9', '9:16'], reference_kinds: ['image'], max_references: 3 }
+const videoDefaults = {
+  remote_cancel: true,
+  video_modes: {
+    text_to_video: videoMode, first_frame: videoMode, first_last_frames: videoMode,
+    key_frames: { supported: false }, subject_reference: { supported: false },
+  },
+}
 const images = Array.from({ length: 105 }, (_, i) => ({
   id: `image${i + 1}`, name: `验收图片模型 ${i + 1}`, category: 'image', provider_id: 'provider1',
 }))
+const imageMode = {
+  supported: true, seed: true, watermark: false, sizes: ['1024x1024', '1536x1024', '1024x1536'],
+  ratios: ['1:1', '3:2', '2:3'], resolution_profiles: ['1K'], max_outputs: 1, max_reference_images: 4,
+}
+Object.assign(images[0], {
+  capability_profile: { image_modes: { text_to_image: imageMode, edit: imageMode } },
+  effective_image_modes: { text_to_image: imageMode, edit: { supported: false } },
+})
 const rows = [
   model,
   ...images.slice(0, 20),
@@ -95,7 +114,20 @@ try {
       settings.default_text_model_id = null
       return respond(null)
     }
-    if (pathname.endsWith('/providers')) return respond({ items: [provider], pagination: { total: 1 } })
+    if (pathname.endsWith('/providers')) return respond({ items: [provider, vidu], pagination: { total: 2 } })
+    if (pathname.endsWith('/providers/provider-vidu/models/catalog')) {
+      return respond({ provider_id: vidu.id, provider_key: vidu.provider_key, source: 'provider_catalog', models: [] })
+    }
+    if (pathname.endsWith('/providers/provider-vidu/models/import')) {
+      const { models: [entry] } = route.request().postDataJSON()
+      assert.equal(entry.name, videoName)
+      assert.deepEqual(entry.capability_profile.video_modes.text_to_video.duration_by_resolution, durationRules)
+      assert.equal(entry.capability_profile.video_modes.first_last_frames.supported, true)
+      assert.equal(entry.capability_profile.remote_cancel, true)
+      const created = { ...entry, id: 'vidu-video', provider_id: vidu.id }
+      rows.unshift(created)
+      return respond({ created: [created], skipped: [] })
+    }
     if (pathname.endsWith('/providers/provider1/models/catalog')) {
       return respond({
         provider_id: provider.id, provider_key: 'fixture', source: 'provider_catalog', models: [{ name: '目录模型', category: 'text', description: '目录描述', params: { temperature: 0.5 }, capability_profile: { image_inputs: true, tool_calling: true, native_streaming: true } }],
@@ -132,7 +164,10 @@ try {
         ...(omitTotal ? {} : { pagination: { total: matching.length } }),
       })
     }
-    if (pathname.endsWith('/supported')) return respond([{ key: 'openai', display_name: 'OpenAI', supported_categories: ['text', 'image', 'video'], capability_defaults: { text: { native_streaming: true, tool_calling: true } } }])
+    if (pathname.endsWith('/supported')) return respond([
+      { key: 'openai', display_name: 'OpenAI', supported_categories: ['text', 'image', 'video'], capability_defaults: { text: { native_streaming: true, tool_calling: true } } },
+      { key: 'vidu', display_name: 'Vidu', supported_categories: ['video'], capability_defaults: { video: videoDefaults } },
+    ])
     if (pathname.endsWith('/model-settings')) {
       if (route.request().method() === 'PUT') {
         const body = route.request().postDataJSON()
@@ -158,13 +193,13 @@ try {
   await page.getByText('共 107 个模型', { exact: true }).waitFor()
 
   const name = page.getByRole('button', { name: model.name, exact: true })
+  const editor = page.getByRole('dialog', { name: '编辑模型' })
+  const disclosure = editor.locator('summary').filter({hasText:'模型能力'})
   await page.setViewportSize({ width: 1366, height: 768 })
   await name.focus()
   await page.keyboard.press('Enter')
-  const editor = page.getByRole('dialog', { name: '编辑模型' })
   await editor.screenshot({ path: output + '/model-editor-desktop.png', animations: 'disabled' })
   assert.equal((await editor.boundingBox()).width, 720)
-  const disclosure = editor.locator('summary').filter({hasText:'模型能力'})
   assert.equal(await editor.getByRole('group', { name: '输入模态' }).count(), 0)
   assert.equal(await editor.getByRole('button',{name:'恢复模型能力默认值'}).count(),0)
   await disclosure.press('Enter')
@@ -189,6 +224,7 @@ try {
   await inputGroup.scrollIntoViewIfNeeded()
   await editor.screenshot({path:output+'/model-capabilities-desktop.png',animations:'disabled'})
   await page.setViewportSize({width:375,height:812})
+  await page.waitForFunction(() => document.getElementById('model-editor-drawer')?.clientWidth === innerWidth)
   assert.ok(await editor.evaluate(node => node.scrollWidth <= node.clientWidth + 1))
   const probe = editor.getByRole('button',{name:'测试输入模态'})
   await probe.press('Enter')
@@ -517,12 +553,113 @@ try {
     }
   }
 
+  await page.setViewportSize({ width: 1366, height: 768 })
+  await page.getByRole('button', { name: images[0].name, exact: true }).click()
+  await disclosure.click()
+  const capabilitySection = editor.getByRole('region', { name: '模型能力', exact: true })
+  const imageModeGroup = editor.getByRole('group', { name: '文生图', exact: true })
+  const imageEditGroup = editor.getByRole('group', { name: '图片编辑', exact: true })
+  await imageModeGroup.getByText('接入支持', { exact: true }).waitFor()
+  await imageEditGroup.getByText('接入不支持', { exact: true }).waitFor()
+  const imageSummaryHeight = Math.round((await capabilitySection.boundingBox()).height)
+  assert.ok(imageSummaryHeight <= 180, `图片能力摘要应不超过 180px，实测 ${imageSummaryHeight}px`)
+  await capabilitySection.screenshot({ path: output + '/image-capabilities-desktop.png', animations: 'disabled' })
+  assert.ok(await imageEditGroup.getByRole('switch', { name: '声明支持' }).isChecked())
+  const imageSupport = imageModeGroup.getByRole('button', { name: '接入支持，查看接入尺寸' })
+  const sizeHint = page.getByRole('tooltip').getByText(imageMode.sizes.join(', '), { exact: true })
+  await imageSupport.press('Enter')
+  await sizeHint.waitFor()
+  await imageSupport.press('Escape')
+  await sizeHint.waitFor({ state: 'hidden' })
+  assert.ok(await editor.isVisible(), 'Esc 应只收起尺寸提示')
+  const parameters = imageModeGroup.getByText('参数', { exact: true })
+  const outputLimit = imageModeGroup.getByRole('spinbutton', { name: '最大出图数' })
+  assert.equal(await outputLimit.isVisible(), false)
+  await parameters.press('Enter')
+  await outputLimit.fill('3')
+  assert.equal(await imageEditGroup.getByRole('spinbutton', { name: '最大出图数' }).isVisible(), false)
+  await parameters.press('Space')
+  await outputLimit.waitFor({ state: 'hidden' })
+  await page.setViewportSize({ width: 375, height: 812 })
+  await parameters.press('Enter')
+  await outputLimit.waitFor()
+  assert.equal(await outputLimit.inputValue(), '3')
+  assert.ok(await capabilitySection.evaluate(node => node.scrollWidth <= node.clientWidth + 1))
+  await capabilitySection.screenshot({ path: output + '/image-capabilities-narrow.png', animations: 'disabled' })
+  await editor.getByRole('button', { name: '返回' }).click()
+  await discard.getByRole('button', { name: '放弃修改' }).click()
+  await editor.waitFor({ state: 'hidden' })
+
+  await page.setViewportSize({ width: 1366, height: 768 })
+  await create.click()
+  await supplier.click()
+  await page.getByText(`${vidu.name}（Vidu）`, { exact: true }).filter({ visible: true }).last().click()
+  await categoryField.click()
+  await page.getByText('视频生成', { exact: true }).filter({ visible: true }).last().click()
+  await modelNames.fill(videoName)
+  await modelNames.press('Enter')
+  await addDisclosure.click()
+  const videoSummary = add.getByRole('region', { name: '模型能力', exact: true })
+  const textVideo = add.getByRole('group', { name: '文生视频', exact: true })
+  const duration = textVideo.getByRole('textbox', { name: '按分辨率声明时长（JSON）' })
+  const videoSummaryHeight = Math.round((await videoSummary.boundingBox()).height)
+  assert.ok(videoSummaryHeight <= 340, `视频能力摘要应不超过 340px，实测 ${videoSummaryHeight}px`)
+  await videoSummary.screenshot({ path: output + '/video-capabilities-desktop.png', animations: 'disabled' })
+  assert.ok(await add.getByRole('switch', { name: '远端取消' }).isChecked())
+  assert.equal(await add.getByRole('group', { name: '关键帧', exact: true }).getByText('参数', { exact: true }).isVisible(), false)
+  assert.equal(await duration.isVisible(), false)
+  const videoParameters = textVideo.getByText('参数', { exact: true })
+  await videoParameters.click()
+  await duration.fill('[]')
+  await videoParameters.click()
+  const declaresVideo = textVideo.getByRole('switch', { name: '声明支持' })
+  await declaresVideo.click()
+  await videoParameters.waitFor({ state: 'hidden' })
+  await addDisclosure.click()
+  await submit.click()
+  await textVideo.getByText('参数必须为 JSON 对象').waitFor()
+  await duration.and(page.locator(':focus')).waitFor()
+  await duration.fill(JSON.stringify(durationRules))
+  await declaresVideo.click()
+  await add.getByRole('button', { name: '恢复模型能力默认值' }).click()
+  assert.equal(await duration.inputValue(), '')
+  await add.getByRole('button', { name: '撤销' }).click()
+  assert.deepEqual(JSON.parse(await duration.inputValue()), durationRules)
+  await videoParameters.click()
+  await submit.click()
+  await add.waitFor({ state: 'hidden' })
+
+  const createdVideo = page.getByRole('button', { name: videoName, exact: true })
+  await search.fill(videoName)
+  await page.getByRole('button', { name: '用户与语言设置' }).click()
+  await page.getByRole('menuitem', { name: 'English', exact: true }).click()
+  await page.getByRole('row').filter({ has: createdVideo }).getByRole('button', { name: 'Duplicate', exact: true }).click()
+  const englishAdd = page.getByRole('dialog', { name: 'Add model', exact: true })
+  await englishAdd.getByText(videoName + '-复制', { exact: true }).waitFor()
+  const englishVideoSummary = englishAdd.getByRole('region', { name: 'Model capabilities', exact: true })
+  await englishVideoSummary.getByText('Model capabilities', { exact: true }).click()
+  const firstLastFrames = englishVideoSummary.getByRole('group', { name: 'First and last frames', exact: true })
+  assert.equal(Math.round((await firstLastFrames.boundingBox()).height), 32, '英文桌面模式名应保持单行')
+  const englishTextVideo = englishVideoSummary.getByRole('group', { name: 'Text-to-video', exact: true })
+  const copiedDuration = englishTextVideo.getByRole('textbox', { name: 'Duration by resolution (JSON)' })
+  assert.equal(await copiedDuration.isVisible(), false)
+  await page.setViewportSize({ width: 375, height: 812 })
+  await englishTextVideo.getByText('Parameters', { exact: true }).click()
+  await copiedDuration.scrollIntoViewIfNeeded()
+  assert.deepEqual(JSON.parse(await copiedDuration.inputValue()), durationRules)
+  assert.ok(await englishVideoSummary.evaluate(node => node.scrollWidth <= node.clientWidth + 1))
+  await englishAdd.screenshot({ path: output + '/video-capabilities-narrow.png', animations: 'disabled' })
+  await englishAdd.getByRole('button', { name: 'Back', exact: true }).click()
+  await englishAdd.waitFor({ state: 'hidden' })
+  await page.getByRole('button', { name: 'User and language settings' }).click()
+  await page.getByRole('menuitem', { name: '简体中文', exact: true }).click()
+
   rows.length = 0
   await page.reload()
   await page.getByRole('tab', { name: '模型', exact: true }).click()
   await page.getByText('暂无模型', { exact: true }).waitFor()
   await page.getByRole('button', { name: /添加第一个模型/ }).waitFor()
-  process.stdout.write('模型管理：主题、视口、列表状态、抽屉布局与草稿保护、默认配置、添加、复制、编辑和删除通过。\n')
+  process.stdout.write(`模型管理：主题、视口、列表状态、抽屉布局与草稿保护、默认配置、添加、复制、编辑和删除通过。桌面能力摘要：图片 ${imageSummaryHeight}px，视频 ${videoSummaryHeight}px。\n`)
 } finally {
   await cleanup()
 }
