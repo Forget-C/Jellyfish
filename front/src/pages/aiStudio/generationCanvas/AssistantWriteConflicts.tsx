@@ -147,8 +147,7 @@ export function AssistantWriteConflicts({ document, cardTitles, placement, stora
         source_id: sourceId, group_id: groupId, decision_id: decisionId,
         action: action === 'approve' ? 'repreview' : action === 'reject' ? 'abandon' : 'revise',
         ...(action === 'reject' ? { pending_version_ids: [] } : {}),
-        ...(action === 'revise' ? { card_id: group.group.edits.some(edit => edit.card_id === currentId)
-          ? currentId : group.group.edits[0].card_id, feedback } : {}),
+        ...(action === 'revise' ? { card_id: currentId, feedback } : {}),
       }
     }
     const completed = [...new Set([...reviewed, currentId])]

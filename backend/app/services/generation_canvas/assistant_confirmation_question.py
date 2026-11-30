@@ -13,7 +13,9 @@ from app.schemas.canvas_assistant_edit import CanvasAssistantEditGroup, CanvasAs
 from app.schemas.canvas_edit_intents import MovementFieldEdit
 from app.schemas.generation_canvas import CanvasDocument
 from app.services.generation_canvas.catalog import CARD_TITLES
-from app.services.generation_canvas.assistant_versioned_approval import conflict_retry_basis
+from app.services.generation_canvas.assistant_versioned_approval import (
+    confirmation_card_ids, conflict_retry_basis, displayed_conflicts,
+)
 from app.services.generation_canvas.editable_fields import editable_text
 
 
@@ -71,13 +73,13 @@ async def confirmation_evidence(store, canvas_id, question) -> str:
             source, group, receipt = await conflict_retry_basis(store.db, canvas_id, CanvasAssistantConflictRetry(
                 source_id=reference.source_id, group_id=reference.group_id, decision_id=reference.decision_id,
             ))
-            conflicts = _displayed_conflicts(source, group.id, reference.decision_id)
+            conflicts = displayed_conflicts(source, group.id, reference.decision_id)
             differences = receipt.result.conflicts if receipt.result else ()
         else:
             source, group = await _pending_proposal_group(store.db, canvas_id, reference)
             conflicts = []
             differences = ()
-        if question.card_id not in {*group.review_cards, *(item['card_id'] for item in conflicts)}:
+        if question.card_id not in confirmation_card_ids(group, conflicts):
             raise HTTPException(422, '请选择所见确认卡内的改动组。')
         snapshot = source.context or {}
         edges = {**{edge['id']: edge for edge in snapshot.get('edges', [])}, **live_edges}
@@ -101,7 +103,7 @@ async def confirmation_evidence(store, canvas_id, question) -> str:
 
 
 def _confirmation_scope(group, conflicts, differences, edges, cards, canvas_id):
-    scope = {*group.review_cards, *(item['card_id'] for item in conflicts)}
+    scope = confirmation_card_ids(group, conflicts)
     scoped_edges = {}
     released_bindings = []
     for edit in group.edits:
@@ -148,12 +150,6 @@ def _saved_fields(group, cards, document):
         if field is not None:
             values.append({'card_id': card.id, 'field': target.model_dump(mode='json'), 'value': field.text})
     return values
-
-
-def _displayed_conflicts(source, group_id, decision_id):
-    return [field for entry in source.approval_audit or () if entry.get('outcome') == 'conflict'
-            and entry.get('decision_id') == decision_id and group_id in (entry.get('group_ids') or ())
-            for field in entry.get('conflicts') or () if field['group_id'] == group_id]
 
 
 async def _pending_proposal_group(db, canvas_id, reference):

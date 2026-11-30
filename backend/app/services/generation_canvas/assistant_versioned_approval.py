@@ -272,6 +272,18 @@ async def conflict_retry_versions(db, turn, reference):
     return active
 
 
+def displayed_conflicts(source, group_id, decision_id):
+    """Return the conflict fields shown for this exact decision and group."""
+    return [field for entry in source.approval_audit or () if entry.get('outcome') == 'conflict'
+            and entry.get('decision_id') == decision_id and group_id in (entry.get('group_ids') or ())
+            for field in entry.get('conflicts') or () if field['group_id'] == group_id]
+
+
+def confirmation_card_ids(group, conflicts):
+    """Keep confirmation scoped to the group's review cards and recorded conflict cards."""
+    return {*group.review_cards, *(field['card_id'] for field in conflicts)}
+
+
 async def conflict_retry_basis(db, canvas_id, reference, *, allow_existing=False):
     """Return the visible conflict's source, proposal group and execution receipt."""
     turn = await db.get(CanvasAssistantTurn, (canvas_id, reference.source_id), populate_existing=True)
@@ -294,7 +306,8 @@ async def conflict_retry_basis(db, canvas_id, reference, *, allow_existing=False
     if group is None or receipt is None:
         raise HTTPException(409, '这项写入冲突已不可用，请核对最新对话。')
     selected = CanvasAssistantEditGroup.model_validate(group).model_copy(update={'state': 'pending', 'reviewed_cards': []})
-    if reference.card_id and reference.card_id not in selected.review_cards:
+    conflicts = displayed_conflicts(turn, reference.group_id, reference.decision_id)
+    if reference.card_id and reference.card_id not in confirmation_card_ids(selected, conflicts):
         raise HTTPException(422, '请选择冲突组中所见的卡片。')
     return turn, selected, receipt
 

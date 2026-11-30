@@ -13,9 +13,10 @@ from app.services.approval import ApprovalError, ApprovalService
 from app.services.generation_canvas.assistant_events import publish_events
 from app.services.generation_canvas.assistant_versioned_approval import (
     _http_error, _keep_current, _locked_turn, _resume_confirmation_revisions, _revision_slot_occupied,
-    canvas_operator_access, close_pending_conflict_version, confirmation_action_key, confirmation_outcome, confirmation_write_result,
+    canvas_operator_access, close_pending_conflict_version, confirmation_action_key, confirmation_card_ids, confirmation_outcome,
+    confirmation_write_result,
     conflict_group_snapshot,
-    conflict_retry_basis, conflict_retry_versions, decide_canvas_assistant_proposal, preview_conflict_group,
+    conflict_retry_basis, conflict_retry_versions, decide_canvas_assistant_proposal, displayed_conflicts, preview_conflict_group,
     preview_original_conflict, publish_conflict_preview, record_abandoned_conflict, record_confirmation_outcomes, record_confirmation_submission,
     record_satisfied_conflict,
 )
@@ -179,7 +180,8 @@ async def _conflict_groups(db, root, choices):
             raise HTTPException(422, '请选择此提案所见的写入冲突')
         proposal = CanvasAssistantProposal.model_validate(source.proposal)
         group = next((item for item in proposal.groups or () if item.id == choice.group_id), None)
-        if not group or (choice.card_id and choice.card_id not in group.review_cards):
+        fields = displayed_conflicts(source, choice.group_id, choice.decision_id) if choice.card_id else ()
+        if not group or (choice.card_id and choice.card_id not in confirmation_card_ids(group, fields)):
             raise HTTPException(422, '请选择此改动组所见的卡片')
         groups[_conflict_identity(choice)] = group
     return groups

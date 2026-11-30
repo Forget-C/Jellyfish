@@ -554,9 +554,13 @@ def pending_card_revision(proposal, card_id):
     return previous, groups
 
 
-def replace_proposed_card(original, card_id, proposal):
-    """Merge only this card's candidate changes, retaining stable identities and unrelated reviews."""
-    previous, groups = pending_card_revision(original, card_id)
+def replace_proposed_card(original: dict | CanvasAssistantEditGroup, card_id, proposal):
+    """Merge only this card's changes in a pending proposal or a verified conflict group."""
+    if isinstance(original, CanvasAssistantEditGroup):
+        pending_groups = groups = [original]
+    else:
+        previous, groups = pending_card_revision(original, card_id)
+        pending_groups = [group for group in previous.groups if group.state == 'pending']
     candidates = [edit for group in proposal.groups for edit in group.edits] if proposal.groups else [proposal]
     planned = [(group, edit) for group in groups for edit in group.edits
                if edit.card_id == card_id and isinstance(edit.target, AddCanvasCardTarget)]
@@ -610,9 +614,7 @@ def replace_proposed_card(original, card_id, proposal):
                     'origin_reference': old.origin_reference, 'target': target})
 
     revised_groups = []
-    for group in previous.groups:
-        if group.state != 'pending':
-            continue
+    for group in pending_groups:
         edits = [replacements.get((group.id, index), edit) for index, edit in enumerate(group.edits)]
         changed = edits != group.edits
         reviewed = [value for value in group.reviewed_cards if not changed or value not in affected]
