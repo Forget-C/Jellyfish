@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
 import { WorkbenchChatDecision } from '../../../components/workbench/WorkbenchChatDecision'
-import type { CanvasAssistantApprovalAudit, CanvasAssistantExchange, CanvasDocument } from '../../../services/generated'
+import type { CanvasAssistantApprovalAudit, CanvasAssistantEditGroup, CanvasAssistantExchange, CanvasDocument } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
 import { groupIsPending } from './AssistantProposal'
 
@@ -18,12 +18,14 @@ const outcomeLabels = {
 } as const
 
 /** Keep the result anchored to the original proposal while decisions and receipts arrive. */
-export function AssistantProposalResult({ turn, undone, document, keepCurrent, children }: {
+export function AssistantProposalResult({ turn, undone, document, keepCurrent, children, linkedTurns = [], showResult = true }: {
   turn: CanvasAssistantExchange
   undone: string[]
   document: CanvasDocument
   keepCurrent?: (groupId: string, decisionId: string) => Promise<boolean>
   children: ReactNode
+  linkedTurns?: CanvasAssistantExchange[]
+  showResult?: boolean
 }) {
   const uiText = useUiText()
   const { proposal, approval_audit: audit } = turn
@@ -32,26 +34,17 @@ export function AssistantProposalResult({ turn, undone, document, keepCurrent, c
   const groups = proposal.groups?.length ? proposal.groups : [{ id: '', state: proposal.state, edits: [proposal] }]
   const outcomes = new Map<string, Set<string>>()
   const audits = [...(audit ?? [])].reverse()
-  const conflicts = new Map<string, CanvasAssistantApprovalAudit>()
-  for (const entry of audit ?? []) {
-    const groupId = entry.group_ids?.[0]
-    if (entry.outcome === 'conflict' && groupId && (entry.kept_current || !conflicts.has(groupId))) {
-      conflicts.set(groupId, entry)
-    }
-  }
+  const conflicts = writeConflicts(audit ?? [])
   const legacyDecision = !proposal.groups?.length && audits.find(entry => entry.outcome !== 'manual_required')
   const isPending = !legacyDecision && groups.some(group => groupIsPending(group, audit))
-  for (const group of groups) {
-    const entry = audits.find(item => item.outcome !== 'manual_required'
-      && (item.group_ids?.includes(group.id) || !proposal.groups?.length))
-    const fallback = { applied: 'applied', rejected: 'rejected', superseded: 'superseded', pending: 'pending' } as const
-    const conflict = conflicts.get(group.id)
-    const outcome = group.state === 'applied' && undone.includes(turn.request_id + ':' + group.id)
-      ? 'undone' : conflict?.kept_current ? 'kept_current' : entry?.outcome ?? fallback[group.state ?? 'pending']
-    if (outcome === 'pending') continue
-    const cards = outcomes.get(outcome) ?? new Set<string>()
-    for (const item of conflict?.conflicts?.length ? conflict.conflicts : group.edits) cards.add(item.card_id)
-    outcomes.set(outcome, cards)
+  if (showResult) {
+    collectOutcomes(turn, groups, audits, conflicts, undone, outcomes, linkedTurns.length > 0)
+    for (const [index, version] of linkedTurns.entries()) {
+      if (!version.proposal?.groups) continue
+      const evidence = [...(version.approval_audit ?? [])].reverse()
+      collectOutcomes(version, version.proposal.groups, evidence, writeConflicts(evidence), undone, outcomes,
+        index < linkedTurns.length - 1)
+    }
   }
 
   const segments = [
@@ -72,20 +65,49 @@ export function AssistantProposalResult({ turn, undone, document, keepCurrent, c
   if (!segments.length && audit?.some(item => item.outcome === 'manual_required')) segments.push(uiText('等待人工审批'))
 
   return <>
-    {isPending && children}
-    {(segments.length > 0 || !isPending) && <div className="canvas-assistant-proposal-result" role="status"
+    {(isPending || !showResult) && children}
+    {showResult && (segments.length > 0 || !isPending && !linkedTurns.some(version => version.proposal?.state === 'pending')) && <div className="canvas-assistant-proposal-result" role="status"
       aria-label={uiText('画布执行结果')}>
       <p>{segments.join(' · ') || uiText('助手已停止')}</p>
       <details className="canvas-assistant-evidence">
         <summary>{uiText('查看详情')}</summary>
         {!isPending && children}
-        {audit?.map((entry, index) => <ApprovalAuditDetail key={index} entry={entry} />)}
+        {[turn, ...linkedTurns].flatMap(version => version.approval_audit?.map((entry, index) =>
+          <ApprovalAuditDetail key={version.request_id + ':' + index} entry={entry} />) ?? [])}
       </details>
     </div>}
     {keepCurrent && <AssistantWriteConflicts turn={turn} document={document}
       conflicts={[...conflicts.values()].filter(entry => !entry.kept_current && entry.decision_id)}
       keepCurrent={keepCurrent} />}
   </>
+}
+
+function writeConflicts(audit: CanvasAssistantApprovalAudit[]) {
+  const conflicts = new Map<string, CanvasAssistantApprovalAudit>()
+  for (const entry of audit) {
+    const groupId = entry.group_ids?.[0]
+    if (entry.outcome === 'conflict' && groupId && (entry.kept_current || !conflicts.has(groupId))) {
+      conflicts.set(groupId, entry)
+    }
+  }
+  return conflicts
+}
+
+function collectOutcomes(turn: CanvasAssistantExchange, groups: Pick<CanvasAssistantEditGroup, 'id' | 'state' | 'edits'>[],
+  audits: CanvasAssistantApprovalAudit[], conflicts: Map<string, CanvasAssistantApprovalAudit>,
+  undone: string[], outcomes: Map<string, Set<string>>, hideSuperseded: boolean) {
+  for (const group of groups) {
+    const entry = audits.find(item => item.outcome !== 'manual_required'
+      && (item.group_ids?.includes(group.id) || !turn.proposal?.groups?.length))
+    const fallback = { applied: 'applied', rejected: 'rejected', superseded: 'superseded', pending: 'pending' } as const
+    const conflict = conflicts.get(group.id)
+    const outcome = group.state === 'applied' && undone.includes(turn.request_id + ':' + group.id)
+      ? 'undone' : conflict?.kept_current ? 'kept_current' : entry?.outcome ?? fallback[group.state ?? 'pending']
+    if (outcome === 'pending' || (hideSuperseded && outcome === 'superseded')) continue
+    const cards = outcomes.get(outcome) ?? new Set<string>()
+    for (const item of conflict?.conflicts?.length ? conflict.conflicts : group.edits) cards.add(item.card_id)
+    outcomes.set(outcome, cards)
+  }
 }
 
 function ApprovalAuditDetail({ entry }: { entry: CanvasAssistantApprovalAudit }) {

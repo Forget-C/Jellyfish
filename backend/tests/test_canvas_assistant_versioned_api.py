@@ -37,12 +37,37 @@ async def test_assistant_partial_approval_uses_original_version_and_actual_recei
         if request.url.host != 'example.test':
             return await original(self, request, **kwargs)
         command = json.loads(request.content)
-        if any(item['role'] == 'user' and '哪些卡已经写入？' in item['content'] for item in command['messages']):
+        latest = next(item['content'] for item in reversed(command['messages']) if item['role'] == 'user')
+        if '哪些卡已经写入？' in latest:
             history = next(item['content'] for item in command['messages'] if item['role'] == 'assistant')
             assert '"outcome": "applied"' in history
             assert first['edits'][0]['card_id'] in history
             assert second['edits'][0]['card_id'] not in history
             reply = {'role': 'assistant', 'content': '第一镜已经写入。'}
+        elif '为已有卡' in latest:
+            card_id = first['edits'][0]['card_id']
+            change = {'title': '调整第一镜', 'changes': [{'kind': 'edit_field', 'change': {
+                'card_id': card_id, 'target': {'kind': 'card_text'},
+                'text': '第一镜近景' if '近景' in latest else '第一镜远景',
+            }}]}
+            reply = {'role': 'assistant', 'content': json.dumps({'reply': '请核对构图。', 'groups': [change]},
+                                                               ensure_ascii=False)}
+        elif '改成侧面' in latest:
+            change = {'title': '侧面构图', 'changes': [{'kind': 'add_card', 'reference': 'two',
+                'card': {'kind': 'add_text_card', 'text': '第二镜侧面'}}]}
+            if native:
+                called = {item.get('tool_call_id') for item in command['messages'] if item['role'] == 'tool'}
+                if 'revision-preview' in called:
+                    reply = {'role': 'assistant', 'content': '请核对侧面构图。'}
+                else:
+                    identity = 'revision-preview' if 'revision-read' in called else 'revision-read'
+                    tool, args = ('preview_canvas_changes', {'groups': [change]}) if identity == 'revision-preview' else ('read_canvas', {})
+                    reply = {'role': 'assistant', 'tool_calls': [{'id': identity, 'type': 'function', 'function': {
+                        'name': tool, 'arguments': json.dumps(args, ensure_ascii=False),
+                    }}]}
+            else:
+                reply = {'role': 'assistant', 'content': json.dumps({'reply': '请核对侧面构图。', 'groups': [change]},
+                                                                   ensure_ascii=False)}
         elif native:
             names = {entry['function']['name'] for entry in command.get('tools', ())}
             assert 'preview_canvas_changes' in names and 'read_canvas' in names
@@ -90,3 +115,38 @@ async def test_assistant_partial_approval_uses_original_version_and_actual_recei
         'context': {'scope': 'canvas', 'revision': applied['canvas']['revision'], 'draft': applied['canvas']['document']},
     })
     assert follow_up.detail['reply'].startswith('第一镜已经写入。')
+
+    revision = await observe_canvas_turn(canvas_client, path, json={
+        'request_id': 'revise-second', 'text': '改成侧面',
+        'revises': 'two-shots', 'revises_card_id': second['edits'][0]['card_id'],
+        'context': {'scope': 'canvas', 'revision': applied['canvas']['revision'], 'draft': applied['canvas']['document']},
+    })
+    assert revision.receipt.is_success, revision.receipt.text
+    [revised] = revision.detail['proposal']['groups']
+    assert revised['id'] == second['id']
+    assert revised['edits'][0]['card_id'] == second['edits'][0]['card_id']
+    assert revised['edits'][0]['target']['card']['text'] == '第二镜侧面'
+    stale = await canvas_client.post(decision_path, params=params, json={
+        **choice, 'decision_id': 'stale-second', 'group_ids': [second['id']],
+    })
+    assert stale.status_code == 409, stale.text
+
+    if not native:
+        field = await observe_canvas_turn(canvas_client, path, json={
+            'request_id': 'edit-existing', 'text': '请为已有卡修改第一镜为远景',
+            'context': {'scope': 'canvas', 'revision': applied['canvas']['revision'], 'draft': applied['canvas']['document']},
+        })
+        assert field.receipt.is_success, field.receipt.text
+        [field_group] = field.detail['proposal']['groups']
+        existing_id = first['edits'][0]['card_id']
+        revised_field = await observe_canvas_turn(canvas_client, path, json={
+            'request_id': 'revise-existing', 'text': '为已有卡改成近景',
+            'revises': 'edit-existing', 'revises_card_id': existing_id,
+            'context': {'scope': 'canvas', 'revision': applied['canvas']['revision'], 'draft': applied['canvas']['document']},
+        })
+        assert revised_field.receipt.is_success, revised_field.receipt.text
+        [revised_group] = revised_field.detail['proposal']['groups']
+        assert revised_group['id'] == field_group['id']
+        assert revised_group['edits'][0]['card_id'] == existing_id
+        assert revised_group['edits'][0]['after'] == '第一镜近景'
+        assert (await canvas_client.get(path, params=params)).json()['data']['document']['cards'][0]['text'] == '第一镜晨光'

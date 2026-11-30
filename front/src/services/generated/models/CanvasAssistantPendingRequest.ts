@@ -16,6 +16,7 @@ export type CanvasAssistantPendingRequest = {
     submit_preview_id?: (string | null);
     revises?: (string | null);
     revises_field?: (CanvasAssistantFieldRevision | null);
+    revises_card_id?: (string | null);
     repairs?: (string | null);
     canvas_references?: Array<CanvasAssistantCardReference>;
     attachment_file_ids?: Array<string>;

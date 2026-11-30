@@ -300,6 +300,13 @@ const provider = createHttpServer(async (request, response) => {
       answer = { role: 'assistant', tool_calls: [{
         id: 'context', type: 'function', function: { name: 'read_canvas', arguments: '{}' },
       }] }
+    } else if (draftText?.includes('侧面角色参考验收')) {
+      const groups = [{ title: '侧面角色', changes: [
+        { kind: 'add_card', reference: 'hero', card: { kind: 'add_catalog_card', card_type: 'reference.character' } },
+        editChange({ card_id: 'hero', target: { kind: 'reference_name' }, text: '孙悟空｜侧面角色参考' }),
+      ] }]
+      answer = proposed ? { role: 'assistant', content: '侧面修改等待核对' }
+        : { role: 'assistant', tool_calls: [{ id: 'proposal', type: 'function', function: preview(groups) }] }
     } else if (draftText?.includes('关联卡审批验收')) {
       const groups = [{ title: '孙悟空｜定妆图位（待补）', changes: [
         { kind: 'add_card', reference: 'hero', card: { kind: 'add_catalog_card', card_type: 'reference.character' } },
@@ -309,6 +316,7 @@ const provider = createHttpServer(async (request, response) => {
       ] }, { title: '独立笔记', changes: [
         { kind: 'add_card', reference: 'note', card: { kind: 'add_text_card', text: '独立笔记已写入' } },
       ] }]
+      if (draftText.includes('本卡修订')) groups[0].changes.unshift(groups[0].changes.splice(2, 1)[0])
       answer = proposed ? { role: 'assistant', content: '关联卡片和连线等待核对' }
         : { role: 'assistant', tool_calls: [{ id: 'proposal', type: 'function', function: preview(groups) }] }
     } else if (draftText?.includes(conflictRequest)) {
@@ -851,6 +859,51 @@ try {
       assert.equal(await panel.getByRole('region', { name: '修改建议', exact: true }).count(), 0)
     }
     console.log('Verified explicit budget continuation and deferral across both canvas kinds.')
+  } else if (process.env.CANVAS_ASSISTANT_CARD_REVISION_ONLY) {
+    for (const canvas of [free, scene]) {
+      const path = base + (canvas.project_id ? storyboardCanvasPath(canvas) : '/canvases/' + canvas.id)
+      const canvasUrl = canvas.project_id ? storyboardCanvasApi(canvasApi, canvas.id) : canvasApi + '/' + canvas.id
+      const modelUrl = canvas.project_id ? storyboardCanvasApi(canvasApi, canvas.id, '/assistant/model', canvas.project_id)
+        : canvasApi + '/' + canvas.id + '/assistant/model'
+      assert.ok((await fetch(modelUrl, {method: 'PATCH', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({model_id: 'browser-tool-model'})})).ok)
+      const query = canvas.project_id ? '?project_id=' + canvas.project_id : ''
+      const initial = '关联卡审批验收 本卡修订'
+      const feedback = '侧面角色参考验收'
+      const review = text => panel.getByRole('article').filter({hasText: text}).last()
+        .getByRole('region', {name: '修改建议', exact: true})
+      await page.goto(path)
+      await open()
+      await panel.getByRole('textbox', {name: '给画布助手发消息'}).fill(initial)
+      await panel.getByRole('button', {name: '发送消息'}).click()
+      await review(initial).getByRole('button', {name: '分卡依次批准'}).click()
+      await review(initial).getByRole('button', {name: '批准本卡'}).click()
+      await review(initial).getByText('第 2 / 3 张', {exact: true}).waitFor()
+      await review(initial).getByRole('button', {name: '修订本卡'}).click()
+      await review(initial).getByRole('textbox', {name: '本卡修订意见'}).fill(feedback)
+      await review(initial).getByRole('button', {name: '提交修订意见'}).click()
+      await review(feedback).getByText('孙悟空｜侧面角色参考', {exact: false}).first().waitFor()
+      await page.reload()
+      await open()
+      await review(feedback).getByText('第 2 / 3 张', {exact: true}).waitFor()
+      const history = (await readCanvasChat(canvas.id, query)).turns
+      const old = history.find(turn => turn.text === initial)
+      const revised = history.find(turn => turn.text === feedback)
+      assert.equal(old.proposal.state, 'superseded')
+      assert.equal(revised.revises, old.request_id)
+      const oldGroup = old.proposal.groups[0], newGroup = revised.proposal.groups[0]
+      assert.deepEqual(newGroup.reviewed_cards, oldGroup.reviewed_cards)
+      assert.deepEqual(newGroup.edits.map(edit => edit.card_id), oldGroup.edits.map(edit => edit.card_id))
+      await review(feedback).getByRole('button', {name: '批准本卡'}).click()
+      await review(feedback).getByText('第 3 / 3 张', {exact: true}).waitFor()
+      const actual = (await (await fetch(canvasUrl)).json()).data.document
+      assert.ok(actual.cards.some(card => card.name === '孙悟空｜侧面角色参考'))
+      assert.ok(actual.edges.some(edge => edge.target_card === revised.revises_card_id))
+      const result = panel.getByRole('status', {name: '画布执行结果'})
+      await result.getByText('已写入 2 张', {exact: true}).waitFor()
+      assert.equal(await result.count(), 1)
+    }
+    console.log('Verified per-card revision, preserved review and connection across both canvases.')
   } else if (process.env.CANVAS_ASSISTANT_DEPENDENT_CARD_REVIEW_ONLY) {
     for (const [index, canvas] of [free, scene].entries()) {
       const path = base + (canvas.project_id ? storyboardCanvasPath(canvas) : '/canvases/' + canvas.id)

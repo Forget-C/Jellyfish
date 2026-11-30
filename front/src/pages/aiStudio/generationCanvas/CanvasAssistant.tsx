@@ -176,6 +176,19 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
     !pendingQuestion && !lifecycle.busy && !sending
   const panelId = 'canvas-assistant-' + canvasId
 
+  const revisionChains = useMemo(() => {
+    const rootByVersion = new Map<string, string>()
+    const linkedTurns = new Map<string, CanvasAssistantExchange[]>()
+    for (const turn of turns ?? []) {
+      if (!turn.proposal || !turn.revises || !turn.revises_card_id) continue
+      const root = rootByVersion.get(turn.revises) ?? turn.revises
+      rootByVersion.set(turn.request_id, root)
+      const chain = linkedTurns.get(root) ?? []
+      chain.push(turn)
+      linkedTurns.set(root, chain)
+    }
+    return { rootByVersion, linkedTurns }
+  }, [turns])
   const persistedTurns = snapshot?.turns
   useEffect(() => {
     if (persistedTurns) setTurns(persistedTurns)
@@ -752,6 +765,8 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
               </WorkbenchButton>}
           </> : null}
           <AssistantProposalResult turn={turn} undone={assistantUndone} document={document}
+            linkedTurns={revisionChains.linkedTurns.get(turn.request_id)}
+            showResult={!revisionChains.rootByVersion.has(turn.request_id)}
             keepCurrent={!localDraft ? async (groupId, decisionId) => {
               const { data } = await chatClient.canvasDecide({ canvasId, projectId, sourceId: turn.request_id,
                 requestBody: { action: 'keep_current', expected_revision: readDraft().revision,
@@ -774,6 +789,12 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
           </div>}
           {turn.proposal?.groups?.length ? <AssistantEditGroups groups={turn.proposal.groups} audit={turn.approval_audit}
             reviewStorageKey={'jellyfish:assistant-card-review:' + canvasId + ':' + turn.request_id}
+            resumeCardReview={!!turn.revises_card_id}
+            reviseCard={!localDraft && !lifecycle.busy ? (id, feedback) => send({
+              request_id: crypto.randomUUID(), text: feedback, revises: turn.request_id, revises_card_id: id,
+              stream_reply: true, context: { ...readDraft(), scope: 'canvas' },
+              attachment_file_ids: turn.attachments?.map(file => file.file_id) ?? [],
+            }) : undefined}
             cardTitles={cardTitles} generationCount={turn.generation?.state === 'waiting_approval' ? turn.generation.requested_count : 0}
             undone={turn.proposal.groups.filter(group => assistantUndone.includes(turn.request_id + ':' + group.id)).map(group => group.id)}
             selected={selectedGroups[turn.request_id] ?? []}

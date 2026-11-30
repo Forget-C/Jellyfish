@@ -40,6 +40,7 @@ export type CanvasAssistantExchange = {
     proposal_issues?: (Array<CanvasAssistantProposalIssue> | null);
     revises?: (string | null);
     revises_field?: (CanvasAssistantFieldRevision | null);
+    revises_card_id?: (string | null);
     repairs?: (string | null);
     skills?: (Array<CanvasAssistantSkillUse> | null);
     skill_loads?: Array<CanvasAssistantSkillLoad>;

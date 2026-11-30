@@ -74,6 +74,11 @@ class CanvasAssistantTurn(Base):
         return (self.proposal_receipt or {}).get('_preview')
 
     @property
+    def revises_card_id(self):
+        """Preserve the selected proposal card for exact turn replay."""
+        return (self.proposal_receipt or {}).get('_revises_card_id')
+
+    @property
     def continued_turn_id(self):
         """Identify the single turn admitted by explicit budget continuation."""
         return (self.proposal_receipt or {}).get('_continued_turn_id')

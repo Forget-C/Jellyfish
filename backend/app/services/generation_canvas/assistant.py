@@ -44,7 +44,9 @@ from app.services.generation_canvas.assistant_context import (
 )
 from app.schemas.canvas_assistant_subtasks import TextDelegationResponse
 from app.services.generation_canvas.assistant_delegation import CanvasDelegation
-from app.services.generation_canvas.assistant_edits import CanvasAssistantEditDraft, replace_proposed_field, revision_field
+from app.services.generation_canvas.assistant_edits import (
+    CanvasAssistantEditDraft, pending_card_revision, replace_proposed_card, replace_proposed_field, revision_field,
+)
 from app.services.generation_canvas.assistant_approval import automatic_approval_allowed
 from app.services.generation_canvas.assistant_questions import (
     CreativeQuestionPending, ask_canvas_question, check_new_question, resume_question,
@@ -265,7 +267,7 @@ class CanvasAssistant:
         exchange.read_cards = await read_card_events(self.db, turn.canvas_id, turn.request_id)
         exchange.skill_loads = await self._turn_skill_loads(turn.canvas_id, turn.request_id)
         exchange.generation = await read_generation(self.db, turn.canvas_id, turn.request_id)
-        if approval_mode == 'automatic' and not (exchange.instructions or exchange.canvas_references) and exchange.proposal and exchange.proposal.state == 'pending':
+        if approval_mode == 'automatic' and not (exchange.instructions or exchange.canvas_references or exchange.revises_card_id) and exchange.proposal and exchange.proposal.state == 'pending':
             canvas = await self.store.get(turn.canvas_id)
             document = CanvasDocument.model_validate(canvas.document)
             exchange.automatic_approval = bool((turn.approval_requests or {}).get('edit')) and any(
@@ -324,7 +326,10 @@ class CanvasAssistant:
             instructions=pending.get('instructions'), revises_field=command.get('revises_field'),
             question_answers=pending.get('answers'),
             attachments=[{'file_id': file_id, 'observation': 'unavailable'} for file_id in command['attachment_file_ids']],
-            proposal_receipt={'_preview': question['preview']} if question.get('preview') else None,
+            proposal_receipt={
+                **({'_preview': question['preview']} if question.get('preview') else {}),
+                **({'_revises_card_id': command['revises_card_id']} if command.get('revises_card_id') else {}),
+            } or None,
             proposal_issues=question.get('proposal_issues'),
         )
         session.pending_token = session.pending_until = None
@@ -603,7 +608,8 @@ class CanvasAssistant:
         card_references = [item.model_dump() for item in command.canvas_references]
         if previous is not None:
             attached_ids = [attachment['file_id'] for attachment in (previous.attachments or [])]
-            same_revision = (previous.revises, previous.revises_field) == (command.revises, field_reference)
+            same_revision = ((previous.revises, previous.revises_field, previous.revises_card_id)
+                             == (command.revises, field_reference, command.revises_card_id))
             if (previous.text != command.text or previous.submitted_preview_id
                     or without_observed_cards(previous.context) != context
                     or not same_revision or previous.repairs != command.repairs or attached_ids != command.attachment_file_ids
@@ -665,7 +671,14 @@ class CanvasAssistant:
             messages.extend([HumanMessage(content=turn.text), AIMessage(content=reply)])
         if revised_proposal:
             revision = revised_proposal.proposal
-            if command.revises_field:
+            if command.revises_card_id:
+                _, groups = pending_card_revision(revision, command.revises_card_id)
+                revision = {
+                    'rule': '只修订指定卡片的改动。新建卡使用这里的原 origin_reference，其他组内卡及连线由服务保留。',
+                    'card_id': command.revises_card_id,
+                    'groups': [group.model_dump(mode='json') for group in groups],
+                }
+            elif command.revises_field:
                 _, _, target = revision_field(revision, command.revises_field)
                 revision = {'rule': '只提出此字段的新值，组内其他改动由服务保留。', 'field': target.model_dump(mode='json')}
             messages.append(revision_subject(revision))
@@ -835,7 +848,18 @@ class CanvasAssistant:
                         if not on_accepted:
                             await self.db.commit()
                         raise
-                    if command.revises_field:
+                    if command.revises_card_id:
+                        try:
+                            proposal = replace_proposed_card(revised_proposal.proposal, command.revises_card_id, proposal)
+                            corrected = await model_adapter.planning.project_trusted_proposal(self.db, proposal)
+                            if corrected.plan is None or len(corrected.plan.groups) != len(proposal.groups):
+                                raise HTTPException(409, '修订后仍有改动无法预演，请保存画布后重新发起。')
+                            proposal = corrected.proposal
+                        except HTTPException as error:
+                            proposal = None
+                            edit_draft.proposal_issues.append(CanvasAssistantProposalIssue(message=str(error.detail)))
+                        superseded = dict(revised_proposal.proposal)
+                    elif command.revises_field:
                         try:
                             proposal, superseded = replace_proposed_field(
                                 revised_proposal.proposal, command.revises_field, proposal,
@@ -857,14 +881,15 @@ class CanvasAssistant:
                         if superseded.get('groups'):
                             superseded['groups'] = [{**group, 'state': 'superseded'} if group['state'] == 'pending'
                                                     else group for group in superseded['groups']]
-                    superseded['state'] = 'superseded'
-                    superseded['groups'] = [
-                        {**group, 'state': 'superseded'} if group['state'] == 'pending' else group
-                        for group in superseded.get('groups') or []
-                    ]
-                    revised_proposal.proposal = superseded
-                    await update_generation_for_decision(self.db, canvas_id, command.revises, 'superseded')
-                    publish_events(self.db, session, await self._exchange(revised_proposal), 'proposal.superseded')
+                    if proposal is not None:
+                        superseded['state'] = 'superseded'
+                        superseded['groups'] = [
+                            {**group, 'state': 'superseded'} if group['state'] == 'pending' else group
+                            for group in superseded.get('groups') or []
+                        ]
+                        revised_proposal.proposal = superseded
+                        await update_generation_for_decision(self.db, canvas_id, command.revises, 'superseded')
+                        publish_events(self.db, session, await self._exchange(revised_proposal), 'proposal.superseded')
                 session.sequence += 1
                 await retain_assistant_media(self.db, self.store.project_id, canvas_id, sources)
                 if context is not None and observed is not None:
@@ -875,6 +900,7 @@ class CanvasAssistant:
                     skills=[skill.model_dump() for skill in skills], question_answers=answers or None,
                     subtasks=[item.model_dump(mode='json') for item in delegation.results.values()] if delegation else None,
                     instructions=instructions or None, revises_field=field_reference, canvas_references=card_references or None,
+                    proposal_receipt={'_revises_card_id': command.revises_card_id} if command.revises_card_id else None,
                     proposal=proposal.model_dump(mode='json') if proposal else None, revises=command.revises, repairs=command.repairs,
                     proposal_issues=[issue.model_dump(mode='json') for issue in edit_draft.proposal_issues] or None if edit_draft else None,
                     layout=layout_draft.proposal.model_dump(mode='json') if layout_draft and layout_draft.proposal else None,
@@ -978,6 +1004,7 @@ class CanvasAssistant:
             text=command.text, model_id=pending['model_id'], reply=pending['failure_reply'],
             context=pending.get('context'), revises=command.revises, repairs=command.repairs,
             revises_field=command.revises_field.model_dump() if command.revises_field else None,
+            proposal_receipt={'_revises_card_id': command.revises_card_id} if command.revises_card_id else None,
             canvas_references=[item.model_dump(mode='json') for item in command.canvas_references] or None,
             attachments=[{'file_id': file_id, 'observation': 'unavailable'} for file_id in command.attachment_file_ids],
             question_answers=pending.get('answers'), instructions=pending.get('instructions'),

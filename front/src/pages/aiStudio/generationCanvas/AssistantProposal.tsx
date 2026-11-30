@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { buildFileDownloadUrl } from '../assets/utils'
-import { Alert } from 'antd'
+import { Alert, Input } from 'antd'
 import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
 import { WorkbenchChatChoice, WorkbenchChatDecision } from '../../../components/workbench/WorkbenchChatDecision'
 import type { CanvasAssistantApprovalAudit, CanvasAssistantChange, CanvasAssistantEditGroup, CanvasAssistantProposal, CanvasDocument } from '../../../services/generated'
@@ -86,8 +86,8 @@ function reviewableCards(groups: CanvasAssistantEditGroup[]) {
 }
 
 /** Select independent groups while preserving a single save and undo for the chosen set. */
-export function AssistantEditGroups({ groups, undone, selected, onSelectionChange, current, editDisabled, revise, reviseField, decide,
-  readOnly = false, audit, cardTitles, generationCount = 0, reviewStorageKey }: {
+export function AssistantEditGroups({ groups, undone, selected, onSelectionChange, current, editDisabled, revise, reviseField, reviseCard, decide,
+  readOnly = false, audit, cardTitles, generationCount = 0, reviewStorageKey, resumeCardReview = false }: {
   groups: CanvasAssistantEditGroup[]
   undone: string[]
   selected: string[]
@@ -95,29 +95,32 @@ export function AssistantEditGroups({ groups, undone, selected, onSelectionChang
   audit?: CanvasAssistantApprovalAudit[] | null
   readOnly?: boolean
   reviewStorageKey?: string
+  resumeCardReview?: boolean
   cardTitles?: Readonly<Record<string, string>>
   generationCount?: number
   current: () => Record<string, unknown>
   editDisabled: boolean
   revise?: () => void
   reviseField?: (groupId: string, index: number) => void
+  reviseCard?: (cardId: string, feedback: string) => Promise<void>
   decide?: (action: Decision, groupIds: string[], reviewCard?: string) => Promise<boolean>
 }) {
   const uiText = useUiText()
   const [firstGroupId] = useState(() => groups.find(group => groupIsPending(group, audit))?.id)
   const [busy, setBusy] = useState<Decision>()
   const [error, setError] = useState(false)
+  const [cardFeedback, setCardFeedback] = useState<string>()
+  const [revisingCard, setRevisingCard] = useState(false)
   const [pendingRejection, setPendingRejection] = useState<string[]>()
   const [reviewing, setReviewing] = useState(() => {
-    try { return !!reviewStorageKey && localStorage.getItem(reviewStorageKey) === '1' }
-    catch { return false }
+    try { return (reviewStorageKey && localStorage.getItem(reviewStorageKey) || (resumeCardReview ? '1' : '0')) === '1' }
+    catch { return resumeCardReview }
   })
   function showReview(value: boolean) {
     setReviewing(value)
     if (!reviewStorageKey) return
     try {
-      if (value) localStorage.setItem(reviewStorageKey, '1')
-      else localStorage.removeItem(reviewStorageKey)
+      localStorage.setItem(reviewStorageKey, value ? '1' : '0')
     } catch { /* Continue reviewing while the panel is open. */ }
   }
   const currentDraft = current()
@@ -330,13 +333,31 @@ export function AssistantEditGroups({ groups, undone, selected, onSelectionChang
     </small>}
     {groupDetails}
     {rejectionNotice}
+    {cardFeedback !== undefined && <form onSubmit={async event => {
+      event.preventDefault()
+      if (!reviseCard || !cardFeedback.trim() || revisingCard) return
+      setRevisingCard(true)
+      try { await reviseCard(activeReview[0], cardFeedback.trim()) }
+      finally { setRevisingCard(false) }
+    }}>
+      <Input.TextArea aria-label={uiText('本卡修订意见')} value={cardFeedback} rows={2} maxLength={16000}
+        onChange={event => setCardFeedback(event.target.value)} />
+      <div className="wb-chat-decision-actions">
+        <WorkbenchButton htmlType="submit" loading={revisingCard} disabled={!cardFeedback.trim() || editDisabled}
+          variant="primary">{uiText('提交修订意见')}</WorkbenchButton>
+        <WorkbenchButton variant="quiet" disabled={revisingCard}
+          onClick={() => setCardFeedback(undefined)}>{uiText('取消修订')}</WorkbenchButton>
+      </div>
+    </form>}
     <div className="wb-chat-decision-actions">
-      <WorkbenchButton variant="primary" loading={busy === 'approve'} disabled={editDisabled || !!busy}
+      <WorkbenchButton variant="primary" loading={busy === 'approve'} disabled={editDisabled || !!busy || cardFeedback !== undefined}
         onClick={() => void confirm('approve', activeGroupIds, activeDependents.length ? activeReview[0] : undefined)}>{uiText('批准本卡')}</WorkbenchButton>
-      <WorkbenchButton variant="quiet" loading={busy === 'reject'} disabled={!!busy}
+      {reviseCard && cardFeedback === undefined && <WorkbenchButton variant="quiet" disabled={editDisabled || !!busy}
+        onClick={() => setCardFeedback('')}>{uiText('修订本卡')}</WorkbenchButton>}
+      <WorkbenchButton variant="quiet" loading={busy === 'reject'} disabled={!!busy || cardFeedback !== undefined}
         onClick={() => void confirm('reject', activeGroupIds)}>{uiText('拒绝本卡')}</WorkbenchButton>
       <WorkbenchButton variant="quiet" disabled={!!busy}
-        onClick={() => { setPendingRejection(undefined); showReview(false) }}>{uiText('返回总览')}</WorkbenchButton>
+        onClick={() => { setCardFeedback(undefined); setPendingRejection(undefined); showReview(false) }}>{uiText('返回总览')}</WorkbenchButton>
     </div>
     {editDisabled && <small>{uiText('请完成当前编辑并取得画布编辑权后再确认。')}</small>}
     {error && <Alert type="warning" message={uiText('未能完成审批，请核对画布状态后重试。')} />}

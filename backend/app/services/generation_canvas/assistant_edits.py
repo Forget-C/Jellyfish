@@ -519,3 +519,78 @@ def replace_proposed_field(original, reference, proposal):
     if all(item.state != 'pending' for item in previous.groups):
         previous.state = 'superseded'
     return CanvasAssistantProposal(**edits[0].model_dump(), groups=[revised]), previous.model_dump(mode='json')
+
+
+def pending_card_revision(proposal, card_id):
+    """Resolve one visible card and the pending groups it contributes to."""
+    previous = CanvasAssistantProposal.model_validate(proposal)
+    groups = [group for group in previous.groups or () if group.state == 'pending' and card_id in group.review_cards]
+    if not groups:
+        raise HTTPException(409, '此卡片的建议已变化，请核对最新差异。')
+    return previous, groups
+
+
+def replace_proposed_card(original, card_id, proposal):
+    """Merge only this card's candidate changes, retaining stable identities and unrelated reviews."""
+    previous, groups = pending_card_revision(original, card_id)
+    candidates = [edit for group in proposal.groups for edit in group.edits] if proposal.groups else [proposal]
+    planned = [(group, edit) for group in groups for edit in group.edits
+               if edit.card_id == card_id and isinstance(edit.target, AddCanvasCardTarget)]
+    new_cards = [edit for edit in candidates if isinstance(edit.target, AddCanvasCardTarget)]
+    remap = {}
+    if new_cards:
+        if len(planned) != 1 or len(new_cards) != 1:
+            raise HTTPException(422, '请选择所见提案中的一张待建卡修订。')
+        change = new_cards[0]
+        _, old = planned[0]
+        if change.target.card.kind != old.target.card.kind or (
+            old.origin_reference and change.origin_reference != old.origin_reference
+        ):
+            raise HTTPException(422, '修订必须保留所选待建卡的原引用和类型。')
+        remap[change.card_id] = card_id
+
+    replacements = {}
+    affected = {card_id}
+    for edit in candidates:
+        target = edit.target
+        mapped_id = remap.get(edit.card_id, edit.card_id)
+        if isinstance(target, ConnectCardsTarget):
+            source = remap.get(target.source_card, target.source_card)
+            destination = remap.get(target.target_card, target.target_card)
+            if card_id not in (source, destination):
+                raise HTTPException(422, '修订必须只涉及所选卡片及其连线。')
+            incident = [(group, index, old) for group in groups for index, old in enumerate(group.edits)
+                        if isinstance(old.target, ConnectCardsTarget)
+                        and card_id in (old.target.source_card, old.target.target_card)]
+            matches = [item for item in incident
+                       if (item[2].target.source_card, item[2].target.target_card) == (source, destination)] or incident
+        else:
+            if mapped_id != card_id:
+                raise HTTPException(422, '修订必须只涉及所选卡片及其连线。')
+            matches = [(group, index, old) for group in groups for index, old in enumerate(group.edits)
+                       if old.card_id == card_id and (old.target == target or
+                           isinstance(target, AddCanvasCardTarget) and isinstance(old.target, AddCanvasCardTarget))]
+        if len(matches) != 1:
+            raise HTTPException(422, '修订必须对应此卡已展示的改动。')
+        group, index, old = matches[0]
+        key = (group.id, index)
+        if key in replacements:
+            raise HTTPException(422, '同一项改动只能修订一次。')
+        if isinstance(target, ConnectCardsTarget):
+            target = target.model_copy(update={'source_card': source, 'target_card': destination,
+                                               'connection_id': old.target.connection_id})
+            if target != old.target:
+                affected.update((source, destination, old.target.source_card, old.target.target_card))
+        replacements[key] = CanvasAssistantChange.model_validate(edit.model_dump(exclude={'groups', 'state'})).model_copy(
+            update={'card_id': target.target_card if isinstance(target, ConnectCardsTarget) else old.card_id,
+                    'origin_reference': old.origin_reference, 'target': target})
+
+    revised_groups = []
+    for group in previous.groups:
+        if group.state != 'pending':
+            continue
+        edits = [replacements.get((group.id, index), edit) for index, edit in enumerate(group.edits)]
+        changed = edits != group.edits
+        reviewed = [value for value in group.reviewed_cards if not changed or value not in affected]
+        revised_groups.append(group.model_copy(update={'edits': edits, 'reviewed_cards': reviewed}))
+    return CanvasAssistantProposal(**revised_groups[0].edits[0].model_dump(), groups=revised_groups)

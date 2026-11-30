@@ -97,6 +97,7 @@ class CanvasAssistantMessage(BaseModel):
     submit_preview_id: str | None = Field(default=None, pattern=r'^[a-f0-9]{32}$', exclude_if=lambda value: value is None)
     revises: Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=r'^[a-zA-Z0-9_-]+$')] | None = None
     revises_field: CanvasAssistantFieldRevision | None = None
+    revises_card_id: str | None = Field(default=None, min_length=1, max_length=64, exclude_if=lambda value: value is None)
     repairs: str | None = Field(default=None, min_length=1, max_length=64, exclude_if=lambda value: value is None)
     canvas_references: list[CanvasAssistantCardReference] = Field(default_factory=list, max_length=3)
     attachment_file_ids: list[Annotated[str, StringConstraints(min_length=1, max_length=64)]] = Field(
@@ -108,8 +109,10 @@ class CanvasAssistantMessage(BaseModel):
         other_edit = self.revises or self.repairs or self.canvas_references or self.attachment_file_ids
         if self.submit_preview_id and (self.context is None or other_edit):
             raise ValueError('Submitting a preview requires its displayed document and no other edits')
-        if self.revises_field is not None and self.revises is None:
-            raise ValueError('A field revision must identify a source proposal')
+        if (self.revises_field is not None or self.revises_card_id) and not self.revises:
+            raise ValueError('A scoped revision must identify a source proposal')
+        if self.revises_field is not None and self.revises_card_id:
+            raise ValueError('Choose either a field or a card to revise')
         if len(set(self.attachment_file_ids)) != len(self.attachment_file_ids):
             raise ValueError('Assistant attachments must be distinct')
         return self
@@ -237,6 +240,7 @@ class CanvasAssistantExchange(BaseModel):
     proposal_issues: list[CanvasAssistantProposalIssue] | None = None
     revises: str | None = None
     revises_field: CanvasAssistantFieldRevision | None = None
+    revises_card_id: str | None = Field(default=None, min_length=1, max_length=64, exclude_if=lambda value: value is None)
     repairs: str | None = Field(default=None, min_length=1, max_length=64, exclude_if=lambda value: value is None)
     skills: list[CanvasAssistantSkillUse] | None = None
     skill_loads: list[CanvasAssistantSkillLoad] = Field(default_factory=list, exclude_if=lambda loads: not loads)

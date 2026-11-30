@@ -269,6 +269,8 @@ async def decide_canvas_assistant_proposal(
     if body.approve_layout and (body.action != 'approve' or not body.decision_id):
         raise HTTPException(422, '布局必须通过具有重试标识的人工批准')
     automatic = body.approval_mode == 'automatic'
+    if automatic and turn.revises_card_id:
+        raise HTTPException(422, '本卡修订需要核对新差异后人工批准')
     review = None
     choices = []
     try:
