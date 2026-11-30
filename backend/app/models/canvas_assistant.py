@@ -79,6 +79,11 @@ class CanvasAssistantTurn(Base):
         return (self.proposal_receipt or {}).get('_revises_card_id')
 
     @property
+    def conflict_retry(self):
+        """Link this fresh approval to the exact original conflict."""
+        return (self.proposal_receipt or {}).get('_conflict_retry')
+
+    @property
     def continued_turn_id(self):
         """Identify the single turn admitted by explicit budget continuation."""
         return (self.proposal_receipt or {}).get('_continued_turn_id')

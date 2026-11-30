@@ -412,6 +412,31 @@ async def _project_intents(store, canvas, document, group_id: str, intents: list
         raise diagnostic('EDIT_SOURCE_CHANGED', '改动目标或来源已变化，请重新预演', {'group_id': group_id})
 
 
+async def rebase_canvas_edit_group(db, project_id, current, group_id, intents):
+    """Re-preview the exact typed intents of a conflicted group against the saved revision."""
+    from app.services.generation_canvas.assistant_removals import removal_impact
+
+    store = canvas_edits(db, project_id)
+    canvas = await CanvasStore(db, project_id).get(current.document.id)
+    candidate = current.document.model_copy(deep=True)
+    rebased = []
+    for change in intents:
+        card = next((item for item in candidate.cards if item.id == change.card_id), None)
+        field = editable_text(card, change.target)
+        before, fingerprint = change.before, change.impact_fingerprint
+        if field is not None:
+            before = field.text
+        elif isinstance(change.target, (DeleteCardEdit, ReleaseBindingEdit, DisconnectCardsEdit)):
+            impact = removal_impact(candidate, change.card_id, change.target)
+            if impact:
+                before, fingerprint = impact
+        refreshed = CanvasEditIntent(change.card_id, change.target, before, change.after, change.copy_of, fingerprint)
+        await _project_intents(store, canvas, candidate, group_id, [refreshed])
+        rebased.append(refreshed)
+    preview = await store.preview_visible_group(current.document, group_id, rebased, expected_revision=current.revision)
+    return rebased, preview
+
+
 class _CanvasEdits(CanvasStore):
     async def preview_layout(self, canvas_id: str, positions: dict[str, CanvasLayoutPoint],
                              desired: dict[str, CanvasLayoutPoint]) -> CanvasLayoutPreview:

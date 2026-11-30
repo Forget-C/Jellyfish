@@ -208,6 +208,33 @@ async def test_assistant_edit_requires_approval_and_replays_original_save(canvas
 
             history = (await read_canvas_chat_snapshot(canvas_client, assistant)).json()['data']['history']['turns'][0]
             conflict = next(entry for entry in history['approval_audit'] if entry['outcome'] == 'conflict')
+            retry_context = {'scope': 'canvas', 'revision': change.json()['data']['revision'],
+                             'draft': (await canvas_client.get(url)).json()['data']['document']}
+            retry_command = {'request_id': 'fresh-conflict', 'text': '仍采用建议值', 'context': retry_context,
+                             'conflict_retry': {'source_id': 'edit-speed', 'group_id': groups[0]['id'],
+                                                'decision_id': conflict['decision_id']}}
+            retry_turn = await observe_canvas_turn(canvas_client, url, json=retry_command)
+            assert retry_turn.receipt.status_code == 202, retry_turn.receipt.text
+            assert retry_turn.detail['conflict_retry'] == retry_command['conflict_retry']
+            assert retry_turn.detail['proposal']['groups'][0]['edits'][0]['before'] == '手动环绕'
+            assert (await canvas_client.get(url)).json()['data']['revision'] == retry_context['revision']
+            replay_retry = await observe_canvas_turn(canvas_client, url, json=retry_command)
+            assert replay_retry.detail['request_id'] == 'fresh-conflict'
+            assert (await observe_canvas_turn(canvas_client, url, json={
+                **retry_command, 'request_id': 'different-click-for-same-conflict',
+            })).receipt.status_code == 409
+            child_url = assistant + '/proposals/fresh-conflict'
+            fresh_decision = {'expected_revision': retry_context['revision'], 'group_ids': [groups[0]['id']]}
+            automated = await canvas_client.post(child_url, json={
+                **fresh_decision, 'action': 'approve', 'approval_mode': 'automatic',
+                'decision_id': 'automatic-fresh-conflict',
+            })
+            assert automated.status_code == 422, automated.text
+            reject_retry = await canvas_client.post(child_url, json={
+                **fresh_decision, 'action': 'reject', 'decision_id': 'reject-fresh-conflict',
+            })
+            assert reject_retry.status_code == 200, reject_retry.text
+
             keep = {'action': 'keep_current', 'expected_revision': change.json()['data']['revision'],
                     'group_ids': [groups[0]['id']], 'decision_id': conflict['decision_id']}
             for _ in range(2):

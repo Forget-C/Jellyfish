@@ -1,18 +1,20 @@
 """Bind the existing assistant HTTP surface to durable versioned decisions."""
 
 import re
+from uuid import uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models.canvas_assistant import CanvasAssistantSession, CanvasAssistantTurn
-from app.schemas.canvas_assistant import CanvasAssistantExchange
+from app.schemas.canvas_assistant import CanvasAssistantConflictRetry, CanvasAssistantExchange
 from app.schemas.canvas_assistant_edit import (
-    CanvasAssistantApprovalAudit, CanvasAssistantIndependentReview, CanvasAssistantProposal, CanvasAssistantProposalDecision,
+    CanvasAssistantApprovalAudit, CanvasAssistantEditGroup, CanvasAssistantIndependentReview, CanvasAssistantProposal,
+    CanvasAssistantProposalDecision,
     CanvasAssistantProposalResult,
 )
-from app.schemas.canvas_edit_intents import DeleteCardEdit
+from app.schemas.canvas_edit_intents import CanvasEditIntent, DeleteCardEdit
 from app.schemas.generation_canvas import CanvasDocument
 from app.services.approval import ApprovalAccess, ApprovalError, ApprovalScope, ApprovalService
 from app.services.automatic_approval import ApprovalEffect, AutomaticApprovalBasis, AutomaticApprovalService
@@ -28,7 +30,11 @@ from app.services.generation_canvas.assistant_edit_projection import assistant_e
 from app.services.generation_canvas.assistant_events import publish_events
 from app.services.generation_canvas.assistant_layout import decide_assistant_layout
 from app.services.generation_canvas.assistant_skills import planning_request
-from app.services.generation_canvas.edits import CanvasEditGroupPreview, project_canvas_edit_group
+from app.services.generation_canvas.edits import (
+    CanvasEditGroupPreview, CanvasEditPreview, project_canvas_edit_group, rebase_canvas_edit_group,
+)
+from app.services.generation_canvas.errors import CanvasDomainError
+from app.services.generation_canvas.planning_tools import CanvasPlanningPreview
 from app.services.generation_canvas.store import CanvasStore
 
 _CONSULTATION = re.compile(r'[？?]|如何|怎么|是否|能否|例如|比如|\b(?:how|should|could|example)\b', re.I)
@@ -226,6 +232,61 @@ def _review_card(turn, request, groups, body):
     return tuple(completed), changed
 
 
+async def _conflict_has_retry(db, turn, reference):
+    retries = await db.scalars(select(CanvasAssistantTurn).where(
+        CanvasAssistantTurn.canvas_id == turn.canvas_id,
+        CanvasAssistantTurn.proposal_receipt['_conflict_retry']['source_id'].as_string() == reference.source_id,
+        CanvasAssistantTurn.proposal_receipt['_conflict_retry']['group_id'].as_string() == reference.group_id,
+        CanvasAssistantTurn.proposal_receipt['_conflict_retry']['decision_id'].as_string() == reference.decision_id,
+    ))
+    return any(child.proposal and not child.stopped and not any(
+        entry['outcome'] in ('rejected', 'failed', 'blocked') for entry in child.approval_audit or ()
+    ) for child in retries)
+
+
+async def conflict_retry_basis(db, canvas_id, reference):
+    """Resolve a visible conflict using the original approval and business receipt."""
+    turn = await db.get(CanvasAssistantTurn, (canvas_id, reference.source_id), populate_existing=True)
+    entry = next((item for item in (turn.approval_audit or ()) if item['outcome'] == 'conflict'
+                  and item.get('decision_id') == reference.decision_id and item.get('group_ids') == [reference.group_id]
+                  and not item.get('kept_current')), None) if turn else None
+    if not entry or not turn.proposal or turn.stopped or await _conflict_has_retry(db, turn, reference):
+        raise HTTPException(409, '这项写入冲突已不可用，请核对最新对话。')
+    approvals = CanvasEditApprovals(db)
+    access = canvas_operator_access(canvas_id)
+    request_id = (turn.approval_requests or {}).get('edit')
+    try:
+        receipts = await approvals.read_receipts(access, reference.decision_id)
+    except ApprovalError as error:
+        raise _http_error(error) from error
+    group = next((item for item in turn.proposal.get('groups') or () if item['id'] == reference.group_id), None)
+    if group is None or not any(receipt.request_id == request_id and receipt.group_id == reference.group_id
+                                and receipt.state == 'conflict' for receipt in receipts):
+        raise HTTPException(409, '这项写入冲突已不可用，请核对最新对话。')
+    selected = CanvasAssistantEditGroup.model_validate(group).model_copy(update={'state': 'pending', 'reviewed_cards': []})
+    if reference.card_id and reference.card_id not in selected.review_cards:
+        raise HTTPException(422, '请选择冲突组中所见的卡片。')
+    return turn, selected
+
+
+async def preview_conflict_group(db, project_id, canvas_id, group):
+    """Generate a new preview using canonical saved values and the scoped suggested values."""
+    current = await CanvasStore(db, project_id).read(canvas_id)
+    intents = [CanvasEditIntent(edit.card_id, edit.target, edit.before, edit.after, edit.copy_of, edit.impact_fingerprint)
+               for edit in group.edits]
+    try:
+        rebased, checked = await rebase_canvas_edit_group(db, project_id, current, group.id, intents)
+    except CanvasDomainError as error:
+        raise HTTPException(409, error.detail['message']) from error
+    if not checked.differences:
+        raise HTTPException(409, '画布当前值已符合建议，请选择保留当前值。')
+    edits = [edit.model_copy(update={'before': intent.before, 'impact_fingerprint': intent.impact_fingerprint})
+             for edit, intent in zip(group.edits, rebased, strict=True)]
+    proposal = CanvasAssistantProposal(**edits[0].model_dump(), groups=[group.model_copy(update={'edits': edits})])
+    return CanvasPlanningPreview(preview_id=uuid4().hex, proposal=proposal,
+                                 plan=CanvasEditPreview(canvas_id=canvas_id, revision=current.revision, groups=(checked,)))
+
+
 async def _keep_current(db, session, turn, body):
     """Acknowledge an execution conflict without altering its original approval or receipt."""
     if (body.approval_mode != 'manual' or body.approve_layout or body.review_card_id
@@ -236,6 +297,10 @@ async def _keep_current(db, session, turn, body):
         if (entry['outcome'] == 'conflict' and entry.get('decision_id') == body.decision_id
                 and entry.get('group_ids') == body.group_ids):
             if not entry.get('kept_current'):
+                reference = CanvasAssistantConflictRetry(source_id=turn.request_id, group_id=body.group_ids[0],
+                                                         decision_id=body.decision_id)
+                if await _conflict_has_retry(db, turn, reference):
+                    raise HTTPException(409, '请先处理这项冲突的最新预演。')
                 entries[index] = {**entry, 'kept_current': True}
                 turn.approval_audit = entries
                 publish_events(db, session, CanvasAssistantExchange.model_validate(turn), 'conflict.resolved',
@@ -269,8 +334,8 @@ async def decide_canvas_assistant_proposal(
     if body.approve_layout and (body.action != 'approve' or not body.decision_id):
         raise HTTPException(422, '布局必须通过具有重试标识的人工批准')
     automatic = body.approval_mode == 'automatic'
-    if automatic and turn.revises_card_id:
-        raise HTTPException(422, '本卡修订需要核对新差异后人工批准')
+    if automatic and (turn.revises_card_id or turn.conflict_retry):
+        raise HTTPException(422, '请先核对新差异，再人工批准')
     review = None
     choices = []
     try:

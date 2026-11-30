@@ -6,6 +6,10 @@ import type { CanvasAssistantApprovalAudit, CanvasAssistantEditGroup, CanvasAssi
 import { useUiText } from '../../../uiText'
 import { groupIsPending } from './AssistantProposal'
 
+type Retry = (sourceId: string, groupId: string, decisionId: string, cardId?: string, feedback?: string) => Promise<void>
+type KeepCurrent = (sourceId: string, groupId: string, decisionId: string) => Promise<boolean>
+type WriteConflict = { turn: CanvasAssistantExchange; entry: CanvasAssistantApprovalAudit }
+
 const outcomeLabels = {
   approved: '已批准，等待执行',
   applied: '已写入画布',
@@ -18,11 +22,12 @@ const outcomeLabels = {
 } as const
 
 /** Keep the result anchored to the original proposal while decisions and receipts arrive. */
-export function AssistantProposalResult({ turn, undone, document, keepCurrent, children, linkedTurns = [], showResult = true }: {
+export function AssistantProposalResult({ turn, undone, document, keepCurrent, retryConflict, children, linkedTurns = [], showResult = true }: {
   turn: CanvasAssistantExchange
   undone: string[]
   document: CanvasDocument
-  keepCurrent?: (groupId: string, decisionId: string) => Promise<boolean>
+  keepCurrent?: KeepCurrent
+  retryConflict?: Retry
   children: ReactNode
   linkedTurns?: CanvasAssistantExchange[]
   showResult?: boolean
@@ -34,16 +39,28 @@ export function AssistantProposalResult({ turn, undone, document, keepCurrent, c
   const groups = proposal.groups?.length ? proposal.groups : [{ id: '', state: proposal.state, edits: [proposal] }]
   const outcomes = new Map<string, Set<string>>()
   const audits = [...(audit ?? [])].reverse()
-  const conflicts = writeConflicts(audit ?? [])
   const legacyDecision = !proposal.groups?.length && audits.find(entry => entry.outcome !== 'manual_required')
   const isPending = !legacyDecision && groups.some(group => groupIsPending(group, audit))
+  const resolvedByRetry = new Set(linkedTurns.flatMap(version => {
+    const reference = version.conflict_retry
+    if (!reference || version.stopped || version.approval_audit?.some(entry =>
+      ['rejected', 'failed', 'blocked'].includes(entry.outcome))) return []
+    return [conflictIdentity(reference.source_id, reference.group_id, reference.decision_id)]
+  }))
+  const pendingConflicts: WriteConflict[] = []
   if (showResult) {
-    collectOutcomes(turn, groups, audits, conflicts, undone, outcomes, linkedTurns.length > 0)
-    for (const [index, version] of linkedTurns.entries()) {
-      if (!version.proposal?.groups) continue
+    for (const [index, version] of [turn, ...linkedTurns].entries()) {
+      const versionGroups = version.request_id === turn.request_id ? groups : version.proposal?.groups ?? []
       const evidence = [...(version.approval_audit ?? [])].reverse()
-      collectOutcomes(version, version.proposal.groups, evidence, writeConflicts(evidence), undone, outcomes,
-        index < linkedTurns.length - 1)
+      const versionConflicts = writeConflicts(evidence)
+      const superseded = index < linkedTurns.length
+      collectOutcomes(version, versionGroups, evidence, versionConflicts, undone, outcomes, superseded, resolvedByRetry)
+      for (const [groupId, entry] of versionConflicts) {
+        if (!entry.kept_current && entry.decision_id
+            && !resolvedByRetry.has(conflictIdentity(version.request_id, groupId, entry.decision_id))) {
+          pendingConflicts.push({ turn: version, entry })
+        }
+      }
     }
   }
 
@@ -76,10 +93,13 @@ export function AssistantProposalResult({ turn, undone, document, keepCurrent, c
           <ApprovalAuditDetail key={version.request_id + ':' + index} entry={entry} />) ?? [])}
       </details>
     </div>}
-    {keepCurrent && <AssistantWriteConflicts turn={turn} document={document}
-      conflicts={[...conflicts.values()].filter(entry => !entry.kept_current && entry.decision_id)}
-      keepCurrent={keepCurrent} />}
+    {showResult && keepCurrent && <AssistantWriteConflicts document={document}
+      conflicts={pendingConflicts} keepCurrent={keepCurrent} retryConflict={retryConflict} />}
   </>
+}
+
+function conflictIdentity(sourceId: string, groupId: string, decisionId?: string | null) {
+  return JSON.stringify([sourceId, groupId, decisionId])
 }
 
 function writeConflicts(audit: CanvasAssistantApprovalAudit[]) {
@@ -95,7 +115,7 @@ function writeConflicts(audit: CanvasAssistantApprovalAudit[]) {
 
 function collectOutcomes(turn: CanvasAssistantExchange, groups: Pick<CanvasAssistantEditGroup, 'id' | 'state' | 'edits'>[],
   audits: CanvasAssistantApprovalAudit[], conflicts: Map<string, CanvasAssistantApprovalAudit>,
-  undone: string[], outcomes: Map<string, Set<string>>, hideSuperseded: boolean) {
+  undone: string[], outcomes: Map<string, Set<string>>, hideSuperseded: boolean, resolvedByRetry: Set<string>) {
   for (const group of groups) {
     const entry = audits.find(item => item.outcome !== 'manual_required'
       && (item.group_ids?.includes(group.id) || !turn.proposal?.groups?.length))
@@ -104,6 +124,8 @@ function collectOutcomes(turn: CanvasAssistantExchange, groups: Pick<CanvasAssis
     const outcome = group.state === 'applied' && undone.includes(turn.request_id + ':' + group.id)
       ? 'undone' : conflict?.kept_current ? 'kept_current' : entry?.outcome ?? fallback[group.state ?? 'pending']
     if (outcome === 'pending' || (hideSuperseded && outcome === 'superseded')) continue
+    if (outcome === 'conflict' && resolvedByRetry.has(conflictIdentity(turn.request_id, group.id, conflict?.decision_id))) continue
+    if (turn.conflict_retry && ['rejected', 'failed', 'blocked'].includes(outcome)) continue
     const cards = outcomes.get(outcome) ?? new Set<string>()
     for (const item of conflict?.conflicts?.length ? conflict.conflicts : group.edits) cards.add(item.card_id)
     outcomes.set(outcome, cards)
@@ -123,22 +145,23 @@ function ApprovalAuditDetail({ entry }: { entry: CanvasAssistantApprovalAudit })
 }
 
 
-function AssistantWriteConflicts({ turn, document, conflicts, keepCurrent }: {
-  turn: CanvasAssistantExchange
+function AssistantWriteConflicts({ document, conflicts, keepCurrent, retryConflict }: {
   document: CanvasDocument
-  conflicts: CanvasAssistantApprovalAudit[]
-  keepCurrent: (groupId: string, decisionId: string) => Promise<boolean>
+  conflicts: WriteConflict[]
+  keepCurrent: KeepCurrent
+  retryConflict?: Retry
 }) {
   const uiText = useUiText()
   const [busy, setBusy] = useState(false)
+  const [feedback, setFeedback] = useState<{ key: string; text: string }>()
   const [error, setError] = useState(false)
   if (!conflicts.length) return null
 
-  async function keep(groupId: string, decisionId: string) {
+  async function handle(operation: () => Promise<boolean | void>) {
     setBusy(true)
     setError(false)
     try {
-      setError(!await keepCurrent(groupId, decisionId))
+      setError(await operation() === false)
     } catch {
       setError(true)
     } finally {
@@ -148,13 +171,14 @@ function AssistantWriteConflicts({ turn, document, conflicts, keepCurrent }: {
 
   return <WorkbenchChatDecision title={uiText('处理写入冲突')} meta={uiText('{{count}} 组待处理', { count: conflicts.length })}>
     <div className="canvas-assistant-conflicts">
-      {conflicts.map(entry => {
+      {conflicts.map(({ turn, entry }) => {
         const [groupId] = entry.group_ids ?? []
         if (!groupId || !entry.decision_id) return null
         const decisionId = entry.decision_id
         const group = turn.proposal?.groups?.find(item => item.id === groupId)
         const multipleEdits = (group?.edits.length ?? 0) > 1
-        return <section key={groupId}>
+        const key = conflictIdentity(turn.request_id, groupId, decisionId)
+        return <section key={key}>
           <strong>{group?.title}</strong>
           {entry.conflicts?.map((conflict, index) => {
             const edit = group?.edits.find(item => item.card_id === conflict.card_id
@@ -171,9 +195,32 @@ function AssistantWriteConflicts({ turn, document, conflicts, keepCurrent }: {
             </dl>
           })}
           {multipleEdits && <p>{uiText('保留当前值将结束整个改动组的处理。')}</p>}
-          <WorkbenchButton variant="quiet" disabled={busy} onClick={() => void keep(groupId, decisionId)}>
+          <WorkbenchButton variant="quiet" disabled={busy} onClick={() => void handle(() => keepCurrent(turn.request_id, groupId, decisionId))}>
             {uiText('保留当前值')}
           </WorkbenchButton>
+          <WorkbenchButton variant="secondary" disabled={busy || !retryConflict}
+            onClick={() => retryConflict && void handle(() => retryConflict(turn.request_id, groupId, decisionId))}>
+            {uiText('仍采用建议值')}
+          </WorkbenchButton>
+          {entry.conflicts?.filter((item, index, values) =>
+            values.findIndex(other => other.card_id === item.card_id) === index).map(item => {
+            const field = key + ':' + item.card_id
+            if (!group?.edits.some(edit => edit.card_id === item.card_id)) return null
+            return <div key={field}>
+              {feedback?.key === field ? <form onSubmit={event => {
+                event.preventDefault()
+                if (!retryConflict || !feedback.text.trim()) return
+                void handle(() => retryConflict(turn.request_id, groupId, decisionId, item.card_id, feedback.text.trim()))
+              }}>
+                <textarea aria-label={uiText('修订意见')} value={feedback.text}
+                  onChange={event => setFeedback({ key: field, text: event.target.value })} />
+                <WorkbenchButton htmlType="submit" variant="secondary" disabled={busy || !retryConflict || !feedback.text.trim()}>
+                  {uiText('提交修订意见')}
+                </WorkbenchButton>
+              </form> : <WorkbenchButton variant="quiet" disabled={busy || !retryConflict}
+                onClick={() => setFeedback({ key: field, text: '' })}>{uiText('输入修订意见')}</WorkbenchButton>}
+            </div>
+          })}
         </section>
       })}
       {error && <p role="alert">{uiText('未能处理写入冲突，请重试。')}</p>}

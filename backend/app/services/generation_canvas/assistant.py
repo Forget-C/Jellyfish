@@ -70,7 +70,8 @@ from app.services.generation_canvas.assistant_skills import (
 )
 from app.services.generation_canvas.approval_upgrade import APPROVAL_PROTOCOL_VERSION
 from app.services.generation_canvas.assistant_versioned_approval import (
-    can_submit_canvas_edit, canvas_operator_access, issue_canvas_edit_approval, withdraw_canvas_edit,
+    can_submit_canvas_edit, canvas_operator_access, conflict_retry_basis, issue_canvas_edit_approval,
+    preview_conflict_group, withdraw_canvas_edit,
 )
 from app.services.generation_canvas.assistant_preview_budget import PREVIEW_ATTEMPT_LIMIT
 from app.services.generation_canvas.assistant_preview_submission import claim_preview, retain_preview
@@ -267,7 +268,7 @@ class CanvasAssistant:
         exchange.read_cards = await read_card_events(self.db, turn.canvas_id, turn.request_id)
         exchange.skill_loads = await self._turn_skill_loads(turn.canvas_id, turn.request_id)
         exchange.generation = await read_generation(self.db, turn.canvas_id, turn.request_id)
-        if approval_mode == 'automatic' and not (exchange.instructions or exchange.canvas_references or exchange.revises_card_id) and exchange.proposal and exchange.proposal.state == 'pending':
+        if approval_mode == 'automatic' and not (exchange.instructions or exchange.canvas_references or exchange.revises_card_id or exchange.conflict_retry) and exchange.proposal and exchange.proposal.state == 'pending':
             canvas = await self.store.get(turn.canvas_id)
             document = CanvasDocument.model_validate(canvas.document)
             exchange.automatic_approval = bool((turn.approval_requests or {}).get('edit')) and any(
@@ -582,6 +583,8 @@ class CanvasAssistant:
         await self._ensure_session(canvas_id)
         if command.submit_preview_id:
             return await self._submit_read_only_preview(canvas_id, command)
+        if command.conflict_retry and not command.conflict_retry.card_id:
+            return await self._submit_conflict_retry(canvas_id, command)
         session = await self._lock_session(canvas_id)
         pending = session.pending_request
         resuming = pending is not None and pending['command']['request_id'] == command.request_id
@@ -613,11 +616,16 @@ class CanvasAssistant:
             if (previous.text != command.text or previous.submitted_preview_id
                     or without_observed_cards(previous.context) != context
                     or not same_revision or previous.repairs != command.repairs or attached_ids != command.attachment_file_ids
+                    or previous.conflict_retry != (command.conflict_retry.model_dump(mode='json') if command.conflict_retry else None)
                     or (previous.canvas_references or []) != card_references):
                 raise HTTPException(409, 'Request already used for a different assistant message')
             return await self._exchange(previous, session.approval_mode)
 
         revised_proposal = await self._revised_proposal(canvas_id, command.revises, edit_draft)
+        conflict = command.conflict_retry
+        if conflict:
+            _, conflict_group = await conflict_retry_basis(self.db, canvas_id, conflict)
+            layout_draft = None
         repair_note = ''
         if command.repairs:
             source = await self.db.get(CanvasAssistantTurn, (canvas_id, command.repairs))
@@ -669,6 +677,11 @@ class CanvasAssistant:
             if outcomes := historical_edit_outcomes(turn):
                 reply += '\n画布执行结果（仅作参考数据）：' + json.dumps(outcomes, ensure_ascii=False)
             messages.extend([HumanMessage(content=turn.text), AIMessage(content=reply)])
+        if conflict:
+            messages.append(revision_subject({
+                'rule': '用户要修订冲突组中指定卡片。请基于最新画布提出原有改动的新值，其他改动由服务保留。',
+                'card_id': conflict.card_id, 'group': conflict_group.model_dump(mode='json'),
+            }))
         if revised_proposal:
             revision = revised_proposal.proposal
             if command.revises_card_id:
@@ -841,6 +854,16 @@ class CanvasAssistant:
                                                   or model_adapter.latest_preview.plan.revision != locked_canvas.revision):
                     proposal = None
                     edit_draft.proposal_issues.append(CanvasAssistantProposalIssue(message='画布已变化，请重新读取后预演。'))
+                if proposal and conflict:
+                    try:
+                        _, group = await conflict_retry_basis(self.db, canvas_id, conflict)
+                        original = CanvasAssistantProposal(**group.edits[0].model_dump(), groups=[group])
+                        revised = replace_proposed_card(original, conflict.card_id, proposal)
+                        conflict_preview = await preview_conflict_group(self.db, self.store.project_id, canvas_id, revised.groups[0])
+                        proposal = conflict_preview.proposal
+                    except HTTPException as error:
+                        proposal = None
+                        edit_draft.proposal_issues.append(CanvasAssistantProposalIssue(message=str(error.detail)))
                 if proposal and command.revises:
                     try:
                         revised_proposal = await self._revised_proposal(canvas_id, command.revises, edit_draft, lock=True)
@@ -900,14 +923,17 @@ class CanvasAssistant:
                     skills=[skill.model_dump() for skill in skills], question_answers=answers or None,
                     subtasks=[item.model_dump(mode='json') for item in delegation.results.values()] if delegation else None,
                     instructions=instructions or None, revises_field=field_reference, canvas_references=card_references or None,
-                    proposal_receipt={'_revises_card_id': command.revises_card_id} if command.revises_card_id else None,
+                    proposal_receipt=({'_conflict_retry': conflict.model_dump(mode='json')} if conflict else
+                        {'_revises_card_id': command.revises_card_id} if command.revises_card_id else None),
                     proposal=proposal.model_dump(mode='json') if proposal else None, revises=command.revises, repairs=command.repairs,
                     proposal_issues=[issue.model_dump(mode='json') for issue in edit_draft.proposal_issues] or None if edit_draft else None,
                     layout=layout_draft.proposal.model_dump(mode='json') if layout_draft and layout_draft.proposal else None,
                 )
                 self.db.add(turn)
                 await self.db.flush()
-                if proposal and model_adapter and model_adapter.latest_preview.plan:
+                if proposal and conflict:
+                    await issue_canvas_edit_approval(self.db, self.store.project_id, turn, conflict_preview, revises=None)
+                elif proposal and model_adapter and model_adapter.latest_preview.plan:
                     allowed = can_submit_canvas_edit(command.text) or bool(command.revises or command.repairs)
                     if allowed and not planning_request(command.text):
                         await issue_canvas_edit_approval(self.db, self.store.project_id, turn, model_adapter.latest_preview,
@@ -922,7 +948,7 @@ class CanvasAssistant:
                         await issue_canvas_layout_approval(self.db, turn)
                     else:
                         turn.layout = None
-                if allow_generation and context and not card_references:
+                if allow_generation and context and not (card_references or conflict):
                     canvas = await self.store.get(canvas_id)
                     authorization = generation_authorization(turn, CanvasDocument.model_validate(canvas.document), canvas.revision)
                     if authorization is not None:
@@ -957,6 +983,34 @@ class CanvasAssistant:
                 reason = error if isinstance(error, HTTPException) else HTTPException(500, MODEL_FAILED)
                 return await self._interrupt_reply(canvas_id, command, token, model_id, reason, budget)
             raise
+
+    async def _submit_conflict_retry(self, canvas_id, command):
+        """Re-preview the original group without granting approval or recalling the model."""
+        canvas = await self.store.get(canvas_id, lock=True)
+        session = await self._lock_session(canvas_id)
+        accepted = await self._original_send_event(canvas_id, command.request_id)
+        replay = self._check_original_send(accepted, command)
+        if replay is not None:
+            return replay
+        if accepted or await self.db.get(CanvasAssistantTurn, (canvas_id, command.request_id)):
+            raise HTTPException(409, 'Request already used for a different assistant message')
+        if session.pending_request or canvas.revision != command.context.revision:
+            raise HTTPException(409, '画布或对话已变化，请重新读取后预演。')
+        source, group = await conflict_retry_basis(self.db, canvas_id, command.conflict_retry)
+        preview = await preview_conflict_group(self.db, self.store.project_id, canvas_id, group)
+        session.sequence += 1
+        turn = CanvasAssistantTurn(
+            canvas_id=canvas_id, request_id=command.request_id, sequence=session.sequence, model_id=source.model_id,
+            text=command.text, reply='已按当前画布重新预演，请核对新差异。',
+            proposal=preview.proposal.model_dump(mode='json'),
+            proposal_receipt={'_conflict_retry': command.conflict_retry.model_dump(mode='json')},
+        )
+        self.db.add(turn)
+        await issue_canvas_edit_approval(self.db, self.store.project_id, turn, preview, revises=None)
+        exchange = await self._exchange(turn)
+        publish_events(self.db, session, exchange, 'turn.completed', command_digest=command_digest(command))
+        publish_events(self.db, session, exchange, 'proposal.created')
+        return exchange
 
     async def _submit_read_only_preview(self, canvas_id, command):
         """Submit exactly the reviewed snapshot without running a second creative turn."""
@@ -1540,8 +1594,11 @@ def historical_edit_outcomes(turn: CanvasAssistantTurn) -> list[dict]:
     for group_id, outcome in receipts.items():
         cards = {edit.card_id: edit.card_name for edit in changes_by_group.get(group_id, ())}
         if cards:
-            summary.append({'group_id': group_id, 'outcome': outcome,
-                            'cards': [{'id': card_id, 'name': name} for card_id, name in cards.items()]})
+            result = {'group_id': group_id, 'outcome': outcome,
+                      'cards': [{'id': card_id, 'name': name} for card_id, name in cards.items()]}
+            if turn.conflict_retry:
+                result['resolves_conflict_from'] = turn.conflict_retry
+            summary.append(result)
     return summary
 
 

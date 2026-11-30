@@ -180,8 +180,9 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
     const rootByVersion = new Map<string, string>()
     const linkedTurns = new Map<string, CanvasAssistantExchange[]>()
     for (const turn of turns ?? []) {
-      if (!turn.proposal || !turn.revises || !turn.revises_card_id) continue
-      const root = rootByVersion.get(turn.revises) ?? turn.revises
+      const parent = turn.conflict_retry?.source_id ?? (turn.revises_card_id ? turn.revises : undefined)
+      if (!turn.proposal || !parent) continue
+      const root = rootByVersion.get(parent) ?? parent
       rootByVersion.set(turn.request_id, root)
       const chain = linkedTurns.get(root) ?? []
       chain.push(turn)
@@ -767,12 +768,17 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
           <AssistantProposalResult turn={turn} undone={assistantUndone} document={document}
             linkedTurns={revisionChains.linkedTurns.get(turn.request_id)}
             showResult={!revisionChains.rootByVersion.has(turn.request_id)}
-            keepCurrent={!localDraft ? async (groupId, decisionId) => {
-              const { data } = await chatClient.canvasDecide({ canvasId, projectId, sourceId: turn.request_id,
+            keepCurrent={!localDraft ? async (sourceId, groupId, decisionId) => {
+              const { data } = await chatClient.canvasDecide({ canvasId, projectId, sourceId,
                 requestBody: { action: 'keep_current', expected_revision: readDraft().revision,
                   group_ids: [groupId], decision_id: decisionId } })
               return !!data && await refresh()
-            } : undefined}>
+            } : undefined}
+            retryConflict={!localDraft && !lifecycle.busy && !approvalDisabled ? (sourceId, groupId, decisionId, cardId, feedback) => send({
+              request_id: crypto.randomUUID(), text: feedback || uiText('仍采用建议值'),
+              conflict_retry: { source_id: sourceId, group_id: groupId, decision_id: decisionId, card_id: cardId },
+              context: { ...readDraft(), scope: 'canvas' }, stream_reply: !!feedback,
+            }) : undefined}>
           {turn.proposal && <div className="canvas-assistant-edit-actions">
             <WorkbenchButton variant="quiet" aria-pressed={highlight?.sourceId === turn.request_id && !highlight.hidden}
               onClick={() => {

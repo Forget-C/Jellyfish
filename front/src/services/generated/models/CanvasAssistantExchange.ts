@@ -5,6 +5,7 @@
 import type { CanvasAssistantApprovalAudit } from './CanvasAssistantApprovalAudit';
 import type { CanvasAssistantAttachment } from './CanvasAssistantAttachment';
 import type { CanvasAssistantCardReference } from './CanvasAssistantCardReference';
+import type { CanvasAssistantConflictRetry } from './CanvasAssistantConflictRetry';
 import type { CanvasAssistantFieldRevision } from './CanvasAssistantFieldRevision';
 import type { CanvasAssistantGenerationRead } from './CanvasAssistantGenerationRead';
 import type { CanvasAssistantInstruction } from './CanvasAssistantInstruction';
@@ -42,6 +43,7 @@ export type CanvasAssistantExchange = {
     revises_field?: (CanvasAssistantFieldRevision | null);
     revises_card_id?: (string | null);
     repairs?: (string | null);
+    conflict_retry?: (CanvasAssistantConflictRetry | null);
     skills?: (Array<CanvasAssistantSkillUse> | null);
     skill_loads?: Array<CanvasAssistantSkillLoad>;
     subtasks?: (Array<CanvasAssistantSubtask> | null);

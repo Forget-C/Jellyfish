@@ -87,6 +87,16 @@ class CanvasAssistantCardReference(BaseModel):
 
 
 
+class CanvasAssistantConflictRetry(BaseModel):
+    """Select the exact earlier conflict and, for feedback, the card to revise."""
+
+    model_config = ConfigDict(extra='forbid')
+    source_id: str = Field(min_length=1, max_length=64)
+    group_id: str = Field(min_length=1, max_length=64)
+    decision_id: str = Field(min_length=1, max_length=64)
+    card_id: str | None = Field(default=None, min_length=1, max_length=200, exclude_if=lambda value: value is None)
+
+
 class CanvasAssistantMessage(BaseModel):
     """Send a turn with a stable request identity for retries."""
 
@@ -99,6 +109,7 @@ class CanvasAssistantMessage(BaseModel):
     revises_field: CanvasAssistantFieldRevision | None = None
     revises_card_id: str | None = Field(default=None, min_length=1, max_length=64, exclude_if=lambda value: value is None)
     repairs: str | None = Field(default=None, min_length=1, max_length=64, exclude_if=lambda value: value is None)
+    conflict_retry: CanvasAssistantConflictRetry | None = Field(default=None, exclude_if=lambda value: value is None)
     canvas_references: list[CanvasAssistantCardReference] = Field(default_factory=list, max_length=3)
     attachment_file_ids: list[Annotated[str, StringConstraints(min_length=1, max_length=64)]] = Field(
         default_factory=list, max_length=4,
@@ -113,6 +124,8 @@ class CanvasAssistantMessage(BaseModel):
             raise ValueError('A scoped revision must identify a source proposal')
         if self.revises_field is not None and self.revises_card_id:
             raise ValueError('Choose either a field or a card to revise')
+        if self.conflict_retry and (self.context is None or other_edit or self.submit_preview_id):
+            raise ValueError('A conflict retry requires a canvas context and its own approval scope')
         if len(set(self.attachment_file_ids)) != len(self.attachment_file_ids):
             raise ValueError('Assistant attachments must be distinct')
         return self
@@ -242,6 +255,7 @@ class CanvasAssistantExchange(BaseModel):
     revises_field: CanvasAssistantFieldRevision | None = None
     revises_card_id: str | None = Field(default=None, min_length=1, max_length=64, exclude_if=lambda value: value is None)
     repairs: str | None = Field(default=None, min_length=1, max_length=64, exclude_if=lambda value: value is None)
+    conflict_retry: CanvasAssistantConflictRetry | None = Field(default=None, exclude_if=lambda value: value is None)
     skills: list[CanvasAssistantSkillUse] | None = None
     skill_loads: list[CanvasAssistantSkillLoad] = Field(default_factory=list, exclude_if=lambda loads: not loads)
     subtasks: list[CanvasAssistantSubtask] | None = None
