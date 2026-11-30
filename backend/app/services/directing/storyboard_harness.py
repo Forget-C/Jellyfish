@@ -211,7 +211,7 @@ class StoryboardDecision:
         rejected = [entry['question']['suggestion'] for entry in self.state.get('answers', {}).values()
                     if entry['scope'] == scope and entry['answer']['action'] == 'reject']
         selected = StoryboardReviewReport(issues=[finding])
-        checkpoint, review = await self.repair(self.checkpoint, self.review, selected, approach, opinion, rejected)
+        checkpoint, review = await self.repair(self.checkpoint, self.review, selected, approach, opinion, rejected, scope)
         if checkpoint is not None:
             self.checkpoint, self.review = checkpoint, review
         return {'review': self.review.model_dump(mode='json'), 'repair': self.checkpoint.get('repair_details')}

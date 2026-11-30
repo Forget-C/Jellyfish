@@ -64,6 +64,16 @@ try {
   await context.addInitScript(() => {
     window.__ENV = { BACKEND_URL: window.location.origin }
     localStorage.setItem('jellyfish_language', 'zh-CN')
+    const request = window.fetch.bind(window)
+    let storyboardStream
+    window.fetch = (input, options) => {
+      const url = new URL(input instanceof Request ? input.url : input, location.href)
+      if (!/\/studio\/chat\/sessions\/storyboard\/[^/]+\/events$/.test(url.pathname)) return request(input, options)
+      storyboardStream = new AbortController()
+      const signals = [storyboardStream.signal, options?.signal].filter(Boolean)
+      return request(input, { ...options, signal: AbortSignal.any(signals) })
+    }
+    window.disconnectStoryboardStream = () => storyboardStream?.abort()
   })
   const page = await context.newPage()
   page.setDefaultTimeout(12000)
@@ -106,7 +116,6 @@ try {
   await page.screenshot({ path: join(output, 'interactive-storyboard-canvas.png'), animations: 'disabled' })
   assert.deepEqual(applications, [])
   await control({ storyboard_repair_on: 2, storyboard_repair_release: true, storyboard_recheck_release: true })
-  await page.setViewportSize({ width: 390, height: 844 })
   await page.goto(location)
   await page.getByRole('button', { name: '生成新分镜画布', exact: true }).click()
   await creation.getByRole('textbox', { name: '画布名称', exact: true }).fill('等待意见的分镜')
@@ -117,6 +126,35 @@ try {
   const questioned = (await questionResponse.json()).data
   const question = assistant.getByRole('region', { name: '待确认的分镜问题' })
   await question.getByText('前门的镜头使用固定机位吗？', { exact: true }).waitFor()
+  const chat = `${studio}/chat/sessions/storyboard/${questioned.task_id}`
+  const pending = (await data(chat + '/snapshot')).history.pending_question
+  const waitingCard = card('等待意见的分镜')
+  const waitingButton = waitingCard.getByRole('button', { name: '查看提取进度', exact: true })
+  const closeAssistant = async () => {
+    await assistant.getByRole('button', { name: '关闭助手', exact: true }).click()
+    await assistant.waitFor({ state: 'hidden' })
+  }
+  await closeAssistant()
+  await waitingCard.getByText('待你确认', { exact: true }).waitFor()
+  await waitingButton.click()
+  await question.getByText(pending.question, { exact: true }).waitFor()
+  await closeAssistant()
+  assert.equal(await waitingButton.evaluate(element => document.activeElement === element), true)
+  await page.reload()
+  await waitingCard.getByText('待你确认', { exact: true }).waitFor()
+  await page.getByRole('button', { name: '任务中心', exact: true }).click()
+  const center = page.getByRole('dialog', { name: '任务中心', exact: true })
+  const waitingTask = center.locator('.app-task-card').filter({ has: page.getByText('待你确认', { exact: true }) })
+  await waitingTask.getByText('待你确认', { exact: true }).waitFor()
+  await page.screenshot({ path: join(output, 'interactive-storyboard-waiting-task-center.png'), animations: 'disabled' })
+  await waitingTask.getByRole('button', { name: /查\s*看/ }).click()
+  await page.waitForURL(url => url.searchParams.get('storyboardTask') === questioned.task_id)
+  await question.getByText(pending.question, { exact: true }).waitFor()
+  await page.reload()
+  await question.getByText(pending.question, { exact: true }).waitFor()
+  await question.getByRole('button', { name: '同意', exact: true }).waitFor()
+  await page.screenshot({ path: join(output, 'interactive-storyboard-question-desktop.png'), animations: 'disabled' })
+  await page.setViewportSize({ width: 390, height: 844 })
   await question.getByText('镜头 1', { exact: true }).waitFor()
   await question.getByText('保持原地，固定机位切近', { exact: true }).waitFor()
   const [agree, reject, opinion] = ['同意', '拒绝', '输入其他意见'].map(name => question.getByRole('button', { name, exact: true }))
@@ -131,6 +169,11 @@ try {
   assert.equal(await opinion.evaluate(element => document.activeElement === element), true)
   await opinion.click()
   await notes.fill('保持原地，固定机位切近')
+  const answerRoute = `**/storyboard/${questioned.task_id}/turns/${questioned.task_id}/answer`
+  await page.route(answerRoute, route => route.abort(), { times: 1 })
+  await question.getByRole('button', { name: '确认', exact: true }).click()
+  await question.getByRole('alert').waitFor()
+  assert.equal(await notes.inputValue(), '保持原地，固定机位切近')
   const [answerResponse] = await Promise.all([
     page.waitForResponse(response => response.request().method() === 'POST' && response.url().endsWith('/answer')),
     question.getByRole('button', { name: '确认', exact: true }).click(),
@@ -138,10 +181,22 @@ try {
   assert.ok(answerResponse.url().includes('/storyboard/' + questioned.task_id + '/turns/' + questioned.task_id))
   assert.equal(answerResponse.request().postDataJSON().action, 'opinion')
   assert.equal(answerResponse.request().postDataJSON().opinion, '保持原地，固定机位切近')
+  assert.equal(answerResponse.request().postDataJSON().question_id, pending.id)
+  assert.equal(answerResponse.request().postDataJSON().draft_revision, pending.draft_revision)
   await question.waitFor({ state: 'hidden' })
   await assistant.getByText('「前门的镜头使用固定机位吗？」：其他意见。 保持原地，固定机位切近', { exact: true }).waitFor()
   await assistant.getByText('分镜已通过复查并写入画布。', { exact: true }).waitFor()
   await assistant.getByRole('button', { name: '进入画布', exact: true }).waitFor()
+  const committed = await data(chat + '/snapshot')
+  const replayConnection = page.waitForRequest(request => {
+    const url = new URL(request.url())
+    return url.pathname.endsWith('/storyboard/' + questioned.task_id + '/events') && Number(url.searchParams.get('after')) === committed.cursor
+  })
+  await page.evaluate(() => window.disconnectStoryboardStream())
+  await replayConnection
+  await assistant.getByText('正在重新连接分镜助手。', { exact: true }).waitFor({ state: 'hidden' })
+  assert.equal(await assistant.getByText('「前门的镜头使用固定机位吗？」：其他意见。 保持原地，固定机位切近', { exact: true }).count(), 1)
+  assert.equal(await assistant.getByText('分镜已通过复查并写入画布。', { exact: true }).count(), 1)
   assert.equal(await assistant.getByText('分镜正在生成，关闭助手后会继续。', { exact: true }).count(), 0)
   await page.screenshot({ path: join(output, 'interactive-storyboard-answer-mobile.png'), animations: 'disabled' })
   const applied = await data(`${studio}/generation-canvases/${questioned.canvas_id}?project_id=${project}`)

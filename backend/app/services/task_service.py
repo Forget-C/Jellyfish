@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.task import TERMINAL_TASK_STATUSES, TaskExecutionMode, TaskStatus
 from app.core.contracts.provider_media import RemoteCancellation
+from app.models.generation_canvas import GenerationCanvas
 from app.models.studio import FileItem
 from app.models.task import Task, TaskInput, TaskOutput
 from app.schemas.storyboard_interaction import StoryboardAnswer, StoryboardDialogueMessage
@@ -235,7 +236,7 @@ class TaskService:
         if row is not None and row.status == TaskStatus.running:
             await self._sync_target(row)
 
-    async def checkpoint_storyboard_review(self, task_id: str, draft: dict, *, stage: str) -> bool:
+    async def checkpoint_storyboard_review(self, task_id: str, draft: dict, *, stage: str, repair: dict | None = None) -> bool:
         """Persist the validated draft and repair progress before calling the model."""
         row = await self._lock(task_id)
         if (row is None or row.kind not in ('directing_storyboard', 'directing_storyboard_check')
@@ -243,6 +244,12 @@ class TaskService:
             return False
         row.result = deepcopy(draft)
         row.stage = stage
+        if repair:
+            state = row.storyboard_interaction or {}
+            scopes = (state.get('repair') or {}).get('attempted_scopes', [])
+            row.storyboard_interaction = {**state, 'repair': {
+                **repair, 'attempted_scopes': list(dict.fromkeys([*scopes, repair['scope']])),
+            }}
         await self.db.flush()
         return True
 
@@ -269,10 +276,10 @@ class TaskService:
             await self.finish(task_id, cancelled=True)
             return False
         row.stage = AWAITING_STORYBOARD_ANSWER
-        row.worker_instance_id = row.deadline_at = None
+        row.worker_instance_id = row.deadline_at = row.progress = None
         row.result = deepcopy(draft)
         self._storyboard_event(row, 'storyboard.question', question, pending=question,
-                               pending_scope=question_scope, pending_phase=phase, resume=None, used_seconds=used_seconds)
+                               pending_scope=question_scope, pending_phase=phase, resume=None, repair=None, used_seconds=used_seconds)
         await self.db.flush()
         return True
 
@@ -287,12 +294,17 @@ class TaskService:
         if previous := answers.get(command.question_id):
             if previous['answer'] == answer:
                 return previous['cursor']
-            raise HTTPException(409, '此问题已收到答复')
+            raise HTTPException(409, '此问题已收到答复，请刷新后重新核对')
         question = state.get('pending')
-        if (not current_scene or row.stage != AWAITING_STORYBOARD_ANSWER or row.cancel_requested_at
-                or question is None or (command.question_id, command.draft_revision) !=
-                (question['id'], question['draft_revision'])):
+        matches = question and (command.question_id, command.draft_revision) == (question['id'], question['draft_revision'])
+        if (not current_scene or not matches or row.cancel_requested_at
+                or (row.status, row.stage) != (TaskStatus.running, AWAITING_STORYBOARD_ANSWER)):
             raise HTTPException(409, '问题或草案版本已更新，请刷新后重试')
+        canvas_revision = await self.db.scalar(select(GenerationCanvas.revision).where(
+            GenerationCanvas.id == row.input_snapshot['canvas_id'], GenerationCanvas.project_id == row.project_id,
+            GenerationCanvas.sequence_id == row.target_id).with_for_update())
+        if canvas_revision != row.input_snapshot['interactive_initial_revision']:
+            raise HTTPException(409, '画布版本已更新，请刷新后重新核对')
         cursor = len(state.get('events', []))
         label = {'agree': '同意建议', 'reject': '拒绝建议', 'opinion': '其他意见'}[command.action]
         text = f"「{question['question']}」：{label}。"
@@ -415,11 +427,37 @@ class TaskService:
         for row in rows:
             if row.kind == AUTO_CHECK_DISPATCH and await self.requeue_automatic_dispatch(row.id):
                 continue
+            if row.kind == 'directing_storyboard' and await self.requeue_storyboard(row.id, worker_id=row.worker_instance_id, stopped=False):
+                continue
             if row.stage in (SUBMISSION_IN_FLIGHT, SUBMISSION_UNKNOWN) and await self.mark_provider_submission_unknown(row.id):
                 continue
             await self.finish(row.id, error_code="submission_interrupted" if row.execution_mode == "remote" else "execution_interrupted",
                               error="服务重启，任务已中断，请重新提交")
         return len(rows)
+
+    async def requeue_storyboard(self, task_id: str, *, worker_id: str | None, stopped: bool = True) -> bool:
+        """Return an interrupted interactive task with a committed draft to the same queue."""
+        row = await self._lock(task_id)
+        if row is None or (row.status, row.worker_instance_id) != (TaskStatus.running, worker_id) or row.cancel_requested_at:
+            return False
+        if (row.kind != 'directing_storyboard' or 'interactive_initial_revision' not in row.input_snapshot
+                or row.stage == AWAITING_STORYBOARD_ANSWER
+                or not (set(row.result or {}) & {'review_draft', 'storyboard_structure'})):
+            return False
+        now = utcnow()
+        # After a crash only the last committed update establishes active time.
+        elapsed = max(0, ((now if stopped else row.updated_at) - row.started_at).total_seconds()) if row.started_at else 0
+        state = row.storyboard_interaction or {}
+        row.storyboard_interaction = {**state, 'used_seconds': state.get('used_seconds', 0) + elapsed}
+        calls = {entry['payload']['id']: entry['payload'] for entry in state.get('events', []) if entry['type'].startswith('tool.')}
+        for call in calls.values():
+            if call['state'] == 'started':
+                self._storyboard_event(row, 'tool.failed', {**call, 'state': 'unconfirmed', 'active_since': None})
+        row.status, row.stage = TaskStatus.queued, 'queued'
+        row.worker_instance_id = row.started_at = None
+        row.deadline_at = now + timedelta(days=1)
+        await self.db.flush()
+        return True
 
     async def requeue_automatic_dispatch(self, task_id: str) -> bool:
         """Retry a DB-only dispatch whose report writes and terminal status commit together."""

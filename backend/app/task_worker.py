@@ -327,6 +327,8 @@ class TaskWorker:
                         current.execution_mode == "remote" and current.provider_task_id):
                     service = TaskService(db)
                     requeued = current.kind == AUTO_CHECK_DISPATCH and await service.requeue_automatic_dispatch(task_id)
+                    if current.kind == 'directing_storyboard':
+                        requeued = await service.requeue_storyboard(task_id, worker_id=self.worker_id)
                     if not requeued and not await service.mark_provider_submission_unknown(task_id):
                         await service.finish(task_id, error_code="execution_interrupted", error="执行进程已停止，请重新提交")
                     await db.commit()
@@ -464,6 +466,8 @@ class TaskWorker:
                      "directing_object_extract": "extracting_objects"}.get(task.kind)
             if task.input_snapshot.get('review_retry_from'):
                 stage = task.input_snapshot.get('review_retry_stage', 'reviewing_storyboard')
+            elif interactive and (task.result or {}).get('document'):
+                stage = 'rechecking_storyboard' if task.result.get('review_repair') else 'reviewing_storyboard'
             if stage:
                 await TaskService(db).report_progress(task.id, progress=None, stage=stage)
                 await db.commit()
@@ -525,11 +529,23 @@ class TaskWorker:
         repair = None
         if harness:
             await harness.load_design_guidance()
-        resume = (task.storyboard_interaction or {}).get('resume') if harness else None
         source_id = task.input_snapshot.get('review_retry_from')
-        if resume and resume['phase'] == 'review':
-            checkpoint = task.result
-            review = StoryboardReviewReport.model_validate(checkpoint['review'])
+        prior = task.result or {}
+        recovered_repair = (task.storyboard_interaction or {}).get('repair') or {}
+        guidance = recovered_repair.get('guidance')
+        interrupted_attempt = False
+        if harness and 'document' in prior:
+            checkpoint = dict(prior)
+            repair = checkpoint.get('review_repair')
+            if saved_review := checkpoint.pop('review', None):
+                review = StoryboardReviewReport.model_validate(saved_review)
+            elif (checkpoint.get('repair_details') or {}).get('status') == 'attempted':
+                review = StoryboardReviewReport.model_validate(checkpoint['review_repair']['report'])
+                interrupted_attempt = True
+            else:
+                checkpoint = await self._write_storyboard_prompts(task, llm, stopped, checkpoint, prior,
+                    repair_guidance=dict.fromkeys(recovered_repair.get('prompt_ids', []), guidance))
+                review = await self._review_storyboard_checkpoint(task, llm, stopped, checkpoint, guidance=guidance)
         else:
             if source_id:
                 async with self.sessions() as db:
@@ -566,8 +582,11 @@ class TaskWorker:
             checkpoint = await self._write_storyboard_prompts(task, llm, stopped, checkpoint, prior)
             review = (StoryboardReviewReport.model_validate(targeted['report']) if targeted and not repair
                       else await self._review_storyboard_checkpoint(task, llm, stopped, checkpoint))
-        if harness and review.state != 'passed' and not (targeted or task.input_snapshot.get('review_exact_plan')):
-            checkpoint, review = await self._decide_storyboard_issues(task, harness, stopped, checkpoint, review)
+        if interrupted_attempt:
+            checkpoint['decision_reason'] = '分镜修正已中断，已保留草案与最近一次审查结果。'
+        elif harness and review.state != 'passed' and not (targeted or task.input_snapshot.get('review_exact_plan')):
+            checkpoint, review = await self._decide_storyboard_issues(
+                task, harness, stopped, checkpoint, review, attempted=recovered_repair.get('attempted_scopes', ()))
             if checkpoint is None:
                 return
         else:
@@ -608,9 +627,13 @@ class TaskWorker:
     async def _prepare_interactive_draft(self, task, harness, stopped):
         """Reuse bounded association repair for a schema-readable retained draft."""
         args = task.input_snapshot['run_args']
-        resume = (task.storyboard_interaction or {}).get('resume')
-        if resume:
-            saved = task.result['storyboard_structure']
+        prior = task.result or {}
+        if 'review_draft' in prior:
+            generated = SceneStoryboard.model_validate(prior['review_draft'])
+            generated.attach_production(StoryboardOrganization.model_validate({'shots': prior['review_production']}))
+            return generated
+        if 'storyboard_structure' in prior:
+            saved = prior['storyboard_structure']
         else:
             try:
                 return await self._run_script(task, harness, args, stopped, execute=draft_storyboard)
@@ -625,7 +648,7 @@ class TaskWorker:
             raise failure
         repair = None
 
-        async def correct(draft, report, _selected, approach, opinion, rejected):
+        async def correct(draft, report, _selected, approach, opinion, rejected, _scope):
             nonlocal repair
             guidance = {'selected_option': {'instruction': approach}, 'correction_notes': opinion or '',
                         'rejected_approaches': rejected}
@@ -647,8 +670,11 @@ class TaskWorker:
         }]})
         decision, pending = await self._run_storyboard_decision(task, harness, stopped, {'review_draft': retained['draft']}, report, correct)
         if repair:
-            async with self.sessions.begin() as db:
-                await TaskService(db).checkpoint_storyboard_review(task.id, {'structure_history': saved}, stage='assembling_storyboard')
+            async with self.sessions() as db:
+                if not await self._save_storyboard_checkpoint(db, task, {
+                    'structure_history': saved, **self._storyboard_draft_data(repair),
+                }, 'assembling_storyboard'):
+                    return None
             return repair
         if pending:
             await self._pause_storyboard_decision(task, harness, {'storyboard_structure': saved}, pending, phase='structure')
@@ -657,19 +683,21 @@ class TaskWorker:
         failure.storyboard_structure = {**saved, 'decision_reason': decision.reason}
         raise failure
 
-    async def _decide_storyboard_issues(self, task, harness, stopped, checkpoint, review):
+    async def _decide_storyboard_issues(self, task, harness, stopped, checkpoint, review, *, attempted=()):
         """Bind the shared model tools to the current draft and the existing Worker validators."""
-        async def repair(draft, report, selected, approach, opinion, rejected):
+        async def repair(draft, report, selected, approach, opinion, rejected, scope):
             generated = SceneStoryboard.model_validate(draft['review_draft'])
             if draft['review_production']:
                 generated.attach_production(StoryboardOrganization.model_validate({'shots': draft['review_production']}))
             try:
                 return await self._repair_storyboard_checkpoint(task, harness, stopped, generated, draft, report, selected,
-                    guidance={'repair_approach': approach, 'creator_opinion': opinion, 'rejected_approaches': rejected})
+                    guidance={'repair_approach': approach, 'creator_opinion': opinion, 'rejected_approaches': rejected},
+                    scope=scope)
             finally:
                 stopped.clear()
 
-        decision, pending = await self._run_storyboard_decision(task, harness, stopped, checkpoint, review, repair)
+        decision, pending = await self._run_storyboard_decision(
+            task, harness, stopped, checkpoint, review, repair, attempted=attempted)
         checkpoint, review = decision.checkpoint, decision.review
         if pending:
             await self._pause_storyboard_decision(task, harness,
@@ -679,7 +707,7 @@ class TaskWorker:
             checkpoint['decision_reason'] = decision.reason
         return checkpoint, review
 
-    async def _run_storyboard_decision(self, task, harness, stopped, checkpoint, review, repair):
+    async def _run_storyboard_decision(self, task, harness, stopped, checkpoint, review, repair, *, attempted=()):
         """Publish shared call identities and timings for each uninterrupted segment."""
         resume = (task.storyboard_interaction or {}).get('resume')
         segment = resume['question']['id'] if resume else 'initial'
@@ -694,6 +722,7 @@ class TaskWorker:
 
         stopped.clear()
         decision = StoryboardDecision(harness, task, checkpoint, review, repair, observe)
+        decision.attempted.update(attempted)
         return decision, await decision.run()
 
     async def _pause_storyboard_decision(self, task, harness, draft, pending, *, phase='review'):
@@ -836,18 +865,22 @@ class TaskWorker:
             detail = getattr(error, 'detail', None)
             message = detail.get('message') if isinstance(detail, dict) else detail
             raise DirectingOutputError(message or '分镜结果无法建立有效画布') from error
-        production = [{'id': shot.id, 'segments': [row.model_dump(mode='json') for row in segments]}
-                      for shot in generated.shots if (segments := generated.production_segments(shot.id))]
         return {**candidate.model_dump(mode='json'), 'review_state': 'pending',
                 **({'effective_canvas': canvas_review_evidence(planned),
                     'reviewed_plan_fingerprint': canvas_review_fingerprint(planned)} if planned else {}),
-                'review_draft': generated.model_dump(mode='json'), 'review_production': production, 'review_repair': repair}
+                **TaskWorker._storyboard_draft_data(generated), 'review_repair': repair}
 
     @staticmethod
-    async def _save_storyboard_checkpoint(db, task, checkpoint, stage):
+    def _storyboard_draft_data(generated):
+        return {'review_draft': generated.model_dump(mode='json'),
+                'review_production': [{'id': shot.id, 'segments': [row.model_dump(mode='json') for row in segments]}
+                                      for shot in generated.shots if (segments := generated.production_segments(shot.id))]}
+
+    @staticmethod
+    async def _save_storyboard_checkpoint(db, task, checkpoint, stage, *, repair=None):
         """Commit the resume point before external I/O, with cancellation taking precedence."""
         service = TaskService(db)
-        ready = await service.checkpoint_storyboard_review(task.id, checkpoint, stage=stage)
+        ready = await service.checkpoint_storyboard_review(task.id, checkpoint, stage=stage, repair=repair)
         if not ready:
             await service.finish(task.id, cancelled=True)
         await db.commit()
@@ -890,9 +923,10 @@ class TaskWorker:
             snapshot['canvas_id'], task.target_id, lock=lock)
         return latest | set(snapshot.get('review_protected_designs', ()))
 
-    async def _repair_storyboard_checkpoint(self, task, llm, stopped, generated, checkpoint, review, selected, *, guidance=None):
+    async def _repair_storyboard_checkpoint(self, task, llm, stopped, generated, checkpoint, review, selected, *, guidance=None, scope=None):
         """Spend the single automatic attempt before sending it, then recheck the valid change."""
         prompt_ids = {unit for issue in selected.issues for unit in issue.prompt_unit_ids}
+        recovery = {'guidance': guidance, 'scope': scope, 'prompt_ids': sorted(prompt_ids)} if scope else None
         if prompt_ids and (task.input_snapshot['run_args']['mode'] != 'complete' or not any(issue.repair_targets for issue in selected.issues)):
             from copy import deepcopy
             prior = deepcopy(checkpoint)
@@ -911,6 +945,10 @@ class TaskWorker:
                     [shot for issue in selected.issues for shot in issue.shot_ids])}
             checkpoint['repair_details'] = {'status': 'applied', 'reason': '正在修正提示词，原设计保持不变。',
                 'before_review': review.model_dump(mode='json'), 'changes': []}
+            if recovery:
+                async with self.sessions() as db:
+                    if not await self._save_storyboard_checkpoint(db, task, checkpoint, 'repairing_storyboard', repair=recovery):
+                        raise DirectingOutputError('任务已取消')
             checkpoint = await self._write_storyboard_prompts(task, llm, stopped, checkpoint, prior,
                 repair_guidance=dict.fromkeys(prompt_ids, guidance or {}))
             return checkpoint, await self._review_storyboard_checkpoint(task, llm, stopped, checkpoint, guidance=guidance)
@@ -922,7 +960,8 @@ class TaskWorker:
             if not allowed:
                 if prompt_ids:
                     prompt_selection = selected.model_copy(update={'issues': [issue.model_copy(update={'repair_targets': []}) for issue in selected.issues if issue.prompt_unit_ids]})
-                    outcome = await self._repair_storyboard_checkpoint(task, llm, stopped, generated, checkpoint, review, prompt_selection, guidance=guidance)
+                    outcome = await self._repair_storyboard_checkpoint(task, llm, stopped, generated, checkpoint, review, prompt_selection,
+                        guidance=guidance, scope=scope)
                 else:
                     reason = '；'.join(dict.fromkeys(reasons)) or '审查未提供可安全修改的目标字段'
                     checkpoint['repair_details'] = {'status': 'unavailable', 'reason': reason,
@@ -933,7 +972,7 @@ class TaskWorker:
             checkpoint = {**checkpoint, 'review_repair': repair, 'repair_details': {
                 'status': 'attempted', 'reason': '已使用本次自动修正机会；中断后不重复修正。',
                 'before_review': review.model_dump(mode='json'), 'changes': []}}
-            if not await self._save_storyboard_checkpoint(db, task, checkpoint, 'repairing_storyboard'):
+            if not await self._save_storyboard_checkpoint(db, task, checkpoint, 'repairing_storyboard', repair=recovery):
                 return None, review
         inputs = {**self._storyboard_review_inputs(task, checkpoint), 'review': selected.model_dump(mode='json'),
                   'repair_targets': [field.target.model_dump(mode='json') for field in allowed.values()], **(guidance or {})}
@@ -961,10 +1000,10 @@ class TaskWorker:
             if history:
                 checkpoint['structure_history'] = history
             checkpoint['repair_details'] = details
+            checkpoint['prompt_repair'] = {**prior_prompts.get('prompt_repair', {}),
+                **{unit: selected.model_dump(mode='json') for unit in prompt_ids}}
             if not await self._save_storyboard_checkpoint(db, task, checkpoint, 'rechecking_storyboard'):
                 return None, review
-        checkpoint['prompt_repair'] = {**prior_prompts.get('prompt_repair', {}),
-            **{unit: selected.model_dump(mode='json') for unit in prompt_ids}}
         prior_prompts = {**prior_prompts, 'prompt_inputs': {key: value for key, value in prior_prompts.get('prompt_inputs', {}).items() if key not in prompt_ids}}
         checkpoint = await self._write_storyboard_prompts(task, llm, stopped, checkpoint, prior_prompts,
             repair_guidance=dict.fromkeys(prompt_ids, guidance or {}))

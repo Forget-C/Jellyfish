@@ -13,6 +13,7 @@ export type TaskUiItem = {
   source?: TaskSourceRead | null
   sourceResolved?: boolean
   status: TaskStatus
+  stage?: TaskListItemRead['stage']
   progress: number | null
   cancelRequested: boolean
   remoteCancellation?: TaskListItemRead['remote_cancellation']
@@ -71,6 +72,7 @@ export function mergeTaskUiItems(
         optimistic?.sourceLabel ??
         resolveTaskSourceLabel(server?.target_type, server?.target_id),
       status: server?.status ?? optimistic?.status ?? 'queued',
+      stage: server?.stage ?? optimistic?.stage,
       progress: server ? server.progress ?? null : optimistic?.progress ?? null,
       cancelRequested: !!(server?.cancel_requested ?? optimistic?.cancelRequested),
       remoteCancellation: server?.remote_cancellation ?? optimistic?.remoteCancellation,

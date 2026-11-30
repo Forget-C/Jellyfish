@@ -6,7 +6,9 @@ from app.core.contracts.task import TERMINAL_TASK_STATUSES, TaskStatus
 from app.models.task import Task
 from app.schemas.interaction import ChatToolCall, InteractionEvent
 from app.schemas.storyboard_interaction import StoryboardDialogueMessage, StoryboardHistory
+from app.services.chapters.explanations import explanation_basis, source_version
 from app.services.directing.scene_canvas import SceneCanvasService
+from app.services.directing.shooting_explanations import scene_shooting_notes
 from app.services.task_service import AWAITING_STORYBOARD_ANSWER, TaskService
 
 
@@ -29,9 +31,14 @@ async def answer_storyboard(db, session_id, turn_id, command):
     if turn_id != session_id:
         raise HTTPException(404, 'Chat turn not found')
     task = await storyboard_session(db, session_id)
-    scene, _ = await SceneCanvasService(db, task.project_id)._scene(  # pylint: disable=protected-access
+    scene, chapter = await SceneCanvasService(db, task.project_id)._scene(  # pylint: disable=protected-access
         task.input_snapshot['chapter_id'], task.target_id, lock=True)
-    return await TaskService(db).answer_storyboard_question(task.id, command, current_scene=scene.is_current)
+    args = task.input_snapshot['run_args']
+    current_scene = (scene.is_current and args['source_version'] == source_version(chapter.raw_text)
+                     and (args['source_start'], args['script_text']) == (scene.source_start, scene.source_text)
+                     and args['source_explanations'] == explanation_basis(chapter)['items']
+                     and args['shooting_notes'] == await scene_shooting_notes(db, scene))
+    return await TaskService(db).answer_storyboard_question(task.id, command, current_scene=current_scene)
 
 
 def storyboard_snapshot(task):

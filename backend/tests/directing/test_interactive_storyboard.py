@@ -124,15 +124,24 @@ async def test_interactive_storyboard_protects_first_save_with_legacy_agent_disa
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('action', ['agree', 'reject', 'opinion', 'blocked', 'auto', 'structure'])
+@pytest.mark.parametrize('action', ['agree', 'reject', 'opinion', 'blocked', 'auto', 'structure',
+                                    'restart_recheck', 'restart_recheck_crash', 'race', 'expired',
+                                    'changed_canvas', 'changed_source', 'changed_span'])
 async def test_interactive_storyboard_answers_resume_the_same_draft(tmp_path, monkeypatch, action):
     """A task accepts a decision through the shared transport and finishes on its original canvas."""
     def disabled(*_args, **_kwargs):
         raise AssertionError('The old storyboard extraction Agent is disabled')
 
     draft_requests = []
+    repair_requests = []
+    recheck_entered, release_recheck = asyncio.Event(), asyncio.Event()
+    scenario = action
+    restart = scenario in ('restart_recheck', 'restart_recheck_crash')
+    stale_question = scenario in ('expired', 'changed_canvas', 'changed_source', 'changed_span')
+    if restart or stale_question or scenario == 'race':
+        action = 'agree'
 
-    def provider(request):
+    async def provider(request):
         payload = json.loads(request.content)
         messages = payload['messages']
         inputs = json.loads(next(message['content'] for message in reversed(messages) if message['role'] == 'user'))
@@ -156,6 +165,7 @@ async def test_interactive_storyboard_answers_resume_the_same_draft(tmp_path, mo
                 call = ('ask_storyboard_question', {'issue': 0, 'question': '两人要坐下交谈吗？',
                     'suggestion': '两人面对面坐在桌旁。'})
         elif 'repair_targets' in inputs:
+            repair_requests.append(inputs['repair_approach'])
             assert inputs['repair_approach'] == corrected[action]
             assert inputs['rejected_approaches'] == ([corrected['agree']] if action == 'reject' else [])
             result = {'edits': [{'shot_id': 'conversation', 'field_id': 'narrative_role', 'text': corrected[action]}]}
@@ -163,6 +173,9 @@ async def test_interactive_storyboard_answers_resume_the_same_draft(tmp_path, mo
             result = {'segments': [{'kind': 'text', 'text': '固定机位，保留对话节奏。'}],
                       'designs': [{'card_id': item['card']['id'], 'placement': 'before'} for item in inputs['designs']]}
         elif 'storyboard_draft' in inputs:
+            if restart and 'recheck_shot_ids' in inputs and not recheck_entered.is_set():
+                recheck_entered.set()
+                await release_recheck.wait()
             shot = inputs['storyboard_draft']['shots'][0]
             passed = shot['object_ids'] == ['brothers'] if action == 'structure' else shot['narrative_role']['text'] in corrected.values()
             result = {'issues': [] if passed else [{
@@ -228,6 +241,14 @@ async def test_interactive_storyboard_answers_resume_the_same_draft(tmp_path, mo
                 question = snapshot['history']['pending_question']
                 assert question['question'] == '两人要坐下交谈吗？'
                 assert question['shot_ids'] == ['conversation']
+                assert not worker.jobs
+                if scenario == 'restart_recheck':
+                    worker.text_pool.shutdown(wait=False)
+                    restarted = TaskWorker(sessions, client=external)
+                    restarted.stopping.set()
+                    await restarted.run()
+                    assert data(await client.get(chat + '/snapshot')) == snapshot
+                    worker = TaskWorker(sessions, client=external)
                 answer = {'question_id': question['id'], 'draft_revision': question['draft_revision'],
                           'action': 'reject' if action == 'blocked' else action}
                 if action == 'opinion':
@@ -236,10 +257,71 @@ async def test_interactive_storyboard_answers_resume_the_same_draft(tmp_path, mo
                 assert (await client.post(answer_path, json={**answer, 'draft_revision': 'stale'})).status_code == 409
                 assert (await client.post(chat + '/turns/another-task/answer', json=answer)).status_code == 404
                 assert (await client.post(chat + '/turns', json={'text': 'arbitrary message'})).status_code == 405
-                receipt = data(await client.post(answer_path, json=answer))
+                if stale_question:
+                    if scenario == 'expired':
+                        data(await client.post(f'/api/v1/film/tasks/{task_id}/cancel', json={}))
+                    elif scenario == 'changed_canvas':
+                        original = data(await client.get(canvas_path))
+                        data(await client.put(canvas_path, json={'request_id': 'changed-while-waiting',
+                            'expected_revision': original['revision'], 'document': {**original['document'], 'name': '人工修改'}}))
+                    elif scenario == 'changed_source':
+                        data(await client.patch('/api/v1/studio/chapters/ch1', json={'raw_text': '改写场次原文。'}))
+                    else:
+                        data(await client.put(scenes, json={'expected_version': scene['version'], 'title': scene['title'],
+                            'position': scene['position'], 'source_version': source['source_version'], 'span': {'start': 0, 'end': 6}}))
+                    stale = await client.post(answer_path, json=answer)
+                    assert stale.status_code == 409
+                    assert '刷新' in stale.text
+                    await worker.tick()
+                    assert not worker.jobs and not repair_requests
+                    history = data(await client.get(chat + '/snapshot'))['history']
+                    assert all(message['role'] != 'user' for message in history['messages'])
+                    return
+                if scenario == 'race':
+                    alternate = {**answer, 'action': 'reject'}
+                    first, other = await asyncio.gather(
+                        client.post(answer_path, json=answer), client.post(answer_path, json=alternate))
+                    assert sorted([first.status_code, other.status_code]) == [202, 409]
+                    if other.is_success:
+                        first, answer, action = other, alternate, 'reject'
+                    retry = await client.post(answer_path, json=answer)
+                else:
+                    first, retry = await asyncio.gather(*(client.post(answer_path, json=answer) for _ in range(2)))
+                receipt = data(first)
+                assert data(retry) == receipt
                 assert receipt['turn_id'] == task_id
-                await worker.tick()
-                await asyncio.gather(*worker.jobs.values())
+                different = await client.post(answer_path, json={**answer, 'action': 'agree' if answer['action'] != 'agree' else 'reject', 'opinion': None})
+                assert different.status_code == 409
+                if restart:
+                    running = asyncio.create_task(worker.run())
+                    try:
+                        await asyncio.wait_for(recheck_entered.wait(), timeout=10)
+                        assert data(await client.get(tasks + '/' + task_id))['status'] == 'running'
+                        if scenario == 'restart_recheck_crash':
+                            # Recover the abandoned row before the blocked old executor can settle it.
+                            recovery = TaskWorker(sessions, client=external)
+                            recovery.stopping.set()
+                            await recovery.run()
+                            assert data(await client.get(tasks + '/' + task_id))['status'] == 'queued'
+                    finally:
+                        worker.stopping.set()
+                        await running
+                        release_recheck.set()
+                    worker = TaskWorker(sessions, client=external)
+                    running = asyncio.create_task(worker.run())
+                    try:
+                        for _ in range(100):
+                            if data(await client.get(tasks + '/' + task_id))['status'] in ('succeeded', 'failed'):
+                                break
+                            await asyncio.sleep(0.05)
+                    finally:
+                        worker.stopping.set()
+                        await running
+                    assert data(await client.post(answer_path, json=answer)) == receipt
+                    assert len(repair_requests) == 1
+                else:
+                    await worker.tick()
+                    await asyncio.gather(*worker.jobs.values())
         finally:
             worker.text_pool.shutdown(wait=False)
         assert draft_requests == ['兄弟在店中交谈']
@@ -251,6 +333,9 @@ async def test_interactive_storyboard_answers_resume_the_same_draft(tmp_path, mo
         event_stream = await client.get(chat + '/events?follow=false')
         assert event_stream.is_success and 'event: storyboard.message' in event_stream.text
         assert 'event: tool.started' in event_stream.text
+        if restart:
+            replay = await client.get(chat + f'/events?follow=false&after={receipt["cursor"]}')
+            assert replay.is_success and replay.text.count('event: storyboard.message') == 2
         generic = data(await client.get(f'/api/v1/film/tasks/{task_id}/result'))
         assert 'storyboard_interaction' not in generic and 'resume' not in generic['result']
 
