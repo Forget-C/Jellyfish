@@ -16,12 +16,14 @@ const outcomeLabels = {
 } as const
 
 /** Keep the result anchored to the original proposal while decisions and receipts arrive. */
-export function AssistantProposalResult({ turn, undone, document, keepCurrent, retryConflict, openApproval, children, linkedTurns = [], showResult = true, versionDetails }: {
+export function AssistantProposalResult({ turn, undone, document, cardTitles, keepCurrent, retryConflict, retryBlockedReason, openApproval, children, linkedTurns = [], showResult = true, versionDetails }: {
   turn: CanvasAssistantExchange
   undone: string[]
   document: CanvasDocument
+  cardTitles: Readonly<Record<string, string>>
   keepCurrent?: KeepCurrent
   retryConflict?: Retry
+  retryBlockedReason?: string
   openApproval: (requestId: string) => void
   children: ReactNode
   linkedTurns?: CanvasAssistantExchange[]
@@ -72,14 +74,15 @@ export function AssistantProposalResult({ turn, undone, document, keepCurrent, r
 
         const sourceId = version.request_id
         const decisionId = entry.decision_id
-        const retry = retries.get(conflictIdentity(sourceId, group.id, decisionId))
+        const identity = conflictIdentity(sourceId, group.id, decisionId)
+        const retry = retries.get(identity)
         const needsApproval = retry?.proposal?.groups?.some(item => groupIsPending(item, retry.approval_audit))
         const retryAudit = retry?.approval_audit ?? []
         const writing = retryAudit[retryAudit.length - 1]?.outcome === 'approved'
         if (retry && !needsApproval && !writing) continue
         pendingConflicts.push({
-          sourceId, decisionId, groupId: group.id, fields: entry.conflicts, group,
-          titles: version.context?.display_titles,
+          identity, sourceId, decisionId, groupId: group.id, fields: entry.conflicts, group,
+          context: version.context,
           waiting: retry ? { requestId: retry.request_id, writing } : undefined,
         })
       }
@@ -120,10 +123,10 @@ export function AssistantProposalResult({ turn, undone, document, keepCurrent, r
 
       </details>
     </div>}
-    {showResult && keepCurrent && <AssistantWriteConflicts document={document}
+    {showResult && keepCurrent && <AssistantWriteConflicts document={document} cardTitles={cardTitles}
       storageKey={'jellyfish:assistant-conflict-review:' + document.id + ':' + turn.request_id}
       conflicts={pendingConflicts} cardOrder={[...cardOrder].filter(id => conflictCardIds.has(id))}
-      keepCurrent={keepCurrent} retryConflict={retryConflict}
+      keepCurrent={keepCurrent} retryConflict={retryConflict} retryBlockedReason={retryBlockedReason}
       openApproval={openApproval} focusResult={focusResult} />}
   </>
 }

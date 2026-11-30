@@ -11,6 +11,8 @@
   "待重新批准": "Awaiting reapproval",
   "正在写入": "Applying changes",
   "查看新差异": "Review the new changes",
+  "请先回答当前问题，再重新预演。": "Answer the current question before requesting a new preview.",
+  "助手正在处理当前请求，请稍候。": "The assistant is processing the current request.",
   "输入修订意见": "Request a revision",
   "修订意见": "Revision feedback",
   "处理结果预览": "Processing result preview",

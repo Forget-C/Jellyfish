@@ -498,7 +498,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
       setExternalReferences({})
       setExternalGroups({})
     }
-    historyPosition.current.follow = true
+    historyPosition.current = { top: history.current?.scrollTop ?? 0, follow: !requestBody.conflict_retry }
     sendingNow.current = true
     setSending(true)
     setSendError(undefined)
@@ -668,9 +668,11 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
   }
   const openConflictApproval = (requestId: string) => {
     const article = history.current?.querySelector<HTMLElement>('article[data-assistant-turn="' + CSS.escape(requestId) + '"]')
-    article?.querySelector<HTMLDetailsElement>('.canvas-assistant-approval-details')?.setAttribute('open', '')
-    article?.scrollIntoView({ block: 'nearest' })
-    article?.focus({ preventScroll: true })
+    const details = article?.querySelector<HTMLDetailsElement>('.canvas-assistant-approval-details')
+    if (details) details.open = true
+    const entry = details?.querySelector('summary') ?? article
+    entry?.scrollIntoView({ block: 'nearest' })
+    entry?.focus({ preventScroll: true })
   }
   const proposalActions = (turn: CanvasAssistantExchange) => turn.proposal && <div className="canvas-assistant-edit-actions">
     <WorkbenchButton variant="quiet" aria-pressed={highlight?.sourceId === turn.request_id && !highlight.hidden}
@@ -718,7 +720,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
           action={<WorkbenchButton onClick={() => { void refresh() }}>{uiText("重试")}</WorkbenchButton>} />}
         {stopError && <Alert type="error" message={uiText("暂时无法停止助手")} />}
         {!turns && !historyError && <Spin aria-label={uiText("正在读取助手对话")} />}
-        {displayedTurns?.map(turn => <article className="canvas-assistant-turn" data-assistant-turn={turn.request_id} key={turn.request_id} tabIndex={-1}>
+        {displayedTurns?.map(turn => <article className="canvas-assistant-turn" data-assistant-turn={turn.request_id} key={turn.request_id}>
           <WorkbenchConversation items={[
             {
               key: 'user', role: 'user', placement: 'end', variant: 'borderless',
@@ -816,7 +818,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
                 {uiText('送审')}
               </WorkbenchButton>}
           </> : null}
-          <AssistantProposalResult turn={turn} undone={assistantUndone} document={document}
+          <AssistantProposalResult turn={turn} undone={assistantUndone} document={document} cardTitles={cardTitles}
             openApproval={openConflictApproval}
             linkedTurns={revisionChains.linkedTurns.get(turn.request_id)}
             versionDetails={version => <>
@@ -827,6 +829,9 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
                 selected={[]} editDisabled readOnly historical /> : null}
             </>}
             showResult={!revisionChains.rootByVersion.has(turn.request_id)}
+            retryBlockedReason={pendingQuestion ? uiText('请先回答当前问题，再重新预演。')
+              : lifecycle.busy ? uiText('助手正在处理当前请求，请稍候。')
+                : approvalDisabled ? uiText('请完成当前编辑并取得画布编辑权后再确认。') : undefined}
             keepCurrent={!localDraft ? async (sourceId, groupId, decisionId) => {
               const { data } = await chatClient.canvasDecide({ canvasId, projectId, sourceId,
                 requestBody: { action: 'keep_current', expected_revision: readDraft().revision,
