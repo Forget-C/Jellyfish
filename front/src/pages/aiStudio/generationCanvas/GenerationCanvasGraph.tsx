@@ -275,7 +275,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
   const modelSettings = useRef<Promise<ModelSettingsRead | undefined>>()
   const preparingModelCard = useRef<string>()
   const [preparingModel, setPreparingModel] = useState<string>()
-  const { details: modelDetails, read: readModelOption } = useCanvasModelDetails(document.id)
+  const { details: modelDetails, read: readModelOption } = useCanvasModelDetails()
   const pendingModelAssignments = useRef(new Map<string, symbol>())
   const modelIssue = (card: GenerationCard, modelId: string) => {
     const detail = modelDetails.get(modelId)

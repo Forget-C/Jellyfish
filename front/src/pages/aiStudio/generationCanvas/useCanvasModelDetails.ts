@@ -1,14 +1,14 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { StudioGenerationCanvasesService as Canvases, type CanvasModelOptionDetail } from '../../../services/generated'
 
 type Detail = { option?: CanvasModelOptionDetail; failed?: true }
 
 /** Load selected model capabilities independently of the model popup and canvas persistence. */
-export function useCanvasModelDetails(canvasId: string) {
-  const scope = useMemo(() => ({
+export function useCanvasModelDetails() {
+  const [scope] = useState(() => ({
     pending: new Map<string, ReturnType<typeof Canvases.canvasModelOption>>(),
     details: new Map<string, Detail>(),
-  }), [canvasId])
+  }))
   const [, render] = useState(0)
   useEffect(() => () => {
     for (const pending of scope.pending.values()) pending.cancel()
