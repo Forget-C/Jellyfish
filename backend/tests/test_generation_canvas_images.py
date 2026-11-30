@@ -177,6 +177,42 @@ async def test_actual_image_subset_uses_identity_order_and_never_replaces_litera
 
 
 @pytest.mark.asyncio
+async def test_pending_processor_outputs_reserve_image_reference_capacity(runtime):
+    await image_card(runtime, 1)
+    async with runtime.sessions.begin() as db:
+        (await db.get(Model, runtime.model_id)).capability_profile = {
+            'image_modes': {'edit': {'supported': True, 'max_reference_images': 1}},
+        }
+    card = runtime.document['cards'][0]
+    sources = ('pending-first', 'pending-last')
+    runtime.document['cards'].extend([
+        {'id': sources[0], 'type': 'processor.first_frame'},
+        {'id': sources[1], 'type': 'processor.last_frame'},
+    ])
+    runtime.document['edges'] = [
+        {'id': name, 'source_card': name, 'source_port': 'image', 'target_card': card['id'], 'target_port': 'image'}
+        for name in sources
+    ]
+    runtime.document['input_order'] = {card['id']: {'image': list(sources)}}
+    both_bindings = [
+        {'id': name, 'input_port': 'image',
+         'source': {'canvas_id': runtime.canvas_id, 'card_id': name, 'port_id': 'image', 'position': 0}}
+        for name in sources
+    ]
+    card['input_bindings'] = both_bindings[:1]
+    accepted = await runtime.client.put(runtime.url, json={
+        'request_id': 'first-pending-image', 'expected_revision': 2, 'document': runtime.document,
+    })
+    assert accepted.status_code == 200, accepted.text
+    card['input_bindings'] = both_bindings
+    rejected = await runtime.client.put(runtime.url, json={
+        'request_id': 'two-pending-images', 'expected_revision': 3, 'document': runtime.document,
+    })
+    assert rejected.status_code == 422, rejected.text
+    assert rejected.json()['detail']['code'] == 'REFERENCE_COUNT_EXCEEDED'
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize('runtime', ['app-handler'], indirect=True)
 async def test_image_edit_checks_new_adoption_and_sends_mode_size(runtime, image_storage):
     from app.models.studio_prompts_files_timeline import FileItem

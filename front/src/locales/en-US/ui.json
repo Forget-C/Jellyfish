@@ -4465,6 +4465,7 @@
   "请先完成当前修订或审批操作。": "Finish the current revision or approval first.",
   "首尾帧各至多一项": "Each first or last frame slot accepts one reference",
   "当前模型不支持主体与帧参考组合": "The current model cannot combine subject and frame references",
+  "当前模型使用尾帧时需要先采用首帧": "This model requires a first frame when using a last frame.",
   "当前模型不支持已采用素材对应的视频模式": "The current model does not support the adopted video reference mode",
   "主体参考数量超出模型限制": "Subject references exceed the model limit",
   "实际提交参考素材数量超出当前模式范围": "The number of references exceeds the current video mode limit",

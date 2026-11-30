@@ -47,7 +47,9 @@ export function cleanConnectionDocument(original: CanvasDocument, rules: Pick<Re
       for (const binding of eligible) {
         if (conflicts.has(binding.input_port)) continue
         const frame = 'frame_targets' in card && card.frame_targets?.find(target => target.binding_id === binding.id)
-        const key = JSON.stringify([binding.input_port, sourceKey(binding.source), binding.subject_name || '', frame ? frame.state_id : null])
+        // Repeated, separately adopted key frames are ordered inputs, including after reload.
+        const keyframeId = card.type === 'model.video' && binding.input_port === 'key_frame' ? binding.id : null
+        const key = JSON.stringify([binding.input_port, sourceKey(binding.source), binding.subject_name || '', frame ? frame.state_id : null, keyframeId])
         const canonical = kept.get(key)
         if (!canonical) kept.set(key, binding)
         else {

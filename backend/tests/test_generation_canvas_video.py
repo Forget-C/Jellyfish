@@ -96,7 +96,7 @@ from tests.test_generation_canvas_runs import runtime  # noqa: F401
 from tests.test_generation_canvas_images import image_storage  # noqa: F401
 
 
-async def setup_video(runtime, provider='volcengine', segments=None, can_run=True, named=False):
+async def setup_video(runtime, provider='volcengine', segments=None, can_run=True, named=False, *, select_after_save=False):
     from app.api.v1.routes.studio.files import router
     runtime.app.include_router(router, prefix='/files')
     files = []
@@ -129,8 +129,14 @@ async def setup_video(runtime, provider='volcengine', segments=None, can_run=Tru
         doc['cards'][0] = {'id': 'a', 'type': 'reference.character', 'name': '小雪正面', 'object_id': 'alice', 'image_binding': {'file_id': files[0]}}
         doc['cards'][1] = {'id': 'b', 'type': 'reference.character', 'name': '小雪侧面', 'object_id': 'alice', 'angle': '侧面', 'image_binding': {'file_id': files[1]}}
     reference_image_sources(doc)
+    if select_after_save:
+        doc['cards'][-1]['model_id'] = None
     response = await runtime.client.put(runtime.url, json={'request_id': 'video', 'expected_revision': 1, 'document': bind_document_prompts(doc)})
     assert response.status_code == 200, response.text
+    if select_after_save:
+        doc['cards'][-1]['model_id'] = runtime.model_id
+        selected = await runtime.client.put(runtime.url, json={'request_id': 'select-video', 'expected_revision': 2, 'document': doc})
+        assert selected.status_code == 200, selected.text
     preview = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'v'})).json()['data']
     assert preview['can_run'] is can_run, preview
     if not can_run:
@@ -270,7 +276,8 @@ def test_expanded_source_text_never_creates_subjects_or_media_mapping():
     ([instruction('首帧参考', ['a']), instruction('主体参考', ['b'], '张三')], 'vidu', 'UNSUPPORTED_REFERENCE_COMBINATION', '主体参考'),
 ])
 async def test_invalid_video_instructions_save_but_precheck_blocks_with_stable_target(runtime, image_storage, segments, provider, code, target):
-    preview = await setup_video(runtime, provider, segments, can_run=False)
+    preview = await setup_video(runtime, provider, segments, can_run=False,
+                                select_after_save=code == 'UNSUPPORTED_REFERENCE_COMBINATION')
     issue = next(item for item in preview['diagnostics'] if item['code'] == code)
     assert issue['target']['card_id'] == 'v' and issue['target']['segment_id'] == target
     assert issue['blocks'] == ['run'] and not preview['preview_token']
@@ -479,6 +486,67 @@ async def test_existing_video_candidate_cannot_add_actual_media_outside_current_
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('change', ['new-card', 'model-switch', 'reuse-id', 'partial-instruction'])
+async def test_new_adoption_checks_the_whole_video_combination(runtime, image_storage, change):
+    await setup_video(runtime, 'vidu', [instruction('主体参考', ['a', 'b'], '演员')])
+    doc = (await runtime.client.get(runtime.url)).json()['data']['document']
+    video = doc['cards'][-1]
+    video['prompt'] = {'segments': [{'id': 'body', 'kind': 'text', 'text': '继续动作'}]}
+    if change == 'new-card':
+        from copy import deepcopy
+        video = deepcopy(video)
+        video['id'] = 'new-video'
+        doc['cards'].append(video)
+        new_edges = [{**edge, 'id': 'new-' + edge['id'], 'target_card': video['id']} for edge in doc['edges']]
+        doc['edges'].extend(new_edges)
+        doc['input_order'][video['id']] = {
+            port: ['new-' + edge_id for edge_id in edge_ids] for port, edge_ids in doc['input_order']['v'].items()
+        }
+    elif change == 'model-switch':
+        async with runtime.sessions.begin() as db:
+            db.add(Model(id='alternate-video', name='viduq2-pro-alternate', category='video', provider_id=runtime.provider_id))
+        video['model_id'] = 'alternate-video'
+    elif change == 'partial-instruction':
+        video['prompt']['segments'].append(instruction('尾帧参考', []))
+    binding = video['input_bindings'][1]
+    binding.update(input_port='first_frame', subject_name=None)
+    if change != 'reuse-id':
+        binding['id'] = 'new-first-frame'
+
+    response = await runtime.client.put(runtime.url, json={'request_id': change, 'expected_revision': 2, 'document': doc})
+    assert response.status_code == 422, response.text
+    assert response.json()['detail']['code'] == 'UNSUPPORTED_REFERENCE_COMBINATION'
+    persisted = (await runtime.client.get(runtime.url)).json()['data']['document']
+    assert [binding['input_port'] for binding in persisted['cards'][-1]['input_bindings']] == ['subject_image', 'subject_image']
+
+
+@pytest.mark.asyncio
+async def test_vidu_tail_candidate_requires_a_first_frame_when_adopted(runtime, image_storage):
+    await setup_video(runtime, 'vidu', [instruction('首帧参考', ['a'])])
+    doc = (await runtime.client.get(runtime.url)).json()['data']['document']
+    video = doc['cards'][-1]
+    first, = video['input_bindings']
+    last = {'id': 'tail', 'input_port': 'last_frame',
+            'source': {**first['source'], 'card_id': 'b'}}
+    video['prompt'] = {'segments': [{'id': 'body', 'kind': 'text', 'text': '继续动作'}]}
+    video['input_bindings'] = [last]
+    rejected = await runtime.client.put(runtime.url, json={'request_id': 'tail-only', 'expected_revision': 2, 'document': doc})
+    assert rejected.status_code == 422, rejected.text
+    assert rejected.json()['detail']['code'] == 'FIRST_FRAME_REQUIRED'
+
+    video['input_bindings'] = [first, last]
+    saved = await runtime.client.put(runtime.url, json={'request_id': 'first-and-tail', 'expected_revision': 2, 'document': doc})
+    assert saved.status_code == 200, saved.text
+    video['input_bindings'] = [last]
+    saved = await runtime.client.put(runtime.url, json={'request_id': 'remove-first', 'expected_revision': 3, 'document': doc})
+    assert saved.status_code == 200, saved.text
+    preview = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'v'})).json()['data']
+    assert not preview['can_run']
+    issue = next(issue for issue in preview['diagnostics'] if issue['code'] == 'FIRST_FRAME_REQUIRED')
+    assert issue['target']['path'] == ['input_bindings', 'tail']
+
+
+@pytest.mark.asyncio
 async def test_saved_video_bindings_alone_are_actual_ordered_frame_inputs(runtime, image_storage):
     initial, _ = await setup_video(runtime)
     doc = (await runtime.client.get(runtime.url)).json()['data']['document']
@@ -551,8 +619,12 @@ async def test_duplicate_frame_bindings_and_subject_limits_locate_bindings(runti
     video['input_bindings'] = [{'id': 'first', 'source': image, 'input_port': 'first_frame'},
         {'id': 'duplicate', 'source': image, 'input_port': 'first_frame'},
         {'id': 'subject', 'source': image, 'input_port': 'subject_image', 'subject_name': '演员'}]
+    video['model_id'] = None
     saved = await runtime.client.put(runtime.url, json={'request_id': 'duplicate-bindings', 'expected_revision': 2, 'document': doc})
     assert saved.status_code == 200, saved.text
+    video['model_id'] = runtime.model_id
+    selected = await runtime.client.put(runtime.url, json={'request_id': 'select-video', 'expected_revision': 3, 'document': doc})
+    assert selected.status_code == 200, selected.text
     preview = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'v'})).json()['data']
     assert not preview['can_run']
     assert preview['diagnostics'] == [

@@ -4,15 +4,36 @@ import { sourceKey } from './promptRules'
 type VideoReferenceUse = Pick<InputBinding, 'source' | 'input_port' | 'subject_name'>
 export type CanvasVideoMode = 'text_to_video' | 'first_frame' | 'first_last_frames' | 'key_frames' | 'subject_reference'
 
-/** Only actual, compatible media affects output controls. Adopted placeholders still count towards a proposed combination. */
+/** Match default Unicode case folding used for subject names in the compiler. */
+export function videoSubjectKey(name = '') {
+  return Array.from(name.trim(), character => {
+    // Default folding retains dotless i, expands capital sharp S, and uses uppercase Cherokee.
+    if (character === 'ı') return character
+    if (character === 'ẞ') return 'ss'
+    const upper = character.toUpperCase()
+    return /[\u13a0-\u13ff\uab70-\uabbf]/.test(character) ? upper : upper.toLowerCase()
+  }).join('')
+}
+
+function videoUseKey(use: VideoReferenceUse) {
+  return JSON.stringify([sourceKey(use.source), use.input_port, videoSubjectKey(use.subject_name || '')])
+}
+
+/** Only actual media affects output controls. Adopted placeholders still count in prospective combinations. */
 export function videoReferenceUses(card: VideoModelCard, outputs: CanvasResolvedOutput[], includePending = false): VideoReferenceUse[] {
   const available = outputs.filter(output => output.available !== false && output.file_id)
   const direct = new Set(available.map(output => sourceKey(output.source)))
   const carried = new Set(available.filter(output => output.design_sources?.length).map(output => sourceKey(output.source)))
-  return [
-    ...(card.input_bindings || []).filter(use => includePending || direct.has(sourceKey(use.source))),
-    ...(card.design_media_uses || []).filter(use => carried.has(sourceKey(use.source))),
-  ].filter(use => use.input_port !== 'text' && (use.input_port === 'subject_video' ? 'video' : 'image') === use.source.port_id)
+  const bindings = (card.input_bindings || []).filter(use => includePending || direct.has(sourceKey(use.source)))
+  const purposes = new Set(bindings.map(videoUseKey))
+  // Direct key frames retain their order and multiplicity. The compiler only deduplicates carried uses.
+  for (const use of card.design_media_uses || []) {
+    const key = videoUseKey(use)
+    if (!carried.has(sourceKey(use.source)) || purposes.has(key)) continue
+    bindings.push(use)
+    purposes.add(key)
+  }
+  return bindings.filter(use => use.input_port !== 'text' && (use.input_port === 'subject_video' ? 'video' : 'image') === use.source.port_id)
 }
 
 export function videoReferenceMode(uses: VideoReferenceUse[]): CanvasVideoMode {
@@ -40,9 +61,12 @@ export function videoRatios(capability: CanvasModelCapability | undefined, mode:
 export function videoReferenceIssue(capability: CanvasModelCapability, uses: VideoReferenceUse[]) {
   const frames = uses.filter(use => !use.input_port.startsWith('subject_'))
   const subjects = uses.filter(use => use.input_port.startsWith('subject_'))
-  if (['first_frame', 'last_frame'].some(port => new Set(frames
-    .filter(use => use.input_port === port).map(use => sourceKey(use.source))).size > 1)) return '首尾帧各至多一项'
+  if (['first_frame', 'last_frame'].some(port => frames.filter(use => use.input_port === port).length > 1)) {
+    return '首尾帧各至多一项'
+  }
   if (frames.length && subjects.length) return '当前模型不支持主体与帧参考组合'
+  if (capability.requires_first_frame_for_last_frame && frames.some(use => use.input_port === 'last_frame')
+    && !frames.some(use => use.input_port === 'first_frame')) return '当前模型使用尾帧时需要先采用首帧'
   const rule = capability.video_modes?.[videoReferenceMode(uses)]
   if (rule?.supported === false || uses.some(use => !capability.input_ports.includes(use.input_port))) {
     return '当前模型不支持已采用素材对应的视频模式'
@@ -50,10 +74,11 @@ export function videoReferenceIssue(capability: CanvasModelCapability, uses: Vid
   const groups = new Map<string, Map<string, string>>()
   for (const use of subjects) {
     const key = sourceKey(use.source)
-    const name = use.subject_name?.trim().toLowerCase() || key
-    const media = groups.get(name) || new Map()
+    const name = videoSubjectKey(use.subject_name || '')
+    const groupKey = name ? 'name:' + name : 'source:' + key
+    const media = groups.get(groupKey) || new Map<string, string>()
     media.set(key, use.input_port)
-    groups.set(name, media)
+    groups.set(groupKey, media)
   }
   const counts = [...groups.values()].map(media => {
     const videos = [...media.values()].filter(port => port === 'subject_video').length
@@ -66,8 +91,7 @@ export function videoReferenceIssue(capability: CanvasModelCapability, uses: Vid
       || exceeds(videos, capability.max_videos_per_subject) || exceeds(total, capability.max_media_per_subject))) {
     return '主体参考数量超出模型限制'
   }
-  const frameCount = new Set(frames.map(use => `${use.input_port}:${sourceKey(use.source)}`)).size
-  if (exceeds(frameCount + counts.reduce((count, group) => count + group.total, 0), rule?.max_references)) {
+  if (exceeds(frames.length + counts.reduce((count, group) => count + group.total, 0), rule?.max_references)) {
     return '实际提交参考素材数量超出当前模式范围'
   }
 }

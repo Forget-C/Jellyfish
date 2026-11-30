@@ -1,4 +1,6 @@
 """保存时核对本次新增的参考采用，保留既有配置及引用。"""
+from collections import Counter
+
 from app.schemas.generation_canvas import ImageModelCard, VideoModelCard
 from app.services.generation_canvas.capabilities import image_reference_issues, model_capability
 from app.services.generation_canvas.compiler import compile_card
@@ -38,39 +40,47 @@ async def validate_image_adoptions(db, canvas, previous_document, context, moved
         target = {'card_id': card.id, 'path': ['input_bindings', (image_binding or added[0]).id]}
         if 'image' not in capability.input_ports:
             raise diagnostic('UNSUPPORTED_INPUT', '当前模型不支持采用参考图', target)
-        for code, message in image_reference_issues(capability, current_media):
+        adopted = {identity_key(binding.source) for binding in card.input_bindings if binding.input_port == 'image'}
+        pending = [output for output in context.resolve_outputs(card.id, model_outputs=published)
+                   if output.modality == 'image' and output.processing_status and not output.available
+                   and identity_key(output.source) in adopted]
+        for code, message in image_reference_issues(capability, [*current_media, *pending]):
             raise diagnostic(code, message, target)
 
 
 _VIDEO_COMBINATION_ERRORS = {
     'UNSUPPORTED_INPUT', 'VIDEO_MODE_UNSUPPORTED', 'VIDEO_REFERENCE_LIMIT_EXCEEDED',
-    'UNSUPPORTED_REFERENCE_COMBINATION', 'SUBJECT_LIMIT_EXCEEDED',
+    'UNSUPPORTED_REFERENCE_COMBINATION', 'SUBJECT_LIMIT_EXCEEDED', 'FIRST_FRAME_REQUIRED',
 }
-_VIDEO_DRAFT_ERRORS = {
-    'INSTRUCTION_COUNT_EXCEEDED', 'INSTRUCTION_PARAMETER_REQUIRED', 'INSTRUCTION_REFERENCE_REQUIRED',
-    'INSTRUCTION_REFERENCE_TYPE', 'FRAME_COUNT_EXCEEDED', 'INPUT_BINDING_TYPE', 'SUBJECT_NAME_REQUIRED',
-}
+
+
+def _video_use_key(use):
+    return identity_key(use.source), use.input_port, (use.subject_name or '').strip().casefold()
+
+
+def _added_video_uses(card, prior, moved_sources, restored_slots):
+    """Identify actual source/purpose additions even when a client reuses binding IDs."""
+    old_uses = [*prior.input_bindings, *prior.design_media_uses] if isinstance(prior, VideoModelCard) else []
+    remaining = Counter(_video_use_key(use) for use in old_uses)
+    for use in [*card.input_bindings, *card.design_media_uses]:
+        key = _video_use_key(use)
+        if remaining[key]:
+            remaining[key] -= 1
+        elif use.input_port != 'text' and not _replaced_result(
+            use, card.id, {source for source, port, name in remaining if (port, name) == key[1:]},
+            moved_sources, restored_slots,
+        ):
+            yield use
 
 
 async def validate_video_adoptions(db, canvas, previous_document, context, moved_sources, restored_slots, capabilities):
-    """Validate additions to a configured card without rewriting legacy or incomplete instruction drafts."""
+    """Check complete adopted combinations without rejecting unfinished prompt syntax."""
     previous = CanvasOutputContext(previous_document)
     published = None
     for card in context.cards.values():
-        prior = previous.cards.get(card.id)
-        if not (isinstance(card, VideoModelCard) and isinstance(prior, VideoModelCard)
-                and card.model_id and card.model_id == prior.model_id):
+        if not isinstance(card, VideoModelCard) or not card.model_id:
             continue
-        old_uses = [*prior.input_bindings, *prior.design_media_uses]
-        old_ids = {use.id for use in old_uses}
-        def purpose(use):
-            return identity_key(use.source), use.input_port, (use.subject_name or '').strip().casefold()
-        old_purposes = {purpose(use) for use in old_uses}
-        old_sources = {identity_key(use.source) for use in old_uses}
-        additions = [use for use in [*card.input_bindings, *card.design_media_uses]
-                     if use.input_port != 'text' and use.id not in old_ids and purpose(use) not in old_purposes
-                     and not _replaced_result(use, card.id, old_sources, moved_sources, restored_slots)]
-        if not additions:
+        if not any(_added_video_uses(card, previous.cards.get(card.id), moved_sources, restored_slots)):
             continue
         if card.model_id not in capabilities:
             capabilities[card.model_id] = await model_capability(db, card.model_id)
@@ -78,8 +88,6 @@ async def validate_video_adoptions(db, canvas, previous_document, context, moved
             published = await CanvasCurrentState(db, context.document.project_id).current_outputs(canvas, context=previous)
         capability = capabilities[card.model_id]
         compiled = compile_card(context.document, card.id, model_outputs=published, context=context, capability=capability)
-        if any(issue.code in _VIDEO_DRAFT_ERRORS for issue in compiled.diagnostics):
-            continue
         for issue in compiled.diagnostics:
             if issue.code in _VIDEO_COMBINATION_ERRORS:
                 raise diagnostic(issue.code, issue.message, issue.target)

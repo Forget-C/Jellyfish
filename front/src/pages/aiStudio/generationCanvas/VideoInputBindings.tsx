@@ -9,6 +9,7 @@ import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
 import { bindingReferences, withoutInputBinding } from './inputBindings'
 import { sourceKey } from './promptRules'
 import { useGraphRules } from './CanvasCatalogContext'
+import { videoSubjectKey } from './videoCardOptions'
 
 /** 直接候选只在明确选择用途和主体后采用；所有实际顺序及分组保存在绑定中。 */
 export function VideoInputBindings({ document, card, candidates, labels, capability, loading, disabled, onChange, sourceOnly, onLocate, adoptionIssue }: {
@@ -35,7 +36,7 @@ export function VideoInputBindings({ document, card, candidates, labels, capabil
           disabled={disabled} onChange={event => setNames({ ...names, [key]: event.target.value })} />}
         <Space wrap>{supported.map(port => {
           const subject_name = port.startsWith('subject_') ? (names[key] || '').trim() : undefined
-          const selected = bindings.some(binding => sourceKey(binding.source) === key && binding.input_port === port && (binding.subject_name || '') === (subject_name || ''))
+          const selected = bindings.some(binding => sourceKey(binding.source) === key && binding.input_port === port && videoSubjectKey(binding.subject_name || '') === videoSubjectKey(subject_name))
           const single = cardDefinitions[card.type || '']?.inputs.some(input => input.id === port && input.max_sources === 1)
           const prior = single ? bindings.filter(binding => binding.input_port === port) : []
           const protectedBinding = prior.find(binding => bindingReferences(card, binding.id).length)
