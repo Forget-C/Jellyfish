@@ -40,6 +40,37 @@ async def image_card(runtime, count=3):
 
 
 @pytest.mark.asyncio
+async def test_canvas_image_capability_exposes_only_requestable_ratio_profiles(runtime):
+    await image_card(runtime, 1)
+    async with runtime.sessions.begin() as db:
+        model = await db.get(Model, runtime.model_id)
+        model.capability_profile = {'image_modes': {
+            'text_to_image': {
+                'ratios': ['1:1', '16:9'],
+                'sizes': ['1024x1024'],
+                'max_outputs': 1,
+            },
+            'edit': {'supported': False},
+        }}
+
+    response = await runtime.client.get(runtime.url + f'/models/{runtime.model_id}/capability')
+    assert response.status_code == 200, response.text
+    capability = response.json()['data']
+    assert capability['input_ports'] == ['text']
+    generation = capability['image_modes']['text_to_image']
+    assert generation['resolution_profiles'] == {'1:1': {'standard': '1024x1024'}}
+    assert generation['max_count'] == 1
+    assert capability['image_modes']['edit']['supported'] is False
+
+    runtime.document['cards'][0]['config']['resolution_profile'] = 'high'
+    saved = await runtime.client.put(runtime.url, json={'request_id': 'invalid-size', 'expected_revision': 2, 'document': runtime.document})
+    assert saved.status_code == 200, saved.text
+    preview = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'image'})).json()['data']
+    assert not preview['can_run']
+    assert any(item['target'].get('path') == ['config', 'resolution_profile'] for item in preview['diagnostics'])
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize('runtime', [None, 'mysql'], indirect=True)
 async def test_image_worker_publishes_all_ordered_results_and_history_content(runtime, image_storage):
     await image_card(runtime)
@@ -116,6 +147,76 @@ async def test_actual_image_subset_uses_identity_order_and_never_replaces_litera
     assert body['prompt'] == '普通图片3 [media:1] ' + ''.join('image ' + str(1 if name == 'three' else 2) for name in sources)
     assert preview['input']['text'] == body['prompt']
     assert [item['token'] for item in preview['input']['media']] == (['@图片3'] if len(expected) == 1 else ['@图片3', '@图片4'])
+
+
+@pytest.mark.asyncio
+async def test_image_edit_checks_new_adoption_and_sends_mode_size(runtime, image_storage):
+    from app.models.studio_prompts_files_timeline import FileItem
+    from app.services.studio.file_usages import upsert_file_usage
+    from app.task_worker import TaskWorker
+
+    await image_card(runtime, 1)
+    profile = {'image_modes': {'edit': {
+        'supported': True, 'ratios': ['16:9'], 'sizes': ['2048x1152'], 'max_outputs': 1, 'max_reference_images': 1,
+    }}}
+    async with runtime.sessions.begin() as db:
+        (await db.get(Model, runtime.model_id)).capability_profile = profile
+        for name in ('one', 'two'):
+            key = 'references/' + name
+            image_storage[key] = (name.encode(), 'image/png', {})
+            db.add(FileItem(id=name, name=name, type='image', storage_key=key, content_type='image/png'))
+        await db.flush()
+        for name in ('one', 'two'):
+            await upsert_file_usage(db, file_id=name, project_id=runtime.project_id, chapter_id=None, usage_kind='upload')
+
+    card = runtime.document['cards'][0]
+    for name in ('one', 'two'):
+        runtime.document['cards'].append({'id': name, 'type': 'content.image', 'file_id': name})
+    runtime.document['edges'] = [
+        {'id': name, 'source_card': name, 'source_port': 'image', 'target_card': 'image', 'target_port': 'image'}
+        for name in ('one', 'two')
+    ]
+    runtime.document['input_order'] = {'image': {'image': ['one', 'two']}}
+    async def save(request, revision):
+        return await runtime.client.put(runtime.url, json={
+            'request_id': request, 'expected_revision': revision, 'document': runtime.document,
+        })
+    assert (await save('candidates', 2)).status_code == 200
+    card['input_bindings'] = [
+        {'id': name, 'input_port': 'image', 'source': {'canvas_id': runtime.canvas_id, 'card_id': name, 'port_id': 'image', 'position': 0}}
+        for name in ('one', 'two')
+    ]
+    rejected = await save('too-many', 3)
+    assert rejected.status_code == 422, rejected.text
+    assert 'REFERENCE_COUNT_EXCEEDED' in rejected.text
+
+    card['input_bindings'].pop()
+    card['config'].update(target_ratio='16:9', resolution_profile='high')
+    assert (await save('one-adopted', 3)).status_code == 200
+    await accept(runtime)
+    requests = []
+    def provider(request):
+        requests.append(request)
+        return httpx.Response(200, json={'data': [{'b64_json': 'eA=='}]})
+    async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
+        worker = TaskWorker(runtime.sessions, client=client)
+        try:
+            await worker.tick()
+            await asyncio.gather(*worker.jobs.values())
+        finally:
+            worker.text_pool.shutdown(wait=False)
+    assert len(requests) == 1 and requests[0].url.path == '/v1/images/edits'
+    payload = json.loads(requests[0].content)
+    assert payload['size'] == '2048x1152' and payload['n'] == 1
+    assert [base64.b64decode(item['image_url'].split(',')[1]) for item in payload['images']] == [b'one']
+
+    async with runtime.sessions.begin() as db:
+        (await db.get(Model, runtime.model_id)).capability_profile = {'image_modes': {'edit': {'supported': False}}}
+    assert (await save('keep-existing', 4)).status_code == 200
+    preview = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'image'})).json()['data']
+    assert not preview['can_run']
+    assert any(item['target'].get('path') == ['input_bindings', 'one'] for item in preview['diagnostics'])
+    assert len(preview['input']['media']) == 1
 
 
 @pytest.mark.asyncio
