@@ -5,7 +5,7 @@ import re
 
 from app.core.contracts.generation_canvas import DesignField
 from app.schemas.canvas_edit_intents import (
-    CanvasEditTarget, CardTextEdit, DesignTextFieldEdit, ModelPromptSegmentEdit, MovementFieldEdit, ReferenceNameEdit,
+    CanvasEditTarget, CardDisplayTitleEdit, CardTextEdit, DesignTextFieldEdit, ModelPromptSegmentEdit, MovementFieldEdit, ReferenceNameEdit,
     VideoDurationEdit, VideoPromptSegmentEdit,
 )
 from app.schemas.generation_canvas import (
@@ -45,8 +45,27 @@ class _ReferenceName:
         self.card.name = value
 
 
-def editable_text(card, target: CanvasEditTarget):
+@dataclass
+class _DisplayTitle:
+    titles: dict[str, str]
+    key: str
+
+    @property
+    def text(self) -> str:
+        return self.titles.get(self.key, '')
+
+    @text.setter
+    def text(self, value: str) -> None:
+        if value:
+            self.titles[self.key] = value
+        else:
+            self.titles.pop(self.key, None)
+
+
+def editable_text(card, target: CanvasEditTarget, document):
     """Find a plain-text field that can be edited without replacing its references."""
+    if isinstance(target, CardDisplayTitleEdit) and card is not None:
+        return _DisplayTitle(document.display_titles, f'card:{card.id}')
     if isinstance(target, VideoDurationEdit) and isinstance(card, VideoModelCard):
         return _VideoDuration(card.config)
     if isinstance(target, ReferenceNameEdit) and isinstance(card, NamedImageReferenceCard):
@@ -75,6 +94,10 @@ def editable_text(card, target: CanvasEditTarget):
 
 def normalize_text(target: CanvasEditTarget, text: str) -> str:
     """Validate constraints that apply to both model and ordinary callers."""
+    if isinstance(target, CardDisplayTitleEdit):
+        text = text.strip()
+        if len(text) > 255:
+            raise diagnostic('INVALID_EDIT_VALUE', '卡面标题最多 255 个字符。', {})
     if isinstance(target, ReferenceNameEdit) and len(text) > 255:
         raise diagnostic('INVALID_EDIT_VALUE', 'Reference names must be at most 255 characters', {})
     if isinstance(target, VideoDurationEdit):
@@ -96,5 +119,5 @@ def apply_text(card, field, target: CanvasEditTarget, text: str) -> None:
         field.authorship = 'user'
         field.extraction_context = None
         field.extraction_reason = None
-    elif isinstance(card, VideoModelCard) and card.generated_prompt and not isinstance(target, VideoDurationEdit):
+    elif isinstance(card, VideoModelCard) and card.generated_prompt and not isinstance(target, (VideoDurationEdit, CardDisplayTitleEdit)):
         card.generated_prompt.edit_confirmed = True

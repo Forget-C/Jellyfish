@@ -162,7 +162,7 @@ class ProposedBatchCard(AddCanvasCardTarget):
         """Accept the model's edit-style envelope while retaining strict card validation."""
         if isinstance(value, dict) and value.keys() == {'kind', 'change'}:
             fields = value['change']
-            if isinstance(fields, dict) and fields.keys() == {'reference', 'card'}:
+            if isinstance(fields, dict) and {'reference', 'card'} <= fields.keys() <= {'reference', 'card', 'display_title', 'copy_of'}:
                 return {'kind': value['kind'], **fields}
         return value
 

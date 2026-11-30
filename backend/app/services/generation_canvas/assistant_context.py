@@ -54,6 +54,10 @@ def resolve_assistant_context(canvas: GenerationCanvas, request: CanvasAssistant
     return CanvasAssistantReadContext(
         revision=request.revision, scope=scope, target_card_ids=targets,
         cards=[cards[card_id].model_dump(mode='json') for card_id in adopted],
+        display_titles={card_id: title for card_id in adopted
+                        if (title := draft.display_titles.get(f'card:{card_id}'))},
+        edges=[edge.model_dump(mode='json', exclude_none=True) for edge in draft.edges
+               if edge.source_card in adopted and edge.target_card in adopted],
         layout_positions={card_id: request.layout_positions[card_id] for card_id in targets
                           if card_id in request.layout_positions} if request.layout_positions is not None else None,
     )
@@ -72,17 +76,18 @@ def automatic_targets(draft, intent, supplements):
     """Use the last supplemental directive that actually specifies a target or a wider read."""
     for candidate in (*reversed(supplements), intent):
         shots = named_shot_cards(candidate, draft)
-        names = (shots or set()) | {card.id for card in draft.cards if names_card(candidate, card)}
+        names = (shots or set()) | {card.id for card in draft.cards
+                                   if names_card(candidate, card, draft.display_titles.get(f'card:{card.id}'))}
         whole = bool(re.search(r'整张画布|整个画布|整场|全场|全画布|全部卡片|whole canvas|all cards', candidate, re.I))
         if names or whole or shots is None and draft.cards:
             return candidate, shots, names, whole
     return intent, named_shot_cards(intent, draft), set(), False
 
 
-def names_card(intent, card) -> bool:
+def names_card(intent, card, display_title=None) -> bool:
     """Match existing card labels or an ID delimited from nearby identifier characters."""
     folded = intent.casefold()
-    names = [getattr(card, field, None) for field in ('name', 'title')]
+    names = [display_title, getattr(card, 'name', None), getattr(card, 'title', None)]
     return (any(isinstance(name, str) and len(name) >= 2 and name.casefold() in folded for name in names)
             or len(card.id) >= 2 and bool(re.search(r'(?<![a-z0-9_-])' + re.escape(card.id.casefold())
                                                    + r'(?![a-z0-9_-])', folded)))
@@ -97,7 +102,7 @@ def prioritize_context_cards(context: CanvasAssistantReadContext, request: str) 
     cards = {card['id']: card for card in context.cards}
     named = [card['id'] for card in context.cards if any(
         isinstance(value, str) and len(value) >= 2 and value.casefold() in request
-        for value in (card['id'], card.get('name'), card.get('title'))
+        for value in (card['id'], context.display_titles.get(card['id']), card.get('name'), card.get('title'))
     )]
     priority = dict.fromkeys([*named, *(context.target_card_ids if context.scope == 'selection' else ())])
     for card_id in named:
@@ -123,6 +128,10 @@ def context_page(context: CanvasAssistantReadContext, cards: list[dict], *, offs
     if context.layout_positions is not None:
         payload['layout_positions'] = {key: value.model_dump(mode='json')
                                        for key, value in context.layout_positions.items() if key in ids}
+    if context.display_titles:
+        payload['display_titles'] = {key: value for key, value in context.display_titles.items() if key in ids}
+    if context.edges:
+        payload['edges'] = [edge for edge in context.edges if edge['target_card'] in ids]
     return payload
 
 

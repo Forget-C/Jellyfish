@@ -107,6 +107,25 @@ CANVAS_ASSISTANT_PROMPT = ('你是 Jellyfish 的画布助手。使用用户的�
                            '按用户指令理解画布任务，显式引用优先，选区用于解释指代。'
                            '若用户只说这张卡而没有可辨识的目标，先澄清。'
                            '「按此方案继续」是把最近方案转换成可审批提案。')
+CANVAS_PRODUCTION_GUIDANCE = (
+    '将分镜方案转成画布提案时，先核对已有卡、display_titles、候选连线和实际输入绑定。'
+    '新建镜头卡时在 add_card 的顶层填写 display_title，例如「S07｜分身围攻」。'
+    '现有卡用 edit_field 的 card_display_title 修改卡面标题，除非用户要求改名，否则沿用已有人工命名。'
+    '若已确认将正文中的镜号标题移到卡面，将改名和移除重复标题放在同一审批组。生成正文保留机位、动作、画面与节奏。'
+    '对方案中明确需要视觉一致性的角色、场所、道具和服装，按对象及所需角度复用参考。'
+    '缺少可用图也应建候选：用 add_catalog_card 创建或复用空的 content.image 供补图，'
+    '连接其 image 到 reference.character、reference.place、reference.prop 或 reference.costume 的 image_source，'
+    '用 reference_name 填实际对象名。'
+    '再按目录和已知模型能力，把参考卡的 image 接到实际用到它的镜头，例如视频的 subject_image。'
+    '保留已有指定参考与人工绑定。没有明确参考对象的镜头按实际素材需求处理，避免重复建卡。'
+    '前镜的具体画面是后镜输入时，连接前镜 video → 处理卡 video，再把处理卡 image 连到下游用途，'
+    '例如 processor.last_frame 的 image → 后镜 first_frame。开场画面用 processor.first_frame，'
+    '片中指定画面用 processor.pick_frame 并注明待用户选帧。需要声音时用 processor.audio_track，先核对接收端。'
+    '前镜还没生成也可建立候选链。相邻镜号本身不表示素材依赖。'
+    '每个明确的数据依赖应在同一提案中显式创建或复用连线。用文本卡保存镜头描述时以 use_video_text 实际引用，'
+    '不要只建候选边或复制描述。建卡、命名和依赖它的新连线一并送审。'
+    '按回执说明已采用、待选用及待补素材。空参考保持候选，不编造文件或声称已采用。'
+)
 TEXT_PROPOSAL_PROMPT = (
     '需要展示具体画布预演时可返回 JSON 对象，不使用 Markdown 围栏，字段为 reply 和 groups。'
     '只要方案时也可返回候选预演，不能自行送审。'
@@ -114,7 +133,8 @@ TEXT_PROPOSAL_PROMPT = (
     '只读工具也用 JSON：canvas_read 传 offset、limit，input_check 传 card_id（可选 group_id、preview_id），'
     'approval_query 传 request_id。每次只能选择一个工具；收到内部读数后用正文回答。'
     'groups 是数组，每组有 title 与 changes。change.kind 为 edit_field 时，change.change 包含 card_id、'
-    'target 和 text；card_id 可用同组已创建的 reference。target.kind 为 card_text、reference_name（参考卡名称）、design_text_field（field_name）、'
+    'target 和 text；card_id 可用同组已创建的 reference。target.kind 为 card_text、card_display_title（卡面标题）、'
+    'reference_name（参考对象名称）、design_text_field（field_name）、'
     'movement_field（field）、model_prompt_segment（segment_id）或 video_duration（text 填秒数）。'
     '建卡直接返回 {"kind":"add_card","reference":"notes","card":{"kind":"add_text_card","text":"内容"}}。'
     'add_card 的 reference 和 card 与 kind 同级，card.kind 为 add_text_card（text）、'
@@ -1247,6 +1267,7 @@ class CanvasAssistant:
             professional += ('按历史审批回执定位原卡，补充字段或连线用真实 ID。只有用户明确要求另建副本时，'
                              '使用批量 add_card 并指定 copy_of 原卡 ID，在审批摘要显式说明复制。')
         if edit_draft:
+            professional += CANVAS_PRODUCTION_GUIDANCE
             professional += ('单镜头完整描述直接写视频卡；复用文本卡用 use_video_text(source_card,target_card,可选replace_segment_id)，'
                              '只保留镜头补充。角色图用 use_video_character(source_card,target_card,subject_name)，'
                              '两个操作均可用 before_segment_id 在镜头补充前插入引用。缺图时将独立文案另组送审。'
@@ -1268,7 +1289,6 @@ class CanvasAssistant:
                              '同一镜头若创建或沿用文本内容卡保存完整描述，视频卡通过 use_video_text 写入结构化 @引用，'
                              '初始正文留空。有明确的独立补充时，才在该片段前插入引用；新卡的初始片段可用该卡的 reference 定位。'
                              '无法完整表达时在提案说明中列出差异。'
-                             '只有真实输入依赖才建立候选连线，按目录端口匹配；缺素材时明确指出，禁止把候选当作已采用。'
                              '没有足够的方案内容时请说明缺失内容。')
         if context is not None and not supports_tools:
             guidance = ('当前模型接收已锁定的画布文字作为参考数据。只提供分析与可供用户核对的建议，'
@@ -1308,7 +1328,7 @@ class CanvasAssistant:
             if model_adapter:
                 tools.extend(entry for entry in model_adapter.native_tools() if entry.name != 'read_canvas')
                 guidance += ('混合编辑、建卡和连接使用 preview_canvas_changes。同组新增卡可用 reference 填字段；'
-                             '参考卡名称使用 reference_name，视频秒数使用 video_duration。'
+                             '卡面标题使用 card_display_title，参考对象名称使用 reference_name，视频秒数使用 video_duration。'
                              '预演只供核对，是否送审由用户请求和业务服务决定。')
                 if write_plan or continue_plan:
                     kind = 'scene' if edit_draft.visible_document.project_id else 'free'

@@ -38,6 +38,13 @@ class ReferenceNameEdit(BaseModel):
     kind: Literal['reference_name']
 
 
+class CardDisplayTitleEdit(BaseModel):
+    """Change the visible title without editing the card's content or object name."""
+
+    model_config = ConfigDict(extra='forbid')
+    kind: Literal['card_display_title'] = Field(json_schema_extra={'enum': ['card_display_title']})
+
+
 class DesignTextFieldEdit(BaseModel):
     """Replace a plain-text parameter exposed in the design card catalog."""
 
@@ -85,12 +92,14 @@ class DisconnectCardsEdit(BaseModel):
 
 
 CanvasFieldTarget = Annotated[
-    VideoPromptSegmentEdit | ModelPromptSegmentEdit | CardTextEdit | ReferenceNameEdit | DesignTextFieldEdit | MovementFieldEdit | VideoDurationEdit,
+    VideoPromptSegmentEdit | ModelPromptSegmentEdit | CardTextEdit | CardDisplayTitleEdit | ReferenceNameEdit
+    | DesignTextFieldEdit | MovementFieldEdit | VideoDurationEdit,
     Field(discriminator='kind'),
 ]
 CanvasRemovalTarget = Annotated[DeleteCardEdit | ReleaseBindingEdit | DisconnectCardsEdit, Field(discriminator='kind')]
 CanvasEditTarget = Annotated[
-    VideoPromptSegmentEdit | ModelPromptSegmentEdit | CardTextEdit | ReferenceNameEdit | DesignTextFieldEdit | MovementFieldEdit | VideoDurationEdit
+    VideoPromptSegmentEdit | ModelPromptSegmentEdit | CardTextEdit | CardDisplayTitleEdit | ReferenceNameEdit
+    | DesignTextFieldEdit | MovementFieldEdit | VideoDurationEdit
     | DeleteCardEdit | ReleaseBindingEdit | DisconnectCardsEdit | AddCanvasCardTarget | AdoptFirstFrameTarget
     | AdjustShotMovementTarget | ConnectCardsTarget | VideoInputTarget,
     Field(discriminator='kind'),

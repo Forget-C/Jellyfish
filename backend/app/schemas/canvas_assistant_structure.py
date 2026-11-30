@@ -129,6 +129,8 @@ class AddCanvasCardTarget(BaseModel):
     model_config = ConfigDict(extra='forbid')
     kind: Literal['add_canvas_card'] = Field(json_schema_extra={'enum': ['add_canvas_card']})
     card: Annotated[AddTextCard | AddModelCard | AddMovementCard | AddCatalogCard, Field(discriminator='kind')]
+    display_title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)] | None = Field(
+        default=None, exclude_if=lambda value: value is None, description='Visible card title, separate from prompt and reference name.')
 
 
 class AdoptFirstFrameTarget(BaseModel):

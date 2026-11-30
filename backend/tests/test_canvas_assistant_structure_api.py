@@ -233,17 +233,23 @@ async def test_write_canvas_from_chat_prepares_a_real_preview(canvas_client, mon
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures('assistant_edit_model')
-@pytest.mark.parametrize('native_tools,field_conflict', [(True, False), (False, False), (True, True)])
-async def test_batch_proposal_edits_creates_and_connects_atomically(canvas_client, monkeypatch, native_tools, field_conflict):
+@pytest.mark.parametrize('scene,native_tools,field_conflict', [
+    (False, True, False), (False, False, False), (False, True, True), (True, True, False),
+])
+async def test_batch_proposal_edits_creates_and_connects_atomically(canvas_client, monkeypatch, scene, native_tools, field_conflict):
     if not native_tools:
         async with canvas_client.canvas_sessions.begin() as db:
             model = await db.get(Model, 'canvas-text')
             model.capability_profile = {'tool_calling': {'declaration': 'unsupported'}}
-    canvas = (await canvas_client.post('/canvases', json={'name': '画布'})).json()['data']
-    url = f"/canvases/{canvas['id']}"
+    if scene:
+        canvas = (await seed_scene_canvas(canvas_client, '/canvases/p', json={'name': '画布'})).json()['data']
+        url = canvas_url(f"/canvases/p/{canvas['id']}")
+    else:
+        canvas = (await canvas_client.post('/canvases', json={'name': '画布'})).json()['data']
+        url = f"/canvases/{canvas['id']}"
     document = dict(canvas['document'], cards=[
         {'id': 'notes', 'type': 'content.text', 'text': '初稿'}, {'id': 'target', 'type': 'model.text'},
-    ])
+    ], display_titles={} if scene else {'card:notes': '旧标题'})
     saved = await canvas_client.put(url, json={
         'request_id': 'setup', 'expected_revision': canvas['revision'], 'document': document,
     })
@@ -251,23 +257,38 @@ async def test_batch_proposal_edits_creates_and_connects_atomically(canvas_clien
     canvas = (await canvas_client.get(url)).json()['data']
     groups = [{'title': '整理说明与参考来源', 'changes': [
         {'kind': 'edit_field', 'change': {'card_id': 'notes', 'target': {'kind': 'card_text'}, 'text': '定稿'}},
-        {'kind': 'add_card', 'reference': 'new-notes', 'card': {'kind': 'add_text_card', 'text': '新增参考'}},
+        {'kind': 'add_card', 'reference': 'new-notes', 'display_title': '画面参考',
+         'card': {'kind': 'add_text_card', 'text': '新增参考'}},
         {'kind': 'edit_field', 'change': {'card_id': 'new-notes', 'target': {'kind': 'card_text'}, 'text': '最终参考'}},
         {'kind': 'add_card', 'reference': 'hero', 'card': {'kind': 'add_catalog_card', 'card_type': 'reference.character'}},
         {'kind': 'edit_field', 'change': {'card_id': 'hero', 'target': {'kind': 'reference_name'}, 'text': '主角'}},
         {'kind': 'connect_cards', 'source_card': 'new-notes', 'source_port': 'text',
          'target_card': 'target', 'target_port': 'text'},
+        {'kind': 'edit_field', 'change': {'card_id': 'notes', 'target': {'kind': 'card_display_title'}, 'text': '分镜正文'}},
+        {'kind': 'add_card', 'reference': 'image', 'card': {'kind': 'add_catalog_card', 'card_type': 'content.image'}},
+        {'kind': 'add_card', 'reference': 's07', 'display_title': 'S07｜人物出现',
+         'card': {'kind': 'add_model_card', 'modality': 'video', 'prompt': '人物出现在画面中央。'}},
+        {'kind': 'add_card', 'reference': 's08', 'display_title': 'S08｜转身',
+         'card': {'kind': 'add_model_card', 'modality': 'video', 'prompt': '人物转身。'}},
+        {'kind': 'add_card', 'reference': 'tail', 'card': {'kind': 'add_catalog_card', 'card_type': 'processor.last_frame'}},
+        {'kind': 'connect_cards', 'source_card': 'image', 'source_port': 'image', 'target_card': 'hero', 'target_port': 'image_source'},
+        {'kind': 'connect_cards', 'source_card': 'hero', 'source_port': 'image', 'target_card': 's07', 'target_port': 'subject_image'},
+        {'kind': 'connect_cards', 'source_card': 's07', 'source_port': 'video', 'target_card': 'tail', 'target_port': 'video'},
+        {'kind': 'connect_cards', 'source_card': 'tail', 'source_port': 'image', 'target_card': 's08', 'target_port': 'first_frame'},
     ]}]
     if not native_tools:
-        edge = groups[0]['changes'][-1]
-        groups[0]['changes'][-1] = {'kind': 'connect_cards', 'change': {key: val for key, val in edge.items() if key != 'kind'}}
+        edge = groups[0]['changes'][5]
+        groups[0]['changes'][5] = {'kind': 'connect_cards', 'change': {key: val for key, val in edge.items() if key != 'kind'}}
     real_send = httpx.AsyncClient.send
 
     async def respond(client, request, **kwargs):
         if request.url.host != 'example.test':
             return await real_send(client, request, **kwargs)
         body = json.loads(request.content)
+        assert 'processor.last_frame' in body['messages'][0]['content']
         completed = [m.get('tool_call_id') for m in body['messages'] if m['role'] == 'tool']
+        if not scene and (completed or not native_tools):
+            assert any('旧标题' in str(message['content']) for message in body['messages'])
         answer = {'role': 'assistant', 'content': '事项请确认'}
         if not native_tools:
             assert not body.get('tools')
@@ -287,16 +308,17 @@ async def test_batch_proposal_edits_creates_and_connects_atomically(canvas_clien
     proposal = exchange['proposal']
     assert proposal is not None
     changes = proposal['groups'][0]['edits']
-    assert [item['target']['kind'] for item in changes] == [
-        'card_text', 'add_canvas_card', 'card_text', 'add_canvas_card', 'reference_name', 'connect_cards',
+    assert [item['target']['kind'] for item in changes[:7]] == [
+        'card_text', 'add_canvas_card', 'card_text', 'add_canvas_card', 'reference_name', 'connect_cards', 'card_display_title',
     ]
     new_card_id = changes[1]['card_id']
-    assert changes[-1]['target']['source_card'] == new_card_id
+    assert changes[5]['target']['source_card'] == new_card_id
+    assert changes[6]['before'] == ('' if scene else '旧标题')
     assert exchange['reply'] == '事项请确认'
     assert (await canvas_client.get(url)).json()['data']['document'] == canvas['document']
 
     if field_conflict:
-        document['cards'][0]['text'] = '用户手改'
+        document['display_titles']['card:notes'] = '用户手改'
         changed = await canvas_client.put(url, json={
             'request_id': 'manual', 'expected_revision': canvas['revision'], 'document': document,
         })
@@ -315,17 +337,19 @@ async def test_batch_proposal_edits_creates_and_connects_atomically(canvas_clien
     def review_command(card_id, decision_id):
         return {'action': 'approve', 'expected_revision': canvas['revision'], 'group_ids': [group['id']],
                 'review_card_id': card_id, 'decision_id': decision_id}
-    proposal_url = f"{url}/assistant/proposals/{exchange['request_id']}"
+    proposal_url = append_canvas_path(url, f"/assistant/proposals/{exchange['request_id']}")
     invalid = await canvas_client.post(proposal_url, json=review_command('outside-group', 'invalid-review'))
     assert invalid.status_code == 422
-    for index, card_id in enumerate(['notes', new_card_id, changes[3]['card_id']]):
+    review_cards = group['review_cards']
+    assert {'notes', new_card_id, changes[3]['card_id']} <= set(review_cards)
+    for index, card_id in enumerate(review_cards):
         response = await canvas_client.post(proposal_url, json=review_command(card_id, f'review-{index}'))
         assert response.status_code == 200, response.text
-        if index < 2:
+        if index < len(review_cards) - 1:
             assert response.json()['data']['receipt'] is None
             assert (await canvas_client.get(url)).json()['data']['document'] == canvas['document']
             history = (await read_canvas_chat_snapshot(canvas_client, url)).json()['data']['history']
-            assert history['turns'][-1]['proposal']['groups'][0]['reviewed_cards'] == ['notes', new_card_id][:index + 1]
+            assert history['turns'][-1]['proposal']['groups'][0]['reviewed_cards'] == review_cards[:index + 1]
     replay = await canvas_client.post(proposal_url, json=review_command('notes', 'review-0'))
     assert replay.status_code == 200
     assert replay.json()['data']['receipt'] is None
@@ -345,16 +369,40 @@ async def test_batch_proposal_edits_creates_and_connects_atomically(canvas_clien
     if field_conflict:
         assert result['receipt'] is None
         assert [conflict['current'] for conflict in result['conflicts']] == ['用户手改']
+        assert result['conflicts'][0]['target']['kind'] == 'card_display_title'
         assert actual['document'] == canvas['document']
     else:
         assert actual['revision'] == canvas['revision'] + 1
-        assert {card['id']: card.get('text') for card in actual['document']['cards']} == {
+        created = {item['origin_reference']: item['card_id'] for item in changes if item.get('origin_reference')}
+        assert actual['document']['display_titles'] == {
+            'card:notes': '分镜正文', f'card:{new_card_id}': '画面参考',
+            f"card:{created['s07']}": 'S07｜人物出现', f"card:{created['s08']}": 'S08｜转身',
+        }
+        assert {card['id']: card.get('text') for card in actual['document']['cards'] if card['id'] in (
+            'notes', 'target', new_card_id, changes[3]['card_id'],
+        )} == {
             'notes': '定稿', 'target': None, new_card_id: '最终参考', changes[3]['card_id']: None,
         }
         assert next(card for card in actual['document']['cards'] if card['id'] == changes[3]['card_id'])['name'] == '主角'
-        edge, = actual['document']['edges']
-        assert edge['source_card'] == new_card_id and edge['target_card'] == 'target'
-        replay = await canvas_client.post(proposal_url, json=review_command(changes[3]['card_id'], 'review-2'))
+        actual_edges = {(edge['source_card'], edge['source_port'], edge['target_card'], edge['target_port'])
+                        for edge in actual['document']['edges']}
+        expected_edges = {
+            (new_card_id, 'text', 'target', 'text'),
+            (created['image'], 'image', created['hero'], 'image_source'),
+            (created['hero'], 'image', created['s07'], 'subject_image'),
+            (created['s07'], 'video', created['tail'], 'video'),
+            (created['tail'], 'image', created['s08'], 'first_frame'),
+        }
+        assert expected_edges <= actual_edges
+        assert {(source, target) for source, _, target, _ in actual_edges} == {
+            (source, target) for source, _, target, _ in expected_edges
+        }
+        cards = {card['id']: card for card in actual['document']['cards']}
+        assert cards[created['image']].get('file_id') is None
+        shot = cards[created['s07']]
+        assert [part['text'] for part in shot['prompt']['segments']] == ['人物出现在画面中央。']
+        assert not shot['input_bindings'] and not cards[created['s08']]['input_bindings']
+        replay = await canvas_client.post(proposal_url, json=review_command(review_cards[-1], f'review-{len(review_cards) - 1}'))
         assert replay.status_code == 200 and replay.json()['data']['receipt'] == result['receipt']
         assert (await canvas_client.get(url)).json()['data'] == actual
 

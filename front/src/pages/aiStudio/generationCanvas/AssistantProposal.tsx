@@ -257,7 +257,7 @@ export function AssistantEditGroups({ groups, undone, selected, onSelectionChang
     const outcome = [...(audit ?? [])].reverse().find(entry => entry.group_ids?.includes(group.id))?.outcome
     const conflict = isPending && group.edits.some(edit => {
       const { target } = edit
-      return (target.kind === 'card_text' || target.kind === 'reference_name' || target.kind === 'video_duration' || 'movement_card_id' in target || 'field' in target || 'field_name' in target || 'segment_id' in target)
+      return (target.kind === 'card_text' || target.kind === 'card_display_title' || target.kind === 'reference_name' || target.kind === 'video_duration' || 'movement_card_id' in target || 'field' in target || 'field_name' in target || 'segment_id' in target)
         && !newCards.has(edit.card_id) && currentText(currentDraft, edit) !== edit.before
     })
     return <div key={group.id} className="canvas-assistant-edit-group">
@@ -426,6 +426,7 @@ export function AssistantEditGroups({ groups, undone, selected, onSelectionChang
 }
 
 function fieldLabel(target: CanvasAssistantChange['target'], uiText: ReturnType<typeof useUiText>) {
+  if (target.kind === 'card_display_title') return uiText('卡面标题')
   if (target.kind === 'reference_name') return uiText('参考名称')
   if (target.kind === 'video_duration') return uiText('时长（秒）')
   if ('field' in target) return uiText(movementFields[target.field])
@@ -438,6 +439,7 @@ function currentText(draft: Record<string, unknown>, edit: CanvasAssistantChange
   const document = draft as CanvasDocument
   const cardId = 'movement_card_id' in target ? target.movement_card_id : edit.card_id
   const card = document.cards?.find(item => item.id === cardId)
+  if (target.kind === 'card_display_title') return card ? document.display_titles?.[`card:${cardId}`] ?? '' : undefined
   if ('movement_card_id' in target) return card?.type === 'direction.movement' && 'fields' in card
     ? card.fields?.[target.movement_field]?.text : undefined
   if (target.kind === 'video_duration' && card && 'config' in card && 'seconds' in (card.config ?? {})) {

@@ -42,6 +42,7 @@ class CanvasEditGroup(BaseModel):
     remove_cards: set[Identity] = Field(default_factory=set)
     remove_edges: set[Identity] = Field(default_factory=set)
     remove_groups: set[Identity] = Field(default_factory=set)
+    display_titles: dict[str, str | None] = Field(default_factory=dict)
 
     @model_validator(mode='after')
     def require_distinct_targets(self):
@@ -243,6 +244,8 @@ def scene_storyboard_edits(db: AsyncSession, project_id: str) -> SceneStoryboard
 
 def _indexed(document: CanvasDocument) -> dict:
     data = document.model_dump(mode='json')
+    # Independent approvals must compare individual title keys even on an unnamed canvas.
+    data.setdefault('display_titles', {})
     for field in _ENTITY_FIELDS:
         data[field] = {row['id']: row for row in data[field]}
     # A field edit is tied to a stable prompt segment, so separate groups can
@@ -365,6 +368,8 @@ def _group_from_candidate(before: CanvasDocument, after: CanvasDocument, group_i
     return CanvasEditGroup(
         id=group_id, source_card_ids=tuple(sorted(sources)), cards=changed_cards, remove_cards=old_cards.keys() - cards.keys(),
         edges=[edge for key, edge in edges.items() if old_edges.get(key) != edge], remove_edges=old_edges.keys() - edges.keys(),
+        display_titles={key: after.display_titles.get(key) for key in before.display_titles.keys() | after.display_titles.keys()
+                        if before.display_titles.get(key) != after.display_titles.get(key)},
     )
 
 
@@ -403,7 +408,7 @@ async def _project_intents(store, canvas, document, group_id: str, intents: list
                     continue
         else:
             card = next((item for item in document.cards if item.id == change.card_id), None)
-            field = editable_text(card, change.target)
+            field = editable_text(card, change.target, document)
             if field is not None:
                 current = field.text
                 if current == change.before:
@@ -422,7 +427,7 @@ async def rebase_canvas_edit_group(db, project_id, current, group_id, intents):
     rebased = []
     for change in intents:
         card = next((item for item in candidate.cards if item.id == change.card_id), None)
-        field = editable_text(card, change.target)
+        field = editable_text(card, change.target, candidate)
         before, fingerprint = change.before, change.impact_fingerprint
         if field is not None:
             before = field.text
@@ -480,10 +485,12 @@ class _CanvasEdits(CanvasStore):
         group = _group_from_candidate(visible, candidate, group_id, intents)
         current = CanvasDocument.model_validate(canvas.document)
         affected = set(group.source_card_ids) | group.remove_cards | {card.id for card in group.cards}
+        affected.update(key.removeprefix('card:') for key in group.display_titles)
         edges = group.remove_edges | {edge.id for edge in group.edges}
         visible_cards, current_cards = ({card.id: card for card in doc.cards} for doc in (visible, current))
         visible_edges, current_edges = ({edge.id: edge for edge in doc.edges} for doc in (visible, current))
         if (any(visible_cards.get(key) != current_cards.get(key) for key in affected)
+                or any(visible.display_titles.get(key) != current.display_titles.get(key) for key in group.display_titles)
                 or any(visible_edges.get(key) != current_edges.get(key) for key in edges)):
             raise diagnostic('EDIT_SOURCE_CHANGED', '改动目标或来源已变化，请保存或重新读取后预演', {'group_id': group_id})
         return (await self._preview_document(canvas, [group])).groups[0]
@@ -517,6 +524,11 @@ class _CanvasEdits(CanvasStore):
                 sources.append(CanvasEditDifference(path=('cards', card_id), before=before, after=before))
             elif card_id not in candidates:
                 raise diagnostic('INVALID_EDIT_SOURCE', '预演引用的来源卡不存在', {'card_id': card_id})
+        for key in group.display_titles:
+            card_id = key.removeprefix('card:')
+            if card_id in baseline['cards'] and card_id not in group.source_card_ids and card_id in candidates:
+                card_type = _value(baseline['cards'][card_id], 'type')
+                sources.append(CanvasEditDifference(path=('cards', card_id, 'type'), before=card_type, after=card_type))
         return tuple(sources)
 
     @staticmethod
@@ -541,6 +553,11 @@ class _CanvasEdits(CanvasStore):
         document.cards = _replace_entities(document.cards, group.cards)
         document.groups = _replace_entities(document.groups, group.groups)
         _replace_edges(document, group.edges)
+        for key, title in group.display_titles.items():
+            if title is None:
+                document.display_titles.pop(key, None)
+            else:
+                document.display_titles[key] = title
 
     async def read_receipt(self, canvas_id: str, request_id: str) -> CanvasEditReceipt | None:
         await self.get(canvas_id)

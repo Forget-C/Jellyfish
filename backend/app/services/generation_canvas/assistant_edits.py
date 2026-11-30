@@ -25,11 +25,11 @@ from app.schemas.canvas_edit_intents import (
     MovementFieldEdit, ReleaseBindingEdit, VideoDurationEdit, VideoPromptSegmentEdit,
 )
 from app.schemas.generation_canvas import (
-    CanvasDocument, GenerationCanvasEdge, ModelCard, NamedImageReferenceCard, PromptReference, PromptText,
+    CanvasDocument, GenerationCanvasEdge, ModelCard, PromptReference, PromptText,
     TextContentCard, VideoModelCard,
 )
-from app.services.generation_canvas.catalog import CARD_TITLES, design_fields
-from app.services.generation_canvas.editable_fields import EDITABLE_CONTENT_TYPES, apply_text, editable_text, normalize_text
+from app.services.generation_canvas.catalog import CARD_TITLES
+from app.services.generation_canvas.editable_fields import apply_text, editable_text, normalize_text
 from app.services.generation_canvas.allowed_cards import FREE_CARD_TYPES
 from app.services.generation_canvas.assistant_removals import apply_removal, removal_impact
 from app.services.generation_canvas.assistant_structure import (
@@ -74,7 +74,7 @@ class CanvasAssistantEditDraft:
         self.user_request = ''
         self.writing_shot_plan = False
         self.visible_edges = {edge.id for edge in self.visible_document.edges}
-        self.unavailable_origins: dict[tuple[str | None, str], bool] = {}
+        self.unavailable_origins: dict[tuple[str | None, str, str | None], bool] = {}
         self.visible_ids = {card.id for card in self.visible_document.cards}
         self.video_inputs = ({}, {})
         self.applied_cards: dict[str, CanvasAssistantChange] = {}
@@ -92,7 +92,7 @@ class CanvasAssistantEditDraft:
         for edit in applied:
             if edit.card_id not in self.saved_cards:
                 if isinstance(edit.target, AddCanvasCardTarget):
-                    key = edit.origin_reference, edit.target.card.model_dump_json()
+                    key = edit.origin_reference, edit.target.card.model_dump_json(), edit.target.display_title
                     self.unavailable_origins[key] = edit.card_id in self.visible_ids
                 continue
             if isinstance(edit.target, AddCanvasCardTarget):
@@ -102,9 +102,10 @@ class CanvasAssistantEditDraft:
                 summary.append((edit.target.source_card, edit.target.target_card, '曾连接'))
         return summary
 
-    def existing_creation(self, card, reference=None):
+    def existing_creation(self, card, reference=None, display_title=None):
         """Resolve durable origin plus creation payload; ambiguous identities need a user decision."""
-        matches = [edit for edit in self.applied_cards.values() if edit.target.card == card]
+        matches = [edit for edit in self.applied_cards.values()
+                   if edit.target.card == card and edit.target.display_title == display_title]
         exact = [edit for edit in matches if reference and edit.origin_reference == reference]
         if len(exact) == 1 and not any(line.startswith('使用已有卡 ') for line in self.user_request.splitlines()):
             return exact[0].card_id
@@ -116,7 +117,7 @@ class CanvasAssistantEditDraft:
             if len(selected) == 1:
                 return selected[0]
             raise ExistingCardChoice([edit.card_id for edit in related])
-        unavailable = self.unavailable_origins.get((reference, card.model_dump_json()))
+        unavailable = self.unavailable_origins.get((reference, card.model_dump_json(), display_title))
         if unavailable:
             raise ToolException('原卡在当前选区之外，请引用原卡或切换到整张画布后继续。')
         if unavailable is False and not re.search(r'重新创建|重建|重新新建', self.user_request):
@@ -149,8 +150,7 @@ class CanvasAssistantEditDraft:
     @property
     def available(self) -> bool:
         """Only an existing editable card can get a proposal tool."""
-        return any((isinstance(card, (ModelCard, NamedImageReferenceCard, *EDITABLE_CONTENT_TYPES)) or design_fields(type(card)))
-                   and self.cards[card.id]['type'] == card.type
+        return any(self.cards[card.id]['type'] == card.type
                    for card in self.saved_cards.values())
 
     def _preview(self, card_id: str, target: CanvasAssistantEditTarget, text: str) -> CanvasAssistantChange | None:
@@ -158,7 +158,7 @@ class CanvasAssistantEditDraft:
         if saved is None or self.cards[card_id]['type'] != saved.type:
             raise ToolException('Choose an existing card in the locked scope')
         card = type(saved).model_validate(self.cards[card_id])
-        field = editable_text(card, target)
+        field = editable_text(card, target, self.visible_document)
         if field is None:
             raise _PreviewFieldIssue('change.target', '请选择支持该编辑的现有字段。')
         try:
@@ -173,7 +173,8 @@ class CanvasAssistantEditDraft:
         if isinstance(target, VideoDurationEdit) and not self._supports_duration(card, int(normalized)):
             raise _PreviewFieldIssue('change.text', self._duration_feedback(card, text, '时长超出模型允许范围。'))
         return CanvasAssistantChange(
-            card_id=card_id, card_name=CARD_TITLES[card.type], target=target, before=field.text, after=normalized,
+            card_id=card_id, card_name=self.visible_document.display_titles.get(f'card:{card_id}') or CARD_TITLES[card.type],
+            target=target, before=field.text, after=normalized,
         )
 
     def _supports_duration(self, card: VideoModelCard, seconds: int) -> bool:
@@ -408,7 +409,7 @@ class CanvasAssistantEditDraft:
             else:
                 card = next(item for item in local.visible_document.cards if item.id == card_id)
                 local.saved_cards[card_id] = card
-                apply_text(card, editable_text(card, edit.target), change.target, change.after)
+                apply_text(card, editable_text(card, edit.target, local.visible_document), change.target, change.after)
                 local.cards[card_id] = card.model_dump(mode='json')
             return change
         if isinstance(operation, ProposedBatchRemoval):
@@ -427,7 +428,7 @@ class CanvasAssistantEditDraft:
                 raise ToolException('Choose a card available in the catalog') from exc
             copy_of = operation.copy_of
             if not copy_of:
-                existing = self.existing_creation(operation.card, operation.reference)
+                existing = self.existing_creation(operation.card, operation.reference, operation.display_title)
                 if existing:
                     if self.copy_requested(existing):
                         copy_of = existing
@@ -456,10 +457,13 @@ class CanvasAssistantEditDraft:
             local.cards[card.id] = card.model_dump(mode='json')
             local.saved_cards[card.id] = card
             local.visible_document.cards.append(card)
+            if operation.display_title is not None:
+                local.visible_document.display_titles[f'card:{card.id}'] = operation.display_title
             return CanvasAssistantChange(card_id=card.id, origin_reference=operation.reference, copy_of=copy_of,
                                          impact_fingerprint=basis,
-                                         card_name=CARD_TITLES[card.type], before='', after=text,
-                                         target=AddCanvasCardTarget(kind='add_canvas_card', card=operation.card))
+                                         card_name=operation.display_title or CARD_TITLES[card.type], before='', after=text,
+                                         target=AddCanvasCardTarget(kind='add_canvas_card', card=operation.card,
+                                                                    display_title=operation.display_title))
         connection = operation.model_copy(update={
             'source_card': references.get(operation.source_card, operation.source_card),
             'target_card': references.get(operation.target_card, operation.target_card),
