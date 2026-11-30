@@ -290,6 +290,12 @@ class CanvasImageModeCapability(BaseModel):
     max_reference_images: int | None = None
 
 
+class CanvasVideoModeDefaultOutput(BaseModel):
+    """Supplier default output used when resolution or duration is omitted."""
+    resolution: str
+    seconds: int
+
+
 class CanvasModelCapability(BaseModel):
     """当前适配器真正接入的模态、用途、组合、数量及参数范围。"""
     model_id: str
@@ -309,6 +315,7 @@ class CanvasModelCapability(BaseModel):
     min_seconds: int | None = None
     max_seconds: int | None = None
     video_modes: dict[VideoOperationMode, VideoModeDeclaration] = Field(default_factory=dict)
+    video_default_outputs: dict[VideoOperationMode, CanvasVideoModeDefaultOutput] = Field(default_factory=dict)
     supports_seed: bool = False
     supports_subject_reference_with_frame_reference: bool = False
     max_subjects: int | None = None

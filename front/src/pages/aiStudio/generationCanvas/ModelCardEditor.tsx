@@ -30,6 +30,7 @@ import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 
 import type { ReactNode } from 'react'
 import { CardComposer } from './CardComposer'
 import { defaultVideoRatio } from './modelCardDefaults'
+import { videoOutputChoices, videoRatios, videoReferenceIssue, videoReferenceMode, videoReferenceUses } from './videoCardOptions'
 import { CanvasModelSelect } from './CanvasModelSelect'
 import './materialComposer.css'
 
@@ -77,6 +78,14 @@ export function ModelRenderer({ card: raw, savedRevision, document, disabled, on
   const { isIndependentDesignEdge, cardTitles, cardDefinitions, candidatePorts } = useGraphRules()
   const adopted = card.input_bindings || []
   const formalOutputs = resolved.loading ? modelOutputs?.[card.id] || [] : resolved.outputs
+  const videoOutputs = [...resolved.candidates, ...(resolved.compiled?.media || [])]
+  const videoCard = card.type === 'model.video' ? card as VideoModelCard : undefined
+  const videoUses = videoCard ? videoReferenceUses(videoCard, videoOutputs) : []
+  const videoMode = videoReferenceMode(videoUses)
+  const videoAdoptionIssue = (next: VideoModelCard) => {
+    const issue = capability && videoReferenceIssue(capability, videoReferenceUses(next, videoOutputs, true))
+    return issue ? uiText(issue) : undefined
+  }
   const category = card.type?.split('.')[1] as ModelCategoryKey
   useEffect(() => {
     if (disabled || suppressAutomaticDefaults) {
@@ -88,9 +97,11 @@ export function ModelRenderer({ card: raw, savedRevision, document, disabled, on
       onModelSelect?.(defaultModelId, 'system-default')
       return
     }
-    const ratio = defaultVideoRatio(capability)
-    if (card.type === 'model.video' && !(card as VideoModelCard).config?.ratio && ratio) onChange({ ...card, config: { ...card.config, ratio } })
-  }, [capability, card, defaultModelId, disabled, onChange, onModelSelect, suppressAutomaticDefaults])
+    const ratio = defaultVideoRatio(capability, videoMode)
+    if (videoCard && !resolved.loading && !videoCard.config?.ratio && ratio) {
+      onChange({ ...videoCard, config: { ...videoCard.config, ratio } })
+    }
+  }, [capability, card, defaultModelId, disabled, onChange, onModelSelect, resolved.loading, suppressAutomaticDefaults, videoCard, videoMode])
   const imageReferenceMode = capability?.image_modes?.edit || capability?.image_modes?.reference_image
   const adoptedImages = new Map<string, CanvasResolvedOutput>()
   if (card.type === 'model.image') {
@@ -109,7 +120,7 @@ export function ModelRenderer({ card: raw, savedRevision, document, disabled, on
   const imageReferenceIssue = (output: CanvasResolvedOutput) => {
     if (card.type !== 'model.image' || output.modality !== 'image' || adoptedImages.has(sourceKey(output.source))) return undefined
     if (!capability?.input_ports.includes('image')) return uiText("当前模型不支持采用参考图")
-    if (maxImageReferences != null && adoptedImages.size >= maxImageReferences) return uiText("实际提交图片数量超出模型允许范围")
+    if (typeof maxImageReferences === 'number' && adoptedImages.size >= maxImageReferences) return uiText("实际提交图片数量超出模型允许范围")
     if (!capability.supports_duplicate_reference_images && output.file_id && [...adoptedImages.values()].some(item => item.file_id === output.file_id)) {
       return uiText("当前模型不支持不同来源使用同一图片文件")
     }
@@ -117,14 +128,8 @@ export function ModelRenderer({ card: raw, savedRevision, document, disabled, on
   }
   let parameters: ReactNode = null
   if (card.type === 'model.image') parameters = <ImageModelParameters mode={imageMode} card={card as ImageModelCard} capability={capability} disabled={disabled} onChange={onChange} />
-  if (card.type === 'model.video') {
-    const media = resolved.compiled?.video_media
-    const mode = media?.subjects?.length ? 'subject_reference' : media?.frames?.keys?.length ? 'key_frames'
-      : media?.frames?.first && media.frames.last ? 'first_last_frames'
-        : media?.frames?.first || media?.frames?.last ? 'first_frame' : 'text_to_video'
-    parameters = <VideoModelParameters card={card as VideoModelCard} capability={capability} mode={mode}
-      disabled={disabled} onChange={onChange} />
-  }
+  if (videoCard) parameters = <VideoModelParameters card={videoCard} capability={capability} mode={videoMode}
+    disabled={disabled} onChange={onChange} />
   const hasSavedSoundDesign = !resolved.loading && resolved.compiled?.used?.some(item =>
     item.available !== false && !!item.text && item.payload && 'design_type' in item.payload &&
     ['direction.dialogue', 'direction.sound'].includes(item.payload.design_type))
@@ -135,7 +140,6 @@ export function ModelRenderer({ card: raw, savedRevision, document, disabled, on
     ;[next[index], next[target]] = [next[target], next[index]]
     onChange({ ...card, input_bindings: next })
   }
-  const config = card.config || {}
   const diagnostics: string[] = []
   if (capability && card.type === 'model.image') {
     const value = (card as ImageModelCard).config || {}
@@ -143,7 +147,7 @@ export function ModelRenderer({ card: raw, savedRevision, document, disabled, on
       diagnostics.push(adoptedImages.size ? uiText("当前模型不支持采用参考图，已有采用已保留") : uiText("当前模型不支持文生图"))
     } else {
       const files = [...adoptedImages.values()].map(output => output.file_id)
-      if (maxImageReferences != null && adoptedImages.size > maxImageReferences) diagnostics.push(uiText("实际提交图片数量超出模型允许范围"))
+      if (typeof maxImageReferences === 'number' && adoptedImages.size > maxImageReferences) diagnostics.push(uiText("实际提交图片数量超出模型允许范围"))
       if (!capability.supports_duplicate_reference_images && new Set(files).size < files.length) diagnostics.push(uiText("当前模型不支持不同来源使用同一图片文件"))
       const profiles = value.target_ratio ? (imageMode?.resolution_profiles || capability.resolution_profiles)?.[value.target_ratio] : undefined
       const profile = value.resolution_profile || imageMode?.default_resolution_profile
@@ -152,12 +156,17 @@ export function ModelRenderer({ card: raw, savedRevision, document, disabled, on
       if ((value.count ?? 1) < (capability.min_count ?? 1) || (value.count ?? 1) > (imageMode?.max_count ?? capability.max_count ?? 10)) diagnostics.push(uiText("图片数量超出模型范围，配置已保留"))
     }
   }
-  if (capability && card.type === 'model.video') {
-    const value = (card as VideoModelCard).config || {}
-    if (!value.ratio) diagnostics.push(uiText("请选择视频画幅"))
-    else if (!capability.ratios?.includes(value.ratio)) diagnostics.push(uiText("当前模型不支持已有视频画幅，配置已保留"))
-    if (value.seconds !== undefined && value.seconds !== null && (value.seconds < (capability.min_seconds ?? 1) || capability.max_seconds !== undefined && capability.max_seconds !== null && value.seconds > capability.max_seconds)) diagnostics.push(uiText("视频时长超出模型范围，配置已保留"))
-    if ('seed' in config && config.seed !== undefined && config.seed !== null && !capability.supports_seed) diagnostics.push(uiText("当前模型不支持已有随机种子，配置已保留"))
+  if (capability && videoCard) {
+    const value = videoCard.config || {}
+    const referenceIssue = videoReferenceIssue(capability, videoUses)
+    if (referenceIssue) diagnostics.push(uiText(referenceIssue))
+    if (value.ratio && !videoRatios(capability, videoMode).includes(value.ratio)) diagnostics.push(uiText("当前模式不支持已有视频画幅，配置已保留"))
+    const output = videoOutputChoices(value, capability, videoMode)
+    if (value.resolution && !output.resolutions.includes(value.resolution)) diagnostics.push(uiText("当前模式不支持已有视频分辨率，配置已保留"))
+    const seconds = value.seconds
+    if (output.duration && typeof seconds === 'number' && !output.validSeconds) diagnostics.push(uiText("时长超出当前视频模式及分辨率允许范围"))
+    else if (typeof seconds === 'number' && (seconds < (capability.min_seconds ?? 1) || typeof capability.max_seconds === 'number' && seconds > capability.max_seconds)) diagnostics.push(uiText("视频时长超出模型范围，配置已保留"))
+    if (typeof value.seed === 'number' && !capability.supports_seed) diagnostics.push(uiText("当前模型不支持已有随机种子，配置已保留"))
   }
   const labelFor = (output: CanvasResolvedOutput) => {
     const source = output.source.canvas_id === document.id ? document.cards?.find(item => item.id === output.source.card_id) : undefined
@@ -212,7 +221,7 @@ export function ModelRenderer({ card: raw, savedRevision, document, disabled, on
           const field = cardDefinitions[design?.type || '']?.fields?.find(value => value.id === origin.field_id)?.label || phase?.name || '设计参数'
           return <WorkbenchButton variant="quiet" key={origin.source.card_id + ':' + origin.field_id} onClick={() => { close(false); onLocateDesign?.(origin.source.card_id, origin.field_id) }}>{uiText("查看")} {cardTitles[design?.type || ''] || uiText("设计卡")} · {field}</WorkbenchButton>
         })}
-        {card.type === 'model.video' && <DesignVideoMediaUses card={card as VideoModelCard} output={item} label={labelFor(item)} capability={capability} disabled={disabled} onChange={onChange} />}
+        {card.type === 'model.video' && <DesignVideoMediaUses adoptionIssue={videoAdoptionIssue} card={card as VideoModelCard} output={item} label={labelFor(item)} capability={capability} disabled={disabled} onChange={onChange} />}
         {sources.some(output => sourceKey(output.source) === sourceKey(item.source) && bindings.some(binding => sourceKey(binding.source) === sourceKey(item.source))) && <small>{uiText("此素材也由本卡直接采用")}</small>}
         {item.available === false && <small>{uiText("来源已失效，请返回设计卡处理引用")}</small>}{item.basis_current === false && <small>{uiText("来源依据已变，需重新生成")}</small>}
       </div>)}
@@ -263,7 +272,7 @@ export function ModelRenderer({ card: raw, savedRevision, document, disabled, on
         message={`${diagnostic.code}: ${diagnostic.message}`} />)}
     </section>
     {card.type !== 'model.image' && resolved.candidates.map(output => <PhotographyInputScope key={sourceKey(output.source)} card={card} output={output} binding={bindings.find(value => sourceKey(value.source) === sourceKey(output.source))} onChange={onChange} disabled={disabled} />)}
-    {card.type === 'model.video' && <VideoInputBindings document={document} labels={labels} card={card as VideoModelCard} candidates={resolved.candidates} loading={resolved.loading} capability={capability} disabled={disabled} onChange={onChange} />}
+    {card.type === 'model.video' && <VideoInputBindings adoptionIssue={videoAdoptionIssue} document={document} labels={labels} card={card as VideoModelCard} candidates={resolved.candidates} loading={resolved.loading} capability={capability} disabled={disabled} onChange={onChange} />}
     <details className="generation-material-results"><summary>{uiText("运行状态与正式输出")}</summary>
 
     {node && <section aria-label={uiText("本次运行")} data-run-id={node.run_id}>
@@ -286,7 +295,7 @@ export function ModelRenderer({ card: raw, savedRevision, document, disabled, on
     const keys = new Set(entry.outputs.map(output => sourceKey(output.source)))
     return <>
       {entry.outputs.map(output => directInput(output, context))}
-      {card.type === 'model.video' && <VideoInputBindings document={document} labels={labels} card={card as VideoModelCard} candidates={entry.outputs} sourceOnly={keys} onLocate={() => context.close(false)} loading={resolved.loading} capability={capability} disabled={disabled} onChange={onChange} />}
+      {card.type === 'model.video' && <VideoInputBindings adoptionIssue={videoAdoptionIssue} document={document} labels={labels} card={card as VideoModelCard} candidates={entry.outputs} sourceOnly={keys} onLocate={() => context.close(false)} loading={resolved.loading} capability={capability} disabled={disabled} onChange={onChange} />}
       {card.type !== 'model.video' && entry.outputs.map(output => <WorkbenchButton key={sourceKey(output.source)} disabled={disabled || resolved.loading || !!candidateIssue(output)} onClick={() => {
         context.close(false)
         promptEditor.current?.insertReference(output.source)

@@ -1,5 +1,5 @@
-"""保存时只校验本次新采用的图片组合，保留已有配置及引用。"""
-from app.schemas.generation_canvas import ImageModelCard
+"""保存时核对本次新增的参考采用，保留既有配置及引用。"""
+from app.schemas.generation_canvas import ImageModelCard, VideoModelCard
 from app.services.generation_canvas.capabilities import image_reference_issues, model_capability
 from app.services.generation_canvas.compiler import compile_card
 from app.services.generation_canvas.current_state import CanvasCurrentState
@@ -40,6 +40,49 @@ async def validate_image_adoptions(db, canvas, previous_document, context, moved
             raise diagnostic('UNSUPPORTED_INPUT', '当前模型不支持采用参考图', target)
         for code, message in image_reference_issues(capability, current_media):
             raise diagnostic(code, message, target)
+
+
+_VIDEO_COMBINATION_ERRORS = {
+    'UNSUPPORTED_INPUT', 'VIDEO_MODE_UNSUPPORTED', 'VIDEO_REFERENCE_LIMIT_EXCEEDED',
+    'UNSUPPORTED_REFERENCE_COMBINATION', 'SUBJECT_LIMIT_EXCEEDED',
+}
+_VIDEO_DRAFT_ERRORS = {
+    'INSTRUCTION_COUNT_EXCEEDED', 'INSTRUCTION_PARAMETER_REQUIRED', 'INSTRUCTION_REFERENCE_REQUIRED',
+    'INSTRUCTION_REFERENCE_TYPE', 'FRAME_COUNT_EXCEEDED', 'INPUT_BINDING_TYPE', 'SUBJECT_NAME_REQUIRED',
+}
+
+
+async def validate_video_adoptions(db, canvas, previous_document, context, moved_sources, restored_slots, capabilities):
+    """Validate additions to a configured card without rewriting legacy or incomplete instruction drafts."""
+    previous = CanvasOutputContext(previous_document)
+    published = None
+    for card in context.cards.values():
+        prior = previous.cards.get(card.id)
+        if not (isinstance(card, VideoModelCard) and isinstance(prior, VideoModelCard)
+                and card.model_id and card.model_id == prior.model_id):
+            continue
+        old_uses = [*prior.input_bindings, *prior.design_media_uses]
+        old_ids = {use.id for use in old_uses}
+        def purpose(use):
+            return identity_key(use.source), use.input_port, (use.subject_name or '').strip().casefold()
+        old_purposes = {purpose(use) for use in old_uses}
+        old_sources = {identity_key(use.source) for use in old_uses}
+        additions = [use for use in [*card.input_bindings, *card.design_media_uses]
+                     if use.input_port != 'text' and use.id not in old_ids and purpose(use) not in old_purposes
+                     and not _replaced_result(use, card.id, old_sources, moved_sources, restored_slots)]
+        if not additions:
+            continue
+        if card.model_id not in capabilities:
+            capabilities[card.model_id] = await model_capability(db, card.model_id)
+        if published is None:
+            published = await CanvasCurrentState(db, context.document.project_id).current_outputs(canvas, context=previous)
+        capability = capabilities[card.model_id]
+        compiled = compile_card(context.document, card.id, model_outputs=published, context=context, capability=capability)
+        if any(issue.code in _VIDEO_DRAFT_ERRORS for issue in compiled.diagnostics):
+            continue
+        for issue in compiled.diagnostics:
+            if issue.code in _VIDEO_COMBINATION_ERRORS:
+                raise diagnostic(issue.code, issue.message, issue.target)
 
 
 def _replaced_result(binding, card_id, old_sources, moved_sources, restored_slots):

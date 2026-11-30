@@ -304,6 +304,81 @@ def test_seed_outside_standard_video_dto_range_blocks_before_acceptance():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(('command', 'mode', 'endpoint'), [
+    ('首帧参考', 'first_frame', 'img2video'),
+    ('关键帧参考', 'key_frames', 'reference2video'),
+])
+async def test_video_output_options_apply_to_adopted_mode_and_provider_request(runtime, image_storage, command, mode, endpoint):
+    accepted, _ = await setup_video(runtime, 'vidu', [instruction(command, ['a'])])
+    await runtime.client.post(runtime.url + f"/runs/{accepted['run_id']}/cancel")
+    async with runtime.sessions.begin() as db:
+        model = await db.get(Model, runtime.model_id)
+        model.capability_profile = {'video_modes': {
+            'text_to_video': {'ratios': ['16:9']},
+            mode: {
+                'ratios': ['9:16'],
+                'duration_by_resolution': {'720p': {'min_seconds': 4, 'max_seconds': 8}, '1080p': [5, 10]},
+            },
+        }}
+    doc = (await runtime.client.get(runtime.url)).json()['data']['document']
+    config = doc['cards'][-1]['config']
+    config.update(ratio='16:9', resolution='1080p', seconds=8)
+    response = await runtime.client.put(runtime.url, json={'request_id': 'wrong-output', 'expected_revision': 2, 'document': doc})
+    assert response.status_code == 200, response.text
+    preview = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'v'})).json()['data']
+    assert not preview['can_run']
+    assert {tuple(issue['target'].get('path', [])) for issue in preview['diagnostics']} >= {('config', 'ratio'), ('config', 'seconds')}
+    assert not preview['preview_token']
+
+    config.update(ratio=None, resolution='720p', seconds=8)
+    response = await runtime.client.put(runtime.url, json={'request_id': 'range-end', 'expected_revision': 3, 'document': doc})
+    assert response.status_code == 200, response.text
+    preview = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'v'})).json()['data']
+    assert preview['can_run'], preview
+    accepted = await runtime.client.post(runtime.url + '/runs', json={'request_id': 'active-mode', 'preview_token': preview['preview_token']})
+    assert accepted.status_code == 200, accepted.text
+
+    requests = []
+    def provider(request):
+        requests.append((request.url.path, json.loads(request.content)))
+        return httpx.Response(200, json={'task_id': 'active-mode-task', 'state': 'created'})
+    from app.task_worker import TaskWorker
+    async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
+        worker = TaskWorker(runtime.sessions, client=client)
+        await worker.tick()
+        await asyncio.gather(*worker.jobs.values())
+        worker.text_pool.shutdown(wait=False)
+    path, body = requests[0]
+    assert path.endswith(f'/ent/v2/{endpoint}')
+    assert body['resolution'] == '720p' and body['duration'] == 8
+    assert body['aspect_ratio'] == '9:16'
+    assert body['images'] == ['data:image/png;base64,' + base64.b64encode(b'first-image').decode()]
+
+
+@pytest.mark.asyncio
+async def test_existing_video_candidate_cannot_add_actual_media_outside_current_mode(runtime, image_storage):
+    await setup_video(runtime, 'vidu', [instruction('主体参考', ['a'], '演员')])
+    async with runtime.sessions.begin() as db:
+        model = await db.get(Model, runtime.model_id)
+        model.capability_profile = {'video_modes': {'subject_reference': {'reference_kinds': ['image'], 'max_references': 1}}}
+    doc = (await runtime.client.get(runtime.url)).json()['data']['document']
+    assert any(edge['source_card'] == 'clip' and edge['target_port'] == 'subject_video' for edge in doc['edges'])
+    video = doc['cards'][-1]
+    video['input_bindings'].append({
+        'id': 'unsupported-video', 'input_port': 'subject_video', 'subject_name': '演员',
+        'source': {'canvas_id': runtime.canvas_id, 'card_id': 'clip', 'port_id': 'video', 'position': 0},
+    })
+    response = await runtime.client.put(runtime.url, json={'request_id': 'image-only', 'expected_revision': 2, 'document': doc})
+    assert response.status_code == 422, response.text
+    detail = response.json()['detail']
+    assert detail['code'] == 'UNSUPPORTED_INPUT'
+    assert detail['target']['path'] == ['input_bindings', 'unsupported-video']
+    persisted = (await runtime.client.get(runtime.url)).json()['data']['document']
+    assert any(edge['source_card'] == 'clip' for edge in persisted['edges'])
+    assert [binding['input_port'] for binding in persisted['cards'][-1]['input_bindings']] == ['subject_image']
+
+
+@pytest.mark.asyncio
 async def test_saved_video_bindings_alone_are_actual_ordered_frame_inputs(runtime, image_storage):
     initial, _ = await setup_video(runtime)
     doc = (await runtime.client.get(runtime.url)).json()['data']['document']

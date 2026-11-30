@@ -180,8 +180,9 @@ async def prepare_document(db, project_id: str | None, canvas, raw_document: dic
                          {'edge_id': edges[0].id, 'card_id': target_id, 'port_id': edges[0].target_port})
     from app.services.generation_canvas.output_resolution import CanvasOutputContext
     context = CanvasOutputContext(document)
-    from app.services.generation_canvas.image_adoptions import validate_image_adoptions
+    from app.services.generation_canvas.reference_adoptions import validate_image_adoptions, validate_video_adoptions
     await validate_image_adoptions(db, canvas, previous_document, context, moved_sources, restored_slots, capabilities)
+    await validate_video_adoptions(db, canvas, previous_document, context, moved_sources, restored_slots, capabilities)
     from app.services.generation_canvas.saved_media import collect_media_references, validate_media_file
     media_references = collect_media_references(document)
     from app.services.generation_canvas.references import validate_references

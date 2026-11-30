@@ -97,6 +97,55 @@ try {
     form.append('project_id', 'canvas-project'); form.append('usage_kind', 'generation_upload')
     fileIds.push((await (await fetch(`${api}/api/v1/studio/files/upload`, { method: 'POST', body: form })).json()).data.id)
   }
+  const modeModel = await fetch(`${api}/api/v1/llm/models`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: 'video-effective-modes', name: 'viduq2-pro-effective', category: 'video', provider_id: 'subjects-provider',
+      capability_profile: { video_modes: {
+        text_to_video: { ratios: ['16:9'] },
+        first_frame: { ratios: ['9:16'], duration_by_resolution: { '720p': { min_seconds: 4, max_seconds: 8 }, '1080p': [5, 10] } },
+        first_last_frames: { supported: false },
+      } } }) })
+  assert.ok(modeModel.ok, await modeModel.clone().text())
+  const modes = await createStoryboardCanvas(base, '视频有效模式')
+  const modeDoc = { ...modes.document, cards: [
+    { id: 'mode-model', type: 'model.video', model_id: 'video-effective-modes', config: { ratio: '16:9', seconds: 8 } },
+    ...fileIds.map((file_id, index) => ({ id: `mode-source-${index}`, type: 'content.image', file_id })),
+  ], edges: ['first_frame', 'subject_image'].map((port, index) => ({ id: port, source_card: `mode-source-${index}`,
+    source_port: 'image', target_card: 'mode-model', target_port: port })),
+  input_order: { 'mode-model': { first_frame: ['first_frame'], subject_image: ['subject_image'] } } }
+  const modeUrl = storyboardCanvasApi(base, modes.id)
+  const savedModes = await fetch(modeUrl, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ request_id: 'seed-modes', expected_revision: 0, document: withFixedSource(modes, modeDoc) }) })
+  assert.ok(savedModes.ok, await savedModes.clone().text())
+  await page.goto(`http://127.0.0.1:4279${storyboardCanvasPath(modes)}`)
+  await page.locator('[data-card-id="mode-model"]').press('Enter')
+  await page.locator('.wb-details:visible .generation-material-composer').waitFor()
+  await openModelInspection(page)
+  const modeDetails = page.locator('.wb-details:visible')
+  const modeUses = modeDetails.getByRole('region', { name: '视频实际输入' })
+  await modeUses.getByRole('button', { name: '采用 @图片1 为首帧', exact: true }).click()
+  await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
+  await modeUses.getByRole('textbox', { name: '主体分组 @图片2', exact: true }).fill('演员')
+  const subject = modeUses.getByRole('button', { name: '采用 @图片2 为主体图片', exact: true })
+  await subject.waitFor()
+  assert.equal(await subject.isEnabled(), false, 'the candidate remains, but cannot be adopted together with the first frame')
+  await modeDetails.getByText('当前模式不支持已有视频画幅，配置已保留', { exact: true }).waitFor()
+  const resolution = modeDetails.getByRole('combobox', { name: '分辨率', exact: true })
+  await resolution.click()
+  const visibleOptions = page.locator('.ant-select-dropdown:visible .ant-select-item-option')
+  await visibleOptions.filter({ hasText: /^1080p$/ }).click()
+  await modeDetails.getByText('时长超出当前视频模式及分辨率允许范围', { exact: true }).waitFor()
+  const duration = modeDetails.getByRole('combobox', { name: '视频时长（秒）', exact: true })
+  await duration.click()
+  await visibleOptions.filter({ hasText: /^10$/ }).waitFor()
+  assert.equal(await visibleOptions.filter({ hasText: /^8$/ }).count(), 0)
+  await visibleOptions.filter({ hasText: /^10$/ }).click()
+  await modeDetails.getByRole('combobox', { name: '视频画幅', exact: true }).click()
+  await visibleOptions.filter({ hasText: /^9:16$/ }).click()
+  await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
+  const modePersisted = (await (await fetch(modeUrl)).json()).data.document.cards.find(card => card.id === 'mode-model')
+  assert.deepEqual([modePersisted.config.ratio, modePersisted.config.resolution, modePersisted.config.seconds], ['9:16', '1080p', 10])
+  await closeCanvasDetails(page)
+
   const document = { ...canvas.document, cards: [{ id: 'm', type: 'model.video', model_id: 'video-frames', prompt: { segments: [] }, config: { ratio: '16:9', seconds: 5, seed: 7 } }, ...fileIds.map((file_id, i) => ({ id: `s${i}`, type: 'content.image', file_id })), { id: 'text-source', type: 'content.text', text: '原文' }],
     edges: fileIds.map((_, i) => ({ id: `e${i}`, source_card: `s${i}`, source_port: 'image', target_card: 'm', target_port: i ? 'key_frame' : 'first_frame' })), input_order: { m: { first_frame: ['e0'], key_frame: ['e1'], text: ['et'] } } }
   document.edges.push({ id: 'et', source_card: 'text-source', source_port: 'text', target_card: 'm', target_port: 'text' })

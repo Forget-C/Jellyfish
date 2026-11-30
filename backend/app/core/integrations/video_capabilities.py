@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Literal
 
 from app.core.contracts.model_capabilities import VideoDurationRange, VideoModeDeclaration, VideoOperationMode
 from app.core.contracts.provider import ProviderKey
@@ -93,6 +94,37 @@ def describe_video_modes(
     return options
 
 
+def video_reference_mode(*, first: bool, last: bool, keys: bool, subjects: bool) -> VideoOperationMode:
+    """Use the same reference mode when describing and validating a video request."""
+    if subjects:
+        return "subject_reference"
+    if keys:
+        return "key_frames"
+    if first and last:
+        return "first_last_frames"
+    if first or last:
+        return "first_frame"
+    return "text_to_video"
+
+
+def video_output_issue(
+    rule: VideoModeDeclaration, resolution: str | None, seconds: int | None,
+    defaults: tuple[str, int] | None = None,
+) -> Literal["resolution", "seconds"] | None:
+    """Validate declared output choices, including any omitted adapter defaults."""
+    if not rule.duration_by_resolution:
+        return None
+    if defaults:
+        resolution = resolution or defaults[0]
+        seconds = seconds if seconds is not None else defaults[1]
+    duration = rule.duration_by_resolution.get(resolution or "")
+    if duration is None:
+        return "resolution"
+    if isinstance(duration, VideoDurationRange):
+        return None if seconds is not None and duration.min_seconds <= seconds <= duration.max_seconds else "seconds"
+    return None if seconds in duration else "seconds"
+
+
 def validate_video_declaration(
     provider: ProviderKey,
     input_: VideoGenerationInput,
@@ -106,15 +138,8 @@ def validate_video_declaration(
     frames = input_.frame_references
     frame_count = int(bool(frames.first_frame)) + int(bool(frames.last_frame)) + len(frames.key_frames)
     subjects = input_.subject_references
-    mode: VideoOperationMode = "text_to_video"
-    if subjects:
-        mode = "subject_reference"
-    elif frames.key_frames:
-        mode = "key_frames"
-    elif frames.first_frame and frames.last_frame:
-        mode = "first_last_frames"
-    elif frame_count:
-        mode = "first_frame"
+    mode = video_reference_mode(first=bool(frames.first_frame), last=bool(frames.last_frame),
+                                keys=bool(frames.key_frames), subjects=bool(subjects))
     rule = modes.get(mode)
     if rule is None:
         return
@@ -137,20 +162,11 @@ def validate_video_declaration(
     if input_.audio is not None and rule.audio_switch is False:
         raise ValueError("audio is unsupported in this video mode")
     if rule.duration_by_resolution:
-        resolution, seconds = input_.resolution, input_.seconds
-        if resolution is None or seconds is None:
-            defaults = resolve_video_capability(provider=provider, model=input_.model).default_output_by_mode.get(mode)
-            if defaults:
-                resolution = resolution or defaults[0]
-                seconds = seconds if seconds is not None else defaults[1]
-        duration = rule.duration_by_resolution.get(resolution or "")
-        if duration is None:
+        defaults = resolve_video_capability(provider=provider, model=input_.model).default_output_by_mode.get(mode)
+        issue = video_output_issue(rule, input_.resolution, input_.seconds, defaults)
+        if issue == "resolution":
             raise ValueError("resolution is outside the declared video options")
-        if isinstance(duration, VideoDurationRange):
-            allowed = seconds is not None and duration.min_seconds <= seconds <= duration.max_seconds
-        else:
-            allowed = seconds in duration
-        if not allowed:
+        if issue == "seconds":
             raise ValueError("seconds are outside the declared options for this resolution")
 
 
