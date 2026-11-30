@@ -7,7 +7,7 @@ from app.schemas.generation_canvas import (
     DesignTextPayload, ModelCard, SoundDirectionCard, PerformanceDirectionCard, NamedImageReferenceCard, NamedImagePayload, CanvasSourceMapping, NamedImageMapping, PromptReference, PromptInstruction,
     CanvasModelCapability,
 )
-from app.services.generation_canvas.capabilities import image_reference_issues, parameter_diagnostics
+from app.services.generation_canvas.capabilities import canvas_video_mode, image_reference_issues, parameter_diagnostics, video_reference_issues
 from app.services.generation_canvas.output_resolution import CanvasOutputContext, identity_key, prompt_references
 from app.services.generation_canvas.reference_rules import reference_name_issue
 
@@ -277,11 +277,23 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
                           (capability.max_total_subject_videos, total_videos))
                 if any(limit is not None and count > limit for limit, count in limits):
                     issue('SUBJECT_LIMIT_EXCEEDED', '主体参考数量超出模型限制', target_id, target_path)
+            mode = canvas_video_mode(media)
+            mode_port = {
+                'first_frame': ('first_frame', 'last_frame'),
+                'first_last_frames': ('last_frame',), 'key_frames': ('key_frame',),
+                'subject_reference': ('subject_image', 'subject_video'),
+            }.get(mode, ())
+            adopted = next((binding for binding in reversed(card.input_bindings) if binding.input_port in mode_port), None)
+            for code, message in video_reference_issues(capability, media):
+                path = ['input_bindings', adopted.id] if adopted else ['model_id']
+                issue(code, message, adopted.id if adopted else None, path)
     if capability:
         if card.type == 'model.image':
             for code, message in image_reference_issues(capability, result.media):
                 issue(code, message, '', ['input_bindings'])
-        result.diagnostics.extend(CanvasDiagnostic.model_validate(item) for item in parameter_diagnostics(card, capability, has_reference=bool(result.media)))
+        result.diagnostics.extend(CanvasDiagnostic.model_validate(item) for item in parameter_diagnostics(
+            card, capability, has_reference=bool(result.media),
+            video_mode=canvas_video_mode(result.video_media) if result.video_media is not None else None))
     from app.services.generation_canvas.composition import validate_composition_requirements
     validate_composition_requirements(card, result, issue)
     result.can_run = not any('run' in item.blocks for item in result.diagnostics)

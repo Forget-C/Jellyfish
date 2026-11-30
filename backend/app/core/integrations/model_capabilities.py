@@ -90,7 +90,8 @@ def model_profile(provider: str, model: str, category: str,
         "kling": ("kling-v3", "kling-3.0"),
     }
     families = known_families.get(provider, ())
-    if not any(model.lower() == prefix.rstrip("-") or model.lower().startswith(prefix) for prefix in families):
+    name = model.strip().lower()
+    if not any(name == prefix.rstrip("-") or name.startswith(prefix) for prefix in families):
         for name, mode in modes.items():
             mode.supported = name in {"text_to_image", "text_to_video"}
             for field in type(mode).model_fields:

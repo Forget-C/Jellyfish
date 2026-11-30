@@ -51,7 +51,7 @@ async def start_node(db, node, basis):
     else:
         from app.core.contracts.generation import VideoGenerationOperationInput
         request = GenerationSubmitRequest(model_id=basis.card.model_id, execution_prompt=compiled.text,
-            operation_input=VideoGenerationOperationInput(**card.config.model_dump()), media=compiled.video_media)
+            operation_input=VideoGenerationOperationInput(**basis.video_parameters()), media=compiled.video_media)
     command = GenerationCommand(modality=modality, operation='text_chat' if modality == 'text' else modality + '_generation',
         delivery='async_polling', target=GenerationTarget(kind='canvas_node', entity_id=node.id), request=request)
     accepted = await GenerationSubmitter(entity_gate=GenerationEntityGate()).submit_async(db, command)

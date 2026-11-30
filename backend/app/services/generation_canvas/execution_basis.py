@@ -11,6 +11,7 @@ from app.schemas.generation_canvas import (
     CanvasCompiledInput, CanvasDiagnostic, CanvasDocument, CanvasModelCapability,
     CanvasResolvedOutput, ModelCard,
 )
+from app.services.generation_canvas.capabilities import canvas_video_parameters
 from app.services.generation_canvas.compiler import compile_card, prompt_references
 from app.services.generation_canvas.output_resolution import CanvasOutputContext
 
@@ -60,6 +61,10 @@ class CanvasBasis:
         """供检查和预览复用已解析的公开能力。"""
         return self._model_context.capability
 
+    def video_parameters(self) -> dict:
+        """Supply the same video parameters used by preflight to the admitted task."""
+        return _video_parameters(self.card.config.model_dump(), self.compiled, self.capability)
+
     def adopted_design_bindings(self) -> dict[str, list[InputBinding]]:
         """Stable direct relations of available designs included in the compiled input."""
         used_ids = {item.source.card_id for item in self.compiled.used
@@ -102,6 +107,12 @@ class CanvasBasis:
             'capability': context.capability.model_dump() if context.execution_config and context.capability else None}
 
 
+def _video_parameters(config: dict, compiled: CanvasCompiledInput, capability: CanvasModelCapability | None) -> dict:
+    if capability and compiled.video_media is not None:
+        return canvas_video_parameters(config, capability, compiled.video_media)
+    return config
+
+
 def build_basis(document: CanvasDocument, card_id: str, outputs: dict[str, list[CanvasResolvedOutput]],
                 *, revision: int, model_context: CanvasModelContext, context: CanvasOutputContext | None = None,
                 include_acceptance: bool = True, include_dependencies: bool = True) -> CanvasBasis:
@@ -119,12 +130,15 @@ def build_basis(document: CanvasDocument, card_id: str, outputs: dict[str, list[
         issues.append(CanvasDiagnostic(code="INPUT_STALE", message="实际引用的模型输出依据已变，请先执行来源",
             target={"card_id": card_id}, blocks=["run"]))
     config = model_context.execution_config
+    parameters = card.config.model_dump()
+    if card.type == 'model.video':
+        parameters = _video_parameters(parameters, compiled, model_context.capability)
     if compiled.can_run and config and card.type in ('model.image', 'model.video') and (
         compiled.text.strip() or (card.type == 'model.video' and compiled.media)
     ):
         try:
             if card.type == 'model.video':
-                operation = VideoGenerationOperationInput(**card.config.model_dump())
+                operation = VideoGenerationOperationInput(**parameters)
                 media = compiled.video_media
             else:
                 operation = ImageGenerationOperationInput(**card.config.model_dump())
@@ -138,10 +152,10 @@ def build_basis(document: CanvasDocument, card_id: str, outputs: dict[str, list[
     compiled.can_run = compiled.can_run and not issues
     model = model_context.model
     public = {'card': card.model_dump(exclude={'show_result_cards', 'detached_results'}), 'input': compiled.model_dump(exclude={'revision', 'diagnostics', 'can_run'}),
-              'model': {'id': model['id'], 'name': model['name'], 'params': _public_parameters(model['params']) if card.type == 'model.text' else card.config.model_dump()} if model else {}}
+              'model': {'id': model['id'], 'name': model['name'], 'params': _public_parameters(model['params']) if card.type == 'model.text' else parameters} if model else {}}
     # 展示代号、片段 ID、传输 payload 不改变实际请求或既有成果的依据哈希。
     actual = {'card_id': card.id, 'type': card.type, 'model_id': card.model_id,
-              'config': card.config.model_dump(), 'text': compiled.text,
+              'config': parameters, 'text': compiled.text,
               'used': [item.model_dump(exclude={'token', 'basis_current', 'payload', 'frame_selection'}) for item in compiled.used],
               'media': [item.model_dump(exclude={'token', 'basis_current', 'payload', 'frame_selection'}) for item in compiled.media]}
     targets = [{'source': item.source.model_dump(), 'state': item.payload.frame_target_state.model_dump(exclude={'label'})}
