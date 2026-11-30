@@ -965,3 +965,48 @@ async def test_rename_fixed_source_keeps_evidence(canvas_client, scene_canvas_pa
     loaded = (await canvas_client.get(path)).json()['data']['document']
     assert loaded.pop('display_titles') == titles
     assert loaded == document
+
+
+@pytest.mark.asyncio
+async def test_model_options_filter_before_paging_and_resolve_unlisted_models_by_id(canvas_client, canvas_file_store):
+    from app.models.llm import Model, Provider
+
+    async with canvas_file_store['sessions'].begin() as db:
+        db.add_all([
+            Provider(id='selectable', provider_key='vidu', name='已配置', base_url='https://vidu.example.test', api_key='fixture'),
+            Provider(id='disabled', provider_key='vidu', name='已停用', base_url='https://vidu.example.test', api_key='fixture',
+                     status='disabled'),
+            Provider(id='openai', provider_key='openai', name='OpenAI fixture', base_url='https://openai.example.test', api_key='fixture'),
+        ])
+        await db.flush()
+        db.add_all([
+            Model(id='disabled-early', name='viduq2-pro-disabled', category='video', provider_id='disabled'),
+            Model(id='openai-only-first', name='sora-2', category='video', provider_id='openai'),
+            Model(id='text-only', name='viduq2-pro-a', category='video', provider_id='selectable',
+                  capability_profile={'video_modes': {'first_last_frames': {'supported': False}}}),
+            Model(id='first', name='viduq2-pro-b', category='video', provider_id='selectable'),
+            Model(id='later', name='viduq2-pro-c', category='video', provider_id='selectable', description='后页标记'),
+            Model(id='cannot-run', name='viduq2-pro-d', category='video', provider_id='selectable',
+                  capability_profile={'remote_task': False}),
+        ])
+
+    path = '/canvases/model-options'
+    params = {'category': 'video', 'purpose': 'first_last_frames', 'page_size': 1}
+    response = await canvas_client.get(path, params=params)
+    assert response.status_code == 200, response.text
+    first = response.json()['data']
+    assert first['items'] == [{'id': 'first', 'name': 'viduq2-pro-b'}]
+    assert first['next_cursor']
+    second = (await canvas_client.get(path, params={**params, 'cursor': first['next_cursor']})).json()['data']
+    assert second['items'] == [{'id': 'later', 'name': 'viduq2-pro-c'}]
+    assert second['next_cursor'] is None
+    searched = (await canvas_client.get(path, params={**params, 'q': '后页标记'})).json()['data']
+    assert searched['items'] == second['items']
+
+    general = (await canvas_client.get(path, params={'category': 'video'})).json()['data']
+    assert {item['id'] for item in general['items']} == {'first', 'later', 'text-only', 'openai-only-first'}
+    current = (await canvas_client.get('/canvases/models/later/capability')).json()['data']
+    assert current['name'] == 'viduq2-pro-c' and current['unavailable_reason'] is None
+    assert current['capability']['video_modes']['first_last_frames']['supported'] is True
+    disabled = (await canvas_client.get('/canvases/models/disabled-early/capability')).json()['data']
+    assert disabled['name'] == 'viduq2-pro-disabled' and disabled['unavailable_reason'] == 'provider_disabled'
