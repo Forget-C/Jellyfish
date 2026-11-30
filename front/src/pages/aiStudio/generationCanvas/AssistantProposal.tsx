@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { readConfirmationDraft, reconcileConfirmationDraft, writeConfirmationDraft } from './assistantConfirmationDraft'
 import { buildFileDownloadUrl } from '../assets/utils'
 import { Alert, Input } from 'antd'
 import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
@@ -92,7 +93,7 @@ export type ApprovalBatchSelection = {
 
 /** Select independent groups while preserving a single save and undo for the chosen set. */
 export function AssistantEditGroups({ groups, undone, selected, onSelectionChange, current, editDisabled, revise, reviseField, reviseCard, decide,
-  readOnly = false, historical = false, audit, cardTitles, generationCount = 0, reviewStorageKey, resumeCardReview = false, onReviewScopeChange, onBatchReady }: {
+  readOnly = false, historical = false, audit, cardTitles, generationCount = 0, reviewStorageKey, resumeCardReview = false, onReviewScopeChange, onBatchReady, onBatchInvalidated }: {
   groups: CanvasAssistantEditGroup[]
   undone: string[]
   selected: string[]
@@ -112,44 +113,69 @@ export function AssistantEditGroups({ groups, undone, selected, onSelectionChang
   reviseCard?: (cardId: string, feedback: string) => Promise<void>
   decide?: (action: Decision, groupIds: string[], reviewCard?: string) => Promise<boolean>
   onBatchReady?: (selection: ApprovalBatchSelection) => void
+  onBatchInvalidated?: () => void
 }) {
   const uiText = useUiText()
   const [firstGroupId] = useState(() => groups.find(group => groupIsPending(group, audit))?.id)
   const [busy, setBusy] = useState<Decision>()
   const [error, setError] = useState(false)
-  const [cardFeedback, setCardFeedback] = useState<{ cardId: string; groupId?: string; text: string }>()
+  const [savedDraft] = useState(() => readConfirmationDraft(onBatchReady ? reviewStorageKey : undefined))
+  const [cardFeedback, setCardFeedback] = useState(savedDraft.feedback)
+  const [batchNotes, setBatchNotes] = useState(savedDraft.notes)
   const [revisingCard, setRevisingCard] = useState(false)
   const reviseButton = useRef<HTMLElement>(null)
   const groupReviseButtons = useRef(new Map<string, HTMLElement>())
   const restoreRevisionFocus = useRef<string | true>()
   const reviewHeading = useRef<HTMLElement>(null)
   const startReviewButton = useRef<HTMLElement>(null)
-  const moveReviewFocus = useRef(false)
+  const moveReviewFocus = useRef(savedDraft.reviewed.length > 0 && !savedDraft.summary && !savedDraft.feedback)
   const [pendingRejection, setPendingRejection] = useState<string[]>()
   const [reviewing, setReviewing] = useState(() => {
     try { return (reviewStorageKey && localStorage.getItem(reviewStorageKey) || (resumeCardReview ? '1' : '0')) === '1' }
     catch { return resumeCardReview }
   })
-  function showReview(value: boolean) {
+  const showReview = useCallback((value: boolean) => {
     moveReviewFocus.current = true
     setReviewing(value)
     if (!reviewStorageKey) return
     try {
       localStorage.setItem(reviewStorageKey, value ? '1' : '0')
     } catch { /* Continue reviewing while the panel is open. */ }
-  }
+  }, [reviewStorageKey])
   const currentDraft = current()
   const document = currentDraft as CanvasDocument
-  const pending = groups.filter(group => groupIsPending(group, audit))
+  const pending = useMemo(() => groups.filter(group => groupIsPending(group, audit)), [groups, audit])
   const reviewCards = readOnly ? [] : reviewableCards(groups)
   const batchReview = !!onBatchReady && pending.length > 0
   const awaitingReview = (id: string, group: CanvasAssistantEditGroup) =>
     pending.includes(group) && (batchReview || !group.reviewed_cards?.includes(id))
   const availableCards = reviewCards.filter(([id, cardGroups]) => cardGroups.some(group => awaitingReview(id, group)))
-  const [batchCards, setBatchCards] = useState<string[]>([])
-  const [batchChoices, setBatchChoices] = useState<Record<string, CanvasAssistantConfirmationChoice>>({})
+  const basis = useMemo(() => batchReview
+    ? Object.fromEntries(pending.map(group => [group.id, confirmationGroupBasis(document, group)])) : {},
+  [batchReview, document, pending])
+  const reconcile = (draft: typeof savedDraft) => reconcileConfirmationDraft(draft, basis,
+    groupId => groups.find(group => group.id === groupId)?.review_cards ?? [])
+  const [batchDraft, setBatchDraft] = useState(() => reconcile(savedDraft))
+  const currentBatch = reconcile(batchDraft)
+  const { choices: batchChoices, reviewed: batchCards } = currentBatch
   const [batchCard, setBatchCard] = useState<string>()
-  const currentBatchCard = batchCard ?? availableCards.find(([id]) => !batchCards.includes(id))?.[0] ?? availableCards[0]?.[0]
+  const currentBatchCard = availableCards.some(([id]) => id === batchCard) ? batchCard
+    : availableCards.find(([id]) => !batchCards.includes(id))?.[0] ?? availableCards[0]?.[0]
+  const presentedSummary = useRef(false)
+  useLayoutEffect(() => {
+    if (currentBatch !== batchDraft) {
+      setBatchDraft(currentBatch)
+      if (batchDraft.summary) {
+        onBatchInvalidated?.()
+        if (batchReview) showReview(true)
+      }
+    }
+    if (onBatchReady && reviewStorageKey) {
+      writeConfirmationDraft(reviewStorageKey, { ...currentBatch, basis,
+        notes: { ...currentBatch.notes, ...batchNotes }, feedback: cardFeedback })
+    }
+  }, [currentBatch, batchDraft, onBatchReady, reviewStorageKey, onBatchInvalidated, batchReview, showReview, basis,
+    batchNotes, cardFeedback])
   const reviewIndex = reviewCards.findIndex(([id, cardGroups]) => batchReview ? id === currentBatchCard
     : cardGroups.some(group => awaitingReview(id, group)))
   const activeReview = reviewing && reviewCards[reviewIndex]
@@ -162,7 +188,8 @@ export function AssistantEditGroups({ groups, undone, selected, onSelectionChang
   }, [activeReview])
   const activeGroups = activeReview ? activeReview[1].filter(group => awaitingReview(activeReview[0], group)) : []
   const activeGroupIds = activeGroups.map(group => group.id)
-  const activeFeedback = cardFeedback && activeReview && cardFeedback.cardId === activeReview[0] ? cardFeedback : undefined
+  const activeFeedback = cardFeedback && activeReview && cardFeedback.cardId === activeReview[0]
+    && (!cardFeedback.groupId || activeGroups.some(group => group.id === cardFeedback.groupId)) ? cardFeedback : undefined
   useLayoutEffect(() => {
     if (!activeFeedback && restoreRevisionFocus.current) {
       const groupId = restoreRevisionFocus.current
@@ -240,16 +267,7 @@ export function AssistantEditGroups({ groups, undone, selected, onSelectionChang
   ]
   const selectedPending = pending.filter(group => selected.includes(group.id)).map(group => group.id)
 
-  function advanceBatchCard(choices: Record<string, CanvasAssistantConfirmationChoice>) {
-    if (!activeReview || activeGroups.some(group => !choices[group.id])) return
-    const reviewed = new Set([...batchCards, activeReview[0]])
-    setBatchCards([...reviewed])
-    setBatchCard(undefined)
-    if (availableCards.some(([id]) => !reviewed.has(id))) {
-      moveReviewFocus.current = true
-      return
-    }
-    setReviewing(false)
+  function presentBatch(choices: Record<string, CanvasAssistantConfirmationChoice>, reopenCard?: string) {
     const chosenGroups = pending.filter(group => choices[group.id])
     onBatchReady?.({
       groupIds: chosenGroups.map(group => group.id),
@@ -261,10 +279,41 @@ export function AssistantEditGroups({ groups, undone, selected, onSelectionChang
         })
       }),
       reopen: () => {
-        setBatchCard(activeReview[0])
+        setBatchDraft(previous => ({ ...previous, summary: false }))
+        presentedSummary.current = false
+        setBatchCard(reopenCard)
         showReview(true)
       },
     })
+  }
+
+  useLayoutEffect(() => {
+    if (batchReview && savedDraft.summary && currentBatch.summary && !presentedSummary.current) {
+      presentedSummary.current = true
+      presentBatch(batchChoices, availableCards[availableCards.length - 1]?.[0])
+    } else if (batchReview && savedDraft.summary && !currentBatch.summary && !presentedSummary.current) {
+      presentedSummary.current = true
+      showReview(true)
+    }
+  })
+
+  function advanceBatchCard(choices: Record<string, CanvasAssistantConfirmationChoice>) {
+    const next = { ...currentBatch, choices, basis }
+    if (!activeReview || activeGroups.some(group => !choices[group.id])) {
+      setBatchDraft(next)
+      return
+    }
+    const reviewed = [...new Set([...batchCards, activeReview[0]])]
+    const complete = availableCards.every(([id]) => reviewed.includes(id))
+    setBatchDraft({ ...next, reviewed, summary: complete })
+    setBatchCard(undefined)
+    if (!complete) {
+      moveReviewFocus.current = true
+      return
+    }
+    presentedSummary.current = true
+    showReview(false)
+    presentBatch(choices, activeReview[0])
   }
 
   function chooseBatchGroup(groupId: string, action: CanvasAssistantConfirmationChoice['action'], feedback?: string) {
@@ -275,7 +324,6 @@ export function AssistantEditGroups({ groups, undone, selected, onSelectionChang
       choice.feedback = feedback
     }
     const choices = { ...batchChoices, [groupId]: choice }
-    setBatchChoices(choices)
     setCardFeedback(undefined)
     setPendingRejection(undefined)
     advanceBatchCard(choices)
@@ -341,7 +389,7 @@ export function AssistantEditGroups({ groups, undone, selected, onSelectionChang
           else groupReviseButtons.current.delete(group.id)
         }} variant="quiet" disabled={editDisabled || !!activeFeedback}
           onClick={() => activeReview && setCardFeedback({ cardId: activeReview[0], groupId: group.id,
-            text: choice?.action === 'revise' ? choice.feedback ?? '' : '' })}>{uiText('修订本卡')}</WorkbenchButton>
+            text: batchNotes[group.id] ?? currentBatch.notes[group.id] ?? choice?.feedback ?? '' })}>{uiText('修订本卡')}</WorkbenchButton>
         <WorkbenchButton variant="quiet" disabled={!!activeFeedback}
           onClick={() => void confirm('reject', [group.id])}>{uiText('拒绝本卡')}</WorkbenchButton>
       </div>
@@ -468,7 +516,12 @@ export function AssistantEditGroups({ groups, undone, selected, onSelectionChang
       finally { setRevisingCard(false) }
     }}>
       <Input.TextArea autoFocus aria-label={uiText('本卡修订意见')} value={activeFeedback.text} rows={2} maxLength={16000}
-        onChange={event => setCardFeedback({ ...activeFeedback, text: event.target.value })} />
+        onChange={event => {
+          const text = event.target.value
+          const groupId = activeFeedback.groupId
+          if (groupId) setBatchNotes(notes => ({ ...notes, [groupId]: text }))
+          setCardFeedback({ ...activeFeedback, text })
+        }} />
       <div className="wb-chat-decision-actions">
         <WorkbenchButton htmlType="submit" loading={revisingCard} disabled={!activeFeedback.text.trim() || editDisabled}
           variant="primary">{uiText('提交修订意见')}</WorkbenchButton>
@@ -567,4 +620,27 @@ function currentText(draft: Record<string, unknown>, edit: CanvasAssistantChange
     const part = card.prompt?.segments?.find(item => 'id' in item && item.id === target.segment_id)
     return part && 'text' in part ? part.text : undefined
   }
+}
+
+/** Compare the current values and graph objects on which the displayed group depends. */
+function confirmationGroupBasis(document: CanvasDocument, group: CanvasAssistantEditGroup) {
+  const card = (id: string) => document.cards?.find(item => item.id === id)
+  const edge = (id: string) => document.edges?.find(item => item.id === id)
+  const connected = (id: string) => document.edges?.filter(item => item.source_card === id || item.target_card === id)
+  return JSON.stringify(group.edits.map(edit => {
+    const { target } = edit
+    const scope = { target, id: edit.card_id, before: edit.before, after: edit.after }
+    if ('source_card' in target) return [scope, card(target.source_card)?.type, card(target.target_card)?.type,
+      document.edges?.filter(item => item.source_card === target.source_card && item.target_card === target.target_card)]
+    if ('reference_card_id' in target) return [scope, card(edit.card_id), card(target.reference_card_id), edge(target.edge_id)]
+    if ('edge_id' in target) return [scope, edge(target.edge_id)]
+    if ('movement_card_id' in target) return [scope, currentText(document, edit),
+      connected(edit.card_id), connected(target.movement_card_id)]
+    if ('card' in target) return [scope, card(edit.card_id), edit.copy_of ? card(edit.copy_of) : null]
+    if (target.kind === 'delete_card' || target.kind === 'release_binding' || target.kind === 'adopt_video_input') {
+      const source = 'use' in target ? card(target.use.source_card) : null
+      return [scope, card(edit.card_id), connected(edit.card_id), source]
+    }
+    return [scope, card(edit.card_id)?.type, currentText(document, edit)]
+  }))
 }

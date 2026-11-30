@@ -599,7 +599,8 @@ class CanvasAssistant:
 
     async def send(self, canvas_id: str, command: CanvasAssistantMessage, *,
                    answer: CanvasAssistantQuestionAnswer | None = None, on_accepted=None,
-                   continuation: tuple[str, CanvasPlanningPreview] | None = None) -> CanvasAssistantExchange:
+                   continuation: tuple[str, CanvasPlanningPreview] | None = None,
+                   resume_interrupted=False) -> CanvasAssistantExchange:
         """Append one ordered exchange, or replay a previously completed request."""
         await self._ensure_session(canvas_id)
         if command.submit_preview_id:
@@ -611,7 +612,9 @@ class CanvasAssistant:
         resuming = pending is not None and pending['command']['request_id'] == command.request_id
         if answer is None:
             replay = await self._replayed_send(session, command, pending if resuming else None)
-            if replay is not None:
+            resume = (resume_interrupted and resuming and not pending.get('question')
+                      and (session.pending_until is None or session.pending_until <= assistant_lease_now()))
+            if replay is not None and not resume:
                 return replay
         previous = await self.db.get(CanvasAssistantTurn, (canvas_id, command.request_id))
         supplemental = previous.instructions if previous else pending.get('instructions') if resuming else None

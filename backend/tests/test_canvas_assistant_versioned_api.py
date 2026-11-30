@@ -1,12 +1,13 @@
 """真实双画布入口使用新工具、版本化审批和执行回执。"""
 
+import asyncio
 import json
 
 import httpx
 import pytest
 
 from app.models.llm import Model, Provider
-from app.services.generation_canvas import assistant_versioned_approval
+from app.services.generation_canvas import assistant as canvas_assistant, assistant_versioned_approval
 from tests.canvas_urls import seed_scene_canvas
 from tests.chat_events import observe_canvas_turn, read_canvas_chat_snapshot, read_canvas_events
 from tests.test_generation_canvas_api import canvas_client, canvas_file_store  # noqa: F401
@@ -18,6 +19,8 @@ from tests.test_generation_canvas_api import canvas_client, canvas_file_store  #
     (False, True, True, False), (True, False, True, False),
     (False, False, False, True), (True, False, False, True),
     (False, False, False, "mixed"), (True, False, False, "mixed-failed-revision"),
+    (False, False, False, "mixed-inflight"), (True, False, False, "mixed-inflight"),
+    (False, False, False, "mixed-expired"), (True, False, False, "mixed-expired"),
 ])
 async def test_assistant_partial_approval_uses_original_version_and_actual_receipt(
     canvas_client, monkeypatch, scene, native, delayed, batch,
@@ -32,7 +35,7 @@ async def test_assistant_partial_approval_uses_original_version_and_actual_recei
         {'title': '第二镜', 'changes': [{'kind': 'add_card', 'reference': 'two',
             'card': {'kind': 'add_text_card', 'text': '第二镜桥面'}}]},
     ]
-    if batch in ('mixed', 'mixed-failed-revision'):
+    if batch in ('mixed', 'mixed-failed-revision', 'mixed-inflight', 'mixed-expired'):
         groups.extend([
             {'title': '第三镜', 'changes': [{'kind': 'add_card', 'reference': 'three',
                 'card': {'kind': 'add_text_card', 'text': '第三镜远景'}}]},
@@ -47,8 +50,11 @@ async def test_assistant_partial_approval_uses_original_version_and_actual_recei
     selected = await canvas_client.patch(path + '/assistant/model', params=params, json={'model_id': 'canvas-text'})
     assert selected.status_code == 200, selected.text
     original = httpx.AsyncClient.send
+    revision_started, finish_revision = asyncio.Event(), asyncio.Event()
+    revision_calls = 0
 
     async def respond(self, request, **kwargs):
+        nonlocal revision_calls
         if request.url.host != 'example.test':
             return await original(self, request, **kwargs)
         command = json.loads(request.content)
@@ -73,8 +79,12 @@ async def test_assistant_partial_approval_uses_original_version_and_actual_recei
         elif '改成侧面' in latest and batch == 'mixed-failed-revision':
             reply = {'role': 'assistant', 'content': '需要再核对侧面构图。'}
         elif '改成侧面' in latest:
-            change = {'title': '侧面构图', 'changes': [{'kind': 'add_card', 'reference': 'three' if batch in ('mixed', 'mixed-failed-revision') else 'two',
-                'card': {'kind': 'add_text_card', 'text': '第三镜侧面' if batch in ('mixed', 'mixed-failed-revision') else '第二镜侧面'}}]}
+            revision_calls += 1
+            if batch in ('mixed-inflight', 'mixed-expired') and revision_calls == 1:
+                revision_started.set()
+                await finish_revision.wait()
+            change = {'title': '侧面构图', 'changes': [{'kind': 'add_card', 'reference': 'three' if batch in ('mixed', 'mixed-failed-revision', 'mixed-inflight', 'mixed-expired') else 'two',
+                'card': {'kind': 'add_text_card', 'text': '第三镜侧面' if batch in ('mixed', 'mixed-failed-revision', 'mixed-inflight', 'mixed-expired') else '第二镜侧面'}}]}
             if native:
                 called = {item.get('tool_call_id') for item in command['messages'] if item['role'] == 'tool'}
                 if 'revision-preview' in called:
@@ -119,7 +129,7 @@ async def test_assistant_partial_approval_uses_original_version_and_actual_recei
     assert (await canvas_client.get(path, params=params)).json()['data']['revision'] == canvas['revision']
     choice = {'action': 'approve', 'expected_revision': canvas['revision'], 'group_ids': [first['id']], 'decision_id': 'click'}
     decision_path = path + '/assistant/proposals/two-shots'
-    if batch in ('mixed', 'mixed-failed-revision'):
+    if batch in ('mixed', 'mixed-failed-revision', 'mixed-inflight', 'mixed-expired'):
         third, fourth = other
         choice = {**choice, 'group_ids': [first['id'], second['id'], third['id']],
             'confirmation_text': '第一镜：批准\n第二镜：拒绝\n第三镜：改成侧面',
@@ -129,11 +139,39 @@ async def test_assistant_partial_approval_uses_original_version_and_actual_recei
                 {'group_id': third['id'], 'action': 'revise', 'card_id': third['edits'][0]['card_id'],
                  'feedback': '改成侧面'},
             ]}
+        if batch == 'mixed-inflight':
+            original_submit = asyncio.create_task(canvas_client.post(decision_path, params=params, json=choice))
+            try:
+                await asyncio.wait_for(revision_started.wait(), timeout=5)
+                replay = await canvas_client.post(decision_path, params=params, json=choice)
+                assert replay.is_success, replay.text
+                assert replay.json()['data']['confirmation_in_progress'] is True
+                snapshot = (await read_canvas_chat_snapshot(canvas_client, path, params=params)).json()['data']['history']
+                [message] = [item for item in snapshot['turns'] if item.get('confirmation_submission')]
+                assert not message.get('confirmation_issues'), message
+                proposal = next(item for item in snapshot['turns'] if item['request_id'] == 'two-shots')
+                assert [item['state'] for item in proposal['proposal']['groups']] == ['applied', 'rejected', 'pending', 'pending']
+            finally:
+                finish_revision.set()
+                response = await original_submit
+            assert response.is_success, response.text
+            assert revision_calls == 1
+        if batch == 'mixed-expired':
+            monkeypatch.setattr(canvas_assistant, 'TURN_LEASE_SECONDS', 1)
+            interrupted = asyncio.create_task(canvas_client.post(decision_path, params=params, json=choice))
+            await asyncio.wait_for(revision_started.wait(), timeout=5)
+            interrupted.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await interrupted
+            await asyncio.sleep(1.1)
         for _ in range(2):
             response = await canvas_client.post(decision_path, params=params, json=choice)
             assert response.is_success, response.text
         saved = (await canvas_client.get(path, params=params)).json()['data']
         assert [card['text'] for card in saved['document']['cards']] == ['第一镜晨光']
+        assert not response.json()['data'].get('confirmation_in_progress')
+        if batch == 'mixed-expired':
+            assert revision_calls == 2
         exchanges = (await read_canvas_chat_snapshot(canvas_client, path, params=params)).json()['data']['history']['turns']
         [message] = [item for item in exchanges if item.get('confirmation_submission')]
         assert message['text'] == choice['confirmation_text']

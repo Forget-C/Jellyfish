@@ -908,6 +908,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
               setApprovalBatchError(false)
               setApprovalBatch({ ...selection, sourceId: turn.request_id })
             }}
+            onBatchInvalidated={() => setApprovalBatch(current => current?.sourceId === turn.request_id ? undefined : current)}
             reviseField={!localDraft ? (groupId, index) => {
               setRevising(turn); setRevisingField({ group_id: groupId, change_index: index })
               pending.current = undefined; setSendError(undefined)

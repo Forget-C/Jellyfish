@@ -26,6 +26,7 @@ from app.services.generation_canvas.approval_upgrade import expired_approval, re
 from app.services.generation_canvas.approved_edits import CanvasEditApprovals, execute_assistant_edit_request
 from app.services.generation_canvas.assistant_approval import automatic_approval_allowed, explicit_canvas_effects
 from app.services.generation_canvas.assistant_auto_review import canvas_approval_reviewer
+from app.services.generation_canvas.assistant_checkpoint import assistant_lease_now
 from app.services.generation_canvas.assistant_edit_projection import assistant_edit_result, record_assistant_edit_decision
 from app.services.generation_canvas.assistant_events import publish_events
 from app.services.generation_canvas.assistant_layout import decide_assistant_layout
@@ -345,6 +346,13 @@ def confirmation_action_key(source_id, batch_id, action):
     return 'choice-' + CanvasStore.command_digest([source_id, batch_id, action])[:52]
 
 
+def _revision_slot_occupied(session):
+    if not session or not session.pending_request:
+        return False
+    return bool(session.pending_request.get('question')
+                or session.pending_until and session.pending_until > assistant_lease_now())
+
+
 async def _resume_confirmation_revisions(db, project_id, canvas_id, source_id, body, revisions):
     from app.services.generation_canvas.assistant import CanvasAssistant
 
@@ -359,6 +367,9 @@ async def _resume_confirmation_revisions(db, project_id, canvas_id, source_id, b
             await db.rollback()
             continue
         session = await db.get(CanvasAssistantSession, canvas_id, populate_existing=True)
+        if _revision_slot_occupied(session):
+            await db.rollback()
+            return failures, True
         prior = (session.pending_request or {}).get('command') if session else None
         if prior and prior.get('request_id') == request_id:
             command = CanvasAssistantMessage.model_validate(prior)
@@ -372,14 +383,29 @@ async def _resume_confirmation_revisions(db, project_id, canvas_id, source_id, b
             )
         await db.rollback()
         try:
-            result = await assistant.send(canvas_id, command)
-            if not result.proposal:
-                failures[choice.group_id] = next((issue.message for issue in result.proposal_issues or ()),
-                                                  '修订未生成可审批的新差异')
+            result = await assistant.send(canvas_id, command, resume_interrupted=True)
+            await db.commit()
+            if result.proposal:
+                continue
+            if result.question:
+                # The user can answer through the existing conversation question flow.
+                continue
         except HTTPException as error:
             await db.rollback()
-            failures[choice.group_id] = error.detail if isinstance(error.detail, str) else '暂时无法修订该组'
-    return failures
+            reason = error.detail if isinstance(error.detail, str) else '暂时无法修订该组'
+        else:
+            reason = next((issue.message for issue in result.proposal_issues or ()), '修订未生成可审批的新差异')
+        # A concurrent replay can enter between the first lease read and send.
+        completed = await db.get(CanvasAssistantTurn, (canvas_id, request_id), populate_existing=True)
+        session = await db.get(CanvasAssistantSession, canvas_id, populate_existing=True)
+        occupied = completed is None and _revision_slot_occupied(session)
+        succeeded = completed is not None and completed.proposal is not None
+        await db.rollback()
+        if occupied:
+            return failures, True
+        if not succeeded:
+            failures[choice.group_id] = reason
+    return failures, False
 
 
 def _record_confirmation_issues(db, session, message, groups, failures):
@@ -454,7 +480,7 @@ async def _decide_confirmation_choices(db, project_id, canvas_id, source_id, bod
     approved = [decision for decision in decisions.values() if decision.action == 'approve']
     if approved:
         await execute_assistant_edit_request(sessions, request.id, canvas_id, project_id, len(request.group_ids))
-    revision_failures = await _resume_confirmation_revisions(db, project_id, canvas_id, source_id, body,
+    revision_failures, in_progress = await _resume_confirmation_revisions(db, project_id, canvas_id, source_id, body,
         [choice for choice in revisions if choice.group_id not in failed])
     if revision_failures:
         _, session, _ = await _locked_turn(db, project_id, canvas_id, source_id)
@@ -473,6 +499,7 @@ async def _decide_confirmation_choices(db, project_id, canvas_id, source_id, bod
     else:
         result = CanvasAssistantProposalResult(proposal=CanvasAssistantProposal.model_validate(turn.proposal),
                                                canvas=reopened, confirmation_applied_groups=[])
+    result.confirmation_in_progress = in_progress
     result.generation = await read_generation(db, canvas_id, source_id)
     return result
 
