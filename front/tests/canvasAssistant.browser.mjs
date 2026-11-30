@@ -627,7 +627,9 @@ try {
             const value = label.nextElementSibling.getBoundingClientRect()
             return Math.abs(term.top - value.top) < 2 && value.left >= term.right && value.width > term.width
           })
-          return { color: style.backgroundColor, readable: style.color !== style.backgroundColor, actionsFit, rowsAlign,
+          const color = style.backgroundColor === 'rgba(0, 0, 0, 0)'
+            ? getComputedStyle(element.parentElement).backgroundColor : style.backgroundColor
+          return { color, readable: style.color !== color, actionsFit, rowsAlign,
             fits: rect.left >= -1 && rect.right <= innerWidth + 1 && element.scrollWidth <= element.clientWidth + 1 }
         })
         assert.ok(surface.readable && surface.fits && surface.actionsFit && surface.rowsAlign, theme + ' at ' + width + 'px: ' + JSON.stringify(surface))
@@ -1357,36 +1359,59 @@ try {
       const proposal = panel.getByRole('article').filter({ hasText: request }).last()
         .getByRole('region', { name: '修改建议', exact: true })
       await proposal.getByRole('button', { name: '分卡依次批准', exact: true }).click({ timeout: 5000 })
-      const decide = async (step, button) => {
+      const decide = async step => {
         await proposal.getByText(`第 ${step} / 6 张`, { exact: true }).waitFor()
         await proposal.getByText('逐卡写入 ' + step, { exact: true }).waitFor()
-        const response = page.waitForResponse(result => result.request().method() === 'POST' &&
-          new URL(result.url()).pathname.includes('/proposals/'))
-        await proposal.getByRole('button', { name: button, exact: true }).click()
-        const receipt = await response
-        assert.ok(receipt.ok(), await receipt.text())
+        assert.equal(await proposal.locator('[data-approval-review-heading]').evaluate(
+          element => element === document.activeElement), true)
+        await proposal.getByRole('button', { name: '批准本卡', exact: true }).click()
       }
-      await decide(1, '批准本卡')
-      await decide(2, '批准本卡')
-      await proposal.getByRole('button', { name: '返回总览', exact: true }).click()
-      await proposal.getByRole('button', { name: '同意剩余 4 张', exact: true }).waitFor()
-      await proposal.getByRole('button', { name: '修订剩余建议', exact: true }).waitFor()
-      await proposal.getByRole('button', { name: '拒绝剩余 4 张', exact: true }).waitFor()
-      await proposal.getByRole('button', { name: '分卡依次批准', exact: true }).click()
-      await page.reload()
-      await open()
-      await decide(3, '拒绝本卡')
-      await proposal.getByText('第 4 / 6 张', { exact: true }).waitFor()
-      const persisted = (await (await fetch(canvasUrl)).json()).data.document.cards
-        .map(card => card.text).filter(value => value?.startsWith('逐卡写入 '))
-      assert.deepEqual(persisted.sort(), ['逐卡写入 1', '逐卡写入 2'])
+      await decide(1)
+      await decide(2)
       const query = canvas.project_id ? '?project_id=' + canvas.project_id : ''
-      const history = await readCanvasChat(canvas.id, query)
-      const turn = history.turns.find(item => item.text === request)
-      assert.deepEqual(turn.proposal.groups.map(group => group.state),
-        ['applied', 'applied', 'rejected', 'pending', 'pending', 'pending'])
+      const inspect = async () => (await readCanvasChat(canvas.id, query)).turns.find(item => item.text === request)
+      let turn = await inspect()
+      assert.deepEqual(turn.proposal.groups.map(group => group.state), Array(6).fill('pending'))
+      await proposal.getByRole('button', { name: '返回总览', exact: true }).click()
+      assert.equal(await proposal.getByRole('button', { name: '分卡依次批准', exact: true }).evaluate(
+        element => element === document.activeElement), true)
+      await proposal.getByRole('button', { name: '分卡依次批准', exact: true }).click()
+      for (let step = 3; step <= 6; step += 1) await decide(step)
+      const inputSummary = panel.getByRole('group', { name: '本轮确认选择' })
+      await inputSummary.getByText('镜头 1：批准', { exact: true }).waitFor()
+      await inputSummary.getByText('镜头 6：批准', { exact: true }).waitFor()
+      const submit = inputSummary.getByRole('button', { name: '提交本轮确认' })
+      assert.equal(await submit.evaluate(element => element === document.activeElement), true)
+      await inputSummary.getByRole('button', { name: '返回修改', exact: true }).click()
+      await proposal.getByText('第 6 / 6 张', { exact: true }).waitFor()
+      await proposal.getByRole('button', { name: '上一张卡', exact: true }).click()
+      await decide(5)
+      await submit.waitFor()
+      assert.equal(await submit.evaluate(element => element === document.activeElement), true)
+      await verifyDecisionPalettes(inputSummary, 'confirmation-batch-' + (canvas.project_id ? 'storyboard' : 'free'), 390)
+      const readCards = async () => (await (await fetch(canvasUrl)).json()).data.document.cards
+        .map(card => card.text).filter(value => value?.startsWith('逐卡写入 ')).sort()
+      assert.deepEqual(await readCards(), [])
+      turn = await inspect()
+      assert.deepEqual(turn.proposal.groups.map(group => group.state), Array(6).fill('pending'))
+      await submit.click()
+      await panel.getByText('已写入 6 张', { exact: true }).waitFor()
+      assert.deepEqual(await readCards(), Array.from({ length: 6 }, (_, index) => '逐卡写入 ' + (index + 1)))
+      const messages = (await readCanvasChat(canvas.id, query)).turns.filter(item => item.confirmation_submission)
+      assert.equal(messages.length, 1)
+      assert.match(messages[0].text, /镜头 1：批准/)
+      assert.match(messages[0].text, /镜头 6：批准/)
+      turn = await inspect()
+      const cardId = turn.proposal.groups[0].edits[0].card_id
+      await page.locator(`[data-card-id="${cardId}"]`).waitFor()
+      await panel.getByRole('button', { name: '关闭画布助手' }).click()
+      await page.getByRole('button', { name: '撤销操作', exact: true }).click()
+      for (let attempt = 0; attempt < 20 && (await readCards()).length; attempt++) await delay(150)
+      assert.deepEqual(await readCards(), [])
+      await open()
+      await panel.getByText('6 张曾写入，后已撤销', { exact: true }).waitFor()
     }
-    console.log('Verified independent card decisions and reload on both canvas kinds.')
+    console.log('Verified ordinary approval confirmation batches on both canvas kinds.')
   } else if (process.env.CANVAS_ASSISTANT_APPROVAL_OVERVIEW_ONLY) {
     for (const canvas of [free, scene]) {
       const path = base + (canvas.project_id ? storyboardCanvasPath(canvas) : '/canvases/' + canvas.id)

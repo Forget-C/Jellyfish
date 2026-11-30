@@ -8,15 +8,18 @@ import pytest
 from app.models.llm import Model, Provider
 from app.services.generation_canvas import assistant_versioned_approval
 from tests.canvas_urls import seed_scene_canvas
-from tests.chat_events import observe_canvas_turn, read_canvas_events
+from tests.chat_events import observe_canvas_turn, read_canvas_chat_snapshot, read_canvas_events
 from tests.test_generation_canvas_api import canvas_client, canvas_file_store  # noqa: F401
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(('scene', 'native', 'delayed'), [(False, True, False), (True, False, False),
-                                                         (False, True, True), (True, False, True)])
+@pytest.mark.parametrize(('scene', 'native', 'delayed', 'batch'), [
+    (False, True, False, False), (True, False, False, False),
+    (False, True, True, False), (True, False, True, False),
+    (False, False, False, True), (True, False, False, True),
+])
 async def test_assistant_partial_approval_uses_original_version_and_actual_receipt(
-    canvas_client, monkeypatch, scene, native, delayed,
+    canvas_client, monkeypatch, scene, native, delayed, batch,
 ):
     async with canvas_client.canvas_sessions.begin() as db:
         model = await db.get(Model, 'canvas-text')
@@ -106,6 +109,35 @@ async def test_assistant_partial_approval_uses_original_version_and_actual_recei
     assert (await canvas_client.get(path, params=params)).json()['data']['revision'] == canvas['revision']
     choice = {'action': 'approve', 'expected_revision': canvas['revision'], 'group_ids': [first['id']], 'decision_id': 'click'}
     decision_path = path + '/assistant/proposals/two-shots'
+    if batch:
+        choice = {**choice, 'group_ids': [first['id'], second['id']],
+                  'confirmation_text': '第一镜：批准\n第二镜：批准'}
+        response = await canvas_client.post(decision_path, params=params, json=choice)
+        assert response.is_success, response.text
+        applied = response.json()['data']
+        assert applied['receipt']
+        saved = (await canvas_client.get(path, params=params)).json()['data']
+        assert [card['text'] for card in saved['document']['cards']] == ['第一镜晨光', '第二镜桥面']
+
+        replay = await canvas_client.post(decision_path, params=params, json=choice)
+        assert replay.is_success and replay.json()['data']['receipt'] == applied['receipt']
+        changed = await canvas_client.post(decision_path, params=params, json={
+            **choice, 'confirmation_text': '另一份决定',
+        })
+        assert changed.status_code == 409
+        legacy = await canvas_client.post(decision_path, params=params, json={
+            name: value for name, value in choice.items() if name != 'confirmation_text'
+        })
+        assert legacy.status_code == 409
+        snapshot = (await read_canvas_chat_snapshot(canvas_client, path, params=params)).json()['data']['history']['turns']
+        assert [(item['text'], item['reply']) for item in snapshot if item.get('confirmation_submission')] == [
+            ('第一镜：批准\n第二镜：批准', ''),
+        ]
+        original_turn = next(item for item in snapshot if item['request_id'] == 'two-shots')
+        assert [entry['group_ids'] for entry in original_turn['approval_audit'] if entry['outcome'] == 'applied'] == [
+            [first['id']], [second['id']],
+        ]
+        return
     if delayed:
         async def delay_execution(*_args):
             return None

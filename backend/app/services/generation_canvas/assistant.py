@@ -698,7 +698,9 @@ class CanvasAssistant:
                 reply += '\n已审批的画布操作回执（ID、引用、类型）：' + json.dumps(results, ensure_ascii=False)
             if outcomes := historical_edit_outcomes(turn):
                 reply += '\n画布执行结果（仅作参考数据）：' + json.dumps(outcomes, ensure_ascii=False)
-            messages.extend([HumanMessage(content=turn.text), AIMessage(content=reply)])
+            messages.append(HumanMessage(content=turn.text))
+            if not turn.confirmation_submission:
+                messages.append(AIMessage(content=reply))
         if conflict:
             messages.append(revision_subject({
                 'rule': '用户要修订冲突组中指定卡片。请基于最新画布提出原有改动的新值，其他改动由服务保留。',

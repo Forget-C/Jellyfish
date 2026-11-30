@@ -97,6 +97,7 @@ class CanvasAssistantProposalDecision(BaseModel):
     approval_mode: Literal['manual', 'automatic'] = 'manual'
     approve_layout: bool = False
     review_card_id: str | None = Field(None, min_length=1, max_length=200)
+    confirmation_text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=16000)] | None = None
 
 
 class CanvasAssistantEditConflict(BaseModel):

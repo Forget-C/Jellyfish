@@ -249,6 +249,7 @@ class CanvasAssistantExchange(BaseModel):
     sequence: int
     model_id: str
     reply: str
+    confirmation_submission: bool = Field(default=False, exclude_if=lambda value: not value)
     proposal: CanvasAssistantProposal | None = None
     preview: CanvasAssistantReadOnlyPreview | None = Field(default=None, exclude_if=lambda value: value is None)
     submitted_preview_id: str | None = Field(default=None, exclude_if=lambda value: value is None)

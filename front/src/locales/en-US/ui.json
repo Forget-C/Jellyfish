@@ -1,4 +1,9 @@
 {
+  "本轮确认选择": "Selections for this confirmation",
+  "提交本轮确认": "Submit confirmation",
+  "返回修改": "Review choices",
+  "上一张卡": "Previous card",
+  "{{name}}：批准": "{{name}}: Approve",
   "仍采用建议值": "Use suggested value",
   "{{count}} 张卡待处理": "{{count}} cards to review",
   "查看冲突明细": "View conflict details",

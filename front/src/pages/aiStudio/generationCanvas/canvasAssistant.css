@@ -127,6 +127,9 @@
   box-shadow: 0 2px 8px var(--wb-light-shadow, #0003);
 }
 
+.canvas-assistant-batch-summary { padding-block: 8px; }
+.canvas-assistant-batch-summary ul { margin: 0 0 8px; padding-inline-start: 16px; }
+
 .canvas-assistant-composer .canvas-assistant-sender {
   background: transparent;
   border: 0;

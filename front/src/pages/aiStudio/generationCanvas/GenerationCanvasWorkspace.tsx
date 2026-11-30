@@ -312,9 +312,9 @@ export function GenerationCanvasWorkspace({
           applyLayout={applyAssistantLayout}
           openRun={runId => setAssistantHistoryTarget({ canvasId, runId })}
           approvalDisabled={!!promptEditors.size || !ownership.editable || !!editor.recovery || editor.conflict}
-          approve={async (sourceId, groupIds, automatic, approveLayout, reviewCard) => {
+          approve={async (sourceId, groupIds, automatic, approveLayout, reviewCard, confirmationText) => {
             if (promptEditors.size || !ownership.canEdit()) return false
-            const saved = await editor.commitAssistantProposal(sourceId, groupIds, automatic, approveLayout, reviewCard)
+            const saved = await editor.commitAssistantProposal(sourceId, groupIds, automatic, approveLayout, reviewCard, confirmationText)
             if (saved) runtime.invalidate()
             return saved
           }}

@@ -35,6 +35,7 @@ export type CanvasAssistantExchange = {
     sequence: number;
     model_id: string;
     reply: string;
+    confirmation_submission?: boolean;
     proposal?: (CanvasAssistantProposal | null);
     preview?: (CanvasAssistantReadOnlyPreview | null);
     submitted_preview_id?: (string | null);

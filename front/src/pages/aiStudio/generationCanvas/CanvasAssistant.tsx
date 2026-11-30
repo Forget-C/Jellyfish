@@ -14,7 +14,7 @@ import { useChatTurnLifecycle } from '../../../services/chatTurnLifecycle'
 import { canvasAssistantLifecycle } from './canvasAssistantLifecycle'
 import { ApiError, LlmService, StudioGenerationCanvasesService as Canvases } from '../../../services/generated'
 import type { CanvasDocument, CanvasAssistantDraftContext, CanvasAssistantExchange, CanvasAssistantFieldRevision, CanvasAssistantGroupReference, CanvasAssistantLayout, CanvasAssistantMessage, FileRead, ModelRead } from '../../../services/generated'
-import { AssistantEditGroups, AssistantProposal, groupIsPending, type CardReviewScope } from './AssistantProposal'
+import { AssistantEditGroups, AssistantProposal, groupIsPending, type ApprovalBatchSelection, type CardReviewScope } from './AssistantProposal'
 import { AssistantMarkdownTable } from './AssistantMarkdownTable'
 import { AssistantProposalResult } from './AssistantProposalResult'
 import { AssistantLayout } from './AssistantLayout'
@@ -75,7 +75,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
   saveForAssistant: () => Promise<number | undefined>
   draftPromoting?: boolean
   selectedCards: string[]
-  approve: (sourceId: string, groupIds?: string[], automatic?: boolean, approveLayout?: boolean, reviewCard?: string) => Promise<boolean>
+  approve: (sourceId: string, groupIds?: string[], automatic?: boolean, approveLayout?: boolean, reviewCard?: string, confirmationText?: string) => Promise<boolean>
   approvalDisabled: boolean
   applyLayout: (sourceId: string, proposal: CanvasAssistantLayout, claim: () => Promise<void>) => Promise<AssistantLayoutOutcome>
   openRun: (runId: string) => void
@@ -111,6 +111,13 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
   const [selectedGroups, setSelectedGroups] = useState<Record<string, string[]>>({})
   const [confirmationHint, setConfirmationHint] = useState<string>()
   const composer = useRef<HTMLFormElement>(null)
+  const [approvalBatch, setApprovalBatch] = useState<(ApprovalBatchSelection & { sourceId: string })>()
+  const [submittingBatch, setSubmittingBatch] = useState(false)
+  const [approvalBatchError, setApprovalBatchError] = useState(false)
+  const batchSubmit = useRef<HTMLElement>(null)
+  useLayoutEffect(() => {
+    if (approvalBatch) batchSubmit.current?.focus()
+  }, [approvalBatch])
   const [sendError, setSendError] = useState<AssistantSendError>()
   const [failedReplyId, setFailedReplyId] = useState<string>()
   const [preparing, setSending] = useState(false)
@@ -360,8 +367,9 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
     return true
   }
 
-  const approveProposal = async (sourceId: string, groups?: string[], includeLayout?: boolean, reviewCard?: string) => {
-    const accepted = await approve(sourceId, groups, false, includeLayout, reviewCard)
+  const approveProposal = async (sourceId: string, groups?: string[], includeLayout?: boolean,
+    reviewCard?: string, confirmationText?: string) => {
+    const accepted = await approve(sourceId, groups, false, includeLayout, reviewCard, confirmationText)
     const refreshed = await refreshDecision(sourceId, accepted)
     if (accepted && !refreshed) setConfirmationHint(uiText('已收到审批结果，正在重新读取对话。'))
     return accepted
@@ -372,6 +380,22 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
     stream_reply: true, context: { ...readDraft(), scope: 'canvas' },
     attachment_file_ids: turn.attachments?.map(file => file.file_id) ?? [],
   })
+
+  const submitApprovalBatch = async () => {
+    if (!approvalBatch || submittingBatch || approvalDisabled) return
+    setSubmittingBatch(true)
+    setApprovalBatchError(false)
+    try {
+      const accepted = await approveProposal(approvalBatch.sourceId, approvalBatch.groupIds, undefined, undefined,
+        approvalBatch.lines.join('\n'))
+      if (accepted) setApprovalBatch(undefined)
+      else setApprovalBatchError(true)
+    } catch {
+      setApprovalBatchError(true)
+    } finally {
+      setSubmittingBatch(false)
+    }
+  }
 
   const send = async (resume?: CanvasAssistantMessage, replan = false) => {
     const text = (resume?.text ?? draft).trim()
@@ -734,8 +758,8 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
                 {turn.attachments.map(file => <span key={file.file_id}>{file.name ?? uiText("素材不可用")}</span>)}
               </div>}</>,
             },
-            {
-              key: 'assistant', role: 'ai', variant: 'borderless', streaming: turn === liveTurn && !!progress?.streaming && !pendingQuestion,
+            ...(!turn.confirmation_submission ? [{
+              key: 'assistant', role: 'ai' as const, variant: 'borderless' as const, streaming: turn === liveTurn && !!progress?.streaming && !pendingQuestion,
               footer: turn !== liveTurn || progress?.error_code ? <WorkbenchChatReplyFooter text={turn.reply}
                 details={turn.tool_calls?.length || assistantSkillDetails(turn).length || turn.read_cards?.length ||
                   turn.context?.observed_card_ids?.length ? <>
@@ -755,7 +779,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
               content: <XMarkdown escapeRawHtml disableDefaultStyles={['table', 'th', 'td']}
                 components={{ table: AssistantMarkdownTable }} className="canvas-assistant-markdown" content={turn.reply}
                 streaming={{ hasNextChunk: turn === liveTurn && !!progress?.streaming && !pendingQuestion }} />,
-            },
+            }] : []),
           ]} />
             {!!turn.attachments?.length && <CanvasAssistantEvidence attachments={turn.attachments} />}
             {visibleProposalIssues(turn).length > 0 && <details open className="canvas-assistant-evidence">
@@ -857,6 +881,10 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
             selected={selectedGroups[turn.request_id] ?? []}
             onSelectionChange={ids => setSelectedGroups(current => ({ ...current, [turn.request_id]: ids }))}
             current={() => readDraft().draft}
+            onBatchReady={localDraft ? undefined : selection => {
+              setApprovalBatchError(false)
+              setApprovalBatch({ ...selection, sourceId: turn.request_id })
+            }}
             reviseField={!localDraft ? (groupId, index) => {
               setRevising(turn); setRevisingField({ group_id: groupId, change_index: index })
               pending.current = undefined; setSendError(undefined)
@@ -979,6 +1007,19 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
           setReadingEarlier(false)
         }}>{uiText('返回最新进展')}</WorkbenchButton>}
       <form className="canvas-assistant-composer" ref={composer} onSubmit={event => { event.preventDefault(); if (canSend) void send() }}>
+        {approvalBatch && <div className="canvas-assistant-batch-summary" role="group" aria-label={uiText('本轮确认选择')}>
+          <ul>{approvalBatch.lines.map((line, index) => <li key={approvalBatch.groupIds[index]}>{line}</li>)}</ul>
+          <div className="wb-chat-decision-actions">
+            <WorkbenchButton variant="quiet" disabled={submittingBatch} onClick={() => {
+              approvalBatch.reopen()
+              setApprovalBatch(undefined)
+              setApprovalBatchError(false)
+            }}>{uiText('返回修改')}</WorkbenchButton>
+            <WorkbenchButton ref={batchSubmit} variant="primary" disabled={approvalDisabled}
+              loading={submittingBatch} onClick={() => void submitApprovalBatch()}>{uiText('提交本轮确认')}</WorkbenchButton>
+          </div>
+          {approvalBatchError && <Alert type="warning" message={uiText('未能完成审批，请核对画布状态后重试。')} />}
+        </div>}
         {revising?.proposal && <div className="canvas-assistant-edit-actions">
           <span>{uiText(revisingField ? '正在修订所选字段' : '正在修订修改建议')} · {uiText(revising.proposal.card_name)}</span>
           <WorkbenchButton variant="quiet" disabled={sending} onClick={() => {

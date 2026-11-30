@@ -314,6 +314,30 @@ async def _keep_current(db, session, turn, body):
     raise HTTPException(409, '这项写入冲突已不可用')
 
 
+def record_confirmation_submission(db, session, source, *, batch_id, text, digest):
+    """Associate one transcript message and one immutable user submission with the proposal."""
+    state = source.proposal_receipt or {}
+    submissions = state.get('_confirmation_batches', {})
+    if batch_id in submissions:
+        if not text or submissions[batch_id] != digest:
+            raise ApprovalError('idempotency_conflict', '原确认批次的选择已变化')
+        return
+    if text is None:
+        return
+    if batch_id in state.get('_decision_layout', {}):
+        raise ApprovalError('idempotency_conflict', '审批决定已用于其他提交')
+    source.proposal_receipt = {**state, '_confirmation_batches': {**submissions, batch_id: digest}}
+    identity = 'confirmation:' + CanvasStore.command_digest({'source': source.request_id, 'batch': batch_id})[:48]
+    session.sequence += 1
+    message = CanvasAssistantTurn(
+        canvas_id=session.canvas_id, request_id=identity, sequence=session.sequence,
+        model_id=source.model_id, text=text, reply='', stopped=False,
+        proposal_receipt={'_confirmation_submission': True},
+    )
+    db.add(message)
+    publish_events(db, session, CanvasAssistantExchange.model_validate(message), 'turn.completed')
+
+
 async def decide_canvas_assistant_proposal(
     db: AsyncSession, project_id: str | None, canvas_id: str, source_id: str, body: CanvasAssistantProposalDecision,
 ) -> CanvasAssistantProposalResult:
@@ -324,6 +348,9 @@ async def decide_canvas_assistant_proposal(
     canvas, session, turn = await _locked_turn(db, project_id, canvas_id, source_id)
     if body.expected_revision > canvas.revision:
         raise expired_approval()
+    if body.confirmation_text is not None and (body.action != 'approve' or body.approval_mode != 'manual'
+            or not body.decision_id or not body.group_ids or body.review_card_id or body.approve_layout):
+        raise HTTPException(422, '请提交本轮明确核对的改动组')
     if body.action == 'keep_current':
         return await _keep_current(db, session, turn, body)
     if turn.stopped:
@@ -359,6 +386,8 @@ async def decide_canvas_assistant_proposal(
         elif groups:
             choice = DecideCanvasApproval(request_id=request.id, version=request.version, group_ids=groups, action=body.action)
             key = body.decision_id or CanvasStore.command_digest({'source': source_id, 'decision': choice.model_dump(mode='json')})
+            record_confirmation_submission(db, session, turn, batch_id=key, text=body.confirmation_text,
+                                           digest=CanvasStore.command_digest(body.model_dump(mode='json')))
             state = turn.proposal_receipt or {}
             layout_options = state.get('_decision_layout', {})
             if key in layout_options and layout_options[key] != body.approve_layout:

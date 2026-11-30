@@ -77,9 +77,15 @@ function reviewableCards(groups: CanvasAssistantEditGroup[]) {
   return [...cards.entries()]
 }
 
+export type ApprovalBatchSelection = {
+  groupIds: string[]
+  lines: string[]
+  reopen: () => void
+}
+
 /** Select independent groups while preserving a single save and undo for the chosen set. */
 export function AssistantEditGroups({ groups, undone, selected, onSelectionChange, current, editDisabled, revise, reviseField, reviseCard, decide,
-  readOnly = false, historical = false, audit, cardTitles, generationCount = 0, reviewStorageKey, resumeCardReview = false, onReviewScopeChange }: {
+  readOnly = false, historical = false, audit, cardTitles, generationCount = 0, reviewStorageKey, resumeCardReview = false, onReviewScopeChange, onBatchReady }: {
   groups: CanvasAssistantEditGroup[]
   undone: string[]
   selected: string[]
@@ -98,6 +104,7 @@ export function AssistantEditGroups({ groups, undone, selected, onSelectionChang
   reviseField?: (groupId: string, index: number) => void
   reviseCard?: (cardId: string, feedback: string) => Promise<void>
   decide?: (action: Decision, groupIds: string[], reviewCard?: string) => Promise<boolean>
+  onBatchReady?: (selection: ApprovalBatchSelection) => void
 }) {
   const uiText = useUiText()
   const [firstGroupId] = useState(() => groups.find(group => groupIsPending(group, audit))?.id)
@@ -129,7 +136,13 @@ export function AssistantEditGroups({ groups, undone, selected, onSelectionChang
   const reviewCards = readOnly ? [] : reviewableCards(groups)
   const awaitingReview = (id: string, group: CanvasAssistantEditGroup) =>
     pending.includes(group) && !group.reviewed_cards?.includes(id)
-  const reviewIndex = reviewCards.findIndex(([id, cardGroups]) => cardGroups.some(group => awaitingReview(id, group)))
+  const availableCards = reviewCards.filter(([id, cardGroups]) => cardGroups.some(group => awaitingReview(id, group)))
+  const batchReview = !!onBatchReady && availableCards.length > 1 && pending.every(group => group.review_cards.length === 1)
+  const [batchCards, setBatchCards] = useState<string[]>([])
+  const [batchCard, setBatchCard] = useState<string>()
+  const currentBatchCard = batchCard ?? availableCards.find(([id]) => !batchCards.includes(id))?.[0] ?? availableCards[0]?.[0]
+  const reviewIndex = reviewCards.findIndex(([id, cardGroups]) => batchReview ? id === currentBatchCard
+    : cardGroups.some(group => awaitingReview(id, group)))
   const activeReview = reviewing && reviewCards[reviewIndex]
   useLayoutEffect(() => {
     if (moveReviewFocus.current) {
@@ -208,6 +221,28 @@ export function AssistantEditGroups({ groups, undone, selected, onSelectionChang
     ...(generationCount ? [uiText('提交生成 {{count}} 次', { count: generationCount })] : []),
   ]
   const selectedPending = pending.filter(group => selected.includes(group.id)).map(group => group.id)
+
+  function chooseBatchCard(cardId: string) {
+    const choices = new Set([...batchCards, cardId])
+    setBatchCards([...choices])
+    setBatchCard(undefined)
+    if (availableCards.some(([id]) => !choices.has(id))) {
+      moveReviewFocus.current = true
+      return
+    }
+    setReviewing(false)
+    const selectedGroups = pending.filter(group => group.review_cards.some(id => choices.has(id)))
+    onBatchReady?.({
+      groupIds: selectedGroups.map(group => group.id),
+      lines: selectedGroups.map(group => uiText('{{name}}：批准', {
+        name: uiText(group.title || cardName(group.review_cards[0])),
+      })),
+      reopen: () => {
+        setBatchCard(availableCards[availableCards.length - 1]?.[0])
+        showReview(true)
+      },
+    })
+  }
 
   const rejectionGroups = pendingRejection ? pending.filter(group =>
     pendingRejection.includes(group.id) && group.review_cards.length > 1) : []
@@ -371,13 +406,18 @@ export function AssistantEditGroups({ groups, undone, selected, onSelectionChang
     </form>}
     <div className="wb-chat-decision-actions">
       <WorkbenchButton variant="primary" loading={busy === 'approve'} disabled={editDisabled || !!busy || !!activeFeedback}
-        onClick={() => void confirm('approve', activeGroupIds, reviewCard)}>{uiText('批准本卡')}</WorkbenchButton>
+        onClick={() => batchReview ? chooseBatchCard(activeReview[0]) : void confirm('approve', activeGroupIds, reviewCard)}>{uiText('批准本卡')}</WorkbenchButton>
       {reviseCard && !activeFeedback && <WorkbenchButton ref={reviseButton} variant="quiet" disabled={editDisabled || !!busy}
         onClick={() => setCardFeedback({ cardId: activeReview[0], text: '' })}>{uiText('修订本卡')}</WorkbenchButton>}
       <WorkbenchButton variant="quiet" loading={busy === 'reject'} disabled={!!busy || !!activeFeedback}
         onClick={() => void confirm('reject', activeGroupIds)}>{uiText('拒绝本卡')}</WorkbenchButton>
+      {batchReview && reviewIndex > 0 && <WorkbenchButton variant="quiet" disabled={!!busy || !!activeFeedback}
+        onClick={() => {
+          moveReviewFocus.current = true
+          setBatchCard(reviewCards[reviewIndex - 1][0])
+        }}>{uiText('上一张卡')}</WorkbenchButton>}
       <WorkbenchButton variant="quiet" disabled={!!busy}
-        onClick={() => { setCardFeedback(undefined); setPendingRejection(undefined); showReview(false) }}>{uiText('返回总览')}</WorkbenchButton>
+        onClick={() => { setCardFeedback(undefined); setPendingRejection(undefined); setBatchCard(undefined); showReview(false) }}>{uiText('返回总览')}</WorkbenchButton>
     </div>
     {editDisabled && <small>{uiText('请完成当前编辑并取得画布编辑权后再确认。')}</small>}
     {error && <Alert type="warning" message={uiText('未能完成审批，请核对画布状态后重试。')} />}
