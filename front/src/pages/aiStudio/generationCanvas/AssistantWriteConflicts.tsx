@@ -8,6 +8,12 @@ import { AssistantCardSummary } from './AssistantCardSummary'
 import { confirmationGroupBasis } from './AssistantProposal'
 import { readConfirmationDraft, reconcileConfirmationDraft, writeConfirmationDraft } from './assistantConfirmationDraft'
 
+export type ConflictReviewScope = {
+  active: boolean
+  disabled: boolean
+  choose?: (action: 'approve' | 'revise', text?: string) => boolean
+}
+
 export type ConflictBatchSelection = {
   groupIds: string[]
   conflictChoices: CanvasAssistantConflictConfirmationChoice[]
@@ -29,10 +35,10 @@ export type WriteConflict = {
   group: Pick<CanvasAssistantEditGroup, 'title' | 'edits' | 'review_cards'>
   context?: CanvasAssistantReadContext | null
   failureReason?: string
-  waiting?: { requestId: string; writing: boolean }
+  waiting?: { requestId: string; writing: boolean; pendingGroup?: CanvasAssistantEditGroup }
 }
 
-export function AssistantWriteConflicts({ document, cardTitles, storageKey, conflicts, cardOrder, onBatchReady, onBatchInvalidated, retryBlockedReason,
+export function AssistantWriteConflicts({ document, cardTitles, storageKey, conflicts, cardOrder, onBatchReady, onBatchInvalidated, onReviewScopeChange, retryBlockedReason,
   openApproval, focusResult }: {
   document: CanvasDocument
   cardTitles: Readonly<Record<string, string>>
@@ -41,6 +47,7 @@ export function AssistantWriteConflicts({ document, cardTitles, storageKey, conf
   cardOrder: string[]
   onBatchReady: (selection: ConflictBatchSelection) => void
   onBatchInvalidated?: () => void
+  onReviewScopeChange?: (scope?: ConflictReviewScope) => void
   retryBlockedReason?: string
   openApproval: (requestId: string) => void
   focusResult: () => void
@@ -87,6 +94,23 @@ export function AssistantWriteConflicts({ document, cardTitles, storageKey, conf
   const first = unreviewed.find(id => cardOrder.indexOf(id) > previousPosition) ?? unreviewed[0] ?? actionable[0] ?? cardIds[0]
   const currentId = reviewing ? (selectedId && byCard.has(selectedId) ? selectedId : first) : undefined
   const currentGroups = currentId ? byCard.get(currentId) ?? [] : []
+  const progressIndex = currentId ? actionable.indexOf(currentId) : -1
+
+  useLayoutEffect(() => {
+    const active = currentGroups.filter(group => !group.waiting)
+    const unresolved = active.filter(group => !choices[group.identity])
+    const group = active.length === 1 ? active[0] : unresolved.length === 1 ? unresolved[0] : undefined
+    onReviewScopeChange?.({
+      active: !!currentId,
+      disabled: !!retryBlockedReason,
+      choose: currentId && active.length ? (action, text) => {
+        if (!group || (action === 'revise' && !group.group.edits.some(edit => edit.card_id === currentId))) return false
+        choose(group, action === 'approve' ? 'repreview' : 'revise', text)
+        return true
+      } : undefined,
+    })
+    return () => onReviewScopeChange?.()
+  })
 
   const showReview = useCallback((value: boolean, id?: string) => {
     if (value) returnToCard.current = id
@@ -179,19 +203,23 @@ export function AssistantWriteConflicts({ document, cardTitles, storageKey, conf
       lines: chosen.map(group => {
         const value = selection[group.identity]
         const label = uiText(conflictActionLabels[value.action])
-        const scope = abandoning ? groupScope(group, document.edges ?? [], cardName) : undefined
-        const affected = scope ? [...scope.affected.values()] : group.group.review_cards.map(cardName)
+        const edges = document.edges ?? []
+        const scopes = abandoning ? [groupScope(group, edges, cardName)] : []
+        const pendingGroup = group.waiting?.pendingGroup
+        if (abandoning && pendingGroup) scopes.push(groupScope({ ...group, group: pendingGroup }, edges, cardName))
+        const affected = abandoning ? scopes.flatMap(scope => [...scope.affected.values()]) : group.group.review_cards.map(cardName)
         const names = [...new Set([...affected, ...group.fields.map(field => cardName(field.card_id))]
           .map(name => uiText(name)))]
-        const links = scope ? [...scope.links.values()].map(({ from, to, ports }) =>
-          uiText(from) + (to ? ' → ' + uiText(to) : '') + (ports ? ' · ' + ports : '')) : []
+        const links = new Set(scopes.flatMap(scope => [...scope.links.values()].map(({ from, to, ports }) =>
+          uiText(from) + (to ? ' → ' + uiText(to) : '') + (ports ? ' · ' + ports : ''))))
         return uiText('{{name}}：{{reason}}', { name: names.join('、') + ' · ' + uiText(group.group.title),
           reason: [label, ...links, value.feedback].filter(Boolean).join(' · ') })
       }),
       reopen: () => {
         presentedSummary.current = false
-        if (abandoning) {
-          abandonButton.current?.focus()
+        if (!reopenCard) {
+          if (abandoning) abandonButton.current?.focus()
+          else startButton.current?.focus()
           return
         }
         setSavedDraft(previous => ({ ...previous, summary: false }))
@@ -199,6 +227,7 @@ export function AssistantWriteConflicts({ document, cardTitles, storageKey, conf
       },
       complete: () => {
         presentedSummary.current = false
+        if (reopenCard && previewAll) return
         setSavedDraft({ choices: {}, reviewed: [], basis: {}, notes: {} })
         if (storageKey) {
           try { localStorage.setItem(storageKey, '0') } catch { /* Keep the current view in memory. */ }
@@ -212,6 +241,7 @@ export function AssistantWriteConflicts({ document, cardTitles, storageKey, conf
   function chooseRemaining(action: 'repreview' | 'abandon') {
     const selected = Object.fromEntries(previewable.map(group => [group.identity, {
       source_id: group.sourceId, group_id: group.groupId, decision_id: group.decisionId, action,
+      ...(action === 'abandon' ? { pending_version_ids: group.waiting ? [group.waiting.requestId] : [] } : {}),
     }]))
     presentBatch(selected, undefined, action === 'repreview')
   }
@@ -225,7 +255,8 @@ export function AssistantWriteConflicts({ document, cardTitles, storageKey, conf
   return <div ref={container}>
     <WorkbenchChatDecision key={currentId ?? 'overview'} title={currentId ? uiText(cardName(currentId)) : uiText('处理写入冲突')}
       ariaLabel={uiText('处理写入冲突')} headingRef={currentId ? heading : undefined}
-      meta={currentId ? uiText('第 {{step}} / {{total}} 张', { step: cardOrder.indexOf(currentId) + 1, total: cardOrder.length })
+      meta={currentId ? progressIndex < 0 ? undefined
+        : uiText('第 {{step}} / {{total}} 张', { step: progressIndex + 1, total: actionable.length })
         : uiText('{{count}} 张卡待处理', { count: cardIds.length })}>
       {currentId ? <>
         <div className="canvas-assistant-conflicts">
@@ -290,7 +321,16 @@ export function AssistantWriteConflicts({ document, cardTitles, storageKey, conf
                   {uiText('记录修订意见')}
                 </WorkbenchButton>
               </form>}
-              {!waiting && conflict.failureReason && <p role="status">{uiText(conflict.failureReason)}</p>}
+              {!waiting && conflict.failureReason && <>
+                <p role="status">{uiText(conflict.failureReason)}</p>
+                <div className="wb-chat-decision-actions">
+                  <WorkbenchButton variant="secondary" disabled={!!retryBlockedReason} onClick={() => presentBatch({
+                    [key]: { source_id: conflict.sourceId, group_id: conflict.groupId, decision_id: conflict.decisionId, action: 'repreview' },
+                  }, currentId, true)}>
+                    {uiText('重新预演此组')}
+                  </WorkbenchButton>
+                </div>
+              </>}
               {!waiting && retryBlockedReason && <small>{retryBlockedReason}</small>}
             </section>
           })}
@@ -298,6 +338,10 @@ export function AssistantWriteConflicts({ document, cardTitles, storageKey, conf
         <div className="wb-chat-decision-actions">
           {currentGroups.some(group => !group.waiting) && currentGroups.every(group => group.waiting || choices[group.identity]) &&
             <WorkbenchButton variant="secondary" onClick={() => advance(choices)}>{uiText('继续核对')}</WorkbenchButton>}
+          {progressIndex > 0 && <WorkbenchButton variant="quiet" onClick={() => {
+            moveFocus.current = true
+            setSelectedId(actionable[progressIndex - 1])
+          }}>{uiText('上一张卡')}</WorkbenchButton>}
           <WorkbenchButton variant="quiet" onClick={() => showReview(false)}>{uiText('返回总览')}</WorkbenchButton>
         </div>
       </> : <>

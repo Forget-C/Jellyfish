@@ -279,7 +279,9 @@ async def test_repreview_remaining_conflicts_and_approve_only_the_reviewed_versi
                         for card in before['document']['cards']
                     ],
                 })
-                choices = [{**choice, 'action': 'abandon'} for choice in conflict_choices[1:]]
+                choices = [{**choice, 'action': 'abandon',
+                            'pending_version_ids': [old_versions[choice['group_id']]['request_id']]
+                            if choice['group_id'] in old_versions else []} for choice in conflict_choices[1:]]
                 command = {'action': 'resolve_conflicts', 'decision_id': 'abandon-remaining', 'expected_revision': changed,
                            'confirmation_text': '放弃剩余改动', 'conflict_choices': choices}
                 for _ in range(2):
@@ -309,8 +311,33 @@ async def test_repreview_remaining_conflicts_and_approve_only_the_reviewed_versi
                 release.set()
                 continued = await asyncio.wait_for(approval, timeout=5)
         assert continued.is_success and len(continued.json()['data']['conflicts']) == 1, continued.text
+        current = (await canvas_client.get(path, params=params)).json()['data']
+        changed = await save('edit-before-replacing-preview', current['revision'], {
+            **current['document'], 'cards': [
+                {**card, 'text': '第四张再次修改'} if card['id'] == 'preview-4' else card
+                for card in current['document']['cards']
+            ],
+        })
+        replaced = await canvas_client.post(source_path, params=params, json={
+            'action': 'repreview_conflicts', 'decision_id': 'replacement-before-abandon', 'expected_revision': changed,
+            'confirmation_text': '更新第四组预演', 'conflict_choices': [conflict_choices[3]],
+        })
+        assert replaced.is_success, replaced.text
+        [replacement] = [turn for turn in await turns() if (turn.get('conflict_retry') or {}).get('group_id') == group_ids[3]
+                         and turn['proposal']['state'] == 'pending']
+        assert replacement['request_id'] != old_versions[group_ids[3]]['request_id']
+        stale = await canvas_client.post(source_path, params=params, json={
+            **command, 'decision_id': 'stale-abandon', 'confirmation_text': '使用旧范围放弃第四组',
+            'conflict_choices': [choices[2]],
+        })
+        assert stale.is_success, stale.text
+        refreshed = await turns()
+        [stale_submission] = [turn for turn in refreshed if turn['text'] == '使用旧范围放弃第四组']
+        assert stale_submission['confirmation_issues'][0]['group_id'] == group_ids[3]
+        assert next(turn for turn in refreshed if turn['request_id'] == replacement['request_id'])['proposal']['state'] == 'pending'
         retry = await canvas_client.post(source_path, params=params, json={
-            **command, 'decision_id': 'retry-remaining', 'confirmation_text': '放弃第四组', 'conflict_choices': [choices[2]],
+            **command, 'decision_id': 'retry-remaining', 'confirmation_text': '放弃第四组',
+            'conflict_choices': [{**choices[2], 'pending_version_ids': [replacement['request_id']]}],
         })
         assert retry.is_success, retry.text
         after_retry = await turns()
@@ -324,7 +351,7 @@ async def test_repreview_remaining_conflicts_and_approve_only_the_reviewed_versi
         assert {card['id']: card['text'] for card in final['document']['cards']
                 if card['type'] == 'content.text' and card['id'].startswith('preview-')} == {
             'preview-1': '新值 1', 'preview-2': '批准后我再编辑', 'preview-3': '手动改动',
-            'preview-4': '手动改动', 'preview-5': '手动改动',
+            'preview-4': '第四张再次修改', 'preview-5': '手动改动',
         }
         return
     cards[3]['text'] = '新值 4'

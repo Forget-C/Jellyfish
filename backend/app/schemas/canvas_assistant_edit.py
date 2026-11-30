@@ -124,6 +124,9 @@ class CanvasAssistantConflictConfirmationChoice(BaseModel):
     action: Literal['keep_current', 'repreview', 'revise', 'abandon']
     card_id: str | None = Field(None, min_length=1, max_length=200)
     feedback: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=16000)] | None = None
+    pending_version_ids: list[Annotated[str, StringConstraints(min_length=1, max_length=64)]] | None = Field(
+        None, exclude_if=lambda value: value is None,
+    )
 
 
 class CanvasAssistantProposalDecision(BaseModel):

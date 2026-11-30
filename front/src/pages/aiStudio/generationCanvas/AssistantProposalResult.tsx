@@ -2,7 +2,7 @@ import { useCallback, useRef, type ReactNode } from 'react'
 import type { CanvasAssistantApprovalAudit, CanvasAssistantConfirmationIssue, CanvasAssistantEditGroup, CanvasAssistantExchange, CanvasDocument } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
 import { groupIsPending } from './AssistantProposal'
-import { AssistantWriteConflicts, type ConflictBatchSelection, type WriteConflict } from './AssistantWriteConflicts'
+import { AssistantWriteConflicts, type ConflictBatchSelection, type ConflictReviewScope, type WriteConflict } from './AssistantWriteConflicts'
 
 const outcomeLabels = {
   approved: '已批准，等待执行',
@@ -16,13 +16,14 @@ const outcomeLabels = {
 } as const
 
 /** Keep the result anchored to the original proposal while decisions and receipts arrive. */
-export function AssistantProposalResult({ turn, undone, document, cardTitles, onConflictBatchReady, onConflictBatchInvalidated, retryBlockedReason, openApproval, failures, children, linkedTurns = [], showResult = true, versionDetails }: {
+export function AssistantProposalResult({ turn, undone, document, cardTitles, onConflictBatchReady, onConflictBatchInvalidated, onConflictReviewScopeChange, retryBlockedReason, openApproval, failures, children, linkedTurns = [], showResult = true, versionDetails }: {
   turn: CanvasAssistantExchange
   undone: string[]
   document: CanvasDocument
   cardTitles: Readonly<Record<string, string>>
   onConflictBatchReady?: (selection: ConflictBatchSelection) => void
   onConflictBatchInvalidated?: () => void
+  onConflictReviewScopeChange?: (scope?: ConflictReviewScope) => void
   retryBlockedReason?: string
   openApproval: (requestId: string) => void
   failures?: CanvasAssistantConfirmationIssue[]
@@ -87,7 +88,8 @@ export function AssistantProposalResult({ turn, undone, document, cardTitles, on
           context: version.context,
           failureReason: failures?.slice().reverse().find(issue => issue.source_id === sourceId && issue.group_id === group.id
             && issue.decision_id === decisionId)?.reason,
-          waiting: retry ? { requestId: retry.request_id, writing } : undefined,
+          waiting: retry ? { requestId: retry.request_id, writing,
+            pendingGroup: retry.proposal?.groups?.find(item => item.id === group.id) } : undefined,
         })
       }
     }
@@ -133,7 +135,8 @@ export function AssistantProposalResult({ turn, undone, document, cardTitles, on
       <AssistantWriteConflicts document={document} cardTitles={cardTitles}
       storageKey={'jellyfish:assistant-conflict-review:' + document.id + ':' + turn.request_id}
       conflicts={pendingConflicts} cardOrder={[...cardOrder].filter(id => conflictCardIds.has(id))}
-      onBatchReady={onConflictBatchReady} onBatchInvalidated={onConflictBatchInvalidated} retryBlockedReason={retryBlockedReason}
+      onBatchReady={onConflictBatchReady} onBatchInvalidated={onConflictBatchInvalidated}
+      onReviewScopeChange={onConflictReviewScopeChange} retryBlockedReason={retryBlockedReason}
       openApproval={openApproval} focusResult={focusResult} />}
   </>
 }

@@ -10,7 +10,7 @@ type ConflictBatchBody = CanvasAssistantProposalDecision & {
 export type ConflictSubmission = {
   sourceId: string
   requestBody: ConflictBatchBody
-  rejected?: boolean
+  lines?: string[]
 }
 
 function key(canvasId: string, projectId: string) {
@@ -21,9 +21,12 @@ export function readConflictSubmission(canvasId: string, projectId: string): Con
   try {
     const value = JSON.parse(localStorage.getItem(key(canvasId, projectId)) ?? 'null')
     const body = value?.requestBody
-    if (typeof value?.sourceId === 'string' && (body?.action === 'resolve_conflicts' || body?.action === 'repreview_conflicts')
+    if (!value?.rejected && typeof value?.sourceId === 'string' && (body?.action === 'resolve_conflicts' || body?.action === 'repreview_conflicts')
       && typeof body.decision_id === 'string' && Number.isSafeInteger(body.expected_revision)
-      && typeof body.confirmation_text === 'string' && Array.isArray(body.conflict_choices)) return value
+      && typeof body.confirmation_text === 'string' && Array.isArray(body.conflict_choices)) {
+      const lines = Array.isArray(value.lines) && value.lines.every((line: unknown) => typeof line === 'string') ? value.lines : undefined
+      return { sourceId: value.sourceId, requestBody: body, lines }
+    }
   } catch { /* Confirmation can still proceed without local storage. */ }
 }
 

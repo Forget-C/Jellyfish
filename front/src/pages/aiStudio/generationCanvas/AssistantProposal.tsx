@@ -126,7 +126,7 @@ export function AssistantEditGroups({ groups, undone, selected, onSelectionChang
   const reviseButton = useRef<HTMLElement>(null)
   const groupReviseButtons = useRef(new Map<string, HTMLElement>())
   const restoreRevisionFocus = useRef<string | true>()
-  const reviewHeading = useRef<HTMLElement>(null)
+  const reviewHeading = useRef<HTMLHeadingElement | null>(null)
   const startReviewButton = useRef<HTMLElement>(null)
   const moveReviewFocus = useRef(savedDraft.reviewed.length > 0 && !savedDraft.summary && !savedDraft.feedback)
   const [pendingRejection, setPendingRejection] = useState<string[]>()
@@ -176,9 +176,8 @@ export function AssistantEditGroups({ groups, undone, selected, onSelectionChang
     }
   }, [currentBatch, batchDraft, onBatchReady, reviewStorageKey, onBatchInvalidated, batchReview, showReview, basis,
     batchNotes, cardFeedback])
-  const reviewIndex = reviewCards.findIndex(([id, cardGroups]) => batchReview ? id === currentBatchCard
-    : cardGroups.some(group => awaitingReview(id, group)))
-  const activeReview = reviewing && reviewCards[reviewIndex]
+  const reviewIndex = availableCards.findIndex(([id]) => !batchReview || id === currentBatchCard)
+  const activeReview = reviewing && availableCards[reviewIndex]
   useLayoutEffect(() => {
     if (moveReviewFocus.current) {
       moveReviewFocus.current = false
@@ -492,9 +491,11 @@ export function AssistantEditGroups({ groups, undone, selected, onSelectionChang
     </div>
   })
   if (historical) return <>{groupDetails}</>
-  if (activeReview) return <WorkbenchChatDecision title={uiText('修改建议')}
-    meta={uiText('第 {{step}} / {{total}} 张', { step: reviewIndex + 1, total: reviewCards.length })}>
-    <strong ref={reviewHeading} tabIndex={-1} data-approval-review-heading>{uiText(cardName(activeReview[0]))}</strong>
+  if (activeReview) return <WorkbenchChatDecision title={uiText(cardName(activeReview[0]))}
+    ariaLabel={uiText('修改建议')} headingRef={element => {
+      reviewHeading.current = element
+      if (element) element.dataset.approvalReviewHeading = ''
+    }} meta={uiText('第 {{step}} / {{total}} 张', { step: reviewIndex + 1, total: availableCards.length })}>
     {!!activeDependents.length && <small>
       {batchReview ? uiText('关联卡片共用整组选择，统一提交后处理。')
         : activeDependents.some(group => group.reviewed_cards?.length)
@@ -546,7 +547,7 @@ export function AssistantEditGroups({ groups, undone, selected, onSelectionChang
       {batchReview && reviewIndex > 0 && <WorkbenchButton variant="quiet" disabled={!!busy || !!activeFeedback}
         onClick={() => {
           moveReviewFocus.current = true
-          setBatchCard(reviewCards[reviewIndex - 1][0])
+          setBatchCard(availableCards[reviewIndex - 1][0])
         }}>{uiText('上一张卡')}</WorkbenchButton>}
       <WorkbenchButton variant="quiet" disabled={!!busy}
         onClick={() => { setCardFeedback(undefined); setPendingRejection(undefined); setBatchCard(undefined); showReview(false) }}>{uiText('返回总览')}</WorkbenchButton>

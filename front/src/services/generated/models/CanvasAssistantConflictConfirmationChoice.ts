@@ -12,4 +12,5 @@ export type CanvasAssistantConflictConfirmationChoice = {
     action: 'keep_current' | 'repreview' | 'revise' | 'abandon';
     card_id?: (string | null);
     feedback?: (string | null);
+    pending_version_ids?: (Array<string> | null);
 };

@@ -125,6 +125,7 @@ async def _abandon_conflict_choice(db, project_id, canvas_id, choice, request_id
                                              decision_id=choice.decision_id)
     source, group = await conflict_retry_basis(db, canvas_id, reference, allow_existing=True)
     access = canvas_operator_access(canvas_id)
+    shown = set(choice.pending_version_ids)
     pending = []
     service = ApprovalService(db)
     for version in await conflict_retry_versions(db, source, reference):
@@ -132,13 +133,17 @@ async def _abandon_conflict_choice(db, project_id, canvas_id, choice, request_id
         status = await service.read(access, approval_id) if approval_id else None
         state = status.group_states.get(group.id) if status else None
         if state == 'approved':
-            return False
+            if version.request_id in shown:
+                return False
+            raise HTTPException(409, '待审批版本已变化，请重新核对放弃范围。')
         if state == 'rejected' or (status and not status.active):
             continue
         if state != 'pending':
             raise HTTPException(409, '无法关闭该组的待审批版本，请核对最新对话。')
         pending.append(version)
 
+    if {version.request_id for version in pending} != shown:
+        raise HTTPException(409, '待审批版本已变化，请重新核对放弃范围。')
     for version in pending:
         key = confirmation_action_key(version.request_id, request_id, 'abandon')
         if not await close_pending_conflict_version(db, session, version, group.id, decision_key=key):
@@ -193,6 +198,8 @@ async def decide_conflict_confirmation(db, project_id, canvas_id, source_id, bod
     if any((choice.action == 'revise') != bool(choice.card_id and choice.feedback)
            or (choice.action != 'revise' and (choice.card_id or choice.feedback)) for choice in choices):
         raise HTTPException(422, '修订需要所选卡片及修订意见')
+    if any((choice.action == 'abandon') != (choice.pending_version_ids is not None) for choice in choices):
+        raise HTTPException(422, '请提供放弃时所见的待审批版本')
     canvas, session, root = await _locked_turn(db, project_id, canvas_id, source_id)
     if body.expected_revision > canvas.revision or root.stopped:
         raise HTTPException(409, '这项写入冲突已不可用，请核对最新对话。')

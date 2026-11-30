@@ -17,7 +17,7 @@ import type { CanvasDocument, CanvasAssistantConfirmationChoice, CanvasAssistant
 import { AssistantEditGroups, AssistantProposal, groupIsPending, type ApprovalBatchSelection, type CardReviewScope } from './AssistantProposal'
 import { AssistantMarkdownTable } from './AssistantMarkdownTable'
 import { AssistantProposalResult } from './AssistantProposalResult'
-import type { ConflictBatchSelection } from './AssistantWriteConflicts'
+import type { ConflictBatchSelection, ConflictReviewScope } from './AssistantWriteConflicts'
 import { readConflictSubmission, writeConflictSubmission, type ConflictSubmission } from './assistantConflictSubmission'
 import { AssistantLayout } from './AssistantLayout'
 import type { AssistantLayoutOutcome } from './assistantLayoutEditor'
@@ -47,6 +47,16 @@ const assistantPhaseLabels = {
 } as const
 
 type AssistantSendError = 'text' | 'tools' | 'reply' | 'context-limit' | 'target' | 'proposal' | 'timeout' | 'model' | 'media-input' | 'stale-preview'
+
+function confirmationTranscript(lines: string[], omitted: string) {
+  const text = lines.join('\n')
+  if (Array.from(text).length <= 16000) return text
+  const clipped = lines.map(line => {
+    const characters = Array.from(line)
+    return characters.length > 400 ? characters.slice(0, 399).join('').trimEnd() + '…' : line
+  }).join('\n')
+  return Array.from(clipped).slice(0, 15999 - Array.from(omitted).length).join('').trimEnd() + '\n' + omitted
+}
 
 function assistantSendError(detail: unknown): AssistantSendError {
   switch (detail) {
@@ -114,8 +124,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
   const [confirmationHint, setConfirmationHint] = useState<string>()
   const composer = useRef<HTMLFormElement>(null)
   const [approvalBatch, setApprovalBatch] = useState<((ApprovalBatchSelection | ConflictBatchSelection | (ApprovalBatchSelection & { versionChoices: CanvasAssistantVersionConfirmationChoice[] })) & { sourceId: string })>()
-  const [pendingConflictBatch, setPendingConflictBatch] = useState(() => localDraft ? undefined : readConflictSubmission(canvasId, projectId))
-  const recoveryBatch = pendingConflictBatch?.rejected ? undefined : pendingConflictBatch
+  const [recoveryBatch, setRecoveryBatch] = useState(() => localDraft ? undefined : readConflictSubmission(canvasId, projectId))
   const [submittingBatch, setSubmittingBatch] = useState(false)
   const [approvalBatchError, setApprovalBatchError] = useState(false)
   const batchSubmit = useRef<HTMLElement>(null)
@@ -153,6 +162,12 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
   }
   const sendingNow = useRef(false)
   const cardReviewScopes = useRef(new Map<string, CardReviewScope>())
+  const previewReviewScopes = useRef(new Map<string, CardReviewScope>())
+  const conflictReviewScopes = useRef(new Map<string, ConflictReviewScope>())
+  const holdTextConfirmation = () => {
+    setConfirmationHint(uiText('请在当前确认卡中选择，完成核对后统一提交。'))
+  }
+  const transcript = (lines: string[]) => confirmationTranscript(lines, uiText('部分修订意见过长，已完整提交。'))
   const pendingServerRequest = snapshot?.pending_request
   const liveRequest = pendingServerRequest
   const progress = snapshot?.pending_progress
@@ -383,7 +398,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
     const groups = turn.proposal?.groups?.filter(group => groupIds.includes(group.id)) ?? []
     const lines = groups.map(group => uiText(action === 'approve' ? '{{name}}：批准' : '{{name}}：拒绝',
       { name: uiText(group.title) }))
-    return approveProposal(turn.request_id, groupIds, undefined, undefined, lines.join('\n'),
+    return approveProposal(turn.request_id, groupIds, undefined, undefined, transcript(lines),
       groups.map(group => ({ group_id: group.id, action })))
   }
 
@@ -402,12 +417,12 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
       let accepted: boolean
       if (!attempt && approvalBatch && 'conflictChoices' in approvalBatch) {
         attempt = {
-          sourceId: approvalBatch.sourceId,
+          sourceId: approvalBatch.sourceId, lines: approvalBatch.lines,
           requestBody: { action: approvalBatch.previewAll ? 'repreview_conflicts' : 'resolve_conflicts', decision_id: crypto.randomUUID(), expected_revision: readDraft().revision,
-            confirmation_text: approvalBatch.lines.join('\n'), conflict_choices: approvalBatch.conflictChoices },
+            confirmation_text: transcript(approvalBatch.lines), conflict_choices: approvalBatch.conflictChoices },
         }
         writeConflictSubmission(canvasId, projectId, attempt)
-        setPendingConflictBatch(attempt)
+        setRecoveryBatch(attempt)
       }
       if (attempt) {
         const { sourceId, requestBody } = attempt
@@ -415,7 +430,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
         accepted = !!data && await refresh() && !data.confirmation_in_progress
         if (accepted) {
           writeConflictSubmission(canvasId, projectId)
-          setPendingConflictBatch(undefined)
+          setRecoveryBatch(undefined)
           if (approvalBatch && 'conflictChoices' in approvalBatch && approvalBatch.sourceId === sourceId) {
             approvalBatch.complete()
             setApprovalBatch(current => current === approvalBatch ? undefined : current)
@@ -423,16 +438,20 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
         }
       } else if (approvalBatch && !('conflictChoices' in approvalBatch)) {
         accepted = await approveProposal(approvalBatch.sourceId, approvalBatch.groupIds, undefined, undefined,
-          approvalBatch.lines.join('\n'), 'versionChoices' in approvalBatch ? undefined : approvalBatch.choices,
+          transcript(approvalBatch.lines), 'versionChoices' in approvalBatch ? undefined : approvalBatch.choices,
           'versionChoices' in approvalBatch ? approvalBatch.versionChoices : undefined)
         if (accepted) setApprovalBatch(undefined)
       } else return
       if (!accepted) setApprovalBatchError(true)
     } catch (error) {
-      if (attempt && !recoveryBatch && error instanceof ApiError && error.status === 422) {
-        const rejected = { ...attempt, rejected: true }
-        writeConflictSubmission(canvasId, projectId, rejected)
-        setPendingConflictBatch(rejected)
+      if (attempt && error instanceof ApiError && [403, 404, 409, 422].includes(error.status)) {
+        writeConflictSubmission(canvasId, projectId)
+        setRecoveryBatch(undefined)
+        if (approvalBatch && 'conflictChoices' in approvalBatch && approvalBatch.sourceId === attempt.sourceId) {
+          approvalBatch.reopen()
+          setApprovalBatch(current => current === approvalBatch ? undefined : current)
+        }
+        await refresh()
       }
       setApprovalBatchError(true)
     } finally {
@@ -455,7 +474,33 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
     let revision = revising
     let fieldRevision = revisingField
     if (intent) {
-      const candidates = turns.filter(turn => !turn.stopped && turn.proposal &&
+      if (approvalBatch || recoveryBatch || submittingBatch) {
+        holdTextConfirmation()
+        return
+      }
+      const specialReviews = [...previewReviewScopes.current.values(),
+        ...[...conflictReviewScopes.current.values()].filter(scope => scope.active)]
+      const ordinaryReviews = [...cardReviewScopes.current.values()]
+      if (specialReviews.length) {
+        const scope = !ordinaryReviews.length && specialReviews.length === 1 ? specialReviews[0] : undefined
+        if (!scope || scope.disabled || !scope.choose || (intent !== 'selected' && intent !== 'revise')) {
+          holdTextConfirmation()
+          return
+        }
+        if (scope.choose(intent === 'revise' ? 'revise' : 'approve', intent === 'revise' ? text : undefined)) {
+          setDraft('')
+          setConfirmationHint(undefined)
+          pending.current = undefined
+        } else setConfirmationHint(uiText('请在当前卡中选择要处理的改动组。'))
+        return
+      }
+      const pendingPreviewBatch = turns.some(turn => previewBatches.has(turn.request_id)
+        && turn.proposal?.groups?.some(group => groupIsPending(group, turn.approval_audit)))
+      if (!ordinaryReviews.length && (pendingPreviewBatch || conflictReviewScopes.current.size)) {
+        holdTextConfirmation()
+        return
+      }
+      const candidates = turns.filter(turn => !previewBatches.has(turn.request_id) && !turn.stopped && turn.proposal &&
         (turn.proposal.state ?? 'pending') === 'pending' &&
         (!turn.proposal.groups || turn.proposal.groups.some(group => groupIsPending(group, turn.approval_audit))))
       const checked = (turn: CanvasAssistantExchange) => turn.proposal?.groups
@@ -759,7 +804,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
         const candidate = mapping.get(choice.group_id)!
         return { ...choice, source_id: candidate.version.request_id, group_id: candidate.group.id }
       })
-      return approveProposal(turn.request_id, undefined, undefined, undefined, lines.join('\n'), undefined, exact)
+      return approveProposal(turn.request_id, undefined, undefined, undefined, transcript(lines), undefined, exact)
     }
     return <section aria-label={uiText('重新预演审批')}>
       <AssistantEditGroups groups={entries.map(([id, { group }]) => ({ ...group, id }))} undone={[]}
@@ -767,6 +812,10 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
         selected={selectedGroups[turn.request_id] ?? []} cardTitles={cardTitles}
         onSelectionChange={ids => setSelectedGroups(current => ({ ...current, [turn.request_id]: ids }))}
         current={() => readDraft().draft} editDisabled={approvalDisabled || sending}
+        onReviewScopeChange={scope => {
+          if (scope) previewReviewScopes.current.set(turn.request_id, scope)
+          else previewReviewScopes.current.delete(turn.request_id)
+        }}
         onBatchReady={selection => {
           setApprovalBatchError(false)
           const versionChoices = selection.choices.map(choice => {
@@ -959,6 +1008,10 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
               setApprovalBatchError(false)
               setApprovalBatch({ ...selection, sourceId: turn.request_id })
             }}
+            onConflictReviewScopeChange={scope => {
+              if (scope) conflictReviewScopes.current.set(turn.request_id, scope)
+              else conflictReviewScopes.current.delete(turn.request_id)
+            }}
             onConflictBatchInvalidated={() => setApprovalBatch(current => current?.sourceId === turn.request_id
               && 'conflictChoices' in current && recoveryBatch?.sourceId !== current.sourceId ? undefined : current)}>
           {proposalActions(turn)}
@@ -1105,7 +1158,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
         }}>{uiText('返回最新进展')}</WorkbenchButton>}
       <form className="canvas-assistant-composer" ref={composer} onSubmit={event => { event.preventDefault(); if (canSend) void send() }}>
         {(approvalBatch || recoveryBatch) && <div className="canvas-assistant-batch-summary" role="group" aria-label={uiText('本轮确认选择')}>
-          <ul>{(recoveryBatch?.requestBody.confirmation_text.split('\n') ?? approvalBatch?.lines)?.map((line, index) =>
+          <ul>{(recoveryBatch?.lines ?? recoveryBatch?.requestBody.confirmation_text.split('\n') ?? approvalBatch?.lines)?.map((line, index) =>
             <li key={index}>{line}</li>)}</ul>
           <div className="wb-chat-decision-actions">
             {!recoveryBatch && approvalBatch && <WorkbenchButton variant="quiet" disabled={submittingBatch} onClick={() => {
@@ -1120,6 +1173,8 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
           </div>
           {approvalBatchError && <Alert type="warning" message={uiText('未能完成审批，请核对画布状态后重试。')} />}
         </div>}
+        {approvalBatchError && !approvalBatch && !recoveryBatch &&
+          <Alert type="warning" message={uiText('未能完成审批，请核对画布状态后重试。')} />}
         {revising?.proposal && <div className="canvas-assistant-edit-actions">
           <span>{uiText(revisingField ? '正在修订所选字段' : '正在修订修改建议')} · {uiText(revising.proposal.card_name)}</span>
           <WorkbenchButton variant="quiet" disabled={sending} onClick={() => {
