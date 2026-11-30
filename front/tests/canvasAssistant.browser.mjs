@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { readFile } from 'node:fs/promises'
+import { readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer as createHttpServer } from 'node:http'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -22,6 +22,8 @@ const readCanvasChat = async (id, query = '') => (
 ).data.history
 const journey = '把镜头三的推近放慢并整理目标卡片布局，生成一版，再审看'
 const conflictRequest = '请修改四张测试构图卡的正文'
+const abandonConflicts = process.env.CANVAS_ASSISTANT_CONFLICT_ABANDON_ONLY
+const approvalGate = abandonConflicts ? join(output, 'hold-approval') : undefined
 const parameterRequest = '确认 2.5 秒设计时长并更新构图说明'
 const parameterDesign = '用 2.5 秒留出半拍，再切到近景。'
 const parameterQuestion = '保留 2.5 秒的设计值，还是将参数改为 3 秒？'
@@ -348,7 +350,7 @@ const provider = createHttpServer(async (request, response) => {
       const groups = [1, 2, 3, 4].map(index => ({ title: '构图 ' + index, changes: [
         editChange({ card_id: 'conflict-' + index, target: { kind: 'card_text' }, text: '建议构图 ' + index }),
       ] }))
-      if (process.env.CANVAS_ASSISTANT_CONFLICT_ONLY) {
+      if (process.env.CANVAS_ASSISTANT_CONFLICT_ONLY || abandonConflicts) {
         groups[3].changes = [
           { kind: 'remove', card_id: 'conflict-4', target: { kind: 'delete_card' } },
           editChange({ card_id: 'linked-reference', target: { kind: 'card_text' }, text: '同组参考更新' }),
@@ -575,7 +577,8 @@ const backend = spawn(python || 'uv', [...(python ? [] : ['run', '--no-sync', 'p
   cwd: join(root, '../backend'),
   env: { ...process.env, CANVAS_BROWSER_DATABASE: join(output, 'browser.sqlite'), CANVAS_BROWSER_PORT: String(apiPort),
     CANVAS_BROWSER_ASSISTANT_PROVIDER: 'http://127.0.0.1:' + provider.address().port,
-    CANVAS_BROWSER_MEDIA_STORAGE: join(output, 'media'), CANVAS_BROWSER_ASSISTANT_REVIEW: '1' },
+    CANVAS_BROWSER_MEDIA_STORAGE: join(output, 'media'), CANVAS_BROWSER_ASSISTANT_REVIEW: '1',
+    ...(approvalGate ? { CANVAS_BROWSER_APPROVAL_GATE: approvalGate } : {}) },
   stdio: ['ignore', 'pipe', 'pipe'],
 })
 captureBackend(backend, output)
@@ -1157,7 +1160,7 @@ try {
     }
     console.log('Verified dependent cards, shared choices, rejection impact and atomic batch writes across both canvas kinds.')
   } else if (process.env.CANVAS_ASSISTANT_CONFLICT_ONLY || process.env.CANVAS_ASSISTANT_CONFLICT_RETRY_ONLY ||
-    process.env.CANVAS_ASSISTANT_CONFLICT_PREVIEW_ALL_ONLY) {
+    process.env.CANVAS_ASSISTANT_CONFLICT_PREVIEW_ALL_ONLY || abandonConflicts) {
     const previewAll = process.env.CANVAS_ASSISTANT_CONFLICT_PREVIEW_ALL_ONLY
     const retryConflicts = process.env.CANVAS_ASSISTANT_CONFLICT_RETRY_ONLY || previewAll
     for (const canvas of [free, scene]) {
@@ -1218,6 +1221,84 @@ try {
       })
       assert.ok(decision.ok, await decision.clone().text())
       assert.equal((await decision.json()).data.conflicts.length, previewAll ? 4 : retryConflicts ? 3 : 4)
+      if (abandonConflicts) {
+        const source = (await readCanvasChat(canvas.id, projectQuery)).turns.find(turn => turn.request_id === 'four-conflicts')
+        const sourceDecisions = new Map(source.approval_audit.filter(audit => audit.outcome === 'conflict')
+          .map(audit => [audit.group_ids[0], audit.decision_id]))
+        const before = (await (await fetch(canvasUrl(''))).json()).data
+        const [writingGroup, pendingGroup] = [original.groups[1], original.groups[3]]
+        const preview = await writeJson(canvasUrl('/assistant/proposals/four-conflicts'), 'POST', {
+          action: 'repreview_conflicts', decision_id: 'pending-for-abandon', expected_revision: before.revision,
+          confirmation_text: '先重新预演第二组和第四组', conflict_choices: [writingGroup, pendingGroup].map(group => ({
+            source_id: source.request_id, group_id: group.id, decision_id: sourceDecisions.get(group.id), action: 'repreview',
+          })),
+        })
+        assert.ok(preview.ok, await preview.clone().text())
+        const previewTurns = (await readCanvasChat(canvas.id, projectQuery)).turns.filter(turn => turn.conflict_retry)
+        const writingVersion = previewTurns.find(turn => turn.conflict_retry.group_id === writingGroup.id)
+        const pendingVersion = previewTurns.find(turn => turn.conflict_retry.group_id === pendingGroup.id)
+        const approve = (version, id) => writeJson(canvasUrl('/assistant/proposals/' + version.request_id), 'POST', {
+          action: 'approve', decision_id: id, expected_revision: before.revision, group_ids: [version.proposal.groups[0].id],
+        })
+        await writeFile(approvalGate, '')
+        const writing = approve(writingVersion, 'signed-before-abandon')
+        let savedRevision
+        try {
+          const writingAudit = async () => (await readCanvasChat(canvas.id, projectQuery)).turns
+            .find(turn => turn.request_id === writingVersion.request_id).approval_audit ?? []
+          for (let attempt = 0; attempt < 40 && !(await writingAudit()).length; attempt++) await delay(125)
+          assert.deepEqual((await writingAudit()).map(entry => entry.outcome), ['approved'])
+          const edited = await writeJson(canvasUrl(''), 'PUT', {
+            request_id: 'change-signed-conflict', expected_revision: before.revision,
+            document: { ...before.document, cards: before.document.cards.map(card => card.id === 'conflict-2'
+              ? { ...card, text: '已批准后再次修改' } : card) },
+          })
+          assert.ok(edited.ok, await edited.clone().text())
+          savedRevision = (await edited.json()).data.revision
+          await page.reload()
+          await open()
+          const result = panel.getByRole('status', { name: '画布执行结果' })
+          await result.getByText(/已写入 1 张.*已批准，正在写入/).waitFor()
+          const conflict = panel.getByRole('region', { name: '处理写入冲突' })
+          const previewApproval = panel.getByRole('region', { name: '重新预演审批' })
+          await previewApproval.waitFor()
+          await conflict.getByRole('button', { name: '放弃剩余改动', exact: true }).click()
+          const summary = panel.getByRole('group', { name: '本轮确认选择' })
+          await summary.getByText(/独立改名.*放弃/).waitFor()
+          await summary.getByText(/构图 3.*放弃/).waitFor()
+          await summary.getByText(/构图卡 4 → 关联模型卡/).waitFor()
+          await summary.getByText(/关联参考卡 → 关联模型卡/).waitFor()
+          assert.equal(await summary.getByText(/ · 构图 2：/).count(), 0)
+          assert.equal((await (await fetch(canvasUrl(''))).json()).data.revision, savedRevision)
+          await summary.getByRole('button', { name: '提交本轮确认' }).click()
+          await result.getByText(/已写入 1 张.*3 张已放弃，保留画布当前值.*已批准，正在写入/).waitFor()
+          await previewApproval.waitFor({ state: 'hidden' })
+          const late = await approve(pendingVersion, 'late-approval-after-abandon')
+          assert.equal(late.status, 409, await late.text())
+        } finally {
+          await rm(approvalGate, { force: true })
+        }
+        const originalReceipt = await writing
+        assert.ok(originalReceipt.ok, await originalReceipt.clone().text())
+        assert.equal((await originalReceipt.json()).data.conflicts.length, 1)
+        await page.reload()
+        await open()
+        const result = panel.getByRole('status', { name: '画布执行结果' })
+        await result.getByText(/已写入 1 张.*1 张待处理冲突.*3 张已放弃，保留画布当前值/).waitFor()
+        const conflict = panel.getByRole('region', { name: '处理写入冲突' })
+        await conflict.getByRole('button', { name: '放弃剩余改动', exact: true }).click()
+        const summary = panel.getByRole('group', { name: '本轮确认选择' })
+        await summary.getByRole('button', { name: '提交本轮确认' }).click()
+        await conflict.waitFor({ state: 'hidden' })
+        await result.getByText('已写入 1 张 · 3 张已放弃，保留画布当前值', { exact: true }).waitFor()
+        await result.getByText('查看详情', { exact: true }).click()
+        assert.equal(await result.getByText('已放弃，保留画布当前值', { exact: true }).count(), 4)
+        const final = (await (await fetch(canvasUrl(''))).json()).data
+        assert.equal(final.revision, savedRevision)
+        assert.deepEqual(final.document.cards.filter(card => card.id.startsWith('conflict-')).map(card => card.text),
+          ['建议构图 1', '已批准后再次修改', '手动构图 3'])
+        continue
+      }
       if (previewAll) {
         const before = (await (await fetch(canvasUrl(''))).json()).data
         const source = (await readCanvasChat(canvas.id, projectQuery)).turns.find(turn => turn.request_id === 'four-conflicts')
@@ -1523,7 +1604,8 @@ try {
       await open()
       assert.equal(await batch.count(), 0)
     }
-    console.log('Verified grouped write conflicts and keep-current recovery on both canvas kinds.')
+    console.log(abandonConflicts ? 'Verified abandonment, pending version closure and approved execution on both canvas kinds.'
+      : 'Verified grouped write conflicts and keep-current recovery on both canvas kinds.')
   } else if (process.env.CANVAS_ASSISTANT_CARD_REVIEW_ONLY) {
     for (const canvas of [free, scene]) {
       const path = base + (canvas.project_id ? storyboardCanvasPath(canvas) : '/canvases/' + canvas.id)

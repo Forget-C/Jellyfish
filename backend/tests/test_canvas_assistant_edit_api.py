@@ -11,8 +11,10 @@ import sys
 import httpx
 import pytest
 import pytest_asyncio
+from fastapi import HTTPException
 
 from app.models.llm import Model, ModelSettings, Provider
+from app.services.generation_canvas import assistant_conflict_confirmation, assistant_versioned_approval
 from tests.canvas_urls import append_canvas_path, canvas_url, seed_scene_canvas
 from tests.chat_events import observe_canvas_turn, read_canvas_chat_snapshot
 from tests.isolated_mysql import isolated_storage_environment
@@ -135,9 +137,9 @@ async def test_submit_mixed_conflict_confirmation_batch(canvas_client, monkeypat
 @pytest.mark.asyncio
 @pytest.mark.usefixtures('assistant_edit_model')
 @pytest.mark.parametrize('scene', [False, True])
-@pytest.mark.parametrize('reuse_versions', [False, True])
+@pytest.mark.parametrize(('reuse_versions', 'abandon'), [(False, False), (True, False), pytest.param(True, True, id='abandon')])
 async def test_repreview_remaining_conflicts_and_approve_only_the_reviewed_versions(
-    canvas_client, monkeypatch, scene, reuse_versions,
+    canvas_client, monkeypatch, scene, reuse_versions, abandon,
 ):
     canvas = (await seed_scene_canvas(canvas_client, '/canvases/p', json={'name': '分镜画布'}) if scene
               else await canvas_client.post('/canvases', json={'name': '自由画布'})).json()['data']
@@ -238,6 +240,93 @@ async def test_repreview_remaining_conflicts_and_approve_only_the_reviewed_versi
         assert set(old_versions) == set(group_ids[:4])
         assert old_versions[group_ids[1]]['proposal']['groups'][0]['edits'][0]['after'] == '修订建议 2'
         cards[1]['text'] = '第二张再次修改'
+    if abandon:
+        def approve_child(index):
+            group_id = group_ids[index]
+            return canvas_client.post(proposal_path + old_versions[group_id]['request_id'], params=params, json={
+                'action': 'approve', 'decision_id': f'approve-before-abandon-{index}', 'expected_revision': changed,
+                'group_ids': [group_id],
+            })
+
+        written = await approve_child(0)
+        assert written.is_success and written.json()['data']['receipt'], written.text
+        executing, release = asyncio.Event(), asyncio.Event()
+        execute = assistant_versioned_approval.execute_assistant_edit_request
+        close = assistant_conflict_confirmation.close_pending_conflict_version
+
+        async def hold_execution(*args):
+            executing.set()
+            await release.wait()
+            return await execute(*args)
+
+        async def fail_close(*args, **kwargs):
+            closed = await close(*args, **kwargs)
+            if args[-1] == group_ids[3]:
+                raise HTTPException(409, '暂时无法关闭待审批版本')
+            return closed
+
+        with monkeypatch.context() as delayed_worker:
+            delayed_worker.setattr(assistant_versioned_approval, 'execute_assistant_edit_request', hold_execution)
+            delayed_worker.setattr(assistant_conflict_confirmation, 'close_pending_conflict_version', fail_close)
+            approval = asyncio.create_task(approve_child(1))
+            try:
+                await asyncio.wait_for(executing.wait(), timeout=5)
+                [signed_child] = [turn for turn in await turns() if turn['request_id'] == old_versions[group_ids[1]]['request_id']]
+                before = (await canvas_client.get(path, params=params)).json()['data']
+                changed = await save('edit-after-approved', before['revision'], {
+                    **before['document'], 'cards': [
+                        {**card, 'text': '批准后我再编辑'} if card['id'] == 'preview-2' else card
+                        for card in before['document']['cards']
+                    ],
+                })
+                choices = [{**choice, 'action': 'abandon'} for choice in conflict_choices[1:]]
+                command = {'action': 'resolve_conflicts', 'decision_id': 'abandon-remaining', 'expected_revision': changed,
+                           'confirmation_text': '放弃剩余改动', 'conflict_choices': choices}
+                for _ in range(2):
+                    abandoned = await canvas_client.post(source_path, params=params, json=command)
+                    assert abandoned.is_success, abandoned.text
+
+                history = await turns()
+                root = next(turn for turn in history if turn['request_id'] == initial_turn['request_id'])
+                [summary] = [turn for turn in history if turn.get('confirmation_submission')
+                             and turn['text'] == '放弃剩余改动']
+                assert [(issue['group_id'], issue['reason']) for issue in summary['confirmation_issues']] == [
+                    (group_ids[3], '暂时无法关闭待审批版本'),
+                ]
+                assert {entry['group_ids'][0] for entry in root['approval_audit'] if entry.get('abandoned')} == {
+                    group_ids[2], group_ids[4],
+                }
+                versions = {turn['request_id']: turn for turn in history if turn.get('conflict_retry')}
+                assert [versions[old_versions[group_id]['request_id']]['proposal']['state'] for group_id in group_ids[:4]] == [
+                    'applied', 'pending', 'superseded', 'pending',
+                ]
+                active = versions[old_versions[group_ids[1]]['request_id']]
+                assert active['approval_audit'] == signed_child['approval_audit']
+                assert [entry['outcome'] for entry in active['approval_audit']] == ['approved']
+                late = await approve_child(2)
+                assert late.status_code == 409, late.text
+            finally:
+                release.set()
+                continued = await asyncio.wait_for(approval, timeout=5)
+        assert continued.is_success and len(continued.json()['data']['conflicts']) == 1, continued.text
+        retry = await canvas_client.post(source_path, params=params, json={
+            **command, 'decision_id': 'retry-remaining', 'confirmation_text': '放弃第四组', 'conflict_choices': [choices[2]],
+        })
+        assert retry.is_success, retry.text
+        after_retry = await turns()
+        assert {entry['group_ids'][0] for entry in after_retry[0]['approval_audit'] if entry.get('abandoned')} == set(group_ids[2:])
+        active = next(turn for turn in after_retry if turn['request_id'] == signed_child['request_id'])
+        assert [(entry['outcome'], entry['decision_id']) for entry in active['approval_audit']] == [
+            ('conflict', signed_child['approval_audit'][0]['decision_id']),
+        ]
+        final = (await canvas_client.get(path, params=params)).json()['data']
+        assert final['revision'] == changed
+        assert {card['id']: card['text'] for card in final['document']['cards']
+                if card['type'] == 'content.text' and card['id'].startswith('preview-')} == {
+            'preview-1': '新值 1', 'preview-2': '批准后我再编辑', 'preview-3': '手动改动',
+            'preview-4': '手动改动', 'preview-5': '手动改动',
+        }
+        return
     cards[3]['text'] = '新值 4'
     current = await save('resolve-some-manually', changed, {**draft, 'cards': [*base, cards[0], cards[1], cards[3]]})
     command = {'action': 'repreview_conflicts', 'decision_id': 'preview-all', 'expected_revision': current,

@@ -276,7 +276,7 @@ async def conflict_retry_basis(db, canvas_id, reference, *, allow_existing=False
     turn = await db.get(CanvasAssistantTurn, (canvas_id, reference.source_id), populate_existing=True)
     entry = next((item for item in (turn.approval_audit or ()) if item['outcome'] == 'conflict'
                   and item.get('decision_id') == reference.decision_id and item.get('group_ids') == [reference.group_id]
-                  and not (item.get('kept_current') or item.get('already_satisfied'))), None) if turn else None
+                  and not (item.get('kept_current') or item.get('already_satisfied') or item.get('abandoned'))), None) if turn else None
     if (not entry or not turn.proposal or turn.stopped
             or (not allow_existing and await conflict_retry_versions(db, turn, reference))):
         raise HTTPException(409, '这项写入冲突已不可用，请核对最新对话。')
@@ -355,8 +355,17 @@ async def publish_conflict_preview(db, project_id, session, source, command, pre
 
 def record_satisfied_conflict(db, session, source, reference):
     """Resolve the original audit projection without making a canvas write."""
+    _record_conflict_resolution(db, session, source, reference, 'already_satisfied')
+
+
+def record_abandoned_conflict(db, session, source, reference):
+    """Preserve the conflict receipt after withdrawing its pending versions."""
+    _record_conflict_resolution(db, session, source, reference, 'abandoned')
+
+
+def _record_conflict_resolution(db, session, source, reference, resolution):
     source.approval_audit = [
-        {**item, 'already_satisfied': True} if item['outcome'] == 'conflict'
+        {**item, resolution: True} if item['outcome'] == 'conflict'
         and item.get('group_ids') == [reference.group_id] and item.get('decision_id') == reference.decision_id else item
         for item in source.approval_audit or ()
     ]
@@ -373,6 +382,8 @@ async def _keep_current(db, session, turn, body):
     for index, entry in enumerate(entries):
         if (entry['outcome'] == 'conflict' and entry.get('decision_id') == body.decision_id
                 and entry.get('group_ids') == body.group_ids):
+            if entry.get('abandoned'):
+                break
             if not entry.get('kept_current'):
                 reference = CanvasAssistantConflictRetry(source_id=turn.request_id, group_id=body.group_ids[0],
                                                          decision_id=body.decision_id)

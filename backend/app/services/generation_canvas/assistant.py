@@ -1644,7 +1644,7 @@ def historical_edit_outcomes(turn: CanvasAssistantTurn) -> list[dict]:
     for entry in turn.approval_audit:
         if entry['outcome'] != 'manual_required':
             for group_id in entry.get('group_ids') or (() if proposal.groups else ('',)):
-                receipts[group_id] = ('already_satisfied' if entry.get('already_satisfied')
+                receipts[group_id] = ('abandoned' if entry.get('abandoned') else 'already_satisfied' if entry.get('already_satisfied')
                                       else 'kept_current' if entry.get('kept_current') else entry['outcome'])
     changes_by_group = ({group.id: group.edits for group in proposal.groups}
                         if proposal.groups else {'': [proposal]})

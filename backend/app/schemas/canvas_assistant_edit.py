@@ -51,6 +51,7 @@ class CanvasAssistantApprovalAudit(BaseModel):
     conflicts: list['CanvasAssistantEditConflict'] | None = Field(default=None, exclude_if=lambda value: value is None)
     kept_current: bool = Field(default=False, exclude_if=lambda value: not value)
     already_satisfied: bool = Field(default=False, exclude_if=lambda value: not value)
+    abandoned: bool = Field(default=False, exclude_if=lambda value: not value)
     review: CanvasAssistantIndependentReview | None = Field(default=None, exclude_if=lambda value: value is None)
     group_ids: list[str] | None = None
     decision_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -120,7 +121,7 @@ class CanvasAssistantConflictConfirmationChoice(BaseModel):
     source_id: str = Field(min_length=1, max_length=64)
     group_id: str = Field(min_length=1, max_length=64)
     decision_id: str = Field(min_length=1, max_length=64)
-    action: Literal['keep_current', 'repreview', 'revise']
+    action: Literal['keep_current', 'repreview', 'revise', 'abandon']
     card_id: str | None = Field(None, min_length=1, max_length=200)
     feedback: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=16000)] | None = None
 

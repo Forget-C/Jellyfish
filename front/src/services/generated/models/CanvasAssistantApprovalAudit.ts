@@ -15,6 +15,7 @@ export type CanvasAssistantApprovalAudit = {
     conflicts?: (Array<CanvasAssistantEditConflict> | null);
     kept_current?: boolean;
     already_satisfied?: boolean;
+    abandoned?: boolean;
     review?: (CanvasAssistantIndependentReview | null);
     group_ids?: (Array<string> | null);
     decision_id?: (string | null);

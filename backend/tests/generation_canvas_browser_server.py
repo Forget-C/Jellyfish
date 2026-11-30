@@ -86,6 +86,22 @@ def configure_media_storage():
         storage.get_file_info = get_file_info
 
 
+def configure_approval_gate(filename):
+    """Pause real execution after the approval has committed in the browser fixture."""
+    from app.services.generation_canvas import assistant_versioned_approval
+
+    gate = Path(filename)
+    execute = assistant_versioned_approval.execute_assistant_edit_request
+
+    async def execute_when_released(*args):
+        async with asyncio.timeout(20):
+            while gate.exists():
+                await asyncio.sleep(.05)
+        return await execute(*args)
+
+    assistant_versioned_approval.execute_assistant_edit_request = execute_when_released
+
+
 if __name__ == '__main__':
     if os.environ.get('CANVAS_ASSISTANT_BUDGET_ONLY'):
         from app.services.generation_canvas import assistant, assistant_checkpoint
@@ -93,6 +109,8 @@ if __name__ == '__main__':
         assistant.TURN_LEASE_SECONDS = 1
         assistant_checkpoint.LEASE_HEARTBEAT_SECONDS = .1
     configure_media_storage()
+    if approval_gate := os.environ.get('CANVAS_BROWSER_APPROVAL_GATE'):
+        configure_approval_gate(approval_gate)
     asyncio.run(prepare())
     app.dependency_overrides[get_db] = database
     # A proxied canvas event stream can outlive the browser during test teardown.

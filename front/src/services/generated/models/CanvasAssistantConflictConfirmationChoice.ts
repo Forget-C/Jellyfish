@@ -9,7 +9,7 @@ export type CanvasAssistantConflictConfirmationChoice = {
     source_id: string;
     group_id: string;
     decision_id: string;
-    action: 'keep_current' | 'repreview' | 'revise';
+    action: 'keep_current' | 'repreview' | 'revise' | 'abandon';
     card_id?: (string | null);
     feedback?: (string | null);
 };

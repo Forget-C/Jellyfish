@@ -72,7 +72,7 @@ export function AssistantProposalResult({ turn, undone, document, cardTitles, on
           conflictCardIds.add(card_id)
         }
         for (const id of group.review_cards) conflictCardIds.add(id)
-        if (entry.kept_current || entry.already_satisfied) continue
+        if (entry.kept_current || entry.already_satisfied || entry.abandoned) continue
 
         const sourceId = version.request_id
         const decisionId = entry.decision_id
@@ -98,6 +98,7 @@ export function AssistantProposalResult({ turn, undone, document, cardTitles, on
     ['conflict', '{{count}} 张待处理冲突'],
     ['kept_current', '{{count}} 张保留画布当前值'],
     ['already_satisfied', '{{count}} 张当前已符合建议'],
+    ['abandoned', '{{count}} 张已放弃，保留画布当前值'],
     ['rejected', '已拒绝 {{count}} 张'],
     ['undone', '{{count}} 张曾写入，后已撤销'],
     ['failed', '{{count}} 张执行失败'],
@@ -128,7 +129,8 @@ export function AssistantProposalResult({ turn, undone, document, cardTitles, on
 
       </details>
     </div>}
-    {showResult && onConflictBatchReady && <AssistantWriteConflicts document={document} cardTitles={cardTitles}
+    {showResult && onConflictBatchReady && pendingConflicts.some(group => !group.waiting?.writing) &&
+      <AssistantWriteConflicts document={document} cardTitles={cardTitles}
       storageKey={'jellyfish:assistant-conflict-review:' + document.id + ':' + turn.request_id}
       conflicts={pendingConflicts} cardOrder={[...cardOrder].filter(id => conflictCardIds.has(id))}
       onBatchReady={onConflictBatchReady} onBatchInvalidated={onConflictBatchInvalidated} retryBlockedReason={retryBlockedReason}
@@ -144,7 +146,7 @@ function writeConflicts(audit: CanvasAssistantApprovalAudit[]) {
   const conflicts = new Map<string, CanvasAssistantApprovalAudit>()
   for (const entry of audit) {
     const groupId = entry.group_ids?.[0]
-    if (entry.outcome === 'conflict' && groupId && (entry.kept_current || !conflicts.has(groupId))) {
+    if (entry.outcome === 'conflict' && groupId && (entry.kept_current || entry.already_satisfied || entry.abandoned || !conflicts.has(groupId))) {
       conflicts.set(groupId, entry)
     }
   }
@@ -160,11 +162,11 @@ function collectOutcomes(turn: CanvasAssistantExchange, groups: Pick<CanvasAssis
     const fallback = { applied: 'applied', rejected: 'rejected', superseded: 'superseded', pending: 'pending' } as const
     const conflict = conflicts.get(group.id)
     const outcome = group.state === 'applied' && undone.includes(turn.request_id + ':' + group.id)
-      ? 'undone' : conflict?.already_satisfied ? 'already_satisfied' : conflict?.kept_current ? 'kept_current'
+      ? 'undone' : conflict?.abandoned ? 'abandoned' : conflict?.already_satisfied ? 'already_satisfied' : conflict?.kept_current ? 'kept_current'
         : entry?.outcome ?? fallback[group.state ?? 'pending']
     if (outcome === 'pending' || (hideSuperseded && outcome === 'superseded')) continue
     if (outcome === 'conflict' && retries.has(conflictIdentity(turn.request_id, group.id, conflict?.decision_id))) continue
-    if (turn.conflict_retry && ['rejected', 'failed', 'blocked'].includes(outcome)) continue
+    if (turn.conflict_retry && ['rejected', 'failed', 'blocked', 'superseded'].includes(outcome)) continue
     const cards = outcomes.get(outcome) ?? new Set<string>()
     for (const item of conflict?.conflicts?.length ? conflict.conflicts : group.edits) cards.add(item.card_id)
     outcomes.set(outcome, cards)
@@ -177,6 +179,7 @@ function ApprovalAuditDetail({ entry }: { entry: CanvasAssistantApprovalAudit })
     <small>{uiText(entry.mode === 'automatic' ? '自动审批明确请求' : '人工审批')} · {uiText(outcomeLabels[entry.outcome])}</small>
     {entry.kept_current && <p>{uiText('已保留画布当前值')}</p>}
     {entry.already_satisfied && <p>{uiText('当前已符合建议')}</p>}
+    {entry.abandoned && <p>{uiText('已放弃，保留画布当前值')}</p>}
     {entry.review && <details><summary>{uiText('独立审批复核')}</summary>
       <p>{entry.review.reason}</p>
       <small>{[entry.review.policy, entry.review.reviewer_model_id, entry.group_ids?.join('、')].filter(Boolean).join(' · ')}</small>
