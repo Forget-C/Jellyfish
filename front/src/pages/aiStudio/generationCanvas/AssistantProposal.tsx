@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { buildFileDownloadUrl } from '../assets/utils'
-import { Alert, Checkbox } from 'antd'
+import { Alert } from 'antd'
 import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
+import { WorkbenchChatChoice, WorkbenchChatDecision } from '../../../components/workbench/WorkbenchChatDecision'
 import type { CanvasAssistantApprovalAudit, CanvasAssistantChange, CanvasAssistantEditGroup, CanvasAssistantProposal, CanvasDocument } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
 
@@ -39,14 +40,14 @@ export function AssistantProposal({ proposal, undone, current, editDisabled, rev
   const latest = currentText(current(), proposal)
   const field = fieldLabel(proposal.target, uiText)
 
-  return <section className="canvas-assistant-proposal" aria-label={uiText('修改建议')}>
-    <strong>{uiText('修改建议')} · {uiText(proposal.card_name)} · <span title={proposal.card_id}>{proposal.card_id.slice(0, 8)}</span> · {field}</strong>
+  return <WorkbenchChatDecision title={uiText('修改建议')}
+    meta={<>{uiText(proposal.card_name)} · <span title={proposal.card_id}>{proposal.card_id.slice(0, 8)}</span> · {field}</>}>
     <dl>
       <dt>{uiText('原值')}</dt><dd>{proposal.before || '—'}</dd>
       {pending && latest !== proposal.before && <><dt>{uiText('当前值')}</dt><dd>{latest ?? '—'}</dd></>}
       <dt>{uiText('拟议值')}</dt><dd>{proposal.after}</dd>
     </dl>
-    {pending && <div className="canvas-assistant-edit-actions">
+    {pending && <div className="wb-chat-decision-actions">
       <WorkbenchButton variant="primary" loading={busy === 'approve'} disabled={editDisabled || !!busy}
         onClick={() => void confirm('approve')}>{uiText('确认写入')}</WorkbenchButton>
       <WorkbenchButton variant="secondary" disabled={!!busy} onClick={revise}>{uiText('修订建议')}</WorkbenchButton>
@@ -57,7 +58,7 @@ export function AssistantProposal({ proposal, undone, current, editDisabled, rev
     {pending && error && <Alert type="warning" message={uiText('未能完成审批，请核对画布状态后重试。')} />}
     {!pending && <small>{proposal.state === 'applied' ? uiText(undone ? '曾写入，后已撤销' : '已写入画布') :
       proposal.state === 'rejected' ? uiText('建议已拒绝') : uiText('建议已被修订替代')}</small>}
-  </section>
+  </WorkbenchChatDecision>
 }
 
 export function groupIsPending(group: Pick<CanvasAssistantEditGroup, 'id' | 'state'>, audit?: CanvasAssistantApprovalAudit[] | null) {
@@ -127,11 +128,8 @@ export function AssistantEditGroups({ groups, undone, selected, onSelectionChang
     }
   }
 
-  return <section className="canvas-assistant-proposal" aria-label={uiText(readOnly ? '修改预演' : '修改建议')}>
-    <header className="canvas-assistant-proposal-heading">
-      <strong>{uiText(readOnly ? '修改预演' : '修改建议')}</strong>
-      {!!pending.length && <small>{uiText(readOnly ? '{{count}} 组候选改动' : '{{count}} 组待审批', { count: pending.length })}</small>}
-    </header>
+  return <WorkbenchChatDecision title={uiText(readOnly ? '修改预演' : '修改建议')}
+    meta={!!pending.length && uiText(readOnly ? '{{count}} 组候选改动' : '{{count}} 组待审批', { count: pending.length })}>
     {!!pending.length && <div aria-label={uiText(readOnly ? '候选改动差异概览' : '待审批差异概览')}>
       <small>{uiText('新增 {{added}} 张 · 涉及现有 {{reused}} 张 · 候选连线 {{links}} 条', {
         added: newCards.size, reused: existingCards.size, links: candidateLinks,
@@ -140,6 +138,7 @@ export function AssistantEditGroups({ groups, undone, selected, onSelectionChang
     </div>}
     {groups.map(group => {
       const isPending = pending.includes(group)
+      const checked = selectedPending.includes(group.id)
       const outcome = [...(audit ?? [])].reverse().find(entry => entry.group_ids?.includes(group.id))?.outcome
       const conflict = isPending && group.edits.some(edit => {
         const { target } = edit
@@ -147,11 +146,10 @@ export function AssistantEditGroups({ groups, undone, selected, onSelectionChang
           && !newCards.has(edit.card_id) && currentText(currentDraft, edit) !== edit.before
       })
       return <div key={group.id} className="canvas-assistant-edit-group">
-        {isPending && !readOnly && <Checkbox disabled={!!busy} checked={selectedPending.includes(group.id)}
-          onChange={event => onSelectionChange?.(event.target.checked
-            ? [...selectedPending, group.id] : selectedPending.filter(id => id !== group.id))}>
+        {isPending && !readOnly && <WorkbenchChatChoice disabled={!!busy} checked={checked}
+          onChoose={() => onSelectionChange?.(checked ? selectedPending.filter(id => id !== group.id) : [...selectedPending, group.id])}>
           {uiText(group.title)}
-        </Checkbox>}
+        </WorkbenchChatChoice>}
         <details open={outcome === 'conflict' || (isPending && (group.id === firstGroupId || conflict))}>
           <summary>{isPending ? readOnly ? uiText(group.title) : conflict ? uiText('与当前画布冲突') : uiText('查看差异')
             : <>{uiText(group.title)} · <span>{uiText(group.state === 'applied' ? (undone.includes(group.id) ? '曾写入，后已撤销' : '已写入画布')
@@ -202,21 +200,23 @@ export function AssistantEditGroups({ groups, undone, selected, onSelectionChang
             const currentValue = currentText(currentDraft, edit)
             const removal = ['delete_card', 'release_binding', 'disconnect_cards'].includes(edit.target.kind)
             const changed = !removal && (isPending || outcome === 'conflict') && !newCards.has(edit.card_id) && currentValue !== edit.before
-            return <dl key={edit.card_id + JSON.stringify(edit.target)}>
-              <dt>{uiText(edit.card_name)} · {edit.card_id.slice(0, 8)} · {removal ? uiText(edit.after)
-                : fieldLabel(edit.target, uiText)}</dt>
-              <dt>{uiText(removal ? '影响范围' : '原值')}</dt><dd>{edit.before || '—'}</dd>
-              {changed && <><dt>{uiText('当前值')}</dt><dd>{currentValue ?? '—'}</dd></>}
-              {!removal && <><dt>{uiText('拟议值')}</dt><dd><span>{edit.after}</span>
-                {isPending && !newCards.has(edit.card_id) && reviseField && <WorkbenchButton variant="quiet" disabled={!!busy}
-                  onClick={() => reviseField(group.id, index)}>{uiText('修订此字段')}</WorkbenchButton>}
-              </dd></>}
-            </dl>
+            return <div className="canvas-assistant-field-diff" key={edit.card_id + JSON.stringify(edit.target)}>
+              <strong>{uiText(edit.card_name)} · {edit.card_id.slice(0, 8)} · {removal ? uiText(edit.after)
+                : fieldLabel(edit.target, uiText)}</strong>
+              <dl>
+                <dt>{uiText(removal ? '影响范围' : '原值')}</dt><dd>{edit.before || '—'}</dd>
+                {changed && <><dt>{uiText('当前值')}</dt><dd>{currentValue ?? '—'}</dd></>}
+                {!removal && <><dt>{uiText('拟议值')}</dt><dd><span>{edit.after}</span>
+                  {isPending && !newCards.has(edit.card_id) && reviseField && <WorkbenchButton variant="quiet" disabled={!!busy}
+                    onClick={() => reviseField(group.id, index)}>{uiText('修订此字段')}</WorkbenchButton>}
+                </dd></>}
+              </dl>
+            </div>
           })}
         </details>
       </div>
     })}
-    {!readOnly && !!pending.length && <div className="canvas-assistant-edit-actions">
+    {!readOnly && !!pending.length && <div className="wb-chat-decision-actions">
       <WorkbenchButton variant="primary" loading={busy === 'approve'} disabled={editDisabled || !!busy || !selectedPending.length}
         onClick={() => void confirm('approve')}>{uiText('写入所选 {{count}} 组', { count: selectedPending.length })}</WorkbenchButton>
       {pending.length > 1 && <WorkbenchButton variant="secondary" disabled={editDisabled || !!busy}
@@ -229,7 +229,7 @@ export function AssistantEditGroups({ groups, undone, selected, onSelectionChang
     </div>}
     {!readOnly && !!pending.length && editDisabled && <small>{uiText('请完成当前编辑并取得画布编辑权后再确认。')}</small>}
     {error && <Alert type="warning" message={uiText('未能完成审批，请核对画布状态后重试。')} />}
-  </section>
+  </WorkbenchChatDecision>
 }
 
 function fieldLabel(target: CanvasAssistantChange['target'], uiText: ReturnType<typeof useUiText>) {

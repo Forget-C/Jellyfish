@@ -254,27 +254,20 @@
   color: var(--wb-muted);
 }
 
-.canvas-assistant-proposal {
-  display: grid;
-  gap: 8px;
-  padding: 8px;
-  margin-top: 8px;
-  border: 1px solid var(--wb-border);
-  border-radius: 6px;
-  overflow-wrap: anywhere;
-}
-
-.canvas-assistant-proposal dl {
+.canvas-assistant-turn .wb-chat-decision dl {
   display: grid;
   grid-template-columns: minmax(0, min(30%, 110px)) minmax(0, 1fr);
   gap: 4px 8px;
   margin: 0;
 }
 
-.canvas-assistant-proposal dd {
+.canvas-assistant-turn .wb-chat-decision dd {
   margin: 0;
   white-space: pre-wrap;
 }
+.canvas-assistant-turn .wb-chat-decision dt { color: var(--wb-muted); font-weight: 400; }
+.canvas-assistant-field-diff { display: grid; gap: 4px; margin-block-start: 8px; }
+.canvas-assistant-field-diff > strong { font-size: 13px; }
 
 .canvas-assistant-edit-actions {
   display: flex;
@@ -291,20 +284,9 @@
   display: block;
 }
 
-.canvas-assistant-edit-group {
-  border-block-start: 1px solid var(--wb-border);
-  padding-block-start: 6px;
-}
-
-.canvas-assistant-edit-group details { padding-inline-start: 22px; }
-.canvas-assistant-edit-group dl { margin-block: 4px 10px; }
-
-.canvas-assistant-proposal-heading {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-}
+.canvas-assistant-edit-group details { padding-inline: 4px; }
+.canvas-assistant-edit-group .wb-chat-choice + details { margin-block-start: 4px; }
+.canvas-assistant-edit-group summary { color: var(--wb-muted); font-size: 13px; }
 
 .canvas-assistant-x-attachments { min-inline-size: 0; }
 

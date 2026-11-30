@@ -24,7 +24,7 @@ const journey = '把镜头三的推近放慢并整理目标卡片布局，生成
 const parameterRequest = '确认 2.5 秒设计时长并更新构图说明'
 const parameterDesign = '用 2.5 秒留出半拍，再切到近景。'
 const parameterQuestion = '保留 2.5 秒的设计值，还是将参数改为 3 秒？'
-const parameterChoices = ['改为 3 秒', '暂缓这一项']
+const parameterChoices = ['将镜头时长参数改为 3 秒，并在视频卡的设计正文中保留原先 2.5 秒的节奏说明，方便后续剪辑时对照', '暂缓这一项']
 const consecutiveQuestions = '/plan 依次确认情绪和视角'
 const replayedQuestion = '这一段要用哪种视角？'
 const replayedReply = '已确认情绪和视角'
@@ -839,12 +839,50 @@ try {
       await open()
       await design.waitFor()
       await independentPreview.waitFor()
-      await question.getByRole('button', { name: choice }).click()
+      const storyboard = Boolean(canvas.project_id)
+      await page.getByRole('button', { name: '画布配色', exact: true }).click()
+      await page.getByRole('menuitemradio', { name: storyboard ? '经典深色' : '雾蓝纯色', exact: true }).click()
+      await page.setViewportSize({ width: storyboard ? 375 : 1440, height: 880 })
+      const choices = question.locator('.wb-chat-choice')
+      const [first, second] = await choices.evaluateAll(rows => rows.map(row => {
+        const { x, y, width, height } = row.getBoundingClientRect()
+        return { x, y, width, height, overflow: row.scrollWidth > row.clientWidth,
+          background: getComputedStyle(row).backgroundColor }
+      }))
+      assert.ok(first.width === second.width && first.x === second.x && second.y >= first.y + first.height)
+      assert.ok(first.height >= 44 && !first.overflow && !second.overflow)
+      if (storyboard) assert.ok(first.height > second.height, 'long answer wraps on the narrow canvas')
+      assert.equal(first.background, storyboard ? 'rgb(27, 27, 27)' : 'rgb(255, 255, 255)')
+      const submit = question.getByRole('button', { name: '提交回答' })
+      assert.ok(await submit.isDisabled())
+      await question.evaluate(el => el.scrollIntoView({ block: 'center' }))
+      await question.screenshot({ path: join(output, storyboard ? 'question-narrow-dark.png' : 'question-desktop-light.png') })
+      if (storyboard) {
+        const custom = question.getByRole('textbox', { name: '自定义回答' })
+        await custom.fill('先暂缓时长，仅保留构图说明')
+        assert.ok(await submit.isEnabled())
+        await custom.press('Enter')
+      } else {
+        const option = question.getByRole('button', { name: choice })
+        await option.focus()
+        await option.press('Enter')
+      }
       await question.waitFor({ state: 'hidden' })
       const proposal = panel.getByRole('region', { name: '修改建议' })
-      await proposal.getByRole('checkbox', { name: '构图说明' }).waitFor()
+      const group = proposal.getByRole('checkbox', { name: '构图说明' })
+      await group.waitFor()
       await design.waitFor()
       if (choice === parameterChoices[0]) await proposal.getByRole('checkbox', { name: '镜头时长' }).waitFor()
+      assert.ok(await proposal.getByRole('button', { name: '写入所选 0 组' }).isDisabled())
+      await group.press('Space')
+      assert.ok(await group.isChecked())
+      assert.ok(await proposal.evaluate(el => el.scrollWidth <= el.clientWidth))
+      const write = proposal.getByRole('button', { name: '写入所选 1 组' })
+      await write.and(page.locator(':enabled')).waitFor()
+      await proposal.evaluate(el => el.scrollIntoView({ block: 'center' }))
+      await proposal.screenshot({ path: join(output, storyboard ? 'approval-narrow-dark.png' : 'approval-desktop-light.png') })
+      await write.click()
+      await proposal.getByText('已写入画布', { exact: true }).waitFor()
     }
     console.log('Verified parameter choice and deferral across both canvas kinds.')
   } else if (process.env.CANVAS_ASSISTANT_DESIGN_ONLY) {

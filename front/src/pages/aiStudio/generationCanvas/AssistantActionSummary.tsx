@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import { Checkbox } from 'antd'
 import type { CanvasAssistantExchange } from '../../../services/generated'
 import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
+import { WorkbenchChatChoice, WorkbenchChatDecision } from '../../../components/workbench/WorkbenchChatDecision'
 import { useUiText } from '../../../uiText'
 import { groupIsPending } from './AssistantProposal'
 
@@ -40,8 +40,7 @@ export function AssistantActionSummary({ turn, canApprove, approve, locate }: {
     finally { setBusy(false) }
   }
 
-  return <section aria-label={uiText('本轮执行摘要')} className="canvas-assistant-proposal">
-    <strong>{uiText('本轮执行摘要')}</strong>
+  return <WorkbenchChatDecision title={uiText('本轮执行摘要')}>
     <ul>
       {proposal && <li>
         <WorkbenchButton variant="quiet" onClick={() => locate(uiText('修改建议'))}>{uiText('修改建议')}</WorkbenchButton>
@@ -56,12 +55,14 @@ export function AssistantActionSummary({ turn, canApprove, approve, locate }: {
         <span>{generationState}</span>
       </li>}
     </ul>
-    {layout?.state === 'proposed' && pending > 0 && <div className="canvas-assistant-edit-actions">
-      <Checkbox checked={includeLayout} disabled={busy}
-        onChange={event => setIncludeLayout(event.target.checked)}>{uiText('一并批准布局')}</Checkbox>
-      <WorkbenchButton variant="primary" loading={busy} disabled={!canApprove || !includeLayout}
-        onClick={() => { void submit() }}>{uiText('批准所选动作')}</WorkbenchButton>
-    </div>}
+    {layout?.state === 'proposed' && pending > 0 && <>
+      <WorkbenchChatChoice checked={includeLayout} disabled={busy}
+        onChoose={() => setIncludeLayout(value => !value)}>{uiText('一并批准布局')}</WorkbenchChatChoice>
+      <div className="wb-chat-decision-actions">
+        <WorkbenchButton variant="primary" loading={busy} disabled={!canApprove || !includeLayout}
+          onClick={() => { void submit() }}>{uiText('批准所选动作')}</WorkbenchButton>
+      </div>
+    </>}
     {error && <div role="alert">{uiText('未能完成审批，请核对画布状态后重试。')}</div>}
-  </section>
+  </WorkbenchChatDecision>
 }

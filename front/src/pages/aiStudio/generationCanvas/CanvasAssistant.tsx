@@ -5,6 +5,7 @@ import { Alert, Input, Select, Spin } from 'antd'
 import { XMarkdown } from '@ant-design/x-markdown'
 import { Sender, Suggestion, ThoughtChain } from '@ant-design/x'
 import { WorkbenchChatCopy, WorkbenchChatReplyFooter, WorkbenchChatStatus, WorkbenchChatToolCalls } from '../../../components/workbench/WorkbenchChatTurn'
+import { WorkbenchChatChoice, WorkbenchChatDecision } from '../../../components/workbench/WorkbenchChatDecision'
 import { useWorkbenchChatToolActivity, useWorkbenchChatToolDisclosure } from '../../../components/workbench/WorkbenchChatToolActivity'
 import { WorkbenchConversation } from '../../../components/workbench/WorkbenchConversation'
 import { WorkbenchButton, WorkbenchIconButton } from '../../../components/workbench/WorkbenchButton'
@@ -869,25 +870,24 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
           {pendingQuestion ? <form aria-label={uiText('创作问题')} onSubmit={event => {
             event.preventDefault(); void answerQuestion(questionAnswer)
           }}>
-            <strong>{pendingServerRequest.text}</strong>
-            <p>{pendingQuestion.text}</p>
-            {pendingQuestion.continuation ? <div className="canvas-assistant-edit-actions">
-              <WorkbenchButton variant="secondary" disabled={sending}
-                onClick={() => { void answerQuestion('继续', 'continue') }}>
-                {uiText(pendingQuestion.continuation === 'new_turn' ? '开启新轮次继续' : '继续本轮')}
-              </WorkbenchButton>
-              <WorkbenchButton variant="quiet" disabled={sending} onClick={() => { void answerQuestion('暂缓', 'defer') }}>
-                {uiText('暂缓')}
-              </WorkbenchButton>
-            </div> : <>
-              <div className="canvas-assistant-edit-actions">
-                {pendingQuestion.options.map(option => <WorkbenchButton key={option} variant="quiet" disabled={sending}
-                  onClick={() => { void answerQuestion(option) }}>{option}</WorkbenchButton>)}
+            <WorkbenchChatDecision context={pendingServerRequest.text} title={pendingQuestion.text}
+              actions={!pendingQuestion.continuation && <>
+                <Input aria-label={uiText('自定义回答')} placeholder={uiText('自定义回答')} value={questionAnswer} maxLength={2000}
+                  onChange={event => setQuestionAnswer(event.target.value)} disabled={sending} />
+                <WorkbenchButton variant="primary" htmlType="submit" disabled={sending || !questionAnswer.trim()}>{uiText('提交回答')}</WorkbenchButton>
+              </>}>
+              <div className="wb-chat-decision-choices">
+                {pendingQuestion.continuation ? <>
+                  <WorkbenchChatChoice disabled={sending} onChoose={() => void answerQuestion('继续', 'continue')}>
+                    {uiText(pendingQuestion.continuation === 'new_turn' ? '开启新轮次继续' : '继续本轮')}
+                  </WorkbenchChatChoice>
+                  <WorkbenchChatChoice disabled={sending} onChoose={() => void answerQuestion('暂缓', 'defer')}>
+                    {uiText('暂缓')}
+                  </WorkbenchChatChoice>
+                </> : pendingQuestion.options.map(option => <WorkbenchChatChoice key={option} disabled={sending}
+                  onChoose={() => void answerQuestion(option)}>{option}</WorkbenchChatChoice>)}
               </div>
-              <Input aria-label={uiText('自定义回答')} value={questionAnswer} maxLength={2000}
-                onChange={event => setQuestionAnswer(event.target.value)} disabled={sending} />
-              <WorkbenchButton htmlType="submit" disabled={sending || !questionAnswer.trim()}>{uiText('提交回答')}</WorkbenchButton>
-            </>}
+            </WorkbenchChatDecision>
           </form> : null}
           {!runningId && <WorkbenchButton variant="quiet" loading={stopping === pendingServerRequest.request_id}
             onClick={() => { void stopTurn(pendingServerRequest.request_id) }}>{uiText("停止助手")}</WorkbenchButton>}

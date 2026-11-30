@@ -4,6 +4,7 @@ import { Suggestion } from '@ant-design/x'
 import { Alert, Button, Input, Upload } from 'antd'
 import { ExperimentHistory } from '../components/ExperimentHistory'
 import { WorkbenchChatReplyFooter, WorkbenchChatStatus, WorkbenchChatToolCalls } from '../../../../components/workbench/WorkbenchChatTurn'
+import { WorkbenchChatChoice, WorkbenchChatDecision } from '../../../../components/workbench/WorkbenchChatDecision'
 import { useWorkbenchChatToolActivity, useWorkbenchChatToolDisclosure } from '../../../../components/workbench/WorkbenchChatToolActivity'
 import { ExperimentMessageBubble } from '../components/ExperimentMessageBubble'
 import { applyReply, bindChatSession, chatClient, closeChatToolCalls, updateChatToolCalls } from '../../../../services/chatSession'
@@ -340,11 +341,14 @@ export function LabChatMode({ sessionId, ensureSession, render }: Props) {
         {activeCalls.length > 0 && <WorkbenchChatToolCalls calls={activeCalls} />}
       </WorkbenchChatStatus>}
       {question && <ExperimentMessageBubble identity={uiText('模型')} tone="assistant">
-        <section aria-label={uiText('选择要修订的产物')}>
-          <p>{uiText('选择要修订的产物')}</p>
-          {question.options.map(option => <Button key={option.file_id} disabled={sending}
-            onClick={() => void answer(option.file_id)}>#{option.sequence}.{option.ordinal + 1} {option.name} {option.prompt}</Button>)}
-        </section>
+        <WorkbenchChatDecision title={uiText('选择要修订的产物')}>
+          <div className="wb-chat-decision-choices">
+            {question.options.map(option => <WorkbenchChatChoice key={option.file_id} disabled={sending}
+              description={option.prompt} onChoose={() => void answer(option.file_id)}>
+              #{option.sequence}.{option.ordinal + 1} {option.name}
+            </WorkbenchChatChoice>)}
+          </div>
+        </WorkbenchChatDecision>
       </ExperimentMessageBubble>}
     </ExperimentHistory>,
     composer: <ExperimentComposer inline options={modelSelect('text',

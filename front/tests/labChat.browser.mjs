@@ -221,11 +221,18 @@ try {
   assert.equal(requests.length, 2)
   assert.notEqual(requests[0], requests[1])
   question = {id: 'pick', options: [{file_id: 'v1', name: '雨夜一', prompt: '前进', sequence: 1, ordinal: 0},
-    {file_id: 'v2', name: '雨夜二', prompt: '后退', sequence: 2, ordinal: 0}]}
+    {file_id: 'v2', name: '雨夜二', prompt: '镜头缓慢后退，让街道尽头的灯光和湿漉漉的路面逐步进入画面。', sequence: 2, ordinal: 0}]}
   active = true
   await page.reload()
-  await page.getByRole('button', {name: /雨夜二/}).click()
+  const desktop = page.viewportSize()
+  await page.setViewportSize({width:375, height:800})
+  const pick = page.getByRole('region', {name:'选择要修订的产物'})
+  const artifact = pick.getByRole('button', {name:/雨夜二/})
+  await artifact.waitFor()
+  assert.ok(await pick.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth))
+  await artifact.press('Space')
   await page.getByText('续答已完成', {exact: true}).waitFor()
+  await page.setViewportSize(desktop)
   assert.deepEqual(selected, {question_id: 'pick', file_id: 'v2'})
   await page.getByRole('button', {name: '调用详情', exact: true}).click()
   await page.getByText('pick', {exact: true}).waitFor()
