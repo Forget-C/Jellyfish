@@ -49,6 +49,7 @@ class CanvasAssistantApprovalAudit(BaseModel):
     action: Literal['approve', 'reject']
     outcome: Literal['approved', 'applied', 'rejected', 'partial', 'conflict', 'failed', 'blocked', 'manual_required']
     conflicts: list['CanvasAssistantEditConflict'] | None = Field(default=None, exclude_if=lambda value: value is None)
+    kept_current: bool = Field(default=False, exclude_if=lambda value: not value)
     review: CanvasAssistantIndependentReview | None = Field(default=None, exclude_if=lambda value: value is None)
     group_ids: list[str] | None = None
     decision_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -74,7 +75,7 @@ class CanvasAssistantProposalDecision(BaseModel):
     """Decide on a stored proposal at the editor's current saved revision."""
 
     model_config = ConfigDict(extra='forbid')
-    action: Literal['approve', 'reject']
+    action: Literal['approve', 'reject', 'keep_current']
     expected_revision: int = Field(ge=0)
     decision_id: Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=r'^[A-Za-z0-9_-]+$')] | None = None
     group_ids: list[str] | None = Field(None, min_length=1, max_length=8)
@@ -89,6 +90,8 @@ class CanvasAssistantEditConflict(BaseModel):
     card_id: str
     target: CanvasAssistantEditTarget
     current: str | None
+    original: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    suggested: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class CanvasAssistantProposalResult(BaseModel):

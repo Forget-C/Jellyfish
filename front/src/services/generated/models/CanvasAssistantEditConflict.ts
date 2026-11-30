@@ -25,4 +25,6 @@ export type CanvasAssistantEditConflict = {
     card_id: string;
     target: (VideoPromptSegmentEdit | ModelPromptSegmentEdit | CardTextEdit | ReferenceNameEdit | DesignTextFieldEdit | MovementFieldEdit | VideoDurationEdit | DeleteCardEdit | ReleaseBindingEdit | DisconnectCardsEdit | AddCanvasCardTarget | AdoptFirstFrameTarget | AdjustShotMovementTarget | ConnectCardsTarget | VideoInputTarget);
     current: (string | null);
+    original?: (string | null);
+    suggested?: (string | null);
 };

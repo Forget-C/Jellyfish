@@ -165,6 +165,9 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
   const phaseSteps = Object.entries(progress?.phase_started_at ?? {})
     .sort(([, first], [, second]) => Date.parse(first) - Date.parse(second))
   const displayedTurns = liveTurn ? [...(turns ?? []), liveTurn] : turns
+  const visibleProposalIssues = (turn: CanvasAssistantExchange) => turn.proposal_issues?.filter(issue =>
+    issue.group == null || issue.operation != null || !turn.approval_audit?.some(entry =>
+      entry.outcome === 'conflict' && entry.decision_id && entry.group_ids?.includes(String(issue.group)))) ?? []
   const runningId = pendingQuestion ? undefined : lifecycle.stoppableTurn
   const activeRequestId = lifecycle.commandPending ? lifecycle.stoppableTurn : undefined
   const draftText = draft.trim()
@@ -688,9 +691,9 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
             },
           ]} />
             {!!turn.attachments?.length && <CanvasAssistantEvidence attachments={turn.attachments} />}
-            {!!turn.proposal_issues?.length && <details open className="canvas-assistant-evidence">
+            {visibleProposalIssues(turn).length > 0 && <details open className="canvas-assistant-evidence">
               <summary>{uiText('待修正的画布操作')}</summary>
-              <ul>{turn.proposal_issues.map((issue, index) => <li key={index}>
+              <ul>{visibleProposalIssues(turn).map((issue, index) => <li key={index}>
                 {typeof issue.group === 'number' && <>{uiText('第 {{group}} 组', { group: issue.group })} · </>}
                 {typeof issue.operation === 'number' && <>{uiText('第 {{operation}} 项', { operation: issue.operation })} · </>}
                 {issue.field && <code>{issue.field} · </code>}
@@ -748,7 +751,13 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
                 {uiText('送审')}
               </WorkbenchButton>}
           </> : null}
-          <AssistantProposalResult turn={turn} undone={assistantUndone}>
+          <AssistantProposalResult turn={turn} undone={assistantUndone} document={document}
+            keepCurrent={!localDraft ? async (groupId, decisionId) => {
+              const { data } = await chatClient.canvasDecide({ canvasId, projectId, sourceId: turn.request_id,
+                requestBody: { action: 'keep_current', expected_revision: readDraft().revision,
+                  group_ids: [groupId], decision_id: decisionId } })
+              return !!data && await refresh()
+            } : undefined}>
           {turn.proposal && <div className="canvas-assistant-edit-actions">
             <WorkbenchButton variant="quiet" aria-pressed={highlight?.sourceId === turn.request_id && !highlight.hidden}
               onClick={() => {

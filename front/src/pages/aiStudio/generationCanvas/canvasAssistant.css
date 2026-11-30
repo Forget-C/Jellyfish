@@ -341,3 +341,34 @@
 .canvas-assistant-call-details-group ul { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: 0; padding: 0; list-style: none; }
 .canvas-assistant-call-details-group li { min-inline-size: 0; overflow-wrap: anywhere; font-size: 13px; }
 .canvas-assistant-call-details-group small { margin-inline-start: 3px; color: var(--wb-muted); font-size: 12px; }
+
+
+.canvas-assistant-conflicts {
+  display: grid;
+  gap: 8px;
+}
+
+.canvas-assistant-conflicts > section {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--wb-surface, transparent);
+}
+
+.canvas-assistant-conflicts dl {
+  display: grid;
+  gap: 2px;
+  margin: 6px 0;
+}
+
+.canvas-assistant-conflicts dd {
+  display: grid;
+  grid-template-columns: minmax(4.5em, max-content) minmax(0, 1fr);
+  gap: 8px;
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.canvas-assistant-conflict-card-name {
+  font-weight: 600;
+}

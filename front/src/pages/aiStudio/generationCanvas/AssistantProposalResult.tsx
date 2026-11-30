@@ -1,5 +1,8 @@
+import { useState } from 'react'
 import type { ReactNode } from 'react'
-import type { CanvasAssistantApprovalAudit, CanvasAssistantExchange } from '../../../services/generated'
+import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
+import { WorkbenchChatDecision } from '../../../components/workbench/WorkbenchChatDecision'
+import type { CanvasAssistantApprovalAudit, CanvasAssistantExchange, CanvasDocument } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
 import { groupIsPending } from './AssistantProposal'
 
@@ -15,9 +18,11 @@ const outcomeLabels = {
 } as const
 
 /** Keep the result anchored to the original proposal while decisions and receipts arrive. */
-export function AssistantProposalResult({ turn, undone, children }: {
+export function AssistantProposalResult({ turn, undone, document, keepCurrent, children }: {
   turn: CanvasAssistantExchange
   undone: string[]
+  document: CanvasDocument
+  keepCurrent?: (groupId: string, decisionId: string) => Promise<boolean>
   children: ReactNode
 }) {
   const uiText = useUiText()
@@ -27,23 +32,32 @@ export function AssistantProposalResult({ turn, undone, children }: {
   const groups = proposal.groups?.length ? proposal.groups : [{ id: '', state: proposal.state, edits: [proposal] }]
   const outcomes = new Map<string, Set<string>>()
   const audits = [...(audit ?? [])].reverse()
+  const conflicts = new Map<string, CanvasAssistantApprovalAudit>()
+  for (const entry of audit ?? []) {
+    const groupId = entry.group_ids?.[0]
+    if (entry.outcome === 'conflict' && groupId && (entry.kept_current || !conflicts.has(groupId))) {
+      conflicts.set(groupId, entry)
+    }
+  }
   const legacyDecision = !proposal.groups?.length && audits.find(entry => entry.outcome !== 'manual_required')
   const isPending = !legacyDecision && groups.some(group => groupIsPending(group, audit))
   for (const group of groups) {
     const entry = audits.find(item => item.outcome !== 'manual_required'
       && (item.group_ids?.includes(group.id) || !proposal.groups?.length))
     const fallback = { applied: 'applied', rejected: 'rejected', superseded: 'superseded', pending: 'pending' } as const
+    const conflict = conflicts.get(group.id)
     const outcome = group.state === 'applied' && undone.includes(turn.request_id + ':' + group.id)
-      ? 'undone' : entry?.outcome ?? fallback[group.state ?? 'pending']
+      ? 'undone' : conflict?.kept_current ? 'kept_current' : entry?.outcome ?? fallback[group.state ?? 'pending']
     if (outcome === 'pending') continue
     const cards = outcomes.get(outcome) ?? new Set<string>()
-    for (const edit of group.edits) cards.add(edit.card_id)
+    for (const item of conflict?.conflicts?.length ? conflict.conflicts : group.edits) cards.add(item.card_id)
     outcomes.set(outcome, cards)
   }
 
   const segments = [
     ['applied', '已写入 {{count}} 张'],
     ['conflict', '{{count}} 张待处理冲突'],
+    ['kept_current', '{{count}} 张保留画布当前值'],
     ['rejected', '已拒绝 {{count}} 张'],
     ['undone', '{{count}} 张曾写入，后已撤销'],
     ['failed', '{{count}} 张执行失败'],
@@ -68,6 +82,9 @@ export function AssistantProposalResult({ turn, undone, children }: {
         {audit?.map((entry, index) => <ApprovalAuditDetail key={index} entry={entry} />)}
       </details>
     </div>}
+    {keepCurrent && <AssistantWriteConflicts turn={turn} document={document}
+      conflicts={[...conflicts.values()].filter(entry => !entry.kept_current && entry.decision_id)}
+      keepCurrent={keepCurrent} />}
   </>
 }
 
@@ -75,9 +92,69 @@ function ApprovalAuditDetail({ entry }: { entry: CanvasAssistantApprovalAudit })
   const uiText = useUiText()
   return <div>
     <small>{uiText(entry.mode === 'automatic' ? '自动审批明确请求' : '人工审批')} · {uiText(outcomeLabels[entry.outcome])}</small>
+    {entry.kept_current && <p>{uiText('已保留画布当前值')}</p>}
     {entry.review && <details><summary>{uiText('独立审批复核')}</summary>
       <p>{entry.review.reason}</p>
       <small>{[entry.review.policy, entry.review.reviewer_model_id, entry.group_ids?.join('、')].filter(Boolean).join(' · ')}</small>
     </details>}
   </div>
+}
+
+
+function AssistantWriteConflicts({ turn, document, conflicts, keepCurrent }: {
+  turn: CanvasAssistantExchange
+  document: CanvasDocument
+  conflicts: CanvasAssistantApprovalAudit[]
+  keepCurrent: (groupId: string, decisionId: string) => Promise<boolean>
+}) {
+  const uiText = useUiText()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(false)
+  if (!conflicts.length) return null
+
+  async function keep(groupId: string, decisionId: string) {
+    setBusy(true)
+    setError(false)
+    try {
+      setError(!await keepCurrent(groupId, decisionId))
+    } catch {
+      setError(true)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return <WorkbenchChatDecision title={uiText('处理写入冲突')} meta={uiText('{{count}} 组待处理', { count: conflicts.length })}>
+    <div className="canvas-assistant-conflicts">
+      {conflicts.map(entry => {
+        const [groupId] = entry.group_ids ?? []
+        if (!groupId || !entry.decision_id) return null
+        const decisionId = entry.decision_id
+        const group = turn.proposal?.groups?.find(item => item.id === groupId)
+        const multipleEdits = (group?.edits.length ?? 0) > 1
+        return <section key={groupId}>
+          <strong>{group?.title}</strong>
+          {entry.conflicts?.map((conflict, index) => {
+            const edit = group?.edits.find(item => item.card_id === conflict.card_id
+              && JSON.stringify(item.target) === JSON.stringify(conflict.target))
+            const card = document.cards?.find(item => item.id === conflict.card_id)
+            const name = document.display_titles?.['card:' + conflict.card_id] || (card && 'name' in card && card.name)
+              || edit?.card_name || group?.edits.find(item => item.card_id === conflict.card_id)?.card_name || conflict.card_id
+            const removed = !card && conflict.target.kind !== 'add_canvas_card'
+            return <dl key={index}>
+              <dt className="canvas-assistant-conflict-card-name">{name}</dt>
+              <dd><small>{uiText('原值')}</small><span>{conflict.original ?? edit?.before ?? '—'}</span></dd>
+              <dd><small>{uiText('画布当前值')}</small><span>{removed ? uiText('已删除') : conflict.current ?? '—'}</span></dd>
+              <dd><small>{uiText('建议值')}</small><span>{conflict.suggested ?? edit?.after ?? '—'}</span></dd>
+            </dl>
+          })}
+          {multipleEdits && <p>{uiText('保留当前值将结束整个改动组的处理。')}</p>}
+          <WorkbenchButton variant="quiet" disabled={busy} onClick={() => void keep(groupId, decisionId)}>
+            {uiText('保留当前值')}
+          </WorkbenchButton>
+        </section>
+      })}
+      {error && <p role="alert">{uiText('未能处理写入冲突，请重试。')}</p>}
+    </div>
+  </WorkbenchChatDecision>
 }

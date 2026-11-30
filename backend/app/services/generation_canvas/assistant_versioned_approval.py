@@ -193,6 +193,24 @@ async def _automatic_decisions(db, sessions, project_id, turn, request, groups):
     raise HTTPException(409, 'Automatic approval requires an explicit user request for this change')
 
 
+async def _keep_current(db, session, turn, body):
+    """Acknowledge an execution conflict without altering its original approval or receipt."""
+    if body.approval_mode != 'manual' or body.approve_layout or not body.decision_id or len(body.group_ids or ()) != 1:
+        raise HTTPException(422, '请选择一项写入冲突')
+    entries = list(turn.approval_audit or ())
+    for index, entry in enumerate(entries):
+        if (entry['outcome'] == 'conflict' and entry.get('decision_id') == body.decision_id
+                and entry.get('group_ids') == body.group_ids):
+            if not entry.get('kept_current'):
+                entries[index] = {**entry, 'kept_current': True}
+                turn.approval_audit = entries
+                publish_events(db, session, CanvasAssistantExchange.model_validate(turn), 'conflict.resolved',
+                               subject='edit', group_ids=body.group_ids)
+                await db.commit()
+            return CanvasAssistantProposalResult(proposal=CanvasAssistantProposal.model_validate(turn.proposal))
+    raise HTTPException(409, '这项写入冲突已不可用')
+
+
 async def decide_canvas_assistant_proposal(
     db: AsyncSession, project_id: str | None, canvas_id: str, source_id: str, body: CanvasAssistantProposalDecision,
 ) -> CanvasAssistantProposalResult:
@@ -201,7 +219,11 @@ async def decide_canvas_assistant_proposal(
 
     sessions = async_sessionmaker(bind=db.bind, expire_on_commit=False)
     canvas, session, turn = await _locked_turn(db, project_id, canvas_id, source_id)
-    if body.expected_revision > canvas.revision or turn.stopped:
+    if body.expected_revision > canvas.revision:
+        raise expired_approval()
+    if body.action == 'keep_current':
+        return await _keep_current(db, session, turn, body)
+    if turn.stopped:
         raise expired_approval()
     access = canvas_operator_access(canvas_id)
     service = ApprovalService(db)
