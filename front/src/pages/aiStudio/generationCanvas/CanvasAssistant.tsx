@@ -773,6 +773,8 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
             })}
           </div>}
           {turn.proposal?.groups?.length ? <AssistantEditGroups groups={turn.proposal.groups} audit={turn.approval_audit}
+            reviewStorageKey={'jellyfish:assistant-card-review:' + canvasId + ':' + turn.request_id}
+            cardTitles={cardTitles} generationCount={turn.generation?.state === 'waiting_approval' ? turn.generation.requested_count : 0}
             undone={turn.proposal.groups.filter(group => assistantUndone.includes(turn.request_id + ':' + group.id)).map(group => group.id)}
             selected={selectedGroups[turn.request_id] ?? []}
             onSelectionChange={ids => setSelectedGroups(current => ({ ...current, [turn.request_id]: ids }))}

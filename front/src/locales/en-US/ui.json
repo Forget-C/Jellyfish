@@ -4309,5 +4309,22 @@
   "提交的提示词": "Submitted prompt",
   "图片生成未能开始": "Image generation could not start",
   "视频生成未能开始": "Video generation could not start",
-  "工具执行失败": "Tool failed"
+  "工具执行失败": "Tool failed",
+  "同意全部": "Approve all",
+  "分卡依次批准": "Review cards one at a time",
+  "第 {{step}} / {{total}} 张": "Card {{step}} of {{total}}",
+  "批准本卡": "Approve this card",
+  "拒绝本卡": "Reject this card",
+  "返回总览": "Back to overview",
+  "同意剩余 {{count}} 张": "Approve remaining {{count}} cards",
+  "拒绝剩余 {{count}} 张": "Reject remaining {{count}} cards",
+  "修订剩余建议": "Revise remaining changes",
+  "拒绝全部": "Reject all",
+  "查看修改明细": "View change details",
+  "其余 {{count}} 张": "{{count}} more cards",
+  "新增 {{count}} 条连线": "Add {{count}} connections",
+  "断开 {{count}} 条连线": "Disconnect {{count}} connections",
+  "删除 {{count}} 张卡片": "Delete {{count}} cards",
+  "提交生成 {{count}} 次": "Submit {{count}} generations",
+  "断开连线": "Disconnect"
 }
