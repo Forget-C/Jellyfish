@@ -23,7 +23,7 @@ const outcomeLabels = {
 } as const
 
 /** Keep the result anchored to the original proposal while decisions and receipts arrive. */
-export function AssistantProposalResult({ turn, undone, document, keepCurrent, retryConflict, children, linkedTurns = [], showResult = true }: {
+export function AssistantProposalResult({ turn, undone, document, keepCurrent, retryConflict, children, linkedTurns = [], showResult = true, versionDetails }: {
   turn: CanvasAssistantExchange
   undone: string[]
   document: CanvasDocument
@@ -32,6 +32,7 @@ export function AssistantProposalResult({ turn, undone, document, keepCurrent, r
   children: ReactNode
   linkedTurns?: CanvasAssistantExchange[]
   showResult?: boolean
+  versionDetails: (version: CanvasAssistantExchange) => ReactNode
 }) {
   const uiText = useUiText()
   const { proposal, approval_audit: audit } = turn
@@ -44,7 +45,7 @@ export function AssistantProposalResult({ turn, undone, document, keepCurrent, r
   const isPending = !legacyDecision && groups.some(group => groupIsPending(group, audit))
   const resolvedByRetry = new Set(linkedTurns.flatMap(version => {
     const reference = version.conflict_retry
-    if (!reference || version.stopped || version.approval_audit?.some(entry =>
+    if (!reference || version.stopped || version.proposal?.state === 'superseded' || version.approval_audit?.some(entry =>
       ['rejected', 'failed', 'blocked'].includes(entry.outcome))) return []
     return [conflictIdentity(reference.source_id, reference.group_id, reference.decision_id)]
   }))
@@ -95,8 +96,7 @@ export function AssistantProposalResult({ turn, undone, document, keepCurrent, r
         {!isPending && children}
         {[turn, ...linkedTurns].filter(version => version.approval_audit?.length).map(version =>
           <div key={version.request_id}>
-            {version.conflict_retry && version.proposal?.groups?.flatMap(group => group.edits.map((edit, index) =>
-              <p key={group.id + ':' + index}>{uiText(edit.card_name)} · {edit.before || '—'} → {edit.after || '—'}</p>))}
+            {version.request_id !== turn.request_id && versionDetails(version)}
             {version.approval_audit?.map((entry, index) => <ApprovalAuditDetail key={index} entry={entry} />)}
           </div>)}
 

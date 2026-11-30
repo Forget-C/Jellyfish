@@ -14,7 +14,7 @@ import { useChatTurnLifecycle } from '../../../services/chatTurnLifecycle'
 import { canvasAssistantLifecycle } from './canvasAssistantLifecycle'
 import { ApiError, LlmService, StudioGenerationCanvasesService as Canvases } from '../../../services/generated'
 import type { CanvasDocument, CanvasAssistantDraftContext, CanvasAssistantExchange, CanvasAssistantFieldRevision, CanvasAssistantGroupReference, CanvasAssistantLayout, CanvasAssistantMessage, FileRead, ModelRead } from '../../../services/generated'
-import { AssistantEditGroups, AssistantProposal, groupIsPending, reviewCardsForGroup, type CardReviewScope } from './AssistantProposal'
+import { AssistantEditGroups, AssistantProposal, groupIsPending, type CardReviewScope } from './AssistantProposal'
 import { AssistantMarkdownTable } from './AssistantMarkdownTable'
 import { AssistantProposalResult } from './AssistantProposalResult'
 import { AssistantLayout } from './AssistantLayout'
@@ -423,7 +423,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
         const pendingGroups = target.proposal.groups?.filter(group => groupIsPending(group, target.approval_audit))
         const available = pendingGroups?.map(group => group.id)
         const cardsToReview = new Set(pendingGroups?.flatMap(group =>
-          reviewCardsForGroup(group).filter(id => !group.reviewed_cards?.includes(id))))
+          group.review_cards.filter(id => !group.reviewed_cards?.includes(id))))
         const currentReview = intent === 'selected' ? reviewScope : undefined
         const groups = currentReview?.groupIds ?? (intent === 'all' || cardsToReview.size === 1
           ? available : undefined)
@@ -665,6 +665,22 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
     updateDraft(text)
     composer.current?.querySelector('textarea')?.focus()
   }
+  const proposalActions = (turn: CanvasAssistantExchange) => turn.proposal && <div className="canvas-assistant-edit-actions">
+    <WorkbenchButton variant="quiet" aria-pressed={highlight?.sourceId === turn.request_id && !highlight.hidden}
+      onClick={() => {
+        if (highlight?.sourceId === turn.request_id) onHighlight({ ...highlight, hidden: !highlight.hidden })
+        else if (turn.proposal) onHighlight(proposalHighlight(turn.request_id, turn.proposal, document))
+      }}>{uiText(highlight?.sourceId === turn.request_id && !highlight.hidden ? '隐藏影响范围' : '查看影响范围')}</WorkbenchButton>
+    {highlight?.sourceId === turn.request_id && highlight.cards.map(cardId => {
+      const card = cards.find(item => item.id === cardId)
+      if (!card) return null
+      const name = document.display_titles?.['card:' + card.id] || ('name' in card && card.name)
+          || uiText(cardTitles[card.type ?? ''] ?? card.type ?? '卡片')
+      return <WorkbenchButton key={cardId} variant="quiet"
+        onClick={() => onLocate(cardId)}>{uiText('定位 {{value1}}', { value1: name })}</WorkbenchButton>
+    })}
+  </div>
+
   return <div className="canvas-assistant-dock" data-open={open}>
     <WorkbenchIconButton ref={trigger} label={uiText(open ? "收起画布助手" : "打开画布助手")} icon={<CommentOutlined />}
       aria-expanded={open} aria-controls={open ? panelId : undefined}
@@ -795,6 +811,13 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
           </> : null}
           <AssistantProposalResult turn={turn} undone={assistantUndone} document={document}
             linkedTurns={revisionChains.linkedTurns.get(turn.request_id)}
+            versionDetails={version => <>
+              {proposalActions(version)}
+              {version.proposal?.groups?.length ? <AssistantEditGroups groups={version.proposal.groups}
+                audit={version.approval_audit} current={() => readDraft().draft} cardTitles={cardTitles}
+                undone={version.proposal.groups.filter(group => assistantUndone.includes(version.request_id + ':' + group.id)).map(group => group.id)}
+                selected={[]} editDisabled readOnly historical /> : null}
+            </>}
             showResult={!revisionChains.rootByVersion.has(turn.request_id)}
             keepCurrent={!localDraft ? async (sourceId, groupId, decisionId) => {
               const { data } = await chatClient.canvasDecide({ canvasId, projectId, sourceId,
@@ -807,20 +830,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
               conflict_retry: { source_id: sourceId, group_id: groupId, decision_id: decisionId, card_id: cardId },
               context: { ...readDraft(), scope: 'canvas' }, stream_reply: !!feedback,
             }) : undefined}>
-          {turn.proposal && <div className="canvas-assistant-edit-actions">
-            <WorkbenchButton variant="quiet" aria-pressed={highlight?.sourceId === turn.request_id && !highlight.hidden}
-              onClick={() => {
-                if (highlight?.sourceId === turn.request_id) onHighlight({ ...highlight, hidden: !highlight.hidden })
-                else if (turn.proposal) onHighlight(proposalHighlight(turn.request_id, turn.proposal, document))
-              }}>{uiText(highlight?.sourceId === turn.request_id && !highlight.hidden ? '隐藏影响范围' : '查看影响范围')}</WorkbenchButton>
-            {highlight?.sourceId === turn.request_id && highlight.cards.map(cardId => {
-              const card = cards.find(item => item.id === cardId)
-              if (!card) return null
-              const name = ('name' in card && card.name) || uiText(cardTitles[card.type ?? ''] ?? card.type ?? '卡片')
-              return <WorkbenchButton key={cardId} variant="quiet"
-                onClick={() => onLocate(cardId)}>{uiText('定位 {{value1}}', { value1: name })}</WorkbenchButton>
-            })}
-          </div>}
+          {proposalActions(turn)}
           {turn.proposal?.groups?.length ? <AssistantEditGroups groups={turn.proposal.groups} audit={turn.approval_audit}
             reviewStorageKey={'jellyfish:assistant-card-review:' + canvasId + ':' + turn.request_id}
             resumeCardReview={!!turn.revises_card_id}

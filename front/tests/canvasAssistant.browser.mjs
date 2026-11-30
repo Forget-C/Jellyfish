@@ -590,6 +590,28 @@ try {
     await summary.waitFor()
     if (!await summary.evaluate(element => element.parentElement.open)) await summary.click()
   }
+  const verifyDecisionPalettes = async (decision, widthAfter) => {
+    let darkBackground
+    for (const [theme, background] of [['经典深色', 'rgb(27, 27, 27)'], ['雾蓝微渐变', 'rgb(255, 255, 255)'], ['雾蓝纯色', 'rgb(255, 255, 255)']]) {
+      await page.setViewportSize({ width: 1440, height: 960 })
+      await page.getByRole('button', { name: '画布配色', exact: true }).click()
+      await page.getByRole('menuitemradio', { name: theme, exact: true }).click()
+      assert.equal(await panel.evaluate(element => getComputedStyle(element).backgroundColor), background)
+      for (const width of [1440, 390]) {
+        await page.setViewportSize({ width, height: 960 })
+        const surface = await decision.evaluate(element => {
+          const style = getComputedStyle(element)
+          const rect = element.getBoundingClientRect()
+          return { color: style.backgroundColor, readable: style.color !== style.backgroundColor,
+            fits: rect.left >= -1 && rect.right <= innerWidth + 1 && element.scrollWidth <= element.clientWidth + 1 }
+        })
+        assert.ok(surface.readable && surface.fits, theme + ' at ' + width + 'px: ' + JSON.stringify(surface))
+        if (theme === '经典深色') darkBackground = surface.color
+        else assert.notEqual(surface.color, darkBackground)
+      }
+    }
+    await page.setViewportSize({ width: widthAfter, height: 960 })
+  }
   const ask = async text => {
     await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill(text)
     await panel.getByRole('button', { name: '发送消息' }).click()
@@ -911,8 +933,15 @@ try {
         await review(initial).getByRole('button', {name: '取消修订'}).click()
         await sendApprovalText(feedback)
       } else {
-        await review(initial).getByRole('button', {name: '修订本卡'}).click()
-        await review(initial).getByRole('textbox', {name: '本卡修订意见'}).fill(feedback)
+        const reviseButton = review(initial).getByRole('button', {name: '修订本卡'})
+        await reviseButton.focus()
+        await reviseButton.press('Enter')
+        const input = review(initial).getByRole('textbox', {name: '本卡修订意见'})
+        assert.ok(await input.evaluate(element => element === document.activeElement))
+        await review(initial).getByRole('button', {name: '取消修订'}).press('Enter')
+        assert.ok(await reviseButton.evaluate(element => element === document.activeElement))
+        await reviseButton.press('Enter')
+        await input.fill(feedback)
         await review(initial).getByRole('button', {name: '提交修订意见'}).click()
       }
       await review(feedback).getByText('孙悟空｜侧面角色参考', {exact: false}).first().waitFor()
@@ -947,6 +976,11 @@ try {
       const result = panel.getByRole('status', {name: '画布执行结果'})
       await result.getByText('已写入 2 张', {exact: true}).waitFor()
       assert.equal(await result.count(), 1)
+      await result.getByText('查看详情', {exact: true}).click()
+      await result.getByText('孙悟空｜定妆图位（待补） · 已写入画布', {exact: true}).click()
+      await result.getByText('孙悟空｜侧面角色参考', {exact: false}).first().waitFor()
+      await result.getByRole('button', {name: '查看影响范围', exact: true}).last().click()
+      await result.getByRole('button', {name: '定位 孙悟空｜侧面角色参考', exact: true}).waitFor()
       if (textApproval) {
         await review(feedback).getByRole('button', {name: '返回总览'}).click()
         await sendApprovalText('同意全部')
@@ -1081,6 +1115,7 @@ try {
       const card = panel.getByRole('region', { name: '处理写入冲突' })
       await card.waitFor()
       assert.equal(await card.count(), 1)
+      if (!retryConflicts) await verifyDecisionPalettes(card, 1440)
       await card.getByText('原始构图 2', { exact: true }).waitFor()
       await card.getByText('手动构图 2', { exact: true }).waitFor()
       await card.getByText('建议构图 2', { exact: true }).waitFor()
@@ -1127,6 +1162,16 @@ try {
         await showProposalDetails(approval)
         await approval.getByText('更新后的手动构图 3', { exact: true }).waitFor()
         await approval.getByRole('button', { name: '同意全部' }).click()
+        await result.getByText('已写入 2 张 · 1 张待处理冲突 · 1 张保留画布当前值', { exact: true }).waitFor()
+        await card.getByRole('button', { name: '仍采用建议值' }).click()
+        await approval.getByRole('button', { name: '修订建议' }).click()
+        const revisionInput = panel.getByRole('textbox', { name: '给画布助手发消息' })
+        await revisionInput.fill('将冲突构图改成侧面，再核对一次')
+        await panel.getByRole('button', { name: '发送消息' }).click()
+        await showProposalDetails(approval)
+        await approval.getByText('侧面构图 4', { exact: true }).waitFor()
+        await approval.getByRole('button', { name: '拒绝全部' }).click()
+        await card.getByRole('button', { name: '保留当前值' }).waitFor()
         await result.getByText('已写入 2 张 · 1 张待处理冲突 · 1 张保留画布当前值', { exact: true }).waitFor()
         await card.getByRole('button', { name: '输入修订意见' }).click()
         await card.getByRole('textbox', { name: '修订意见' }).fill('将冲突构图改成侧面')
@@ -1266,6 +1311,7 @@ try {
       await combined.getByText('其余 1 张', { exact: true }).waitFor()
       await combined.getByText('断开 1 条连线 · 删除 1 张卡片', { exact: true }).waitFor()
       assert.ok(await combined.evaluate(element => element.scrollWidth <= element.clientWidth))
+      await verifyDecisionPalettes(combined, 375)
       assert.equal(await combined.getByText('镜头定稿', { exact: true }).isVisible(), false)
       await showProposalDetails(combined)
       await combined.getByText('镜头定稿', { exact: true }).waitFor()

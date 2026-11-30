@@ -616,7 +616,8 @@ class CanvasAssistant:
             if (previous.text != command.text or previous.submitted_preview_id
                     or without_observed_cards(previous.context) != context
                     or not same_revision or previous.repairs != command.repairs or attached_ids != command.attachment_file_ids
-                    or previous.conflict_retry != (command.conflict_retry.model_dump(mode='json') if command.conflict_retry else None)
+                    or (not command.revises and previous.conflict_retry !=
+                        (command.conflict_retry.model_dump(mode='json') if command.conflict_retry else None))
                     or (previous.canvas_references or []) != card_references):
                 raise HTTPException(409, 'Request already used for a different assistant message')
             return await self._exchange(previous, session.approval_mode)
@@ -864,6 +865,7 @@ class CanvasAssistant:
                     except HTTPException as error:
                         proposal = None
                         edit_draft.proposal_issues.append(CanvasAssistantProposalIssue(message=str(error.detail)))
+                revised_proposal = None
                 if proposal and command.revises:
                     try:
                         revised_proposal = await self._revised_proposal(canvas_id, command.revises, edit_draft, lock=True)
@@ -911,14 +913,20 @@ class CanvasAssistant:
                 await retain_assistant_media(self.db, self.store.project_id, canvas_id, sources)
                 if context is not None and observed is not None:
                     context = {**context, 'observed_card_ids': observed}
+                conflict_reference = (conflict.model_dump(mode='json') if conflict else
+                                      revised_proposal.conflict_retry if revised_proposal is not None else None)
+                proposal_receipt = {}
+                if conflict_reference:
+                    proposal_receipt['_conflict_retry'] = conflict_reference
+                if command.revises_card_id:
+                    proposal_receipt['_revises_card_id'] = command.revises_card_id
                 turn = CanvasAssistantTurn(
                     canvas_id=canvas_id, sequence=session.sequence, request_id=command.request_id,
                     model_id=model_id, text=command.text, reply=reply, context=context, attachments=attachments,
                     skills=[skill.model_dump() for skill in skills], question_answers=answers or None,
                     subtasks=[item.model_dump(mode='json') for item in delegation.results.values()] if delegation else None,
                     instructions=instructions or None, revises_field=field_reference, canvas_references=card_references or None,
-                    proposal_receipt=({'_conflict_retry': conflict.model_dump(mode='json')} if conflict else
-                        {'_revises_card_id': command.revises_card_id} if command.revises_card_id else None),
+                    proposal_receipt=proposal_receipt or None,
                     proposal=proposal.model_dump(mode='json') if proposal else None, revises=command.revises, repairs=command.repairs,
                     proposal_issues=[issue.model_dump(mode='json') for issue in edit_draft.proposal_issues] or None if edit_draft else None,
                     layout=layout_draft.proposal.model_dump(mode='json') if layout_draft and layout_draft.proposal else None,

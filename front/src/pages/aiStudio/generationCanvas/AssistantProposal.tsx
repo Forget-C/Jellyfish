@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { buildFileDownloadUrl } from '../assets/utils'
 import { Alert, Input } from 'antd'
 import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
@@ -68,34 +68,24 @@ export function groupIsPending(group: Pick<CanvasAssistantEditGroup, 'id' | 'sta
     !audit?.some(entry => entry.outcome === 'approved' && entry.group_ids?.includes(group.id))
 }
 
-/** Match CanvasAssistantEditGroup.review_cards for proposal previews and saved groups. */
-export function reviewCardsForGroup(group: CanvasAssistantEditGroup) {
-  const ids = group.edits.flatMap(({ card_id, target }) => {
-    if (target.kind === 'connect_cards') return []
-    if ('reference_card_id' in target) return [card_id, target.reference_card_id]
-    if ('copy_card_id' in target && target.copy_card_id) return [card_id, target.copy_card_id]
-    return [card_id]
-  })
-  return [...new Set(ids.length ? ids : group.edits.map(edit => edit.card_id))]
-}
-
 function reviewableCards(groups: CanvasAssistantEditGroup[]) {
   const cards = new Map<string, CanvasAssistantEditGroup[]>()
   for (const group of groups) {
-    for (const id of reviewCardsForGroup(group)) cards.set(id, [...(cards.get(id) ?? []), group])
+    for (const id of group.review_cards) cards.set(id, [...(cards.get(id) ?? []), group])
   }
   return [...cards.entries()]
 }
 
 /** Select independent groups while preserving a single save and undo for the chosen set. */
 export function AssistantEditGroups({ groups, undone, selected, onSelectionChange, current, editDisabled, revise, reviseField, reviseCard, decide,
-  readOnly = false, audit, cardTitles, generationCount = 0, reviewStorageKey, resumeCardReview = false, onReviewScopeChange }: {
+  readOnly = false, historical = false, audit, cardTitles, generationCount = 0, reviewStorageKey, resumeCardReview = false, onReviewScopeChange }: {
   groups: CanvasAssistantEditGroup[]
   undone: string[]
   selected: string[]
   onSelectionChange?: (ids: string[]) => void
   audit?: CanvasAssistantApprovalAudit[] | null
   readOnly?: boolean
+  historical?: boolean
   reviewStorageKey?: string
   resumeCardReview?: boolean
   onReviewScopeChange?: (scope?: CardReviewScope) => void
@@ -114,6 +104,8 @@ export function AssistantEditGroups({ groups, undone, selected, onSelectionChang
   const [error, setError] = useState(false)
   const [cardFeedback, setCardFeedback] = useState<{ cardId: string; text: string }>()
   const [revisingCard, setRevisingCard] = useState(false)
+  const reviseButton = useRef<HTMLElement>(null)
+  const restoreRevisionFocus = useRef(false)
   const [pendingRejection, setPendingRejection] = useState<string[]>()
   const [reviewing, setReviewing] = useState(() => {
     try { return (reviewStorageKey && localStorage.getItem(reviewStorageKey) || (resumeCardReview ? '1' : '0')) === '1' }
@@ -137,7 +129,13 @@ export function AssistantEditGroups({ groups, undone, selected, onSelectionChang
   const activeGroups = activeReview ? activeReview[1].filter(group => awaitingReview(activeReview[0], group)) : []
   const activeGroupIds = activeGroups.map(group => group.id)
   const activeFeedback = cardFeedback && activeReview && cardFeedback.cardId === activeReview[0] ? cardFeedback : undefined
-  const activeDependents = activeGroups.filter(group => reviewCardsForGroup(group).length > 1)
+  useLayoutEffect(() => {
+    if (!activeFeedback && restoreRevisionFocus.current) {
+      restoreRevisionFocus.current = false
+      reviseButton.current?.focus()
+    }
+  }, [activeFeedback])
+  const activeDependents = activeGroups.filter(group => group.review_cards.length > 1)
   const reviewCard = activeReview && activeDependents.length ? activeReview[0] : undefined
   useLayoutEffect(() => {
     if (!activeReview) return
@@ -204,11 +202,11 @@ export function AssistantEditGroups({ groups, undone, selected, onSelectionChang
   const selectedPending = pending.filter(group => selected.includes(group.id)).map(group => group.id)
 
   const rejectionGroups = pendingRejection ? pending.filter(group =>
-    pendingRejection.includes(group.id) && reviewCardsForGroup(group).length > 1) : []
+    pendingRejection.includes(group.id) && group.review_cards.length > 1) : []
 
   async function confirm(action: Decision, ids = selectedPending, reviewCard?: string) {
     if (action === 'reject' && ids !== pendingRejection &&
-      pending.some(group => ids.includes(group.id) && reviewCardsForGroup(group).length > 1)) {
+      pending.some(group => ids.includes(group.id) && group.review_cards.length > 1)) {
       setPendingRejection(ids)
       return
     }
@@ -229,7 +227,7 @@ export function AssistantEditGroups({ groups, undone, selected, onSelectionChang
     <Alert type="warning" message={uiText('拒绝后，以下整组改动将暂不写入。')} />
     <ul>
       {rejectionGroups.map(group => <li key={group.id}>
-        {reviewCardsForGroup(group).map(id => cardName(id)).join('、')}
+        {group.review_cards.map(id => cardName(id)).join('、')}
         {group.edits.flatMap(({ target }) => 'source_card' in target ? [
           <small key={target.connection_id}>{' · '}{cardName(target.source_card)} → {cardName(target.target_card)}</small>,
         ] : [])}
@@ -333,6 +331,7 @@ export function AssistantEditGroups({ groups, undone, selected, onSelectionChang
       </details>
     </div>
   })
+  if (historical) return <>{groupDetails}</>
   if (activeReview) return <WorkbenchChatDecision title={uiText('修改建议')}
     meta={uiText('第 {{step}} / {{total}} 张', { step: reviewIndex + 1, total: reviewCards.length })}>
     <strong>{uiText(cardName(activeReview[0]))}</strong>
@@ -350,19 +349,22 @@ export function AssistantEditGroups({ groups, undone, selected, onSelectionChang
       try { await reviseCard(activeFeedback.cardId, activeFeedback.text.trim()) }
       finally { setRevisingCard(false) }
     }}>
-      <Input.TextArea aria-label={uiText('本卡修订意见')} value={activeFeedback.text} rows={2} maxLength={16000}
+      <Input.TextArea autoFocus aria-label={uiText('本卡修订意见')} value={activeFeedback.text} rows={2} maxLength={16000}
         onChange={event => setCardFeedback({ ...activeFeedback, text: event.target.value })} />
       <div className="wb-chat-decision-actions">
         <WorkbenchButton htmlType="submit" loading={revisingCard} disabled={!activeFeedback.text.trim() || editDisabled}
           variant="primary">{uiText('提交修订意见')}</WorkbenchButton>
         <WorkbenchButton variant="quiet" disabled={revisingCard}
-          onClick={() => setCardFeedback(undefined)}>{uiText('取消修订')}</WorkbenchButton>
+          onClick={() => {
+            restoreRevisionFocus.current = true
+            setCardFeedback(undefined)
+          }}>{uiText('取消修订')}</WorkbenchButton>
       </div>
     </form>}
     <div className="wb-chat-decision-actions">
       <WorkbenchButton variant="primary" loading={busy === 'approve'} disabled={editDisabled || !!busy || !!activeFeedback}
         onClick={() => void confirm('approve', activeGroupIds, reviewCard)}>{uiText('批准本卡')}</WorkbenchButton>
-      {reviseCard && !activeFeedback && <WorkbenchButton variant="quiet" disabled={editDisabled || !!busy}
+      {reviseCard && !activeFeedback && <WorkbenchButton ref={reviseButton} variant="quiet" disabled={editDisabled || !!busy}
         onClick={() => setCardFeedback({ cardId: activeReview[0], text: '' })}>{uiText('修订本卡')}</WorkbenchButton>}
       <WorkbenchButton variant="quiet" loading={busy === 'reject'} disabled={!!busy || !!activeFeedback}
         onClick={() => void confirm('reject', activeGroupIds)}>{uiText('拒绝本卡')}</WorkbenchButton>

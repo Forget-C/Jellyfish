@@ -35,7 +35,8 @@ def draft_approval_origin(turns: list[CanvasAssistantExchange], source_id: str) 
 def _version(document: CanvasDocument, proposal: CanvasAssistantProposal, source_id: str) -> str:
     return CanvasStore.command_digest({
         'document': document.model_dump(mode='json'),
-        'display': proposal.model_dump(mode='json'),
+        # Derived review identities are a projection and do not change the displayed edits.
+        'display': proposal.model_dump(mode='json', exclude={'groups': {'__all__': {'review_cards'}}}),
         'turn': source_id,
     })
 

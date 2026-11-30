@@ -514,7 +514,10 @@ def replace_proposed_field(original, reference, proposal):
     edits = list(group.edits)
     replacement = changes[0]
     edits[reference.change_index] = CanvasAssistantChange.model_validate(replacement.model_dump(exclude={'groups', 'state'}))
-    revised = group.model_copy(update={'edits': edits})
+    reviewed_cards = group.reviewed_cards
+    if edits[reference.change_index] != selected:
+        reviewed_cards = [card_id for card_id in reviewed_cards if card_id != selected.card_id]
+    revised = group.model_copy(update={'edits': edits, 'reviewed_cards': reviewed_cards})
     group.state = 'superseded'
     if all(item.state != 'pending' for item in previous.groups):
         previous.state = 'superseded'

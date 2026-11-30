@@ -2,7 +2,7 @@
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, computed_field, model_validator
 
 from app.schemas.canvas_assistant_generation import CanvasAssistantGenerationRead
 from app.schemas.canvas_assistant_structure import (
@@ -64,9 +64,10 @@ class CanvasAssistantEditGroup(BaseModel):
     state: ProposalState = 'pending'
     reviewed_cards: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
 
+    @computed_field
     @property
     def review_cards(self) -> list[str]:
-        """Review modified cards and their new companions, matching reviewCardsForGroup in the browser."""
+        """Card identities the user must review before the group can be approved."""
         cards = []
         for edit in self.edits:
             if isinstance(edit.target, ConnectCards):

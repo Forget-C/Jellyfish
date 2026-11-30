@@ -54,6 +54,9 @@ async def test_assistant_partial_approval_uses_original_version_and_actual_recei
                 'card_id': card_id, 'target': {'kind': 'card_text'},
                 'text': '第一镜近景' if '近景' in latest else '第一镜远景',
             }}]}
+            if '远景' in latest:
+                change['changes'].append({'kind': 'add_card', 'reference': 'companion',
+                                          'card': {'kind': 'add_text_card', 'text': '同组参考'}})
             reply = {'role': 'assistant', 'content': json.dumps({'reply': '请核对构图。', 'groups': [change]},
                                                                ensure_ascii=False)}
         elif '改成侧面' in latest:
@@ -165,9 +168,16 @@ async def test_assistant_partial_approval_uses_original_version_and_actual_recei
         assert field.receipt.is_success, field.receipt.text
         [field_group] = field.detail['proposal']['groups']
         existing_id = first['edits'][0]['card_id']
+        companion_id = field_group['edits'][1]['card_id']
+        field_choice = {**choice, 'expected_revision': applied['canvas']['revision'], 'group_ids': [field_group['id']]}
+        reviewed = await canvas_client.post(path + '/assistant/proposals/edit-existing', params=params, json={
+            **field_choice, 'decision_id': 'review-existing', 'review_card_id': existing_id,
+        })
+        assert reviewed.is_success and not reviewed.json()['data']['receipt']
+        assert reviewed.json()['data']['proposal']['groups'][0]['reviewed_cards'] == [existing_id]
         revised_field = await observe_canvas_turn(canvas_client, path, json={
             'request_id': 'revise-existing', 'text': '为已有卡改成近景',
-            'revises': 'edit-existing', 'revises_card_id': existing_id,
+            'revises': 'edit-existing', 'revises_field': {'group_id': field_group['id'], 'change_index': 0},
             'context': {'scope': 'canvas', 'revision': applied['canvas']['revision'], 'draft': applied['canvas']['document']},
         })
         assert revised_field.receipt.is_success, revised_field.receipt.text
@@ -175,4 +185,9 @@ async def test_assistant_partial_approval_uses_original_version_and_actual_recei
         assert revised_group['id'] == field_group['id']
         assert revised_group['edits'][0]['card_id'] == existing_id
         assert revised_group['edits'][0]['after'] == '第一镜近景'
+        assert existing_id not in revised_group.get('reviewed_cards', [])
+        reviewed = await canvas_client.post(path + '/assistant/proposals/revise-existing', params=params, json={
+            **field_choice, 'decision_id': 'review-companion', 'review_card_id': companion_id,
+        })
+        assert reviewed.is_success and not reviewed.json()['data']['receipt']
         assert (await canvas_client.get(path, params=params)).json()['data']['document']['cards'][0]['text'] == '第一镜晨光'
