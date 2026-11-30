@@ -14,6 +14,8 @@ import type { ApiResponse_CanvasCheckReportRead_ } from '../models/ApiResponse_C
 import type { ApiResponse_CanvasCompiledInput_ } from '../models/ApiResponse_CanvasCompiledInput_';
 import type { ApiResponse_CanvasDraftSaved_ } from '../models/ApiResponse_CanvasDraftSaved_';
 import type { ApiResponse_CanvasModelCapability_ } from '../models/ApiResponse_CanvasModelCapability_';
+import type { ApiResponse_CanvasModelOptionDetail_ } from '../models/ApiResponse_CanvasModelOptionDetail_';
+import type { ApiResponse_CanvasModelOptionPage_ } from '../models/ApiResponse_CanvasModelOptionPage_';
 import type { ApiResponse_CanvasPostCheckPreview_ } from '../models/ApiResponse_CanvasPostCheckPreview_';
 import type { ApiResponse_CanvasPrecheck_ } from '../models/ApiResponse_CanvasPrecheck_';
 import type { ApiResponse_CanvasRead_ } from '../models/ApiResponse_CanvasRead_';
@@ -47,6 +49,7 @@ import type { CanvasRunSubmit } from '../models/CanvasRunSubmit';
 import type { CanvasRuntimeEvent } from '../models/CanvasRuntimeEvent';
 import type { CanvasSave } from '../models/CanvasSave';
 import type { CanvasVideoFrameRequest } from '../models/CanvasVideoFrameRequest';
+import type { ModelCategoryKey } from '../models/ModelCategoryKey';
 import type { CancelablePromise } from '../core/CancelablePromise';
 import { OpenAPI } from '../core/OpenAPI';
 import { request as __request } from '../core/request';
@@ -170,6 +173,62 @@ export class StudioGenerationCanvasesService {
             },
             body: requestBody,
             mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Model Options
+     * 查询两种画布可用的选模摘要，显式用途仅在入口要求时传入。
+     * @returns ApiResponse_CanvasModelOptionPage_ Successful Response
+     * @throws ApiError
+     */
+    public static canvasModelOptions({
+        category,
+        purpose,
+        q = '',
+        cursor,
+        pageSize = 24,
+    }: {
+        category: ModelCategoryKey,
+        purpose?: ('text_to_image' | 'reference_image' | 'edit' | 'text_to_video' | 'first_frame' | 'first_last_frames' | 'key_frames' | 'subject_reference' | null),
+        q?: string,
+        cursor?: (string | null),
+        pageSize?: number,
+    }): CancelablePromise<ApiResponse_CanvasModelOptionPage_> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/generation-canvases/model-options',
+            query: {
+                'category': category,
+                'purpose': purpose,
+                'q': q,
+                'cursor': cursor,
+                'page_size': pageSize,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Model Option
+     * 读取选定模型的当前有效能力，支持尚未保存的自由画布草稿。
+     * @returns ApiResponse_CanvasModelOptionDetail_ Successful Response
+     * @throws ApiError
+     */
+    public static canvasModelOption({
+        modelId,
+    }: {
+        modelId: string,
+    }): CancelablePromise<ApiResponse_CanvasModelOptionDetail_> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/generation-canvases/models/{model_id}/capability',
+            path: {
+                'model_id': modelId,
+            },
             errors: {
                 422: `Validation Error`,
             },
@@ -547,6 +606,7 @@ export class StudioGenerationCanvasesService {
             body: requestBody,
             mediaType: 'application/json',
             errors: {
+                409: `Conflict`,
                 422: `Validation Error`,
             },
         });
