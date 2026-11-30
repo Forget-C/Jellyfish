@@ -1,12 +1,12 @@
 # 章节划分架构
 
-本页记录划分编辑、章节快照与场次身份的当前实现。用户操作见[章节与场次版本](../../../site/content/docs/guide/chapter-and-scene-versions.md)，产品边界见[章节划分与场次版本设计](../design/chapter-and-scene-versions.md)。
+本页记录划分编辑、章节快照与场次身份的当前实现。用户操作见[章节与场次版本](../../../site/content/docs/guide/chapter-and-scene-versions.md)，产品边界见[章节划分与历史设计](../design/chapter-and-scene-versions.md)。
 
 ## 页面入口与浏览状态
 
 章节主入口为 `/projects/:projectId?tab=chapters`。表格使用既有章节列表接口与 `sequence_count`，未知数量显示“—”。章节名称打开正文编辑器，场次相关操作统一从“工作台管理”进入。返回章节表格时恢复此前的浏览位置及可用的入口焦点。无原文的新章节先进入编辑器；有原文的新章节可直接进入划分步骤。
 
-管理页路由为 `/projects/:projectId/chapters/:chapterId/workbench-management`。划分区域的场次选择在整章草稿内，制作区域的场次选择来自已保存的当前或历史场次。`step` 保留划分、对象或分镜的深链接语义，`sequence` 定位对应场次，`divisionTask` 打开指定的划分任务详情。普通入口在有当前场次时恢复制作位置，否则打开划分。之前使用的场次退出当前划分时，提示选择历史或当前场次。旧章节场次列表和抽屉链接重定向到对应区域，旧章节组合链接显示入口移除提示。旧版设计、试拍及剪辑深链接保留。
+管理页路由为 `/projects/:projectId/chapters/:chapterId/workbench-management`。划分区域的场次选择在整章草稿内，制作区域的场次选择来自已保存的当前或历史场次。`step` 保留划分、对象或分镜的深链接语义，`sequence` 定位对应场次，`divisionTask` 打开指定的划分任务详情。普通入口在有当前场次时恢复制作位置，否则打开划分。之前使用的场次退出当前划分时，提示选择历史或当前场次。旧章节场次列表和抽屉链接重定向到对应区域，旧章节组合链接显示入口移除提示。
 
 ## 原文检查与补充解释
 
