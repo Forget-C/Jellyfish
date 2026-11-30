@@ -4176,6 +4176,7 @@
   "确认写入": "Confirm and apply",
   "修订建议": "Revise proposal",
   "拒绝建议": "Reject proposal",
+  "请先保存画布，再修订本卡。": "Save the canvas before revising this card.",
   "请完成当前编辑并取得画布编辑权后再确认。": "Finish editing and obtain canvas edit access before confirming.",
   "批准全部 {{count}} 组": "Approve all {{count}} groups",
   "已收到审批结果，正在重新读取对话。": "Decision received. Refreshing the conversation.",
