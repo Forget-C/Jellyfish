@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { StoryboardCandidate } from './StoryboardCandidate';
+import type { StoryboardProductionConflict } from './StoryboardProductionConflict';
 import type { StoryboardRepairDetails } from './StoryboardRepairDetails';
 import type { StoryboardReviewReport } from './StoryboardReviewReport';
 import type { TaskStatus } from './TaskStatus';
@@ -27,4 +28,6 @@ export type StoryboardTaskRead = {
     accepted_conflict_ids?: Array<string>;
     saved_check?: boolean;
     reviewed_overwrite_card_ids?: Array<string>;
+    production_conflicts?: Array<StoryboardProductionConflict>;
+    production_base_revision?: (number | null);
 };

@@ -6,7 +6,8 @@ from pydantic import Field, PrivateAttr
 
 from app.core.contracts.directing.common import Contract, Identity, Text
 from app.core.contracts.directing.scene_objects import SceneObjectTaskRead
-from app.core.contracts.generation_canvas import CanvasStoryboardMode
+from app.core.contracts.generation_canvas import CanvasStoryboardMode, StoryboardBoundaryState
+from app.core.contracts.model_capabilities import VideoOperationMode
 from app.schemas.generation_canvas import CanvasDocument
 
 
@@ -133,13 +134,39 @@ class StoryboardProductionSegment(Contract):
     excerpt: Text = Field(max_length=4000)
     seconds: int | None = Field(default=None, gt=0)
     ratio: str = Field(max_length=16)
+    resolution: str | None = Field(default=None, max_length=32)
+    mode: VideoOperationMode | None = None
+    start_state: StoryboardBoundaryState | None = None
+    end_state: StoryboardBoundaryState | None = None
+    cut_reason: str | None = Field(default=None, min_length=1, max_length=500)
+
+
+class StoryboardProductionOption(Contract):
+    """Known legal outputs for one reference mode and resolution."""
+
+    mode: VideoOperationMode
+    resolution: str | None = None
+    ratios: list[str]
+    seconds: list[int]
+
+
+class StoryboardProductionConflict(Contract):
+    """Why the current production model could not preserve a retained story shot."""
+
+    shot_id: Identity
+    model_id: Identity
+    estimated_seconds: int | None = None
+    requirements: Text
+    modes: list[VideoOperationMode] = Field(default_factory=list)
+    available_options: list[StoryboardProductionOption] = Field(default_factory=list)
+    attempted_segments: list[StoryboardProductionSegment] = Field(default_factory=list)
 
 
 class StoryboardOrganizedShot(Contract):
     """按原序组织一个超限或有独立出现项的镜头。"""
 
     id: Identity
-    segments: list[StoryboardProductionSegment] = Field(min_length=2, max_length=16)
+    segments: list[StoryboardProductionSegment] = Field(min_length=1, max_length=16)
 
 
 class StoryboardOrganization(Contract):
@@ -173,6 +200,12 @@ class SceneStoryboard(Contract):
     designs: list[StoryboardDesign] = Field(default_factory=list, max_length=160)
     conditions: dict[Identity, Text] = Field(default_factory=dict, max_length=40)
     _production: dict[str, list[StoryboardProductionSegment]] = PrivateAttr(default_factory=dict)
+    _production_conflicts: list[StoryboardProductionConflict] = PrivateAttr(default_factory=list)
+
+    @property
+    def production_conflicts(self) -> list[StoryboardProductionConflict]:
+        """Retained constraints are server decisions, outside the story draft."""
+        return self._production_conflicts
 
     def attach_production(self, organization: StoryboardOrganization) -> None:
         """组织结果来自同一任务内第二步验证，不能由提取响应写入。"""
@@ -284,6 +317,16 @@ class StoryboardTaskRead(StoryboardTaskSummary):
     accepted_conflict_ids: list[Identity] = Field(default_factory=list)
     saved_check: bool = False
     reviewed_overwrite_card_ids: list[Identity] = Field(default_factory=list)
+    production_conflicts: list[StoryboardProductionConflict] = Field(default_factory=list, exclude_if=lambda value: not value)
+    production_base_revision: int | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+class StoryboardProductionRequest(Contract):
+    """Authorize planning on an applied design at the specified canvas revision."""
+
+    request_id: Identity
+    expected_revision: int = Field(ge=0)
+    production_model_id: Identity
 
 
 class StoryboardCheckRequest(Contract):

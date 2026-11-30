@@ -5,7 +5,7 @@ from typing import Protocol
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.directing.scene_storyboard import (
-    StoryboardCheckRequest, StoryboardReextractRequest, StoryboardRequest, StoryboardRetry,
+    StoryboardCheckRequest, StoryboardProductionRequest, StoryboardReextractRequest, StoryboardRequest, StoryboardRetry,
     StoryboardTaskRead, StoryboardTaskSummary,
 )
 from app.schemas.canvas_checks import CanvasCheckRecheckRequest, CanvasCheckReportRead, CanvasCheckRequest, CanvasPostCheckRequest
@@ -93,6 +93,11 @@ class StoryboardRuns(Protocol):
     """场次业务对分镜提取、候选和连续性检查的运行入口。"""
 
     async def submit_storyboard(self, chapter_id: str, sequence_id: str, body: StoryboardRequest) -> StoryboardTaskRead:
+        ...
+
+    async def submit_storyboard_production(
+        self, chapter_id: str, sequence_id: str, task_id: str, body: StoryboardProductionRequest,
+    ) -> StoryboardTaskRead:
         ...
 
     async def reextract_storyboard(

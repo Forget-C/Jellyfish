@@ -46,16 +46,20 @@ class StoryboardHarness:
         self.loop = asyncio.get_running_loop()
         self.skills = []
         self.design_instructions = ''
+        self.video_instructions = ''
 
     async def load_design_guidance(self) -> None:
         """Load shared design methods and the task-specific skill with version receipts."""
         instructions = []
-        for skill_id in ('shot-staging', 'storyboard-creation'):
+        for skill_id in ('script-planning', 'shot-staging', 'storyboard-creation', 'video-generation'):
             skill = skill_catalog()[skill_id]
             text = await load_skill(skill)
             if not text:
                 raise DirectingOutputError(f'无法加载专业技能「{skill.name}」')
-            instructions.append(text)
+            if skill_id == 'video-generation':
+                self.video_instructions = text
+            else:
+                instructions.append(text)
             self.skills.append(skill.receipt().model_dump(mode='json'))
         self.design_instructions = '\n\n'.join(instructions)
 
@@ -74,7 +78,9 @@ class StoryboardHarness:
 def draft_storyboard(harness: StoryboardHarness, args: dict) -> SceneStoryboard:
     """Draft against frozen evidence and verify every model-supplied reference."""
     instruction = (f'{harness.design_instructions}\n场次原文在 script_text，补漏对象放入 missed_objects。'
-                   '事实、提议、待定分别用 fact、proposal、undecided 表示。只返回符合以下结构的 JSON 对象。')
+                   '事实、提议、待定分别用 fact、proposal、undecided 表示。'
+                   '按动作、对白和所需停顿估算每镜 estimated_seconds。证据不足则保持待定。'
+                   '只返回符合以下结构的 JSON 对象。')
     inputs = storyboard_design_inputs(args)
     if structure := args.get('structure_resume'):
         inputs['structure_resume'] = {key: value for key, value in structure.items() if key in (
@@ -97,7 +103,7 @@ def draft_storyboard(harness: StoryboardHarness, args: dict) -> SceneStoryboard:
         failure = DirectingOutputError('分镜草案未通过结构校验，请核对后重试')
         failure.storyboard_structure = retained_structure(output, [str(error)])
         raise failure from error
-    if shots := organization_inputs(result, args):
+    if not args.get('model_aware_production') and (shots := organization_inputs(result, args)):
         organization = {'organization_inputs': shots, 'production_capability': args['production_capability']}
         organized = invoke_storyboard_json(harness, organization, StoryboardOrganization,
             '按指定视频模型能力将镜头组织成可生产的连续片段。保留镜头、出现项和动作覆盖，保持跨段前后态。只返回 JSON。',

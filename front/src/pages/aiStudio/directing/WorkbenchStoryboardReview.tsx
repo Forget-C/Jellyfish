@@ -9,6 +9,7 @@ import { WorkbenchStoryboardRetry } from './WorkbenchStoryboardRetry'
 import { apiErrorMessage } from '../../../services/apiErrorMessage'
 import { WorkbenchChatStatus } from '../../../components/workbench/WorkbenchChatTurn'
 import { StoryboardConversation } from './StoryboardConversation'
+import { StoryboardProductionChoice } from './StoryboardProductionChoice'
 
 /** 管理页处理候选；共同编辑器保留保存、修订、应用回执与撤销校验。 */
 export function WorkbenchStoryboardReview({ projectId, chapterId, sequenceId, canvas, historical, onClose, onChange, onSubmissionChange, onEnter, onReviewSource, candidateId, quickEntry = false, interactiveEntry }: {
@@ -24,11 +25,12 @@ export function WorkbenchStoryboardReview({ projectId, chapterId, sequenceId, ca
   const [error, setError] = useState('')
   const [actionHost, setActionHost] = useState<HTMLDivElement | null>(null)
   const [refresh, setRefresh] = useState(0)
+  const [productionTaskId, setProductionTaskId] = useState<string>()
   const entering = useRef(false)
   const mounted = useRef(true)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const displayedTask = !candidateId || candidateId === canvas.latest_storyboard?.task_id ? canvas.latest_storyboard : undefined
-  const taskId = candidateId ?? displayedTask?.task_id
+  const taskId = productionTaskId ?? candidateId ?? displayedTask?.task_id
   useEffect(() => {
     if (!taskId) return
     let active = true
@@ -76,6 +78,11 @@ export function WorkbenchStoryboardReview({ projectId, chapterId, sequenceId, ca
         {taskId ? <StoryboardConversation key={taskId} taskId={taskId} active={!task || active}
           applied={applied} onEnter={onEnter} />
           : !error && <WorkbenchChatStatus title={uiText("分镜正在生成，关闭助手后会继续。")} />}
+        {task?.production_base_revision != null && applied && !historical &&
+          <StoryboardProductionChoice key={task.task_id} scope={{ projectId, chapterId, sequenceId, taskId: task.task_id }}
+            revision={task.production_base_revision} onAccepted={result => {
+              setTask(result); setProductionTaskId(result.task_id); onChange(result.task_id)
+            }} />}
         {task && !active && !applied && task.review &&
           <StoryboardReviewFindings report={task.review} candidate={task.candidate} />}
       </> : <>

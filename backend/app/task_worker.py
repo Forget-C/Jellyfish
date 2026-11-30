@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from functools import partial
 import logging
 import signal
 from threading import Event
@@ -38,6 +39,7 @@ from app.services.directing.errors import DirectingOutputError
 from app.services.directing.review_revision import ReviewRevisionService
 from app.services.directing.storyboard_assembly import validate_storyboard
 from app.services.directing.storyboard_harness import StoryboardDecision, StoryboardHarness, draft_storyboard
+from app.services.directing.storyboard_production import plan_storyboard_production
 from app.services.directing.storyboard_prompt import prompt_units
 from app.services.directing.storyboard_repair import apply_repair, merge_recheck, repair_fields, repair_storyboard
 from app.services.directing.storyboard_review import review_storyboard
@@ -531,6 +533,9 @@ class TaskWorker:
             await harness.load_design_guidance()
         source_id = task.input_snapshot.get('review_retry_from')
         prior = task.result or {}
+        if harness and prior.get('document') and prior.get('production_conflicts'):
+            await self._finish_storyboard_production_conflict(task, prior)
+            return
         recovered_repair = (task.storyboard_interaction or {}).get('repair') or {}
         guidance = recovered_repair.get('guidance')
         interrupted_attempt = False
@@ -565,6 +570,14 @@ class TaskWorker:
                 async with self.sessions() as db:
                     await TaskService(db).report_progress(task.id, progress=None, stage='assembling_storyboard')
                     await db.commit()
+            if harness and args.get('model_aware_production') and args.get('production_capability') and not source_id:
+                async with self.sessions() as db:
+                    if not await self._save_storyboard_checkpoint(db, task, {**prior, **self._storyboard_draft_data(generated)},
+                                                                   'assembling_storyboard'):
+                        return
+                stopped.clear()
+                generated = await self._run_script(task, harness, {**args, 'draft': generated}, stopped,
+                                                   execute=plan_storyboard_production)
             async with self.sessions() as db:
                 checkpoint = await self._prepare_storyboard_checkpoint(db, task, generated, repair)
                 prior = saved if source_id else (await db.get(Task, task.id)).result or {}
@@ -578,6 +591,9 @@ class TaskWorker:
                 stage = 'rechecking_storyboard' if repair else 'repairing_storyboard' if targeted else 'reviewing_storyboard'
                 if not await self._save_storyboard_checkpoint(db, task, checkpoint, stage):
                     return
+            if harness and checkpoint.get('production_conflicts'):
+                await self._finish_storyboard_production_conflict(task, checkpoint)
+                return
             checkpoint['prompt_repair'] = prior.get('prompt_repair', {})
             checkpoint = await self._write_storyboard_prompts(task, llm, stopped, checkpoint, prior)
             review = (StoryboardReviewReport.model_validate(targeted['report']) if targeted and not repair
@@ -587,15 +603,13 @@ class TaskWorker:
         elif harness and review.state != 'passed' and not (targeted or task.input_snapshot.get('review_exact_plan')):
             checkpoint, review = await self._decide_storyboard_issues(
                 task, harness, stopped, checkpoint, review, attempted=recovered_repair.get('attempted_scopes', ()))
-            if checkpoint is None:
-                return
         else:
             may_repair = (not source_id or targeted) and (targeted or not task.input_snapshot.get('review_exact_plan'))
             if not repair and may_repair and review.state == 'conflict' and (args['mode'] == 'complete' or any(issue.prompt_unit_ids for issue in review.issues)):
                 selected = StoryboardReviewReport.model_validate({'issues': [targeted['issue']]}) if targeted else review
                 checkpoint, review = await self._repair_storyboard_checkpoint(task, llm, stopped, generated, checkpoint, review, selected)
-                if checkpoint is None:
-                    return
+        if checkpoint is None:
+            return
         details = checkpoint.get('repair_details')
         if details and details['status'] == 'applied':
             details['reason'] = ('修正已完成并通过复查。' if review.state == 'passed' else
@@ -624,14 +638,27 @@ class TaskWorker:
                 await TaskService(db).finish(task.id, result=result)
             await db.commit()
 
+    async def _finish_storyboard_production_conflict(self, task, checkpoint):
+        from app.services.directing.scene_storyboard import SceneStoryboardService
+
+        async with self.sessions.begin() as db:
+            await SceneStoryboardService(db, task.project_id).finish_interactive_storyboard(
+                task, {**checkpoint, 'review_state': 'incomplete',
+                       'decision_reason': '已保留分镜草案。' + checkpoint['production_conflicts'][0]['requirements']})
+
     async def _prepare_interactive_draft(self, task, harness, stopped):
         """Reuse bounded association repair for a schema-readable retained draft."""
         args = task.input_snapshot['run_args']
         prior = task.result or {}
         if 'review_draft' in prior:
             generated = SceneStoryboard.model_validate(prior['review_draft'])
-            generated.attach_production(StoryboardOrganization.model_validate({'shots': prior['review_production']}))
+            if prior.get('review_production'):
+                generated.attach_production(StoryboardOrganization.model_validate({'shots': prior['review_production']}))
             return generated
+        if source_task_id := task.input_snapshot.get('production_plan_source'):
+            async with self.sessions() as db:
+                source = await db.get(Task, source_task_id)
+                return SceneStoryboard.model_validate(source.result['review_draft'])
         if 'storyboard_structure' in prior:
             saved = prior['storyboard_structure']
         else:
@@ -739,6 +766,7 @@ class TaskWorker:
         saved_cards = {card['id']: card for card in prior.get('document', {}).get('cards', [])}
         identities = dict(prior.get('prompt_inputs', {}))
         checkpoint['prompt_inputs'] = {}
+        write_prompt = partial(write_video_prompt, guidance=llm.video_instructions) if isinstance(llm, StoryboardHarness) else write_video_prompt
         for card in document.cards:
             if not isinstance(card, VideoModelCard):
                 continue
@@ -757,7 +785,7 @@ class TaskWorker:
                     if not await self._save_storyboard_checkpoint(db, task, checkpoint, 'writing_video_prompts'):
                         raise DirectingOutputError('任务已取消')
                 stopped.clear()
-                result = await self._run_script(task, llm, inputs, stopped, execute=write_video_prompt)
+                result = await self._run_script(task, llm, inputs, stopped, execute=write_prompt)
                 apply_video_prompt(card, result)
             checkpoint['prompt_inputs'][card.id] = input_identity(inputs, card.generated_prompt.model_dump(mode='json'))
             checkpoint['document'] = document.model_dump(mode='json')
@@ -874,7 +902,9 @@ class TaskWorker:
     def _storyboard_draft_data(generated):
         return {'review_draft': generated.model_dump(mode='json'),
                 'review_production': [{'id': shot.id, 'segments': [row.model_dump(mode='json') for row in segments]}
-                                      for shot in generated.shots if (segments := generated.production_segments(shot.id))]}
+                                      for shot in generated.shots if (segments := generated.production_segments(shot.id))],
+                **({'production_conflicts': [item.model_dump(mode='json') for item in generated.production_conflicts]}
+                   if generated.production_conflicts else {})}
 
     @staticmethod
     async def _save_storyboard_checkpoint(db, task, checkpoint, stage, *, repair=None):

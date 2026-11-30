@@ -13,6 +13,7 @@ export type CanvasStoryboardShot = {
     group_id: string;
     object_ids: Array<string>;
     model_card_ids: Array<string>;
+    estimated_seconds?: (number | null);
     segments?: Array<CanvasStoryboardSegment>;
     reference_uses?: Array<CanvasStoryboardReferenceUse>;
     reference_overrides?: Record<string, string>;

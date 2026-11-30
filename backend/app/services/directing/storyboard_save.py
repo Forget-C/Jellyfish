@@ -119,6 +119,7 @@ async def require_ordinary_save(db: AsyncSession, canvas: GenerationCanvas,
         baseline = {'expected_revision': result['base_revision'], 'document': result['document']}
         initial = (baseline['expected_revision'] == canvas.revision and not task.input_snapshot.get('reextract_canvas_id')
                    and not task.input_snapshot.get('review_retry_from')
+                   and not task.input_snapshot.get('production_plan_source')
                    and document.model_dump(mode='json') == baseline['document'])
         if not initial:
             applied = await db.get(CanvasSaveReceipt, (canvas.id, 'storyboard:' + task.id))

@@ -1,5 +1,5 @@
 """首个画布消费者使用的轻量类型契约，不包含布局或运行状态。"""
-from app.core.contracts.generation_canvas import CanvasStoryboardMode, ReferenceDesignField, StyleDesignFields, CameraDesignFields, LightingDesignFields, FocusDesignFields, MovementDesignFields, MovementPhase
+from app.core.contracts.generation_canvas import CanvasStoryboardMode, StoryboardBoundaryState, ReferenceDesignField, StyleDesignFields, CameraDesignFields, LightingDesignFields, FocusDesignFields, MovementDesignFields, MovementPhase
 from datetime import datetime
 from typing import Annotated, Any, ClassVar, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -910,6 +910,12 @@ class CanvasStoryboardSegment(BaseModel):
     basis_card_id: str
     object_ids: list[str]
     condition_ids: list[str]
+    seconds: int | None = Field(default=None, gt=0, exclude_if=lambda value: value is None)
+    mode: VideoOperationMode | None = Field(default=None, exclude_if=lambda value: value is None)
+    resolution: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    start_state: StoryboardBoundaryState | None = Field(default=None, exclude_if=lambda value: value is None)
+    end_state: StoryboardBoundaryState | None = Field(default=None, exclude_if=lambda value: value is None)
+    cut_reason: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class CanvasStoryboardShot(BaseModel):
@@ -920,6 +926,7 @@ class CanvasStoryboardShot(BaseModel):
     group_id: str
     object_ids: list[str]
     model_card_ids: list[str]
+    estimated_seconds: int | None = Field(default=None, gt=0, exclude_if=lambda value: value is None)
     segments: list[CanvasStoryboardSegment] = Field(default_factory=list, exclude_if=lambda value: not value)
     reference_uses: list[CanvasStoryboardReferenceUse] = Field(default_factory=list, exclude_if=lambda value: not value)
     reference_overrides: dict[str, str] = Field(default_factory=dict, exclude_if=lambda value: not value)

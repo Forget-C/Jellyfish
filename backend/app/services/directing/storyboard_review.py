@@ -92,6 +92,8 @@ def review_state(status: str, stored_state: str | None) -> str | None:
 
 def require_storyboard_review(task, canvas_id: str) -> None:
     """Grandfather finished pre-review tasks and reject incomplete or conflicting candidates."""
-    if task.status != TaskStatus.succeeded or (task.result or {}).get('review_state') in ('pending', 'conflict'):
+    result = task.result or {}
+    if (task.status != TaskStatus.succeeded or result.get('review_state') in ('pending', 'conflict')
+            or result.get('production_conflicts')):
         raise diagnostic('STORYBOARD_REVIEW_REQUIRED', '分镜审查未完成或仍有冲突，请先处理审查问题',
                          {'canvas_id': canvas_id}, status=409)

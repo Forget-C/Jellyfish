@@ -38,6 +38,7 @@ model_id = project_id + '-text' if database_url else 'canvas-runtime-text'
 sessions = async_sessionmaker(engine, expire_on_commit=False)
 storyboard_video_fixture = os.environ.get('CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE')
 storyboard_design_stacks = os.environ.get('CANVAS_BROWSER_STORYBOARD_DESIGN_STACKS') == '1'
+storyboard_planning_fixture = os.environ.get('CANVAS_BROWSER_STORYBOARD_PLANNING') == '1'
 control = {'release': 0, 'release_for': {}, 'fail_next': False, 'calls': [], 'stream_connections': 0, 'disconnect_epoch': 0, 'duplicate_next': False, 'check_release': False, 'check_calls': []}
 if storyboard_video_fixture:
     control.update(media_calls=[], media_fail_next=False, media_hold=False)
@@ -52,6 +53,29 @@ if storyboard_recovery_fixture:
     control.update(storyboard_repair_on=0, storyboard_repair_calls=0, storyboard_repair_release=False,
                    storyboard_recheck_release=False, saved_storyboard_check_calls=0)
 
+if storyboard_planning_fixture:
+    control.update(legacy_storyboard_disabled=True, storyboard_planning_drafts=0, storyboard_planning_models=[])
+
+
+def planned_storyboard(args):
+    """Controlled model output for one real ten-second action and natural cut."""
+    first, second = '兄弟走到桌边站定。', '两人面对面交谈。'
+    if 'organization_inputs' in args:
+        control['storyboard_planning_models'].append(args['production_capability']['model_id'])
+        state = {'position': '桌边', 'facing': '彼此', 'held_objects': '无',
+                 'motion': '停在原处', 'sound': '延续店内底噪'}
+        return {'shots': [{'id': 'conversation', 'segments': [
+            {'id': 'arrival', 'excerpt': first, 'seconds': 5, 'ratio': '16:9', 'resolution': '720p',
+             'mode': 'text_to_video', 'end_state': state},
+            {'id': 'dialogue', 'excerpt': second, 'seconds': 5, 'ratio': '16:9', 'resolution': '720p',
+             'mode': 'first_frame', 'start_state': state, 'cut_reason': '站定后开始交谈'},
+        ]}]}
+    if 'storyboard_draft' in args:
+        return {'issues': []}
+    assert args['script_text'] == first + second
+    control['storyboard_planning_drafts'] += 1
+    return {'shots': [{'id': 'conversation', 'excerpt': args['script_text'], 'estimated_seconds': 10}]}
+
 
 class ControlledModel:
     """Provider chunks remain blocked until the browser observes committed increments."""
@@ -63,6 +87,8 @@ class ControlledModel:
         from tests.directing.storyboard_prompt_fixture import video_prompt_response
         if response := video_prompt_response(messages):
             return response
+        if storyboard_planning_fixture:
+            return SimpleNamespace(content=json.dumps(planned_storyboard(json.loads(messages[1].content)), ensure_ascii=False))
         if os.environ.get('CANVAS_BROWSER_SCENE_OBJECTS') != '1':
             raise AssertionError('Unexpected direct text request')
         args = json.loads(messages[1].content)
@@ -426,6 +452,14 @@ async def prepare():
             db.add(Provider(id='story-video-provider', provider_key='vidu', name='vidu', api_key='test', base_url='https://video.test'))
             await db.flush()
             db.add(Model(id='story-video-model', name='viduq2', category='video', provider_id='story-video-provider'))
+        if storyboard_planning_fixture:
+            db.add(Provider(id='planning-video-provider', provider_key='vidu', name='video', api_key='test',
+                            base_url='https://video.test'))
+            await db.flush()
+            db.add_all([Model(id='planning-default', name='viduq2', category='video', provider_id='planning-video-provider',
+                              capability_profile={'video_modes': {mode: {'duration_by_resolution': {'720p': [5]}}
+                                  for mode in ('text_to_video', 'first_frame')}}),
+                        Model(id='planning-alternate', name='viduq2-pro', category='video', provider_id='planning-video-provider')])
         if os.environ.get('CANVAS_BROWSER_SCENE_OBJECTS') == '1':
             from base64 import b64decode
             from app.models.llm import ModelSettings

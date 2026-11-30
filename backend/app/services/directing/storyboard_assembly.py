@@ -369,6 +369,10 @@ class StoryboardAssembly:
             minimum, maximum = capability['min_seconds'], capability['max_seconds']
             if segment:
                 config['seconds'] = segment.seconds
+                if segment.mode:
+                    config['resolution'] = segment.resolution
+            elif self.args.get('model_aware_production'):
+                config = {}
             elif seconds is not None and maximum is not None and (minimum or 0) <= seconds <= maximum:
                 config['seconds'] = seconds
         model = self._card(key, f'model.{modality}', sources=[evidence],
@@ -378,11 +382,15 @@ class StoryboardAssembly:
             binding_id = self._adopt(source, 'text', model, 'text')
             if modality == 'image' and source['id'] in image_targets:
                 model.setdefault('frame_targets', []).append({'binding_id': binding_id, 'state_id': image_targets[source['id']]})
-        if capability:
+        mode_aware = modality == 'video' and self.args.get('model_aware_production')
+        if capability and (not mode_aware or segment and segment.mode == 'subject_reference'):
             port = 'image' if modality == 'image' else 'subject_image'
+            available = {row['id'] for row in self.args['objects'] if row.get('image_file_id')} if mode_aware else None
             for object_key in object_keys:
                 _, reference = self.objects[object_key]
-                if (reference.get('image_binding') or reference.get('scene_object_source')) and port in capability['input_ports']:
+                if ((available is None or object_key in available)
+                    and (reference.get('image_binding') or reference.get('scene_object_source'))
+                    and port in capability['input_ports']):
                     self._adopt(reference, 'image', model, port,
                                 subject_name=reference['name'] if modality == 'video' else None)
         return model
@@ -419,8 +427,9 @@ class StoryboardAssembly:
         organized = result.production_segments(shot.id)
         cards, models, segments, uses = [], [], [], []
         cursor = source_span(self.args['script_text'], shot.excerpt)[0]
-        for ordinal, segment in enumerate(organized or [None], 1):
-            occurrence = occurrences.get(segment.id) if segment else next(iter(occurrences.values()), None) if len(occurrences) == 1 else None
+        for ordinal, configuration in enumerate(organized or [None], 1):
+            segment = configuration if len(organized) > 1 else None
+            occurrence = occurrences.get(configuration.id) if configuration else next(iter(occurrences.values()), None) if len(occurrences) == 1 else None
             conditions = set(shot.condition_ids) | set(occurrence.condition_ids if occurrence else ())
             objects = occurrence.object_ids if occurrence and occurrence.object_ids is not None else shot.object_ids
             excerpt = segment.excerpt if segment else shot.excerpt
@@ -449,12 +458,14 @@ class StoryboardAssembly:
             continuity_subjects = [piece.design.object_id for piece in pieces if piece.carries_subject]
             objects = list(dict.fromkeys([*objects, *continuity_subjects]))
             model = self._production(model_key, sources, evidence, objects,
-                                     segment=segment, seconds=shot.estimated_seconds, targets=targets)
+                                     segment=configuration, seconds=shot.estimated_seconds, targets=targets)
             cards.append(model)
             models.append(model['id'])
             uses.extend(self._reference_uses(model, objects))
             if segment:
-                segments.append({'id': self._id(segment_key), 'occurrence_id': segment.id,
+                execution = segment.model_dump(include={'seconds', 'resolution', 'mode', 'start_state',
+                                                        'end_state', 'cut_reason'}, exclude_none=True) if segment.mode else {}
+                segments.append({**execution, 'id': self._id(segment_key), 'occurrence_id': segment.id,
                                  'model_card_id': model['id'], 'basis_card_id': basis['id'],
                                  'object_ids': [self.objects[item][0]['object_id'] for item in objects],
                                  'condition_ids': sorted(conditions)})
@@ -494,5 +505,6 @@ class StoryboardAssembly:
             production_objects = [use['object_id'] for use in uses]
             self.index['shots'].append({'shot_id': shot_ids[shot.id], 'card_id': story[0]['id'], 'group_id': group_id,
                                         'object_ids': list(dict.fromkeys([*participants, *production_objects])),
-                                        'model_card_ids': models, 'segments': segments, 'reference_uses': uses})
+                                        'model_card_ids': models, 'segments': segments, 'reference_uses': uses,
+                                        **({'estimated_seconds': shot.estimated_seconds} if self.args.get('model_aware_production') else {})})
         return CanvasDocument.model_validate(self.document)

@@ -15,7 +15,7 @@ from app.services.directing.workbench_management import WorkbenchManagementServi
 from app.core.contracts.directing.scene_canvas import SceneCanvasCreate, SceneCanvasesRead
 from app.schemas.generation_canvas import CanvasRead
 from app.core.contracts.directing.scene_storyboard import (StoryboardApplication, StoryboardBasis, StoryboardCheckRequest, StoryboardDiff,
-    StoryboardReextractRequest, StoryboardRequest, StoryboardRestore, StoryboardRetry, StoryboardRetryBasis,
+    StoryboardProductionRequest, StoryboardReextractRequest, StoryboardRequest, StoryboardRestore, StoryboardRetry, StoryboardRetryBasis,
     StoryboardTaskRead, StoryboardTaskSummary)
 from app.services.generation_canvas.edits import scene_storyboard_edits
 from app.services.generation_canvas.generation_inputs import storyboard_generation_inputs
@@ -162,6 +162,15 @@ async def submit_storyboard(project_id: str, chapter_id: str, sequence_id: str, 
                             db: AsyncSession = Depends(get_db, scope="function")):
     """显式建立目标画布并提交文本分镜任务。"""
     return created_response(await _call(storyboard_runs(db, project_id).submit_storyboard(chapter_id, sequence_id, body)))
+
+
+@router.post("/chapters/{chapter_id}/sequences/{sequence_id}/storyboards/{task_id}/production",
+             response_model=ApiResponse[StoryboardTaskRead], operation_id="directing_storyboard_production")
+async def submit_storyboard_production(project_id: str, chapter_id: str, sequence_id: str, task_id: str,
+                                       body: StoryboardProductionRequest, db: AsyncSession = Depends(get_db, scope="function")):
+    """Select a model for the retained design and submit planning on the same canvas."""
+    return created_response(await _call(storyboard_runs(db, project_id).submit_storyboard_production(
+        chapter_id, sequence_id, task_id, body)))
 
 
 @router.get("/chapters/{chapter_id}/sequences/{sequence_id}/storyboards/basis",
