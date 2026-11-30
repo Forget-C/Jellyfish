@@ -45,7 +45,7 @@ from app.services.generation_canvas.assistant_context import (
 from app.schemas.canvas_assistant_subtasks import TextDelegationResponse
 from app.services.generation_canvas.assistant_delegation import CanvasDelegation
 from app.services.generation_canvas.assistant_edits import (
-    CanvasAssistantEditDraft, pending_card_revision, replace_proposed_card, replace_proposed_field, revision_field,
+    CanvasAssistantEditDraft, conflict_revision_scope_matches, pending_card_revision, replace_proposed_card, replace_proposed_field, revision_field,
 )
 from app.services.generation_canvas.assistant_approval import automatic_approval_allowed
 from app.services.generation_canvas.assistant_questions import (
@@ -626,6 +626,7 @@ class CanvasAssistant:
         conflict = command.conflict_retry
         if conflict:
             _, conflict_group = await conflict_retry_basis(self.db, canvas_id, conflict)
+        if conflict or (revised_proposal is not None and revised_proposal.conflict_retry):
             layout_draft = None
         repair_note = ''
         if command.repairs:
@@ -899,6 +900,11 @@ class CanvasAssistant:
                             if not on_accepted:
                                 await self.db.commit()
                             raise
+                    if (proposal and revised_proposal.conflict_retry
+                            and not conflict_revision_scope_matches(revision, proposal)):
+                        proposal = None
+                        edit_draft.proposal_issues.append(CanvasAssistantProposalIssue(
+                            message='修订需要保留原冲突改动组的操作范围。'))
                     if proposal is not None:
                         original = revised_proposal.proposal
                         revisable_ids = {group['id'] for group in revision.get('groups') or ()}
@@ -950,7 +956,7 @@ class CanvasAssistant:
                         await issue_canvas_layout_approval(self.db, turn)
                     else:
                         turn.layout = None
-                if allow_generation and context and not (card_references or conflict):
+                if allow_generation and context and not (card_references or conflict_reference):
                     canvas = await self.store.get(canvas_id)
                     authorization = generation_authorization(turn, CanvasDocument.model_validate(canvas.document), canvas.revision)
                     if authorization is not None:

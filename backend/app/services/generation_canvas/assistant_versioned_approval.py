@@ -239,9 +239,13 @@ async def _conflict_has_retry(db, turn, reference):
         CanvasAssistantTurn.proposal_receipt['_conflict_retry']['group_id'].as_string() == reference.group_id,
         CanvasAssistantTurn.proposal_receipt['_conflict_retry']['decision_id'].as_string() == reference.decision_id,
     ))
-    return any(child.proposal and child.proposal.get('state') != 'superseded' and not child.stopped and not any(
-        entry['outcome'] in ('rejected', 'failed', 'blocked') for entry in child.approval_audit or ()
-    ) for child in retries)
+    for child in retries:
+        outcomes = {entry['outcome'] for entry in child.approval_audit or ()}
+        if not child.proposal or child.stopped or outcomes.intersection({'rejected', 'failed', 'blocked'}):
+            continue
+        if child.proposal.get('state') != 'superseded' or 'conflict' in outcomes:
+            return True
+    return False
 
 
 async def conflict_retry_basis(db, canvas_id, reference):

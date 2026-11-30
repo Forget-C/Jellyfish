@@ -106,12 +106,16 @@ export function AssistantEditGroups({ groups, undone, selected, onSelectionChang
   const [revisingCard, setRevisingCard] = useState(false)
   const reviseButton = useRef<HTMLElement>(null)
   const restoreRevisionFocus = useRef(false)
+  const reviewHeading = useRef<HTMLElement>(null)
+  const startReviewButton = useRef<HTMLElement>(null)
+  const moveReviewFocus = useRef(false)
   const [pendingRejection, setPendingRejection] = useState<string[]>()
   const [reviewing, setReviewing] = useState(() => {
     try { return (reviewStorageKey && localStorage.getItem(reviewStorageKey) || (resumeCardReview ? '1' : '0')) === '1' }
     catch { return resumeCardReview }
   })
   function showReview(value: boolean) {
+    moveReviewFocus.current = true
     setReviewing(value)
     if (!reviewStorageKey) return
     try {
@@ -126,6 +130,13 @@ export function AssistantEditGroups({ groups, undone, selected, onSelectionChang
     pending.includes(group) && !group.reviewed_cards?.includes(id)
   const reviewIndex = reviewCards.findIndex(([id, cardGroups]) => cardGroups.some(group => awaitingReview(id, group)))
   const activeReview = reviewing && reviewCards[reviewIndex]
+  useLayoutEffect(() => {
+    if (moveReviewFocus.current) {
+      moveReviewFocus.current = false
+      const target = activeReview ? reviewHeading.current : startReviewButton.current
+      target?.focus()
+    }
+  }, [activeReview])
   const activeGroups = activeReview ? activeReview[1].filter(group => awaitingReview(activeReview[0], group)) : []
   const activeGroupIds = activeGroups.map(group => group.id)
   const activeFeedback = cardFeedback && activeReview && cardFeedback.cardId === activeReview[0] ? cardFeedback : undefined
@@ -334,7 +345,7 @@ export function AssistantEditGroups({ groups, undone, selected, onSelectionChang
   if (historical) return <>{groupDetails}</>
   if (activeReview) return <WorkbenchChatDecision title={uiText('修改建议')}
     meta={uiText('第 {{step}} / {{total}} 张', { step: reviewIndex + 1, total: reviewCards.length })}>
-    <strong>{uiText(cardName(activeReview[0]))}</strong>
+    <strong ref={reviewHeading} tabIndex={-1}>{uiText(cardName(activeReview[0]))}</strong>
     {!!activeDependents.length && <small>
       {activeDependents.some(group => group.reviewed_cards?.length)
         ? uiText('已核对部分卡片，等待核对 {{name}}', { name: cardName(activeReview[0]) })
@@ -401,7 +412,7 @@ export function AssistantEditGroups({ groups, undone, selected, onSelectionChang
       <WorkbenchButton variant="primary" loading={busy === 'approve'} disabled={editDisabled || !!busy}
         onClick={() => void confirm('approve', pendingIds)}>{hasProgress && !onlyLinks
           ? uiText('同意剩余 {{count}} 张', { count: pendingCardCount }) : uiText('同意全部')}</WorkbenchButton>
-      {reviewIndex >= 0 && <WorkbenchButton variant="secondary" disabled={!!busy}
+      {reviewIndex >= 0 && <WorkbenchButton ref={startReviewButton} variant="secondary" disabled={!!busy}
         onClick={() => showReview(true)}>{uiText('分卡依次批准')}</WorkbenchButton>}
       <WorkbenchButton variant="secondary" disabled={!!busy} onClick={revise}>
         {uiText(hasProgress ? '修订剩余建议' : '修订建议')}</WorkbenchButton>

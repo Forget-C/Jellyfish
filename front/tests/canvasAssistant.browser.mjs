@@ -320,9 +320,10 @@ const provider = createHttpServer(async (request, response) => {
       answer = proposed ? { role: 'assistant', content: '关联卡片和连线等待核对' }
         : { role: 'assistant', tool_calls: [{ id: 'proposal', type: 'function', function: preview(groups) }] }
     } else if (draftText?.includes('将冲突构图改成侧面')) {
+      const card = draftText.includes('错误范围') ? 'conflict-1' : 'conflict-4'
       answer = proposed ? { role: 'assistant', content: '侧面构图等待核对' } : {
         role: 'assistant', tool_calls: [{ id: 'proposal', type: 'function', function: preview([{
-          title: '侧面构图', changes: [editChange({ card_id: 'conflict-4', target: { kind: 'card_text' }, text: '侧面构图 4' })],
+          title: '侧面构图', changes: [editChange({ card_id: card, target: { kind: 'card_text' }, text: '侧面构图 4' })],
         }]) }],
       }
     } else if (draftText?.includes('哪张保留了原值')) {
@@ -590,24 +591,39 @@ try {
     await summary.waitFor()
     if (!await summary.evaluate(element => element.parentElement.open)) await summary.click()
   }
-  const verifyDecisionPalettes = async (decision, widthAfter) => {
+  const verifyDecisionPalettes = async (decision, evidence, widthAfter) => {
     let darkBackground
     for (const [theme, background] of [['经典深色', 'rgb(27, 27, 27)'], ['雾蓝微渐变', 'rgb(255, 255, 255)'], ['雾蓝纯色', 'rgb(255, 255, 255)']]) {
       await page.setViewportSize({ width: 1440, height: 960 })
       await page.getByRole('button', { name: '画布配色', exact: true }).click()
-      await page.getByRole('menuitemradio', { name: theme, exact: true }).click()
+      const palette = page.getByRole('menuitemradio', { name: theme, exact: true })
+      await palette.click()
+      await palette.waitFor({ state: 'hidden' })
       assert.equal(await panel.evaluate(element => getComputedStyle(element).backgroundColor), background)
       for (const width of [1440, 390]) {
         await page.setViewportSize({ width, height: 960 })
         const surface = await decision.evaluate(element => {
           const style = getComputedStyle(element)
           const rect = element.getBoundingClientRect()
-          return { color: style.backgroundColor, readable: style.color !== style.backgroundColor,
+          const buttons = Array.from(element.querySelectorAll('button'))
+            .filter(button => !button.closest('details:not([open])') && button.checkVisibility())
+            .map(button => button.getBoundingClientRect())
+          const actionsFit = buttons.every((button, index) => button.left >= rect.left && button.right <= rect.right &&
+            buttons.slice(0, index).every(other => button.right <= other.left || button.left >= other.right ||
+              button.bottom <= other.top || button.top >= other.bottom))
+          const diffRows = Array.from(element.querySelectorAll('.canvas-assistant-conflict-values dt'))
+          const rowsAlign = diffRows.every(label => {
+            const term = label.getBoundingClientRect()
+            const value = label.nextElementSibling.getBoundingClientRect()
+            return Math.abs(term.top - value.top) < 2 && value.left >= term.right && value.width > term.width
+          })
+          return { color: style.backgroundColor, readable: style.color !== style.backgroundColor, actionsFit, rowsAlign,
             fits: rect.left >= -1 && rect.right <= innerWidth + 1 && element.scrollWidth <= element.clientWidth + 1 }
         })
-        assert.ok(surface.readable && surface.fits, theme + ' at ' + width + 'px: ' + JSON.stringify(surface))
+        assert.ok(surface.readable && surface.fits && surface.actionsFit && surface.rowsAlign, theme + ' at ' + width + 'px: ' + JSON.stringify(surface))
         if (theme === '经典深色') darkBackground = surface.color
         else assert.notEqual(surface.color, darkBackground)
+        await decision.screenshot({ path: join(output, evidence + '-' + theme + '-' + width + '.png') })
       }
     }
     await page.setViewportSize({ width: widthAfter, height: 960 })
@@ -920,7 +936,12 @@ try {
         const untouched = (await readCanvasChat(canvas.id, query)).turns.find(turn => turn.text === initial)
         assert.ok(untouched.proposal.groups.every(group => group.state === 'pending' && !group.reviewed_cards?.length))
       }
-      await review(initial).getByRole('button', {name: '分卡依次批准'}).click()
+      const enterReview = review(initial).getByRole('button', {name: '分卡依次批准'})
+      await enterReview.press('Enter')
+      assert.equal(await review(initial).locator('strong:focus').count(), 1)
+      await review(initial).getByRole('button', {name: '返回总览'}).press('Enter')
+      assert.ok(await enterReview.evaluate(element => element === document.activeElement))
+      await enterReview.press('Enter')
       if (textApproval) await sendApprovalText('确认')
       else await review(initial).getByRole('button', {name: '批准本卡'}).click()
       await review(initial).getByText('第 2 / 3 张', {exact: true}).waitFor()
@@ -977,8 +998,10 @@ try {
       await result.getByText('已写入 2 张', {exact: true}).waitFor()
       assert.equal(await result.count(), 1)
       await result.getByText('查看详情', {exact: true}).click()
-      await result.getByText('孙悟空｜定妆图位（待补） · 已写入画布', {exact: true}).click()
-      await result.getByText('孙悟空｜侧面角色参考', {exact: false}).first().waitFor()
+      const revisionDiff = result.getByText('孙悟空｜定妆图位（待补） · 已写入画布', {exact: true})
+      await revisionDiff.click()
+      await revisionDiff.locator('..').getByText('孙悟空｜侧面角色参考', {exact: false})
+        .filter({visible: true}).first().waitFor()
       await result.getByRole('button', {name: '查看影响范围', exact: true}).last().click()
       await result.getByRole('button', {name: '定位 孙悟空｜侧面角色参考', exact: true}).waitFor()
       if (textApproval) {
@@ -1115,7 +1138,7 @@ try {
       const card = panel.getByRole('region', { name: '处理写入冲突' })
       await card.waitFor()
       assert.equal(await card.count(), 1)
-      if (!retryConflicts) await verifyDecisionPalettes(card, 1440)
+      if (!retryConflicts) await verifyDecisionPalettes(card, canvas.project_id ? 'storyboard-conflicts' : 'free-conflicts', 1440)
       await card.getByText('原始构图 2', { exact: true }).waitFor()
       await card.getByText('手动构图 2', { exact: true }).waitFor()
       await card.getByText('建议构图 2', { exact: true }).waitFor()
@@ -1164,13 +1187,26 @@ try {
         await approval.getByRole('button', { name: '同意全部' }).click()
         await result.getByText('已写入 2 张 · 1 张待处理冲突 · 1 张保留画布当前值', { exact: true }).waitFor()
         await card.getByRole('button', { name: '仍采用建议值' }).click()
-        await approval.getByRole('button', { name: '修订建议' }).click()
+        await approval.getByRole('button', { name: '修订建议' }).waitFor()
+        const sourceRetry = (await readCanvasChat(canvas.id, projectQuery)).turns
+          .findLast(turn => turn.conflict_retry?.group_id === '4')
+        const current = (await (await fetch(canvasUrl(''))).json()).data
+        const unrelated = await writeJson(api + '/api/v1/studio/chat/sessions/canvas/' + canvas.id + '/turns' + projectQuery, 'POST', {
+          request_id: 'wrong-revision-scope', text: '将冲突构图改成侧面，错误范围', stream_reply: true,
+          revises: sourceRetry.request_id, context: { draft: current.document, revision: current.revision, scope: 'canvas' },
+        })
+        assert.equal(unrelated.status, 202, await unrelated.clone().text())
+        await panel.getByText('修订需要保留原冲突改动组的操作范围。', { exact: true }).waitFor()
         const revisionInput = panel.getByRole('textbox', { name: '给画布助手发消息' })
-        await revisionInput.fill('将冲突构图改成侧面，再核对一次')
+        await approval.getByRole('button', { name: '修订建议' }).click()
+        const revisionText = '将冲突构图改成侧面，再核对一次'
+        await revisionInput.fill(revisionText)
         await panel.getByRole('button', { name: '发送消息' }).click()
-        await showProposalDetails(approval)
-        await approval.getByText('侧面构图 4', { exact: true }).waitFor()
-        await approval.getByRole('button', { name: '拒绝全部' }).click()
+        const reviewedRetry = panel.getByRole('article').filter({ hasText: revisionText }).last()
+          .getByRole('region', { name: '修改建议' })
+        await showProposalDetails(reviewedRetry)
+        await reviewedRetry.getByText('侧面构图 4', { exact: true }).waitFor()
+        await reviewedRetry.getByRole('button', { name: '拒绝全部' }).click()
         await card.getByRole('button', { name: '保留当前值' }).waitFor()
         await result.getByText('已写入 2 张 · 1 张待处理冲突 · 1 张保留画布当前值', { exact: true }).waitFor()
         await card.getByRole('button', { name: '输入修订意见' }).click()
@@ -1311,7 +1347,7 @@ try {
       await combined.getByText('其余 1 张', { exact: true }).waitFor()
       await combined.getByText('断开 1 条连线 · 删除 1 张卡片', { exact: true }).waitFor()
       assert.ok(await combined.evaluate(element => element.scrollWidth <= element.clientWidth))
-      await verifyDecisionPalettes(combined, 375)
+      await verifyDecisionPalettes(combined, canvas.project_id ? 'storyboard-approval' : 'free-approval', 375)
       assert.equal(await combined.getByText('镜头定稿', { exact: true }).isVisible(), false)
       await showProposalDetails(combined)
       await combined.getByText('镜头定稿', { exact: true }).waitFor()

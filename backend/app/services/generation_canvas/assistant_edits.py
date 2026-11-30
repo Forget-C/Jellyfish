@@ -524,6 +524,20 @@ def replace_proposed_field(original, reference, proposal):
     return CanvasAssistantProposal(**edits[0].model_dump(), groups=[revised]), previous.model_dump(mode='json')
 
 
+def conflict_revision_scope_matches(original: dict, proposed: CanvasAssistantProposal) -> bool:
+    """A conflict revision can change values only for the operations in the displayed retry."""
+    before = CanvasAssistantProposal.model_validate(original).groups or []
+    after = proposed.groups or []
+    if len(before) != 1 or len(after) != 1:
+        return False
+
+    def operations(group):
+        return sorted((edit.card_id, edit.target.model_dump_json(exclude={'connection_id'}))
+                      for edit in group.edits)
+
+    return operations(before[0]) == operations(after[0])
+
+
 def pending_card_revision(proposal, card_id):
     """Resolve one visible card and the pending groups it contributes to."""
     previous = CanvasAssistantProposal.model_validate(proposal)

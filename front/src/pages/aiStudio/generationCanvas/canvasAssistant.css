@@ -367,21 +367,8 @@
   background: var(--wb-surface, transparent);
 }
 
-.canvas-assistant-conflicts dl {
+.canvas-assistant-conflict-values {
   display: grid;
   gap: 2px;
-  margin: 6px 0;
-}
-
-.canvas-assistant-conflicts dd {
-  display: grid;
-  grid-template-columns: minmax(4.5em, max-content) minmax(0, 1fr);
-  gap: 8px;
-  margin: 0;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-}
-
-.canvas-assistant-conflict-card-name {
-  font-weight: 600;
+  margin-block: 6px;
 }

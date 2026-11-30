@@ -45,8 +45,9 @@ export function AssistantProposalResult({ turn, undone, document, keepCurrent, r
   const isPending = !legacyDecision && groups.some(group => groupIsPending(group, audit))
   const resolvedByRetry = new Set(linkedTurns.flatMap(version => {
     const reference = version.conflict_retry
-    if (!reference || version.stopped || version.proposal?.state === 'superseded' || version.approval_audit?.some(entry =>
-      ['rejected', 'failed', 'blocked'].includes(entry.outcome))) return []
+    const outcomes = version.approval_audit?.map(entry => entry.outcome) ?? []
+    if (!reference || version.stopped || outcomes.some(outcome => ['rejected', 'failed', 'blocked'].includes(outcome))
+      || (version.proposal?.state === 'superseded' && !outcomes.includes('conflict'))) return []
     return [conflictIdentity(reference.source_id, reference.group_id, reference.decision_id)]
   }))
   const awaitingReapproval = linkedTurns.some(version => version.conflict_retry && !version.stopped
@@ -196,12 +197,14 @@ function AssistantWriteConflicts({ document, conflicts, keepCurrent, retryConfli
             const name = document.display_titles?.['card:' + conflict.card_id] || (card && 'name' in card && card.name)
               || edit?.card_name || group?.edits.find(item => item.card_id === conflict.card_id)?.card_name || conflict.card_id
             const removed = !card && conflict.target.kind !== 'add_canvas_card'
-            return <dl key={index}>
-              <dt className="canvas-assistant-conflict-card-name">{name}</dt>
-              <dd><small>{uiText('原值')}</small><span>{conflict.original ?? edit?.before ?? '—'}</span></dd>
-              <dd><small>{uiText('画布当前值')}</small><span>{removed ? uiText('已删除') : conflict.current ?? '—'}</span></dd>
-              <dd><small>{uiText('建议值')}</small><span>{conflict.suggested ?? edit?.after ?? '—'}</span></dd>
-            </dl>
+            return <div key={index} className="canvas-assistant-conflict-values">
+              <strong>{name}</strong>
+              <dl>
+                <dt>{uiText('原值')}</dt><dd>{conflict.original ?? edit?.before ?? '—'}</dd>
+                <dt>{uiText('画布当前值')}</dt><dd>{removed ? uiText('已删除') : conflict.current ?? '—'}</dd>
+                <dt>{uiText('建议值')}</dt><dd>{conflict.suggested ?? edit?.after ?? '—'}</dd>
+              </dl>
+            </div>
           })}
           {multipleEdits && <p>{uiText('保留当前值将结束整个改动组的处理。')}</p>}
           <WorkbenchButton variant="quiet" disabled={busy} onClick={() => void handle(() => keepCurrent(turn.request_id, groupId, decisionId))}>
