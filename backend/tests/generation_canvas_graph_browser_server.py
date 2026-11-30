@@ -23,7 +23,8 @@ async def seed():
         await db.flush()
         db.add_all([Model(id=f'graph-{kind}', name=f'真实接入{kind}', category=kind, provider_id='graph-provider')
                     for kind in ('text', 'image', 'video')])
-        db.add_all([Model(id='graph-video-main', name='graph-video-main', category='video', provider_id='graph-video-provider'),
+        db.add_all([Model(id='graph-video-main', name='graph-video-main', category='video', provider_id='graph-video-provider',
+                          capability_profile={'video_modes': {'subject_reference': {'supported': True}}}),
                     Model(id='graph-video-alt', name='graph-video-alt', category='video', provider_id='graph-video-provider')])
 
 if __name__ == '__main__':

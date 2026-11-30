@@ -97,6 +97,56 @@ try {
     form.append('project_id', 'canvas-project'); form.append('usage_kind', 'generation_upload')
     fileIds.push((await (await fetch(`${api}/api/v1/studio/files/upload`, { method: 'POST', body: form })).json()).data.id)
   }
+  const audioModel = await fetch(`${api}/api/v1/llm/models`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: 'video-audio-modes', name: 'viduq3-pro', category: 'video', provider_id: 'subjects-provider',
+      capability_profile: { video_modes: {
+        first_frame: { audio_switch: false },
+        first_last_frames: { native_audio_output: false },
+      } } }) })
+  assert.ok(audioModel.ok, await audioModel.clone().text())
+  const audioCanvas = await createStoryboardCanvas(base, '视频音轨模式')
+  const audioDoc = { ...audioCanvas.document, cards: [
+    { id: 'audio-model', type: 'model.video', model_id: 'video-audio-modes', config: { ratio: '16:9' } },
+    ...fileIds.map((file_id, index) => ({ id: `audio-source-${index}`, type: 'content.image', file_id })),
+  ], edges: ['first_frame', 'last_frame'].map((port, index) => ({ id: `audio-${port}`, source_card: `audio-source-${index}`,
+    source_port: 'image', target_card: 'audio-model', target_port: port })),
+  input_order: { 'audio-model': { first_frame: ['audio-first_frame'], last_frame: ['audio-last_frame'] } } }
+  const audioUrl = storyboardCanvasApi(base, audioCanvas.id)
+  const savedAudio = await fetch(audioUrl, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ request_id: 'seed-audio', expected_revision: 0, document: withFixedSource(audioCanvas, audioDoc) }) })
+  assert.ok(savedAudio.ok, await savedAudio.clone().text())
+  await page.goto(`http://127.0.0.1:4279${storyboardCanvasPath(audioCanvas)}`)
+  await page.locator('[data-card-id="audio-model"]').press('Enter')
+  const audioDetails = page.locator('.wb-details:visible')
+  const audioControl = audioDetails.getByRole('combobox', { name: '视频音轨', exact: true })
+  const audioOption = name => page.locator('.ant-select-dropdown:visible .ant-select-item-option').filter({ hasText: name })
+  const persistedAudio = async expected => {
+    await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
+    const card = (await (await fetch(audioUrl)).json()).data.document.cards.find(card => card.id === 'audio-model')
+    assert.equal(card.config.audio, expected)
+  }
+  await audioControl.click()
+  await audioOption('默认').waitFor()
+  await audioOption('静音').waitFor()
+  await audioOption('带音轨').click()
+  await persistedAudio(true)
+  await openModelInspection(page)
+  const audioUses = audioDetails.getByRole('region', { name: '视频实际输入' })
+  await audioUses.getByRole('button', { name: '采用 @图片1 为首帧', exact: true }).click()
+  await audioDetails.getByText('当前视频模式支持原生音轨，音轨由供应商决定', { exact: true }).waitFor()
+  await audioDetails.getByText('当前视频模式无法切换音轨，已有设置已保留', { exact: true }).waitFor()
+  await persistedAudio(true)
+  await audioControl.click()
+  assert.equal(await audioOption('带音轨').getAttribute('aria-disabled'), 'true')
+  await audioOption('默认').click()
+  await persistedAudio(undefined)
+  await audioControl.waitFor({ state: 'hidden' })
+  await audioUses.getByRole('button', { name: '采用 @图片2 为尾帧', exact: true }).click()
+  await audioControl.click()
+  await audioOption('静音').waitFor()
+  assert.equal(await audioOption('带音轨').count(), 0)
+  await audioOption('静音').click()
+  await persistedAudio(false)
   const modeModel = await fetch(`${api}/api/v1/llm/models`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ id: 'video-effective-modes', name: 'viduq2-pro-effective', category: 'video', provider_id: 'subjects-provider',
       capability_profile: { video_modes: {

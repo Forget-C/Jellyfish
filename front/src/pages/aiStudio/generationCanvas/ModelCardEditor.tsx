@@ -30,7 +30,7 @@ import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 
 import type { ReactNode } from 'react'
 import { CardComposer } from './CardComposer'
 import { defaultVideoRatio } from './modelCardDefaults'
-import { videoOutputChoices, videoRatios, videoReferenceIssue, videoReferenceMode, videoReferenceUses } from './videoCardOptions'
+import { videoAudioCapabilities, videoOutputChoices, videoRatios, videoReferenceIssue, videoReferenceMode, videoReferenceUses } from './videoCardOptions'
 import { CanvasModelSelect } from './CanvasModelSelect'
 import './materialComposer.css'
 
@@ -82,6 +82,8 @@ export function ModelRenderer({ card: raw, savedRevision, document, disabled, on
   const videoCard = card.type === 'model.video' ? card as VideoModelCard : undefined
   const videoUses = videoCard ? videoReferenceUses(videoCard, videoOutputs) : []
   const videoMode = videoReferenceMode(videoUses)
+  const { audioSwitch, nativeAudio } = videoAudioCapabilities(capability, videoMode)
+  const someModeHasNativeAudio = Object.values(capability?.video_modes || {}).some(rule => rule.supported && rule.native_audio_output)
   const videoAdoptionIssue = (next: VideoModelCard) => {
     const issue = capability && videoReferenceIssue(capability, videoReferenceUses(next, videoOutputs, true))
     return issue ? uiText(issue) : undefined
@@ -166,6 +168,8 @@ export function ModelRenderer({ card: raw, savedRevision, document, disabled, on
     const seconds = value.seconds
     if (output.duration && typeof seconds === 'number' && !output.validSeconds) diagnostics.push(uiText("时长超出当前视频模式及分辨率允许范围"))
     else if (typeof seconds === 'number' && (seconds < (capability.min_seconds ?? 1) || typeof capability.max_seconds === 'number' && seconds > capability.max_seconds)) diagnostics.push(uiText("视频时长超出模型范围，配置已保留"))
+    if (typeof value.audio === 'boolean' && !audioSwitch) diagnostics.push(uiText("当前视频模式无法切换音轨，已有设置已保留"))
+    else if (value.audio === true && !nativeAudio) diagnostics.push(uiText("当前视频模式不支持带音轨，已有设置已保留"))
     if (typeof value.seed === 'number' && !capability.supports_seed) diagnostics.push(uiText("当前模型不支持已有随机种子，配置已保留"))
   }
   const labelFor = (output: CanvasResolvedOutput) => {
@@ -308,14 +312,12 @@ export function ModelRenderer({ card: raw, savedRevision, document, disabled, on
   return <CardComposer associations={associations} parameters={modelParameters} parameterAction={resultDisplay} status={status}
     submit={<WorkbenchIconButton className="generation-material-submit" variant="primary" label={busy ? uiText("运行中") : uiText("预检运行")} icon={<ArrowUpOutlined />} loading={checking} disabled={submitDisabled} onClick={submit} />}>
     {diagnostics.length > 0 && <Alert type="warning" message={<ul>{diagnostics.map(message => <li key={message}>{message}</li>)}</ul>} />}
-    {card.type === 'model.video' && card.model_id && <small aria-label={uiText("原生声音输出能力")}>
-      {hasSavedSoundDesign && uiText("已保存输入采用声音设计 · ")}{uiText("原生声音输出：")}{audioCapabilityStatus(capability?.native_audio_output)}
-    </small>}
-    {card.type === 'model.video' && card.model_id && <small aria-label={uiText("声音开关能力")}>
-      {uiText("声音开关：")}{audioCapabilityStatus(capability?.audio_switch)}
-    </small>}
-    {card.type === 'model.video' && card.model_id && <small aria-label={uiText("音频参考输入能力")}>
-      {uiText("音频参考输入：")}{audioCapabilityStatus(capability?.audio_reference_input)}
+    {videoCard?.model_id && capability && (!audioSwitch || hasSavedSoundDesign) && <small aria-label={uiText("原生声音输出能力")}>
+      {hasSavedSoundDesign && uiText("已保存输入采用声音设计 · ")}
+      {nativeAudio && !audioSwitch ? uiText("当前视频模式支持原生音轨，音轨由供应商决定") : <>
+        {uiText("原生声音输出：")}{nativeAudio ? uiText("可用") : audioSwitch || capability.native_audio_output?.connected || someModeHasNativeAudio
+          ? uiText("当前模式不支持") : audioCapabilityStatus(capability.native_audio_output)}
+      </>}
     </small>}
     {capabilityError && <Alert type="warning" message={uiText("{{reason}}，原配置和连线已保留", { reason: capabilityError })} />}
     {!card.model_id && defaultModelReason && <Alert type="warning" message={uiText("默认模型不可用，请手动选择模型")}

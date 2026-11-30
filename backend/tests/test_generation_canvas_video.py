@@ -355,6 +355,65 @@ async def test_video_output_options_apply_to_adopted_mode_and_provider_request(r
     assert body['images'] == ['data:image/png;base64,' + base64.b64encode(b'first-image').decode()]
 
 
+async def save_video_audio(runtime, audio, declaration):
+    async with runtime.sessions.begin() as db:
+        model = await db.get(Model, runtime.model_id)
+        model.category, model.name, model.params = 'video', 'viduq3-pro', {}
+        model.capability_profile = {'video_modes': {'text_to_video': declaration}}
+        provider = await db.get(Provider, runtime.provider_id)
+        provider.provider_key = 'vidu'
+    doc = (await runtime.client.get(runtime.url)).json()['data']['document']
+    doc['cards'][0].update(id='v', type='model.video', config={'ratio': '16:9', 'audio': audio})
+    saved = await runtime.client.put(runtime.url, json={'request_id': 'set-audio', 'expected_revision': 1, 'document': doc})
+    assert saved.status_code == 200, saved.text
+    response = await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'v'})
+    assert response.status_code == 200, response.text
+    return response.json()['data']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(('audio', 'declaration'), [
+    (True, {'native_audio_output': False}), (False, {'audio_switch': False}),
+])
+async def test_video_audio_rejects_unavailable_explicit_choice_and_retains_draft(runtime, audio, declaration):
+    preview = await save_video_audio(runtime, audio, declaration)
+    assert not preview['can_run']
+    assert not preview['preview_token']
+    assert [item['target']['path'] for item in preview['diagnostics']] == [['config', 'audio']]
+    persisted = (await runtime.client.get(runtime.url)).json()['data']['document']['cards'][0]
+    assert persisted['config']['audio'] is audio
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(('audio', 'declaration'), [
+    (None, {'audio_switch': False}), (True, {}), (False, {'native_audio_output': False}),
+])
+async def test_video_audio_sends_default_or_explicit_choice_to_supplier(runtime, audio, declaration):
+    preview = await save_video_audio(runtime, audio, declaration)
+    assert preview['can_run'], preview
+    accepted = await runtime.client.post(runtime.url + '/runs', json={
+        'request_id': 'audio-run', 'preview_token': preview['preview_token'],
+    })
+    assert accepted.status_code == 200, accepted.text
+    requests = []
+    def supplier(request):
+        requests.append((request.url.path, json.loads(request.content)))
+        return httpx.Response(200, json={'task_id': 'audio-run', 'state': 'created'})
+    from app.task_worker import TaskWorker
+    async with httpx.AsyncClient(transport=httpx.MockTransport(supplier)) as client:
+        worker = TaskWorker(runtime.sessions, client=client)
+        await worker.tick()
+        await asyncio.gather(*worker.jobs.values())
+        worker.text_pool.shutdown(wait=False)
+    assert len(requests) == 1
+    path, body = requests[0]
+    assert path.endswith('/ent/v2/text2video')
+    if audio is None:
+        assert 'audio' not in body
+    else:
+        assert body['audio'] is audio
+
+
 @pytest.mark.asyncio
 async def test_existing_video_candidate_cannot_add_actual_media_outside_current_mode(runtime, image_storage):
     await setup_video(runtime, 'vidu', [instruction('主体参考', ['a'], '演员')])

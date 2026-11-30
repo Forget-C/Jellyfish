@@ -187,7 +187,7 @@ class ImageModelConfig(BaseModel):
 
 
 class VideoModelConfig(BaseModel):
-    """视频仅开放已接入的画幅、时长和随机种子。"""
+    """视频输出参数按实际参考模式校验，空音轨设置沿用供应商默认值。"""
     model_config = ConfigDict(extra='forbid')
     ratio: str | None = None
     seconds: int | None = None

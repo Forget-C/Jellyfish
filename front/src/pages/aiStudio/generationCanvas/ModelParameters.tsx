@@ -1,7 +1,7 @@
 import { useUiText } from '../../../uiText'
 import { InputNumber, Select } from 'antd'
 import type { CanvasImageModeCapability, CanvasModelCapability, ImageModelCard, VideoModelCard } from '../../../services/generated'
-import { videoOutputChoices, videoRatios, type CanvasVideoMode } from './videoCardOptions'
+import { videoAudioCapabilities, videoOutputChoices, videoRatios, type CanvasVideoMode } from './videoCardOptions'
 
 type Props<T> = { card: T; capability?: CanvasModelCapability; disabled?: boolean; onChange: (next: T) => void }
 const options = (values: string[] = []) => values.map(value => ({ value, label: value }))
@@ -32,6 +32,15 @@ export function VideoModelParameters({ card, capability, disabled, onChange, mod
   const config = card.config || {}
   const { resolutions, resolution, duration, seconds } = videoOutputChoices(config, capability, mode)
   const ratios = videoRatios(capability, mode)
+  const { audioSwitch, nativeAudio } = videoAudioCapabilities(capability, mode)
+  const audio = config.audio === true ? 'sound' : config.audio === false ? 'mute' : 'default'
+  const audioOptions = [
+    { value: 'default', label: uiText("默认") },
+    ...((audioSwitch && nativeAudio) || audio === 'sound'
+      ? [{ value: 'sound', label: uiText("带音轨"), disabled: !audioSwitch || !nativeAudio }] : []),
+    ...(audioSwitch || audio === 'mute'
+      ? [{ value: 'mute', label: uiText("静音"), disabled: !audioSwitch }] : []),
+  ]
   return <>
     <Select size="small" bordered={false} disabled={disabled || !ratios.length} aria-label={uiText("视频画幅")} data-diagnostic-control="ratio" placeholder={uiText("读取默认画幅")} value={config.ratio || undefined} style={{ width: 100 }} options={options(ratios)}
       onChange={value => onChange({ ...card, config: { ...config, ratio: value ?? null } })} />
@@ -48,6 +57,10 @@ export function VideoModelParameters({ card, capability, disabled, onChange, mod
         min={Math.max(duration?.min_seconds ?? 1, capability?.min_seconds ?? 1)}
         max={duration ? Math.min(duration.max_seconds, capability?.max_seconds ?? Infinity) : capability?.max_seconds ?? undefined}
         onChange={value => onChange({ ...card, config: { ...config, seconds: value } })} />}
+    {(audioSwitch || audio !== 'default') && <Select size="small" bordered={false} disabled={disabled}
+      aria-label={uiText("视频音轨")} data-diagnostic-control="audio" value={audio} options={audioOptions}
+      labelRender={({ value, label }) => value === 'default' ? uiText("默认音轨") : label}
+      onChange={value => onChange({ ...card, config: { ...config, audio: value === 'default' ? null : value === 'sound' } })} />}
     <details><summary>{uiText("高级设置")}</summary><label>{uiText("随机种子")} <InputNumber aria-label={uiText("随机种子")} data-diagnostic-control="seed" value={config.seed} disabled={disabled || !capability?.supports_seed}
       onChange={value => onChange({ ...card, config: { ...config, seed: value } })} /></label>
       {card.config?.seed !== undefined && card.config?.seed !== null && !capability?.supports_seed && <span role="alert">{uiText("当前模型不支持已有随机种子，配置已保留")}</span>}

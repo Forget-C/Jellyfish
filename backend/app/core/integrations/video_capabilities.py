@@ -125,6 +125,17 @@ def video_output_issue(
     return None if seconds in duration else "seconds"
 
 
+def video_audio_issue(rule: VideoModeDeclaration | None, audio: bool | None) -> Literal["switch", "native_output"] | None:
+    """Omit audio for supplier defaults; explicit choices must be supported in this mode."""
+    if audio is None:
+        return None
+    if rule is None or rule.supported is False or rule.audio_switch is not True:
+        return "switch"
+    if audio and rule.native_audio_output is not True:
+        return "native_output"
+    return None
+
+
 def validate_video_declaration(
     provider: ProviderKey,
     input_: VideoGenerationInput,
@@ -141,6 +152,11 @@ def validate_video_declaration(
     mode = video_reference_mode(first=bool(frames.first_frame), last=bool(frames.last_frame),
                                 keys=bool(frames.key_frames), subjects=bool(subjects))
     rule = modes.get(mode)
+    audio_issue = video_audio_issue(rule, input_.audio)
+    if audio_issue == "switch":
+        raise ValueError("audio is unsupported in this video mode")
+    if audio_issue == "native_output":
+        raise ValueError("native audio output is unsupported in this video mode")
     if rule is None:
         return
     if rule.supported is False:
@@ -159,8 +175,6 @@ def validate_video_declaration(
         raise ValueError("reference media type is unsupported in this video mode")
     if rule.max_references is not None and len(reference_kinds) > rule.max_references:
         raise ValueError("reference count exceeds the declared video limit")
-    if input_.audio is not None and rule.audio_switch is False:
-        raise ValueError("audio is unsupported in this video mode")
     if rule.duration_by_resolution:
         defaults = resolve_video_capability(provider=provider, model=input_.model).default_output_by_mode.get(mode)
         issue = video_output_issue(rule, input_.resolution, input_.seconds, defaults)
