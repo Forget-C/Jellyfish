@@ -420,7 +420,9 @@ async def _project_intents(store, canvas, document, group_id: str, intents: list
 def canvas_edit_group_satisfied(document, group):
     """Compare the current canonical document with the originally previewed effects."""
     indexed = _indexed(document)
-    return bool(group.differences) and all(
+    if not group.differences or any(_against(indexed, guard)[1] != guard.before for guard in group.source_guards):
+        return False
+    return all(
         parent is not None and actual == change.after
         for change in group.differences for parent, actual in [_against(indexed, change)]
     )
@@ -479,6 +481,10 @@ async def rebase_canvas_edit_group(db, project_id, current, group_id, intents, *
     if original is not None and preview.differences:
         indexed = _indexed(current.document)
         guarded = {guard.path: guard for guard in preview.source_guards}
+        for expected in original.source_guards:
+            parent, value = _against(indexed, expected)
+            if parent is not None and value == expected.before and expected.before == expected.after:
+                guarded.setdefault(expected.path, expected)
         for expected in original.differences:
             parent, value = _against(indexed, expected)
             if parent is not None and value == expected.after:

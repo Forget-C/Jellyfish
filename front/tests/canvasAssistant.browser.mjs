@@ -596,7 +596,8 @@ try {
   const free = (await creation.json()).data
   const scene = await createStoryboardCanvas(canvasApi, '分镜对话')
   server = await createViteServer({
-    root, server: { host: '127.0.0.1', port: webPort, strictPort: true, open: false, proxy: { '/api': api } },
+    root, cacheDir: join(output, 'vite-cache'),
+    server: { host: '127.0.0.1', port: webPort, strictPort: true, open: false, proxy: { '/api': api } },
   })
   await server.listen()
   browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL })
@@ -1219,18 +1220,35 @@ try {
       assert.equal((await decision.json()).data.conflicts.length, previewAll ? 4 : retryConflicts ? 3 : 4)
       if (previewAll) {
         const before = (await (await fetch(canvasUrl(''))).json()).data
+        const source = (await readCanvasChat(canvas.id, projectQuery)).turns.find(turn => turn.request_id === 'four-conflicts')
+        const sourceDecisions = new Map(source.approval_audit.filter(audit => audit.outcome === 'conflict')
+          .map(audit => [audit.group_ids[0], audit.decision_id]))
+        const previewed = await writeJson(canvasUrl('/assistant/proposals/four-conflicts'), 'POST', {
+          action: 'resolve_conflicts', decision_id: 'seed-pending-previews', expected_revision: before.revision,
+          confirmation_text: '先重新预演三个改动组', conflict_choices: original.groups.slice(0, 3).map(group => ({
+            source_id: source.request_id, group_id: group.id, decision_id: sourceDecisions.get(group.id), action: 'repreview',
+          })),
+        })
+        assert.ok(previewed.ok, await previewed.clone().text())
+        const prior = new Map((await readCanvasChat(canvas.id, projectQuery)).turns.filter(turn => turn.conflict_retry)
+          .map(turn => [turn.conflict_retry.group_id, turn]))
+        assert.equal(prior.size, 3)
         const latest = await writeJson(canvasUrl(''), 'PUT', {
           request_id: 'preview-group-changed', expected_revision: before.revision,
           document: { ...before.document, cards: before.document.cards.filter(card => card.id !== 'conflict-3')
-            .map(card => card.id === 'conflict-4' ? { ...card, text: '建议构图 4' } : card) },
+            .map(card => card.id === 'conflict-2' ? { ...card, text: '构图 2 再次修改' }
+              : card.id === 'conflict-4' ? { ...card, text: '建议构图 4' } : card) },
         })
         assert.ok(latest.ok, await latest.clone().text())
         const savedRevision = (await latest.json()).data.revision
         await page.reload()
         await open()
         const conflict = panel.getByRole('region', { name: '处理写入冲突' })
+        await panel.locator(`[data-assistant-turn="${prior.get(original.groups[0].id).request_id}"]`)
+          .getByRole('region', { name: '修改建议', exact: true }).waitFor()
         await conflict.getByRole('button', { name: '全部重新预演' }).click()
         const summary = panel.getByRole('group', { name: '本轮确认选择' })
+        for (const number of [2, 3, 4]) await summary.getByText(new RegExp(`构图卡 ${number}.*重新预演`)).waitFor()
         await summary.getByRole('button', { name: '提交本轮确认' }).click()
         const approval = panel.getByRole('region', { name: '重新预演审批' })
         await approval.waitFor()
@@ -1239,8 +1257,22 @@ try {
         await showProposalDetails(approval)
         await approval.getByText('建议构图 1', { exact: true }).waitFor()
         await approval.getByText('查看差异', { exact: true }).last().click()
+        await approval.getByText('构图 2 再次修改', { exact: true }).waitFor()
         await approval.getByText('建议构图 2', { exact: true }).waitFor()
         assert.equal(await approval.getByText('建议构图 4', { exact: true }).count(), 0)
+        const updatedHistory = (await readCanvasChat(canvas.id, projectQuery)).turns
+        const bulkTurn = updatedHistory.find(turn => turn.conflict_preview_versions?.length)
+        assert.equal(bulkTurn.conflict_preview_versions[0], prior.get(original.groups[0].id).request_id)
+        assert.notEqual(bulkTurn.conflict_preview_versions[1], prior.get(original.groups[1].id).request_id)
+        for (const group of original.groups.slice(1, 3)) {
+          const older = prior.get(group.id)
+          assert.equal(updatedHistory.find(turn => turn.request_id === older.request_id).proposal.state, 'superseded')
+          const obsolete = await writeJson(canvasUrl('/assistant/proposals/' + older.request_id), 'POST', {
+            action: 'approve', expected_revision: savedRevision, decision_id: 'try-old-' + group.id,
+            group_ids: [older.proposal.groups[0].id],
+          })
+          assert.equal(obsolete.status, 409)
+        }
         const result = panel.getByRole('status', { name: '画布执行结果' })
         await result.getByText(/1 张当前已符合建议/).waitFor()
         const unread = (await (await fetch(canvasUrl(''))).json()).data
@@ -1260,7 +1292,7 @@ try {
         const restored = (await (await fetch(canvasUrl(''))).json()).data
         assert.equal(restored.revision, savedRevision + 3)
         assert.deepEqual(restored.document.cards.filter(card => card.id.startsWith('conflict-')).map(card => card.text),
-          ['手动构图 1', '手动构图 2', '建议构图 4'])
+          ['手动构图 1', '构图 2 再次修改', '建议构图 4'])
         await page.reload()
         await open()
         assert.equal(await panel.getByRole('region', { name: '重新预演审批' }).count(), 0)

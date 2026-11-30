@@ -8,11 +8,14 @@ from app.schemas.canvas_assistant_edit import (
     CanvasAssistantConfirmationIssue, CanvasAssistantProposal, CanvasAssistantProposalDecision,
     CanvasAssistantProposalResult,
 )
-from app.services.approval import ApprovalError
+from app.schemas.canvas_assistant_structure import ConnectCardsTarget
+from app.services.approval import ApprovalError, ApprovalService
 from app.services.generation_canvas.assistant_events import publish_events
 from app.services.generation_canvas.assistant_versioned_approval import (
     _http_error, _keep_current, _locked_turn, _resume_confirmation_revisions, _revision_slot_occupied,
-    confirmation_action_key, decide_canvas_assistant_proposal, record_confirmation_submission,
+    canvas_operator_access, close_pending_conflict_version, confirmation_action_key, conflict_group_snapshot,
+    conflict_retry_basis, conflict_retry_versions, decide_canvas_assistant_proposal, preview_conflict_group,
+    preview_original_conflict, publish_conflict_preview, record_confirmation_submission, record_satisfied_conflict,
 )
 from app.services.generation_canvas.store import CanvasStore
 
@@ -32,7 +35,7 @@ async def _belongs_to_proposal(db, source, root_id):
     return False
 
 
-async def resolve_conflict_choice(db, project_id, canvas_id, choice, request_id, *, settle_satisfied=False):
+async def resolve_conflict_choice(db, project_id, canvas_id, choice, request_id):
     """Handle one selected group without granting approval to any new differences."""
     from app.services.generation_canvas.assistant import CanvasAssistant
 
@@ -65,8 +68,72 @@ async def resolve_conflict_choice(db, project_id, canvas_id, choice, request_id,
             context={'scope': 'canvas', 'revision': current.revision, 'draft': current.document.model_dump(mode='json')},
         )
     await db.rollback()
-    return await CanvasAssistant(db, project_id).send(canvas_id, command, confirmation_child=True,
-                                                     resume_interrupted=True, settle_satisfied=settle_satisfied)
+    return await CanvasAssistant(db, project_id).send(canvas_id, command, confirmation_child=True, resume_interrupted=True)
+
+
+async def _repreview_conflict_choice(db, project_id, canvas_id, choice, request_id):
+    canvas, session, _ = await _locked_turn(db, project_id, canvas_id, choice.source_id)
+    if session.pending_request:
+        raise HTTPException(409, '画布或对话已变化，请重新读取后预演。')
+    reference = CanvasAssistantConflictRetry(source_id=choice.source_id, group_id=choice.group_id,
+                                             decision_id=choice.decision_id)
+    source, group = await conflict_retry_basis(db, canvas_id, reference, allow_existing=True)
+    retries = await conflict_retry_versions(db, source, reference)
+    prior = retries[0] if retries else None
+    original = None
+    if prior:
+        approval_id = (prior.approval_requests or {}).get('edit')
+        access = canvas_operator_access(canvas_id)
+        status = await ApprovalService(db).read(access, approval_id) if approval_id else None
+        if len(retries) != 1 or not status or not status.active or status.group_states.get(group.id) != 'pending':
+            raise HTTPException(409, '这项写入冲突已不可用，请核对最新对话。')
+        presented = CanvasAssistantProposal.model_validate(prior.proposal)
+        pending_group = next((item for item in presented.groups or () if item.id == group.id), None)
+        if pending_group is None:
+            raise HTTPException(409, '这项写入冲突已不可用，请核对最新对话。')
+        group = _repreview_pending_group(group, pending_group)
+        original = await conflict_group_snapshot(db, prior, group.id)
+
+    failure = None
+    try:
+        preview = (await preview_conflict_group(db, project_id, canvas_id, group, original=original) if prior
+                   else await preview_original_conflict(db, project_id, canvas_id, source, group))
+    except HTTPException as error:
+        preview = None
+        failure = error.detail if isinstance(error.detail, str) else '暂时无法处理该组写入冲突'
+    if prior and preview is not None and _matches_preview_basis(preview.plan.groups[0], original):
+        return CanvasAssistantExchange.model_validate(prior), None
+    if prior and not await close_pending_conflict_version(db, session, prior, group.id, decision_key='repreview:' + request_id):
+        raise HTTPException(409, '这项写入冲突已不可用，请核对最新对话。')
+    if failure:
+        return None, failure
+    if preview is None:
+        record_satisfied_conflict(db, session, source, reference)
+        return None, None
+    if await db.get(CanvasAssistantTurn, (canvas_id, request_id)):
+        raise HTTPException(409, '原确认批次的选择已变化')
+    command = CanvasAssistantMessage(request_id=request_id, text='重新预演', conflict_retry=reference,
+                                     context={'scope': 'canvas', 'revision': canvas.revision, 'draft': canvas.document})
+    version = await publish_conflict_preview(db, project_id, session, source, command, preview, confirmation_child=True)
+    return version, None
+
+
+def _repreview_pending_group(original, pending):
+    """Keep revised values and recheck previously satisfied members of the original group."""
+    def operation(edit):
+        if isinstance(edit.target, ConnectCardsTarget):
+            return ('connection', edit.target.connection_id)
+        return (edit.card_id, edit.target.model_dump_json())
+
+    replacements = {operation(edit): edit for edit in pending.edits}
+    edits = [replacements.pop(operation(edit), edit) for edit in original.edits]
+    return pending.model_copy(update={'edits': [*edits, *replacements.values()]})
+
+
+def _matches_preview_basis(fresh, previous):
+    return (fresh.depends_on == previous.depends_on and fresh.differences == previous.differences
+            and {guard.path: guard for guard in fresh.source_guards}
+            == {guard.path: guard for guard in previous.source_guards})
 
 
 async def _conflict_group_titles(db, root, choices):
@@ -113,6 +180,9 @@ async def decide_conflict_confirmation(db, project_id, canvas_id, source_id, bod
     for choice in choices:
         identity = _conflict_identity(choice)
         request_id = confirmation_action_key(source_id, body.decision_id, identity)
+        if preview_all:
+            # Serialize the durable result check with revalidation and replacement of the selected group.
+            await _locked_turn(db, project_id, canvas_id, source_id)
         message = await db.get(CanvasAssistantTurn, (canvas_id, submission_id), populate_existing=True)
         completed = (message.proposal_receipt or {}).get('_conflict_confirmation_results', {})
         if request_id in completed:
@@ -122,10 +192,11 @@ async def decide_conflict_confirmation(db, project_id, canvas_id, source_id, bod
         version_id = None
         already_satisfied = False
         try:
-            version = await resolve_conflict_choice(
-                db, project_id, canvas_id, choice, request_id, settle_satisfied=preview_all,
-            )
-            already_satisfied = preview_all and version is None
+            if preview_all:
+                version, reason = await _repreview_conflict_choice(db, project_id, canvas_id, choice, request_id)
+                already_satisfied = version is None and reason is None
+            else:
+                version = await resolve_conflict_choice(db, project_id, canvas_id, choice, request_id)
             if version and version.proposal:
                 version_id = version.request_id
             elif version and version.question:

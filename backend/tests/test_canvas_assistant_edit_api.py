@@ -135,13 +135,18 @@ async def test_submit_mixed_conflict_confirmation_batch(canvas_client, monkeypat
 @pytest.mark.asyncio
 @pytest.mark.usefixtures('assistant_edit_model')
 @pytest.mark.parametrize('scene', [False, True])
-async def test_repreview_remaining_conflicts_and_approve_only_the_reviewed_versions(canvas_client, monkeypatch, scene):
+@pytest.mark.parametrize('reuse_versions', [False, True])
+async def test_repreview_remaining_conflicts_and_approve_only_the_reviewed_versions(
+    canvas_client, monkeypatch, scene, reuse_versions,
+):
     canvas = (await seed_scene_canvas(canvas_client, '/canvases/p', json={'name': '分镜画布'}) if scene
               else await canvas_client.post('/canvases', json={'name': '自由画布'})).json()['data']
     path = canvas_url(f"/canvases/p/{canvas['id']}") if scene else f"/canvases/{canvas['id']}"
     params = {'project_id': 'p'} if scene else {}
     cards = [{'id': f'preview-{number}', 'type': 'content.text', 'text': f'原值 {number}'} for number in range(1, 6)]
     base = canvas['document'].get('cards', [])
+    if reuse_versions:
+        base = [*base, {'id': 'preview-target', 'type': 'model.text'}]
     draft = {**canvas['document'], 'cards': [*base, *cards]}
     original_send = httpx.AsyncClient.send
     arguments = _batch_fields({'groups': [{'title': f'改动 {number}', 'edits': [{'card_id': f'preview-{number}',
@@ -149,21 +154,33 @@ async def test_repreview_remaining_conflicts_and_approve_only_the_reviewed_versi
     arguments['groups'].append({'title': '删除第五张', 'changes': [
         {'kind': 'remove', 'card_id': 'preview-5', 'target': {'kind': 'delete_card'}},
     ]})
+    connection = {'source_card': 'preview-1', 'source_port': 'text',
+                  'target_card': 'preview-target', 'target_port': 'text'}
+    if reuse_versions:
+        arguments['groups'][0]['changes'].append({'kind': 'connect_cards', **connection})
+    revision_arguments = _batch_field({'card_id': 'preview-2', 'target': {'kind': 'card_text'}, 'text': '修订建议 2'})
 
     async def respond(client, request, **kwargs):
         if request.url.host != 'example.test':
             return await original_send(client, request, **kwargs)
         body = json.loads(request.content)
-        count = sum(item['role'] == 'tool' for item in body['messages'])
+        latest = next(item['content'] for item in reversed(body['messages']) if item['role'] == 'user')
+        revision = latest == '调整第二张建议'
+        prefix = 'revision-' if revision else ''
+        called = {item.get('tool_call_id') for item in body['messages'] if item['role'] == 'tool'}
+        finished = prefix + 'preview' in called
         message = {'role': 'assistant', 'content': '请核对新差异'}
-        if count < 2:
-            tool = 'read_canvas' if not count else 'preview_canvas_changes'
-            message = {'role': 'assistant', 'tool_calls': [{'id': tool, 'type': 'function', 'function': {
-                'name': tool, 'arguments': json.dumps(arguments if count else {}, ensure_ascii=False),
+        if not finished:
+            has_read = prefix + 'read' in called
+            tool = 'preview_canvas_changes' if has_read else 'read_canvas'
+            tool_arguments = revision_arguments if revision else arguments
+            message = {'role': 'assistant', 'tool_calls': [{'id': prefix + ('preview' if has_read else 'read'),
+                         'type': 'function', 'function': {
+                'name': tool, 'arguments': json.dumps(tool_arguments if has_read else {}, ensure_ascii=False),
             }}]}
         return httpx.Response(200, request=request, json={
             'id': 'controlled', 'object': 'chat.completion', 'created': 1, 'model': body['model'],
-            'choices': [{'index': 0, 'message': message, 'finish_reason': 'tool_calls' if count < 2 else 'stop'}],
+            'choices': [{'index': 0, 'message': message, 'finish_reason': 'stop' if finished else 'tool_calls'}],
         })
 
     monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
@@ -196,27 +213,62 @@ async def test_repreview_remaining_conflicts_and_approve_only_the_reviewed_versi
         'action': 'approve', 'decision_id': 'sign-stale-proposal', 'expected_revision': revision, 'group_ids': group_ids,
     })
     assert signed.is_success and len(signed.json()['data']['conflicts']) == 5, signed.text
-    cards[3]['text'] = '新值 4'
-    current = await save('resolve-some-manually', changed, {**draft, 'cards': [*base, cards[0], cards[1], cards[3]]})
     initial_turn = (await turns())[0]
     decisions = {item['group_ids'][0]: item['decision_id']
                  for item in initial_turn['approval_audit'] if item['outcome'] == 'conflict'}
+    conflict_choices = [{'source_id': initial_turn['request_id'], 'group_id': group_id,
+                         'decision_id': decisions[group_id], 'action': 'repreview'} for group_id in group_ids]
+    if reuse_versions:
+        edge = {'id': 'manually-linked-preview', **connection}
+        draft['edges'] = [*draft.get('edges', []), edge]
+        draft['input_order'] = {**draft.get('input_order', {}), 'preview-target': {'text': [edge['id']]}}
+        changed = await save('finish-link-manually', changed, draft)
+        first_group = await canvas_client.post(source_path, params=params, json={
+            'action': 'repreview_conflicts', 'decision_id': 'already-linked', 'expected_revision': changed,
+            'confirmation_text': '预演已有连线的组', 'conflict_choices': conflict_choices[:1],
+        })
+        assert first_group.is_success, first_group.text
+        revised = {**conflict_choices[1], 'action': 'revise', 'card_id': 'preview-2', 'feedback': '调整第二张建议'}
+        seeded = await canvas_client.post(source_path, params=params, json={
+            'action': 'resolve_conflicts', 'decision_id': 'initial-previews', 'expected_revision': changed,
+            'confirmation_text': '先处理另外三项', 'conflict_choices': [revised, *conflict_choices[2:4]],
+        })
+        assert seeded.is_success, seeded.text
+        old_versions = {item['conflict_retry']['group_id']: item for item in await turns() if item.get('conflict_retry')}
+        assert set(old_versions) == set(group_ids[:4])
+        assert old_versions[group_ids[1]]['proposal']['groups'][0]['edits'][0]['after'] == '修订建议 2'
+        cards[1]['text'] = '第二张再次修改'
+    cards[3]['text'] = '新值 4'
+    current = await save('resolve-some-manually', changed, {**draft, 'cards': [*base, cards[0], cards[1], cards[3]]})
     command = {'action': 'repreview_conflicts', 'decision_id': 'preview-all', 'expected_revision': current,
-               'confirmation_text': '全部重新预演', 'conflict_choices': [
-                   {'source_id': initial_turn['request_id'], 'group_id': group_id,
-                    'decision_id': decisions[group_id], 'action': 'repreview'}
-                   for group_id in group_ids]}
+               'confirmation_text': '全部重新预演', 'conflict_choices': conflict_choices}
     for _ in range(2):
         preview = await canvas_client.post(source_path, params=params, json=command)
         assert preview.is_success, preview.text
     before = (await canvas_client.get(path, params=params)).json()['data']
     assert before['revision'] == current
     history = await turns()
-    [summary] = [turn for turn in history if turn.get('confirmation_submission')]
+    [summary] = [turn for turn in history if turn.get('confirmation_submission') and turn['text'] == command['confirmation_text']]
     assert [issue['group_id'] for issue in summary['confirmation_issues']] == group_ids[2:3]
     assert {entry['group_ids'][0] for entry in history[0]['approval_audit'] if entry.get('already_satisfied')} == set(group_ids[3:])
     versions = {turn['request_id']: turn for turn in history if turn.get('conflict_retry')}
     assert len(summary['conflict_preview_versions']) == 2
+    if reuse_versions:
+        visible = {versions[version_id]['conflict_retry']['group_id']: version_id
+                   for version_id in summary['conflict_preview_versions']}
+        assert visible[group_ids[0]] == old_versions[group_ids[0]]['request_id']
+        assert visible[group_ids[1]] != old_versions[group_ids[1]]['request_id']
+        replacement = versions[visible[group_ids[1]]]['proposal']['groups'][0]['edits'][0]
+        assert replacement['before'] == '第二张再次修改'
+        assert replacement['after'] == '修订建议 2'
+        for group_id in group_ids[1:4]:
+            closed_id = old_versions[group_id]['request_id']
+            assert versions[closed_id]['proposal']['state'] == 'superseded'
+            obsolete = await canvas_client.post(proposal_path + closed_id, params=params, json={
+                'action': 'approve', 'decision_id': f'approve-closed-{group_id}', 'expected_revision': current,
+                'group_ids': [versions[closed_id]['proposal']['groups'][0]['id']],
+            })
+            assert obsolete.status_code == 409, obsolete.text
     choices = [{'source_id': version_id, 'group_id': versions[version_id]['proposal']['groups'][0]['id'],
                 'action': 'approve'} for version_id in summary['conflict_preview_versions']]
     approval = {'action': 'approve_conflict_versions', 'decision_id': 'approve-preview-all', 'expected_revision': current,
@@ -230,10 +282,15 @@ async def test_repreview_remaining_conflicts_and_approve_only_the_reviewed_versi
         assert executed.is_success, executed.text
     final = (await canvas_client.get(path, params=params)).json()['data']
     assert final['revision'] == current + 2
-    assert {card['id']: card['text'] for card in final['document']['cards'] if card['id'].startswith('preview-')} == {
-        'preview-1': '新值 1', 'preview-2': '新值 2', 'preview-4': '新值 4',
+    if reuse_versions:
+        assert [item['id'] for item in final['document']['edges'] if item['source_card'] == 'preview-1'] == [edge['id']]
+    assert {card['id']: card['text'] for card in final['document']['cards']
+            if card['type'] == 'content.text' and card['id'].startswith('preview-')} == {
+        'preview-1': '新值 1', 'preview-2': '修订建议 2' if reuse_versions else '新值 2', 'preview-4': '新值 4',
     }
-    assert [item['text'] for item in await turns() if item.get('confirmation_submission')] == [
+    assert [item['text'] for item in await turns() if item.get('confirmation_submission')] == (
+        ['预演已有连线的组', '先处理另外三项'] if reuse_versions else []
+    ) + [
         '全部重新预演', '批准两项重新预演的改动',
     ]
 

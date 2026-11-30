@@ -164,7 +164,8 @@ export function AssistantWriteConflicts({ document, cardTitles, storageKey, conf
   }
 
   function presentBatch(selection: Record<string, CanvasAssistantConflictConfirmationChoice>, reopenCard?: string, previewAll = false) {
-    const chosen = conflicts.filter(group => !group.waiting && selection[group.identity])
+    const chosen = conflicts.filter(group => selection[group.identity]
+      && (!group.waiting || (previewAll && !group.waiting.writing)))
     if (!chosen.length) return
     presentedSummary.current = true
     onBatchReady({
@@ -194,7 +195,7 @@ export function AssistantWriteConflicts({ document, cardTitles, storageKey, conf
     })
   }
 
-  const previewable = conflicts.filter(group => !group.waiting)
+  const previewable = conflicts.filter(group => !group.waiting?.writing)
 
   function previewRemaining() {
     const selected = Object.fromEntries(previewable.map(group => [group.identity, {

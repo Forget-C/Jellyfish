@@ -71,7 +71,7 @@ from app.services.generation_canvas.assistant_skills import (
 from app.services.generation_canvas.approval_upgrade import APPROVAL_PROTOCOL_VERSION
 from app.services.generation_canvas.assistant_versioned_approval import (
     can_submit_canvas_edit, canvas_operator_access, conflict_retry_basis, issue_canvas_edit_approval,
-    preview_conflict_group, preview_original_conflict, record_satisfied_conflict, withdraw_canvas_edit,
+    preview_conflict_group, publish_conflict_preview, withdraw_canvas_edit,
 )
 from app.services.generation_canvas.assistant_preview_budget import PREVIEW_ATTEMPT_LIMIT
 from app.services.generation_canvas.assistant_preview_submission import claim_preview, retain_preview
@@ -601,15 +601,13 @@ class CanvasAssistant:
     async def send(self, canvas_id: str, command: CanvasAssistantMessage, *,
                    answer: CanvasAssistantQuestionAnswer | None = None, on_accepted=None,
                    continuation: tuple[str, CanvasPlanningPreview] | None = None,
-                   resume_interrupted=False, confirmation_child: bool = False,
-                   settle_satisfied: bool = False) -> CanvasAssistantExchange | None:
+                   resume_interrupted=False, confirmation_child: bool = False) -> CanvasAssistantExchange:
         """Append one ordered exchange, or replay a previously completed request."""
         await self._ensure_session(canvas_id)
         if command.submit_preview_id:
             return await self._submit_read_only_preview(canvas_id, command)
         if command.conflict_retry and not command.conflict_retry.card_id:
-            return await self._submit_conflict_retry(canvas_id, command, confirmation_child=confirmation_child,
-                                                     settle_satisfied=settle_satisfied)
+            return await self._submit_conflict_retry(canvas_id, command, confirmation_child=confirmation_child)
         session = await self._lock_session(canvas_id)
         pending = session.pending_request
         resuming = pending is not None and pending['command']['request_id'] == command.request_id
@@ -1037,7 +1035,7 @@ class CanvasAssistant:
                 return await self._interrupt_reply(canvas_id, command, token, model_id, reason, budget)
             raise
 
-    async def _submit_conflict_retry(self, canvas_id, command, *, confirmation_child=False, settle_satisfied=False):
+    async def _submit_conflict_retry(self, canvas_id, command, *, confirmation_child=False):
         """Re-preview the original group without granting approval or recalling the model."""
         canvas = await self.store.get(canvas_id, lock=True)
         session = await self._lock_session(canvas_id)
@@ -1050,27 +1048,9 @@ class CanvasAssistant:
         if session.pending_request or canvas.revision != command.context.revision:
             raise HTTPException(409, '画布或对话已变化，请重新读取后预演。')
         source, group = await conflict_retry_basis(self.db, canvas_id, command.conflict_retry)
-        preview = (await preview_original_conflict(self.db, self.store.project_id, canvas_id, source, group)
-                   if settle_satisfied else await preview_conflict_group(self.db, self.store.project_id, canvas_id, group))
-        if preview is None:
-            record_satisfied_conflict(self.db, session, source, command.conflict_retry)
-            return None
-        session.sequence += 1
-        turn = CanvasAssistantTurn(
-            canvas_id=canvas_id, request_id=command.request_id, sequence=session.sequence, model_id=source.model_id,
-            text=command.text, reply='已按当前画布重新预演，请核对新差异。',
-            proposal=preview.proposal.model_dump(mode='json'),
-            proposal_receipt={
-                '_conflict_retry': command.conflict_retry.model_dump(mode='json'),
-                **({'_confirmation_child': True} if confirmation_child else {}),
-            },
-        )
-        self.db.add(turn)
-        await issue_canvas_edit_approval(self.db, self.store.project_id, turn, preview, revises=None)
-        exchange = await self._exchange(turn)
-        publish_events(self.db, session, exchange, 'turn.completed', command_digest=command_digest(command))
-        publish_events(self.db, session, exchange, 'proposal.created')
-        return exchange
+        preview = await preview_conflict_group(self.db, self.store.project_id, canvas_id, group)
+        return await publish_conflict_preview(self.db, self.store.project_id, session, source, command, preview,
+                                              confirmation_child=confirmation_child)
 
     async def _submit_read_only_preview(self, canvas_id, command):
         """Submit exactly the reviewed snapshot without running a second creative turn."""

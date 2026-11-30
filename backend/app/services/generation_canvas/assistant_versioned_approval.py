@@ -18,6 +18,7 @@ from app.schemas.canvas_edit_intents import CanvasEditIntent, DeleteCardEdit
 from app.schemas.generation_canvas import CanvasDocument
 from app.services.approval import ApprovalAccess, ApprovalError, ApprovalScope, ApprovalService
 from app.services.automatic_approval import ApprovalEffect, AutomaticApprovalBasis, AutomaticApprovalService
+from app.services.chat.admission import command_digest
 from app.services.generation_canvas.approval_tools import (
     CanvasApprovalDecisionTool, CanvasApprovalTools, ConfirmedCanvasApproval, DecideCanvasApproval,
     StagedCanvasApproval, SubmitCanvasApproval,
@@ -88,8 +89,26 @@ async def withdraw_canvas_edit(db, turn, *, groups=None, decision_key=None):
     pending = tuple(group_id for group_id in request.group_ids if request.group_states[group_id] == 'pending'
                     and (groups is None or group_id in groups))
     if request.active and pending:
-        await service.decide(access, request.id, version=request.version, group_ids=pending,
-                             action='reject', idempotency_key=decision_key or f'stop:{turn.request_id}')
+        return await service.decide(access, request.id, version=request.version, group_ids=pending,
+                                    action='reject', idempotency_key=decision_key or f'stop:{turn.request_id}')
+    return None
+
+
+async def close_pending_conflict_version(db, session, turn, group_id, *, decision_key):
+    """Close one pending group while the caller holds the canvas and session locks."""
+    decision = await withdraw_canvas_edit(db, turn, groups={group_id}, decision_key=decision_key)
+    if decision is None:
+        return False
+    proposal = CanvasAssistantProposal.model_validate(turn.proposal)
+    for group in proposal.groups or ():
+        if group.id == group_id:
+            group.state = 'superseded'
+    states = {group.state for group in proposal.groups or ()}
+    proposal.state = 'pending' if 'pending' in states else 'applied' if 'applied' in states else 'superseded'
+    turn.proposal = proposal.model_dump(mode='json')
+    publish_events(db, session, CanvasAssistantExchange.model_validate(turn), 'proposal.superseded',
+                   subject='edit', group_ids=[group_id])
+    return True
 
 
 def _effects(group: CanvasEditGroupPreview) -> tuple[ApprovalEffect, ...]:
@@ -234,29 +253,32 @@ def _review_card(turn, request, groups, body):
     return tuple(completed), changed
 
 
-async def _conflict_has_retry(db, turn, reference):
+async def conflict_retry_versions(db, turn, reference):
+    """Find versions which still occupy this exact original conflict."""
     retries = await db.scalars(select(CanvasAssistantTurn).where(
         CanvasAssistantTurn.canvas_id == turn.canvas_id,
         CanvasAssistantTurn.proposal_receipt['_conflict_retry']['source_id'].as_string() == reference.source_id,
         CanvasAssistantTurn.proposal_receipt['_conflict_retry']['group_id'].as_string() == reference.group_id,
         CanvasAssistantTurn.proposal_receipt['_conflict_retry']['decision_id'].as_string() == reference.decision_id,
     ))
+    active = []
     for child in retries:
         outcomes = {entry['outcome'] for entry in child.approval_audit or ()}
         if not child.proposal or child.stopped or outcomes.intersection({'rejected', 'failed', 'blocked'}):
             continue
         if child.proposal.get('state') != 'superseded' or 'conflict' in outcomes:
-            return True
-    return False
+            active.append(child)
+    return active
 
 
-async def conflict_retry_basis(db, canvas_id, reference):
+async def conflict_retry_basis(db, canvas_id, reference, *, allow_existing=False):
     """Resolve a visible conflict using the original approval and business receipt."""
     turn = await db.get(CanvasAssistantTurn, (canvas_id, reference.source_id), populate_existing=True)
     entry = next((item for item in (turn.approval_audit or ()) if item['outcome'] == 'conflict'
                   and item.get('decision_id') == reference.decision_id and item.get('group_ids') == [reference.group_id]
                   and not (item.get('kept_current') or item.get('already_satisfied'))), None) if turn else None
-    if not entry or not turn.proposal or turn.stopped or await _conflict_has_retry(db, turn, reference):
+    if (not entry or not turn.proposal or turn.stopped
+            or (not allow_existing and await conflict_retry_versions(db, turn, reference))):
         raise HTTPException(409, '这项写入冲突已不可用，请核对最新对话。')
     approvals = CanvasEditApprovals(db)
     access = canvas_operator_access(canvas_id)
@@ -301,9 +323,34 @@ async def preview_conflict_group(db, project_id, canvas_id, group, *, original=N
 
 async def preview_original_conflict(db, project_id, canvas_id, source, group):
     """Rebase one original approval group and detect its already-realized effects."""
-    plan = await CanvasEditApprovals(db).read_snapshot(canvas_operator_access(canvas_id), source.approval_requests['edit'])
-    original = next(group_preview for group_preview in plan.groups if group_preview.id == group.id)
+    original = await conflict_group_snapshot(db, source, group.id)
     return await preview_conflict_group(db, project_id, canvas_id, group, original=original)
+
+
+async def conflict_group_snapshot(db, turn, group_id):
+    """Load the group's immutable approval evidence, independently of canvas revision."""
+    plan = await CanvasEditApprovals(db).read_snapshot(canvas_operator_access(turn.canvas_id), turn.approval_requests['edit'])
+    return next(group for group in plan.groups if group.id == group_id)
+
+
+async def publish_conflict_preview(db, project_id, session, source, command, preview, *, confirmation_child=False):
+    """Persist one reviewable version and issue its immutable approval together."""
+    session.sequence += 1
+    turn = CanvasAssistantTurn(
+        canvas_id=session.canvas_id, request_id=command.request_id, sequence=session.sequence, model_id=source.model_id,
+        text=command.text, reply='已按当前画布重新预演，请核对新差异。',
+        proposal=preview.proposal.model_dump(mode='json'),
+        proposal_receipt={
+            '_conflict_retry': command.conflict_retry.model_dump(mode='json'),
+            **({'_confirmation_child': True} if confirmation_child else {}),
+        },
+    )
+    db.add(turn)
+    await issue_canvas_edit_approval(db, project_id, turn, preview, revises=None)
+    exchange = CanvasAssistantExchange.model_validate(turn)
+    publish_events(db, session, exchange, 'turn.completed', command_digest=command_digest(command))
+    publish_events(db, session, exchange, 'proposal.created')
+    return exchange
 
 
 def record_satisfied_conflict(db, session, source, reference):
@@ -329,7 +376,7 @@ async def _keep_current(db, session, turn, body):
             if not entry.get('kept_current'):
                 reference = CanvasAssistantConflictRetry(source_id=turn.request_id, group_id=body.group_ids[0],
                                                          decision_id=body.decision_id)
-                if await _conflict_has_retry(db, turn, reference):
+                if await conflict_retry_versions(db, turn, reference):
                     raise HTTPException(409, '请先处理这项冲突的最新预演。')
                 entries[index] = {**entry, 'kept_current': True}
                 turn.approval_audit = entries
