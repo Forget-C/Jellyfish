@@ -215,6 +215,8 @@ async def apply_structural_change(store, canvas, document: CanvasDocument, edit:
             if basis != edit.impact_fingerprint:
                 return False
         document.cards.append(card)
+        if change.display_title is not None:
+            document.display_titles[f'card:{card.id}'] = change.display_title
         return True
     return await _apply_frame_change(store, canvas, document, existing, edit)
 

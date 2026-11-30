@@ -23,6 +23,14 @@ def validate_graph(document: CanvasDocument, previous: CanvasDocument | None = N
         endpoints.add(endpoint)
         if not source or not receiver or edge.source_port not in source.output_ports or edge.target_port not in receiver.input_ports:
             raise diagnostic('INVALID_ENDPOINT', '连接端点不存在', target)
+        if receiver.type.startswith('processor.'):
+            from app.services.generation_canvas.connection_policy import connection_policy
+            if not connection_policy(edge, cards):
+                raise diagnostic('INVALID_PROCESSOR_SOURCE', '请选择兼容的视频来源', target)
+            if edge.result_scope and (edge.result_scope.mode != 'only' or len(edge.result_scope.positions) != 1):
+                raise diagnostic('INVALID_RESULT_SCOPE', '媒体处理卡只接收一个视频位置', target)
+            if expected.get(receiver.id):
+                raise diagnostic('PROCESSOR_SOURCE_LIMIT', '媒体处理卡一次只能处理一个视频来源', target)
         if isinstance(receiver, CheckCard):
             if expected.get(receiver.id):
                 raise diagnostic('CHECK_TARGET_LIMIT', '每张检查卡只连接一张模型生成卡', target)

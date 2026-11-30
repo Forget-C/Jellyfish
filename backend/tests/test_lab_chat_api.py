@@ -113,6 +113,72 @@ async def test_chat_admission_stop_and_independent_session(canvas_client, monkey
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
+async def test_stopped_tool_accepts_late_terminal_without_reopening_turn(canvas_client, monkeypatch):
+    import asyncio
+    from langchain_core.tools import tool
+    from app.services.chat.media_tools import LaboratoryMediaTools
+
+    async with canvas_client.canvas_sessions.begin() as db:
+        (await db.get(Provider, 'canvas-provider')).api_key = 'local'
+        (await db.get(Model, 'canvas-text')).capability_profile = {
+            'tool_calling': {'declaration': 'supported'}, 'native_streaming': {'declaration': 'unsupported'}}
+        db.add(ModelSettings(id=1, default_text_model_id='canvas-text'))
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    def delayed_tool(_):
+        @tool
+        async def generate_image() -> str:
+            """Execute a delayed tool for this conversation."""
+            entered.set()
+            await release.wait()
+            return 'finished'
+        return generate_image
+
+    monkeypatch.setattr(LaboratoryMediaTools, 'image', delayed_tool)
+    original = httpx.AsyncClient.send
+
+    async def respond(client, request, **kwargs):
+        if request.url.host != 'example.test':
+            return await original(client, request, **kwargs)
+        body = json.loads(request.content)
+        result = any(message['role'] == 'tool' for message in body['messages'])
+        message = {'role': 'assistant', 'content': 'late reply'} if result else {
+            'role': 'assistant', 'tool_calls': [{'id': 'late-call', 'type': 'function',
+            'function': {'name': 'generate_image', 'arguments': '{}'}}]}
+        return httpx.Response(200, request=request, json={'choices': [{'index': 0,
+            'finish_reason': 'stop' if result else 'tool_calls', 'message': message}]})
+
+    monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
+    base = '/api/v1/studio'
+    session = (await canvas_client.post(base + '/experiment-sessions', json={'lab_type': 'chat'})).json()['data']
+    session_id = session['id']
+    url = f'{base}/chat/sessions/chat/{session_id}'
+    response = await canvas_client.post(url + '/turns', json={'request_id': 'late', 'text': '生成结果'})
+    assert response.status_code == 202
+    try:
+        await asyncio.wait_for(entered.wait(), 5)
+        stop = await canvas_client.post(f'{base}/chat/sessions/lab/{session_id}/turns/late/stop')
+        stopped = stop.json()['data']
+        assert stopped['active_turn'] is None
+        call, = stopped['tool_calls']['late']
+        assert call['id'] == 'late-call' and call['state'] == 'unconfirmed'
+        assert call.get('active_since') is None
+        stopped_reply, = [row for row in stopped['messages'] if row['role'] == 'assistant']
+        assert stopped_reply['status'] == 'stopped' and stopped_reply['content'] == ''
+    finally:
+        release.set()
+    late = await wait_for_chat_event(canvas_client, url, 'late', 'tool.completed')
+    assert late['payload']['tool_call_id'] == 'late-call'
+    history = (await canvas_client.get(url + '/snapshot')).json()['data']['history']
+    late_call, = history['tool_calls']['late']
+    assert late_call['state'] == 'completed' and late_call['started_at'] == call['started_at']
+    assert late_call['duration_ms'] == late['payload']['duration_ms']
+    assert history['active_turn'] is None
+    assert [row['content'] for row in history['messages'] if row['role'] == 'assistant'] == ['']
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize('canvas_client', ['app-handler'], indirect=True)
 async def test_media_understanding_is_checked_before_turn_admission(canvas_client):
     async with canvas_client.canvas_sessions.begin() as db:
@@ -216,7 +282,13 @@ async def test_chat_model_submits_requested_image_and_receives_task_receipt(canv
         assert failed['content'] == 'Unknown image reference'
         assert failed['payload']['tool_call_id'] == 'rain-one'
         failure, = [event for event in tool_events if event['type'] == 'tool.failed']
-        assert failure['payload']['message'] == failed
+        assert set(failure['payload']) == {'tool_call_id', 'tool', 'state', 'started_at', 'duration_ms'}
+        assert failure['occurred_at']
+        notice, = [event for event in tool_events if event['type'] == 'message.recorded']
+        assert notice['detail']['message'] == failed
+        call, = snapshot['tool_calls']['illustrate']
+        assert call['id'] == 'rain-one' and call['state'] == 'failed'
+        assert call['duration_ms'] >= 0
         started, = [event for event in tool_events if event['type'] == 'tool.started']
         assert 'message' not in started['payload']
         return
@@ -228,6 +300,8 @@ async def test_chat_model_submits_requested_image_and_receives_task_receipt(canv
                     break
                 await asyncio.sleep(.04)
         assert snap['active_turn'] == 'illustrate'
+        running, = snap['tool_calls']['illustrate']
+        assert running['state'] == 'started' and running['started_at']
         if action == 'stop':
             await canvas_client.post(lab_url + '/turns/illustrate/stop')
         else:
@@ -270,6 +344,12 @@ async def test_chat_model_submits_requested_image_and_receives_task_receipt(canv
     assert len(calls) == (1 if action == 'stop' else 2)
     events = (await canvas_client.get(url + '/events', params={'follow': False})).text
     assert 'event: task.accepted' in events
+    call, = snap['tool_calls']['illustrate']
+    assert call['id'] == 'rain-one' and call['name'] == 'generate_image'
+    if action in ('submit', 'wait'):
+        assert call['state'] == 'completed' and call['duration_ms'] >= 0
+    if action == 'wait':
+        assert call['duration_ms'] >= 100
     if action != 'stop':
         assert ('event: tool.failed' if action == 'fail' else 'event: tool.completed') in events
 

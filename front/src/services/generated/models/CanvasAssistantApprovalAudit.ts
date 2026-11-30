@@ -13,6 +13,9 @@ export type CanvasAssistantApprovalAudit = {
     action: 'approve' | 'reject';
     outcome: 'approved' | 'applied' | 'rejected' | 'partial' | 'conflict' | 'failed' | 'blocked' | 'manual_required';
     conflicts?: (Array<CanvasAssistantEditConflict> | null);
+    kept_current?: boolean;
+    already_satisfied?: boolean;
+    abandoned?: boolean;
     review?: (CanvasAssistantIndependentReview | null);
     group_ids?: (Array<string> | null);
     decision_id?: (string | null);

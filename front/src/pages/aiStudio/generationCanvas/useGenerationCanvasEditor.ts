@@ -3,7 +3,7 @@ import { createGraphRules } from './graphRules'
 import { createCanvasOperations } from './canvasOperations'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, StudioGenerationCanvasesService as Canvases } from '../../../services/generated'
-import type { CanvasCatalog, CanvasDiagnostic, CanvasDocument, CanvasDraftSave, CanvasRead, CanvasSave, StoryboardApplication, StoryboardCandidate } from '../../../services/generated'
+import type { CanvasCatalog, CanvasDiagnostic, CanvasDocument, CanvasAssistantConfirmationChoice, CanvasAssistantVersionConfirmationChoice, CanvasDraftSave, CanvasRead, CanvasSave, StoryboardApplication, StoryboardCandidate } from '../../../services/generated'
 import { clearDraftAssistant, draftAssistantSnapshot } from './draftAssistant'
 import { cleanObjectSources } from './objectSourceCleanup'
 import { generationCanvasEditScope, useCanvasEditOwnership } from './useCanvasEditOwnership'
@@ -13,7 +13,7 @@ export const canvasRecoveryKey = (projectId: string, canvasId: string | null) =>
 
 export type StoryboardScope = { chapterId: string; sequenceId: string; taskId: string }
 type SceneChange = StoryboardScope & ({ action: 'apply'; choices: StoryboardApplication } | { action: 'undo' | 'redo' })
-export type PendingSave = CanvasSave & { scene?: SceneChange; assistantProposalId?: string; assistantDecisionId?: string; assistantGroupIds?: string[]; assistantAutomatic?: boolean; assistantApproveLayout?: boolean; startAssistant?: boolean; draftAssistant?: CanvasDraftSave['assistant']; draftAssistantApproval?: CanvasDraftSave['assistant_approval'] }
+export type PendingSave = CanvasSave & { scene?: SceneChange; assistantProposalId?: string; assistantDecisionId?: string; assistantGroupIds?: string[]; assistantAutomatic?: boolean; assistantApproveLayout?: boolean; assistantReviewCard?: string; assistantConfirmationText?: string; assistantConfirmationChoices?: CanvasAssistantConfirmationChoice[]; assistantConfirmationVersionChoices?: CanvasAssistantVersionConfirmationChoice[]; startAssistant?: boolean; draftAssistant?: CanvasDraftSave['assistant']; draftAssistantApproval?: CanvasDraftSave['assistant_approval'] }
 type StoryboardApplicationReceipt = { taskId: string; before: CanvasDocument }
 export type StoryboardReviewPreparation = { revision: number; appliedTaskId?: string }
 export type CanvasSettingsChanges = Partial<Pick<CanvasDocument, 'name' | 'cover_file_id'>>
@@ -150,7 +150,7 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
     if (applied) setStoryboardApplication(applied)
     const source = command.assistantProposalId ?? command.draftAssistantApproval?.source_id
     const ids = appliedGroups ?? command.draftAssistantApproval?.group_ids ?? ['']
-    const assistantKeys = source ? ids.map(id => source + ':' + id) : undefined
+    const assistantKeys = command.assistantConfirmationVersionChoices ? ids : source ? ids.map(id => source + ':' + id) : undefined
     const entry = { document: before, scene: command.scene, assistantKeys }
     const action = command.scene?.action
     if (action === 'undo' || action === 'redo') {
@@ -214,17 +214,23 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
     if (command.assistantProposalId) {
       const { data } = await Canvases.canvasAssistantDecideProposal({
         projectId, canvasId: canvas.id, sourceId: command.assistantProposalId,
-        requestBody: { action: 'approve', decision_id: command.assistantDecisionId, expected_revision: command.expected_revision, group_ids: command.assistantGroupIds,
-          approval_mode: command.assistantAutomatic ? 'automatic' : 'manual', approve_layout: command.assistantApproveLayout },
+        requestBody: { action: command.assistantConfirmationVersionChoices ? 'approve_conflict_versions' : 'approve', decision_id: command.assistantDecisionId, expected_revision: command.expected_revision, group_ids: command.assistantGroupIds,
+          approval_mode: command.assistantAutomatic ? 'automatic' : 'manual', approve_layout: command.assistantApproveLayout, review_card_id: command.assistantReviewCard,
+          confirmation_text: command.assistantConfirmationText, confirmation_choices: command.assistantConfirmationChoices,
+          confirmation_version_choices: command.assistantConfirmationVersionChoices },
       })
+      if (data?.confirmation_in_progress) throw new Error(uiText('确认批次正在处理，请稍后重试。'))
       const manualReview = data?.automatic_review?.status === 'manual_required' ||
         data?.automatic_review?.status === 'unavailable'
-      if (!data?.canvas || (data.receipt ? data.receipt.canvas_id !== canvas.id : !data.conflicts?.length && !manualReview)) {
+      const reviewedCard = !!command.assistantReviewCard && data?.proposal.groups?.some(group =>
+        group.reviewed_cards?.includes(command.assistantReviewCard!))
+      if (!data?.canvas || (data.receipt ? data.receipt.canvas_id !== canvas.id
+        : !data.conflicts?.length && !manualReview && !reviewedCard && !command.assistantConfirmationChoices && !command.assistantConfirmationVersionChoices)) {
         throw new Error('invalid assistant edit receipt')
       }
       return { ...data.canvas, assistantReceiptRevision: data.receipt?.revision,
-        assistantAppliedGroups: data.proposal.groups?.filter(group => group.state === 'applied' &&
-          command.assistantGroupIds?.includes(group.id)).map(group => group.id) }
+        assistantAppliedGroups: data.confirmation_applied_groups ?? data.proposal.groups?.filter(group =>
+          group.state === 'applied' && command.assistantGroupIds?.includes(group.id)).map(group => group.id) }
     }
     const scene = command.scene
     if (scene) {
@@ -265,7 +271,9 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
           const committed = await send(s.current!, command)
           if (s !== state.current) return false
           if (s.initialBefore) {
-            if (!command.assistantProposalId || committed.revision === committed.assistantReceiptRevision && committed.revision === command.expected_revision + 1) {
+            const approvedRevisions = command.assistantConfirmationText ? committed.assistantAppliedGroups?.length ?? 0 : 1
+            if (!command.assistantProposalId || committed.revision === committed.assistantReceiptRevision &&
+              committed.revision === command.expected_revision + approvedRevisions) {
               recordConfirmedSave(command, s.initialBefore, committed.document, committed.assistantAppliedGroups)
             } else if (committed.revision !== s.current?.revision) {
               // An approval replay can return a newer canvas after other edits.
@@ -310,6 +318,7 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
       // 先重放未明请求取得原回执，再读取最新服务端；恢复不产生新的保存意图。
       let baseline = saved.baseline
       let assistantReceiptRevision: number | undefined
+      let assistantAppliedGroups: string[] | undefined
       let recovered = saved.document
       const command = saved.pending
       let staged = !!command && (!!command.draftAssistantApproval || renameSave(command.request_id) || settingsSave(command.request_id) || initialStoryboardSave(command.request_id) || visualContinuitySave(command.request_id) || !!command.scene || !!command.assistantProposalId)
@@ -318,6 +327,7 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
         try {
           const committed = await send(baseline, command)
           assistantReceiptRevision = committed.assistantReceiptRevision
+          assistantAppliedGroups = committed.assistantAppliedGroups
           baseline = committed
           if (staged) recovered = baseline.document
         } catch (reason) {
@@ -356,9 +366,11 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
       }
       s.current = response.data; s.document = cleaner.current!(recovered); s.pending = undefined; s.recovery = undefined
       history.current = { scope: key, past: [], future: [] }
-      if (!changed && staged && saved.pending && (!saved.pending.assistantProposalId ||
-        assistantReceiptRevision === saved.baseline.revision + 1 && response.data.revision === assistantReceiptRevision)) {
-        recordConfirmedSave(saved.pending, saved.baseline.document, s.document)
+      const approvedRevisions = command?.assistantConfirmationText ? assistantAppliedGroups?.length ?? 0 : 1
+      if (!changed && staged && command && (!command.assistantProposalId ||
+        assistantReceiptRevision === saved.baseline.revision + approvedRevisions &&
+        response.data.revision === assistantReceiptRevision)) {
+        recordConfirmedSave(command, saved.baseline.document, s.document, assistantAppliedGroups)
       }
       setSettingsDraft(recoveredSettings)
       setCurrent(s.current); setDocument(s.document); setRecovery(undefined); persist()
@@ -504,14 +516,20 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
     commitTransformedDocument(revision, `visual-continuity:${requestId}`, transform)
   const commitAssistantLayoutGroup = (revision: number, group: NonNullable<CanvasDocument['groups']>[number]) =>
     commitTransformedDocument(revision, `assistant-layout:${group.id}`, before => ({ ...before, groups: [...(before.groups || []), group] }))
-  const commitAssistantProposal = async (sourceId: string, groupIds?: string[], automatic?: boolean, approveLayout?: boolean) => {
+  const commitAssistantProposal = async (sourceId: string, groupIds?: string[], automatic?: boolean,
+    approveLayout?: boolean, reviewCard?: string, confirmationText?: string, confirmationChoices?: CanvasAssistantConfirmationChoice[],
+    versionChoices?: CanvasAssistantVersionConfirmationChoice[]) => {
     const s = state.current
     if (s.pending?.assistantProposalId === sourceId) {
-      return same(s.pending.assistantGroupIds, groupIds) && !!s.pending.assistantApproveLayout === !!approveLayout ? save() : false
+      return same(s.pending.assistantGroupIds, groupIds) && !!s.pending.assistantApproveLayout === !!approveLayout
+        && s.pending.assistantReviewCard === reviewCard && s.pending.assistantConfirmationText === confirmationText
+        && same(s.pending.assistantConfirmationChoices, confirmationChoices)
+        && same(s.pending.assistantConfirmationVersionChoices, versionChoices) ? save() : false
     }
     if (s.pending?.draftAssistantApproval?.source_id === sourceId) {
       return same(s.pending.draftAssistantApproval?.group_ids, groupIds) ? save() : false
     }
+    if (reviewCard && s.current?.revision === -1 && !await save(true, true)) return false
     const before = await prepareCommittedEdit()
     if (!before || s !== state.current || !s.document || !ownership.canEdit() || s.pending || s.recovery ||
       s.conflict || s.scope !== key || inFlight.current || !same(s.document, before.document)) return false
@@ -521,7 +539,9 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
       s.pending = { request_id: crypto.randomUUID(), expected_revision: -1, document: s.document,
         draftAssistant: draftAssistantSnapshot(before.id), draftAssistantApproval: { source_id: sourceId, group_ids: groupIds } }
     } else s.pending = { request_id: crypto.randomUUID(), expected_revision: before.revision, document: s.document,
-      assistantProposalId: sourceId, assistantDecisionId: crypto.randomUUID(), assistantGroupIds: groupIds, assistantAutomatic: automatic, assistantApproveLayout: approveLayout }
+      assistantProposalId: sourceId, assistantDecisionId: crypto.randomUUID(), assistantGroupIds: groupIds, assistantAutomatic: automatic,
+      assistantApproveLayout: approveLayout, assistantReviewCard: reviewCard, assistantConfirmationText: confirmationText,
+      assistantConfirmationChoices: confirmationChoices, assistantConfirmationVersionChoices: versionChoices }
     setInitialApplying(true); persist()
     return save()
   }

@@ -47,7 +47,7 @@ try {
   writeFileSync(join(output,'catalog.json'),JSON.stringify(catalog,null,2))
   const catalogEntryCount = catalog.cards.reduce((count, card) => count + (card.entries.length || 1), 0)
   let entryCount = 0
-  for (const category of ['基础卡', '参考卡', '模型生成', '画面设计', '表演与调度', '叙事与镜头', '声音设计', '连续性与约束', '检查']) {
+  for (const category of ['基础卡', '参考卡', '媒体处理', '模型生成', '画面设计', '表演与调度', '叙事与镜头', '声音设计', '连续性与约束', '检查']) {
     await openCardList(page, category)
     entryCount += await page.getByRole('navigation', { name: '添加卡片', exact: true }).locator('button[draggable]').count()
   }

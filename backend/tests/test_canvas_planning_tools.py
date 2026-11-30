@@ -55,17 +55,14 @@ async def test_shot_preview_uses_one_description_and_separate_duration(tmp_path)
         assert not rejected.plan and any('@引用' in issue.message for issue in rejected.issues)
         changes[-1] = use
         source['card']['text'] = 'S04 / 10 秒。' + description
-        rejected = await preview()
-        assert not rejected.plan and rejected.issues
+        assert (await preview()).plan
         source['card']['text'] = description
         video['card']['prompt'] = '镜头随后拉远，10 秒'
         changes[-1] = {**use, 'before_segment_id': 'video'}
-        rejected = await preview()
-        assert not rejected.plan and any('整镜秒数' in issue.message for issue in rejected.issues)
+        assert (await preview()).plan
         changes[-1] = use
         video['card']['prompt'] = '孙悟空跳起挥棒下砸，镜头跟随上摇，砸落前短暂停格。'
-        rejected = await preview()
-        assert not rejected.plan and rejected.issues
+        assert (await preview()).plan
         video['card']['prompt'] = ''
         accepted = await preview()
         assert accepted.plan, accepted.issues

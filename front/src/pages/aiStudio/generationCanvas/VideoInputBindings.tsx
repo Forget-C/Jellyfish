@@ -1,4 +1,5 @@
 import { useUiText } from '../../../uiText'
+import { pendingOutputLabel } from './associationSources'
 import { InputBindingReferences } from './InputBindingReferences'
 import { NamedImageSummary } from './NamedImageSummary'
 import { useState } from 'react'
@@ -28,7 +29,7 @@ export function VideoInputBindings({ document, card, candidates, labels, capabil
       const label = labels.get(key) || output.token
       const supported = candidatePorts(document, output.source, card.id, capability)
       return <div key={key}>
-        <strong>{label} · {output.available ? uiText("候选") : uiText("来源输出缺失")}</strong>
+        <strong>{label} · {output.available ? uiText("候选") : pendingOutputLabel(output)}</strong>
         <NamedImageSummary output={output} displayLabel={label} />
         {supported.some(port => port.startsWith('subject_')) && <Input aria-label={uiText("主体分组 {{label}}", { label })} placeholder={uiText("明确填写主体分组名称")} value={names[key] || ''}
           disabled={disabled} onChange={event => setNames({ ...names, [key]: event.target.value })} />}
@@ -38,7 +39,7 @@ export function VideoInputBindings({ document, card, candidates, labels, capabil
           const single = cardDefinitions[card.type || '']?.inputs.some(input => input.id === port && input.max_sources === 1)
           const prior = single ? bindings.filter(binding => binding.input_port === port) : []
           const protectedBinding = prior.find(binding => bindingReferences(card, binding.id).length)
-          return <div key={port}><WorkbenchButton size="small" disabled={disabled || loading || !output.available || selected || !!protectedBinding || port.startsWith('subject_') && !subject_name}
+          return <div key={port}><WorkbenchButton size="small" disabled={disabled || loading || (!output.available && !output.processing_status) || selected || !!protectedBinding || port.startsWith('subject_') && !subject_name}
             onClick={() => change([...bindings.filter(binding => !prior.includes(binding)), { id: crypto.randomUUID(), prompt_owned: false, source: output.source, input_port: port, subject_name }])}>{prior.length && !selected ? uiText("替换{{value1}}为 {{label}}", { value1: uiText(portLabels[port]), label }) : uiText("采用 {{label}} 为{{value2}}", { label, value2: uiText(portLabels[port]) })}</WorkbenchButton>
             {protectedBinding && !selected && <InputBindingReferences card={card} bindingId={protectedBinding.id} onLocate={onLocate} />}
           </div>
@@ -57,7 +58,7 @@ export function VideoInputBindings({ document, card, candidates, labels, capabil
         {binding.input_port.startsWith('subject_') && <Input aria-label={uiText("已采用主体分组 {{label}}", { label })} value={binding.subject_name || ''} disabled={disabled}
           onChange={event => change(bindings.map(value => value.id === binding.id ? { ...value, subject_name: event.target.value } : value))} />}
         {capability && !capability.input_ports.includes(binding.input_port) && <small role="alert">{uiText("当前模型不支持此用途，已保留采用")}</small>}
-        {!loading && !output?.available && <small role="alert">{uiText("来源输出缺失，请替换或取消采用")}</small>}
+        {!loading && !output?.available && <small role="alert">{output?.processing_status ? pendingOutputLabel(output) : uiText("来源输出缺失，请替换或取消采用")}</small>}
         <Space wrap>
           <WorkbenchButton size="small" disabled={disabled || index === 0} onClick={() => move(-1)}>{uiText("前移")}{uiText(portLabels[binding.input_port])} {label}</WorkbenchButton>
           <WorkbenchButton size="small" disabled={disabled || index === bindings.length - 1} onClick={() => move(1)}>{uiText("后移")}{uiText(portLabels[binding.input_port])} {label}</WorkbenchButton>

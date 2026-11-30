@@ -165,9 +165,21 @@ try {
   assert.equal(created, 0)
   await textInput.press('Shift+Enter')
   assert.equal(await textInput.inputValue(), '首次提交\n')
+  const waitingForModel = page.getByText('等待模型响应', { exact: true })
+  let observedWaiting = false
+  await page.route('**/chat/sessions/text/new-text/turns', async route => {
+    await waitingForModel.waitFor()
+    assert.equal(await waitingForModel.count(), 1)
+    observedWaiting = true
+    await route.fallback()
+  }, { times: 1 })
   await textInput.press('Enter')
   await page.waitForURL(url => url.searchParams.get('session') === 'new-text')
   await page.getByText('验收回复', { exact: true }).waitFor()
+  assert.ok(observedWaiting)
+  assert.equal(await waitingForModel.isVisible(), false)
+  await page.getByRole('button', { name: '复制正文', exact: true }).waitFor()
+  assert.equal(await page.getByRole('button', { name: '调用详情', exact: true }).count(), 0)
   assert.equal(created, 1)
   await page.getByRole('heading', { name: '实验室 · 文本 · 新文本会话', exact: true }).waitFor()
 

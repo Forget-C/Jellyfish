@@ -22,6 +22,7 @@ class GenerationCanvas(Base, TimestampMixin):
     document: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
     card_types: Mapped[dict[str, str]] = mapped_column(JSON, nullable=False, default=dict)
     check_edge_revisions: Mapped[dict[str, int] | None] = mapped_column(JSON, nullable=True)
+    frame_selections: Mapped[dict[str, dict[str, Any]] | None] = mapped_column(JSON, nullable=True)
     detached_proofs: Mapped[dict[str, dict[str, Any]] | None] = mapped_column(JSON, nullable=True)
 
 

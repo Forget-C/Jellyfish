@@ -181,7 +181,7 @@ class CanvasRuntime:
 
 
 async def active_canvas_task(db: AsyncSession, canvas_ids: list[str]) -> str | None:
-    """包括生成后的检查派发与报告任务；只读状态，避免反转 Task→画布锁序。"""
+    """检查模型、检查派发和媒体处理任务；只读状态，避免反转 Task→画布锁序。"""
     from sqlalchemy import and_, or_
     from app.models.task import Task
     from app.models.generation_canvas import CanvasCheckReport
@@ -195,6 +195,7 @@ async def active_canvas_task(db: AsyncSession, canvas_ids: list[str]) -> str | N
         and_(Task.target_type == 'canvas_node', Task.target_id.in_(nodes)),
         and_(Task.target_type == 'canvas_check_report', Task.target_id.in_(reports)),
         and_(Task.target_type == 'canvas_result_set', Task.target_id.in_(results)),
+        and_(Task.target_type == 'canvas_processor', Task.input_snapshot['canvas_id'].as_string().in_(canvas_ids)),
     )).limit(1))
 
 

@@ -13,7 +13,8 @@ from app.schemas.canvas_assistant_edit import (
     CanvasAssistantApprovalAudit, CanvasAssistantEditConflict, CanvasAssistantIndependentReview,
     CanvasAssistantProposal, CanvasAssistantProposalIssue, CanvasAssistantProposalResult,
 )
-from app.schemas.canvas_assistant_structure import AddCanvasCardTarget, AdjustShotMovementTarget
+from app.schemas.canvas_assistant_structure import AddCanvasCardTarget, AdjustShotMovementTarget, ConnectCardsTarget
+from app.schemas.canvas_edit_intents import CardDisplayTitleEdit, DisconnectCardsEdit
 from app.schemas.generation_canvas import CanvasDocument, CanvasRead, CanvasSaved
 from app.services.approval import ApprovalDecisionView
 from app.services.generation_canvas.assistant_events import publish_events
@@ -122,6 +123,22 @@ def record_assistant_edit_decision(db: AsyncSession, session: CanvasAssistantSes
                    subject='edit', group_ids=list(decision.group_ids))
 
 
+def _matches_conflict_field(target, path):
+    """Identify a field or prompt segment when a card has several changes."""
+    fields = (getattr(target, name, None) for name in ('segment_id', 'field', 'field_name'))
+    return any(field is not None and field in path[2:] for field in fields) or path[2:] == {
+        'card_text': ('text',), 'reference_name': ('name',), 'video_duration': ('config', 'seconds'),
+    }.get(target.kind)
+
+
+def _conflict_text(value, fallback=None):
+    if value is None or isinstance(value, str):
+        return value if value is not None else fallback
+    if fallback is not None and isinstance(value, (list, dict)):
+        return fallback
+    return json.dumps(value, ensure_ascii=False)
+
+
 def assistant_edit_result(
     turn: CanvasAssistantTurn, decision: ApprovalDecisionView, receipts: tuple['CanvasEditExecutionReceipt', ...],
     canvas: CanvasRead | None = None,
@@ -137,10 +154,24 @@ def assistant_edit_result(
         group = groups[receipt.group_id]
         for conflict in receipt.result.conflicts if receipt.result else ():
             path = conflict.difference.path
-            change = next((edit for edit in group.edits if len(path) > 1 and edit.card_id == path[1]), group.edits[0])
-            value = conflict.current.value
-            conflicts.append(CanvasAssistantEditConflict(group_id=group.id, card_id=change.card_id, target=change.target,
-                current=value if isinstance(value, str) or value is None else json.dumps(value, ensure_ascii=False)))
+            card_id = path[1] if len(path) > 1 and path[0] == 'cards' else None
+            changes = [edit for edit in group.edits if edit.card_id == card_id]
+            if len(path) > 1 and path[0] == 'display_titles' and path[1].startswith('card:'):
+                card_id = path[1].removeprefix('card:')
+                changes = [edit for edit in group.edits if edit.card_id == card_id
+                           and isinstance(edit.target, CardDisplayTitleEdit)]
+            if path[0] == 'edges' and len(path) > 1:
+                changes = [edit for edit in group.edits if (
+                    isinstance(edit.target, ConnectCardsTarget) and edit.target.connection_id == path[1]
+                    or isinstance(edit.target, DisconnectCardsEdit) and edit.target.edge_id == path[1]
+                )]
+            change = next((edit for edit in changes if _matches_conflict_field(edit.target, path)),
+                          (changes or group.edits)[0])
+            difference = conflict.difference
+            conflicts.append(CanvasAssistantEditConflict(group_id=group.id, card_id=card_id or change.card_id,
+                target=change.target, current=_conflict_text(conflict.current.value),
+                original=_conflict_text(difference.before.value, change.before),
+                suggested=_conflict_text(difference.after.value, change.after)))
         if not receipt.result or not receipt.result.conflicts:
             change = group.edits[0]
             conflicts.append(CanvasAssistantEditConflict(group_id=group.id, card_id=change.card_id, target=change.target,

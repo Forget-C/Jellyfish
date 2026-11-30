@@ -1,7 +1,19 @@
-import { ChatService, CancelablePromise, type ChatEvent, type ChatTurnReceipt, type ReplyUpdate } from './generated'
+import { ChatService, CancelablePromise, type ChatEvent, type ChatToolCall, type ToolUpdate, type ChatTurnReceipt, type ReplyUpdate } from './generated'
 
 export function applyReply(previous: string, update: ReplyUpdate) {
   return update.mode === 'append' ? previous + update.text : update.text
+}
+
+export function updateChatToolCalls(previous: readonly ChatToolCall[] = [], update: ToolUpdate): ChatToolCall[] {
+  const { tool_call_id: id, tool: name, state, started_at, active_since, duration_ms } = update
+  const calls = new Map(previous.map(call => [call.id, call]))
+  calls.set(id, { id, name, state, started_at, active_since, duration_ms })
+  return [...calls.values()]
+}
+
+export function closeChatToolCalls(calls: readonly ChatToolCall[]): ChatToolCall[] {
+  return calls.map(call => call.state === 'started' || call.state === 'paused'
+    ? { ...call, state: 'unconfirmed', active_since: undefined } : call)
 }
 
 export function canvasPayload(event: ChatEvent) {
@@ -11,12 +23,6 @@ export function canvasPayload(event: ChatEvent) {
   if (event.category === 'message') {
     const reply = applyReply(scene.reply, event.payload)
     return {...scene, reply, progress: scene.progress ? {...scene.progress, reply} : scene.progress}
-  }
-  if (event.category === 'tool' && scene.progress) {
-    const call = event.payload
-    return {...scene, progress: {...scene.progress, tool_call: {
-      id: call.tool_call_id, name: call.tool, state: call.state, parameters: call.parameters,
-    }}}
   }
   if (event.category === 'turn') return {...scene, reply: event.payload.text || scene.reply, error_code: event.payload.error ?? scene.error_code}
   return scene
@@ -109,8 +115,9 @@ export function bindChatSession(kind: BoundSend['kind'], sessionId: string) {
     send(command: Omit<BoundSend, 'kind' | 'sessionId'>) {
       return receiveTurn(ChatService.chatBoundSend({...command, kind, sessionId}), sessionId)
     },
-    answer(command: Omit<BoundAnswer, 'kind' | 'sessionId'>) {
-      return receiveTurn(ChatService.chatBoundAnswer({...command, kind, sessionId}), sessionId, command.turnId)
+    answer(command: Omit<BoundAnswer, 'kind' | 'sessionId'>, mayOpenNewTurn = false) {
+      return receiveTurn(ChatService.chatBoundAnswer({...command, kind, sessionId}), sessionId,
+        mayOpenNewTurn ? undefined : command.turnId)
     },
     mediaReceipt(requestId: string) {
       return receiveTurn(ChatService.chatBoundMediaReceipt({kind, sessionId, requestId}), sessionId, requestId)

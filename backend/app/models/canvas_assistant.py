@@ -69,9 +69,53 @@ class CanvasAssistantTurn(Base):
     layout: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     @property
+    def conflict_preview_versions(self):
+        """Project the exact versions belonging to a batch re-preview."""
+        receipt = self.proposal_receipt or {}
+        if not receipt.get('_conflict_preview_root'):
+            return []
+        return [item['version_id'] for item in receipt.get('_conflict_confirmation_results', {}).values()
+                if item.get('version_id')]
+
+    @property
+    def confirmation_issues(self):
+        """Project group-specific failures on an accepted user submission."""
+        return (self.proposal_receipt or {}).get('_confirmation_issues', [])
+
+    @property
+    def confirmation_submission(self):
+        """Identify a user turn recording an explicit confirmation batch."""
+        return bool((self.proposal_receipt or {}).get('_confirmation_submission'))
+
+    @property
+    def confirmation_child(self):
+        """Identify follow-up work started by an existing user confirmation."""
+        return bool((self.proposal_receipt or {}).get('_confirmation_child'))
+
+    @property
     def preview(self):
         """Project only the public display of the server-held preview."""
         return (self.proposal_receipt or {}).get('_preview')
+
+    @property
+    def revises_group_id(self):
+        """Retain the exact group scope of a selective revision."""
+        return (self.proposal_receipt or {}).get('_revises_group_id')
+
+    @property
+    def revises_card_id(self):
+        """Preserve the selected proposal card for exact turn replay."""
+        return (self.proposal_receipt or {}).get('_revises_card_id')
+
+    @property
+    def conflict_retry(self):
+        """Link this fresh approval to the exact original conflict."""
+        return (self.proposal_receipt or {}).get('_conflict_retry')
+
+    @property
+    def continued_turn_id(self):
+        """Identify the single turn admitted by explicit budget continuation."""
+        return (self.proposal_receipt or {}).get('_continued_turn_id')
 
     @property
     def submitted_preview_id(self):

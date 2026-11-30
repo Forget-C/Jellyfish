@@ -2,9 +2,46 @@
 
 from datetime import UTC, datetime
 
+from sqlalchemy import select
+
 from app.models.canvas_assistant import CanvasAssistantEvent, CanvasAssistantSession
-from app.schemas.interaction import InteractionEvent
-from app.schemas.canvas_assistant import CanvasAssistantEventPayload, CanvasAssistantExchange, CanvasAssistantQueueItem
+from app.schemas.interaction import ChatToolCall, InteractionEvent
+from app.schemas.canvas_assistant import (
+    CanvasAssistantCardsRead, CanvasAssistantEventPayload, CanvasAssistantExchange, CanvasAssistantQueueItem, CanvasAssistantSkillLoad,
+)
+
+
+CARDS_READ = 'canvas.cards_read'
+CUSTOM_EVENTS = {CARDS_READ: CanvasAssistantCardsRead}
+
+
+async def read_card_events(db, canvas_id, turn_id):
+    """Return card evidence in the order observed by the assistant."""
+    payloads = await db.scalars(select(CanvasAssistantEvent.payload).where(
+        CanvasAssistantEvent.canvas_id == canvas_id, CanvasAssistantEvent.source_id == turn_id,
+        CanvasAssistantEvent.kind == CARDS_READ,
+    ).order_by(CanvasAssistantEvent.cursor))
+    return [card for payload in payloads for card in CanvasAssistantCardsRead.model_validate(payload).cards]
+
+
+async def append_custom_event(db, session, turn_id, kind, payload):
+    """Validate assistant-specific facts and append under the session lock."""
+    if kind not in CUSTOM_EVENTS:
+        raise ValueError('Undeclared assistant event')
+    event = CUSTOM_EVENTS[kind].model_validate(payload)
+    if isinstance(event, CanvasAssistantCardsRead):
+        previous = await read_card_events(db, session.canvas_id, turn_id)
+        identities = {(card.canvas_id, card.card_id) for card in previous}
+        new = []
+        for card in event.cards:
+            key = (card.canvas_id, card.card_id)
+            if key not in identities:
+                identities.add(key)
+                new.append(card)
+        if not new:
+            return
+        event.cards = new
+    _publish(db, session, turn_id, kind, event.model_dump(mode='json'))
 
 
 def publish_events(db, session: CanvasAssistantSession, exchange: CanvasAssistantExchange, *kinds: str,
@@ -30,6 +67,27 @@ def publish_queue_event(db, session, item: CanvasAssistantQueueItem, kind: str) 
     _publish(db, session, item.request_id, kind, item.model_dump(mode='json'))
 
 
+def publish_tool_event(db, session, turn_id, call):
+    """Append only the public facts for one tool transition."""
+    _publish(db, session, turn_id, f'tool.{call.state}', call.model_dump(mode='json', exclude_none=True))
+
+
+def publish_skill_event(db, session, turn_id, load):
+    """Append the result of one load without its skill body."""
+    _publish(db, session, turn_id, f'skill.{load.state}', load.model_dump(mode='json', exclude_none=True))
+
+
+def tool_call_read(event):
+    """Decode current and legacy canvas tool records."""
+    payload = event.payload
+    if 'progress' in payload:
+        payload = payload['progress']['tool_call']
+    call = ChatToolCall.model_validate(payload)
+    if call.state == 'started' and call.started_at is None and event.created_at:
+        call.started_at = event.created_at.replace(tzinfo=UTC)
+    return call
+
+
 def _publish(db, session, source_id, kind, payload):
     session.event_cursor += 1
     db.add(CanvasAssistantEvent(canvas_id=session.canvas_id, cursor=session.event_cursor,
@@ -38,8 +96,16 @@ def _publish(db, session, source_id, kind, payload):
 
 def event_read(event: CanvasAssistantEvent) -> InteractionEvent[CanvasAssistantEventPayload]:
     """Return the saved event without recomputing historical decisions."""
-    payload = (CanvasAssistantQueueItem.model_validate(event.payload) if event.kind.startswith('queue.')
-               else CanvasAssistantExchange.model_validate(event.payload))
+    if event.kind.startswith('tool.'):
+        payload = tool_call_read(event)
+    elif event.kind.startswith('skill.'):
+        payload = CanvasAssistantSkillLoad.model_validate(event.payload)
+    elif event.kind in CUSTOM_EVENTS:
+        payload = CUSTOM_EVENTS[event.kind].model_validate(event.payload)
+    elif event.kind.startswith('queue.'):
+        payload = CanvasAssistantQueueItem.model_validate(event.payload)
+    else:
+        payload = CanvasAssistantExchange.model_validate(event.payload)
     return InteractionEvent[CanvasAssistantEventPayload](
         session_id=event.canvas_id, turn_id=payload.turn_id if isinstance(payload, CanvasAssistantQueueItem) else event.source_id,
         cursor=event.cursor, type=event.kind, payload=payload, **event.payload.get('_event', {}),

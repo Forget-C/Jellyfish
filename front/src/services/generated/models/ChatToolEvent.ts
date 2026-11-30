@@ -8,7 +8,7 @@ export type ChatToolEvent = {
     session_id: string;
     turn_id: (string | null);
     cursor: number;
-    type: 'tool.started' | 'tool.completed' | 'tool.failed';
+    type: 'tool.started' | 'tool.paused' | 'tool.completed' | 'tool.failed';
     payload: ToolUpdate;
     occurred_at?: (string | null);
     target_version?: (string | null);

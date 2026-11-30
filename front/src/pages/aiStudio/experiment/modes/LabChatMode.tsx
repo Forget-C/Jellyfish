@@ -3,10 +3,13 @@ import { PlusOutlined, VideoCameraOutlined } from '@ant-design/icons'
 import { Suggestion } from '@ant-design/x'
 import { Alert, Button, Input, Upload } from 'antd'
 import { ExperimentHistory } from '../components/ExperimentHistory'
+import { WorkbenchChatReplyFooter, WorkbenchChatStatus, WorkbenchChatToolCalls } from '../../../../components/workbench/WorkbenchChatTurn'
+import { WorkbenchChatChoice, WorkbenchChatDecision } from '../../../../components/workbench/WorkbenchChatDecision'
+import { useWorkbenchChatToolActivity, useWorkbenchChatToolDisclosure } from '../../../../components/workbench/WorkbenchChatToolActivity'
 import { ExperimentMessageBubble } from '../components/ExperimentMessageBubble'
-import { applyReply, bindChatSession, chatClient } from '../../../../services/chatSession'
+import { applyReply, bindChatSession, chatClient, closeChatToolCalls, updateChatToolCalls } from '../../../../services/chatSession'
 import { observeChatRequest, useChatTurnLifecycle, type ChatTurnAdapter } from '../../../../services/chatTurnLifecycle'
-import { ApiError, FilmService, LlmService, type ChatEvent, type ExperimentMessageRead, type ExperimentSessionRead, type LabChatSnapshot, type LabModels, type FileRead } from '../../../../services/generated'
+import { ApiError, FilmService, LlmService, type ChatEvent, type ChatToolCall, type ExperimentMessageRead, type ExperimentSessionRead, type LabChatSnapshot, type LabModels, type FileRead } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import { useExperimentLeaveStatus } from '../ExperimentLeaveGuard'
 import { ExperimentMediaTask } from '../components/ExperimentMediaTask'
@@ -59,10 +62,16 @@ function applyChatEvent(snapshot: LabChatSnapshot, event: ChatEvent): LabChatSna
       next.active_turn = event.type === 'turn.accepted' ? event.turn_id : null
       next.partial_reply = ''
       next.question = null
+      if (event.type !== 'turn.accepted' && event.turn_id && snapshot.tool_calls?.[event.turn_id]) {
+        next.tool_calls = {...snapshot.tool_calls, [event.turn_id]: closeChatToolCalls(snapshot.tool_calls[event.turn_id])}
+      }
     }
     if (event.payload.message) next.messages = mergeMessages(snapshot.messages, [event.payload.message])
-  } else if (event.category === 'tool' && event.payload.message) {
-    next.messages = mergeMessages(snapshot.messages, [event.payload.message])
+  } else if (event.category === 'tool' && event.turn_id) {
+    next.tool_calls = {...snapshot.tool_calls, [event.turn_id]: updateChatToolCalls(snapshot.tool_calls?.[event.turn_id], event.payload)}
+    if (event.payload.message) next.messages = mergeMessages(snapshot.messages, [event.payload.message])
+  } else if (event.category === 'scene' && event.type === 'message.recorded' && 'message' in event.detail && 'role' in event.detail.message) {
+    next.messages = mergeMessages(snapshot.messages, [event.detail.message])
   } else if (event.category === 'task') {
     const {messages, ...receipt} = event.payload
     next.messages = mergeMessages(snapshot.messages, messages ?? []).map(message =>
@@ -235,9 +244,6 @@ export function LabChatMode({ sessionId, ensureSession, render }: Props) {
       return <div className="experiment-media-task">
         <p role="status">{uiText(title)}</p>
         {row.content && <p className="experiment-result-error">{errorText(row.content)}</p>}
-        <details className="experiment-media-details"><summary>{uiText('生成详情')}</summary>
-          <p>{[tool, row.payload.tool_call_id].filter(Boolean).join(' · ')}</p>
-        </details>
       </div>
     }
     if (row.status !== 'failed') return row.content || ''
@@ -289,35 +295,60 @@ export function LabChatMode({ sessionId, ensureSession, render }: Props) {
     }
     return elapsedBetween(timing.accepted_at_ms, finished)
   }
+  const activeCalls = snapshot?.active_turn ? snapshot.tool_calls?.[snapshot.active_turn] ?? [] : []
+  const toolActivity = useWorkbenchChatToolActivity(activeCalls)
+  const toolDisclosure = useWorkbenchChatToolDisclosure(sessionId)
+  const callsForReply = (row: ExperimentMessageRead): ChatToolCall[] => {
+    const turnId = row.payload?.turn_id
+    return row.role === 'assistant' && !row.payload?.tool_error && turnId !== snapshot?.active_turn
+      ? snapshot?.tool_calls?.[turnId] ?? [] : []
+  }
   const partialReply = snapshot?.partial_reply ? <ExperimentMessageBubble identity={uiText('模型')} tone="assistant">
     {snapshot.partial_reply}
   </ExperimentMessageBubble> : null
   const firstActiveMedia = partialReply && snapshot?.active_turn
     ? mediaByTurn.get(snapshot.active_turn)?.find(task => ['queued', 'running'].includes(task.media_receipt?.status ?? ''))
     : undefined
-  const hasMessages = messages.length > 0 || Boolean(snapshot?.active_turn || question || snapshot?.partial_reply)
+  const waitingForReply = !partialReply && !question && (sending || snapshot?.active_turn) &&
+    (activeCalls.length > 0 ||
+      !mediaByTurn.get(snapshot?.active_turn ?? '')?.some(task => ['queued', 'running'].includes(task.media_receipt?.status ?? '')))
+  const hasMessages = messages.length > 0 || Boolean(waitingForReply || snapshot?.active_turn || question || snapshot?.partial_reply)
   const feedback = error || upload.uploadError?.message || (lifecycle.error ? failureText(lifecycle.error) : undefined)
   return render({
     hasMessages,
     history: <ExperimentHistory messageCount={messages.length || Number(hasMessages)} emptyDescription={uiText('暂无会话消息')}>
-      {messages.map(row => <Fragment key={row.id}>
-        {firstActiveMedia?.id === row.id && partialReply}
-        <ExperimentMessageBubble
-          identity={uiText(row.role === 'user' ? '你' : row.role === 'task'
-            ? mediaKind(row) === 'video' ? '视频生成' : '图片生成' : '模型')}
-          status={<ExperimentElapsed milliseconds={turnElapsed(row)} />}
-          tone={row.role === 'user' ? 'user' : 'assistant'} result={row.role === 'task'}
-          media={row.role === 'task' ? {kind: mediaKind(row), receipt: row.media_receipt ?? undefined, hideElapsed: true} : undefined}>
-          {renderMessage(row, firstActiveMedia?.id === row.id)}
-        </ExperimentMessageBubble>
-      </Fragment>)}
+      {messages.map(row => {
+        const calls = callsForReply(row)
+        return <Fragment key={row.id}>
+          {firstActiveMedia?.id === row.id && partialReply}
+          <ExperimentMessageBubble
+            identity={uiText(row.role === 'user' ? '你' : row.role === 'task'
+              ? mediaKind(row) === 'video' ? '视频生成' : '图片生成' : '模型')}
+            footer={row.role === 'assistant' && !row.payload?.tool_error
+              ? <WorkbenchChatReplyFooter text={row.content}
+                details={calls.length > 0 ? <WorkbenchChatToolCalls calls={calls} /> : undefined}
+                {...toolDisclosure(row.payload?.turn_id)} /> : undefined}
+            status={<ExperimentElapsed milliseconds={turnElapsed(row)} />}
+            tone={row.role === 'user' ? 'user' : 'assistant'} result={row.role === 'task'}
+            media={row.role === 'task' ? {kind: mediaKind(row), receipt: row.media_receipt ?? undefined, hideElapsed: true} : undefined}>
+            {renderMessage(row, firstActiveMedia?.id === row.id)}
+          </ExperimentMessageBubble>
+        </Fragment>
+      })}
       {!firstActiveMedia && partialReply}
+      {!question && (toolActivity.running || waitingForReply) && <WorkbenchChatStatus
+        title={toolActivity.title} {...toolDisclosure(snapshot?.active_turn ?? undefined)}>
+        {activeCalls.length > 0 && <WorkbenchChatToolCalls calls={activeCalls} />}
+      </WorkbenchChatStatus>}
       {question && <ExperimentMessageBubble identity={uiText('模型')} tone="assistant">
-        <section aria-label={uiText('选择要修订的产物')}>
-          <p>{uiText('选择要修订的产物')}</p>
-          {question.options.map(option => <Button key={option.file_id} disabled={sending}
-            onClick={() => void answer(option.file_id)}>#{option.sequence}.{option.ordinal + 1} {option.name} {option.prompt}</Button>)}
-        </section>
+        <WorkbenchChatDecision title={uiText('选择要修订的产物')}>
+          <div className="wb-chat-decision-choices">
+            {question.options.map(option => <WorkbenchChatChoice key={option.file_id} disabled={sending}
+              description={option.prompt} onChoose={() => void answer(option.file_id)}>
+              #{option.sequence}.{option.ordinal + 1} {option.name}
+            </WorkbenchChatChoice>)}
+          </div>
+        </WorkbenchChatDecision>
       </ExperimentMessageBubble>}
     </ExperimentHistory>,
     composer: <ExperimentComposer inline options={modelSelect('text',

@@ -1,24 +1,73 @@
 """Store LangGraph checkpoints for the one leased request on each canvas."""
 
 import asyncio
-from datetime import UTC, datetime
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
+import logging
 from zlib import compress, decompress
 
 from fastapi import HTTPException
 from langchain_core.messages import BaseMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
-from sqlalchemy import update
+from sqlalchemy import select, update
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from app.models.canvas_assistant import CanvasAssistantSession
+from app.models.canvas_assistant import CanvasAssistantEvent, CanvasAssistantSession, CanvasAssistantTurn
 from app.schemas.canvas_assistant import CanvasAssistantExchange, CanvasAssistantProgress
-from app.services.generation_canvas.assistant_events import publish_events
+from app.schemas.interaction import ChatToolCall
+from app.services.chat.tool_calls import TOOL_EVENTS, advance_tool_call
+from app.services.generation_canvas.assistant_events import append_custom_event, publish_events, publish_skill_event, publish_tool_event, tool_call_read
 
 CHECKPOINT_LIMIT = 8 * 1024 * 1024
 CHECKPOINT_DATA_LIMIT = 32 * 1024 * 1024
 MEDIA_KEY = '__jellyfish_canvas_checkpoint_media__'
+
+
+logger = logging.getLogger(__name__)
+
+
+def assistant_lease_now():
+    """Return the process UTC clock used by assistant lease comparisons."""
+    return datetime.now(UTC).replace(tzinfo=None)
+
+
+LEASE_HEARTBEAT_SECONDS = 15
+
+
+@asynccontextmanager
+async def assistant_lease_heartbeat(db, canvas_id, owner, lease_seconds):
+    """Keep a live turn owned even while no model tokens or tool events arrive."""
+    sessions = async_sessionmaker(bind=db.bind, expire_on_commit=False)
+    execution = asyncio.current_task()
+
+    async def renew():
+        while True:
+            await asyncio.sleep(LEASE_HEARTBEAT_SECONDS)
+            now = assistant_lease_now()
+            try:
+                async with sessions.begin() as session:
+                    result = await session.execute(update(CanvasAssistantSession).where(
+                        CanvasAssistantSession.canvas_id == canvas_id,
+                        CanvasAssistantSession.pending_token == owner,
+                        CanvasAssistantSession.pending_until > now,
+                    ).values(pending_until=now + timedelta(seconds=lease_seconds)))
+            except DBAPIError:
+                logger.warning('Canvas assistant lease renewal failed, will retry')
+                continue
+            if not result.rowcount:
+                if execution:
+                    execution.cancel()
+                return
+
+    task = asyncio.create_task(renew())
+    try:
+        yield
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
 
 
 class CheckpointMediaUnavailable(ValueError):
@@ -97,11 +146,12 @@ class CanvasGraphSnapshot(InMemorySaver):
 class CanvasCheckpointer(CanvasGraphSnapshot):
     """Flush the pinned LangGraph saver state before releasing each step."""
 
-    def __init__(self, db, canvas_id, request_id, token, snapshot, content):
+    def __init__(self, db, canvas_id, request_id, token, snapshot, content, *, execution_budget=None):
         super().__init__(request_id, snapshot, content)
         self._sessions = async_sessionmaker(bind=db.bind, expire_on_commit=False)
         self._canvas_id, self._token = canvas_id, token
         self._lock = asyncio.Lock()
+        self._execution_budget = execution_budget
 
     @staticmethod
     async def _commit(db):
@@ -126,7 +176,42 @@ class CanvasCheckpointer(CanvasGraphSnapshot):
 
     async def report_tool(self, **call):
         """Commit a public tool identity before the next model step."""
-        await self.report_progress(tool_call=call)
+        async with self._lock, self._sessions() as db:
+            session = await db.get(CanvasAssistantSession, self._canvas_id, with_for_update=True, populate_existing=True)
+            if session is None:
+                return
+            turn_id = self.config['configurable']['thread_id']
+            live = session.pending_token == self._token
+            if not live:
+                ended = await db.get(CanvasAssistantTurn, (self._canvas_id, turn_id), populate_existing=True)
+                if ended is None or not ended.stopped:
+                    return
+            event = await db.scalar(select(CanvasAssistantEvent).where(
+                CanvasAssistantEvent.canvas_id == self._canvas_id, CanvasAssistantEvent.source_id == turn_id,
+                CanvasAssistantEvent.kind.in_(TOOL_EVENTS), CanvasAssistantEvent.payload['id'].as_string() == call['id'],
+            ).order_by(CanvasAssistantEvent.cursor.desc()).limit(1))
+            if transition := advance_tool_call(tool_call_read(event) if event else None,
+                                               ChatToolCall.model_validate(call), live=live):
+                publish_tool_event(db, session, turn_id, transition)
+                await self._commit(db)
+
+    async def report_skill_load(self, load):
+        """Commit a skill load while this execution owns the canvas turn lease."""
+        async with self._lock, self._sessions() as db:
+            session = await db.get(CanvasAssistantSession, self._canvas_id, with_for_update=True, populate_existing=True)
+            if session is None or session.pending_token != self._token:
+                raise HTTPException(409, 'Canvas assistant reply lease expired')
+            publish_skill_event(db, session, session.pending_request['command']['request_id'], load)
+            await self._commit(db)
+
+    async def report_custom_event(self, kind, payload):
+        """Append a declared fact while this execution owns the turn lease."""
+        async with self._lock, self._sessions() as db:
+            session = await db.get(CanvasAssistantSession, self._canvas_id, with_for_update=True, populate_existing=True)
+            if session is None or session.pending_token != self._token:
+                raise HTTPException(409, 'Canvas assistant reply lease expired')
+            await append_custom_event(db, session, session.pending_request['command']['request_id'], kind, payload)
+            await self._commit(db)
 
     async def report_progress(self, **changes):
         """Commit observed facts only while this execution owns the turn lease."""
@@ -143,10 +228,10 @@ class CanvasCheckpointer(CanvasGraphSnapshot):
             if completed := changes.pop('finished_task', None):
                 active_tasks.pop(completed['id'], None)
                 changes['subtasks'] = [*previous.get('subtasks', []), completed]
-            if observed := changes.pop('observed', None):
-                changes['observed_card_ids'] = list(dict.fromkeys([*previous.get('observed_card_ids', []), *observed]))
             if (phase := changes.get('phase')) and phase != previous.get('phase'):
                 changes['phase_started_at'] = {**previous.get('phase_started_at', {}), phase: datetime.now(UTC)}
+            if self._execution_budget:
+                changes['execution_budget'] = self._execution_budget.view()
             progress = CanvasAssistantProgress.model_validate({
                 **previous, **changes, 'active_tasks': active_tasks, 'streaming': True,
                 'request_id': pending['command']['request_id'], 'model_id': pending['model_id'],
@@ -154,11 +239,7 @@ class CanvasCheckpointer(CanvasGraphSnapshot):
             value = progress.model_dump(mode='json')
             if previous != value:
                 session.pending_request = {**pending, 'progress': value}
-                event = 'turn.progress'
-                if 'tool_call' in changes:
-                    event = f"tool.{changes['tool_call']['state']}"
-                elif 'reply' in changes:
-                    event = 'message.updated'
+                event = 'message.updated' if 'reply' in changes else 'turn.progress'
                 publish_events(db, session, CanvasAssistantExchange(
                     request_id=progress.request_id, text=pending['command']['text'], sequence=session.sequence + 1,
                     model_id=progress.model_id, reply='', progress=progress,

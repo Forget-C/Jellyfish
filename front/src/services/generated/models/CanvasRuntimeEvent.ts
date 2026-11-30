@@ -8,7 +8,7 @@
 export type CanvasRuntimeEvent = {
     version?: number;
     cursor: number;
-    type: 'snapshot' | 'node.updated' | 'text.delta' | 'node.finished' | 'run.finished';
+    type: 'snapshot' | 'node.updated' | 'text.delta' | 'node.finished' | 'run.finished' | 'processor.updated';
     canvas_id: string;
     run_id?: (string | null);
     node_id?: (string | null);

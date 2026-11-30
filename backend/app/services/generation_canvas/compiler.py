@@ -88,7 +88,12 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
         elif source is None:
             issue('SOURCE_NOT_CONNECTED', '引用来源未连接，请手动连接或替换', ref.id, path)
         elif not source.available:
-            issue('OUTPUT_MISSING', '引用的来源位置暂无实际输出', ref.id, path)
+            message = '引用的来源位置暂无实际输出'
+            if source.frame_selection:
+                message = '等待选帧' if source.processing_status == 'awaiting_selection' else source.processing_error or '等待源视频'
+            issue('OUTPUT_MISSING', message, ref.id, path)
+            if source.processing_status:
+                result.diagnostics[-1].target['source_card_id'] = ref.source.card_id
     from app.services.generation_canvas.design_references import FLAT_DESIGN_TYPES, REFERENCE_DESIGN_TYPES
     generated = getattr(card, 'generated_prompt', None)
     placements = {row.card_id: row.placement for row in generated.designs} if generated else {}

@@ -44,7 +44,7 @@ def extract_frame(content: bytes, at_ms: int, *, thumbnail: bool = False) -> byt
     return result.stdout
 
 
-def extract_boundary_frame(content: bytes, source_in_ms: int, source_out_ms: int, edge: str) -> tuple[bytes, int]:
+def extract_boundary_frame(content: bytes, source_in_ms: int, source_out_ms: int | None, edge: str) -> tuple[bytes, int]:
     """按实际解码帧时间选择区间内第一/最后一帧，避免落幅越界或视频末尾取不到帧。"""
     import tempfile
 
@@ -58,7 +58,7 @@ def extract_boundary_frame(content: bytes, source_in_ms: int, source_out_ms: int
             frames = [(index, int(Decimal(row['best_effort_timestamp_time']) * 1000))
                       for index, row in enumerate(json.loads(probe.stdout).get('frames', []))
                       if 'best_effort_timestamp_time' in row]
-            valid = [(index, at_ms) for index, at_ms in frames if source_in_ms <= at_ms < source_out_ms]
+            valid = [(index, at_ms) for index, at_ms in frames if source_in_ms <= at_ms and (source_out_ms is None or at_ms < source_out_ms)]
             if not valid:
                 raise ValueError('实际采用区间内没有可提取的视频帧，请调整采用区间')
             index, at_ms = valid[0] if edge == 'start' else valid[-1]

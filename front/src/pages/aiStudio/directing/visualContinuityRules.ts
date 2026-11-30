@@ -1,11 +1,11 @@
 import { uiText } from '../../../uiText'
-import type { CanvasCatalog, CanvasContinuitySuspension, CanvasDocument, CanvasModelCapability, CanvasRunRead, ImageContentCard, PromptInstruction, PromptReference, VideoModelCard } from '../../../services/generated'
+import type { CanvasVideoFrameRequest, CanvasCatalog, CanvasContinuitySuspension, CanvasDocument, CanvasModelCapability, CanvasRunRead, ImageContentCard, PromptInstruction, PromptReference, VideoModelCard } from '../../../services/generated'
 import type { GenerationCard } from '../generationCanvas/graphRules'
 import { createGraphRules } from '../generationCanvas/graphRules'
 import { bindingReferences } from '../generationCanvas/inputBindings'
 import { createCanvasOperations } from '../generationCanvas/canvasOperations'
 import type { CanvasSourceItem } from '../generationCanvas/CanvasSourcePopover'
-import type { VideoFrameSource } from '../generationCanvas/SaveVideoFrameDialog'
+type VideoFrameSource = Omit<CanvasVideoFrameRequest, 'request_id' | 'at_ms'>
 
 export const continuityPorts = {
   first_frame: '首帧', last_frame: '尾帧', key_frame: '关键帧', subject_image: '主体参考图',

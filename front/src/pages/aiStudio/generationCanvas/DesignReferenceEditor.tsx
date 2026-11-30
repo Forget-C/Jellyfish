@@ -87,7 +87,7 @@ export function DesignReferenceEditor({ card, document, savedRevision, modelOutp
     const example = 'examples' in card && card.examples?.some(value => entry.outputs.some(output => sourceKey(output.source) === sourceKey(value.source)))
     const target = composition?.frame_target?.card_id === source?.id
     const inUse = !!example || !!target || entry.outputs.some(output => used.has(sourceKey(output.source)))
-    const empty = source && !inUse && entry.outputs.every(output => output.available === false)
+    const empty = source && !inUse && entry.outputs.every(output => output.available === false && !output.processing_status)
     const issue = empty ? source.type?.startsWith('model.') ? uiText("尚无生成结果") : uiText("暂无可用内容") : [...new Set(entry.outputs.flatMap(output => associationIssues(output).map(issue => issue.message)))].join('；') || undefined
     const designTitle = entry.kind === 'design' && source?.type ? uiText(cardDefinitions[source.type]?.title || '') : ''
     return { ...entry, label: source && 'name' in source && source.name || designTitle || labelFor(entry.outputs[0]),

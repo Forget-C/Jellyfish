@@ -102,7 +102,8 @@ async def validate_design_examples(db, document, published, project_id, previous
         candidates = context.resolve_outputs(card.id, model_outputs=published, allow_reference_drafts=True)
         old_examples = next((row.get('examples', []) for row in previous.get('cards', []) if row['id'] == card.id), [])
         ids = set()
-        for example, media_reference in zip(card.examples, media_references[card.id]):
+        fixed_files = iter(media_references[card.id])
+        for example in card.examples:
             target = {'card_id': card.id, 'path': ['examples', example.id]}
             if example.field_id and not isinstance(getattr(card, example.field_id, getattr(getattr(card, 'fields', None), example.field_id, None)), DesignField):
                 raise diagnostic('INVALID_EXAMPLE_FIELD', '请选择本卡声明的设计字段', {**target, 'field': 'field_id'})
@@ -111,8 +112,14 @@ async def validate_design_examples(db, document, published, project_id, previous
             accepted_ports = (port, example.source.port_id) if card.type in FLAT_DESIGN_TYPES else (port,)
             connected = any(edge.target_card == card.id and edge.target_port in accepted_ports and edge.source_card == example.source.card_id and edge.source_port == example.source.port_id and edge.includes_position(example.source.position) for edge in document.edges)
             item = next((item for item in candidates if identity_key(item.source) == identity_key(example.source)), None)
-            fixed = any(old['id'] == example.id and old['file_id'] == example.file_id and old['source'] == example.source.model_dump() for old in old_examples)
-            if example.id in ids or not connected or example.source.canvas_id != document.id or not port or (not fixed and (not item or not item.available or item.file_id != example.file_id)):
+            if example.id in ids or not connected or example.source.canvas_id != document.id or not port:
                 raise diagnostic('INVALID_DESIGN_EXAMPLE', '请选择直接候选中的具体图片、视频或音频示例', target)
             ids.add(example.id)
-            await validate_media_file(db, project_id, media_reference)
+            if context.cards[example.source.card_id].type == 'processor.audio_track':
+                if example.file_id or not item or item.source.position != 0:
+                    raise diagnostic('INVALID_DESIGN_EXAMPLE', '请选择处理卡的音轨输出位置', target)
+                continue
+            fixed = any(old['id'] == example.id and old.get('file_id') == example.file_id and old['source'] == example.source.model_dump() for old in old_examples)
+            if not example.file_id or (not fixed and (not item or not item.available or item.file_id != example.file_id)):
+                raise diagnostic('INVALID_DESIGN_EXAMPLE', '请选择直接候选中的具体图片、视频或音频示例', target)
+            await validate_media_file(db, project_id, next(fixed_files))

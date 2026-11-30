@@ -2,7 +2,7 @@
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, computed_field, model_validator
 
 from app.schemas.canvas_assistant_generation import CanvasAssistantGenerationRead
 from app.schemas.canvas_assistant_structure import (
@@ -49,6 +49,9 @@ class CanvasAssistantApprovalAudit(BaseModel):
     action: Literal['approve', 'reject']
     outcome: Literal['approved', 'applied', 'rejected', 'partial', 'conflict', 'failed', 'blocked', 'manual_required']
     conflicts: list['CanvasAssistantEditConflict'] | None = Field(default=None, exclude_if=lambda value: value is None)
+    kept_current: bool = Field(default=False, exclude_if=lambda value: not value)
+    already_satisfied: bool = Field(default=False, exclude_if=lambda value: not value)
+    abandoned: bool = Field(default=False, exclude_if=lambda value: not value)
     review: CanvasAssistantIndependentReview | None = Field(default=None, exclude_if=lambda value: value is None)
     group_ids: list[str] | None = None
     decision_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -61,6 +64,21 @@ class CanvasAssistantEditGroup(BaseModel):
     title: str
     edits: list[CanvasAssistantChange]
     state: ProposalState = 'pending'
+    reviewed_cards: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
+
+    @computed_field
+    @property
+    def review_cards(self) -> list[str]:
+        """Card identities the user must review before the group can be approved."""
+        cards = []
+        for edit in self.edits:
+            if isinstance(edit.target, ConnectCards):
+                continue
+            cards.append(edit.card_id)
+            added = getattr(edit.target, 'reference_card_id', None) or getattr(edit.target, 'copy_card_id', None)
+            if added:
+                cards.append(added)
+        return list(dict.fromkeys(cards or [edit.card_id for edit in self.edits]))
 
 
 class CanvasAssistantProposal(CanvasAssistantChange):
@@ -70,16 +88,66 @@ class CanvasAssistantProposal(CanvasAssistantChange):
     groups: list[CanvasAssistantEditGroup] | None = None
 
 
+class CanvasAssistantConfirmationChoice(BaseModel):
+    """One explicitly selected action for an independent approval group."""
+
+    model_config = ConfigDict(extra='forbid')
+    group_id: str = Field(min_length=1, max_length=64)
+    action: Literal['approve', 'reject', 'revise']
+    card_id: str | None = Field(None, min_length=1, max_length=200)
+    feedback: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=16000)] | None = None
+
+
+class CanvasAssistantVersionConfirmationChoice(CanvasAssistantConfirmationChoice):
+    """One choice on the actual proposal version presented within a shared preview."""
+
+    source_id: str = Field(min_length=1, max_length=64)
+
+
+class CanvasAssistantConfirmationIssue(BaseModel):
+    """An independent group the confirmation batch could not handle."""
+
+    group_id: str
+    title: str
+    reason: str
+    source_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    decision_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+class CanvasAssistantConflictConfirmationChoice(BaseModel):
+    """One decision about a specific execution conflict."""
+
+    model_config = ConfigDict(extra='forbid')
+    source_id: str = Field(min_length=1, max_length=64)
+    group_id: str = Field(min_length=1, max_length=64)
+    decision_id: str = Field(min_length=1, max_length=64)
+    action: Literal['keep_current', 'repreview', 'revise', 'abandon']
+    card_id: str | None = Field(None, min_length=1, max_length=200)
+    feedback: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=16000)] | None = None
+    pending_version_ids: list[Annotated[str, StringConstraints(min_length=1, max_length=64)]] | None = Field(
+        None, exclude_if=lambda value: value is None,
+    )
+
+
 class CanvasAssistantProposalDecision(BaseModel):
     """Decide on a stored proposal at the editor's current saved revision."""
 
     model_config = ConfigDict(extra='forbid')
-    action: Literal['approve', 'reject']
+    action: Literal['approve', 'reject', 'keep_current', 'resolve_conflicts', 'repreview_conflicts', 'approve_conflict_versions']
     expected_revision: int = Field(ge=0)
     decision_id: Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=r'^[A-Za-z0-9_-]+$')] | None = None
     group_ids: list[str] | None = Field(None, min_length=1, max_length=8)
     approval_mode: Literal['manual', 'automatic'] = 'manual'
     approve_layout: bool = False
+    review_card_id: str | None = Field(None, min_length=1, max_length=200)
+    confirmation_text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=16000)] | None = None
+    confirmation_choices: list[CanvasAssistantConfirmationChoice] | None = Field(None, min_length=1, max_length=8, exclude_if=lambda value: value is None)
+    confirmation_version_choices: list[CanvasAssistantVersionConfirmationChoice] | None = Field(
+        None, min_length=1, exclude_if=lambda value: value is None,
+    )
+    conflict_choices: list[CanvasAssistantConflictConfirmationChoice] | None = Field(
+        None, min_length=1, exclude_if=lambda value: value is None,
+    )
 
 
 class CanvasAssistantEditConflict(BaseModel):
@@ -89,6 +157,8 @@ class CanvasAssistantEditConflict(BaseModel):
     card_id: str
     target: CanvasAssistantEditTarget
     current: str | None
+    original: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    suggested: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class CanvasAssistantProposalResult(BaseModel):
@@ -99,6 +169,8 @@ class CanvasAssistantProposalResult(BaseModel):
     canvas: CanvasRead | None = None
     conflicts: list[CanvasAssistantEditConflict] = Field(default_factory=list)
     generation: CanvasAssistantGenerationRead | None = None
+    confirmation_applied_groups: list[str] | None = Field(default=None, exclude_if=lambda value: value is None)
+    confirmation_in_progress: bool = Field(default=False, exclude_if=lambda value: not value)
     automatic_review: CanvasAssistantIndependentReview | None = None
     graph_resumed: bool = False
     replayed: bool = Field(default=False, exclude=True)
@@ -143,7 +215,7 @@ class ProposedBatchCard(AddCanvasCardTarget):
         """Accept the model's edit-style envelope while retaining strict card validation."""
         if isinstance(value, dict) and value.keys() == {'kind', 'change'}:
             fields = value['change']
-            if isinstance(fields, dict) and fields.keys() == {'reference', 'card'}:
+            if isinstance(fields, dict) and {'reference', 'card'} <= fields.keys() <= {'reference', 'card', 'display_title', 'copy_of'}:
                 return {'kind': value['kind'], **fields}
         return value
 

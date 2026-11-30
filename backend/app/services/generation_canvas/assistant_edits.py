@@ -1,6 +1,7 @@
 """Translate scoped model operations into reviewable edit candidates."""
 
 from copy import copy
+import json
 import re
 from uuid import uuid4
 
@@ -24,11 +25,11 @@ from app.schemas.canvas_edit_intents import (
     MovementFieldEdit, ReleaseBindingEdit, VideoDurationEdit, VideoPromptSegmentEdit,
 )
 from app.schemas.generation_canvas import (
-    CanvasDocument, GenerationCanvasEdge, ModelCard, NamedImageReferenceCard, PromptReference, PromptText,
+    CanvasDocument, GenerationCanvasEdge, ModelCard, PromptReference, PromptText,
     TextContentCard, VideoModelCard,
 )
-from app.services.generation_canvas.catalog import CARD_TITLES, design_fields
-from app.services.generation_canvas.editable_fields import EDITABLE_CONTENT_TYPES, apply_text, editable_text, normalize_text
+from app.services.generation_canvas.catalog import CARD_TITLES
+from app.services.generation_canvas.editable_fields import apply_text, editable_text, normalize_text
 from app.services.generation_canvas.allowed_cards import FREE_CARD_TYPES
 from app.services.generation_canvas.assistant_removals import apply_removal, removal_impact
 from app.services.generation_canvas.assistant_structure import (
@@ -41,9 +42,6 @@ from app.services.generation_canvas.graph import validate_graph
 
 
 SHOT_GROUP_CODE = re.compile(r'(?<![\w-])S\d{2,}(?![\w-])', re.ASCII | re.IGNORECASE)
-SHOT_BODY_CODE = re.compile(r'^\s*(?:镜头\s*)?S\d{2,}(?![\w-])', re.ASCII | re.IGNORECASE)
-SHOT_DURATION_CLAUSE = re.compile(r'\d+(?:\.\d+)?\s*(?:秒|s|seconds?)', re.IGNORECASE)
-SHOT_TOTAL_DURATION = re.compile(r'总时长\s*[：:]?\s*' + SHOT_DURATION_CLAUSE.pattern, re.IGNORECASE)
 
 
 class ExistingCardChoice(ToolException):
@@ -52,6 +50,14 @@ class ExistingCardChoice(ToolException):
     def __init__(self, card_ids):
         self.card_ids = card_ids
         super().__init__('请选择沿用的卡片，或明确要求另建副本：' + '、'.join(card_ids))
+
+
+class _PreviewFieldIssue(ToolException):
+    """Locate a field validation result in its original model operation."""
+
+    def __init__(self, field: str, message: str):
+        super().__init__(message)
+        self.field = field
 
 
 class CanvasAssistantEditDraft:
@@ -68,7 +74,7 @@ class CanvasAssistantEditDraft:
         self.user_request = ''
         self.writing_shot_plan = False
         self.visible_edges = {edge.id for edge in self.visible_document.edges}
-        self.unavailable_origins: dict[tuple[str | None, str], bool] = {}
+        self.unavailable_origins: dict[tuple[str | None, str, str | None], bool] = {}
         self.visible_ids = {card.id for card in self.visible_document.cards}
         self.video_inputs = ({}, {})
         self.applied_cards: dict[str, CanvasAssistantChange] = {}
@@ -86,7 +92,7 @@ class CanvasAssistantEditDraft:
         for edit in applied:
             if edit.card_id not in self.saved_cards:
                 if isinstance(edit.target, AddCanvasCardTarget):
-                    key = edit.origin_reference, edit.target.card.model_dump_json()
+                    key = edit.origin_reference, edit.target.card.model_dump_json(), edit.target.display_title
                     self.unavailable_origins[key] = edit.card_id in self.visible_ids
                 continue
             if isinstance(edit.target, AddCanvasCardTarget):
@@ -96,9 +102,10 @@ class CanvasAssistantEditDraft:
                 summary.append((edit.target.source_card, edit.target.target_card, '曾连接'))
         return summary
 
-    def existing_creation(self, card, reference=None):
+    def existing_creation(self, card, reference=None, display_title=None):
         """Resolve durable origin plus creation payload; ambiguous identities need a user decision."""
-        matches = [edit for edit in self.applied_cards.values() if edit.target.card == card]
+        matches = [edit for edit in self.applied_cards.values()
+                   if edit.target.card == card and edit.target.display_title == display_title]
         exact = [edit for edit in matches if reference and edit.origin_reference == reference]
         if len(exact) == 1 and not any(line.startswith('使用已有卡 ') for line in self.user_request.splitlines()):
             return exact[0].card_id
@@ -110,7 +117,7 @@ class CanvasAssistantEditDraft:
             if len(selected) == 1:
                 return selected[0]
             raise ExistingCardChoice([edit.card_id for edit in related])
-        unavailable = self.unavailable_origins.get((reference, card.model_dump_json()))
+        unavailable = self.unavailable_origins.get((reference, card.model_dump_json(), display_title))
         if unavailable:
             raise ToolException('原卡在当前选区之外，请引用原卡或切换到整张画布后继续。')
         if unavailable is False and not re.search(r'重新创建|重建|重新新建', self.user_request):
@@ -143,31 +150,58 @@ class CanvasAssistantEditDraft:
     @property
     def available(self) -> bool:
         """Only an existing editable card can get a proposal tool."""
-        return any((isinstance(card, (ModelCard, NamedImageReferenceCard, *EDITABLE_CONTENT_TYPES)) or design_fields(type(card)))
-                   and self.cards[card.id]['type'] == card.type
+        return any(self.cards[card.id]['type'] == card.type
                    for card in self.saved_cards.values())
 
-    def _preview(self, card_id: str, target: CanvasAssistantEditTarget, text: str) -> CanvasAssistantChange:
+    def _preview(self, card_id: str, target: CanvasAssistantEditTarget, text: str) -> CanvasAssistantChange | None:
         saved = self.saved_cards.get(card_id)
         if saved is None or self.cards[card_id]['type'] != saved.type:
             raise ToolException('Choose an existing card in the locked scope')
         card = type(saved).model_validate(self.cards[card_id])
-        field = editable_text(card, target)
+        field = editable_text(card, target, self.visible_document)
+        if field is None:
+            raise _PreviewFieldIssue('change.target', '请选择支持该编辑的现有字段。')
         try:
-            text = normalize_text(target, text)
+            normalized = normalize_text(target, text)
         except CanvasDomainError as error:
-            raise ToolException(error.detail['message']) from error
-        if field is None or field.text == text:
-            raise ToolException('Choose an existing plain-text field and provide different text')
+            message = error.detail['message']
+            if isinstance(target, VideoDurationEdit):
+                message = self._duration_feedback(card, text, message)
+            raise _PreviewFieldIssue('change.text', message) from error
+        if field.text == normalized:
+            return None
+        if isinstance(target, VideoDurationEdit) and not self._supports_duration(card, int(normalized)):
+            raise _PreviewFieldIssue('change.text', self._duration_feedback(card, text, '时长超出模型允许范围。'))
         return CanvasAssistantChange(
-            card_id=card_id, card_name=CARD_TITLES[card.type], target=target, before=field.text, after=text,
+            card_id=card_id, card_name=self.visible_document.display_titles.get(f'card:{card_id}') or CARD_TITLES[card.type],
+            target=target, before=field.text, after=normalized,
         )
 
-    def preview_batch(self, groups: list) -> CanvasAssistantProposal | None:
+    def _supports_duration(self, card: VideoModelCard, seconds: int) -> bool:
+        capability = self.video_inputs[1].get(card.model_id)
+        if capability is None:
+            return True
+        return ((capability.min_seconds is None or seconds >= capability.min_seconds)
+                and (capability.max_seconds is None or seconds <= capability.max_seconds))
+
+    def _duration_feedback(self, card: VideoModelCard, text: str, message: str) -> str:
+        value = json.dumps(text if len(text) <= 48 else text[:48] + '…', ensure_ascii=False)
+        capability = self.video_inputs[1].get(card.model_id)
+        constraints = []
+        if capability:
+            if capability.min_seconds is not None:
+                constraints.append(f'至少 {capability.min_seconds} 秒')
+            if capability.max_seconds is not None:
+                constraints.append(f'至多 {capability.max_seconds} 秒')
+        allowed = f" 当前模型允许{'、'.join(constraints)}。" if constraints else ''
+        return f'{message} 收到 {value}。{allowed}'
+
+    def preview_batch(self, groups: list, *, blocked: list[CanvasAssistantProposalIssue] | None = None) -> CanvasAssistantProposal | None:
         """Preview independent groups atomically and report failures against original positions."""
         if self.proposal:
             raise ToolException('A preview has already been prepared for this turn')
-        self.proposal_issues = []
+        self.proposal_issues = list(blocked or ())
+        blocked_groups = {issue.group for issue in self.proposal_issues}
         if not 1 <= len(groups) <= 8:
             self.proposal_issues.append(CanvasAssistantProposalIssue(message='提案须包含 1 至 8 个审批组。'))
             return None
@@ -189,15 +223,22 @@ class CanvasAssistantEditDraft:
                     known_operations.setdefault(index, []).append((position, operation))
                 except ValidationError:
                     pass
+            if index in blocked_groups:
+                continue
             try:
                 parsed[index] = ProposedCanvasBatchGroup.model_validate(group_data)
             except ValidationError as error:
-                for issue in error.errors(include_input=False, include_context=False)[:8]:
+                for issue in error.errors(include_context=False)[:8]:
                     path = issue['loc']
                     operation = path[1] + 1 if len(path) > 1 and path[0] == 'changes' and isinstance(path[1], int) else None
                     field = '.'.join(str(part) for part in (path[2:] if operation else path))
+                    message = issue['msg'][:480]
+                    value = issue.get('input')
+                    if issue['type'] != 'missing' and isinstance(value, (int, float, str)):
+                        value = value[:48] + '…' if isinstance(value, str) and len(value) > 48 else value
+                        message += f' 收到 {json.dumps(value, ensure_ascii=False)}。'
                     self.proposal_issues.append(CanvasAssistantProposalIssue(
-                        group=index, operation=operation, field=field, message=issue['msg'],
+                        group=index, operation=operation, field=field, message=message,
                     ))
         for index, operations in known_operations.items():
             for position, op in operations:
@@ -258,7 +299,10 @@ class CanvasAssistantEditDraft:
                 if any(isinstance(edit.target, (ConnectCardsTarget, VideoInputTarget)) for edit in edits):
                     validate_graph(local.visible_document, self.visible_document)
             except ToolException as error:
-                self.proposal_issues.append(self._batch_issue(member, position, operation, str(error), getattr(error, 'card_ids', None)))
+                self.proposal_issues.append(self._batch_issue(
+                    member, position, operation, str(error), getattr(error, 'card_ids', None),
+                    field=error.field if isinstance(error, _PreviewFieldIssue) else None,
+                ))
             except CanvasDomainError as error:
                 self.proposal_issues.append(CanvasAssistantProposalIssue(group=first, message=error.detail['message']))
             else:
@@ -280,19 +324,16 @@ class CanvasAssistantEditDraft:
         return self.proposal
 
     def _review_shot_group(self, title, edits):
-        """Check the resulting cards for a numbered shot before offering its approval."""
+        """Check executable references and model parameters for a shot group."""
         code = SHOT_GROUP_CODE.search(title)
         if not code and not self.writing_shot_plan:
             return title
         cards = {card.id: card for card in self.visible_document.cards}
         changed = dict.fromkeys(edit.card_id for edit in edits)
         created = {edit.card_id for edit in edits if isinstance(edit.target, AddCanvasCardTarget)}
-        adopted = [edit.target.use for edit in edits if isinstance(edit.target, VideoInputTarget)
-                   and isinstance(edit.target.use, VideoTextUse)]
         descriptions = {card.id for card in cards.values() if isinstance(card, TextContentCard)}
         _, capabilities = self.video_inputs
         video_ids = set()
-        involved_text = descriptions & changed.keys()
         for video_id in changed:
             video = cards.get(video_id)
             if not isinstance(video, VideoModelCard):
@@ -310,24 +351,10 @@ class CanvasAssistantEditDraft:
             required = (candidates & linked_this_group) | (descriptions & created if new_pair else set())
             if required - refs:
                 raise ToolException('请使用 use_video_text 写入真实 @引用。来源连线只提供候选。')
-            involved_text.update(refs)
-            supplements = [part.text for part in video.prompt.segments if isinstance(part, PromptText)]
-            uses = [use for use in adopted if use.target_card == video_id]
-            if refs and (video_id in created or uses) and any(text.strip() for text in supplements) and not all(
-                use.before_segment_id or use.replace_segment_id for use in uses
-            ):
-                raise ToolException('请明确替换已有的重复片段，或在独立镜头补充前插入 @引用。')
-            for text in supplements:
-                self._validate_shot_body(text)
-            if code and video.config.seconds is None:
-                raise ToolException('请使用 video_duration 单独填写该镜头的整镜秒数。')
             capability = capabilities.get(video.model_id)
             if capability and any(issue['target']['path'] == ['config', 'seconds']
                                   for issue in parameter_diagnostics(video, capability)):
                 raise ToolException(f'所选模型不支持 {video.config.seconds} 秒，请核对模型范围后确认目标时长。')
-        for card in self.visible_document.cards:
-            if card.id in involved_text:
-                self._validate_shot_body(card.text)
         storyboard = self.visible_document.storyboard
         if code and storyboard and video_ids:
             shots = [shot for shot in storyboard.shots if video_ids.intersection(shot.model_card_ids)]
@@ -336,13 +363,6 @@ class CanvasAssistantEditDraft:
                 if name and name not in title:
                     title = f'{title[:code.end()]} · {name}{title[code.end():]}'
         return title
-
-    @staticmethod
-    def _validate_shot_body(text):
-        clauses = re.split(r'[\n。；;，,]+', text.strip(' \n。；;，,'))
-        if (SHOT_BODY_CODE.match(text) or SHOT_TOTAL_DURATION.search(text)
-                or any(SHOT_DURATION_CLAUSE.fullmatch(clause.strip()) for clause in (clauses[0], clauses[-1]))):
-            raise ToolException('请将分镜编号留在审批组标题，将整镜秒数填入视频时长参数，正文保留镜内动作和节奏。')
 
     @staticmethod
     def _repair_identity(change):
@@ -356,9 +376,9 @@ class CanvasAssistantEditDraft:
             self.repair_exclusions = {self._repair_identity(change) for change in changes}
 
     @staticmethod
-    def _batch_issue(group, position, operation, message, candidates=None):
+    def _batch_issue(group, position, operation, message, candidates=None, *, field=None):
         return CanvasAssistantProposalIssue(
-            group=group, operation=position, message=message, candidate_ids=candidates,
+            group=group, operation=position, field=field, message=message, candidate_ids=candidates,
             source_card=operation.source_card if isinstance(operation, ProposedBatchConnection) else None,
             target_card=operation.target_card if isinstance(operation, ProposedBatchConnection) else None,
         )
@@ -383,16 +403,14 @@ class CanvasAssistantEditDraft:
         if isinstance(operation, ProposedBatchField):
             edit = operation.change
             card_id = references.get(edit.card_id, edit.card_id)
-            if card_id in local.saved_cards:
-                current = editable_text(type(local.saved_cards[card_id]).model_validate(local.cards[card_id]), edit.target)
-                if current is not None and current.text == edit.text:
-                    local.reused_cards.add(card_id)
-                    return None
             change = local._preview(card_id, edit.target, edit.text)
-            card = next(item for item in local.visible_document.cards if item.id == card_id)
-            local.saved_cards[card_id] = card
-            apply_text(card, editable_text(card, edit.target), change.target, change.after)
-            local.cards[card_id] = card.model_dump(mode='json')
+            if change is None:
+                local.reused_cards.add(card_id)
+            else:
+                card = next(item for item in local.visible_document.cards if item.id == card_id)
+                local.saved_cards[card_id] = card
+                apply_text(card, editable_text(card, edit.target, local.visible_document), change.target, change.after)
+                local.cards[card_id] = card.model_dump(mode='json')
             return change
         if isinstance(operation, ProposedBatchRemoval):
             change = local._preview_removal(operation.card_id, operation.target)
@@ -410,7 +428,7 @@ class CanvasAssistantEditDraft:
                 raise ToolException('Choose a card available in the catalog') from exc
             copy_of = operation.copy_of
             if not copy_of:
-                existing = self.existing_creation(operation.card, operation.reference)
+                existing = self.existing_creation(operation.card, operation.reference, operation.display_title)
                 if existing:
                     if self.copy_requested(existing):
                         copy_of = existing
@@ -439,10 +457,13 @@ class CanvasAssistantEditDraft:
             local.cards[card.id] = card.model_dump(mode='json')
             local.saved_cards[card.id] = card
             local.visible_document.cards.append(card)
+            if operation.display_title is not None:
+                local.visible_document.display_titles[f'card:{card.id}'] = operation.display_title
             return CanvasAssistantChange(card_id=card.id, origin_reference=operation.reference, copy_of=copy_of,
                                          impact_fingerprint=basis,
-                                         card_name=CARD_TITLES[card.type], before='', after=text,
-                                         target=AddCanvasCardTarget(kind='add_canvas_card', card=operation.card))
+                                         card_name=operation.display_title or CARD_TITLES[card.type], before='', after=text,
+                                         target=AddCanvasCardTarget(kind='add_canvas_card', card=operation.card,
+                                                                    display_title=operation.display_title))
         connection = operation.model_copy(update={
             'source_card': references.get(operation.source_card, operation.source_card),
             'target_card': references.get(operation.target_card, operation.target_card),
@@ -497,8 +518,101 @@ def replace_proposed_field(original, reference, proposal):
     edits = list(group.edits)
     replacement = changes[0]
     edits[reference.change_index] = CanvasAssistantChange.model_validate(replacement.model_dump(exclude={'groups', 'state'}))
-    revised = group.model_copy(update={'edits': edits})
+    reviewed_cards = group.reviewed_cards
+    if edits[reference.change_index] != selected:
+        reviewed_cards = [card_id for card_id in reviewed_cards if card_id != selected.card_id]
+    revised = group.model_copy(update={'edits': edits, 'reviewed_cards': reviewed_cards})
     group.state = 'superseded'
     if all(item.state != 'pending' for item in previous.groups):
         previous.state = 'superseded'
     return CanvasAssistantProposal(**edits[0].model_dump(), groups=[revised]), previous.model_dump(mode='json')
+
+
+def conflict_revision_scope_matches(original: dict, proposed: CanvasAssistantProposal) -> bool:
+    """A conflict revision can change values only for the operations in the displayed retry."""
+    before = CanvasAssistantProposal.model_validate(original).groups or []
+    after = proposed.groups or []
+    if len(before) != 1 or len(after) != 1:
+        return False
+
+    def operations(group):
+        return sorted((edit.card_id, edit.target.model_dump_json(
+            exclude={'connection_id'} if isinstance(edit.target, ConnectCardsTarget) else None,
+        )) for edit in group.edits)
+
+    return operations(before[0]) == operations(after[0])
+
+
+def pending_card_revision(proposal, card_id):
+    """Resolve one visible card and the pending groups it contributes to."""
+    previous = CanvasAssistantProposal.model_validate(proposal)
+    groups = [group for group in previous.groups or () if group.state == 'pending' and card_id in group.review_cards]
+    if not groups:
+        raise HTTPException(409, '此卡片的建议已变化，请核对最新差异。')
+    return previous, groups
+
+
+def replace_proposed_card(original, card_id, proposal):
+    """Merge only this card's candidate changes, retaining stable identities and unrelated reviews."""
+    previous, groups = pending_card_revision(original, card_id)
+    candidates = [edit for group in proposal.groups for edit in group.edits] if proposal.groups else [proposal]
+    planned = [(group, edit) for group in groups for edit in group.edits
+               if edit.card_id == card_id and isinstance(edit.target, AddCanvasCardTarget)]
+    new_cards = [edit for edit in candidates if isinstance(edit.target, AddCanvasCardTarget)]
+    remap = {}
+    if new_cards:
+        if len(planned) != 1 or len(new_cards) != 1:
+            raise HTTPException(422, '请选择所见提案中的一张待建卡修订。')
+        change = new_cards[0]
+        _, old = planned[0]
+        if change.target.card.kind != old.target.card.kind or (
+            old.origin_reference and change.origin_reference != old.origin_reference
+        ):
+            raise HTTPException(422, '修订必须保留所选待建卡的原引用和类型。')
+        remap[change.card_id] = card_id
+
+    replacements = {}
+    affected = {card_id}
+    for edit in candidates:
+        target = edit.target
+        mapped_id = remap.get(edit.card_id, edit.card_id)
+        if isinstance(target, ConnectCardsTarget):
+            source = remap.get(target.source_card, target.source_card)
+            destination = remap.get(target.target_card, target.target_card)
+            if card_id not in (source, destination):
+                raise HTTPException(422, '修订必须只涉及所选卡片及其连线。')
+            incident = [(group, index, old) for group in groups for index, old in enumerate(group.edits)
+                        if isinstance(old.target, ConnectCardsTarget)
+                        and card_id in (old.target.source_card, old.target.target_card)]
+            matches = [item for item in incident
+                       if (item[2].target.source_card, item[2].target.target_card) == (source, destination)] or incident
+        else:
+            if mapped_id != card_id:
+                raise HTTPException(422, '修订必须只涉及所选卡片及其连线。')
+            matches = [(group, index, old) for group in groups for index, old in enumerate(group.edits)
+                       if old.card_id == card_id and (old.target == target or
+                           isinstance(target, AddCanvasCardTarget) and isinstance(old.target, AddCanvasCardTarget))]
+        if len(matches) != 1:
+            raise HTTPException(422, '修订必须对应此卡已展示的改动。')
+        group, index, old = matches[0]
+        key = (group.id, index)
+        if key in replacements:
+            raise HTTPException(422, '同一项改动只能修订一次。')
+        if isinstance(target, ConnectCardsTarget):
+            target = target.model_copy(update={'source_card': source, 'target_card': destination,
+                                               'connection_id': old.target.connection_id})
+            if target != old.target:
+                affected.update((source, destination, old.target.source_card, old.target.target_card))
+        replacements[key] = CanvasAssistantChange.model_validate(edit.model_dump(exclude={'groups', 'state'})).model_copy(
+            update={'card_id': target.target_card if isinstance(target, ConnectCardsTarget) else old.card_id,
+                    'origin_reference': old.origin_reference, 'target': target})
+
+    revised_groups = []
+    for group in previous.groups:
+        if group.state != 'pending':
+            continue
+        edits = [replacements.get((group.id, index), edit) for index, edit in enumerate(group.edits)]
+        changed = edits != group.edits
+        reviewed = [value for value in group.reviewed_cards if not changed or value not in affected]
+        revised_groups.append(group.model_copy(update={'edits': edits, 'reviewed_cards': reviewed}))
+    return CanvasAssistantProposal(**revised_groups[0].edits[0].model_dump(), groups=revised_groups)

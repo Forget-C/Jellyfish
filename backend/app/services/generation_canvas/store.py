@@ -290,6 +290,8 @@ class CanvasStore:
                 card_types=prepared.identities, detached_proofs=prepared.detached_proofs, check_edge_revisions=check_edge_revisions))
         if result.rowcount != 1:
             raise diagnostic('REVISION_CONFLICT', '服务端已有新修订，请重新读取', {'canvas_id': canvas_id}, status=409)
+        from app.services.generation_canvas.media_processing import enqueue_processing
+        await enqueue_processing(self.db, self.project_id, prepared.document)
         await CanvasChecks(self.db, self.project_id).cancel_changed_targets(canvas_id, changed)
         response = {'request_id': command.request_id, 'canvas_id': canvas_id, 'revision': command.expected_revision + 1}
         if include_document:
@@ -403,7 +405,7 @@ class CanvasStore:
                              {'canvas_id': canvas_id}, status=409, blocks=['delete'])
         from app.services.generation_canvas.runtime import active_canvas_task
         if await active_canvas_task(self.db, [canvas_id]):
-            raise diagnostic('CANVAS_TASK_BUSY', '画布仍有活动检查或派发任务，请等待任务结束',
+            raise diagnostic('CANVAS_TASK_BUSY', '画布仍有活动任务，请等待任务结束后再删除',
                              {'canvas_id': canvas_id}, status=409, blocks=['delete'])
         if canvas.sequence_id:
             from app.services.directing.storyboard_assembly import STORYBOARD_KIND

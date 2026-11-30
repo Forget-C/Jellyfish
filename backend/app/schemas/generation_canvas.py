@@ -305,6 +305,34 @@ class CanvasModelCapability(BaseModel):
     max_total_subject_videos: int | None = None
 
 
+class FirstFrameCard(CardDefinition):
+    """从一个视频来源持续提取最先展示的画面。"""
+    type: Literal['processor.first_frame'] = 'processor.first_frame'
+    input_ports: ClassVar[tuple[str, ...]] = ('video',)
+    output_ports: ClassVar[tuple[str, ...]] = ('image',)
+
+
+class PickFrameCard(CardDefinition):
+    """用户确认画面后，在固定图片位置发布该帧。"""
+    type: Literal['processor.pick_frame'] = 'processor.pick_frame'
+    input_ports: ClassVar[tuple[str, ...]] = ('video',)
+    output_ports: ClassVar[tuple[str, ...]] = ('image',)
+
+
+class AudioTrackCard(CardDefinition):
+    """从一个视频来源持续提取第一条音轨。"""
+    type: Literal['processor.audio_track'] = 'processor.audio_track'
+    input_ports: ClassVar[tuple[str, ...]] = ('video',)
+    output_ports: ClassVar[tuple[str, ...]] = ('audio',)
+
+
+class LastFrameCard(CardDefinition):
+    """从一个视频来源持续提取最后展示的画面。"""
+    type: Literal['processor.last_frame'] = 'processor.last_frame'
+    input_ports: ClassVar[tuple[str, ...]] = ('video',)
+    output_ports: ClassVar[tuple[str, ...]] = ('image',)
+
+
 class MediaContentCard(CardDefinition):
     """媒体内容固定引用一份项目文件；上传期间已有文件仍受保护但不发布输出。"""
     file_id: str | None = Field(default=None, min_length=1, max_length=36)
@@ -568,12 +596,17 @@ class EnvironmentActivityCard(SpatialDirectionCard):
     reason: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
     input_ports: ClassVar[tuple[str, ...]] = ('text', 'image', 'video', 'anchor')
 
+class ProcessingAudioExample(DesignMediaExample):
+    """随处理卡的稳定音轨出口更新，具体文件在读取候选时解析。"""
+    file_id: None = Field(default=None, exclude_if=lambda value: value is None)
+
+
 class SoundDirectionCard(CardDefinition):
-    """声音设计仅关联直接对象与固定素材，不新增模型音频输入。"""
+    """声音设计引用直接对象、固定素材或处理音轨。"""
     scope: DesignScope = Field(default_factory=DesignScope)
     source_locator: str = ''
     input_bindings: list[InputBinding] = Field(default_factory=list)
-    examples: list[DesignMediaExample] = Field(default_factory=list)
+    examples: list[DesignMediaExample | ProcessingAudioExample] = Field(default_factory=list)
     output_ports: ClassVar[tuple[str, ...]] = ('text',)
 
 
@@ -909,6 +942,10 @@ CanvasCard = (
     | PropDescriptionCard
     | CostumeDescriptionCard
     | PlaceDescriptionCard
+    | PickFrameCard
+    | AudioTrackCard
+    | FirstFrameCard
+    | LastFrameCard
     | ImageContentCard
     | VideoContentCard
     | AudioContentCard
@@ -1010,6 +1047,28 @@ class CanvasError(ApiResponse[CanvasDiagnostic]):
 
 
 
+class CanvasFrameConfirm(BaseModel):
+    """以播放器打开时的来源和已有选择为基准，确认所见画面。"""
+    request_id: str = Field(min_length=1, max_length=64)
+    source_version: str = Field(min_length=1, max_length=64)
+    expected_selection_id: str | None = Field(max_length=64)
+    at_ms: int = Field(ge=0, le=86_400_000)
+
+
+class CanvasFrameSelection(BaseModel):
+    """当前可选视频与最近确认的图片是两个独立状态。"""
+    source_file_id: str | None = None
+    source_version: str | None = None
+    selection_id: str | None = None
+    at_ms: int | None = None
+    source_changed: bool = False
+
+
+class CanvasProcessingRetry(BaseModel):
+    """只重试用户看到的失败尝试，换源后旧命令失效。"""
+    failed_task_id: str = Field(min_length=1, max_length=64)
+
+
 class CanvasResolvedOutput(BaseModel):
     """已发布的实际输出，运行层可注入模型当前输出而无需虚构未来结果。"""
     source: OutputIdentity
@@ -1018,6 +1077,11 @@ class CanvasResolvedOutput(BaseModel):
     text: str | None = None
     file_id: str | None = None
     token: str = ''
+    audio_track_count: int | None = Field(default=None, ge=1, exclude_if=lambda value: value is None)
+    frame_selection: CanvasFrameSelection | None = Field(default=None, exclude_if=lambda value: value is None)
+    processing_status: Literal['awaiting_selection', 'waiting', 'processing', 'ready', 'failed'] | None = Field(default=None, exclude_if=lambda value: value is None)
+    processing_task_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    processing_error: str | None = Field(default=None, exclude_if=lambda value: value is None)
     available: bool = True
     basis_current: bool = True
     result_set_id: str | None = None
@@ -1146,7 +1210,7 @@ class CanvasRuntimeEvent(BaseModel):
     """共用连接复用所有运行，按画布游标去重。"""
     version: Literal[1] = 1
     cursor: int
-    type: Literal['snapshot', 'node.updated', 'text.delta', 'node.finished', 'run.finished']
+    type: Literal['snapshot', 'node.updated', 'text.delta', 'node.finished', 'run.finished', 'processor.updated']
     canvas_id: str
     run_id: str | None = None
     node_id: str | None = None

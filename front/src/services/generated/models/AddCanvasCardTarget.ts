@@ -12,4 +12,8 @@ import type { AddTextCard } from './AddTextCard';
 export type AddCanvasCardTarget = {
     kind: 'add_canvas_card';
     card: (AddTextCard | AddModelCard | AddMovementCard | AddCatalogCard);
+    /**
+     * Visible card title, separate from prompt and reference name.
+     */
+    display_title?: (string | null);
 };

@@ -83,6 +83,11 @@ class ContentOutputHandler:
         elif isinstance(card, TextContentCard):
             payload = TextOutputPayload(text=card.text) if card.text else None
             port = 'text'
+        elif card.type.startswith('processor.'):
+            port, = card.output_ports
+            return list(published_results) or [CanvasResolvedOutput(source=OutputIdentity(
+                canvas_id=canvas_id, card_id=card.id, port_id=port, position=0),
+                modality=port, available=False, processing_status='waiting')]
         elif isinstance(card, MediaContentCard):
             if published_results:
                 return list(published_results)

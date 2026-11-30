@@ -62,6 +62,7 @@ def revision_tool(media):
                 question = ArtifactQuestion(id=runtime.tool_call_id, options=options)
                 # Persist the question and release the worker lease atomically. A late
                 # heartbeat or tool result from the old owner must not reclaim this turn.
+                await media.pause_tool(db, runtime.tool_call_id)
                 session.chat_lease_until = None
                 session.chat_execution = {**session.chat_execution, 'owner': None}
                 if user.payload.get('artifact_question') != question.model_dump():

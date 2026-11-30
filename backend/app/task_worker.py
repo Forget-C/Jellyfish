@@ -58,7 +58,7 @@ from app.services.script_processing_worker import generate_script_result
 from app.services.studio.experiment_messages import ExperimentMessageDraft, append_experiment_messages
 from app.services.task_service import (
     REMOTE_CANCEL_SENT,
-    AUTO_CHECK_DISPATCH, MEDIA_KINDS, SUBMISSION_UNKNOWN, TASK_KINDS, TaskService, utcnow,
+    AUTO_CHECK_DISPATCH, CANVAS_MEDIA_PROCESSING, MEDIA_KINDS, SUBMISSION_UNKNOWN, TASK_KINDS, TaskService, utcnow,
 )
 
 logger = logging.getLogger(__name__)
@@ -278,13 +278,16 @@ class TaskWorker:
                 task = await self._load(task_id)
                 if task is None:
                     return
-                if task.kind == AUTO_CHECK_DISPATCH:
-                    from app.services.generation_canvas.automatic_checks import dispatch_automatic_checks
-                    async with self.sessions.begin() as db:
-                        await dispatch_automatic_checks(db, task)
-                    return
                 if task.kind not in MEDIA_KINDS:
-                    await self._text(task)
+                    if task.kind == CANVAS_MEDIA_PROCESSING:
+                        from app.services.generation_canvas.media_processing import execute_processing
+                        await execute_processing(self.sessions, task)
+                    elif task.kind == AUTO_CHECK_DISPATCH:
+                        from app.services.generation_canvas.automatic_checks import dispatch_automatic_checks
+                        async with self.sessions.begin() as db:
+                            await dispatch_automatic_checks(db, task)
+                    else:
+                        await self._text(task)
                     return
                 cfg = restore_media_config(task)
                 async with self.sessions() as db:

@@ -11,4 +11,9 @@ export type CanvasAssistantEditGroup = {
     title: string;
     edits: Array<CanvasAssistantChange>;
     state?: 'pending' | 'rejected' | 'applied' | 'superseded';
+    reviewed_cards?: Array<string>;
+    /**
+     * Card identities the user must review before the group can be approved.
+     */
+    readonly review_cards: Array<string>;
 };

@@ -47,14 +47,16 @@ async def media_request_receipt(db, session_id: str, request_id: str) -> ChatTur
 
 
 async def answer(db, session_id, turn_id, owner, command):
-    """Continue the original paused turn or recover that answer's admission."""
+    """Resume a paused turn, admit an authorized successor, or replay the answer receipt."""
     kind, project = owner
     await db.rollback()
     if kind == 'canvas':
         cursor = await admit_turn(db.bind, lambda worker_db, accept: CanvasAssistant(worker_db, project or '').answer(
             session_id, turn_id, command, on_accepted=accept))
         if cursor is None:
-            cursor = await CanvasAssistant(db, project or '').answer_replay_cursor(session_id, turn_id, command)
+            turn_id, cursor = await CanvasAssistant(db, project or '').answer_replay(session_id, turn_id, command)
+        elif isinstance(cursor, tuple):
+            turn_id, cursor = cursor
     elif kind == 'chat':
         cursor = await admit_turn(db.bind, lambda worker_db, accept: laboratory.answer_turn(
             worker_db, session_id, turn_id, command, on_accepted=accept))

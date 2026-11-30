@@ -22,7 +22,7 @@ from app.services.chat.harness import build_chat_agent
 from app.services.generation_canvas.assistant_media import resolve_assistant_media, describe_assistant_media
 from app.services.llm.model_capabilities import effective_chat_capabilities
 from app.services.llm.resolver import build_provider_agent_model, get_model_by_category, get_provider_by_model_or_id
-from app.services.studio.session_events import append_session_event, session_event_page
+from app.services.studio.session_events import append_session_event, session_event_page, session_tool_calls
 from app.services.studio.experiment_messages import ExperimentMessageDraft, append_experiment_messages, epoch_ms, read_experiment_messages, turn_timing
 
 
@@ -85,6 +85,7 @@ async def snapshot(db, session_id):
     return LabChatSnapshot(question=active.payload.get('artifact_question') if active else None, session_id=session_id, cursor=latest.cursor if latest else 0,
                            capabilities=('snapshot', 'events', 'send', 'stop'), active_turn=session.active_turn,
                            partial_reply=partial, models=await model_choices(db, session),
+                           tool_calls=await session_tool_calls(db, session_id),
                            messages=await read_experiment_messages(db, await messages_for(db, session_id),
                                                                    include_media_receipts=True))
 
@@ -253,7 +254,8 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None):
             if reference_only:
                 prompt += '附件仅提供文件引用。可以把引用传给生成工具。若请求需要理解文件内容，请说明当前模型无法查看素材。'
             agent = build_chat_agent(client, tools=tools, middleware=[laboratory_tools(tools, media, reference_only and not shortcut), observe_rejected_tool(media)],
-                                     system_prompt=prompt)
+                                     system_prompt=prompt, on_tool=media.report_tool,
+                                     tool_control_flow=(ArtifactQuestionPending, ChatTurnStopped))
             if streaming:
                 async with aclosing(agent.astream({'messages': conversation}, stream_mode='messages')) as stream:
                     # Opaque file references can be forwarded to tools but cannot support

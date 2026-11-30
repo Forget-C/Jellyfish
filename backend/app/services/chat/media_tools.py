@@ -1,8 +1,11 @@
 """Bind laboratory generation tools to the active turn and the durable media task."""
 import asyncio
+import json
+from datetime import UTC, datetime
 
 from fastapi import HTTPException
 from langchain.tools import ToolRuntime, tool
+from langchain_core.messages import ToolMessage
 from sqlalchemy import select
 
 from app.core.contracts.generation import (
@@ -11,12 +14,16 @@ from app.core.contracts.generation import (
 )
 from app.core.contracts.media import ImageMediaInput, MediaReference, VideoFrameMediaReferences, VideoMediaInput
 from app.models.experiment_sessions import ExperimentMessage, ExperimentSession, ExperimentSessionEvent
+from app.schemas.interaction import ChatToolCall
 from app.services.generation.gate import GenerationEntityGate
 from app.services.generation.submission import GenerationSubmitter
 from app.services.studio.experiment_messages import ExperimentMessageDraft, append_experiment_messages, read_experiment_messages
 from app.services.studio.media_receipts import media_task_receipts, publish_media_fact
 from app.services.studio.session_events import append_session_event
 from app.services.task_queries import TaskQueries
+
+
+from app.services.chat.tool_calls import TOOL_EVENTS, advance_tool_call
 
 
 class ChatTurnStopped(Exception):
@@ -32,12 +39,65 @@ class LaboratoryMediaTools:
         self.owner = owner
         self.models = models
         self.file_ids = set(file_ids)
+        self._recovered_tool_starts: dict[str, datetime] = {}
 
     async def require_active(self, db):
         session = await db.get(ExperimentSession, self.session_id, with_for_update=True, populate_existing=True)
         if not session or session.active_turn != self.turn_id or (session.chat_execution or {}).get('owner') != self.owner:
             raise ChatTurnStopped()
         return session
+
+    async def report_tool(self, **fields):
+        """Persist one lightweight transition while this execution owns the turn."""
+        call = ChatToolCall(**fields)
+        async with self.sessions.begin() as db:
+            try:
+                await self.require_active(db)
+                live = True
+            except ChatTurnStopped:
+                stopped = await db.scalar(select(ExperimentSessionEvent.cursor).where(
+                    ExperimentSessionEvent.session_id == self.session_id,
+                    ExperimentSessionEvent.turn_id == self.turn_id,
+                    ExperimentSessionEvent.kind == 'turn.stopped',
+                ).limit(1))
+                if stopped is None:
+                    return
+                live = False
+            await self._append_tool(db, call, live=live)
+
+    async def _latest_tool(self, db, call_id):
+        payload = await db.scalar(select(ExperimentSessionEvent.payload).where(
+            ExperimentSessionEvent.session_id == self.session_id,
+            ExperimentSessionEvent.turn_id == self.turn_id,
+            ExperimentSessionEvent.payload['id'].as_string() == call_id,
+            ExperimentSessionEvent.kind.in_(TOOL_EVENTS),
+        ).order_by(ExperimentSessionEvent.cursor.desc()).limit(1))
+        return ChatToolCall.model_validate(payload) if payload else None
+
+    async def pause_tool(self, db, call_id):
+        """Freeze the current segment in the same transaction that publishes the question."""
+        previous = await self._latest_tool(db, call_id)
+        if previous and previous.active_since:
+            elapsed = max(0, round((datetime.now(UTC) - previous.active_since).total_seconds() * 1000))
+            await self._append_tool(db, ChatToolCall(id=call_id, name=previous.name, state='paused',
+                                                    started_at=previous.active_since, duration_ms=elapsed),
+                                    live=True, previous=previous)
+
+    async def _append_tool(self, db, update, *, live, previous=None):
+        if previous is None:
+            previous = await self._latest_tool(db, update.id)
+        if live and update.state == 'started' and previous and previous.state == 'started' and previous.active_since:
+            # The replacement worker is still waiting on the original execution.
+            self._recovered_tool_starts[update.id] = previous.active_since
+            return
+        if update.state in ('completed', 'failed') and (recovered := self._recovered_tool_starts.pop(update.id, None)):
+            elapsed = max(0, round((datetime.now(UTC) - recovered).total_seconds() * 1000))
+            update = update.model_copy(update={'started_at': recovered, 'duration_ms': elapsed})
+        if call := advance_tool_call(previous, update, live=live):
+            await append_session_event(db, self.session_id, self.turn_id, f'tool.{call.state}', {
+                **call.model_dump(mode='json'),
+                'occurred_at': datetime.now(UTC).isoformat(),
+            })
 
     async def execute(self, call_id, name, modality, request, submit_only, *, source_file_id=None):
         identity = {'turn_id': self.turn_id, 'tool_call_id': call_id, 'tool': name, 'model_id': request.model_id,
@@ -51,7 +111,6 @@ class LaboratoryMediaTools:
                 ExperimentMessage.payload['turn_id'].as_string() == self.turn_id,
                 ExperimentMessage.payload['tool_call_id'].as_string() == call_id))
             if row is None:
-                await append_session_event(db, self.session_id, self.turn_id, 'tool.started', identity)
                 args = GenerationCommand(
                     modality=modality, operation=GenerationOperation(request.operation_input.kind),
                     delivery=GenerationDelivery.async_polling,
@@ -67,14 +126,7 @@ class LaboratoryMediaTools:
                 await publish_media_fact(db, task_id, self.session_id, messages=rows)
             else:
                 task_id = row.task_id
-                completed = await db.scalar(select(ExperimentSessionEvent).where(
-                    ExperimentSessionEvent.session_id == self.session_id, ExperimentSessionEvent.turn_id == self.turn_id,
-                    ExperimentSessionEvent.kind.in_(['tool.completed', 'tool.failed']),
-                    ExperimentSessionEvent.payload['tool_call_id'].as_string() == call_id))
-                if completed:
-                    self.file_ids.update(a['file_id'] for a in completed.payload['artifacts']
-                                         if a['media_type'] == 'image' and not a['deleted'])
-                    return completed.payload
+                submit_only = row.payload.get('submit_only', submit_only)
         while True:
             async with self.sessions.begin() as db:
                 await self.require_active(db)
@@ -82,10 +134,9 @@ class LaboratoryMediaTools:
                 receipt = (await media_task_receipts(db, results))[task_id]
                 if submit_only or receipt.status in ('succeeded', 'cancelled', 'failed'):
                     public = {**identity, **receipt.model_dump(mode='json')}
-                    failed = receipt.status in ('failed', 'cancelled')
-                    await append_session_event(db, self.session_id, self.turn_id,
-                                               'tool.failed' if failed else 'tool.completed', public)
                     self.file_ids.update(item.file_id for item in receipt.artifacts if item.media_type == 'image' and not item.deleted)
+                    if receipt.status in ('failed', 'cancelled'):
+                        return ToolMessage(content=json.dumps(public), name=name, tool_call_id=call_id, status='error')
                     return public
             await asyncio.sleep(0.3)
 
@@ -143,24 +194,21 @@ def observe_rejected_tool(media):
     async def record(call, detail):
         async with media.sessions.begin() as db:
             await media.require_active(db)
-            prior = await db.scalar(select(ExperimentSessionEvent).where(
-                ExperimentSessionEvent.session_id == media.session_id, ExperimentSessionEvent.turn_id == media.turn_id,
-                ExperimentSessionEvent.payload['tool_call_id'].as_string() == call['id'],
+            prior = await db.scalar(select(ExperimentMessage.id).where(
+                ExperimentMessage.session_id == media.session_id,
+                ExperimentMessage.payload['turn_id'].as_string() == media.turn_id,
+                ExperimentMessage.payload['tool_call_id'].as_string() == call['id'],
             ).limit(1))
             if prior:
                 return
-            name = call['name']
-            model_id = {'generate_image': media.models.image, 'generate_video': media.models.video}.get(name)
-            identity = {'tool_call_id': call['id'], 'tool': name, 'model_id': model_id, 'parameters': call.get('args', {})}
-            await append_session_event(db, media.session_id, media.turn_id, 'tool.started', identity)
+            identity = {'tool_call_id': call['id'], 'tool': call['name']}
             messages = await append_experiment_messages(db, session_id=media.session_id, drafts=[ExperimentMessageDraft(
                 role='assistant', content=detail, status='failed',
                 payload={**identity, 'turn_id': media.turn_id, 'tool_error': True})])
             await db.flush()
             failed, = await read_experiment_messages(db, messages)
-            await append_session_event(db, media.session_id, media.turn_id, 'tool.failed', {
-                **identity, 'error': detail, 'message': failed.model_dump(mode='json'),
-            })
+            await append_session_event(db, media.session_id, media.turn_id, 'message.recorded',
+                                       {'message': failed.model_dump(mode='json')})
 
     @wrap_tool_call
     async def observe(request, handler):

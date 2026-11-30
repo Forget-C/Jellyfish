@@ -27,7 +27,7 @@ def collect_media_references(document: CanvasDocument) -> dict[str, list[SavedMe
         refs = []
         if isinstance(card, (PerformanceDirectionCard, SoundDirectionCard)):
             refs = [SavedMediaReference(example.file_id, example.source.port_id, f'{source_ref}:{example.id}',
-                {'card_id': card.id, 'path': ['examples', example.id]}, '示例文件不属于当前项目') for example in card.examples]
+                {'card_id': card.id, 'path': ['examples', example.id]}, '示例文件不属于当前项目') for example in card.examples if example.file_id]
         if isinstance(card, NamedImageReferenceCard) and card.image_binding:
             refs.append(SavedMediaReference(card.image_binding.file_id, 'image', source_ref,
                 {'card_id': card.id}, '文件不属于当前项目'))

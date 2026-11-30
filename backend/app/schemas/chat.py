@@ -1,13 +1,16 @@
 """Wire contracts shared by every chat session."""
+from datetime import datetime
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, RootModel
 
-from app.schemas.canvas_assistant import CanvasAssistantExchange, CanvasAssistantHistory, CanvasAssistantQueueItem
+from app.schemas.canvas_assistant import (
+    CanvasAssistantCardsRead, CanvasAssistantExchange, CanvasAssistantHistory, CanvasAssistantQueueItem, CanvasAssistantSkillLoad,
+)
 from app.schemas.interaction import InteractionEvent, InteractionSnapshot
 from app.schemas.media_task import MediaTaskReceipt
 from app.schemas.studio.experiment_sessions import ExperimentMessageRead
-from app.schemas.studio.lab_chat import ArtifactAnswer, ArtifactQuestion, LabChatSnapshot
+from app.schemas.studio.lab_chat import ArtifactAnswer, ArtifactQuestion, LabChatSnapshot, LabRecordedMessage
 
 
 ChatSessionKind = Literal['canvas', 'chat', 'text', 'image', 'video']
@@ -41,10 +44,13 @@ class ReplyUpdate(BaseModel):
 class ToolUpdate(BaseModel):
     tool_call_id: str
     tool: str
-    state: Literal['started', 'completed', 'failed']
-    parameters: dict
-    model_id: str | None
-    error: str | None
+    state: Literal['started', 'paused', 'completed', 'failed', 'unconfirmed']
+    active_since: datetime | None = Field(default=None, exclude_if=lambda value: value is None)
+    started_at: datetime | None = None
+    duration_ms: int | None = Field(default=None, ge=0)
+    parameters: dict | None = None
+    model_id: str | None = None
+    error: str | None = None
     message: ExperimentMessageRead | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
@@ -69,7 +75,7 @@ class ChatMessageEvent(InteractionEvent[ReplyUpdate]):
 
 class ChatToolEvent(InteractionEvent[ToolUpdate]):
     category: Literal['tool']
-    type: Literal['tool.started', 'tool.completed', 'tool.failed']
+    type: Literal['tool.started', 'tool.paused', 'tool.completed', 'tool.failed']
     detail: CanvasAssistantExchange | None = None
 
 
@@ -87,7 +93,7 @@ class ChatTaskEvent(InteractionEvent[TaskUpdate]):
 
 class ChatSceneEvent(InteractionEvent[None]):
     category: Literal['scene']
-    detail: CanvasAssistantExchange | CanvasAssistantQueueItem | ArtifactQuestion | ArtifactAnswer
+    detail: CanvasAssistantCardsRead | CanvasAssistantExchange | CanvasAssistantQueueItem | CanvasAssistantSkillLoad | ArtifactQuestion | ArtifactAnswer | LabRecordedMessage
 
 
 class ChatEvent(RootModel[Annotated[

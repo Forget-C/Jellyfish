@@ -41,6 +41,54 @@ try {
   page.setDefaultTimeout(12000)
   page.on('pageerror', error => console.log('PAGE ERROR', error.message))
   await page.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
+  const waiting = await createStoryboardCanvas(base, '尾帧占位')
+  const waitingDoc = { ...waiting.document, cards: [
+    { id: 'tail', type: 'processor.last_frame' },
+    { id: 'old', type: 'content.video' }, { id: 'new', type: 'model.video' },
+    { id: 'next', type: 'model.video', model_id: 'video-frames', config: { ratio: '16:9', seconds: 5 } }],
+    edges: [{ id: 'old-source', source_card: 'old', source_port: 'video', target_card: 'tail', target_port: 'video' },
+      { id: 'use', source_card: 'tail', source_port: 'image', target_card: 'next', target_port: 'first_frame' }],
+    input_order: { tail: { video: ['old-source'] }, next: { first_frame: ['use'] } } }
+  const waitingUrl = storyboardCanvasApi(base, waiting.id)
+  const seeded = await fetch(waitingUrl, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ request_id: 'seed-tail', expected_revision: 0, document: withFixedSource(waiting, waitingDoc) }) })
+  assert.ok(seeded.ok, await seeded.text())
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await page.goto(`http://127.0.0.1:4279${storyboardCanvasPath(waiting)}`)
+  const waitingPreview = page.locator('[data-card-id="tail"]').getByRole('region', { name: '处理结果预览' })
+  await waitingPreview.getByText('等待源视频', { exact: true }).waitFor()
+  assert.match(await waitingPreview.evaluate(node => getComputedStyle(node).backgroundImage), /conic-gradient/)
+  await page.locator('[data-card-id="tail"]').press('Enter')
+  await page.locator('.wb-details:visible').getByRole('region', { name: '处理结果预览' }).getByText('等待源视频', { exact: true }).waitFor()
+  await closeCanvasDetails(page)
+  await page.locator('[data-card-id="next"]').press('Enter')
+  await page.locator('.wb-details:visible .generation-material-composer').waitFor()
+  await openModelInspection(page)
+  await page.locator('.wb-details:visible').getByRole('region', { name: '视频实际输入' }).getByRole('button', { name: /^采用 .* 为首帧$/ }).click()
+  await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
+  const persisted = (await (await fetch(waitingUrl)).json()).data.document.cards.find(card => card.id === 'next')
+  assert.equal(persisted.input_bindings[0].input_port, 'first_frame')
+  assert.equal(persisted.input_bindings[0].source.card_id, 'tail')
+  await page.reload()
+  await page.locator('[data-card-id="next"]').press('Enter')
+  await page.locator('.wb-details:visible .generation-material-composer').waitFor()
+  await openModelInspection(page)
+  await page.locator('.wb-details:visible').getByRole('region', { name: '视频实际输入' }).getByRole('button', { name: /^取消首帧 / }).waitFor()
+  await closeCanvasDetails(page)
+  const replaceSource = async () => {
+    await page.locator('[data-card-id="new"]').getByRole('button', { name: '右侧连接点', exact: true }).press('Enter')
+    await page.locator('[data-card-id="tail"]').press('Enter')
+  }
+  await replaceSource()
+  const replaceDialog = page.getByRole('dialog', { name: '替换视频来源？' })
+  await replaceDialog.getByText(/视频模型卡/).waitFor()
+  await replaceDialog.getByRole('button', { name: '取消', exact: true }).click()
+  const tailSource = async () => (await (await fetch(waitingUrl)).json()).data.document.edges.find(edge => edge.target_card === 'tail')
+  assert.equal((await tailSource()).source_card, 'old')
+  await replaceSource()
+  await replaceDialog.getByRole('button', { name: '替换来源' }).click()
+  await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
+  assert.equal((await tailSource()).source_card, 'new')
   const canvas = await createStoryboardCanvas(base, '视频用途')
   const fileIds = []
   for (let i = 0; i < 2; i++) {
@@ -97,24 +145,32 @@ try {
   await history.getByRole('button', { name: '另存为视频内容卡', exact: true }).click()
   await history.getByText('已另存为独立内容卡，保留原运行来源', { exact: true }).waitFor()
   await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
-  await history.getByRole('button', { name: '选帧为图片', exact: true }).click()
-  const picker = page.getByRole('dialog', { name: '选帧为图片', exact: true })
-  const slider = picker.getByRole('slider', { name: '视频时间位置' })
-  await slider.waitFor()
-  await page.waitForFunction(() => !document.querySelector('[aria-label="视频时间位置"]')?.disabled)
-  await slider.fill('800')
-  await picker.getByRole('button', { name: '保存为图片' }).click()
-  await picker.waitFor({ state: 'hidden' })
-  const result = (await (await fetch(storyboardCanvasApi(base, canvas.id))).json()).data.document
-  assert.equal(result.cards.filter(card => card.type === 'content.video' && card.origin?.run_id === run.run_id).length, 1)
-  const frame = result.cards.find(card => card.frame_origin?.result?.run_id === run.run_id)
-  const historyNode = (await (await fetch(storyboardCanvasApi(base, canvas.id, `/runtime`))).json()).data.runs
+  assert.equal(await history.getByRole('button', { name: '选帧为图片', exact: true }).count(), 0)
+  const url = storyboardCanvasApi(base, canvas.id)
+  const current = (await (await fetch(url)).json()).data
+  const result = current.document
+  const fixedVideo = result.cards.find(card => card.type === 'content.video' && card.origin?.run_id === run.run_id)
+  assert.ok(fixedVideo)
+  const original = (await (await fetch(storyboardCanvasApi(base, canvas.id, '/runtime'))).json()).data.runs
     .find(item => item.id === run.run_id).nodes[0]
-  assert.equal(frame.frame_origin.result_set_id, historyNode.result_set_id)
-  assert.equal(frame.frame_origin.source_file_id, historyNode.outputs[0].file_id)
-  assert.equal(frame.frame_origin.at_ms, 800)
+  assert.equal(fixedVideo.file_id, original.outputs[0].file_id)
+  result.cards.push({ id: 'pick-saved', type: 'processor.pick_frame' })
+  result.edges.push({ id: 'from-saved', source_card: fixedVideo.id, source_port: 'video', target_card: 'pick-saved', target_port: 'video' })
+  result.input_order['pick-saved'] = { video: ['from-saved'] }
+  const connected = await fetch(url, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ expected_revision: current.revision, request_id: 'connect-saved', document: result }) })
+  assert.ok(connected.ok, await connected.clone().text())
+  await page.reload()
+  await page.getByRole('button', { name: '适应全部', exact: true }).click()
+  await page.locator('[data-card-id="pick-saved"]').press('Enter')
+  await page.locator('.wb-details:visible').getByRole('button', { name: '选择画面', exact: true }).click()
+  const picker = page.getByRole('dialog', { name: '选帧为图片', exact: true }).filter({ has: page.getByRole('slider', { name: '视频时间位置' }) })
+  await page.waitForFunction(() => document.querySelector('[aria-label="视频时间位置"]')?.disabled === false)
+  await picker.getByRole('slider').fill('800')
+  await picker.getByRole('button', { name: '使用此帧', exact: true }).click()
+  await page.locator('[data-card-id="pick-saved"]').getByText('已选 0.800 秒', { exact: true }).waitFor()
 
-  await page.getByRole('button', { name: '运行历史', exact: true }).click()
+  await page.reload()
   await page.locator('[data-card-id="m"]').press('Enter')
   await page.locator('.generation-material-composer').waitFor(); await openModelInspection(page)
   await uses.getByText('关键帧 · @图片2', { exact: true }).waitFor()

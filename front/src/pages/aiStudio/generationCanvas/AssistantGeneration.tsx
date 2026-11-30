@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import type { CanvasAssistantGenerationApproval, CanvasAssistantGenerationInput, CanvasAssistantGenerationRead } from '../../../services/generated'
 import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
+import { WorkbenchChatDecision } from '../../../components/workbench/WorkbenchChatDecision'
 import { useUiText } from '../../../uiText'
 import { CanvasAssistantEvidence } from './CanvasAssistantAttachments'
 
@@ -71,16 +72,18 @@ export function AssistantGeneration({ generation, openRun, cancelRun, reapprove,
         onClick={() => { void cancel(version.run_id) }}>{uiText("取消生成")}</WorkbenchButton>}
       {version.error && <small>{version.error}</small>}
     </div>)}
-    {difference && <details open>
-      <summary>{uiText('核对新的生成输入')}</summary>
-      <dl>
-        <dt>{uiText('原值')}</dt><dd>{difference.before ? inputDetails(difference.before) : '—'}</dd>
-        <dt>{uiText('拟议值')}</dt><dd>{inputDetails(difference.after)}</dd>
-      </dl>
-      <WorkbenchButton variant="primary" loading={approving} disabled={approvalDisabled}
-        onClick={() => { void acceptInput() }}>{uiText('批准按新输入生成')}</WorkbenchButton>
+    {difference && <WorkbenchChatDecision title={uiText('核对新的生成输入')}
+      actions={<WorkbenchButton variant="primary" loading={approving} disabled={approvalDisabled}
+        onClick={() => { void acceptInput() }}>{uiText('批准按新输入生成')}</WorkbenchButton>}>
+      <details open>
+        <summary>{uiText('查看差异')}</summary>
+        <dl>
+          <dt>{uiText('原值')}</dt><dd>{difference.before ? inputDetails(difference.before) : '—'}</dd>
+          <dt>{uiText('拟议值')}</dt><dd>{inputDetails(difference.after)}</dd>
+        </dl>
+      </details>
       {approvalError && <p role="alert">{uiText('未能完成审批，请核对画布状态后重试。')}</p>}
-    </details>}
+    </WorkbenchChatDecision>}
     {cancelError && <p role="alert">{uiText("暂时无法取消生成")}</p>}
     {generation.error && generation.state !== 'rejected' && <small>{generation.error}</small>}
     {generation.review?.state === 'waiting' && <div>{uiText("等待生成结果以审看")}</div>}

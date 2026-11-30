@@ -2,17 +2,21 @@
 
 import json
 from collections.abc import Awaitable, Callable
+from typing import Annotated
 
 from fastapi import HTTPException
 from langchain_core.tools import StructuredTool, ToolException
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, StrictBool, ValidationError, model_validator
+from langchain_core.utils.json_schema import dereference_refs
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, StrictBool, ValidationError, WithJsonSchema, model_validator
 
+from app.schemas.canvas_assistant_edit import ProposedCanvasBatchGroup
 from app.schemas.generation_canvas import CanvasCompiledInput
 from app.services.approval import ApprovalAccess, ApprovalError, ApprovalRequestView, ApprovalService, Key
 from app.services.generation_canvas.approval_tools import (
     CanvasApprovalQueryResult, CanvasApprovalTools, QueryCanvasApproval, StagedCanvasApproval, SubmitCanvasApproval,
 )
 from app.services.generation_canvas.approved_edits import OBJECT_TYPE
+from app.services.generation_canvas.assistant_preview_budget import PREVIEW_ATTEMPT_LIMIT
 from app.services.generation_canvas.assistant_stream import public_proposal_prefix, reply_envelope
 from app.services.generation_canvas.planning_tools import CanvasPlanningPreview, CanvasPlanningTools
 from app.services.generation_canvas.store import CanvasStore
@@ -44,8 +48,23 @@ class _ReadCanvas(_ToolArguments):
     limit: int = Field(default=20, ge=1, le=20)
 
 
+def _inline_tool_schema(value: JsonValue) -> JsonValue:
+    # Each inlined variant retains its literal kind. The discriminator points at removed definitions.
+    if isinstance(value, dict):
+        return {key: _inline_tool_schema(child) for key, child in value.items() if key not in ('$defs', 'discriminator')}
+    if isinstance(value, list):
+        return [_inline_tool_schema(child) for child in value]
+    return value
+
+
+# Advertise the canonical group contract while preserving raw groups for independent diagnostics.
+_preview_group_schema = _inline_tool_schema(dereference_refs(ProposedCanvasBatchGroup.model_json_schema(), skip_keys=('$defs',)))
+assert isinstance(_preview_group_schema, dict)
+_PreviewGroup = Annotated[JsonValue, WithJsonSchema(_preview_group_schema)]
+
+
 class _PreviewCanvas(_ToolArguments):
-    groups: list[JsonValue]
+    groups: list[_PreviewGroup]
 
 
 class _InspectCanvasInputs(_ToolArguments):
@@ -158,7 +177,10 @@ class CanvasModelAdapter:
         """仅注册创作角色可用的工具，模型无法签发审批决定。"""
         tools = [
             _tool(READ_TOOL, '分页读取当前画布的目标、来源和可用卡片。', _ReadCanvas, self._read),
-            _tool(PREVIEW_TOOL, '预演独立改动组并返回核对结果。此调用只预演。', _PreviewCanvas, self._preview),
+            _tool(PREVIEW_TOOL, (
+                f'预演独立改动组。同一未解决问题最多预演 {PREVIEW_ATTEMPT_LIMIT} 次，回执给出剩余次数。'
+                '额度用完后交付已有成果，或询问用户是否继续。'
+            ), _PreviewCanvas, self._preview),
             _tool('inspect_canvas_inputs', '检查目标卡实际使用的正文和素材。', _InspectCanvasInputs, self._inspect),
         ]
         if self.approval and 'read' in self.approval.access.permissions:

@@ -30,7 +30,8 @@ def _frame_file_id(canvas_id: str, card_id: str, origin: CanvasVideoFrameOrigin)
     return _identity('canvas-frame-file', canvas_id, card_id, origin.model_dump())
 
 
-def _frame_at_position(content: bytes, at_ms: int) -> bytes:
+def frame_at_position(content: bytes, at_ms: int) -> bytes:
+    """解码播放器所选时刻正在显示的帧。"""
     # The player displays the frame active at the cursor, including the final
     # frame when the requested position follows its presentation timestamp.
     with TemporaryFile() as video:
@@ -78,7 +79,7 @@ class CanvasVideoFrames:
         frame_key = f'files/{file_id}.png'
         try:
             content = await storage.download_file(key=source_key)
-            frame = await asyncio.to_thread(_frame_at_position, content, body.at_ms)
+            frame = await asyncio.to_thread(frame_at_position, content, body.at_ms)
             # Matching requests target the same immutable source and decode the same PNG.
             await storage.upload_file(key=frame_key, data=BytesIO(frame), content_type='image/png')
         except ValueError as error:

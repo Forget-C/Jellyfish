@@ -79,6 +79,8 @@ node front/tests/shellFocus.browser.mjs
 
 ### 生成画布综合验收
 
+`pnpm --dir front run test:browser canvas-assistant-approval` 使用 4462/8462，在自由画布与分镜画布中验证审批总览、逐卡选择、输入区整批提交、关联组与本卡修订。专项还覆盖文字确认的提交边界、断线恢复、冲突预演部分成功与单组重试、放弃剩余改动和待审版本关闭。各场景单独启动真实应用并使用受控模型响应。
+
 `node front/tests/run-browser.mjs generation-canvas-acceptance` 使用4283/8283、真实HTTP/TaskWorker与受控图片供应商/对象存储，检查1440/375宽度下的媒体解码与视口边界、长正文保留、底部参数键盘焦点和独立画布入口。截图使用保存的可读缩放布局，按媒体/长文/参数分别核查卡内滚动；不将截图存在视为视觉验收。
 
 `backend/tests/test_generation_canvas_journey.py` 使用显式 `JELLYFISH_TEST_MYSQL_URL` 的隔离MySQL库，依次真实生成文本、图片、视频，前一成果完成后才创建下一引用，并比对预检与真实供应商payload；无真实模型费用。
@@ -258,6 +260,14 @@ UX 回归另覆盖画布局部键盘焦点提示与方向键平移、输入后�
 ### 画布助手双入口验收
 
 使用 `pnpm --dir front run test:browser canvas-assistant-journey`。用例通过真实浏览器、HTTP API 和独立 Worker 跑自由画布与分镜画布，供应商响应和媒体存储使用本机隔离替身，视频观察使用 FFmpeg 生成的两秒无声样片。结果覆盖草稿选区、审批前无提交、分镜共享运镜保护、单次生成和按实际观察区间审看。需要已安装 FFmpeg 与 FFprobe。
+
+画布助手预算与交付的专项可在同一命令前设置单个环境变量。
+
+- `CANVAS_ASSISTANT_DESIGN_ONLY=1` 验证预演失败时交付设计。
+- `CANVAS_ASSISTANT_BUDGET_ONLY=1` 验证续租、到期和成果恢复。
+- `CANVAS_ASSISTANT_PAUSE_ONLY=1` 验证等待问题与续答计时。
+- `CANVAS_ASSISTANT_PARAMETER_ONLY=1` 验证参数取舍和暂缓。
+- `CANVAS_ASSISTANT_CONTINUATION_ONLY=1` 验证用户确认后的跨轮次续接。
 
 真实供应商另在配置了测试模型的 Jellyfish 环境按下列步骤验收。模型和测试素材都需允许在该环境发出实际调用。
 

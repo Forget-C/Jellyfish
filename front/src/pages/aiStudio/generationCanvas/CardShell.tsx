@@ -64,7 +64,7 @@ export function CardShell({ id, title, name, displayTitle, onRename, label, type
   const DesignIcon = designIcons[type as keyof typeof designIcons] || CameraOutlined
   return <article tabIndex={0} onPointerDown={event => {
     pendingTouchOpen.current = false
-    if (event.button !== 0 || (event.target as Element).closest('button:not([data-keyboard-move]), input, textarea, select, a, summary, [role="button"], [role="combobox"], audio, video')) return
+    if (event.button !== 0 || !event.currentTarget.contains(event.target as Node) || (event.target as Element).closest('button:not([data-keyboard-move]), input, textarea, select, a, summary, [role="button"], [role="combobox"], audio, video')) return
     event.preventDefault(); event.stopPropagation()
     event.currentTarget.focus({ preventScroll: true })
     event.currentTarget.setPointerCapture(event.pointerId)

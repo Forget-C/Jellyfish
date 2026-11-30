@@ -8,6 +8,8 @@
 export type ChatToolCall = {
     id: string;
     name: string;
-    state: 'started' | 'completed' | 'failed';
-    parameters?: Record<string, (number | string)>;
+    state: 'started' | 'paused' | 'completed' | 'failed' | 'unconfirmed';
+    active_since?: (string | null);
+    started_at?: (string | null);
+    duration_ms?: (number | null);
 };

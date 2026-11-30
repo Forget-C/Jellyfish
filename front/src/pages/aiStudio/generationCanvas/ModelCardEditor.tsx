@@ -1,6 +1,6 @@
 import { useUiText } from '../../../uiText'
 import { CanvasAssociations, type AssociationEntry, type AssociationDetailContext } from './CanvasAssociations'
-import { associationSources, includeConnectedSources, associationIssues } from './associationSources'
+import { associationSources, includeConnectedSources, pendingOutputLabel, associationIssues } from './associationSources'
 import { InputBindingReferences } from './InputBindingReferences'
 import { DesignVideoMediaUses } from './DesignVideoMediaUses'
 import { Alert, Select, Space, Switch } from 'antd'
@@ -131,7 +131,7 @@ export function ModelRenderer({ card: raw, savedRevision, document, disabled, on
   }
   const labelFor = (output: CanvasResolvedOutput) => {
     const source = output.source.canvas_id === document.id ? document.cards?.find(item => item.id === output.source.card_id) : undefined
-    const name = source && ('name' in source ? source.name : undefined)
+    const name = source && ('name' in source && typeof source.name === 'string' ? source.name : undefined)
     const named = output.payload?.kind === 'named_image' && 'objects' in output.payload ? output.payload.objects?.map(object => object.name).join('、') : ''
     return name || named || cardTitles[source?.type || ''] || output.token || '来源'
   }
@@ -143,7 +143,7 @@ export function ModelRenderer({ card: raw, savedRevision, document, disabled, on
     if (output.source.canvas_id !== document.id) return uiText("来源属于其他画布")
     const source = document.cards?.find(item => item.id === output.source.card_id)
     if (!source || !hasSourceConnection(output.source)) return uiText("来源未连接")
-    if (output.available === false) return uiText("来源输出缺失")
+    if (output.available === false && !output.processing_status) return uiText("来源输出缺失")
     if (!supportedPorts(output).includes(promptInputPort(card, output.source))) return uiText("当前模型不支持直接引用此输入")
     if ('uploading' in source && source.uploading) return uiText("上传中")
     if ('file_id' in source && source.file_id !== output.file_id) return uiText("正在更新候选")
@@ -194,14 +194,14 @@ export function ModelRenderer({ card: raw, savedRevision, document, disabled, on
     const index = binding ? bindings.indexOf(binding) : -1
     return <div key={sourceKey(output.source)} data-reference-source={sourceKey(output.source)}>
       <strong>{displayLabel(output)} · {binding ? uiText("已采用") : uiText("候选")}</strong>
-      {output.available === false ? <small>{uiText("来源输出缺失")}</small> : output.modality === 'text'
+      {output.available === false ? <small>{pendingOutputLabel(output)}</small> : output.modality === 'text'
         ? <CanvasTextPreview text={output.text || ''} label={uiText("已保存来源")} /> : <small>{output.modality} · {output.file_id}</small>}
       <NamedImageSummary output={output} displayLabel={displayLabel(output)} />
       <PhotographyInputScope card={card} output={output} binding={binding} onChange={onChange} disabled={disabled} />
       {output.basis_current === false && <small>{uiText("依据已变，需重新生成来源")}</small>}
       {context && output.modality !== 'text' && output.available !== false && output.file_id ? <MediaPreview fileId={output.file_id} type={output.modality} /> : card.type === 'model.image' && output.modality === 'image' && output.available !== false && output.file_id && <details><summary>{uiText("预览")} {displayLabel(output)}</summary><MediaPreview fileId={output.file_id} type="image" /></details>}
       {card.type !== 'model.video' && ['text', 'image'].includes(output.modality) && <Space wrap>
-        <WorkbenchButton title={protectedReference ? uiText("请先清理正文引用再解除关联") : undefined} disabled={disabled || !!protectedReference || !binding && (resolved.loading || output.available === false || !capability?.input_ports?.includes(output.modality))}
+        <WorkbenchButton title={protectedReference ? uiText("请先清理正文引用再解除关联") : undefined} disabled={disabled || !!protectedReference || !binding && (resolved.loading || (output.available === false && !output.processing_status) || !capability?.input_ports?.includes(output.modality))}
           onClick={() => onChange(binding ? withoutInputBinding(card, binding.id) : { ...card, input_bindings: [...bindings, { id: crypto.randomUUID(), prompt_owned: false, input_port: output.modality, source: output.source }] })}>
           {`${binding ? independent ? '解除关联' : '取消采用' : '采用'} ${displayLabel(output)}`}
         </WorkbenchButton>
@@ -215,7 +215,7 @@ export function ModelRenderer({ card: raw, savedRevision, document, disabled, on
   const entries: AssociationEntry[] = associationSources(document, card.id, sources).map(entry => {
     const selected = entry.outputs.some(output => bindings.some(binding => sourceKey(binding.source) === sourceKey(output.source)))
     const name = labelFor(entry.outputs[0])
-    const empty = !selected && entry.outputs.every(output => output.available === false) && document.cards?.find(source => source.id === entry.outputs[0].source.card_id)
+    const empty = !selected && entry.outputs.every(output => output.available === false && !output.processing_status) && document.cards?.find(source => source.id === entry.outputs[0].source.card_id)
     const issue = empty ? empty.type?.startsWith('model.') ? '尚无生成结果' : '暂无可用内容' : [...new Set(entry.outputs.flatMap(output => associationIssues(output).map(issue => issue.message)))].join('；') || undefined
     return { ...entry, label: entry.kind === 'design' ? name : displayLabel(entry.outputs[0]), description: `${name} ${displayLabel(entry.outputs[0])} · ${selected ? '使用中' : '候选'}`, used: selected, issue }
   })
@@ -297,7 +297,7 @@ export function ModelRenderer({ card: raw, savedRevision, document, disabled, on
         setEditRisk(false)
         setPromptDraft(editorPrompt(card))
       }}><p>{uiText("修改主体提示词可能改变分镜表达，已采用的设计仍会参与生成。修改不会同步更新设计卡。")}</p></WorkbenchModal>
-      <PromptEditor referenceActionsRef={promptEditor} compact onSubmit={submit} submitDisabled={submitDisabled} toolsHost={referenceTools} document={document} card={card} value={promptDraft || editorPrompt(card)} candidates={sources.map(item => ({ source: item.source, token: item.token || '', displayLabel: displayLabel(item), available: item.available !== false, inputPorts: supportedPorts(item), disabledReason: candidateIssue(item), ...(card.type === 'model.image' ? { name: labelFor(item), fileId: item.modality === 'image' ? item.file_id : undefined, adopted: adopted.some(binding => sourceKey(binding.source) === sourceKey(item.source)) } : {}) }))} disabled={disabled || !!generated && !promptDraft} onChange={changePrompt} />
+      <PromptEditor referenceActionsRef={promptEditor} compact onSubmit={submit} submitDisabled={submitDisabled} toolsHost={referenceTools} document={document} card={card} value={promptDraft || editorPrompt(card)} candidates={sources.map(item => ({ source: item.source, token: item.token || '', displayLabel: displayLabel(item), available: item.available !== false || !!item.processing_status, inputPorts: supportedPorts(item), disabledReason: candidateIssue(item), ...(card.type === 'model.image' ? { name: labelFor(item), fileId: item.modality === 'image' ? item.file_id : undefined, adopted: adopted.some(binding => sourceKey(binding.source) === sourceKey(item.source)) } : {}) }))} disabled={disabled || !!generated && !promptDraft} onChange={changePrompt} />
     </div>
     {(disabled || busy || runDisabled) && <small role="status">{busy ? uiText("当前模型运行中") : uiText("当前不可提交，请核对保存与运行状态")}</small>}
   </CardComposer>

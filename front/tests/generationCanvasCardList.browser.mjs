@@ -54,7 +54,7 @@ try {
     }
   }
   await categories.waitFor()
-  assert.equal(await categories.getByRole('button').count(), 9)
+  assert.equal(await categories.getByRole('button').count(), 10)
   assert.equal(await list.isVisible(), false)
   const before = await page.locator('.generation-world').evaluate(node => node.style.transform)
   await categories.getByRole('button', { name: '基础卡', exact: true }).click()
@@ -64,12 +64,16 @@ try {
   const catalog = (await (await fetch(storyboardCanvasApi(base, id, `/catalog`))).json()).data
   const represented = new Set()
   const menuWidths = []
-  for (const name of ['基础卡', '参考卡', '模型生成', '画面设计', '表演与调度', '叙事与镜头', '声音设计', '连续性与约束', '检查']) {
+  for (const name of ['基础卡', '参考卡', '媒体处理', '模型生成', '画面设计', '表演与调度', '叙事与镜头', '声音设计', '连续性与约束', '检查']) {
     if (name !== '基础卡') await categories.getByRole('button', { name, exact: true }).click()
     menuWidths.push((await list.boundingBox()).width)
     assert.ok(await list.locator('button[draggable]').evaluateAll(buttons => buttons.every(button => button.scrollWidth <= button.clientWidth)), 'menu fits complete option labels')
     for (const text of await list.getByRole('button').allTextContents()) represented.add(text)
   }
+  assert.ok(represented.has('选帧为图片'))
+  assert.ok(represented.has('提取音轨'))
+  assert.ok(represented.has('提取尾帧'))
+  assert.ok(represented.has('提取首帧'))
   assert.equal(represented.size, catalog.cards.reduce((count, card) => count + (card.entries.length || 1), 1), 'catalog entries and the close control cover the complete menu')
   assert.ok(menuWidths.every(width => width < 280), `menus shrink from their previous fixed width: ${menuWidths}`)
   assert.ok([...represented].every(title => !title.startsWith('添加')), 'card creation options show names without the add prefix')
@@ -129,6 +133,32 @@ try {
   await page.reload()
   await categories.waitFor()
   assert.equal((await (await fetch(storyboardCanvasApi(base, id))).json()).data.document.cards.find(card => card.type === 'content.text').text, '点击添加的正文')
+  for (const [type, name] of [['processor.last_frame', '提取尾帧'], ['processor.first_frame', '提取首帧'], ['processor.pick_frame', '选帧为图片'], ['processor.audio_track', '提取音轨']]) {
+    await categories.getByRole('button', { name: '媒体处理', exact: true }).click()
+    await list.getByRole('button', { name, exact: true }).click()
+    const editor = page.locator('.wb-details:visible')
+    const preview = editor.getByRole('region', { name: '处理结果预览' })
+    await preview.getByText('请连接视频来源', { exact: true }).waitFor()
+    const info = editor.getByText('未连接', { exact: true })
+    const desktopPreview = await preview.boundingBox()
+    assert.ok(desktopPreview.x + desktopPreview.width <= (await info.boundingBox()).x)
+    if (type === 'processor.audio_track') {
+      await page.setViewportSize({ width: 390, height: 844 })
+      const mobilePreview = await preview.boundingBox()
+      assert.ok(mobilePreview.y + mobilePreview.height <= (await info.boundingBox()).y)
+      await page.setViewportSize({ width: 1440, height: 960 })
+    }
+    await page.getByRole('button', { name: '关闭详情', exact: true }).click()
+    const facePreview = page.locator(`[data-card-id][data-card-type="${type}"]`).getByRole('region', { name: '处理结果预览' })
+    await facePreview.getByText('请连接视频来源', { exact: true }).waitFor()
+    assert.ok(await facePreview.evaluate(node => {
+      const body = node.closest('.generation-card-body')
+      const style = getComputedStyle(body)
+      return Math.abs(node.offsetHeight - (body.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom))) <= 1
+        && Math.abs(node.offsetWidth - (body.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight))) <= 1
+    }), type + ' preview fills the padded card body')
+    assert.match(await facePreview.evaluate(node => getComputedStyle(node).backgroundImage), /conic-gradient/)
+  }
   await page.setViewportSize({ width: 390, height: 844 })
   await categories.getByRole('button', { name: '基础卡', exact: true }).click()
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)

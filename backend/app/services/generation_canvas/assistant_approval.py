@@ -122,6 +122,7 @@ def _names_card(value: str, context: dict, card_id: str) -> bool:
         return True
     named_cards = [card['id'] for card in context['cards'] if label in {
         card['id'].casefold(), (card.get('name') or '').strip().casefold(),
+        context.get('display_titles', {}).get(card['id'], '').strip().casefold(),
     }]
     return named_cards == [card_id]
 

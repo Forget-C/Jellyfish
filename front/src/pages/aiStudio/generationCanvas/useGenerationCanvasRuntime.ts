@@ -68,7 +68,7 @@ export function useGenerationCanvasRuntime(projectId: string, canvasId: string |
       onConnection: next => { if (s === state.current) setConnection(next) },
       onEvent: event => {
         if (s !== state.current || event.canvas_id !== canvasId || event.version !== 1) return
-        if (event.type === 'snapshot') { refreshSnapshot(); return }
+        if (event.type === 'snapshot' || event.type === 'processor.updated') { refreshSnapshot(); return }
         const node = event.type === 'run.finished' ? undefined : event.payload.node as CanvasNodeRead | undefined
         if (event.type !== 'run.finished' && !node) throw new Error('missing runtime node')
         setSnapshot(previous => {

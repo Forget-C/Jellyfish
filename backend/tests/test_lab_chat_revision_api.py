@@ -93,10 +93,15 @@ async def test_revise_original_video_in_same_turn(canvas_client, monkeypatch, co
         question = state['question']
         assert state['active_turn'] == 'revision'
         assert [opt['file_id'] for opt in question['options']] == originals
+        calls = state['tool_calls']['revision']
+        assert [(call['id'], call['state']) for call in calls] == [(question['id'], 'paused')]
+        assert calls[0]['duration_ms'] >= 0
+
         assert not responses and len([m for m in state['messages'] if m['role'] == 'task']) == count
         endpoint = url + '/turns/revision/answer'
         invalid = await canvas_client.post(endpoint, json={'question_id': question['id'], 'file_id': 'foreign'})
         assert invalid.status_code in (409, 422)
+        await asyncio.sleep(0.2)
         decision = {'question_id': question['id'], 'file_id': originals[-1]}
         try:
             response, duplicate = await asyncio.wait_for(asyncio.gather(
@@ -109,6 +114,10 @@ async def test_revise_original_video_in_same_turn(canvas_client, monkeypatch, co
             assert set(accepted) == {'session_id', 'turn_id', 'cursor'}
             assert accepted['turn_id'] == 'revision'
             await asyncio.wait_for(resumed.wait(), 4)
+            calls_after = (await canvas_client.get(url + '/snapshot')).json()['data']['history']['tool_calls']['revision']
+            resolved = next(call for call in calls_after if call['id'] == question['id'])
+            assert resolved['state'] == 'completed' and resolved['started_at'] == calls[0]['started_at']
+            assert calls[0]['duration_ms'] <= resolved['duration_ms'] < calls[0]['duration_ms'] + 200
             stream = await canvas_client.get(url + '/events', params={'after': accepted['cursor'], 'follow': False})
             assert 'event: question.answered' in stream.text and 'event: turn.completed' not in stream.text
             assert (await canvas_client.post(endpoint, json=decision)).json() == response.json()

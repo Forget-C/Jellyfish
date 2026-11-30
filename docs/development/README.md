@@ -65,6 +65,9 @@
 - [通过 MCP 暴露统一画布协议](adr/0019-unified-canvas-mcp.md)
 - [模型供应商协议与能力声明](adr/0020-model-provider-protocol.md)
 - [实验室多模态聊天与单模态试模](adr/0021-experiment-chat-and-model-trials.md)
+- [画布媒体处理卡的输出与采用](adr/0022-canvas-media-processing-cards.md)
+- [共享聊天 harness 记录工具调用与技能加载](adr/0023-shared-chat-call-events.md)
+- [共享 harness 提供模型可见的执行预算](adr/0024-shared-harness-execution-budgets.md)
 
 ## 开发与维护指南
 

@@ -30,6 +30,8 @@ try {
   let activeId = 'active'
   let failureFrames = ''
   let savedFailure = []
+  let savedCalls = {}
+  let activityFrames
   let releaseStream
   const blocked = new Promise(resolve => { releaseStream = resolve })
   let markBlocked
@@ -57,6 +59,12 @@ try {
     }
     if (url.pathname.endsWith('/events')) {
       assert.equal(url.pathname, '/api/v1/studio/chat/sessions/chat/chat/events')
+      if (activityFrames) {
+        const after = Number(url.searchParams.get('after'))
+        const body = activityFrames.filter(frame => frame.cursor > after).map(event =>
+          'id: ' + event.cursor + '\nevent: ' + event.type + '\ndata: ' + JSON.stringify(event) + '\n\n').join('')
+        return route.fulfill({contentType: 'text/event-stream', body: body || ': keep-alive\n\n'})
+      }
       if (exerciseResume) {
         const after = Number(url.searchParams.get('after'))
         resumePositions.push(after)
@@ -95,10 +103,13 @@ try {
       if (selected && Number(url.searchParams.get('after')) < 4) {
         const event = {category: 'turn', type: 'turn.completed', cursor: 4, session_id: existing.id,
           turn_id: 'active', payload: {text: '续答已完成', message: {
-            id: 'answered', role: 'assistant', content: '续答已完成', sequence: 2,
+            id: 'answered', role: 'assistant', content: '续答已完成', sequence: 2, payload: {turn_id: 'active'},
           }}}
+        const completedTool = {category: 'tool', type: 'tool.completed', cursor: 3, session_id: existing.id,
+          turn_id: 'active', payload: {tool_call_id: 'pick', tool: 'revise_artifact', state: 'completed', duration_ms: 24}}
         return route.fulfill({contentType: 'text/event-stream',
-          body: 'id: 4\nevent: turn.completed\ndata: ' + JSON.stringify(event) + '\n\n'})
+          body: [completedTool, event].map(record =>
+            'id: ' + record.cursor + '\nevent: ' + record.type + '\ndata: ' + JSON.stringify(record) + '\n\n').join('')})
       }
       const turn = !question && requests.length > 1 && Number(url.searchParams.get('after')) < 2 ? requests.at(-1) : undefined
       const event = {category: 'turn', type: 'turn.completed', cursor: 2, session_id: existing.id,
@@ -111,7 +122,7 @@ try {
       selected = route.request().postDataJSON()
       question = undefined
       active = false
-      return route.fulfill({status: 202, json: {data: {session_id: existing.id, turn_id: 'active', cursor: 3}}})
+      return route.fulfill({status: 202, json: {data: {session_id: existing.id, turn_id: 'active', cursor: 2}}})
     }
     if (url.pathname.endsWith('/turns') && route.request().method() === 'POST') {
       assert.equal(url.pathname, '/api/v1/studio/chat/sessions/chat/chat/turns')
@@ -141,7 +152,7 @@ try {
       }
     }
     if (url.pathname.endsWith('/stop')) { active = false; if (exerciseStop) cursor++ }
-    const snapshot = {question, partial_reply:partialReply, session_id: existing.id, cursor, models: {text: 'T', image: 'I'}, messages: savedFailure.length ? savedFailure : failedTurn ? [{id:'failed', role:'assistant', content:'失败', status:'failed', payload:{turn_id:failedTurn}}] : [], capabilities: [], active_turn: active ? activeId : null}
+    const snapshot = {question, tool_calls: savedCalls, partial_reply:partialReply, session_id: existing.id, cursor, models: {text: 'T', image: 'I'}, messages: savedFailure.length ? savedFailure : failedTurn ? [{id:'failed', role:'assistant', content:'失败', status:'failed', payload:{turn_id:failedTurn}}] : [], capabilities: [], active_turn: active ? activeId : null}
     if (url.pathname.endsWith('/snapshot')) {
       assert.equal(url.pathname, '/api/v1/studio/chat/sessions/chat/chat/snapshot')
       if (exerciseResume) resumeSnapshots++
@@ -169,6 +180,9 @@ try {
   await page.goto('http://127.0.0.1:4917/lab?session=chat')
   const stop = page.getByRole('button', {name: '停止回复'})
   await stop.waitFor()
+  const waiting = page.getByText('等待模型响应', {exact:true})
+  await waiting.waitFor()
+  assert.equal(await waiting.count(), 1)
   const stopBounds = await stop.boundingBox()
   assert.equal(stopBounds.width, 36)
   assert.equal(stopBounds.height, stopBounds.width)
@@ -177,6 +191,7 @@ try {
   await stop.click()
   const send = page.getByRole('button', {name: '发送', exact: true})
   await send.waitFor()
+  assert.equal(await waiting.isVisible(), false)
   const sendBounds = await send.boundingBox()
   assert.equal(sendBounds.width, stopBounds.width)
   assert.equal(sendBounds.x, stopBounds.x)
@@ -184,6 +199,7 @@ try {
   await composer.fill('/')
   await page.getByText('/imagegen', {exact: true}).click()
   assert.equal((await composer.inputValue()).trim(), '/imagegen')
+  await page.getByText('/videogen', {exact:true}).waitFor({state:'hidden'})
   await composer.fill('/')
   await page.getByText('/videogen', {exact: true}).click()
   assert.equal((await composer.inputValue()).trim(), '/videogen')
@@ -205,12 +221,23 @@ try {
   assert.equal(requests.length, 2)
   assert.notEqual(requests[0], requests[1])
   question = {id: 'pick', options: [{file_id: 'v1', name: '雨夜一', prompt: '前进', sequence: 1, ordinal: 0},
-    {file_id: 'v2', name: '雨夜二', prompt: '后退', sequence: 2, ordinal: 0}]}
+    {file_id: 'v2', name: '雨夜二', prompt: '镜头缓慢后退，让街道尽头的灯光和湿漉漉的路面逐步进入画面。', sequence: 2, ordinal: 0}]}
   active = true
   await page.reload()
-  await page.getByRole('button', {name: /雨夜二/}).click()
+  const desktop = page.viewportSize()
+  await page.setViewportSize({width:375, height:800})
+  const pick = page.getByRole('region', {name:'选择要修订的产物'})
+  const artifact = pick.getByRole('button', {name:/雨夜二/})
+  await artifact.waitFor()
+  assert.ok(await pick.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth))
+  await artifact.press('Space')
   await page.getByText('续答已完成', {exact: true}).waitFor()
+  await page.setViewportSize(desktop)
   assert.deepEqual(selected, {question_id: 'pick', file_id: 'v2'})
+  await page.getByRole('button', {name: '调用详情', exact: true}).click()
+  await page.getByText('pick', {exact: true}).waitFor()
+  await page.locator('.wb-chat-tool-calls').getByText('已完成', {exact: true}).waitFor()
+  savedCalls = {}
 
   // Another page answers after the first snapshot, before this feed catches up.
   await page.addInitScript(() => {
@@ -227,6 +254,8 @@ try {
   await page.reload()
   await page.getByText('跨标签页回答已恢复', {exact:true}).waitFor()
   assert.equal(await page.evaluate(() => window.staleLabQuestionShown), false)
+  await page.getByRole('button', {name:'复制正文', exact:true}).waitFor()
+  assert.equal(await page.getByRole('button', {name:'调用详情', exact:true}).count(), 0)
   savedFailure = []
 
   // Leave the session feed pending after admission. The stop snapshot alone must
@@ -248,12 +277,13 @@ try {
     payload: {tool_error: true, tool: 'generate_video', tool_call_id: 'video-1', turn_id: activeId}}
   const turnMessage = {id: 'turn-error', role: 'assistant', status: 'failed', sequence: 4, content: '',
     payload: {error_code: 'CHAT_VIDEO_MODEL_REQUIRED', turn_id: activeId}}
-  const frame = (category, type, payload) => {
-    const event = {session_id: existing.id, turn_id: activeId, cursor: ++cursor, category, type, payload}
+  const frame = (category, type, payload, detail) => {
+    const event = {session_id: existing.id, turn_id: activeId, cursor: ++cursor, category, type, payload, detail}
     return 'id: ' + cursor + '\nevent: ' + type + '\ndata: ' + JSON.stringify(event) + '\n\n'
   }
-  failureFrames = frame('tool', 'tool.failed', {tool_call_id: 'video-1', tool: 'generate_video',
-    state: 'failed', error: toolMessage.content, message: toolMessage}) +
+  failureFrames = frame('tool', 'tool.started', {tool_call_id: 'video-1', tool: 'generate_video', state: 'started'}) +
+    frame('scene', 'message.recorded', null, {message: toolMessage}) +
+    frame('tool', 'tool.failed', {tool_call_id: 'video-1', tool: 'generate_video', state: 'failed', duration_ms: 800}) +
     frame('turn', 'turn.failed', {text: '', error: 'CHAT_VIDEO_MODEL_REQUIRED', message: turnMessage})
   active = false
   releaseStream()
@@ -261,11 +291,19 @@ try {
   const turnError = page.getByText('请先选择视频模型', {exact:true})
   await toolError.waitFor()
   await turnError.waitFor()
+  const failedDetails = page.getByRole('button', {name:'调用详情'})
+  await failedDetails.click()
+  await page.getByText('video-1', {exact:true}).waitFor()
+  await page.getByText('0.8 秒', {exact:true}).waitFor()
   assert.equal(await composer.inputValue(), '停止后继续')
   savedFailure = [toolMessage, turnMessage]
+  savedCalls = {[activeId]: [{id: 'video-1', name: 'generate_video', state: 'failed', duration_ms: 800}]}
   await page.reload()
   await toolError.waitFor()
   await turnError.waitFor()
+  await failedDetails.click()
+  await page.getByText('video-1', {exact:true}).waitFor()
+  savedCalls = {}
 
   // When the command response is lost, a later edit cannot become its retry body.
   exerciseRecovery = true
@@ -340,6 +378,7 @@ try {
   cursor = 20
   await page.reload()
   await page.getByText('断线前与重连后', {exact:true}).waitFor()
+  assert.equal(await waiting.isVisible(), false)
   assert.deepEqual(resumePositions.slice(0, 2), [20, 21])
   assert.equal(resumeSnapshots, 1)
 
@@ -358,6 +397,8 @@ try {
     content: '已经提交两项生成任务', payload: {turn_id: 'media-turn',
       turn_timing: {accepted_at_ms: 1000, finished_at_ms: 5000}}}
   savedFailure = [taskRow('image', 1, 'succeeded', 7000), taskRow('video', 2, 'running', null), reply]
+  const videoCall = {id: 'video-wait', name: 'generate_video', state: 'started', started_at: new Date().toISOString()}
+  savedCalls = {'media-turn': [videoCall]}
   active = true
   activeId = 'media-turn'
   partialReply = '我会先完成这段视频'
@@ -368,10 +409,20 @@ try {
   const lead = page.getByText(partialReply, {exact:true})
   assert.ok((await lead.boundingBox()).y < (await progress.boundingBox()).y)
   assert.equal(await page.getByText('正在生成视频', {exact:true}).count(),0)
-  await replyArticle.waitFor()
-  assert.equal(await replyArticle.getByText(/用时/).count(),0,'total waits for all media tasks')
+  const activeDetails = page.getByRole('button', {name:'正在调用 生成视频'})
+  await activeDetails.click()
+  await page.getByText('video-wait', {exact:true}).waitFor()
+  assert.equal(await waiting.isVisible(), false)
+  savedCalls['media-turn'] = [{...videoCall, state:'completed', duration_ms: 1500}]
   active = false
   partialReply = undefined
+  await page.reload()
+  await progress.waitFor()
+  assert.equal(await activeDetails.count(), 0, 'task progress can outlive the tool call')
+  await replyArticle.getByRole('button', {name:'调用详情'}).click()
+  await replyArticle.getByText('1.5 秒', {exact:true}).waitFor()
+  await replyArticle.waitFor()
+  assert.equal(await replyArticle.getByText(/用时/).count(),0,'total waits for all media tasks')
   savedFailure[1] = taskRow('video', 2, 'cancelled', 14000)
   await page.reload()
   await page.getByText('视频生成已取消', {exact:true}).waitFor()
@@ -383,6 +434,37 @@ try {
   await videoTask.getByText('用时 12 秒',{exact:true}).waitFor()
   assert.equal(await videoTask.locator('header').getByText(/用时/).count(),0)
   assert.equal(await page.locator('.experiment-media-placeholder').count(),0)
+
+  activityFrames = []
+  active = true
+  activeId = 'activity-turn'
+  savedFailure = []
+  savedCalls = {[activeId]: [{...videoCall, state:'paused', duration_ms:100},
+    {...videoCall, id:'video-other', name:'generate_image', active_since:'2026-01-01T00:00:02Z'}]}
+  const emit = (category, type, payload) => activityFrames.push({
+    session_id: existing.id, turn_id: activeId, cursor: ++cursor, category, type, payload,
+  })
+  await page.reload()
+  await page.getByRole('button', {name:'正在调用 生成图片', exact:true}).press('Enter')
+  emit('tool', 'tool.started', {tool_call_id:'video-wait', tool:'generate_video', state:'started',
+    started_at:'2026-01-01T00:00:01Z', active_since:'2026-01-01T00:00:03Z', duration_ms:100})
+  await page.getByRole('button', {name:'正在调用 生成视频 · 另有 1 项执行中', exact:true}).waitFor()
+  await page.getByText('video-wait', {exact:true}).waitFor()
+  await page.getByText('video-other', {exact:true}).waitFor()
+  emit('tool', 'tool.completed', {tool_call_id:'video-other', tool:'generate_image', state:'completed', duration_ms:900})
+  await activeDetails.waitFor()
+  assert.equal(await activeDetails.getAttribute('aria-expanded'), 'true')
+  assert.equal(await activeDetails.evaluate(node => node === document.activeElement), true)
+  emit('tool', 'tool.completed', {tool_call_id:'video-wait', tool:'generate_video', state:'completed', duration_ms:1500})
+  const nextPhase = page.getByRole('button', {name:'正在生成回复', exact:true})
+  await nextPhase.waitFor()
+  assert.equal(await nextPhase.getAttribute('aria-expanded'), 'true')
+  const finished = {...reply, id:'activity-reply', payload:{turn_id:activeId}}
+  emit('turn', 'turn.completed', {text:finished.content, message:finished})
+  const finishedDetails = page.getByRole('article').filter({hasText:finished.content}).getByRole('button', {name:'调用详情'})
+  await finishedDetails.waitFor()
+  assert.equal(await finishedDetails.getAttribute('aria-expanded'), 'true')
+  await page.getByText('video-other', {exact:true}).waitFor()
 
 } finally {
   await cleanup()

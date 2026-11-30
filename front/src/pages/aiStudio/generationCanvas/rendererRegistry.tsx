@@ -1,6 +1,7 @@
 import { fixedCanvasSource } from './fixedCanvasSource'
 import { StaticVisualDesignEditor } from './StaticVisualDesignEditor'
 import { CheckCardEditor } from './CheckCardEditor'
+import { MediaProcessorPreview } from './MediaProcessorPreview'
 import { ModelRenderer } from './ModelCardEditor'
 import { GuidanceDirectionEditor } from './GuidanceDirectionEditor'
 import { ConstraintDirectionEditor } from './ConstraintDirectionEditor'
@@ -55,6 +56,10 @@ export const rendererRegistry: Record<string, ComponentType<CardRendererProps>> 
   'content.image': ({ card, onChange, projectId, disabled }) => <MediaContentEditor card={card as MediaCard} projectId={projectId} onChange={onChange} disabled={disabled} />,
   'content.video': ({ card, onChange, projectId, disabled }) => <MediaContentEditor card={card as MediaCard} projectId={projectId} onChange={onChange} disabled={disabled} />,
   'content.audio': ({ card, onChange, projectId, disabled }) => <MediaContentEditor card={card as MediaCard} projectId={projectId} onChange={onChange} disabled={disabled} />,
+  'processor.first_frame': MediaProcessorPreview,
+  'processor.pick_frame': MediaProcessorPreview,
+  'processor.audio_track': MediaProcessorPreview,
+  'processor.last_frame': MediaProcessorPreview,
   'review.check': CheckCardEditor,
   'model.text': ModelRenderer,
   'model.image': ModelRenderer,

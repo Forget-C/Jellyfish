@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-from app.schemas.canvas_assistant_edit import CanvasAssistantApprovalAudit, CanvasAssistantProposal, CanvasAssistantProposalIssue
+from app.schemas.canvas_assistant_edit import CanvasAssistantApprovalAudit, CanvasAssistantConfirmationIssue, CanvasAssistantProposal, CanvasAssistantProposalIssue
 from app.schemas.canvas_assistant_generation import CanvasAssistantGenerationRead, CanvasAssistantSkillUse
 from app.schemas.canvas_assistant_media import CanvasAssistantAttachment
 from app.schemas.canvas_assistant_subtasks import CanvasAssistantSubtask
@@ -38,6 +38,8 @@ class CanvasAssistantReadContext(BaseModel):
     scope: Literal['selection', 'canvas']
     target_card_ids: list[str]
     cards: list[dict]
+    display_titles: dict[str, str] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    edges: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
     observed_card_ids: list[str] | None = Field(default=None, exclude_if=lambda value: value is None)
     layout_positions: dict[str, CanvasAssistantPoint] | None = Field(default=None, exclude_if=lambda value: value is None)
 
@@ -87,6 +89,16 @@ class CanvasAssistantCardReference(BaseModel):
 
 
 
+class CanvasAssistantConflictRetry(BaseModel):
+    """Select the exact earlier conflict and, for feedback, the card to revise."""
+
+    model_config = ConfigDict(extra='forbid')
+    source_id: str = Field(min_length=1, max_length=64)
+    group_id: str = Field(min_length=1, max_length=64)
+    decision_id: str = Field(min_length=1, max_length=64)
+    card_id: str | None = Field(default=None, min_length=1, max_length=200, exclude_if=lambda value: value is None)
+
+
 class CanvasAssistantMessage(BaseModel):
     """Send a turn with a stable request identity for retries."""
 
@@ -97,7 +109,10 @@ class CanvasAssistantMessage(BaseModel):
     submit_preview_id: str | None = Field(default=None, pattern=r'^[a-f0-9]{32}$', exclude_if=lambda value: value is None)
     revises: Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=r'^[a-zA-Z0-9_-]+$')] | None = None
     revises_field: CanvasAssistantFieldRevision | None = None
+    revises_group_id: str | None = Field(default=None, min_length=1, max_length=64, exclude_if=lambda value: value is None)
+    revises_card_id: str | None = Field(default=None, min_length=1, max_length=64, exclude_if=lambda value: value is None)
     repairs: str | None = Field(default=None, min_length=1, max_length=64, exclude_if=lambda value: value is None)
+    conflict_retry: CanvasAssistantConflictRetry | None = Field(default=None, exclude_if=lambda value: value is None)
     canvas_references: list[CanvasAssistantCardReference] = Field(default_factory=list, max_length=3)
     attachment_file_ids: list[Annotated[str, StringConstraints(min_length=1, max_length=64)]] = Field(
         default_factory=list, max_length=4,
@@ -108,11 +123,25 @@ class CanvasAssistantMessage(BaseModel):
         other_edit = self.revises or self.repairs or self.canvas_references or self.attachment_file_ids
         if self.submit_preview_id and (self.context is None or other_edit):
             raise ValueError('Submitting a preview requires its displayed document and no other edits')
-        if self.revises_field is not None and self.revises is None:
-            raise ValueError('A field revision must identify a source proposal')
+        if (self.revises_field is not None or self.revises_card_id) and not self.revises:
+            raise ValueError('A scoped revision must identify a source proposal')
+        if self.revises_group_id and not self.revises_card_id:
+            raise ValueError('A scoped group revision must identify the card to revise')
+        if self.revises_field is not None and self.revises_card_id:
+            raise ValueError('Choose either a field or a card to revise')
+        if self.conflict_retry and (self.context is None or other_edit or self.submit_preview_id):
+            raise ValueError('A conflict retry requires a canvas context and its own approval scope')
         if len(set(self.attachment_file_ids)) != len(self.attachment_file_ids):
             raise ValueError('Assistant attachments must be distinct')
         return self
+
+
+class CanvasAssistantReadOnlyPreview(BaseModel):
+    """The exact candidate displayed before the user sends it for approval."""
+
+    id: str
+    revision: int
+    proposal: CanvasAssistantProposal
 
 
 class CanvasAssistantQuestion(BaseModel):
@@ -121,6 +150,9 @@ class CanvasAssistantQuestion(BaseModel):
     id: str
     text: str
     options: list[str]
+    continuation: Literal['same_turn', 'new_turn'] | None = Field(default=None, exclude_if=lambda value: value is None)
+    preview: CanvasAssistantReadOnlyPreview | None = Field(default=None, exclude_if=lambda value: value is None)
+    proposal_issues: list[CanvasAssistantProposalIssue] | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class CanvasAssistantQuestionAnswer(BaseModel):
@@ -129,6 +161,7 @@ class CanvasAssistantQuestionAnswer(BaseModel):
     model_config = ConfigDict(extra='forbid')
     question_id: Annotated[str, StringConstraints(min_length=1, max_length=128)]
     answer: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+    continuation: Literal['continue', 'defer'] | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class CanvasAssistantInstruction(BaseModel):
@@ -142,13 +175,53 @@ class CanvasAssistantInstruction(BaseModel):
 CanvasAssistantPhase = Literal['waiting_model', 'reasoning', 'generating_proposal', 'validating_proposal']
 
 
+class CanvasAssistantReadCard(BaseModel):
+    """A card identity and its display name at the time it was read."""
+
+    model_config = ConfigDict(extra='forbid')
+
+    canvas_id: str
+    card_id: CardId
+    name: str
+
+
+class CanvasAssistantCardsRead(BaseModel):
+    """The cards newly observed in one assistant read."""
+
+    model_config = ConfigDict(extra='forbid')
+
+    cards: list[CanvasAssistantReadCard]
+
+
+class CanvasAssistantSkillLoad(BaseModel):
+    """Public timing and result for a single load of product skill guidance."""
+
+    id: str
+    name: str
+    version: str | None = None
+    state: Literal['completed', 'failed']
+    started_at: datetime
+    duration_ms: int = Field(ge=0)
+
+
+class CanvasAssistantExecutionBudget(BaseModel):
+    """The observed active time and available capacity for the pending turn."""
+
+    limit_seconds: int = Field(gt=0)
+    used_seconds: int = Field(ge=0)
+    remaining_seconds: int = Field(ge=0)
+    running: bool
+
+
 class CanvasAssistantProgress(BaseModel):
     """Evidence available while the leased turn is still running."""
 
     reply: str | None = Field(default=None, exclude_if=lambda value: value is None)
     streaming: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     error_code: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    execution_budget: CanvasAssistantExecutionBudget | None = Field(default=None, exclude_if=lambda value: value is None)
     tool_call: ChatToolCall | None = Field(default=None, exclude_if=lambda value: value is None)
+    tool_calls: list[ChatToolCall] = Field(default_factory=list, exclude_if=lambda calls: not calls)
     phase: CanvasAssistantPhase | None = None
     phase_started_at: dict[str, datetime] = Field(default_factory=dict)
     request_id: str
@@ -156,19 +229,13 @@ class CanvasAssistantProgress(BaseModel):
     revision: int | None = None
     target_card_ids: list[str] = Field(default_factory=list)
     observed_card_ids: list[str] = Field(default_factory=list)
+    read_cards: list[CanvasAssistantReadCard] = Field(default_factory=list, exclude_if=lambda cards: not cards)
     model_id: str
     skills: list[CanvasAssistantSkillUse] = Field(default_factory=list)
+    skill_loads: list[CanvasAssistantSkillLoad] = Field(default_factory=list, exclude_if=lambda loads: not loads)
     attachments: list[CanvasAssistantAttachment] = Field(default_factory=list)
     active_tasks: dict[str, str] = Field(default_factory=dict)
     subtasks: list[CanvasAssistantSubtask] = Field(default_factory=list)
-
-
-class CanvasAssistantReadOnlyPreview(BaseModel):
-    """The exact candidate displayed before the user sends it for approval."""
-
-    id: str
-    revision: int
-    proposal: CanvasAssistantProposal
 
 
 class CanvasAssistantExchange(BaseModel):
@@ -177,6 +244,7 @@ class CanvasAssistantExchange(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     request_id: str
+    continued_turn_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     text: str
     context: CanvasAssistantReadContext | None = None
     attachments: list[CanvasAssistantAttachment] | None = None
@@ -184,20 +252,29 @@ class CanvasAssistantExchange(BaseModel):
     sequence: int
     model_id: str
     reply: str
+    revises_group_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    confirmation_submission: bool = Field(default=False, exclude_if=lambda value: not value)
+    confirmation_child: bool = Field(default=False, exclude_if=lambda value: not value)
+    conflict_preview_versions: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
+    confirmation_issues: list[CanvasAssistantConfirmationIssue] = Field(default_factory=list, exclude_if=lambda value: not value)
     proposal: CanvasAssistantProposal | None = None
     preview: CanvasAssistantReadOnlyPreview | None = Field(default=None, exclude_if=lambda value: value is None)
     submitted_preview_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     proposal_issues: list[CanvasAssistantProposalIssue] | None = None
     revises: str | None = None
     revises_field: CanvasAssistantFieldRevision | None = None
+    revises_card_id: str | None = Field(default=None, min_length=1, max_length=64, exclude_if=lambda value: value is None)
     repairs: str | None = Field(default=None, min_length=1, max_length=64, exclude_if=lambda value: value is None)
+    conflict_retry: CanvasAssistantConflictRetry | None = Field(default=None, exclude_if=lambda value: value is None)
     skills: list[CanvasAssistantSkillUse] | None = None
+    skill_loads: list[CanvasAssistantSkillLoad] = Field(default_factory=list, exclude_if=lambda loads: not loads)
     subtasks: list[CanvasAssistantSubtask] | None = None
     automatic_approval: bool = False
     approval_audit: list[CanvasAssistantApprovalAudit] | None = None
     generation: CanvasAssistantGenerationRead | None = None
     stopped: bool = False
     tool_calls: list[ChatToolCall] = Field(default_factory=list, exclude_if=lambda calls: not calls)
+    read_cards: list[CanvasAssistantReadCard] = Field(default_factory=list, exclude_if=lambda cards: not cards)
     progress: CanvasAssistantProgress | None = None
     error_code: str | None = Field(default=None, exclude_if=lambda value: value is None)
     layout: CanvasAssistantLayout | None = None
@@ -243,4 +320,4 @@ class CanvasAssistantHistory(InteractionSnapshot):
     approval_mode: Literal['manual', 'automatic'] = 'manual'
 
 
-CanvasAssistantEventPayload = CanvasAssistantExchange | CanvasAssistantQueueItem
+CanvasAssistantEventPayload = CanvasAssistantCardsRead | CanvasAssistantExchange | CanvasAssistantQueueItem | ChatToolCall | CanvasAssistantSkillLoad

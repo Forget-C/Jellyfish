@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { CanvasAssistantCardReference } from './CanvasAssistantCardReference';
+import type { CanvasAssistantConflictRetry } from './CanvasAssistantConflictRetry';
 import type { CanvasAssistantDraftContext } from './CanvasAssistantDraftContext';
 import type { CanvasAssistantFieldRevision } from './CanvasAssistantFieldRevision';
 /**
@@ -16,7 +17,10 @@ export type CanvasAssistantMessage = {
     submit_preview_id?: (string | null);
     revises?: (string | null);
     revises_field?: (CanvasAssistantFieldRevision | null);
+    revises_group_id?: (string | null);
+    revises_card_id?: (string | null);
     repairs?: (string | null);
+    conflict_retry?: (CanvasAssistantConflictRetry | null);
     canvas_references?: Array<CanvasAssistantCardReference>;
     attachment_file_ids?: Array<string>;
 };
