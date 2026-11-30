@@ -372,3 +372,9 @@
   gap: 2px;
   margin-block: 6px;
 }
+
+.canvas-assistant-conflict-scope { margin-block: 6px; }
+.canvas-assistant-conflict-scope p, .canvas-assistant-conflict-scope ul { margin: 2px 0; }
+.canvas-assistant-conflict-scope ul { padding-inline-start: 16px; }
+.canvas-assistant-conflict-feedback { display: grid; gap: 6px; margin-block-start: 6px; }
+.canvas-assistant-conflict-feedback > .wb-action { justify-self: end; }

@@ -5,6 +5,7 @@ import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
 import { WorkbenchChatChoice, WorkbenchChatDecision } from '../../../components/workbench/WorkbenchChatDecision'
 import type { CanvasAssistantApprovalAudit, CanvasAssistantChange, CanvasAssistantEditGroup, CanvasAssistantProposal, CanvasDocument } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
+import { AssistantCardSummary } from './AssistantCardSummary'
 
 type Decision = 'approve' | 'reject'
 
@@ -200,10 +201,6 @@ export function AssistantEditGroups({ groups, undone, selected, onSelectionChang
     }
     if (target.kind === 'delete_card') deleting.add(card_id)
   }
-  const counts = new Map<string, number>()
-  for (const name of affectedCards.values()) counts.set(name, (counts.get(name) ?? 0) + 1)
-  const visibleNames = [...counts.entries()].slice(0, 2)
-  const remainingCards = affectedCards.size - visibleNames.reduce((total, [, count]) => total + count, 0)
   const operationCounts = [
     ...(onlyLinks && connecting.size ? [uiText('新增 {{count}} 条连线', { count: connecting.size })] : []),
     ...(disconnecting.size ? [uiText('断开 {{count}} 条连线', { count: disconnecting.size })] : []),
@@ -389,12 +386,7 @@ export function AssistantEditGroups({ groups, undone, selected, onSelectionChang
   return <WorkbenchChatDecision title={uiText(readOnly ? '修改预演' : '修改建议')}
     meta={!!pending.length && uiText(readOnly ? '{{count}} 组候选改动' : '{{count}} 组待审批', { count: pending.length })}>
     {!!pending.length && <div aria-label={uiText(readOnly ? '候选改动差异概览' : '待审批差异概览')}>
-      {!onlyLinks && <div className="canvas-assistant-card-summary">
-        {visibleNames.map(([name, count]) => <small key={name}>
-          <span title={uiText(name)}>{uiText(name)}</span>{' × '}{count}
-        </small>)}
-        {!!remainingCards && <small>{uiText('其余 {{count}} 张', { count: remainingCards })}</small>}
-      </div>}
+      {!onlyLinks && <AssistantCardSummary names={[...affectedCards.values()]} />}
       {!!operationCounts.length && <small>{operationCounts.join(' · ')}</small>}
     </div>}
     {!readOnly && !!pending.length ? <details className="canvas-assistant-approval-details">

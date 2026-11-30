@@ -535,6 +535,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
           setApprovalError(true)
         }
       }
+      return !requestBody.conflict_retry || !!turn?.proposal
     } catch (error) {
       if (!panelOpen.current) return
       if (consumeDraft && pending.current === requestBody) {
@@ -665,6 +666,12 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
     updateDraft(text)
     composer.current?.querySelector('textarea')?.focus()
   }
+  const openConflictApproval = (requestId: string) => {
+    const article = history.current?.querySelector<HTMLElement>('article[data-assistant-turn="' + CSS.escape(requestId) + '"]')
+    article?.querySelector<HTMLDetailsElement>('.canvas-assistant-approval-details')?.setAttribute('open', '')
+    article?.scrollIntoView({ block: 'nearest' })
+    article?.focus({ preventScroll: true })
+  }
   const proposalActions = (turn: CanvasAssistantExchange) => turn.proposal && <div className="canvas-assistant-edit-actions">
     <WorkbenchButton variant="quiet" aria-pressed={highlight?.sourceId === turn.request_id && !highlight.hidden}
       onClick={() => {
@@ -711,7 +718,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
           action={<WorkbenchButton onClick={() => { void refresh() }}>{uiText("重试")}</WorkbenchButton>} />}
         {stopError && <Alert type="error" message={uiText("暂时无法停止助手")} />}
         {!turns && !historyError && <Spin aria-label={uiText("正在读取助手对话")} />}
-        {displayedTurns?.map(turn => <article className="canvas-assistant-turn" data-assistant-turn={turn.request_id} key={turn.request_id}>
+        {displayedTurns?.map(turn => <article className="canvas-assistant-turn" data-assistant-turn={turn.request_id} key={turn.request_id} tabIndex={-1}>
           <WorkbenchConversation items={[
             {
               key: 'user', role: 'user', placement: 'end', variant: 'borderless',
@@ -810,6 +817,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
               </WorkbenchButton>}
           </> : null}
           <AssistantProposalResult turn={turn} undone={assistantUndone} document={document}
+            openApproval={openConflictApproval}
             linkedTurns={revisionChains.linkedTurns.get(turn.request_id)}
             versionDetails={version => <>
               {proposalActions(version)}
@@ -825,11 +833,11 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
                   group_ids: [groupId], decision_id: decisionId } })
               return !!data && await refresh()
             } : undefined}
-            retryConflict={!localDraft && !lifecycle.busy && !approvalDisabled ? (sourceId, groupId, decisionId, cardId, feedback) => send({
+            retryConflict={!localDraft && !lifecycle.busy && !approvalDisabled && !pendingQuestion ? async (sourceId, groupId, decisionId, cardId, feedback) => !!(await send({
               request_id: crypto.randomUUID(), text: feedback || uiText('仍采用建议值'),
               conflict_retry: { source_id: sourceId, group_id: groupId, decision_id: decisionId, card_id: cardId },
               context: { ...readDraft(), scope: 'canvas' }, stream_reply: !!feedback,
-            }) : undefined}>
+            })) : undefined}>
           {proposalActions(turn)}
           {turn.proposal?.groups?.length ? <AssistantEditGroups groups={turn.proposal.groups} audit={turn.approval_audit}
             reviewStorageKey={'jellyfish:assistant-card-review:' + canvasId + ':' + turn.request_id}
@@ -838,7 +846,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
               if (scope) cardReviewScopes.current.set(turn.request_id, scope)
               else cardReviewScopes.current.delete(turn.request_id)
             }}
-            reviseCard={!localDraft && !lifecycle.busy ? (id, feedback) => send(reviseCardMessage(turn, id, feedback)) : undefined}
+            reviseCard={!localDraft && !lifecycle.busy ? async (id, feedback) => { await send(reviseCardMessage(turn, id, feedback)) } : undefined}
             cardTitles={cardTitles} generationCount={turn.generation?.state === 'waiting_approval' ? turn.generation.requested_count : 0}
             undone={turn.proposal.groups.filter(group => assistantUndone.includes(turn.request_id + ':' + group.id)).map(group => group.id)}
             selected={selectedGroups[turn.request_id] ?? []}

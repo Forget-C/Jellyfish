@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { ReactNode, Ref } from 'react'
 import { RightOutlined } from '@ant-design/icons'
 import { Checkbox } from 'antd'
 import './workbenchChatDecision.css'
@@ -23,16 +23,17 @@ export function WorkbenchChatDecision({ title, context, meta, children, actions 
 }
 
 /** Direct answers are buttons. Approval groups remain independently selectable checkboxes. */
-export function WorkbenchChatChoice({ children, description, disabled, checked, onChoose }: {
+export function WorkbenchChatChoice({ children, description, disabled, checked, onChoose, buttonRef }: {
   children: ReactNode
   description?: string
   disabled?: boolean
   checked?: boolean
   onChoose: () => void
+  buttonRef?: Ref<HTMLButtonElement>
 }) {
   if (checked !== undefined) return <Checkbox className="wb-chat-choice" checked={checked} disabled={disabled}
     onChange={onChoose}>{children}</Checkbox>
-  return <button type="button" className="wb-chat-choice" disabled={disabled} onClick={onChoose}>
+  return <button type="button" className="wb-chat-choice" disabled={disabled} onClick={onChoose} ref={buttonRef}>
     <span>{children}{description && <small>{description}</small>}</span>
     <RightOutlined aria-hidden="true" />
   </button>
