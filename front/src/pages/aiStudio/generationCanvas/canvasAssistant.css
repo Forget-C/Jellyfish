@@ -148,6 +148,22 @@
   border-color: var(--wb-focus);
 }
 
+.canvas-assistant-confirmation-content {
+  display: grid;
+  gap: 4px;
+  min-inline-size: 0;
+}
+.canvas-assistant-confirmation-content :is(p, ul) { margin-block: 0 4px; }
+.canvas-assistant-confirmation-content strong,
+.canvas-assistant-confirmation-notice { font-size: 12px; }
+.canvas-assistant-confirmation-notice { margin: 0; color: var(--wb-muted); }
+.canvas-assistant-conflict-comparison {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
 .canvas-assistant-footer {
   display: grid;
   grid-template-columns: auto auto minmax(0, 1fr);

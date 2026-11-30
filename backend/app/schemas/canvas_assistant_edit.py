@@ -2,7 +2,7 @@
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, computed_field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, StringConstraints, computed_field, model_validator
 
 from app.schemas.canvas_assistant_generation import CanvasAssistantGenerationRead
 from app.schemas.canvas_assistant_structure import (
@@ -62,6 +62,7 @@ class CanvasAssistantEditGroup(BaseModel):
 
     id: str
     title: str
+    suggestion: str | None = Field(None, max_length=500, exclude_if=lambda value: value is None)
     edits: list[CanvasAssistantChange]
     state: ProposalState = 'pending'
     reviewed_cards: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
@@ -112,6 +113,17 @@ class CanvasAssistantConfirmationIssue(BaseModel):
     reason: str
     source_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     decision_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+class CanvasAssistantConfirmationOutcome(BaseModel):
+    """Result of one group in the submitted confirmation batch."""
+
+    source_id: str
+    group_id: str
+    card_ids: list[str]
+    title: str
+    status: Literal['applied', 'rejected', 'retained', 'already_satisfied', 'pending_confirmation', 'failed', 'processing']
+    reason: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class CanvasAssistantConflictConfirmationChoice(BaseModel):
@@ -174,6 +186,15 @@ class CanvasAssistantProposalResult(BaseModel):
     automatic_review: CanvasAssistantIndependentReview | None = None
     graph_resumed: bool = False
     replayed: bool = Field(default=False, exclude=True)
+    _execution_results: dict[str, tuple[str, str | None]] = PrivateAttr(default_factory=dict)
+
+    def set_execution_results(self, results: dict[str, tuple[str, str | None]]) -> None:
+        """Keep exact group receipts available to the enclosing confirmation service."""
+        self._execution_results = results
+
+    def execution_result(self, group_id: str) -> tuple[str, str | None]:
+        """Read a terminal group state or report that it is still processing."""
+        return self._execution_results.get(group_id, ('processing', None))
 
 
 CanvasAssistantEditText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=16000)]
@@ -257,6 +278,9 @@ class ProposedCanvasBatchGroup(BaseModel):
     """One independently executable set of dependent changes."""
     model_config = ConfigDict(extra='forbid')
     title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+    suggestion: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)] | None = Field(
+        None, description='用一两句话说明建议的处理方式和理由，供用户在确认卡上核对。',
+    )
     changes: list[Annotated[
         ProposedBatchField | ProposedBatchCard | ProposedBatchRemoval | ProposedBatchConnection | VideoTextUse | VideoCharacterUse, Field(discriminator='kind'),
     ]] = Field(min_length=1)

@@ -177,7 +177,11 @@ def assistant_edit_result(
             conflicts.append(CanvasAssistantEditConflict(group_id=group.id, card_id=change.card_id, target=change.target,
                 current=receipt.diagnostic.message if receipt.diagnostic else '依赖的改动尚未生效'))
     saved = CanvasSaved(request_id=decision.id, canvas_id=turn.canvas_id, revision=max(revisions)) if revisions else None
-    return CanvasAssistantProposalResult(proposal=proposal, receipt=saved, canvas=canvas, conflicts=conflicts)
+    result = CanvasAssistantProposalResult(proposal=proposal, receipt=saved, canvas=canvas, conflicts=conflicts)
+    result.set_execution_results({
+        receipt.group_id: (receipt.state, receipt.diagnostic.message if receipt.diagnostic else None) for receipt in receipts
+    })
+    return result
 
 
 async def publish_assistant_edit_execution(

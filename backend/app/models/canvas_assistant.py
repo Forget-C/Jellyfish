@@ -88,6 +88,16 @@ class CanvasAssistantTurn(Base):
         return bool((self.proposal_receipt or {}).get('_confirmation_submission'))
 
     @property
+    def confirmation_source_id(self):
+        """Associate the result with its original proposal or preview."""
+        return (self.proposal_receipt or {}).get('_confirmation_source_id')
+
+    @property
+    def confirmation_outcomes(self):
+        """Return only outcomes recorded for this submission."""
+        return (self.proposal_receipt or {}).get('_confirmation_outcomes', [])
+
+    @property
     def confirmation_child(self):
         """Identify follow-up work started by an existing user confirmation."""
         return bool((self.proposal_receipt or {}).get('_confirmation_child'))

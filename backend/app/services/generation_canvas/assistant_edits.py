@@ -317,7 +317,9 @@ class CanvasAssistantEditDraft:
                 targets.update(group_targets)
                 if local.reused_cards:
                     title = f'沿用 {len(local.reused_cards)} 张已有卡 · {title}'
-                group = CanvasAssistantEditGroup(id=str(first), title=title[:100], edits=edits)
+                suggestions = dict.fromkeys(parsed[member].suggestion for member in sorted(members) if parsed[member].suggestion)
+                suggestion = '；'.join(suggestions)[:500] or None
+                group = CanvasAssistantEditGroup(id=str(first), title=title[:100], suggestion=suggestion, edits=edits)
                 preview.append(group)
         if preview:
             self.proposal = CanvasAssistantProposal(**preview[0].edits[0].model_dump(), groups=preview)

@@ -13,9 +13,10 @@ from app.services.approval import ApprovalError, ApprovalService
 from app.services.generation_canvas.assistant_events import publish_events
 from app.services.generation_canvas.assistant_versioned_approval import (
     _http_error, _keep_current, _locked_turn, _resume_confirmation_revisions, _revision_slot_occupied,
-    canvas_operator_access, close_pending_conflict_version, confirmation_action_key, conflict_group_snapshot,
+    canvas_operator_access, close_pending_conflict_version, confirmation_action_key, confirmation_outcome, confirmation_write_result,
+    conflict_group_snapshot,
     conflict_retry_basis, conflict_retry_versions, decide_canvas_assistant_proposal, preview_conflict_group,
-    preview_original_conflict, publish_conflict_preview, record_abandoned_conflict, record_confirmation_submission,
+    preview_original_conflict, publish_conflict_preview, record_abandoned_conflict, record_confirmation_outcomes, record_confirmation_submission,
     record_satisfied_conflict,
 )
 from app.services.generation_canvas.store import CanvasStore
@@ -170,8 +171,8 @@ def _matches_preview_basis(fresh, previous):
             == {guard.path: guard for guard in previous.source_guards})
 
 
-async def _conflict_group_titles(db, root, choices):
-    titles = {}
+async def _conflict_groups(db, root, choices):
+    groups = {}
     for choice in choices:
         source = await db.get(CanvasAssistantTurn, (root.canvas_id, choice.source_id))
         if not source or not source.proposal or not await _belongs_to_proposal(db, source, root.request_id):
@@ -180,19 +181,17 @@ async def _conflict_group_titles(db, root, choices):
         group = next((item for item in proposal.groups or () if item.id == choice.group_id), None)
         if not group or (choice.card_id and choice.card_id not in group.review_cards):
             raise HTTPException(422, '请选择此改动组所见的卡片')
-        titles[_conflict_identity(choice)] = group.title
-    return titles
+        groups[_conflict_identity(choice)] = group
+    return groups
 
 
 async def decide_conflict_confirmation(db, project_id, canvas_id, source_id, body):
     """Persist the submission once, then finish independent conflict choices separately."""
     choices = body.conflict_choices or ()
     preview_all = body.action == 'repreview_conflicts'
-    abandon_remaining = any(choice.action == 'abandon' for choice in choices)
     if (not choices or not body.decision_id or not body.confirmation_text or body.approval_mode != 'manual'
             or body.approve_layout or body.review_card_id or body.group_ids or body.confirmation_choices is not None
             or body.confirmation_version_choices is not None or (preview_all and any(choice.action != 'repreview' for choice in choices))
-            or (abandon_remaining and any(choice.action != 'abandon' for choice in choices))
             or len({_conflict_identity(choice) for choice in choices}) != len(choices)):
         raise HTTPException(422, '请提交本轮明确核对的写入冲突')
     if any((choice.action == 'revise') != bool(choice.card_id and choice.feedback)
@@ -203,13 +202,13 @@ async def decide_conflict_confirmation(db, project_id, canvas_id, source_id, bod
     canvas, session, root = await _locked_turn(db, project_id, canvas_id, source_id)
     if body.expected_revision > canvas.revision or root.stopped:
         raise HTTPException(409, '这项写入冲突已不可用，请核对最新对话。')
-    titles = await _conflict_group_titles(db, root, choices)
+    groups = await _conflict_groups(db, root, choices)
     try:
         submission_id = record_confirmation_submission(db, session, root, batch_id=body.decision_id,
             text=body.confirmation_text, digest=CanvasStore.command_digest(body.model_dump(mode='json')))
     except ApprovalError as error:
         raise _http_error(error) from error
-    if preview_all:
+    if any(choice.action in ('repreview', 'revise') for choice in choices):
         message = await db.get(CanvasAssistantTurn, (canvas_id, submission_id))
         message.proposal_receipt = {**message.proposal_receipt, '_conflict_preview_root': source_id}
     await db.commit()
@@ -218,7 +217,7 @@ async def decide_conflict_confirmation(db, project_id, canvas_id, source_id, bod
     for choice in choices:
         identity = _conflict_identity(choice)
         request_id = confirmation_action_key(source_id, body.decision_id, identity)
-        if preview_all or abandon_remaining:
+        if choice.action in ('repreview', 'abandon'):
             # Serialize the durable result check with revalidation and replacement of the selected group.
             await _locked_turn(db, project_id, canvas_id, source_id)
         message = await db.get(CanvasAssistantTurn, (canvas_id, submission_id), populate_existing=True)
@@ -231,10 +230,10 @@ async def decide_conflict_confirmation(db, project_id, canvas_id, source_id, bod
         already_satisfied = False
         abandoned = False
         try:
-            if abandon_remaining:
+            if choice.action == 'abandon':
                 version = None
                 abandoned = await _abandon_conflict_choice(db, project_id, canvas_id, choice, request_id)
-            elif preview_all:
+            elif choice.action == 'repreview':
                 version, reason = await _repreview_conflict_choice(db, project_id, canvas_id, choice, request_id)
                 already_satisfied = version is None and reason is None
             else:
@@ -269,12 +268,32 @@ async def decide_conflict_confirmation(db, project_id, canvas_id, source_id, bod
             if reason:
                 issues.append(CanvasAssistantConfirmationIssue(
                     source_id=choice.source_id, group_id=choice.group_id, decision_id=choice.decision_id,
-                    title=titles[identity], reason=reason,
+                    title=groups[identity].title, reason=reason,
                 ).model_dump(mode='json'))
             message.proposal_receipt = {**receipt, '_conflict_confirmation_results': {**completed, request_id: outcome},
                                         '_confirmation_issues': issues}
-            if reason or preview_all:
-                publish_events(db, session, CanvasAssistantExchange.model_validate(message), 'turn.completed')
+            summary = []
+            for item in choices:
+                item_group = _conflict_identity(item)
+                returned = message.proposal_receipt['_conflict_confirmation_results'].get(
+                    confirmation_action_key(source_id, body.decision_id, item_group),
+                )
+                if returned is None:
+                    status, explanation = 'processing', None
+                else:
+                    explanation = returned['reason']
+                    if explanation:
+                        status = 'failed'
+                    elif returned['version_id']:
+                        status = 'pending_confirmation'
+                    elif returned['already_satisfied']:
+                        status = 'already_satisfied'
+                    elif item.action == 'keep_current' or returned['abandoned']:
+                        status = 'retained'
+                    else:
+                        status = 'processing'
+                summary.append(confirmation_outcome(item.source_id, groups[item_group], status, explanation))
+            record_confirmation_outcomes(db, session, message, summary)
         await db.commit()
 
     root = await db.get(CanvasAssistantTurn, (canvas_id, source_id), populate_existing=True)
@@ -302,7 +321,7 @@ async def approve_conflict_versions(db, project_id, canvas_id, summary_id, body)
     summary = await db.get(CanvasAssistantTurn, (canvas_id, summary_id), populate_existing=True)
     if {choice.source_id for choice in choices} - set(summary.conflict_preview_versions):
         raise HTTPException(422, '请选择此批次所见的重新预演版本')
-    titles = {}
+    groups = {}
     for choice in choices:
         child = await db.get(CanvasAssistantTurn, (canvas_id, choice.source_id))
         proposal = CanvasAssistantProposal.model_validate(child.proposal) if child and child.proposal else None
@@ -311,7 +330,7 @@ async def approve_conflict_versions(db, project_id, canvas_id, summary_id, body)
             raise HTTPException(422, '请选择此批次所见的重新预演改动组')
         if choice.action != 'revise' and (choice.card_id or choice.feedback):
             raise HTTPException(422, '修订需要所选卡片及修订意见')
-        titles[choice.source_id, choice.group_id] = group.title
+        groups[choice.source_id, choice.group_id] = group
 
     try:
         submission_id = record_confirmation_submission(db, session, summary, batch_id=body.decision_id,
@@ -324,8 +343,10 @@ async def approve_conflict_versions(db, project_id, canvas_id, summary_id, body)
     applied = []
     conflicts = []
     issues = []
+    outcomes = []
     in_progress = False
     for choice in choices:
+        group = groups[choice.source_id, choice.group_id]
         child_key = confirmation_action_key(summary_id, body.decision_id, (choice.source_id, choice.group_id))
         command = CanvasAssistantProposalDecision(action='approve' if choice.action == 'revise' else choice.action,
             expected_revision=body.expected_revision, decision_id=child_key, group_ids=[choice.group_id])
@@ -335,27 +356,33 @@ async def approve_conflict_versions(db, project_id, canvas_id, summary_id, body)
                 if failures:
                     raise HTTPException(409, failures[choice.group_id])
                 in_progress |= busy
+                outcomes.append(confirmation_outcome(
+                    choice.source_id, group, 'processing' if busy else 'pending_confirmation',
+                ))
                 continue
             result = await decide_canvas_assistant_proposal(db, project_id, canvas_id, choice.source_id, command)
             conflicts.extend(result.conflicts)
+            status, reason = ('rejected', None) if choice.action == 'reject' else confirmation_write_result(result, choice.group_id)
             if result.receipt and choice.action == 'approve':
                 if receipt is None or result.receipt.revision > receipt.revision:
                     receipt = result.receipt
-                if any(group.id == choice.group_id and group.state == 'applied' for group in result.proposal.groups or ()):
+                if status == 'applied':
                     applied.append(f'{choice.source_id}:{choice.group_id}')
+            outcomes.append(confirmation_outcome(choice.source_id, group, status, reason))
             await db.rollback()
         except HTTPException as error:
             await db.rollback()
+            reason = error.detail if isinstance(error.detail, str) else '暂时无法处理该组重新预演改动'
             issues.append(CanvasAssistantConfirmationIssue(
-                source_id=choice.source_id, group_id=choice.group_id, title=titles[choice.source_id, choice.group_id],
-                reason=error.detail if isinstance(error.detail, str) else '暂时无法处理该组重新预演改动',
+                source_id=choice.source_id, group_id=choice.group_id, title=group.title, reason=reason,
             ).model_dump(mode='json'))
+            outcomes.append(confirmation_outcome(choice.source_id, group, 'failed', reason))
 
     _, session, root = await _locked_turn(db, project_id, canvas_id, root_id)
     message = await db.get(CanvasAssistantTurn, (canvas_id, submission_id), populate_existing=True)
     if issues != message.confirmation_issues:
         message.proposal_receipt = {**message.proposal_receipt, '_confirmation_issues': issues}
-        publish_events(db, session, CanvasAssistantExchange.model_validate(message), 'turn.completed')
+    record_confirmation_outcomes(db, session, message, outcomes)
     proposal = CanvasAssistantProposal.model_validate(root.proposal)
     reopened = await CanvasStore(db, project_id).read(canvas_id)
     await db.commit()

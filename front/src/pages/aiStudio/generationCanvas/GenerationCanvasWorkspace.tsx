@@ -173,6 +173,10 @@ export function GenerationCanvasWorkspace({
   const assistantHighlight = assistantMarks?.scope === scope ? assistantMarks.value : persistedHighlight
 
   const frameDisabled = !ownership.editable || !!editor.recovery || editor.conflict || editor.initialApplying
+  const pendingRecovery = editor.recovery?.pending
+  const assistantApprovalRecovery = pendingRecovery?.assistantConfirmationText && pendingRecovery.assistantProposalId &&
+    pendingRecovery.assistantDecisionId
+    ? { sourceId: pendingRecovery.assistantProposalId, submissionId: pendingRecovery.assistantDecisionId } : undefined
   const retainedCopies = useRef(new Map<string, TextContentCard | ImageContentCard | VideoContentCard>())
 
   const saveOutput = async (node: { id: string; run_id: string }, position: number) => {
@@ -272,7 +276,7 @@ export function GenerationCanvasWorkspace({
       {runtime.error && <Alert type="error" message={runtime.error} />}
       {runtime.pending && <Alert type="warning" message={uiText("运行请求结果待核实；将使用原请求身份取得回执")} action={<Button loading={runtime.submitting} disabled={!ownership.editable} onClick={() => void runtime.submit()}>{uiText("核实运行请求")}</Button>} />}
     </div>
-      <WorkbenchModal title={uiText("核对画布内容")} open={!!editor.recovery || editor.conflict} closable={false} footer={null}>
+      <WorkbenchModal title={uiText("核对画布内容")} open={(!!editor.recovery && !assistantApprovalRecovery) || editor.conflict} closable={false} footer={null}>
     {editor.recovery && <Alert type="warning" message={uiText("发现本地未保存内容；恢复前将核实服务器及未明请求")} action={<Space><Button onClick={editor.restore} disabled={!ownership.editable || saving}>{uiText("恢复本地内容")}</Button><Button onClick={() => editor.reload()} disabled={!ownership.editable || saving}>{uiText("使用服务器内容")}</Button></Space>} />}
     {editor.conflict && <Alert type="warning" message={uiText("修订冲突，本地内容已保留。核对后选择处理方式")} action={<Space><Button onClick={() => editor.reload(true)}>{uiText("保留本地并以最新修订保存")}</Button><Button onClick={() => editor.reload()}>{uiText("使用服务器内容")}</Button></Space>} />}
       </WorkbenchModal>
@@ -312,9 +316,15 @@ export function GenerationCanvasWorkspace({
           applyLayout={applyAssistantLayout}
           openRun={runId => setAssistantHistoryTarget({ canvasId, runId })}
           approvalDisabled={!!promptEditors.size || !ownership.editable || !!editor.recovery || editor.conflict}
-          approve={async (sourceId, groupIds, automatic, approveLayout, reviewCard, confirmationText, confirmationChoices, versionChoices) => {
+          recoverApproval={assistantApprovalRecovery && ownership.editable && !promptEditors.size
+            ? { ...assistantApprovalRecovery, retry: async () => {
+              const restored = await editor.restore()
+              if (restored) runtime.invalidate()
+              return !!restored
+            } } : undefined}
+          approve={async (sourceId, groupIds, automatic, approveLayout, reviewCard, confirmationText, confirmationChoices, versionChoices, confirmationId) => {
             if (promptEditors.size || !ownership.canEdit()) return false
-            const saved = await editor.commitAssistantProposal(sourceId, groupIds, automatic, approveLayout, reviewCard, confirmationText, confirmationChoices, versionChoices)
+            const saved = await editor.commitAssistantProposal(sourceId, groupIds, automatic, approveLayout, reviewCard, confirmationText, confirmationChoices, versionChoices, confirmationId)
             if (saved) runtime.invalidate()
             return saved
           }}

@@ -11,6 +11,7 @@ export type WorkbenchChatDecisionPlacement = {
   open: boolean
   setOpen: (open: boolean) => void
   disabled?: boolean
+  queue?: { key: string; register: (key: string) => () => void }
 }
 
 const CloseDecision = createContext<(() => void) | undefined>(undefined)
@@ -27,17 +28,21 @@ export function WorkbenchChatDecisionEntry({ title, summary, placement, children
   const panel = useRef<HTMLDivElement>(null)
   const focusOnOpen = useRef(false)
   const { open, target, setOpen } = placement
+  const { key: queueKey, register } = placement.queue ?? {}
   useLayoutEffect(() => {
-    if (!open || !target || !focusOnOpen.current) return
+    if (queueKey && register) return register(queueKey)
+  }, [queueKey, register])
+  useLayoutEffect(() => {
+    if (!open || !target || (!focusOnOpen.current && !queueKey)) return
     focusOnOpen.current = false
-    panel.current?.querySelector<HTMLHeadingElement>('h4')?.focus()
-  }, [open, target])
+    if (!panel.current?.contains(document.activeElement)) panel.current?.querySelector<HTMLHeadingElement>('h4')?.focus()
+  }, [open, target, queueKey])
   const close = () => {
     setOpen(false)
     entry.current?.focus()
   }
   return <>
-    <div className="wb-chat-decision-entry">
+    {!queueKey && <div className="wb-chat-decision-entry">
       <button ref={entry} type="button" disabled={placement.disabled} aria-expanded={open} aria-controls={open && target ? id : undefined}
         onClick={() => {
           if (open) panel.current?.querySelector<HTMLHeadingElement>('h4')?.focus()
@@ -49,15 +54,15 @@ export function WorkbenchChatDecisionEntry({ title, summary, placement, children
         {title}<ArrowRightOutlined aria-hidden="true" />
       </button>
       {summary}
-    </div>
-    {open && target && createPortal(<div ref={panel} id={id} className="wb-chat-decision-panel"
+    </div>}
+    {open && target && createPortal(<div ref={panel} id={id} className="wb-chat-decision-panel" data-automatic={!!queueKey}
       onKeyDown={event => {
-        if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing ||
+        if (queueKey || event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing ||
           (event.target instanceof HTMLElement && event.target.getAttribute('aria-expanded') === 'true')) return
         event.stopPropagation()
         close()
       }}>
-      <CloseDecision.Provider value={close}>{children}</CloseDecision.Provider>
+      <CloseDecision.Provider value={queueKey ? undefined : close}>{children}</CloseDecision.Provider>
     </div>, target)}
   </>
 }

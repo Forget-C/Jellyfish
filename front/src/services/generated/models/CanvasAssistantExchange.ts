@@ -6,6 +6,7 @@ import type { CanvasAssistantApprovalAudit } from './CanvasAssistantApprovalAudi
 import type { CanvasAssistantAttachment } from './CanvasAssistantAttachment';
 import type { CanvasAssistantCardReference } from './CanvasAssistantCardReference';
 import type { CanvasAssistantConfirmationIssue } from './CanvasAssistantConfirmationIssue';
+import type { CanvasAssistantConfirmationOutcome } from './CanvasAssistantConfirmationOutcome';
 import type { CanvasAssistantConflictRetry } from './CanvasAssistantConflictRetry';
 import type { CanvasAssistantFieldRevision } from './CanvasAssistantFieldRevision';
 import type { CanvasAssistantGenerationRead } from './CanvasAssistantGenerationRead';
@@ -38,6 +39,8 @@ export type CanvasAssistantExchange = {
     reply: string;
     revises_group_id?: (string | null);
     confirmation_submission?: boolean;
+    confirmation_source_id?: (string | null);
+    confirmation_outcomes?: Array<CanvasAssistantConfirmationOutcome>;
     confirmation_child?: boolean;
     conflict_preview_versions?: Array<string>;
     confirmation_issues?: Array<CanvasAssistantConfirmationIssue>;

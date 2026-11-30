@@ -5,7 +5,10 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-from app.schemas.canvas_assistant_edit import CanvasAssistantApprovalAudit, CanvasAssistantConfirmationIssue, CanvasAssistantProposal, CanvasAssistantProposalIssue
+from app.schemas.canvas_assistant_edit import (
+    CanvasAssistantApprovalAudit, CanvasAssistantConfirmationIssue, CanvasAssistantConfirmationOutcome,
+    CanvasAssistantProposal, CanvasAssistantProposalIssue,
+)
 from app.schemas.canvas_assistant_generation import CanvasAssistantGenerationRead, CanvasAssistantSkillUse
 from app.schemas.canvas_assistant_media import CanvasAssistantAttachment
 from app.schemas.canvas_assistant_subtasks import CanvasAssistantSubtask
@@ -254,6 +257,8 @@ class CanvasAssistantExchange(BaseModel):
     reply: str
     revises_group_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     confirmation_submission: bool = Field(default=False, exclude_if=lambda value: not value)
+    confirmation_source_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    confirmation_outcomes: list[CanvasAssistantConfirmationOutcome] = Field(default_factory=list, exclude_if=lambda value: not value)
     confirmation_child: bool = Field(default=False, exclude_if=lambda value: not value)
     conflict_preview_versions: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
     confirmation_issues: list[CanvasAssistantConfirmationIssue] = Field(default_factory=list, exclude_if=lambda value: not value)

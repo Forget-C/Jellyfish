@@ -1,21 +1,14 @@
-import { useState } from 'react'
 import type { CanvasAssistantExchange } from '../../../services/generated'
 import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
-import { WorkbenchChatChoice, WorkbenchChatDecision } from '../../../components/workbench/WorkbenchChatDecision'
+import { WorkbenchChatDecision } from '../../../components/workbench/WorkbenchChatDecision'
 import { useUiText } from '../../../uiText'
 import { groupIsPending } from './AssistantProposal'
 
-export function AssistantActionSummary({ turn, canApprove, approve, openProposal, locate }: {
+export function AssistantActionSummary({ turn, locate }: {
   turn: CanvasAssistantExchange
-  canApprove: boolean
-  approve: (layout: boolean) => Promise<void>
-  openProposal: () => void
   locate: (label: string) => void
 }) {
   const uiText = useUiText()
-  const [includeLayout, setIncludeLayout] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState(false)
   const { proposal, layout, generation } = turn
   const edits = proposal?.groups ?? (proposal ? [{ id: '', state: proposal.state }] : [])
   const pending = edits.filter(group => groupIsPending(group, turn.approval_audit)).length
@@ -31,18 +24,10 @@ export function AssistantActionSummary({ turn, canApprove, approve, openProposal
         : generation?.state === 'failed' ? uiText('生成未完成')
           : generation?.state === 'stopped' ? uiText('尚未提交的生成已停止')
             : generation?.state === 'rejected' ? uiText('修改未获批准，未生成') : uiText('已排队，等待提交')
-  const submit = async () => {
-    setBusy(true)
-    setError(false)
-    try { await approve(includeLayout); setIncludeLayout(false) }
-    catch { setError(true) }
-    finally { setBusy(false) }
-  }
-
   return <WorkbenchChatDecision title={uiText('本轮执行摘要')}>
     <ul>
       {pending > 0 && <li>
-        <WorkbenchButton variant="quiet" onClick={openProposal}>{uiText('修改建议')}</WorkbenchButton>
+        <span>{uiText('修改建议')} · </span>
         <span>{uiText('{{count}} 组待审批', { count: pending })}</span>
       </li>}
       {layout && <li>
@@ -54,14 +39,5 @@ export function AssistantActionSummary({ turn, canApprove, approve, openProposal
         <span>{generationState}</span>
       </li>}
     </ul>
-    {layout?.state === 'proposed' && pending > 0 && <>
-      <WorkbenchChatChoice checked={includeLayout} disabled={busy}
-        onChoose={() => setIncludeLayout(value => !value)}>{uiText('一并批准布局')}</WorkbenchChatChoice>
-      <div className="wb-chat-decision-actions">
-        <WorkbenchButton variant="primary" loading={busy} disabled={!canApprove || !includeLayout}
-          onClick={() => { void submit() }}>{uiText('批准所选动作')}</WorkbenchButton>
-      </div>
-    </>}
-    {error && <div role="alert">{uiText('未能完成审批，请核对画布状态后重试。')}</div>}
   </WorkbenchChatDecision>
 }

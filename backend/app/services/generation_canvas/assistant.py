@@ -1343,7 +1343,8 @@ class CanvasAssistant:
                          '保留同组引用与连线的依赖，必要时每组可以超过 8 项。')
             if model_adapter:
                 tools.extend(entry for entry in model_adapter.native_tools() if entry.name != 'read_canvas')
-                guidance += ('混合编辑、建卡和连接使用 preview_canvas_changes。同组新增卡可用 reference 填字段；'
+                guidance += ('混合编辑、建卡和连接使用 preview_canvas_changes。逐组用 suggestion 简述处理方式和理由，供用户确认。'
+                             '同组新增卡可用 reference 填字段；'
                              '卡面标题使用 card_display_title，参考对象名称使用 reference_name，视频秒数使用 video_duration。'
                              '预演只供核对，是否送审由用户请求和业务服务决定。')
                 if write_plan or continue_plan:

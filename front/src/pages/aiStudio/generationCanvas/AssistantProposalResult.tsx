@@ -1,4 +1,4 @@
-import { useCallback, useRef, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import type { WorkbenchChatDecisionPlacement } from '../../../components/workbench/WorkbenchChatDecision'
 import type { CanvasAssistantApprovalAudit, CanvasAssistantConfirmationIssue, CanvasAssistantEditGroup, CanvasAssistantExchange, CanvasDocument } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
@@ -17,26 +17,23 @@ const outcomeLabels = {
 } as const
 
 /** Keep the result anchored to the original proposal while decisions and receipts arrive. */
-export function AssistantProposalResult({ turn, undone, document, cardTitles, conflictPlacement, onConflictBatchReady, onConflictBatchInvalidated, onConflictReviewScopeChange, retryBlockedReason, openApproval, failures, children, linkedTurns = [], showResult = true, versionDetails }: {
+export function AssistantProposalResult({ turn, undone, document, cardTitles, conflictPlacement, onConflictBatchReady, onConflictReviewScopeChange, retryBlockedReason, failures, children, linkedTurns = [], showResult = true, hasConfirmationBubble, versionDetails }: {
   turn: CanvasAssistantExchange
   undone: string[]
   document: CanvasDocument
   cardTitles: Readonly<Record<string, string>>
   conflictPlacement: WorkbenchChatDecisionPlacement
   onConflictBatchReady?: (selection: ConflictBatchSelection) => void
-  onConflictBatchInvalidated?: () => void
   onConflictReviewScopeChange?: (scope?: ConflictReviewScope) => void
   retryBlockedReason?: string
-  openApproval: (requestId: string) => void
   failures?: CanvasAssistantConfirmationIssue[]
   children: ReactNode
   linkedTurns?: CanvasAssistantExchange[]
   showResult?: boolean
+  hasConfirmationBubble?: boolean
   versionDetails: (version: CanvasAssistantExchange) => ReactNode
 }) {
   const uiText = useUiText()
-  const resultDetails = useRef<HTMLElement>(null)
-  const focusResult = useCallback(() => resultDetails.current?.focus(), [])
   const { proposal, approval_audit: audit } = turn
   if (!proposal) return null
 
@@ -119,11 +116,12 @@ export function AssistantProposalResult({ turn, undone, document, cardTitles, co
 
   return <>
     {isPending && children}
-    {showResult && (segments.length > 0 || !isPending && !linkedTurns.some(version => version.proposal?.state === 'pending')) && <div className="canvas-assistant-proposal-result" role="status"
-      aria-label={uiText('画布执行结果')}>
-      <p>{segments.join(' · ') || uiText('助手已停止')}</p>
+    {showResult && (segments.length > 0 || !isPending && !linkedTurns.some(version => version.proposal?.state === 'pending')) &&
+      <div className="canvas-assistant-proposal-result" role={hasConfirmationBubble ? undefined : 'status'}
+        aria-label={hasConfirmationBubble ? undefined : uiText('画布执行结果')}>
+      {!hasConfirmationBubble && <p>{segments.join(' · ') || uiText('助手已停止')}</p>}
       <details className="canvas-assistant-evidence">
-        <summary ref={resultDetails}>{uiText('查看详情')}</summary>
+        <summary>{uiText(hasConfirmationBubble ? '查看原提案和回执' : '查看详情')}</summary>
         {!isPending && children}
         {[turn, ...linkedTurns].filter(version => version.approval_audit?.length).map(version =>
           <div key={version.request_id}>
@@ -133,14 +131,13 @@ export function AssistantProposalResult({ turn, undone, document, cardTitles, co
 
       </details>
     </div>}
-    {showResult && onConflictBatchReady && pendingConflicts.some(group => !group.waiting?.writing) &&
+    {showResult && onConflictBatchReady && pendingConflicts.some(group => !group.waiting) &&
       <AssistantWriteConflicts document={document} cardTitles={cardTitles}
       placement={conflictPlacement}
       storageKey={'jellyfish:assistant-conflict-review:' + document.id + ':' + turn.request_id}
       conflicts={pendingConflicts} cardOrder={[...cardOrder].filter(id => conflictCardIds.has(id))}
-      onBatchReady={onConflictBatchReady} onBatchInvalidated={onConflictBatchInvalidated}
-      onReviewScopeChange={onConflictReviewScopeChange} retryBlockedReason={retryBlockedReason}
-      openApproval={openApproval} focusResult={focusResult} />}
+      onBatchReady={onConflictBatchReady}
+      onReviewScopeChange={onConflictReviewScopeChange} retryBlockedReason={retryBlockedReason} />}
   </>
 }
 

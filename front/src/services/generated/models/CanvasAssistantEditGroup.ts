@@ -9,6 +9,7 @@ import type { CanvasAssistantChange } from './CanvasAssistantChange';
 export type CanvasAssistantEditGroup = {
     id: string;
     title: string;
+    suggestion?: (string | null);
     edits: Array<CanvasAssistantChange>;
     state?: 'pending' | 'rejected' | 'applied' | 'superseded';
     reviewed_cards?: Array<string>;

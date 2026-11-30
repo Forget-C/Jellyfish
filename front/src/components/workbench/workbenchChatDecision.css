@@ -17,10 +17,10 @@
 }
 
 .wb-chat-decision-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 8px; }
-.wb-chat-decision-panel .wb-chat-decision-heading { padding-inline-end: 36px; }
+.wb-chat-decision-panel[data-automatic="false"] .wb-chat-decision-heading { padding-inline-end: 36px; }
 .wb-chat-decision-kind { display: flex; align-items: center; gap: 6px; flex-basis: 100%; margin-block-end: 4px; }
 .wb-chat-decision-context { flex-basis: 100%; }
-.wb-chat-decision-heading h4 { margin: 0; font: inherit; font-weight: 600; white-space: pre-line; }
+.wb-chat-decision-heading h4 { margin: 0; font: inherit; font-size: 14px; font-weight: 600; white-space: pre-line; }
 .wb-chat-decision-heading small, .wb-chat-choice small {
   color: var(--wb-muted, var(--app-muted));
   font-size: 12px;
@@ -40,6 +40,8 @@
   background: transparent;
   color: inherit;
   font: inherit;
+  font-size: 13px;
+  font-weight: 400;
   text-align: start;
   white-space: pre-wrap;
   cursor: pointer;
@@ -137,5 +139,5 @@
 @media (pointer: coarse) {
   .wb-chat-decision-entry button, .wb-chat-decision-close .wb-icon-action { min-block-size: 44px; }
   .wb-chat-decision-close .wb-icon-action { min-inline-size: 44px; }
-  .wb-chat-decision-panel .wb-chat-decision-heading { padding-inline-end: 42px; }
+  .wb-chat-decision-panel[data-automatic="false"] .wb-chat-decision-heading { padding-inline-end: 42px; }
 }

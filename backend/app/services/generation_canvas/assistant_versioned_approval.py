@@ -10,7 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.models.canvas_assistant import CanvasAssistantSession, CanvasAssistantTurn
 from app.schemas.canvas_assistant import CanvasAssistantConflictRetry, CanvasAssistantExchange, CanvasAssistantMessage
 from app.schemas.canvas_assistant_edit import (
-    CanvasAssistantApprovalAudit, CanvasAssistantConfirmationIssue, CanvasAssistantEditGroup, CanvasAssistantIndependentReview, CanvasAssistantProposal,
+    CanvasAssistantApprovalAudit, CanvasAssistantConfirmationIssue, CanvasAssistantConfirmationOutcome,
+    CanvasAssistantEditGroup, CanvasAssistantIndependentReview, CanvasAssistantProposal,
     CanvasAssistantProposalDecision,
     CanvasAssistantProposalResult,
 )
@@ -363,6 +364,25 @@ def record_abandoned_conflict(db, session, source, reference):
     _record_conflict_resolution(db, session, source, reference, 'abandoned')
 
 
+async def _close_rejected_retry_conflict(db, session, turn, group_ids):
+    """Rejecting a reviewed retry closes only its original conflict."""
+    value = turn.conflict_retry
+    if not value:
+        return
+    reference = CanvasAssistantConflictRetry.model_validate(value)
+    if reference.group_id not in group_ids:
+        return
+    source = await db.get(CanvasAssistantTurn, (turn.canvas_id, reference.source_id), populate_existing=True)
+    if source is None or any(child.request_id != turn.request_id
+                             for child in await conflict_retry_versions(db, source, reference)):
+        return
+    if any(entry.get('outcome') == 'conflict' and entry.get('decision_id') == reference.decision_id
+           and entry.get('group_ids') == [reference.group_id]
+           and not (entry.get('kept_current') or entry.get('already_satisfied') or entry.get('abandoned'))
+           for entry in source.approval_audit or ()):
+        record_abandoned_conflict(db, session, source, reference)
+
+
 def _record_conflict_resolution(db, session, source, reference, resolution):
     source.approval_audit = [
         {**item, resolution: True} if item['outcome'] == 'conflict'
@@ -416,11 +436,36 @@ def record_confirmation_submission(db, session, source, *, batch_id, text, diges
     message = CanvasAssistantTurn(
         canvas_id=session.canvas_id, request_id=identity, sequence=session.sequence,
         model_id=source.model_id, text=text, reply='', stopped=False,
-        proposal_receipt={'_confirmation_submission': True},
+        proposal_receipt={'_confirmation_submission': True, '_confirmation_source_id': source.request_id},
     )
     db.add(message)
     publish_events(db, session, CanvasAssistantExchange.model_validate(message), 'turn.completed')
     return identity
+
+
+def confirmation_outcome(source_id, group, status, reason=None):
+    """Use the cards and title from the submitted proposal version."""
+    return CanvasAssistantConfirmationOutcome(
+        source_id=source_id, group_id=group.id, card_ids=group.review_cards,
+        title=group.title, status=status, reason=reason,
+    )
+
+
+def confirmation_write_result(result, group_id):
+    """Describe the exact execution receipt, including writes that changed nothing."""
+    state, reason = result.execution_result(group_id)
+    statuses = {'applied': 'applied', 'no_change': 'already_satisfied',
+                'conflict': 'pending_confirmation', 'failed': 'failed', 'blocked': 'failed'}
+    return statuses.get(state, 'processing'), reason
+
+
+def record_confirmation_outcomes(db, session, message, outcomes):
+    """Update the result bubble only when the durable group results change."""
+    values = [outcome.model_dump(mode='json') for outcome in outcomes]
+    if values == message.confirmation_outcomes:
+        return
+    message.proposal_receipt = {**message.proposal_receipt, '_confirmation_outcomes': values}
+    publish_events(db, session, CanvasAssistantExchange.model_validate(message), 'turn.completed')
 
 
 def confirmation_action_key(source_id, batch_id, action):
@@ -553,6 +598,7 @@ async def _decide_confirmation_choices(db, project_id, canvas_id, source_id, bod
             decisions[group_id] = decision
             record_assistant_edit_decision(db, session, turn, decision, None)
             if action == 'reject':
+                await _close_rejected_retry_conflict(db, session, turn, [group_id])
                 await advance_waiting_assistant_generation(db, project_id, canvas_id, source_id,
                     assistant_edit_result(turn, decision, ()), [group_id])
         _record_confirmation_issues(db, session, message, proposal_groups, failed)
@@ -572,8 +618,8 @@ async def _decide_confirmation_choices(db, project_id, canvas_id, source_id, bod
     db.expire_all()
     turn = await db.get(CanvasAssistantTurn, (canvas_id, source_id), populate_existing=True)
     reopened = await CanvasStore(db, project_id).read(canvas_id)
+    receipts = []
     if approved:
-        receipts = []
         for decision in approved:
             receipts.extend(await CanvasEditApprovals(db).read_receipts(access, decision.id))
         result = assistant_edit_result(turn, approved[0], tuple(receipts), reopened)
@@ -583,6 +629,23 @@ async def _decide_confirmation_choices(db, project_id, canvas_id, source_id, bod
                                                canvas=reopened, confirmation_applied_groups=[])
     result.confirmation_in_progress = in_progress
     result.generation = await read_generation(db, canvas_id, source_id)
+    _, session, _ = await _locked_turn(db, project_id, canvas_id, source_id)
+    message = await db.get(CanvasAssistantTurn, (canvas_id, identity), populate_existing=True)
+    issues = {issue['group_id']: issue['reason'] for issue in message.confirmation_issues}
+    summary = []
+    for group_id, choice in actions.items():
+        reason = issues.get(group_id)
+        if reason:
+            status = 'failed'
+        elif choice.action == 'reject':
+            status = 'rejected'
+        elif choice.action == 'revise':
+            status = 'processing' if in_progress else 'pending_confirmation'
+        else:
+            status, reason = confirmation_write_result(result, group_id)
+        summary.append(confirmation_outcome(source_id, proposal_groups[group_id], status, reason))
+    record_confirmation_outcomes(db, session, message, summary)
+    await db.commit()
     return result
 
 
@@ -660,6 +723,7 @@ async def decide_canvas_assistant_proposal(
     for decision, evidence in choices:
         record_assistant_edit_decision(db, session, turn, decision, evidence)
         if decision.action == 'reject':
+            await _close_rejected_retry_conflict(db, session, turn, decision.group_ids)
             await advance_waiting_assistant_generation(db, project_id, canvas_id, source_id,
                 assistant_edit_result(turn, decision, ()), list(decision.group_ids))
     if review:

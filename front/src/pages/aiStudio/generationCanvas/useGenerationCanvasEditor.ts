@@ -518,10 +518,11 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
     commitTransformedDocument(revision, `assistant-layout:${group.id}`, before => ({ ...before, groups: [...(before.groups || []), group] }))
   const commitAssistantProposal = async (sourceId: string, groupIds?: string[], automatic?: boolean,
     approveLayout?: boolean, reviewCard?: string, confirmationText?: string, confirmationChoices?: CanvasAssistantConfirmationChoice[],
-    versionChoices?: CanvasAssistantVersionConfirmationChoice[]) => {
+    versionChoices?: CanvasAssistantVersionConfirmationChoice[], confirmationId?: string) => {
     const s = state.current
     if (s.pending?.assistantProposalId === sourceId) {
       return same(s.pending.assistantGroupIds, groupIds) && !!s.pending.assistantApproveLayout === !!approveLayout
+        && (!confirmationId || s.pending.assistantDecisionId === confirmationId)
         && s.pending.assistantReviewCard === reviewCard && s.pending.assistantConfirmationText === confirmationText
         && same(s.pending.assistantConfirmationChoices, confirmationChoices)
         && same(s.pending.assistantConfirmationVersionChoices, versionChoices) ? save() : false
@@ -539,7 +540,7 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
       s.pending = { request_id: crypto.randomUUID(), expected_revision: -1, document: s.document,
         draftAssistant: draftAssistantSnapshot(before.id), draftAssistantApproval: { source_id: sourceId, group_ids: groupIds } }
     } else s.pending = { request_id: crypto.randomUUID(), expected_revision: before.revision, document: s.document,
-      assistantProposalId: sourceId, assistantDecisionId: crypto.randomUUID(), assistantGroupIds: groupIds, assistantAutomatic: automatic,
+      assistantProposalId: sourceId, assistantDecisionId: confirmationId ?? crypto.randomUUID(), assistantGroupIds: groupIds, assistantAutomatic: automatic,
       assistantApproveLayout: approveLayout, assistantReviewCard: reviewCard, assistantConfirmationText: confirmationText,
       assistantConfirmationChoices: confirmationChoices, assistantConfirmationVersionChoices: versionChoices }
     setInitialApplying(true); persist()
