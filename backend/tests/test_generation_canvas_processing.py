@@ -286,7 +286,9 @@ async def test_published_video_updates_frame_without_changing_accepted_next_shot
 @pytest.mark.asyncio
 async def test_retry_is_scoped_to_the_failed_attempt(runtime, image_storage):
     import asyncio
+    from sqlalchemy import event
     from app.api.v1.routes.studio.files import router
+    from app.models.studio import FileItem
     from app.task_worker import TaskWorker
     runtime.app.include_router(router, prefix='/files')
     uploaded = await runtime.client.post('/files/upload', files={'file': ('broken.mp4', b'broken fixture', 'video/mp4')},
@@ -310,9 +312,42 @@ async def test_retry_is_scoped_to_the_failed_attempt(runtime, image_storage):
         assert first.status_code == 200, first.text
         new = first.json()['data']
         assert new['processing_status'] == 'processing' and new['processing_task_id'] != body['failed_task_id']
-        assert (await runtime.client.post(url, json=body)).json()['data']['processing_task_id'] == new['processing_task_id']
+        assert new['source'] == output['source']
+
+        async def replay_file_queries():
+            file_selects = []
+
+            def count_files(_connection, _cursor, statement, _parameters, _context, _executemany):
+                if statement.lstrip().upper().startswith('SELECT') and FileItem.__tablename__ in statement:
+                    file_selects.append(statement)
+
+            engine = runtime.sessions.kw['bind'].sync_engine
+            event.listen(engine, 'before_cursor_execute', count_files)
+            try:
+                replay = await runtime.client.post(url, json=body)
+            finally:
+                event.remove(engine, 'before_cursor_execute', count_files)
+            assert replay.status_code == 200, replay.text
+            assert replay.json()['data'] == new
+            return len(file_selects)
+
+        baseline_file_queries = await replay_file_queries()
+        adjacent = await runtime.client.post('/files/upload', files={'file': ('adjacent.mp4', b'adjacent fixture', 'video/mp4')},
+            data={'project_id': runtime.project_id, 'usage_kind': 'canvas_upload', 'source_ref': runtime.canvas_id})
+        assert adjacent.status_code == 201, adjacent.text
+        doc['cards'].extend([{'id': 'pick', 'type': 'processor.pick_frame'},
+                             {'id': 'adjacent', 'type': 'content.video', 'file_id': adjacent.json()['data']['id']}])
+        doc['edges'].append({'id': 'pick-in', 'source_card': 'adjacent', 'source_port': 'video',
+                             'target_card': 'pick', 'target_port': 'video'})
+        doc['input_order']['pick'] = {'video': ['pick-in']}
+        added = await runtime.client.put(runtime.url, json={'request_id': 'adjacent-picker', 'expected_revision': 2, 'document': doc})
+        assert added.status_code == 200, added.text
+        picker, = (await runtime.client.get(runtime.url + '/cards/pick/outputs')).json()['data']['outputs']
+        assert picker['processing_status'] == 'awaiting_selection'
+        assert await replay_file_queries() == baseline_file_queries
+
         doc.update(edges=[], input_order={})
-        assert (await runtime.client.put(runtime.url, json={'request_id': 'unlink', 'expected_revision': 2, 'document': doc})).status_code == 200
+        assert (await runtime.client.put(runtime.url, json={'request_id': 'unlink', 'expected_revision': 3, 'document': doc})).status_code == 200
         assert (await runtime.client.post(url, json=body)).status_code == 409
     finally:
         worker.text_pool.shutdown(wait=False)

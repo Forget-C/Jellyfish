@@ -91,15 +91,16 @@ async def retry_processing(store, canvas_id, card_id, failed_task_id):
     canvas = await store.get(canvas_id, lock=True)
     document = CanvasDocument.model_validate(canvas.document)
     published = await published_videos(db, document)
-    sources = [(key, snapshot) for card, key, snapshot in processing_sources(document, published) if card.id == card_id and card.type != 'processor.pick_frame']
-    if not sources:
+    for card, key, snapshot in processing_sources(document, published):
+        if card.id == card_id and card.type != 'processor.pick_frame':
+            break
+    else:
         raise HTTPException(404, '未找到媒体处理卡')
-    key, snapshot = sources[0]
     failed = await db.get(Task, failed_task_id)
     if not key or not failed or failed.kind != CANVAS_MEDIA_PROCESSING or failed.target_id != key:
         raise HTTPException(409, '视频来源或处理版本已改变')
-    outputs = await processing_outputs(db, document, published)
-    output = outputs[card_id][0]
+    jobs = await _jobs(db, [key])
+    output = await _automatic_output(db, document.id, card, jobs.get(key))
     if failed_task_id == output.processing_task_id:
         if output.processing_status != 'failed':
             raise HTTPException(409, '当前处理结果无需重试')
@@ -119,26 +120,30 @@ async def processing_outputs(db, document, published, selections=None):
         if card.type == 'processor.pick_frame':
             from app.services.generation_canvas.picked_frames import picked_output
             outputs[card.id] = [await picked_output(db, document.id, card.id, key, snapshot, (selections or {}).get(card.id))]
-            continue
-        port, = card.output_ports
-        task = jobs.get(key)
-        status, file_id, error = 'waiting', None, None
-        if task and task.status == 'succeeded':
-            file_id = task.result['file_id']
-            try:
-                await require_available_file(db, file_id=file_id, expected_type=port, lock=False)
-                status = 'ready'
-            except HTTPException:
-                status, file_id, error = 'failed', None, '提取的媒体文件已不可用'
-        elif task and task.status in ('failed', 'cancelled'):
-            status, error = 'failed', task.error_message
-        elif task:
-            status = 'processing'
-        outputs[card.id] = [CanvasResolvedOutput(source=OutputIdentity(canvas_id=document.id, card_id=card.id,
-            port_id=port, position=0), modality=port, file_id=file_id, available=status == 'ready',
-            audio_track_count=(task.result or {}).get('audio_track_count') if status == 'ready' else None,
-            processing_status=status, processing_error=error, processing_task_id=task.id if task else None)]
+        else:
+            outputs[card.id] = [await _automatic_output(db, document.id, card, jobs.get(key))]
     return outputs
+
+
+async def _automatic_output(db, canvas_id, card, task):
+    """按当前尝试解析自动处理卡的固定输出，成功时核对结果文件仍可用。"""
+    port, = card.output_ports
+    status, file_id, error = 'waiting', None, None
+    if task and task.status == 'succeeded':
+        file_id = task.result['file_id']
+        try:
+            await require_available_file(db, file_id=file_id, expected_type=port, lock=False)
+            status = 'ready'
+        except HTTPException:
+            status, file_id, error = 'failed', None, '提取的媒体文件已不可用'
+    elif task and task.status in ('failed', 'cancelled'):
+        status, error = 'failed', task.error_message
+    elif task:
+        status = 'processing'
+    return CanvasResolvedOutput(source=OutputIdentity(canvas_id=canvas_id, card_id=card.id, port_id=port, position=0),
+        modality=port, file_id=file_id, available=status == 'ready',
+        audio_track_count=(task.result or {}).get('audio_track_count') if status == 'ready' else None,
+        processing_status=status, processing_error=error, processing_task_id=task.id if task else None)
 
 
 def _first_audio_track(video):
