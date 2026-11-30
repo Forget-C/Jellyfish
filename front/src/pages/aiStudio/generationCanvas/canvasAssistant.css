@@ -90,6 +90,15 @@
   gap: 8px;
 }
 
+.canvas-assistant-proposal-result {
+  color: var(--wb-text);
+  font-size: 13px;
+}
+
+.canvas-assistant-proposal-result > p {
+  margin: 0 0 4px;
+}
+
 .canvas-assistant-evidence {
   color: var(--wb-muted);
   font-size: 12px;

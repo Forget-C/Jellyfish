@@ -36,8 +36,14 @@ async def test_assistant_partial_approval_uses_original_version_and_actual_recei
     async def respond(self, request, **kwargs):
         if request.url.host != 'example.test':
             return await original(self, request, **kwargs)
-        if native:
-            command = json.loads(request.content)
+        command = json.loads(request.content)
+        if any(item['role'] == 'user' and '哪些卡已经写入？' in item['content'] for item in command['messages']):
+            history = next(item['content'] for item in command['messages'] if item['role'] == 'assistant')
+            assert '"outcome": "applied"' in history
+            assert first['edits'][0]['card_id'] in history
+            assert second['edits'][0]['card_id'] not in history
+            reply = {'role': 'assistant', 'content': '第一镜已经写入。'}
+        elif native:
             names = {entry['function']['name'] for entry in command.get('tools', ())}
             assert 'preview_canvas_changes' in names and 'read_canvas' in names
             assert 'propose_canvas_changes' not in names
@@ -78,3 +84,9 @@ async def test_assistant_partial_approval_uses_original_version_and_actual_recei
     events = await read_canvas_events(canvas_client, path)
     assert [event['type'] for event in events].count('approval.decided') == 1
     assert [event['type'] for event in events].count('execution.succeeded') == 1
+
+    follow_up = await observe_canvas_turn(canvas_client, path, json={
+        'request_id': 'check-written', 'text': '哪些卡已经写入？',
+        'context': {'scope': 'canvas', 'revision': applied['canvas']['revision'], 'draft': applied['canvas']['document']},
+    })
+    assert follow_up.detail['reply'].startswith('第一镜已经写入。')
