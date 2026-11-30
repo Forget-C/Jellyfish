@@ -15,6 +15,39 @@ const output = await browserOutput('jellyfish-generation-canvas-video-')
 const fixture = join(output, 'audio-video.mp4')
 execFileSync('/opt/homebrew/bin/ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=blue:s=160x90:d=1', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', '-c:v', 'libx264', '-c:a', 'aac', '-shortest', '-y', fixture])
 const api = 'http://127.0.0.1:8279', base = `${api}/api/v1/studio/generation-canvases`
+const jsonHeaders = { 'Content-Type': 'application/json' }
+const providerSubmissions = async () => (await (await fetch(`${api}/test/video-controls`)).json()).calls.filter(call => call.method === 'POST')
+const precheckVideo = async (canvas, cardId) => {
+  const response = await fetch(storyboardCanvasApi(base, canvas.id, '/precheck'), {
+    method: 'POST', headers: jsonHeaders, body: JSON.stringify({ card_id: cardId }),
+  })
+  assert.ok(response.ok, await response.clone().text())
+  return (await response.json()).data
+}
+const submitVideo = async (canvas, cardId, requestId) => {
+  const preview = await precheckVideo(canvas, cardId)
+  assert.equal(preview.can_run, true, JSON.stringify(preview.diagnostics))
+  assert.ok(preview.preview_token)
+  const count = (await providerSubmissions()).length
+  const accepted = await fetch(storyboardCanvasApi(base, canvas.id, '/runs'), {
+    method: 'POST', headers: jsonHeaders, body: JSON.stringify({ request_id: requestId, preview_token: preview.preview_token }),
+  })
+  assert.ok(accepted.ok, await accepted.clone().text())
+  const run = (await accepted.json()).data
+  await fetch(`${api}/test/video-controls`, { method: 'POST', headers: jsonHeaders, body: JSON.stringify({ release: true }) })
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const call = (await providerSubmissions())[count]
+    const runtime = (await (await fetch(storyboardCanvasApi(base, canvas.id, '/runtime'))).json()).data
+    const node = runtime.runs.find(row => row.id === run.run_id)?.nodes[0]
+    assert.notEqual(node?.status, 'failed', node?.error_message)
+    if (call && node?.status === 'succeeded') {
+      await fetch(`${api}/test/video-controls`, { method: 'POST', headers: jsonHeaders, body: JSON.stringify({ release: false }) })
+      return { preview, call }
+    }
+    await delay(200)
+  }
+  assert.fail(`Isolated video run did not complete: ${requestId}`)
+}
 const backend = spawn('uv', ['run', '--no-sync', 'python', '-m', 'tests.generation_canvas_video_browser_server'], {
   cwd: join(root, '../backend'), env: { ...process.env, UV_CACHE_DIR: '/tmp/jellyfish-uv-cache', CANVAS_BROWSER_DATABASE: join(output, 'browser.sqlite'), CANVAS_BROWSER_MEDIA_STORAGE: join(output, 'media'), CANVAS_BROWSER_PORT: '8279', CANVAS_VIDEO_FIXTURE: fixture }, stdio: ['ignore', 'pipe', 'pipe'],
 })
@@ -91,9 +124,11 @@ try {
   assert.equal((await tailSource()).source_card, 'new')
   const canvas = await createStoryboardCanvas(base, '视频用途')
   const fileIds = []
+  const imageBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jV4kAAAAASUVORK5CYII='
+  const providerImage = `data:image/png;base64,${imageBase64}`
   for (let i = 0; i < 2; i++) {
     const form = new FormData()
-    form.append('file', new Blob([Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jV4kAAAAASUVORK5CYII=', 'base64')], { type: 'image/png' }), `reference${i}.png`)
+    form.append('file', new Blob([Buffer.from(imageBase64, 'base64')], { type: 'image/png' }), `reference${i}.png`)
     form.append('project_id', 'canvas-project'); form.append('usage_kind', 'generation_upload')
     fileIds.push((await (await fetch(`${api}/api/v1/studio/files/upload`, { method: 'POST', body: form })).json()).data.id)
   }
@@ -135,6 +170,14 @@ try {
   const tailChoice = audioUses.getByRole('button', { name: '采用 @图片2 为尾帧', exact: true })
   await tailChoice.waitFor()
   assert.equal(await tailChoice.isEnabled(), false, 'Vidu keeps the tail candidate until a first frame is adopted')
+  const tailOnly = (await (await fetch(audioUrl)).json()).data
+  tailOnly.document.cards.find(card => card.id === 'audio-model').input_bindings = [{
+    id: 'lone-tail', input_port: 'last_frame', source: { canvas_id: audioCanvas.id, card_id: 'audio-source-1', port_id: 'image', position: 0 },
+  }]
+  const tailOnlySave = await fetch(audioUrl, { method: 'PUT', headers: jsonHeaders,
+    body: JSON.stringify({ request_id: 'lone-tail', expected_revision: tailOnly.revision, document: tailOnly.document }) })
+  assert.equal(tailOnlySave.status, 422, await tailOnlySave.clone().text())
+  assert.equal((await tailOnlySave.json()).data.code, 'FIRST_FRAME_REQUIRED')
   await audioUses.getByRole('button', { name: '采用 @图片1 为首帧', exact: true }).click()
   await audioDetails.getByText('当前视频模式支持原生音轨，音轨由供应商决定', { exact: true }).waitFor()
   await audioDetails.getByText('当前视频模式无法切换音轨，已有设置已保留', { exact: true }).waitFor()
@@ -150,6 +193,16 @@ try {
   assert.equal(await audioOption('带音轨').count(), 0)
   await audioOption('静音').click()
   await persistedAudio(false)
+  await audioUses.getByRole('button', { name: '取消首帧 @图片1', exact: true }).click()
+  await persistedAudio(false)
+  const tailPreview = await precheckVideo(audioCanvas, 'audio-model')
+  assert.equal(tailPreview.can_run, false)
+  const tailIssue = tailPreview.diagnostics.find(issue => issue.code === 'FIRST_FRAME_REQUIRED')
+  const savedTail = (await (await fetch(audioUrl)).json()).data.document.cards.find(card => card.id === 'audio-model').input_bindings
+  assert.deepEqual(savedTail.map(binding => binding.input_port), ['last_frame'])
+  assert.deepEqual(tailIssue?.target.path, ['input_bindings', savedTail[0].id])
+  await audioDetails.getByLabel('输入区', { exact: true }).getByText('当前模型使用尾帧时需要先采用首帧', { exact: true }).waitFor()
+  assert.equal((await providerSubmissions()).length, 0, 'a blocked tail-only preview sends no provider request')
   const modeModel = await fetch(`${api}/api/v1/llm/models`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ id: 'video-effective-modes', name: 'viduq2-pro-effective', category: 'video', provider_id: 'subjects-provider',
       capability_profile: { video_modes: {
@@ -227,6 +280,11 @@ try {
   const nextKeyframe = modeUses.getByRole('button', { name: '采用 @图片2 为关键帧', exact: true })
   await modeUses.getByText('实际提交参考素材数量超出当前模式范围', { exact: true }).first().waitFor()
   assert.equal(await nextKeyframe.isEnabled(), false, 'repeated direct keyframes still consume two reference slots')
+  const repeatedRun = await submitVideo(modes, 'mode-model', 'run-repeated-keyframes')
+  assert.deepEqual(repeatedRun.preview.input.video_media.frames.keys.map(frame => [frame.file_id, frame.ordinal]), [
+    [fileIds[0], 0], [fileIds[0], 1],
+  ])
+  assert.deepEqual(repeatedRun.call.body.images, [providerImage, providerImage])
 
   const subjectState = (await (await fetch(modeUrl)).json()).data
   const subjectCard = subjectState.document.cards.find(card => card.id === 'mode-model')
@@ -256,6 +314,10 @@ try {
   const rejected = await putSubjects('above-implicit-limit')
   assert.equal(rejected.status, 422, await rejected.clone().text())
   assert.equal((await rejected.json()).data.code, 'VIDEO_REFERENCE_LIMIT_EXCEEDED')
+  const implicitRun = await submitVideo(modes, 'mode-model', 'run-implicit-subject')
+  assert.deepEqual(implicitRun.preview.input.video_media.subjects, compiledSubjects)
+  assert.deepEqual(implicitRun.call.body.subjects,
+    ['北', '南', 'media1'].map(name => ({ name, images: [providerImage] })))
   await closeCanvasDetails(page)
 
   const document = { ...canvas.document, cards: [{ id: 'm', type: 'model.video', model_id: 'video-frames', prompt: { segments: [] }, config: { ratio: '16:9', seconds: 5, seed: 7 } }, ...fileIds.map((file_id, i) => ({ id: `s${i}`, type: 'content.image', file_id })), { id: 'text-source', type: 'content.text', text: '原文' }],
@@ -361,7 +423,7 @@ try {
   const subjectPreview = (await (await fetch(storyboardCanvasApi(base, subjectCanvas.id, `/cards/subject-model/compile`))).json()).data
   assert.equal(subjectPreview.video_media.subjects[0].name, '主人公')
   assert.equal(subjectPreview.video_media.subjects[0].media[0].media_kind, 'video')
-  assert.equal((await (await fetch(`${api}/test/video-controls`)).json()).calls.filter(call => call.method === 'POST').length, 1, 'adoption does not run upstream or downstream')
+  assert.equal((await providerSubmissions()).length, 3, 'adoption does not run upstream or downstream')
   await page.screenshot({ path: join(output, 'subject-video-adoption.png'), fullPage: true })
   await page.getByRole('button', { name: '预检运行', exact: true }).click()
   const mapping = page.getByRole('dialog', { name: '运行预检', exact: true }).getByLabel('引用与实际媒体映射', { exact: true })

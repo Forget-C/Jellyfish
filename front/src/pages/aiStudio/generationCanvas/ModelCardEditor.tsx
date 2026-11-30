@@ -30,7 +30,7 @@ import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 
 import type { ReactNode } from 'react'
 import { CardComposer } from './CardComposer'
 import { defaultVideoRatio } from './modelCardDefaults'
-import { videoAudioCapabilities, videoOutputChoices, videoRatios, videoReferenceIssue, videoReferenceMode, videoReferenceUses } from './videoCardOptions'
+import { compiledVideoReferences, videoAudioCapabilities, videoOutputChoices, videoRatios, videoReferenceIssue, videoReferenceMode, videoReferenceUses } from './videoCardOptions'
 import { CanvasModelSelect } from './CanvasModelSelect'
 import './materialComposer.css'
 
@@ -40,7 +40,7 @@ function audioCapabilityStatus(capability?: AudioCapability) {
 }
 
 /** 模型卡共享受控 Composer 布局，参数由各模态组件表达。 */
-export function ModelRenderer({ card: raw, savedRevision, document, disabled, onChange, onModelSelect, modelName, defaultModelReason, capability, capabilityError, references, modelOutputs, node, busy, checking, runDisabled, onPrecheck, sourceActions, defaultModelId, onLocateDesign, editorOpen, suppressAutomaticDefaults }: CardRendererProps) {
+export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPending, document, disabled, onChange, onModelSelect, modelName, defaultModelReason, capability, capabilityError, references, modelOutputs, node, busy, checking, runDisabled, onPrecheck, sourceActions, defaultModelId, onLocateDesign, editorOpen, suppressAutomaticDefaults }: CardRendererProps) {
   const uiText = useUiText()
   const promptEditor = useRef<PromptEditorHandle>(null)
   const management = useRef<HTMLDetailsElement>(null)
@@ -74,14 +74,17 @@ export function ModelRenderer({ card: raw, savedRevision, document, disabled, on
   }
   useEffect(() => { setPromptDraft(undefined); setEditRisk(false); setConfirmedHere(false) }, [card.id])
 
-  const resolved = useCardCandidates((document.project_id || ''), document.id, card.id, savedRevision, modelOutputs)
+  const videoCard = card.type === 'model.video' ? (card as VideoModelCard) : undefined
+  const resolved = useCardCandidates((document.project_id || ''), document.id, card.id, savedRevision, modelOutputs, true, videoCard && capability)
   const { isIndependentDesignEdge, cardTitles, cardDefinitions, candidatePorts } = useGraphRules()
   const adopted = card.input_bindings || []
   const formalOutputs = resolved.loading ? modelOutputs?.[card.id] || [] : resolved.outputs
   const videoOutputs = [...resolved.candidates, ...(resolved.compiled?.media || [])]
-  const videoCard = card.type === 'model.video' ? card as VideoModelCard : undefined
-  const videoUses = videoCard ? videoReferenceUses(videoCard, videoOutputs) : []
-  const videoMode = videoReferenceMode(videoUses)
+  const savedVideo = videoCard && savedCard?.type === 'model.video' && 'model_id' in savedCard && savedCard.model_id === videoCard.model_id
+    && !documentPending && !resolved.loading && savedRevision !== undefined && resolved.compiled?.revision === savedRevision
+    ? compiledVideoReferences(videoCard, resolved.compiled) : undefined
+  const videoUses = videoCard && !savedVideo ? videoReferenceUses(videoCard, videoOutputs) : []
+  const videoMode = savedVideo?.mode ?? videoReferenceMode(videoUses)
   const { audioSwitch, nativeAudio } = videoAudioCapabilities(capability, videoMode)
   const someModeHasNativeAudio = Object.values(capability?.video_modes || {}).some(rule => rule.supported && rule.native_audio_output)
   const videoAdoptionIssue = (next: VideoModelCard) => {
@@ -161,7 +164,7 @@ export function ModelRenderer({ card: raw, savedRevision, document, disabled, on
   }
   if (capability && videoCard) {
     const value = videoCard.config || {}
-    const referenceIssue = videoReferenceIssue(capability, videoUses, videoCard.prompt)
+    const referenceIssue = savedVideo ? savedVideo.issue : videoReferenceIssue(capability, videoUses, videoCard.prompt)
     if (referenceIssue) diagnostics.push(uiText(referenceIssue))
     if (value.ratio && !videoRatios(capability, videoMode).includes(value.ratio)) diagnostics.push(uiText("当前模式不支持已有视频画幅，配置已保留"))
     const output = videoOutputChoices(value, capability, videoMode)

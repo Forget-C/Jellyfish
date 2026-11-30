@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { StudioGenerationCanvasesService as Canvases } from '../../../services/generated'
-import type { CanvasCompiledInput, CanvasResolvedOutput } from '../../../services/generated'
+import type { CanvasCompiledInput, CanvasModelCapability, CanvasResolvedOutput } from '../../../services/generated'
 
 /** 候选只取已保存修订的直接出口，旧响应不能覆盖新的查询范围。 */
-export function useCardCandidates(projectId: string, canvasId: string, cardId: string, revision?: number, published?: Record<string, CanvasResolvedOutput[]>, compile = true) {
+export function useCardCandidates(projectId: string, canvasId: string, cardId: string, revision?: number, published?: Record<string, CanvasResolvedOutput[]>, compile = true, compileCapability?: CanvasModelCapability) {
   const [value, setValue] = useState<{ entity: string; scope: string; candidates: CanvasResolvedOutput[]; outputs: CanvasResolvedOutput[]; revision: number; compiled?: CanvasCompiledInput; error: string }>()
   const publishedKey = Object.entries(published || {}).filter(([, outputs]) => outputs.length > 0).sort(([a], [b]) => a.localeCompare(b))
   const entity = JSON.stringify([projectId, canvasId, cardId, compile])
-  const scope = JSON.stringify([projectId, canvasId, cardId, revision, publishedKey, compile])
+  const scope = JSON.stringify([projectId, canvasId, cardId, revision, publishedKey, compile, compileCapability])
   const latest = useRef(scope); latest.current = scope
   useEffect(() => {
     if (revision === -1) return

@@ -1,4 +1,4 @@
-import type { CanvasModelCapability, CanvasResolvedOutput, InputBinding, VideoModelCard } from '../../../services/generated'
+import type { CanvasCompiledInput, CanvasModelCapability, CanvasResolvedOutput, InputBinding, VideoModelCard } from '../../../services/generated'
 import { sourceKey } from './promptRules'
 
 type VideoReferenceUse = Pick<InputBinding, 'id' | 'source' | 'input_port' | 'subject_name'>
@@ -44,13 +44,45 @@ export function videoReferenceUses(card: VideoModelCard, outputs: CanvasResolved
   return bindings.filter(use => use.input_port !== 'text' && (use.input_port === 'subject_video' ? 'video' : 'image') === use.source.port_id)
 }
 
-export function videoReferenceMode(uses: VideoReferenceUse[]): CanvasVideoMode {
-  if (uses.some(use => use.input_port === 'subject_image' || use.input_port === 'subject_video')) return 'subject_reference'
-  if (uses.some(use => use.input_port === 'key_frame')) return 'key_frames'
-  const first = uses.some(use => use.input_port === 'first_frame')
-  const last = uses.some(use => use.input_port === 'last_frame')
+function referenceMode({ first, last, keys, subjects }: { first: boolean; last: boolean; keys: boolean; subjects: boolean }): CanvasVideoMode {
+  if (subjects) return 'subject_reference'
+  if (keys) return 'key_frames'
   if (first && last) return 'first_last_frames'
   return first || last ? 'first_frame' : 'text_to_video'
+}
+
+export function videoReferenceMode(uses: VideoReferenceUse[]): CanvasVideoMode {
+  return referenceMode({
+    first: uses.some(use => use.input_port === 'first_frame'),
+    last: uses.some(use => use.input_port === 'last_frame'),
+    keys: uses.some(use => use.input_port === 'key_frame'),
+    subjects: uses.some(use => use.input_port === 'subject_image' || use.input_port === 'subject_video'),
+  })
+}
+
+const videoCombinationDiagnostics = new Set([
+  'FRAME_COUNT_EXCEEDED', 'UNSUPPORTED_REFERENCE_COMBINATION', 'FIRST_FRAME_REQUIRED',
+  'VIDEO_MODE_UNSUPPORTED', 'SUBJECT_LIMIT_EXCEEDED', 'VIDEO_REFERENCE_LIMIT_EXCEEDED',
+])
+
+/** The saved editor displays the effective media and combination diagnostics from compilation. */
+export function compiledVideoReferences(card: VideoModelCard, compiled: CanvasCompiledInput) {
+  const media = compiled.video_media
+  if (!media) return undefined
+  const mode = referenceMode({
+    first: !!media.frames?.first, last: !!media.frames?.last,
+    keys: !!media.frames?.keys?.length, subjects: !!media.subjects?.length,
+  })
+  const issue = compiled.diagnostics?.find(diagnostic => {
+    if (videoCombinationDiagnostics.has(diagnostic.code)) return true
+    if (diagnostic.code !== 'UNSUPPORTED_INPUT' || diagnostic.target.path?.[0] !== 'input_bindings') return false
+    const id = diagnostic.target.path[1]
+    const use = card.input_bindings?.find(binding => binding.id === id)
+      ?? card.design_media_uses?.find(binding => 'design-use:' + binding.id === id)
+    return !!use && use.input_port !== 'text' && compiled.media?.some(output =>
+      output.available !== false && !!output.file_id && sourceKey(output.source) === sourceKey(use.source))
+  })
+  return { mode, issue: issue?.code === 'UNSUPPORTED_INPUT' ? '当前模型不支持已采用素材对应的视频模式' : issue?.message }
 }
 
 export function videoAudioCapabilities(capability: CanvasModelCapability | undefined, mode: CanvasVideoMode) {
