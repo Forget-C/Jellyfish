@@ -24,6 +24,14 @@ export function videoReferenceMode(uses: VideoReferenceUse[]): CanvasVideoMode {
   return first || last ? 'first_frame' : 'text_to_video'
 }
 
+export function videoAudioCapabilities(capability: CanvasModelCapability | undefined, mode: CanvasVideoMode) {
+  const rule = capability?.video_modes?.[mode]
+  return {
+    audioSwitch: rule?.supported === true && rule.audio_switch === true,
+    nativeAudio: rule?.supported === true && rule.native_audio_output === true,
+  }
+}
+
 export function videoRatios(capability: CanvasModelCapability | undefined, mode: CanvasVideoMode) {
   return capability?.video_modes?.[mode]?.ratios ?? capability?.ratios ?? []
 }

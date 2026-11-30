@@ -7,7 +7,7 @@ from app.core.contracts.media import VideoMediaInput
 from app.core.contracts.video_generation import AudioCapability
 from app.services.llm.model_capabilities import model_operation_capabilities
 from app.core.integrations.image_capabilities import resolve_image_capability, resolve_image_mode, DEFAULT_VIDEO_REFERENCE_RATIO_SIZE_MAP
-from app.core.integrations.video_capabilities import resolve_video_capability, video_output_issue, video_reference_mode
+from app.core.integrations.video_capabilities import resolve_video_capability, video_audio_issue, video_output_issue, video_reference_mode
 from app.models.llm import Model, Provider
 from app.schemas.generation_canvas import CanvasImageModeCapability, CanvasModelCapability, CanvasResolvedOutput, CanvasVideoModeDefaultOutput, ModelCard
 from app.services.common import get_or_404
@@ -203,6 +203,12 @@ def parameter_diagnostics(card: ModelCard, capability: CanvasModelCapability, *,
                                 or (capability.max_seconds is not None and seconds > capability.max_seconds)):
         issue('seconds', '时长超出模型允许范围')
     video_rule = capability.video_modes.get(video_mode) if video_mode else None
+    if video_mode:
+        audio_issue = video_audio_issue(video_rule, config.get('audio'))
+        if audio_issue == 'switch':
+            issue('audio', '当前视频模式无法切换音轨，已有设置已保留')
+        elif audio_issue == 'native_output':
+            issue('audio', '当前视频模式不支持带音轨，已有设置已保留')
     if video_rule and video_rule.supported:
         declared_default = capability.video_default_outputs.get(video_mode)
         defaults = (declared_default.resolution, declared_default.seconds) if declared_default else None
