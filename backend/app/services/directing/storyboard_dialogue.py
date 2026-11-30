@@ -2,9 +2,10 @@
 
 from fastapi import HTTPException
 
+from app.core.contracts.task import TERMINAL_TASK_STATUSES, TaskStatus
 from app.models.task import Task
 from app.schemas.interaction import ChatToolCall, InteractionEvent
-from app.schemas.storyboard_interaction import StoryboardHistory
+from app.schemas.storyboard_interaction import StoryboardDialogueMessage, StoryboardHistory
 from app.services.directing.scene_canvas import SceneCanvasService
 from app.services.task_service import AWAITING_STORYBOARD_ANSWER, TaskService
 
@@ -39,8 +40,17 @@ def storyboard_snapshot(task):
     events = state.get('events', [])
     pending = state.get('pending') if task.stage == AWAITING_STORYBOARD_ANSWER else None
     calls = {event['payload']['id']: event['payload'] for event in events if event['type'].startswith('tool.')}
-    return len(events), StoryboardHistory(pending_question=pending, tool_calls=list(calls.values()),
-        messages=[event['payload'] for event in events if event['type'] == 'storyboard.message'])
+    messages = [event['payload'] for event in events if event['type'] == 'storyboard.message']
+    if not state and task.status in TERMINAL_TASK_STATUSES:
+        # Tasks completed before dialogue storage still have their original domain result.
+        result = task.result or {}
+        text = task.error_message or result.get('application_error')
+        if not text:
+            saved = task.status == TaskStatus.succeeded and result.get('review_state') == 'passed' and not (
+                task.input_snapshot.get('review_exact_plan') or task.input_snapshot.get('review_targeted_repair'))
+            text = '分镜已通过审查并保存。' if saved else '分镜尚未写入画布，请核对处理结果。'
+        messages.append(StoryboardDialogueMessage(id=task.id, role='assistant', text=text))
+    return len(events), StoryboardHistory(pending_question=pending, tool_calls=list(calls.values()), messages=messages)
 
 
 async def storyboard_event_page(db, task_id, after):

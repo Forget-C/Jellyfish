@@ -93,6 +93,7 @@ export function StoryboardConversation({ taskId, active, applied, onEnter }: {
   }
 
   const messages = history?.messages ?? []
+  const running = active && !messages.some(message => message.role === 'assistant')
   const calls = history?.tool_calls ?? []
   const callDetails = calls.length ? <WorkbenchChatToolCalls calls={calls} /> : undefined
   return <>
@@ -106,7 +107,7 @@ export function StoryboardConversation({ taskId, active, applied, onEnter }: {
         <Button type="primary" onClick={onEnter}>{uiText('进入画布')}</Button>
       </Space> : uiText(message.text),
     }))} />}
-    {(question || !active) && callDetails && <WorkbenchChatReplyFooter details={callDetails} />}
+    {(question || !running) && callDetails && <WorkbenchChatReplyFooter details={callDetails} />}
     {question ? <WorkbenchChatDecision title={question.question} ariaLabel={uiText('待确认的分镜问题')}
       headingRef={heading} actions={<WorkbenchConfirmationActions note={note} disabled={false} busy={busy} onNote={setNote}
         onChoose={action => void answer(action === 'approve' ? 'agree' : 'reject')}
@@ -114,7 +115,7 @@ export function StoryboardConversation({ taskId, active, applied, onEnter }: {
       <div><strong>{uiText('影响范围')}</strong><div>{question.impact}</div></div>
       <div><strong>{uiText('建议处理方式')}</strong><div>{question.suggestion}</div></div>
       {answerError && <Alert showIcon type="error" message={answerError} />}
-    </WorkbenchChatDecision> : active &&
+    </WorkbenchChatDecision> : running &&
       <WorkbenchChatStatus title={uiText('分镜正在生成，关闭助手后会继续。')}>{callDetails}</WorkbenchChatStatus>}
   </>
 }

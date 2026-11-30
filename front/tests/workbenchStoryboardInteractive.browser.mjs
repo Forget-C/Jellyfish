@@ -141,6 +141,8 @@ try {
   await question.waitFor({ state: 'hidden' })
   await assistant.getByText('「前门的镜头使用固定机位吗？」：其他意见。 保持原地，固定机位切近', { exact: true }).waitFor()
   await assistant.getByText('分镜已通过复查并写入画布。', { exact: true }).waitFor()
+  await assistant.getByRole('button', { name: '进入画布', exact: true }).waitFor()
+  assert.equal(await assistant.getByText('分镜正在生成，关闭助手后会继续。', { exact: true }).count(), 0)
   await page.screenshot({ path: join(output, 'interactive-storyboard-answer-mobile.png'), animations: 'disabled' })
   const applied = await data(`${studio}/generation-canvases/${questioned.canvas_id}?project_id=${project}`)
   assert.equal(applied.document.storyboard.task_id, questioned.task_id)

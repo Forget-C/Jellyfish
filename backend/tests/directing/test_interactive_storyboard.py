@@ -5,8 +5,10 @@ import json
 
 import httpx
 import pytest
+from sqlalchemy import update
 
 from app.models.llm import Model, Provider
+from app.models.task import Task
 from app.task_worker import TaskWorker
 from tests.canvas_urls import canvas_url
 from tests.directing.test_api import client_for
@@ -97,6 +99,13 @@ async def test_interactive_storyboard_protects_first_save_with_legacy_agent_disa
             assert receipt['revision'] == canvas['revision']
             assert receipt['document'] == canvas['document']
             document = canvas['document']
+
+            # Upgrade a terminal row that predates conversation storage.
+            async with sessions.begin() as db:
+                await db.execute(update(Task).where(Task.id == accepted['task_id']).values(storyboard_interaction=None))
+            old_chat = f"/api/v1/studio/chat/sessions/storyboard/{accepted['task_id']}/snapshot"
+            [message] = (await data(await client.get(old_chat)))['history']['messages']
+            assert message['role'] == 'assistant' and message['text'] == '分镜已通过审查并保存。'
         else:
             assert summary['applied_storyboard_task_id'] is None
             assert canvas['document'].get('storyboard') is None
