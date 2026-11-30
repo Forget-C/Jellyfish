@@ -6,7 +6,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from app.core.contracts.directing.storyboard_prompt import GeneratedVideoPrompt
 from app.schemas.common import ApiResponse
 from app.core.contracts.media import VideoMediaInput
-from app.core.contracts.model_capabilities import EffectiveModelCapabilities, VideoModeDeclaration, VideoOperationMode
+from app.core.contracts.model_capabilities import (
+    EffectiveModelCapabilities, ImageOperationMode, VideoModeDeclaration, VideoOperationMode,
+)
 from app.core.contracts.video_generation import AudioCapability
 from app.core.contracts.generation_canvas import DesignMediaUse, CompositionDesignFields, DesignFrameTarget, DesignMediaOrigin, BasisTextOutputPayload, DialogueReferencePayload, OutputIdentity, InputBinding, TextOutputPayload, MediaOutputPayload, ObjectReferencePayload, DescriptionTextPayload, ReferenceImageBinding, NamedImagePayload, CanvasSourceMapping, NamedImageMapping, DesignScope, CriterionReferencePayload, DesignTextPayload, SpatialReferencePayload, NarrativeReferencePayload
 
@@ -278,6 +280,15 @@ class GenerationCanvasGroup(BaseModel):
     collapsed: bool = False
 
 
+class CanvasImageModeCapability(BaseModel):
+    """画布图片操作允许的画幅、档位及其实际提交尺寸。"""
+    supported: bool
+    resolution_profiles: dict[str, dict[str, str]]
+    default_resolution_profile: str
+    max_count: int
+    max_reference_images: int | None = None
+
+
 class CanvasModelCapability(BaseModel):
     """当前适配器真正接入的模态、用途、组合、数量及参数范围。"""
     model_id: str
@@ -288,6 +299,7 @@ class CanvasModelCapability(BaseModel):
     audio_reference_input: AudioCapability = Field(default_factory=AudioCapability)
     ratios: list[str] = Field(default_factory=list)
     resolution_profiles: dict[str, dict[str, str]] = Field(default_factory=dict)
+    image_modes: dict[ImageOperationMode, CanvasImageModeCapability] = Field(default_factory=dict)
     min_count: int = 1
     max_count: int = 10
     reference_max_count: int | None = None

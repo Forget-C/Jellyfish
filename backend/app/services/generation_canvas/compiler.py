@@ -7,7 +7,7 @@ from app.schemas.generation_canvas import (
     DesignTextPayload, ModelCard, SoundDirectionCard, PerformanceDirectionCard, NamedImageReferenceCard, NamedImagePayload, CanvasSourceMapping, NamedImageMapping, PromptReference, PromptInstruction,
     CanvasModelCapability,
 )
-from app.services.generation_canvas.capabilities import parameter_diagnostics
+from app.services.generation_canvas.capabilities import image_reference_issues, parameter_diagnostics
 from app.services.generation_canvas.output_resolution import CanvasOutputContext, identity_key, prompt_references
 from app.services.generation_canvas.reference_rules import reference_name_issue
 
@@ -279,11 +279,8 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
                     issue('SUBJECT_LIMIT_EXCEEDED', '主体参考数量超出模型限制', target_id, target_path)
     if capability:
         if card.type == 'model.image':
-            if capability.max_reference_images is not None and len(result.media) > capability.max_reference_images:
-                issue('REFERENCE_COUNT_EXCEEDED', '实际提交图片数量超出模型允许范围', '', ['prompt'])
-            files = [item.file_id for item in result.media]
-            if not capability.supports_duplicate_reference_images and len(files) != len(set(files)):
-                issue('DUPLICATE_MEDIA_UNSUPPORTED', '当前模型不支持不同来源使用同一图片文件', '', ['prompt'])
+            for code, message in image_reference_issues(capability, result.media):
+                issue(code, message, '', ['input_bindings'])
         result.diagnostics.extend(CanvasDiagnostic.model_validate(item) for item in parameter_diagnostics(card, capability, has_reference=bool(result.media)))
     from app.services.generation_canvas.composition import validate_composition_requirements
     validate_composition_requirements(card, result, issue)

@@ -91,8 +91,32 @@ export function ModelRenderer({ card: raw, savedRevision, document, disabled, on
     const ratio = defaultVideoRatio(capability)
     if (card.type === 'model.video' && !(card as VideoModelCard).config?.ratio && ratio) onChange({ ...card, config: { ...card.config, ratio } })
   }, [capability, card, defaultModelId, disabled, models, onChange, suppressAutomaticDefaults])
+  const imageReferenceMode = capability?.image_modes?.edit || capability?.image_modes?.reference_image
+  const adoptedImages = new Map<string, CanvasResolvedOutput>()
+  if (card.type === 'model.image') {
+    const direct = new Set(adopted.map(binding => sourceKey(binding.source)))
+    for (const output of resolved.compiled?.media || []) {
+      const key = sourceKey(output.source)
+      if (output.modality === 'image' && output.available !== false && (direct.has(key) || output.design_sources?.length)) adoptedImages.set(key, output)
+    }
+    for (const output of resolved.candidates) {
+      const key = sourceKey(output.source)
+      if (output.modality === 'image' && output.available !== false && direct.has(key)) adoptedImages.set(key, output)
+    }
+  }
+  const imageMode = adoptedImages.size ? imageReferenceMode : capability?.image_modes?.text_to_image
+  const maxImageReferences = imageReferenceMode?.max_reference_images ?? capability?.max_reference_images
+  const imageReferenceIssue = (output: CanvasResolvedOutput) => {
+    if (card.type !== 'model.image' || output.modality !== 'image' || adoptedImages.has(sourceKey(output.source))) return undefined
+    if (!capability?.input_ports.includes('image')) return uiText("当前模型不支持采用参考图")
+    if (maxImageReferences != null && adoptedImages.size >= maxImageReferences) return uiText("实际提交图片数量超出模型允许范围")
+    if (!capability.supports_duplicate_reference_images && output.file_id && [...adoptedImages.values()].some(item => item.file_id === output.file_id)) {
+      return uiText("当前模型不支持不同来源使用同一图片文件")
+    }
+    return undefined
+  }
   let parameters: ReactNode = null
-  if (card.type === 'model.image') parameters = <ImageModelParameters hasReference={!!resolved.compiled?.media?.length} card={card as ImageModelCard} capability={capability} disabled={disabled} onChange={onChange} />
+  if (card.type === 'model.image') parameters = <ImageModelParameters mode={imageMode} card={card as ImageModelCard} capability={capability} disabled={disabled} onChange={onChange} />
   if (card.type === 'model.video') {
     const media = resolved.compiled?.video_media
     const mode = media?.subjects?.length ? 'subject_reference' : media?.frames?.keys?.length ? 'key_frames'
@@ -105,7 +129,6 @@ export function ModelRenderer({ card: raw, savedRevision, document, disabled, on
     item.available !== false && !!item.text && item.payload && 'design_type' in item.payload &&
     ['direction.dialogue', 'direction.sound'].includes(item.payload.design_type))
   const bindings = card.input_bindings || []
-  const adoptedImages = resolved.candidates.filter(output => output.modality === 'image' && bindings.some(binding => sourceKey(binding.source) === sourceKey(output.source)))
   const move = (id: string, offset: number) => {
     const next = [...bindings], index = next.findIndex(binding => binding.id === id), target = index + offset
     if (target < 0 || target >= next.length) return
@@ -116,11 +139,18 @@ export function ModelRenderer({ card: raw, savedRevision, document, disabled, on
   const diagnostics: string[] = []
   if (capability && card.type === 'model.image') {
     const value = (card as ImageModelCard).config || {}
-    if (capability.max_reference_images !== null && capability.max_reference_images !== undefined && adoptedImages.length > capability.max_reference_images) diagnostics.push(uiText("实际提交图片数量超出模型允许范围"))
-    if (!capability.supports_duplicate_reference_images && new Set(adoptedImages.map(output => output.file_id)).size < adoptedImages.length) diagnostics.push(uiText("当前模型不支持不同来源使用同一图片文件"))
-    if (value.target_ratio && !capability.ratios?.includes(value.target_ratio)) diagnostics.push(uiText("当前模型不支持已有图片画幅，配置已保留"))
-    if ((value.count ?? 1) < (capability.min_count ?? 1) || (value.count ?? 1) > (capability.max_count ?? 10)) diagnostics.push(uiText("图片数量超出模型范围，配置已保留"))
-    if (value.resolution_profile && value.target_ratio && !capability.resolution_profiles?.[value.target_ratio]?.[value.resolution_profile]) diagnostics.push(uiText("当前模型不支持已有分辨率，配置已保留"))
+    if (imageMode && !imageMode.supported) {
+      diagnostics.push(adoptedImages.size ? uiText("当前模型不支持采用参考图，已有采用已保留") : uiText("当前模型不支持文生图"))
+    } else {
+      const files = [...adoptedImages.values()].map(output => output.file_id)
+      if (maxImageReferences != null && adoptedImages.size > maxImageReferences) diagnostics.push(uiText("实际提交图片数量超出模型允许范围"))
+      if (!capability.supports_duplicate_reference_images && new Set(files).size < files.length) diagnostics.push(uiText("当前模型不支持不同来源使用同一图片文件"))
+      const profiles = value.target_ratio ? (imageMode?.resolution_profiles || capability.resolution_profiles)?.[value.target_ratio] : undefined
+      const profile = value.resolution_profile || imageMode?.default_resolution_profile
+      if (value.target_ratio && !profiles) diagnostics.push(uiText("当前模型不支持已有图片画幅，配置已保留"))
+      if (profiles && profile && !profiles[profile]) diagnostics.push(uiText("当前模型不支持已有分辨率，配置已保留"))
+      if ((value.count ?? 1) < (capability.min_count ?? 1) || (value.count ?? 1) > (imageMode?.max_count ?? capability.max_count ?? 10)) diagnostics.push(uiText("图片数量超出模型范围，配置已保留"))
+    }
   }
   if (capability && card.type === 'model.video') {
     const value = (card as VideoModelCard).config || {}
@@ -144,6 +174,8 @@ export function ModelRenderer({ card: raw, savedRevision, document, disabled, on
     const source = document.cards?.find(item => item.id === output.source.card_id)
     if (!source || !hasSourceConnection(output.source)) return uiText("来源未连接")
     if (output.available === false && !output.processing_status) return uiText("来源输出缺失")
+    const imageIssue = imageReferenceIssue(output)
+    if (imageIssue) return imageIssue
     if (!supportedPorts(output).includes(promptInputPort(card, output.source))) return uiText("当前模型不支持直接引用此输入")
     if ('uploading' in source && source.uploading) return uiText("上传中")
     if ('file_id' in source && source.file_id !== output.file_id) return uiText("正在更新候选")
@@ -192,6 +224,7 @@ export function ModelRenderer({ card: raw, savedRevision, document, disabled, on
     const independent = document.edges?.some(edge => edge.source_card === output.source.card_id && edge.source_port === output.source.port_id && edge.target_card === card.id && isIndependentDesignEdge(document, edge))
     const protectedReference = binding && referencesIn(editorPrompt(card)).some(reference => reference.binding_id === binding.id)
     const index = binding ? bindings.indexOf(binding) : -1
+    const adoptionIssue = !binding ? imageReferenceIssue(output) : undefined
     return <div key={sourceKey(output.source)} data-reference-source={sourceKey(output.source)}>
       <strong>{displayLabel(output)} · {binding ? uiText("已采用") : uiText("候选")}</strong>
       {output.available === false ? <small>{pendingOutputLabel(output)}</small> : output.modality === 'text'
@@ -201,7 +234,7 @@ export function ModelRenderer({ card: raw, savedRevision, document, disabled, on
       {output.basis_current === false && <small>{uiText("依据已变，需重新生成来源")}</small>}
       {context && output.modality !== 'text' && output.available !== false && output.file_id ? <MediaPreview fileId={output.file_id} type={output.modality} /> : card.type === 'model.image' && output.modality === 'image' && output.available !== false && output.file_id && <details><summary>{uiText("预览")} {displayLabel(output)}</summary><MediaPreview fileId={output.file_id} type="image" /></details>}
       {card.type !== 'model.video' && ['text', 'image'].includes(output.modality) && <Space wrap>
-        <WorkbenchButton title={protectedReference ? uiText("请先清理正文引用再解除关联") : undefined} disabled={disabled || !!protectedReference || !binding && (resolved.loading || (output.available === false && !output.processing_status) || !capability?.input_ports?.includes(output.modality))}
+        <WorkbenchButton title={protectedReference ? uiText("请先清理正文引用再解除关联") : adoptionIssue} disabled={disabled || !!protectedReference || !!adoptionIssue || !binding && (resolved.loading || (output.available === false && !output.processing_status) || !capability?.input_ports?.includes(output.modality))}
           onClick={() => onChange(binding ? withoutInputBinding(card, binding.id) : { ...card, input_bindings: [...bindings, { id: crypto.randomUUID(), prompt_owned: false, input_port: output.modality, source: output.source }] })}>
           {`${binding ? independent ? '解除关联' : '取消采用' : '采用'} ${displayLabel(output)}`}
         </WorkbenchButton>
@@ -224,7 +257,7 @@ export function ModelRenderer({ card: raw, savedRevision, document, disabled, on
     <section aria-label={uiText("候选参考区")}>{references}</section>
     <section role="region" aria-label={uiText("已保存直接输入")}>
       <small>{uiText("已保存 revision")} {resolved.revision ?? savedRevision} {uiText("· 本地修改保存后更新")}</small>
-      {card.type === 'model.image' && capability && <small>{uiText("参考图片上限：")}{capability.max_reference_images ?? uiText("未声明")} · {capability.supports_duplicate_reference_images ? uiText("允许重复图片文件") : uiText("不允许重复图片文件")}</small>}
+      {card.type === 'model.image' && capability && <small>{uiText("参考图片上限：")}{maxImageReferences ?? uiText("未声明")} · {capability.supports_duplicate_reference_images ? uiText("允许重复图片文件") : uiText("不允许重复图片文件")}</small>}
       {sources.map(output => directInput(output))}
       {(resolved.compiled?.diagnostics || []).map((diagnostic, index) => <Alert key={`${diagnostic.code}:${index}`} type={diagnostic.severity === 'warning' ? 'warning' : 'error'}
         message={`${diagnostic.code}: ${diagnostic.message}`} />)}

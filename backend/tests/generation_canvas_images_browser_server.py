@@ -151,7 +151,13 @@ async def prepare():
                 source_start=0, source_end=len(text), source_text=text,
                 source={'kind': 'chapter', 'reference': 'angle-chapter', 'version': sha256(text.encode()).hexdigest()},
                 object_preparation={'revision': 1, 'objects': [{'id': 'zhang', 'kind': 'character', 'asset_id': 'angle-person'}]}))
-        db.add(Model(id='canvas-image-model', name='image-model', provider_id='canvas-image-provider', category='image'))
+        db.add(Model(id='canvas-image-model', name='image-model', provider_id='canvas-image-provider', category='image',
+                     capability_profile={'image_modes': {'edit': {'supported': True}}}))
+        db.add(Model(id='canvas-image-mode-options', name='image-mode-options', provider_id='canvas-image-provider',
+                     category='image', capability_profile={'image_modes': {
+                         'text_to_image': {'ratios': ['1:1'], 'sizes': ['1024x1024'], 'max_outputs': 3},
+                         'edit': {'supported': True, 'ratios': ['16:9'], 'sizes': ['2048x1152'], 'max_outputs': 1, 'max_reference_images': 1},
+                     }}))
         db.add(Model(id='canvas-carried-video-model', name='video-model', provider_id='canvas-image-provider', category='video'))
         db.add(Model(id='canvas-subject-model', name='viduq2-pro', provider_id='canvas-video-provider', category='video'))
 
