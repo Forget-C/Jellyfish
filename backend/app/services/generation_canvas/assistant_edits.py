@@ -532,8 +532,9 @@ def conflict_revision_scope_matches(original: dict, proposed: CanvasAssistantPro
         return False
 
     def operations(group):
-        return sorted((edit.card_id, edit.target.model_dump_json(exclude={'connection_id'}))
-                      for edit in group.edits)
+        return sorted((edit.card_id, edit.target.model_dump_json(
+            exclude={'connection_id'} if isinstance(edit.target, ConnectCardsTarget) else None,
+        )) for edit in group.edits)
 
     return operations(before[0]) == operations(after[0])
 
