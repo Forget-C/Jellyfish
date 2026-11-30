@@ -91,6 +91,10 @@ try {
 
   await origin.click()
   await form.getByText('viduq2', { exact: true }).waitFor()
+  const configuredCapability = form.getByText('视频模型有效能力', { exact: true })
+  await configuredCapability.click()
+  await form.getByText('720p · 5 秒', { exact: true }).first().waitFor()
+  await configuredCapability.click()
   await page.screenshot({ animations: 'disabled', path: join(output, 'storyboard-default-model.png') })
   const defaulted = await launch('系统默认模型', 'planning-default')
   await drawer.getByText(/镜头 1 预计 10 秒/).waitFor()

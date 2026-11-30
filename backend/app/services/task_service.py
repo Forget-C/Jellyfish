@@ -13,12 +13,16 @@ from fastapi import HTTPException
 from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
 from app.core.contracts.task import TERMINAL_TASK_STATUSES, TaskExecutionMode, TaskStatus
 from app.core.contracts.provider_media import RemoteCancellation
 from app.models.generation_canvas import GenerationCanvas
 from app.models.studio import FileItem
 from app.models.task import Task, TaskInput, TaskOutput
-from app.schemas.storyboard_interaction import StoryboardAnswer, StoryboardDialogueMessage
+from app.schemas.interaction import ChatToolCall
+from app.schemas.storyboard_interaction import StoryboardDialogueMessage
+
+from app.services.chat.tool_calls import close_unconfirmed_calls
 
 AWAITING_STORYBOARD_ANSWER = 'awaiting_storyboard_answer'
 CANVAS_MEDIA_PROCESSING = 'canvas_media_processing'
@@ -252,7 +256,10 @@ class TaskService:
                 **repair, 'attempted_scopes': list(dict.fromkeys([*scopes, repair['scope']])),
             }}
         if used_seconds is not None:
-            row.storyboard_interaction = {**(row.storyboard_interaction or {}), 'used_seconds': used_seconds}
+            state = row.storyboard_interaction or {}
+            row.storyboard_interaction = {**state, 'used_seconds': used_seconds,
+                'claim_start_used_seconds': (state.get('used_seconds', 0) if state.get('claim_start_used_seconds') is None
+                                            else state['claim_start_used_seconds'])}
         await self.db.flush()
         return True
 
@@ -261,6 +268,14 @@ class TaskService:
         previous = row.storyboard_interaction or {}
         row.storyboard_interaction = {**previous, **state,
             'events': [*previous.get('events', []), {'type': event, 'payload': payload}]}
+
+    def _close_storyboard_tools(self, row: Task) -> None:
+        events = (row.storyboard_interaction or {}).get('events', [])
+        latest = {event['payload']['id']: ChatToolCall.model_validate(event['payload'])
+                  for event in events if event['type'].startswith('tool.')}
+        for call in close_unconfirmed_calls(list(latest.values())):
+            if call.state != latest[call.id].state:
+                self._storyboard_event(row, 'tool.failed', call.model_dump(mode='json'))
 
     async def publish_storyboard_tool(self, task_id: str, worker_id: str, *, event: str, payload: dict) -> None:
         """Record a public lifecycle update for a tool selected in the active loop."""
@@ -283,7 +298,7 @@ class TaskService:
         row.result = deepcopy(draft)
         self._storyboard_event(row, 'storyboard.question', question, pending=question,
                                pending_scope=question_scope, pending_phase=phase, pending_proposal=proposal, pending_capability=capability,
-                               resume=None, repair=None, used_seconds=used_seconds)
+                               resume=None, repair=None, used_seconds=used_seconds, claim_start_used_seconds=None)
         await self.db.flush()
         return True
 
@@ -329,12 +344,13 @@ class TaskService:
         await self.db.flush()
         return cursor
 
-    async def record_storyboard_outcome(self, task: Task, text: str) -> None:
+    async def record_storyboard_outcome(self, task: Task, text: str, *, details: list[str] | None = None) -> None:
         """Project an actual result in the same transaction as the task outcome."""
+        self._close_storyboard_tools(task)
         state = task.storyboard_interaction or {}
         question = (state.get('resume') or {}).get('question') or state.get('pending')
         message = StoryboardDialogueMessage(id=uuid4().hex, role='assistant', text=text,
-                                           question_id=question['id'] if question else None)
+                                           question_id=question['id'] if question else None, result_details=details or [])
         self._storyboard_event(task, 'storyboard.message', message.model_dump(mode='json'), pending=None)
         await self.db.flush()
 
@@ -453,11 +469,12 @@ class TaskService:
         # After a crash only the last committed update establishes active time.
         elapsed = max(0, ((now if stopped else row.updated_at) - row.started_at).total_seconds()) if row.started_at else 0
         state = row.storyboard_interaction or {}
-        row.storyboard_interaction = {**state, 'used_seconds': state.get('used_seconds', 0) + elapsed}
-        calls = {entry['payload']['id']: entry['payload'] for entry in state.get('events', []) if entry['type'].startswith('tool.')}
-        for call in calls.values():
-            if call['state'] == 'started':
-                self._storyboard_event(row, 'tool.failed', {**call, 'state': 'unconfirmed', 'active_since': None})
+        saved = state.get('used_seconds', 0)
+        claim_start = state.get('claim_start_used_seconds')
+        # A checkpoint already includes the active claim through its measured save time.
+        recovered = max(saved, (saved if claim_start is None else claim_start) + elapsed)
+        row.storyboard_interaction = {**state, 'used_seconds': recovered, 'claim_start_used_seconds': None}
+        self._close_storyboard_tools(row)
         row.status, row.stage = TaskStatus.queued, 'queued'
         row.worker_instance_id = row.started_at = None
         row.deadline_at = now + timedelta(days=1)

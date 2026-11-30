@@ -200,6 +200,10 @@ def _validate_replanned_shots(change, before, after, previous_ids):
     for key in ('object_ids', 'condition_ids'):
         if {item for shot in before for item in shot[key]} != {item for shot in after for item in shot[key]}:
             raise DirectingOutputError('重新设计改变了原有对象或条件，已保留草案。')
+    before_modes = [shot.get('planned_frame_mode') for shot in before]
+    after_modes = [shot.get('planned_frame_mode') for shot in after]
+    if change.kind != 'reorder' and (set(before_modes) != set(after_modes) if change.excerpts else before_modes != after_modes):
+        raise DirectingOutputError('重新设计改变了既有首尾帧要求，已保留草案。')
     if change.kind != 'reorder' and [item for shot in before for item in shot['occurrences']] != [
             item for shot in after for item in shot['occurrences']]:
         raise DirectingOutputError('重新设计改变了原有动作出现项，已保留草案。')

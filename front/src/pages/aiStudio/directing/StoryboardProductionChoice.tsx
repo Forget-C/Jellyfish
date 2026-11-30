@@ -3,6 +3,7 @@ import { Alert, Button, Space } from 'antd'
 import { ApiError, StudioDirectingService as Directing, type StoryboardProductionRequest, type StoryboardTaskRead } from '../../../services/generated'
 import { apiErrorMessage } from '../../../services/apiErrorMessage'
 import { useUiText } from '../../../uiText'
+import { StoryboardVideoCapabilities } from './StoryboardVideoCapabilities'
 import { CanvasModelSelect } from '../generationCanvas/CanvasModelSelect'
 import { useCanvasModelDetails } from '../generationCanvas/useCanvasModelDetails'
 
@@ -50,6 +51,7 @@ export function StoryboardProductionChoice({ scope, revision, onAccepted }: {
     <CanvasModelSelect id={modelField} category="video" value={modelId} modelName={option?.name}
       disabled={busy || !!intent.current} placeholder={uiText("选择视频模型")} style={{ minWidth: 220 }}
       onChange={id => { setModelId(id); setError(''); if (id) void read(id) }} />
+    <StoryboardVideoCapabilities capability={option?.capability} />
     {detail && !available && <Alert showIcon type="warning" message={uiText("该模型不可用，请重新选择。")} />}
     {error && <Alert showIcon type="error" message={error} />}
     <Button type="primary" disabled={!available} loading={busy} onClick={() => void submit()}>

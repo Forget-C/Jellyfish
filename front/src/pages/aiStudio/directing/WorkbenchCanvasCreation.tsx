@@ -9,6 +9,7 @@ import type { SceneCanvasCreate, StoryboardBasis, StoryboardRequest } from '../.
 import { workbenchManagementLocation } from './chapterNavigation'
 import { apiErrorMessage } from '../../../services/apiErrorMessage'
 import { StoryboardBasisPreview } from './StoryboardBasisPreview'
+import { StoryboardVideoCapabilities } from './StoryboardVideoCapabilities'
 import { CanvasModelSelect } from '../generationCanvas/CanvasModelSelect'
 import { useCanvasModelDetails } from '../generationCanvas/useCanvasModelDetails'
 import './workbench-canvas-creation.css'
@@ -201,6 +202,7 @@ export function WorkbenchCanvasCreation({ projectId, chapterId, sequenceId, edit
             <CanvasModelSelect id={modelField} category="video" value={modelId} modelName={modelDetail?.option?.name}
               disabled={submitting || !!pending} allowClear placeholder={uiText("选择视频模型")}
               onChange={id => { change({ modelId: id ?? null }); if (id) void readModel(id) }} />
+            <StoryboardVideoCapabilities capability={modelDetail?.option?.capability} />
             {modelId && modelDetail && !modelAvailable && <p role="alert">{uiText("该模型不可用，请重新选择或清空。")}</p>}
             {!modelId && (defaultModel || draft.modelId === null) && <p>{defaultModel?.failed
               ? uiText("默认模型读取失败。可手动选择，也可先生成分镜设计。")

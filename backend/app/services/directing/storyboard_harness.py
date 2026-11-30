@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from langchain.agents.middleware import wrap_model_call
 from langchain_core.messages import HumanMessage
+from langchain_core.tools import StructuredTool, ToolException
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.errors import GraphRecursionError
 from langgraph.types import interrupt
@@ -15,7 +16,7 @@ from pydantic import ValidationError
 
 from app.core.contracts.directing.scene_storyboard import SceneStoryboard, StoryboardOrganization, StoryboardReviewReport
 from app.core.contracts.model_provider import UnsupportedModelInput
-from app.schemas.storyboard_interaction import StoryboardQuestion
+from app.core.contracts.directing.storyboard_interaction import StoryboardQuestion
 from app.services.chat.execution_budget import ExecutionBudget
 from app.services.chat.harness import build_chat_agent
 from app.services.directing.errors import DirectingOutputError
@@ -81,6 +82,7 @@ def draft_storyboard(harness: StoryboardHarness, args: dict) -> SceneStoryboard:
     instruction = (f'{harness.design_instructions}\n场次原文在 script_text，补漏对象放入 missed_objects。'
                    '事实、提议、待定分别用 fact、proposal、undecided 表示。'
                    '按动作、对白和所需停顿估算每镜 estimated_seconds。证据不足则保持待定。'
+                   '如设计明确要求首帧或首尾帧参考，填写 planned_frame_mode，保留已采用的对象参考需求。'
                    '只返回符合以下结构的 JSON 对象。')
     inputs = storyboard_design_inputs(args)
     if structure := args.get('structure_resume'):
@@ -151,8 +153,9 @@ class StoryboardDecision:
         if not self.harness.tools_available:
             self.reason = '当前文本模型不支持分镜确认与修正所需的工具调用，已保留草案。'
             return None
-        tools = [self.read_storyboard_issue, self.repair_storyboard_issue, self.ask_storyboard_question]
-        names = {tool.__name__ for tool in tools}
+        tools = [StructuredTool.from_function(coroutine=operation, handle_tool_error=True, handle_validation_error=True)
+                 for operation in (self.read_storyboard_issue, self.repair_storyboard_issue, self.ask_storyboard_question)]
+        names = {tool.name for tool in tools}
 
         @wrap_model_call
         async def decision_tools(request, handler):
@@ -195,7 +198,7 @@ class StoryboardDecision:
         """查看指定审查问题、镜头、原文与生产分段。issue 是当前审查结果的零基索引。"""
         finding = self._finding(issue)
         if finding is None:
-            return {'error': '所选审查问题已不存在'}
+            raise ToolException('所选审查问题已不存在')
         shots = set(finding.shot_ids)
         return {'issue': finding.model_dump(mode='json'), 'basis': storyboard_design_inputs(self.task.input_snapshot['run_args']),
             'shots': [shot for shot in self.checkpoint['review_draft']['shots'] if shot['id'] in shots],
@@ -207,15 +210,15 @@ class StoryboardDecision:
         """按明确方案局部修正指定问题，重新生成受影响的提示词并复查。"""
         async with self.tool_lock:
             if self.parked:
-                return {'error': '任务已暂停等待答复'}
+                raise ToolException('任务已暂停等待答复')
             return await self._repair_finding(issue, approach.strip())
 
     async def _repair_finding(self, issue, approach):
         finding = self._finding(issue)
         if finding is None or not approach or len(approach) > 1200:
-            return {'error': '请选择当前问题并提供明确的局部修正办法'}
+            raise ToolException('请选择当前问题并提供明确的局部修正办法')
         if self.checkpoint.get('production_conflicts'):
-            return {'error': '当前生产限制需要合法制作参数，不能使用正文修正绕过'}
+            raise ToolException('当前生产限制需要合法制作参数，不能使用正文修正绕过')
         scope = _issue_scope(finding)
         for entry in self.state.get('answers', {}).values():
             if entry.get('proposal') or entry['scope'] != scope:
@@ -225,10 +228,10 @@ class StoryboardDecision:
             if answer['action'] == 'agree':
                 approach = suggested
             if answer['action'] == 'reject' and _normalized(approach) == _normalized(suggested):
-                return {'error': '该建议已经被拒绝，请选择有依据的替代办法'}
+                raise ToolException('该建议已经被拒绝，请选择有依据的替代办法')
         if scope in self.attempted:
             self.reason = '同一问题复查后仍未解决，已保留草案。'
-            return {'error': self.reason}
+            raise ToolException(self.reason)
         self.attempted.add(scope)
         opinion = self.resume['answer'].get('opinion') if self.resume and self.resume['scope'] == scope else None
         rejected = [entry['question']['suggestion'] for entry in self.state.get('answers', {}).values()
@@ -244,13 +247,13 @@ class StoryboardDecision:
         """向创作者提问。拆镜、合镜或重排，换模、改时长、拍法或参考均须附具体的 change。"""
         async with self.tool_lock:
             if self.parked:
-                return {'error': '任务已暂停等待答复'}
+                raise ToolException('任务已暂停等待答复')
             return self._ask_about_finding(issue, question.strip(), suggestion.strip(), change)
 
     def _ask_about_finding(self, issue, question, suggestion, change):
         finding = self._finding(issue)
         if finding is None or not question or not suggestion or max(len(question), len(suggestion)) > 1200:
-            return {'error': '请选择当前问题并提供完整的问题和一项建议'}
+            raise ToolException('请选择当前问题并提供完整的问题和一项建议')
         scope = _issue_scope(finding)
         revision = self._draft_revision()
         answers = self.state.get('answers', {}).values()
@@ -263,15 +266,15 @@ class StoryboardDecision:
             elif self.checkpoint.get('production_conflicts'):
                 raise ValueError('请为当前生产冲突提供一项可核对的具体变更')
         except ValueError as error:
-            return {'error': str(error)}
+            raise ToolException(str(error)) from error
         if any(item.get('proposal') == proposal if proposal else
                item['scope'] == scope and (item['question']['draft_revision'] == revision
                    or _normalized(item['question']['suggestion']) == _normalized(suggestion)) for item in answers):
             self.reason = '该问题已经收到答复，当前草案仍缺少安全的处理办法。'
-            return {'error': self.reason}
+            raise ToolException(self.reason)
         if len(self.state.get('answers', {})) >= 8:
             self.reason = '本次分镜问题处理次数已达上限，已保留草案。'
-            return {'error': self.reason}
+            raise ToolException(self.reason)
         draft_ids = [shot['id'] for shot in drafts]
         shot_ids = change.shot_ids if change else finding.shot_ids
         impacts = [f'镜头 {draft_ids.index(shot) + 1}' for shot in shot_ids if shot in draft_ids]

@@ -12,4 +12,5 @@ export type StoryboardDialogueMessage = {
     text: string;
     question_id?: (string | null);
     answered_question?: (StoryboardQuestion | null);
+    result_details?: Array<string>;
 };

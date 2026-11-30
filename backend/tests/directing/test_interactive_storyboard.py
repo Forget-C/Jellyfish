@@ -127,7 +127,7 @@ async def test_interactive_storyboard_protects_first_save_with_legacy_agent_disa
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('action', ['agree', 'reject', 'opinion', 'blocked', 'auto', 'structure',
-                                    'restart_recheck', 'restart_recheck_crash', 'race', 'expired',
+                                    'restart_recheck', 'restart_recheck_crash', 'race', 'expired', 'invalid_tool',
                                     'changed_canvas', 'changed_source', 'changed_span'])
 async def test_interactive_storyboard_answers_resume_the_same_draft(tmp_path, monkeypatch, action):
     """A task accepts a decision through the shared transport and finishes on its original canvas."""
@@ -140,7 +140,7 @@ async def test_interactive_storyboard_answers_resume_the_same_draft(tmp_path, mo
     scenario = action
     restart = scenario in ('restart_recheck', 'restart_recheck_crash')
     stale_question = scenario in ('expired', 'changed_canvas', 'changed_source', 'changed_span')
-    if restart or stale_question or scenario == 'race':
+    if restart or stale_question or scenario in ('race', 'invalid_tool'):
         action = 'agree'
 
     async def provider(request):
@@ -157,7 +157,10 @@ async def test_interactive_storyboard_answers_resume_the_same_draft(tmp_path, mo
             draft_requests.append(inputs['script_text'])
         call = None
         if payload.get('tools'):
-            if any(message['role'] == 'tool' for message in messages):
+            tool_result = next((item for item in reversed(messages) if item['role'] == 'tool'), None)
+            if scenario == 'invalid_tool' and not inputs.get('answer') and not tool_result:
+                call = ('read_storyboard_issue', {'issue': 99})
+            elif tool_result and tool_result.get('tool_call_id') != 'invalid-storyboard-tool':
                 result = '已处理分镜。'
             elif action in ('auto', 'structure') or inputs.get('answer') and action != 'blocked':
                 if action == 'opinion':
@@ -195,7 +198,7 @@ async def test_interactive_storyboard_answers_resume_the_same_draft(tmp_path, mo
                 'narrative_role': {'state': 'proposal', 'text': '两人同时坐下和站立。'}}]}
         message = {'role': 'assistant', 'content': None if call else json.dumps(result, ensure_ascii=False) if isinstance(result, dict) else result}
         if call:
-            message['tool_calls'] = [{'id': 'call_storyboard', 'type': 'function',
+            message['tool_calls'] = [{'id': 'invalid-storyboard-tool' if call[0] == 'read_storyboard_issue' else 'call_storyboard', 'type': 'function',
                 'function': {'name': call[0], 'arguments': json.dumps(call[1], ensure_ascii=False)}}]
         if payload.get('stream'):
             if call:
@@ -243,6 +246,9 @@ async def test_interactive_storyboard_answers_resume_the_same_draft(tmp_path, mo
                 question = snapshot['history']['pending_question']
                 assert question['question'] == '两人要坐下交谈吗？'
                 assert question['shot_ids'] == ['conversation']
+                if scenario == 'invalid_tool':
+                    rejected = next(call for call in snapshot['history']['tool_calls'] if call['name'] == 'read_storyboard_issue')
+                    assert rejected['state'] == 'failed'
                 assert not worker.jobs
                 if scenario == 'restart_recheck':
                     worker.text_pool.shutdown(wait=False)
@@ -278,6 +284,10 @@ async def test_interactive_storyboard_answers_resume_the_same_draft(tmp_path, mo
                     assert not worker.jobs and not repair_requests
                     history = data(await client.get(chat + '/snapshot'))['history']
                     assert all(message['role'] != 'user' for message in history['messages'])
+                    if scenario == 'expired':
+                        assert history['messages'][-1]['text'] == '任务已取消'
+                        assert history['tool_calls'][-1]['state'] == 'unconfirmed'
+                        assert history['tool_calls'][-1].get('active_since') is None
                     return
                 if scenario == 'race':
                     alternate = {**answer, 'action': 'reject'}
@@ -333,6 +343,9 @@ async def test_interactive_storyboard_answers_resume_the_same_draft(tmp_path, mo
             ['assistant'] if action in ('auto', 'structure') else ['user', 'assistant'])
         if action not in ('auto', 'structure'):
             assert history['messages'][0]['answered_question'] == question
+        if scenario == 'opinion':
+            assert '镜头 1 及相邻承接' in history['messages'][-1]['result_details'][0]
+            assert '修正已完成并通过复查。' in history['messages'][-1]['result_details']
         assert all(call['duration_ms'] >= 0 for call in history['tool_calls'] if call['state'] == 'completed')
         event_stream = await client.get(chat + '/events?follow=false')
         assert event_stream.is_success and 'event: storyboard.message' in event_stream.text

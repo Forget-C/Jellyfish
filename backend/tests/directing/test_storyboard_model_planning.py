@@ -3,11 +3,13 @@
 import asyncio
 import json
 from copy import deepcopy
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
 
 from app.models.llm import Model, Provider
+from app.models.studio import FileItem, FileUsage
 from app.task_worker import TaskWorker
 from tests.canvas_urls import canvas_url
 from tests.directing.test_api import client_for
@@ -20,18 +22,23 @@ def data(response):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('scenario', ['split', 'mode_error', 'retained', 'changed_design', 'rejected_change', 'accepted_change', 'protected_facts', 'change_model', 'stale_replan'])
+@pytest.mark.parametrize('scenario', ['split', 'mode_error', 'retained', 'retained_retry', 'changed_design', 'rejected_change', 'accepted_change', 'protected_facts', 'change_model', 'stale_replan', 'timed_mismatch', 'frame_pair'])
 async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monkeypatch, scenario):
     """A global ten-second allowance cannot stand in for the intended video mode."""
     def disabled(*_args, **_kwargs):
         pytest.fail('The old storyboard extraction Agent is disabled')
 
     first, second = '兄弟走到桌边站定。', '两人面对面交谈。'
+    if scenario == 'timed_mismatch':
+        first, second = '从零到第四秒，兄弟走到桌边站定。', '随后两人连续交谈六秒。'
+    elif scenario == 'split':
+        first, second = '从零到第5秒，兄弟走到桌边站定。', '随后两人连续交谈五秒。'
     source_text = first + second
     calls = []
-    change_decision = scenario in ('rejected_change', 'accepted_change', 'protected_facts', 'change_model', 'stale_replan')
+    change_decision = scenario in ('rejected_change', 'accepted_change', 'protected_facts', 'change_model', 'stale_replan', 'timed_mismatch')
+    declined = scenario in ('rejected_change', 'timed_mismatch')
     mode_error = scenario == 'mode_error' or change_decision
-    design_only = scenario in ('retained', 'changed_design')
+    design_only = scenario in ('retained', 'retained_retry', 'changed_design')
     state = {'position': '桌边', 'facing': '彼此', 'held_objects': '无', 'motion': '停在原处', 'sound': '保留店内底噪'}
     shared = {'state': 'proposal', 'excerpt': first, 'scope': {'shot_ids': ['conversation'], 'phase': 'image'}}
     shared_designs = [
@@ -66,10 +73,12 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
             return httpx.Response(200, headers={'content-type': 'text/event-stream'},
                                   text='data: ' + json.dumps(chunk) + '\n\ndata: [DONE]\n\n')
         if 'organization_inputs' in inputs:
+            if scenario == 'retained_retry' and sum('organization_inputs' in row for row in calls) == 1:
+                return httpx.Response(400, json={'error': {'message': '生产规划暂不可用'}})
             result = {'shots': [{'id': 'conversation', 'segments': [
-                {'id': 'arrival', 'excerpt': first, 'seconds': (4 if change_decision else 6) if mode_error else 5, 'ratio': '16:9',
+                {'id': 'arrival', 'excerpt': first, 'seconds': (4 if change_decision else 6) if mode_error and scenario != 'timed_mismatch' else 5, 'ratio': '16:9',
                  'resolution': '720p', 'mode': 'text_to_video', 'end_state': state},
-                {'id': 'dialogue', 'excerpt': second, 'seconds': (6 if change_decision else 4) if mode_error else 5, 'ratio': '16:9',
+                {'id': 'dialogue', 'excerpt': second, 'seconds': (6 if change_decision else 4) if mode_error and scenario != 'timed_mismatch' else 5, 'ratio': '16:9',
                  'resolution': '720p', 'mode': 'first_frame', 'start_state': state, 'cut_reason': '站定后开始交谈'},
             ]}]}
         elif 'approved_change' in inputs:
@@ -88,7 +97,8 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
         else:
             assert inputs['script_text'] == source_text
             result = {'designs': shared_designs if change_decision else [],
-                      'shots': [{'id': 'conversation', 'excerpt': source_text, 'estimated_seconds': 10,
+                      'shots': [{'id': 'conversation', 'excerpt': source_text, 'estimated_seconds': 5 if scenario == 'frame_pair' else 10,
+                             **({'planned_frame_mode': 'first_last_frames'} if scenario == 'frame_pair' else {}),
                              **({'visible_result': {'state': 'fact', 'text': first, 'excerpt': first}} if change_decision else {})}]}
         content = json.dumps(result, ensure_ascii=False)
         if payload.get('stream'):
@@ -112,12 +122,19 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
                         Model(id='planning-vidu', name='viduq2-pro', category='video', provider_id='planning-video',
                               capability_profile={'video_modes': {mode: {
                                   'ratios': ['16:9'],
+                                  'supported': scenario != 'frame_pair' or mode == 'first_last_frames',
                                   'duration_by_resolution': {'720p': [5]},
-                              } for mode in ('text_to_video', 'first_frame')}}),
+                              } for mode in ('text_to_video', 'first_frame', 'first_last_frames')}}),
                         Model(id='planning-alt', name='viduq2-alternate', category='video', provider_id='planning-video',
                               capability_profile={'video_modes': {'text_to_video': {
                                   'ratios': ['16:9'], 'duration_by_resolution': {'720p': [10]},
                               }}})])
+            if scenario == 'frame_pair':
+                for name in ('opening', 'ending'):
+                    db.add(FileItem(id=f'{name}-frame', type='image', name=name, storage_key=f'frames/{name}.png'))
+                await db.flush()
+                for name in ('opening', 'ending'):
+                    db.add(FileUsage(file_id=f'{name}-frame', project_id='p1', usage_kind='upload'))
         chapter = '/api/v1/studio/projects/p1/directing/chapters/ch1'
         data(await client.patch('/api/v1/studio/chapters/ch1', json={'raw_text': source_text}))
         source = data(await client.get(chapter))
@@ -153,7 +170,7 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
                 assert '4 秒' in question['question'] and '5 秒' in question['question']
                 assert '镜头 1' in question['impact']
                 assert not data(await client.get(canvas_path))['document'].get('storyboard')
-                answer = {'question_id': question['id'], 'draft_revision': question['draft_revision'], 'action': 'reject' if scenario == 'rejected_change' else 'agree'}
+                answer = {'question_id': question['id'], 'draft_revision': question['draft_revision'], 'action': 'reject' if declined else 'agree'}
                 answer_path = chat + f'/turns/{task_id}/answer'
                 receipt = data(await client.post(answer_path, json=answer))
                 assert data(await client.post(answer_path, json=answer)) == receipt
@@ -223,6 +240,17 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
                 assert data(await client.post(task_path + '/production', json=command)) == submitted
                 accepted = submitted
                 await run_worker()
+                if scenario == 'retained_retry':
+                    failed_path = tasks + '/' + submitted['task_id']
+                    assert data(await client.get(failed_path))['status'] == 'failed'
+                    assert data(await client.get(canvas_path))['revision'] == design['revision']
+                    preview = data(await client.get(failed_path + '/retry/basis'))
+                    assert preview['production_only'] and preview['canvas_id'] == accepted['canvas_id']
+                    retry = {'request_id': 'retry-saved-planning', 'basis_token': preview['basis']['token']}
+                    accepted = data(await client.post(failed_path + '/retry', json=retry))
+                    assert accepted['canvas_id'] == submitted['canvas_id'] and accepted['task_id'] != submitted['task_id']
+                    assert data(await client.post(failed_path + '/retry', json=retry)) == accepted
+                    await run_worker()
                 assert len([row for row in calls if row.get('script_text') == source_text and not any(
                     key in row for key in ('storyboard_draft', 'prompt_unit'))]) == 1
                 assert data(await client.post(task_path + '/production', json=command))['task_id'] == submitted['task_id']
@@ -230,6 +258,35 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
             worker.text_pool.shutdown(wait=False)
         task = data(await client.get(tasks + '/' + accepted['task_id']))
         canvas = data(await client.get(canvas_path))
+        if scenario == 'frame_pair':
+            assert task['status'] == 'succeeded' and task['review_state'] == 'passed', task
+            assert task['frozen_basis']['production_capability']['video_modes']['first_last_frames']['duration_by_resolution'] == {'720p': [5]}
+            assert task['frozen_basis']['production_model_name'] == 'viduq2-pro'
+            [shot] = canvas['document']['storyboard']['shots']
+            [segment] = shot['segments']
+            assert (segment['seconds'], segment['resolution'], segment['mode']) == (5, '720p', 'first_last_frames')
+            preview = data(await client.post(canvas_path + '/precheck', json={'card_id': segment['model_card_id']}))
+            assert not preview['can_run']
+            assert any(issue['code'] == 'STORYBOARD_FRAME_PAIR_REQUIRED' for issue in preview['diagnostics'])
+            document = canvas['document']
+            card_id = segment['model_card_id']
+            video = next(card for card in document['cards'] if card['id'] == card_id)
+            for index, (name, port) in enumerate((('opening', 'first_frame'), ('ending', 'last_frame')), 1):
+                source_id = f'{name}-image'
+                edge_id = f'connect-{name}'
+                document['cards'].append({'id': source_id, 'type': 'content.image', 'file_id': f'{name}-frame'})
+                document['edges'].append({'id': edge_id, 'source_card': source_id, 'source_port': 'image',
+                                          'target_card': card_id, 'target_port': port})
+                document['input_order'].setdefault(card_id, {})[port] = [edge_id]
+                video.setdefault('input_bindings', []).append({'id': f'adopt-{name}', 'input_port': port,
+                    'source': {'canvas_id': document['id'], 'card_id': source_id, 'port_id': 'image', 'position': 0}})
+                data(await client.put(canvas_path, json={'request_id': name, 'expected_revision': canvas['revision'] + index - 1,
+                                                        'document': document}))
+                preview = data(await client.post(canvas_path + '/precheck', json={'card_id': card_id}))
+                assert preview['can_run'] == (index == 2), preview
+            frames = preview['input']['video_media']['frames']
+            assert (frames['first']['file_id'], frames['last']['file_id']) == ('opening-frame', 'ending-frame')
+            return
         assert any('organization_inputs' in request for request in calls), task
         if mode_error:
             assert task['production_conflicts'][0]['shot_id'] == 'conversation'
@@ -274,11 +331,21 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('kind', ['merge', 'reorder'])
+@pytest.mark.parametrize('kind', ['merge', 'reorder', 'reorder_restart'])
 async def test_storyboard_topology_requires_explicit_consent(tmp_path, monkeypatch, kind):
     """The public workbench answer is the only entry that can change shot topology."""
     def disabled(*_args, **_kwargs):
         pytest.fail('The old storyboard extraction Agent is disabled')
+
+    restart = kind == 'reorder_restart'
+    if restart:
+        kind = 'reorder'
+    clock_origin, elapsed = datetime.now(UTC).replace(tzinfo=None), 0
+    prompt_entered = asyncio.Event()
+    recovered_budgets = []
+    if restart:
+        monkeypatch.setattr('app.services.chat.execution_budget.monotonic', lambda: elapsed)
+        monkeypatch.setattr('app.services.task_service.utcnow', lambda: clock_origin + timedelta(seconds=elapsed))
 
     first, second, outside = '哥哥回头。', '弟弟推门。', '灯仍亮着。'
     raw = first + second + outside
@@ -286,7 +353,8 @@ async def test_storyboard_topology_requires_explicit_consent(tmp_path, monkeypat
                        for identity, text in zip(('look', 'door', 'light'), (first, second, outside), strict=True)]}
     replan_inputs = []
 
-    def provider(request):
+    async def provider(request):
+        nonlocal elapsed
         payload = json.loads(request.content)
         inputs = json.loads(next(message['content'] for message in reversed(payload['messages'])
                                  if message['role'] == 'user'))
@@ -301,6 +369,8 @@ async def test_storyboard_topology_requires_explicit_consent(tmp_path, monkeypat
             }}
         elif 'approved_change' in inputs:
             replan_inputs.append(inputs)
+            if restart:
+                elapsed += 20
             prior = inputs['prior_draft']
             left, right, unaffected = prior['shots']
             shots = [right, left, unaffected] if kind == 'reorder' else [
@@ -310,6 +380,11 @@ async def test_storyboard_topology_requires_explicit_consent(tmp_path, monkeypat
             result = {'issues': [] if replan_inputs else [{'kind': 'conflict', 'shot_ids': ['look', 'door'],
                 'requirements': '两个动作的呈现方式有歧义', 'suggestion': '核对镜头结构'}]}
         elif 'prompt_unit' in inputs:
+            if restart and replan_inputs:
+                if not prompt_entered.is_set():
+                    prompt_entered.set()
+                    await asyncio.Event().wait()
+                recovered_budgets.append(payload['messages'][0]['content'])
             result = {'segments': [{'kind': 'text', 'text': '依原文设计'}],
                       'designs': [{'card_id': item['card']['id'], 'placement': 'before'} for item in inputs['designs']]}
         else:
@@ -355,6 +430,15 @@ async def test_storyboard_topology_requires_explicit_consent(tmp_path, monkeypat
                 'action': 'agree', 'question_id': question['id'], 'draft_revision': question['draft_revision'],
             }))
             await worker.tick()
+            if restart:
+                await asyncio.wait_for(prompt_entered.wait(), timeout=10)
+                running = worker.jobs[task_id]
+                running.cancel()
+                await asyncio.gather(running, return_exceptions=True)
+                worker.text_pool.shutdown(wait=False)
+                assert data(await client.get(tasks + '/' + task_id))['status'] == 'queued'
+                worker = TaskWorker(sessions, client=external)
+                await worker.tick()
             await asyncio.gather(*worker.jobs.values())
         finally:
             worker.text_pool.shutdown(wait=False)
@@ -364,3 +448,5 @@ async def test_storyboard_topology_requires_explicit_consent(tmp_path, monkeypat
         assert [cards[shot['card_id']]['visible_result']['text'] for shot in saved['storyboard']['shots']] == (
             [second, first, outside] if kind == 'reorder' else [first + second, outside])
         assert len(replan_inputs) == 1
+        if restart:
+            assert recovered_budgets and all('已用 20 秒' in budget for budget in recovered_budgets)

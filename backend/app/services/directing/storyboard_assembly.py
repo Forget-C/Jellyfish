@@ -438,6 +438,7 @@ class StoryboardAssembly:
             cursor = start + len(excerpt)
             evidence = self._source(excerpt, start=start)
             model_key = key + ':model'
+            basis = story[0]
             if segment:
                 segment_key = f'{key}:segment:{segment.id}'
                 model_key = segment_key + ':model'
@@ -464,10 +465,10 @@ class StoryboardAssembly:
             cards.append(model)
             models.append(model['id'])
             uses.extend(self._reference_uses(model, objects))
-            if segment:
-                execution = segment.model_dump(include={'seconds', 'resolution', 'mode', 'start_state',
-                                                        'end_state', 'cut_reason'}, exclude_none=True) if segment.mode else {}
-                segments.append({**execution, 'id': self._id(segment_key), 'occurrence_id': segment.id,
+            if configuration and (segment or shot.planned_frame_mode):
+                execution = configuration.model_dump(include={'seconds', 'resolution', 'mode', 'start_state',
+                    'end_state', 'cut_reason'}, exclude_none=True) if configuration.mode else {}
+                segments.append({**execution, 'id': self._id(f'{key}:segment:{configuration.id}'), 'occurrence_id': configuration.id,
                                  'model_card_id': model['id'], 'basis_card_id': basis['id'],
                                  'object_ids': [self.objects[item][0]['object_id'] for item in objects],
                                  'condition_ids': sorted(conditions)})

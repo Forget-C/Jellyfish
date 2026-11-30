@@ -1,5 +1,6 @@
 import { useUiText } from '../../../uiText'
 import { Alert, Button, Checkbox, Typography } from 'antd'
+import { StoryboardVideoCapabilities } from './StoryboardVideoCapabilities'
 import type { StoryboardBasis, StoryboardFrozenBasis } from '../../../services/generated'
 
 /** 显示采用的对象身份；当前参考状态仅供核对，历史依据不推断状态。 */
@@ -11,6 +12,7 @@ export function StoryboardBasisPreview({ basis, useSaved = false, onUseSaved, on
 }) {
   const uiText = useUiText()
   return <div className="management-storyboard-basis">
+    <StoryboardVideoCapabilities capability={basis.production_capability} modelName={basis.production_model_name ?? basis.production_capability?.model_id} />
     {basis.source_changed && <Alert showIcon type="warning" message={uiText("章节正文已变化，本次仍采用下方已确认摘录。")}
       action={!readOnly && <Button size="small" onClick={onOpenSource}>{uiText("核对场次范围")}</Button>} />}
     <details open>

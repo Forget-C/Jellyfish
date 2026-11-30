@@ -15,7 +15,7 @@ from app.schemas.chat import ChatEvent, ChatSessionKind, ChatSessionSnapshot, Ch
 from app.schemas.canvas_assistant import CanvasAssistantMessage, CanvasAssistantQuestionAnswer
 from app.schemas.common import ApiResponse, error_response, success_response
 from app.schemas.interaction import InteractionRequestHeader
-from app.schemas.storyboard_interaction import StoryboardAnswer
+from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
 from app.schemas.studio.lab_chat import ArtifactAnswer, LabChatCommand
 from app.schemas.studio.text_lab import TextLabRunRequest
 from app.services.chat import commands

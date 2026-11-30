@@ -8,7 +8,7 @@ from app.core.contracts.directing.common import Contract, Identity, Text
 from app.core.contracts.directing.scene_objects import SceneObjectTaskRead
 from app.core.contracts.generation_canvas import CanvasStoryboardMode, StoryboardBoundaryState
 from app.core.contracts.model_capabilities import VideoOperationMode
-from app.schemas.generation_canvas import CanvasDocument
+from app.schemas.generation_canvas import CanvasDocument, CanvasModelCapability
 
 
 class StoryboardRequest(Contract):
@@ -45,6 +45,8 @@ class StoryboardFrozenBasis(Contract):
     source_text: str
     shooting_notes: list[dict] = Field(default_factory=list)
     objects: list[StoryboardBasisObject]
+    production_model_name: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    production_capability: CanvasModelCapability | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class StoryboardBasis(StoryboardFrozenBasis):
@@ -194,6 +196,7 @@ class StoryboardShot(Contract):
     condition_ids: list[Identity] = Field(default_factory=list, max_length=20)
     occurrences: list[StoryboardOccurrence] = Field(default_factory=list, max_length=16)
     frame_targets: list[StoryboardFrameTarget] = Field(default_factory=list, max_length=20)
+    planned_frame_mode: Literal['first_frame', 'first_last_frames'] | None = Field(default=None, exclude_if=lambda value: value is None)
     designs: list[StoryboardDesign] = Field(default_factory=list, max_length=30)
 
 
@@ -411,6 +414,7 @@ class StoryboardRetryBasis(Contract):
     production_model_name: str | None = None
     pending_modality: Literal['image', 'video']
     prompt_only: bool = False
+    production_only: bool = Field(default=False, exclude_if=lambda value: not value)
     review_only: bool = False
     review_basis_changed: bool = False
     review_diff: "StoryboardDiff | None" = None

@@ -239,12 +239,15 @@ try {
   assert.equal((await data(storyboard(questioned.task_id))).stage, 'rechecking_storyboard')
   await control({ storyboard_recheck_release: true })
   await assistant.getByText('分镜已通过复查并写入画布。', { exact: true }).waitFor()
+  await assistant.getByText(/已复查镜头 .*及相邻承接。/).waitFor()
+  await assistant.getByText('修正已完成并通过复查。', { exact: true }).waitFor()
   await assistant.getByRole('button', { name: '进入画布', exact: true }).waitFor()
   const committed = await data(chat + '/snapshot')
   const { messages, tool_calls: calls } = committed.history
   const answerMessage = messages.find(message => message.role === 'user' && message.question_id === pending.id)
   assert.deepEqual(answerMessage.answered_question, pending)
-  assert.ok(messages.some(message => message.role === 'assistant' && message.question_id === pending.id && message.text.includes('写入画布')))
+  assert.ok(messages.some(message => message.role === 'assistant' && message.question_id === pending.id && message.text.includes('写入画布') &&
+    message.result_details.some(detail => detail.includes('及相邻承接'))))
   assert.ok(calls.some(call => call.name === 'ask_storyboard_question' && call.state === 'completed'))
   assert.ok(calls.some(call => call.name === 'repair_storyboard_issue' && call.state === 'completed'))
   const replayConnection = page.waitForRequest(request => {

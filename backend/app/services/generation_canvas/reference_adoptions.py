@@ -2,6 +2,7 @@
 from collections import Counter
 
 from app.schemas.generation_canvas import ImageModelCard, VideoModelCard
+from app.services.directing.storyboard_continuity_choices import planned_frame_modes
 from app.services.generation_canvas.capabilities import image_reference_issues, model_capability
 from app.services.generation_canvas.compiler import compile_card
 from app.services.generation_canvas.current_state import CanvasCurrentState
@@ -76,6 +77,7 @@ def _added_video_uses(card, prior, moved_sources, restored_slots):
 async def validate_video_adoptions(db, canvas, previous_document, context, moved_sources, restored_slots, capabilities):
     """Check complete adopted combinations without rejecting unfinished prompt syntax."""
     previous = CanvasOutputContext(previous_document)
+    planned = planned_frame_modes(context.document.storyboard)
     published = None
     for card in context.cards.values():
         if not isinstance(card, VideoModelCard) or not card.model_id:
@@ -88,7 +90,14 @@ async def validate_video_adoptions(db, canvas, previous_document, context, moved
             published = await CanvasCurrentState(db, context.document.project_id).current_outputs(canvas, context=previous)
         capability = capabilities[card.model_id]
         compiled = compile_card(context.document, card.id, model_outputs=published, context=context, capability=capability)
+        media = compiled.video_media
+        pair = capability.video_modes.get('first_last_frames')
+        partial_pair = (planned.get(card.id) == 'first_last_frames' and pair and pair.supported and media
+                        and media.frames.first and not (media.frames.last or media.frames.keys or media.subjects))
         for issue in compiled.diagnostics:
+            if issue.code == 'VIDEO_MODE_UNSUPPORTED' and partial_pair:
+                # The paired mode is valid after the tail is adopted. Precheck separately rejects an incomplete pair.
+                continue
             if issue.code in _VIDEO_COMBINATION_ERRORS:
                 raise diagnostic(issue.code, issue.message, issue.target)
 

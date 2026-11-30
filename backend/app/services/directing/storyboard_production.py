@@ -1,5 +1,7 @@
 """Plan storyboard production against the frozen common canvas capability."""
 
+import re
+
 from app.core.contracts.directing.scene_storyboard import (
     StoryboardOrganization, StoryboardOrganizedShot, StoryboardProductionConflict, StoryboardProductionSegment,
 )
@@ -10,6 +12,38 @@ from app.services.directing.storyboard_scope import StoryboardDesignPlan
 from app.services.generation_canvas.capabilities import (
     canvas_video_ratios, parameter_diagnostics, video_mode_reference_issues,
 )
+
+
+_TIMED_CUT = re.compile(
+    r'(?:到|至|接点在|切点在)\s*第?\s*(?P<end>\d+|[零一二两三四五六七八九十百]+)\s*秒'
+    r'|第\s*(?P<cue>\d+|[零一二两三四五六七八九十百]+)\s*秒[^。！？；\n]*(?:停下|停住|站定|结束|接点|切点)'
+)
+_SENTENCE_END = re.compile(r'[。！？；.!?;\n]')
+
+
+def explicit_cut_points(excerpt: str) -> dict[int, int]:
+    """Read absolute timing cues attached to observable action boundaries in the source."""
+    points = {}
+    for cue in _TIMED_CUT.finditer(excerpt):
+        value = cue['end'] or cue['cue']
+        if value.isdecimal():
+            seconds = int(value)
+        else:
+            digits = dict(zip('零一二三四五六七八九两', (*range(10), 2), strict=True))
+            seconds = 0
+            digit = 0
+            for character in value:
+                if character in ('十', '百'):
+                    seconds += (digit or 1) * (10 if character == '十' else 100)
+                    digit = 0
+                else:
+                    digit = digits[character]
+            seconds += digit
+        end = _SENTENCE_END.search(excerpt, cue.end())
+        offset = end.end() if end else len(excerpt)
+        if 0 < seconds <= 600 and excerpt[offset:].strip():
+            points[offset] = seconds
+    return points
 
 
 def plan_storyboard_production(harness, args):
@@ -65,9 +99,11 @@ class StoryboardProductionPlanner:
                        and piece.scope.applies(shot.id, 'video', conditions, occurrence.id if occurrence else None)}
             references = self.references.intersection((*objects, *carried))
             reference_count = len(references.difference(self.excluded.get(shot.id, ())))
-            mode = 'subject_reference' if reference_count else 'text_to_video'
-            available = self._options(mode, reference_count)
-            if index and not reference_count:
+            mode = shot.planned_frame_mode or ('subject_reference' if reference_count else 'text_to_video')
+            frame_count = {'first_frame': 1, 'first_last_frames': 2}.get(mode, 0)
+            # The common canvas cannot combine required subjects with frame input.
+            available = [] if frame_count and reference_count else self._options(mode, frame_count or reference_count)
+            if index and not reference_count and not shot.planned_frame_mode:
                 available += self._options('first_frame', 1)
             units.append({'id': occurrence.id if occurrence else shot.id,
                           'excerpt': occurrence.excerpt if occurrence else shot.excerpt,
@@ -80,13 +116,15 @@ class StoryboardProductionPlanner:
         ]
         return {'id': shot.id, 'excerpt': shot.excerpt, 'estimated_seconds': shot.estimated_seconds,
                 'design': design, 'units': units, 'fixed_occurrences': bool(shot.occurrences),
+                'explicit_cut_points': explicit_cut_points(shot.excerpt),
                 'continuation_options': (self._options('first_frame', 1)
-                                         if not shot.occurrences and not units[0]['reference_count'] else [])}
+                                         if not shot.occurrences and not units[0]['reference_count'] and not shot.planned_frame_mode else [])}
 
     def _options(self, mode, count):
         capability = self.capability
         rule = capability.video_modes.get(mode)
-        if not rule or video_mode_reference_issues(capability, mode, ['image'] * count):
+        ports = {'first_frame': {'first_frame'}, 'first_last_frames': {'first_frame', 'last_frame'}}.get(mode, set())
+        if not rule or not ports <= set(capability.input_ports) or video_mode_reference_issues(capability, mode, ['image'] * count):
             return []
         if mode == 'subject_reference' and (
             'subject_image' not in capability.input_ports or capability.max_subjects is not None and count > capability.max_subjects
@@ -121,6 +159,7 @@ class StoryboardProductionPlanner:
                 f'{guidance}\n在给定可执行选项内组织制作分段。每段选定 mode、resolution、ratio、seconds。'
                 '保留总时长和原文全覆盖；有固定出现项则逐项保留 id 和摘录，没有时按确有证据的自然动作接点分段。'
                 '每对相邻片段写出前段 end_state、后段同一 start_state 及有原文依据的 cut_reason。'
+                'explicit_cut_points 给出原文中的切分字符位置与绝对秒数，按实际秒数保留这些接点。'
                 'continuation_options 仅可用于后一段，first_frame 表示前段成果的首帧承接计划。'
                 '原表达无法保留时不要编造动作、参考或参数。只返回 JSON。', '生产分段响应未通过结构校验')
         except DirectingOutputError as error:
@@ -151,22 +190,35 @@ class StoryboardProductionPlanner:
             return '分段不能改变既定出现项、动作覆盖或顺序。'
         if any(segment.seconds is None for segment in segments) or sum(s.seconds for s in segments) != item['estimated_seconds']:
             return '分段未保留镜头预计总时长。'
-        cursor, previous = 0, None
+        cursor, previous, elapsed = 0, None, 0
+        cut_points = item['explicit_cut_points']
         for index, segment in enumerate(segments):
+            before = len(item['excerpt'][:cursor].rstrip())
             start = item['excerpt'].find(segment.excerpt, cursor)
             if start < 0 or item['excerpt'][cursor:start].strip():
                 cursor = -1
                 break
             cursor = start + len(segment.excerpt)
-            if index and (not segment.cut_reason or segment.start_state is None or segment.start_state != previous.end_state):
-                return '自然接点缺少一致的起止状态或由原文支持的切分理由。'
+            if index and (reason := StoryboardProductionPlanner._invalid_boundary(segment, previous, cut_points, before, elapsed)):
+                return reason
             options = units[index]['options'] if item['fixed_occurrences'] else [
                 *units[0]['options'], *(item['continuation_options'] if index else [])]
             if not any((segment.mode, segment.resolution) == (choice['mode'], choice['resolution'])
                        and segment.ratio in choice['ratios'] and segment.seconds in choice['seconds'] for choice in options):
                 return f'片段 {segment.id} 的 {segment.mode}、{segment.resolution}、{segment.seconds} 秒或参考组合超出当前有效选项。'
             previous = segment
+            elapsed += segment.seconds
         return '分段没有按原序覆盖整段动作。' if cursor < 0 or item['excerpt'][cursor:].strip() else None
+
+    @staticmethod
+    def _invalid_boundary(segment, previous, cut_points, offset, elapsed):
+        """Check both continuity state and the source's explicit timing."""
+        if cut_points and cut_points.get(offset) != elapsed:
+            expected = '、'.join(f'{second} 秒' for second in dict.fromkeys(cut_points.values()))
+            return f'保留原文动作的自然接点在第 {expected}，当前方案在第 {elapsed} 秒衔接。'
+        if not segment.cut_reason or segment.start_state is None or segment.start_state != previous.end_state:
+            return '自然接点缺少一致的起止状态或由原文支持的切分理由。'
+        return None
 
     def _retain(self, draft, item, reason, attempted=()):
         options = [*(choice for unit in item['units'] for choice in unit['options']), *item['continuation_options']]

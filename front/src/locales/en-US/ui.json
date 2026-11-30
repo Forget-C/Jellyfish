@@ -1,4 +1,8 @@
 {
+  "视频模型有效能力": "Effective video model capabilities",
+  "时长待核实": "Duration unverified",
+  "重试制作分段": "Retry production planning",
+  "按原画布已保存设计和视频模型继续规划制作分段。": "Continue planning production segments with this canvas’s saved design and video model.",
   "正在按确认结果重新规划分镜": "Replanning the storyboard using your decision",
   "查看保留的分镜草案": "View retained storyboard draft",
   "镜头 {{index}}": "Shot {{index}}",

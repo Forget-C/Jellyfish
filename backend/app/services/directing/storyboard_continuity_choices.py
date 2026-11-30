@@ -14,6 +14,27 @@ def planned_tail_predecessors(storyboard):
             for previous, segment in zip(shot.segments, shot.segments[1:]) if segment.mode == 'first_frame'}
 
 
+def planned_frame_modes(storyboard):
+    """Locate model cards whose verified plan calls for actual frames."""
+    return {segment.model_card_id: segment.mode for shot in (storyboard.shots if storyboard else ())
+            for segment in shot.segments if segment.mode in ('first_frame', 'first_last_frames')}
+
+
+def planned_frame_issue(document, card, cards, media):
+    """Require actual frame inputs for the saved production mode before a run."""
+    if issue := required_tail_frame_issue(document, card, cards, media):
+        return issue
+    mode = planned_frame_modes(document.storyboard).get(card.id)
+    first, last = media.frames.first, media.frames.last
+    if mode == 'first_last_frames' and (not (first and last) or media.frames.keys or media.subjects):
+        return CanvasDiagnostic(code='STORYBOARD_FRAME_PAIR_REQUIRED', message='请按分镜计划采用首帧及尾帧实际图片',
+            severity='error', target={'card_id': card.id, 'path': ['input_bindings']}, blocks=['run'])
+    if mode == 'first_frame' and (not first or last or media.frames.keys or media.subjects):
+        return CanvasDiagnostic(code='STORYBOARD_FIRST_FRAME_REQUIRED', message='请按分镜计划采用首帧实际图片',
+            severity='error', target={'card_id': card.id, 'path': ['input_bindings']}, blocks=['run'])
+    return None
+
+
 def required_tail_frame_issue(document, card, cards, media):
     """Validate the image actually compiled for a planned same-shot handoff."""
     previous = planned_tail_predecessors(document.storyboard).get(card.id)

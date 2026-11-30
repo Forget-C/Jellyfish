@@ -639,6 +639,7 @@ class TaskWorker:
                 'prompt_repair': checkpoint.get('prompt_repair', {}),
                 'review_repair': checkpoint.get('review_repair'),
                 'repair_details': checkpoint.get('repair_details'),
+                'rechecked_storyboard_shots': checkpoint.get('rechecked_storyboard_shots', []),
                 'structure_history': checkpoint.get('structure_history')}
             if checkpoint.get('decision_reason'):
                 result['decision_reason'] = checkpoint['decision_reason']
@@ -1037,6 +1038,9 @@ class TaskWorker:
         if repair:
             previous = StoryboardReviewReport.model_validate(repair['report'])
             review = merge_recheck(previous, review, inputs['recheck_shot_ids'])
+            checkpoint['rechecked_storyboard_shots'] = inputs['recheck_shot_ids']
+        elif checkpoint.get('approved_change_question'):
+            checkpoint['rechecked_storyboard_shots'] = [shot['id'] for shot in inputs['storyboard_draft']['shots']]
         return review
 
     @staticmethod

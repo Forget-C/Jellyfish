@@ -111,10 +111,14 @@ export function StoryboardConversation({ taskId, active, progress, applied, onEn
         content = <><div>{content}</div><details><summary>{uiText('查看已处理问题')}</summary>
           {questionContext(message.answered_question)}
         </details></>
-      } else if (applied && !isUser && index === messages.length - 1) {
-        content = <Space direction="vertical"><span>{content}</span>{resultDetails}
-          <Button type="primary" onClick={onEnter}>{uiText('进入画布')}</Button>
-        </Space>
+      } else if (!isUser) {
+        const canEnter = applied && index === messages.length - 1
+        if (canEnter || message.result_details?.length) {
+          content = <Space direction="vertical"><span>{content}</span>
+            {message.result_details?.map(detail => <span key={detail}>{uiText(detail)}</span>)}
+            {canEnter && <>{resultDetails}<Button type="primary" onClick={onEnter}>{uiText('进入画布')}</Button></>}
+          </Space>
+        }
       }
       return { key: message.id, role: isUser ? 'user' : 'ai', placement: isUser ? 'end' : 'start', content }
     })} />}
