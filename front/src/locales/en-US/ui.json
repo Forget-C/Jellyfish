@@ -1,4 +1,7 @@
 {
+  "正在按确认结果重新规划分镜": "Replanning the storyboard using your decision",
+  "查看保留的分镜草案": "View retained storyboard draft",
+  "镜头 {{index}}": "Shot {{index}}",
   "镜头 {{shot}} · 片段 {{segment}} · {{status}}": "Shot {{shot}} · Segment {{segment}} · {{status}}",
   "待你确认": "Awaiting your decision",
   "制作分段提交结果待核实": "The production planning request status needs verification",

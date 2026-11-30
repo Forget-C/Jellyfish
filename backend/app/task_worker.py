@@ -41,6 +41,10 @@ from app.services.directing.storyboard_assembly import validate_storyboard
 from app.services.directing.storyboard_harness import StoryboardDecision, StoryboardHarness, draft_storyboard
 from app.services.directing.storyboard_production import plan_storyboard_production
 from app.services.directing.storyboard_prompt import prompt_units
+from app.services.directing.storyboard_replan import (
+    approved_draft_revision, approved_production_args, carry_approved_production_references,
+    replan_storyboard, storyboard_run_args,
+)
 from app.services.directing.storyboard_repair import apply_repair, merge_recheck, repair_fields, repair_storyboard
 from app.services.directing.storyboard_review import review_storyboard
 from app.services.directing.storyboard_review_basis import affected_shots, canvas_review_evidence, canvas_review_fingerprint
@@ -58,6 +62,7 @@ from app.services.generation_canvas.approved_generation import (
 )
 from app.services.generation_canvas.assistant_generation import publish_generation_changes
 from app.services.generation_canvas.assistant_review import advance_assistant_reviews
+from app.services.generation_canvas.model_options import get_canvas_model_option, list_canvas_model_options
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
 from app.services.script_processing_worker import generate_script_result
 from app.services.studio.experiment_messages import ExperimentMessageDraft, append_experiment_messages
@@ -533,8 +538,13 @@ class TaskWorker:
             await harness.load_design_guidance()
         source_id = task.input_snapshot.get('review_retry_from')
         prior = task.result or {}
-        if harness and prior.get('document') and prior.get('production_conflicts'):
-            await self._finish_storyboard_production_conflict(task, prior)
+        resume = (task.storyboard_interaction or {}).get('resume') or {}
+        if harness and resume.get('proposal') and resume['answer']['action'] == 'agree':
+            prior = await self._resume_storyboard_replan(task, harness, stopped, prior, resume)
+        if harness and prior and prior.get('document') and prior.get('production_conflicts'):
+            await self._decide_storyboard_production_conflict(task, harness, stopped, prior)
+            prior = None
+        if prior is None:
             return
         recovered_repair = (task.storyboard_interaction or {}).get('repair') or {}
         guidance = recovered_repair.get('guidance')
@@ -592,7 +602,7 @@ class TaskWorker:
                 if not await self._save_storyboard_checkpoint(db, task, checkpoint, stage):
                     return
             if harness and checkpoint.get('production_conflicts'):
-                await self._finish_storyboard_production_conflict(task, checkpoint)
+                await self._decide_storyboard_production_conflict(task, harness, stopped, checkpoint)
                 return
             checkpoint['prompt_repair'] = prior.get('prompt_repair', {})
             checkpoint = await self._write_storyboard_prompts(task, llm, stopped, checkpoint, prior)
@@ -619,10 +629,12 @@ class TaskWorker:
             candidate = {key: checkpoint[key] for key in ('base_revision', 'document')}
             if harness or review.state == 'conflict' or task.input_snapshot.get('reextract_canvas_id'):
                 candidate.update({key: checkpoint[key] for key in ('review_draft', 'review_production')})
-            if 'reviewed_plan_fingerprint' in checkpoint:
-                candidate['reviewed_plan_fingerprint'] = checkpoint['reviewed_plan_fingerprint']
+            for key in ('reviewed_plan_fingerprint', 'approved_change_question', 'approved_production', 'unresolved_replan'):
+                if key in checkpoint:
+                    candidate[key] = checkpoint[key]
             result = {**candidate, 'review_state': review.state,
                 'review': review.model_dump(mode='json'),
+                **({'review_state': 'incomplete'} if checkpoint.get('unresolved_replan') else {}),
                 'prompt_inputs': checkpoint.get('prompt_inputs', {}), 'prompt_state': checkpoint.get('prompt_state'),
                 'prompt_repair': checkpoint.get('prompt_repair', {}),
                 'review_repair': checkpoint.get('review_repair'),
@@ -638,13 +650,87 @@ class TaskWorker:
                 await TaskService(db).finish(task.id, result=result)
             await db.commit()
 
-    async def _finish_storyboard_production_conflict(self, task, checkpoint):
+    async def _resume_storyboard_replan(self, task, harness, stopped, prior, resume):
+        """Execute the exact approved operation before returning to ordinary review."""
         from app.services.directing.scene_storyboard import SceneStoryboardService
 
+        question = resume['question']
+        if prior.get('approved_change_question') == question['id']:
+            return prior
+        args = approved_production_args(storyboard_run_args(task, prior), resume)
+        stopped.clear()
+        try:
+            if approved_draft_revision(prior) != question['draft_revision']:
+                raise DirectingOutputError('确认时所见的草案已更新，已保留草案。')
+            async with self.sessions() as db:
+                await SceneStoryboardService(db, task.project_id).validate_replan_basis(task)
+                if capability := resume.get('capability'):
+                    option = await get_canvas_model_option(db, args['production_model_id'])
+                    if not option.capability or option.capability.model_dump(mode='json') != capability:
+                        raise DirectingOutputError('已同意的视频模型能力已变化，已保留草案。')
+                if not await self._save_storyboard_checkpoint(db, task, prior, 'replanning_storyboard'):
+                    return None
+            generated = await self._run_script(task, harness, {
+                **args, 'prior_draft': prior['review_draft'], 'approved_change': resume['proposal'],
+            }, stopped, execute=replan_storyboard)
+            args = carry_approved_production_references(args, prior['review_draft'], generated, resume['proposal'])
+            approved = {key: args[key] for key in ('production_capability', 'production_model_id', 'allow_shot_reorder',
+                                                   'excluded_production_references')
+                        if args.get(key) != task.input_snapshot['run_args'].get(key)}
+            if args.get('production_capability'):
+                stopped.clear()
+                generated = await self._run_script(task, harness, {**args, 'draft': generated}, stopped,
+                                                   execute=plan_storyboard_production)
+            async with self.sessions() as db:
+                checkpoint = await self._prepare_storyboard_checkpoint(db, task, generated, None, args=args)
+                checkpoint.update(approved_change_question=question['id'], skills=harness.skills, approved_production=approved)
+                if prior.get('structure_history'):
+                    checkpoint['structure_history'] = prior['structure_history']
+                if not await self._save_storyboard_checkpoint(db, task, checkpoint, 'reviewing_storyboard',
+                                                               used_seconds=harness.budget.used_seconds):
+                    return None
+        except (DirectingOutputError, TimeoutError, HTTPException, RevisionConflict) as error:
+            reason = ('已确认方案未能在预算内完成，已保留草案。' if isinstance(error, TimeoutError) else
+                      '已同意的视频模型不可用，已保留草案。' if isinstance(error, HTTPException) else str(error))
+            async with self.sessions.begin() as db:
+                await SceneStoryboardService(db, task.project_id).finish_interactive_storyboard(
+                    task, {**prior, 'review_state': 'incomplete', 'decision_reason': reason,
+                           'approved_change_question': question['id'], 'unresolved_replan': True})
+            return None
+        return checkpoint
+
+    async def _decide_storyboard_production_conflict(self, task, harness, stopped, checkpoint):
+        """Keep hard production conflicts outside the separately acceptable semantic risks."""
+        from app.services.directing.scene_storyboard import SceneStoryboardService
+
+        report = StoryboardReviewReport(issues=[{
+            'kind': 'conflict', 'shot_ids': [conflict['shot_id']],
+            'requirements': conflict['requirements'][:1200], 'suggestion': '核对制作时长、参考和镜头安排',
+        } for conflict in checkpoint['production_conflicts']])
+        options = await self._storyboard_replan_models(task, checkpoint) if harness.tools_available else {}
+        _, pending = await self._run_storyboard_decision(task, harness, stopped, checkpoint, report, None, models=options)
+        if pending:
+            await self._pause_storyboard_decision(task, harness, checkpoint, pending, phase='production')
+            return
         async with self.sessions.begin() as db:
             await SceneStoryboardService(db, task.project_id).finish_interactive_storyboard(
                 task, {**checkpoint, 'review_state': 'incomplete',
                        'decision_reason': '已保留分镜草案。' + checkpoint['production_conflicts'][0]['requirements']})
+
+    async def _storyboard_replan_models(self, task, checkpoint):
+        """Provide only real selectable alternatives to the production decision loop."""
+        current = storyboard_run_args(task, checkpoint).get('production_model_id')
+        async with self.sessions() as db:
+            result = await list_canvas_model_options(db, category=ModelCategoryKey.video, purpose=None,
+                                                     q='', cursor=None, page_size=12)
+            alternatives = {}
+            for entry in result.items:
+                if entry.id == current:
+                    continue
+                detail = await get_canvas_model_option(db, entry.id)
+                if detail.capability:
+                    alternatives[entry.id] = {'name': entry.name, 'capability': detail.capability.model_dump(mode='json')}
+            return alternatives
 
     async def _prepare_interactive_draft(self, task, harness, stopped):
         """Reuse bounded association repair for a schema-readable retained draft."""
@@ -732,9 +818,11 @@ class TaskWorker:
             return None, review
         if review.state != 'passed':
             checkpoint['decision_reason'] = decision.reason
+            if decision.requires_structure_decision():
+                checkpoint['unresolved_replan'] = True
         return checkpoint, review
 
-    async def _run_storyboard_decision(self, task, harness, stopped, checkpoint, review, repair, *, attempted=()):
+    async def _run_storyboard_decision(self, task, harness, stopped, checkpoint, review, repair, *, attempted=(), models=None):
         """Publish shared call identities and timings for each uninterrupted segment."""
         resume = (task.storyboard_interaction or {}).get('resume')
         segment = resume['question']['id'] if resume else 'initial'
@@ -748,7 +836,7 @@ class TaskWorker:
                     event=f'tool.{call.state}', payload=call.model_dump(mode='json'))
 
         stopped.clear()
-        decision = StoryboardDecision(harness, task, checkpoint, review, repair, observe)
+        decision = StoryboardDecision(harness, task, checkpoint, review, repair, observe, models=models)
         decision.attempted.update(attempted)
         return decision, await decision.run()
 
@@ -756,7 +844,7 @@ class TaskWorker:
         async with self.sessions.begin() as db:
             await TaskService(db).pause_storyboard(task.id, self.worker_id, draft=draft,
                 question=pending['question'], question_scope=pending['scope'],
-                used_seconds=harness.budget.used_seconds, phase=phase)
+                used_seconds=harness.budget.used_seconds, phase=phase, proposal=pending.get('proposal'), capability=pending.get('capability'))
 
     async def _write_storyboard_prompts(self, task, llm, stopped, checkpoint, prior, *, repair_guidance=None):
         """Persist each completed unit before proceeding; retry never repeats valid writing."""
@@ -876,13 +964,13 @@ class TaskWorker:
         return checkpoint, await self._recheck_saved_storyboard(task, llm, stopped, document, repair)
 
     @staticmethod
-    async def _prepare_storyboard_checkpoint(db, task, generated, repair):
+    async def _prepare_storyboard_checkpoint(db, task, generated, repair, *, args=None):
         """Verify the exact draft against shared canvas rules before its next model call."""
         from app.services.directing.scene_storyboard import SceneStoryboardService
 
         service = SceneStoryboardService(db, task.project_id)
         try:
-            candidate = await service.complete_storyboard(task, generated)
+            candidate = await service.complete_storyboard(task, generated, args=args)
             saved = task.input_snapshot.get('review_current_document')
             planned = None
             if saved:
@@ -907,10 +995,10 @@ class TaskWorker:
                    if generated.production_conflicts else {})}
 
     @staticmethod
-    async def _save_storyboard_checkpoint(db, task, checkpoint, stage, *, repair=None):
+    async def _save_storyboard_checkpoint(db, task, checkpoint, stage, *, repair=None, used_seconds=None):
         """Commit the resume point before external I/O, with cancellation taking precedence."""
         service = TaskService(db)
-        ready = await service.checkpoint_storyboard_review(task.id, checkpoint, stage=stage, repair=repair)
+        ready = await service.checkpoint_storyboard_review(task.id, checkpoint, stage=stage, repair=repair, used_seconds=used_seconds)
         if not ready:
             await service.finish(task.id, cancelled=True)
         await db.commit()
@@ -919,9 +1007,12 @@ class TaskWorker:
     @staticmethod
     def _storyboard_review_inputs(task, checkpoint):
         args = task.input_snapshot['run_args']
+        state = task.storyboard_interaction or {}
+        accepted = state.get('answers', {}).get(checkpoint.get('approved_change_question'), {})
         return {'script_text': args['script_text'], 'mode': args['mode'],
                 'objects': [{key: item[key] for key in ('id', 'kind', 'name', 'excerpt')} for item in args['objects']],
                 **({'effective_canvas': checkpoint['effective_canvas']} if 'effective_canvas' in checkpoint else {}),
+                **({'reviewed_creative_decision': accepted['proposal']} if accepted.get('proposal') else {}),
                 'video_prompts': prompt_units(checkpoint),
                 'storyboard_draft': checkpoint['review_draft']}
 
@@ -1021,12 +1112,16 @@ class TaskWorker:
                 checkpoint['repair_details'].update(status='rejected' if invalid else 'no_change',
                     reason='修正包含越界或重复字段，整批修改未采用。' if invalid else '模型未返回有效变化，原草案已保留。')
                 return checkpoint, review
-            validate_storyboard(repaired, task.input_snapshot['run_args'])
+            args = storyboard_run_args(task, checkpoint)
+            validate_storyboard(repaired, args)
             scope = list(dict.fromkeys([*scope, *(shot for issue in selected.issues if issue.prompt_unit_ids for shot in issue.shot_ids)]))
             repair = {**repair, 'recheck_shot_ids': scope}
             details = {**checkpoint['repair_details'], 'status': 'applied', 'reason': '修正已通过结构校验，仍需复查。', 'changes': changes}
             history = checkpoint.get('structure_history')
-            checkpoint = await self._prepare_storyboard_checkpoint(db, task, repaired, repair)
+            checkpoint = await self._prepare_storyboard_checkpoint(db, task, repaired, repair, args=args)
+            for key in ('approved_change_question', 'approved_production'):
+                if key in prior_prompts:
+                    checkpoint[key] = prior_prompts[key]
             if history:
                 checkpoint['structure_history'] = history
             checkpoint['repair_details'] = details

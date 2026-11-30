@@ -33,12 +33,17 @@ async def answer_storyboard(db, session_id, turn_id, command):
     task = await storyboard_session(db, session_id)
     scene, chapter = await SceneCanvasService(db, task.project_id)._scene(  # pylint: disable=protected-access
         task.input_snapshot['chapter_id'], task.target_id, lock=True)
-    args = task.input_snapshot['run_args']
-    current_scene = (scene.is_current and args['source_version'] == source_version(chapter.raw_text)
-                     and (args['source_start'], args['script_text']) == (scene.source_start, scene.source_text)
-                     and args['source_explanations'] == explanation_basis(chapter)['items']
-                     and args['shooting_notes'] == await scene_shooting_notes(db, scene))
+    current_scene = await storyboard_source_matches(db, task, scene, chapter)
     return await TaskService(db).answer_storyboard_question(task.id, command, current_scene=current_scene)
+
+
+async def storyboard_source_matches(db, task, scene, chapter):
+    """Compare the frozen creative evidence under the caller's scene lock."""
+    args = task.input_snapshot['run_args']
+    return (scene.is_current and args['source_version'] == source_version(chapter.raw_text)
+            and (args['source_start'], args['script_text']) == (scene.source_start, scene.source_text)
+            and args['source_explanations'] == explanation_basis(chapter)['items']
+            and args['shooting_notes'] == await scene_shooting_notes(db, scene))
 
 
 def storyboard_snapshot(task):

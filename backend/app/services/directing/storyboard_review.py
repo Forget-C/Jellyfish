@@ -49,6 +49,8 @@ def review_storyboard(llm, inputs: dict) -> StoryboardReviewReport:
     )
     if inputs.get('rejected_approaches'):
         instruction += '复查还须核对用户已拒绝的 rejected_approaches；若草案或提示词仍采用等价处理，标为 conflict。'
+    if inputs.get('reviewed_creative_decision'):
+        instruction += '复查重新设计是否实现已同意的 reviewed_creative_decision；改动范围越界或执行方式不符标为 conflict。'
     if inputs.get('video_prompts'):
         instruction += ('同时核对 video_prompts 的实际正文、真实引用与前后附加设计，正文遗漏、对象越界或与设计冲突须报告；'
                         '提示词自身有误而设计正确时，使用 prompt_unit_ids 列出 video_prompts 的 card_id，不得伪造设计字段 repair_target。')

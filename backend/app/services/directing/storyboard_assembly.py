@@ -77,7 +77,8 @@ def validate_storyboard(result: SceneStoryboard, args: dict) -> None:
     shot_ids, occurrence_ids, last = set(), set(), 0
     if not complete and any(value not in source for value in result.conditions.values()):
         raise ValueError('忠实提取的条件须逐字来自原文')
-    for shot in result.shots:
+    ordered = sorted(result.shots, key=lambda shot: source_span(source, shot.excerpt)) if args.get('allow_shot_reorder') else result.shots
+    for shot in ordered:
         span = source_span(source, shot.excerpt)
         if shot.id in shot_ids or span[0] < last:
             raise ValueError('镜头身份必须唯一并按原文顺序排列，范围不得重叠')
@@ -357,7 +358,7 @@ class StoryboardAssembly:
                          'binding_id': binding_id, 'active': binding_id in active_ids})
         return uses
 
-    def _production(self, key, sources, evidence, object_keys, *, segment=None, seconds=None, targets=()) -> dict:
+    def _production(self, key, sources, evidence, object_keys, *, segment=None, seconds=None, targets=(), excluded=()) -> dict:
         capability = self.args.get('production_capability')
         modality = self.production_modality
         config = {}
@@ -388,9 +389,9 @@ class StoryboardAssembly:
             available = {row['id'] for row in self.args['objects'] if row.get('image_file_id')} if mode_aware else None
             for object_key in object_keys:
                 _, reference = self.objects[object_key]
-                if ((available is None or object_key in available)
-                    and (reference.get('image_binding') or reference.get('scene_object_source'))
-                    and port in capability['input_ports']):
+                if object_key in excluded or (available is not None and object_key not in available):
+                    continue
+                if (reference.get('image_binding') or reference.get('scene_object_source')) and port in capability['input_ports']:
                     self._adopt(reference, 'image', model, port,
                                 subject_name=reference['name'] if modality == 'video' else None)
         return model
@@ -458,7 +459,8 @@ class StoryboardAssembly:
             continuity_subjects = [piece.design.object_id for piece in pieces if piece.carries_subject]
             objects = list(dict.fromkeys([*objects, *continuity_subjects]))
             model = self._production(model_key, sources, evidence, objects,
-                                     segment=configuration, seconds=shot.estimated_seconds, targets=targets)
+                segment=configuration, seconds=shot.estimated_seconds, targets=targets,
+                excluded=self.args.get('excluded_production_references', {}).get(shot.id, ()))
             cards.append(model)
             models.append(model['id'])
             uses.extend(self._reference_uses(model, objects))

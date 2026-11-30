@@ -54,23 +54,34 @@ if storyboard_recovery_fixture:
                    storyboard_recheck_release=False, saved_storyboard_check_calls=0)
 
 if storyboard_planning_fixture:
-    control.update(legacy_storyboard_disabled=True, storyboard_planning_drafts=0, storyboard_planning_models=[])
+    control.update(legacy_storyboard_disabled=True, storyboard_planning_drafts=0, storyboard_planning_models=[],
+                   storyboard_planning_conflict=False, storyboard_planning_replans=0, storyboard_planning_soft_risk=False)
 
 
 def planned_storyboard(args):
     """Controlled model output for one real ten-second action and natural cut."""
     first, second = '兄弟走到桌边站定。', '两人面对面交谈。'
+    if 'approved_change' in args:
+        control['storyboard_planning_replans'] += 1
+        assert args['approved_change']['excerpts'] == [first, second]
+        return {'shots': [{'id': identity, 'excerpt': text, 'estimated_seconds': 5}
+                          for identity, text in zip(('entrance', 'dialogue'), (first, second), strict=True)]}
     if 'organization_inputs' in args:
         control['storyboard_planning_models'].append(args['production_capability']['model_id'])
         state = {'position': '桌边', 'facing': '彼此', 'held_objects': '无',
                  'motion': '停在原处', 'sound': '延续店内底噪'}
         return {'shots': [{'id': 'conversation', 'segments': [
-            {'id': 'arrival', 'excerpt': first, 'seconds': 5, 'ratio': '16:9', 'resolution': '720p',
+            {'id': 'arrival', 'excerpt': first, 'seconds': 4 if control['storyboard_planning_conflict'] else 5,
+             'ratio': '16:9', 'resolution': '720p',
              'mode': 'text_to_video', 'end_state': state},
-            {'id': 'dialogue', 'excerpt': second, 'seconds': 5, 'ratio': '16:9', 'resolution': '720p',
+            {'id': 'dialogue', 'excerpt': second, 'seconds': 6 if control['storyboard_planning_conflict'] else 5,
+             'ratio': '16:9', 'resolution': '720p',
              'mode': 'first_frame', 'start_state': state, 'cut_reason': '站定后开始交谈'},
         ]}]}
     if 'storyboard_draft' in args:
+        if control['storyboard_planning_soft_risk']:
+            return {'issues': [{'kind': 'conflict', 'shot_ids': ['conversation'],
+                'requirements': '镜头动势与拍摄空间存在冲突', 'suggestion': '保留可单独接受的视觉风险'}]}
         return {'issues': []}
     assert args['script_text'] == first + second
     control['storyboard_planning_drafts'] += 1
@@ -316,6 +327,10 @@ async def set_control(body: dict = Body(...)):
                 control[key] = body[key]
     if storyboard_design_stacks and 'add_storyboard_content' in body:
         control['add_storyboard_content'] = body['add_storyboard_content']
+    if storyboard_planning_fixture:
+        for key in ('storyboard_planning_conflict', 'storyboard_planning_soft_risk'):
+            if key in body:
+                control[key] = body[key]
     if storyboard_recovery_fixture:
         for key in ('storyboard_release', 'storyboard_fail_on', 'legacy_storyboard_disabled', 'storyboard_review_release',
                     'storyboard_review_fail_on', 'storyboard_review_conflict_on', 'storyboard_repair_on',
@@ -344,7 +359,16 @@ class HarnessProvider(BaseChatModel):
     def _generate(self, messages, stop=None, run_manager=None, **kwargs):
         if kwargs.get('tools'):
             inputs = json.loads(next(message.content for message in reversed(messages) if message.type == 'human'))
-            if any(message.type == 'tool' for message in messages):
+            if storyboard_planning_fixture:
+                if inputs.get('production_conflicts') and not inputs.get('answer') and not any(
+                        message.type == 'tool' for message in messages):
+                    message = AIMessage(content='', tool_calls=[{'id': 'capability-question', 'name': 'ask_storyboard_question',
+                        'args': {'issue': 0, 'question': '是否改为切镜？', 'suggestion': '在站定处切镜',
+                                 'change': {'kind': 'split', 'shot_ids': ['conversation'],
+                                            'excerpts': ['兄弟走到桌边站定。', '两人面对面交谈。'], 'seconds': [5, 5]}}}])
+                else:
+                    message = AIMessage(content='已保留当前设计。')
+            elif any(message.type == 'tool' for message in messages):
                 message = AIMessage(content='已处理问题。')
             elif answer := inputs.get('answer'):
                 assert answer['opinion'] == '保持原地，固定机位切近'

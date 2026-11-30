@@ -43,7 +43,9 @@ export function WorkbenchStoryboardReview({ projectId, chapterId, sequenceId, ca
   }, [projectId, chapterId, sequenceId, taskId, displayedTask?.status, displayedTask?.stage, refresh])
   const task = loadedTask?.task_id === taskId ? loadedTask : undefined
   const interactive = task?.interactive ?? interactiveEntry
-  const editor = useGenerationCanvasEditor(projectId, task && !interactive ? canvas.id : null, false, persistSceneChange)
+  const canReviewRisks = !!task?.candidate && task.status === 'succeeded' && !historical &&
+    (task.review_state === 'conflict' || task.review_state === 'warning')
+  const editor = useGenerationCanvasEditor(projectId, task && (!interactive || canReviewRisks) ? canvas.id : null, false, persistSceneChange)
   const applied = task?.status === 'succeeded' && canvas.applied_storyboard_task_id === task.task_id
   const active = task?.status === 'queued' || task?.status === 'running'
   const title = uiText(interactive ? '分镜生成助手' : '处理分镜提取结果')
@@ -85,7 +87,26 @@ export function WorkbenchStoryboardReview({ projectId, chapterId, sequenceId, ca
             revision={task.production_base_revision} onAccepted={result => {
               setTask(result); setProductionTaskId(result.task_id); onChange(result.task_id)
             }} />}
-        {task && !active && !applied && task.review &&
+        {task && !applied && task.candidate && (task.review_state === 'incomplete' || !!task.production_conflicts?.length) &&
+          <details><summary>{uiText('查看保留的分镜草案')}</summary>
+            <ul>{task.candidate.document.storyboard?.shots.map((shot, index) => {
+              const card = task.candidate?.document.cards?.find(item => item.id === shot.card_id)
+              return <li key={shot.shot_id}>{uiText('镜头 {{index}}', { index: index + 1 })} ·
+                {card && 'visible_result' in card && card.visible_result?.text}</li>
+            })}</ul>
+          </details>}
+        {canReviewRisks && task && !applied && <SceneStoryboardReview key={task.task_id} inline risksOnly actionHost={actionHost}
+          scope={{ projectId, chapterId, sequenceId, taskId: task.task_id }}
+          editable={!!matched && ownership.editable && !editor.recovery && !editor.conflict}
+          prepare={editor.prepareReview} reload={editor.reload} applying={editor.saving} saveError={editor.error}
+          report={task.review} candidate={task.candidate} onAlreadyApplied={() => { setRefresh(value => value + 1); onChange() }}
+          onRepaired={setTask}
+          apply={async choice => {
+            const saved = await editor.applyReviewedCandidate({ chapterId, sequenceId, taskId: task.task_id }, choice)
+            if (saved) { editor.handoffStoryboardApplication(); setRefresh(value => value + 1); onChange() }
+            return saved
+          }} />}
+        {!canReviewRisks && task && !active && !applied && task.review &&
           <StoryboardReviewFindings report={task.review} candidate={task.candidate} />}
       </> : <>
       <p>{uiText("修正与风险确认只影响候选，应用后才更新画布。")}</p>

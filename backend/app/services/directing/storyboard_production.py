@@ -16,17 +16,19 @@ def plan_storyboard_production(harness, args):
     """Reuse a validated story draft and retain concrete capability conflicts beside it."""
     draft = args['draft']
     capability = CanvasModelCapability.model_validate(args['production_capability'])
-    planner = StoryboardProductionPlanner(capability, draft, args['objects'])
+    planner = StoryboardProductionPlanner(capability, draft, args['objects'],
+                                          args.get('excluded_production_references', {}))
     return planner.plan(harness, draft, f'{harness.design_instructions}\n{harness.video_instructions}')
 
 
 class StoryboardProductionPlanner:
     """Choose modes from real available references and validate every proposed output."""
 
-    def __init__(self, capability, draft, objects):
+    def __init__(self, capability, draft, objects, excluded):
         self.capability = capability
         self.references = {row['id'] for row in objects if row.get('image_file_id')}
         self.design = StoryboardDesignPlan(draft)
+        self.excluded = excluded
 
     def plan(self, harness, draft, guidance):
         """Arrange only shots whose estimate or independent occurrences require it."""
@@ -61,7 +63,8 @@ class StoryboardProductionPlanner:
             carried = {piece.design.object_id for piece in self.design.pieces if piece.carries_subject
                        and piece.design.adoption == 'model'
                        and piece.scope.applies(shot.id, 'video', conditions, occurrence.id if occurrence else None)}
-            reference_count = len(self.references.intersection((*objects, *carried)))
+            references = self.references.intersection((*objects, *carried))
+            reference_count = len(references.difference(self.excluded.get(shot.id, ())))
             mode = 'subject_reference' if reference_count else 'text_to_video'
             available = self._options(mode, reference_count)
             if index and not reference_count:

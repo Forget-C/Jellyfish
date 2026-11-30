@@ -78,14 +78,14 @@ try {
   const form = page.getByRole('dialog', { name: '生成新分镜画布', exact: true })
   const drawer = page.getByRole('dialog', { name: '分镜生成助手', exact: true })
   const origin = page.getByRole('button', { name: '生成新分镜画布', exact: true })
-  const launch = async (name, modelId) => {
+  const launch = async (name, modelId, waitsForSave = true) => {
     await form.getByRole('textbox', { name: '画布名称' }).fill(name)
     const admitted = page.waitForResponse(response => response.request().method() === 'POST' && response.url().endsWith('/storyboards'))
     await form.getByRole('button', { name: '开始生成', exact: true }).click()
     const response = await admitted
     assert.ok(response.ok(), await response.text())
     assert.equal(response.request().postDataJSON().production_model_id, modelId)
-    await drawer.getByRole('button', { name: '进入画布', exact: true }).waitFor()
+    if (waitsForSave) await drawer.getByRole('button', { name: '进入画布', exact: true }).waitFor()
     return (await response.json()).data
   }
 
@@ -247,6 +247,73 @@ try {
   assert.deepEqual(evidence.storyboard_planning_models, ['planning-default', 'planning-default'])
   assert.equal(evidence.legacy_storyboard_disabled, true)
   assert.equal((await data(sceneApi + '/canvases')).canvases.length, 3)
+
+  const control = async options => {
+    const response = await fetch(api + '/test/runtime-controls', { method: 'POST',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(options) })
+    assert.ok(response.ok, await response.clone().text())
+    return await response.json()
+  }
+  await drawer.getByRole('button', { name: '关闭助手', exact: true }).click()
+  await page.setViewportSize({ width: 1366, height: 900 })
+  await data(settings, 'PUT', { default_text_model_id: 'canvas-runtime-text', default_video_model_id: 'planning-default' })
+  assert.equal((await control({ storyboard_planning_conflict: true })).storyboard_planning_conflict, true)
+  const question = drawer.getByRole('region', { name: '待确认的分镜问题' })
+  const confirmConflict = async name => {
+    await origin.click()
+    await form.getByText('viduq2', { exact: true }).waitFor()
+    const task = await launch(name, 'planning-default', false)
+    await question.getByText(/4 秒.*5 秒/).waitFor()
+    await question.getByText('镜头 1', { exact: true }).waitFor()
+    await question.getByText(/拆为 2 个故事镜头/).waitFor()
+    assert.equal((await readCanvas(task.canvas_id)).document.storyboard, undefined)
+    return task
+  }
+  const deferred = await confirmConflict('保留能力冲突草案')
+  await page.screenshot({ animations: 'disabled', path: join(output, 'storyboard-capability-question.png') })
+  await question.getByRole('button', { name: '拒绝', exact: true }).click()
+  await drawer.locator('.ant-bubble').getByText(/拒绝建议/).waitFor()
+  await drawer.locator('.ant-bubble').getByText(/已保留分镜草案/).waitFor()
+  await drawer.getByText('查看保留的分镜草案', { exact: true }).click()
+  await drawer.getByText(/兄弟走到桌边站定。两人面对面交谈。/).waitFor()
+  const pending = await data(sceneApi + '/storyboards/' + deferred.task_id)
+  assert.equal(pending.review_state, 'incomplete')
+  assert.equal(pending.candidate.document.storyboard.task_id, deferred.task_id)
+  assert.equal((await readCanvas(deferred.canvas_id)).document.storyboard, undefined)
+  assert.equal((await control({})).storyboard_planning_replans, 0)
+  assert.equal(await drawer.getByRole('button', { name: '进入画布', exact: true }).count(), 0)
+  await page.screenshot({ animations: 'disabled', path: join(output, 'storyboard-capability-retained.png') })
+  await drawer.getByRole('button', { name: '关闭助手', exact: true }).click()
+  const agreed = await confirmConflict('确认切镜重新规划')
+  await question.getByRole('button', { name: '同意', exact: true }).click()
+  await drawer.locator('.ant-bubble').getByText(/同意建议/).waitFor()
+  const completedReplan = drawer.locator('.ant-bubble').filter({ hasText: '已通过复查并写入画布' })
+  await completedReplan.getByRole('button', { name: '进入画布', exact: true }).waitFor()
+  assert.equal((await control({})).storyboard_planning_replans, 1)
+  const approved = await readCanvas(agreed.canvas_id)
+  assert.equal(approved.document.storyboard.task_id, agreed.task_id)
+  assert.deepEqual(approved.document.storyboard.shots.map(shot => shot.estimated_seconds), [5, 5])
+  await page.screenshot({ animations: 'disabled', path: join(output, 'storyboard-capability-approved.png') })
+  await completedReplan.getByRole('button', { name: '进入画布', exact: true }).click()
+  await page.waitForURL(url => url.pathname.endsWith('/canvas-workbench') && url.searchParams.get('canvas') === agreed.canvas_id)
+
+  await control({ storyboard_planning_conflict: false, storyboard_planning_soft_risk: true })
+  await page.goto(location)
+  await origin.click()
+  await form.getByText('viduq2', { exact: true }).waitFor()
+  const risk = await launch('逐项核对的设计风险', 'planning-default', false)
+  const acceptRisk = drawer.getByRole('checkbox', { name: /接受风险：镜头动势与拍摄空间存在冲突/ })
+  await acceptRisk.waitFor()
+  const applyRisk = drawer.getByRole('button', { name: '应用分镜', exact: true })
+  assert.equal(await applyRisk.isEnabled(), false)
+  assert.equal((await readCanvas(risk.canvas_id)).document.storyboard, undefined)
+  await acceptRisk.check()
+  await applyRisk.click()
+  const riskSaved = drawer.locator('.ant-bubble').filter({ hasText: '分镜已按核对结果保存到画布。' })
+  await riskSaved.getByRole('button', { name: '进入画布', exact: true }).waitFor()
+  assert.equal((await readCanvas(risk.canvas_id)).document.storyboard.task_id, risk.task_id)
+  assert.equal((await data(sceneApi + '/storyboards/' + risk.task_id)).review_state, 'accepted')
+  await page.screenshot({ animations: 'disabled', path: join(output, 'storyboard-risk-accepted.png') })
 } finally {
   await cleanup()
 }

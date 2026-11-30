@@ -236,7 +236,8 @@ class TaskService:
         if row is not None and row.status == TaskStatus.running:
             await self._sync_target(row)
 
-    async def checkpoint_storyboard_review(self, task_id: str, draft: dict, *, stage: str, repair: dict | None = None) -> bool:
+    async def checkpoint_storyboard_review(self, task_id: str, draft: dict, *, stage: str, repair: dict | None = None,
+                                           used_seconds: float | None = None) -> bool:
         """Persist the validated draft and repair progress before calling the model."""
         row = await self._lock(task_id)
         if (row is None or row.kind not in ('directing_storyboard', 'directing_storyboard_check')
@@ -250,6 +251,8 @@ class TaskService:
             row.storyboard_interaction = {**state, 'repair': {
                 **repair, 'attempted_scopes': list(dict.fromkeys([*scopes, repair['scope']])),
             }}
+        if used_seconds is not None:
+            row.storyboard_interaction = {**(row.storyboard_interaction or {}), 'used_seconds': used_seconds}
         await self.db.flush()
         return True
 
@@ -267,7 +270,7 @@ class TaskService:
             await self.db.flush()
 
     async def pause_storyboard(self, task_id: str, worker_id: str, *, draft: dict, question: dict,
-                               question_scope: str, used_seconds: float, phase: str = 'review') -> bool:
+                               question_scope: str, used_seconds: float, phase: str = 'review', proposal: dict | None = None, capability: dict | None = None) -> bool:
         """Release the Worker slot and keep the current draft and question in one commit."""
         row = await self._lock(task_id)
         if row is None or row.status != TaskStatus.running or row.worker_instance_id != worker_id:
@@ -279,7 +282,8 @@ class TaskService:
         row.worker_instance_id = row.deadline_at = row.progress = None
         row.result = deepcopy(draft)
         self._storyboard_event(row, 'storyboard.question', question, pending=question,
-                               pending_scope=question_scope, pending_phase=phase, resume=None, repair=None, used_seconds=used_seconds)
+                               pending_scope=question_scope, pending_phase=phase, pending_proposal=proposal, pending_capability=capability,
+                               resume=None, repair=None, used_seconds=used_seconds)
         await self.db.flush()
         return True
 
@@ -312,9 +316,10 @@ class TaskService:
             text = f"{text} {command.opinion}"
         message = StoryboardDialogueMessage(id=uuid4().hex, role='user', text=text, question_id=command.question_id)
         resume = {'answer': answer, 'question': question, 'scope': state['pending_scope'],
-                  'phase': state.get('pending_phase', 'review'), 'cursor': cursor}
+                  'phase': state.get('pending_phase', 'review'), 'cursor': cursor, 'proposal': state.get('pending_proposal'),
+                  'capability': state.get('pending_capability')}
         self._storyboard_event(row, 'storyboard.message', message.model_dump(mode='json'),
-                               pending=None, resume=resume, answers={**answers, command.question_id: resume})
+                               pending=None, pending_proposal=None, pending_capability=None, resume=resume, answers={**answers, command.question_id: resume})
         paused = next((event['payload'] for event in reversed(state.get('events', [])) if event['type'] == 'tool.paused'), None)
         if paused:
             self._storyboard_event(row, 'tool.completed', {**paused, 'state': 'completed'})

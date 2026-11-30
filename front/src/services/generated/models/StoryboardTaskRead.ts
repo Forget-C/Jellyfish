@@ -8,7 +8,7 @@ import type { StoryboardRepairDetails } from './StoryboardRepairDetails';
 import type { StoryboardReviewReport } from './StoryboardReviewReport';
 import type { TaskStatus } from './TaskStatus';
 /**
- * 真实任务状态及成功后可读取的候选。
+ * 真实任务状态及可核对的保留草案或审查候选。
  */
 export type StoryboardTaskRead = {
     task_id: string;

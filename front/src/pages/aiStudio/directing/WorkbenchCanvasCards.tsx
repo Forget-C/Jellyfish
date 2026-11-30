@@ -30,6 +30,7 @@ function activeTask(task?: StoryboardTaskSummary | null) {
 function taskLabel(task: StoryboardTaskSummary) {
   if (task.status === 'queued') return uiText("分镜排队中")
   if (task.stage === 'awaiting_storyboard_answer') return uiText("待你确认")
+  if (task.stage === 'replanning_storyboard') return uiText("正在按确认结果重新规划分镜")
   if (task.stage === 'writing_video_prompts') return uiText("正在编写视频提示词")
   if (task.stage === 'reviewing_storyboard') return uiText("正在审查分镜连续性")
   if (task.stage === 'repairing_storyboard') return uiText("正在定向修正分镜")
