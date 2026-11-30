@@ -69,6 +69,15 @@ class CanvasAssistantTurn(Base):
     layout: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     @property
+    def conflict_preview_versions(self):
+        """Project the exact versions belonging to a batch re-preview."""
+        receipt = self.proposal_receipt or {}
+        if not receipt.get('_conflict_preview_root'):
+            return []
+        return [item['version_id'] for item in receipt.get('_conflict_confirmation_results', {}).values()
+                if item.get('version_id')]
+
+    @property
     def confirmation_issues(self):
         """Project group-specific failures on an accepted user submission."""
         return (self.proposal_receipt or {}).get('_confirmation_issues', [])

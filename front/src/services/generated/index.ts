@@ -234,6 +234,7 @@ export type { CanvasAssistantReviewResult } from './models/CanvasAssistantReview
 export type { CanvasAssistantSkillLoad } from './models/CanvasAssistantSkillLoad';
 export type { CanvasAssistantSkillUse } from './models/CanvasAssistantSkillUse';
 export type { CanvasAssistantSubtask } from './models/CanvasAssistantSubtask';
+export type { CanvasAssistantVersionConfirmationChoice } from './models/CanvasAssistantVersionConfirmationChoice';
 export type { CanvasAutomaticCheckEstimate } from './models/CanvasAutomaticCheckEstimate';
 export type { CanvasCardOutputs } from './models/CanvasCardOutputs';
 export type { CanvasCardTypeDefinition } from './models/CanvasCardTypeDefinition';

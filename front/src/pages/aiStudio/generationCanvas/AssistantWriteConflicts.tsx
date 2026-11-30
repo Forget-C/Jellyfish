@@ -11,6 +11,7 @@ import { readConfirmationDraft, reconcileConfirmationDraft, writeConfirmationDra
 export type ConflictBatchSelection = {
   groupIds: string[]
   conflictChoices: CanvasAssistantConflictConfirmationChoice[]
+  previewAll?: boolean
   lines: string[]
   reopen: () => void
   complete: () => void
@@ -25,6 +26,7 @@ export type WriteConflict = {
   fields: CanvasAssistantEditConflict[]
   group: Pick<CanvasAssistantEditGroup, 'title' | 'edits' | 'review_cards'>
   context?: CanvasAssistantReadContext | null
+  failureReason?: string
   waiting?: { requestId: string; writing: boolean }
 }
 
@@ -161,13 +163,14 @@ export function AssistantWriteConflicts({ document, cardTitles, storageKey, conf
     presentBatch(selection, currentId)
   }
 
-  function presentBatch(selection: Record<string, CanvasAssistantConflictConfirmationChoice>, reopenCard?: string) {
+  function presentBatch(selection: Record<string, CanvasAssistantConflictConfirmationChoice>, reopenCard?: string, previewAll = false) {
     const chosen = conflicts.filter(group => !group.waiting && selection[group.identity])
     if (!chosen.length) return
     presentedSummary.current = true
     onBatchReady({
       groupIds: chosen.map(group => group.identity),
       conflictChoices: chosen.map(group => selection[group.identity]),
+      previewAll,
       lines: chosen.map(group => {
         const value = selection[group.identity]
         const label = uiText(conflictActionLabels[value.action])
@@ -189,6 +192,15 @@ export function AssistantWriteConflicts({ document, cardTitles, storageKey, conf
         }
       },
     })
+  }
+
+  const previewable = conflicts.filter(group => !group.waiting)
+
+  function previewRemaining() {
+    const selected = Object.fromEntries(previewable.map(group => [group.identity, {
+      source_id: group.sourceId, group_id: group.groupId, decision_id: group.decisionId, action: 'repreview' as const,
+    }]))
+    presentBatch(selected, undefined, true)
   }
 
   function updateFeedback(key: string, text: string) {
@@ -265,6 +277,7 @@ export function AssistantWriteConflicts({ document, cardTitles, storageKey, conf
                   {uiText('记录修订意见')}
                 </WorkbenchButton>
               </form>}
+              {!waiting && conflict.failureReason && <p role="status">{uiText(conflict.failureReason)}</p>}
               {!waiting && retryBlockedReason && <small>{retryBlockedReason}</small>}
             </section>
           })}
@@ -283,9 +296,9 @@ export function AssistantWriteConflicts({ document, cardTitles, storageKey, conf
           <div className="wb-chat-decision-choices">
             {cardIds.map(id => {
               const groups = byCard.get(id) ?? []
-              const statuses = new Set(groups.map(({ identity, waiting }) => {
+              const statuses = new Set(groups.map(({ identity, waiting, failureReason }) => {
                 if (waiting) return waiting.writing ? '正在写入' : '待重新批准'
-                return choices[identity] ? '已选择' : '待处理'
+                return choices[identity] ? '已选择' : failureReason ? '重新预演失败' : '待处理'
               }))
               return <WorkbenchChatChoice key={id} buttonRef={element => {
                 if (element) choiceButtons.current.set(id, element)
@@ -297,6 +310,12 @@ export function AssistantWriteConflicts({ document, cardTitles, storageKey, conf
         </details>
         <div className="wb-chat-decision-actions">
           <WorkbenchButton ref={startButton} variant="primary" onClick={() => showReview(true)}>{uiText('逐卡处理')}</WorkbenchButton>
+          {!!previewable.length && <>
+            <small>{uiText('本次可重新预演 {{count}} 组', { count: previewable.length })}</small>
+            <WorkbenchButton variant="secondary" disabled={!!retryBlockedReason} onClick={previewRemaining}>
+              {uiText('全部重新预演')}
+            </WorkbenchButton>
+          </>}
         </div>
       </>}
     </WorkbenchChatDecision>

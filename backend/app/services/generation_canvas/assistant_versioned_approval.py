@@ -32,7 +32,7 @@ from app.services.generation_canvas.assistant_events import publish_events
 from app.services.generation_canvas.assistant_layout import decide_assistant_layout
 from app.services.generation_canvas.assistant_skills import planning_request
 from app.services.generation_canvas.edits import (
-    CanvasEditGroupPreview, CanvasEditPreview, project_canvas_edit_group, rebase_canvas_edit_group,
+    CanvasEditGroupPreview, CanvasEditPreview, canvas_edit_group_satisfied, project_canvas_edit_group, rebase_canvas_edit_group,
 )
 from app.services.generation_canvas.errors import CanvasDomainError
 from app.services.generation_canvas.planning_tools import CanvasPlanningPreview
@@ -255,7 +255,7 @@ async def conflict_retry_basis(db, canvas_id, reference):
     turn = await db.get(CanvasAssistantTurn, (canvas_id, reference.source_id), populate_existing=True)
     entry = next((item for item in (turn.approval_audit or ()) if item['outcome'] == 'conflict'
                   and item.get('decision_id') == reference.decision_id and item.get('group_ids') == [reference.group_id]
-                  and not item.get('kept_current')), None) if turn else None
+                  and not (item.get('kept_current') or item.get('already_satisfied'))), None) if turn else None
     if not entry or not turn.proposal or turn.stopped or await _conflict_has_retry(db, turn, reference):
         raise HTTPException(409, '这项写入冲突已不可用，请核对最新对话。')
     approvals = CanvasEditApprovals(db)
@@ -275,22 +275,46 @@ async def conflict_retry_basis(db, canvas_id, reference):
     return turn, selected
 
 
-async def preview_conflict_group(db, project_id, canvas_id, group):
+async def preview_conflict_group(db, project_id, canvas_id, group, *, original=None):
     """Generate a new preview using canonical saved values and the scoped suggested values."""
     current = await CanvasStore(db, project_id).read(canvas_id)
+    if original is not None and canvas_edit_group_satisfied(current.document, original):
+        return None
     intents = [CanvasEditIntent(edit.card_id, edit.target, edit.before, edit.after, edit.copy_of, edit.impact_fingerprint)
                for edit in group.edits]
     try:
-        rebased, checked = await rebase_canvas_edit_group(db, project_id, current, group.id, intents)
+        rebased, checked = await rebase_canvas_edit_group(
+            db, project_id, current, group.id, intents, original=original,
+        )
     except CanvasDomainError as error:
         raise HTTPException(409, error.detail['message']) from error
     if not checked.differences:
+        if original is not None:
+            return None
         raise HTTPException(409, '画布当前值已符合建议，请选择保留当前值。')
     edits = [edit.model_copy(update={'before': intent.before, 'impact_fingerprint': intent.impact_fingerprint})
-             for edit, intent in zip(group.edits, rebased, strict=True)]
+             for edit, intent in zip(group.edits, rebased, strict=True) if intent is not None]
     proposal = CanvasAssistantProposal(**edits[0].model_dump(), groups=[group.model_copy(update={'edits': edits})])
     return CanvasPlanningPreview(preview_id=uuid4().hex, proposal=proposal,
                                  plan=CanvasEditPreview(canvas_id=canvas_id, revision=current.revision, groups=(checked,)))
+
+
+async def preview_original_conflict(db, project_id, canvas_id, source, group):
+    """Rebase one original approval group and detect its already-realized effects."""
+    plan = await CanvasEditApprovals(db).read_snapshot(canvas_operator_access(canvas_id), source.approval_requests['edit'])
+    original = next(group_preview for group_preview in plan.groups if group_preview.id == group.id)
+    return await preview_conflict_group(db, project_id, canvas_id, group, original=original)
+
+
+def record_satisfied_conflict(db, session, source, reference):
+    """Resolve the original audit projection without making a canvas write."""
+    source.approval_audit = [
+        {**item, 'already_satisfied': True} if item['outcome'] == 'conflict'
+        and item.get('group_ids') == [reference.group_id] and item.get('decision_id') == reference.decision_id else item
+        for item in source.approval_audit or ()
+    ]
+    publish_events(db, session, CanvasAssistantExchange.model_validate(source), 'conflict.resolved',
+                   subject='edit', group_ids=[reference.group_id])
 
 
 async def _keep_current(db, session, turn, body):
@@ -508,10 +532,13 @@ async def decide_canvas_assistant_proposal(
     db: AsyncSession, project_id: str | None, canvas_id: str, source_id: str, body: CanvasAssistantProposalDecision,
 ) -> CanvasAssistantProposalResult:
     """Sign the exact linked source and execute via the same receipt path as the Worker."""
-    if body.action == 'resolve_conflicts':
+    if body.action == 'approve_conflict_versions':
+        from app.services.generation_canvas.assistant_conflict_confirmation import approve_conflict_versions
+        return await approve_conflict_versions(db, project_id, canvas_id, source_id, body)
+    if body.action in ('resolve_conflicts', 'repreview_conflicts'):
         from app.services.generation_canvas.assistant_conflict_confirmation import decide_conflict_confirmation
         return await decide_conflict_confirmation(db, project_id, canvas_id, source_id, body)
-    if body.conflict_choices is not None:
+    if body.conflict_choices is not None or body.confirmation_version_choices is not None:
         raise HTTPException(422, '写入冲突需要独立提交确认批次')
     if body.confirmation_choices is not None:
         return await _decide_confirmation_choices(db, project_id, canvas_id, source_id, body)

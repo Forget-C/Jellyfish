@@ -1155,8 +1155,10 @@ try {
       assert.ok(!Object.values(fieldDocument.display_titles ?? {}).includes('批次拒绝的卡名'))
     }
     console.log('Verified dependent cards, shared choices, rejection impact and atomic batch writes across both canvas kinds.')
-  } else if (process.env.CANVAS_ASSISTANT_CONFLICT_ONLY || process.env.CANVAS_ASSISTANT_CONFLICT_RETRY_ONLY) {
-    const retryConflicts = process.env.CANVAS_ASSISTANT_CONFLICT_RETRY_ONLY
+  } else if (process.env.CANVAS_ASSISTANT_CONFLICT_ONLY || process.env.CANVAS_ASSISTANT_CONFLICT_RETRY_ONLY ||
+    process.env.CANVAS_ASSISTANT_CONFLICT_PREVIEW_ALL_ONLY) {
+    const previewAll = process.env.CANVAS_ASSISTANT_CONFLICT_PREVIEW_ALL_ONLY
+    const retryConflicts = process.env.CANVAS_ASSISTANT_CONFLICT_RETRY_ONLY || previewAll
     for (const canvas of [free, scene]) {
       const canvasUrl = suffix => canvas.project_id ? storyboardCanvasApi(canvasApi, canvas.id, suffix, canvas.project_id)
         : canvasApi + '/' + canvas.id + suffix
@@ -1205,7 +1207,8 @@ try {
           display_titles: retryConflicts ? draft.display_titles : {
           ...draft.display_titles, 'card:conflict-2': '手动卡名 2',
         }, cards: draft.cards.filter(card => retryConflicts || card.id !== 'conflict-4').map(card =>
-          ['conflict-2', 'conflict-3', 'conflict-4'].includes(card.id) ? { ...card, text: '手动构图 ' + card.id.at(-1) } : card) },
+          (['conflict-2', 'conflict-3', 'conflict-4'].includes(card.id) || previewAll && card.id === 'conflict-1')
+            ? { ...card, text: '手动构图 ' + card.id.at(-1) } : card) },
       })
       assert.ok(modified.ok, await modified.clone().text())
       const decision = await writeJson(canvasUrl('/assistant/proposals/four-conflicts'), 'POST', {
@@ -1213,7 +1216,57 @@ try {
         group_ids: original.groups.map(group => group.id),
       })
       assert.ok(decision.ok, await decision.clone().text())
-      assert.equal((await decision.json()).data.conflicts.length, retryConflicts ? 3 : 4)
+      assert.equal((await decision.json()).data.conflicts.length, previewAll ? 4 : retryConflicts ? 3 : 4)
+      if (previewAll) {
+        const before = (await (await fetch(canvasUrl(''))).json()).data
+        const latest = await writeJson(canvasUrl(''), 'PUT', {
+          request_id: 'preview-group-changed', expected_revision: before.revision,
+          document: { ...before.document, cards: before.document.cards.filter(card => card.id !== 'conflict-3')
+            .map(card => card.id === 'conflict-4' ? { ...card, text: '建议构图 4' } : card) },
+        })
+        assert.ok(latest.ok, await latest.clone().text())
+        const savedRevision = (await latest.json()).data.revision
+        await page.reload()
+        await open()
+        const conflict = panel.getByRole('region', { name: '处理写入冲突' })
+        await conflict.getByRole('button', { name: '全部重新预演' }).click()
+        const summary = panel.getByRole('group', { name: '本轮确认选择' })
+        await summary.getByRole('button', { name: '提交本轮确认' }).click()
+        const approval = panel.getByRole('region', { name: '重新预演审批' })
+        await approval.waitFor()
+        assert.equal(await approval.count(), 1)
+        assert.equal(await panel.getByRole('region', { name: '修改建议', exact: true }).count(), 1)
+        await showProposalDetails(approval)
+        await approval.getByText('建议构图 1', { exact: true }).waitFor()
+        await approval.getByText('查看差异', { exact: true }).last().click()
+        await approval.getByText('建议构图 2', { exact: true }).waitFor()
+        assert.equal(await approval.getByText('建议构图 4', { exact: true }).count(), 0)
+        const result = panel.getByRole('status', { name: '画布执行结果' })
+        await result.getByText(/1 张当前已符合建议/).waitFor()
+        const unread = (await (await fetch(canvasUrl(''))).json()).data
+        assert.equal(unread.revision, savedRevision)
+        await approval.getByRole('button', { name: '同意全部' }).click()
+        await result.getByText(/已写入 2 张/).waitFor()
+        await conflict.getByRole('button', { name: '逐卡处理' }).click()
+        await conflict.getByText('改动目标或来源已变化，请重新预演', { exact: true }).waitFor()
+        await conflict.getByRole('button', { name: '仍采用建议值' }).waitFor()
+        const final = (await (await fetch(canvasUrl(''))).json()).data
+        assert.equal(final.revision, savedRevision + 2)
+        assert.deepEqual(final.document.cards.filter(card => card.id.startsWith('conflict-')).map(card => card.text),
+          ['建议构图 1', '建议构图 2', '建议构图 4'])
+        await page.getByRole('button', { name: '撤销操作', exact: true }).click()
+        await result.getByText(/2 张曾写入，后已撤销/).waitFor()
+        await page.getByRole('status', { name: '画布保存状态' }).getByText('已保存', { exact: true }).waitFor()
+        const restored = (await (await fetch(canvasUrl(''))).json()).data
+        assert.equal(restored.revision, savedRevision + 3)
+        assert.deepEqual(restored.document.cards.filter(card => card.id.startsWith('conflict-')).map(card => card.text),
+          ['手动构图 1', '手动构图 2', '建议构图 4'])
+        await page.reload()
+        await open()
+        assert.equal(await panel.getByRole('region', { name: '重新预演审批' }).count(), 0)
+        await panel.getByRole('status', { name: '画布执行结果' }).getByText(/1 张当前已符合建议/).waitFor()
+        continue
+      }
       await page.reload()
       await open()
       const result = panel.getByRole('status', { name: '画布执行结果' })

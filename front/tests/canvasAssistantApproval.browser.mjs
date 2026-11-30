@@ -7,7 +7,7 @@ const fixture = fileURLToPath(new URL('./canvasAssistant.browser.mjs', import.me
 const output = await browserOutput('jellyfish-canvas-approval-')
 const scenarios = [
   'APPROVAL_OVERVIEW', 'CARD_REVIEW', 'DEPENDENT_CARD_REVIEW', 'CARD_REVISION',
-  'TEXT_APPROVAL', 'CONFLICT', 'CONFLICT_RETRY',
+  'TEXT_APPROVAL', 'CONFLICT', 'CONFLICT_RETRY', 'CONFLICT_PREVIEW_ALL',
 ]
 for (const scenario of scenarios) {
   const env = { ...process.env, JELLYFISH_BROWSER_OUTPUT: join(output, scenario.toLowerCase()) }

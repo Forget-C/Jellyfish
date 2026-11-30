@@ -1,5 +1,5 @@
 import { useCallback, useRef, type ReactNode } from 'react'
-import type { CanvasAssistantApprovalAudit, CanvasAssistantEditGroup, CanvasAssistantExchange, CanvasDocument } from '../../../services/generated'
+import type { CanvasAssistantApprovalAudit, CanvasAssistantConfirmationIssue, CanvasAssistantEditGroup, CanvasAssistantExchange, CanvasDocument } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
 import { groupIsPending } from './AssistantProposal'
 import { AssistantWriteConflicts, type ConflictBatchSelection, type WriteConflict } from './AssistantWriteConflicts'
@@ -16,7 +16,7 @@ const outcomeLabels = {
 } as const
 
 /** Keep the result anchored to the original proposal while decisions and receipts arrive. */
-export function AssistantProposalResult({ turn, undone, document, cardTitles, onConflictBatchReady, onConflictBatchInvalidated, retryBlockedReason, openApproval, children, linkedTurns = [], showResult = true, versionDetails }: {
+export function AssistantProposalResult({ turn, undone, document, cardTitles, onConflictBatchReady, onConflictBatchInvalidated, retryBlockedReason, openApproval, failures, children, linkedTurns = [], showResult = true, versionDetails }: {
   turn: CanvasAssistantExchange
   undone: string[]
   document: CanvasDocument
@@ -25,6 +25,7 @@ export function AssistantProposalResult({ turn, undone, document, cardTitles, on
   onConflictBatchInvalidated?: () => void
   retryBlockedReason?: string
   openApproval: (requestId: string) => void
+  failures?: CanvasAssistantConfirmationIssue[]
   children: ReactNode
   linkedTurns?: CanvasAssistantExchange[]
   showResult?: boolean
@@ -71,7 +72,7 @@ export function AssistantProposalResult({ turn, undone, document, cardTitles, on
           conflictCardIds.add(card_id)
         }
         for (const id of group.review_cards) conflictCardIds.add(id)
-        if (entry.kept_current) continue
+        if (entry.kept_current || entry.already_satisfied) continue
 
         const sourceId = version.request_id
         const decisionId = entry.decision_id
@@ -84,6 +85,8 @@ export function AssistantProposalResult({ turn, undone, document, cardTitles, on
         pendingConflicts.push({
           identity, sourceId, decisionId, groupId: group.id, fields: entry.conflicts, group,
           context: version.context,
+          failureReason: failures?.slice().reverse().find(issue => issue.source_id === sourceId && issue.group_id === group.id
+            && issue.decision_id === decisionId)?.reason,
           waiting: retry ? { requestId: retry.request_id, writing } : undefined,
         })
       }
@@ -94,6 +97,7 @@ export function AssistantProposalResult({ turn, undone, document, cardTitles, on
     ['applied', '已写入 {{count}} 张'],
     ['conflict', '{{count}} 张待处理冲突'],
     ['kept_current', '{{count}} 张保留画布当前值'],
+    ['already_satisfied', '{{count}} 张当前已符合建议'],
     ['rejected', '已拒绝 {{count}} 张'],
     ['undone', '{{count}} 张曾写入，后已撤销'],
     ['failed', '{{count}} 张执行失败'],
@@ -156,7 +160,8 @@ function collectOutcomes(turn: CanvasAssistantExchange, groups: Pick<CanvasAssis
     const fallback = { applied: 'applied', rejected: 'rejected', superseded: 'superseded', pending: 'pending' } as const
     const conflict = conflicts.get(group.id)
     const outcome = group.state === 'applied' && undone.includes(turn.request_id + ':' + group.id)
-      ? 'undone' : conflict?.kept_current ? 'kept_current' : entry?.outcome ?? fallback[group.state ?? 'pending']
+      ? 'undone' : conflict?.already_satisfied ? 'already_satisfied' : conflict?.kept_current ? 'kept_current'
+        : entry?.outcome ?? fallback[group.state ?? 'pending']
     if (outcome === 'pending' || (hideSuperseded && outcome === 'superseded')) continue
     if (outcome === 'conflict' && retries.has(conflictIdentity(turn.request_id, group.id, conflict?.decision_id))) continue
     if (turn.conflict_retry && ['rejected', 'failed', 'blocked'].includes(outcome)) continue
@@ -171,6 +176,7 @@ function ApprovalAuditDetail({ entry }: { entry: CanvasAssistantApprovalAudit })
   return <div>
     <small>{uiText(entry.mode === 'automatic' ? '自动审批明确请求' : '人工审批')} · {uiText(outcomeLabels[entry.outcome])}</small>
     {entry.kept_current && <p>{uiText('已保留画布当前值')}</p>}
+    {entry.already_satisfied && <p>{uiText('当前已符合建议')}</p>}
     {entry.review && <details><summary>{uiText('独立审批复核')}</summary>
       <p>{entry.review.reason}</p>
       <small>{[entry.review.policy, entry.review.reviewer_model_id, entry.group_ids?.join('、')].filter(Boolean).join(' · ')}</small>

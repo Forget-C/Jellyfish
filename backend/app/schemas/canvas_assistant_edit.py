@@ -50,6 +50,7 @@ class CanvasAssistantApprovalAudit(BaseModel):
     outcome: Literal['approved', 'applied', 'rejected', 'partial', 'conflict', 'failed', 'blocked', 'manual_required']
     conflicts: list['CanvasAssistantEditConflict'] | None = Field(default=None, exclude_if=lambda value: value is None)
     kept_current: bool = Field(default=False, exclude_if=lambda value: not value)
+    already_satisfied: bool = Field(default=False, exclude_if=lambda value: not value)
     review: CanvasAssistantIndependentReview | None = Field(default=None, exclude_if=lambda value: value is None)
     group_ids: list[str] | None = None
     decision_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -96,6 +97,12 @@ class CanvasAssistantConfirmationChoice(BaseModel):
     feedback: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=16000)] | None = None
 
 
+class CanvasAssistantVersionConfirmationChoice(CanvasAssistantConfirmationChoice):
+    """One choice on the actual proposal version presented within a shared preview."""
+
+    source_id: str = Field(min_length=1, max_length=64)
+
+
 class CanvasAssistantConfirmationIssue(BaseModel):
     """An independent group the confirmation batch could not handle."""
 
@@ -122,7 +129,7 @@ class CanvasAssistantProposalDecision(BaseModel):
     """Decide on a stored proposal at the editor's current saved revision."""
 
     model_config = ConfigDict(extra='forbid')
-    action: Literal['approve', 'reject', 'keep_current', 'resolve_conflicts']
+    action: Literal['approve', 'reject', 'keep_current', 'resolve_conflicts', 'repreview_conflicts', 'approve_conflict_versions']
     expected_revision: int = Field(ge=0)
     decision_id: Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=r'^[A-Za-z0-9_-]+$')] | None = None
     group_ids: list[str] | None = Field(None, min_length=1, max_length=8)
@@ -131,6 +138,9 @@ class CanvasAssistantProposalDecision(BaseModel):
     review_card_id: str | None = Field(None, min_length=1, max_length=200)
     confirmation_text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=16000)] | None = None
     confirmation_choices: list[CanvasAssistantConfirmationChoice] | None = Field(None, min_length=1, max_length=8, exclude_if=lambda value: value is None)
+    confirmation_version_choices: list[CanvasAssistantVersionConfirmationChoice] | None = Field(
+        None, min_length=1, exclude_if=lambda value: value is None,
+    )
     conflict_choices: list[CanvasAssistantConflictConfirmationChoice] | None = Field(
         None, min_length=1, exclude_if=lambda value: value is None,
     )

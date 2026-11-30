@@ -417,7 +417,36 @@ async def _project_intents(store, canvas, document, group_id: str, intents: list
         raise diagnostic('EDIT_SOURCE_CHANGED', '改动目标或来源已变化，请重新预演', {'group_id': group_id})
 
 
-async def rebase_canvas_edit_group(db, project_id, current, group_id, intents):
+def canvas_edit_group_satisfied(document, group):
+    """Compare the current canonical document with the originally previewed effects."""
+    indexed = _indexed(document)
+    return bool(group.differences) and all(
+        parent is not None and actual == change.after
+        for change in group.differences for parent, actual in [_against(indexed, change)]
+    )
+
+
+def _connection_satisfied(document, target):
+    endpoint = (target.source_card, target.source_port, target.target_card, target.target_port)
+    if any(edge.id == target.connection_id and
+           (edge.source_card, edge.source_port, edge.target_card, edge.target_port) != endpoint for edge in document.edges):
+        return False
+    return next((edge for edge in document.edges
+                 if (edge.source_card, edge.source_port, edge.target_card, edge.target_port) == endpoint
+                 and edge.result_scope is None and edge.order_anchor is None), None)
+
+
+def _structural_intent_satisfied(document, card, target):
+    if isinstance(target, DeleteCardEdit):
+        return card is None
+    if isinstance(target, DisconnectCardsEdit):
+        return card is not None and all(edge.id != target.edge_id for edge in document.edges)
+    if isinstance(target, ReleaseBindingEdit):
+        return card is not None and all(binding.id != target.binding_id for binding in getattr(card, 'input_bindings', ()))
+    return isinstance(target, ConnectCardsTarget) and _connection_satisfied(document, target) is not None
+
+
+async def rebase_canvas_edit_group(db, project_id, current, group_id, intents, *, original=None):
     """Re-preview the exact typed intents of a conflicted group against the saved revision."""
     from app.services.generation_canvas.assistant_removals import removal_impact
 
@@ -425,8 +454,15 @@ async def rebase_canvas_edit_group(db, project_id, current, group_id, intents):
     canvas = await CanvasStore(db, project_id).get(current.document.id)
     candidate = current.document.model_copy(deep=True)
     rebased = []
+    effective = []
+    satisfied_edges = set()
     for change in intents:
         card = next((item for item in candidate.cards if item.id == change.card_id), None)
+        if original is not None and _structural_intent_satisfied(candidate, card, change.target):
+            if isinstance(change.target, ConnectCardsTarget):
+                satisfied_edges.add(_connection_satisfied(candidate, change.target).id)
+            rebased.append(None)
+            continue
         field = editable_text(card, change.target, candidate)
         before, fingerprint = change.before, change.impact_fingerprint
         if field is not None:
@@ -438,7 +474,20 @@ async def rebase_canvas_edit_group(db, project_id, current, group_id, intents):
         refreshed = CanvasEditIntent(change.card_id, change.target, before, change.after, change.copy_of, fingerprint)
         await _project_intents(store, canvas, candidate, group_id, [refreshed])
         rebased.append(refreshed)
-    preview = await store.preview_visible_group(current.document, group_id, rebased, expected_revision=current.revision)
+        effective.append(refreshed)
+    preview = await store.preview_visible_group(current.document, group_id, effective, expected_revision=current.revision)
+    if original is not None and preview.differences:
+        indexed = _indexed(current.document)
+        guarded = {guard.path: guard for guard in preview.source_guards}
+        for expected in original.differences:
+            parent, value = _against(indexed, expected)
+            if parent is not None and value == expected.after:
+                guarded.setdefault(expected.path, expected.model_copy(update={'before': value}))
+        for edge_id in satisfied_edges & indexed['edges'].keys():
+            edge_value = _value(indexed['edges'], edge_id)
+            path = ('edges', edge_id)
+            guarded.setdefault(path, CanvasEditDifference(path=path, before=edge_value, after=edge_value))
+        preview = preview.model_copy(update={'source_guards': tuple(guarded.values())})
     return rebased, preview
 
 
