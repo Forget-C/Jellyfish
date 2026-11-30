@@ -388,7 +388,7 @@ export function AssistantEditGroups({ groups, undone, current, editDisabled, pla
         <p>{confirmationScopeSummary(activeGroups.map(group => ({ group })), activeReview[0], document, uiText, generationCount)}</p>
       </section>
       {needsNewFinalChoice && <small>{uiText('待确认范围已变化，请重新核对最后一张卡。')}</small>}
-      <AssistantConfirmationOptions count={availableCards.length}
+      <AssistantConfirmationOptions key={activeReview[0]} count={availableCards.length}
         last={availableCards.every(([id, items]) => id === currentBatchCard || batchCards.includes(id) && items.every(group => !!batchChoices[group.id]))}
         disabled={editDisabled} note={activeFeedback?.text}
         onNote={text => setCardFeedback(current => text === undefined

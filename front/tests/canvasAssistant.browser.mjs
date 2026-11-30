@@ -661,6 +661,23 @@ try {
     await proposal.getByRole('button', { name, exact: true }).click()
     await submitConfirmation()
   }
+  const confirmationRow = async (decision, wraps = false) => {
+    const positions = []
+    for (const name of ['同意', '拒绝', '输入其他意见']) {
+      const button = decision.getByRole('button', { name, exact: true })
+      await button.waitFor()
+      positions.push(await button.boundingBox())
+    }
+    const surface = await decision.boundingBox()
+    assert.ok(positions.every(box => box.height >= 44 && box.x >= surface.x && box.x + box.width <= surface.x + surface.width + 1),
+      'confirmation buttons fit inside the card: ' + JSON.stringify(positions))
+    const [approve, reject, feedback] = positions
+    assert.ok(Math.abs(approve.y - reject.y) < 2 && reject.x >= approve.x + approve.width)
+    if (wraps) assert.ok(feedback.y >= reject.y + reject.height, 'feedback wraps below the first two buttons')
+    else assert.ok(Math.abs(approve.y - feedback.y) < 2 && feedback.x >= reject.x + reject.width,
+      'feedback sits beside the first two buttons')
+    return { positions, surface }
+  }
   const verifyDecisionPalettes = async (decision, evidence, widthAfter) => {
     let darkBackground
     for (const [theme, background] of [['经典深色', 'rgb(27, 27, 27)'], ['雾蓝微渐变', 'rgb(255, 255, 255)'], ['雾蓝纯色', 'rgb(255, 255, 255)']]) {
@@ -1134,10 +1151,16 @@ try {
       }
       await page.route(batchUrl, observeBatch)
       if (retryConflicts) {
-        await button('输入其他意见').click()
-        await card.getByRole('textbox', { name: '其他意见' }).fill('明确一下冲突值')
+        await page.setViewportSize({ width: 390, height: 960 })
+        await confirmationRow(card)
+        const other = button('输入其他意见')
+        await other.press('Enter')
+        const note = card.getByRole('textbox', { name: '其他意见' })
+        await note.and(page.locator(':focus')).waitFor()
+        await note.fill('明确一下冲突值')
         await button('询问助手').click()
         await panel.getByText('这张构图卡的冲突值已逐项核对。', { exact: true }).waitFor()
+        await other.and(page.locator(':focus')).waitFor()
         await progress(3)
         assert.equal(requests.length, 0)
         assert.equal((await snapshot()).turns.filter(turn => turn.confirmation_submission).length, 0)
@@ -1214,13 +1237,28 @@ try {
       await decide(1)
       await decide(2)
       await proposal.getByText('第 3 / 6 张', { exact: true }).waitFor()
-      await proposal.getByRole('button', { name: '输入其他意见', exact: true }).click()
-      await proposal.getByRole('textbox', { name: '其他意见' }).fill('刷新后保留的构图意见')
+      if (!canvas.project_id) {
+        await page.setViewportSize({ width: 230, height: 960 })
+        await confirmationRow(proposal, true)
+      }
+      await page.setViewportSize({ width: 375, height: 960 })
+      const { positions: row, surface } = await confirmationRow(proposal)
+      const other = proposal.getByRole('button', { name: '输入其他意见', exact: true })
+      await other.press('Enter')
+      const note = proposal.getByRole('textbox', { name: '其他意见' })
+      await note.and(page.locator(':focus')).waitFor()
+      const input = await note.boundingBox()
+      const inputSurface = await proposal.boundingBox()
+      assert.ok(Math.abs((input.y - inputSurface.y) - (row[0].y - surface.y)) < 2 && input.x <= row[0].x + 1
+        && input.x + input.width >= row[2].x + row[2].width - 1)
+      assert.equal(await other.count(), 0)
+      await note.fill('刷新后保留的构图意见')
       await page.reload()
       await open()
       await proposal.getByText('第 3 / 6 张', { exact: true }).waitFor({ timeout: 3500 })
       assert.equal(await proposal.getByRole('textbox', { name: '其他意见' }).inputValue(), '刷新后保留的构图意见')
       await proposal.getByRole('button', { name: '取消', exact: true }).click()
+      await other.and(page.locator(':focus')).waitFor()
       const query = canvas.project_id ? '?project_id=' + canvas.project_id : ''
       const inspect = async () => (await readCanvasChat(canvas.id, query)).turns.find(item => item.text === request)
       let turn = await inspect()

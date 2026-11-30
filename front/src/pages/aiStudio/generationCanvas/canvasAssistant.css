@@ -157,6 +157,12 @@
 .canvas-assistant-confirmation-content strong,
 .canvas-assistant-confirmation-notice { font-size: 12px; }
 .canvas-assistant-confirmation-notice { margin: 0; color: var(--wb-muted); }
+.canvas-assistant-confirmation-controls { display: flex; flex-wrap: wrap; gap: 8px; }
+.canvas-assistant-confirmation-controls > .wb-action.ant-btn {
+  --wb-control: 44px;
+  flex: 1 0 auto;
+  font-size: 13px;
+}
 .canvas-assistant-confirmation-summary {
   display: -webkit-box;
   overflow: hidden;
