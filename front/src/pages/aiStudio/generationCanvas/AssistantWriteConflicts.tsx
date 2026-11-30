@@ -4,7 +4,7 @@ import { WorkbenchChatDecision, WorkbenchChatDecisionEntry, type WorkbenchChatDe
 import type { CanvasAssistantConflictConfirmationChoice, CanvasAssistantEditConflict, CanvasAssistantEditGroup, CanvasAssistantReadContext, CanvasDocument } from '../../../services/generated'
 import { confirmationGroupScope, confirmationScopeSummary } from './assistantConfirmationScope'
 import { useUiText } from '../../../uiText'
-import { AssistantConfirmationOptions, type AskConfirmation, type ConfirmationAction } from './AssistantConfirmationOptions'
+import { AssistantConfirmationOptions, type ConfirmationFeedbackState, type SubmitConfirmationFeedback, type ConfirmationAction } from './AssistantConfirmationOptions'
 import { readConfirmationDraft, writeConfirmationDraft } from './assistantConfirmationDraft'
 
 export type ConflictReviewScope = {
@@ -38,7 +38,7 @@ export type WriteConflict = {
 }
 
 export function AssistantWriteConflicts({ document, cardTitles, placement, storageKey, conflicts, cardOrder, onBatchReady,
-  onReviewScopeChange, retryBlockedReason, onAsk, askDisabled }: {
+  onReviewScopeChange, retryBlockedReason, onFeedback, feedbackState }: {
   document: CanvasDocument
   cardTitles: Readonly<Record<string, string>>
   storageKey: string
@@ -48,8 +48,8 @@ export function AssistantWriteConflicts({ document, cardTitles, placement, stora
   onReviewScopeChange?: (scope?: ConflictReviewScope) => void
   retryBlockedReason?: string
   placement: WorkbenchChatDecisionPlacement
-  onAsk?: AskConfirmation
-  askDisabled?: boolean
+  onFeedback?: SubmitConfirmationFeedback
+  feedbackState?: ConfirmationFeedbackState
 }) {
   const uiText = useUiText()
   const draftKey = storageKey + ':forward'
@@ -178,14 +178,15 @@ export function AssistantWriteConflicts({ document, cardTitles, placement, stora
       <small>{uiText('拒绝会保留画布当前值。')}</small>
       {needsNewFinalChoice && <small>{uiText('待确认范围已变化，请重新核对最后一张卡。')}</small>}
       <AssistantConfirmationOptions count={cardIds.length}
+        feedbackKey={JSON.stringify([currentId, ...currentGroups.map(group => group.identity)])}
         last={cardIds.every(id => id === currentId || reviewed.includes(id) && byCard.get(id)?.every(group => !!choices[group.identity]))}
-        disabled={!!retryBlockedReason} note={note}
-        onNote={text => setSavedDraft(previous => ({ ...previous, feedback: text === undefined
-          ? previous.feedback?.cardId === currentId ? undefined : previous.feedback : { cardId: currentId, text } }))}
-        onChoose={choose} askDisabled={askDisabled}
-        onAsk={onAsk && (text => onAsk({ card_id: currentId, groups: currentGroups.map(group => ({
+        disabled={!!retryBlockedReason} note={note} submission={editingNote ? feedback?.submission : undefined}
+        onNote={(text, submission) => setSavedDraft(previous => ({ ...previous, feedback: text === undefined
+          ? previous.feedback?.cardId === currentId ? undefined : previous.feedback : { cardId: currentId, text, submission } }))}
+        onChoose={choose} feedbackState={feedbackState}
+        onFeedback={onFeedback && ((text, requestId) => onFeedback({ card_id: currentId, groups: currentGroups.map(group => ({
           source_id: group.sourceId, group_id: group.groupId, decision_id: group.decisionId,
-        })) }, text))} />
+        })) }, text, requestId))} />
       {retryBlockedReason && <small>{retryBlockedReason}</small>}
     </WorkbenchChatDecision>}
   </WorkbenchChatDecisionEntry>

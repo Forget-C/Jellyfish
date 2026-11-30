@@ -127,6 +127,9 @@ class CanvasAssistantConfirmationQuestion(BaseModel):
         return self
 
 
+CanvasAssistantConfirmationFeedbackIntent = Literal['answer', 'clarify', 'revise']
+
+
 class CanvasAssistantMessage(BaseModel):
     """Send a turn with a stable request identity for retries."""
 
@@ -142,6 +145,7 @@ class CanvasAssistantMessage(BaseModel):
     repairs: str | None = Field(default=None, min_length=1, max_length=64, exclude_if=lambda value: value is None)
     conflict_retry: CanvasAssistantConflictRetry | None = Field(default=None, exclude_if=lambda value: value is None)
     confirmation_question: CanvasAssistantConfirmationQuestion | None = Field(default=None, exclude_if=lambda value: value is None)
+    confirmation_feedback: CanvasAssistantConfirmationQuestion | None = Field(default=None, exclude_if=lambda value: value is None)
     canvas_references: list[CanvasAssistantCardReference] = Field(default_factory=list, max_length=3)
     attachment_file_ids: list[Annotated[str, StringConstraints(min_length=1, max_length=64)]] = Field(
         default_factory=list, max_length=4,
@@ -150,8 +154,12 @@ class CanvasAssistantMessage(BaseModel):
     @model_validator(mode='after')
     def check_attachment_identity(self):
         other_edit = self.revises or self.repairs or self.canvas_references or self.attachment_file_ids
-        if self.confirmation_question and (other_edit or self.context or self.submit_preview_id or self.conflict_retry):
-            raise ValueError('A confirmation question only accepts its displayed confirmation scope')
+        if self.confirmation_question and self.confirmation_feedback:
+            raise ValueError('Choose one confirmation input mode')
+        if (self.confirmation_question or self.confirmation_feedback) and any((
+            other_edit, self.context, self.submit_preview_id, self.conflict_retry,
+        )):
+            raise ValueError('A confirmation input only accepts its displayed confirmation scope')
         if self.submit_preview_id and (self.context is None or other_edit):
             raise ValueError('Submitting a preview requires its displayed document and no other edits')
         if (self.revises_field is not None or self.revises_card_id) and not self.revises:
@@ -284,6 +292,7 @@ class CanvasAssistantExchange(BaseModel):
     model_id: str
     reply: str
     revises_group_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    confirmation_feedback_intent: CanvasAssistantConfirmationFeedbackIntent | None = Field(default=None, exclude_if=lambda value: value is None)
     confirmation_submission: bool = Field(default=False, exclude_if=lambda value: not value)
     confirmation_source_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     confirmation_outcomes: list[CanvasAssistantConfirmationOutcome] = Field(default_factory=list, exclude_if=lambda value: not value)

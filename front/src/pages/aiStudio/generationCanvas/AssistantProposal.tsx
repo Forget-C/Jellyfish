@@ -8,7 +8,7 @@ import type { CanvasAssistantApprovalAudit, CanvasAssistantChange, CanvasAssista
 import { useUiText } from '../../../uiText'
 import { confirmationScopeSummary } from './assistantConfirmationScope'
 import { AssistantCardSummary } from './AssistantCardSummary'
-import { AssistantConfirmationOptions, type AskConfirmation, type ConfirmationAction } from './AssistantConfirmationOptions'
+import { AssistantConfirmationOptions, type ConfirmationFeedbackState, type SubmitConfirmationFeedback, type ConfirmationAction } from './AssistantConfirmationOptions'
 
 type Decision = 'approve' | 'reject'
 
@@ -23,7 +23,7 @@ const movementFields = {
 } as const
 
 /** A stored edit preview with explicit apply and reject actions. */
-export function AssistantProposal({ proposal, undone, current, editDisabled, revise, decide, placement, onAsk, askDisabled }: {
+export function AssistantProposal({ proposal, undone, current, editDisabled, revise, decide, placement, onFeedback, feedbackState, reviewStorageKey }: {
   proposal: CanvasAssistantProposal
   undone: boolean
   current: () => Record<string, unknown>
@@ -31,14 +31,18 @@ export function AssistantProposal({ proposal, undone, current, editDisabled, rev
   revise: (feedback: string) => Promise<void>
   decide: (action: Decision) => Promise<boolean>
   placement?: WorkbenchChatDecisionPlacement
-  onAsk?: (text: string) => ReturnType<AskConfirmation>
-  askDisabled?: boolean
+  onFeedback?: (text: string, requestId: string) => ReturnType<SubmitConfirmationFeedback>
+  feedbackState?: ConfirmationFeedbackState
+  reviewStorageKey?: string
 }) {
   const uiText = useUiText()
   const [busy, setBusy] = useState<ConfirmationAction>()
   const [error, setError] = useState(false)
-  const [note, setNote] = useState<string>()
+  const [feedback, setFeedback] = useState(() => readConfirmationDraft(reviewStorageKey).feedback)
   const pending = (proposal.state ?? 'pending') === 'pending'
+  useLayoutEffect(() => {
+    if (reviewStorageKey) writeConfirmationDraft(reviewStorageKey, { choices: {}, reviewed: [], feedback: pending ? feedback : undefined })
+  }, [reviewStorageKey, pending, feedback])
   const confirm = async (action: ConfirmationAction, feedback?: string) => {
     setBusy(action)
     setError(false)
@@ -69,8 +73,10 @@ export function AssistantProposal({ proposal, undone, current, editDisabled, rev
       <dt>{uiText('拟议值')}</dt><dd>{proposal.after}</dd>
     </dl>}
     {pending && <AssistantConfirmationOptions count={1} last disabled={editDisabled || !!busy}
-      note={note} onNote={setNote} onChoose={(action, feedback) => void confirm(action, feedback)}
-      onAsk={onAsk} askDisabled={askDisabled} />}
+      note={feedback?.text} submission={feedback?.submission}
+      onNote={(text, submission) => setFeedback(text === undefined ? undefined : { cardId: proposal.card_id, text, submission })}
+      onChoose={(action, text) => void confirm(action, text)}
+      onFeedback={onFeedback} feedbackState={feedbackState} feedbackKey={proposal.card_id} />}
     {pending && editDisabled && <small>{uiText('请完成当前编辑并取得画布编辑权后再确认。')}</small>}
     {pending && error && <Alert type="warning" message={uiText('未能完成审批，请核对画布状态后重试。')} />}
     {!pending && <small>{proposal.state === 'applied' ? uiText(undone ? '曾写入，后已撤销' : '已写入画布') :
@@ -110,7 +116,7 @@ export type ApprovalBatchSelection = {
 
 /** Select independent groups while preserving a single save and undo for the chosen set. */
 export function AssistantEditGroups({ groups, undone, current, editDisabled, placement,
-  readOnly = false, historical = false, audit, cardTitles, generationCount = 0, reviewStorageKey, onReviewScopeChange, onBatchReady, onAsk, askDisabled }: {
+  readOnly = false, historical = false, audit, cardTitles, generationCount = 0, reviewStorageKey, onReviewScopeChange, onBatchReady, onFeedback, feedbackState }: {
   groups: CanvasAssistantEditGroup[]
   undone: string[]
   audit?: CanvasAssistantApprovalAudit[] | null
@@ -124,8 +130,8 @@ export function AssistantEditGroups({ groups, undone, current, editDisabled, pla
   editDisabled: boolean
   onBatchReady?: (selection: ApprovalBatchSelection) => void
   placement?: WorkbenchChatDecisionPlacement
-  onAsk?: (cardId: string, groupIds: string[], text: string) => ReturnType<AskConfirmation>
-  askDisabled?: boolean
+  onFeedback?: (cardId: string, groupIds: string[], text: string, requestId: string) => ReturnType<SubmitConfirmationFeedback>
+  feedbackState?: ConfirmationFeedbackState
 }) {
   const uiText = useUiText()
   const [firstGroupId] = useState(() => groups.find(group => groupIsPending(group, audit))?.id)
@@ -389,12 +395,13 @@ export function AssistantEditGroups({ groups, undone, current, editDisabled, pla
       </section>
       {needsNewFinalChoice && <small>{uiText('待确认范围已变化，请重新核对最后一张卡。')}</small>}
       <AssistantConfirmationOptions key={activeReview[0]} count={availableCards.length}
+        feedbackKey={JSON.stringify([activeReview[0], ...activeGroups.map(group => group.id)])}
         last={availableCards.every(([id, items]) => id === currentBatchCard || batchCards.includes(id) && items.every(group => !!batchChoices[group.id]))}
-        disabled={editDisabled} note={activeFeedback?.text}
-        onNote={text => setCardFeedback(current => text === undefined
-          ? current?.cardId === activeReview[0] ? undefined : current : { cardId: activeReview[0], text })}
-        onChoose={chooseBatchCard} askDisabled={askDisabled}
-        onAsk={onAsk && (text => onAsk(activeReview[0], activeGroups.map(group => group.id), text))} />
+        disabled={editDisabled} note={activeFeedback?.text} submission={activeFeedback?.submission}
+        onNote={(text, submission) => setCardFeedback(current => text === undefined
+          ? current?.cardId === activeReview[0] ? undefined : current : { cardId: activeReview[0], text, submission })}
+        onChoose={chooseBatchCard} feedbackState={feedbackState}
+        onFeedback={onFeedback && ((text, requestId) => onFeedback(activeReview[0], activeGroups.map(group => group.id), text, requestId))} />
       {editDisabled && <small>{uiText('请完成当前编辑并取得画布编辑权后再确认。')}</small>}
     </WorkbenchChatDecision>}
   </WorkbenchChatDecisionEntry>

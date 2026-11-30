@@ -1,18 +1,62 @@
-"""Resolve the saved evidence for a read-only question about one confirmation card."""
+"""Resolve saved confirmation evidence and validate read-only interpretations."""
 
 import json
 import re
 
 from fastapi import HTTPException
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from sqlalchemy import select
 
 from app.models.canvas_assistant import CanvasAssistantTurn
-from app.schemas.canvas_assistant import CanvasAssistantConflictRetry
+from app.schemas.canvas_assistant import CanvasAssistantConfirmationFeedbackIntent, CanvasAssistantConflictRetry
 from app.schemas.canvas_assistant_edit import CanvasAssistantEditGroup, CanvasAssistantProposal
 from app.schemas.canvas_edit_intents import MovementFieldEdit
 from app.schemas.generation_canvas import CanvasDocument
 from app.services.generation_canvas.catalog import CARD_TITLES
 from app.services.generation_canvas.assistant_versioned_approval import conflict_retry_basis
 from app.services.generation_canvas.editable_fields import editable_text
+
+
+class ConfirmationFeedbackResult(BaseModel):
+    """Interpret the text without replacing it or granting write authority."""
+
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    intent: CanvasAssistantConfirmationFeedbackIntent
+    reply: str = Field(max_length=16000)
+
+    @model_validator(mode='after')
+    def check_reply(self):
+        if bool(self.reply) == (self.intent == 'revise'):
+            raise ValueError('Only an answer or clarification should contain a reply')
+        return self
+
+
+def interpret_confirmation_feedback(raw_reply: str) -> ConfirmationFeedbackResult:
+    """Keep the card pending when the model's protocol response is unusable."""
+    payload = raw_reply.strip()
+    fence = re.fullmatch(r'(?P<fence>```|~~~)(?:json)?[ \t]*\n(?P<body>.*)\n(?P=fence)', payload, re.IGNORECASE | re.DOTALL)
+    try:
+        result = json.loads(fence['body'] if fence else payload, object_pairs_hook=_unique_feedback_fields)
+        return ConfirmationFeedbackResult.model_validate(result)
+    except ValueError:
+        return ConfirmationFeedbackResult(intent='clarify', reply='请说明你想了解哪些细节，或希望这张卡怎么修改。')
+
+
+def _unique_feedback_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError('Duplicate confirmation feedback field')
+    return fields
+
+
+async def recent_confirmation_followups(db, canvas_id, scope):
+    """Supply recent answers only for the exact same set of visible proposal versions."""
+    recent = await db.scalars(select(CanvasAssistantTurn).where(CanvasAssistantTurn.canvas_id == canvas_id)
+        .order_by(CanvasAssistantTurn.sequence.desc()).limit(12))
+    wanted = scope.model_dump(mode='json')
+    relevant = [turn for turn in recent if turn.confirmation_feedback_intent in ('answer', 'clarify')
+                and (turn.proposal_receipt or {}).get('_confirmation_feedback') == wanted and not turn.stopped]
+    return reversed(relevant[:3])
 
 
 async def confirmation_evidence(store, canvas_id, question) -> str:

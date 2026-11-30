@@ -86,10 +86,21 @@ const provider = createHttpServer(async (request, response) => {
     return
   }
   const { model, messages, tools, stream } = JSON.parse(Buffer.concat(chunks).toString())
-  const confirmationQuestion = messages.findLast(message => message.role === 'user')?.content
-  if (['明确一下冲突值', '这次会影响哪些卡'].includes(confirmationQuestion)) {
+  const feedbackText = messages.findLast(message => message.role === 'user')?.content
+  if (messages.some(message => message.role === 'system' && message.content.includes('先判断用户最新输入对当前卡的意图'))) {
     assert.equal(tools, undefined)
-    const content = confirmationQuestion === '明确一下冲突值' ? '这张构图卡的冲突值已逐项核对。' : '这次只涉及界面所示的关联卡。'
+    const results = {
+      '明确一下冲突值': { intent: 'answer', reply: '这张构图卡的冲突值已逐项核对。' },
+      '这次会影响哪些卡': { intent: 'answer', reply: '这次只涉及界面所示的关联卡。' },
+      '构图要不要调整一下？': { intent: 'clarify', reply: '你希望了解冲突值，还是希望调整构图？' },
+      '将冲突构图改成侧面': { intent: 'revise', reply: '' },
+      '侧面角色参考验收': { intent: 'revise', reply: '' },
+    }
+    assert.ok(results[feedbackText], feedbackText)
+    if (['明确一下冲突值', '将冲突构图改成侧面'].includes(feedbackText) && process.env.CANVAS_ASSISTANT_CONFLICT_RETRY_ONLY) {
+      await new Promise(resolve => replyGates.set(feedbackText, resolve))
+    }
+    const content = JSON.stringify(results[feedbackText])
     const choices = stream ? [{ index: 0, delta: { role: 'assistant', content }, finish_reason: 'stop' }]
       : [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content } }]
     response.writeHead(200, { 'Content-Type': stream ? 'text/event-stream' : 'application/json' })
@@ -666,12 +677,16 @@ try {
     for (const name of ['同意', '拒绝', '输入其他意见']) {
       const button = decision.getByRole('button', { name, exact: true })
       await button.waitFor()
+      assert.equal(await button.evaluate(element => getComputedStyle(element).fontSize), '13px')
       positions.push(await button.boundingBox())
     }
     const surface = await decision.boundingBox()
-    assert.ok(positions.every(box => box.height >= 44 && box.x >= surface.x && box.x + box.width <= surface.x + surface.width + 1),
+    const expectedHeight = page.viewportSize().width <= 600 ? 36 : 32
+    assert.ok(positions.every(box => Math.abs(box.height - expectedHeight) < 1
+      && box.x >= surface.x && box.x + box.width <= surface.x + surface.width + 1),
       'confirmation buttons fit inside the card: ' + JSON.stringify(positions))
     const [approve, reject, feedback] = positions
+    assert.ok(approve.width < feedback.width && reject.width < feedback.width, 'button widths follow their labels')
     assert.ok(Math.abs(approve.y - reject.y) < 2 && reject.x >= approve.x + approve.width)
     if (wraps) assert.ok(feedback.y >= reject.y + reject.height, 'feedback wraps below the first two buttons')
     else assert.ok(Math.abs(approve.y - feedback.y) < 2 && feedback.x >= reject.x + reject.width,
@@ -689,6 +704,7 @@ try {
       assert.equal(await panel.evaluate(element => getComputedStyle(element).backgroundColor), background)
       for (const width of [1440, 390]) {
         await page.setViewportSize({ width, height: 960 })
+        await confirmationRow(decision)
         const surface = await decision.evaluate(element => {
           const style = getComputedStyle(element)
           const rect = element.getBoundingClientRect()
@@ -704,12 +720,26 @@ try {
             const value = label.nextElementSibling.getBoundingClientRect()
             return Math.abs(term.top - value.top) < 2 && value.left >= term.right && value.width > term.width
           })
+          const headings = [...element.querySelectorAll('.canvas-assistant-confirmation-content > strong')]
+          const textHierarchy = headings.length === 3 && headings.every(heading => {
+            const headingStyle = getComputedStyle(heading)
+            const body = heading.nextElementSibling
+            const bodyStyle = getComputedStyle(body)
+            const headingBox = heading.getBoundingClientRect()
+            const innerGap = body.getBoundingClientRect().top - headingBox.bottom
+            const previous = heading.previousElementSibling
+            return headingStyle.fontSize === '12px' && bodyStyle.fontSize === '12px'
+              && headingStyle.lineHeight === '18px' && bodyStyle.lineHeight === '18px'
+              && Number(headingStyle.fontWeight) > Number(bodyStyle.fontWeight)
+              && innerGap >= 4 && (!previous || headingBox.top - previous.getBoundingClientRect().bottom >= innerGap + 4)
+          })
           const color = style.backgroundColor === 'rgba(0, 0, 0, 0)'
             ? getComputedStyle(element.parentElement).backgroundColor : style.backgroundColor
-          return { color, readable: style.color !== color, actionsFit, rowsAlign,
+          return { color, readable: style.color !== color, actionsFit, rowsAlign, textHierarchy,
             fits: rect.left >= -1 && rect.right <= innerWidth + 1 && element.scrollWidth <= element.clientWidth + 1 }
         })
-        assert.ok(surface.readable && surface.fits && surface.actionsFit && surface.rowsAlign, theme + ' at ' + width + 'px: ' + JSON.stringify(surface))
+        assert.ok(surface.readable && surface.fits && surface.actionsFit && surface.rowsAlign && surface.textHierarchy,
+          theme + ' at ' + width + 'px: ' + JSON.stringify(surface))
         if (theme === '经典深色') darkBackground = surface.color
         else assert.notEqual(surface.color, darkBackground)
         await decision.screenshot({ path: join(output, evidence + '-' + theme + '-' + width + '.png') })
@@ -1025,7 +1055,7 @@ try {
       } else {
         await button('输入其他意见').click()
         await review.getByRole('textbox', { name: '其他意见' }).fill('侧面角色参考验收')
-        await button('记录修改意见').click()
+        await button('确认').click()
       }
       await review.getByText('第 2 / 3 张', { exact: true }).waitFor()
       assert.equal((await inspect()).turns.filter(turn => turn.confirmation_submission).length, 0)
@@ -1158,16 +1188,47 @@ try {
         const note = card.getByRole('textbox', { name: '其他意见' })
         await note.and(page.locator(':focus')).waitFor()
         await note.fill('明确一下冲突值')
-        await button('询问助手').click()
+        const confirmWidth = (await button('确认').boundingBox()).width
+        await button('确认').click()
+        await card.locator('form[aria-busy="true"]').waitFor()
+        assert.ok(await button('确认').isDisabled())
+        assert.equal((await button('确认').boundingBox()).width, confirmWidth)
+        await progress(3)
+        assert.equal(requests.length, 0)
+        for (let attempt = 0; attempt < 60 && !replyGates.has('明确一下冲突值'); attempt++) await delay(50)
+        assert.ok(replyGates.has('明确一下冲突值'))
+        replyGates.get('明确一下冲突值')()
+        replyGates.delete('明确一下冲突值')
         await panel.getByText('这张构图卡的冲突值已逐项核对。', { exact: true }).waitFor()
         await other.and(page.locator(':focus')).waitFor()
         await progress(3)
         assert.equal(requests.length, 0)
         assert.equal((await snapshot()).turns.filter(turn => turn.confirmation_submission).length, 0)
         await button('输入其他意见').click()
+        await card.getByRole('textbox', { name: '其他意见' }).fill('构图要不要调整一下？')
+        await button('确认').click()
+        await panel.getByText('你希望了解冲突值，还是希望调整构图？', { exact: true }).waitFor()
+        await progress(3)
+        assert.equal(requests.length, 0)
+        await button('输入其他意见').click()
         await card.getByRole('textbox', { name: '其他意见' }).fill('将冲突构图改成侧面')
         assert.equal(requests.length, 0)
-        await button('记录修改意见').click()
+        await button('确认').click()
+        const revisionNote = '将冲突构图改成侧面'
+        for (let attempt = 0; attempt < 60 && !replyGates.has(revisionNote); attempt++) await delay(50)
+        assert.ok(replyGates.has(revisionNote))
+        if (canvas.project_id) await page.reload()
+        else await panel.getByRole('button', { name: '关闭画布助手' }).click()
+        replyGates.get(revisionNote)()
+        replyGates.delete(revisionNote)
+        let savedFeedback
+        for (let attempt = 0; attempt < 60 && !savedFeedback; attempt++) {
+          savedFeedback = (await snapshot()).turns.find(turn => turn.text === revisionNote && turn.confirmation_feedback_intent === 'revise')
+          if (!savedFeedback) await delay(50)
+        }
+        assert.ok(savedFeedback)
+        assert.equal(requests.length, 0)
+        await open()
       } else {
         await card.getByText(/本卡及 .* 张关联卡/).waitFor()
         await button('拒绝').click()
@@ -1189,6 +1250,7 @@ try {
       assert.equal(firstResult.length, 1)
       assert.equal(firstResult[0].confirmation_outcomes.length, initialConflicts)
       if (retryConflicts) {
+        assert.equal((await snapshot()).turns.filter(turn => turn.confirmation_feedback_intent === 'revise').length, 1)
         const approval = activeDecision(approvalTitle)
         await approval.getByText('第 1 / 2 张', { exact: true }).waitFor()
         await approval.getByRole('button', { name: '拒绝', exact: true }).click()
@@ -1238,7 +1300,7 @@ try {
       await decide(2)
       await proposal.getByText('第 3 / 6 张', { exact: true }).waitFor()
       if (!canvas.project_id) {
-        await page.setViewportSize({ width: 230, height: 960 })
+        await page.setViewportSize({ width: 185, height: 960 })
         await confirmationRow(proposal, true)
       }
       await page.setViewportSize({ width: 375, height: 960 })
@@ -1398,7 +1460,12 @@ try {
       assert.equal(await proposal.getByText(/查看差异|镜头定稿/).count(), 0)
       await decision('输入其他意见')
       await proposal.getByRole('textbox', { name: '其他意见' }).fill('这次会影响哪些卡')
-      await decision('询问助手')
+      const feedbackActions = proposal.getByRole('button').filter({ hasText: /^(取消|确认)$/ })
+      assert.deepEqual(await feedbackActions.allTextContents(), ['取消', '确认'])
+      assert.deepEqual(await feedbackActions.evaluateAll(buttons => buttons.map(button => [
+        getComputedStyle(button).fontSize, button.getBoundingClientRect().height, button.dataset.variant,
+      ])), [['13px', 36, 'quiet'], ['13px', 36, 'secondary']])
+      await decision('确认')
       await panel.getByText('这次只涉及界面所示的关联卡。', { exact: true }).waitFor()
       await proposal.getByText('第 1 / 3 张', { exact: true }).waitFor()
       await decision('同意')

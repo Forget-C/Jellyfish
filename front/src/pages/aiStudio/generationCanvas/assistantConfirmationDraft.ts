@@ -1,6 +1,7 @@
 import type { CanvasAssistantConfirmationChoice } from '../../../services/generated'
 
-type RevisionDraft = { cardId: string; text: string }
+export type ConfirmationFeedbackSubmission = { requestId: string; scopeKey: string }
+type RevisionDraft = { cardId: string; text: string; submission?: ConfirmationFeedbackSubmission }
 
 type ChoiceWithFeedback = { feedback?: string | null }
 

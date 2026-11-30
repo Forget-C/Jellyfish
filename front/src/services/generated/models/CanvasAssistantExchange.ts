@@ -38,6 +38,7 @@ export type CanvasAssistantExchange = {
     model_id: string;
     reply: string;
     revises_group_id?: (string | null);
+    confirmation_feedback_intent?: ('answer' | 'clarify' | 'revise' | null);
     confirmation_submission?: boolean;
     confirmation_source_id?: (string | null);
     confirmation_outcomes?: Array<CanvasAssistantConfirmationOutcome>;

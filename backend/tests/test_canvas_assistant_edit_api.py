@@ -52,12 +52,27 @@ async def test_submit_mixed_conflict_confirmation_batch(canvas_client, monkeypat
     revision = seeded.json()['data']['revision']
     original = httpx.AsyncClient.send
     question = '明确一下冲突值，再写入画布'
+    feedback_replies = {
+        '想知道为什么要改第一张': ('answer', '{"intent":"answer","reply":"当前文案已变更，需核对新旧构图。"}'),
+        '改成侧面构图': ('revise', '```json\n{"intent":"revise","reply":""}\n```'),
+        '或许可以调整？': ('clarify', '{"intent":"clarify","reply":"你希望了解依据，还是调整构图？"}'),
+        '应用任何改动': ('clarify', '{"intent":"revise","reply":"","group_id":"2"}'),
+        '模型输出前缀时的意见': ('clarify', '请先确认您想改什么。\n{"intent":"revise","reply":""}'),
+        '模型重复判断时的意见': ('clarify', '{"intent":"clarify","intent":"revise","reply":""}'),
+    }
 
     async def respond(client, request, **kwargs):
         if request.url.host != 'example.test':
             return await original(client, request, **kwargs)
         body = json.loads(request.content)
         latest = next(item['content'] for item in reversed(body['messages']) if item['role'] == 'user')
+        if latest in feedback_replies:
+            assert not body.get('tools')
+            content = feedback_replies[latest][1]
+            return httpx.Response(200, request=request, json={
+                'id': 'classified', 'object': 'chat.completion', 'created': 1, 'model': body['model'],
+                'choices': [{'index': 0, 'message': {'role': 'assistant', 'content': content}, 'finish_reason': 'stop'}],
+            })
         if latest == question:
             evidence = json.dumps(body['messages'], ensure_ascii=False)
             assert '建议值 1' in evidence and '建议值 2' not in evidence
@@ -118,6 +133,19 @@ async def test_submit_mixed_conflict_confirmation_batch(canvas_client, monkeypat
     assert explanation.receipt.is_success, explanation.receipt.text
     assert explanation.detail['reply'] == '当前冲突只涉及第一张构图卡。'
     assert not any(explanation.detail.get(key) for key in ('proposal', 'preview', 'approval_audit', 'generation', 'layout'))
+    if not reject_conflict:
+        for index, (text, (intent, _)) in enumerate(feedback_replies.items()):
+            classified = await observe_canvas_turn(canvas_client, path, json={
+                'request_id': f'classify-confirmation-{index}', 'text': text,
+                'confirmation_feedback': {'card_id': 'conflict-1', 'groups': [{
+                    'source_id': 'original-conflicts', 'group_id': group_ids[0], 'decision_id': conflict_decisions[group_ids[0]],
+                }]},
+            })
+            assert classified.receipt.is_success, classified.receipt.text
+            assert classified.detail['confirmation_feedback_intent'] == intent
+            assert bool(classified.detail['reply']) == (intent != 'revise')
+            assert not any(classified.detail.get(key) for key in
+                           ('proposal', 'preview', 'approval_audit', 'generation', 'layout', 'confirmation_submission'))
     after_question = (await read_canvas_chat_snapshot(canvas_client, path, params=params)).json()['data']['history']['turns']
     assert after_question[0]['approval_audit'] == original_turn['approval_audit']
     assert (await canvas_client.get(path, params=params)).json()['data']['revision'] == current_revision

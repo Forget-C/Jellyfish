@@ -88,6 +88,11 @@ class CanvasAssistantTurn(Base):
         return bool((self.proposal_receipt or {}).get('_confirmation_submission'))
 
     @property
+    def confirmation_feedback_intent(self):
+        """Replay an interpretation without granting approval or changing its scope."""
+        return (self.proposal_receipt or {}).get('_confirmation_feedback_intent')
+
+    @property
     def confirmation_source_id(self):
         """Associate the result with its original proposal or preview."""
         return (self.proposal_receipt or {}).get('_confirmation_source_id')

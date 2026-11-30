@@ -4,7 +4,7 @@ import type { CanvasAssistantApprovalAudit, CanvasAssistantConfirmationIssue, Ca
 import { useUiText } from '../../../uiText'
 import { groupIsPending } from './AssistantProposal'
 import { AssistantWriteConflicts, type ConflictBatchSelection, type ConflictReviewScope, type WriteConflict } from './AssistantWriteConflicts'
-import type { AskConfirmation } from './AssistantConfirmationOptions'
+import type { ConfirmationFeedbackState, SubmitConfirmationFeedback } from './AssistantConfirmationOptions'
 
 const outcomeLabels = {
   approved: '已批准，等待执行',
@@ -18,7 +18,7 @@ const outcomeLabels = {
 } as const
 
 /** Keep the result anchored to the original proposal while decisions and receipts arrive. */
-export function AssistantProposalResult({ turn, undone, document, cardTitles, conflictPlacement, onConflictBatchReady, onConflictReviewScopeChange, retryBlockedReason, failures, children, linkedTurns = [], showResult = true, hasConfirmationBubble, versionDetails, onAsk, askDisabled }: {
+export function AssistantProposalResult({ turn, undone, document, cardTitles, conflictPlacement, onConflictBatchReady, onConflictReviewScopeChange, retryBlockedReason, failures, children, linkedTurns = [], showResult = true, hasConfirmationBubble, versionDetails, onFeedback, feedbackState }: {
   turn: CanvasAssistantExchange
   undone: string[]
   document: CanvasDocument
@@ -33,8 +33,8 @@ export function AssistantProposalResult({ turn, undone, document, cardTitles, co
   showResult?: boolean
   hasConfirmationBubble?: boolean
   versionDetails: (version: CanvasAssistantExchange) => ReactNode
-  onAsk?: AskConfirmation
-  askDisabled?: boolean
+  onFeedback?: SubmitConfirmationFeedback
+  feedbackState?: ConfirmationFeedbackState
 }) {
   const uiText = useUiText()
   const { proposal, approval_audit: audit } = turn
@@ -140,7 +140,7 @@ export function AssistantProposalResult({ turn, undone, document, cardTitles, co
       storageKey={'jellyfish:assistant-conflict-review:' + document.id + ':' + turn.request_id}
       conflicts={pendingConflicts} cardOrder={[...cardOrder].filter(id => conflictCardIds.has(id))}
       onBatchReady={onConflictBatchReady}
-      onAsk={onAsk} askDisabled={askDisabled}
+      onFeedback={onFeedback} feedbackState={feedbackState}
       onReviewScopeChange={onConflictReviewScopeChange} retryBlockedReason={retryBlockedReason} />}
   </>
 }

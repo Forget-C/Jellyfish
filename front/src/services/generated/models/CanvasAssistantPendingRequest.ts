@@ -23,6 +23,7 @@ export type CanvasAssistantPendingRequest = {
     repairs?: (string | null);
     conflict_retry?: (CanvasAssistantConflictRetry | null);
     confirmation_question?: (CanvasAssistantConfirmationQuestion | null);
+    confirmation_feedback?: (CanvasAssistantConfirmationQuestion | null);
     canvas_references?: Array<CanvasAssistantCardReference>;
     attachment_file_ids?: Array<string>;
 };
