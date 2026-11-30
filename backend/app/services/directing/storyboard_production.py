@@ -40,7 +40,7 @@ def explicit_cut_points(excerpt: str) -> dict[int, int]:
                     digit = digits[character]
             seconds += digit
         end = _SENTENCE_END.search(excerpt, cue.end())
-        offset = end.end() if end else len(excerpt)
+        offset = len(excerpt[:end.end()].rstrip()) if end else len(excerpt)
         if 0 < seconds <= 600 and excerpt[offset:].strip():
             points[offset] = seconds
     return points
@@ -159,7 +159,8 @@ class StoryboardProductionPlanner:
                 f'{guidance}\n在给定可执行选项内组织制作分段。每段选定 mode、resolution、ratio、seconds。'
                 '保留总时长和原文全覆盖；有固定出现项则逐项保留 id 和摘录，没有时按确有证据的自然动作接点分段。'
                 '每对相邻片段写出前段 end_state、后段同一 start_state 及有原文依据的 cut_reason。'
-                'explicit_cut_points 给出原文中的切分字符位置与绝对秒数，按实际秒数保留这些接点。'
+                'explicit_cut_points 给出原文中的切分字符位置与绝对秒数，使用这些接点时保持实际秒数。'
+                '其他有依据的自然接点与已知接点的文本顺序和时序须一致。'
                 'continuation_options 仅可用于后一段，first_frame 表示前段成果的首帧承接计划。'
                 '原表达无法保留时不要编造动作、参考或参数。只返回 JSON。', '生产分段响应未通过结构校验')
         except DirectingOutputError as error:
@@ -191,7 +192,6 @@ class StoryboardProductionPlanner:
         if any(segment.seconds is None for segment in segments) or sum(s.seconds for s in segments) != item['estimated_seconds']:
             return '分段未保留镜头预计总时长。'
         cursor, previous, elapsed = 0, None, 0
-        cut_points = item['explicit_cut_points']
         for index, segment in enumerate(segments):
             before = len(item['excerpt'][:cursor].rstrip())
             start = item['excerpt'].find(segment.excerpt, cursor)
@@ -199,7 +199,7 @@ class StoryboardProductionPlanner:
                 cursor = -1
                 break
             cursor = start + len(segment.excerpt)
-            if index and (reason := StoryboardProductionPlanner._invalid_boundary(segment, previous, cut_points, before, elapsed)):
+            if index and (reason := StoryboardProductionPlanner._invalid_boundary(segment, previous, item, before, start, elapsed)):
                 return reason
             options = units[index]['options'] if item['fixed_occurrences'] else [
                 *units[0]['options'], *(item['continuation_options'] if index else [])]
@@ -211,11 +211,15 @@ class StoryboardProductionPlanner:
         return '分段没有按原序覆盖整段动作。' if cursor < 0 or item['excerpt'][cursor:].strip() else None
 
     @staticmethod
-    def _invalid_boundary(segment, previous, cut_points, offset, elapsed):
-        """Check both continuity state and the source's explicit timing."""
-        if cut_points and cut_points.get(offset) != elapsed:
-            expected = '、'.join(f'{second} 秒' for second in dict.fromkeys(cut_points.values()))
-            return f'保留原文动作的自然接点在第 {expected}，当前方案在第 {elapsed} 秒衔接。'
+    def _invalid_boundary(segment, previous, item, offset, next_start, elapsed):
+        """Keep timed anchors exact, and admit other natural boundaries in their order."""
+        points = item['explicit_cut_points']
+        if any((offset == point and elapsed != seconds) or (offset < point and elapsed >= seconds)
+               or (offset > point and elapsed <= seconds) for point, seconds in points.items()):
+            expected = '、'.join(f'{second} 秒' for second in dict.fromkeys(points.values()))
+            return f'原文标注的自然接点为第 {expected}，当前方案的第 {elapsed} 秒与接点不符。'
+        if points and offset not in points and not _SENTENCE_END.search(item['excerpt'][offset - 1:next_start]):
+            return f'第 {elapsed} 秒的切分位于同一动作或语句内部，需要明确的原文接点。'
         if not segment.cut_reason or segment.start_state is None or segment.start_state != previous.end_state:
             return '自然接点缺少一致的起止状态或由原文支持的切分理由。'
         return None

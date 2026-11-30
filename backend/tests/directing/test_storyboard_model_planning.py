@@ -22,21 +22,24 @@ def data(response):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('scenario', ['split', 'mode_error', 'retained', 'retained_retry', 'changed_design', 'rejected_change', 'accepted_change', 'protected_facts', 'change_model', 'stale_replan', 'timed_mismatch', 'frame_pair'])
+@pytest.mark.parametrize('scenario', ['split', 'mode_error', 'retained', 'retained_retry', 'changed_design', 'rejected_change', 'accepted_change', 'protected_facts', 'change_model', 'stale_replan', 'timed_mismatch', 'timed_fake_cut', 'timed_extra_boundary', 'frame_pair'])
 async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monkeypatch, scenario):
     """A global ten-second allowance cannot stand in for the intended video mode."""
     def disabled(*_args, **_kwargs):
         pytest.fail('The old storyboard extraction Agent is disabled')
 
     first, second = '兄弟走到桌边站定。', '两人面对面交谈。'
-    if scenario == 'timed_mismatch':
+    third = ''
+    if scenario in ('timed_mismatch', 'timed_fake_cut'):
         first, second = '从零到第四秒，兄弟走到桌边站定。', '随后两人连续交谈六秒。'
     elif scenario == 'split':
         first, second = '从零到第5秒，兄弟走到桌边站定。', '随后两人连续交谈五秒。'
-    source_text = first + second
+    elif scenario == 'timed_extra_boundary':
+        first, second, third = '从零到第四秒，他走到门边并停下。', '他往门内看了一会儿，随后转过身。', '最后合上门，回到座位。'
+    source_text = first + second + third
     calls = []
-    change_decision = scenario in ('rejected_change', 'accepted_change', 'protected_facts', 'change_model', 'stale_replan', 'timed_mismatch')
-    declined = scenario in ('rejected_change', 'timed_mismatch')
+    change_decision = scenario in ('rejected_change', 'accepted_change', 'protected_facts', 'change_model', 'stale_replan', 'timed_mismatch', 'timed_fake_cut')
+    declined = scenario in ('rejected_change', 'timed_mismatch', 'timed_fake_cut')
     mode_error = scenario == 'mode_error' or change_decision
     design_only = scenario in ('retained', 'retained_retry', 'changed_design')
     state = {'position': '桌边', 'facing': '彼此', 'held_objects': '无', 'motion': '停在原处', 'sound': '保留店内底噪'}
@@ -76,11 +79,21 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
             if scenario == 'retained_retry' and sum('organization_inputs' in row for row in calls) == 1:
                 return httpx.Response(400, json={'error': {'message': '生产规划暂不可用'}})
             result = {'shots': [{'id': 'conversation', 'segments': [
-                {'id': 'arrival', 'excerpt': first, 'seconds': (4 if change_decision else 6) if mode_error and scenario != 'timed_mismatch' else 5, 'ratio': '16:9',
+                {'id': 'arrival', 'excerpt': first, 'seconds': (4 if change_decision else 6) if mode_error and scenario not in ('timed_mismatch', 'timed_fake_cut') else 5, 'ratio': '16:9',
                  'resolution': '720p', 'mode': 'text_to_video', 'end_state': state},
-                {'id': 'dialogue', 'excerpt': second, 'seconds': (6 if change_decision else 4) if mode_error and scenario != 'timed_mismatch' else 5, 'ratio': '16:9',
+                {'id': 'dialogue', 'excerpt': second, 'seconds': (6 if change_decision else 4) if mode_error and scenario not in ('timed_mismatch', 'timed_fake_cut') else 5, 'ratio': '16:9',
                  'resolution': '720p', 'mode': 'first_frame', 'start_state': state, 'cut_reason': '站定后开始交谈'},
             ]}]}
+            if scenario == 'timed_fake_cut':
+                result['shots'][0]['segments'][0]['excerpt'] += '随后两人'
+                result['shots'][0]['segments'][1]['excerpt'] = second.removeprefix('随后两人')
+            if third:
+                segments = result['shots'][0]['segments']
+                segments[0]['seconds'] = segments[1]['seconds'] = 4
+                segments[1].update(end_state=state, cut_reason='停在门边后向门内看')
+                segments.append({'id': 'finish', 'excerpt': third, 'seconds': 4, 'ratio': '16:9',
+                                 'resolution': '720p', 'mode': 'first_frame', 'start_state': state,
+                                 'cut_reason': '转身结束后开始关门'})
         elif 'approved_change' in inputs:
             assert inputs['approved_change']['excerpts'] == [first, second]
             result = {'designs': inputs['prior_draft']['designs'], 'shots': [
@@ -97,7 +110,7 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
         else:
             assert inputs['script_text'] == source_text
             result = {'designs': shared_designs if change_decision else [],
-                      'shots': [{'id': 'conversation', 'excerpt': source_text, 'estimated_seconds': 5 if scenario == 'frame_pair' else 10,
+                      'shots': [{'id': 'conversation', 'excerpt': source_text, 'estimated_seconds': 5 if scenario == 'frame_pair' else 12 if third else 10,
                              **({'planned_frame_mode': 'first_last_frames'} if scenario == 'frame_pair' else {}),
                              **({'visible_result': {'state': 'fact', 'text': first, 'excerpt': first}} if change_decision else {})}]}
         content = json.dumps(result, ensure_ascii=False)
@@ -123,7 +136,7 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
                               capability_profile={'video_modes': {mode: {
                                   'ratios': ['16:9'],
                                   'supported': scenario != 'frame_pair' or mode == 'first_last_frames',
-                                  'duration_by_resolution': {'720p': [5]},
+                                  'duration_by_resolution': {'720p': [4] if third else [5]},
                               } for mode in ('text_to_video', 'first_frame', 'first_last_frames')}}),
                         Model(id='planning-alt', name='viduq2-alternate', category='video', provider_id='planning-video',
                               capability_profile={'video_modes': {'text_to_video': {
@@ -167,7 +180,11 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
                 assert waiting['stage'] == 'awaiting_storyboard_answer', waiting
                 assert waiting['candidate']['document']['storyboard']['shots'][0]['estimated_seconds'] == 10
                 question = data(await client.get(chat + '/snapshot'))['history']['pending_question']
-                assert '4 秒' in question['question'] and '5 秒' in question['question']
+                assert '5 秒' in question['question']
+                if scenario == 'timed_fake_cut':
+                    assert '语句内部' in question['question']
+                else:
+                    assert '4 秒' in question['question']
                 assert '镜头 1' in question['impact']
                 assert not data(await client.get(canvas_path))['document'].get('storyboard')
                 answer = {'question_id': question['id'], 'draft_revision': question['draft_revision'], 'action': 'reject' if declined else 'agree'}
@@ -288,11 +305,18 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
             assert (frames['first']['file_id'], frames['last']['file_id']) == ('opening-frame', 'ending-frame')
             return
         assert any('organization_inputs' in request for request in calls), task
+        if third:
+            assert task['review_state'] == 'passed', task
+            [shot] = canvas['document']['storyboard']['shots']
+            assert shot['estimated_seconds'] == 12
+            assert [segment['seconds'] for segment in shot['segments']] == [4, 4, 4]
+            return
         if mode_error:
             assert task['production_conflicts'][0]['shot_id'] == 'conversation'
             assert task['production_conflicts'][0]['model_id'] == 'planning-vidu'
             assert task['candidate']['document']['storyboard']['shots'][0]['estimated_seconds'] == 10
-            assert ('4 秒' if change_decision else '6 秒') in task['production_conflicts'][0]['requirements']
+            asserted = '语句内部' if scenario == 'timed_fake_cut' else '4 秒' if change_decision else '6 秒'
+            assert asserted in task['production_conflicts'][0]['requirements']
             blocked = await client.post(tasks + '/' + accepted['task_id'] + '/apply', json={
                 'expected_revision': canvas['revision'], 'overwrite_card_ids': [],
             })
