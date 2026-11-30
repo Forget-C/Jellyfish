@@ -982,7 +982,7 @@ try {
       }
       const enterReview = review(initial).getByRole('button', {name: '分卡依次批准'})
       await enterReview.press('Enter')
-      assert.equal(await review(initial).locator('strong:focus').count(), 1)
+      assert.equal(await review(initial).locator('h4:focus').count(), 1)
       await review(initial).getByRole('button', {name: '返回总览'}).press('Enter')
       assert.ok(await enterReview.evaluate(element => element === document.activeElement))
       await enterReview.press('Enter')
