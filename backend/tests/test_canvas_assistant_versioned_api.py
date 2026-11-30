@@ -17,6 +17,7 @@ from tests.test_generation_canvas_api import canvas_client, canvas_file_store  #
     (False, True, False, False), (True, False, False, False),
     (False, True, True, False), (True, False, True, False),
     (False, False, False, True), (True, False, False, True),
+    (False, False, False, "mixed"), (True, False, False, "mixed-failed-revision"),
 ])
 async def test_assistant_partial_approval_uses_original_version_and_actual_receipt(
     canvas_client, monkeypatch, scene, native, delayed, batch,
@@ -31,6 +32,13 @@ async def test_assistant_partial_approval_uses_original_version_and_actual_recei
         {'title': '第二镜', 'changes': [{'kind': 'add_card', 'reference': 'two',
             'card': {'kind': 'add_text_card', 'text': '第二镜桥面'}}]},
     ]
+    if batch in ('mixed', 'mixed-failed-revision'):
+        groups.extend([
+            {'title': '第三镜', 'changes': [{'kind': 'add_card', 'reference': 'three',
+                'card': {'kind': 'add_text_card', 'text': '第三镜远景'}}]},
+            {'title': '第四镜', 'changes': [{'kind': 'add_card', 'reference': 'four',
+                'card': {'kind': 'add_text_card', 'text': '第四镜等待'}}]},
+        ])
     created = (await seed_scene_canvas(canvas_client, '/canvases/p', json={'name': '镜头'}) if scene
                else await canvas_client.post('/canvases', json={'name': '镜头'}))
     canvas = created.json()['data']
@@ -62,9 +70,11 @@ async def test_assistant_partial_approval_uses_original_version_and_actual_recei
                                           'card': {'kind': 'add_text_card', 'text': '同组参考'}})
             reply = {'role': 'assistant', 'content': json.dumps({'reply': '请核对构图。', 'groups': [change]},
                                                                ensure_ascii=False)}
+        elif '改成侧面' in latest and batch == 'mixed-failed-revision':
+            reply = {'role': 'assistant', 'content': '需要再核对侧面构图。'}
         elif '改成侧面' in latest:
-            change = {'title': '侧面构图', 'changes': [{'kind': 'add_card', 'reference': 'two',
-                'card': {'kind': 'add_text_card', 'text': '第二镜侧面'}}]}
+            change = {'title': '侧面构图', 'changes': [{'kind': 'add_card', 'reference': 'three' if batch in ('mixed', 'mixed-failed-revision') else 'two',
+                'card': {'kind': 'add_text_card', 'text': '第三镜侧面' if batch in ('mixed', 'mixed-failed-revision') else '第二镜侧面'}}]}
             if native:
                 called = {item.get('tool_call_id') for item in command['messages'] if item['role'] == 'tool'}
                 if 'revision-preview' in called:
@@ -104,11 +114,46 @@ async def test_assistant_partial_approval_uses_original_version_and_actual_recei
     })
     assert conversation.receipt.status_code == 202, conversation.receipt.text
     turn = conversation.detail
-    [first, second] = turn['proposal']['groups']
+    first, second, *other = turn['proposal']['groups']
     assert first['state'] == second['state'] == 'pending'
     assert (await canvas_client.get(path, params=params)).json()['data']['revision'] == canvas['revision']
     choice = {'action': 'approve', 'expected_revision': canvas['revision'], 'group_ids': [first['id']], 'decision_id': 'click'}
     decision_path = path + '/assistant/proposals/two-shots'
+    if batch in ('mixed', 'mixed-failed-revision'):
+        third, fourth = other
+        choice = {**choice, 'group_ids': [first['id'], second['id'], third['id']],
+            'confirmation_text': '第一镜：批准\n第二镜：拒绝\n第三镜：改成侧面',
+            'confirmation_choices': [
+                {'group_id': first['id'], 'action': 'approve'},
+                {'group_id': second['id'], 'action': 'reject'},
+                {'group_id': third['id'], 'action': 'revise', 'card_id': third['edits'][0]['card_id'],
+                 'feedback': '改成侧面'},
+            ]}
+        for _ in range(2):
+            response = await canvas_client.post(decision_path, params=params, json=choice)
+            assert response.is_success, response.text
+        saved = (await canvas_client.get(path, params=params)).json()['data']
+        assert [card['text'] for card in saved['document']['cards']] == ['第一镜晨光']
+        exchanges = (await read_canvas_chat_snapshot(canvas_client, path, params=params)).json()['data']['history']['turns']
+        [message] = [item for item in exchanges if item.get('confirmation_submission')]
+        assert message['text'] == choice['confirmation_text']
+        source = next(item for item in exchanges if item['request_id'] == 'two-shots')
+        expected = 'pending' if batch == 'mixed-failed-revision' else 'superseded'
+        assert [item['state'] for item in source['proposal']['groups']] == ['applied', 'rejected', expected, 'pending']
+        [revision] = [item for item in exchanges if item.get('revises') == 'two-shots']
+        if batch == 'mixed-failed-revision':
+            assert revision['proposal'] is None
+            assert [(issue['group_id'], issue['title']) for issue in message['confirmation_issues']] == [(third['id'], '第三镜')]
+        else:
+            assert not message.get('confirmation_issues')
+            assert revision['proposal']['groups'][0]['edits'][0]['target']['card']['text'] == '第三镜侧面'
+            assert len(revision['proposal']['groups']) == 1
+        later = await canvas_client.post(decision_path, params=params, json={
+            'action': 'approve', 'decision_id': 'unrelated', 'expected_revision': saved['revision'],
+            'group_ids': [fourth['id']],
+        })
+        assert later.is_success, later.text
+        return
     if batch:
         choice = {**choice, 'group_ids': [first['id'], second['id']],
                   'confirmation_text': '第一镜：批准\n第二镜：批准'}

@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { CanvasAssistantConfirmationChoice } from './CanvasAssistantConfirmationChoice';
 /**
  * Decide on a stored proposal at the editor's current saved revision.
  */
@@ -14,4 +15,5 @@ export type CanvasAssistantProposalDecision = {
     approve_layout?: boolean;
     review_card_id?: (string | null);
     confirmation_text?: (string | null);
+    confirmation_choices?: (Array<CanvasAssistantConfirmationChoice> | null);
 };

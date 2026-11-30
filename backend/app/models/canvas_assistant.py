@@ -69,6 +69,11 @@ class CanvasAssistantTurn(Base):
     layout: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     @property
+    def confirmation_issues(self):
+        """Project group-specific failures on an accepted user submission."""
+        return (self.proposal_receipt or {}).get('_confirmation_issues', [])
+
+    @property
     def confirmation_submission(self):
         """Identify a user turn recording an explicit confirmation batch."""
         return bool((self.proposal_receipt or {}).get('_confirmation_submission'))
@@ -77,6 +82,11 @@ class CanvasAssistantTurn(Base):
     def preview(self):
         """Project only the public display of the server-held preview."""
         return (self.proposal_receipt or {}).get('_preview')
+
+    @property
+    def revises_group_id(self):
+        """Retain the exact group scope of a selective revision."""
+        return (self.proposal_receipt or {}).get('_revises_group_id')
 
     @property
     def revises_card_id(self):

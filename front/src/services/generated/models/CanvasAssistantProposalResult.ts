@@ -17,6 +17,7 @@ export type CanvasAssistantProposalResult = {
     canvas?: (CanvasRead | null);
     conflicts?: Array<CanvasAssistantEditConflict>;
     generation?: (CanvasAssistantGenerationRead | null);
+    confirmation_applied_groups?: (Array<string> | null);
     automatic_review?: (CanvasAssistantIndependentReview | null);
     graph_resumed?: boolean;
 };

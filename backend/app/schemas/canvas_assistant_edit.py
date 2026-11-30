@@ -86,6 +86,24 @@ class CanvasAssistantProposal(CanvasAssistantChange):
     groups: list[CanvasAssistantEditGroup] | None = None
 
 
+class CanvasAssistantConfirmationChoice(BaseModel):
+    """One explicitly selected action for an independent approval group."""
+
+    model_config = ConfigDict(extra='forbid')
+    group_id: str = Field(min_length=1, max_length=64)
+    action: Literal['approve', 'reject', 'revise']
+    card_id: str | None = Field(None, min_length=1, max_length=200)
+    feedback: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=16000)] | None = None
+
+
+class CanvasAssistantConfirmationIssue(BaseModel):
+    """An independent group the confirmation batch could not handle."""
+
+    group_id: str
+    title: str
+    reason: str
+
+
 class CanvasAssistantProposalDecision(BaseModel):
     """Decide on a stored proposal at the editor's current saved revision."""
 
@@ -98,6 +116,7 @@ class CanvasAssistantProposalDecision(BaseModel):
     approve_layout: bool = False
     review_card_id: str | None = Field(None, min_length=1, max_length=200)
     confirmation_text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=16000)] | None = None
+    confirmation_choices: list[CanvasAssistantConfirmationChoice] | None = Field(None, min_length=1, max_length=8, exclude_if=lambda value: value is None)
 
 
 class CanvasAssistantEditConflict(BaseModel):
@@ -119,6 +138,7 @@ class CanvasAssistantProposalResult(BaseModel):
     canvas: CanvasRead | None = None
     conflicts: list[CanvasAssistantEditConflict] = Field(default_factory=list)
     generation: CanvasAssistantGenerationRead | None = None
+    confirmation_applied_groups: list[str] | None = Field(default=None, exclude_if=lambda value: value is None)
     automatic_review: CanvasAssistantIndependentReview | None = None
     graph_resumed: bool = False
     replayed: bool = Field(default=False, exclude=True)

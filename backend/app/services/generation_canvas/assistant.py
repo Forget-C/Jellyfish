@@ -350,6 +350,7 @@ class CanvasAssistant:
             proposal_receipt={
                 **({'_preview': question['preview']} if question.get('preview') else {}),
                 **({'_revises_card_id': command['revises_card_id']} if command.get('revises_card_id') else {}),
+                **({'_revises_group_id': command['revises_group_id']} if command.get('revises_group_id') else {}),
             } or None,
             proposal_issues=question.get('proposal_issues'),
         )
@@ -631,8 +632,8 @@ class CanvasAssistant:
         card_references = [item.model_dump() for item in command.canvas_references]
         if previous is not None:
             attached_ids = [attachment['file_id'] for attachment in (previous.attachments or [])]
-            same_revision = ((previous.revises, previous.revises_field, previous.revises_card_id)
-                             == (command.revises, field_reference, command.revises_card_id))
+            same_revision = ((previous.revises, previous.revises_field, previous.revises_card_id, previous.revises_group_id)
+                             == (command.revises, field_reference, command.revises_card_id, command.revises_group_id))
             if (previous.text != command.text or previous.submitted_preview_id
                     or without_observed_cards(previous.context) != context
                     or not same_revision or previous.repairs != command.repairs or attached_ids != command.attachment_file_ids
@@ -642,11 +643,11 @@ class CanvasAssistant:
                 raise HTTPException(409, 'Request already used for a different assistant message')
             return await self._exchange(previous, session.approval_mode)
 
-        revised_proposal = await self._revised_proposal(canvas_id, command.revises, edit_draft)
+        revised_proposal = await self._revised_proposal(canvas_id, command.revises, edit_draft, group_id=command.revises_group_id)
         conflict = command.conflict_retry
         if conflict:
             _, conflict_group = await conflict_retry_basis(self.db, canvas_id, conflict)
-        if conflict or (revised_proposal is not None and revised_proposal.conflict_retry):
+        if conflict or command.revises_group_id or (revised_proposal is not None and revised_proposal.conflict_retry):
             layout_draft = None
         repair_note = ''
         if command.repairs:
@@ -707,7 +708,7 @@ class CanvasAssistant:
                 'card_id': conflict.card_id, 'group': conflict_group.model_dump(mode='json'),
             }))
         if revised_proposal:
-            revision = _revision_scope(revised_proposal)
+            revision = _revision_scope(revised_proposal, command.revises_group_id)
             if command.revises_card_id:
                 _, groups = pending_card_revision(revision, command.revises_card_id)
                 revision = {
@@ -891,12 +892,14 @@ class CanvasAssistant:
                 revised_proposal = None
                 if proposal and command.revises:
                     try:
-                        revised_proposal = await self._revised_proposal(canvas_id, command.revises, edit_draft, lock=True)
+                        revised_proposal = await self._revised_proposal(
+                            canvas_id, command.revises, edit_draft, lock=True, group_id=command.revises_group_id,
+                        )
                     except HTTPException:
                         if not on_accepted:
                             await self.db.commit()
                         raise
-                    revision = _revision_scope(revised_proposal)
+                    revision = _revision_scope(revised_proposal, command.revises_group_id)
                     if command.revises_card_id:
                         try:
                             proposal = replace_proposed_card(revision, command.revises_card_id, proposal)
@@ -930,12 +933,18 @@ class CanvasAssistant:
                     if proposal is not None:
                         original = revised_proposal.proposal
                         revisable_ids = {group['id'] for group in revision.get('groups') or ()}
-                        superseded = {**original, 'state': 'superseded', 'groups': [
+                        original_groups = [
                             {**group, 'state': 'superseded'} if group['id'] in revisable_ids else group
                             for group in original.get('groups') or ()
-                        ]}
-                        revised_proposal.proposal = superseded
-                        await update_generation_for_decision(self.db, canvas_id, command.revises, 'superseded')
+                        ]
+                        still_pending = command.revises_group_id and any(group['state'] == 'pending' for group in original_groups)
+                        if command.revises_group_id:
+                            await withdraw_canvas_edit(self.db, revised_proposal, groups=revisable_ids,
+                                                       decision_key='revision:' + command.request_id)
+                        revised_proposal.proposal = {**original, 'state': 'pending' if still_pending else 'superseded',
+                                                     'groups': original_groups}
+                        if not still_pending:
+                            await update_generation_for_decision(self.db, canvas_id, command.revises, 'superseded')
                         publish_events(self.db, session, await self._exchange(revised_proposal), 'proposal.superseded')
                 session.sequence += 1
                 await retain_assistant_media(self.db, self.store.project_id, canvas_id, sources)
@@ -948,6 +957,8 @@ class CanvasAssistant:
                     proposal_receipt['_conflict_retry'] = conflict_reference
                 if command.revises_card_id:
                     proposal_receipt['_revises_card_id'] = command.revises_card_id
+                if command.revises_group_id:
+                    proposal_receipt['_revises_group_id'] = command.revises_group_id
                 turn = CanvasAssistantTurn(
                     canvas_id=canvas_id, sequence=session.sequence, request_id=command.request_id,
                     model_id=model_id, text=command.text, reply=reply, context=context, attachments=attachments,
@@ -967,7 +978,7 @@ class CanvasAssistant:
                     allowed = can_submit_canvas_edit(command.text) or bool(command.revises or command.repairs)
                     if allowed and not planning_request(command.text):
                         await issue_canvas_edit_approval(self.db, self.store.project_id, turn, model_adapter.latest_preview,
-                                                         revises=revised_proposal if command.revises else None)
+                                                         revises=revised_proposal if command.revises and not command.revises_group_id else None)
                     else:
                         public = retain_preview(self.db, model_adapter.latest_preview, edit_draft.visible_document,
                                                 source_id=turn.request_id, model_id=model_id, draft=False)
@@ -978,7 +989,7 @@ class CanvasAssistant:
                         await issue_canvas_layout_approval(self.db, turn)
                     else:
                         turn.layout = None
-                if allow_generation and context and not (card_references or conflict_reference):
+                if allow_generation and context and not (card_references or conflict_reference or command.revises_group_id):
                     canvas = await self.store.get(canvas_id)
                     authorization = generation_authorization(turn, CanvasDocument.model_validate(canvas.document), canvas.revision)
                     if authorization is not None:
@@ -1088,7 +1099,10 @@ class CanvasAssistant:
             text=command.text, model_id=pending['model_id'], reply=pending['failure_reply'],
             context=pending.get('context'), revises=command.revises, repairs=command.repairs,
             revises_field=command.revises_field.model_dump() if command.revises_field else None,
-            proposal_receipt={'_revises_card_id': command.revises_card_id} if command.revises_card_id else None,
+            proposal_receipt={
+                **({'_revises_card_id': command.revises_card_id} if command.revises_card_id else {}),
+                **({'_revises_group_id': command.revises_group_id} if command.revises_group_id else {}),
+            } or None,
             canvas_references=[item.model_dump(mode='json') for item in command.canvas_references] or None,
             attachments=[{'file_id': file_id, 'observation': 'unavailable'} for file_id in command.attachment_file_ids],
             question_answers=pending.get('answers'), instructions=pending.get('instructions'),
@@ -1183,18 +1197,18 @@ class CanvasAssistant:
             instructions=pending.get('instructions'),
         )
 
-    async def _revised_proposal(self, canvas_id, source_id, edit_draft, *, lock=False):
+    async def _revised_proposal(self, canvas_id, source_id, edit_draft, *, lock=False, group_id=None):
         if source_id is None:
             return None
         turn = await self.db.get(CanvasAssistantTurn, (canvas_id, source_id), with_for_update=lock, populate_existing=lock)
-        proposal = _revision_scope(turn) if turn and turn.proposal and not turn.stopped else None
+        proposal = _revision_scope(turn, group_id) if turn and turn.proposal and not turn.stopped else None
         groups = proposal.get('groups') if proposal else None
         pending_cards = ({edit['card_id'] for group in groups if group['state'] == 'pending' for edit in group['edits']}
                          if groups is not None else {proposal['card_id']} if proposal else set())
         pending_creation = any(edit['target']['kind'] == 'add_canvas_card' for group in (groups or ())
                                if group['state'] == 'pending' for edit in group['edits'])
         if not (proposal and proposal['state'] == 'pending' and edit_draft
-                and (pending_creation or pending_cards.intersection(edit_draft.cards))):
+                and (not group_id or groups) and (pending_creation or pending_cards.intersection(edit_draft.cards))):
             raise HTTPException(409, 'The assistant proposal can no longer be revised')
         return turn
 
@@ -1608,14 +1622,15 @@ class CanvasAssistant:
         return state
 
 
-def _revision_scope(turn):
+def _revision_scope(turn, group_id=None):
     """Exclude signed and completed groups even before their execution receipt arrives."""
     proposal = turn.proposal
     if proposal.get('groups') is None:
         return proposal
     signed = {group_id for entry in turn.approval_audit or () if entry['outcome'] == 'approved'
               for group_id in entry.get('group_ids') or ()}
-    groups = [group for group in proposal['groups'] if group['state'] == 'pending' and group['id'] not in signed]
+    groups = [group for group in proposal['groups'] if group['state'] == 'pending' and group['id'] not in signed
+              and (group_id is None or group['id'] == group_id)]
     first = groups[0]['edits'][0] if groups else {}
     return {**proposal, **first, 'groups': groups}
 

@@ -13,7 +13,7 @@ import { bindChatSession, chatClient } from '../../../services/chatSession'
 import { useChatTurnLifecycle } from '../../../services/chatTurnLifecycle'
 import { canvasAssistantLifecycle } from './canvasAssistantLifecycle'
 import { ApiError, LlmService, StudioGenerationCanvasesService as Canvases } from '../../../services/generated'
-import type { CanvasDocument, CanvasAssistantDraftContext, CanvasAssistantExchange, CanvasAssistantFieldRevision, CanvasAssistantGroupReference, CanvasAssistantLayout, CanvasAssistantMessage, FileRead, ModelRead } from '../../../services/generated'
+import type { CanvasDocument, CanvasAssistantConfirmationChoice, CanvasAssistantDraftContext, CanvasAssistantExchange, CanvasAssistantFieldRevision, CanvasAssistantGroupReference, CanvasAssistantLayout, CanvasAssistantMessage, FileRead, ModelRead } from '../../../services/generated'
 import { AssistantEditGroups, AssistantProposal, groupIsPending, type ApprovalBatchSelection, type CardReviewScope } from './AssistantProposal'
 import { AssistantMarkdownTable } from './AssistantMarkdownTable'
 import { AssistantProposalResult } from './AssistantProposalResult'
@@ -75,7 +75,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
   saveForAssistant: () => Promise<number | undefined>
   draftPromoting?: boolean
   selectedCards: string[]
-  approve: (sourceId: string, groupIds?: string[], automatic?: boolean, approveLayout?: boolean, reviewCard?: string, confirmationText?: string) => Promise<boolean>
+  approve: (sourceId: string, groupIds?: string[], automatic?: boolean, approveLayout?: boolean, reviewCard?: string, confirmationText?: string, confirmationChoices?: CanvasAssistantConfirmationChoice[]) => Promise<boolean>
   approvalDisabled: boolean
   applyLayout: (sourceId: string, proposal: CanvasAssistantLayout, claim: () => Promise<void>) => Promise<AssistantLayoutOutcome>
   openRun: (runId: string) => void
@@ -368,11 +368,19 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
   }
 
   const approveProposal = async (sourceId: string, groups?: string[], includeLayout?: boolean,
-    reviewCard?: string, confirmationText?: string) => {
-    const accepted = await approve(sourceId, groups, false, includeLayout, reviewCard, confirmationText)
+    reviewCard?: string, confirmationText?: string, confirmationChoices?: CanvasAssistantConfirmationChoice[]) => {
+    const accepted = await approve(sourceId, groups, false, includeLayout, reviewCard, confirmationText, confirmationChoices)
     const refreshed = await refreshDecision(sourceId, accepted)
     if (accepted && !refreshed) setConfirmationHint(uiText('已收到审批结果，正在重新读取对话。'))
     return accepted
+  }
+
+  const decideOrdinaryGroups = (turn: CanvasAssistantExchange, action: 'approve' | 'reject', groupIds: string[]) => {
+    const groups = turn.proposal?.groups?.filter(group => groupIds.includes(group.id)) ?? []
+    const lines = groups.map(group => uiText(action === 'approve' ? '{{name}}：批准' : '{{name}}：拒绝',
+      { name: uiText(group.title) }))
+    return approveProposal(turn.request_id, groupIds, undefined, undefined, lines.join('\n'),
+      groups.map(group => ({ group_id: group.id, action })))
   }
 
   const reviseCardMessage = (turn: CanvasAssistantExchange, cardId: string, text: string): CanvasAssistantMessage => ({
@@ -387,7 +395,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
     setApprovalBatchError(false)
     try {
       const accepted = await approveProposal(approvalBatch.sourceId, approvalBatch.groupIds, undefined, undefined,
-        approvalBatch.lines.join('\n'))
+        approvalBatch.lines.join('\n'), approvalBatch.choices)
       if (accepted) setApprovalBatch(undefined)
       else setApprovalBatchError(true)
     } catch {
@@ -432,6 +440,15 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
       } else if (reviewScope?.disabled) {
         setConfirmationHint(uiText('请先完成当前修订或审批操作。'))
         return
+      } else if (reviewScope?.choose && (intent === 'selected' || intent === 'revise')) {
+        if (reviewScope.choose(intent === 'revise' ? 'revise' : 'approve', intent === 'revise' ? text : undefined)) {
+          setDraft('')
+          setConfirmationHint(undefined)
+          pending.current = undefined
+        } else {
+          setConfirmationHint(uiText('请在当前卡中选择要处理的改动组。'))
+        }
+        return
       } else if (intent === 'revise') {
         if (reviewScope) {
           if (localDraft) {
@@ -463,9 +480,10 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
         setSending(true)
         setConfirmationHint(undefined)
         try {
-          if (!await approveProposal(target.request_id, available ? groups : undefined, undefined, currentReview?.reviewCard)) {
-            throw new Error('approval failed')
-          }
+          const accepted = !localDraft && groups?.length && !currentReview
+            ? await decideOrdinaryGroups(target, 'approve', groups)
+            : await approveProposal(target.request_id, available ? groups : undefined, undefined, currentReview?.reviewCard)
+          if (!accepted) throw new Error('approval failed')
           setDraft('')
           pending.current = undefined
         } catch {
@@ -746,18 +764,19 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
         {!turns && !historyError && <Spin aria-label={uiText("正在读取助手对话")} />}
         {displayedTurns?.map(turn => <article className="canvas-assistant-turn" data-assistant-turn={turn.request_id} key={turn.request_id}>
           <WorkbenchConversation items={[
-            {
-              key: 'user', role: 'user', placement: 'end', variant: 'borderless',
+            ...(!turn.revises_group_id ? [{
+              key: 'user', role: 'user' as const, placement: 'end' as const, variant: 'borderless' as const,
               classNames: { content: 'canvas-assistant-question' },
-              styles: { root: { paddingBlock: 4 }, content: { padding: '8px 12px', background: 'var(--wb-raised)', color: 'var(--wb-text)' } },
+              styles: { root: { paddingBlock: 4 }, content: { padding: '8px 12px', background: 'var(--wb-raised)',
+                color: 'var(--wb-text)', whiteSpace: turn.confirmation_submission ? 'pre-wrap' as const : undefined } },
               footer: <WorkbenchChatCopy text={[turn.text, ...(turn.instructions ?? []).map(item => item.text)].join('\n\n')} />,
-              footerPlacement: 'outer-end',
+              footerPlacement: 'outer-end' as const,
               content: <>{turn.text}{!!turn.instructions?.length && <section aria-label={uiText('本轮补充指令')}>
                 <ul>{turn.instructions.map(instruction => <li key={instruction.request_id}>{instruction.text}</li>)}</ul>
               </section>}{!!turn.attachments?.length && <div className="canvas-assistant-files">
                 {turn.attachments.map(file => <span key={file.file_id}>{file.name ?? uiText("素材不可用")}</span>)}
               </div>}</>,
-            },
+            }] : []),
             ...(!turn.confirmation_submission ? [{
               key: 'assistant', role: 'ai' as const, variant: 'borderless' as const, streaming: turn === liveTurn && !!progress?.streaming && !pendingQuestion,
               footer: turn !== liveTurn || progress?.error_code ? <WorkbenchChatReplyFooter text={turn.reply}
@@ -781,6 +800,10 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
                 streaming={{ hasNextChunk: turn === liveTurn && !!progress?.streaming && !pendingQuestion }} />,
             }] : []),
           ]} />
+            {!!turn.confirmation_issues?.length && <div role="alert"><ul>
+              {turn.confirmation_issues.map(issue => <li key={issue.group_id}>{uiText('{{name}}：{{reason}}',
+                { name: uiText(issue.title), reason: uiText(issue.reason) })}</li>)}
+            </ul></div>}
             {!!turn.attachments?.length && <CanvasAssistantEvidence attachments={turn.attachments} />}
             {visibleProposalIssues(turn).length > 0 && <details open className="canvas-assistant-evidence">
               <summary>{uiText('待修正的画布操作')}</summary>
@@ -870,7 +893,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
           {proposalActions(turn)}
           {turn.proposal?.groups?.length ? <AssistantEditGroups groups={turn.proposal.groups} audit={turn.approval_audit}
             reviewStorageKey={'jellyfish:assistant-card-review:' + canvasId + ':' + turn.request_id}
-            resumeCardReview={!!turn.revises_card_id}
+            resumeCardReview={!!turn.revises_card_id && !turn.revises_group_id}
             onReviewScopeChange={scope => {
               if (scope) cardReviewScopes.current.set(turn.request_id, scope)
               else cardReviewScopes.current.delete(turn.request_id)
@@ -896,6 +919,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
               composer.current?.querySelector('textarea')?.focus()
             }}
             decide={async (action, groupIds, reviewCard) => {
+              if (!localDraft && !reviewCard) return decideOrdinaryGroups(turn, action, groupIds)
               if (action === 'approve') return approveProposal(turn.request_id, groupIds, undefined, reviewCard)
               return await rejectProposal(turn.request_id, groupIds) && await refreshDecision(turn.request_id)
             }} /> : turn.proposal && <AssistantProposal proposal={turn.proposal} undone={assistantUndone.includes(turn.request_id + ':')} current={() => readDraft().draft} editDisabled={approvalDisabled || sending && !activeRequestId}

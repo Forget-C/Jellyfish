@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-from app.schemas.canvas_assistant_edit import CanvasAssistantApprovalAudit, CanvasAssistantProposal, CanvasAssistantProposalIssue
+from app.schemas.canvas_assistant_edit import CanvasAssistantApprovalAudit, CanvasAssistantConfirmationIssue, CanvasAssistantProposal, CanvasAssistantProposalIssue
 from app.schemas.canvas_assistant_generation import CanvasAssistantGenerationRead, CanvasAssistantSkillUse
 from app.schemas.canvas_assistant_media import CanvasAssistantAttachment
 from app.schemas.canvas_assistant_subtasks import CanvasAssistantSubtask
@@ -109,6 +109,7 @@ class CanvasAssistantMessage(BaseModel):
     submit_preview_id: str | None = Field(default=None, pattern=r'^[a-f0-9]{32}$', exclude_if=lambda value: value is None)
     revises: Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=r'^[a-zA-Z0-9_-]+$')] | None = None
     revises_field: CanvasAssistantFieldRevision | None = None
+    revises_group_id: str | None = Field(default=None, min_length=1, max_length=64, exclude_if=lambda value: value is None)
     revises_card_id: str | None = Field(default=None, min_length=1, max_length=64, exclude_if=lambda value: value is None)
     repairs: str | None = Field(default=None, min_length=1, max_length=64, exclude_if=lambda value: value is None)
     conflict_retry: CanvasAssistantConflictRetry | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -124,6 +125,8 @@ class CanvasAssistantMessage(BaseModel):
             raise ValueError('Submitting a preview requires its displayed document and no other edits')
         if (self.revises_field is not None or self.revises_card_id) and not self.revises:
             raise ValueError('A scoped revision must identify a source proposal')
+        if self.revises_group_id and not self.revises_card_id:
+            raise ValueError('A scoped group revision must identify the card to revise')
         if self.revises_field is not None and self.revises_card_id:
             raise ValueError('Choose either a field or a card to revise')
         if self.conflict_retry and (self.context is None or other_edit or self.submit_preview_id):
@@ -249,7 +252,9 @@ class CanvasAssistantExchange(BaseModel):
     sequence: int
     model_id: str
     reply: str
+    revises_group_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     confirmation_submission: bool = Field(default=False, exclude_if=lambda value: not value)
+    confirmation_issues: list[CanvasAssistantConfirmationIssue] = Field(default_factory=list, exclude_if=lambda value: not value)
     proposal: CanvasAssistantProposal | None = None
     preview: CanvasAssistantReadOnlyPreview | None = Field(default=None, exclude_if=lambda value: value is None)
     submitted_preview_id: str | None = Field(default=None, exclude_if=lambda value: value is None)

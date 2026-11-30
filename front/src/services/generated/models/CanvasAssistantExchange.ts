@@ -5,6 +5,7 @@
 import type { CanvasAssistantApprovalAudit } from './CanvasAssistantApprovalAudit';
 import type { CanvasAssistantAttachment } from './CanvasAssistantAttachment';
 import type { CanvasAssistantCardReference } from './CanvasAssistantCardReference';
+import type { CanvasAssistantConfirmationIssue } from './CanvasAssistantConfirmationIssue';
 import type { CanvasAssistantConflictRetry } from './CanvasAssistantConflictRetry';
 import type { CanvasAssistantFieldRevision } from './CanvasAssistantFieldRevision';
 import type { CanvasAssistantGenerationRead } from './CanvasAssistantGenerationRead';
@@ -35,7 +36,9 @@ export type CanvasAssistantExchange = {
     sequence: number;
     model_id: string;
     reply: string;
+    revises_group_id?: (string | null);
     confirmation_submission?: boolean;
+    confirmation_issues?: Array<CanvasAssistantConfirmationIssue>;
     proposal?: (CanvasAssistantProposal | null);
     preview?: (CanvasAssistantReadOnlyPreview | null);
     submitted_preview_id?: (string | null);

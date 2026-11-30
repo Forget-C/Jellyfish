@@ -191,6 +191,8 @@ export type { CanvasAssistantAttachment } from './models/CanvasAssistantAttachme
 export type { CanvasAssistantCardReference } from './models/CanvasAssistantCardReference';
 export type { CanvasAssistantCardsRead } from './models/CanvasAssistantCardsRead';
 export type { CanvasAssistantChange } from './models/CanvasAssistantChange';
+export type { CanvasAssistantConfirmationChoice } from './models/CanvasAssistantConfirmationChoice';
+export type { CanvasAssistantConfirmationIssue } from './models/CanvasAssistantConfirmationIssue';
 export type { CanvasAssistantConflictRetry } from './models/CanvasAssistantConflictRetry';
 export type { CanvasAssistantDraftContext } from './models/CanvasAssistantDraftContext';
 export type { CanvasAssistantEditConflict } from './models/CanvasAssistantEditConflict';

@@ -17,6 +17,7 @@ export type CanvasAssistantMessage = {
     submit_preview_id?: (string | null);
     revises?: (string | null);
     revises_field?: (CanvasAssistantFieldRevision | null);
+    revises_group_id?: (string | null);
     revises_card_id?: (string | null);
     repairs?: (string | null);
     conflict_retry?: (CanvasAssistantConflictRetry | null);
