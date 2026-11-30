@@ -108,32 +108,3 @@ async def test_compile_preserves_scope_and_background_separation(tmp_path, ids, 
     assert f"镜头参与对象：{expected}" in execution
     assert any(row.section_path == "/direction/shots/0/participant_ids" and expected in row.text_excerpt for row in decisions)
     assert data == before
-
-
-@pytest.mark.asyncio
-async def test_api_preserves_scope_and_rejects_unknown_confirmation(tmp_path):
-    """外部读写保留 null 与 []，确认错误不会冻结或破坏草稿。"""
-    from tests.directing.test_api import client_for
-    async with database(tmp_path) as sessions:
-        async with sessions.begin() as db:
-            sequence = await ProductionService(db, "p1").create_sequence(chapter_id="ch1", title="名单契约", position=0)
-            sequence_id = sequence.id
-        async with client_for(sessions) as client:
-            path = f"/api/v1/studio/projects/p1/directing/sequences/{sequence_id}"
-            data = design_sample()
-            data["direction"]["shots"][0]["participant_ids"] = None
-            body = {"sequence_version": 1, "document": {"kind": "design", "content": data}}
-            response = await client.post(path + "/revisions", json=body)
-            assert response.status_code == 200
-            draft = response.json()["data"]["designs"][0]
-            assert draft["content"]["direction"]["shots"][0]["participant_ids"] is None
-            confirm_path = path + "/revisions/" + draft["id"] + "/confirm"
-            rejected = await client.post(confirm_path, json={"expected_version": draft["version"]})
-            assert rejected.status_code == 422 and "参与对象范围待核对" in rejected.text
-            data["direction"]["shots"][0]["participant_ids"] = []
-            saved = await client.post(path + "/revisions", json={**body, "revision_id": draft["id"], "expected_version": draft["version"]})
-            assert saved.status_code == 200
-            draft = saved.json()["data"]["designs"][0]
-            assert (await client.post(confirm_path, json={"expected_version": draft["version"]})).status_code == 200
-            design = (await client.get(path)).json()["data"]["designs"][0]
-            assert design["confirmed_at"] and design["content"]["direction"]["shots"][0]["participant_ids"] == []

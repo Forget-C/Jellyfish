@@ -14,9 +14,11 @@ from app.api.v1.routes.studio.directing import router
 from app.api.v1.routes.studio.files import router as file_router
 from app.api.v1.routes.studio.generation_canvases import router as canvas_router
 from app.api.v1.routes.film.task_status import router as task_router
+from app.core.contracts.directing.workspace import AIRequest, RevisionWrite
 from app.dependencies import get_db
 from app.models.llm import Model, Provider
 from app.models.studio import FileUsage
+from app.services.directing.production import ProductionService
 from app.services.directing.store import DirectingStore
 from app.task_worker import TaskWorker
 from tests.directing.samples import design_sample, plan_sample
@@ -24,8 +26,8 @@ from tests.directing.test_store import database, frozen, setup_story
 
 
 @pytest.mark.asyncio
-async def test_production_take_media_works_without_retired_tables(tmp_path):
-    """现行 Take 从任务产物取得文件，新库没有旧四画布专属表。"""
+async def test_production_take_keeps_overview_and_file_protection(tmp_path):
+    """历史 Take 仍计入现行概览，原素材仍受引用保护。"""
     from tests.directing.test_store import output
 
     async with database(tmp_path) as sessions, client_for(sessions) as client:
@@ -41,20 +43,21 @@ async def test_production_take_media_works_without_retired_tables(tmp_path):
             store, sequence_id, _, _, prompts = await setup_story(db)
             await output(db, prompts[0])
             take = await store.register_take(prompt_revision_id=prompts[0], task_id='task1', output_ordinal=0)
-        path = f'/api/v1/studio/projects/p1/directing/sequences/{sequence_id}/takes/{take.id}/media'
+        path = '/api/v1/studio/projects/p1/directing/chapters/ch1/overview'
         response = await client.get(path)
         assert response.status_code == 200
-        assert response.json()['data']['file_id'] == 'video1'
-        assert response.json()['data']['url'] == '/api/v1/studio/files/video1/download'
+        summary = next(row for row in response.json()['data']['sequences'] if row['id'] == sequence_id)
+        assert summary['take_count'] == 1
+        assert take.file_id == 'video1'
         assert (await client.delete('/api/v1/studio/files/video1')).status_code == 409
 
 
 @pytest.mark.asyncio
-async def test_thumbnail_url_returns_project_scoped_cached_image(tmp_path, monkeypatch):
-    """媒体契约中的预览地址可直接读取，跨项目请求不触发存储或解码。"""
+async def test_take_thumbnail_checks_project_before_accessing_storage(tmp_path, monkeypatch):
+    """固定 Take 的预览依旧核对归属，跨项目请求不触发存储或解码。"""
     from unittest.mock import AsyncMock
     from app.core import storage
-    from tests.directing.test_store import setup_story, output
+    from tests.directing.test_store import output
 
     frame = b'\x89PNG\r\n\x1a\npreview'
     download = AsyncMock(return_value=frame)
@@ -66,17 +69,11 @@ async def test_thumbnail_url_returns_project_scoped_cached_image(tmp_path, monke
             service, sequence_id, _, _, prompts = await setup_story(db)
             await output(db, prompts[0])
             take = await service.register_take(prompt_revision_id=prompts[0], task_id='task1', output_ordinal=0)
-        async with client_for(sessions) as client:
-            base = f'/api/v1/studio/projects/p1/directing/sequences/{sequence_id}/takes/{take.id}'
-            media = await client.get(base + '/media')
-            assert media.status_code == 200
-            url = media.json()['data']['thumbnail_url']
-            assert (await client.get(url.replace('/projects/p1/', '/projects/p2/'))).status_code == 422
+        async with sessions.begin() as db:
+            with pytest.raises(ValueError):
+                await ProductionService(db, 'p2').take_thumbnail(sequence_id, take.id)
             download.assert_not_called()
-            response = await client.get(url)
-            assert response.status_code == 200 and response.content == frame
-            assert response.headers['content-type'] == 'image/png'
-            assert 'private' in response.headers['cache-control']
+            assert await ProductionService(db, 'p1').take_thumbnail(sequence_id, take.id) == frame
 
 
 @asynccontextmanager
@@ -110,7 +107,7 @@ async def client_for(sessions):
 
 @pytest.mark.asyncio
 async def test_production_design_task_keeps_results_sources_and_file_protection(tmp_path, monkeypatch):
-    """现行生产计划通过 Worker 取得导演方案，采用后可读，引用继续保护。"""
+    """已受理的旧导演方案仍交付结果，现行任务历史可读，引用继续保护。"""
     expected = design_sample()
 
     class ControlledModel:
@@ -127,10 +124,10 @@ async def test_production_design_task_keeps_results_sources_and_file_protection(
             db.add(Provider(id='director-provider', provider_key='openai', name='openai', base_url='https://director.test/v1', api_key='test'))
             await db.flush()
             db.add(Model(id='director-text', name='text', category='text', provider_id='director-provider'))
-        base = '/api/v1/studio/projects/p1/directing'
-        response = await client.post(f'{base}/sequences/{sequence_id}/design', json={'model_id': 'director-text'})
-        assert response.status_code == 200, response.text
-        task_id = response.json()['data']['task_id']
+            await db.flush()
+            task = await ProductionService(db, 'p1').submit_ai(
+                kind='directing_design', sequence_id=sequence_id, body=AIRequest(model_id='director-text'))
+            task_id = task.id
 
         worker = TaskWorker(sessions)
         try:
@@ -139,13 +136,11 @@ async def test_production_design_task_keeps_results_sources_and_file_protection(
         finally:
             worker.text_pool.shutdown(wait=True)
 
-        response = await client.get(f'{base}/tasks/{task_id}')
+        response = await client.get(f'/api/v1/film/tasks/{task_id}/result')
         assert response.status_code == 200, response.text
         detail = response.json()['data']
         assert detail['status'] == 'succeeded', detail
-        assert detail['design']['direction']['viewpoint']['text'] == expected['direction']['viewpoint']['text']
-        assert (await client.get(f'/api/v1/studio/projects/p2/directing/tasks/{task_id}')).status_code == 422
-        assert (await client.post(f'{base}/sequences/{sequence_id}/design/apply', json={'task_id': task_id})).status_code == 200
+        assert detail['result']['direction']['viewpoint']['text'] == expected['direction']['viewpoint']['text']
 
         page = (await client.get('/api/v1/film/tasks', params={'project_id': 'p1', 'task_kind': 'directing_design'})).json()['data']
         assert page['items'][0]['source']['id'] == sequence_id
@@ -153,7 +148,6 @@ async def test_production_design_task_keeps_results_sources_and_file_protection(
         assert (await client.delete('/api/v1/studio/files/image1')).status_code == 409
 
         contract = (await client.get('/openapi.json')).json()['components']['schemas']
-        assert {'scene_design', 'scene_instruction', 'instruction_check'}.isdisjoint(contract['DirectingTaskRead']['properties'])
         assert {'version_id', 'unit_id', 'shot_id'}.isdisjoint(contract['TaskSourceRead']['properties'])
 
 
@@ -164,7 +158,7 @@ async def test_retired_scene_versions_are_not_routed(tmp_path):
         async with sessions.begin() as db:
             scene = await DirectingStore(db, "p1").create_sequence(chapter_id="ch1", title="店内", position=0)
         path = f"/api/v1/studio/projects/p1/directing/sequences/{scene.id}"
-        assert (await client.get(path)).status_code == 200
+        assert (await client.get(f'/api/v1/studio/projects/p1/directing/chapters/ch1/sequences/{scene.id}/canvases')).status_code == 200
         assert (await client.get(path + "/versions")).status_code == 404
         assert (await client.post(path + "/versions/version/exports", json={})).status_code == 404
         contract = (await client.get("/openapi.json")).json()
@@ -180,7 +174,6 @@ async def test_retired_scene_delivery_queries_are_not_routed(tmp_path):
         base = "/api/v1/studio/projects/p1/directing"
         chapter = f"{base}/chapters/ch1"
         assert (await client.get(chapter)).status_code == 200
-        assert (await client.get(f"{base}/sequences/{scene.id}")).status_code == 200
         assert (await client.get(chapter + "/assembly")).status_code == 404
         assert (await client.post(chapter + "/transitions", json={})).status_code == 404
         paths = (await client.get("/openapi.json")).json()["paths"]
@@ -192,8 +185,8 @@ async def test_retired_scene_delivery_queries_are_not_routed(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_scene_api_conflicts_do_not_break_refresh_or_freeze(tmp_path):
-    """旧版本、重复顺序和冻结后修改被拒绝，随后刷新仍返回完整有效版本。"""
+async def test_scene_api_conflicts_do_not_break_chapter_refresh(tmp_path):
+    """重复顺序和无效原文范围不影响当前章节场次。"""
     async with database(tmp_path) as sessions, client_for(sessions) as client:
         base = "/api/v1/studio/projects/p1/directing"
         chapter = (await client.get(base + "/chapters/ch1")).json()["data"]
@@ -203,23 +196,8 @@ async def test_scene_api_conflicts_do_not_break_refresh_or_freeze(tmp_path):
         scene = response.json()["data"]
         assert (await client.post(base + "/chapters/ch1/sequences", json=body)).status_code == 409
         assert (await client.post(base + "/chapters/ch1/sequences", json={**body, "position": 1, "span": {"start": 4, "end": 2}})).status_code == 422
-        path = base + "/sequences/" + scene["id"]
-        assert (await client.post(path + "/revisions", json={"sequence_version": 99, "document": {"kind": "design", "content": design_sample()}})).status_code == 409
-        workspace = (await client.get(path)).json()["data"]
-        assert workspace["designs"] == []
-        saved = await client.post(path + "/revisions", json={"sequence_version": 1, "document": {"kind": "design", "content": design_sample()}})
-        assert saved.status_code == 200
-        design = saved.json()["data"]["designs"][0]
-        confirmed = await client.post(path + "/revisions/" + design["id"] + "/confirm", json={"expected_version": design["version"]})
-        assert confirmed.status_code == 200
-        conflict = await client.post(path + "/revisions", json={"sequence_version": 1, "revision_id": design["id"], "expected_version": 1,
-            "document": {"kind": "design", "content": design_sample("handover")}})
-        assert conflict.status_code == 409
-        fresh = (await client.get(path)).json()["data"]
-        assert fresh["designs"][0]["confirmed_by"] == "local-user"
-        assert fresh["designs"][0]["content"] == design["content"]
-        assert (await client.get(path.replace("projects/p1/", "projects/p2/"))).status_code == 422
-        assert len((await client.get(base + "/chapters/ch1")).json()["data"]["sequences"]) == 1
+        assert (await client.get(base.replace("/p1/", "/p2/") + "/chapters/ch1")).status_code == 422
+        assert (await client.get(base + "/chapters/ch1")).json()["data"]["sequences"] == [scene]
 
 
 @pytest.mark.asyncio
@@ -234,13 +212,16 @@ async def test_reference_from_other_project_is_rejected_without_partial_plan(tmp
             plan["units"][0]["references"] = [{"id": "r1", "file_id": "image1", "media_kind": "image", "purpose": "space",
                 "participant_ids": [], "ordinal": 0, "source": {"kind": "human", "reference": "author", "version": "1"}}]
             db.add(FileUsage(file_id="image1", project_id="p2", usage_kind="upload", source_ref="foreign"))
-        async with client_for(sessions) as client:
-            path = f"/api/v1/studio/projects/p1/directing/sequences/{scene.id}"
-            response = await client.post(path + "/revisions", json={"document": {"kind": "plan", "content": plan}})
-            assert response.status_code == 422 and "其他项目" in response.json()["detail"]
-            assert (await client.get(path)).json()["data"]["plans"] == []
+        async with sessions.begin() as db:
+            service = ProductionService(db, "p1")
+            with pytest.raises(ValueError, match="其他项目"):
+                await service.save_workspace_revision(scene.id, RevisionWrite.model_validate(
+                    {"document": {"kind": "plan", "content": plan}}))
+            assert (await service.workspace(scene.id)).plans == []
             plan["units"][0]["references"] = []
-            assert (await client.post(path + "/revisions", json={"document": {"kind": "plan", "content": plan}})).status_code == 200
+            await service.save_workspace_revision(scene.id, RevisionWrite.model_validate(
+                {"document": {"kind": "plan", "content": plan}}))
+            assert len((await service.workspace(scene.id)).plans) == 1
 
 
 @pytest.mark.asyncio
@@ -282,7 +263,6 @@ async def test_scene_transaction_commits_before_response_is_sent(tmp_path):
 @pytest.mark.asyncio
 async def test_reference_capabilities_use_model_and_adapter_rules(tmp_path):
     """返回的是当前接入范围，未知上限保留为空，不允许其他类别或不存在项目。"""
-    from app.models.llm import Provider, Model
     async with database(tmp_path) as sessions:
         async with sessions.begin() as db:
             db.add_all([Provider(id="v", provider_key='vidu', name="Vidu", api_key="test", base_url="https://example.invalid"),
@@ -294,23 +274,20 @@ async def test_reference_capabilities_use_model_and_adapter_rules(tmp_path):
                         Model(id="k1", provider_id="k", name="kling-3.0-turbo", category="video"),
                         Model(id="k2", provider_id="k", name="kling-3.0", category="video"),
                         Model(id="text", provider_id="o", name="text", category="text")])
-        async with client_for(sessions) as client:
-            base = "/api/v1/studio/projects/p1/directing/video-models/"
-            response = await client.get(base + "v1/reference-capabilities")
-            assert response.status_code == 200
-            data = response.json()["data"]
-            assert data["subject_images"] and data["max_images_per_subject"] == 3
-            assert data["max_subjects"] == 7 and not data["combine_subjects_and_frames"]
-            data = (await client.get(base + "o1/reference-capabilities")).json()["data"]
-            assert not data["subject_images"] and data["max_frames"] == 0
-            assert data["frame_roles"] == []
-            assert data["max_subjects"] is None
-            data = (await client.get(base + "k1/reference-capabilities")).json()["data"]
-            assert data["frame_roles"] == []
-            data = (await client.get(base + "k2/reference-capabilities")).json()["data"]
-            assert data["frame_roles"] == ["first_frame", "last_frame"]
-            assert (await client.get(base + "text/reference-capabilities")).status_code == 422
-            assert (await client.get(base.replace("p1", "missing") + "v1/reference-capabilities")).status_code == 422
+        async with sessions() as db:
+            service = ProductionService(db, "p1")
+            vidu = await service.reference_capabilities("v1")
+            assert vidu.subject_images and vidu.max_images_per_subject == 3
+            assert vidu.max_subjects == 7 and not vidu.combine_subjects_and_frames
+            openai = await service.reference_capabilities("o1")
+            assert not openai.subject_images and openai.max_frames == 0
+            assert openai.frame_roles == [] and openai.max_subjects is None
+            assert (await service.reference_capabilities("k1")).frame_roles == []
+            assert (await service.reference_capabilities("k2")).frame_roles == ["first_frame", "last_frame"]
+            with pytest.raises(ValueError, match="请选择有效的视频模型"):
+                await service.reference_capabilities("text")
+            with pytest.raises(ValueError, match="project not found"):
+                await ProductionService(db, "missing").reference_capabilities("v1")
 
 
 @pytest.mark.asyncio
@@ -362,8 +339,8 @@ async def test_chapter_division_preview_commit_receipt_and_history(tmp_path):
         assert (await client.put(path + '/division', json=body)).status_code == 200
         history = (await client.get(path + '/history')).json()['data']
         assert history[0]['id'] == rows[0]['id'] and history[0]['is_current'] is False
-        old = (await client.get(base + '/sequences/' + rows[0]['id'])).json()['data']
-        assert old['sequence']['is_current'] is False
+        management = (await client.get(path + '/workbench-management')).json()['data']
+        assert [row['id'] for row in management['historical_sequences']] == [rows[0]['id']]
         assert (await client.get(path.replace('/p1/', '/p2/') + '/history')).status_code == 422
         assert len((await client.get(path + '/overview')).json()['data']['sequences']) == 1
         latest = (await client.get(path)).json()['data']

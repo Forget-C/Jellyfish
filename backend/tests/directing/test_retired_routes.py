@@ -1,9 +1,61 @@
 """正式入口只保留场次生产；旧镜头旁路不能重新提交或修改采用。"""
+import re
+
 import pytest
 from pydantic import ValidationError
 from app.core.contracts.generation import GenerationTarget
 from app.main import app
 from app.services.task_service import TASK_KINDS
+
+
+@pytest.mark.parametrize(('method', 'relative_path'), [
+    ('GET', '/video-models/{model_id}/reference-capabilities'),
+    ('GET', '/sequences/{sequence_id}'),
+    ('POST', '/sequences/{sequence_id}/sources/resolve'),
+    ('POST', '/sequences/{sequence_id}/revisions'),
+    ('POST', '/sequences/{sequence_id}/revisions/{revision_id}/confirm'),
+    ('POST', '/sequences/{sequence_id}/design'),
+    ('POST', '/sequences/{sequence_id}/design/apply'),
+    ('POST', '/sequences/{sequence_id}/compile'),
+    ('POST', '/sequences/{sequence_id}/prompts/{prompt_id}/review'),
+    ('POST', '/sequences/{sequence_id}/review/apply'),
+    ('POST', '/sequences/{sequence_id}/shoot'),
+    ('PUT', '/sequences/{sequence_id}/takes/{take_id}'),
+    ('GET', '/sequences/{sequence_id}/takes/{take_id}/media'),
+    ('GET', '/sequences/{sequence_id}/takes/{take_id}/thumbnail'),
+    ('POST', '/sequences/{sequence_id}/reviews/{review_id}/resolve'),
+    ('GET', '/tasks/{task_id}'),
+    ('GET', '/styles'),
+    ('POST', '/styles'),
+    ('POST', '/styles/{revision_id}/confirm'),
+    ('POST', '/sequences/{sequence_id}/images'),
+    ('GET', '/assets'),
+    ('POST', '/sequences/{sequence_id}/assets'),
+    ('POST', '/sequences/{sequence_id}/takes/{take_id}/frame'),
+    ('POST', '/sequences/{sequence_id}/batches/prepare'),
+    ('GET', '/sequences/{sequence_id}/batches'),
+    ('POST', '/sequences/{sequence_id}/batches/{batch_id}/submit'),
+    ('POST', '/sequences/{sequence_id}/regroup'),
+    ('GET', '/sequences/{sequence_id}/continuity'),
+    ('POST', '/sequences/{sequence_id}/cut-frames'),
+    ('POST', '/sequences/{sequence_id}/seam-reviews'),
+    ('GET', '/sequences/{sequence_id}/feedback'),
+    ('POST', '/sequences/{sequence_id}/feedback'),
+    ('POST', '/sequences/{sequence_id}/feedback/{revision_id}/confirm'),
+    ('GET', '/sequences/{sequence_id}/ledger'),
+    ('POST', '/sequences/{sequence_id}/knowledge/{revision_id}/style'),
+    ('POST', '/sequences/{sequence_id}/repairs/{revision_id}/plan'),
+    ('POST', '/sequences/{sequence_id}/review-revisions'),
+    ('POST', '/sequences/{sequence_id}/review-revisions/apply'),
+    ('GET', '/sequences/{sequence_id}/review-revisions/fields'),
+    ('POST', '/sequences/{sequence_id}/review-revisions/preview'),
+])
+def test_legacy_production_operations_are_unrouted(client, method, relative_path):
+    """ADR 0025 退役公开契约，原地址无法读取或写入固定生产记录。"""
+    path = '/api/v1/studio/projects/{project_id}/directing' + relative_path
+    assert method.lower() not in app.openapi()['paths'].get(path, {})
+    url = re.sub(r'\{[^}]+\}', 'retired', path)
+    assert client.request(method, url, follow_redirects=False).status_code == 404
 
 
 @pytest.mark.parametrize('path', [

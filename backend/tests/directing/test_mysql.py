@@ -211,10 +211,8 @@ async def test_mysql_feedback_confirmation_race():
 
 @pytest.mark.asyncio
 @pytest.mark.integration
-async def test_mysql_compile_response_contains_recovered_prompt():
-    """两个真实事务并发调用编译路由，恢复响应也必须携带精确版本正文。"""
-    from app.api.v1.routes.studio.directing import compile_unit
-    from app.core.contracts.directing.workspace import CompileRequest
+async def test_mysql_concurrent_prompt_and_take_display_numbers():
+    """重复读事务并发追加固定指令和 Take 时，展示编号仍唯一。"""
     from app.models.directing import DirectingAction
     value = os.environ.get('JELLYFISH_DIRECTING_MYSQL_URL')
     if not value:
@@ -228,18 +226,7 @@ async def test_mysql_compile_response_contains_recovered_prompt():
         async with sessions() as db:
             action = await db.scalar(select(DirectingAction).where(DirectingAction.request_id == 'compile-concurrent'))
             prompt = await ProductionService(db, 'p1').revision(action.revision_id)
-            sequence_id, plan_id, unit_id = action.sequence_id, prompt.payload['plan_revision_id'], action.unit_id
-
-        async def compile_response():
-            """验证路由响应而不只验证服务返回的数据库行。"""
-            async with sessions.begin() as db:
-                response = await compile_unit('p1', sequence_id, CompileRequest(plan_revision_id=plan_id, unit_id=unit_id, request_id='compile-response'), db)
-                result = response.data
-                assert any(row.id == result.compiled_prompt_revision_id for row in result.prompts)
-                return result.compiled_prompt_revision_id
-
-        responses = await asyncio.gather(compile_response(), compile_response())
-        assert responses[0] == responses[1]
+            sequence_id = action.sequence_id
 
         barrier = asyncio.Barrier(2)
         async def create_numbered_prompt():

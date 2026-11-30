@@ -25,8 +25,8 @@ async def prepared_scene(client, sessions, kind='prop'):
 async def test_extraction_does_not_create_resources_and_only_project_objects_can_be_reused(tmp_path):
     async with database(tmp_path) as sessions, client_for(sessions) as client:
         endpoint = await prepared_scene(client, sessions)
-        resources = '/api/v1/studio/projects/p1/directing/assets'
-        assert (await client.get(resources)).json()['data'] == []
+        resources = '/api/v1/studio/entities/prop?project_id=p1'
+        assert (await client.get(resources)).json()['data']['items'] == []
         created = await client.post('/api/v1/studio/entities/prop', json={
             'id': 'sword', 'name': '长剑', 'supplementary_info': '原始稳定设定'})
         assert created.status_code == 201, created.text
@@ -34,7 +34,7 @@ async def test_extraction_does_not_create_resources_and_only_project_objects_can
         assert unlinked.status_code == 422
         linked = await client.post('/api/v1/studio/project-assets/prop', json={'project_id': 'p1', 'asset_id': 'sword'})
         assert linked.status_code == 400
-        assert (await client.get(resources)).json()['data'] == []
+        assert (await client.get(resources)).json()['data']['items'] == []
         private = await client.post('/api/v1/studio/entities/prop', json={
             'id': 'project-sword', 'name': '长剑', 'project_id': 'p1', 'supplementary_info': '项目独立设定'})
         assert private.status_code == 201
@@ -43,7 +43,7 @@ async def test_extraction_does_not_create_resources_and_only_project_objects_can
         assert chosen.json()['data']['objects'][0]['asset_id'] == 'project-sword'
         cleared = await client.put(endpoint + '/object1', json={'expected_revision': 2})
         assert cleared.status_code == 200
-        assert [asset['id'] for asset in (await client.get(resources)).json()['data']] == ['project-sword']
+        assert [asset['id'] for asset in (await client.get(resources)).json()['data']['items']] == ['project-sword']
         unchanged = await client.get('/api/v1/studio/entities/prop/sword')
         assert unchanged.json()['data']['supplementary_info'] == '原始稳定设定'
 
@@ -59,7 +59,7 @@ async def test_character_is_explicitly_created_and_reference_main_is_independent
     monkeypatch.setattr(storage, 'upload_file', upload)
     async with database(tmp_path) as sessions, client_for(sessions) as client:
         endpoint = await prepared_scene(client, sessions, 'character')
-        assert (await client.get('/api/v1/studio/projects/p1/directing/assets')).json()['data'] == []
+        assert (await client.get('/api/v1/studio/entities/character?project_id=p1')).json()['data']['items'] == []
         actor = await client.post('/api/v1/studio/entities/actor', json={'id': 'actor', 'name': '青年演员'})
         assert actor.status_code == 201
         picture = await client.post('/api/v1/studio/entities/actor/actor/images', json={'file_id': 'image1', 'view_angle': 'LEFT'})
@@ -113,7 +113,7 @@ async def test_uncreated_candidate_cannot_use_upload_or_legacy_actor_selection(t
         assert uploaded.status_code == 422
         legacy = await client.put(endpoint + '/object1', json={'expected_revision': 1, 'actor_id': 'actor'})
         assert legacy.status_code == 422
-        assert (await client.get('/api/v1/studio/projects/p1/directing/assets')).json()['data'] == []
+        assert (await client.get('/api/v1/studio/entities/character?project_id=p1')).json()['data']['items'] == []
 
 
 @pytest.mark.asyncio
