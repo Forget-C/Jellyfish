@@ -9,6 +9,7 @@ import { useUiText } from '../../../uiText'
 import { confirmationScopeSummary } from './assistantConfirmationScope'
 import { AssistantCardSummary } from './AssistantCardSummary'
 import { AssistantConfirmationOptions, type ConfirmationFeedbackState, type SubmitConfirmationFeedback, type ConfirmationAction } from './AssistantConfirmationOptions'
+import { useConfirmationBatch, type ReadyConfirmationBatch } from './useConfirmationBatch'
 
 type Decision = 'approve' | 'reject'
 
@@ -106,6 +107,8 @@ function reviewableCards(groups: CanvasAssistantEditGroup[]) {
   return [...cards.entries()]
 }
 
+const approvalGroupId = (group: CanvasAssistantEditGroup) => group.id
+
 export type ApprovalBatchSelection = {
   submissionId: string
   groupIds: string[]
@@ -135,47 +138,23 @@ export function AssistantEditGroups({ groups, undone, current, editDisabled, pla
 }) {
   const uiText = useUiText()
   const [firstGroupId] = useState(() => groups.find(group => groupIsPending(group, audit))?.id)
-  const [savedDraft] = useState(() => readConfirmationDraft(onBatchReady && reviewStorageKey ? reviewStorageKey + ':forward' : undefined))
-  const [currentBatch, setBatchDraft] = useState(savedDraft)
-  const [cardFeedback, setCardFeedback] = useState(savedDraft.feedback)
   const reviewHeading = useRef<HTMLHeadingElement | null>(null)
   const currentDraft = current()
   const document = currentDraft as CanvasDocument
   const pending = useMemo(() => groups.filter(group => groupIsPending(group, audit)), [groups, audit])
   const batchReview = !!onBatchReady && pending.length > 0
-  const scopedGroups = currentBatch.scope ? pending.filter(group => currentBatch.scope!.includes(group.id)) : pending
-  const reviewCards = readOnly ? [] : batchReview
-    ? reviewableCards(scopedGroups)
-    : reviewableCards(groups)
-  const availableCards = reviewCards.filter(([, cardGroups]) => cardGroups.some(group => pending.includes(group)))
-  const { choices: batchChoices, reviewed: batchCards } = currentBatch
-  const unreviewedCard = availableCards.find(([id, items]) =>
-    !batchCards.includes(id) || items.some(group => !batchChoices[group.id]))
-  const needsNewFinalChoice = !unreviewedCard && !!availableCards.length && !currentBatch.summary
-  const currentBatchCard = unreviewedCard?.[0] ?? availableCards[availableCards.length - 1]?.[0]
-  const presentedSummary = useRef(false)
-  useLayoutEffect(() => {
-    if (onBatchReady && reviewStorageKey) {
-      writeConfirmationDraft(reviewStorageKey + ':forward', { ...currentBatch, feedback: cardFeedback })
-    }
-  }, [currentBatch, onBatchReady, reviewStorageKey, cardFeedback])
-  const reviewIndex = availableCards.findIndex(([id]) => id === currentBatchCard)
-  const activeReview = batchReview && !currentBatch.summary && availableCards[reviewIndex]
   const visible = !placement || (placement.open && !!placement.target)
+  const batch = useConfirmationBatch<CanvasAssistantConfirmationChoice, CanvasAssistantEditGroup>({
+    storageKey: onBatchReady ? reviewStorageKey : undefined, visible: visible && batchReview, pendingGroups: pending,
+    groupId: approvalGroupId, reviewCards: readOnly ? () => [] : reviewableCards, onReady: presentBatch,
+  })
+  const activeReview = batchReview ? batch.card : undefined
+  const activeCardId = activeReview?.[0]
+  const activeGroups = activeReview?.[1] ?? []
+  const activeFeedback = batch.feedback
   useLayoutEffect(() => {
-    if (!visible || !batchReview || currentBatch.summary) return
-    if (!currentBatch.scope) {
-      setBatchDraft(previous => ({ ...previous, scope: pending.map(group => group.id) }))
-    } else if (!scopedGroups.length && pending.length) {
-      setBatchDraft({ choices: {}, reviewed: [], scope: pending.map(group => group.id) })
-      setCardFeedback(undefined)
-    }
-  }, [visible, batchReview, currentBatch.summary, currentBatch.scope, scopedGroups.length, pending])
-  useLayoutEffect(() => {
-    if (visible && currentBatchCard && !currentBatch.summary && cardFeedback?.cardId !== currentBatchCard) reviewHeading.current?.focus()
-  }, [currentBatchCard, currentBatch.summary, visible, cardFeedback?.cardId])
-  const activeGroups = activeReview ? activeReview[1].filter(group => pending.includes(group)) : []
-  const activeFeedback = cardFeedback && activeReview && cardFeedback.cardId === activeReview[0] ? cardFeedback : undefined
+    if (visible && activeCardId && !activeFeedback) reviewHeading.current?.focus()
+  }, [activeCardId, visible, activeFeedback])
   useLayoutEffect(() => {
     if (!activeReview || !visible) return
     onReviewScopeChange?.({ disabled: editDisabled || !!activeFeedback,
@@ -239,11 +218,11 @@ export function AssistantEditGroups({ groups, undone, current, editDisabled, pla
     ...(generationCount ? [uiText('提交生成 {{count}} 次', { count: generationCount })] : []),
   ]
 
-  function presentBatch(choices: Record<string, CanvasAssistantConfirmationChoice>) {
+  function presentBatch({ choices, submissionId, complete }: ReadyConfirmationBatch<CanvasAssistantConfirmationChoice>) {
     const chosenGroups = groups.filter(group => choices[group.id])
     if (!chosenGroups.length) return
     onBatchReady?.({
-      submissionId: currentBatch.submissionId!,
+      submissionId,
       groupIds: chosenGroups.map(group => group.id),
       choices: chosenGroups.map(group => choices[group.id]),
       lines: chosenGroups.map(group => {
@@ -254,35 +233,14 @@ export function AssistantEditGroups({ groups, undone, current, editDisabled, pla
           name: name === operation ? name : name + ' · ' + operation, feedback: feedback ?? '',
         })
       }),
-      complete: () => {
-        presentedSummary.current = false
-        if (reviewStorageKey) writeConfirmationDraft(reviewStorageKey + ':forward', { choices: {}, reviewed: [] })
-        // A failed or stale group may still be pending after independent groups finished.
-        setBatchDraft({ choices: {}, reviewed: [] })
-      },
+      complete,
     })
   }
 
-  useLayoutEffect(() => {
-    if (visible && batchReview && currentBatch.summary && currentBatch.submissionId && !presentedSummary.current) {
-      presentedSummary.current = true
-      presentBatch(batchChoices)
-    }
-  })
-
   function chooseBatchCard(action: ConfirmationAction, feedback?: string) {
-    if (!activeReview || editDisabled || !activeGroups.length) return
-    const actionableIds = new Set(scopedGroups.map(group => group.id))
-    const choices = Object.fromEntries(Object.entries(batchChoices).filter(([id]) => actionableIds.has(id)))
-    for (const group of activeGroups) {
-      choices[group.id] = { group_id: group.id, action,
-        ...(action === 'revise' ? { card_id: activeReview[0], feedback } : {}) }
-    }
-    const reviewed = [...new Set([...batchCards, activeReview[0]])]
-    const summary = availableCards.every(([id]) => reviewed.includes(id))
-    setBatchDraft({ ...currentBatch, choices, reviewed, summary,
-      submissionId: summary ? crypto.randomUUID() : undefined })
-    setCardFeedback(undefined)
+    if (!activeReview || editDisabled) return
+    batch.choose((group, cardId) => ({ group_id: group.id, action,
+      ...(action === 'revise' ? { card_id: cardId, feedback } : {}) }))
   }
 
   function groupHasChanged(group: CanvasAssistantEditGroup) {
@@ -381,7 +339,7 @@ export function AssistantEditGroups({ groups, undone, current, editDisabled, pla
       ariaLabel={uiText('修改建议')} headingRef={element => {
         reviewHeading.current = element
         if (element) element.dataset.approvalReviewHeading = ''
-      }} meta={uiText('第 {{step}} / {{total}} 张', { step: reviewIndex + 1, total: availableCards.length })}>
+      }} meta={uiText('第 {{step}} / {{total}} 张', { step: batch.index + 1, total: batch.count })}>
       <section className="canvas-assistant-confirmation-content">
         <strong>{uiText('当前问题')}</strong>
         <p className="canvas-assistant-confirmation-summary">{activeGroups.some(groupHasChanged) && uiText('画布内容已变化') + ' · '}
@@ -393,13 +351,12 @@ export function AssistantEditGroups({ groups, undone, current, editDisabled, pla
         <strong>{uiText('影响范围')}</strong>
         <p>{confirmationScopeSummary(activeGroups.map(group => ({ group })), activeReview[0], document, uiText, generationCount)}</p>
       </section>
-      {needsNewFinalChoice && <small>{uiText('待确认范围已变化，请重新核对最后一张卡。')}</small>}
-      <AssistantConfirmationOptions key={activeReview[0]} count={availableCards.length}
+      {batch.needsNewFinalChoice && <small>{uiText('待确认范围已变化，请重新核对最后一张卡。')}</small>}
+      <AssistantConfirmationOptions key={activeReview[0]} count={batch.count}
         feedbackKey={JSON.stringify([activeReview[0], ...activeGroups.map(group => group.id)])}
-        last={availableCards.every(([id, items]) => id === currentBatchCard || batchCards.includes(id) && items.every(group => !!batchChoices[group.id]))}
+        last={batch.last}
         disabled={editDisabled} note={activeFeedback?.text} submission={activeFeedback?.submission}
-        onNote={(text, submission) => setCardFeedback(current => text === undefined
-          ? current?.cardId === activeReview[0] ? undefined : current : { cardId: activeReview[0], text, submission })}
+        onNote={batch.setFeedback}
         onChoose={chooseBatchCard} feedbackState={feedbackState}
         onFeedback={onFeedback && ((text, requestId) => onFeedback(activeReview[0], activeGroups.map(group => group.id), text, requestId))} />
       {editDisabled && <small>{uiText('请完成当前编辑并取得画布编辑权后再确认。')}</small>}
