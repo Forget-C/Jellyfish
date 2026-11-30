@@ -9,7 +9,7 @@ import pytest
 from app.models.llm import Model, Provider
 from app.services.generation_canvas import assistant as canvas_assistant, assistant_versioned_approval
 from tests.canvas_urls import seed_scene_canvas
-from tests.chat_events import observe_canvas_turn, read_canvas_chat_snapshot, read_canvas_events
+from tests.chat_events import canvas_chat_url, observe_canvas_turn, read_canvas_chat_snapshot, read_canvas_events
 from tests.test_generation_canvas_api import canvas_client, canvas_file_store  # noqa: F401
 
 
@@ -128,7 +128,7 @@ async def test_assistant_partial_approval_uses_original_version_and_actual_recei
     assert first['state'] == second['state'] == 'pending'
     assert (await canvas_client.get(path, params=params)).json()['data']['revision'] == canvas['revision']
     choice = {'action': 'approve', 'expected_revision': canvas['revision'], 'group_ids': [first['id']], 'decision_id': 'click'}
-    decision_path = path + '/assistant/proposals/two-shots'
+    decision_path = canvas_chat_url(path) + '/proposals/two-shots'
     if batch in ('mixed', 'mixed-failed-revision', 'mixed-inflight', 'mixed-expired'):
         third, fourth = other
         choice = {**choice, 'group_ids': [first['id'], second['id'], third['id']],
@@ -285,7 +285,7 @@ async def test_assistant_partial_approval_uses_original_version_and_actual_recei
         existing_id = first['edits'][0]['card_id']
         companion_id = field_group['edits'][1]['card_id']
         field_choice = {**choice, 'expected_revision': applied['canvas']['revision'], 'group_ids': [field_group['id']]}
-        reviewed = await canvas_client.post(path + '/assistant/proposals/edit-existing', params=params, json={
+        reviewed = await canvas_client.post(canvas_chat_url(path) + '/proposals/edit-existing', params=params, json={
             **field_choice, 'decision_id': 'review-existing', 'review_card_id': existing_id,
         })
         assert reviewed.is_success and not reviewed.json()['data']['receipt']
@@ -301,7 +301,7 @@ async def test_assistant_partial_approval_uses_original_version_and_actual_recei
         assert revised_group['edits'][0]['card_id'] == existing_id
         assert revised_group['edits'][0]['after'] == '第一镜近景'
         assert existing_id not in revised_group.get('reviewed_cards', [])
-        reviewed = await canvas_client.post(path + '/assistant/proposals/revise-existing', params=params, json={
+        reviewed = await canvas_client.post(canvas_chat_url(path) + '/proposals/revise-existing', params=params, json={
             **field_choice, 'decision_id': 'review-companion', 'review_card_id': companion_id,
         })
         assert reviewed.is_success and not reviewed.json()['data']['receipt']

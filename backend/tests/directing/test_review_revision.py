@@ -257,10 +257,12 @@ async def test_concurrent_sqlite_requests_have_one_task_and_one_adoption(tmp_pat
 
 
 @pytest.mark.asyncio
-async def test_task_source_api_restores_request_and_blocks_unresolved_adoption(tmp_path):
+async def test_task_source_restores_request_and_blocks_unresolved_adoption(tmp_path):
+    from app.core.contracts.directing.review_revision import ApplyReviewRevisionRequest, ReviewRevisionRequest
     from app.models.llm import Model
     from app.models.task import Task
-    from tests.directing.test_api import client_for
+    from app.services.directing.review_revision import ReviewRevisionService
+    from app.services.directing.store import RevisionConflict
     from tests.directing.test_production import prepare
     from tests.directing.test_store import database
 
@@ -271,31 +273,36 @@ async def test_task_source_api_restores_request_and_blocks_unresolved_adoption(t
             packet = deepcopy((await service.revision(review_id)).payload)
             packet['rows'][0]['verdict'] = 'revise'
             db.add(Task(id='source-review', kind='directing_review', status='succeeded', project_id='p1', target_type='directing_sequence', target_id=sequence_id, input_snapshot={'run_args': {'packet': packet}}, result=packet))
-        async with client_for(sessions) as client:
-            base = f'/api/v1/studio/projects/p1/directing/sequences/{sequence_id}/review-revisions'
-            body = {'prompt_revision_id': prompt_id, 'review_source': {'kind': 'task', 'id': 'source-review'}, 'directions': [], 'model_id': 'text-review', 'request_id': 'api-generate'}
-            response = await client.post(base, json=body)
-            assert response.status_code == 200, response.text
-            task_id = response.json()['data']['task_id']
-            assert (await client.post(base, json=body)).json()['data']['task_id'] == task_id
-            changed = {**body, 'directions': [{'occurrence_id': 'o1', 'role': 'direction', 'finding_index': -1, 'text': 'changed'}]}
-            assert (await client.post(base, json=changed)).status_code == 409
-            assert (await client.post(base.replace('/p1/', '/p2/'), json=body)).status_code == 422
+        body = ReviewRevisionRequest(prompt_revision_id=prompt_id, review_source={'kind': 'task', 'id': 'source-review'},
+                                     model_id='text-review', request_id='api-generate')
+        async with sessions.begin() as db:
+            task_id = (await ReviewRevisionService(db, 'p1').generate_revision(sequence_id, body)).id
+        async with sessions.begin() as db:
+            service = ReviewRevisionService(db, 'p1')
+            assert (await service.generate_revision(sequence_id, body)).id == task_id
+            changed = ReviewRevisionRequest.model_validate({
+                **body.model_dump(), 'directions': [{'occurrence_id': 'o1', 'role': 'direction', 'finding_index': -1, 'text': 'changed'}],
+            })
+            with pytest.raises(RevisionConflict):
+                await service.generate_revision(sequence_id, changed)
+            with pytest.raises(ValueError):
+                await ReviewRevisionService(db, 'p2').generate_revision(sequence_id, body)
         async with sessions.begin() as db:
             task = await db.get(Task, task_id)
             context = task.input_snapshot['run_args']['revision_context']
             await finish_candidate(db, task, {'input_identity': context['input_identity'], 'changes': [{'target': 'design', 'path': '/sound/execution', 'before': 'postproduction', 'after': 'unknown', 'reason': '拟改动', 'problem_keys': context['problem_keys']}], 'outcomes': [{'problem_key': key, 'status': 'unresolved', 'reason': '必须先修复编译器，不能删除正确设计', 'choices': []} for key in context['problem_keys']]})
-        async with client_for(sessions) as client:
-            task_url = f'/api/v1/studio/projects/p1/directing/tasks/{task_id}'
-            detail = (await client.get(task_url)).json()['data']
-            async with sessions() as db:
-                task = await db.get(Task, task_id)
-                assert task.input_snapshot['revision_preview'] == detail['revision']
-            assert (await client.get(task_url)).json()['data'] == detail
-            assert detail['revision_request'] == {**body, 'instruction': '', 'edits': [], 'scope': None}
-            assert detail['revision']['outcomes'][0]['status'] == 'unresolved'
-            response = await client.post(base + '/apply', json={'task_id': task_id, 'input_identity': context['input_identity'], 'request_id': 'api-adopt', 'directions': [], 'candidate_identity': detail['revision']['candidate_identity']})
-            assert response.status_code == 422 and '未解决' in response.text
+        async with sessions.begin() as db:
+            service = ReviewRevisionService(db, 'p1')
+            detail = await service.read_task(task_id)
+            task = await db.get(Task, task_id)
+            assert task.input_snapshot['revision_preview'] == detail.revision.model_dump(mode='json')
+            assert await service.read_task(task_id) == detail
+            assert detail.revision_request == body
+            assert detail.revision.outcomes[0].status == 'unresolved'
+            with pytest.raises(ValueError, match='未解决'):
+                await service.apply_revision(sequence_id, ApplyReviewRevisionRequest(
+                    task_id=task_id, input_identity=context['input_identity'], request_id='api-adopt',
+                    directions=[], candidate_identity=detail.revision.candidate_identity))
 
 
 def test_sound_execution_requires_explicit_choice_even_when_text_mentions_it():

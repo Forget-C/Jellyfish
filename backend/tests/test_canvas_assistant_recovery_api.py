@@ -15,7 +15,7 @@ from app.services.generation_canvas.runs import canvas_runs
 from app.services.task_service import TaskService
 from app.task_worker import TaskWorker, WorkerLimits
 from tests.canvas_urls import seed_scene_canvas
-from tests.chat_events import observe_canvas_turn, read_canvas_chat_snapshot, read_canvas_events
+from tests.chat_events import canvas_chat_url, observe_canvas_turn, read_canvas_chat_snapshot, read_canvas_events
 from tests.generation_canvas_reference_fixtures import reference_image_sources
 from tests.test_generation_canvas_api import canvas_client, canvas_file_store  # noqa: F401
 
@@ -175,7 +175,7 @@ async def test_approval_and_receipt_recover_after_disconnect(canvas_client, monk
     assert [first['state'], second['state']] == ['pending', 'pending']
     assert 'groups' not in turn['reply']
     cursor = (_data(await read_canvas_chat_snapshot(client, path, params=params))['history'])['cursor']
-    approval_path = path + '/assistant/proposals/two-shots'
+    approval_path = canvas_chat_url(path) + '/proposals/two-shots'
     choice = {'action': 'approve', 'expected_revision': before['revision'], 'group_ids': [first['id']],
               'decision_id': 'first-choice'}
     execute = assistant_versioned_approval.execute_assistant_edit_request
@@ -294,7 +294,7 @@ async def test_send_the_exact_visible_read_only_preview(canvas_client, monkeypat
     assert len(preview['proposal']['groups']) == 2
     assert _data(await canvas_client.get(path, params=params)) == original
     assert (_data(await read_canvas_chat_snapshot(canvas_client, path, params=params))['history'])['turns'][-1]['preview'] == preview
-    assert (await canvas_client.post(path + '/assistant/proposals/preview-only', params=params, json={
+    assert (await canvas_client.post(canvas_chat_url(path) + '/proposals/preview-only', params=params, json={
         'action': 'approve', 'expected_revision': original['revision'], 'group_ids': ['1'],
     })).status_code == 404
     command = {'request_id': 'submit-preview', 'text': '送审', 'submit_preview_id': preview['id'], 'context': context}

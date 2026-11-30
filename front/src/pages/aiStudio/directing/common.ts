@@ -1,12 +1,4 @@
 import { uiText } from '../../../uiText'
-import type { Note_Input } from '../../../services/generated'
-
-/** 新增人工创作内容时保留来源，不冒充模型或原文事实。 */
-export function humanNote(text: string): Note_Input {
-  return text.trim()
-    ? { state: 'proposal', text, sources: [{ kind: 'human', reference: 'local-user', version: 'manual-1' }] }
-    : { state: 'unknown' }
-}
 
 /** 列出所有原文位置，重复段落不得默默选择第一次出现。 */
 export function excerptMatches(raw: string, excerpt: string) {

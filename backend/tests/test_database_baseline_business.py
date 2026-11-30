@@ -11,8 +11,12 @@ import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from app.core.contracts.directing.batch import BatchPrepare
+from app.core.contracts.directing.workspace import AIRequest
 from app.core.db import Base
 from app.main import app
+from app.services.directing.batch import BatchService
+from app.services.directing.production import ProductionService
 from app.task_worker import TaskWorker
 from tests.directing.samples import design_sample, plan_sample
 from tests.services.test_task_mysql import isolated_database_url
@@ -162,64 +166,69 @@ async def publish_character(client, project_id, suffix, source_file_id):
     return primary['file_id']
 
 
-async def check_production(client, worker, path, text_id, video_id, reference_file_id):
-    """Adopt a model design and review, submit a batch, then cut the resulting Take."""
-    design_job = await data(client.post(path + '/design', json={'model_id': text_id}))
-    await finish_task(client, worker, design_job['task_id'])
-    adopted = await data(client.post(path + '/design/apply', json=design_job))
-    design = adopted['designs'][0]
-    assert design['content']['direction']['viewpoint']['text'] == '弟弟的反应'
-    await data(client.post(f"{path}/revisions/{design['id']}/confirm", json={'expected_version': design['version']}))
+async def check_production(client, sessions, worker, project_id, sequence_id, text_id, video_id, reference_file_id):
+    """Verify fixed production records, Worker delivery, and the current file API."""
+    text_request = AIRequest(model_id=text_id)
+    async with sessions.begin() as db:
+        design_job = await ProductionService(db, project_id).submit_ai(
+            kind='directing_design', sequence_id=sequence_id, body=text_request)
+    await finish_task(client, worker, design_job.id)
+    async with sessions.begin() as db:
+        production = ProductionService(db, project_id)
+        design = await production.apply_design(sequence_id, design_job.id)
+        assert design.payload['direction']['viewpoint']['text'] == '弟弟的反应'
+        await production.confirm_revision(design.id, expected_version=design.version, actor_id='local-user')
 
-    sample = plan_sample(design['id'])
-    unit = sample['units'][0]
-    unit['coverage'] = unit['coverage'][:1]
-    unit.update(model_id=video_id, duration_ms=5_000, references=[{
-        'id': 'first-frame', 'file_id': reference_file_id, 'purpose': 'composition', 'media_kind': 'image',
-        'participant_ids': [], 'ordinal': 0, 'input_role': 'first_frame',
-        'source': {'kind': 'human', 'reference': 'author', 'version': '1'},
-    }])
-    sample['units'] = [unit]
-    planned = await data(client.post(path + '/revisions', json={'document': {'kind': 'plan', 'content': sample}}))
-    plan = planned['plans'][0]
-    await data(client.post(f"{path}/revisions/{plan['id']}/confirm", json={'expected_version': plan['version']}))
-    compiled = await data(client.post(path + '/compile', json={
-        'plan_revision_id': plan['id'], 'unit_id': unit['id'], 'request_id': f"compile-{plan['id']}",
-    }))
-    prompt_id = compiled['compiled_prompt_revision_id']
-    review_job = await data(client.post(f'{path}/prompts/{prompt_id}/review', json={'model_id': text_id}))
-    await finish_task(client, worker, review_job['task_id'])
-    reviewed = await data(client.post(path + '/review/apply', json=review_job))
-    review = reviewed['reviews'][0]
-    assert review['confirmed_at'] and all(row['verdict'] == 'pass' for row in review['content']['rows'])
-
-    batch = await data(client.post(path + '/batches/prepare', json={'items': [
-        {'prompt_revision_id': prompt_id, 'review_revision_id': review['id']},
-    ]}))
-    assert batch['items'][0]['status'] == 'ready', batch
-    submit = f"{path}/batches/{batch['id']}/submit"
-    submit_body = {'expected_version': batch['version']}
-    accepted = await data(client.post(submit, json=submit_body))
-    task_id = accepted['items'][0]['task_id']
-    assert (await data(client.post(submit, json=submit_body)))['items'][0]['task_id'] == task_id
+        sample = plan_sample(design.id)
+        unit = sample['units'][0]
+        unit['coverage'] = unit['coverage'][:1]
+        unit.update(model_id=video_id, duration_ms=5_000, references=[{
+            'id': 'first-frame', 'file_id': reference_file_id, 'purpose': 'composition', 'media_kind': 'image',
+            'participant_ids': [], 'ordinal': 0, 'input_role': 'first_frame',
+            'source': {'kind': 'human', 'reference': 'author', 'version': '1'},
+        }])
+        sample['units'] = [unit]
+        plan = await production.save_revision(sequence_id, kind='plan', payload=sample)
+        await production.confirm_revision(plan.id, expected_version=plan.version, actor_id='local-user')
+        prompt = await production.compile_unit(sequence_id, plan.id, unit['id'], request_id=f'compile-{plan.id}')
+        review_job = await production.submit_review(sequence_id, prompt.id, text_request)
+    await finish_task(client, worker, review_job.id)
+    async with sessions.begin() as db:
+        production = BatchService(db, project_id)
+        review = await production.apply_review(sequence_id, review_job.id)
+        assert review.confirmed_at and all(row['verdict'] == 'pass' for row in review.payload['rows'])
+        batch = await production.prepare_batch(sequence_id, BatchPrepare(items=[
+            {'prompt_revision_id': prompt.id, 'review_revision_id': review.id},
+        ]))
+        assert batch.items[0].status == 'ready', batch
+    async with sessions.begin() as db:
+        accepted = await BatchService(db, project_id).submit_batch(sequence_id, batch.id, expected_version=batch.version)
+        task_id = accepted.items[0].task_id
+    async with sessions.begin() as db:
+        replay = await BatchService(db, project_id).submit_batch(sequence_id, batch.id, expected_version=batch.version)
+        assert replay.items[0].task_id == task_id
     result = await finish_task(client, worker, task_id)
-    assert (await data(client.get(path + '/batches')))[0]['items'][0]['status'] == 'succeeded'
-    workspace = await data(client.get(path))
-    take = next(row for row in workspace['takes'] if row['task_id'] == task_id)
-    media = await data(client.get(f"{path}/takes/{take['id']}/media"))
-    assert media['file_id'] == result['outputs'][0]['file_id']
-    assert (await client.get(media['url'])).content == VIDEO
-    assert (await client.delete(f"{STUDIO}/files/{media['file_id']}")).status_code == 409
+    async with sessions.begin() as db:
+        production = BatchService(db, project_id)
+        assert (await production.read_batch(sequence_id, batch.id)).items[0].status == 'succeeded'
+        take = next(row for row in (await production.workspace(sequence_id)).takes if row.task_id == task_id)
+        assert take.file_id == result['outputs'][0]['file_id']
+    file_path = f'{STUDIO}/files/{take.file_id}'
+    assert (await client.get(file_path + '/download')).content == VIDEO
+    assert (await client.delete(file_path)).status_code == 409
 
-    cut = await data(client.post(path + '/revisions', json={'document': {'kind': 'cut', 'content': {'items': [{
-        'kind': 'media', 'id': 'clip', 'take_id': take['id'], 'timeline_start_ms': 0,
-        'media_range': {'source_in_ms': 0, 'source_out_ms': 1000},
-    }]}}}))
-    cut_id = cut['cuts'][0]['id']
-    await data(client.post(f'{path}/revisions/{cut_id}/confirm', json={'expected_version': cut['cuts'][0]['version']}))
-    current = await data(client.get(path))
-    assert current['cuts'][0]['confirmed_at']
-    assert current['cuts'][0]['content']['items'][0]['take_id'] == take['id']
+    async with sessions.begin() as db:
+        production = ProductionService(db, project_id)
+        cut = await production.save_revision(sequence_id, kind='cut', payload={'items': [{
+            'kind': 'media', 'id': 'clip', 'take_id': take.id, 'timeline_start_ms': 0,
+            'media_range': {'source_in_ms': 0, 'source_out_ms': 1000},
+        }]})
+        await production.confirm_revision(cut.id, expected_version=cut.version, actor_id='local-user')
+    async with sessions() as db:
+        current = await ProductionService(db, project_id).active_cut(sequence_id)
+        assert current.confirmed_at
+        assert current.payload['items'][0]['take_id'] == take.id
+    path = f'{STUDIO}/projects/{project_id}/directing/sequences/{sequence_id}'
     assert (await client.get(path + '/versions')).status_code == 404
     assert (await client.get(path + '/deliveries')).status_code == 404
 
@@ -288,7 +297,7 @@ async def test_new_project_reads_current_canvas_assets_and_production(baseline_c
             reference = await publish_character(client, project_id, suffix, file_id)
             assert (await client.get(f'{STUDIO}/files/{reference}/download')).content == IMAGE
             monkeypatch.setattr('app.services.directing.media.probe_duration', lambda _: 5000)
-            await check_production(client, worker, f'{directing}/sequences/{sequence_id}', text_id, video_id, reference)
+            await check_production(client, sessions, worker, project_id, sequence_id, text_id, video_id, reference)
         finally:
             worker.text_pool.shutdown(wait=True)
 

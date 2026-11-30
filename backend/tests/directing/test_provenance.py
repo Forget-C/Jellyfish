@@ -98,20 +98,3 @@ async def test_foreign_files_and_invalid_ranges(tmp_path):
                 Source(kind="file", reference="original", version="1", file_id="video1", media_range=MediaRange(source_in_ms=1000, source_out_ms=10000))])
             assert rows[0].file_name == "试拍" and rows[0].status == "ready"
             assert all(row.status == "unavailable" and row.file_name is None for row in rows[1:])
-
-
-@pytest.mark.asyncio
-async def test_source_api_limits_and_scope(tmp_path):
-    from tests.directing.test_api import client_for
-    async with database(tmp_path) as sessions:
-        async with sessions.begin() as db:
-            seq = await ProvenanceService(db, "p1").create_sequence(chapter_id="ch1", title="店内", position=0)
-        async with client_for(sessions) as client:
-            path = f"/api/v1/studio/projects/p1/directing/sequences/{seq.id}/sources/resolve"
-            source = {"kind": "human", "reference": "local-user", "version": "manual-1"}
-            response = await client.post(path, json={"sources": [source]})
-            assert response.status_code == 200
-            assert response.json()["data"][0]["label"] == "人工填写"
-            assert (await client.post(path, json={"sources": [source] * 101})).status_code == 422
-            assert (await client.post(path, json={"sources": []})).status_code == 422
-            assert (await client.post(path.replace("projects/p1/", "projects/p2/"), json={"sources": [source]})).status_code == 422

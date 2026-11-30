@@ -17,8 +17,9 @@ const apiPort = Number(process.env.CANVAS_ASSISTANT_TEST_API_PORT || 8462)
 const webPort = Number(process.env.CANVAS_ASSISTANT_TEST_WEB_PORT || 4462)
 const api = 'http://127.0.0.1:' + apiPort
 const canvasApi = api + '/api/v1/studio/generation-canvases'
+const canvasChatApi = api + '/api/v1/studio/chat/sessions/canvas'
 const readCanvasChat = async (id, query = '') => (
-  await (await fetch(api + '/api/v1/studio/chat/sessions/canvas/' + id + '/snapshot' + query)).json()
+  await (await fetch(canvasChatApi + '/' + id + '/snapshot' + query)).json()
 ).data.history
 const journey = '把镜头三的推近放慢并整理目标卡片布局，生成一版，再审看'
 const conflictRequest = '请修改四张测试构图卡的正文'
@@ -1121,7 +1122,8 @@ try {
       await page.goto(base + (canvas.project_id ? storyboardCanvasPath(canvas) : '/canvases/' + canvas.id))
       await open()
       const projectQuery = canvas.project_id ? '?project_id=' + canvas.project_id : ''
-      const response = await writeJson(api + '/api/v1/studio/chat/sessions/canvas/' + canvas.id + '/turns' + projectQuery, 'POST', {
+      const session = canvasChatApi + '/' + canvas.id
+      const response = await writeJson(session + '/turns' + projectQuery, 'POST', {
         request_id: 'four-conflicts', text: conflictRequest, stream_reply: true,
         context: { draft, revision, scope: 'canvas' },
       })
@@ -1146,7 +1148,7 @@ try {
             ? { ...card, text: '手动构图 ' + card.id.at(-1) } : card) },
       })
       assert.ok(modified.ok, await modified.clone().text())
-      const decision = await writeJson(canvasUrl('/assistant/proposals/four-conflicts'), 'POST', {
+      const decision = await writeJson(session + '/proposals/four-conflicts' + projectQuery, 'POST', {
         action: 'approve', expected_revision: revision, decision_id: 'conflict-approve',
         group_ids: original.groups.map(group => group.id),
       })
@@ -1344,7 +1346,7 @@ try {
       assert.deepEqual(await readCards(), [])
       turn = await inspect()
       assert.deepEqual(turn.proposal.groups.map(group => group.state), Array(6).fill('pending'))
-      const decisionUrl = '**/assistant/proposals/' + turn.request_id + '*'
+      const decisionUrl = '**/chat/sessions/canvas/' + canvas.id + '/proposals/' + turn.request_id + '*'
       const seen = []
       const loseResponse = !!canvas.project_id
       await page.route(decisionUrl, async route => {
@@ -1392,7 +1394,8 @@ try {
         const original = (await readCanvasChat(canvas.id)).turns.find(item => item.text === newRequest)
         const live = (await (await fetch(canvasUrl)).json()).data
         const externallyResolved = [original.proposal.groups[0].id, original.proposal.groups.at(-1).id]
-        const external = await fetch(canvasUrl + '/assistant/proposals/' + original.request_id, {
+        const proposalUrl = canvasChatApi + '/' + canvas.id + '/proposals/' + original.request_id
+        const external = await fetch(proposalUrl, {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
             action: 'reject', decision_id: 'external-cards', expected_revision: live.revision,
             group_ids: externallyResolved,
@@ -1405,7 +1408,7 @@ try {
         await proposal.getByText('作出决定后将提交本轮 4 张卡。', { exact: true }).waitFor()
         assert.deepEqual(await readCards(), [])
         const submitted = page.waitForRequest(request => request.method() === 'POST'
-          && request.url().includes('/assistant/proposals/' + original.request_id))
+          && new URL(request.url()).pathname === new URL(proposalUrl).pathname)
         await proposal.getByRole('button', { name: '拒绝', exact: true }).click()
         const actual = (await submitted).postDataJSON().confirmation_choices.map(choice => choice.group_id)
         assert.deepEqual(actual, original.proposal.groups.slice(1, -1).map(group => group.id))

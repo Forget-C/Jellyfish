@@ -98,7 +98,7 @@ async def test_upgrade_expires_held_old_proposal_and_preserves_history(generatio
     app = FastAPI()
     from app.api.v1.routes.studio.chat_sessions import router as chat_sessions_router
     from app.api.v1.routes.studio.session_transport import router as session_transport_router
-    from tests.chat_events import CHAT_SESSIONS
+    from tests.chat_events import CHAT_SESSIONS, canvas_chat_url
     app.include_router(router, prefix='/canvases')
     app.include_router(chat_sessions_router, prefix=CHAT_SESSIONS)
     app.include_router(session_transport_router, prefix=CHAT_SESSIONS)
@@ -108,7 +108,7 @@ async def test_upgrade_expires_held_old_proposal_and_preserves_history(generatio
             yield db
 
     app.dependency_overrides[get_db] = transaction
-    base = f'/canvases/{canvas.id}/assistant'
+    base = canvas_chat_url(f'/canvases/{canvas.id}')
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
         response = await client.post(base + '/proposals/old-turn', json={'action': 'approve',
             'expected_revision': current.revision, 'group_ids': ['second'], 'decision_id': 'old-screen'})

@@ -156,9 +156,8 @@ async def test_batch_keeps_fixed_source_after_asset_deletion_and_rechecks_files(
     from datetime import datetime, timezone
     from sqlalchemy import delete
     from app.models.studio import FileItem, FileUsage, Scene, SceneImage, ProjectSceneLink
-    from tests.directing.test_api import client_for
 
-    async with database(tmp_path) as sessions, client_for(sessions) as client:
+    async with database(tmp_path) as sessions:
         async with sessions.begin() as db:
             db.add(Scene(id='fixed-source', project_id='p1', name='选择时场所', style='真人都市'))
             await db.flush()
@@ -166,29 +165,31 @@ async def test_batch_keeps_fixed_source_after_asset_deletion_and_rechecks_files(
                         SceneImage(id=990, scene_id='fixed-source', file_id='image1')])
             await db.flush()
             _, sequence_id, selection = await pair(db, reference_origin={'kind': 'scene', 'id': 'fixed-source', 'name': '选择时场所'})
-        path = f'/api/v1/studio/projects/p1/directing/sequences/{sequence_id}'
-        frozen_plans = (await client.get(path)).json()['data']['plans']
         async with sessions.begin() as db:
+            service = BatchService(db, 'p1')
+            frozen_plans = (await service.workspace(sequence_id)).plans
             await db.execute(delete(ProjectSceneLink).where(ProjectSceneLink.scene_id == 'fixed-source'))
             await db.execute(delete(SceneImage).where(SceneImage.scene_id == 'fixed-source'))
             await db.execute(delete(Scene).where(Scene.id == 'fixed-source'))
-        prepared = await client.post(path + '/batches/prepare', json=selection.model_dump(mode='json'))
-        assert prepared.status_code == 200, prepared.text
-        assert [row['status'] for row in prepared.json()['data']['items']] == ['ready', 'ready']
-        accepted = await client.post(path + '/batches/' + prepared.json()['data']['id'] + '/submit', json={'expected_version': 1})
-        assert accepted.status_code == 200, accepted.text
-        assert [row['status'] for row in accepted.json()['data']['items']] == ['queued', 'queued']
+        async with sessions.begin() as db:
+            prepared = await BatchService(db, 'p1').prepare_batch(sequence_id, selection)
+            assert [row.status for row in prepared.items] == ['ready', 'ready']
+        async with sessions.begin() as db:
+            accepted = await BatchService(db, 'p1').submit_batch(sequence_id, prepared.id, expected_version=prepared.version)
+            assert [row.status for row in accepted.items] == ['queued', 'queued']
         for field in ['deleted_at', 'delete_requested_at']:
             async with sessions.begin() as db:
                 setattr(await db.get(FileItem, 'image1'), field, datetime.now(timezone.utc))
-            blocked = await client.post(path + '/batches/prepare', json=selection.model_dump(mode='json'))
-            assert blocked.status_code == 200, blocked.text
-            assert [row['status'] for row in blocked.json()['data']['items']] == ['blocked', 'blocked']
+            async with sessions.begin() as db:
+                blocked = await BatchService(db, 'p1').prepare_batch(sequence_id, selection)
+                assert [row.status for row in blocked.items] == ['blocked', 'blocked']
             async with sessions.begin() as db:
                 setattr(await db.get(FileItem, 'image1'), field, None)
         async with sessions.begin() as db:
             await db.execute(delete(FileUsage).where(FileUsage.file_id == 'image1'))
             db.add(FileUsage(file_id='image1', project_id='p2', usage_kind='upload', source_ref='private'))
-        blocked = await client.post(path + '/batches/prepare', json=selection.model_dump(mode='json'))
-        assert [row['status'] for row in blocked.json()['data']['items']] == ['blocked', 'blocked']
-        assert (await client.get(path)).json()['data']['plans'] == frozen_plans
+        async with sessions.begin() as db:
+            service = BatchService(db, 'p1')
+            blocked = await service.prepare_batch(sequence_id, selection)
+            assert [row.status for row in blocked.items] == ['blocked', 'blocked']
+            assert (await service.workspace(sequence_id)).plans == frozen_plans

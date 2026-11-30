@@ -441,6 +441,9 @@ async def test_retired_chat_routes_cannot_execute_or_subscribe(canvas_client):
         (f'/chat/sessions/{canvas_id}/turns/ordinary-turn/answer', {'question_id': 'question', 'answer': '回答'}),
         (f'/chat/sessions/canvas/{canvas_id}/turns/ordinary-turn/stop', {}),
         (f'/generation-canvases/{canvas_id}/assistant/turns/ordinary-turn/stop', {}),
+        (f'/generation-canvases/{canvas_id}/assistant/proposals/preview', {}),
+        (f'/generation-canvases/{canvas_id}/assistant/layout/preview', {}),
+        (f'/generation-canvases/{canvas_id}/assistant/generations/preview/approval', {}),
     )
     for path, body in retired_writes:
         assert (await canvas_client.post(base + path, json=body)).status_code in (404, 405), path

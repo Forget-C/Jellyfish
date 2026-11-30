@@ -11,7 +11,8 @@ from app.services.approval import ApprovalAccess, ApprovalScope, ApprovalService
 from app.services.generation_canvas.approved_generation import CanvasGenerationApprovals
 from app.task_worker import TaskWorker, WorkerLimits
 from tests.test_generation_canvas_runs import runtime  # pylint: disable=unused-import
-from tests.chat_events import canvas_chat_url, observe_canvas_turn, read_canvas_chat_snapshot, read_canvas_events
+from tests.chat_events import (canvas_chat_action_url, canvas_chat_url, observe_canvas_turn,
+                              read_canvas_chat_snapshot, read_canvas_events)
 
 
 @pytest.mark.asyncio
@@ -199,7 +200,7 @@ async def test_generation_waits_for_a_separately_approved_edit(runtime, monkeypa
     endpoint, _, query = runtime.url.partition('?')
     suffix = '?' + query if query else ''
     assistant = endpoint + '/assistant' + suffix
-    decision = endpoint + '/assistant/proposals/edit-one' + suffix
+    decision = canvas_chat_action_url(runtime.url, '/proposals/edit-one')
     runs = endpoint + '/runtime' + suffix
     if scenario in ('automatic', 'named_match', 'named_mismatch', 'wrong_direction'):
         preference = await runtime.client.patch(endpoint + '/assistant/approval' + suffix,
@@ -334,7 +335,7 @@ async def test_generation_waits_for_a_separately_approved_edit(runtime, monkeypa
                 difference = generation['changed_input']
                 assert difference['before']['text'] == '缓慢推近'
                 assert difference['after']['text'] == '独立修改后的文本'
-                approve_url = endpoint + '/assistant/generations/edit-one/approval' + suffix
+                approve_url = canvas_chat_action_url(runtime.url, '/generations/edit-one/approval')
                 body = {'revision': difference['revision'], 'basis_hash': difference['basis_hash'],
                         'decision_id': 'changed-input'}
                 accepted = await runtime.client.post(approve_url, json=body)

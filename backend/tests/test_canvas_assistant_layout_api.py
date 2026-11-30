@@ -57,7 +57,8 @@ async def test_layout_approval_survives_reload_and_records_one_editor_receipt(ca
     assert response.receipt.status_code == 202, response.receipt.text
     proposal = response.detail['layout']
     assert proposal['state'] == 'proposed'
-    decision = assistant + '/layout/layout'
+    session = canvas_chat_url(assistant)
+    decision = session + '/layout/layout'
     assert (await canvas_client.post(decision, json={'action': 'applied'})).status_code == 409
     approved = await canvas_client.post(decision, json={'action': 'approve'})
     assert approved.json()['data']['state'] == 'waiting'
@@ -67,10 +68,10 @@ async def test_layout_approval_survives_reload_and_records_one_editor_receipt(ca
     assert (await canvas_client.post(decision, json={'action': 'applied'})).status_code == 409
     second = await observe_canvas_turn(canvas_client, assistant, json={**source, 'request_id': 'stopped-layout'})
     assert second.receipt.status_code == 202, second.receipt.text
-    assert (await canvas_client.post(assistant + '/layout/stopped-layout', json={'action': 'approve'})).status_code == 200
-    stopped = await canvas_client.post(canvas_chat_url(assistant) + '/turns/stopped-layout/stop/snapshot')
+    assert (await canvas_client.post(session + '/layout/stopped-layout', json={'action': 'approve'})).status_code == 200
+    stopped = await canvas_client.post(session + '/turns/stopped-layout/stop/snapshot')
     assert stopped.status_code == 200, stopped.text
-    assert (await canvas_client.post(assistant + '/layout/stopped-layout', json={'action': 'claim'})).status_code == 409
+    assert (await canvas_client.post(session + '/layout/stopped-layout', json={'action': 'claim'})).status_code == 409
     claimed = await canvas_client.post(decision, json={'action': 'claim'})
     assert claimed.json()['data']['state'] == 'executing'
     assert (await canvas_client.post(decision, json={'action': 'claim'})).json() == claimed.json()

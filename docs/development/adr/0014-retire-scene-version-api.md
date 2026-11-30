@@ -5,7 +5,7 @@ status: accepted
 
 # 退役旧场次版本 HTTP 接口
 
-旧四画布前端已退役，现行分镜画布使用独立的画布身份和保存接口。已确认将项目 directing 路由中 `/sequences/{sequence_id}/versions` 及其子路径的 46 个 HTTP 操作全部移除，并同步更新 OpenAPI 和生成客户端。更早的生产计划接口另案评估。
+旧四画布前端已退役，现行分镜画布使用独立的画布身份和保存接口。已确认将项目 directing 路由中 `/sequences/{sequence_id}/versions` 及其子路径的 46 个 HTTP 操作全部移除，并同步更新 OpenAPI 和生成客户端。更早的生产计划接口另案评估，见 [ADR 0025](0025-retire-legacy-production-plan-api.md)。
 
 切换后，旧客户端将失去通过这些地址编辑、查询历史、访问素材与导出记录、核实已提交请求或重试的能力。接受这一契约变更，无兼容端点或重定向。切换前核对可取得的访问记录及已知外部集成，发现实际调用时单独决定对应操作的移除时间。
 
