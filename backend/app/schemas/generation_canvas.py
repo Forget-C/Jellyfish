@@ -6,7 +6,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from app.core.contracts.directing.storyboard_prompt import GeneratedVideoPrompt
 from app.schemas.common import ApiResponse
 from app.core.contracts.media import VideoMediaInput
-from app.core.contracts.model_capabilities import ImageOperationMode, VideoModeDeclaration, VideoOperationMode
+from app.core.contracts.model_capabilities import (
+    EffectiveModelCapabilities, ImageOperationMode, VideoModeDeclaration, VideoOperationMode,
+)
 from app.core.contracts.video_generation import AudioCapability
 from app.models.llm import ModelCategoryKey
 from app.core.contracts.generation_canvas import DesignMediaUse, CompositionDesignFields, DesignFrameTarget, DesignMediaOrigin, BasisTextOutputPayload, DialogueReferencePayload, OutputIdentity, InputBinding, TextOutputPayload, MediaOutputPayload, ObjectReferencePayload, DescriptionTextPayload, ReferenceImageBinding, NamedImagePayload, CanvasSourceMapping, NamedImageMapping, DesignScope, CriterionReferencePayload, DesignTextPayload, SpatialReferencePayload, NarrativeReferencePayload
@@ -304,6 +306,7 @@ class CanvasModelCapability(BaseModel):
     max_videos_per_subject: int | None = None
     max_media_per_subject: int | None = None
     max_total_subject_videos: int | None = None
+    text_capabilities: EffectiveModelCapabilities | None = None
 
 
 CanvasModelPurpose = ImageOperationMode | VideoOperationMode

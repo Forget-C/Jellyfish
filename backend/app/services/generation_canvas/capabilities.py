@@ -1,5 +1,8 @@
 """从已接入 DTO 和适配器能力派生画布选项，不依赖界面示例模型名。"""
+from typing import Literal
+
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.core.contracts.model_capabilities import EffectiveModelCapabilities
 from app.core.contracts.video_generation import AudioCapability
 from app.services.llm.model_capabilities import model_operation_capabilities
 from app.core.integrations.image_capabilities import resolve_image_capability, resolve_image_mode, DEFAULT_VIDEO_REFERENCE_RATIO_SIZE_MAP
@@ -8,6 +11,15 @@ from app.core.integrations.video_adapter_usage import resolve_video_adapter_usag
 from app.models.llm import Model, Provider
 from app.schemas.generation_canvas import CanvasModelCapability, ModelCard
 from app.services.common import get_or_404
+
+
+def canvas_text_response_mode(capabilities: EffectiveModelCapabilities) -> Literal['streaming', 'non_streaming'] | None:
+    """文本卡优先使用原生流式，且输入与输出都有效时才可执行。"""
+    if not capabilities.text_inputs or not capabilities.text_outputs:
+        return None
+    if capabilities.native_streaming:
+        return 'streaming'
+    return 'non_streaming' if capabilities.non_streaming else None
 
 
 async def model_capability(db: AsyncSession, model_id: str) -> CanvasModelCapability:
@@ -20,6 +32,10 @@ async def model_capability(db: AsyncSession, model_id: str) -> CanvasModelCapabi
         result.native_audio_output = AudioCapability(declaration='unsupported')
         result.audio_switch = AudioCapability(declaration='unsupported')
         result.audio_reference_input = AudioCapability(declaration='unsupported')
+    if model.category == 'text':
+        result.text_capabilities = model_operation_capabilities(model, provider, 'chat').features
+        if not result.text_capabilities.text_inputs:
+            result.input_ports = []
     if model.category == 'image':
         cap = resolve_image_capability(provider=key, model=model.name)
         profiles = cap.ratio_size_profiles or DEFAULT_VIDEO_REFERENCE_RATIO_SIZE_MAP

@@ -11,7 +11,7 @@ from app.models.llm import Model, ModelCategoryKey, Provider, ProviderStatus
 from app.schemas.generation_canvas import (
     CanvasModelOption, CanvasModelOptionDetail, CanvasModelOptionPage, CanvasModelPurpose, CanvasModelUnavailableReason,
 )
-from app.services.generation_canvas.capabilities import model_capability
+from app.services.generation_canvas.capabilities import canvas_text_response_mode, model_capability
 from app.services.llm.model_capabilities import model_operation_capabilities
 from app.services.llm.provider_bootstrap import bootstrap_builtin_providers
 from app.services.llm.provider_registry import list_registered_providers
@@ -21,8 +21,7 @@ from app.services.llm.provider_resolver import resolve_provider_config_from_prov
 def _supports_canvas_operation(model: Model, provider: Provider, purpose: CanvasModelPurpose | None) -> bool:
     if model.category == ModelCategoryKey.text:
         features = model_operation_capabilities(model, provider, 'chat').features
-        return purpose is None and features.text_inputs and features.text_outputs and (
-            features.native_streaming or features.non_streaming)
+        return purpose is None and canvas_text_response_mode(features) is not None
     if model.category == ModelCategoryKey.image:
         operation = model_operation_capabilities(model, provider, 'image_generation')
         modes = {name for name, rule in operation.image_modes.items() if rule.supported and (
