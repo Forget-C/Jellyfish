@@ -2,10 +2,9 @@ import { WarningOutlined } from '@ant-design/icons'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { WorkbenchChatDecision, WorkbenchChatDecisionEntry, type WorkbenchChatDecisionPlacement } from '../../../components/workbench/WorkbenchChatDecision'
 import type { CanvasAssistantConflictConfirmationChoice, CanvasAssistantEditConflict, CanvasAssistantEditGroup, CanvasAssistantReadContext, CanvasDocument } from '../../../services/generated'
-import { currentText } from './AssistantProposal'
-import { confirmationGroupScope } from './assistantConfirmationScope'
+import { confirmationGroupScope, confirmationScopeSummary } from './assistantConfirmationScope'
 import { useUiText } from '../../../uiText'
-import { AssistantConfirmationOptions, type ConfirmationAction } from './AssistantConfirmationOptions'
+import { AssistantConfirmationOptions, type AskConfirmation, type ConfirmationAction } from './AssistantConfirmationOptions'
 import { readConfirmationDraft, writeConfirmationDraft } from './assistantConfirmationDraft'
 
 export type ConflictReviewScope = {
@@ -39,7 +38,7 @@ export type WriteConflict = {
 }
 
 export function AssistantWriteConflicts({ document, cardTitles, placement, storageKey, conflicts, cardOrder, onBatchReady,
-  onReviewScopeChange, retryBlockedReason }: {
+  onReviewScopeChange, retryBlockedReason, onAsk, askDisabled }: {
   document: CanvasDocument
   cardTitles: Readonly<Record<string, string>>
   storageKey: string
@@ -49,6 +48,8 @@ export function AssistantWriteConflicts({ document, cardTitles, placement, stora
   onReviewScopeChange?: (scope?: ConflictReviewScope) => void
   retryBlockedReason?: string
   placement: WorkbenchChatDecisionPlacement
+  onAsk?: AskConfirmation
+  askDisabled?: boolean
 }) {
   const uiText = useUiText()
   const draftKey = storageKey + ':forward'
@@ -136,17 +137,6 @@ export function AssistantWriteConflicts({ document, cardTitles, placement, stora
       || proposedNames.get(id) || (card?.type && cardTitles[card.type]) || id
   }
 
-  function displayedValue(conflict: WriteConflict, field: CanvasAssistantEditConflict) {
-    const edit = conflict.group.edits.find(item => item.card_id === field.card_id
-      && JSON.stringify(item.target) === JSON.stringify(field.target))
-    const current = edit && currentText(document, edit)
-    if (current !== undefined) return { label: uiText('画布当前值'), value: current || '—' }
-    if (edit && edit.target.kind !== 'add_canvas_card' && !document.cards?.some(card => card.id === edit.card_id)) {
-      return { label: uiText('画布当前值'), value: uiText('已删除') }
-    }
-    return { label: uiText('冲突发生时的值'), value: field.current ?? '—' }
-  }
-
   function choose(action: ConfirmationAction, feedback?: string) {
     if (!currentId || retryBlockedReason || !currentGroups.length) return
     const actionableIds = new Set(actionable.map(group => group.identity))
@@ -173,49 +163,29 @@ export function AssistantWriteConflicts({ document, cardTitles, placement, stora
       ariaLabel={uiText('写入冲突')}
       kind={{ label: uiText('写入冲突'), icon: <WarningOutlined aria-hidden="true" /> }}
       meta={uiText('第 {{step}} / {{total}} 张', { step: progressIndex + 1, total: cardIds.length })}>
-      <div className="canvas-assistant-conflicts">
-        {currentGroups.map(conflict => {
-          const { group, fields } = conflict
-          const { affected, links } = confirmationGroupScope(conflict, document.edges ?? [], cardName)
-          return <section key={conflict.identity} className="canvas-assistant-confirmation-content">
-            <strong>{uiText('当前问题')}</strong>
-            <p>{uiText(group.title)} · {uiText('当前画布与原建议有冲突。')}</p>
-            {fields.map((field, index) => {
-              const current = displayedValue(conflict, field)
-              return <p className="canvas-assistant-conflict-comparison" key={index}>
-                {current.label} {current.value} · {uiText('建议值')} {field.suggested ?? '—'}
-              </p>
-            })}
-            <strong>{uiText('模型建议')}</strong>
-            <p>{uiText('基于当前画布重新预演所示改动。')}</p>
-            {group.suggestion && <p>{group.suggestion}</p>}
-            <strong>{uiText('影响范围')}</strong>
-            <p>{[...affected.values()].map(name => uiText(name)).join('、')}</p>
-            {links.size > 0 && <ul>{[...links].map(([id, { from, to, ports }]) => <li key={id}>
-              <span>{uiText(from)}{to && ' → ' + uiText(to)}</span>
-              {ports && <small>{' · ' + ports}</small>}
-            </li>)}</ul>}
-            {group.edits.some(edit => edit.target.kind === 'delete_card') && <p>{uiText('包含删除卡片')}</p>}
-            {group.edits.some(edit => edit.target.kind === 'disconnect_cards') && <p>{uiText('包含断开连线')}</p>}
-            {conflict.failureReason && <p role="status">{uiText(conflict.failureReason)}</p>}
-            <details>
-              <summary>{uiText('查看冲突明细')}</summary>
-              {fields.map((field, index) => <div className="canvas-assistant-conflict-values" key={index}><dl>
-                <dt>{uiText('原值')}</dt><dd>{field.original ?? '—'}</dd>
-                <dt>{uiText('冲突发生时的值')}</dt><dd>{field.current ?? '—'}</dd>
-                <dt>{uiText('建议值')}</dt><dd>{field.suggested ?? '—'}</dd>
-              </dl></div>)}
-            </details>
-          </section>
-        })}
-      </div>
+      <section className="canvas-assistant-confirmation-content">
+        <strong>{uiText('当前问题')}</strong>
+        <p className="canvas-assistant-confirmation-summary">{uiText(currentGroups[0].group.title)} · {uiText('当前画布与原建议有冲突。')}
+          {currentGroups.length > 1 && ' · ' + uiText('共 {{count}} 组改动', { count: currentGroups.length })}</p>
+        <strong>{uiText('模型建议')}</strong>
+        <p>{uiText('按当前画布重新预演，生成新方案后再确认。')}</p>
+        {currentGroups.length === 1 && currentGroups[0].group.suggestion &&
+          <p className="canvas-assistant-confirmation-summary">{currentGroups[0].group.suggestion}</p>}
+        <strong>{uiText('影响范围')}</strong>
+        <p>{confirmationScopeSummary(currentGroups, currentId, document, uiText)}</p>
+      </section>
+      {currentGroups.some(conflict => conflict.failureReason) && <small role="status">{uiText('上次处理失败，此卡仍需确认。')}</small>}
       <small>{uiText('拒绝会保留画布当前值。')}</small>
       {needsNewFinalChoice && <small>{uiText('待确认范围已变化，请重新核对最后一张卡。')}</small>}
       <AssistantConfirmationOptions count={cardIds.length}
         last={cardIds.every(id => id === currentId || reviewed.includes(id) && byCard.get(id)?.every(group => !!choices[group.identity]))}
         disabled={!!retryBlockedReason} note={note}
-        onNote={text => setSavedDraft({ ...draft, feedback: text === undefined ? undefined : { cardId: currentId, text } })}
-        onChoose={choose} />
+        onNote={text => setSavedDraft(previous => ({ ...previous, feedback: text === undefined
+          ? previous.feedback?.cardId === currentId ? undefined : previous.feedback : { cardId: currentId, text } }))}
+        onChoose={choose} askDisabled={askDisabled}
+        onAsk={onAsk && (text => onAsk({ card_id: currentId, groups: currentGroups.map(group => ({
+          source_id: group.sourceId, group_id: group.groupId, decision_id: group.decisionId,
+        })) }, text))} />
       {retryBlockedReason && <small>{retryBlockedReason}</small>}
     </WorkbenchChatDecision>}
   </WorkbenchChatDecisionEntry>

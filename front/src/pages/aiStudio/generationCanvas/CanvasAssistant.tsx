@@ -18,6 +18,7 @@ import { AssistantEditGroups, AssistantProposal, groupIsPending, type ApprovalBa
 import { AssistantMarkdownTable } from './AssistantMarkdownTable'
 import { AssistantProposalResult } from './AssistantProposalResult'
 import { AssistantConfirmationResult } from './AssistantConfirmationResult'
+import type { AskConfirmation } from './AssistantConfirmationOptions'
 import type { ConflictBatchSelection, ConflictReviewScope } from './AssistantWriteConflicts'
 import { readConflictSubmission, writeConflictSubmission, type ConflictSubmission } from './assistantConflictSubmission'
 import { writeConfirmationDraft } from './assistantConfirmationDraft'
@@ -48,7 +49,7 @@ const assistantPhaseLabels = {
   validating_proposal: '正在校验提案',
 } as const
 
-type AssistantSendError = 'text' | 'tools' | 'reply' | 'context-limit' | 'target' | 'proposal' | 'timeout' | 'model' | 'media-input' | 'stale-preview'
+type AssistantSendError = 'text' | 'tools' | 'reply' | 'context-limit' | 'target' | 'proposal' | 'timeout' | 'model' | 'media-input' | 'stale-preview' | 'stale-confirmation'
 type ReadyCanvasConfirmation = (ApprovalBatchSelection | ConflictBatchSelection |
   (ApprovalBatchSelection & { versionChoices: CanvasAssistantVersionConfirmationChoice[] })) & { sourceId: string }
 
@@ -603,6 +604,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
           setApprovalError(true)
         }
       }
+      if (requestBody.confirmation_question) return !!turn?.reply && !turn.stopped
       return !requestBody.conflict_retry || !!turn?.proposal
     } catch (error) {
       if (!panelOpen.current) return
@@ -616,6 +618,12 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
         setExternalGroups(externalGroups)
       }
       const detail = error instanceof ApiError ? error.body?.message ?? error.body?.detail : error instanceof Error ? error.message : undefined
+      if (requestBody.confirmation_question && error instanceof ApiError && [409, 422].includes(error.status)) {
+        pending.current = undefined
+        setSendError('stale-confirmation')
+        await refresh()
+        return false
+      }
       if (requestBody.submit_preview_id) {
         if (error instanceof ApiError && error.status === 409) {
           pending.current = undefined
@@ -629,6 +637,12 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
       sendingNow.current = false
       setSending(false)
     }
+  }
+
+  const askDisabled = localDraft || sending || lifecycle.busy || !!pendingQuestion || batchPending || submittingBatch
+  const askConfirmation: AskConfirmation = (question, text) => {
+    if (askDisabled) return Promise.resolve(false)
+    return send({ request_id: crypto.randomUUID(), text, stream_reply: true, confirmation_question: question })
   }
 
   const answerQuestion = async (answer: string, continuation?: 'continue' | 'defer') => {
@@ -753,6 +767,9 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
         reviewStorageKey={'jellyfish:assistant-card-review:' + canvasId + ':' + turn.request_id}
         cardTitles={cardTitles}
         current={() => readDraft().draft} editDisabled={approvalDisabled || sending}
+        askDisabled={askDisabled} onAsk={(cardId, groupIds, text) => askConfirmation({ card_id: cardId,
+          groups: groupIds.map(id => ({ source_id: mapping.get(id)!.version.request_id,
+            group_id: mapping.get(id)!.group.id })) }, text)}
         onReviewScopeChange={scope => {
           if (scope) previewReviewScopes.current.set(turn.request_id, scope)
           else previewReviewScopes.current.delete(turn.request_id)
@@ -924,6 +941,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
           {!!turn.conflict_preview_versions?.length && previewApproval(turn)}
           <AssistantProposalResult turn={turn} undone={assistantUndone} document={document} cardTitles={cardTitles}
             conflictPlacement={decisionPlacement('conflict:' + turn.request_id, true)}
+            onAsk={askConfirmation} askDisabled={askDisabled}
             failures={previewFailures}
             hasConfirmationBubble={renderedConfirmationSources.has(turn.request_id)}
             linkedTurns={revisionChains.linkedTurns.get(turn.request_id)}
@@ -952,12 +970,16 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
               else cardReviewScopes.current.delete(turn.request_id)
             }}
             cardTitles={cardTitles} generationCount={turn.generation?.state === 'waiting_approval' ? turn.generation.requested_count : 0}
+            askDisabled={askDisabled} onAsk={(cardId, groupIds, text) => askConfirmation({ card_id: cardId,
+              groups: groupIds.map(group_id => ({ source_id: turn.request_id, group_id })) }, text)}
             undone={turn.proposal.groups.filter(group => assistantUndone.includes(turn.request_id + ':' + group.id)).map(group => group.id)}
             current={() => readDraft().draft}
             onBatchReady={selection => readyConfirmation({ ...selection, sourceId: turn.request_id })}
             editDisabled={approvalDisabled || sending && !activeRequestId} /> : turn.proposal && <AssistantProposal proposal={turn.proposal} undone={assistantUndone.includes(turn.request_id + ':')} current={() => readDraft().draft} editDisabled={approvalDisabled || sending && !activeRequestId}
             placement={turn.approval_audit?.some(entry => entry.outcome !== 'manual_required')
               ? undefined : decisionPlacement('approval:' + turn.request_id, true)}
+            askDisabled={askDisabled} onAsk={text => askConfirmation({ card_id: turn.proposal!.card_id,
+              groups: [{ source_id: turn.request_id }] }, text)}
             revise={async text => { await send(reviseCardMessage(turn, turn.proposal!.card_id, text)) }} decide={async action => {
               if (action === 'approve') return approveProposal(turn.request_id)
               return await rejectProposal(turn.request_id) && await refreshDecision()
@@ -1081,6 +1103,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
           : sendError === 'target' ? uiText('没有找到指令中点名的镜头，请核对镜头或引用对应卡片。')
           : sendError === 'context-limit' ? uiText("内容超出当前模型的上下文上限，请缩小分析范围或切换助手模型。")
           : sendError === 'stale-preview' ? uiText('这份预演无法送审，请核对原审批卡，或基于当前画布重新预演。')
+          : sendError === 'stale-confirmation' ? uiText('这张确认卡已更新，请从当前卡片重新询问。')
           : sendError === 'proposal' ? uiText('画布提案未通过校验，本轮未修改画布。')
           : sendError === 'timeout' ? uiText('助手处理超时，请继续或缩小本轮任务。')
           : sendError === 'media-input' ? uiText('当前模型协议无法传输本轮媒体输入，请选择支持该输入的模型或调整附件。')

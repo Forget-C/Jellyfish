@@ -6,9 +6,9 @@ import { AuditOutlined } from '@ant-design/icons'
 import { WorkbenchChatDecision, WorkbenchChatDecisionEntry, type WorkbenchChatDecisionPlacement } from '../../../components/workbench/WorkbenchChatDecision'
 import type { CanvasAssistantApprovalAudit, CanvasAssistantChange, CanvasAssistantConfirmationChoice, CanvasAssistantEditGroup, CanvasAssistantProposal, CanvasDocument } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
-import { confirmationGroupScope } from './assistantConfirmationScope'
+import { confirmationScopeSummary } from './assistantConfirmationScope'
 import { AssistantCardSummary } from './AssistantCardSummary'
-import { AssistantConfirmationOptions, type ConfirmationAction } from './AssistantConfirmationOptions'
+import { AssistantConfirmationOptions, type AskConfirmation, type ConfirmationAction } from './AssistantConfirmationOptions'
 
 type Decision = 'approve' | 'reject'
 
@@ -23,7 +23,7 @@ const movementFields = {
 } as const
 
 /** A stored edit preview with explicit apply and reject actions. */
-export function AssistantProposal({ proposal, undone, current, editDisabled, revise, decide, placement }: {
+export function AssistantProposal({ proposal, undone, current, editDisabled, revise, decide, placement, onAsk, askDisabled }: {
   proposal: CanvasAssistantProposal
   undone: boolean
   current: () => Record<string, unknown>
@@ -31,6 +31,8 @@ export function AssistantProposal({ proposal, undone, current, editDisabled, rev
   revise: (feedback: string) => Promise<void>
   decide: (action: Decision) => Promise<boolean>
   placement?: WorkbenchChatDecisionPlacement
+  onAsk?: (text: string) => ReturnType<AskConfirmation>
+  askDisabled?: boolean
 }) {
   const uiText = useUiText()
   const [busy, setBusy] = useState<ConfirmationAction>()
@@ -52,17 +54,23 @@ export function AssistantProposal({ proposal, undone, current, editDisabled, rev
   const latest = currentText(current(), proposal)
   const field = fieldLabel(proposal.target, uiText)
 
-  const decision = <WorkbenchChatDecision title={uiText('修改建议')}
-    meta={<>{uiText(proposal.card_name)} · <span title={proposal.card_id}>{proposal.card_id.slice(0, 8)}</span> · {field}</>}>
-    <strong>{uiText('当前问题')} · {field}</strong>
-    <strong>{uiText('模型建议')}</strong>
-    <dl>
+  const decision = <WorkbenchChatDecision title={uiText(pending ? proposal.card_name : '修改建议')}
+    ariaLabel={uiText('修改建议')} meta={pending ? uiText('第 {{step}} / {{total}} 张', { step: 1, total: 1 })
+      : <>{uiText(proposal.card_name)} · {field}</>}>
+    {pending ? <section className="canvas-assistant-confirmation-content">
+      <strong>{uiText('当前问题')}</strong>
+      <p>{latest !== undefined && latest !== proposal.before && uiText('画布内容已变化') + ' · '}{field}</p>
+      <strong>{uiText('模型建议')}</strong><p>{proposalSuggestion([proposal], uiText)}</p>
+      <strong>{uiText('影响范围')}</strong><p>{confirmationScopeSummary(
+        [{ group: { edits: [proposal], review_cards: [proposal.card_id] } }], proposal.card_id, current() as CanvasDocument, uiText)}</p>
+    </section> : <dl>
       <dt>{uiText('原值')}</dt><dd>{proposal.before || '—'}</dd>
-      {pending && latest !== proposal.before && <><dt>{uiText('当前值')}</dt><dd>{latest ?? '—'}</dd></>}
+      {latest !== proposal.before && <><dt>{uiText('当前值')}</dt><dd>{latest ?? '—'}</dd></>}
       <dt>{uiText('拟议值')}</dt><dd>{proposal.after}</dd>
-    </dl>
+    </dl>}
     {pending && <AssistantConfirmationOptions count={1} last disabled={editDisabled || !!busy}
-      note={note} onNote={setNote} onChoose={(action, feedback) => void confirm(action, feedback)} />}
+      note={note} onNote={setNote} onChoose={(action, feedback) => void confirm(action, feedback)}
+      onAsk={onAsk} askDisabled={askDisabled} />}
     {pending && editDisabled && <small>{uiText('请完成当前编辑并取得画布编辑权后再确认。')}</small>}
     {pending && error && <Alert type="warning" message={uiText('未能完成审批，请核对画布状态后重试。')} />}
     {!pending && <small>{proposal.state === 'applied' ? uiText(undone ? '曾写入，后已撤销' : '已写入画布') :
@@ -102,7 +110,7 @@ export type ApprovalBatchSelection = {
 
 /** Select independent groups while preserving a single save and undo for the chosen set. */
 export function AssistantEditGroups({ groups, undone, current, editDisabled, placement,
-  readOnly = false, historical = false, audit, cardTitles, generationCount = 0, reviewStorageKey, onReviewScopeChange, onBatchReady }: {
+  readOnly = false, historical = false, audit, cardTitles, generationCount = 0, reviewStorageKey, onReviewScopeChange, onBatchReady, onAsk, askDisabled }: {
   groups: CanvasAssistantEditGroup[]
   undone: string[]
   audit?: CanvasAssistantApprovalAudit[] | null
@@ -116,6 +124,8 @@ export function AssistantEditGroups({ groups, undone, current, editDisabled, pla
   editDisabled: boolean
   onBatchReady?: (selection: ApprovalBatchSelection) => void
   placement?: WorkbenchChatDecisionPlacement
+  onAsk?: (cardId: string, groupIds: string[], text: string) => ReturnType<AskConfirmation>
+  askDisabled?: boolean
 }) {
   const uiText = useUiText()
   const [firstGroupId] = useState(() => groups.find(group => groupIsPending(group, audit))?.id)
@@ -159,7 +169,6 @@ export function AssistantEditGroups({ groups, undone, current, editDisabled, pla
     if (visible && currentBatchCard && !currentBatch.summary && cardFeedback?.cardId !== currentBatchCard) reviewHeading.current?.focus()
   }, [currentBatchCard, currentBatch.summary, visible, cardFeedback?.cardId])
   const activeGroups = activeReview ? activeReview[1].filter(group => pending.includes(group)) : []
-  const activeGroupIds = activeGroups.map(group => group.id)
   const activeFeedback = cardFeedback && activeReview && cardFeedback.cardId === activeReview[0] ? cardFeedback : undefined
   useLayoutEffect(() => {
     if (!activeReview || !visible) return
@@ -270,24 +279,19 @@ export function AssistantEditGroups({ groups, undone, current, editDisabled, pla
     setCardFeedback(undefined)
   }
 
-  function groupImpactDetail(group: CanvasAssistantEditGroup) {
-    const { affected, links } = confirmationGroupScope({ group }, document.edges ?? [], cardName)
-    const names = [...affected.values()].map(name => uiText(name)).join('、')
-    return <>{names}{Array.from(links, ([id, { from, to }]) =>
-      <small key={id}>{' · '}{uiText(from)}{to && ' → ' + uiText(to)}</small>)}</>
-  }
-
-  const groupDetails = (activeReview ? pending.filter(group => activeGroupIds.includes(group.id)) : groups).map(group => {
-    const isPending = pending.includes(group)
-    const outcome = [...(audit ?? [])].reverse().find(entry => entry.group_ids?.includes(group.id))?.outcome
-    const conflict = isPending && group.edits.some(edit => {
+  function groupHasChanged(group: CanvasAssistantEditGroup) {
+    return group.edits.some(edit => {
       const { target } = edit
       return (target.kind === 'card_text' || target.kind === 'card_display_title' || target.kind === 'reference_name' || target.kind === 'video_duration' || 'movement_card_id' in target || 'field' in target || 'field_name' in target || 'segment_id' in target)
         && !newCards.has(edit.card_id) && currentText(currentDraft, edit) !== edit.before
     })
-    return <div key={group.id} className="canvas-assistant-edit-group"
-      role={batchReview && activeReview && activeGroups.length > 1 ? 'group' : undefined}
-      aria-label={batchReview && activeReview && activeGroups.length > 1 ? uiText(group.title) : undefined}>
+  }
+
+  const groupDetails = (batchReview && placement ? [] : groups).map(group => {
+    const isPending = pending.includes(group)
+    const outcome = [...(audit ?? [])].reverse().find(entry => entry.group_ids?.includes(group.id))?.outcome
+    const conflict = isPending && groupHasChanged(group)
+    return <div key={group.id} className="canvas-assistant-edit-group">
       <details key={activeReview ? activeReview[0] : undefined}
         open={!batchReview && (outcome === 'conflict' || (isPending && (group.id === firstGroupId || conflict)))}>
         <summary>{isPending ? readOnly ? uiText(group.title) : conflict ? uiText('与当前画布冲突') : uiText('查看差异')
@@ -374,26 +378,23 @@ export function AssistantEditGroups({ groups, undone, current, editDisabled, pla
       }} meta={uiText('第 {{step}} / {{total}} 张', { step: reviewIndex + 1, total: availableCards.length })}>
       <section className="canvas-assistant-confirmation-content">
         <strong>{uiText('当前问题')}</strong>
-        <p>{activeGroups.map(group => uiText(group.title)).join(' · ')}</p>
+        <p className="canvas-assistant-confirmation-summary">{activeGroups.some(groupHasChanged) && uiText('画布内容已变化') + ' · '}
+          {uiText(activeGroups[0].title)}
+          {activeGroups.length > 1 && ' · ' + uiText('共 {{count}} 组改动', { count: activeGroups.length })}</p>
         <strong>{uiText('模型建议')}</strong>
-        {activeGroups.map(group => <p key={group.id} className="canvas-assistant-conflict-comparison">
-          {group.suggestion || group.edits.map(edit => edit.after
-            ? uiText(fieldLabel(edit.target, uiText)) + ' · ' + edit.after
-            : uiText(group.title)).join(' · ')}
-        </p>)}
+        <p className="canvas-assistant-confirmation-summary">{activeGroups.find(group => group.suggestion)?.suggestion
+          || proposalSuggestion(activeGroups.flatMap(group => group.edits), uiText)}</p>
         <strong>{uiText('影响范围')}</strong>
-        <div>{activeGroups.map(group => <p key={group.id}>{groupImpactDetail(group)}</p>)}</div>
-        {activeGroups.some(group => group.edits.some(edit => edit.target.kind === 'delete_card')) && <small>{uiText('包含删除卡片')}</small>}
-        {activeGroups.some(group => group.edits.some(edit => edit.target.kind === 'disconnect_cards')) && <small>{uiText('包含断开连线')}</small>}
-        {generationCount > 0 && <small>{uiText('提交生成 {{count}} 次', { count: generationCount })}</small>}
+        <p>{confirmationScopeSummary(activeGroups.map(group => ({ group })), activeReview[0], document, uiText, generationCount)}</p>
       </section>
-      {groupDetails}
       {needsNewFinalChoice && <small>{uiText('待确认范围已变化，请重新核对最后一张卡。')}</small>}
       <AssistantConfirmationOptions count={availableCards.length}
         last={availableCards.every(([id, items]) => id === currentBatchCard || batchCards.includes(id) && items.every(group => !!batchChoices[group.id]))}
         disabled={editDisabled} note={activeFeedback?.text}
-        onNote={text => setCardFeedback(text === undefined ? undefined : { cardId: activeReview[0], text })}
-        onChoose={chooseBatchCard} />
+        onNote={text => setCardFeedback(current => text === undefined
+          ? current?.cardId === activeReview[0] ? undefined : current : { cardId: activeReview[0], text })}
+        onChoose={chooseBatchCard} askDisabled={askDisabled}
+        onAsk={onAsk && (text => onAsk(activeReview[0], activeGroups.map(group => group.id), text))} />
       {editDisabled && <small>{uiText('请完成当前编辑并取得画布编辑权后再确认。')}</small>}
     </WorkbenchChatDecision>}
   </WorkbenchChatDecisionEntry>
@@ -402,6 +403,22 @@ export function AssistantEditGroups({ groups, undone, current, editDisabled, pla
     {summary}
     {groupDetails}
   </WorkbenchChatDecision>
+}
+
+function proposalSuggestion(edits: CanvasAssistantChange[], uiText: ReturnType<typeof useUiText>) {
+  const actions = new Set(edits.map(({ target }) => {
+    switch (target.kind) {
+      case 'add_canvas_card': return uiText('新增卡片')
+      case 'delete_card': return uiText('删除卡片')
+      case 'connect_cards': return uiText('建立候选连线')
+      case 'disconnect_cards': return uiText('断开连线')
+      case 'release_binding': return uiText('取消素材采用')
+      case 'adopt_first_frame':
+      case 'adopt_video_input': return uiText('调整素材绑定')
+      default: return uiText('更新{{field}}', { field: fieldLabel(target, uiText) })
+    }
+  }))
+  return uiText('建议{{actions}}。', { actions: [...actions].join('、') })
 }
 
 function fieldLabel(target: CanvasAssistantChange['target'], uiText: ReturnType<typeof useUiText>) {

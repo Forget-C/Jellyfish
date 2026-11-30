@@ -1,4 +1,5 @@
-import type { CanvasAssistantEditGroup, CanvasAssistantReadContext, GenerationCanvasEdge } from '../../../services/generated'
+import type { CanvasAssistantEditGroup, CanvasAssistantReadContext, CanvasDocument, GenerationCanvasEdge } from '../../../services/generated'
+import type { useUiText } from '../../../uiText'
 
 type ScopeEdge = Pick<GenerationCanvasEdge, 'source_card' | 'target_card'> & Partial<Pick<GenerationCanvasEdge, 'source_port' | 'target_port'>>
 
@@ -43,4 +44,27 @@ export function confirmationGroupScope({ group, context }: { group: Pick<CanvasA
     }
   }
   return { affected, links }
+}
+
+export function confirmationScopeSummary(groups: Parameters<typeof confirmationGroupScope>[0][], currentCard: string,
+  document: CanvasDocument, uiText: ReturnType<typeof useUiText>, generationCount = 0) {
+  const scopes = groups.map(group => confirmationGroupScope(group, document.edges ?? [], id => id))
+  const related = new Set(scopes.flatMap(scope => [...scope.affected.keys()]))
+  const edits = groups.flatMap(({ group }) => group.edits)
+  for (const { card_id, target } of edits) {
+    if (target.kind !== 'release_binding' || !('binding_id' in target)) continue
+    const card = document.cards?.find(item => item.id === card_id)
+    const binding = card && 'input_bindings' in card ? card.input_bindings?.find(item => item.id === target.binding_id) : undefined
+    if (binding && (!binding.source.canvas_id || binding.source.canvas_id === document.id)) related.add(binding.source.card_id)
+  }
+  related.delete(currentCard)
+  const targets = edits.map(edit => edit.target.kind)
+  return [
+    related.size ? uiText('本卡及 {{count}} 张关联卡', { count: related.size }) : uiText('本卡'),
+    targets.includes('delete_card') && uiText('包含删除卡片'),
+    (targets.includes('disconnect_cards')
+      || (targets.includes('delete_card') && scopes.some(scope => scope.links.size))) && uiText('包含断开连线'),
+    targets.includes('release_binding') && uiText('包含取消素材采用'),
+    generationCount > 0 && uiText('提交生成 {{count}} 次', { count: generationCount }),
+  ].filter(Boolean).join(' · ')
 }

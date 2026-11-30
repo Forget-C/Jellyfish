@@ -79,7 +79,7 @@ node front/tests/shellFocus.browser.mjs
 
 ### 生成画布综合验收
 
-`pnpm --dir front run test:browser canvas-assistant-approval` 使用 4462/8462，在自由画布与分镜画布中验证自动逐卡展示、模型建议、影响范围、最后一张自动提交、关联组、文字确认、参数问答和卡片意见。专项覆盖断线后的原批次重试、冲突混合选择、新版本确认、原冲突结项和结果气泡。各场景单独启动真实应用并使用受控模型响应。
+`pnpm --dir front run test:browser canvas-assistant-approval` 使用 4462/8462，在自由画布与分镜画布中验证逐卡展示、模型建议、影响范围、最后一张自动提交、关联组、文字确认、参数问答和卡片意见。专项覆盖普通审批和冲突卡的只读追问、断线后的原批次重试、冲突混合选择、新版本确认及结果气泡。各场景单独启动真实应用并使用受控模型响应。
 
 `node front/tests/run-browser.mjs generation-canvas-acceptance` 使用4283/8283、真实HTTP/TaskWorker与受控图片供应商/对象存储，检查1440/375宽度下的媒体解码与视口边界、长正文保留、底部参数键盘焦点和独立画布入口。截图使用保存的可读缩放布局，按媒体/长文/参数分别核查卡内滚动；不将截图存在视为视觉验收。
 

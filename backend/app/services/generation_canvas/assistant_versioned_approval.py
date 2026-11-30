@@ -273,7 +273,7 @@ async def conflict_retry_versions(db, turn, reference):
 
 
 async def conflict_retry_basis(db, canvas_id, reference, *, allow_existing=False):
-    """Resolve a visible conflict using the original approval and business receipt."""
+    """Return the visible conflict's source, proposal group and execution receipt."""
     turn = await db.get(CanvasAssistantTurn, (canvas_id, reference.source_id), populate_existing=True)
     entry = next((item for item in (turn.approval_audit or ()) if item['outcome'] == 'conflict'
                   and item.get('decision_id') == reference.decision_id and item.get('group_ids') == [reference.group_id]
@@ -289,13 +289,14 @@ async def conflict_retry_basis(db, canvas_id, reference, *, allow_existing=False
     except ApprovalError as error:
         raise _http_error(error) from error
     group = next((item for item in turn.proposal.get('groups') or () if item['id'] == reference.group_id), None)
-    if group is None or not any(receipt.request_id == request_id and receipt.group_id == reference.group_id
-                                and receipt.state == 'conflict' for receipt in receipts):
+    receipt = next((item for item in receipts if item.request_id == request_id and item.group_id == reference.group_id
+                    and item.state == 'conflict'), None)
+    if group is None or receipt is None:
         raise HTTPException(409, '这项写入冲突已不可用，请核对最新对话。')
     selected = CanvasAssistantEditGroup.model_validate(group).model_copy(update={'state': 'pending', 'reviewed_cards': []})
     if reference.card_id and reference.card_id not in selected.review_cards:
         raise HTTPException(422, '请选择冲突组中所见的卡片。')
-    return turn, selected
+    return turn, selected, receipt
 
 
 async def preview_conflict_group(db, project_id, canvas_id, group, *, original=None):

@@ -51,12 +51,22 @@ async def test_submit_mixed_conflict_confirmation_batch(canvas_client, monkeypat
     assert seeded.is_success, seeded.text
     revision = seeded.json()['data']['revision']
     original = httpx.AsyncClient.send
+    question = '明确一下冲突值，再写入画布'
 
     async def respond(client, request, **kwargs):
         if request.url.host != 'example.test':
             return await original(client, request, **kwargs)
         body = json.loads(request.content)
         latest = next(item['content'] for item in reversed(body['messages']) if item['role'] == 'user')
+        if latest == question:
+            evidence = json.dumps(body['messages'], ensure_ascii=False)
+            assert '建议值 1' in evidence and '建议值 2' not in evidence
+            assert not body.get('tools')
+            return httpx.Response(200, request=request, json={
+                'id': 'read-only', 'object': 'chat.completion', 'created': 1, 'model': body['model'],
+                'choices': [{'index': 0, 'message': {'role': 'assistant', 'content': '当前冲突只涉及第一张构图卡。'},
+                             'finish_reason': 'stop'}],
+            })
         called = {item.get('tool_call_id') for item in body['messages'] if item['role'] == 'tool'}
         prefix = 'revision' if latest == '将第三张改成侧面' else 'initial'
         groups = [{'title': f'构图 {number}', 'suggestion': f'用近景突出构图 {number} 的主体。', 'edits': [{'card_id': f'conflict-{number}',
@@ -99,6 +109,18 @@ async def test_submit_mixed_conflict_confirmation_batch(canvas_client, monkeypat
     original_turn = (await read_canvas_chat_snapshot(canvas_client, path, params=params)).json()['data']['history']['turns'][0]
     conflict_decisions = {item['group_ids'][0]: item['decision_id']
                           for item in original_turn['approval_audit'] if item['outcome'] == 'conflict'}
+    explanation = await observe_canvas_turn(canvas_client, path, json={
+        'request_id': 'explain-first-conflict', 'text': question,
+        'confirmation_question': {'card_id': 'conflict-1', 'groups': [{
+            'source_id': 'original-conflicts', 'group_id': group_ids[0], 'decision_id': conflict_decisions[group_ids[0]],
+        }]},
+    })
+    assert explanation.receipt.is_success, explanation.receipt.text
+    assert explanation.detail['reply'] == '当前冲突只涉及第一张构图卡。'
+    assert not any(explanation.detail.get(key) for key in ('proposal', 'preview', 'approval_audit', 'generation', 'layout'))
+    after_question = (await read_canvas_chat_snapshot(canvas_client, path, params=params)).json()['data']['history']['turns']
+    assert after_question[0]['approval_audit'] == original_turn['approval_audit']
+    assert (await canvas_client.get(path, params=params)).json()['data']['revision'] == current_revision
     first_action = 'abandon' if reject_conflict else 'keep_current'
     batch = {'action': 'resolve_conflicts', 'decision_id': 'resolve-three', 'expected_revision': current_revision,
              'confirmation_text': '构图 1：保留当前值\n构图 2：重新预演\n构图 3：修订', 'conflict_choices': [
@@ -127,6 +149,13 @@ async def test_submit_mixed_conflict_confirmation_batch(canvas_client, monkeypat
     assert list(retries) == group_ids[1:]
     assert retries[group_ids[1]]['proposal']['groups'][0]['edits'][0]['before'] == '手动值 2'
     assert retries[group_ids[2]]['proposal']['groups'][0]['edits'][0]['after'] == '侧面构图'
+    stale = await observe_canvas_turn(canvas_client, path, json={
+        'request_id': 'explain-replaced-conflict', 'text': question,
+        'confirmation_question': {'card_id': 'conflict-2', 'groups': [{
+            'source_id': 'original-conflicts', 'group_id': group_ids[1], 'decision_id': conflict_decisions[group_ids[1]],
+        }]},
+    })
+    assert stale.receipt.status_code == 409, stale.receipt.text
     for group_id in group_ids[1:]:
         child = retries[group_id]
         approved = await canvas_client.post(path + '/assistant/proposals/' + child['request_id'], params=params, json={
@@ -176,6 +205,16 @@ async def test_repreview_remaining_conflicts_and_approve_only_the_reviewed_versi
             return await original_send(client, request, **kwargs)
         body = json.loads(request.content)
         latest = next(item['content'] for item in reversed(body['messages']) if item['role'] == 'user')
+        if latest == '删除前后有哪些变化':
+            evidence = next(item['content'] for item in body['messages'] if item['role'] == 'system')
+            assert not body.get('tools')
+            assert 'recorded_differences' in evidence and '手动改动' in evidence
+            assert '"path": ["cards", "preview-5"]' in evidence
+            return httpx.Response(200, request=request, json={
+                'id': 'explain-delete', 'object': 'chat.completion', 'created': 1, 'model': body['model'],
+                'choices': [{'index': 0, 'message': {'role': 'assistant', 'content': '第五张卡片在预演后已被手动编辑。'},
+                             'finish_reason': 'stop'}],
+            })
         revision = latest == '调整第二张建议'
         prefix = 'revision-' if revision else ''
         called = {item.get('tool_call_id') for item in body['messages'] if item['role'] == 'tool'}
@@ -227,6 +266,16 @@ async def test_repreview_remaining_conflicts_and_approve_only_the_reviewed_versi
     initial_turn = (await turns())[0]
     decisions = {item['group_ids'][0]: item['decision_id']
                  for item in initial_turn['approval_audit'] if item['outcome'] == 'conflict'}
+    if not reuse_versions and not converge:
+        explanation = await observe_canvas_turn(canvas_client, path, json={
+            'request_id': 'explain-delete', 'text': '删除前后有哪些变化',
+            'confirmation_question': {'card_id': 'preview-5', 'groups': [{
+                'source_id': initial_turn['request_id'], 'group_id': group_ids[-1], 'decision_id': decisions[group_ids[-1]],
+            }]},
+        })
+        assert explanation.receipt.is_success, explanation.receipt.text
+        assert explanation.detail['reply'] == '第五张卡片在预演后已被手动编辑。'
+        assert (await canvas_client.get(path, params=params)).json()['data']['revision'] == changed
     conflict_choices = [{'source_id': initial_turn['request_id'], 'group_id': group_id,
                          'decision_id': decisions[group_id], 'action': 'repreview'} for group_id in group_ids]
     if reuse_versions:

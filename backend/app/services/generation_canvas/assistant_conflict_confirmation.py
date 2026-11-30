@@ -79,7 +79,7 @@ async def _repreview_conflict_choice(db, project_id, canvas_id, choice, request_
         raise HTTPException(409, '画布或对话已变化，请重新读取后预演。')
     reference = CanvasAssistantConflictRetry(source_id=choice.source_id, group_id=choice.group_id,
                                              decision_id=choice.decision_id)
-    source, group = await conflict_retry_basis(db, canvas_id, reference, allow_existing=True)
+    source, group, _ = await conflict_retry_basis(db, canvas_id, reference, allow_existing=True)
     retries = await conflict_retry_versions(db, source, reference)
     prior = retries[0] if retries else None
     original = None
@@ -124,7 +124,7 @@ async def _abandon_conflict_choice(db, project_id, canvas_id, choice, request_id
     _, session, _ = await _locked_turn(db, project_id, canvas_id, choice.source_id)
     reference = CanvasAssistantConflictRetry(source_id=choice.source_id, group_id=choice.group_id,
                                              decision_id=choice.decision_id)
-    source, group = await conflict_retry_basis(db, canvas_id, reference, allow_existing=True)
+    source, group, _ = await conflict_retry_basis(db, canvas_id, reference, allow_existing=True)
     access = canvas_operator_access(canvas_id)
     shown = set(choice.pending_version_ids)
     pending = []

@@ -192,8 +192,10 @@ export type { CanvasAssistantCardReference } from './models/CanvasAssistantCardR
 export type { CanvasAssistantCardsRead } from './models/CanvasAssistantCardsRead';
 export type { CanvasAssistantChange } from './models/CanvasAssistantChange';
 export type { CanvasAssistantConfirmationChoice } from './models/CanvasAssistantConfirmationChoice';
+export type { CanvasAssistantConfirmationGroupReference } from './models/CanvasAssistantConfirmationGroupReference';
 export type { CanvasAssistantConfirmationIssue } from './models/CanvasAssistantConfirmationIssue';
 export type { CanvasAssistantConfirmationOutcome } from './models/CanvasAssistantConfirmationOutcome';
+export type { CanvasAssistantConfirmationQuestion } from './models/CanvasAssistantConfirmationQuestion';
 export type { CanvasAssistantConflictConfirmationChoice } from './models/CanvasAssistantConflictConfirmationChoice';
 export type { CanvasAssistantConflictRetry } from './models/CanvasAssistantConflictRetry';
 export type { CanvasAssistantDraftContext } from './models/CanvasAssistantDraftContext';

@@ -102,6 +102,31 @@ class CanvasAssistantConflictRetry(BaseModel):
     card_id: str | None = Field(default=None, min_length=1, max_length=200, exclude_if=lambda value: value is None)
 
 
+class CanvasAssistantConfirmationGroupReference(BaseModel):
+    """Identify the proposal group and its conflict decision, if any."""
+
+    model_config = ConfigDict(extra='forbid')
+    source_id: str = Field(min_length=1, max_length=64)
+    group_id: str | None = Field(default=None, min_length=1, max_length=64)
+    decision_id: str | None = Field(default=None, min_length=1, max_length=64)
+
+
+class CanvasAssistantConfirmationQuestion(BaseModel):
+    """Ask for an explanation of the current card without deciding its batch."""
+
+    model_config = ConfigDict(extra='forbid')
+    card_id: str = Field(min_length=1, max_length=200)
+    groups: list[CanvasAssistantConfirmationGroupReference] = Field(min_length=1, max_length=64)
+
+    @model_validator(mode='after')
+    def check_groups(self):
+        if len({(item.source_id, item.group_id) for item in self.groups}) != len(self.groups):
+            raise ValueError('Confirmation groups must be distinct')
+        if any(item.decision_id and not item.group_id for item in self.groups):
+            raise ValueError('A conflict decision requires its proposal group')
+        return self
+
+
 class CanvasAssistantMessage(BaseModel):
     """Send a turn with a stable request identity for retries."""
 
@@ -116,6 +141,7 @@ class CanvasAssistantMessage(BaseModel):
     revises_card_id: str | None = Field(default=None, min_length=1, max_length=64, exclude_if=lambda value: value is None)
     repairs: str | None = Field(default=None, min_length=1, max_length=64, exclude_if=lambda value: value is None)
     conflict_retry: CanvasAssistantConflictRetry | None = Field(default=None, exclude_if=lambda value: value is None)
+    confirmation_question: CanvasAssistantConfirmationQuestion | None = Field(default=None, exclude_if=lambda value: value is None)
     canvas_references: list[CanvasAssistantCardReference] = Field(default_factory=list, max_length=3)
     attachment_file_ids: list[Annotated[str, StringConstraints(min_length=1, max_length=64)]] = Field(
         default_factory=list, max_length=4,
@@ -124,6 +150,8 @@ class CanvasAssistantMessage(BaseModel):
     @model_validator(mode='after')
     def check_attachment_identity(self):
         other_edit = self.revises or self.repairs or self.canvas_references or self.attachment_file_ids
+        if self.confirmation_question and (other_edit or self.context or self.submit_preview_id or self.conflict_retry):
+            raise ValueError('A confirmation question only accepts its displayed confirmation scope')
         if self.submit_preview_id and (self.context is None or other_edit):
             raise ValueError('Submitting a preview requires its displayed document and no other edits')
         if (self.revises_field is not None or self.revises_card_id) and not self.revises:
