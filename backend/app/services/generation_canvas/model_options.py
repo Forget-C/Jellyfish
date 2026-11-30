@@ -1,0 +1,113 @@
+"""Selectable models are shared by the free and scene canvas editors."""
+
+from base64 import urlsafe_b64decode, urlsafe_b64encode
+import json
+
+from fastapi import HTTPException
+from sqlalchemy import and_, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.llm import Model, ModelCategoryKey, Provider, ProviderStatus
+from app.schemas.generation_canvas import (
+    CanvasModelOption, CanvasModelOptionDetail, CanvasModelOptionPage, CanvasModelPurpose, CanvasModelUnavailableReason,
+)
+from app.services.generation_canvas.capabilities import canvas_text_response_mode, model_capability
+from app.services.llm.model_capabilities import model_operation_capabilities
+from app.services.llm.provider_bootstrap import bootstrap_builtin_providers
+from app.services.llm.provider_registry import list_registered_providers
+from app.services.llm.provider_resolver import resolve_provider_config_from_provider
+
+
+def _supports_canvas_operation(model: Model, provider: Provider, purpose: CanvasModelPurpose | None) -> bool:
+    if model.category == ModelCategoryKey.text:
+        features = model_operation_capabilities(model, provider, 'chat').features
+        return purpose is None and canvas_text_response_mode(features) is not None
+    if model.category == ModelCategoryKey.image:
+        operation = model_operation_capabilities(model, provider, 'image_generation')
+        modes = {name for name, rule in operation.image_modes.items() if rule.supported and (
+            name == 'text_to_image' or rule.max_reference_images != 0)}
+    else:
+        operation = model_operation_capabilities(model, provider, 'video_generation')
+        modes = {name for name, rule in operation.video_modes.items() if rule.supported and rule.ratios != [] and (
+            name == 'text_to_video' or (rule.reference_kinds and (
+                rule.max_references is None or rule.max_references >= (2 if name == 'first_last_frames' else 1))))}
+        # 场次画布与自由画布都只接入 OpenAI 的首帧参考。
+        if provider.provider_key == 'openai':
+            modes.intersection_update({'text_to_video', 'first_frame'})
+    return (operation.features.remote_task or operation.features.direct_result) and (
+        purpose in modes if purpose is not None else bool(modes))
+
+
+def _unavailable_reason(model: Model, provider: Provider,
+                        purpose: CanvasModelPurpose | None = None) -> CanvasModelUnavailableReason | None:
+    if provider.status == ProviderStatus.disabled:
+        return 'provider_disabled'
+    try:
+        resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey(model.category))
+    except HTTPException:
+        return 'provider_unavailable'
+    return None if _supports_canvas_operation(model, provider, purpose) else 'operation_unavailable'
+
+
+def _cursor_values(cursor: str) -> tuple[str, str]:
+    try:
+        values = json.loads(urlsafe_b64decode(cursor))
+        if isinstance(values, list) and len(values) == 2 and all(isinstance(value, str) for value in values):
+            return values[0], values[1]
+    except ValueError:
+        pass
+    raise HTTPException(422, 'Invalid canvas model cursor')
+
+
+async def list_canvas_model_options(
+    db: AsyncSession, *, category: ModelCategoryKey, purpose: CanvasModelPurpose | None,
+    q: str, cursor: str | None, page_size: int,
+) -> CanvasModelOptionPage:
+    """Filter by DB fields and then resolve capabilities until one visible page is filled."""
+    bootstrap_builtin_providers()
+    provider_filters = []
+    for spec in list_registered_providers(category):
+        conditions = [Provider.provider_key == spec.key]
+        if spec.requires_api_key:
+            conditions.append(func.trim(Provider.api_key) != '')
+        if spec.requires_api_secret:
+            conditions.append(func.trim(Provider.api_secret) != '')
+        provider_filters.append(and_(*conditions))
+    if not provider_filters:
+        return CanvasModelOptionPage(items=[])
+    query = select(Model, Provider).join(Model.provider).where(
+        Model.category == category, Provider.status != ProviderStatus.disabled, or_(*provider_filters)).order_by(Model.name, Model.id)
+    if keyword := q.strip():
+        query = query.where(or_(Model.name.icontains(keyword, autoescape=True), Model.description.icontains(keyword, autoescape=True)))
+    after = _cursor_values(cursor) if cursor else None
+    items: list[CanvasModelOption] = []
+    batch_size = page_size + 1
+    while True:
+        batch = query
+        if after:
+            name, model_id = after
+            batch = batch.where(or_(Model.name > name, and_(Model.name == name, Model.id > model_id)))
+        rows = (await db.execute(batch.limit(batch_size))).all()
+        for model, provider in rows:
+            if _unavailable_reason(model, provider, purpose) is not None:
+                continue
+            if len(items) == page_size:
+                last = items[-1]
+                next_cursor = urlsafe_b64encode(json.dumps([last.name, last.id]).encode()).decode()
+                return CanvasModelOptionPage(items=items, next_cursor=next_cursor)
+            items.append(CanvasModelOption(id=model.id, name=model.name))
+        if len(rows) < batch_size:
+            return CanvasModelOptionPage(items=items)
+        last_model = rows[-1][0]
+        after = (last_model.name, last_model.id)
+
+
+async def get_canvas_model_option(db: AsyncSession, model_id: str) -> CanvasModelOptionDetail:
+    """Read a pinned or system default model without touching the candidate list."""
+    model = await db.get(Model, model_id)
+    if model is None:
+        return CanvasModelOptionDetail(id=model_id, unavailable_reason='model_not_found')
+    provider = await db.get(Provider, model.provider_id)
+    reason = _unavailable_reason(model, provider) if provider is not None else 'provider_unavailable'
+    return CanvasModelOptionDetail(id=model.id, name=model.name, category=model.category, unavailable_reason=reason,
+                                   capability=await model_capability(db, model_id) if reason is None else None)
