@@ -6,7 +6,7 @@
  * Decide on a stored proposal at the editor's current saved revision.
  */
 export type CanvasAssistantProposalDecision = {
-    action: 'approve' | 'reject';
+    action: 'approve' | 'reject' | 'keep_current';
     expected_revision: number;
     decision_id?: (string | null);
     group_ids?: (Array<string> | null);

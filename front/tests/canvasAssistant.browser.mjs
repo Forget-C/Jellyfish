@@ -21,6 +21,7 @@ const readCanvasChat = async (id, query = '') => (
   await (await fetch(api + '/api/v1/studio/chat/sessions/canvas/' + id + '/snapshot' + query)).json()
 ).data.history
 const journey = '把镜头三的推近放慢并整理目标卡片布局，生成一版，再审看'
+const conflictRequest = '请修改四张测试构图卡的正文'
 const parameterRequest = '确认 2.5 秒设计时长并更新构图说明'
 const parameterDesign = '用 2.5 秒留出半拍，再切到近景。'
 const parameterQuestion = '保留 2.5 秒的设计值，还是将参数改为 3 秒？'
@@ -310,6 +311,14 @@ const provider = createHttpServer(async (request, response) => {
       ] }]
       answer = proposed ? { role: 'assistant', content: '关联卡片和连线等待核对' }
         : { role: 'assistant', tool_calls: [{ id: 'proposal', type: 'function', function: preview(groups) }] }
+    } else if (draftText?.includes(conflictRequest)) {
+      answer = proposed ? { role: 'assistant', content: '请核对四张构图卡' } : {
+        role: 'assistant', tool_calls: [{ id: 'proposal', type: 'function',
+          function: preview([1, 2, 3, 4].map(index => ({ title: '构图 ' + index, changes: [editChange({
+            card_id: 'conflict-' + index, target: { kind: 'card_text' }, text: '建议构图 ' + index,
+          })] }))),
+        }],
+      }
     } else if (draftText?.includes('逐卡审批验收')) {
       const groups = Array.from({ length: 6 }, (_, index) => ({
         title: '镜头 ' + (index + 1),
@@ -903,6 +912,81 @@ try {
       assert.ok((await readDocument()).cards.some(card => card.text === '独立笔记已写入'))
     }
     console.log('Verified dependent cards, refresh, rejection impact and atomic writes across both canvas kinds.')
+  } else if (process.env.CANVAS_ASSISTANT_CONFLICT_ONLY) {
+    for (const canvas of [free, scene]) {
+      const canvasUrl = suffix => canvas.project_id ? storyboardCanvasApi(canvasApi, canvas.id, suffix, canvas.project_id)
+        : canvasApi + '/' + canvas.id + suffix
+      const writeJson = (url, method, body) => fetch(url, {
+        method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      })
+      const model = await writeJson(canvasUrl('/assistant/model'), 'PATCH', { model_id: 'browser-tool-model' })
+      assert.ok(model.ok, await model.clone().text())
+      const draft = { ...canvas.document, cards: [...canvas.document.cards, ...[1, 2, 3, 4].map(index => ({
+        id: 'conflict-' + index, type: 'content.text', text: '原始构图 ' + index,
+      }))] }
+      const saved = await writeJson(canvasUrl(''), 'PUT', {
+        request_id: 'conflict-seed', expected_revision: canvas.revision, document: draft,
+      })
+      assert.ok(saved.ok, await saved.clone().text())
+      const { revision } = (await saved.json()).data
+      await page.goto(base + (canvas.project_id ? storyboardCanvasPath(canvas) : '/canvases/' + canvas.id))
+      await open()
+      const projectQuery = canvas.project_id ? '?project_id=' + canvas.project_id : ''
+      const response = await writeJson(api + '/api/v1/studio/chat/sessions/canvas/' + canvas.id + '/turns' + projectQuery, 'POST', {
+        request_id: 'four-conflicts', text: conflictRequest, stream_reply: true,
+        context: { draft, revision, scope: 'canvas' },
+      })
+      assert.equal(response.status, 202, await response.clone().text())
+      let original
+      let history
+      for (let attempt = 0; attempt < 40 && !original; attempt++) {
+        history = await readCanvasChat(canvas.id, projectQuery)
+        original = history.turns.find(turn => turn.request_id === 'four-conflicts')?.proposal
+        if (!original) await delay(250)
+      }
+      assert.ok(original, JSON.stringify(history.turns.at(-1)))
+      assert.equal(original.groups.length, 4)
+      const modified = await writeJson(canvasUrl(''), 'PUT', {
+        request_id: 'conflict-edit', expected_revision: revision,
+        document: { ...draft, cards: draft.cards.filter(card => card.id !== 'conflict-4').map(card =>
+          ['conflict-2', 'conflict-3'].includes(card.id) ? { ...card, text: '手动构图 ' + card.id.at(-1) } : card) },
+      })
+      assert.ok(modified.ok, await modified.clone().text())
+      const decision = await writeJson(canvasUrl('/assistant/proposals/four-conflicts'), 'POST', {
+        action: 'approve', expected_revision: revision, decision_id: 'conflict-approve',
+        group_ids: original.groups.map(group => group.id),
+      })
+      assert.ok(decision.ok, await decision.clone().text())
+      assert.equal((await decision.json()).data.conflicts.length, 3)
+      await page.reload()
+      await open()
+      const result = panel.getByRole('status', { name: '画布执行结果' })
+      await result.getByText('已写入 1 张 · 3 张待处理冲突', { exact: true }).waitFor()
+      const card = panel.getByRole('region', { name: '处理写入冲突' })
+      await card.waitFor()
+      assert.equal(await card.count(), 1)
+      await card.getByText('原始构图 2', { exact: true }).waitFor()
+      await card.getByText('手动构图 2', { exact: true }).waitFor()
+      await card.getByText('建议构图 2', { exact: true }).waitFor()
+      await card.getByText('已删除', { exact: true }).waitFor()
+      const keep = card.getByRole('button', { name: '保留当前值' })
+      assert.equal(await keep.count(), 3)
+      await keep.first().click()
+      await result.getByText('已写入 1 张 · 2 张待处理冲突 · 1 张保留画布当前值', { exact: true }).waitFor()
+      await page.reload()
+      await open()
+      await card.waitFor()
+      assert.equal(await keep.count(), 2)
+      for (const count of [1, 0]) {
+        await keep.first().click()
+        await page.waitForFunction(expected => [...document.querySelectorAll('section[aria-label="处理写入冲突"] button')]
+          .filter(button => button.textContent === '保留当前值').length === expected, count)
+      }
+      await card.waitFor({ state: 'hidden' })
+      await result.getByText('已写入 1 张 · 3 张保留画布当前值', { exact: true }).waitFor()
+      assert.equal(await result.count(), 1)
+    }
+    console.log('Verified grouped write conflicts and keep-current recovery on both canvas kinds.')
   } else if (process.env.CANVAS_ASSISTANT_CARD_REVIEW_ONLY) {
     for (const canvas of [free, scene]) {
       const path = base + (canvas.project_id ? storyboardCanvasPath(canvas) : '/canvases/' + canvas.id)

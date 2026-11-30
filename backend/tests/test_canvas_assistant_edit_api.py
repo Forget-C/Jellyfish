@@ -206,6 +206,18 @@ async def test_assistant_edit_requires_approval_and_replays_original_save(canvas
             assert prior['receipt'] is None
             assert prior['conflicts'][0]['current'] == '手动环绕'
 
+            history = (await read_canvas_chat_snapshot(canvas_client, assistant)).json()['data']['history']['turns'][0]
+            conflict = next(entry for entry in history['approval_audit'] if entry['outcome'] == 'conflict')
+            keep = {'action': 'keep_current', 'expected_revision': change.json()['data']['revision'],
+                    'group_ids': [groups[0]['id']], 'decision_id': conflict['decision_id']}
+            for _ in range(2):
+                kept = await canvas_client.post(decision_url, json=keep)
+                assert kept.status_code == 200, kept.text
+            history = (await read_canvas_chat_snapshot(canvas_client, assistant)).json()['data']['history']['turns'][0]
+            conflict = next(entry for entry in history['approval_audit'] if entry['outcome'] == 'conflict')
+            assert conflict['kept_current'] is True
+            assert (await canvas_client.get(url)).json()['data']['document']['cards'][0]['prompt']['segments'][0]['text'] == '手动环绕'
+
             card['prompt']['segments'][0]['text'] = '快速推近'
             restored = await canvas_client.put(url, json={
                 'request_id': 'restore', 'expected_revision': change.json()['data']['revision'], 'document': draft,
@@ -385,7 +397,7 @@ async def test_canvas_approval_mode_is_persisted_per_canvas(canvas_client):
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures('assistant_edit_model')
-@pytest.mark.parametrize('action', ['edit', 'edit-conflict', 'delete', 'release', 'delete-with-extra'])
+@pytest.mark.parametrize('action', ['edit', 'edit-conflict', 'edit-write-conflict', 'delete', 'release', 'delete-with-extra'])
 async def test_auto_approval_follows_user_words_and_preserves_conflicts(canvas_client, monkeypatch, action):
     canvas = (await canvas_client.post('/canvases', json={'name': '自动审批'})).json()['data']
     url = f"/canvases/{canvas['id']}"
@@ -399,7 +411,8 @@ async def test_auto_approval_follows_user_words_and_preserves_conflicts(canvas_c
         action = 'delete'
         draft['cards'].append({'id': 'extra', 'type': 'content.text', 'text': '保持原文'})
     conflict = action == 'edit-conflict'
-    if conflict:
+    write_conflict = action == 'edit-write-conflict'
+    if conflict or write_conflict:
         action = 'edit'
     if action == 'release':
         draft['cards'].append({'id': 'reference', 'type': 'content.text', 'text': '原文'})
@@ -484,17 +497,42 @@ async def test_auto_approval_follows_user_words_and_preserves_conflicts(canvas_c
         card['prompt']['segments'][0]['text'] = '手动环绕'
         saved = await canvas_client.put(url, json={'request_id': 'manual', 'expected_revision': revision, 'document': draft})
         assert saved.status_code == 200, saved.text
+    if write_conflict:
+        # Interleave a real editor request after automatic approval commits and before its write begins.
+        from app.services.generation_canvas import assistant_versioned_approval as approvals
+        execute = approvals.execute_assistant_edit_request
+
+        async def change_before_execution(*args):
+            card['prompt']['segments'][0]['text'] = '手动环绕'
+            update = await canvas_client.put(url, json={
+                'request_id': 'edit-after-automatic-decision', 'expected_revision': revision, 'document': draft,
+            })
+            assert update.status_code == 200, update.text
+            return await execute(*args)
+
+        monkeypatch.setattr(approvals, 'execute_assistant_edit_request', change_before_execution)
     approval = await canvas_client.post(assistant + '/proposals/explicit', json=decision)
     assert approval.status_code == (409 if conflict else 200), approval.text
     turn = (await read_canvas_chat_snapshot(canvas_client, assistant)).json()['data']['history']['turns'][1]
     if conflict:
         assert turn['approval_audit'] is None and turn['proposal']['state'] == 'pending'
+    elif write_conflict:
+        entry = turn['approval_audit'][0]
+        assert (entry['mode'], entry['outcome']) == ('automatic', 'conflict')
+        current = (await canvas_client.get(url)).json()['data']
+        kept = await canvas_client.post(assistant + '/proposals/explicit', json={
+            'action': 'keep_current', 'expected_revision': current['revision'],
+            'decision_id': entry['decision_id'], 'group_ids': entry['group_ids'],
+        })
+        assert kept.status_code == 200, kept.text
+        kept_turn = (await read_canvas_chat_snapshot(canvas_client, assistant)).json()['data']['history']['turns'][1]
+        assert kept_turn['approval_audit'] == [{**entry, 'kept_current': True}]
     else:
         entry = turn['approval_audit'][0]
         assert (entry['source_id'], entry['mode'], entry['outcome']) == ('explicit', 'automatic', 'applied')
     output = (await canvas_client.get(url)).json()['data']['document']
     if action == 'edit':
-        assert output['cards'][0]['prompt']['segments'][0]['text'] == ('手动环绕' if conflict else '缓慢推近')
+        assert output['cards'][0]['prompt']['segments'][0]['text'] == ('手动环绕' if conflict or write_conflict else '缓慢推近')
     elif action == 'delete':
         assert output['cards'] == []
     else:
