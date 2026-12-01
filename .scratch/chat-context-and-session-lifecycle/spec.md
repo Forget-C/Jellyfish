@@ -2,6 +2,12 @@
 
 Status: ready-for-agent
 
+Completion: resolved
+
+Integration branch: codex-chat-context-and-session-lifecycle
+
+Validated revision: abdd62b0
+
 ## Problem Statement
 
 创作者在画布助手中读取大批卡片，或者在实验室里连续调用工具时，单次返回或多次返回的累计体积可能使较小窗口的模型无法继续回答。框架现有的超长工具卸载有时介入得太晚。介入后，模型也可能只看到当前会话无法打开的路径。用户因此可能失去后续分析，或无法分辨已完成的工具操作和仍待处理的范围。
@@ -113,3 +119,5 @@ Status: ready-for-agent
 - 首批以画布读取验证结果体积、摘要、原文回读和断点恢复，再接入手动压缩和重置。删除链路的预演遗漏可以先独立修复和验收。
 - 现有会话仍按原历史语义读取。具备新状态的会话从各自已确认的压缩或重置边界开始组装上下文。
 - 长期决策见 [ADR 0027](../../docs/development/adr/0027-chat-context-and-session-lifecycle.md)。
+
+- 集成验收通过 2,007 项后端测试，80 项按环境条件跳过。实验室 Chromium 套件 10 项通过。画布压缩和重置专项覆盖桌面与窄屏，重置另覆盖工作台三种配色和键盘焦点。

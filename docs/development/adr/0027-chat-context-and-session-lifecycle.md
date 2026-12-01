@@ -5,7 +5,7 @@ status: accepted
 
 # 共享聊天 harness 的上下文与会话生命周期
 
-本决策已确认，待实施。小窗口模型可能在 Deep Agents 卸载单条工具结果前就耗尽输入空间。共享 harness 将原始工具结果和模型使用的结果分开维护。手动压缩为用户提供继续长对话的入口，重置则清除旧会话并开启全新对话。两个操作沿用[共享交互会话协议](0017-interaction-session-protocol.md)。
+本决策已实现。小窗口模型可能在 Deep Agents 卸载单条工具结果前就耗尽输入空间。共享 harness 将原始工具结果和模型使用的结果分开维护。手动压缩为用户提供继续长对话的入口，重置则清除旧会话并开启全新对话。两个操作沿用[共享交互会话协议](0017-interaction-session-protocol.md)。现行行为见[画布助手](../architecture/generation-canvas.md#独立入口与共同画布交互)及[实验室聊天会话契约](../architecture/generation-labs.md#聊天会话契约)。
 
 ## 工具结果
 
