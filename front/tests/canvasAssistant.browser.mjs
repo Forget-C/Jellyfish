@@ -988,7 +988,14 @@ try {
         await confirmation.waitFor({ state: 'hidden' })
         assert.equal(await composer.inputValue(), '本窗口尚未发送')
         await resetAction.click()
-        await confirmation.waitFor()
+        await page.waitForFunction(() => {
+          const dialog = document.querySelector('.wb-modal [role="dialog"]')
+          if (!dialog) return false
+          for (let element = dialog; element; element = element.parentElement) {
+            if (Number(getComputedStyle(element).opacity) < 0.99 || element.getAnimations().length) return false
+          }
+          return true
+        })
         await page.screenshot({ path: join(output, 'assistant-reset-confirmation-' + width + '.png') })
 
         if (width === 390) await other.context().setOffline(true)

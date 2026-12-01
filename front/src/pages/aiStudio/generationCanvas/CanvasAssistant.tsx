@@ -413,7 +413,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
     }
     const timer = window.setInterval(() => void execute(), 500)
     return () => { active = false; window.clearInterval(timer) }
-  }, [waitingLayout, approvalDisabled, canvasId, projectId, refresh])
+  }, [waitingLayout, approvalDisabled, canvasId, projectId, conversationGeneration, refresh])
 
   useEffect(() => {
     if (!open || !localDraft) return
