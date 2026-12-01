@@ -1,5 +1,7 @@
 """业务文件服务和文件元数据仓储的接口。"""
 
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import BinaryIO, Protocol, TypedDict
@@ -17,6 +19,14 @@ class FileNotFound(LookupError):
 
 class FileDeleted(LookupError):
     """文件已申请删除或已删除。"""
+
+
+class FileConflict(ValueError):
+    """文件归属或使用状态阻止当前操作。"""
+
+
+class InvalidGeneratedOutput(ValueError):
+    """生成产物的内容或文件元数据无效。"""
 
 
 class InvalidFileRange(ValueError):
@@ -37,6 +47,8 @@ class FileRecord:
     storage_key: str
     content_type: str
     size_bytes: int | None = None
+    content_hash: str | None = None
+    duration_ms: int | None = None
     tags: list[str] = field(default_factory=list)
     thumbnail_key: str | None = None
     is_project_cover: bool = False
@@ -127,6 +139,16 @@ class FileStorageInfo:
 
 
 @dataclass(frozen=True)
+class GeneratedOutputSource:
+    """延迟获得的完整文件流及其元数据，流在来源上下文中有效。"""
+
+    data: BinaryIO
+    size: int
+    content_type: str
+    sha256: str
+
+
+@dataclass(frozen=True)
 class FileByteRange:
     """单段读取的位置和文件总长度。"""
 
@@ -145,8 +167,23 @@ class FileDownload:
     byte_range: FileByteRange | None = None
 
 
+@dataclass(frozen=True)
+class PendingFileDeletion:
+    """等待清理的不可变文件标识与逻辑 key。"""
+
+    id: str
+    storage_key: str
+    thumbnail_key: str | None
+
+
 class FileMetadataRepository(Protocol):
     """仓储使用调用方的事务。"""
+
+    async def generated_output_state(self, task_id: str, ordinal: int) -> tuple[bool, bool]:
+        """返回是否已经登记输出，以及是否需要测量时长。"""
+
+    async def register_generated_output(self, task_id: str, ordinal: int, file_id: str) -> None:
+        """委托任务服务登记已保存文件，不能交付时登记删除请求。"""
 
     async def get(self, file_id: str, *, for_update: bool = False) -> FileRecord | None:
         """查询文件，必要时取得行锁。"""
@@ -172,9 +209,35 @@ class FileMetadataRepository(Protocol):
     ) -> None:
         """在文件登记事务中委托业务服务记录用途。"""
 
+    async def require_unreferenced(
+        self, record: FileRecord, *, ignored_usage_ids: tuple[int, ...] = (),
+    ) -> None:
+        """保持现有业务引用检查，可略过本次明确要释放的上传保留。"""
+
+    async def mark_delete_requested(self, file_id: str, at: datetime) -> None:
+        """登记已通过引用检查的删除请求。"""
+
+    async def upload_retention_ids(self, file_id: str, project_id: str) -> tuple[int, ...]:
+        """读取指定项目持有的上传保留关系。"""
+
+    async def remove_upload_retention(self, usage_ids: tuple[int, ...]) -> None:
+        """移除已经校验过的一组上传保留关系。"""
+
+    async def list_pending_deletions(self, *, after_id: str, limit: int) -> list[PendingFileDeletion]:
+        """按文件 ID 分页读取已申请、未完成的删除记录。"""
+
+    async def mark_deleted(self, file_id: str, at: datetime) -> None:
+        """条件更新尚待记账的记录，保留文件及历史关系。"""
+
 
 class FileService(Protocol):
     """通过业务文件身份访问记录和字节。"""
+
+    async def store_generated_output(
+        self, task_id: str, ordinal: int, kind: str,
+        open_source: Callable[[], AbstractAsyncContextManager[GeneratedOutputSource]],
+    ) -> None:
+        """恢复或保存产物，只有字节缺失时才打开来源。"""
 
     async def upload_file(self, request: FileUpload) -> FileView:
         """上传文件并登记文件身份和可选用途。"""
@@ -195,3 +258,12 @@ class FileService(Protocol):
 
     async def get_storage_info(self, file_id: str) -> FileStorageInfo:
         """查询可用文件的存储诊断信息。"""
+
+    async def request_delete(self, file_id: str) -> None:
+        """检查归属和引用并登记删除请求。"""
+
+    async def release_upload_retention(self, file_id: str, project_id: str) -> None:
+        """释放指定项目的上传保留关系。"""
+
+    async def cleanup_once(self, *, after_id: str, limit: int) -> str:
+        """处理一页已登记删除并返回下一轮的起点。"""

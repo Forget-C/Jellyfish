@@ -100,7 +100,9 @@ async def test_catalog_preserves_filters_pagination_previews_and_patch(catalog):
     deleted = (await catalog.get("files/deleted")).json()["data"]
     assert (deleted["name"], deleted["deleted"], deleted["thumbnail"]) == ("Deleted", True, "")
     assert (await catalog.patch("files/deleted", json={"name": "Unavailable"})).status_code == 410
-    assert (await catalog.get("files/missing")).status_code == 404
+    missing = await catalog.get("files/missing")
+    assert missing.status_code == 404
+    assert missing.json() == {"code": 404, "message": "File not found", "data": None, "meta": None}
 
 
 @pytest.mark.asyncio

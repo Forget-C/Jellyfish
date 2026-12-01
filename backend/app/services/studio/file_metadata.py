@@ -1,16 +1,22 @@
 """在业务数据库会话内实现文件元数据仓储。"""
 
 from dataclasses import asdict
+from datetime import datetime
 
-from sqlalchemy import select
+from fastapi import HTTPException
+from sqlalchemy import exists, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.api.utils import apply_keyword_filter, apply_order, paginate
-from app.core.contracts.file_service import FileListQuery, FileNotFound, FilePatch, FileRecord, FileUsageRecord
-from app.models.studio import FileItem, Project
+from app.core.contracts.file_service import (
+    FileConflict, FileListQuery, FileNotFound, FilePatch, FileRecord, FileUsageRecord, PendingFileDeletion,
+)
+from app.models.studio import ActorImage, CharacterImage, CostumeImage, FileItem, FileUsage, Project, PropImage, SceneImage
+from app.models.task import Task, TaskInput, TaskOutput
 from app.services.common import entity_not_found, flush_and_refresh, patch_model
-from app.services.studio.file_usages import list_files_by_scope_paginated, upsert_file_usage
+from app.services.studio.file_usages import list_files_by_scope_paginated, remove_upload_retention, upsert_file_usage
+from app.services.task_service import TaskService, utcnow
 
 
 FILE_ORDER_FIELDS = {"name", "created_at", "updated_at"}
@@ -22,6 +28,7 @@ def _file_record(item: FileItem) -> FileRecord:
         id=item.id, type=item.type, name=item.name, storage_key=item.storage_key,
         content_type=item.content_type, size_bytes=item.size_bytes, tags=item.tags,
         thumbnail_key=item.thumbnail_key, is_project_cover=item.is_project_cover,
+        content_hash=item.content_hash, duration_ms=item.duration_ms,
         delete_requested_at=item.delete_requested_at, deleted_at=item.deleted_at,
     )
 
@@ -31,6 +38,18 @@ class SqlAlchemyFileMetadataRepository:
 
     def __init__(self, db: AsyncSession):
         self._db = db
+
+    async def generated_output_state(self, task_id: str, ordinal: int) -> tuple[bool, bool]:
+        """查询已登记的输出以及场次交付所需的媒体属性。"""
+        if await self._db.get(TaskOutput, (task_id, ordinal)) is not None:
+            return True, False
+        task = await self._db.get(Task, task_id)
+        return False, task is not None and task.target_type == "directing_unit"
+
+    async def register_generated_output(self, task_id: str, ordinal: int, file_id: str) -> None:
+        """在调用方事务内维护任务输出或登记待回收文件。"""
+        if await TaskService(self._db).add_output(task_id, ordinal=ordinal, file_id=file_id) is None:
+            await self._db.execute(update(FileItem).where(FileItem.id == file_id).values(delete_requested_at=utcnow()))
 
     async def get(self, file_id: str, *, for_update: bool = False) -> FileRecord | None:
         """读取文件身份和状态，可与引用检查、删除操作共享同一行锁。"""
@@ -101,3 +120,57 @@ class SqlAlchemyFileMetadataRepository:
             self._db, file_id=file_id, project_id=project_id, chapter_id=chapter_id,
             usage_kind=usage_kind, source_ref=source_ref,
         )
+
+    async def require_unreferenced(
+        self, record: FileRecord, *, ignored_usage_ids: tuple[int, ...] = (),
+    ) -> None:
+        """历史任务引用不阻止删除字节，保护活动任务和实际业务引用。"""
+        from app.services.studio.resource_references import require_no_saved_references
+
+        try:
+            await require_no_saved_references(self._db, {"file_id": record.id}, label=f"图片「{record.name}」")
+        except HTTPException as error:
+            if error.status_code != 409:
+                raise
+            raise FileConflict(error.detail) from error
+        for model in (FileUsage, ActorImage, CharacterImage, SceneImage, PropImage, CostumeImage):
+            conditions = [model.file_id == record.id]
+            if model is FileUsage and ignored_usage_ids:
+                conditions.append(FileUsage.id.not_in(ignored_usage_ids))
+            if await self._db.scalar(select(exists().where(*conditions))):
+                raise FileConflict("素材仍被业务使用")
+        for relation in (TaskInput, TaskOutput):
+            active = select(relation.task_id).join(Task, Task.id == relation.task_id).where(
+                relation.file_id == record.id, Task.status.in_(["queued", "running"]),
+            ).limit(1)
+            if await self._db.scalar(active) is not None:
+                raise FileConflict("素材仍被活动任务使用")
+
+    async def mark_delete_requested(self, file_id: str, at: datetime) -> None:
+        """在当前事务中登记删除请求。"""
+        await self._db.execute(update(FileItem).where(FileItem.id == file_id).values(delete_requested_at=at))
+
+    async def upload_retention_ids(self, file_id: str, project_id: str) -> tuple[int, ...]:
+        """返回文件在指定项目中的上传保留关系。"""
+        ids = await self._db.scalars(select(FileUsage.id).where(
+            FileUsage.file_id == file_id, FileUsage.project_id == project_id,
+            FileUsage.usage_kind == "generation_upload",
+        ))
+        return tuple(ids)
+
+    async def remove_upload_retention(self, usage_ids: tuple[int, ...]) -> None:
+        """在当前事务中移除已校验的上传保留关系。"""
+        await remove_upload_retention(self._db, usage_ids)
+
+    async def list_pending_deletions(self, *, after_id: str, limit: int) -> list[PendingFileDeletion]:
+        """只返回清理所需的信息，避免在存储 I/O 期间持有行对象。"""
+        rows = await self._db.execute(select(FileItem.id, FileItem.storage_key, FileItem.thumbnail_key).where(
+            FileItem.delete_requested_at.is_not(None), FileItem.deleted_at.is_(None), FileItem.id > after_id,
+        ).order_by(FileItem.id).limit(limit))
+        return [PendingFileDeletion(file_id, key, thumbnail) for file_id, key, thumbnail in rows]
+
+    async def mark_deleted(self, file_id: str, at: datetime) -> None:
+        """只更新待清理状态，重复记账不覆盖已经保存的时间。"""
+        await self._db.execute(update(FileItem).where(
+            FileItem.id == file_id, FileItem.delete_requested_at.is_not(None), FileItem.deleted_at.is_(None),
+        ).values(deleted_at=at))
