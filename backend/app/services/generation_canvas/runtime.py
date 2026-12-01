@@ -224,8 +224,8 @@ class CanvasRuntime:
 
 
 
-async def active_canvas_task(db: AsyncSession, canvas_ids: list[str]) -> str | None:
-    """检查模型、检查派发和媒体处理任务；只读状态，避免反转 Task→画布锁序。"""
+async def active_canvas_task(db: AsyncSession, canvas_ids: list[str], *, include_checks: bool = True) -> str | None:
+    """检查活动生成和媒体任务；删除画布时还需等待独立检查结束。"""
     from sqlalchemy import and_, or_
     from app.models.task import Task
     from app.models.generation_canvas import CanvasCheckReport
@@ -233,14 +233,17 @@ async def active_canvas_task(db: AsyncSession, canvas_ids: list[str]) -> str | N
     if not canvas_ids:
         return None
     nodes = select(CanvasRunNode.id).where(CanvasRunNode.canvas_id.in_(canvas_ids))
-    reports = select(CanvasCheckReport.id).where(CanvasCheckReport.canvas_id.in_(canvas_ids))
     results = select(CanvasResultSet.id).where(CanvasResultSet.canvas_id.in_(canvas_ids))
-    return await db.scalar(select(Task.id).where(Task.status.not_in(TERMINAL_TASK_STATUSES), or_(
+    targets = [
         and_(Task.target_type == 'canvas_node', Task.target_id.in_(nodes)),
-        and_(Task.target_type == 'canvas_check_report', Task.target_id.in_(reports)),
         and_(Task.target_type == 'canvas_result_set', Task.target_id.in_(results)),
         and_(Task.target_type == 'canvas_processor', Task.input_snapshot['canvas_id'].as_string().in_(canvas_ids)),
-    )).limit(1))
+    ]
+    if include_checks:
+        reports = select(CanvasCheckReport.id).where(CanvasCheckReport.canvas_id.in_(canvas_ids))
+        targets.append(and_(Task.target_type == 'canvas_check_report', Task.target_id.in_(reports)))
+    # 只读状态，避免反转 Task→画布锁序。
+    return await db.scalar(select(Task.id).where(Task.status.not_in(TERMINAL_TASK_STATUSES), or_(*targets)).limit(1))
 
 
 async def ensure_project_idle(db: AsyncSession, project_id: str | None,

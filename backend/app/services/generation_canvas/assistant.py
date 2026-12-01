@@ -237,7 +237,7 @@ class CanvasAssistant:
         session = await self._lock_session(canvas_id)
         require_conversation_generation(session.conversation_generation, conversation_generation)
         await require_assistant_idle(self.db, canvas_id, action='reset')
-        if await active_canvas_task(self.db, [canvas_id]):
+        if await active_canvas_task(self.db, [canvas_id], include_checks=False):
             raise diagnostic('CANVAS_TASK_BUSY', '画布仍有活动任务，请等待任务结束后再重置对话',
                              {'canvas_id': canvas_id}, status=409, blocks=['reset'])
         await clear_removed_canvas_assistant_records(self.db, self.store.project_id, [canvas_id])
