@@ -2,20 +2,20 @@
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import hashlib
 import mimetypes
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from tempfile import SpooledTemporaryFile
 from typing import cast, get_args
-from uuid import NAMESPACE_URL, uuid5
 
 import httpx
-from botocore.exceptions import ClientError
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core import storage
+from app.core.contracts.file_service import GeneratedOutputSource, InvalidGeneratedOutput
 from app.core.contracts.generation import FrozenGenerationConfig, GenerationTargetKind, ResolvedGenerationSnapshot
 from app.core.contracts.media import ImageMediaInput, VideoMediaInput
 from app.core.contracts.model_capabilities import ModelCapabilityProfile
@@ -29,7 +29,7 @@ from app.models.task import Task, TaskInput, TaskOutput
 from app.models.studio_prompts_files_timeline import FileItem
 from app.services.generation.task_snapshot import restore_snapshot
 from app.services.generation.publishers import AssetImagePublisher
-from app.services.task_service import TaskService, utcnow
+from app.services.studio.files import build_file_service
 
 
 def restore_media_config(task: Task) -> ProviderConfig:
@@ -121,80 +121,46 @@ async def build_media_input(task: Task, snapshot: ResolvedGenerationSnapshot, fi
     return video
 
 
-async def store_media_output(sessions, client: httpx.AsyncClient, *, task_id: str, ordinal: int, kind: str, output: MediaResult) -> None:
-    """以稳定对象 key 收取文件；完成上传后才在短事务登记文件与输出关系。"""
-    file_id = uuid5(NAMESPACE_URL, f"jellyfish:{task_id}:{ordinal}").hex
-    key = f"generated/{task_id}/{ordinal}"
-    async with sessions() as db:
-        if await db.get(TaskOutput, (task_id, ordinal)) is not None:
-            return
-        task = await db.get(Task, task_id)
-        measure_duration = task is not None and task.target_type == "directing_unit"
-    try:
-        info = await storage.get_file_info(key=key)
-    except ClientError as error:
-        if str(error.response.get("Error", {}).get("Code")) not in {"404", "NoSuchKey", "NotFound"}:
-            raise
-        info = None
+@asynccontextmanager
+async def _open_media_output(
+    client: httpx.AsyncClient, kind: str, output: MediaResult,
+) -> AsyncIterator[GeneratedOutputSource]:
+    """按需读取供应商内容并同时计算 SHA-256，保留可重读的二进制流。"""
     content_type = "image/png" if kind == "image_generation" else "video/mp4"
-    content_hash = None
-    duration_ms = None
-    if info is not None:
-        if not info.size or not info.content_type:
-            raise ProviderDataError("stored_output_incomplete")
-        size, content_type = info.size, info.content_type
-        expected_type = "image" if kind == "image_generation" else "video"
-        if not content_type.startswith(f"{expected_type}/"):
-            raise ProviderDataError("stored_output_type_mismatch")
-        content_hash = (info.extra or {}).get("Metadata", {}).get("sha256")
-        if measure_duration:
-            from app.services.directing.media import probe_duration
-            with SpooledTemporaryFile(max_size=8 * 1024 * 1024) as measured:
-                measured.write(await storage.download_file(key=key))
-                duration_ms = await asyncio.to_thread(probe_duration, measured)
-    else:
-        with SpooledTemporaryFile(max_size=8 * 1024 * 1024) as target:
-            digest = hashlib.sha256()
-            size = 0
-            if output.b64_json:
-                content = base64.b64decode(output.b64_json, validate=True)
-                target.write(content)
-                digest.update(content)
-                size = len(content)
-            elif output.url:
-                async with client.stream("GET", output.url, headers=output.headers, follow_redirects=True) as response:
-                    response.raise_for_status()
-                    content_type = response.headers.get("content-type", content_type).split(";", 1)[0]
-                    async for chunk in response.aiter_bytes():
-                        target.write(chunk)
-                        digest.update(chunk)
-                        size += len(chunk)
-            else:
-                raise ProviderDataError("provider_output_data_missing")
-            if not size:
-                raise ProviderDataError("provider_output_empty")
-            expected_type = "image" if kind == "image_generation" else "video"
-            if not content_type.startswith(f"{expected_type}/"):
-                raise ProviderDataError("provider_output_type_mismatch")
-            content_hash = digest.hexdigest()
-            target.seek(0)
-            if measure_duration:
-                from app.services.directing.media import probe_duration
-                duration_ms = await asyncio.to_thread(probe_duration, target)
-            await storage.upload_file(key=key, data=target, content_type=content_type,
-                                      extra_args={"Metadata": {"sha256": content_hash}})
-    async with sessions() as db:
-        file = await db.get(FileItem, file_id)
-        if file is None:
-            file = FileItem(id=file_id, type="image" if kind == "image_generation" else "video",
-                            name=f"{task_id}-{ordinal}", storage_key=key, content_type=content_type,
-                            size_bytes=size, content_hash=content_hash, duration_ms=duration_ms)
-            db.add(file)
-            await db.flush()
-        relation = await TaskService(db).add_output(task_id, ordinal=ordinal, file_id=file.id)
-        if relation is None:
-            file.delete_requested_at = utcnow()
-        await db.commit()
+    with SpooledTemporaryFile(max_size=8 * 1024 * 1024) as target:
+        digest = hashlib.sha256()
+        size = 0
+        if output.b64_json:
+            content = base64.b64decode(output.b64_json, validate=True)
+            target.write(content)
+            digest.update(content)
+            size = len(content)
+        elif output.url:
+            async with client.stream("GET", output.url, headers=output.headers, follow_redirects=True) as response:
+                response.raise_for_status()
+                content_type = response.headers.get("content-type", content_type).split(";", 1)[0]
+                async for chunk in response.aiter_bytes():
+                    target.write(chunk)
+                    digest.update(chunk)
+                    size += len(chunk)
+        else:
+            raise ProviderDataError("provider_output_data_missing")
+        target.seek(0)
+        yield GeneratedOutputSource(target, size, content_type, digest.hexdigest())
+
+
+async def store_media_output(
+    sessions: async_sessionmaker[AsyncSession], client: httpx.AsyncClient, *,
+    task_id: str, ordinal: int, kind: str, output: MediaResult,
+) -> None:
+    """将供应商内容来源交给文件服务，保持现有任务错误语义。"""
+    try:
+        async with sessions() as db:
+            await build_file_service(db).store_generated_output(
+                task_id, ordinal, kind, lambda: _open_media_output(client, kind, output),
+            )
+    except InvalidGeneratedOutput as error:
+        raise ProviderDataError(str(error)) from error
 
 
 async def deliver_media(db: AsyncSession, task: Task) -> None:

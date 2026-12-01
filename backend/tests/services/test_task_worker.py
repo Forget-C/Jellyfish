@@ -9,6 +9,8 @@ from botocore.exceptions import ClientError
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from app.core import storage
+from app.core.contracts.storage import StorageFileInfo
 from app.core.db import Base
 from app.models.experiment_sessions import ExperimentSession
 from app.models.llm import Model, Provider
@@ -16,13 +18,14 @@ from app.core.contracts.generation import GenerationCommand
 from app.services.generation.gate import GenerationEntityGate
 from app.services.generation.submission import GenerationSubmitter
 from app.models.task import Task
+from app.services.task_queries import TaskQueries
 from app.services.task_service import TaskService
 from app.task_worker import TaskWorker
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("discrete", [False, True])
-async def test_worker_restart_polls_original_id_without_new_submission(monkeypatch, discrete):
+@pytest.mark.parametrize(("discrete", "stored"), [(False, False), (True, False), (False, True)])
+async def test_worker_restart_polls_original_id_without_new_submission(monkeypatch, discrete, stored):
     """模拟重启后只 GET 原 ID，下载完成才将本地任务置为成功。"""
     from dataclasses import replace
     from app.core.integrations.vidu import video_capabilities
@@ -64,6 +67,14 @@ async def test_worker_restart_polls_original_id_without_new_submission(monkeypat
             task = await db.get(Task, task_id)
             assert task.status == "running" and task.stage == "saving"
         uploads.append(kwargs["data"].read())
+
+    async def recovered_head(*, key):
+        """模拟已保存字节，但尚无数据库文件及输出登记。"""
+        assert key == f"generated/{task_id}/0"
+        return StorageFileInfo(key=key, url="unused", size=5, content_type="video/mp4", sha256="stored-hash")
+
+    if stored:
+        monkeypatch.setattr(storage.storage_backend, "get_file_info", recovered_head)
 
     monkeypatch.setattr("app.services.generation.media_execution.storage.get_file_info", head)
     monkeypatch.setattr("app.services.generation.media_execution.storage.upload_file", upload)
@@ -129,8 +140,10 @@ async def test_worker_restart_polls_original_id_without_new_submission(monkeypat
                     task = await db.get(Task, task_id)
                     assert task.status == "succeeded"
                     assert task.provider_task_id == "original-id"
-                assert [request.method for request in requests] == ["POST", "GET", "GET"]
-                assert uploads == [b"video"]
+                    result = await TaskQueries(db).result(task_id)
+                    assert len(result.outputs) == 1 and result.outputs[0].ordinal == 0
+                assert [request.method for request in requests] == (["POST", "GET"] if stored else ["POST", "GET", "GET"])
+                assert uploads == ([] if stored else [b"video"])
             finally:
                 worker.text_pool.shutdown(wait=True)
     finally:

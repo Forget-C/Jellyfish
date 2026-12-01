@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 import uuid
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
 from datetime import UTC, datetime
 from pathlib import Path
+from tempfile import SpooledTemporaryFile
 from typing import Any
 
 from fastapi import HTTPException, UploadFile
@@ -19,7 +23,8 @@ from app.api.utils import apply_keyword_filter, apply_order, paginate
 from app.core import storage
 from app.core.contracts.file_service import (
     FileByteRange, FileDeleted, FileDownload, FileMetadataRepository, FileNotFound,
-    FileRecord, FileService, FileUpload, FileUploadError, InvalidFileRange,
+    FileRecord, FileService, FileUpload, FileUploadError, GeneratedOutputSource, InvalidFileRange,
+    InvalidGeneratedOutput,
 )
 from app.core.contracts.storage import StorageBackend, StoredFileMissing
 from app.models.studio import FileItem, FileType
@@ -28,6 +33,7 @@ from app.models.studio import ActorImage, CharacterImage, SceneImage, PropImage,
 from app.schemas.common import ApiResponse, PaginatedData, paginated_response
 from app.schemas.studio import FileDetailRead, FileRead, FileUpdate, FileUsageRead, FileUsageWrite
 from app.services.common import get_or_404, entity_not_found, flush_and_refresh, patch_model
+from app.services.directing.media import probe_duration
 from app.services.studio.file_metadata import SqlAlchemyFileMetadataRepository
 from app.services.studio.file_usages import upsert_file_usage
 from app.models.studio_file_usages import FileUsage
@@ -156,9 +162,63 @@ async def update_file_meta(
 class StudioFileService:
     """协调业务文件登记、用途关联与对象存储。"""
 
-    def __init__(self, metadata: FileMetadataRepository, file_storage: StorageBackend):
+    def __init__(
+        self, metadata: FileMetadataRepository, file_storage: StorageBackend,
+        transaction: Callable[[], AbstractAsyncContextManager[object]],
+    ):
         self._metadata = metadata
         self._storage = file_storage
+        self._transaction = transaction
+
+    async def store_generated_output(
+        self, task_id: str, ordinal: int, kind: str,
+        open_source: Callable[[], AbstractAsyncContextManager[GeneratedOutputSource]],
+    ) -> None:
+        """收取产物的存储 I/O 与登记分为独立阶段，重试优先复用已有对象。"""
+        async with self._transaction():
+            registered, measure_duration = await self._metadata.generated_output_state(task_id, ordinal)
+        if registered:
+            return
+
+        file_id = uuid.uuid5(uuid.NAMESPACE_URL, f"jellyfish:{task_id}:{ordinal}").hex
+        key = f"generated/{task_id}/{ordinal}"
+        file_type = FileType.image if kind == "image_generation" else FileType.video
+        duration_ms = None
+        try:
+            info = await self._storage.get_file_info(key=key)
+        except StoredFileMissing:
+            info = None
+        if info is not None:
+            if not info.size or not info.content_type:
+                raise InvalidGeneratedOutput("stored_output_incomplete")
+            size, content_type, content_hash = info.size, info.content_type, info.sha256
+            if not content_type.startswith(f"{file_type.value}/"):
+                raise InvalidGeneratedOutput("stored_output_type_mismatch")
+            if measure_duration:
+                with SpooledTemporaryFile(max_size=8 * 1024 * 1024) as measured:
+                    measured.write(await self._storage.download_file(key=key))
+                    duration_ms = await asyncio.to_thread(probe_duration, measured)
+        else:
+            async with open_source() as source:
+                size, content_type, content_hash = source.size, source.content_type, source.sha256
+                if not size:
+                    raise InvalidGeneratedOutput("provider_output_empty")
+                if not content_type.startswith(f"{file_type.value}/"):
+                    raise InvalidGeneratedOutput("provider_output_type_mismatch")
+                if measure_duration:
+                    duration_ms = await asyncio.to_thread(probe_duration, source.data)
+                await self._storage.upload_file(
+                    key=key, data=source.data, content_type=content_type, sha256=content_hash,
+                )
+
+        async with self._transaction():
+            if await self._metadata.get(file_id) is None:
+                await self._metadata.add(FileRecord(
+                    id=file_id, type=file_type, name=f"{task_id}-{ordinal}", storage_key=key,
+                    content_type=content_type, size_bytes=size, content_hash=content_hash,
+                    duration_ms=duration_ms,
+                ))
+            await self._metadata.register_generated_output(task_id, ordinal, file_id)
 
     async def upload_file(self, request: FileUpload) -> FileRecord:
         """在字节完整保存后登记文件，沿用调用方的数据库事务。"""
@@ -217,7 +277,7 @@ class StudioFileService:
 
 def build_file_service(db: AsyncSession) -> FileService:
     """把文件服务绑定到调用方已有的数据库事务和存储后端。"""
-    return StudioFileService(SqlAlchemyFileMetadataRepository(db), storage.storage_backend)
+    return StudioFileService(SqlAlchemyFileMetadataRepository(db), storage.storage_backend, db.begin)
 
 
 async def upload_file(
