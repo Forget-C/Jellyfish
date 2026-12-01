@@ -11,6 +11,7 @@ from app.core.contracts.file_service import FileConflict, FileRecord, PendingFil
 from app.models.studio import ActorImage, CharacterImage, CostumeImage, FileItem, FileUsage, Project, PropImage, SceneImage
 from app.models.task import Task, TaskInput, TaskOutput
 from app.services.studio.file_usages import remove_upload_retention, upsert_file_usage
+from app.services.task_service import TaskService, utcnow
 
 
 class SqlAlchemyFileMetadataRepository:
@@ -18,6 +19,18 @@ class SqlAlchemyFileMetadataRepository:
 
     def __init__(self, db: AsyncSession):
         self._db = db
+
+    async def generated_output_state(self, task_id: str, ordinal: int) -> tuple[bool, bool]:
+        """查询已登记的输出以及场次交付所需的媒体属性。"""
+        if await self._db.get(TaskOutput, (task_id, ordinal)) is not None:
+            return True, False
+        task = await self._db.get(Task, task_id)
+        return False, task is not None and task.target_type == "directing_unit"
+
+    async def register_generated_output(self, task_id: str, ordinal: int, file_id: str) -> None:
+        """在调用方事务内维护任务输出或登记待回收文件。"""
+        if await TaskService(self._db).add_output(task_id, ordinal=ordinal, file_id=file_id) is None:
+            await self._db.execute(update(FileItem).where(FileItem.id == file_id).values(delete_requested_at=utcnow()))
 
     async def get(self, file_id: str, *, for_update: bool = False) -> FileRecord | None:
         """读取文件身份和状态，可与引用检查、删除操作共享同一行锁。"""
@@ -28,6 +41,7 @@ class SqlAlchemyFileMetadataRepository:
             id=item.id, type=item.type, name=item.name, storage_key=item.storage_key,
             content_type=item.content_type, size_bytes=item.size_bytes, tags=item.tags,
             thumbnail_key=item.thumbnail_key, is_project_cover=item.is_project_cover,
+            content_hash=item.content_hash, duration_ms=item.duration_ms,
             delete_requested_at=item.delete_requested_at, deleted_at=item.deleted_at,
         )
 

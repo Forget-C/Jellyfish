@@ -1,9 +1,12 @@
 """文件收取的事务边界与输出幂等性。"""
 
+from hashlib import sha256
+
 import httpx
 import pytest
 from botocore.exceptions import ClientError
-from sqlalchemy import event, select
+from sqlalchemy import event, select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core import storage
@@ -19,8 +22,9 @@ from app.services.task_service import TaskService, utcnow
 
 
 @pytest.mark.asyncio
-async def test_output_download_has_no_open_transaction_and_is_idempotent(monkeypatch):
-    """下载与上传期间连接已释放，重复收取不创建新文件或重写已完成对象。"""
+@pytest.mark.parametrize("interrupt_registration", [False, True])
+async def test_output_download_has_no_open_transaction_and_is_idempotent(monkeypatch, interrupt_registration):
+    """登记被中断时原子回滚，重试复用存储字节与元数据。"""
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
@@ -71,6 +75,23 @@ async def test_output_download_has_no_open_transaction_and_is_idempotent(monkeyp
             await TaskService(db).claim(task.id, worker_id="worker")
             await db.commit()
         async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+            if interrupt_registration:
+                async with engine.begin() as connection:
+                    await connection.execute(text(
+                        "CREATE TRIGGER interrupt_output BEFORE INSERT ON task_outputs "
+                        "BEGIN SELECT RAISE(ABORT, 'registration interrupted'); END"
+                    ))
+                with pytest.raises(IntegrityError, match="registration interrupted"):
+                    await store_media_output(
+                        sessions, client, task_id=task.id, ordinal=0, kind=task.kind,
+                        output=MediaResult(url="https://provider.invalid/video"),
+                    )
+                async with sessions() as db:
+                    result = await TaskQueries(db).result(task.id)
+                    assert result.outputs == []
+                    assert not list(await db.scalars(select(FileItem)))
+                async with engine.begin() as connection:
+                    await connection.execute(text("DROP TRIGGER interrupt_output"))
             for _ in range(2):
                 await store_media_output(sessions, client, task_id=task.id, ordinal=0, kind=task.kind,
                                          output=MediaResult(url="https://provider.invalid/video"))
@@ -81,6 +102,8 @@ async def test_output_download_has_no_open_transaction_and_is_idempotent(monkeyp
             assert len(outputs) == len(files) == 1
             assert outputs[0].file_id == files[0].id
             assert files[0].size_bytes == len(b"media-content")
+            assert files[0].content_type == "video/mp4"
+            assert files[0].content_hash == sha256(b"media-content").hexdigest()
     finally:
         await engine.dispose()
 
