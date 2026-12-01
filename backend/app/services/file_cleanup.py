@@ -1,22 +1,17 @@
 """删除文件字节并清理遗留上传，保留任务历史与文件元信息。"""
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from hashlib import sha256
 import json
 import logging
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from sqlalchemy import or_, select
 from sqlalchemy.engine import URL, make_url
 
 from app.config import settings
-from app.core import storage
-from app.models.studio_prompts_files_timeline import FileItem
-from app.models.task import Task
 from app.services.studio.files import build_file_service
 
-logger = logging.getLogger(__name__)
 ORPHAN_AUDIT_LOGGER = "app.services.file_cleanup.audit"
 
 
@@ -50,57 +45,32 @@ class FileCleaner:
     async def run_once(self) -> None:
         """失败删除保留标记供后续轮次重试，不阻塞其他文件。"""
         async with self.sessions() as db:
-            self.delete_cursor = await build_file_service(db).cleanup_once(
-                after_id=self.delete_cursor, limit=self.batch_size,
-            )
-        configured_scope = settings.s3_orphan_cleanup_scope
-        bind = getattr(self.sessions, "kw", {}).get("bind")
-        database = getattr(bind, "url", None)
-        if configured_scope and database is not None and configured_scope == orphan_cleanup_scope(database):
-            await self._scan_orphans()
+            files = build_file_service(db)
+            self.delete_cursor = await files.cleanup_once(after_id=self.delete_cursor, limit=self.batch_size)
+            configured_scope = settings.s3_orphan_cleanup_scope
+            bind = getattr(self.sessions, "kw", {}).get("bind")
+            database = getattr(bind, "url", None)
+            if configured_scope and database is not None and configured_scope == orphan_cleanup_scope(database):
+                self.object_cursor = await files.cleanup_orphans_once(
+                    prefix=self.prefix, cursor=self.object_cursor, limit=self.batch_size,
+                    on_deleted=self._audit_orphan_deletion,
+                )
+                if self.object_cursor is None:
+                    self.prefix = "generated/" if self.prefix == "files/" else "files/"
 
-    async def _scan_orphans(self) -> None:
-        """只清理专属前缀下超过一天且无文件登记、无活动任务的对象。"""
-        objects, cursor = await storage.list_files_page(
-            prefix=self.prefix, cursor=self.object_cursor, limit=self.batch_size,
-        )
-        cutoff = datetime.now(UTC) - timedelta(days=1)
-        for obj in objects:
-            modified = (obj.extra or {}).get("LastModified")
-            if not isinstance(modified, datetime) or modified.tzinfo is None or modified > cutoff:
-                continue
-            async with self.sessions() as db:
-                registered = await db.scalar(select(FileItem.id).where(or_(
-                    FileItem.storage_key == obj.key, FileItem.thumbnail_key == obj.key,
-                )).limit(1))
-                if registered:
-                    continue
-                if obj.key.startswith("generated/"):
-                    task_id = obj.key.split("/", 2)[1]
-                    active = await db.scalar(select(Task.id).where(
-                        Task.id == task_id, Task.status.in_(["queued", "running"]),
-                    ))
-                    if active:
-                        continue
-            try:
-                await storage.delete_file(key=obj.key)
-            except Exception as error:
-                logger.warning("orphan cleanup failed: error=%s", type(error).__name__)
-            else:
-                endpoint = urlsplit(settings.s3_endpoint_url or "")
-                logging.getLogger(ORPHAN_AUDIT_LOGGER).info("orphan_object_deleted %s", json.dumps({
-                    "at": datetime.now(UTC).isoformat(),
-                    "worker_id": self.worker_id,
-                    "endpoint_host": endpoint.hostname,
-                    "endpoint_port": endpoint.port or (443 if endpoint.scheme == "https" else 80),
-                    "bucket": settings.s3_bucket_name,
-                    "prefix": settings.s3_base_path.strip().strip("/"),
-                    "object_key": obj.key,
-                    "reason": "unregistered_object_past_grace_period",
-                }, ensure_ascii=False))
-        self.object_cursor = cursor
-        if cursor is None:
-            self.prefix = "generated/" if self.prefix == "files/" else "files/"
+    def _audit_orphan_deletion(self, key: str) -> None:
+        """记录授权命名空间及已清理的逻辑 key。"""
+        endpoint = urlsplit(settings.s3_endpoint_url or "")
+        logging.getLogger(ORPHAN_AUDIT_LOGGER).info("orphan_object_deleted %s", json.dumps({
+            "at": datetime.now(UTC).isoformat(),
+            "worker_id": self.worker_id,
+            "endpoint_host": endpoint.hostname,
+            "endpoint_port": endpoint.port or (443 if endpoint.scheme == "https" else 80),
+            "bucket": settings.s3_bucket_name,
+            "prefix": settings.s3_base_path.strip().strip("/"),
+            "object_key": key,
+            "reason": "unregistered_object_past_grace_period",
+        }, ensure_ascii=False))
 
 
 if __name__ == "__main__":

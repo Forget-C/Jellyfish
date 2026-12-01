@@ -154,6 +154,12 @@ class FileMetadataRepository(Protocol):
     async def mark_deleted(self, file_id: str, at: datetime) -> None:
         """条件更新尚待记账的记录，保留文件及历史关系。"""
 
+    async def has_registered_key(self, key: str) -> bool:
+        """检查逻辑 key 是否已登记为原件或缩略图。"""
+
+    async def has_active_task(self, task_id: str) -> bool:
+        """检查任务是否还可能登记生成产物。"""
+
 
 class FileService(Protocol):
     """通过业务文件身份访问记录和字节。"""
@@ -178,3 +184,8 @@ class FileService(Protocol):
 
     async def cleanup_once(self, *, after_id: str, limit: int) -> str:
         """处理一页已登记删除并返回下一轮的起点。"""
+
+    async def cleanup_orphans_once(
+        self, *, prefix: str, cursor: str | None, limit: int, on_deleted: Callable[[str], None],
+    ) -> str | None:
+        """扫描已获授权的前缀并返回续页游标，每次删除成功后即时通知调用方。"""

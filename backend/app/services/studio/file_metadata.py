@@ -4,7 +4,7 @@ from dataclasses import asdict
 from datetime import datetime
 
 from fastapi import HTTPException
-from sqlalchemy import exists, select, update
+from sqlalchemy import exists, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.file_service import FileConflict, FileRecord, PendingFileDeletion
@@ -117,3 +117,15 @@ class SqlAlchemyFileMetadataRepository:
         await self._db.execute(update(FileItem).where(
             FileItem.id == file_id, FileItem.delete_requested_at.is_not(None), FileItem.deleted_at.is_(None),
         ).values(deleted_at=at))
+
+    async def has_registered_key(self, key: str) -> bool:
+        """包括历史记录登记的原件和缩略图。"""
+        return bool(await self._db.scalar(select(exists().where(or_(
+            FileItem.storage_key == key, FileItem.thumbnail_key == key,
+        )))))
+
+    async def has_active_task(self, task_id: str) -> bool:
+        """保护仍处于排队或运行状态的生成任务。"""
+        return bool(await self._db.scalar(select(exists().where(
+            Task.id == task_id, Task.status.in_(["queued", "running"]),
+        ))))

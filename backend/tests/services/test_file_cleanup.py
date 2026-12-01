@@ -3,7 +3,6 @@
 from datetime import UTC, datetime, timedelta
 import json
 import logging
-from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import event
@@ -118,32 +117,57 @@ async def test_cleanup_retries_preserves_rows_and_skips_active_objects(tmp_path,
 
 
 @pytest.mark.asyncio
-async def test_storage_page_uses_logical_keys_and_continuation_token(monkeypatch):
-    """带 base path 的分页结果可直接删除，不重复添加前缀或越出应用目录。"""
+async def test_authorized_worker_pages_and_deletes_with_the_same_physical_prefix(tmp_path, monkeypatch):
+    """分页结果可直接核对登记并删除，不重复添加 S3 前缀。"""
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'prefixed.sqlite'}")
+    monkeypatch.setattr(settings, "s3_endpoint_url", "https://storage.example.test")
+    monkeypatch.setattr(settings, "s3_bucket_name", "bucket")
+    monkeypatch.setattr(settings, "s3_base_path", "/app/")
+    monkeypatch.setattr(settings, "s3_orphan_cleanup_scope", orphan_cleanup_scope(engine.url))
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    sessions = async_sessionmaker(engine)
     requests = []
+    old = datetime.now(UTC) - timedelta(days=2)
 
     class Client:
-        """模拟 S3 协议边界。"""
+        """在 S3 请求边界提供物理 key、修改时间和分页游标。"""
 
         def list_objects_v2(self, **kwargs):
-            """保留请求以验证前缀和分页参数。"""
             requests.append(kwargs)
-            return {"Contents": [{"Key": "app/files/one", "Size": 2}], "IsTruncated": True, "NextContinuationToken": "next"}
+            if kwargs.get("ContinuationToken") == "second-page":
+                return {"Contents": [
+                    {"Key": "app/files/orphan", "LastModified": old},
+                    {"Key": "app/files/unknown-age"},
+                ]}
+            return {
+                "Contents": [
+                    {"Key": "app/files/saved", "LastModified": old},
+                    {"Key": "app/files/thumbnail", "LastModified": old},
+                ],
+                "IsTruncated": True, "NextContinuationToken": "second-page",
+            }
 
         def delete_object(self, **kwargs):
-            """记录最终物理 key。"""
             requests.append(kwargs)
 
-    monkeypatch.setattr(storage, "settings", SimpleNamespace(s3_bucket_name="bucket", s3_base_path="/app/", s3_public_base_url="https://example.invalid"))
-    monkeypatch.setattr(storage, "_build_s3_client", lambda: Client())
-    objects, cursor = await storage.list_files_page(prefix="files/", cursor="previous", limit=7)
-    assert cursor == "next" and objects[0].key == "files/one"
-    assert objects[0].url == "https://example.invalid/app/files/one"
-    await storage.delete_file(key=objects[0].key)
-    assert requests == [
-        {"Bucket": "bucket", "Prefix": "app/files/", "MaxKeys": 7, "ContinuationToken": "previous"},
-        {"Bucket": "bucket", "Key": "app/files/one"},
-    ]
+    monkeypatch.setattr(storage, "_build_s3_client", Client)
+    try:
+        async with sessions.begin() as db:
+            db.add(FileItem(
+                id="saved", name="saved", type="image",
+                storage_key="files/saved", thumbnail_key="files/thumbnail",
+            ))
+        cleaner = FileCleaner(sessions, batch_size=2)
+        await cleaner.run_once()
+        await cleaner.run_once()
+        assert requests == [
+            {"Bucket": "bucket", "Prefix": "app/files/", "MaxKeys": 2},
+            {"Bucket": "bucket", "Prefix": "app/files/", "MaxKeys": 2, "ContinuationToken": "second-page"},
+            {"Bucket": "bucket", "Key": "app/files/orphan"},
+        ]
+    finally:
+        await engine.dispose()
 
 
 @pytest.mark.asyncio

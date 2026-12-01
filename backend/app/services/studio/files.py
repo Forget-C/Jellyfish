@@ -9,6 +9,7 @@ import re
 import uuid
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import SpooledTemporaryFile
 from typing import Any
@@ -281,6 +282,30 @@ class StudioFileService:
             except Exception as error:
                 logger.warning("file cleanup failed: file=%s error=%s", item.id, type(error).__name__)
         return pending[-1].id if len(pending) == limit else ""
+
+    async def cleanup_orphans_once(
+        self, *, prefix: str, cursor: str | None, limit: int, on_deleted: Callable[[str], None],
+    ) -> str | None:
+        """在已授权范围内清理一页超过宽限期的孤儿对象。"""
+        objects, next_cursor = await self._storage.list_files_page(prefix=prefix, cursor=cursor, limit=limit)
+        cutoff = datetime.now(UTC) - timedelta(days=1)
+        for item in objects:
+            modified = item.last_modified
+            if not isinstance(modified, datetime) or modified.tzinfo is None or modified > cutoff:
+                continue
+            async with self._transaction():
+                protected = await self._metadata.has_registered_key(item.key)
+                if not protected and item.key.startswith("generated/"):
+                    protected = await self._metadata.has_active_task(item.key.split("/", 2)[1])
+            if protected:
+                continue
+            try:
+                await self._storage.delete_file(key=item.key)
+            except Exception as error:
+                logger.warning("orphan cleanup failed: error=%s", type(error).__name__)
+            else:
+                on_deleted(item.key)
+        return next_cursor
 
     async def download_file(self, file_id: str, byte_range: str | None = None) -> FileDownload:
         """读取业务文件并处理浏览器所请求的单段区间。"""
