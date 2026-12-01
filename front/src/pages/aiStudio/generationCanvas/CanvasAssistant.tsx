@@ -215,16 +215,15 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
     } catch (error) {
       if (!isCurrentConversation()) return
       const code = error instanceof ApiError ? error.body?.data?.code ?? error.body?.message ?? error.body?.detail : undefined
-      if (code === 'CHAT_CONVERSATION_CHANGED') {
+      if (code === 'CHAT_CONVERSATION_CHANGED' || !(error instanceof ApiError)) {
         await refresh()
-        return
+        if (!isCurrentConversation()) return
       }
       const message = code === 'CANVAS_ASSISTANT_REPLY_ACTIVE' ? '请先停止助手回复或等待回复结束，再重置对话。'
         : code === 'CANVAS_APPROVED_EDIT_PENDING' ? '请等待已批准的画布修改完成，再重置对话。'
         : code === 'CANVAS_APPROVED_GENERATION_PENDING' || code === 'CANVAS_TASK_BUSY' ? '请等待画布生成任务结束，再重置对话。'
         : '暂时无法确认对话是否已重置，请重新读取对话。'
       setResetError(uiText(message))
-      if (!(error instanceof ApiError)) await refresh()
     } finally {
       if (isCurrentConversation()) setResetting(false)
     }

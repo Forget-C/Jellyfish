@@ -1765,6 +1765,7 @@
   "压缩未完成，可继续对话或重试。": "Compaction did not finish. You can keep chatting or retry.",
   "重置对话": "Reset conversation",
   "永久清除当前对话": "Permanently clear this conversation",
+  "永久清除对话「{{value1}}」": "Permanently clear “{{value1}}”",
   "永久清除对话": "Permanently clear conversation",
   "旧消息、待办和未发送内容将永久清除，新对话将使用默认设置。": "Previous messages, pending items, and drafts will be permanently cleared. The new conversation will use default settings.",
   "已经保存的内容、文件和独立任务仍可在原处查看。": "Saved work, files, and independent tasks remain available where they were created.",

@@ -982,24 +982,62 @@ try {
         await attachment.waitFor()
 
         const resetAction = panel.getByRole('button', { name: '重置对话', exact: true })
-        await resetAction.click()
         const confirmation = page.getByRole('dialog', { name: '永久清除当前对话', exact: true })
-        await confirmation.getByRole('button', { name: '取消', exact: true }).click()
-        await confirmation.waitFor({ state: 'hidden' })
-        assert.equal(await composer.inputValue(), '本窗口尚未发送')
-        await resetAction.click()
-        await page.waitForFunction(() => {
-          const dialog = document.querySelector('.wb-modal [role="dialog"]')
-          if (!dialog) return false
-          for (let element = dialog; element; element = element.parentElement) {
-            if (Number(getComputedStyle(element).opacity) < 0.99 || element.getAnimations().length) return false
+        if (width === 1440) {
+          const resetRequest = '**/chat/sessions/canvas/' + canvas.id + '/reset'
+          const snapshotRequest = '**/chat/sessions/canvas/' + canvas.id + '/snapshot*'
+          await page.route(resetRequest, route => route.fulfill({ status: 409, json: { message: 'CHAT_CONVERSATION_CHANGED' } }))
+          await page.route(snapshotRequest, route => route.fulfill({ status: 503, json: { message: 'Temporarily unavailable' } }))
+          try {
+            await resetAction.press('Enter')
+            await confirmation.getByRole('button', { name: '永久清除对话', exact: true }).click()
+            await confirmation.getByRole('alert').getByText('暂时无法确认对话是否已重置，请重新读取对话。').waitFor()
+            await confirmation.press('Escape')
+            await confirmation.waitFor({ state: 'hidden' })
+          } finally {
+            await page.unroute(resetRequest)
+            await page.unroute(snapshotRequest)
           }
-          return true
-        })
-        await page.screenshot({ path: join(output, 'assistant-reset-confirmation-' + width + '.png') })
+        }
+        const confirm = confirmation.getByRole('button', { name: '永久清除对话', exact: true })
+        for (const [theme, key, background, scheme] of [
+          ['经典深色', 'dark', 'rgb(27, 27, 27)', 'dark'],
+          ['雾蓝微渐变', 'mist', 'rgb(255, 255, 255)', 'light'],
+          ['雾蓝纯色', 'light', 'rgb(255, 255, 255)', 'light'],
+        ]) {
+          await page.setViewportSize({ width: 1440, height: 960 })
+          await page.getByRole('button', { name: '画布配色', exact: true }).click()
+          await page.getByRole('menuitemradio', { name: theme, exact: true }).click()
+          await page.setViewportSize({ width, height: 960 })
+          assert.equal(await panel.evaluate(element => getComputedStyle(element).backgroundColor), background)
+          await resetAction.press('Enter')
+          await page.waitForFunction(() => {
+            const dialog = document.querySelector('.wb-modal [role="dialog"]')
+            if (!dialog?.contains(document.activeElement)) return false
+            for (let element = dialog; element; element = element.parentElement) {
+              if (Number(getComputedStyle(element).opacity) < 0.99 || element.getAnimations().length) return false
+            }
+            return true
+          })
+          const dialogAppearance = await confirmation.evaluate(element => ({
+            scheme: getComputedStyle(element).colorScheme,
+            fits: element.getBoundingClientRect().width <= innerWidth,
+            focusInside: element.contains(document.activeElement),
+          }))
+          assert.deepEqual(dialogAppearance, { scheme, fits: true, focusInside: true })
+          await confirmation.getByRole('button', { name: '取消', exact: true }).focus()
+          await page.keyboard.press('Tab')
+          assert.equal(await confirm.evaluate(element => element === document.activeElement), true)
+          await page.screenshot({ path: join(output, `assistant-reset-confirmation-${key}-${width}.png`) })
+          await page.keyboard.press('Escape')
+          await confirmation.waitFor({ state: 'hidden' })
+          await page.waitForFunction(() => document.activeElement?.textContent?.trim() === '重置对话')
+          assert.equal(await composer.inputValue(), '本窗口尚未发送')
+        }
+        await resetAction.click()
 
         if (width === 390) await other.context().setOffline(true)
-        await confirmation.getByRole('button', { name: '永久清除对话', exact: true }).click()
+        await confirm.click()
         await confirmation.waitFor({ state: 'hidden' })
         await panel.getByText('答复 重置前的原始讨论', { exact: true }).waitFor({ state: 'hidden' })
         if (width === 390) await other.context().setOffline(false)
@@ -1043,8 +1081,10 @@ try {
       await open()
       const composer = panel.getByRole('textbox', { name: '给画布助手发消息' })
       await composer.fill('尚未发送的下一轮')
-      await panel.getByRole('button', { name: '压缩对话', exact: true }).click()
+      const compact = panel.getByRole('button', { name: '压缩对话', exact: true })
+      await compact.press('Enter')
       await panel.getByRole('status').getByText('对话已压缩', { exact: true }).waitFor()
+      assert.equal(await compact.evaluate(element => element === document.activeElement), true)
       assert.equal(await composer.inputValue(), '尚未发送的下一轮')
       await panel.getByText('答复 压缩前的约束', { exact: true }).waitFor()
       await panel.getByText('答复 最近讨论三', { exact: true }).waitFor()

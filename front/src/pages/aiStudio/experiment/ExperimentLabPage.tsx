@@ -154,7 +154,8 @@ export default function ExperimentLabPage() {
 
   return <ExperimentLeaveStatusContext.Provider value={register}>
     {selectedLabType === 'chat'
-      ? <LabChatMode key={contextRevision} sessionId={selectedSessionId} ensureSession={ensureSession} render={renderLayout(uiText("实验室 · 多模态聊天"))} />
+      ? <LabChatMode key={contextRevision} sessionId={selectedSessionId} sessionTitle={selectedSession?.title}
+          ensureSession={ensureSession} render={renderLayout(uiText("实验室 · 多模态聊天"))} />
       : selectedLabType === 'image'
       ? <ImageExperimentMode key={contextRevision} sessionId={selectedSessionId} ensureSession={ensureSession} clearSessionMessages={clearSessionMessages} render={renderLayout(uiText("实验室 · 图片"))} />
       : selectedLabType === 'video'
