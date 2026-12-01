@@ -10,6 +10,10 @@ from app.models.canvas_assistant import (
 )
 from app.models.llm import Model, ModelSettings, Provider
 from app.models.task import Task
+from app.schemas.generation_canvas import TextContentCard
+from app.services.approval import ApprovalAccess, ApprovalScope, ApprovalService
+from app.services.generation_canvas.approved_edits import CanvasEditApprovals, advance_approved_canvas_edits
+from app.services.generation_canvas.edits import CanvasEditGroup, canvas_edits
 from tests.canvas_urls import append_canvas_path, canvas_url, seed_scene_canvas
 from tests.chat_events import canvas_chat_url, observe_canvas_turn, read_canvas_events, wait_for_chat_event
 from tests.test_generation_canvas_api import canvas_client, canvas_file_store  # pylint: disable=unused-import
@@ -226,3 +230,35 @@ async def test_reset_stays_after_a_legacy_turn_cursor(canvas_client):
     assert result.is_success
     [changed] = await read_canvas_events(canvas_client, url, after=legacy['cursor'])
     assert changed['type'] == 'conversation.reset' and changed['cursor'] == 6
+
+
+@pytest.mark.asyncio
+async def test_reset_waits_for_approved_edits_and_retires_undecided_groups(canvas_client):
+    canvas = (await canvas_client.post('/canvases', json={'name': '等待已批准修改'})).json()['data']
+    canvas_id = canvas['id']
+    url = f'/canvases/{canvas_id}'
+    access = ApprovalAccess(scope=ApprovalScope(kind='canvas', id=canvas_id), actor_id='operator',
+                            permissions={'read', 'submit', 'decide'})
+    async with canvas_client.canvas_sessions.begin() as db:
+        plan = await canvas_edits(db, None).preview(canvas_id, [
+            CanvasEditGroup(id='approved', cards=[TextContentCard(id='saved-shot', text='已写入画布')]),
+            CanvasEditGroup(id='undecided', cards=[TextContentCard(id='unapproved-shot', text='未批准提案')]),
+        ])
+        request = await CanvasEditApprovals(db).submit(access, None, plan, object_id='proposal', version='v1',
+                                                       idempotency_key='preview')
+        decision = await ApprovalService(db).decide(access, request.id, version='v1', group_ids=('approved',),
+                                                    action='approve', idempotency_key='approve')
+    session = canvas_chat_url(url)
+    refused = await canvas_client.post(session + '/reset')
+    assert refused.status_code == 409, refused.text
+    assert refused.json()['detail']['code'] == 'CANVAS_APPROVED_EDIT_PENDING'
+    await advance_approved_canvas_edits(canvas_client.canvas_sessions)
+    result = await canvas_client.post(session + '/reset')
+    assert result.is_success, result.text
+    document = (await canvas_client.get(url)).json()['data']['document']
+    assert [card['id'] for card in document['cards']] == ['saved-shot']
+    async with canvas_client.canvas_sessions() as db:
+        receipt, = await CanvasEditApprovals(db).read_receipts(access, decision.id)
+        assert receipt.state == 'applied'
+        old = await ApprovalService(db).read(access, request.id)
+        assert not old.active and old.group_states == {'approved': 'approved', 'undecided': 'pending'}
