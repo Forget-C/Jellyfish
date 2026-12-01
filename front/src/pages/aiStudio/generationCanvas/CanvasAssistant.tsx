@@ -964,7 +964,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
           <WorkbenchIconButton label={uiText("关闭画布助手")} icon={<CloseOutlined />} variant="quiet" onClick={close} />
         </div>
       </header>
-      <WorkbenchConversationReset open={resetOpen} pending={resetting} error={resetError}
+      <WorkbenchConversationReset open={resetOpen} pending={resetting} error={resetError} target={document.name}
         onCancel={() => setResetOpen(false)} onConfirm={() => { void resetConversation() }} />
       {compactionAvailable && compaction.notice && <p className="canvas-assistant-compaction-feedback" role="status">
         {uiText(compaction.notice)}

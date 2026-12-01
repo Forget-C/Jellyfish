@@ -982,7 +982,7 @@ try {
         await attachment.waitFor()
 
         const resetAction = panel.getByRole('button', { name: '重置对话', exact: true })
-        const confirmation = page.getByRole('dialog', { name: '永久清除当前对话', exact: true })
+        const confirmation = page.getByRole('dialog', { name: `永久清除对话「${canvas.document.name}」`, exact: true })
         if (width === 1440) {
           const resetRequest = '**/chat/sessions/canvas/' + canvas.id + '/reset'
           const snapshotRequest = '**/chat/sessions/canvas/' + canvas.id + '/snapshot*'
