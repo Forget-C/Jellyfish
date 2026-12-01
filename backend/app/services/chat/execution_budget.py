@@ -42,22 +42,22 @@ class ExecutionBudget:
         return {'limit_seconds': self.limit_seconds, 'used_seconds': used,
                 'remaining_seconds': self.limit_seconds - used, 'running': running}
 
+    def model_system_message(self, original: SystemMessage | None) -> SystemMessage:
+        """Render the execution budget consistently for sizing and model invocation."""
+        used = int(self.used_seconds)
+        text = (f'本轮执行预算：上限 {self.limit_seconds} 秒，已用 {used} 秒，'
+                f'剩余 {self.limit_seconds - used} 秒（约）。')
+        if original and isinstance(original.content, str):
+            return original.model_copy(update={'content': f'{original.content}\n\n{text}'})
+        blocks = original.content_blocks if original else []
+        return SystemMessage(content_blocks=[*blocks, {'type': 'text', 'text': text}])
+
     def model_middleware(self):
         """Supply current accounting on every model decision, including resumed calls."""
         @wrap_model_call
         async def report_budget(request, handler):
             self.check()
-            used = int(self.used_seconds)
-            budget = {'type': 'text', 'text': (
-                f'本轮执行预算：上限 {self.limit_seconds} 秒，已用 {used} 秒，'
-                f'剩余 {self.limit_seconds - used} 秒（约）。'
-            )}
-            original = request.system_message
-            if original and isinstance(original.content, str):
-                message = original.model_copy(update={'content': f"{original.content}\n\n{budget['text']}"})
-            else:
-                message = SystemMessage(content_blocks=[*(original.content_blocks if original else []), budget])
-            response = await handler(request.override(system_message=message))
+            response = await handler(request.override(system_message=self.model_system_message(request.system_message)))
             self.check()
             return response
 
