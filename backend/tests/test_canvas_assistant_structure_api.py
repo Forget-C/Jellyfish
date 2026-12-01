@@ -235,7 +235,7 @@ async def test_write_canvas_from_chat_prepares_a_real_preview(canvas_client, mon
 @pytest.mark.asyncio
 @pytest.mark.usefixtures('assistant_edit_model')
 @pytest.mark.parametrize('scene,native_tools,field_conflict', [
-    (False, True, False), (False, False, False), (False, True, True), (True, True, False),
+    (False, True, False), (False, False, False), (False, True, True), (True, True, False), (True, False, False),
 ])
 async def test_batch_proposal_edits_creates_and_connects_atomically(canvas_client, monkeypatch, scene, native_tools, field_conflict):
     if not native_tools:
@@ -268,7 +268,7 @@ async def test_batch_proposal_edits_creates_and_connects_atomically(canvas_clien
         {'kind': 'edit_field', 'change': {'card_id': 'notes', 'target': {'kind': 'card_display_title'}, 'text': '分镜正文'}},
         {'kind': 'add_card', 'reference': 'image', 'card': {'kind': 'add_catalog_card', 'card_type': 'content.image'}},
         {'kind': 'add_card', 'reference': 's07', 'display_title': 'S07｜人物出现',
-         'card': {'kind': 'add_model_card', 'modality': 'video', 'prompt': '人物出现在画面中央。'}},
+         'card': {'kind': 'add_model_card', 'modality': 'video', 'seconds': 8, 'prompt': '第 3 秒，人物出现在画面中央。'}},
         {'kind': 'add_card', 'reference': 's08', 'display_title': 'S08｜转身',
          'card': {'kind': 'add_model_card', 'modality': 'video', 'prompt': '人物转身。'}},
         {'kind': 'add_card', 'reference': 'tail', 'card': {'kind': 'add_catalog_card', 'card_type': 'processor.last_frame'}},
@@ -315,6 +315,10 @@ async def test_batch_proposal_edits_creates_and_connects_atomically(canvas_clien
     new_card_id = changes[1]['card_id']
     assert changes[5]['target']['source_card'] == new_card_id
     assert changes[6]['before'] == ('' if scene else '旧标题')
+    shot_creation = next(item for item in changes if item.get('origin_reference') == 's07')
+    duration, = [item for item in changes if item['target']['kind'] == 'video_duration']
+    assert duration['card_id'] == shot_creation['card_id'] and duration['after'] == '8'
+    assert 'seconds' not in shot_creation['target']['card']
     assert exchange['reply'] == '事项请确认'
     assert (await canvas_client.get(url)).json()['data']['document'] == canvas['document']
 
@@ -401,7 +405,8 @@ async def test_batch_proposal_edits_creates_and_connects_atomically(canvas_clien
         cards = {card['id']: card for card in actual['document']['cards']}
         assert cards[created['image']].get('file_id') is None
         shot = cards[created['s07']]
-        assert [part['text'] for part in shot['prompt']['segments']] == ['人物出现在画面中央。']
+        assert [part['text'] for part in shot['prompt']['segments']] == ['第 3 秒，人物出现在画面中央。']
+        assert shot['config']['seconds'] == 8 and cards[created['s08']]['config']['seconds'] is None
         assert not shot['input_bindings'] and not cards[created['s08']]['input_bindings']
         replay = await canvas_client.post(proposal_url, json=review_command(review_cards[-1], f'review-{len(review_cards) - 1}'))
         assert replay.status_code == 200 and replay.json()['data']['receipt'] == result['receipt']
@@ -663,6 +668,10 @@ async def test_preview_reports_duration_and_structure_errors_without_losing_inde
         {'title': '模型限制', 'changes': [{'kind': 'edit_field', 'change': {
             'card_id': 'restricted', 'target': {'kind': 'video_duration'}, 'text': '3.0',
         }}]},
+        {'title': '新视频小数时长', 'changes': [{'kind': 'add_card', 'reference': 'fractional-creation',
+            'card': {'kind': 'add_model_card', 'modality': 'video', 'seconds': 2.5}}]},
+        {'title': '图片不接受时长', 'changes': [{'kind': 'add_card', 'reference': 'image-creation',
+            'card': {'kind': 'add_model_card', 'modality': 'image', 'seconds': 5}}]},
     ]
     tool_receipts = []
     original_send = httpx.AsyncClient.send
@@ -700,6 +709,8 @@ async def test_preview_reports_duration_and_structure_errors_without_losing_inde
     assert any(group == 3 and operation == 1 and field.endswith('change.text') for group, operation, field in indexed)
     assert '3.0' in indexed[4, 1, 'change.text']
     assert '至少 4 秒、至多 4 秒' in indexed[4, 1, 'change.text']
+    assert '2.5' in indexed[5, 1, 'add_card.card.add_model_card.seconds']
+    assert '视频' in indexed[6, 1, 'add_card.card.add_model_card.seconds']
     assert turn['proposal_issues'] == receipt['issues']
     approval = await approve_structure(canvas_client, url, canvas, turn['proposal'])
     assert approval.status_code == 200, approval.text

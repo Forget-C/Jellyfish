@@ -2,11 +2,12 @@
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, StringConstraints, computed_field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, StringConstraints, ValidationInfo, computed_field, field_validator, model_validator
 
 from app.schemas.canvas_assistant_generation import CanvasAssistantGenerationRead
 from app.schemas.canvas_assistant_structure import (
-    AddCanvasCardTarget, ConnectCards, VideoTextUse, VideoCharacterUse,
+    AddCanvasCardTarget, AddCatalogCard, AddModelCard, AddMovementCard, AddTextCard,
+    ConnectCards, VideoTextUse, VideoCharacterUse,
 )
 from app.schemas.generation_canvas import CanvasRead, CanvasSaved
 
@@ -224,9 +225,24 @@ class ProposedBatchField(BaseModel):
     change: ProposedFieldEdit
 
 
+class ProposedBatchModelCard(AddModelCard):
+    """Accept a video duration alongside the prompt in the model-facing creation command."""
+
+    seconds: int | None = Field(default=None, gt=0, strict=True,
+                               description='仅用于视频模型卡。整段生成时长，填写正整数秒。')
+
+    @field_validator('seconds')
+    @classmethod
+    def validate_video_duration(cls, value, info: ValidationInfo):
+        if value is not None and info.data.get('modality') != 'video':
+            raise ValueError('只有视频模型卡可以填写 seconds。')
+        return value
+
+
 class ProposedBatchCard(AddCanvasCardTarget):
     """Name a new card within an approval group so subsequent changes can connect it."""
     kind: Literal['add_card']
+    card: Annotated[AddTextCard | ProposedBatchModelCard | AddMovementCard | AddCatalogCard, Field(discriminator='kind')]
     copy_of: str | None = Field(default=None, description='Existing source card ID. Use only for an explicitly requested additional copy.')
     reference: Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=r'^[A-Za-z0-9_-]+$')]
 

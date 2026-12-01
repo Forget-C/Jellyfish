@@ -14,11 +14,11 @@ from app.schemas.canvas_assistant_edit import (
     CanvasAssistantChange, CanvasAssistantEditGroup,
     CanvasAssistantEditTarget,
     CanvasAssistantProposal, CanvasAssistantProposalIssue,
-    CanvasAssistantRemovalTarget, ProposedBatchCard, ProposedBatchConnection, ProposedBatchField, ProposedBatchRemoval,
-    ProposedCanvasBatchGroup,
+    CanvasAssistantRemovalTarget, ProposedBatchCard, ProposedBatchConnection, ProposedBatchField, ProposedBatchModelCard,
+    ProposedBatchRemoval, ProposedCanvasBatchGroup, ProposedFieldEdit,
 )
 from app.schemas.canvas_assistant_structure import (
-    AddCanvasCardTarget, ConnectCardsTarget, VideoInputTarget, VideoTextUse, VideoCharacterUse,
+    AddCanvasCardTarget, AddModelCard, ConnectCardsTarget, VideoInputTarget, VideoTextUse, VideoCharacterUse,
 )
 from app.schemas.canvas_edit_intents import (
     CardTextEdit, DeleteCardEdit, DesignTextFieldEdit, DisconnectCardsEdit, ModelPromptSegmentEdit,
@@ -58,6 +58,21 @@ class _PreviewFieldIssue(ToolException):
     def __init__(self, field: str, message: str):
         super().__init__(message)
         self.field = field
+
+
+def _expand_model_creation(operation):
+    """Lower creation-time seconds to the standard field edit in the same approval group."""
+    if not isinstance(operation, ProposedBatchCard) or not isinstance(operation.card, ProposedBatchModelCard):
+        return (operation,)
+    requested = operation.card
+    card = AddModelCard(kind=requested.kind, modality=requested.modality, prompt=requested.prompt)
+    creation = operation.model_copy(update={'card': card})
+    if requested.seconds is None:
+        return (creation,)
+    duration = ProposedBatchField(kind='edit_field', change=ProposedFieldEdit(
+        card_id=operation.reference, target=VideoDurationEdit(kind='video_duration'), text=str(requested.seconds),
+    ))
+    return creation, duration
 
 
 class CanvasAssistantEditDraft:
@@ -271,8 +286,9 @@ class CanvasAssistantEditDraft:
                         group=member, message='此组依赖同一审批单元中需要修正的操作。',
                     ))
                 continue
-            operations = [(member, position, operation) for member in sorted(members)
-                          for position, operation in enumerate(parsed[member].changes, start=1)]
+            operations = [(member, position, expanded) for member in sorted(members)
+                          for position, operation in enumerate(parsed[member].changes, start=1)
+                          for expanded in _expand_model_creation(operation)]
             if len(members) > 1:
                 operations.sort(key=lambda item: not isinstance(item[2], ProposedBatchCard))
             local = copy(self)
@@ -299,9 +315,12 @@ class CanvasAssistantEditDraft:
                 if any(isinstance(edit.target, (ConnectCardsTarget, VideoInputTarget)) for edit in edits):
                     validate_graph(local.visible_document, self.visible_document)
             except ToolException as error:
+                submitted = parsed[member].changes[position - 1]
+                field = error.field if isinstance(error, _PreviewFieldIssue) else None
+                if isinstance(submitted, ProposedBatchCard) and isinstance(operation, ProposedBatchField):
+                    field = 'add_card.card.add_model_card.seconds'
                 self.proposal_issues.append(self._batch_issue(
-                    member, position, operation, str(error), getattr(error, 'card_ids', None),
-                    field=error.field if isinstance(error, _PreviewFieldIssue) else None,
+                    member, position, submitted, str(error), getattr(error, 'card_ids', None), field=field,
                 ))
             except CanvasDomainError as error:
                 self.proposal_issues.append(CanvasAssistantProposalIssue(group=first, message=error.detail['message']))
