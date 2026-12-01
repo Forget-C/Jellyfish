@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { MessageOutlined, PlusOutlined, VideoCameraOutlined } from '@ant-design/icons'
+import { CompressOutlined, MessageOutlined, PlusOutlined, VideoCameraOutlined } from '@ant-design/icons'
 import { Suggestion } from '@ant-design/x'
 import { Alert, Button, Input, Upload } from 'antd'
 import { ExperimentHistory } from '../components/ExperimentHistory'
@@ -8,6 +8,7 @@ import { WorkbenchChatChoice, WorkbenchChatDecision, WorkbenchChatDecisionEntry 
 import { useWorkbenchChatToolActivity, useWorkbenchChatToolDisclosure } from '../../../../components/workbench/WorkbenchChatToolActivity'
 import { ExperimentMessageBubble } from '../components/ExperimentMessageBubble'
 import { applyReply, bindChatSession, chatClient, closeChatToolCalls, updateChatToolCalls } from '../../../../services/chatSession'
+import { useChatCompaction } from '../../../../services/chatCompaction'
 import { observeChatRequest, useChatTurnLifecycle, type ChatTurnAdapter } from '../../../../services/chatTurnLifecycle'
 import { ApiError, FilmService, LlmService, type ChatEvent, type ChatToolCall, type ExperimentMessageRead, type ExperimentSessionRead, type LabChatSnapshot, type LabModels, type FileRead } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
@@ -214,6 +215,9 @@ export function LabChatMode({ sessionId, ensureSession, render }: Props) {
     }
   }
   const question = snapshot?.question
+  const compactionAvailable = !!sessionId && snapshot?.capabilities.includes('compact')
+  const compactionBlocked = busy || !!question
+  const compaction = useChatCompaction('chat', compactionAvailable ? sessionId : undefined, compactionBlocked)
   const [decisionTarget, setDecisionTarget] = useState<HTMLDivElement | null>(null)
   const [closedQuestion, setClosedQuestion] = useState<string>()
   const questionKey = question && JSON.stringify([sessionId, snapshot.active_turn, question.id])
@@ -364,6 +368,10 @@ export function LabChatMode({ sessionId, ensureSession, render }: Props) {
       </details>)} onSubmit={() => void send()}
       submitting={sending}
       submitDisabled={!canSend}
+      contextActions={compactionAvailable && <Button type="text" className="experiment-add-trigger"
+        icon={<CompressOutlined aria-hidden="true" />} title={uiText('压缩对话')} aria-label={uiText('压缩对话')}
+        loading={compaction.running} disabled={compactionBlocked || compaction.running || saving}
+        onClick={() => void compaction.compact()} />}
       addAction={<Upload accept="image/*,video/*" disabled={draftLocked || upload.uploading} showUploadList={false} beforeUpload={file => {
         void upload.uploadFile(file, 'chat', saved => editFiles(old => [...old, saved]))
         return false
@@ -373,7 +381,7 @@ export function LabChatMode({ sessionId, ensureSession, render }: Props) {
         label: uiText('停止回复'), loading: lifecycle.stopping, disabled: lifecycle.stopping,
         onClick: () => void stop(),
       } : undefined}
-      feedback={(files.length || feedback) ? <>
+      feedback={(files.length || feedback || (compactionAvailable && compaction.notice)) ? <>
         {files.length > 0 && <div className="experiment-chat-attachments">
           {files.map(file => <Button key={file.id} disabled={draftLocked} title={file.name}
             aria-label={uiText('移除{{label}}：{{name}}', { label: uiText('素材'), name: file.name })}
@@ -381,6 +389,7 @@ export function LabChatMode({ sessionId, ensureSession, render }: Props) {
             onClick={() => editFiles(old => old.filter(f => f.id !== file.id))}><span>{file.name}</span> ×</Button>)}
         </div>}
         {feedback && <Alert type="error" message={feedback} />}
+        {compactionAvailable && compaction.notice && <span role="status">{uiText(compaction.notice)}</span>}
       </> : null}>
       <Suggestion block items={['/imagegen', '/videogen'].map(value => ({ label: value, value }))} onSelect={value => editText(value + ' ')}>
         {({ onTrigger, onKeyDown, open }) => <Input.TextArea aria-label={uiText('聊天消息')} placeholder={uiText('输入消息，或添加素材')}

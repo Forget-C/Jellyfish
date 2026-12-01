@@ -10,6 +10,7 @@ import { useWorkbenchChatToolActivity, useWorkbenchChatToolDisclosure } from '..
 import { WorkbenchConversation } from '../../../components/workbench/WorkbenchConversation'
 import { WorkbenchButton, WorkbenchIconButton } from '../../../components/workbench/WorkbenchButton'
 import { bindChatSession, chatClient } from '../../../services/chatSession'
+import { useChatCompaction } from '../../../services/chatCompaction'
 import { useChatTurnLifecycle } from '../../../services/chatTurnLifecycle'
 import { canvasAssistantLifecycle } from './canvasAssistantLifecycle'
 import { ApiError, LlmService, StudioGenerationCanvasesService as Canvases } from '../../../services/generated'
@@ -50,15 +51,6 @@ const assistantPhaseLabels = {
 } as const
 
 type AssistantSendError = 'text' | 'tools' | 'reply' | 'context-limit' | 'target' | 'proposal' | 'timeout' | 'model' | 'media-input' | 'stale-preview' | 'stale-confirmation'
-type CompactionState = 'running' | 'done' | 'empty' | 'busy' | 'changed' | 'failed'
-const compactionMessages = {
-  running: '正在压缩对话',
-  done: '对话已压缩',
-  empty: '暂无可压缩的较早轮次。',
-  busy: '请先处理当前回复、待答问题和排队消息。',
-  changed: '有新消息，压缩未应用。可重新发起。',
-  failed: '压缩未完成，可继续对话或重试。',
-} as const
 type ReadyCanvasConfirmation = (ApprovalBatchSelection | ConflictBatchSelection |
   (ApprovalBatchSelection & { versionChoices: CanvasAssistantVersionConfirmationChoice[] })) & { sourceId: string }
 
@@ -151,7 +143,6 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
   const [sendError, setSendError] = useState<AssistantSendError>()
   const [failedReplyId, setFailedReplyId] = useState<string>()
   const [preparing, setSending] = useState(false)
-  const [compaction, setCompaction] = useState<{ canvasId: string; state: CompactionState }>()
   const sending = preparing || lifecycle.commandPending
   const draftLocked = (lifecycle.busy || preparing) && !lifecycle.reconnecting && !lifecycle.uncertain
   const [stopping, setStopping] = useState<string>()
@@ -194,22 +185,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
   const pendingQuestion = snapshot?.pending_question
   const compactionAvailable = !localDraft && snapshot?.capabilities.includes('compact')
   const compactionBlocked = !!(pendingServerRequest || pendingQuestion || snapshot?.queue?.length || sending || lifecycle.busy)
-  const compactionState = compaction?.canvasId === canvasId ? compaction.state : undefined
-  const compactionNotice = compactionBlocked && compactionState !== 'running' ? 'busy' : compactionState
-  const compactConversation = async () => {
-    if (!compactionAvailable || compactionBlocked || compactionState === 'running') return
-    const attempt = { canvasId, state: 'running' as const }
-    setCompaction(attempt)
-    const finish = (state: CompactionState) => setCompaction(current => current === attempt ? { canvasId, state } : current)
-    try {
-      const { data } = await bindChatSession('canvas', canvasId).compact()
-      if (typeof data !== 'boolean') throw new Error('Invalid conversation compaction response')
-      finish(data ? 'done' : 'empty')
-    } catch (error) {
-      const detail = error instanceof ApiError ? error.body?.message ?? error.body?.detail : undefined
-      finish(detail === 'CHAT_COMPACTION_BUSY' ? 'busy' : detail === 'CHAT_COMPACTION_CHANGED' ? 'changed' : 'failed')
-    }
-  }
+  const compaction = useChatCompaction('canvas', compactionAvailable ? canvasId : undefined, compactionBlocked)
   const [questionAnswer, setQuestionAnswer] = useState('')
   const [decisionTarget, setDecisionTarget] = useState<HTMLDivElement | null>(null)
   const [closedQuestion, setClosedQuestion] = useState<string>()
@@ -863,14 +839,14 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
           {recoveryDeferred && <WorkbenchButton variant="quiet"
             onClick={() => setConflictRecoveryDeferred(false)}>{uiText('继续本轮确认')}</WorkbenchButton>}
           {compactionAvailable && <WorkbenchButton variant="quiet" disabled={compactionBlocked}
-            loading={compactionState === 'running'} onClick={() => { void compactConversation() }}>
+            loading={compaction.running} onClick={() => { void compaction.compact() }}>
             {uiText('压缩对话')}
           </WorkbenchButton>}
           <WorkbenchIconButton label={uiText("关闭画布助手")} icon={<CloseOutlined />} variant="quiet" onClick={close} />
         </div>
       </header>
-      {compactionAvailable && compactionNotice && <p className="canvas-assistant-compaction-feedback" role="status">
-        {uiText(compactionMessages[compactionNotice])}
+      {compactionAvailable && compaction.notice && <p className="canvas-assistant-compaction-feedback" role="status">
+        {uiText(compaction.notice)}
       </p>}
       <div ref={history} className="canvas-assistant-history" role="log" aria-live="polite" onScroll={event => {
         const { scrollTop, scrollHeight, clientHeight } = event.currentTarget
