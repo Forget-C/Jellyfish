@@ -1,5 +1,6 @@
 """Historical revisions are observable through session, task and provider receipts."""
 import asyncio
+from datetime import timedelta
 from io import BytesIO
 import json
 from types import SimpleNamespace
@@ -242,8 +243,8 @@ async def test_historical_video_analysis_checks_main_model_capability(canvas_cli
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
-@pytest.mark.parametrize('large', [False, True])
-async def test_lab_model_receives_original_or_bounded_analysis(canvas_client, monkeypatch, large):
+@pytest.mark.parametrize(('large', 'recover'), [(False, False), (True, False), (True, True)])
+async def test_lab_model_receives_original_or_bounded_analysis(canvas_client, monkeypatch, large, recover):
     sid = (await canvas_client.post('/api/v1/studio/experiment-sessions', json={'lab_type': 'chat'})).json()['data']['id']
     url = f'/api/v1/studio/chat/sessions/chat/{sid}'
     file_id, task_id = uuid4().hex, uuid4().hex
@@ -278,6 +279,7 @@ async def test_lab_model_receives_original_or_bounded_analysis(canvas_client, mo
     last_observation = '最后一条精确观察。'
     result_messages = []
     inspections = []
+    interrupted, release = asyncio.Event(), asyncio.Event()
 
     async def language(client, request, **kwargs):
         if request.url.host != 'example.test':
@@ -288,6 +290,9 @@ async def test_lab_model_receives_original_or_bounded_analysis(canvas_client, mo
             answer = {'role': 'assistant', 'content': analysis}
         elif body['messages'][-1]['role'] == 'tool':
             result_messages.append(body['messages'][-1])
+            if recover and len(result_messages) == 1:
+                interrupted.set()
+                await release.wait()
             answer = {'role': 'assistant', 'content': '读图结束'}
         elif body['messages'][-1]['content'] == '取回精确观察的原文':
             answer = {'role': 'assistant', 'tool_calls': [{'id': 'read-detail', 'type': 'function', 'function': {
@@ -305,9 +310,30 @@ async def test_lab_model_receives_original_or_bounded_analysis(canvas_client, mo
     monkeypatch.setattr(httpx.AsyncClient, 'send', language)
     accepted = await canvas_client.post(url + '/turns', json={'request_id': 'look', 'text': '分析参考图'})
     assert accepted.status_code == 202, accepted.text
-    event = await wait_for_chat_event(canvas_client, url, 'look', 'turn.completed', 'turn.failed')
+    if recover:
+        from app.services.chat import turn_recovery
+        from app.task_worker import TaskWorker
+
+        await asyncio.wait_for(interrupted.wait(), 5)
+        clock = turn_recovery.now
+        monkeypatch.setattr(turn_recovery, 'now', lambda: clock() + timedelta(seconds=61))
+        async with httpx.AsyncClient() as client:
+            worker = TaskWorker(canvas_client.canvas_sessions, client=client)
+            observed = asyncio.create_task(wait_for_chat_event(canvas_client, url, 'look', 'turn.completed', 'turn.failed'))
+            try:
+                while not observed.done():
+                    await worker.tick()
+                    await asyncio.sleep(.03)
+                event = await observed
+            finally:
+                release.set()
+                worker.text_pool.shutdown(wait=True)
+        before, after = result_messages
+        assert before == after and len(inspections) == 1
+    else:
+        event = await wait_for_chat_event(canvas_client, url, 'look', 'turn.completed', 'turn.failed')
     assert event['type'] == 'turn.completed', event
-    result, = result_messages
+    result = result_messages[0]
     assert result['tool_call_id'] == 'inspect'
     if large:
         summary = json.loads(result['content'])
