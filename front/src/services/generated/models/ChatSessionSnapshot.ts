@@ -13,6 +13,7 @@ export type ChatSessionSnapshot = {
     session_id: string;
     cursor: number;
     capabilities: Array<string>;
+    conversation_generation?: (number | null);
     kind: 'canvas' | 'chat' | 'text' | 'image' | 'video' | 'storyboard';
     history: (CanvasAssistantHistory | LabChatSnapshot | TrialChatHistory | StoryboardHistory);
 };

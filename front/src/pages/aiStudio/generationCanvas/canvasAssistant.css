@@ -57,7 +57,7 @@
   padding-inline: 14px 6px;
 }
 .canvas-assistant-header strong { font-size: 14px; font-weight: 600; }
-.canvas-assistant-header-actions { display: flex; align-items: center; gap: 4px; }
+.canvas-assistant-header-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 4px; }
 .canvas-assistant-compaction-feedback { margin: 0; padding: 0 14px 4px; color: var(--wb-muted); font-size: 12px; }
 
 .canvas-assistant-history {

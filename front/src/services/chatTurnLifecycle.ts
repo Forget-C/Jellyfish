@@ -2,7 +2,7 @@ import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import { ApiError, type CancelablePromise, type ChatEvent, type ChatTurnReceipt } from './generated'
 import { observeChatSession, waitForChatReconnect } from './chatSessionObservation'
 
-type Snapshot = { session_id: string; cursor: number }
+type Snapshot = { session_id: string; cursor: number; conversation_generation?: number | null }
 type TurnOutcome = 'completed' | 'failed' | 'stopped' | 'interrupted'
 type ActiveTurn = { id: string; questionId?: string }
 type Command = {
@@ -17,7 +17,7 @@ export type ChatTurnAdapter<S extends Snapshot> = {
   apply(snapshot: S, event: ChatEvent, signal: AbortSignal): S | Promise<S>
   active(snapshot: S): ActiveTurn | undefined
   outcome(snapshot: S, turnId: string): TurnOutcome | undefined
-  stop(sessionId: string, turnId: string, signal: AbortSignal): Promise<S>
+  stop(sessionId: string, turnId: string, signal: AbortSignal, conversationGeneration?: number): Promise<S>
 }
 
 type Resolution<S> = {
@@ -99,6 +99,15 @@ function createLifecycle<S extends Snapshot>(adapter: ChatTurnAdapter<S>) {
 
   function adopt(snapshot: S, terminal?: {turnId: string; outcome: TurnOutcome}) {
     if (snapshot.session_id !== scope?.sessionId || snapshot.cursor < (state.snapshot?.cursor ?? 0)) return
+    const generation = snapshot.conversation_generation ?? 0
+    const previous = state.snapshot?.conversation_generation ?? 0
+    if (generation < previous) return
+    if (generation > previous) {
+      pending?.resolve()
+      pending = undefined
+      publish({snapshot, stopping: false, error: undefined})
+      return
+    }
     complete(snapshot, terminal)
     publish({snapshot})
   }
@@ -118,8 +127,14 @@ function createLifecycle<S extends Snapshot>(adapter: ChatTurnAdapter<S>) {
         const projection = new AbortController()
         applying = {abort: projection, cursor: event.cursor}
         try {
-          const next = await adapter.apply(snapshot, event, projection.signal)
+          const next = event.category === 'conversation'
+            ? await adapter.read(sessionId, projection.signal)
+            : await adapter.apply(snapshot, event, projection.signal)
           if (signal.aborted || projection.signal.aborted || event.cursor <= (state.snapshot?.cursor ?? -1)) return
+          if (event.category === 'conversation' && (next.cursor < event.cursor ||
+              (next.conversation_generation ?? 0) < event.payload.conversation_generation)) {
+            throw new Error('Conversation snapshot is behind reset')
+          }
           const outcome = event.type === 'turn.completed' ? 'completed'
             : event.type === 'turn.failed' ? 'failed'
             : event.type === 'turn.stopped' ? 'stopped'
@@ -207,6 +222,9 @@ function createLifecycle<S extends Snapshot>(adapter: ChatTurnAdapter<S>) {
     },
     open,
     close,
+    adoptSnapshot(snapshot: S) {
+      adopt(snapshot)
+    },
     submit(sessionId: string, command: Command): Promise<Resolution<S> | undefined> {
       const {signal} = open(sessionId)
       const active = state.snapshot && adapter.active(state.snapshot)
@@ -236,19 +254,21 @@ function createLifecycle<S extends Snapshot>(adapter: ChatTurnAdapter<S>) {
       if (!scope || !turnId || state.stopping) return false
       const {sessionId, signal} = scope
       const wasActive = state.stoppableTurn === turnId
+      const generation = state.snapshot?.conversation_generation ?? 0
+      const isCurrent = () => !signal.aborted && generation === (state.snapshot?.conversation_generation ?? 0)
       publish({stopping: true, error: undefined})
       try {
-        const snapshot = await adapter.stop(sessionId, turnId, signal)
-        if (signal.aborted) return
+        const snapshot = await adapter.stop(sessionId, turnId, signal, generation)
+        if (!isCurrent()) return false
         if (applying && applying.cursor <= snapshot.cursor) applying.abort.abort()
         adopt(snapshot, adapter.active(snapshot)?.id !== turnId ? {turnId, outcome: 'stopped'} : undefined)
         return true
       } catch (error) {
-        if (signal.aborted) return
+        if (!isCurrent()) return false
         publish({error})
         try {
           const snapshot = await adapter.read(sessionId, signal)
-          if (signal.aborted) return false
+          if (!isCurrent()) return false
           if (applying && applying.cursor <= snapshot.cursor) applying.abort.abort()
           adopt(snapshot)
           const outcome = state.snapshot && adapter.outcome(state.snapshot, turnId)
@@ -257,11 +277,11 @@ function createLifecycle<S extends Snapshot>(adapter: ChatTurnAdapter<S>) {
             return true
           }
         } catch (failure) {
-          if (!signal.aborted) publish({error: failure})
+          if (isCurrent()) publish({error: failure})
         }
         return false
       } finally {
-        if (!signal.aborted) publish({stopping: false})
+        if (isCurrent()) publish({stopping: false})
       }
     },
   }
@@ -277,5 +297,6 @@ export function useChatTurnLifecycle<S extends Snapshot>(sessionId: string | und
     return controller.close
   }, [controller, sessionId])
   useEffect(() => controller.close, [controller])
-  return {...state, submit: controller.submit, stop: controller.stop, refresh: controller.refresh}
+  return {...state, submit: controller.submit, stop: controller.stop, refresh: controller.refresh,
+    adoptSnapshot: controller.adoptSnapshot, getState: controller.getState}
 }

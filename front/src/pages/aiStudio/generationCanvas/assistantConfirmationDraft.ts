@@ -17,6 +17,18 @@ export type ConfirmationDraft<Choice extends ChoiceWithFeedback = CanvasAssistan
 const emptyDraft = <Choice extends ChoiceWithFeedback>(): ConfirmationDraft<Choice> => ({ choices: {}, reviewed: [] })
 const storageKey = (key: string) => key + ':confirmation-draft'
 
+export function clearRetiredConfirmationDrafts(canvasId: string, activeTurnIds: string[]) {
+  const prefixes = ['jellyfish:assistant-card-review:', 'jellyfish:assistant-conflict-review:'].map(key => key + canvasId + ':')
+  const active = new Set(activeTurnIds.flatMap(id => [storageKey(id), storageKey(id + ':forward'), storageKey(id + ':legacy')]))
+  try {
+    for (let index = localStorage.length - 1; index >= 0; index--) {
+      const key = localStorage.key(index)
+      const prefix = prefixes.find(value => key?.startsWith(value))
+      if (key && prefix && !active.has(key.slice(prefix.length))) localStorage.removeItem(key)
+    }
+  } catch { /* The conversation still switches when local storage is unavailable. */ }
+}
+
 export function readConfirmationDraft<Choice extends ChoiceWithFeedback = CanvasAssistantConfirmationChoice>(key?: string): ConfirmationDraft<Choice> {
   if (!key) return emptyDraft<Choice>()
   try {

@@ -128,8 +128,8 @@ export function canvasAssistantLifecycle(projectId: string): ChatTurnAdapter<Can
       if (snapshot.pending_progress?.request_id === turnId && !snapshot.pending_progress.streaming &&
           snapshot.pending_progress.error_code) return 'interrupted'
     },
-    async stop(canvasId, sourceId, signal) {
-      const {data} = await observeChatRequest(chatClient.canvasStopSnapshot({canvasId, projectId, sourceId}), signal)
+    async stop(canvasId, sourceId, signal, xConversationGeneration) {
+      const {data} = await observeChatRequest(chatClient.canvasStopSnapshot({canvasId, projectId, sourceId, xConversationGeneration}), signal)
       if (!data) throw new Error('Missing canvas stop snapshot')
       return data
     },

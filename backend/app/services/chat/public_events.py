@@ -11,7 +11,9 @@ def public_event(event):
     progress = (source.get('progress') or {}) if canvas else {}
     detail = source if canvas else None
     kind = event.type
-    if kind == 'message.updated':
+    if kind == 'conversation.reset':
+        category, payload = 'conversation', source
+    elif kind == 'message.updated':
         category = 'message'
         delta = 'text_delta' in source
         payload = {'mode': 'append' if delta else 'replace',

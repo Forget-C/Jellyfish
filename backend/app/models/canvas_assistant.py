@@ -19,6 +19,7 @@ class CanvasAssistantSession(Base):
     )
     sequence: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     event_cursor: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default='0')
+    conversation_generation: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default='0')
     pending_token: Mapped[str | None] = mapped_column(String(32), nullable=True)
     pending_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     pending_request: Mapped[dict | None] = mapped_column(JSON, nullable=True)

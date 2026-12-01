@@ -15,7 +15,7 @@ from app.schemas.canvas_assistant_subtasks import CanvasAssistantSubtask
 from app.schemas.canvas_assistant_layout import CanvasAssistantLayout, CanvasAssistantPoint, CardId
 
 
-from app.schemas.interaction import ChatToolCall, InteractionSnapshot
+from app.schemas.interaction import ChatToolCall, ConversationReset, InteractionSnapshot
 
 
 class CanvasAssistantDraftContext(BaseModel):
@@ -345,7 +345,7 @@ class CanvasAssistantQueueItem(BaseModel):
     message: CanvasAssistantQueuedText
 
 
-InteractionCapability = Literal['snapshot', 'send', 'events', 'stop', 'approval', 'question', 'queue', 'steer', 'compact']
+InteractionCapability = Literal['snapshot', 'send', 'events', 'stop', 'approval', 'question', 'queue', 'steer', 'compact', 'reset']
 
 
 class CanvasAssistantHistory(InteractionSnapshot):
@@ -362,4 +362,4 @@ class CanvasAssistantHistory(InteractionSnapshot):
     approval_mode: Literal['manual', 'automatic'] = 'manual'
 
 
-CanvasAssistantEventPayload = CanvasAssistantCardsRead | CanvasAssistantExchange | CanvasAssistantQueueItem | ChatToolCall | CanvasAssistantSkillLoad
+CanvasAssistantEventPayload = CanvasAssistantCardsRead | CanvasAssistantExchange | CanvasAssistantQueueItem | ChatToolCall | CanvasAssistantSkillLoad | ConversationReset

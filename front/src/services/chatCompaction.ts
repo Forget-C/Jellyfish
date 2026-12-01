@@ -13,18 +13,18 @@ const compactionMessages = {
 } as const
 
 /** Keep feedback tied to the session whose compact command produced it. */
-export function useChatCompaction(kind: 'canvas' | 'chat', sessionId: string | undefined, blocked: boolean) {
-  const [compaction, setCompaction] = useState<{ sessionId: string; state: CompactionState }>()
-  const state = compaction?.sessionId === sessionId ? compaction?.state : undefined
+export function useChatCompaction(kind: 'canvas' | 'chat', sessionId: string | undefined, blocked: boolean, conversationGeneration?: number) {
+  const [compaction, setCompaction] = useState<{ sessionId: string; conversationGeneration?: number; state: CompactionState }>()
+  const state = compaction?.sessionId === sessionId && compaction?.conversationGeneration === conversationGeneration ? compaction?.state : undefined
   const running = state === 'running'
   const notice = blocked && !running ? 'busy' : state
   const compact = async () => {
     if (!sessionId || blocked || running) return
-    const attempt = { sessionId, state: 'running' as const }
+    const attempt = { sessionId, conversationGeneration, state: 'running' as const }
     setCompaction(attempt)
-    const finish = (state: CompactionState) => setCompaction(current => current === attempt ? { sessionId, state } : current)
+    const finish = (state: CompactionState) => setCompaction(current => current === attempt ? { ...attempt, state } : current)
     try {
-      const { data } = await bindChatSession(kind, sessionId).compact()
+      const { data } = await bindChatSession(kind, sessionId, conversationGeneration).compact()
       if (typeof data !== 'boolean') throw new Error('Invalid conversation compaction response')
       finish(data ? 'done' : 'empty')
     } catch (error) {

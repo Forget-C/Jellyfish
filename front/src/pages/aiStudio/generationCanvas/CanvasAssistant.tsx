@@ -8,6 +8,7 @@ import { WorkbenchChatCopy, WorkbenchChatReplyFooter, WorkbenchChatStatus, Workb
 import { WorkbenchChatChoice, WorkbenchChatDecision, WorkbenchChatDecisionEntry, type WorkbenchChatDecisionPlacement } from '../../../components/workbench/WorkbenchChatDecision'
 import { useWorkbenchChatToolActivity, useWorkbenchChatToolDisclosure } from '../../../components/workbench/WorkbenchChatToolActivity'
 import { WorkbenchConversation } from '../../../components/workbench/WorkbenchConversation'
+import { WorkbenchConversationReset } from '../../../components/workbench/WorkbenchConversationReset'
 import { WorkbenchButton, WorkbenchIconButton } from '../../../components/workbench/WorkbenchButton'
 import { bindChatSession, chatClient } from '../../../services/chatSession'
 import { useChatCompaction } from '../../../services/chatCompaction'
@@ -22,7 +23,7 @@ import { AssistantConfirmationResult } from './AssistantConfirmationResult'
 import type { ConfirmationFeedbackState, SubmitConfirmationFeedback } from './AssistantConfirmationOptions'
 import type { ConflictBatchSelection, ConflictReviewScope } from './AssistantWriteConflicts'
 import { readConflictSubmission, writeConflictSubmission, type ConflictSubmission } from './assistantConflictSubmission'
-import { writeConfirmationDraft } from './assistantConfirmationDraft'
+import { clearRetiredConfirmationDrafts, writeConfirmationDraft } from './assistantConfirmationDraft'
 import { AssistantLayout } from './AssistantLayout'
 import type { AssistantLayoutOutcome } from './assistantLayoutEditor'
 import { AssistantGeneration } from './AssistantGeneration'
@@ -78,7 +79,7 @@ function assistantSendError(detail: unknown): AssistantSendError {
   }
 }
 
-export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTitles, localDraft, saveForAssistant, draftPromoting, selectedCards, readDraft, approve, recoverApproval, approvalDisabled, applyLayout, openRun, highlight, onHighlight, onLocate, document, assistantUndone }: {
+export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTitles, localDraft, saveForAssistant, draftPromoting, selectedCards, readDraft, approve, recoverApproval: savedRecovery, onConversationReset, approvalDisabled, applyLayout, openRun, highlight, onHighlight, onLocate, document, assistantUndone }: {
   canvasId: string
   assistantUndone: string[]
   document: CanvasDocument
@@ -93,8 +94,9 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
   saveForAssistant: () => Promise<number | undefined>
   draftPromoting?: boolean
   selectedCards: string[]
-  approve: (sourceId: string, groupIds?: string[], automatic?: boolean, approveLayout?: boolean, reviewCard?: string, confirmationText?: string, confirmationChoices?: CanvasAssistantConfirmationChoice[], versionChoices?: CanvasAssistantVersionConfirmationChoice[], confirmationId?: string) => Promise<boolean>
+  approve: (sourceId: string, conversationGeneration: number, groupIds?: string[], automatic?: boolean, approveLayout?: boolean, reviewCard?: string, confirmationText?: string, confirmationChoices?: CanvasAssistantConfirmationChoice[], versionChoices?: CanvasAssistantVersionConfirmationChoice[], confirmationId?: string) => Promise<boolean>
   recoverApproval?: { sourceId: string; submissionId: string; retry: () => Promise<boolean> }
+  onConversationReset: (generation: number, turnIds: string[]) => void
   approvalDisabled: boolean
   applyLayout: (sourceId: string, proposal: CanvasAssistantLayout, claim: () => Promise<void>) => Promise<AssistantLayoutOutcome>
   openRun: (runId: string) => void
@@ -106,6 +108,20 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
   const adapter = useMemo(() => canvasAssistantLifecycle(projectId), [projectId])
   const lifecycle = useChatTurnLifecycle(open && !localDraft ? canvasId : undefined, adapter)
   const {snapshot, refresh} = lifecycle
+  const observedConversation = useRef<{ canvasId: string; generation: number }>()
+  const lastGeneration = observedConversation.current?.canvasId === canvasId ? observedConversation.current.generation : undefined
+  const conversationGeneration = snapshot?.conversation_generation ?? lastGeneration ?? 0
+  const isCurrentConversation = () => {
+    const current = lifecycle.getState().snapshot
+    if (current) return current.session_id === canvasId && (current.conversation_generation ?? 0) === conversationGeneration
+    const observed = observedConversation.current
+    return !observed || observed.canvasId === canvasId && observed.generation === conversationGeneration
+  }
+  const recoverApproval = conversationGeneration === 0 || snapshot?.turns.some(turn => turn.request_id === savedRecovery?.sourceId)
+    ? savedRecovery : undefined
+  const [resetOpen, setResetOpen] = useState(false)
+  const [resetting, setResetting] = useState(false)
+  const [resetError, setResetError] = useState<string>()
   const [turns, setTurns] = useState<CanvasAssistantExchange[]>()
   const [retryLoad, setRetryLoad] = useState(0)
   const historyError = !!lifecycle.error && !snapshot
@@ -164,7 +180,8 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
     }
     pendingRejections.current.set(key, decision)
     const { data } = await chatClient.canvasDecide({
-      canvasId, projectId, sourceId, requestBody: { ...decision, action: 'reject', group_ids: groupIds },
+      canvasId, projectId, sourceId, xConversationGeneration: conversationGeneration,
+      requestBody: { ...decision, action: 'reject', group_ids: groupIds },
     })
     if (data) pendingRejections.current.delete(key)
     return !!data
@@ -185,7 +202,33 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
   const pendingQuestion = snapshot?.pending_question
   const compactionAvailable = !localDraft && snapshot?.capabilities.includes('compact')
   const compactionBlocked = !!(pendingServerRequest || pendingQuestion || snapshot?.queue?.length || sending || lifecycle.busy)
-  const compaction = useChatCompaction('canvas', compactionAvailable ? canvasId : undefined, compactionBlocked)
+  const compaction = useChatCompaction('canvas', compactionAvailable ? canvasId : undefined, compactionBlocked, conversationGeneration)
+  const resetConversation = async () => {
+    setResetting(true)
+    setResetError(undefined)
+    try {
+      const { data } = await bindChatSession('canvas', canvasId, conversationGeneration).reset()
+      if (data?.kind !== 'canvas' || data.session_id !== canvasId || !('turns' in data.history)) {
+        throw new Error('Invalid canvas conversation reset response')
+      }
+      lifecycle.adoptSnapshot(data.history)
+    } catch (error) {
+      if (!isCurrentConversation()) return
+      const code = error instanceof ApiError ? error.body?.data?.code ?? error.body?.message ?? error.body?.detail : undefined
+      if (code === 'CHAT_CONVERSATION_CHANGED') {
+        await refresh()
+        return
+      }
+      const message = code === 'CANVAS_ASSISTANT_REPLY_ACTIVE' ? '请先停止助手回复或等待回复结束，再重置对话。'
+        : code === 'CANVAS_APPROVED_EDIT_PENDING' ? '请等待已批准的画布修改完成，再重置对话。'
+        : code === 'CANVAS_APPROVED_GENERATION_PENDING' || code === 'CANVAS_TASK_BUSY' ? '请等待画布生成任务结束，再重置对话。'
+        : '暂时无法确认对话是否已重置，请重新读取对话。'
+      setResetError(uiText(message))
+      if (!(error instanceof ApiError)) await refresh()
+    } finally {
+      if (isCurrentConversation()) setResetting(false)
+    }
+  }
   const [questionAnswer, setQuestionAnswer] = useState('')
   const [decisionTarget, setDecisionTarget] = useState<HTMLDivElement | null>(null)
   const [closedQuestion, setClosedQuestion] = useState<string>()
@@ -254,6 +297,64 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
     return { rootByVersion, linkedTurns }
   }, [turns])
   const persistedTurns = snapshot?.turns
+  useLayoutEffect(() => {
+    if (!snapshot || snapshot.session_id !== canvasId) return
+    const previous = observedConversation.current
+    observedConversation.current = { canvasId, generation: conversationGeneration }
+    if (previous?.canvasId === canvasId && previous.generation === conversationGeneration) return
+    if (conversationGeneration) {
+      const turnIds = snapshot.turns.map(turn => turn.request_id)
+      clearRetiredConfirmationDrafts(canvasId, turnIds)
+      onConversationReset(conversationGeneration, turnIds)
+    }
+    if (previous?.canvasId !== canvasId) return
+    pending.current = undefined
+    sendingNow.current = false
+    pendingRejections.current.clear()
+    cardReviewScopes.current.clear()
+    previewReviewScopes.current.clear()
+    conflictReviewScopes.current.clear()
+    automaticallySubmitted.current = undefined
+    completedSubmissions.current.clear()
+    submissionInFlight.current = false
+    historyPosition.current = { top: 0, follow: true }
+    setTurns(snapshot.turns)
+    setDraft('')
+    setRepairSource(undefined)
+    setReferenceFiles([])
+    setCardReferences([])
+    setReferenceGroups([])
+    setExternalReferences({})
+    setExternalGroups({})
+    setBrowseReferences(false)
+    setUploadingReference(false)
+    setSending(false)
+    setSendError(undefined)
+    setFailedReplyId(undefined)
+    setStopping(undefined)
+    setStopError(false)
+    setQuestionAnswer('')
+    setClosedQuestion(undefined)
+    setQueuedDecisions([])
+    setConfirmationHint(undefined)
+    setApprovalBatch(undefined)
+    setSubmittingBatch(false)
+    setApprovalBatchError(false)
+    setModelId(snapshot.model_id ?? null)
+    setAutomaticApproval(snapshot.approval_mode === 'automatic')
+    setSavingModel(false)
+    setSavingApproval(false)
+    setModelError(false)
+    setApprovalError(false)
+    setResetOpen(false)
+    setResetting(false)
+    setResetError(undefined)
+  }, [canvasId, conversationGeneration, onConversationReset, snapshot])
+  useEffect(() => {
+    if (!snapshot || !conversationGeneration || !recoveryBatch || snapshot.turns.some(turn => turn.request_id === recoveryBatch.sourceId)) return
+    if (readConflictSubmission(canvasId, projectId)?.sourceId === recoveryBatch.sourceId) writeConflictSubmission(canvasId, projectId)
+    setRecoveryBatch(undefined)
+  }, [canvasId, conversationGeneration, projectId, recoveryBatch, snapshot])
   useEffect(() => {
     if (persistedTurns) setTurns(persistedTurns)
   }, [persistedTurns])
@@ -294,11 +395,11 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
       busy = true
       try {
         const outcome = await layoutEditor.current(sourceId, layout, async () => {
-          await chatClient.canvasLayout({ projectId, canvasId, sourceId, requestBody: { action: 'claim' } })
+          await chatClient.canvasLayout({ projectId, canvasId, sourceId, xConversationGeneration: conversationGeneration, requestBody: { action: 'claim' } })
         })
         if (!active || outcome === 'deferred') return
         const { data } = await chatClient.canvasLayout({
-          projectId, canvasId, sourceId, requestBody: { action: outcome },
+          projectId, canvasId, sourceId, xConversationGeneration: conversationGeneration, requestBody: { action: outcome },
         })
         if (active && data) setTurns(previous => previous?.map(turn =>
           turn.request_id === sourceId ? { ...turn, layout: data } : turn))
@@ -378,16 +479,18 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
     setStopError(false)
     try {
       const stopped = await lifecycle.stop(sourceId)
-      if (stopped === false) setStopError(true)
-    } finally { setStopping(undefined) }
+      if (stopped === false && isCurrentConversation()) setStopError(true)
+    } finally {
+      if (isCurrentConversation()) setStopping(undefined)
+    }
   }
 
   const decideLayout = async (sourceId: string, action: 'approve' | 'reject') => {
     const { data } = await chatClient.canvasLayout({
-      projectId, canvasId, sourceId, requestBody: { action },
+      projectId, canvasId, sourceId, xConversationGeneration: conversationGeneration, requestBody: { action },
     })
     if (!data) throw new Error('missing assistant layout decision')
-    setTurns(previous => previous?.map(entry => entry.request_id === sourceId ? { ...entry, layout: data } : entry))
+    if (isCurrentConversation()) setTurns(previous => previous?.map(entry => entry.request_id === sourceId ? { ...entry, layout: data } : entry))
   }
 
   const cancelRun = async (runId: string) => {
@@ -397,6 +500,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
 
   const close = () => {
     panelOpen.current = false
+    setResetOpen(false)
     setOpen(false)
     requestAnimationFrame(() => trigger.current?.focus())
   }
@@ -412,9 +516,11 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
   const approveProposal = async (sourceId: string, groups?: string[], includeLayout?: boolean,
     reviewCard?: string, confirmationText?: string, confirmationChoices?: CanvasAssistantConfirmationChoice[],
     versionChoices?: CanvasAssistantVersionConfirmationChoice[], confirmationId?: string) => {
-    const accepted = await approve(sourceId, groups, false, includeLayout, reviewCard, confirmationText, confirmationChoices, versionChoices, confirmationId)
+    const accepted = await approve(sourceId, conversationGeneration, groups, false, includeLayout, reviewCard, confirmationText,
+      confirmationChoices, versionChoices, confirmationId)
+    if (!isCurrentConversation()) return false
     const refreshed = await refreshDecision()
-    if (accepted && !refreshed) setConfirmationHint(uiText('已收到审批结果，正在重新读取对话。'))
+    if (accepted && !refreshed && isCurrentConversation()) setConfirmationHint(uiText('已收到审批结果，正在重新读取对话。'))
     return accepted
   }
 
@@ -461,6 +567,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
       }
       if (recoverApproval && !attempt) {
         accepted = await recoverApproval.retry()
+        if (!isCurrentConversation()) return
         if (accepted) {
           completedSubmissions.current.add(recoverApproval.submissionId)
           writeConfirmationDraft('jellyfish:assistant-card-review:' + canvasId + ':' + recoverApproval.sourceId + ':forward',
@@ -471,8 +578,9 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
         }
       } else if (attempt) {
         const { sourceId, requestBody } = attempt
-        const { data } = await chatClient.canvasDecide({ canvasId, projectId, sourceId, requestBody })
+        const { data } = await chatClient.canvasDecide({ canvasId, projectId, sourceId, xConversationGeneration: conversationGeneration, requestBody })
         accepted = !!data && await refresh() && !data.confirmation_in_progress
+        if (!isCurrentConversation()) return
         if (accepted) {
           completedSubmissions.current.add(requestBody.decision_id)
           writeConfirmationDraft('jellyfish:assistant-conflict-review:' + canvasId + ':' + sourceId + ':forward',
@@ -493,6 +601,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
         accepted = 'versionChoices' in approvalBatch
           ? await approveProposal(approvalBatch.sourceId, undefined, undefined, undefined, text, undefined, approvalBatch.versionChoices, approvalBatch.submissionId)
           : await approveProposal(approvalBatch.sourceId, approvalBatch.groupIds, undefined, undefined, text, approvalBatch.choices, undefined, approvalBatch.submissionId)
+        if (!isCurrentConversation()) return
         if (accepted) {
           completedSubmissions.current.add(approvalBatch.submissionId)
           approvalBatch.complete()
@@ -501,6 +610,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
       } else return
       if (!accepted) setApprovalBatchError(true)
     } catch (error) {
+      if (!isCurrentConversation()) return
       if (attempt && error instanceof ApiError && [403, 404, 409, 422].includes(error.status)) {
         completedSubmissions.current.add(attempt.requestBody.decision_id)
         writeConfirmationDraft('jellyfish:assistant-conflict-review:' + canvasId + ':' + attempt.sourceId + ':forward',
@@ -513,10 +623,12 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
         }
         await refresh()
       }
-      setApprovalBatchError(true)
+      if (isCurrentConversation()) setApprovalBatchError(true)
     } finally {
-      submissionInFlight.current = false
-      setSubmittingBatch(false)
+      if (isCurrentConversation()) {
+        submissionInFlight.current = false
+        setSubmittingBatch(false)
+      }
     }
   }
 
@@ -598,14 +710,14 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
         if (requestBody.context) requestBody.context = {...requestBody.context, revision}
         if (modelId) await Canvases.canvasAssistantSetModel({canvasId, projectId, requestBody: {model_id: modelId}})
       }
-      if (!panelOpen.current) return
-      const bound = bindChatSession('canvas', canvasId)
+      if (!panelOpen.current || !isCurrentConversation()) return
+      const bound = bindChatSession('canvas', canvasId, conversationGeneration)
       setSending(false)
       const result = await lifecycle.submit(canvasId, {
         turnId: requestBody.request_id,
         send: () => bound.send({requestBody}),
       })
-      if (!result || !panelOpen.current) return
+      if (!result || !panelOpen.current || !isCurrentConversation()) return
       const turn = result.snapshot.turns.find(item => item.request_id === requestBody.request_id)
       const failure = turn?.error_code ?? result.snapshot.pending_progress?.error_code
       if (result.outcome === 'failed' || result.outcome === 'interrupted') throw new Error(failure ?? undefined)
@@ -613,14 +725,19 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
       if (turn?.automatic_approval && !turn.stopped && !approvalDisabled && turn.proposal) {
         const groupIds = turn.proposal.groups?.map(group => group.id)
         try {
-          if (!await approve(turn.request_id, groupIds, true)) setApprovalError(true)
+          if (!await approve(turn.request_id, conversationGeneration, groupIds, true) && isCurrentConversation()) setApprovalError(true)
           await refresh()
         } catch {
-          setApprovalError(true)
+          if (isCurrentConversation()) setApprovalError(true)
         }
       }
     } catch (error) {
-      if (!panelOpen.current) return
+      if (!panelOpen.current || !isCurrentConversation()) return
+      const detail = error instanceof ApiError ? error.body?.message ?? error.body?.detail : error instanceof Error ? error.message : undefined
+      if (detail === 'CHAT_CONVERSATION_CHANGED') {
+        await refresh()
+        return
+      }
       if (consumeDraft && pending.current === requestBody) {
         setDraft(text)
         setRepairSource(requestBody.repairs ?? undefined)
@@ -630,7 +747,6 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
         setExternalReferences(externalReferences)
         setExternalGroups(externalGroups)
       }
-      const detail = error instanceof ApiError ? error.body?.message ?? error.body?.detail : error instanceof Error ? error.message : undefined
       if ((requestBody.confirmation_feedback || requestBody.confirmation_question) &&
           error instanceof ApiError && [409, 422].includes(error.status)) {
         pending.current = undefined
@@ -648,8 +764,10 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
       if (!localDraft) setFailedReplyId(requestBody.request_id)
       setSendError(assistantSendError(detail))
     } finally {
-      sendingNow.current = false
-      setSending(false)
+      if (isCurrentConversation()) {
+        sendingNow.current = false
+        setSending(false)
+      }
     }
   }
 
@@ -670,7 +788,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
   const answerQuestion = async (answer: string, continuation?: 'continue' | 'defer') => {
     const turnId = pendingServerRequest?.request_id
     if (!turnId || !pendingQuestion || !answer.trim() || sendingNow.current) return
-    const bound = bindChatSession('canvas', canvasId)
+    const bound = bindChatSession('canvas', canvasId, conversationGeneration)
     const questionId = pendingQuestion.id
     sendingNow.current = true
     setSendError(undefined)
@@ -682,7 +800,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
         send: () => bound.answer({turnId, requestBody: {question_id: questionId, answer, continuation}},
           continuation === 'continue' && pendingQuestion.continuation === 'new_turn'),
       })
-      if (!result || !panelOpen.current) return
+      if (!result || !panelOpen.current || !isCurrentConversation()) return
       setQuestionAnswer('')
       if (result.outcome === 'failed' || result.outcome === 'interrupted') {
         const failure = result.snapshot.turns.find(item => item.request_id === turnId)?.error_code
@@ -690,11 +808,11 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
         setSendError(assistantSendError(failure))
       }
     } catch (error) {
-      if (panelOpen.current) {
+      if (panelOpen.current && isCurrentConversation()) {
         setSendError(assistantSendError(error instanceof ApiError ? error.body?.message ?? error.body?.detail : error instanceof Error ? error.message : undefined))
       }
     } finally {
-      sendingNow.current = false
+      if (isCurrentConversation()) sendingNow.current = false
     }
   }
 
@@ -707,14 +825,14 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
     setModelError(false)
     try {
       const { data } = await Canvases.canvasAssistantSetModel({
-        canvasId, projectId, requestBody: { model_id: selected || null },
+        canvasId, projectId, xConversationGeneration: conversationGeneration, requestBody: { model_id: selected || null },
       })
       if (!data) throw new Error('missing assistant model preference')
-      setModelId(data.model_id)
+      if (isCurrentConversation()) setModelId(data.model_id)
     } catch {
-      setModelError(true)
+      if (isCurrentConversation()) setModelError(true)
     } finally {
-      setSavingModel(false)
+      if (isCurrentConversation()) setSavingModel(false)
     }
   }
 
@@ -724,14 +842,14 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
     setApprovalError(false)
     try {
       const { data } = await Canvases.canvasAssistantSetApproval({
-        canvasId, projectId, requestBody: { approval_mode: enabled ? 'automatic' : 'manual' },
+        canvasId, projectId, xConversationGeneration: conversationGeneration, requestBody: { approval_mode: enabled ? 'automatic' : 'manual' },
       })
       if (!data) throw new Error('missing assistant approval preference')
-      setAutomaticApproval(data.approval_mode === 'automatic')
+      if (isCurrentConversation()) setAutomaticApproval(data.approval_mode === 'automatic')
     } catch {
-      setApprovalError(true)
+      if (isCurrentConversation()) setApprovalError(true)
     } finally {
-      setSavingApproval(false)
+      if (isCurrentConversation()) setSavingApproval(false)
     }
   }
 
@@ -828,7 +946,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
       onClick={open ? close : openDrawer} />
     {open && <aside ref={panel} id={panelId} className="canvas-assistant-panel" tabIndex={-1} aria-label={uiText("画布助手")}
       onKeyDown={event => {
-        if (event.key === 'Escape' && !event.nativeEvent.isComposing && !(event.target instanceof HTMLElement && event.target.getAttribute('aria-expanded') === 'true')) {
+        if (!resetOpen && event.key === 'Escape' && !event.nativeEvent.isComposing && !(event.target instanceof HTMLElement && event.target.getAttribute('aria-expanded') === 'true')) {
           event.stopPropagation()
           close()
         }
@@ -842,9 +960,13 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
             loading={compaction.running} onClick={() => { void compaction.compact() }}>
             {uiText('压缩对话')}
           </WorkbenchButton>}
+          {!localDraft && snapshot?.capabilities.includes('reset') && <WorkbenchButton variant="quiet"
+            onClick={() => { setResetError(undefined); setResetOpen(true) }}>{uiText('重置对话')}</WorkbenchButton>}
           <WorkbenchIconButton label={uiText("关闭画布助手")} icon={<CloseOutlined />} variant="quiet" onClick={close} />
         </div>
       </header>
+      <WorkbenchConversationReset open={resetOpen} pending={resetting} error={resetError}
+        onCancel={() => setResetOpen(false)} onConfirm={() => { void resetConversation() }} />
       {compactionAvailable && compaction.notice && <p className="canvas-assistant-compaction-feedback" role="status">
         {uiText(compaction.notice)}
       </p>}
@@ -942,10 +1064,10 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
             openRun={runId => { close(); openRun(runId) }} cancelRun={cancelRun} approvalDisabled={approvalDisabled}
             reapprove={async requestBody => {
               const { data } = await chatClient.canvasGeneration({
-                projectId, canvasId, sourceId: turn.request_id, requestBody,
+                projectId, canvasId, sourceId: turn.request_id, xConversationGeneration: conversationGeneration, requestBody,
               })
               if (!data) throw new Error('missing generation approval receipt')
-              setTurns(current => current?.map(entry => entry.request_id === turn.request_id ? { ...entry, generation: data } : entry))
+              if (isCurrentConversation()) setTurns(current => current?.map(entry => entry.request_id === turn.request_id ? { ...entry, generation: data } : entry))
             }} />}
           {turn.stopped && <small>{uiText("助手已停止")}</small>}
           {!turn.stopped && (
@@ -1149,9 +1271,11 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
             variant="quiet" disabled={!!runningId} onClick={() => { void send(pending.current ?? pendingServerRequest ?? undefined, true) }}>
             {uiText('重新规划提案')}
           </WorkbenchButton>} />}
-        <CanvasAssistantAttachments projectId={projectId} files={referenceFiles} uploading={uploadingReference}
-          onReference={() => setBrowseReferences(value => !value)} setUploading={setUploadingReference} disabled={draftPromoting || draftLocked || !turns}
+        <CanvasAssistantAttachments key={conversationGeneration} projectId={projectId} files={referenceFiles} uploading={uploadingReference}
+          onReference={() => setBrowseReferences(value => !value)} setUploading={value => { if (isCurrentConversation()) setUploadingReference(value) }}
+          disabled={draftPromoting || draftLocked || !turns}
           onChange={files => {
+            if (!isCurrentConversation()) return
             setReferenceFiles(files)
             pending.current = undefined
             setSendError(undefined)

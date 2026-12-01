@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field, RootModel
 from app.schemas.canvas_assistant import (
     CanvasAssistantCardsRead, CanvasAssistantExchange, CanvasAssistantHistory, CanvasAssistantQueueItem, CanvasAssistantSkillLoad,
 )
-from app.schemas.interaction import InteractionEvent, InteractionSnapshot
+from app.schemas.interaction import ConversationReset, InteractionEvent, InteractionSnapshot
 from app.schemas.media_task import MediaTaskReceipt
 from app.schemas.studio.experiment_sessions import ExperimentMessageRead
 from app.schemas.studio.lab_chat import ArtifactAnswer, ArtifactQuestion, LabChatSnapshot, LabRecordedMessage
@@ -99,8 +99,16 @@ class ChatSceneEvent(InteractionEvent[None]):
     detail: CanvasAssistantCardsRead | CanvasAssistantExchange | CanvasAssistantQueueItem | CanvasAssistantSkillLoad | ArtifactQuestion | ArtifactAnswer | LabRecordedMessage | StoryboardQuestion | StoryboardDialogueMessage
 
 
+class ChatConversationEvent(InteractionEvent[ConversationReset]):
+    """Synchronize the replacement of one conversation across its observers."""
+
+    category: Literal['conversation']
+    type: Literal['conversation.reset']
+    detail: None = None
+
+
 class ChatEvent(RootModel[Annotated[
-    ChatMessageEvent | ChatToolEvent | ChatTurnEvent | ChatTaskEvent | ChatSceneEvent,
+    ChatMessageEvent | ChatToolEvent | ChatTurnEvent | ChatTaskEvent | ChatSceneEvent | ChatConversationEvent,
     Field(discriminator='category'),
 ]]):
     """One JSON event per SSE data frame; category determines the typed payload."""

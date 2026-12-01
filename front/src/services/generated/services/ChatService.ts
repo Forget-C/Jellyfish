@@ -117,11 +117,13 @@ export class ChatService {
         sessionId,
         requestBody,
         idempotencyKey,
+        xConversationGeneration,
     }: {
         kind: 'canvas' | 'chat' | 'text' | 'image' | 'video' | 'storyboard',
         sessionId: string,
         requestBody: (CanvasAssistantMessage | LabChatCommand | TextLabRunRequest | GenerationSubmitRequest),
         idempotencyKey?: (string | null),
+        xConversationGeneration?: number,
     }): CancelablePromise<ApiResponse_ChatTurnReceipt_> {
         return __request(OpenAPI, {
             method: 'POST',
@@ -132,6 +134,7 @@ export class ChatService {
             },
             headers: {
                 'Idempotency-Key': idempotencyKey,
+                'X-Conversation-Generation': xConversationGeneration,
             },
             body: requestBody,
             mediaType: 'application/json',
@@ -179,11 +182,13 @@ export class ChatService {
         sessionId,
         turnId,
         requestBody,
+        xConversationGeneration,
     }: {
         kind: 'canvas' | 'chat' | 'text' | 'image' | 'video' | 'storyboard',
         sessionId: string,
         turnId: string,
         requestBody: (CanvasAssistantQuestionAnswer | ArtifactAnswer | StoryboardAnswer),
+        xConversationGeneration?: number,
     }): CancelablePromise<ApiResponse_ChatTurnReceipt_> {
         return __request(OpenAPI, {
             method: 'POST',
@@ -192,6 +197,9 @@ export class ChatService {
                 'kind': kind,
                 'session_id': sessionId,
                 'turn_id': turnId,
+            },
+            headers: {
+                'X-Conversation-Generation': xConversationGeneration,
             },
             body: requestBody,
             mediaType: 'application/json',
@@ -280,9 +288,11 @@ export class ChatService {
     public static chatBoundCompact({
         kind,
         sessionId,
+        xConversationGeneration,
     }: {
         kind: 'canvas' | 'chat' | 'text' | 'image' | 'video' | 'storyboard',
         sessionId: string,
+        xConversationGeneration?: number,
     }): CancelablePromise<ApiResponse_bool_> {
         return __request(OpenAPI, {
             method: 'POST',
@@ -290,6 +300,39 @@ export class ChatService {
             path: {
                 'kind': kind,
                 'session_id': sessionId,
+            },
+            headers: {
+                'X-Conversation-Generation': xConversationGeneration,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Reset Bound Session
+     * Permanently replace the observed conversation at its bound session address.
+     * @returns ApiResponse_ChatSessionSnapshot_ Successful Response
+     * @throws ApiError
+     */
+    public static chatBoundReset({
+        kind,
+        sessionId,
+        xConversationGeneration,
+    }: {
+        kind: 'canvas' | 'chat' | 'text' | 'image' | 'video' | 'storyboard',
+        sessionId: string,
+        xConversationGeneration?: number,
+    }): CancelablePromise<ApiResponse_ChatSessionSnapshot_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chat/sessions/{kind}/{session_id}/reset',
+            path: {
+                'kind': kind,
+                'session_id': sessionId,
+            },
+            headers: {
+                'X-Conversation-Generation': xConversationGeneration,
             },
             errors: {
                 422: `Validation Error`,
@@ -306,10 +349,12 @@ export class ChatService {
         canvasId,
         sourceId,
         projectId = '',
+        xConversationGeneration,
     }: {
         canvasId: string,
         sourceId: string,
         projectId?: string,
+        xConversationGeneration?: number,
     }): CancelablePromise<ApiResponse_CanvasAssistantHistory_> {
         return __request(OpenAPI, {
             method: 'POST',
@@ -317,6 +362,9 @@ export class ChatService {
             path: {
                 'canvas_id': canvasId,
                 'source_id': sourceId,
+            },
+            headers: {
+                'X-Conversation-Generation': xConversationGeneration,
             },
             query: {
                 'project_id': projectId,
@@ -337,11 +385,13 @@ export class ChatService {
         sourceId,
         requestBody,
         projectId = '',
+        xConversationGeneration,
     }: {
         canvasId: string,
         sourceId: string,
         requestBody: CanvasAssistantProposalDecision,
         projectId?: string,
+        xConversationGeneration?: number,
     }): CancelablePromise<ApiResponse_CanvasAssistantProposalResult_> {
         return __request(OpenAPI, {
             method: 'POST',
@@ -349,6 +399,9 @@ export class ChatService {
             path: {
                 'canvas_id': canvasId,
                 'source_id': sourceId,
+            },
+            headers: {
+                'X-Conversation-Generation': xConversationGeneration,
             },
             query: {
                 'project_id': projectId,
@@ -371,11 +424,13 @@ export class ChatService {
         sourceId,
         requestBody,
         projectId = '',
+        xConversationGeneration,
     }: {
         canvasId: string,
         sourceId: string,
         requestBody: CanvasAssistantLayoutDecision,
         projectId?: string,
+        xConversationGeneration?: number,
     }): CancelablePromise<ApiResponse_CanvasAssistantLayout_> {
         return __request(OpenAPI, {
             method: 'POST',
@@ -383,6 +438,9 @@ export class ChatService {
             path: {
                 'canvas_id': canvasId,
                 'source_id': sourceId,
+            },
+            headers: {
+                'X-Conversation-Generation': xConversationGeneration,
             },
             query: {
                 'project_id': projectId,
@@ -405,11 +463,13 @@ export class ChatService {
         sourceId,
         requestBody,
         projectId = '',
+        xConversationGeneration,
     }: {
         canvasId: string,
         sourceId: string,
         requestBody: CanvasAssistantGenerationApproval,
         projectId?: string,
+        xConversationGeneration?: number,
     }): CancelablePromise<ApiResponse_CanvasAssistantGenerationRead_> {
         return __request(OpenAPI, {
             method: 'POST',
@@ -417,6 +477,9 @@ export class ChatService {
             path: {
                 'canvas_id': canvasId,
                 'source_id': sourceId,
+            },
+            headers: {
+                'X-Conversation-Generation': xConversationGeneration,
             },
             query: {
                 'project_id': projectId,

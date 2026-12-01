@@ -12,9 +12,9 @@ async def canvas_snapshot(db, session_id, project_id):
     return await CanvasAssistant(db, project_id).history(session_id)
 
 
-async def stop_canvas_snapshot(db, session_id, project_id, turn_id):
+async def stop_canvas_snapshot(db, session_id, project_id, turn_id, conversation_generation=0):
     """Stop the turn before reporting its authoritative history and event position."""
-    await CanvasAssistant(db, project_id).stop(session_id, turn_id)
+    await CanvasAssistant(db, project_id).stop(session_id, turn_id, conversation_generation=conversation_generation)
     return await canvas_snapshot(db, session_id, project_id)
 
 
@@ -34,4 +34,5 @@ async def session_snapshot(db, owner, session_id, page, page_size):
     history = (await canvas_snapshot(db, session_id, project or '') if kind == 'canvas'
                else await laboratory.snapshot(db, session_id))
     return ChatSessionSnapshot(kind=kind, session_id=session_id, cursor=history.cursor,
-                               capabilities=history.capabilities, history=history)
+                               capabilities=history.capabilities, conversation_generation=history.conversation_generation,
+                               history=history)
