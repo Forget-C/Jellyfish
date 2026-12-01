@@ -1196,8 +1196,12 @@ try {
       const requests = []
       const batchUrl = '**/chat/sessions/canvas/*/proposals/four-conflicts*'
       const loseResponse = !retryConflicts && !!canvas.project_id
+      const failBeforeAdmission = !retryConflicts && !canvas.project_id
       const observeBatch = async route => {
         requests.push(route.request().postDataJSON())
+        if (failBeforeAdmission && requests.length === 1) {
+          return route.fulfill({ status: 500, json: { code: 500, message: 'Internal server error' } })
+        }
         if (loseResponse && requests.length === 1) assert.equal((await route.fetch()).status(), 200)
         if (loseResponse && requests.length === 1) return route.abort('failed')
         return route.continue()
@@ -1256,18 +1260,30 @@ try {
         await card.getByText(/本卡及 .* 张关联卡/).waitFor()
         await button('拒绝').click()
       }
-      if (loseResponse) {
-        await panel.getByRole('button', { name: '重试本轮确认', exact: true }).waitFor()
+      if (loseResponse || failBeforeAdmission) {
+        const retry = panel.getByRole('button', { name: '重试本轮确认', exact: true })
+        const resume = panel.getByRole('button', { name: '继续本轮确认', exact: true })
+        await panel.getByText('未能完成审批，请核对画布状态后重试。', { exact: true }).waitFor()
+        await panel.getByRole('button', { name: '暂不处理', exact: true }).click()
+        await retry.waitFor({ state: 'hidden' })
+        await panel.getByRole('textbox', { name: '给画布助手发消息' }).and(page.locator(':focus')).waitFor()
+        assert.equal((await snapshot()).turns.filter(turn => turn.confirmation_submission).length, loseResponse ? 1 : 0)
         await page.reload()
         await open()
-        await panel.getByRole('button', { name: '重试本轮确认', exact: true }).click()
+        await resume.waitFor()
+        assert.equal(await retry.count(), 0)
+        assert.equal(requests.length, 1)
+        await resume.click()
+        await retry.and(page.locator(':focus')).waitFor()
+        assert.equal(requests.length, 1)
+        await retry.click()
       }
       const submitBubble = panel.getByRole('status', { name: '画布执行结果' }).last()
       await submitBubble.locator(':scope > p').filter({ hasText: /保留画布当前值/ }).waitFor()
       await panel.getByRole('button', { name: '重试本轮确认', exact: true }).waitFor({ state: 'hidden' })
       await page.unroute(batchUrl, observeBatch)
       assert.equal(requests[0].conflict_choices.length, initialConflicts)
-      if (loseResponse) assert.deepEqual(requests, [requests[0], requests[0]])
+      if (loseResponse || failBeforeAdmission) assert.deepEqual(requests, [requests[0], requests[0]])
       else assert.equal(requests.length, 1)
       const firstResult = (await snapshot()).turns.filter(turn => turn.confirmation_submission)
       assert.equal(firstResult.length, 1)

@@ -11,6 +11,7 @@ export type ConflictSubmission = {
   sourceId: string
   requestBody: ConflictBatchBody
   lines?: string[]
+  deferred?: boolean
 }
 
 function key(canvasId: string, projectId: string) {
@@ -25,7 +26,7 @@ export function readConflictSubmission(canvasId: string, projectId: string): Con
       && typeof body.decision_id === 'string' && Number.isSafeInteger(body.expected_revision)
       && typeof body.confirmation_text === 'string' && Array.isArray(body.conflict_choices)) {
       const lines = Array.isArray(value.lines) && value.lines.every((line: unknown) => typeof line === 'string') ? value.lines : undefined
-      return { sourceId: value.sourceId, requestBody: body, lines }
+      return { sourceId: value.sourceId, requestBody: body, lines, deferred: value.deferred === true }
     }
   } catch { /* Confirmation can still proceed without local storage. */ }
 }

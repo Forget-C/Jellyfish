@@ -211,6 +211,7 @@ async def decide_conflict_confirmation(db, project_id, canvas_id, source_id, bod
     except ApprovalError as error:
         raise _http_error(error) from error
     if any(choice.action in ('repreview', 'revise') for choice in choices):
+        await db.flush()
         message = await db.get(CanvasAssistantTurn, (canvas_id, submission_id))
         message.proposal_receipt = {**message.proposal_receipt, '_conflict_preview_root': source_id}
     await db.commit()
@@ -258,6 +259,8 @@ async def decide_conflict_confirmation(db, project_id, canvas_id, source_id, bod
             detail = error.detail if isinstance(error, HTTPException) else str(error)
             reason = detail if isinstance(detail, str) else '暂时无法处理该组写入冲突'
 
+        # The choice may have appended events before reloading the locked session.
+        await db.flush()
         _, session, _ = await _locked_turn(db, project_id, canvas_id, source_id)
         message = await db.get(CanvasAssistantTurn, (canvas_id, submission_id), populate_existing=True)
         receipt = message.proposal_receipt or {}

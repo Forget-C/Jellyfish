@@ -396,6 +396,8 @@ async def test_repreview_remaining_conflicts_and_approve_only_the_reviewed_versi
     initial_turn = (await turns())[0]
     decisions = {item['group_ids'][0]: item['decision_id']
                  for item in initial_turn['approval_audit'] if item['outcome'] == 'conflict'}
+    # Match the API session's flush behavior when registering and reading the new batch.
+    canvas_client.canvas_sessions.configure(autoflush=False)
     if not reuse_versions and not converge:
         explanation = await observe_canvas_turn(canvas_client, path, json={
             'request_id': 'explain-delete', 'text': '删除前后有哪些变化',

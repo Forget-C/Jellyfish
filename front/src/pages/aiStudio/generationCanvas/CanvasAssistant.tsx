@@ -135,9 +135,10 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
   const completedSubmissions = useRef(new Set<string>())
   const submissionInFlight = useRef(false)
   const recoverableSubmission = recoverApproval?.submissionId
+  const recoveryDeferred = recoveryBatch?.deferred === true
   useLayoutEffect(() => {
-    if (open && !submittingBatch && (approvalBatchError || recoveryBatch || recoverableSubmission)) batchSubmit.current?.focus()
-  }, [open, approvalBatchError, recoveryBatch, submittingBatch, recoverableSubmission])
+    if (open && !recoveryDeferred && !submittingBatch && (approvalBatchError || recoveryBatch || recoverableSubmission)) batchSubmit.current?.focus()
+  }, [open, approvalBatchError, recoveryBatch, recoveryDeferred, submittingBatch, recoverableSubmission])
   const [sendError, setSendError] = useState<AssistantSendError>()
   const [failedReplyId, setFailedReplyId] = useState<string>()
   const [preparing, setSending] = useState(false)
@@ -428,8 +429,17 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
     setApprovalBatch(current => current?.submissionId === selection.submissionId ? current : selection)
   }
 
+  const setConflictRecoveryDeferred = (deferred: boolean) => {
+    if (!recoveryBatch || submissionInFlight.current) return
+    const attempt = { ...recoveryBatch, deferred }
+    writeConflictSubmission(canvasId, projectId, attempt)
+    setRecoveryBatch(attempt)
+    setApprovalBatchError(false)
+    if (deferred) composer.current?.querySelector('textarea')?.focus()
+  }
+
   const submitApprovalBatch = async () => {
-    if (!batchPending || submissionInFlight.current || (approvalDisabled && !recoverApproval)) return
+    if (!batchPending || recoveryDeferred || submissionInFlight.current || (approvalDisabled && !recoverApproval)) return
     submissionInFlight.current = true
     setSubmittingBatch(true)
     setApprovalBatchError(false)
@@ -821,6 +831,8 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
       }}>
       <header className="canvas-assistant-header">
         <strong>{uiText(storyboard ? '分镜画布助手' : '自由画布助手')}</strong>
+        {recoveryDeferred && <WorkbenchButton variant="quiet"
+          onClick={() => setConflictRecoveryDeferred(false)}>{uiText('继续本轮确认')}</WorkbenchButton>}
         <WorkbenchIconButton label={uiText("关闭画布助手")} icon={<CloseOutlined />} variant="quiet" onClick={close} />
       </header>
       <div ref={history} className="canvas-assistant-history" role="log" aria-live="polite" onScroll={event => {
@@ -1094,10 +1106,12 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
         }}>{uiText('返回最新进展')}</WorkbenchButton>}
       <div className="wb-chat-decision-slot canvas-assistant-decision-slot" ref={setDecisionTarget} />
       <form className="canvas-assistant-composer" ref={composer} onSubmit={event => { event.preventDefault(); if (canSend) void send() }}>
-        {batchPending && <div className="canvas-assistant-batch-summary" role="group" aria-label={uiText('本轮确认选择')}>
+        {batchPending && !recoveryDeferred && <div className="canvas-assistant-batch-summary" role="group" aria-label={uiText('本轮确认选择')}>
           <span>{uiText(submittingBatch ? '正在提交本轮确认' : approvalBatchError || recoveryBatch || recoverApproval
             ? '本轮选择已保留' : '等待提交本轮确认')}</span>
           {!submittingBatch && (approvalBatchError || recoveryBatch || recoverApproval) && <div className="wb-chat-decision-actions">
+            {recoveryBatch && <WorkbenchButton variant="quiet"
+              onClick={() => setConflictRecoveryDeferred(true)}>{uiText('暂不处理')}</WorkbenchButton>}
             <WorkbenchButton ref={batchSubmit} variant="primary" disabled={approvalDisabled && !recoverApproval}
               onClick={() => void submitApprovalBatch()}>{uiText('重试本轮确认')}</WorkbenchButton>
           </div>}
