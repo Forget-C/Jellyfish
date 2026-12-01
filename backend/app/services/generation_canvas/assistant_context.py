@@ -4,7 +4,7 @@ import json
 import re
 
 from fastapi import HTTPException
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from app.models.generation_canvas import GenerationCanvas
 from app.schemas.canvas_assistant import CanvasAssistantDraftContext, CanvasAssistantReadContext
@@ -96,6 +96,14 @@ def names_card(intent, card, display_title=None) -> bool:
 CANVAS_PAGE_SIZE = 20
 
 
+class CanvasReadReference(BaseModel):
+    """The original page receipt or the latest matching read of a historical card."""
+
+    turn_id: str | None = None
+    tool_call_id: str | None = None
+    card_id: str | None = None
+
+
 def prioritize_context_cards(context: CanvasAssistantReadContext, request: str) -> list[dict]:
     """Read explicitly named targets and their adopted sources before the rest of the canvas."""
     request = request.casefold()
@@ -135,6 +143,65 @@ def context_page(context: CanvasAssistantReadContext, cards: list[dict], *, offs
     return payload
 
 
+def summarize_canvas_page(page: dict, reference: dict, *, preview: bool = True) -> dict:
+    """Keep the page's exact coverage and provide short, non-authoritative card previews."""
+    cards = []
+    for card in page['cards']:
+        item = {key: card[key] for key in ('id', 'type')}
+        if preview:
+            for key in ('title', 'name', 'text'):
+                if isinstance(value := card.get(key), str) and value:
+                    item[f'{key}_preview'] = value[:120]
+        cards.append(item)
+    summary = {key: page[key] for key in ('revision', 'scope', 'target_card_ids', 'available_card_count', 'next_offset')}
+    return {**summary, 'cards': cards, 'summarized': True, 'read_reference': reference,
+            **({'details_unavailable': True} if not preview else {})}
+
+
+def captured_canvas_read(history, reference: CanvasReadReference, *, current_turn: str | None):
+    """Resolve only previously returned cards from this conversation's frozen inputs."""
+    for turn_id, (context, results) in reversed(history.items()):
+        if context is None or (reference.turn_id and turn_id != reference.turn_id):
+            continue
+        if turn_id == current_turn and not (reference.turn_id or reference.tool_call_id):
+            continue
+        for call_id, content in reversed(results.items()):
+            if reference.tool_call_id and call_id != reference.tool_call_id:
+                continue
+            page = _canvas_read_payload(content)
+            if page and (not reference.card_id or any(card['id'] == reference.card_id for card in page['cards'])):
+                frozen = _frozen_canvas_page(context, page)
+                if reference.card_id:
+                    frozen = next(card for card in frozen['cards'] if card['id'] == reference.card_id)
+                return ({'turn_id': turn_id, 'tool_call_id': call_id, 'card_id': reference.card_id}, frozen)
+    return None
+
+
+def _frozen_canvas_page(context, page):
+    if not page.get('summarized'):
+        return page
+    frozen = CanvasAssistantReadContext.model_validate(context)
+    cards = {card['id']: card for card in frozen.cards}
+    returned = [cards[card['id']] for card in page['cards']]
+    original = context_page(frozen, returned, offset=0, limit=len(returned))
+    return {**original, 'available_card_count': page['available_card_count'], 'next_offset': page['next_offset']}
+
+
+def _canvas_read_payload(content):
+    try:
+        payload = json.loads(content)
+    except (TypeError, ValueError):
+        return None
+    return payload if isinstance(payload, dict) and 'cards' in payload else None
+
+
+def canvas_read_page(message):
+    """Recognize a successful scoped page and leave historical fragments out of coverage."""
+    if message.type == 'tool' and message.name == 'read_canvas' and message.status == 'success':
+        return _canvas_read_payload(message.content)
+    return None
+
+
 def read_text_context_coverage(history):
     """Recover the actual text page from the checkpointed user message."""
     message = next(entry for entry in reversed(history) if entry.type == 'human')
@@ -153,9 +220,8 @@ def read_context_coverage(messages):
     """Count actual, distinct cards returned by the read tool for this request."""
     observed = set()
     for message in messages:
-        if message.type == 'tool' and message.name == 'read_canvas' and message.status == 'success':
-            payload = json.loads(message.content)
-            observed.update(card['id'] for card in payload['cards'])
+        if page := canvas_read_page(message):
+            observed.update(card['id'] for card in page['cards'])
     return observed
 
 
