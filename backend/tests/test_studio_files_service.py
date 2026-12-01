@@ -5,6 +5,7 @@ from fastapi import UploadFile
 from io import BytesIO
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from app.core.contracts.file_service import FileListQuery, FileUsageUpdate
 from app.core.db import Base
 from app.core.storage import StoredFileInfo
 from app.models.studio import (
@@ -17,8 +18,6 @@ from app.models.studio import (
     ProjectVisualStyle,
 )
 from app.services.studio import files as files_service
-from app.services.studio.files import get_file_detail, list_files_paginated, update_file_meta
-from app.schemas.studio.files import FileUpdate
 
 
 async def _build_session() -> tuple[AsyncSession, object]:
@@ -54,18 +53,10 @@ async def test_list_files_paginated_filters_by_keyword() -> None:
         )
         await db.commit()
 
-        resp = await list_files_paginated(
-            db,
-            q="角色",
-            order="name",
-            is_desc=False,
-            page=1,
-            page_size=10,
-        )
+        items, total = await files_service.build_file_service(db).list_files(FileListQuery(q="角色", order="name"))
 
-        assert resp.data is not None
-        assert resp.data.pagination.total == 1
-        assert [item.id for item in resp.data.items] == ["f1"]
+        assert total == 1
+        assert [item.id for item in items] == ["f1"]
     await engine.dispose()
 
 
@@ -86,26 +77,18 @@ async def test_get_file_detail_includes_usages() -> None:
         )
         await db.commit()
 
-        await update_file_meta(
-            db,
-            file_id="f1",
-            body=FileUpdate(
-                usage={
-                    "project_id": "p1",
-                    "chapter_id": "c1",
-                    "usage_kind": FileUsageKind.upload,
-                    "source_ref": "manual",
-                }
-            ),
+        service = files_service.build_file_service(db)
+        await service.update_file(
+            "f1", {}, usage=FileUsageUpdate("p1", "c1", FileUsageKind.upload, "manual"),
         )
 
-        detail = await get_file_detail(db, file_id="f1")
+        view, usages = await service.get_file("f1")
 
-        assert detail.id == "f1"
-        assert len(detail.usages) == 1
-        assert detail.usages[0].project_id == "p1"
-        assert detail.usages[0].chapter_id == "c1"
-        assert detail.usages[0].usage_kind == FileUsageKind.upload
+        assert view.id == "f1"
+        assert len(usages) == 1
+        assert usages[0].project_id == "p1"
+        assert usages[0].chapter_id == "c1"
+        assert usages[0].usage_kind == FileUsageKind.upload
     await engine.dispose()
 
 
@@ -126,41 +109,19 @@ async def test_update_file_meta_updates_fields_and_upserts_usage() -> None:
         )
         await db.commit()
 
-        updated = await update_file_meta(
-            db,
-            file_id="f1",
-            body=FileUpdate(
-                name="新名称",
-                tags=["hero", "poster"],
-                usage={
-                    "project_id": "p1",
-                    "chapter_id": "c1",
-                    "usage_kind": FileUsageKind.asset_image,
-                    "source_ref": "slot-1",
-                },
-            ),
-        )
-        updated_again = await update_file_meta(
-            db,
-            file_id="f1",
-            body=FileUpdate(
-                usage={
-                    "project_id": "p1",
-                    "chapter_id": "c1",
-                    "usage_kind": FileUsageKind.asset_image,
-                    "source_ref": "slot-1",
-                }
-            ),
-        )
-        detail = await get_file_detail(db, file_id="f1")
+        service = files_service.build_file_service(db)
+        usage = FileUsageUpdate("p1", "c1", FileUsageKind.asset_image, "slot-1")
+        updated = await service.update_file("f1", {"name": "新名称", "tags": ["hero", "poster"]}, usage=usage)
+        updated_again = await service.update_file("f1", {}, usage=usage)
+        _, usages = await service.get_file("f1")
 
         assert updated.name == "新名称"
-        assert updated.thumbnail_key == "old"
+        assert updated.thumbnail.endswith("/old")
         assert updated.tags == ["hero", "poster"]
         assert updated_again.id == "f1"
-        assert len(detail.usages) == 1
-        assert detail.usages[0].usage_kind == FileUsageKind.asset_image
-        assert detail.usages[0].source_ref == "slot-1"
+        assert len(usages) == 1
+        assert usages[0].usage_kind == FileUsageKind.asset_image
+        assert usages[0].source_ref == "slot-1"
     await engine.dispose()
 
 

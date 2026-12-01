@@ -2,25 +2,23 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict
+from typing import cast
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.contracts.file_service import FileConflict, FileDeleted, FileNotFound, FileUpload, FileUploadError, InvalidFileRange
+from app.core.contracts.file_service import (
+    FileConflict, FileDeleted, FileListQuery, FileNotFound, FilePatch, FileUpload, FileUploadError,
+    FileUsageUpdate, InvalidFileRange,
+)
 from app.dependencies import get_db
 from app.models.types import FileType
 from app.schemas.common import ApiResponse, PaginatedData, created_response, empty_response, paginated_response, success_response
-from app.schemas.studio import FileDetailRead, FileRead, FileUpdate
-from app.services.studio.file_usages import list_files_by_scope_paginated
-from app.services.studio.files import (
-    build_file_service,
-    get_file_detail as get_file_detail_service,
-    get_storage_info,
-    list_files_paginated,
-    update_file_meta as update_file_meta_service,
-)
+from app.schemas.studio import FileDetailRead, FileRead, FileUpdate, FileUsageRead
+from app.services.studio.files import build_file_service
 router = APIRouter()
 
 
@@ -48,33 +46,12 @@ async def list_files_api(
                 detail="project_id is required when chapter_title or shot_title is set",
             )
 
-    if project_id is not None:
-        items, total = await list_files_by_scope_paginated(
-            db,
-            project_id=project_id,
-            chapter_title=chapter_title,
-
-            q=q,
-            order=order,
-            is_desc=is_desc,
-            page=page,
-            page_size=page_size,
-            file_type=file_type,
-        )
-        return paginated_response(
-            [FileRead.model_validate(x) for x in items],
-            page=page,
-            page_size=page_size,
-            total=total,
-        )
-    return await list_files_paginated(
-        db,
-        q=q,
-        order=order,
-        is_desc=is_desc,
-        page=page,
-        page_size=page_size,
-        file_type=file_type,
+    items, total = await build_file_service(db).list_files(FileListQuery(
+        q=q, order=order, is_desc=is_desc, page=page, page_size=page_size,
+        project_id=project_id, file_type=file_type, chapter_title=chapter_title,
+    ))
+    return paginated_response(
+        [FileRead.model_validate(item) for item in items], page=page, page_size=page_size, total=total,
     )
 
 
@@ -95,7 +72,7 @@ async def upload_file_api(
     source_ref: str | None = Form(None),
 ) -> ApiResponse[FileRead]:
     try:
-        record = await build_file_service(db).upload_file(FileUpload(
+        view = await build_file_service(db).upload_file(FileUpload(
             filename=file.filename, data=file.file, content_type=file.content_type, size=file.size,
             name=name, project_id=project_id, chapter_id=chapter_id,
             usage_kind=usage_kind, source_ref=source_ref,
@@ -104,7 +81,7 @@ async def upload_file_api(
         raise HTTPException(status_code=400, detail=str(error)) from error
     except FileNotFound as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
-    return created_response(FileRead.model_validate(record))
+    return created_response(FileRead.model_validate(view))
 
 
 @router.get(
@@ -153,7 +130,13 @@ async def get_file_storage_info_api(
     file_id: str,
     db: AsyncSession = Depends(get_db),
 ) -> ApiResponse[dict]:
-    return success_response(await get_storage_info(db, file_id=file_id))
+    try:
+        info = await build_file_service(db).get_storage_info(file_id)
+    except FileNotFound as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except FileDeleted as error:
+        raise HTTPException(status_code=410, detail=str(error)) from error
+    return success_response(asdict(info))
 
 
 @router.get(
@@ -165,7 +148,13 @@ async def get_file_detail(
     file_id: str,
     db: AsyncSession = Depends(get_db),
 ) -> ApiResponse[FileDetailRead]:
-    return success_response(await get_file_detail_service(db, file_id=file_id))
+    try:
+        view, usages = await build_file_service(db).get_file(file_id)
+    except FileNotFound as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    return success_response(FileDetailRead(
+        **asdict(view), usages=[FileUsageRead.model_validate(usage) for usage in usages],
+    ))
 
 
 @router.patch(
@@ -178,8 +167,15 @@ async def update_file_meta(
     body: FileUpdate,
     db: AsyncSession = Depends(get_db),
 ) -> ApiResponse[FileRead]:
-    obj = await update_file_meta_service(db, file_id=file_id, body=body)
-    return success_response(FileRead.model_validate(obj))
+    changes = cast(FilePatch, body.model_dump(exclude_unset=True, exclude={"usage"}))
+    usage = FileUsageUpdate(**body.usage.model_dump()) if body.usage is not None else None
+    try:
+        view = await build_file_service(db).update_file(file_id, changes, usage=usage)
+    except FileNotFound as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except FileDeleted as error:
+        raise HTTPException(status_code=410, detail=str(error)) from error
+    return success_response(FileRead.model_validate(view))
 
 
 @router.delete(
