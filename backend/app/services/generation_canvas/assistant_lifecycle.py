@@ -6,11 +6,19 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.approval import ApprovalDecision, ApprovalSubject
-from app.models.canvas_assistant import CanvasAssistantGeneration, CanvasAssistantPreview, CanvasAssistantSession
+from app.models.canvas_assistant import CanvasAssistantGeneration, CanvasAssistantPreview, CanvasAssistantSession, CanvasAssistantTurn
 from app.models.canvas_edit_approval import CanvasEditApprovalExecution, CanvasEditApprovalSnapshot
 from app.models.canvas_generation_approval import CanvasGenerationApproval
+from app.services.chat.conversation import require_conversation_generation
 from app.services.generation_canvas.assistant_checkpoint import assistant_lease_now
 from app.services.generation_canvas.errors import diagnostic
+
+
+async def require_canvas_conversation(db: AsyncSession, canvas_id: str, generation: int) -> None:
+    """Validate an assistant command after its service has locked the owning canvas."""
+    current = await db.scalar(select(CanvasAssistantSession.conversation_generation).where(
+        CanvasAssistantSession.canvas_id == canvas_id))
+    require_conversation_generation(current or 0, generation)
 
 
 async def require_assistant_idle(db: AsyncSession, canvas_id: str, *, action: str = 'delete') -> None:
@@ -40,6 +48,12 @@ async def require_assistant_idle(db: AsyncSession, canvas_id: str, *, action: st
                CanvasGenerationApproval.next_scan_at.is_not(None), ApprovalDecision.action == 'approve').limit(1))
     if await db.scalar(queued_variants) or await db.scalar(approved_generation):
         raise diagnostic('CANVAS_APPROVED_GENERATION_PENDING', '画布仍有已批准的生成版本待处理，请等待处理结束',
+                         {'canvas_id': canvas_id}, status=409, blocks=[action])
+    approved_layout = await db.scalar(select(CanvasAssistantTurn.request_id).where(
+        CanvasAssistantTurn.canvas_id == canvas_id,
+        CanvasAssistantTurn.layout['state'].as_string().in_(('waiting', 'executing'))).limit(1))
+    if approved_layout:
+        raise diagnostic('CANVAS_APPROVED_EDIT_PENDING', '画布仍有已批准的布局待执行，请等待处理结束',
                          {'canvas_id': canvas_id}, status=409, blocks=[action])
 
 

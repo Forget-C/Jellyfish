@@ -1,13 +1,16 @@
 """Manual compaction through the shared interaction session interface."""
 import asyncio
+from io import BytesIO
 import json
 
 import httpx
+from PIL import Image
 import pytest
 
 from app.models.llm import Model, ModelSettings, Provider
 from tests.canvas_urls import append_canvas_path, canvas_url, seed_scene_canvas
 from tests.chat_events import canvas_chat_url, observe_canvas_turn, read_canvas_chat_snapshot
+from tests.test_canvas_assistant_media_api import recorded_media_storage  # pylint: disable=unused-import
 from tests.test_generation_canvas_api import canvas_client, canvas_file_store  # pylint: disable=unused-import
 
 
@@ -85,6 +88,62 @@ async def test_compaction_preserves_visible_history_and_the_three_latest_complet
     calls = len(requests)
     assert (await canvas_client.post(canvas_chat_url(assistant_url) + '/compact')).json()['data'] is False
     assert len(requests) == calls
+
+
+@pytest.mark.asyncio
+async def test_canvas_summary_includes_attachment_and_frozen_cross_canvas_evidence(recorded_media_storage, monkeypatch):
+    client = recorded_media_storage
+    real_send = httpx.AsyncClient.send
+    model_requests = []
+
+    async def respond(client, request, **kwargs):
+        if request.url.host != 'example.test':
+            return await real_send(client, request, **kwargs)
+        body = json.loads(request.content)
+        model_requests.append(body)
+        return httpx.Response(200, request=request, json={
+            'id': 'answer', 'object': 'chat.completion', 'created': 1, 'model': body['model'],
+            'choices': [{'index': 0, 'finish_reason': 'stop', 'message': {'role': 'assistant', 'content': '创作建议'}}],
+        })
+
+    monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
+    async with client.canvas_sessions.begin() as db:
+        (await db.get(Provider, 'canvas-provider')).api_key = 'local-test-key'
+        (await db.get(Model, 'canvas-text')).capability_profile = {'image_inputs': {'declaration': 'supported'}}
+        db.add(ModelSettings(id=1, default_text_model_id='canvas-text'))
+    with BytesIO() as buffer:
+        Image.new('RGB', (12, 12), 'red').save(buffer, 'PNG')
+        upload = await client.post('/files/upload', files={'file': ('调色参考.png', buffer.getvalue(), 'image/png')})
+    assert upload.status_code == 201, upload.text
+    uploaded_file = upload.json()['data']
+    file_id = uploaded_file['id']
+    canvas = (await client.post('/canvases', json={'name': '当前画布'})).json()['data']
+    source = (await client.post('/canvases', json={'name': '依据画布'})).json()['data']
+    source_url = f"/canvases/{source['id']}"
+    document = {**source['document'], 'cards': [{'id': 'previous-shot', 'type': 'content.text', 'text': '不复制完整卡片正文'}],
+                'display_titles': {'card:previous-shot': '旧版镜头名'}}
+    saved = await client.put(source_url, json={'request_id': 'set-source', 'expected_revision': source['revision'], 'document': document})
+    assert saved.is_success, saved.text
+    original_revision = saved.json()['data']['revision']
+    assistant = f"/canvases/{canvas['id']}/assistant"
+    initial = await observe_canvas_turn(client, assistant, json={'request_id': 'first', 'text': '对照这两份参考',
+        'attachment_file_ids': [file_id], 'canvas_references': [{'canvas_id': source['id'], 'card_ids': ['previous-shot']}]})
+    assert initial.receipt.status_code == 202 and initial.detail['reply'] == '创作建议'
+    assert any(block['type'] == 'image_url' for block in model_requests[-1]['messages'][-1]['content'])
+    document['display_titles']['card:previous-shot'] = '后来改的标题'
+    assert (await client.put(source_url, json={'request_id': 'edit-source', 'expected_revision': original_revision,
+                                             'document': document})).is_success
+    for index in range(3):
+        sent = await observe_canvas_turn(client, assistant, json={'request_id': f'later-{index}', 'text': '后续讨论'})
+        assert sent.detail['reply'] == '创作建议'
+    assert (await client.post(canvas_chat_url(assistant) + '/compact')).json()['data'] is True
+    material = model_requests[-1]['messages'][-1]['content']
+    [turn] = json.loads(material)['turns']
+    assert turn['attachments'] == [{'file_id': file_id, 'name': uploaded_file['name'], 'file_type': 'image', 'observation': 'image'}]
+    assert turn['canvas_references'] == [{'canvas_id': source['id'], 'revision': original_revision, 'name': '依据画布',
+                                          'cards': [{'card_id': 'previous-shot', 'name': '旧版镜头名'}]}]
+    assert 'image_url' not in material and 'base64' not in material
+    assert '后来改的标题' not in material and '不复制完整卡片正文' not in material
 
 
 @pytest.mark.asyncio

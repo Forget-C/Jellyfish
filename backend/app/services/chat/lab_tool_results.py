@@ -131,15 +131,28 @@ def _result_fragment(raw, offset, max_input_tokens):
             else _json({'status': 'unavailable', 'reason': '当前模型输入空间无法容纳结果。'}))
 
 
-async def _references(db, media, turn_id, file_id, max_input_tokens):
-    query = select(ExperimentMessage.payload).where(
+async def _reference_payloads(db, media, turn_id, file_id):
+    sequence = ExperimentMessage.sequence
+    page_size = 16
+    query = select(sequence, ExperimentMessage.payload).where(
         ExperimentMessage.session_id == media.session_id, ExperimentMessage.role == 'user',
-    )
+    ).order_by(sequence.desc()).limit(page_size)
     if turn_id is not None:
         query = query.where(ExperimentMessage.payload['turn_id'].as_string() == turn_id)
-    payloads = await db.scalars(query.order_by(ExperimentMessage.sequence.desc()).limit(16))
+    page = query
+    while True:
+        rows = (await db.execute(page)).all()
+        for _, payload in rows:
+            yield payload
+        if file_id is None or len(rows) < page_size:
+            return
+        # An explicit file can belong to an older turn. Advance without loading all history at once.
+        page = query.where(sequence < rows[-1][0])
+
+
+async def _references(db, media, turn_id, file_id, max_input_tokens):
     references = []
-    for payload in payloads:
+    async for payload in _reference_payloads(db, media, turn_id, file_id):
         for call_id, record in reversed(list(payload.get(LAB_TOOL_RESULTS_KEY, {}).items())):
             if record['tool'] == 'read_tool_result' or (file_id is not None and record.get('file_id') != file_id):
                 continue

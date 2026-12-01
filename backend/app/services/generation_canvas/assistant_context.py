@@ -241,6 +241,7 @@ async def resolve_external_canvas_cards(store, canvas_id, references):
     """Freeze explicitly pasted card bodies through the ordinary canvas read boundary."""
     snapshots = []
     evidence = []
+    saved_references = []
     for reference in references:
         if reference.canvas_id == canvas_id:
             raise HTTPException(422, 'Select local cards through the current canvas draft')
@@ -257,8 +258,11 @@ async def resolve_external_canvas_cards(store, canvas_id, references):
         if groups:
             snapshot['groups'] = groups
         snapshots.append(snapshot)
-        evidence.extend(card_read_details(source.id, snapshot['cards'], document.get('display_titles') or {}))
+        observed = card_read_details(source.id, snapshot['cards'], document.get('display_titles') or {})
+        evidence.extend(observed)
+        saved_references.append({'canvas_id': source.id, 'revision': source.revision, 'name': snapshot['name'][:120],
+                                 'cards': [{'card_id': card['card_id'], 'name': card['name'][:120]} for card in observed]})
     payload = json.dumps(snapshots, ensure_ascii=False)
     if len(payload) > 24000:
         raise HTTPException(422, 'Referenced canvas cards exceed the assistant reading limit')
-    return (payload if snapshots else None), evidence
+    return (payload if snapshots else None), evidence, saved_references

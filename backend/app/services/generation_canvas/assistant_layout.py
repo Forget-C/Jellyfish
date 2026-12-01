@@ -15,6 +15,7 @@ from app.schemas.canvas_assistant import CanvasAssistantExchange
 from app.services.approval import ApprovalAccess, ApprovalError, ApprovalScope, ApprovalService, ApprovalSubmission
 from app.services.generation_canvas.approval_upgrade import expired_approval, require_unexpired_approval
 from app.services.generation_canvas.assistant_events import publish_events
+from app.services.generation_canvas.assistant_lifecycle import require_canvas_conversation
 from app.schemas.generation_canvas import CanvasDocument
 from app.services.generation_canvas.store import CanvasStore
 
@@ -78,9 +79,12 @@ class CanvasAssistantLayoutDraft:
         return preview_canvas_layout
 
 
-async def decide_assistant_layout(db, project_id, canvas_id, source_id, action) -> CanvasAssistantLayout:
+async def decide_assistant_layout(db, project_id, canvas_id, source_id, action, *,
+                                  conversation_generation: int | None = None) -> CanvasAssistantLayout:
     """Persist approval separately from a browser's idempotent layout acknowledgement."""
     canvas = await CanvasStore(db, project_id).get(canvas_id, lock=True)
+    if conversation_generation is not None:
+        await require_canvas_conversation(db, canvas_id, conversation_generation)
     turn = await db.get(CanvasAssistantTurn, (canvas_id, source_id), with_for_update=True, populate_existing=True)
     if turn is None or turn.layout is None:
         raise HTTPException(404, 'Canvas assistant layout proposal not found')

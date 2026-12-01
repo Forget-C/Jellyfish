@@ -9,7 +9,7 @@ from botocore.exceptions import ClientError
 
 from app.models.llm import Model, ModelSettings, Provider
 from app.task_worker import TaskWorker
-from tests.chat_events import wait_for_chat_event
+from tests.chat_events import read_chat_events, wait_for_chat_event
 from tests.test_generation_canvas_api import canvas_client, canvas_file_store  # pylint: disable=unused-import
 
 
@@ -108,6 +108,46 @@ async def test_compacts_only_older_turns_and_preserves_original_chat(lab, monkey
     calls = len(requests)
     assert (await client.post(url + '/compact')).json()['data'] is False
     assert len(requests) == calls
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
+async def test_legacy_history_clear_retires_model_context_and_keeps_the_selected_model(lab, monkeypatch):
+    requests = []
+    real_send = httpx.AsyncClient.send
+
+    async def respond(client, request, **kwargs):
+        if request.url.host != 'example.test':
+            return await real_send(client, request, **kwargs)
+        body = json.loads(request.content)
+        requests.append(body)
+        content = '旧摘要必须清除' if is_compaction(body) else f"答复 {body['messages'][-1]['content']}"
+        return reply(request, body, content)
+
+    monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
+    client, url = lab
+    for index in range(4):
+        await send(lab, index, f'旧对话 {index}')
+    assert (await client.post(url + '/compact')).json()['data'] is True
+    before = (await client.get(url + '/snapshot')).json()['data']
+    clear = await client.delete(f"/api/v1/studio/experiment-sessions/{before['session_id']}/messages")
+    assert clear.is_success and clear.json()['data'] is None
+    after = (await client.get(url + '/snapshot')).json()['data']
+    assert after['history']['messages'] == []
+    generation = after['conversation_generation']
+    accepted = await client.post(url + '/turns', headers={'X-Conversation-Generation': str(generation)},
+                                 json={'request_id': 'after-clear', 'text': '清空后的第一条'})
+    assert accepted.status_code == 202, accepted.text
+    terminal = await wait_for_chat_event(client, url, 'after-clear', 'turn.completed', 'turn.failed')
+    assert terminal['type'] == 'turn.completed'
+    assert requests[-1]['model'] == 'selected-lab-text'
+    assert [item['content'] for item in requests[-1]['messages'] if item['role'] != 'system'] == ['清空后的第一条']
+    assert generation == before['conversation_generation'] + 1
+    assert after['cursor'] > before['cursor']
+    reset = (await read_chat_events(client, url, after=before['cursor']))[0]
+    assert reset['type'] == 'conversation.reset' and reset['cursor'] == after['cursor']
+    stale = await client.post(url + '/turns', json={'request_id': 'turn-0', 'text': '旧对话 0'})
+    assert stale.status_code == 409
 
 
 @pytest.mark.asyncio
