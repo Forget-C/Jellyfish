@@ -45,7 +45,7 @@ from app.services.generation_canvas.assistant_checkpoint import (
     CanvasCheckpointer, CheckpointMediaUnavailable, assistant_lease_heartbeat, assistant_lease_now,
 )
 from app.services.generation_canvas.assistant_context import (
-    CANVAS_PAGE_SIZE, CanvasReadReference, canvas_read_page, captured_canvas_read, card_read_details, context_page,
+    CANVAS_PAGE_SIZE, CanvasReadReference, canvas_read_page, captured_canvas_read, card_read_details, compact_reference_groups, context_page,
     prioritize_context_cards, read_context_coverage, read_text_context_coverage, resolve_assistant_context,
     resolve_external_canvas_cards, summarize_canvas_page,
 )
@@ -1877,8 +1877,14 @@ def compaction_turn(turn: CanvasAssistantTurn) -> dict:
     attachment_fields = ('file_id', 'name', 'file_type', 'observation', 'at_ms', 'start_ms', 'end_ms', 'audio_start_ms', 'audio_end_ms')
     attachments = [{key: value[:120] if key == 'name' else value for key, value in item.items()
                     if key in attachment_fields and value is not None} for item in turn.attachments or ()]
-    references = (turn.proposal_receipt or {}).get('_reference_evidence') or [
-        {'canvas_id': reference['canvas_id'], 'card_ids': reference['card_ids']} for reference in turn.canvas_references or ()]
+    captured = (turn.proposal_receipt or {}).get('_reference_evidence') or ()
+    references = []
+    for index, stored in enumerate(turn.canvas_references or ()):
+        reference = (captured[index] if index < len(captured)
+                     else {'canvas_id': stored['canvas_id'], 'card_ids': stored['card_ids']})
+        if 'groups' not in reference and (groups := stored.get('groups')):
+            reference = {**reference, 'groups': compact_reference_groups(groups)}
+        references.append(reference)
     facts = {'question_answers': turn.question_answers, 'instructions': turn.instructions,
              'attachments': attachments, 'canvas_references': references,
              'tool_reads': reads, 'edit_outcomes': historical_edit_outcomes(turn)}

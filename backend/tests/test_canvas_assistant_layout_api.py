@@ -15,7 +15,8 @@ from tests.test_generation_canvas_api import canvas_client, canvas_file_store  #
 @pytest.mark.usefixtures('assistant_edit_model')
 @pytest.mark.parametrize('canvas_client', ['sqlite'], indirect=True)
 @pytest.mark.parametrize('delete_project', [False, True])
-async def test_layout_approval_survives_reload_and_records_one_editor_receipt(canvas_client, monkeypatch, delete_project):
+@pytest.mark.parametrize('stop_outcome', [None, 'applied', 'stale'])
+async def test_layout_approval_survives_reload_and_records_one_editor_receipt(canvas_client, monkeypatch, delete_project, stop_outcome):
     if delete_project:
         canvas = (await seed_scene_canvas(canvas_client, '/canvases/p', json={'name': '布局'})).json()['data']
         target = canvas_url(f"/canvases/p/{canvas['id']}")
@@ -95,17 +96,36 @@ async def test_layout_approval_survives_reload_and_records_one_editor_receipt(ca
     assert claimed.json()['data']['state'] == 'executing'
     await assert_layout_blocks_deletion()
     assert (await canvas_client.post(decision, json={'action': 'claim'})).json() == claimed.json()
-    draft['groups'] = [{key: proposal['group'][key] for key in ('id', 'name', 'card_ids')}]
-    save_group = await canvas_client.put(target, json={
-        'request_id': 'editor', 'expected_revision': revision, 'document': draft,
-    })
-    assert save_group.status_code == 200, save_group.text
-    applied = await canvas_client.post(decision, json={'action': 'applied'})
-    assert applied.json()['data']['state'] == 'applied'
-    replay = await canvas_client.post(decision, json={'action': 'applied'})
-    assert replay.json() == applied.json()
-    assert (await canvas_client.post(decision, json={'action': 'stale'})).status_code == 409
+    action = stop_outcome or 'applied'
+    if stop_outcome:
+        stopped = await canvas_client.post(canvas_chat_action_url(assistant, '/turns/layout/stop/snapshot'))
+        assert stopped.is_success, stopped.text
+        [turn, _] = stopped.json()['data']['turns']
+        assert turn['stopped'] and turn['layout']['state'] == 'executing'
+        await assert_layout_blocks_deletion()
+        assert (await canvas_client.post(decision, json={'action': 'approve'})).status_code == 409
+        assert (await canvas_client.post(decision, json={'action': 'claim'})).json() == claimed.json()
+        wrong_conversation = await canvas_client.post(decision, json={'action': action}, headers={'X-Conversation-Generation': '1'})
+        assert wrong_conversation.status_code == 409 and wrong_conversation.json()['detail'] == 'CHAT_CONVERSATION_CHANGED'
+    end_revision = revision
+    if action == 'applied':
+        assert (await canvas_client.post(decision, json={'action': 'applied'})).status_code == 409
+        draft['groups'] = [{key: proposal['group'][key] for key in ('id', 'name', 'card_ids')}]
+        save_group = await canvas_client.put(target, json={
+            'request_id': 'editor', 'expected_revision': revision, 'document': draft,
+        })
+        assert save_group.status_code == 200, save_group.text
+        end_revision = save_group.json()['data']['revision']
+    acknowledged = await canvas_client.post(decision, json={'action': action})
+    assert acknowledged.is_success, acknowledged.text
+    assert acknowledged.json()['data']['state'] == action
+    assert (await canvas_client.post(decision, json={'action': action})).json() == acknowledged.json()
+    other = 'stale' if action == 'applied' else 'applied'
+    assert (await canvas_client.post(decision, json={'action': other})).status_code == 409
+    if stop_outcome:
+        assert (await delete_target(end_revision)).is_success
+        return
     assert (await canvas_client.post(session + '/reset')).is_success
     retired = await canvas_client.post(decision, json={'action': 'applied'})
     assert retired.status_code == 409 and retired.json()['detail'] == 'CHAT_CONVERSATION_CHANGED'
-    assert (await delete_target(save_group.json()['data']['revision'])).is_success
+    assert (await delete_target(end_revision)).is_success

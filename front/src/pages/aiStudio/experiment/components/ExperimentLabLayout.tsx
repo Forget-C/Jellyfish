@@ -17,13 +17,14 @@ type ExperimentLabLayoutProps = {
   resetConversation?: () => void
   sidebar: (close: () => void) => ReactNode
   sidebarTrigger: RefObject<HTMLButtonElement>
+  actionsTrigger: RefObject<HTMLButtonElement>
   history: ReactNode
   composer: ReactNode
   overlays?: ReactNode
 }
 
 /** 实验室类型与会话共用同一侧栏，输入区独立于会话和消息滚动。 */
-export function ExperimentLabLayout({ title, sessionTitle, draft, welcomeTitle, hasMessages, clearContent, resetConversation, sidebar, sidebarTrigger, history, composer, overlays }: ExperimentLabLayoutProps) {
+export function ExperimentLabLayout({ title, sessionTitle, draft, welcomeTitle, hasMessages, clearContent, resetConversation, sidebar, sidebarTrigger, actionsTrigger, history, composer, overlays }: ExperimentLabLayoutProps) {
   const uiText = useUiText()
   const { key } = useLocation()
   const [conversationStarted, setConversationStarted] = useState(!draft)
@@ -75,7 +76,7 @@ export function ExperimentLabLayout({ title, sessionTitle, draft, welcomeTitle, 
                 if (clearContent) setClearTarget({ title: sessionTitle ?? uiText("当前会话"), run: clearContent })
               },
             }] }}>
-              <Button type="text" className="experiment-icon-action" icon={<MoreOutlined />} aria-label={uiText("更多会话操作")} />
+              <Button ref={actionsTrigger} type="text" className="experiment-icon-action" icon={<MoreOutlined />} aria-label={uiText("更多会话操作")} />
             </Dropdown>
           </PageToolbar>
           <div className={showWelcome ? "app-lab-content app-lab-welcome" : "app-lab-content"}>

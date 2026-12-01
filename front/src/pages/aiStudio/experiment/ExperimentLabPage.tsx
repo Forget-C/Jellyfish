@@ -29,6 +29,7 @@ export default function ExperimentLabPage() {
   const requestedMode = parseMode(searchParams.get('mode'))
   const initialLabType = useRef(initialSessionId ? undefined : requestedMode).current
   const sidebarTrigger = useRef<HTMLButtonElement>(null)
+  const actionsTrigger = useRef<HTMLButtonElement>(null)
   const [contextRevision, setContextRevision] = useState(0)
   const { register, request, allowNavigation, dialog, dirty, textRunActive, isTextRunActive, pendingNavigation } = useExperimentLeaveGuard()
   const {
@@ -118,6 +119,7 @@ export default function ExperimentLabPage() {
       clearContent={slots.clearContent}
       resetConversation={slots.resetConversation}
       sidebarTrigger={sidebarTrigger}
+      actionsTrigger={actionsTrigger}
       sidebar={(close) => <ExperimentSessionSidebar
         value={selectedSessionId}
         sessions={sessions}
@@ -155,6 +157,7 @@ export default function ExperimentLabPage() {
   return <ExperimentLeaveStatusContext.Provider value={register}>
     {selectedLabType === 'chat'
       ? <LabChatMode key={contextRevision} sessionId={selectedSessionId} sessionTitle={selectedSession?.title}
+          onResetClosed={() => actionsTrigger.current?.focus({ preventScroll: true })}
           ensureSession={ensureSession} render={renderLayout(uiText("实验室 · 多模态聊天"))} />
       : selectedLabType === 'image'
       ? <ImageExperimentMode key={contextRevision} sessionId={selectedSessionId} ensureSession={ensureSession} clearSessionMessages={clearSessionMessages} render={renderLayout(uiText("实验室 · 图片"))} />

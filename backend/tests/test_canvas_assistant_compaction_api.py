@@ -7,6 +7,7 @@ import httpx
 from PIL import Image
 import pytest
 
+from app.models.canvas_assistant import CanvasAssistantTurn
 from app.models.llm import Model, ModelSettings, Provider
 from tests.canvas_urls import append_canvas_path, canvas_url, seed_scene_canvas
 from tests.chat_events import canvas_chat_url, observe_canvas_turn, read_canvas_chat_snapshot
@@ -91,7 +92,8 @@ async def test_compaction_preserves_visible_history_and_the_three_latest_complet
 
 
 @pytest.mark.asyncio
-async def test_canvas_summary_includes_attachment_and_frozen_cross_canvas_evidence(recorded_media_storage, monkeypatch):
+@pytest.mark.parametrize('reference_storage', ['captured', 'without-groups', 'legacy'])
+async def test_canvas_summary_includes_attachment_and_frozen_cross_canvas_evidence(recorded_media_storage, monkeypatch, reference_storage):
     client = recorded_media_storage
     real_send = httpx.AsyncClient.send
     model_requests = []
@@ -121,16 +123,29 @@ async def test_canvas_summary_includes_attachment_and_frozen_cross_canvas_eviden
     source = (await client.post('/canvases', json={'name': '依据画布'})).json()['data']
     source_url = f"/canvases/{source['id']}"
     document = {**source['document'], 'cards': [{'id': 'previous-shot', 'type': 'content.text', 'text': '不复制完整卡片正文'}],
-                'display_titles': {'card:previous-shot': '旧版镜头名'}}
+                'display_titles': {'card:previous-shot': '旧版镜头名'},
+                'groups': [{'id': 'source-group', 'name': '来源画布中的组名', 'card_ids': ['previous-shot']}]}
     saved = await client.put(source_url, json={'request_id': 'set-source', 'expected_revision': source['revision'], 'document': document})
     assert saved.is_success, saved.text
     original_revision = saved.json()['data']['revision']
     assistant = f"/canvases/{canvas['id']}/assistant"
+    pasted_group = {'id': 'source-group', 'name': '粘贴记录中的组名', 'card_ids': ['previous-shot']}
     initial = await observe_canvas_turn(client, assistant, json={'request_id': 'first', 'text': '对照这两份参考',
-        'attachment_file_ids': [file_id], 'canvas_references': [{'canvas_id': source['id'], 'card_ids': ['previous-shot']}]})
+        'attachment_file_ids': [file_id], 'canvas_references': [{'canvas_id': source['id'], 'card_ids': ['previous-shot'],
+                                                              'groups': [pasted_group]}]})
     assert initial.receipt.status_code == 202 and initial.detail['reply'] == '创作建议'
     assert any(block['type'] == 'image_url' for block in model_requests[-1]['messages'][-1]['content'])
+    if reference_storage != 'captured':
+        async with client.canvas_sessions.begin() as db:
+            origin = await db.get(CanvasAssistantTurn, (canvas['id'], 'first'))
+            receipt = dict(origin.proposal_receipt)
+            references = receipt.pop('_reference_evidence')
+            if reference_storage == 'without-groups':
+                receipt['_reference_evidence'] = [{key: value for key, value in reference.items() if key != 'groups'}
+                                                  for reference in references]
+            origin.proposal_receipt = receipt
     document['display_titles']['card:previous-shot'] = '后来改的标题'
+    document['groups'][0]['name'] = '后来改的组名'
     assert (await client.put(source_url, json={'request_id': 'edit-source', 'expected_revision': original_revision,
                                              'document': document})).is_success
     for index in range(3):
@@ -140,10 +155,15 @@ async def test_canvas_summary_includes_attachment_and_frozen_cross_canvas_eviden
     material = model_requests[-1]['messages'][-1]['content']
     [turn] = json.loads(material)['turns']
     assert turn['attachments'] == [{'file_id': file_id, 'name': uploaded_file['name'], 'file_type': 'image', 'observation': 'image'}]
-    assert turn['canvas_references'] == [{'canvas_id': source['id'], 'revision': original_revision, 'name': '依据画布',
-                                          'cards': [{'card_id': 'previous-shot', 'name': '旧版镜头名'}]}]
+    group = {**pasted_group, 'name': '来源画布中的组名'} if reference_storage == 'captured' else pasted_group
+    reference = {'canvas_id': source['id'], 'groups': [group]}
+    if reference_storage == 'legacy':
+        reference['card_ids'] = ['previous-shot']
+    else:
+        reference.update(revision=original_revision, name='依据画布', cards=[{'card_id': 'previous-shot', 'name': '旧版镜头名'}])
+    assert turn['canvas_references'] == [reference]
     assert 'image_url' not in material and 'base64' not in material
-    assert '后来改的标题' not in material and '不复制完整卡片正文' not in material
+    assert not any(text in material for text in ('后来改的标题', '后来改的组名', '不复制完整卡片正文'))
 
 
 @pytest.mark.asyncio
