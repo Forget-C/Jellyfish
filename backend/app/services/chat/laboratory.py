@@ -17,6 +17,7 @@ from app.models.llm import ModelCategoryKey, ModelSettings
 from app.schemas.studio.lab_chat import LabChatCommand, LabChatSnapshot, LabModels
 from app.services.chat import turn_recovery
 from app.services.chat.artifact_revisions import ArtifactQuestionPending, historical_artifacts, revision_tool, user_turn, record_answer
+from app.services.chat.lab_tool_results import capture_lab_tool_results, lab_result_reader
 from app.services.chat.media_tools import ChatTurnStopped, LaboratoryMediaTools, observe_rejected_tool
 from app.services.chat.harness import build_chat_agent
 from app.services.generation_canvas.assistant_media import resolve_assistant_media, describe_assistant_media
@@ -123,7 +124,7 @@ async def prepare(db, model_id, body):
     streaming = caps.native_streaming
     client = build_provider_agent_model(provider=provider, model=model, thinking=False,
                                        configure=lambda params: params.update(streaming=streaming, disable_streaming=not streaming))
-    return client, content, streaming, caps.tool_results, shortcut, reference_only
+    return client, content, streaming, caps.tool_results, shortcut, reference_only, caps.max_input_tokens
 
 
 def inspection_tool(media, artifacts):
@@ -138,7 +139,7 @@ def inspection_tool(media, artifacts):
         body = LabChatCommand(request_id=media.turn_id, text=question, file_ids=[file_id])
         async with media.sessions.begin() as reader:
             await media.require_active(reader)
-            model, content, streaming, _, _, reference_only = await prepare(reader, media.models.text, body)
+            model, content, streaming, _, _, reference_only, _ = await prepare(reader, media.models.text, body)
         if reference_only:
             raise HTTPException(422, 'ASSISTANT_MODEL_INPUT_UNSUPPORTED')
         messages = [HumanMessage(content=content)]
@@ -199,7 +200,7 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None):
     choices = LabModels(**prior.payload['models']) if recovering else await model_choices(db, session)
     if session.active_turn and not recovering:
         raise HTTPException(409, 'Chat turn active')
-    client, content, streaming, supports_tools, shortcut, reference_only = await prepare(db, choices.text, body)
+    client, content, streaming, supports_tools, shortcut, reference_only, max_input_tokens = await prepare(db, choices.text, body)
     if shortcut and not getattr(choices, shortcut):
         raise HTTPException(422, f'CHAT_{shortcut.upper()}_MODEL_REQUIRED')
     if body.file_ids:
@@ -243,8 +244,10 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None):
         async with turn_recovery.heartbeat(sessions, session_id, body.request_id, owner):
             media = LaboratoryMediaTools(sessions,
                                         session_id, body.request_id, choices, [*body.file_ids, *(a.file_id for a in artifacts)], owner)
-            tools = [media.image(), media.video()] if supports_tools else []
+            tools = [media.image(), media.video(), lab_result_reader(media, max_input_tokens)] if supports_tools else []
             prompt = '你是综合聊天助手。'
+            if supports_tools:
+                prompt += '需要核对本会话的旧工具结果时，使用 read_tool_result 按引用分段读取。'
             if supports_tools and artifacts:
                 tools.extend([revision_tool(media), inspection_tool(media, artifacts)])
                 prompt += ('用户要求修改此前产物时使用 revise_artifact，只传需改动的参数。指代有歧义时省略文件标识，由用户选择。'
@@ -253,8 +256,10 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None):
                 prompt += f'用户已指定使用 generate_{shortcut}。要求充分时执行，关键信息不清时向用户提问。'
             if reference_only:
                 prompt += '附件仅提供文件引用。可以把引用传给生成工具。若请求需要理解文件内容，请说明当前模型无法查看素材。'
-            agent = build_chat_agent(client, tools=tools, middleware=[laboratory_tools(tools, media, reference_only and not shortcut), observe_rejected_tool(media)],
+            middleware = [laboratory_tools(tools, media, reference_only and not shortcut), observe_rejected_tool(media)]
+            agent = build_chat_agent(client, tools=tools, middleware=middleware,
                                      system_prompt=prompt, on_tool=media.report_tool,
+                                     tool_result_middleware=capture_lab_tool_results(media, max_input_tokens),
                                      tool_control_flow=(ArtifactQuestionPending, ChatTurnStopped))
             if streaming:
                 async with aclosing(agent.astream({'messages': conversation}, stream_mode='messages')) as stream:
