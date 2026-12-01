@@ -141,7 +141,7 @@ export function WorkbenchStoryboardRetry({ projectId, chapterId, sequenceId, can
   const confirm = () => {
     if (pending) void submit(pending)
     else if (ready && basis && target) void submit({ taskId: target, body: {
-      request_id: crypto.randomUUID(), basis_token: basis.token, regenerate, structure_choice_id: regenerate ? undefined : choice ?? undefined, correction_notes: regenerate || reviewOnly ? '' : notes.trim(), use_saved_objects: basis.object_task_active && useSaved,
+      request_id: crypto.randomUUID(), basis_token: basis.token, regenerate, structure_choice_id: regenerate ? undefined : choice ?? undefined, correction_notes: regenerate || reviewOnly || preview?.production_only ? '' : notes.trim(), use_saved_objects: basis.object_task_active && useSaved,
     } })
   }
   const verifyLabel = uiText("核实提交结果")
@@ -154,10 +154,10 @@ export function WorkbenchStoryboardRetry({ projectId, chapterId, sequenceId, can
     <RetryContainer inline={inline} actionHost={actionHost} title={preview?.prompt_only ? uiText("核对提示词恢复") : reviewOnly ? uiText("核对重试审查") : uiText("核对分镜处理")} open={!!target} onCancel={() => setTarget(undefined)} footer={<Space>
       {!inline && <Button aria-label={uiText("关闭重试确认")} onClick={() => setTarget(undefined)}>{uiText("关闭")}</Button>}
       <Button type="primary" loading={submitting} disabled={!pending && !ready} onClick={confirm}>
-        {pending ? verifyLabel : regenerate ? uiText("确认重新生成") : preview?.structure_only ? uiText("提交纠错") : preview?.structure_issues?.length ? uiText("确认重新生成") : preview?.prompt_only ? uiText("继续编写提示词") : reviewOnly ? uiText("重新审查") : uiText("确认重试")}
+        {pending ? verifyLabel : regenerate ? uiText("确认重新生成") : preview?.structure_only ? uiText("提交纠错") : preview?.structure_issues?.length ? uiText("确认重新生成") : preview?.prompt_only ? uiText("继续编写提示词") : preview?.production_only ? uiText("重试制作分段") : reviewOnly ? uiText("重新审查") : uiText("确认重试")}
       </Button>
     </Space>}>
-      {!preview?.structure_only && <p>{preview?.prompt_only ? uiText("设计与已完成提示词已保留。本次继续未完成单元，完成后再审查。") : reviewOnly ? uiText("已保留分镜草案。本次从审查阶段继续，结果仍需核对后应用。")
+      {!preview?.structure_only && <p>{preview?.production_only ? uiText("按原画布已保存设计和视频模型继续规划制作分段。") : preview?.prompt_only ? uiText("设计与已完成提示词已保留。本次继续未完成单元，完成后再审查。") : reviewOnly ? uiText("已保留分镜草案。本次从审查阶段继续，结果仍需核对后应用。")
         : uiText("本次使用下方已核对的输入，任务仍在原画布中继续。生成结果需要核对后应用。")}</p>}
       {pending && !submitting && <Alert type="warning" showIcon message={uiText("重试结果待核实，将使用同一请求身份。")} />}
       {error && <Alert type="error" showIcon message={error} action={target && !pending && !loading
@@ -193,7 +193,7 @@ export function WorkbenchStoryboardRetry({ projectId, chapterId, sequenceId, can
             onChange={event => setConfirmedReviewBasis(event.target.checked)}>{uiText("已核对合并变化，确认审查本次方案")}</Checkbox>
         </>}
 
-        {!preview.review_only && <Radio.Group value={regenerate} disabled={!!pending || submitting}
+        {!preview.review_only && !preview.production_only && <Radio.Group value={regenerate} disabled={!!pending || submitting}
           onChange={event => setRegenerate(event.target.value as boolean)}>
           <Radio value={false}>{preview.structure_only ? uiText("修正当前草案") : uiText("重新提取分镜")}</Radio>
           {preview.structure_only && <Radio value={true}>{uiText("重新生成整份分镜")}</Radio>}

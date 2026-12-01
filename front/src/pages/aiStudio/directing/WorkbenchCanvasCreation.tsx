@@ -1,22 +1,23 @@
 import { useUiText } from '../../../uiText'
 import { useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Alert, Button, Descriptions, Dropdown, Input, Modal, Radio, Space, Spin } from 'antd'
+import { Alert, Button, Dropdown, Input, Modal, Space, Spin } from 'antd'
 import { MoreOutlined, PlusOutlined } from '@ant-design/icons'
 import { useNavigate } from 'react-router-dom'
-import { ApiError, StudioDirectingService as Directing } from '../../../services/generated'
+import { ApiError, LlmService, StudioDirectingService as Directing } from '../../../services/generated'
 import type { SceneCanvasCreate, StoryboardBasis, StoryboardRequest } from '../../../services/generated'
 import { workbenchManagementLocation } from './chapterNavigation'
 import { apiErrorMessage } from '../../../services/apiErrorMessage'
 import { StoryboardBasisPreview } from './StoryboardBasisPreview'
+import { StoryboardVideoCapabilities } from './StoryboardVideoCapabilities'
+import { CanvasModelSelect } from '../generationCanvas/CanvasModelSelect'
+import { useCanvasModelDetails } from '../generationCanvas/useCanvasModelDetails'
 import './workbench-canvas-creation.css'
 import { useWorkspaceDraft, useWorkspaceDraftStatus } from './WorkspaceDrafts'
 
 type Intent = { kind: 'storyboard'; body: StoryboardRequest } | { kind: 'blank'; body: SceneCanvasCreate }
 type Kind = Intent['kind']
-type Draft = {
-  kind: Kind; defaultName: string; name: string; mode: NonNullable<StoryboardRequest['mode']>
-}
+type Draft = { kind: Kind; defaultName: string; name: string; modelId?: string | null }
 
 function defaultCanvasName() {
   const date = new Date()
@@ -31,20 +32,21 @@ function savedIntent(key: string): Intent | undefined {
   } catch { return undefined }
 }
 
-/** 固定请求身份后提交，确认只刷新列表，离开配置不取消后台任务。 */
-export function WorkbenchCanvasCreation({ projectId, chapterId, sequenceId, sceneName, editable, actionHost, onAccepted, onReviewSource }: {
-  projectId: string; chapterId: string; sequenceId: string; sceneName: string; editable: boolean
-  actionHost: HTMLDivElement | null; onAccepted: (canvasId: string) => void
+/** 固定请求身份后提交；离开配置不取消后台任务。 */
+export function WorkbenchCanvasCreation({ projectId, chapterId, sequenceId, editable, actionHost, onAccepted, onReviewSource }: {
+  projectId: string; chapterId: string; sequenceId: string; editable: boolean
+  actionHost: HTMLDivElement | null; onAccepted: (canvasId: string, taskId?: string) => void
   onReviewSource: () => void
 }) {
   const uiText = useUiText()
   const scope = { projectId, chapterId, sequenceId }
   const navigate = useNavigate()
-  const nameId = useId()
+  const nameId = useId(), modelField = useId()
+  const { details, read: readModel } = useCanvasModelDetails()
+  const [defaultModel, setDefaultModel] = useState<{ id?: string; failed?: boolean }>()
   const key = 'jellyfish:management-canvas-submission:' + JSON.stringify([projectId, chapterId, sequenceId])
   const [pending, setPending] = useState(() => savedIntent(key))
   const [draft, setDraft] = useState<Draft>()
-  const [stage, setStage] = useState<'configure' | 'confirm'>('configure')
   const [menuOpen, setMenuOpen] = useState(false)
   const moreButton = useRef<HTMLButtonElement>(null)
   const [basis, setBasis] = useState<StoryboardBasis>()
@@ -53,9 +55,14 @@ export function WorkbenchCanvasCreation({ projectId, chapterId, sequenceId, scen
   const [useSaved, setUseSaved] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
-  const mounted = useRef(false), sending = useRef(false), confirming = useRef(false)
+  const mounted = useRef(false), sending = useRef(false)
   const needsBasis = draft?.kind === 'storyboard'
-  const dirty = !!draft && !pending && (draft.name !== draft.defaultName || draft.mode !== 'complete' || needsBasis && useSaved)
+  const modelId = draft?.modelId === undefined ? defaultModel?.id : draft.modelId ?? undefined
+  const modelDetail = modelId ? details.get(modelId) : undefined
+  const modelAvailable = modelDetail?.option?.category === 'video' && !!modelDetail.option.capability
+  const modelReady = (draft?.modelId !== undefined || !!defaultModel) && (!modelId || modelAvailable)
+  const dirty = !!draft && !pending && (draft.name !== draft.defaultName || needsBasis &&
+    (useSaved || draft.modelId !== undefined && modelId !== defaultModel?.id))
   const { pendingNavigation } = useWorkspaceDraftStatus()
   const transition = useWorkspaceDraft({ name: uiText("分镜画布配置"), dirty, busy: submitting, discard: () => setDraft(undefined) })
 
@@ -78,9 +85,21 @@ export function WorkbenchCanvasCreation({ projectId, chapterId, sequenceId, scen
     return () => { active = false; request.cancel() }
   }, [uiText, projectId, chapterId, sequenceId, needsBasis])
 
+  useEffect(() => {
+    if (!needsBasis) return
+    let active = true
+    const request = LlmService.getModelSettingsApiV1LlmModelSettingsGet()
+    void request.then(async ({ data }) => {
+      const id = data?.default_video_model_id ?? undefined
+      const option = id ? await readModel(id) : undefined
+      if (active) setDefaultModel({ id: option?.category === 'video' && option.capability ? id : undefined })
+    }).catch(() => { if (active) setDefaultModel({ failed: true }) })
+    return () => { active = false; request.cancel() }
+  }, [needsBasis, readModel])
+
   const start = (kind: Kind) => {
     const name = defaultCanvasName()
-    setUseSaved(false); setStage('configure'); setDraft({ kind, defaultName: name, name, mode: 'complete' })
+    setDefaultModel(undefined); setUseSaved(false); setDraft({ kind, defaultName: name, name })
     setError('')
   }
   const submit = async (intent: Intent) => {
@@ -102,24 +121,26 @@ export function WorkbenchCanvasCreation({ projectId, chapterId, sequenceId, scen
     sending.current = true
     setSubmitting(true); setPending(intent); setError('')
     try {
-      const id = intent.kind === 'storyboard'
-        ? (await Directing.directingStoryboardSubmit({ ...scope, requestBody: intent.body })).data?.canvas_id
+      const submitted = intent.kind === 'storyboard'
+        ? (await Directing.directingStoryboardSubmit({ ...scope, requestBody: intent.body })).data : undefined
+      const id = intent.kind === 'storyboard' ? submitted?.canvas_id
         : (await Directing.directingSceneCanvasCreate({ ...scope, requestBody: intent.body })).data?.id
       if (!id) throw new Error(uiText("画布提交结果待核实"))
       clear()
       if (!mounted.current) return
       setDraft(undefined)
-      onAccepted(id)
+      onAccepted(id, submitted?.interactive ? submitted.task_id : undefined)
     } catch (cause) {
       if (cause instanceof ApiError && [400, 401, 403, 404, 409, 422].includes(cause.status)) {
         clear()
         if (mounted.current && !draft) {
           const restoredName = intent.body.name?.trim() || defaultCanvasName()
-          setDraft({ kind: intent.kind, name: restoredName, defaultName: restoredName, mode: intent.kind === 'storyboard' ? intent.body.mode ?? 'complete' : 'complete' })
-          setStage('configure')
+          const restoredModel = intent.kind === 'storyboard' ? intent.body.production_model_id ?? null : undefined
+          setDraft({ kind: intent.kind, name: restoredName, defaultName: restoredName, modelId: restoredModel })
+          if (restoredModel) void readModel(restoredModel)
         }
         if (mounted.current && cause.status === 409 && intent.kind === 'storyboard') {
-          setBasis(undefined); setUseSaved(false); setStage('configure')
+          setBasis(undefined); setUseSaved(false)
         }
       }
       if (mounted.current) setError(cause instanceof ApiError && cause.status === 409 && intent.kind === 'storyboard' ? uiText("依据已变化，请关闭后重新打开核对。") : apiErrorMessage(cause))
@@ -130,17 +151,15 @@ export function WorkbenchCanvasCreation({ projectId, chapterId, sequenceId, scen
   }
   const title = uiText(needsBasis ? '生成新分镜画布' : '新建空白画布')
   const eligible = !needsBasis || !!basis && !basis.preparation_stale
-    && (!basis.object_task_active || basis.preparation_revision > 0 && useSaved)
+    && (!basis.object_task_active || basis.preparation_revision > 0 && useSaved) && modelReady
   const change = (values: Partial<Draft>) => setDraft(current => current && { ...current, ...values })
   const confirm = async () => {
-    if (!editable || !draft || !eligible || pending || sending.current || confirming.current) return
-    confirming.current = true
-    try {
-      const body = { name: draft.name.trim() || draft.defaultName, request_id: crypto.randomUUID() }
-      if (draft.kind === 'blank') await submit({ kind: 'blank', body })
-      else if (basis) await submit({ kind: 'storyboard', body: { ...body, mode: draft.mode,
-        pending_modality: 'video', basis_token: basis.token, use_saved_objects: basis.object_task_active && useSaved } })
-    } finally { confirming.current = false }
+    if (!editable || !draft || !eligible || pending || sending.current) return
+    const body = { name: draft.name.trim() || draft.defaultName, request_id: crypto.randomUUID() }
+    if (draft.kind === 'blank') await submit({ kind: 'blank', body })
+    else if (basis) await submit({ kind: 'storyboard', body: { ...body, mode: 'complete', interactive: true,
+      pending_modality: 'video', basis_token: basis.token, use_saved_objects: basis.object_task_active && useSaved,
+      ...(modelId ? { production_model_id: modelId } : {}) } })
   }
   const close = () => {
     if (submitting) return
@@ -165,36 +184,35 @@ export function WorkbenchCanvasCreation({ projectId, chapterId, sequenceId, scen
     {actionHost && (editable || pending) && createPortal(actions, actionHost)}
     {pending && !draft && !submitting && <Alert type="warning" showIcon message={uiText("画布提交结果待核实，将使用原请求身份。")} />}
     {!draft && error && <Alert type="error" showIcon message={error} />}
-    <Modal wrapClassName="canvas-creation-wrap" className={`canvas-creation-dialog${needsBasis ? ' canvas-creation-storyboard' : ''}`} title={title} width={720} centered open={!!draft}
+    <Modal wrapClassName="canvas-creation-wrap" className={`canvas-creation-dialog${needsBasis ? ' canvas-creation-storyboard' : ''}`} title={title} width={720} centered open={!!draft} destroyOnHidden
       maskClosable={false} closable={!submitting} keyboard={!submitting && !pendingNavigation} onCancel={close}
       footer={<Space wrap>
         <Button aria-label={uiText("取消")} disabled={submitting} onClick={close}>{uiText("取消")}</Button>
-        {needsBasis && stage === 'confirm' && <Button disabled={submitting || !!pending} onClick={() => setStage('configure')}>{uiText("返回配置")}</Button>}
         {pending ? <Button type="primary" loading={submitting} onClick={() => void submit(pending)}>{submitting ? uiText("正在提交") : uiText("核实提交")}</Button>
-          : needsBasis && stage === 'configure' ? <Button type="primary" disabled={!eligible || !editable || basisLoading} onClick={() => setStage('confirm')}>{uiText("下一步：确认生成")}</Button>
-            : <Button type="primary" loading={submitting} disabled={!eligible || !editable} onClick={() => void confirm()}>{needsBasis ? uiText("确认生成") : uiText("创建画布")}</Button>}
+          : <Button type="primary" loading={submitting} disabled={!eligible || !editable || needsBasis && basisLoading} onClick={() => void confirm()}>{needsBasis ? uiText("开始生成") : uiText("创建画布")}</Button>}
       </Space>}>
       {error && <Alert type="error" showIcon message={error} />}
       {pending && !submitting && <Alert type="warning" showIcon message={uiText("提交结果待核实，请核实原请求，避免重复生成。")} />}
       {draft && <div className="canvas-creation-fields">
-        {needsBasis && stage === 'confirm' ? <>
-          <p>{uiText("将调用 AI 创建新的分镜画布，已有画布保持不变。")}</p>
-          <Descriptions column={1} size="small" items={[
-            { key: 'name', label: uiText("画布名称"), children: draft.name.trim() || draft.defaultName },
-            { key: 'scene', label: uiText("场次"), children: sceneName },
-            { key: 'mode', label: uiText("分镜模式"), children: uiText(draft.mode === 'faithful' ? '忠实提取' : '自动产出完整分镜') },
-            { key: 'references', label: uiText("采用依据"), children: uiText("{{count}} 个对象，其中 {{selected}} 个已选用资源", { count: basis?.objects.length ?? 0, selected: basis?.objects.filter(object => object.asset_id && !object.reference_unavailable).length ?? 0 }) },
-          ]} />
-        </> : <fieldset disabled={submitting || !!pending}>
+        <fieldset disabled={submitting || !!pending}>
           <label htmlFor={nameId}>{uiText("画布名称")}</label>
           <Input id={nameId} value={draft.name} maxLength={255} onChange={event => change({ name: event.target.value })} />
-          {needsBasis ? <><Radio.Group aria-label={uiText("分镜模式")} value={draft.mode} options={[
-            { value: 'complete', label: uiText("自动产出完整分镜") }, { value: 'faithful', label: uiText("忠实提取") },
-          ]} onChange={event => change({ mode: event.target.value })} />
-          <p>{uiText("生成分镜设计和视频模型卡。打开卡片后可选择生产模型。")}</p></> : <p>{uiText("画布从本场已确认摘录开始，保留固定原文卡片。")}</p>}
-        </fieldset>}
+          {needsBasis && <>
+            <label htmlFor={modelField}>{uiText("视频模型")}</label>
+            <CanvasModelSelect id={modelField} category="video" value={modelId} modelName={modelDetail?.option?.name}
+              disabled={submitting || !!pending} allowClear placeholder={uiText("选择视频模型")}
+              onChange={id => { change({ modelId: id ?? null }); if (id) void readModel(id) }} />
+            <StoryboardVideoCapabilities capability={modelDetail?.option?.capability} />
+            {modelId && modelDetail && !modelAvailable && <p role="alert">{uiText("该模型不可用，请重新选择或清空。")}</p>}
+            {!modelId && (defaultModel || draft.modelId === null) && <p>{defaultModel?.failed
+              ? uiText("默认模型读取失败。可手动选择，也可先生成分镜设计。")
+              : uiText("未选择模型时先生成分镜设计，稍后可为当前画布规划制作片段。")}</p>}
+          </>}
+          <p>{needsBasis ? uiText("开始生成即授权将通过审查的完整分镜自动保存到这张新画布。")
+            : uiText("画布从本场已确认摘录开始，保留固定原文卡片。")}</p>
+        </fieldset>
         {needsBasis && (basisLoading ? <Spin aria-label={uiText("正在读取分镜依据")} /> : basis
-          ? <StoryboardBasisPreview basis={basis} compact readOnly={stage === 'confirm' || !!pending || submitting} useSaved={useSaved} onUseSaved={setUseSaved}
+          ? <StoryboardBasisPreview basis={basis} compact readOnly={!!pending || submitting} useSaved={useSaved} onUseSaved={setUseSaved}
             onOpenSource={() => leave(onReviewSource)} onOpenObjects={() => leave(() => navigate(workbenchManagementLocation(projectId, chapterId, sequenceId, 'objects')))} />
           : <Alert type="warning" showIcon message={basisError || uiText("请关闭后重新打开核对本次采用依据")} />)}
       </div>}

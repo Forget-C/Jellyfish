@@ -15,6 +15,7 @@ import { WorkbenchCanvasRename } from './WorkbenchCanvasRename'
 import { useWorkspaceDraftStatus } from './WorkspaceDrafts'
 import './workbench-canvas-cards.css'
 import { canOpenStoryboardCanvas } from './storyboardCanvasAccess'
+import { storyboardTaskStage } from './storyboardTaskStage'
 import { managementBrowseKey, readManagementBrowse, saveManagementBrowse } from './managementBrowse'
 import { WorkbenchStoryboardReview } from './WorkbenchStoryboardReview'
 import { CardListPagination } from '../../../components/layout/CardListPagination'
@@ -29,23 +30,21 @@ function activeTask(task?: StoryboardTaskSummary | null) {
 
 function taskLabel(task: StoryboardTaskSummary) {
   if (task.status === 'queued') return uiText("分镜排队中")
-  if (task.stage === 'writing_video_prompts') return uiText("正在编写视频提示词")
-  if (task.stage === 'reviewing_storyboard') return uiText("正在审查分镜连续性")
-  if (task.stage === 'repairing_storyboard') return uiText("正在定向修正分镜")
-  if (task.stage === 'rechecking_storyboard') return uiText("正在复核分镜连续性")
+  const stage = storyboardTaskStage(task.stage)
+  if (stage) return stage
   if (task.review_state === 'incomplete') return uiText("分镜审查未完成，草案已保留")
   if (task.review_state === 'conflict') return uiText("分镜存在设计冲突")
   if (task.review_state === 'warning') return uiText("部分连续性依据不足")
-  if (task.status === 'running') return task.stage === 'assembling_storyboard' ? uiText("正在校验并组装画布") : uiText("正在提取分镜")
+  if (task.status === 'running') return uiText("正在提取分镜")
   if (task.status === 'failed') return uiText("分镜失败")
   if (task.status === 'cancelled') return uiText("分镜已取消")
   return uiText("分镜生成成功")
 }
 
 /** 按本场读取轻量画布卡；任务完成只更新卡片，打开画布仍由用户发起。 */
-export function WorkbenchCanvasCards({ projectId, chapterId, sequenceId, sceneName, historical, canCreate, actionHost, filterHost,
+export function WorkbenchCanvasCards({ projectId, chapterId, sequenceId, historical, canCreate, actionHost, filterHost,
   sceneNotices, targetCanvas, targetTask, onCloseTask, onChange, onReviewSource }: Scope & {
-  sceneName: string; filterHost: HTMLDivElement | null; historical: boolean; canCreate: boolean; actionHost: HTMLDivElement | null; onChange: () => void
+  filterHost: HTMLDivElement | null; historical: boolean; canCreate: boolean; actionHost: HTMLDivElement | null; onChange: () => void
   targetCanvas?: string | null; targetTask?: string | null; onCloseTask: (canvasId?: string) => void
   sceneNotices: ReactNode
   onReviewSource: (canvasId?: string) => void
@@ -74,7 +73,7 @@ export function WorkbenchCanvasCards({ projectId, chapterId, sequenceId, sceneNa
   const previousPage = useRef<{ size: number; start: number; firstId?: string }>()
   const restoredScroll = useRef(false)
   useEffect(() => { saveManagementBrowse(browseKey, { query }) }, [browseKey, query])
-  const [candidateSelection, setCandidateSelection] = useState<{ id: string; quickEntry: boolean }>()
+  const [candidateSelection, setCandidateSelection] = useState<{ id: string; quickEntry?: boolean; interactive?: boolean }>()
   const [reviewCanvas, setReviewCanvas] = useState<string>()
   const [acceptedReviewTask, setAcceptedReviewTask] = useState<string>()
   const [submittingReviewTask, setSubmittingReviewTask] = useState<StoryboardTaskSummary>()
@@ -87,6 +86,7 @@ export function WorkbenchCanvasCards({ projectId, chapterId, sequenceId, sceneNa
   const menuButtons = useRef(new Map<string, HTMLElement>())
   const searchInput = useRef<InputRef>(null)
   const collection = useRef<HTMLUListElement>(null)
+  const reviewTrigger = useRef<HTMLElement>()
   const refreshFocus = useRef<Element>()
   const locatedRoute = useRef<string>()
   const [canvasToReveal, setCanvasToReveal] = useState<{ id: string; focus?: 'card' | 'name' }>()
@@ -214,6 +214,19 @@ export function WorkbenchCanvasCards({ projectId, chapterId, sequenceId, sceneNa
     if (trigger?.isConnected) trigger.focus({ preventScroll: true })
     else if (trigger) searchInput.current?.focus()
   }
+  const closeReview = (canvasId: string) => {
+    const trigger = reviewTrigger.current
+    reviewTrigger.current = undefined
+    setReviewCanvas(undefined)
+    setRevision(value => value + 1)
+    if (taskTarget) onCloseTask(canvasId)
+    requestAnimationFrame(() => {
+      const card = collection.current?.querySelector<HTMLElement>(`[data-canvas-id="${CSS.escape(canvasId)}"]`)
+      const entry = trigger?.isConnected ? trigger : card?.querySelector<HTMLElement>('.management-canvas-actions button') ?? card
+      if (entry) entry.focus({ preventScroll: true })
+      else searchInput.current?.focus({ preventScroll: true })
+    })
+  }
   const closeRename = (name?: string) => {
     if (!rename) return
     const id = rename.id
@@ -323,8 +336,12 @@ export function WorkbenchCanvasCards({ projectId, chapterId, sequenceId, sceneNa
   }
   return <section aria-labelledby="management-canvas-list-title" className="management-canvas-cards">
     {noticeContext}
-    <WorkbenchCanvasCreation {...{ projectId, chapterId, sequenceId, sceneName, actionHost, onReviewSource }} editable={canCreate} onAccepted={id => {
+    <WorkbenchCanvasCreation {...{ projectId, chapterId, sequenceId, actionHost, onReviewSource }} editable={canCreate} onAccepted={(id, taskId) => {
       setCreated(id)
+      if (taskId) {
+        setCandidateSelection({ id: taskId, interactive: true })
+        setReviewCanvas(id)
+      }
       setRevision(value => value + 1)
       onChange()
     }} />
@@ -360,7 +377,7 @@ export function WorkbenchCanvasCards({ projectId, chapterId, sequenceId, sceneNa
             const currentTaskIsCandidate = candidateId && task?.task_id === candidateId
             const located = canvas.id === targetId
             const taskStatus = task && !currentTaskIsCandidate && task.task_id !== adoptedId && <Tag
-              color={task.status === 'failed' ? 'error' : activeTask(task) ? 'processing' : undefined}>{taskLabel(task)}</Tag>
+              color={task.status === 'failed' ? 'error' : task.stage === 'awaiting_storyboard_answer' ? 'warning' : activeTask(task) ? 'processing' : undefined}>{taskLabel(task)}</Tag>
             const failed = task?.status === 'failed' || task?.status === 'cancelled'
 
             return <li key={canvas.id} data-canvas-id={canvas.id} tabIndex={-1}>
@@ -396,11 +413,13 @@ export function WorkbenchCanvasCards({ projectId, chapterId, sequenceId, sceneNa
                 </div>
 
                 <div className="management-canvas-actions">
-                  {candidateId && <Button type="link" onClick={() => {
+                  {candidateId && <Button type="link" onClick={event => {
+                    reviewTrigger.current = event.currentTarget
                     setCandidateSelection({ id: candidateId, quickEntry: !canvas.storyboard_review_required })
                     setReviewCanvas(canvas.id)
                   }}>{canvas.storyboard_review_required ? uiText("核对分镜") : uiText("查看并采用分镜")}</Button>}
-                  {task && task.task_id !== adoptedId && !currentTaskIsCandidate && <Button type="link" onClick={() => {
+                  {task && task.task_id !== adoptedId && !currentTaskIsCandidate && <Button type="link" onClick={event => {
+                    reviewTrigger.current = event.currentTarget
                     setCandidateSelection(undefined)
                     setReviewCanvas(canvas.id)
                   }}>{activeTask(task) ? uiText("查看提取进度") : failed ? uiText("处理提取问题") : uiText("查看任务结果")}</Button>}
@@ -414,8 +433,9 @@ export function WorkbenchCanvasCards({ projectId, chapterId, sequenceId, sceneNa
     <CardListPagination label={uiText("本场画布分页")} page={currentPage} pageSize={pageSize} total={matchCount}
       compact={compact} disabled={false} onChange={setPage} />
     {activeReview && <WorkbenchStoryboardReview key={activeReview.id}
-      {...{ projectId, chapterId, sequenceId, historical }} candidateId={candidateSelection?.id} quickEntry={candidateSelection?.quickEntry} canvas={activeReview}
-      onClose={() => { setReviewCanvas(undefined); setRevision(value => value + 1); if (taskTarget) onCloseTask(activeReview.id) }}
+      {...{ projectId, chapterId, sequenceId, historical }} candidateId={candidateSelection?.id} quickEntry={candidateSelection?.quickEntry}
+      interactiveEntry={candidateSelection?.interactive} canvas={activeReview}
+      onClose={() => closeReview(activeReview.id)}
       onChange={acceptedTaskId => {
         if (currentEntry.current !== routeEntry) return
         if (acceptedTaskId) {

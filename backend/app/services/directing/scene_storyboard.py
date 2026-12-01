@@ -12,7 +12,7 @@ from app.core.contracts.directing.scene_canvas import SceneCanvasCreate
 from app.core.contracts.directing.scene_objects import SceneObjectsRead
 from app.core.contracts.directing.scene_storyboard import (SceneStoryboard, StoryboardApplication, StoryboardBasis,
     StoryboardBasisObject, StoryboardCandidate, StoryboardCheckRequest, StoryboardConflictChoice, StoryboardContinuityDiff,
-    StoryboardDiff, StoryboardDiffCard, StoryboardReextractRequest, StoryboardRepairResult, StoryboardRequest,
+    StoryboardDiff, StoryboardDiffCard, StoryboardFrozenBasis, StoryboardProductionRequest, StoryboardReextractRequest, StoryboardRepairResult, StoryboardRequest,
     StoryboardRestore, StoryboardReviewReport,
     StoryboardRetry, StoryboardRetryBasis, StoryboardTaskRead, StoryboardTaskSummary)
 from app.core.contracts.task import TERMINAL_TASK_STATUSES, TaskStatus
@@ -27,9 +27,11 @@ from app.services.directing.existing_storyboard_check import STORYBOARD_CHECK_KI
 from app.services.directing.scene_objects import SceneObjectService
 from app.services.directing.store import RevisionConflict
 from app.services.directing.storyboard_application import plan_application
+from app.services.directing.storyboard_dialogue import storyboard_source_matches
 from app.services.directing.storyboard_stack_review import review_stack_changes
 from app.services.generation_canvas.errors import diagnostic
 from app.services.directing.storyboard_assembly import STORYBOARD_KIND, StoryboardAssembly
+from app.services.directing.storyboard_replan import storyboard_run_args
 from app.services.directing.storyboard_review import review_state
 from app.services.directing.storyboard_review_basis import (
     canvas_review_fingerprint, capture_review_basis, evidence_digest, risk_basis,
@@ -38,13 +40,14 @@ from app.services.directing.storyboard_repair import repair_fields
 from app.services.directing.storyboard_reference_cleanup import card_name
 from app.services.generation_canvas.catalog import CARD_TITLES
 from app.services.generation_canvas.capabilities import model_capability
+from app.services.generation_canvas.model_options import get_canvas_model_option
 from app.services.generation_canvas.document_save import prepare_document
 from app.services.directing.storyboard_save import StoryboardSaveEvidence
 from app.services.generation_canvas.store import CanvasStore
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
 from app.services.llm.resolver import get_model_by_category
 from app.services.studio.file_usages import upsert_file_usage
-from app.services.task_service import TaskService
+from app.services.task_service import AWAITING_STORYBOARD_ANSWER, TaskService
 
 
 class SceneStoryboardService(SceneObjectService):
@@ -104,6 +107,8 @@ class SceneStoryboardService(SceneObjectService):
 
     async def submit_storyboard(self, chapter_id: str, sequence_id: str, body: StoryboardRequest) -> StoryboardTaskRead:
         """在同一事务建立空白目标及冻结任务，重放不重复创建。"""
+        if body.interactive and (body.mode != 'complete' or not body.basis_token):
+            raise ValueError('交互生成须先确认依据并采用完整分镜模式')
         return await self._submit(chapter_id, sequence_id, body)
 
     async def read_storyboard_basis(self, chapter_id: str, sequence_id: str) -> StoryboardBasis:
@@ -162,6 +167,8 @@ class SceneStoryboardService(SceneObjectService):
     async def reextract_storyboard(self, chapter_id: str, sequence_id: str, canvas_id: str,
                                    body: StoryboardReextractRequest) -> StoryboardTaskRead:
         """Keep the canvas identity and freeze the selected, verified text evidence."""
+        if body.interactive:
+            raise ValueError('交互生成仅用于新建分镜画布')
         return await self._submit(chapter_id, sequence_id, body, canvas_id=canvas_id)
 
     async def retry_storyboard(self, chapter_id: str, sequence_id: str, task_id: str,
@@ -185,6 +192,8 @@ class SceneStoryboardService(SceneObjectService):
             raise RevisionConflict('只有失败或取消的分镜任务可以重试')
         if not body.regenerate and (self._review_source(failed) or failed.kind == STORYBOARD_CHECK_KIND):
             return await self._retry_review(chapter_id, sequence_id, failed, body)
+        if failed.input_snapshot.get('production_plan_source'):
+            return await self._retry_production(chapter_id, sequence_id, failed, body)
         request = self._retry_request(failed, body.request_id, body.basis_token, use_saved=body.use_saved_objects)
         return await self._submit(chapter_id, sequence_id, request,
                                   canvas_id=failed.input_snapshot['canvas_id'], retry_of_task_id=task_id, regenerate=body.regenerate, structure_choice_id=body.structure_choice_id, correction_notes=body.correction_notes.strip())
@@ -213,6 +222,11 @@ class SceneStoryboardService(SceneObjectService):
             await self._ensure_not_retried(sequence_id, task_id)
             preview = await self._review_retry_basis(sequence, failed)
             return StoryboardRetryBasis.model_validate({**preview.model_dump(), **await self._storyboard_retry_presentation(failed)})
+        if failed.input_snapshot.get('production_plan_source'):
+            await self._ensure_not_retried(sequence_id, task_id)
+            preview = await self._production_retry_basis(sequence, chapter, failed)
+            await self._ensure_no_active_storyboard(sequence_id, preview.canvas_id)
+            return preview
         body = self._retry_request(failed, 'preview', preview=True)
         canvas, prior_task_id = await self._reextract_baseline(sequence, chapter, failed.input_snapshot['canvas_id'], body, lock=False)
         await self._ensure_no_active_storyboard(sequence_id, canvas.id)
@@ -296,6 +310,48 @@ class SceneStoryboardService(SceneObjectService):
             source_kind='confirmed_scene' if config.get('adopt_current_source') else 'fixed',
             mode=args['mode'], text_model_name=snapshot['model_name'], production_model_id=args['production_model_id'],
             production_model_name=production.name if production else None, pending_modality=args['pending_modality'])
+
+    async def _production_retry_basis(self, sequence, chapter, failed: Task, *, lock: bool = False) -> StoryboardRetryBasis:
+        """Recheck the same saved design and original planning authorization."""
+        snapshot = failed.input_snapshot
+        source = await self._get_storyboard(snapshot['chapter_id'], sequence.id, snapshot['production_plan_source'])
+        canvas, _ = await self._production_baseline(sequence, chapter, source,
+                                                     snapshot['interactive_initial_revision'], lock=lock)
+        args = snapshot['run_args']
+        production = await self.db.get(Model, args['production_model_id'])
+        current_capability = await self._interactive_video_capability(args['production_model_id'])
+        if current_capability.model_dump(mode='json') != args['production_capability']:
+            raise RevisionConflict('原视频模型能力已变化，请从已保存分镜设计重新选模')
+        basis = StoryboardBasis(token=evidence_digest({'task': failed.id, 'design': source.id,
+            'revision': canvas.revision, 'capability': args['production_capability']}),
+            source_text=args['script_text'], shooting_notes=args.get('shooting_notes', []), objects=args['objects'],
+            production_model_name=args.get('production_model_name', production.name),
+            production_capability=args['production_capability'], source_changed=False, preparation_revision=0, preparation_stale=False, object_task_active=False)
+        return StoryboardRetryBasis(canvas_id=canvas.id, basis=basis, source_kind='fixed', mode=args['mode'],
+            text_model_name=snapshot['model_name'], production_model_id=args['production_model_id'],
+            production_model_name=production.name, pending_modality=args['pending_modality'], production_only=True,
+            **await self._storyboard_retry_presentation(failed))
+
+    async def _retry_production(self, chapter_id: str, sequence_id: str, failed: Task,
+                                body: StoryboardRetry) -> StoryboardTaskRead:
+        """Recover an interrupted planning attempt without re-drafting the saved design."""
+        sequence, chapter = await self._scene(chapter_id, sequence_id, lock=True)
+        request = body.model_dump(mode='json')
+        existing = await self.db.scalar(self._storyboards(sequence_id).where(
+            Task.input_snapshot['storyboard_request']['request_id'].as_string() == body.request_id))
+        if existing:
+            if existing.retry_of_task_id != failed.id or existing.input_snapshot.get('production_retry_request') != request:
+                raise RevisionConflict('分镜请求身份已用于另一份内容')
+            return await self._storyboard_read(existing)
+        await self._ensure_not_retried(sequence_id, failed.id)
+        preview = await self._production_retry_basis(sequence, chapter, failed, lock=True)
+        await self._ensure_no_active_storyboard(sequence_id, preview.canvas_id)
+        if body.basis_token != preview.basis.token or body.use_saved_objects or body.structure_choice_id or body.correction_notes.strip():
+            raise RevisionConflict('制作分段须沿用已保存设计，请重新核对重试依据')
+        snapshot = {**failed.input_snapshot, 'production_retry_request': request,
+                    'storyboard_request': {**failed.input_snapshot['storyboard_request'], 'request_id': body.request_id}}
+        snapshot.pop('review_retry_from', None)
+        return await self._queue_storyboard_production(sequence_id, failed.provider_id, snapshot, retry_of=failed.id)
 
     async def _retry_review(self, chapter_id: str, sequence_id: str, failed: Task, body: StoryboardRetry) -> StoryboardTaskRead:
         sequence, _ = await self._scene(chapter_id, sequence_id, lock=True)
@@ -407,10 +463,79 @@ class SceneStoryboardService(SceneObjectService):
         model = await get_model_by_category(self.db, ModelCategoryKey.text, model_or_id=body.text_model_id)
         if not body.production_model_id:
             return model, None, None
+        if body.interactive:
+            capability = await self._interactive_video_capability(body.production_model_id)
+            return model, await self.db.get(Model, body.production_model_id), capability
         production = await self.db.get(Model, body.production_model_id)
         if not production or production.category not in (ModelCategoryKey.image, ModelCategoryKey.video):
             raise ValueError('请选择可用的图片或视频生产模型')
         return model, production, await model_capability(self.db, production.id)
+
+    async def _interactive_video_capability(self, model_id: str) -> CanvasModelCapability:
+        option = await get_canvas_model_option(self.db, model_id)
+        if option.category != ModelCategoryKey.video or not option.capability:
+            raise ValueError('请选择可用的视频生产模型')
+        return option.capability
+
+    @staticmethod
+    def _design_only(task: Task, document: CanvasDocument) -> bool:
+        snapshot = task.input_snapshot
+        args = snapshot['run_args']
+        return bool(task.status == TaskStatus.succeeded and snapshot['storyboard_request'].get('interactive')
+                    and not args.get('production_model_id') and args.get('pending_modality') == 'video'
+                    and (task.result or {}).get('review_draft') and document.storyboard
+                    and document.storyboard.task_id == task.id)
+
+    async def submit_storyboard_production(self, chapter_id: str, sequence_id: str, task_id: str,
+                                           body: StoryboardProductionRequest) -> StoryboardTaskRead:
+        """Apply model planning to the exact retained design and existing target canvas."""
+        sequence, chapter = await self._scene(chapter_id, sequence_id, lock=True)
+        source = await self._get_storyboard(chapter_id, sequence_id, task_id)
+        snapshot = source.input_snapshot
+        request = {'interactive': True, **body.model_dump(mode='json')}
+        existing = await self.db.scalar(self._storyboards(sequence_id).where(
+            Task.input_snapshot['storyboard_request']['request_id'].as_string() == body.request_id))
+        if existing:
+            if existing.input_snapshot['storyboard_request'] != request or existing.input_snapshot.get('production_plan_source') != task_id:
+                raise RevisionConflict('制作分段请求身份已用于另一份内容')
+            return await self._storyboard_read(existing)
+        canvas, basis = await self._production_baseline(sequence, chapter, source, body.expected_revision, lock=True)
+        await self._ensure_no_active_storyboard(sequence_id, canvas.id)
+        capability = await self._interactive_video_capability(body.production_model_id)
+        production = await self.db.get(Model, body.production_model_id)
+        args = {**snapshot['run_args'], 'production_model_id': body.production_model_id,
+                'production_model_name': production.name, 'production_capability': capability.model_dump(mode='json'), 'model_aware_production': True}
+        return await self._queue_storyboard_production(sequence_id, source.provider_id, {
+            **snapshot, 'storyboard_request': request, 'production_plan_source': task_id, 'run_args': args,
+            'baseline': {**snapshot['baseline'], 'revision': canvas.revision},
+            'interactive_initial_revision': canvas.revision, 'review_current_document': canvas.document,
+            'review_basis': basis,
+        })
+
+    async def _production_baseline(self, sequence, chapter, source: Task, revision: int, *, lock: bool):
+        """Require the already saved design and unchanged scene evidence before planning."""
+        canvas = await CanvasStore(self.db, self.project_id).get(source.input_snapshot['canvas_id'], lock=lock)
+        if canvas.revision != revision or not sequence.is_current:
+            raise RevisionConflict('画布修订已变化，请重新核对')
+        if not await storyboard_source_matches(self.db, source, sequence, chapter):
+            raise RevisionConflict('分镜依据已变化，请重新核对')
+        current = CanvasDocument.model_validate(canvas.document)
+        if not self._design_only(source, current):
+            raise RevisionConflict('请选择已保存且未配置制作模型的分镜设计')
+        basis = capture_review_basis(current)
+        if basis['all'] != canvas_review_fingerprint(StoryboardCandidate.from_task_result(source.result).document):
+            raise RevisionConflict('已保存设计已修改，请重新核对当前分镜')
+        return canvas, basis
+
+    async def _queue_storyboard_production(self, sequence_id: str, provider_id: str, snapshot: dict, *,
+                                          retry_of: str | None = None) -> StoryboardTaskRead:
+        """Queue model planning against a verified saved design and its frozen references."""
+        files = sorted({item['image_file_id'] for item in snapshot['run_args']['objects'] if item.get('image_file_id')})
+        task = await TaskService(self.db).submit(kind=STORYBOARD_KIND, title='规划分镜制作片段',
+            target_type='directing_sequence', target_id=sequence_id, project_id=self.project_id, provider_id=provider_id,
+            inputs=[('prepared-reference', index, file_id) for index, file_id in enumerate(files)], retry_of_task_id=retry_of,
+            snapshot={**snapshot, 'scene_admission_order': await self._next_scene_task_order(sequence_id)})
+        return await self._storyboard_read(task)
 
     @staticmethod
     def _retry_settings(task_id: str, body: StoryboardReextractRequest, model: Model, production: Model | None,
@@ -491,9 +616,11 @@ class SceneStoryboardService(SceneObjectService):
                 'source_explanations': fixed.source_explanations, 'source_start': basis.selection_start,
                 'shooting_notes': fixed.shooting_notes,
                 'objects': model_objects, 'scene_object_sequence_id': sequence_id, 'production_model_id': body.production_model_id, 'pending_modality': body.pending_modality or 'image',
-                'production_capability': capability.model_dump(mode='json') if capability else None}
-        if retry_of_task_id and not regenerate:
-            failed = await self.db.get(Task, retry_of_task_id)
+                'production_capability': capability.model_dump(mode='json') if capability else None,
+                **({'model_aware_production': True, 'production_model_name': production.name if production else None}
+                   if body.interactive else {})}
+        failed = await self.db.get(Task, retry_of_task_id) if retry_of_task_id else None
+        if failed and not regenerate:
             saved = ((failed.result or {}).get('storyboard_structure')
                      or failed.input_snapshot['run_args'].get('structure_resume'))
             prior_args = {key: value for key, value in failed.input_snapshot['run_args'].items() if key != 'structure_resume'}
@@ -514,6 +641,11 @@ class SceneStoryboardService(SceneObjectService):
         protected = await self.storyboard_repair_protections(canvas.id, sequence_id) if canvas_id else set()
         current = (await CanvasStore(self.db, self.project_id).get(canvas.id)).document if canvas_id else canvas.document
         review_basis = capture_review_basis(CanvasDocument.model_validate(current))
+        authorization = {}
+        if body.interactive:
+            previous = failed.input_snapshot if failed else None
+            initial_revision = previous['interactive_initial_revision'] if previous else canvas.revision
+            authorization = {'interactive_initial_revision': initial_revision}
         task = await TaskService(self.db).submit(kind=STORYBOARD_KIND,
             title='生成完整分镜' if body.mode == 'complete' else '忠实提取分镜', target_type='directing_sequence',
             target_id=sequence_id, project_id=self.project_id, provider_id=provider.id, retry_of_task_id=retry_of_task_id,
@@ -522,6 +654,7 @@ class SceneStoryboardService(SceneObjectService):
                       'reextract_canvas_id': canvas_id, 'baseline': canvas.model_dump(mode='json'), 'model_id': model.id, 'model_name': model.name,
                       'provider_key': config.provider_key, 'run_args': args,
                       'review_protected_designs': sorted(protected), 'review_basis': review_basis,
+                      **authorization,
                       **({'review_current_document': current} if canvas_id else {})})
         return await self._storyboard_read(task)
 
@@ -681,6 +814,12 @@ class SceneStoryboardService(SceneObjectService):
             raise ValueError('本场分镜候选尚未可用')
         if await self.db.get(CanvasSaveReceipt, (canvas.id, request_id)):
             raise ValueError('这份分镜结果已经应用')
+        if task.result.get('production_conflicts') or task.result.get('unresolved_replan'):
+            raise RevisionConflict('分镜仍有未解决的制作或结构冲突，请先处理待定方案')
+        if 'interactive_initial_revision' in task.input_snapshot and body.expected_revision != task.input_snapshot['interactive_initial_revision']:
+            raise RevisionConflict('画布已更新，请核对后再处理此分镜结果')
+        if task.result.get('approved_change_question') and not await storyboard_source_matches(self.db, task, sequence, chapter):
+            raise RevisionConflict('确认后的分镜依据已变化，请重新核对')
         candidate = StoryboardCandidate.from_task_result(task.result)
         current = CanvasDocument.model_validate(canvas.document)
         if task.input_snapshot['storyboard_request'].get('adopt_current_source'):
@@ -709,9 +848,77 @@ class SceneStoryboardService(SceneObjectService):
         if sorted(affected) != sorted(body.confirmed_auto_stack_ids):
             raise diagnostic('STORYBOARD_STACK_CONFIRMATION_REQUIRED', '请重新核对并确认本次应用将解除的自动堆叠', {'canvas_id': canvas.id})
         document.groups = [group for group in document.groups if group.id not in affected]
-        return await store.save_scene_application(canvas,
+        saved = await store.save_scene_application(canvas,
             CanvasSave(request_id=request_id, expected_revision=body.expected_revision, document=document.model_dump()),
             digest, chapter_version=sha256(chapter.raw_text.encode()).hexdigest(), evidence=evidence)
+        if 'interactive_initial_revision' in task.input_snapshot and task.result.get('review_state') in ('warning', 'conflict'):
+            await TaskService(self.db).record_storyboard_outcome(task, '分镜已按核对结果保存到画布。')
+        return saved
+
+    async def finish_interactive_storyboard(self, task: Task, result: dict) -> None:
+        """Finish, adopt and report the task's verified result in one transaction."""
+        snapshot = task.input_snapshot
+        chapter_id = snapshot['chapter_id']
+        initial_revision = snapshot['interactive_initial_revision']
+        await self._scene(chapter_id, task.target_id, lock=True)
+        service = TaskService(self.db)
+        current = await service.finish(task.id, result=result)
+        if current is None or current.status != TaskStatus.succeeded:
+            return
+        if result['review_state'] != 'passed' or snapshot.get('review_exact_plan') or snapshot.get('review_targeted_repair'):
+            text = result.get('decision_reason') or '分镜审查已完成，草案已保留，等待处理审查结果。'
+        else:
+            try:
+                async with self.db.begin_nested():
+                    saved = await self.apply_storyboard(chapter_id, task.target_id, task.id,
+                        StoryboardApplication(expected_revision=initial_revision, overwrite_card_ids=[]))
+            except (ValueError, HTTPException) as error:
+                detail = error.detail if isinstance(error, HTTPException) else str(error)
+                reason = detail.get('message', str(detail)) if isinstance(detail, dict) else str(detail)
+                await service.record_storyboard_application_error(current, reason)
+                text = f'分镜已通过审查，画布保存未完成。{reason}'
+            else:
+                text = ('分镜已通过复查并写入画布。' if result.get('repair_details') or result.get('approved_change_question')
+                        else '分镜已通过审查并保存。')
+                if snapshot['run_args'].get('model_aware_production'):
+                    lines = self._production_summary(saved.document, result.get('review_production', []))
+                    if lines:
+                        text += '\n' + '\n'.join(lines)
+        await service.record_storyboard_outcome(current, text, details=self._storyboard_recheck_summary(result))
+
+    @staticmethod
+    def _storyboard_recheck_summary(result: dict) -> list[str]:
+        """Describe the executed recheck and repair from the persisted outcome."""
+        details = []
+        rechecked = set(result.get('rechecked_storyboard_shots', []))
+        if rechecked:
+            numbers = '、'.join(str(number) for number, shot in enumerate(result['review_draft']['shots'], 1)
+                               if shot['id'] in rechecked)
+            if numbers:
+                details.append(f'已复查镜头 {numbers} 及相邻承接。')
+        if reason := (result.get('repair_details') or {}).get('reason'):
+            details.append(reason)
+        return details
+
+    @staticmethod
+    def _production_summary(document: CanvasDocument, plans: list[dict]) -> list[str]:
+        """Describe the applied durations and identify any planned frame handoff."""
+        lines = []
+        for index, shot in enumerate(document.storyboard.shots, 1):
+            if shot.estimated_seconds is None:
+                continue
+            pieces = []
+            for number, segment in enumerate(plans[index - 1]['segments'] if plans else [], 1):
+                config = ' · '.join(part for part in (
+                    f"{segment['seconds']} 秒", segment.get('resolution'), segment.get('ratio'),
+                ) if part)
+                if segment.get('mode') == 'first_frame':
+                    config += ' · 计划采用前一片段末帧' if number > 1 else ' · 待采用首帧'
+                elif segment.get('mode') == 'first_last_frames':
+                    config += ' · 待采用首尾帧'
+                pieces.append(f'第 {number} 段 {config}')
+            lines.append(f'镜头 {index} 预计 {shot.estimated_seconds} 秒' + ('，制作片段' + '、'.join(pieces) if pieces else ''))
+        return lines
 
     async def plan_extraction(self, task: Task, current: CanvasDocument, candidate: CanvasDocument,
                               body: StoryboardApplication) -> tuple[CanvasDocument, StoryboardDiff]:
@@ -721,7 +928,7 @@ class SceneStoryboardService(SceneObjectService):
         if previous and previous.kind == STORYBOARD_KIND and previous.target_id == task.target_id and previous.project_id == self.project_id and previous.status == TaskStatus.succeeded:
             prior = StoryboardCandidate.from_task_result(previous.result).document
         return plan_application(current, candidate, body, prior=prior,
-                                production_capability=task.input_snapshot['run_args'].get('production_capability'))
+                                production_capability=storyboard_run_args(task).get('production_capability'))
 
     @staticmethod
     def _plan_saved_check(task: Task, current: CanvasDocument, body: StoryboardApplication) -> tuple[CanvasDocument, StoryboardDiff]:
@@ -802,6 +1009,7 @@ class SceneStoryboardService(SceneObjectService):
 
     async def _storyboard_read(self, task: Task) -> StoryboardTaskRead:
         canvas_id = task.input_snapshot['canvas_id']
+        interactive = task.input_snapshot['storyboard_request'].get('interactive', False)
         try:
             canvas = await CanvasStore(self.db, self.project_id).get(canvas_id)
         except HTTPException as error:
@@ -815,9 +1023,14 @@ class SceneStoryboardService(SceneObjectService):
             if receipt:
                 candidate = None
             else:
-                pending = (bool(task.input_snapshot.get('reextract_canvas_id') or task.input_snapshot.get('review_retry_from'))
+                pending = (interactive or bool(task.input_snapshot.get('reextract_canvas_id') or task.input_snapshot.get('review_retry_from'))
                            or canvas.revision != candidate.base_revision or task.result.get('review_state') == 'conflict')
+        elif task.stage == AWAITING_STORYBOARD_ANSWER and (task.result or {}).get('production_conflicts'):
+            candidate = StoryboardCandidate.from_task_result(task.result)
         summary = self._storyboard_summary(task, canvas_id, candidate is not None).model_dump()
+        if not receipt and (application_error := (task.result or {}).get('application_error')):
+            summary['error'] = application_error
+            pending = True
         applied = CanvasDocument.model_validate(canvas.document)
         accepted = set()
         saved_check = task.kind == STORYBOARD_CHECK_KIND
@@ -838,20 +1051,36 @@ class SceneStoryboardService(SceneObjectService):
                 pending = bool(candidate and (task.result.get('check_patches') or task.result.get('review_state') == 'conflict'))
             elif summary['review_state'] is None:
                 summary['review_state'] = review_state(task.status, 'pending')
-        return StoryboardTaskRead(**summary, candidate=candidate, pending_application=pending,
+        if interactive:
+            args = task.input_snapshot['run_args']
+            summary['frozen_basis'] = StoryboardFrozenBasis(source_text=args['script_text'],
+                shooting_notes=args.get('shooting_notes', []), objects=args['objects'],
+                production_model_name=args.get('production_model_name'), production_capability=args.get('production_capability'))
+        return StoryboardTaskRead(**summary, candidate=candidate, pending_application=pending, interactive=interactive,
             structure_issues=((task.result or {}).get('storyboard_structure') or (task.result or {}).get('structure_history') or {}).get('issues', []),
             repair_details=(task.result or {}).get('repair_details'),
             review=(task.result or {}).get('review'), accepted_conflict_ids=sorted(accepted), saved_check=saved_check,
-            reviewed_overwrite_card_ids=task.input_snapshot.get('review_overwrite_card_ids', []))
+            reviewed_overwrite_card_ids=task.input_snapshot.get('review_overwrite_card_ids', []),
+            production_conflicts=(task.result or {}).get('production_conflicts', []),
+            production_base_revision=canvas.revision if self._design_only(task, applied) else None)
 
-    async def complete_storyboard(self, task: Task, result: SceneStoryboard) -> StoryboardCandidate:
+    async def validate_replan_basis(self, task: Task) -> None:
+        """Recheck an approved replan before the Worker calls the creative model."""
+        snapshot = task.input_snapshot
+        sequence, chapter = await self._scene(snapshot['chapter_id'], task.target_id, lock=True)
+        canvas = await CanvasStore(self.db, self.project_id).get(snapshot['canvas_id'])
+        if (canvas.sequence_id != task.target_id or canvas.revision != snapshot['interactive_initial_revision']
+                or not await storyboard_source_matches(self.db, task, sequence, chapter)):
+            raise RevisionConflict('画布或分镜依据已变化，已保留草案。')
+
+    async def complete_storyboard(self, task: Task, result: SceneStoryboard, *, args: dict | None = None) -> StoryboardCandidate:
         """在冻结基线上校验真实共同文档，迟到结果仍可作为待应用候选。"""
         snapshot = task.input_snapshot
         canvas = await CanvasStore(self.db, self.project_id).get(snapshot['canvas_id'], lock=True)
         if canvas.sequence_id != task.target_id:
             raise ValueError('目标画布已不属于原场次')
         baseline = CanvasDocument.model_validate(snapshot['baseline']['document'])
-        assembled = StoryboardAssembly(snapshot['run_args'], task.id, baseline).build(result)
+        assembled = StoryboardAssembly(args if args is not None else storyboard_run_args(task), task.id, baseline).build(result)
         frozen_canvas = SimpleNamespace(id=canvas.id, kind=canvas.kind, document=baseline.model_dump(), detached_proofs=None,
                                         card_types={card.id: card.type for card in baseline.cards})
         prepared = await prepare_document(self.db, self.project_id, frozen_canvas, assembled.model_dump())

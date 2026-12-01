@@ -81,6 +81,8 @@ async def client_for(sessions):
     """每次 HTTP 请求使用独立事务，错误请求不得污染后续工作区。"""
     app = FastAPI()
     app.include_router(router, prefix="/api/v1/studio")
+    from app.api.v1.routes.studio.session_transport import router as chat_router
+    app.include_router(chat_router, prefix="/api/v1/studio/chat/sessions")
     app.include_router(task_router, prefix="/api/v1/film")
     app.include_router(file_router, prefix="/api/v1/studio/files")
     from app.api.v1.routes.studio.entities import router as entity_router

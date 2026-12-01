@@ -3,6 +3,17 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
 
+class StoryboardBoundaryState(BaseModel):
+    """Planned state at one side of a cut, grounded separately from adopted media."""
+
+    model_config = ConfigDict(extra='forbid')
+    position: str = Field(min_length=1, max_length=500)
+    facing: str = Field(min_length=1, max_length=500)
+    held_objects: str = Field(min_length=1, max_length=500)
+    motion: str = Field(min_length=1, max_length=500)
+    sound: str = Field(min_length=1, max_length=500)
+
+
 class OutputIdentity(BaseModel):
     """稳定输出位置不等于历史产物 ID；不得按文件合并来源。"""
     model_config = ConfigDict(extra='forbid')

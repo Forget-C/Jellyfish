@@ -63,6 +63,9 @@ export function WorkbenchChatReplyFooter({ text, details, expanded: controlled, 
 const toolLabels: Readonly<Record<string, string>> = {
   read_canvas: '读取画布',
   load_canvas_skill: '加载技能',
+  read_storyboard_issue: '查看分镜依据和问题',
+  repair_storyboard_issue: '局部修正并复查',
+  ask_storyboard_question: '提请用户确认',
   generate_image: '生成图片',
   generate_video: '生成视频',
 }

@@ -32,6 +32,7 @@ class Task(Base, TimestampMixin):
     worker_instance_id: Mapped[str | None] = mapped_column(String(64))
     input_snapshot: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     result: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    storyboard_interaction: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     provider_id: Mapped[str | None] = mapped_column(ForeignKey("providers.id", ondelete="RESTRICT"))
     provider_task_id: Mapped[str | None] = mapped_column(String(255))
     remote_status: Mapped[str | None] = mapped_column(String(64))

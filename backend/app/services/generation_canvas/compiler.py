@@ -62,6 +62,10 @@ def compile_card(document: CanvasDocument, card_id: str, *,
                 result.diagnostics.append(CanvasDiagnostic(code='UNUSED_INCOMPATIBLE_INPUT',
                     message='当前模型不支持此来源的候选用途', severity='warning',
                     target={'card_id': card_id, 'path': ['edges', edge.id]}, blocks=[]))
+    if document.storyboard and result.video_media is not None:
+        from app.services.directing.storyboard_continuity_choices import planned_frame_issue
+        if frame_issue := planned_frame_issue(document, card, context.cards, result.video_media):
+            result.diagnostics.append(frame_issue)
     result.can_run = not any('run' in item.blocks for item in result.diagnostics)
     return result
 

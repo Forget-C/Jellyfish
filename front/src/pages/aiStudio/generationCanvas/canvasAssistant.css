@@ -160,25 +160,6 @@
 .canvas-assistant-confirmation-content > p { margin-block: 0; overflow-wrap: anywhere; }
 .canvas-assistant-confirmation-notice { font-size: 12px; }
 .canvas-assistant-confirmation-notice { margin: 0; color: var(--wb-muted); }
-.canvas-assistant-confirmation-feedback { display: grid; gap: 8px; }
-.canvas-assistant-feedback-submit > .ant-btn-loading-icon {
-  position: absolute;
-  inset-block: 0;
-  left: 50%;
-  translate: -50%;
-  display: grid;
-  place-items: center;
-  margin: 0;
-}
-.canvas-assistant-feedback-submit.ant-btn-loading > span:not(.ant-btn-loading-icon) { opacity: 0; }
-.canvas-assistant-confirmation-controls { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
-.canvas-assistant-confirmation-controls > .wb-action.ant-btn {
-  padding-inline: 8px;
-  font-size: 13px;
-}
-@media (max-width: 600px), (pointer: coarse) {
-  .canvas-assistant-confirmation-controls { --wb-control: 36px; }
-}
 .canvas-assistant-confirmation-summary {
   display: -webkit-box;
   overflow: hidden;

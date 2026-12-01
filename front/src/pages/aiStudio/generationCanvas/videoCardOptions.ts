@@ -98,7 +98,7 @@ export function videoRatios(capability: CanvasModelCapability | undefined, mode:
 }
 
 /** Check the prospective combination after adding or replacing a reference from a candidate. */
-export function videoReferenceIssue(capability: CanvasModelCapability, uses: VideoReferenceUse[], prompt: VideoModelCard['prompt']) {
+export function videoReferenceIssue(capability: CanvasModelCapability, uses: VideoReferenceUse[], prompt: VideoModelCard['prompt'], plannedFramePair = false) {
   const frames = uses.filter(use => !use.input_port.startsWith('subject_'))
   const subjects = uses.filter(use => use.input_port.startsWith('subject_'))
   if (['first_frame', 'last_frame'].some(port => frames.filter(use => use.input_port === port).length > 1)) {
@@ -107,7 +107,9 @@ export function videoReferenceIssue(capability: CanvasModelCapability, uses: Vid
   if (frames.length && subjects.length) return '当前模型不支持主体与帧参考组合'
   if (capability.requires_first_frame_for_last_frame && frames.some(use => use.input_port === 'last_frame')
     && !frames.some(use => use.input_port === 'first_frame')) return '当前模型使用尾帧时需要先采用首帧'
-  const rule = capability.video_modes?.[videoReferenceMode(uses)]
+  const pair = capability.video_modes?.first_last_frames
+  const firstOfPair = plannedFramePair && pair?.supported && frames.length === 1 && frames[0].input_port === 'first_frame'
+  const rule = firstOfPair ? pair : capability.video_modes?.[videoReferenceMode(uses)]
   if (rule?.supported === false || uses.some(use => !capability.input_ports.includes(use.input_port))) {
     return '当前模型不支持已采用素材对应的视频模式'
   }

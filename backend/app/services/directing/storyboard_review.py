@@ -47,6 +47,10 @@ def review_storyboard(llm, inputs: dict) -> StoryboardReviewReport:
         '冲突必须引用具体字段原文并解释为何无法同时满足；只因描述含糊、空间基准不明或可能省略扭身动作时标 insufficient_basis。不得因修正困难把真实冲突降级。'
         '没有问题返回空 issues。只返回符合以下结构的 JSON：'
     )
+    if inputs.get('rejected_approaches'):
+        instruction += '复查还须核对用户已拒绝的 rejected_approaches；若草案或提示词仍采用等价处理，标为 conflict。'
+    if inputs.get('reviewed_creative_decision'):
+        instruction += '复查重新设计是否实现已同意的 reviewed_creative_decision；改动范围越界或执行方式不符标为 conflict。'
     if inputs.get('video_prompts'):
         instruction += ('同时核对 video_prompts 的实际正文、真实引用与前后附加设计，正文遗漏、对象越界或与设计冲突须报告；'
                         '提示词自身有误而设计正确时，使用 prompt_unit_ids 列出 video_prompts 的 card_id，不得伪造设计字段 repair_target。')
@@ -90,6 +94,8 @@ def review_state(status: str, stored_state: str | None) -> str | None:
 
 def require_storyboard_review(task, canvas_id: str) -> None:
     """Grandfather finished pre-review tasks and reject incomplete or conflicting candidates."""
-    if task.status != TaskStatus.succeeded or (task.result or {}).get('review_state') in ('pending', 'conflict'):
+    result = task.result or {}
+    if (task.status != TaskStatus.succeeded or result.get('review_state') in ('pending', 'conflict')
+            or result.get('production_conflicts')):
         raise diagnostic('STORYBOARD_REVIEW_REQUIRED', '分镜审查未完成或仍有冲突，请先处理审查问题',
                          {'canvas_id': canvas_id}, status=409)

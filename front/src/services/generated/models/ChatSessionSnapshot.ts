@@ -4,6 +4,7 @@
 /* eslint-disable */
 import type { CanvasAssistantHistory } from './CanvasAssistantHistory';
 import type { LabChatSnapshot } from './LabChatSnapshot';
+import type { StoryboardHistory } from './StoryboardHistory';
 import type { TrialChatHistory } from './TrialChatHistory';
 /**
  * Common history checkpoint returned when opening a typed chat session.
@@ -12,6 +13,6 @@ export type ChatSessionSnapshot = {
     session_id: string;
     cursor: number;
     capabilities: Array<string>;
-    kind: 'canvas' | 'chat' | 'text' | 'image' | 'video';
-    history: (CanvasAssistantHistory | LabChatSnapshot | TrialChatHistory);
+    kind: 'canvas' | 'chat' | 'text' | 'image' | 'video' | 'storyboard';
+    history: (CanvasAssistantHistory | LabChatSnapshot | TrialChatHistory | StoryboardHistory);
 };

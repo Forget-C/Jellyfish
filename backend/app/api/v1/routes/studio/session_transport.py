@@ -15,18 +15,20 @@ from app.schemas.chat import ChatEvent, ChatSessionKind, ChatSessionSnapshot, Ch
 from app.schemas.canvas_assistant import CanvasAssistantMessage, CanvasAssistantQuestionAnswer
 from app.schemas.common import ApiResponse, error_response, success_response
 from app.schemas.interaction import InteractionRequestHeader
+from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
 from app.schemas.studio.lab_chat import ArtifactAnswer, LabChatCommand
 from app.schemas.studio.text_lab import TextLabRunRequest
 from app.services.chat import commands
 from app.services.chat.snapshots import session_snapshot
 from app.services.chat.stream import session_event_stream
+from app.services.directing.storyboard_dialogue import storyboard_event_page, storyboard_session
 from app.services.generation_canvas.assistant import CanvasAssistant
 from app.services.studio.media_trials import media_event_page
 from app.services.studio.session_events import session_event_page
 
 router = APIRouter()
 Database = Annotated[AsyncSession, Depends(get_db, scope='function')]
-Answer = SkipValidation[CanvasAssistantQuestionAnswer | ArtifactAnswer]
+Answer = SkipValidation[CanvasAssistantQuestionAnswer | ArtifactAnswer | StoryboardAnswer]
 Command = SkipValidation[CanvasAssistantMessage | LabChatCommand | TextLabRunRequest | GenerationSubmitRequest]
 
 
@@ -46,6 +48,8 @@ async def session_owner(db, session_id):
 
 
 async def typed_session_owner(db, kind, session_id):
+    if kind == 'storyboard':
+        return kind, (await storyboard_session(db, session_id)).project_id
     owner = await session_owner(db, session_id)
     if owner[0] != kind:
         raise HTTPException(404, 'Chat session not found')
@@ -72,6 +76,8 @@ async def send_bound_turn(kind: ChatSessionKind, session_id: str, body: Command,
     """Admit a turn in the session identified by the path."""
     owner = await typed_session_owner(db, kind, session_id)
     kind, _ = owner
+    if kind == 'storyboard':
+        raise HTTPException(405, 'Storyboard sessions only accept answers to task questions')
     if kind == 'canvas' and isinstance(body, dict) and 'turns' in body:
         raise HTTPException(409, 'The draft has already been saved')
     if kind in ('text', 'image', 'video') and not idempotency_key:
@@ -104,7 +110,7 @@ async def answer_bound_turn(kind: ChatSessionKind, session_id: str, turn_id: str
     """Admit an answer to a question in the bound session."""
     owner = await typed_session_owner(db, kind, session_id)
     kind, _ = owner
-    schema = {'canvas': CanvasAssistantQuestionAnswer, 'chat': ArtifactAnswer}.get(kind)
+    schema = {'canvas': CanvasAssistantQuestionAnswer, 'chat': ArtifactAnswer, 'storyboard': StoryboardAnswer}.get(kind)
     if schema is None:
         raise HTTPException(404, 'Chat session does not accept answers')
     receipt = await commands.answer(db, session_id, turn_id, owner, command_for(schema, body))
@@ -125,6 +131,8 @@ async def subscribe_bound(kind: ChatSessionKind, session_id: str, db: Database,
 
     async def read_page(cursor):
         async with sessions() as reader:
+            if kind == 'storyboard':
+                return await storyboard_event_page(reader, session_id, cursor)
             if kind == 'canvas':
                 return await CanvasAssistant(reader, project or '').events(session_id, cursor)
             if kind in ('image', 'video'):

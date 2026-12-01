@@ -5,6 +5,7 @@ from app.core.contracts.generation import GenerationModality
 from app.schemas.chat import ChatTurnReceipt
 from app.services.chat import laboratory
 from app.services.chat.admission import admit_turn
+from app.services.directing.storyboard_dialogue import answer_storyboard
 from app.services.generation_canvas.assistant import CanvasAssistant
 from app.services.studio import text_trials
 from app.services.studio.experiment_interaction import find_media_request
@@ -49,6 +50,9 @@ async def media_request_receipt(db, session_id: str, request_id: str) -> ChatTur
 async def answer(db, session_id, turn_id, owner, command):
     """Resume a paused turn, admit an authorized successor, or replay the answer receipt."""
     kind, project = owner
+    if kind == 'storyboard':
+        cursor = await answer_storyboard(db, session_id, turn_id, command)
+        return ChatTurnReceipt(session_id=session_id, turn_id=turn_id, cursor=cursor)
     await db.rollback()
     if kind == 'canvas':
         cursor = await admit_turn(db.bind, lambda worker_db, accept: CanvasAssistant(worker_db, project or '').answer(

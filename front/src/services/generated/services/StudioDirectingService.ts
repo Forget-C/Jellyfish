@@ -41,6 +41,7 @@ import type { ShootingCheckRequest } from '../models/ShootingCheckRequest';
 import type { ShootingExplanationSave } from '../models/ShootingExplanationSave';
 import type { StoryboardApplication } from '../models/StoryboardApplication';
 import type { StoryboardCheckRequest } from '../models/StoryboardCheckRequest';
+import type { StoryboardProductionRequest } from '../models/StoryboardProductionRequest';
 import type { StoryboardReextractRequest } from '../models/StoryboardReextractRequest';
 import type { StoryboardRequest } from '../models/StoryboardRequest';
 import type { StoryboardRestore } from '../models/StoryboardRestore';
@@ -532,6 +533,41 @@ export class StudioDirectingService {
             query: {
                 'canvas_id': canvasId,
             },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Submit Storyboard Production
+     * Select a model for the retained design and submit planning on the same canvas.
+     * @returns ApiResponse_StoryboardTaskRead_ Successful Response
+     * @throws ApiError
+     */
+    public static directingStoryboardProduction({
+        projectId,
+        chapterId,
+        sequenceId,
+        taskId,
+        requestBody,
+    }: {
+        projectId: string,
+        chapterId: string,
+        sequenceId: string,
+        taskId: string,
+        requestBody: StoryboardProductionRequest,
+    }): CancelablePromise<ApiResponse_StoryboardTaskRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/projects/{project_id}/directing/chapters/{chapter_id}/sequences/{sequence_id}/storyboards/{task_id}/production',
+            path: {
+                'project_id': projectId,
+                'chapter_id': chapterId,
+                'sequence_id': sequenceId,
+                'task_id': taskId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
             errors: {
                 422: `Validation Error`,
             },

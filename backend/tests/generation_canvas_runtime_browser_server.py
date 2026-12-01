@@ -8,6 +8,10 @@ from time import monotonic, sleep
 from types import SimpleNamespace
 import uvicorn
 from fastapi import Body
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import AIMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+from pydantic import PrivateAttr
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 from app.core.db import Base
@@ -34,6 +38,7 @@ model_id = project_id + '-text' if database_url else 'canvas-runtime-text'
 sessions = async_sessionmaker(engine, expire_on_commit=False)
 storyboard_video_fixture = os.environ.get('CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE')
 storyboard_design_stacks = os.environ.get('CANVAS_BROWSER_STORYBOARD_DESIGN_STACKS') == '1'
+storyboard_planning_fixture = os.environ.get('CANVAS_BROWSER_STORYBOARD_PLANNING') == '1'
 control = {'release': 0, 'release_for': {}, 'fail_next': False, 'calls': [], 'stream_connections': 0, 'disconnect_epoch': 0, 'duplicate_next': False, 'check_release': False, 'check_calls': []}
 if storyboard_video_fixture:
     control.update(media_calls=[], media_fail_next=False, media_hold=False)
@@ -42,11 +47,46 @@ if object_candidate_fixture:
     control['object_extraction_calls'] = 0
 storyboard_recovery_fixture = os.environ.get('CANVAS_BROWSER_STORYBOARD_RECOVERY') == '1'
 if storyboard_recovery_fixture:
-    control.update(storyboard_calls=0, storyboard_release=0, storyboard_fail_on=0)
+    control.update(storyboard_calls=0, storyboard_release=0, storyboard_fail_on=0, legacy_storyboard_disabled=False,
+                   legacy_storyboard_attempts=0)
     control.update(storyboard_review_calls=0, storyboard_review_release=100, storyboard_review_fail_on=0,
                    storyboard_review_conflict_on=0)
     control.update(storyboard_repair_on=0, storyboard_repair_calls=0, storyboard_repair_release=False,
-                   storyboard_recheck_release=False, saved_storyboard_check_calls=0)
+                   storyboard_recheck_calls=0, storyboard_recheck_release=False, saved_storyboard_check_calls=0)
+
+if storyboard_planning_fixture:
+    control.update(legacy_storyboard_disabled=True, storyboard_planning_drafts=0, storyboard_planning_models=[],
+                   storyboard_planning_conflict=False, storyboard_planning_replans=0, storyboard_planning_soft_risk=False)
+
+
+def planned_storyboard(args):
+    """Controlled model output for one real ten-second action and natural cut."""
+    first, second = '兄弟走到桌边站定。', '两人面对面交谈。'
+    if 'approved_change' in args:
+        control['storyboard_planning_replans'] += 1
+        assert args['approved_change']['excerpts'] == [first, second]
+        return {'shots': [{'id': identity, 'excerpt': text, 'estimated_seconds': 5}
+                          for identity, text in zip(('entrance', 'dialogue'), (first, second), strict=True)]}
+    if 'organization_inputs' in args:
+        control['storyboard_planning_models'].append(args['production_capability']['model_id'])
+        state = {'position': '桌边', 'facing': '彼此', 'held_objects': '无',
+                 'motion': '停在原处', 'sound': '延续店内底噪'}
+        return {'shots': [{'id': 'conversation', 'segments': [
+            {'id': 'arrival', 'excerpt': first, 'seconds': 4 if control['storyboard_planning_conflict'] else 5,
+             'ratio': '16:9', 'resolution': '720p',
+             'mode': 'text_to_video', 'end_state': state},
+            {'id': 'dialogue', 'excerpt': second, 'seconds': 6 if control['storyboard_planning_conflict'] else 5,
+             'ratio': '16:9', 'resolution': '720p',
+             'mode': 'first_frame', 'start_state': state, 'cut_reason': '站定后开始交谈'},
+        ]}]}
+    if 'storyboard_draft' in args:
+        if control['storyboard_planning_soft_risk']:
+            return {'issues': [{'kind': 'conflict', 'shot_ids': ['conversation'],
+                'requirements': '镜头动势与拍摄空间存在冲突', 'suggestion': '保留可单独接受的视觉风险'}]}
+        return {'issues': []}
+    assert args['script_text'] == first + second
+    control['storyboard_planning_drafts'] += 1
+    return {'shots': [{'id': 'conversation', 'excerpt': args['script_text'], 'estimated_seconds': 10}]}
 
 
 class ControlledModel:
@@ -59,6 +99,8 @@ class ControlledModel:
         from tests.directing.storyboard_prompt_fixture import video_prompt_response
         if response := video_prompt_response(messages):
             return response
+        if storyboard_planning_fixture:
+            return SimpleNamespace(content=json.dumps(planned_storyboard(json.loads(messages[1].content)), ensure_ascii=False))
         if os.environ.get('CANVAS_BROWSER_SCENE_OBJECTS') != '1':
             raise AssertionError('Unexpected direct text request')
         args = json.loads(messages[1].content)
@@ -82,6 +124,7 @@ class ControlledModel:
             if storyboard_recovery_fixture:
                 from httpx import ReadTimeout
                 if 'recheck_shot_ids' in args:
+                    control['storyboard_recheck_calls'] += 1
                     deadline = monotonic() + 45
                     while not control['storyboard_recheck_release'] and monotonic() < deadline:
                         sleep(.03)
@@ -168,7 +211,7 @@ class ControlledModel:
                     'state': 'proposal', 'text': '低机位跟拍', 'excerpt': '前门的阿同拿着信封。', 'reason': '突出手部动作',
                 }}})
             missed = {'id': 'door', 'kind': 'scene', 'name': '前门', 'excerpt': '前门的阿同拿着信封。'}
-            if args['mode'] == 'complete' and len(messages) == 2:
+            if args['mode'] == 'complete' and len(messages) == 2 and not self.params.get('interactive_fixture'):
                 missed = {'id': 'door', 'kind': 'character', 'name': '阿同', 'excerpt': '前门的阿同'}
             result = {'missed_objects': [missed], 'shots': [
                 {'id': 'front', 'excerpt': '前门的阿同拿着信封。', 'object_ids': [front, objects['拿着信封'], 'door'], 'designs': designs},
@@ -286,8 +329,12 @@ async def set_control(body: dict = Body(...)):
                 control[key] = body[key]
     if storyboard_design_stacks and 'add_storyboard_content' in body:
         control['add_storyboard_content'] = body['add_storyboard_content']
+    if storyboard_planning_fixture:
+        for key in ('storyboard_planning_conflict', 'storyboard_planning_soft_risk'):
+            if key in body:
+                control[key] = body[key]
     if storyboard_recovery_fixture:
-        for key in ('storyboard_release', 'storyboard_fail_on', 'storyboard_review_release',
+        for key in ('storyboard_release', 'storyboard_fail_on', 'legacy_storyboard_disabled', 'storyboard_review_release',
                     'storyboard_review_fail_on', 'storyboard_review_conflict_on', 'storyboard_repair_on',
                     'storyboard_repair_release', 'storyboard_recheck_release', 'storyboard_structure_choices'):
             if key in body:
@@ -295,9 +342,66 @@ async def set_control(body: dict = Body(...)):
     return control
 
 
+class HarnessProvider(BaseChatModel):
+    """Respond to the real harness at the model boundary."""
+
+    _controlled: ControlledModel = PrivateAttr()
+
+    def __init__(self, **params):
+        super().__init__()
+        self._controlled = ControlledModel(**params, interactive_fixture=True)
+
+    @property
+    def _llm_type(self) -> str:
+        return 'controlled-storyboard-provider'
+
+    def bind_tools(self, tools, **kwargs):
+        return self.bind(tools=tools, **kwargs)
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        if kwargs.get('tools'):
+            inputs = json.loads(next(message.content for message in reversed(messages) if message.type == 'human'))
+            if storyboard_planning_fixture:
+                if inputs.get('production_conflicts') and not inputs.get('answer') and not any(
+                        message.type == 'tool' for message in messages):
+                    message = AIMessage(content='', tool_calls=[{'id': 'capability-question', 'name': 'ask_storyboard_question',
+                        'args': {'issue': 0, 'question': '是否改为切镜？', 'suggestion': '在站定处切镜',
+                                 'change': {'kind': 'split', 'shot_ids': ['conversation'],
+                                            'excerpts': ['兄弟走到桌边站定。', '两人面对面交谈。'], 'seconds': [5, 5]}}}])
+                else:
+                    message = AIMessage(content='已保留当前设计。')
+            elif any(message.type == 'tool' for message in messages):
+                message = AIMessage(content='已处理问题。')
+            elif answer := inputs.get('answer'):
+                assert answer['opinion'] == '保持原地，固定机位切近'
+                message = AIMessage(content='', tool_calls=[{'id': 'browser-repair', 'name': 'repair_storyboard_issue',
+                    'args': {'issue': 0, 'approach': answer['opinion']}}])
+            else:
+                message = AIMessage(content='', tool_calls=[{'id': 'browser-question', 'name': 'ask_storyboard_question',
+                    'args': {'issue': 0, 'question': '前门的镜头使用固定机位吗？', 'suggestion': '保持原地，固定机位切近'}}])
+            return ChatResult(generations=[ChatGeneration(message=message)])
+        response = self._controlled.invoke(messages)
+        return ChatResult(generations=[ChatGeneration(message=AIMessage(content=response.content))])
+
+
+def controlled_model(**params):
+    if params.get('streaming') and params.get('callbacks') and 'http_async_client' in params:
+        return HarnessProvider(**params)
+    return ControlledModel(**params)
+
+
 @asynccontextmanager
 async def lifespan(_app):
-    worker_module.build_langchain_chat = ControlledModel
+    worker_module.build_langchain_chat = controlled_model
+    original_script = worker_module.generate_script_result
+
+    def controlled_script(kind, *args):
+        if kind == 'directing_storyboard' and control.get('legacy_storyboard_disabled'):
+            control['legacy_storyboard_attempts'] = control.get('legacy_storyboard_attempts', 0) + 1
+            raise AssertionError('The old storyboard extraction Agent is disabled')
+        return original_script(kind, *args)
+
+    worker_module.generate_script_result = controlled_script
     from app.services.generation_canvas import stream
     original_stream = stream.stream_events
     async def controlled_stream(*args, **kwargs):
@@ -371,10 +475,19 @@ async def prepare():
         db.add(Provider(id=provider_id, provider_key='openai', name=provider_id, api_key='fixture-private', base_url='https://fixture.test/v1'))
         await db.flush()
         db.add(Model(id=model_id, name=model_id if database_url else 'controlled-text', provider_id=provider_id, category='text', params={'temperature': 0.2}))
-        if storyboard_video_fixture or storyboard_design_stacks or os.environ.get('CANVAS_BROWSER_STORYBOARD_REEXTRACT') == '1':
+        if ((storyboard_video_fixture and not storyboard_planning_fixture) or storyboard_design_stacks
+                or os.environ.get('CANVAS_BROWSER_STORYBOARD_REEXTRACT') == '1'):
             db.add(Provider(id='story-video-provider', provider_key='vidu', name='vidu', api_key='test', base_url='https://video.test'))
             await db.flush()
             db.add(Model(id='story-video-model', name='viduq2', category='video', provider_id='story-video-provider'))
+        if storyboard_planning_fixture:
+            db.add(Provider(id='planning-video-provider', provider_key='vidu', name='video', api_key='test',
+                            base_url='https://video.test'))
+            await db.flush()
+            db.add_all([Model(id='planning-default', name='viduq2', category='video', provider_id='planning-video-provider',
+                              capability_profile={'video_modes': {mode: {'duration_by_resolution': {'720p': [5]}}
+                                  for mode in ('text_to_video', 'first_frame')}}),
+                        Model(id='planning-alternate', name='viduq2-pro', category='video', provider_id='planning-video-provider')])
         if os.environ.get('CANVAS_BROWSER_SCENE_OBJECTS') == '1':
             from base64 import b64decode
             from app.models.llm import ModelSettings

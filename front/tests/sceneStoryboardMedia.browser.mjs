@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
 import { browserOutput, browserCleanup, captureBackend } from './browser-runtime.mjs'
-import { closeCanvasDetails, closePrecheck, openCanvasCard, openReadyStoryboard } from './generationCanvasWorkbench.browser-helpers.mjs'
+import { closeCanvasDetails, closePrecheck, openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 
 const { chromium } = createRequire(import.meta.url)('playwright')
 const root = fileURLToPath(new URL('..', import.meta.url))
@@ -128,15 +128,13 @@ try {
       await page.goto(management)
       await page.getByRole('button', { name: '生成新分镜画布', exact: true }).click()
       const config = page.getByRole('dialog', { name: '生成新分镜画布', exact: true })
-      await config.getByText('忠实提取', { exact: true }).click()
       defaultName = await config.getByRole('textbox', { name: '画布名称' }).inputValue()
       assert.match(defaultName, /^分镜画布-\d{8}-\d{6}$/)
-      await config.getByRole('button', { name: '下一步：确认生成', exact: true }).click()
-      await config.getByRole('button', { name: '确认生成', exact: true }).click()
+      await config.getByRole('button', { name: '开始生成', exact: true }).click()
       await request(modelSettingsUrl, 'PUT', { ...modelSettings, default_video_model_id: 'story-video-model' })
     }
     const card = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: defaultName, exact: true }) })
-    await card.getByText('分镜已就绪', { exact: true }).waitFor()
+    await card.getByText(modality === 'image' ? '分镜已就绪' : '当前已采用', { exact: true }).waitFor()
     assert.equal(page.url(), management)
     if (modality === 'image') {
       await page.getByRole('button', { name: '任务中心', exact: true }).click()
@@ -145,7 +143,9 @@ try {
       await taskRow.getByRole('button', { name: /查\s*看/ }).click()
       await page.getByRole('dialog', { name: '处理分镜提取结果', exact: true })
         .getByRole('button', { name: '应用并进入画布', exact: true }).click()
-    } else await openReadyStoryboard(page, defaultName)
+    } else {
+      await page.getByRole('dialog', { name: '分镜生成助手', exact: true }).getByRole('button', { name: '进入画布', exact: true }).click()
+    }
     await page.getByRole('region', { name: '生成画布工作台', exact: true }).waitFor()
     const canvas = new URL(page.url()).searchParams.get('canvas')
     const state = await poll(() => request(canvasUrl(canvas)), data => data.document.storyboard, 'storyboard was not saved')

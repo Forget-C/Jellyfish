@@ -10,7 +10,7 @@ from app.models.task import Task
 from app.schemas.generation_canvas import CanvasDocument
 from app.services.directing.existing_storyboard_check import STORYBOARD_CHECK_KIND
 from app.services.directing.storyboard_assembly import STORYBOARD_KIND
-from app.services.directing.storyboard_continuity_choices import visual_continuity_state
+from app.services.directing.storyboard_continuity_choices import planned_frame_modes, planned_tail_predecessors, visual_continuity_state
 from app.services.directing.storyboard_review import require_storyboard_review
 from app.services.directing.storyboard_review_basis import canvas_review_fingerprint, evidence_digest
 from app.services.generation_canvas.document_save import fixed_source_state
@@ -108,6 +108,17 @@ async def require_ordinary_save(db: AsyncSession, canvas: GenerationCanvas,
         raise diagnostic('STORYBOARD_REVIEW_REQUIRED', '分镜检查只能通过确认应用或撤销恢复',
                          {'canvas_id': canvas.id}, status=409)
     if not storyboard or before and storyboard.task_id == before.task_id:
+        planned = planned_tail_predecessors(storyboard)
+        modes = planned_frame_modes(storyboard)
+        cards = {card.id for card in document.cards}
+        for target, previous_card in planned_tail_predecessors(before).items():
+            if target in cards and planned.get(target) != previous_card:
+                raise diagnostic('STORYBOARD_REVIEW_REQUIRED', '同镜片段承接计划只能通过分镜应用更改',
+                                 {'card_id': target, 'path': ['storyboard', 'shots']}, status=409)
+        for target, mode in planned_frame_modes(before).items():
+            if target in cards and modes.get(target) != mode:
+                raise diagnostic('STORYBOARD_REVIEW_REQUIRED', '分镜计划的首尾帧要求只能通过分镜应用更改',
+                                 {'card_id': target, 'path': ['storyboard', 'shots']}, status=409)
         return
     task = await db.get(Task, storyboard.task_id)
     if (not task or task.kind != STORYBOARD_KIND or task.project_id != canvas.project_id
@@ -119,6 +130,7 @@ async def require_ordinary_save(db: AsyncSession, canvas: GenerationCanvas,
         baseline = {'expected_revision': result['base_revision'], 'document': result['document']}
         initial = (baseline['expected_revision'] == canvas.revision and not task.input_snapshot.get('reextract_canvas_id')
                    and not task.input_snapshot.get('review_retry_from')
+                   and not task.input_snapshot.get('production_plan_source')
                    and document.model_dump(mode='json') == baseline['document'])
         if not initial:
             applied = await db.get(CanvasSaveReceipt, (canvas.id, 'storyboard:' + task.id))

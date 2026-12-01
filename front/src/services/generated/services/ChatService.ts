@@ -20,6 +20,7 @@ import type { CanvasAssistantQuestionAnswer } from '../models/CanvasAssistantQue
 import type { GenerationSubmitRequest } from '../models/GenerationSubmitRequest';
 import type { LabChatCommand } from '../models/LabChatCommand';
 import type { LabModels } from '../models/LabModels';
+import type { StoryboardAnswer } from '../models/StoryboardAnswer';
 import type { TextLabCancelRequest } from '../models/TextLabCancelRequest';
 import type { TextLabRunRequest } from '../models/TextLabRunRequest';
 import type { CancelablePromise } from '../core/CancelablePromise';
@@ -116,7 +117,7 @@ export class ChatService {
         requestBody,
         idempotencyKey,
     }: {
-        kind: 'canvas' | 'chat' | 'text' | 'image' | 'video',
+        kind: 'canvas' | 'chat' | 'text' | 'image' | 'video' | 'storyboard',
         sessionId: string,
         requestBody: (CanvasAssistantMessage | LabChatCommand | TextLabRunRequest | GenerationSubmitRequest),
         idempotencyKey?: (string | null),
@@ -149,7 +150,7 @@ export class ChatService {
         sessionId,
         requestId,
     }: {
-        kind: 'canvas' | 'chat' | 'text' | 'image' | 'video',
+        kind: 'canvas' | 'chat' | 'text' | 'image' | 'video' | 'storyboard',
         sessionId: string,
         requestId: string,
     }): CancelablePromise<ApiResponse_ChatTurnReceipt_> {
@@ -178,10 +179,10 @@ export class ChatService {
         turnId,
         requestBody,
     }: {
-        kind: 'canvas' | 'chat' | 'text' | 'image' | 'video',
+        kind: 'canvas' | 'chat' | 'text' | 'image' | 'video' | 'storyboard',
         sessionId: string,
         turnId: string,
-        requestBody: (CanvasAssistantQuestionAnswer | ArtifactAnswer),
+        requestBody: (CanvasAssistantQuestionAnswer | ArtifactAnswer | StoryboardAnswer),
     }): CancelablePromise<ApiResponse_ChatTurnReceipt_> {
         return __request(OpenAPI, {
             method: 'POST',
@@ -211,7 +212,7 @@ export class ChatService {
         follow = true,
         lastEventId,
     }: {
-        kind: 'canvas' | 'chat' | 'text' | 'image' | 'video',
+        kind: 'canvas' | 'chat' | 'text' | 'image' | 'video' | 'storyboard',
         sessionId: string,
         after?: number,
         follow?: boolean,
@@ -248,7 +249,7 @@ export class ChatService {
         page = 1,
         pageSize = 50,
     }: {
-        kind: 'canvas' | 'chat' | 'text' | 'image' | 'video',
+        kind: 'canvas' | 'chat' | 'text' | 'image' | 'video' | 'storyboard',
         sessionId: string,
         page?: number,
         pageSize?: number,

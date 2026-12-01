@@ -1,0 +1,19 @@
+.workbench-confirmation-feedback { display: grid; gap: 8px; }
+.workbench-confirmation-submit > .ant-btn-loading-icon {
+  position: absolute;
+  inset-block: 0;
+  left: 50%;
+  translate: -50%;
+  display: grid;
+  place-items: center;
+  margin: 0;
+}
+.workbench-confirmation-submit.ant-btn-loading > span:not(.ant-btn-loading-icon) { opacity: 0; }
+.workbench-confirmation-controls { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+.workbench-confirmation-controls > .wb-action.ant-btn {
+  padding-inline: 8px;
+  font-size: 13px;
+}
+@media (max-width: 600px), (pointer: coarse) {
+  .workbench-confirmation-controls { --wb-control: 36px; }
+}

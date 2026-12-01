@@ -145,16 +145,24 @@ def video_reference_issues(capability: CanvasModelCapability, media: VideoMediaI
     frames = media.frames
     if frames.last and not frames.first and capability.requires_first_frame_for_last_frame:
         return [('FIRST_FRAME_REQUIRED', '当前模型使用尾帧时需要先采用首帧')]
-    mode = canvas_video_mode(media)
+    kinds = ['image'] * (int(bool(frames.first)) + int(bool(frames.last)) + len(frames.keys))
+    kinds += [reference.media_kind for group in media.subjects for reference in group.media]
+    return video_mode_reference_issues(capability, canvas_video_mode(media), kinds)
+
+
+def video_mode_reference_issues(
+    capability: CanvasModelCapability, mode: VideoOperationMode, kinds: list[str],
+) -> list[tuple[str, str]]:
+    """Evaluate declared reference constraints for actual or proposed video input."""
     rule = capability.video_modes.get(mode)
     if rule is None:
         return []
     if not rule.supported:
         return [('VIDEO_MODE_UNSUPPORTED', '当前模型不支持已采用素材对应的视频模式')]
-    frame_count = int(bool(frames.first)) + int(bool(frames.last)) + len(frames.keys)
-    subject_references = [reference for group in media.subjects for reference in group.media]
-    if rule.max_references is not None and frame_count + len(subject_references) > rule.max_references:
+    if rule.max_references is not None and len(kinds) > rule.max_references:
         return [('VIDEO_REFERENCE_LIMIT_EXCEEDED', '实际提交参考素材数量超出当前模式范围')]
+    if rule.reference_kinds is not None and any(kind not in rule.reference_kinds for kind in kinds):
+        return [('VIDEO_REFERENCE_KIND_UNSUPPORTED', '当前模式不支持此类参考素材')]
     return []
 
 

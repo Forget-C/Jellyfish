@@ -42,6 +42,7 @@ function taskTone(task: TaskUiItem): { color: string; label: string } {
   if (task.status === 'failed') return { color: 'red', label: uiText("失败") }
   if (task.status === 'succeeded') return { color: 'green', label: uiText("已完成") }
   if (task.cancelRequested) return { color: 'orange', label: uiText("取消中") }
+  if (task.stage === 'awaiting_storyboard_answer') return { color: 'orange', label: uiText("待你确认") }
   if (task.status === 'running') return { color: 'blue', label: uiText("运行中") }
   return { color: 'default', label: uiText("排队中") }
 }

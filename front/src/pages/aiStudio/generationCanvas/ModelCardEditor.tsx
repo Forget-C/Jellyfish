@@ -85,10 +85,12 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
     ? compiledVideoReferences(videoCard, resolved.compiled) : undefined
   const videoUses = videoCard && !savedVideo ? videoReferenceUses(videoCard, videoOutputs) : []
   const videoMode = savedVideo?.mode ?? videoReferenceMode(videoUses)
+  const plannedFramePair = document.storyboard?.shots.some(shot => shot.segments?.some(segment =>
+    segment.model_card_id === card.id && segment.mode === 'first_last_frames'))
   const { audioSwitch, nativeAudio } = videoAudioCapabilities(capability, videoMode)
   const someModeHasNativeAudio = Object.values(capability?.video_modes || {}).some(rule => rule.supported && rule.native_audio_output)
   const videoAdoptionIssue = (next: VideoModelCard) => {
-    const issue = capability && videoReferenceIssue(capability, videoReferenceUses(next, videoOutputs, true), next.prompt)
+    const issue = capability && videoReferenceIssue(capability, videoReferenceUses(next, videoOutputs, true), next.prompt, plannedFramePair)
     return issue ? uiText(issue) : undefined
   }
   const category = card.type?.split('.')[1] as ModelCategoryKey
@@ -164,7 +166,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
   }
   if (capability && videoCard) {
     const value = videoCard.config || {}
-    const referenceIssue = savedVideo ? savedVideo.issue : videoReferenceIssue(capability, videoUses, videoCard.prompt)
+    const referenceIssue = savedVideo ? savedVideo.issue : videoReferenceIssue(capability, videoUses, videoCard.prompt, plannedFramePair)
     if (referenceIssue) diagnostics.push(uiText(referenceIssue))
     if (value.ratio && !videoRatios(capability, videoMode).includes(value.ratio)) diagnostics.push(uiText("当前模式不支持已有视频画幅，配置已保留"))
     const output = videoOutputChoices(value, capability, videoMode)

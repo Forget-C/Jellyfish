@@ -16,8 +16,8 @@ from app.core.contracts.directing.production import ReviewPacket
 from app.core.contracts.directing.scene_objects import SceneObjectExtraction
 from app.core.contracts.directing.scene_storyboard import SceneStoryboard, StoryboardOrganization
 from app.services.chapters.explanations import explanation_basis
-from app.services.directing.storyboard_assembly import STORYBOARD_KIND, validate_storyboard
-from app.services.directing.storyboard_scope import REQUIRED_SUBJECTS, SUBJECT_PORTS, organization_inputs, validate_organization
+from app.services.directing.storyboard_assembly import STORYBOARD_KIND, storyboard_design_inputs, validate_storyboard
+from app.services.directing.storyboard_scope import organization_inputs, validate_organization
 from app.core.contracts.directing.review_revision import ReviewRevisionCandidate
 from app.core.contracts.directing.workspace import AIRequest, DivisionResult
 from app.models.directing import DirectingRevision, Sequence
@@ -107,16 +107,7 @@ def generate_directing_result(kind: str, llm, args: dict):
         instruction += "\nshooting_notes 是按本场原文范围选入的章节拍摄解释，两种模式均用于理解空间、动作和状态；不是必须逐条满足的执行约束，也不构成验收门槛。choice=delegate 交由生成设计。与原文事实分别表达，不伪造原文摘录，不覆盖原文冲突，不视为模型自行新增的场次情节。"
     model_args = args
     if kind == STORYBOARD_KIND:
-        from app.services.directing.storyboard_assembly import storyboard_design_fields
-        model_args = {'mode': args['mode'], 'script_text': args['script_text'],
-                      'objects': [{key: item[key] for key in ('id', 'kind', 'name', 'excerpt')} for item in args['objects']],
-                      'source_explanations': args.get('source_explanations', []), 'source_start': args.get('source_start'),
-                      'shooting_notes': args.get('shooting_notes', []),
-                      'supported_design_fields': storyboard_design_fields(),
-                      'subject_card_types': sorted(SUBJECT_PORTS),
-                      'required_subject_card_types': sorted(REQUIRED_SUBJECTS)}
-    elif kind == STORYBOARD_ORGANIZATION:
-        model_args = args
+        model_args = storyboard_design_inputs(args)
     note_rules = (
         '分镜字段用 excerpt 表示出处。fact 必须同时有 text 和 excerpt，proposal 必须有 text，可选 excerpt。'
         '其他状态不得带 text，absent 和 not_applicable 必须有 excerpt 和 reason。'

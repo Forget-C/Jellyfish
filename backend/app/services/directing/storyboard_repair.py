@@ -63,6 +63,7 @@ def repair_storyboard(llm, inputs: dict) -> StoryboardRepairResult:
         '使用相同 shot_id、design_id、field_id，text 仅含修正后的可执行描述。'
         '保留原文事实、因果、对象、镜头顺序、范围、关联和所有其他字段。'
         '优先保留原文事实、人工决定与共享空间安排，选择影响字段最少的方案；修正朝向后核对持物可见性。不同解会明显改变视觉意图且无法判断时不要擅自取舍。'
+        '如果有 repair_approach，按该处理办法局部修正。参考 creator_opinion，不得使用 rejected_approaches 中的办法。'
         '不能确定如何修正时省略该项；无安全修改时返回空 edits。只返回符合结构的 JSON：'
     )
     return invoke_storyboard_json(llm, inputs, StoryboardRepairResult, instruction,

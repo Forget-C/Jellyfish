@@ -53,13 +53,13 @@ export function StoryboardReviewFindings({ report, candidate, action, compact = 
 }
 
 /** Compare the saved revision and exact overwrite selection before applying. */
-export function SceneStoryboardReview({ scope, editable, prepare, reload, apply, applying, saveError, report, candidate, onRepaired, onRepairAccepted, onRepairSubmissionChange, savedCheck, reviewedOverwrite, repairDetails, structureIssues, inline = false, actionHost, onAlreadyApplied, onOpenCanvas }: {
+export function SceneStoryboardReview({ scope, editable, prepare, reload, apply, applying, saveError, report, candidate, onRepaired, onRepairAccepted, onRepairSubmissionChange, savedCheck, reviewedOverwrite, repairDetails, structureIssues, inline = false, risksOnly = false, actionHost, onAlreadyApplied, onOpenCanvas }: {
   scope: StoryboardScope & { projectId: string }; editable: boolean; prepare: () => Promise<StoryboardReviewPreparation | undefined>;
   reload: () => Promise<boolean>; apply: (choice: StoryboardApplication) => Promise<boolean>; applying: boolean; saveError?: string;
   report?: StoryboardReviewReport | null; candidate?: StoryboardCandidate | null;
   repairDetails?: StoryboardTaskRead['repair_details'];
   structureIssues?: string[];
-  onAlreadyApplied?: () => void; actionHost?: HTMLElement | null; inline?: boolean; onOpenCanvas?: () => void;
+  onAlreadyApplied?: () => void; actionHost?: HTMLElement | null; inline?: boolean; risksOnly?: boolean; onOpenCanvas?: () => void;
   onRepaired: (result: StoryboardTaskRead) => void;
   onRepairAccepted?: (taskId: string) => void;
   onRepairSubmissionChange?: (submitting: boolean) => void;
@@ -200,7 +200,7 @@ export function SceneStoryboardReview({ scope, editable, prepare, reload, apply,
   })
   const actions = <WorkbenchDialogActions secondary={!inline && <ReviewButton light={inline} variant="quiet" disabled={busy} onClick={close}>{uiText("暂不应用")}</ReviewButton>}>
     <ReviewButton light={inline} variant="primary" loading={applying} disabled={!review || !ready || !editable || busy || !!repairIntent || !!manualStacks.length || blocked}
-      onClick={() => void applyReview()}>{inline ? uiText("应用并进入画布") : automaticStacks.length ? uiText("应用并解除受影响的堆叠") : uiText("应用分镜")}</ReviewButton>
+      onClick={() => void applyReview()}>{inline && !risksOnly ? uiText("应用并进入画布") : automaticStacks.length ? uiText("应用并解除受影响的堆叠") : uiText("应用分镜")}</ReviewButton>
   </WorkbenchDialogActions>
   const content = <>
     {!!structureIssues?.length && <details><summary>{uiText("已完成结构纠错，查看原问题")}</summary>
@@ -244,7 +244,7 @@ export function SceneStoryboardReview({ scope, editable, prepare, reload, apply,
                 ? [...values, conflict.id] : values.filter(id => id !== conflict.id))}>
               {conflict.previously_accepted ? uiText("已接受此风险") : uiText("保留当前设计并接受此风险")}
             </Checkbox>
-            {conflict.can_repair && <ReviewButton light={inline} variant="quiet" disabled={!editable || busy || !!continuity?.stale ||
+            {!risksOnly && conflict.can_repair && <ReviewButton light={inline} variant="quiet" disabled={!editable || busy || !!continuity?.stale ||
               !!repairIntent && repairIntent.targeted_repair?.conflict_id !== conflict.id} onClick={() => void repair(conflict)}>
               {repairIntent?.targeted_repair?.conflict_id === conflict.id ? uiText("核实定向修正") : uiText("定向修正")}
             </ReviewButton>}

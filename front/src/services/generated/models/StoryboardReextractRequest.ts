@@ -14,5 +14,6 @@ export type StoryboardReextractRequest = {
     mode?: 'complete' | 'faithful';
     basis_token?: (string | null);
     use_saved_objects?: boolean;
+    interactive?: boolean;
     adopt_current_source?: boolean;
 };

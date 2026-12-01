@@ -36,7 +36,10 @@ def writing_inputs(document, card, args):
     if segment and unit:
         unit['segments'] = [segment]
         unit['model_card_ids'] = [card.id]
-    return {'prompt_unit': {'card_id': card.id, 'shot': unit, 'segment': segment}, 'script_text': args['script_text'],
+    excerpt = next((origin.excerpt for origin in document.storyboard.origins[card.id].sources), '') if (
+        segment and segment.get('mode') and card.id in document.storyboard.origins) else ''
+    return {'prompt_unit': {'card_id': card.id, 'shot': unit, 'segment': segment, **({'excerpt': excerpt} if excerpt else {})},
+            'script_text': excerpt or args['script_text'],
             'designs': designs, 'references': references, 'config': card.config.model_dump(mode='json'), 'mode': args['mode'],
             'correction_notes': args.get('structure_resume', {}).get('correction_notes', args.get('correction_notes', ''))}
 
@@ -52,14 +55,16 @@ def input_identity(inputs, generated=None):
     return hashlib.sha256(json.dumps(inputs, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
-def write_video_prompt(llm, inputs):
+def write_video_prompt(llm, inputs, guidance=''):
     """One attempt per unit; the task owns persistence and phase-specific recovery."""
     result = invoke_storyboard_json(llm, inputs, StoryboardPromptOutput,
+        f'{guidance}\n'
         '编写此视频单元的设计性提示词，原文仅为事实依据，结合设计编写可执行的动作、表演、对白与镜头描述，不能照抄原文或仅排列引用。'
         'mode 为 faithful 时不新增原文之外的事实或动作，只组织已提供设计。仅编写 prompt_unit 所属单元，不将其他镜头动作带入。只使用提供的 binding_id；人物素材引用以 reference 片段插入句中，不自行编造素材或名称映射。'
         'designs 必须逐一列出输入 designs 的 card.id，不重不漏。body 表示已融合到文字，不再追加；reference 表示正文引用整卡且不重复转述；before/after 表示独立附加。'
         '动作、节拍、事件、表演、站位、活动、对白、运镜默认融入正文；整体风格、摄影机、灯光、情境、锚点、叙事、环境默认前置；规则、事实、创作控制、指导、验收默认后置。'
         '具体阶段、动作、目标画面优先于类型，焦点、构图、连续性、声音按实际作用判断；制作片段指导融入正文。保留未定和适用范围。'
+        '局部修正时遵循 review_findings 的具体建议，参考 creator_opinion，排除 rejected_approaches。'
         '只返回 JSON。', '视频提示词生成结果无效，请重试提示词生成', response_label='提示词响应')
     if any(part.kind == 'text' and re.search(r'(?<!\\)@', part.text) for part in result.segments):
         raise DirectingOutputError('提示词中的 @ 引用尚未绑定，请重试提示词生成')
