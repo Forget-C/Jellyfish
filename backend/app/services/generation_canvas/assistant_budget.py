@@ -8,6 +8,14 @@ CONTEXT_LIMIT_ERROR = 'ASSISTANT_CONTEXT_LIMIT_EXCEEDED'
 _REVISION_SUBJECT = '正在修改这条待审批建议：'
 
 
+class CanvasContextLimit(HTTPException):
+    """A stopped model request with any public prose already produced by the turn."""
+
+    def __init__(self):
+        super().__init__(422, CONTEXT_LIMIT_ERROR)
+        self.partial_reply = ''
+
+
 def revision_subject(proposal):
     """Mark the existing suggestion as part of an explicit revision request."""
     return AIMessage(content=_REVISION_SUBJECT + str(proposal))
@@ -41,7 +49,7 @@ def messages_within_budget(messages, system_message, tools, limit):
         [system_message] if system_message else [], chars_per_token=2, tools=tools,
     ) - sum(_token_cost(message) for message in messages[preserved:])
     if remaining < 0:
-        raise HTTPException(422, CONTEXT_LIMIT_ERROR)
+        raise CanvasContextLimit()
     cursor, exchange_cost = preserved, 0
     for index in range(preserved - 1, -1, -1):
         message = messages[index]
