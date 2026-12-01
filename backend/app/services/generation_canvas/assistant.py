@@ -23,6 +23,7 @@ from app.services.chat.admission import command_digest
 from app.services.chat.execution_budget import ExecutionBudget
 from app.services.chat.harness import build_chat_agent
 from app.services.chat.tool_calls import close_unconfirmed_calls
+from app.services.chat.tool_results import present_tool_result, tool_result_fits, tool_result_token_limit
 from app.models.canvas_assistant import (
     CanvasAssistantEvent, CanvasAssistantGeneration, CanvasAssistantSession, CanvasAssistantTurn,
 )
@@ -41,7 +42,9 @@ from app.services.generation_canvas.assistant_checkpoint import (
     CanvasCheckpointer, CheckpointMediaUnavailable, assistant_lease_heartbeat, assistant_lease_now,
 )
 from app.services.generation_canvas.assistant_context import (
-    CANVAS_PAGE_SIZE, card_read_details, context_page, prioritize_context_cards, read_context_coverage, read_text_context_coverage, resolve_assistant_context, resolve_external_canvas_cards,
+    CANVAS_PAGE_SIZE, CanvasReadReference, canvas_read_page, captured_canvas_read, card_read_details, context_page,
+    prioritize_context_cards, read_context_coverage, read_text_context_coverage, resolve_assistant_context,
+    resolve_external_canvas_cards, summarize_canvas_page,
 )
 from app.services.generation_canvas.assistant_confirmation_question import (
     confirmation_evidence, interpret_confirmation_feedback, recent_confirmation_followups,
@@ -340,7 +343,8 @@ class CanvasAssistant:
         turn = CanvasAssistantTurn(
             canvas_id=session.canvas_id, request_id=source_id, sequence=session.sequence, text=command['text'],
             model_id=pending['model_id'], reply=pending.get('failure_reply') or (pending.get('progress') or {}).get('reply') or '',
-            stopped=True, context=pending['context'], revises=command['revises'], repairs=command.get('repairs'),
+            stopped=True, context=pending['context'], tool_results=pending.get('tool_results'),
+            revises=command['revises'], repairs=command.get('repairs'),
             instructions=pending.get('instructions'), revises_field=command.get('revises_field'),
             question_answers=pending.get('answers'),
             attachments=[{'file_id': file_id, 'observation': 'unavailable'} for file_id in command['attachment_file_ids']],
@@ -468,7 +472,8 @@ class CanvasAssistant:
         turn = CanvasAssistantTurn(
             canvas_id=canvas_id, request_id=command.request_id, sequence=session.sequence,
             text=command.text, model_id=pending['model_id'], reply=progress.get('reply') or '',
-            context=pending.get('context'), question_answers=[*pending.get('answers', []), answer.model_dump(mode='json')],
+            context=pending.get('context'), tool_results=pending.get('tool_results'),
+            question_answers=[*pending.get('answers', []), answer.model_dump(mode='json')],
             instructions=pending.get('instructions'), canvas_references=command.model_dump(mode='json')['canvas_references'],
             proposal_issues=[item.model_dump(mode='json') for item in saved.issues] or None,
             attachments=progress.get('attachments'),
@@ -699,8 +704,11 @@ class CanvasAssistant:
         model_id = model.id
         client = await self._model_client(model, provider, capability, stream_reply=command.stream_reply)
         messages = []
+        read_history = {}
         readable_approvals = []
         for turn in await self._turns(canvas_id) if explanation is None else ():
+            if turn.context and turn.tool_results:
+                read_history[turn.request_id] = (turn.context, turn.tool_results)
             if turn.confirmation_feedback_intent == 'revise':
                 continue
             readable_approvals.extend((turn.approval_requests or {}).values())
@@ -749,6 +757,9 @@ class CanvasAssistant:
                                    'referenced_cards': referenced_cards,
                                    'execution_budget': {'used_seconds': used, 'active_since': started_at.isoformat()},
                                    'approval_protocol': APPROVAL_PROTOCOL_VERSION}
+        if resuming and pending.get('tool_results'):
+            session.pending_request = {**session.pending_request, 'tool_results': pending['tool_results']}
+        read_history[command.request_id] = (context, dict(session.pending_request.get('tool_results', {})))
         if confirmation_child:
             session.pending_request = {**session.pending_request, 'confirmation_child': True}
         if resuming and pending.get('validated_preview'):
@@ -856,6 +867,7 @@ class CanvasAssistant:
                         on_phase=(lambda phase: checkpoint.report_progress(phase=phase)) if command.stream_reply else None,
                         max_input_tokens=capability.max_input_tokens, question_answers=answers, delegation=delegation,
                         read_names=(canvas_id, command.context.draft.get('display_titles', {})) if command.context else None,
+                        read_history=read_history,
                     )
                     reply, skills, observed = await run_reply_stream(canvas_id, command.request_id, result)
                     if command.confirmation_feedback:
@@ -894,6 +906,7 @@ class CanvasAssistant:
                     if stopped is not None:
                         return stopped
                     raise HTTPException(409, 'Canvas assistant reply lease expired')
+                tool_results = session.pending_request.get('tool_results')
                 session.pending_token = session.pending_until = None
                 session.pending_request = session.pending_checkpoint = None
                 proposal = edit_draft.proposal if edit_draft else None
@@ -990,7 +1003,8 @@ class CanvasAssistant:
                         proposal_receipt['_confirmation_feedback_intent'] = feedback_intent
                 turn = CanvasAssistantTurn(
                     canvas_id=canvas_id, sequence=session.sequence, request_id=command.request_id,
-                    model_id=model_id, text=command.text, reply=reply, context=context, attachments=attachments,
+                    model_id=model_id, text=command.text, reply=reply, context=context, tool_results=tool_results,
+                    attachments=attachments,
                     skills=[skill.model_dump() for skill in skills], question_answers=answers or None,
                     subtasks=[item.model_dump(mode='json') for item in delegation.results.values()] if delegation else None,
                     instructions=instructions or None, revises_field=field_reference, canvas_references=card_references or None,
@@ -1119,7 +1133,8 @@ class CanvasAssistant:
         turn = CanvasAssistantTurn(
             canvas_id=session.canvas_id, request_id=command.request_id, sequence=session.sequence,
             text=command.text, model_id=pending['model_id'], reply=pending['failure_reply'],
-            context=pending.get('context'), revises=command.revises, repairs=command.repairs,
+            context=pending.get('context'), tool_results=pending.get('tool_results'),
+            revises=command.revises, repairs=command.repairs,
             revises_field=command.revises_field.model_dump() if command.revises_field else None,
             proposal_receipt={
                 **({'_revises_card_id': command.revises_card_id} if command.revises_card_id else {}),
@@ -1256,7 +1271,7 @@ class CanvasAssistant:
                      question_answers: list[dict] | None = None, delegation: CanvasDelegation | None = None,
                      on_phase=None, model_adapter: CanvasModelAdapter | None = None,
                      read_names: tuple[str, dict[str, str]] | None = None, budget: ExecutionBudget | None = None,
-                     explanation: str | None = None, classify_feedback: bool = False,
+                     explanation: str | None = None, classify_feedback: bool = False, read_history=None,
                      ) -> tuple[str, list[CanvasAssistantSkillUse], list[str] | None]:
         budget = budget or ExecutionBudget(MODEL_DEADLINE_SECONDS)
         request_text = messages[-1].text
@@ -1268,21 +1283,41 @@ class CanvasAssistant:
             edit_draft.writing_shot_plan = write_plan or continue_plan
         cards = prioritize_context_cards(context, request_text) if context else []
         page_size = CANVAS_PAGE_SIZE if max_input_tokens is None else max(1, min(CANVAS_PAGE_SIZE, max_input_tokens // 512))
+        read_history = read_history or {}
+        turn_id = checkpoint.config['configurable']['thread_id'] if checkpoint else None
+        _, tool_results = read_history.setdefault(turn_id, (context, {}))
+        historical_reads = any(frozen and results for frozen, results in read_history.values())
 
         @tool
         async def read_canvas(runtime: ToolRuntime, offset: Annotated[int, Field(ge=0)] = 0,
-                                limit: Annotated[int, Field(ge=1, le=CANVAS_PAGE_SIZE)] = page_size) -> str:
-            """Read the locked canvas cards by index. Follow next_offset to read more cards."""
-            if context is None:
-                return ''
-            if model_adapter:
-                await model_adapter.planning.read(offset=offset, limit=min(limit, page_size))
-            page = budgeted_tool_page(context, cards, offset=offset, limit=min(limit, page_size),
-                                     runtime=runtime, tools=tools, system=CANVAS_ASSISTANT_PROMPT + guidance + professional,
-                                     budget=max_input_tokens)
-            if checkpoint and read_names:
-                observed_cards = card_read_details(read_names[0], json.loads(page)['cards'], read_names[1])
-                await checkpoint.report_custom_event(CARDS_READ, {'cards': observed_cards})
+                                limit: Annotated[int, Field(ge=1, le=CANVAS_PAGE_SIZE)] = page_size,
+                                read_reference: CanvasReadReference | None = None) -> str:
+            """Read locked cards by index. A read_reference reads an exact evidence fragment by character offset.
+
+            Pass the reference from a summarized page, or specify a card_id to locate its latest historical read.
+            Follow next_offset in either mode. Historical evidence is reference data for the original revision.
+            """
+            if runtime.tool_call_id in tool_results:
+                return tool_results[runtime.tool_call_id]
+            observed_cards = []
+            system = CANVAS_ASSISTANT_PROMPT + guidance + professional
+            if read_reference is not None:
+                captured = captured_canvas_read(read_history, read_reference, current_turn=turn_id)
+                page = budgeted_canvas_fragment(captured, offset=offset, runtime=runtime, tools=tools,
+                                               system=system, budget=max_input_tokens)
+            elif context is None:
+                return json.dumps({'status': 'unavailable', 'reason': '本轮没有当前画布范围。'})
+            else:
+                if model_adapter:
+                    await model_adapter.planning.read(offset=offset, limit=min(limit, page_size))
+                page = budgeted_tool_page(context, cards, offset=offset, limit=min(limit, page_size),
+                                         runtime=runtime, tools=tools, system=system, budget=max_input_tokens)
+                if read_names:
+                    ids = {card['id'] for card in json.loads(page)['cards']}
+                    observed_cards = card_read_details(read_names[0], [card for card in cards if card['id'] in ids], read_names[1])
+            if checkpoint:
+                page = await checkpoint.save_canvas_read(runtime.tool_call_id, page, observed_cards)
+            tool_results[runtime.tool_call_id] = page
             return page
 
         guidance = ('本次请求包含已锁定的画布依据。先调用 read_canvas，再分析其中的目标及已采用来源。按 next_offset 分批读取必要范围。'
@@ -1290,7 +1325,7 @@ class CanvasAssistant:
         if write_plan and context is None:
             return '这轮没有收到画布范围，未发起写入。请选择当前画布或目标卡片，再生成待审批的修改提案。', [], None
         used_skills: dict[str, CanvasAssistantSkillUse] = {}
-        tools = [read_canvas] if context and supports_tools else []
+        tools = [read_canvas] if (context or historical_reads) and supports_tools else []
         assigned = () if explanation is not None else (
             requested_skills(request_text) if supports_tools else text_skill_context(request_text, planning=planning))
         if planning and supports_tools and not assigned:
@@ -1462,10 +1497,7 @@ class CanvasAssistant:
                 raise HTTPException(502, MODEL_FAILED)
             return raw_reply, [], None
         earlier_design = earlier_canvas_prose(history[:-1]) if supports_tools else ''
-        if supports_tools and context is not None and not any(
-            isinstance(message, ToolMessage) and message.name == 'read_canvas' and message.status == 'success'
-            for message in history
-        ):
+        if supports_tools and context is not None and not any(map(canvas_read_page, history)):
             if edit_draft:
                 edit_draft.proposal = None
             if layout_draft:
@@ -1741,25 +1773,63 @@ def pending_budget_state(pending, lease_until):
 
 def budgeted_tool_page(context, cards, *, offset, limit, runtime, tools, system, budget):
     """Return the largest actual page that fits the remaining active-turn budget."""
+    reference = {'turn_id': runtime.config.get('configurable', {}).get('thread_id'), 'tool_call_id': runtime.tool_call_id}
+
     def encode(size):
-        return json.dumps(context_page(context, cards, offset=offset, limit=size), ensure_ascii=False)
+        payload = context_page(context, cards, offset=offset, limit=size)
+        return present_tool_result(
+            json.dumps(payload, ensure_ascii=False), max_input_tokens=budget,
+            summarize=lambda: json.dumps(summarize_canvas_page(payload, reference), ensure_ascii=False),
+            fallback=lambda: json.dumps(summarize_canvas_page(payload, reference, preview=False), ensure_ascii=False),
+        )
 
     if budget is None:
         return encode(limit)
     system_message = SystemMessage(content=system)
     for size in range(min(len(cards) - offset, limit), 0, -1):
         page = encode(size)
-        receipt = ToolMessage(content=page, tool_call_id=runtime.tool_call_id, name='read_canvas')
-        try:
-            messages_within_budget([*runtime.state['messages'], receipt], system_message, tools, budget)
-        except HTTPException as error:
-            if error.detail != CONTEXT_LIMIT_ERROR:
-                raise
-        else:
+        if _canvas_read_fits_request(page, runtime, tools, system_message, budget):
             return page
     payload = context_page(context, cards, offset=offset, limit=0)
     payload.update(next_offset=None, context_limited=offset < len(cards))
     return json.dumps(payload, ensure_ascii=False)
+
+
+def budgeted_canvas_fragment(captured, *, offset, runtime, tools, system, budget):
+    """Read the frozen evidence without turning a large result into another oversized result."""
+    if captured is None:
+        return json.dumps({'status': 'unavailable', 'reason': '此会话没有匹配的已读画布依据。'}, ensure_ascii=False)
+    reference, raw_page = captured
+    raw = json.dumps(raw_page, ensure_ascii=False, sort_keys=True)
+    system_message = SystemMessage(content=system)
+
+    def encode(end):
+        return json.dumps({'status': 'available', 'read_reference': reference, 'content': raw[offset:end],
+                           'next_offset': end if end < len(raw) else None}, ensure_ascii=False)
+
+    if offset >= len(raw):
+        return encode(len(raw))
+    left, right = offset + 1, min(len(raw), offset + tool_result_token_limit(budget) * 2)
+    best = None
+    while left <= right:
+        end = (left + right) // 2
+        fragment = encode(end)
+        if tool_result_fits(fragment, budget) and _canvas_read_fits_request(fragment, runtime, tools, system_message, budget):
+            best, left = fragment, end + 1
+        else:
+            right = end - 1
+    return best or json.dumps({'status': 'context_limited', 'read_reference': reference}, ensure_ascii=False)
+
+
+def _canvas_read_fits_request(page, runtime, tools, system_message, budget):
+    receipt = ToolMessage(content=page, tool_call_id=runtime.tool_call_id, name='read_canvas')
+    try:
+        messages_within_budget([*runtime.state['messages'], receipt], system_message, tools, budget)
+    except HTTPException as error:
+        if error.detail != CONTEXT_LIMIT_ERROR:
+            raise
+        return False
+    return True
 
 
 def assistant_card_catalog(kind):

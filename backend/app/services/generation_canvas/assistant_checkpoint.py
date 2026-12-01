@@ -19,7 +19,7 @@ from app.models.canvas_assistant import CanvasAssistantEvent, CanvasAssistantSes
 from app.schemas.canvas_assistant import CanvasAssistantExchange, CanvasAssistantProgress
 from app.schemas.interaction import ChatToolCall
 from app.services.chat.tool_calls import TOOL_EVENTS, advance_tool_call
-from app.services.generation_canvas.assistant_events import append_custom_event, publish_events, publish_skill_event, publish_tool_event, tool_call_read
+from app.services.generation_canvas.assistant_events import CARDS_READ, append_custom_event, publish_events, publish_skill_event, publish_tool_event, tool_call_read
 
 CHECKPOINT_LIMIT = 8 * 1024 * 1024
 CHECKPOINT_DATA_LIMIT = 32 * 1024 * 1024
@@ -212,6 +212,22 @@ class CanvasCheckpointer(CanvasGraphSnapshot):
                 raise HTTPException(409, 'Canvas assistant reply lease expired')
             await append_custom_event(db, session, session.pending_request['command']['request_id'], kind, payload)
             await self._commit(db)
+
+    async def save_canvas_read(self, call_id: str, content: str, observed_cards):
+        """Save the exact model-facing result and publish only its public coverage."""
+        async with self._lock, self._sessions() as db:
+            session = await db.get(CanvasAssistantSession, self._canvas_id, with_for_update=True, populate_existing=True)
+            if session is None or session.pending_token != self._token:
+                raise HTTPException(409, 'Canvas assistant reply lease expired')
+            pending = session.pending_request
+            results = pending.get('tool_results', {})
+            if call_id in results:
+                return results[call_id]
+            session.pending_request = {**pending, 'tool_results': {**results, call_id: content}}
+            if observed_cards:
+                await append_custom_event(db, session, pending['command']['request_id'], CARDS_READ, {'cards': observed_cards})
+            await self._commit(db)
+            return content
 
     async def report_progress(self, **changes):
         """Commit observed facts only while this execution owns the turn lease."""
