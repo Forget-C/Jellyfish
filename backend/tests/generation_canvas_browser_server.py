@@ -62,7 +62,6 @@ def configure_media_storage():
     "Share an isolated on-disk object fixture across API and real Worker processes."
     if os.environ.get('CANVAS_BROWSER_MEDIA_STORAGE'):
         from hashlib import sha256
-        from types import SimpleNamespace
         from botocore.exceptions import ClientError
         from app.core import storage
         media_dir = Path(os.environ['CANVAS_BROWSER_MEDIA_STORAGE'])
@@ -80,7 +79,10 @@ def configure_media_storage():
             path = file_path(key)
             if not path.is_file():
                 raise ClientError({'Error': {'Code': 'NoSuchKey'}}, 'HeadObject')
-            return SimpleNamespace(size=path.stat().st_size, content_type=path.with_suffix('.mime').read_text(), extra={})
+            return storage.StoredFileInfo(
+                key=key, url='unused', size=path.stat().st_size,
+                content_type=path.with_suffix('.mime').read_text(),
+            )
         storage.upload_file = upload_file
         storage.download_file = download_file
         storage.get_file_info = get_file_info

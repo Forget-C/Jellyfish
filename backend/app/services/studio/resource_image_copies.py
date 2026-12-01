@@ -23,8 +23,8 @@ async def copy_image_file(db, *, file_id, copy_id=None):
     if existing is not None:
         return await require_available_file(db, file_id=target_id, expected_type="image")
     key = f"files/{target_id}{Path(original.storage_key).suffix}"
-    contents = await storage.download_file(key=original.storage_key)
-    await storage.upload_file(key=key, data=contents, content_type=original.content_type)
+    contents = await storage.storage_backend.download_file(key=original.storage_key)
+    await storage.storage_backend.upload_file(key=key, data=contents, content_type=original.content_type)
     target = FileItem(id=target_id, type=original.type, name=original.name, tags=deepcopy(original.tags),
         storage_key=key, content_type=original.content_type, size_bytes=original.size_bytes,
         width=original.width, height=original.height, content_hash=original.content_hash)

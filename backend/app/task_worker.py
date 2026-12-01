@@ -31,6 +31,7 @@ from app.core.integrations.model_capabilities import describe_operation
 from app.core.contracts.model_provider import UnsupportedModelInput
 from app.core.integrations.media_provider import bind_media_provider, ProviderDataError
 from app.core.contracts.directing.scene_storyboard import SceneStoryboard, StoryboardApplication, StoryboardOrganization, StoryboardReviewReport
+from app.core.contracts.storage import StorageFailure
 from app.core.contracts.task import TaskStatus
 from app.models.llm import Model, ModelCategoryKey, Provider
 from app.models.task import Task
@@ -1382,7 +1383,8 @@ class TaskWorker:
             return f"供应商请求失败，HTTP {error.response.status_code}"
         if isinstance(error, (TimeoutError, APITimeoutError)):
             return "请求或执行超时"
-        return f"任务处理失败：{type(error).__name__}"
+        cause = error.__cause__ if isinstance(error, StorageFailure) else None
+        return f"任务处理失败：{type(cause or error).__name__}"
 
 
 async def main() -> None:

@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
+from app.core.storage import StoredFileInfo
 from app.models.studio import (
     Actor,
     ActorImage,
@@ -142,7 +143,7 @@ async def test_resolve_reference_image_refs_by_file_ids_returns_data_urls(monkey
 
     async def _fake_get_file_info(*, key: str):
         assert key == "images/sample.png"
-        return SimpleNamespace(content_type="image/png")
+        return StoredFileInfo(key=key, url="unused", content_type="image/png")
 
     monkeypatch.setattr("app.services.studio.image_task_references.storage.download_file", _fake_download_file)
     monkeypatch.setattr("app.services.studio.image_task_references.storage.get_file_info", _fake_get_file_info)

@@ -24,8 +24,10 @@ from app.task_worker import TaskWorker
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("discrete", "stored"), [(False, False), (True, False), (False, True)])
-async def test_worker_restart_polls_original_id_without_new_submission(monkeypatch, discrete, stored):
+@pytest.mark.parametrize(("discrete", "stored", "storage_denied"), [
+    (False, False, False), (True, False, False), (False, True, False), (False, False, True),
+])
+async def test_worker_restart_polls_original_id_without_new_submission(monkeypatch, discrete, stored, storage_denied):
     """模拟重启后只 GET 原 ID，下载完成才将本地任务置为成功。"""
     from dataclasses import replace
     from app.core.integrations.vidu import video_capabilities
@@ -58,8 +60,9 @@ async def test_worker_restart_polls_original_id_without_new_submission(monkeypat
         return httpx.Response(200, json={"state": "success", "creations": [{"url": "https://media.invalid/video"}]})
 
     async def head(**kwargs):
-        """输出尚未存储。"""
-        raise ClientError({"Error": {"Code": "NoSuchKey"}}, "HeadObject")
+        """模拟输出缺失或存储拒绝读取。"""
+        error_code = "AccessDenied" if storage_denied else "NoSuchKey"
+        raise ClientError({"Error": {"Code": error_code, "Message": "private object details"}}, "HeadObject")
 
     async def upload(**kwargs):
         """对象上传完成前，任务必须仍为运行中。"""
@@ -138,12 +141,18 @@ async def test_worker_restart_polls_original_id_without_new_submission(monkeypat
                 await asyncio.gather(*list(worker.jobs.values()))
                 async with sessions() as db:
                     task = await db.get(Task, task_id)
-                    assert task.status == "succeeded"
                     assert task.provider_task_id == "original-id"
                     result = await TaskQueries(db).result(task_id)
-                    assert len(result.outputs) == 1 and result.outputs[0].ordinal == 0
-                assert [request.method for request in requests] == (["POST", "GET"] if stored else ["POST", "GET", "GET"])
-                assert uploads == ([] if stored else [b"video"])
+                    if storage_denied:
+                        assert task.status == "failed"
+                        assert task.error_message == "任务处理失败：ClientError"
+                        assert result.outputs == []
+                    else:
+                        assert task.status == "succeeded"
+                        assert len(result.outputs) == 1 and result.outputs[0].ordinal == 0
+                needs_download = not (stored or storage_denied)
+                assert [request.method for request in requests] == (["POST", "GET", "GET"] if needs_download else ["POST", "GET"])
+                assert uploads == ([b"video"] if needs_download else [])
             finally:
                 worker.text_pool.shutdown(wait=True)
     finally:

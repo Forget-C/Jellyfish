@@ -43,8 +43,8 @@ async def test_generation_cannot_overwrite_an_existing_picture(tmp_path):
 @pytest.mark.asyncio
 async def test_local_edit_render_uses_new_record_in_source_angle(tmp_path, monkeypatch):
     from app.core import storage
-    async def file_info(**_kwargs):
-        return None
+    async def file_info(*, key):
+        return storage.StoredFileInfo(key=key, url='unused')
     monkeypatch.setattr(storage, 'get_file_info', file_info)
     async with database(tmp_path) as sessions, client_for(sessions) as client:
         from app.api.v1.routes.studio.generation_prompts import router

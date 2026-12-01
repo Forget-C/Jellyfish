@@ -168,7 +168,7 @@ async def execute_processing(sessions, task):
     async with sessions() as db:
         source = await require_available_file(db, file_id=snapshot['source_file_id'], expected_type='video', lock=False)
         source_key = source.storage_key
-    video = await storage.download_file(key=source_key)
+    video = await storage.storage_backend.download_file(key=source_key)
     file_id = task.id
     result = {'file_id': file_id}
     if snapshot['operation'] == 'processor.audio_track':
@@ -184,7 +184,7 @@ async def execute_processing(sessions, task):
         name = '视频首帧' if snapshot['operation'] == 'processor.first_frame' else '视频尾帧'
         media_type, content_type, extension = FileType.image, 'image/png', 'png'
     storage_key = f'files/{file_id}.{extension}'
-    await storage.upload_file(key=storage_key, data=BytesIO(content), content_type=content_type)
+    await storage.storage_backend.upload_file(key=storage_key, data=BytesIO(content), content_type=content_type)
 
     async def publish(db, _row):
         db.add(FileItem(id=file_id, type=media_type, name=name, content_type=content_type,

@@ -6,9 +6,8 @@ import subprocess
 from io import BytesIO
 from tempfile import TemporaryFile
 
-from botocore.exceptions import ClientError
-
 from app.core import storage
+from app.core.contracts.storage import StorageFailure
 from app.models.studio import FileItem
 from app.models.types import FileType
 from app.schemas.generation_canvas import CanvasVideoFrameOrigin, CanvasVideoFrameRequest, ImageContentCard
@@ -81,7 +80,7 @@ class CanvasVideoFrames:
         # End the read transaction before I/O. The final transaction takes the current canvas lock.
         await self.db.rollback()
         try:
-            content = await storage.download_file(key=source_key)
+            content = await storage.storage_backend.download_file(key=source_key)
             if card is None:
                 frame, at_ms = await asyncio.to_thread(extract_boundary_frame, content, 0, None, 'end')
                 card = _frame_card(canvas_id, body, result_set_id, at_ms)
@@ -90,10 +89,10 @@ class CanvasVideoFrames:
             file_id = card.file_id
             frame_key = f'files/{file_id}.png'
             # Matching requests target the same immutable source and decode the same PNG.
-            await storage.upload_file(key=frame_key, data=BytesIO(frame), content_type='image/png')
+            await storage.storage_backend.upload_file(key=frame_key, data=BytesIO(frame), content_type='image/png')
         except ValueError as error:
             raise diagnostic('FRAME_EXTRACTION_FAILED', str(error), target) from error
-        except (OSError, ClientError, subprocess.SubprocessError) as error:
+        except (OSError, StorageFailure, subprocess.SubprocessError) as error:
             raise diagnostic('FRAME_EXTRACTION_FAILED', '无法读取视频或提取所选画面', target) from error
 
         canvas = await store.get(canvas_id, lock=True)

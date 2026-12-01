@@ -4,13 +4,13 @@ from io import BytesIO
 from uuid import uuid4
 
 from anyio import to_thread
-from botocore.exceptions import ClientError
 from fastapi import HTTPException, UploadFile
 from PIL import Image
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import storage
+from app.core.contracts.storage import StoredFileMissing
 from app.models.studio import FileItem
 from app.services.studio.files import require_available_file
 
@@ -60,11 +60,9 @@ async def prepare_cover(
         source = await require_cover_source(db, source_id, lock=False)
         name = source.name
         try:
-            data = await storage.download_file(key=source.storage_key, max_bytes=MAX_COVER_BYTES + 1)
-        except ClientError as exc:
-            if exc.response["Error"]["Code"] in ("404", "NoSuchKey"):
-                raise HTTPException(410, "源图片已不可用，请重新选择封面") from exc
-            raise
+            data = await storage.storage_backend.download_file(key=source.storage_key, max_bytes=MAX_COVER_BYTES + 1)
+        except StoredFileMissing as exc:
+            raise HTTPException(410, "源图片已不可用，请重新选择封面") from exc
     else:
         return None
     if len(data) > MAX_COVER_BYTES:
@@ -72,7 +70,7 @@ async def prepare_cover(
     suffix, media_type = await to_thread.run_sync(_image_format, data)
     file_id = uuid4().hex
     key = f"files/{file_id}.{suffix}"
-    await storage.upload_file(key=key, data=data, content_type=media_type)
+    await storage.storage_backend.upload_file(key=key, data=data, content_type=media_type)
     return FileItem(id=file_id, name=name[:255], type="image", content_type=media_type,
                     size_bytes=len(data), storage_key=key, is_project_cover=True)
 

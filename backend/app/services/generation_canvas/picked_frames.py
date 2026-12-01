@@ -6,10 +6,10 @@ import logging
 import subprocess
 from uuid import uuid4
 
-from botocore.exceptions import ClientError
 from fastapi import HTTPException
 
 from app.core import storage
+from app.core.contracts.storage import StorageFailure
 from app.models.studio import FileItem
 from app.models.types import FileType
 from app.schemas.generation_canvas import CanvasDocument, CanvasFrameSelection, CanvasResolvedOutput, OutputIdentity
@@ -78,12 +78,12 @@ async def confirm_frame(store, canvas_id, card_id, command):
     await db.rollback()
     media_key = f'files/{uuid4().hex}.png'
     try:
-        video = await storage.download_file(key=source_key)
+        video = await storage.storage_backend.download_file(key=source_key)
         frame = await asyncio.to_thread(frame_at_position, video, command.at_ms)
-        await storage.upload_file(key=media_key, data=BytesIO(frame), content_type='image/png')
+        await storage.storage_backend.upload_file(key=media_key, data=BytesIO(frame), content_type='image/png')
     except ValueError as exc:
         raise diagnostic('FRAME_EXTRACTION_FAILED', str(exc), target) from exc
-    except (ClientError, OSError, subprocess.SubprocessError) as exc:
+    except (StorageFailure, OSError, subprocess.SubprocessError) as exc:
         raise diagnostic('FRAME_EXTRACTION_FAILED', '无法读取视频或提取所选画面', target) from exc
 
     published = False
@@ -108,6 +108,6 @@ async def confirm_frame(store, canvas_id, card_id, command):
         if not published:
             await db.rollback()
             try:
-                await storage.delete_file(key=media_key)
-            except (OSError, ClientError):
+                await storage.storage_backend.delete_file(key=media_key)
+            except (OSError, StorageFailure):
                 logging.getLogger(__name__).warning("选帧临时文件清理失败 %s", media_key, exc_info=True)

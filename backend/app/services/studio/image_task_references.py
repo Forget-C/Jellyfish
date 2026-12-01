@@ -29,7 +29,7 @@ async def resolve_reference_image_refs_by_file_ids(
                 detail=f"FileItem not found or storage_key empty for file_id={file_id}",
             )
         try:
-            content = await storage.download_file(key=file_obj.storage_key)
+            content = await storage.storage_backend.download_file(key=file_obj.storage_key)
         except Exception as exc:  # noqa: BLE001
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -43,7 +43,7 @@ async def resolve_reference_image_refs_by_file_ids(
 
         content_type: str | None = None
         try:
-            info = await storage.get_file_info(key=file_obj.storage_key)
+            info = await storage.storage_backend.get_file_info(key=file_obj.storage_key)
             content_type = (info.content_type or "").strip().lower() or None
         except Exception:  # noqa: BLE001
             content_type = None

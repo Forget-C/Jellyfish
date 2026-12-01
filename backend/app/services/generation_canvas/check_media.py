@@ -9,7 +9,6 @@ from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory, TemporaryFile
 
-from botocore.exceptions import BotoCoreError, ClientError
 from PIL import Image
 from sqlalchemy import select
 
@@ -50,12 +49,12 @@ async def _load_check_content(sessions, project_id, file_id, modality, mime_type
 async def _load_private_content(key, mime_types, max_bytes):
     """Read bytes by an already authorized storage key with fixed media bounds."""
     try:
-        info = await storage.get_file_info(key=key)
+        info = await storage.storage_backend.get_file_info(key=key)
         mime = info.content_type
         if not info.size or info.size > max_bytes or mime not in mime_types:
             return None
-        content = await storage.download_file(key=key)
-    except (BotoCoreError, ClientError, OSError, RuntimeError, KeyError):
+        content = await storage.storage_backend.download_file(key=key)
+    except (OSError, RuntimeError, KeyError):
         return None
     return (mime, content) if len(content) == info.size else None
 

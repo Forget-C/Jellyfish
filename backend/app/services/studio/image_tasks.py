@@ -215,7 +215,7 @@ async def resolve_front_image_ref(
         return None
 
     try:
-        content = await storage.download_file(key=file_obj.storage_key)
+        content = await storage.storage_backend.download_file(key=file_obj.storage_key)
     except Exception:  # noqa: BLE001
         return None
     if not content:
@@ -223,7 +223,7 @@ async def resolve_front_image_ref(
 
     content_type: str | None = None
     try:
-        info = await storage.get_file_info(key=file_obj.storage_key)
+        info = await storage.storage_backend.get_file_info(key=file_obj.storage_key)
         content_type = (info.content_type or "").strip().lower() or None
     except Exception:  # noqa: BLE001
         content_type = None
@@ -283,7 +283,7 @@ async def resolve_ordered_image_refs(
         if file_obj is None or not file_obj.storage_key:
             continue
         try:
-            content = await storage.download_file(key=file_obj.storage_key)
+            content = await storage.storage_backend.download_file(key=file_obj.storage_key)
         except Exception:  # noqa: BLE001
             continue
         if not content:
@@ -291,7 +291,7 @@ async def resolve_ordered_image_refs(
 
         content_type: str | None = None
         try:
-            info = await storage.get_file_info(key=file_obj.storage_key)
+            info = await storage.storage_backend.get_file_info(key=file_obj.storage_key)
             content_type = (info.content_type or "").strip().lower() or None
         except Exception:  # noqa: BLE001
             content_type = None

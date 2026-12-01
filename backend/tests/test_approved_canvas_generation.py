@@ -6,6 +6,7 @@ from uuid import uuid4
 import httpx
 import pytest
 import pytest_asyncio
+from botocore.exceptions import ClientError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.bootstrap import bootstrap_all_registries
@@ -36,8 +37,11 @@ async def generation_sessions(request, tmp_path, monkeypatch):
     async def list_files(**kwargs):
         return [], None
 
+    async def missing_file(**kwargs):
+        raise ClientError({"Error": {"Code": "NoSuchKey"}}, "HeadObject")
+
     monkeypatch.setattr(storage, 'upload_file', upload)
-    monkeypatch.setattr(storage, 'get_file_info', upload)
+    monkeypatch.setattr(storage, 'get_file_info', missing_file)
     monkeypatch.setattr(storage, 'delete_file', upload)
     monkeypatch.setattr(storage, 'list_files_page', list_files)
     if getattr(request, 'param', None) == 'mysql':

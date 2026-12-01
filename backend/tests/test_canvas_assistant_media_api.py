@@ -4,7 +4,6 @@ from base64 import b64decode
 import io
 import json
 import subprocess
-from types import SimpleNamespace
 
 import httpx
 from PIL import Image
@@ -25,7 +24,7 @@ def recorded_media_storage(canvas_client, monkeypatch):
         objects[key] = data.read(), kwargs['content_type']
     async def info(*, key):
         data, mime = objects[key]
-        return SimpleNamespace(size=len(data), content_type=mime)
+        return storage.StoredFileInfo(key=key, url='unused', size=len(data), content_type=mime)
     async def download(*, key):
         return objects[key][0]
     monkeypatch.setattr(storage, 'upload_file', upload)

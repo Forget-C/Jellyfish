@@ -25,7 +25,7 @@ from app.core.contracts.file_service import (
 from app.core.contracts.storage import StorageBackend, StoredFileMissing
 from app.models.studio import FileItem, FileType
 from app.services.common import get_or_404, entity_not_found
-from app.services.directing.media import probe_duration
+from app.services.directing import media as directing_media
 from app.services.studio.file_metadata import SqlAlchemyFileMetadataRepository
 from app.services.task_service import utcnow
 
@@ -113,7 +113,7 @@ class StudioFileService:
             if measure_duration:
                 with SpooledTemporaryFile(max_size=8 * 1024 * 1024) as measured:
                     measured.write(await self._storage.download_file(key=key))
-                    duration_ms = await asyncio.to_thread(probe_duration, measured)
+                    duration_ms = await asyncio.to_thread(directing_media.probe_duration, measured)
         else:
             async with open_source() as source:
                 size, content_type, content_hash = source.size, source.content_type, source.sha256
@@ -122,7 +122,7 @@ class StudioFileService:
                 if not content_type.startswith(f"{file_type.value}/"):
                     raise InvalidGeneratedOutput("provider_output_type_mismatch")
                 if measure_duration:
-                    duration_ms = await asyncio.to_thread(probe_duration, source.data)
+                    duration_ms = await asyncio.to_thread(directing_media.probe_duration, source.data)
                 await self._storage.upload_file(
                     key=key, data=source.data, content_type=content_type, sha256=content_hash,
                 )
@@ -184,13 +184,7 @@ class StudioFileService:
 
     async def release_upload_retention(self, file_id: str, project_id: str) -> None:
         """释放指定项目的上传保留，其他使用者继续受保护。"""
-        record = await self._metadata.get(file_id, for_update=True)
-        if record is None:
-            raise FileNotFound(entity_not_found("File"))
-        if record.delete_requested_at is not None or record.deleted_at is not None:
-            raise FileDeleted("File deleted")
-        if record.is_project_cover:
-            raise FileNotFound(entity_not_found("File"))
+        record = await self._require_record(file_id, for_update=True)
         ids = await self._metadata.upload_retention_ids(record.id, project_id)
         if not ids:
             raise FileNotFound("Upload retention not found")

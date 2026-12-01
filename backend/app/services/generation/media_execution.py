@@ -61,14 +61,14 @@ async def build_media_input(task: Task, snapshot: ResolvedGenerationSnapshot, fi
     """下载输入文件并构造执行期契约，调用方必须已退出数据库会话。"""
     urls = {}
     for file in files.values():
-        content = await storage.download_file(key=file.storage_key)
+        content = await storage.storage_backend.download_file(key=file.storage_key)
         if not content:
             raise ProviderDataError("input_file_empty")
         content_type = file.content_type
         if not content_type or content_type == "application/octet-stream":
             content_type = mimetypes.guess_type(file.storage_key)[0]
             if not content_type:
-                content_type = (await storage.get_file_info(key=file.storage_key)).content_type
+                content_type = (await storage.storage_backend.get_file_info(key=file.storage_key)).content_type
         if not content_type or not content_type.startswith(f"{file.type}/"):
             raise ProviderDataError("input_file_type_mismatch")
         urls[file.id] = f"data:{content_type};base64,{base64.b64encode(content).decode('ascii')}"

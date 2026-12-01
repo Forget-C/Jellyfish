@@ -11,15 +11,16 @@ from app.core.contracts.asset_prompts import AssetPromptOptions, AssetPromptRefe
 from app.models.studio import Actor, ActorImage, Scene, SceneImage, FileItem, FileType, AssetViewAngle, ProjectStyle, ProjectVisualStyle, PromptTemplate, PromptCategory
 from app.schemas.studio.cast_images import ActorImageUpdate
 from app.services.studio.generation.asset_image.build_base import build_actor_image_base_draft, build_asset_image_base_draft
+from app.core.storage import StoredFileInfo
 from app.services.studio.generation.asset_image.prompt_rules import resolve_prompt_references
 
 
 @pytest_asyncio.fixture
 async def asset_db(monkeypatch):
     """隔离数据库及参考文件元数据，不调用图片供应商。"""
-    async def available_file(**kwargs):
+    async def available_file(*, key):
         """使用本地替身验证引用逻辑，不访问对象存储。"""
-        return None
+        return StoredFileInfo(key=key, url="unused")
     monkeypatch.setattr("app.services.studio.generation.asset_image.prompt_rules.storage.get_file_info", available_file)
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as conn:
