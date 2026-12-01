@@ -237,6 +237,12 @@ def read_context_coverage(messages):
     return observed
 
 
+def compact_reference_groups(groups: list[dict]) -> list[dict]:
+    """Retain only the pasted group identity, display name, and selected membership."""
+    return [{'id': group['id'], 'name': group['name'][:120], 'card_ids': group['card_ids'][:20]}
+            for group in groups[:20]]
+
+
 async def resolve_external_canvas_cards(store, canvas_id, references):
     """Freeze explicitly pasted card bodies through the ordinary canvas read boundary."""
     snapshots = []
@@ -260,8 +266,11 @@ async def resolve_external_canvas_cards(store, canvas_id, references):
         snapshots.append(snapshot)
         observed = card_read_details(source.id, snapshot['cards'], document.get('display_titles') or {})
         evidence.extend(observed)
-        saved_references.append({'canvas_id': source.id, 'revision': source.revision, 'name': snapshot['name'][:120],
-                                 'cards': [{'card_id': card['card_id'], 'name': card['name'][:120]} for card in observed]})
+        source_evidence = {'canvas_id': source.id, 'revision': source.revision, 'name': snapshot['name'][:120],
+                           'cards': [{'card_id': card['card_id'], 'name': card['name'][:120]} for card in observed]}
+        if groups:
+            source_evidence['groups'] = compact_reference_groups(groups)
+        saved_references.append(source_evidence)
     payload = json.dumps(snapshots, ensure_ascii=False)
     if len(payload) > 24000:
         raise HTTPException(422, 'Referenced canvas cards exceed the assistant reading limit')

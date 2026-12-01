@@ -91,7 +91,9 @@ async def decide_assistant_layout(db, project_id, canvas_id, source_id, action, 
     require_unexpired_approval(turn, 'layout')
     result = CanvasAssistantLayout.model_validate(turn.layout)
     request_id = (turn.approval_requests or {}).get('layout')
-    if not request_id or (turn.stopped and action != 'reject'):
+    # The editor may replay its existing claim and report the result after stop.
+    starts_execution = action == 'claim' and result.state != 'executing'
+    if not request_id or (turn.stopped and (action == 'approve' or starts_execution)):
         raise expired_approval()
     service = ApprovalService(db)
     access = _layout_access(canvas_id)

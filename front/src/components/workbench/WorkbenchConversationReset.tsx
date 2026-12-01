@@ -5,13 +5,14 @@ import { WorkbenchButton } from './WorkbenchButton'
 import { WorkbenchDialogActions, WorkbenchModal } from './WorkbenchModal'
 
 /** Confirm a permanent conversation reset using the owning profile's guard and request. */
-export function WorkbenchConversationReset({ open, pending, error, target, onCancel, onConfirm }: {
+export function WorkbenchConversationReset({ open, pending, error, target, onCancel, onConfirm, onClosed }: {
   open: boolean
   pending: boolean
   error?: string
   target?: string
   onCancel: () => void
   onConfirm: () => void
+  onClosed?: () => void
 }) {
   const uiText = useUiText()
   const cancel = useRef<HTMLElement>(null)
@@ -19,7 +20,10 @@ export function WorkbenchConversationReset({ open, pending, error, target, onCan
     ? <span style={{ overflowWrap: 'anywhere' }}>{uiText('永久清除对话「{{value1}}」', {value1: target})}</span>
     : uiText('永久清除当前对话')} width={480}
     closable={!pending} keyboard={!pending} mask={{ closable: !pending }} onCancel={onCancel}
-    afterOpenChange={opened => { if (opened) cancel.current?.focus() }}
+    afterOpenChange={opened => {
+      if (opened) cancel.current?.focus()
+      else onClosed?.()
+    }}
     footer={<WorkbenchDialogActions secondary={<WorkbenchButton ref={cancel} variant="quiet" disabled={pending} onClick={onCancel}>
       {uiText('取消')}
     </WorkbenchButton>}>

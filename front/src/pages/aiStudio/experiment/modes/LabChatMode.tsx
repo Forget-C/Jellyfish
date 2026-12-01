@@ -28,6 +28,7 @@ const labels = { text: '主聊天模型', image: '图片模型', video: '视频�
 type Props = {
   sessionId?: string
   sessionTitle?: string
+  onResetClosed: () => void
   ensureSession: (kind: 'chat') => Promise<ExperimentSessionRead>
   render: (parts: { history: ReactNode; composer: ReactNode; hasMessages: boolean; resetConversation?: () => void; overlays?: ReactNode }) => ReactNode
 }
@@ -120,7 +121,7 @@ const labLifecycle: ChatTurnAdapter<LabChatSnapshot> = {
 }
 
 /** One composer for the lab chat profile. Server snapshots own admission and history. */
-export function LabChatMode({ sessionId, sessionTitle, ensureSession, render }: Props) {
+export function LabChatMode({ sessionId, sessionTitle, onResetClosed, ensureSession, render }: Props) {
   const uiText = useUiText()
   const lifecycle = useChatTurnLifecycle(sessionId, labLifecycle)
   const { snapshot, stoppableTurn, stop, getState, refresh, adoptSnapshot } = lifecycle
@@ -386,7 +387,7 @@ export function LabChatMode({ sessionId, sessionTitle, ensureSession, render }: 
   return render({
     resetConversation: resetAvailable ? () => { setResetError(undefined); setResetOpen(true) } : undefined,
     overlays: <WorkbenchConversationReset open={resetOpen} pending={resetting} error={resetError} target={sessionTitle}
-      onCancel={() => setResetOpen(false)} onConfirm={() => void resetConversation()} />,
+      onCancel={() => setResetOpen(false)} onConfirm={() => void resetConversation()} onClosed={onResetClosed} />,
     hasMessages,
     history: <ExperimentHistory messageCount={messages.length || Number(hasMessages)} emptyDescription={uiText('暂无会话消息')}>
       {messages.map(row => {
