@@ -14,7 +14,7 @@ import type { CanvasAssistantQueueItem } from './CanvasAssistantQueueItem';
 export type CanvasAssistantHistory = {
     session_id: string;
     cursor: number;
-    capabilities: Array<'snapshot' | 'send' | 'events' | 'stop' | 'approval' | 'question' | 'queue' | 'steer'>;
+    capabilities: Array<'snapshot' | 'send' | 'events' | 'stop' | 'approval' | 'question' | 'queue' | 'steer' | 'compact'>;
     turns: Array<CanvasAssistantExchange>;
     pending_request?: (CanvasAssistantPendingRequest | null);
     pending_question?: (CanvasAssistantQuestion | null);

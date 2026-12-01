@@ -151,3 +151,10 @@ async def bound_snapshot(kind: ChatSessionKind, session_id: str, db: Database, r
     response.headers['Cache-Control'] = 'no-store'
     owner = await typed_session_owner(db, kind, session_id)
     return success_response(await session_snapshot(db, owner, session_id, page, page_size))
+
+
+@router.post('/{kind}/{session_id}/compact', operation_id='chat_bound_compact', response_model=ApiResponse[bool])
+async def compact_bound_session(kind: ChatSessionKind, session_id: str, db: Database):
+    """Summarize older model history and report whether compaction changed it."""
+    owner = await typed_session_owner(db, kind, session_id)
+    return success_response(await commands.compact(db, session_id, owner))
