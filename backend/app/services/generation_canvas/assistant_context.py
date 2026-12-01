@@ -8,6 +8,7 @@ from pydantic import BaseModel, ValidationError
 
 from app.models.generation_canvas import GenerationCanvas
 from app.schemas.canvas_assistant import CanvasAssistantDraftContext, CanvasAssistantReadContext
+from app.schemas.canvas_assistant_subtasks import CanvasAssistantSubtask
 from app.schemas.generation_canvas import CanvasDocument
 from app.services.generation_canvas.allowed_cards import validate_canvas_cards
 from app.services.generation_canvas.catalog import CARD_TITLES
@@ -159,21 +160,32 @@ def summarize_canvas_page(page: dict, reference: dict, *, preview: bool = True) 
 
 
 def captured_canvas_read(history, reference: CanvasReadReference, *, current_turn: str | None):
-    """Resolve only previously returned cards from this conversation's frozen inputs."""
-    for turn_id, (context, results) in reversed(history.items()):
-        if context is None or (reference.turn_id and turn_id != reference.turn_id):
+    """Resolve only previously returned evidence from this conversation."""
+    for turn_id, (context, results, subtasks) in reversed(history.items()):
+        if reference.turn_id and turn_id != reference.turn_id:
             continue
         if turn_id == current_turn and not (reference.turn_id or reference.tool_call_id):
             continue
         for call_id, content in reversed(results.items()):
             if reference.tool_call_id and call_id != reference.tool_call_id:
                 continue
-            page = _canvas_read_payload(content)
+            identity = {'turn_id': turn_id, 'tool_call_id': call_id, 'card_id': reference.card_id}
+            if isinstance(content, dict):
+                if not (reference.turn_id and reference.tool_call_id) or reference.card_id:
+                    continue
+                if 'subtask_ids' not in content:
+                    return identity, content.get('original', content['content'])
+                ids = content['subtask_ids']
+                if all(task_id in subtasks for task_id in ids):
+                    tasks = [CanvasAssistantSubtask.model_validate(subtasks[task_id]).model_dump(mode='json') for task_id in ids]
+                    return identity, json.dumps(tasks, ensure_ascii=False)
+                continue
+            page = _canvas_read_payload(content) if context is not None else None
             if page and (not reference.card_id or any(card['id'] == reference.card_id for card in page['cards'])):
                 frozen = _frozen_canvas_page(context, page)
                 if reference.card_id:
                     frozen = next(card for card in frozen['cards'] if card['id'] == reference.card_id)
-                return ({'turn_id': turn_id, 'tool_call_id': call_id, 'card_id': reference.card_id}, frozen)
+                return identity, frozen
     return None
 
 
