@@ -1,15 +1,20 @@
 """Historical revisions are observable through session, task and provider receipts."""
 import asyncio
+from datetime import timedelta
+from io import BytesIO
 import json
+from types import SimpleNamespace
 from uuid import uuid4
 
 import httpx
 import pytest
+from PIL import Image
 
 from app.models.llm import Model, ModelSettings, Provider
 from app.models.studio_prompts_files_timeline import FileItem
 from app.models.task import Task, TaskOutput
 from app.services.studio.experiment_messages import ExperimentMessageDraft, append_experiment_messages
+from app.services.task_service import TaskService
 from tests.chat_events import read_chat_events, wait_for_chat_event
 from tests.test_generation_canvas_api import canvas_client, canvas_file_store  # pylint: disable=unused-import
 
@@ -132,6 +137,12 @@ async def test_revise_original_video_in_same_turn(canvas_client, monkeypatch, co
         second_decision = {'question_id': 'revision-tool-two', 'file_id': originals[0]}
         assert next_question['detail']['id'] == second_decision['question_id']
         assert (await canvas_client.post(endpoint, json=decision)).json() == response.json()
+        first_task_id = responses[0]['task_id']
+        async with canvas_client.canvas_sessions.begin() as db:
+            assert await TaskService(db).claim(first_task_id, worker_id='resume-test')
+        state = (await canvas_client.get(url + '/snapshot')).json()['data']['history']
+        assert next(message['media_receipt']['status'] for message in state['messages']
+                    if (message.get('media_receipt') or {}).get('task_id') == first_task_id) == 'running'
         try:
             answer_two = await canvas_client.post(endpoint, json=second_decision)
             assert answer_two.status_code == 202
@@ -149,6 +160,11 @@ async def test_revise_original_video_in_same_turn(canvas_client, monkeypatch, co
             assert (await canvas_client.post(endpoint, json={**second_decision, 'file_id': originals[1]})).status_code == 409
             assert len(model_calls) == 3
             assert len(responses) == 2
+            replayed = next(message for message in model_calls[-1] if
+                            message['role'] == 'tool' and message['tool_call_id'] == 'revision-tool')
+            assert json.loads(replayed['content']) == responses[0]
+            assert responses[0]['status'] == 'queued'
+            assert len([message for message in stopped.json()['data']['messages'] if message['role'] == 'task']) == count + 2
         finally:
             finish_second.set()
         return
@@ -223,3 +239,127 @@ async def test_historical_video_analysis_checks_main_model_capability(canvas_cli
                                       json={'request_id': 'look', 'text': '分析刚才视频的运镜'})
     assert result.status_code == 202
     await wait_for_chat_event(canvas_client, f'/api/v1/studio/chat/sessions/chat/{sid}', 'look', 'turn.failed')
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
+@pytest.mark.parametrize(('large', 'recover'), [(False, False), (True, False), (True, True)])
+async def test_lab_model_receives_original_or_bounded_analysis(canvas_client, monkeypatch, large, recover):
+    sid = (await canvas_client.post('/api/v1/studio/experiment-sessions', json={'lab_type': 'chat'})).json()['data']['id']
+    url = f'/api/v1/studio/chat/sessions/chat/{sid}'
+    file_id, task_id = uuid4().hex, uuid4().hex
+    async with canvas_client.canvas_sessions.begin() as db:
+        (await db.get(Provider, 'canvas-provider')).api_key = 'local'
+        (await db.get(Model, 'canvas-text')).capability_profile = {
+            'tool_calling': True, 'image_inputs': True, 'native_streaming': False, 'max_input_tokens': 4096,
+        }
+        db.add(ModelSettings(id=1, default_text_model_id='canvas-text'))
+        db.add(FileItem(id=file_id, type='image', name='参考图', storage_key=file_id))
+        db.add(Task(id=task_id, kind='image_generation', status='succeeded', target_type='experiment_session',
+                    target_id=sid, input_snapshot={'operation_input': {'kind': 'image_generation'}}))
+        await db.flush()
+        db.add(TaskOutput(task_id=task_id, ordinal=0, file_id=file_id))
+        await append_experiment_messages(db, session_id=sid, drafts=[ExperimentMessageDraft(role='task',
+            task_id=task_id, content='generate_image', payload={'turn_id': 'prior', 'modality': 'image'})])
+
+    with BytesIO() as buffer:
+        Image.new('RGB', (2, 2), color='red').save(buffer, format='PNG')
+        image_bytes = buffer.getvalue()
+
+    async def info(**_):
+        return SimpleNamespace(content_type='image/png', size=len(image_bytes))
+
+    async def download(**_):
+        return image_bytes
+
+    monkeypatch.setattr('app.core.storage.get_file_info', info)
+    monkeypatch.setattr('app.core.storage.download_file', download)
+    original = httpx.AsyncClient.send
+    analysis = '红色画面。' + ('分析细节。' * 20000 + '最后一条精确观察。' if large else '')
+    last_observation = '最后一条精确观察。'
+    result_messages = []
+    inspections = []
+    interrupted, release = asyncio.Event(), asyncio.Event()
+
+    async def language(client, request, **kwargs):
+        if request.url.host != 'example.test':
+            return await original(client, request, **kwargs)
+        body = json.loads(request.content)
+        if not body.get('tools'):
+            inspections.append(request)
+            answer = {'role': 'assistant', 'content': analysis}
+        elif body['messages'][-1]['role'] == 'tool':
+            result_messages.append(body['messages'][-1])
+            if recover and len(result_messages) == 1:
+                interrupted.set()
+                await release.wait()
+            answer = {'role': 'assistant', 'content': '读图结束'}
+        elif body['messages'][-1]['content'] == '取回精确观察的原文':
+            answer = {'role': 'assistant', 'tool_calls': [{'id': 'read-detail', 'type': 'function', 'function': {
+                'name': 'read_tool_result', 'arguments': json.dumps({
+                    'turn_id': 'look', 'tool_call_id': 'inspect', 'offset': len(analysis) - len(last_observation),
+                }),
+            }}]}
+        else:
+            answer = {'role': 'assistant', 'tool_calls': [{'id': 'inspect', 'type': 'function', 'function': {
+                'name': 'inspect_artifact', 'arguments': json.dumps({'file_id': file_id, 'question': '找出画面特征'}),
+            }}]}
+        return httpx.Response(200, request=request, json={'choices': [{'index': 0, 'message': answer,
+            'finish_reason': 'tool_calls' if 'tool_calls' in answer else 'stop'}]})
+
+    monkeypatch.setattr(httpx.AsyncClient, 'send', language)
+    accepted = await canvas_client.post(url + '/turns', json={'request_id': 'look', 'text': '分析参考图'})
+    assert accepted.status_code == 202, accepted.text
+    if recover:
+        from app.services.chat import turn_recovery
+        from app.task_worker import TaskWorker
+
+        await asyncio.wait_for(interrupted.wait(), 5)
+        clock = turn_recovery.now
+        monkeypatch.setattr(turn_recovery, 'now', lambda: clock() + timedelta(seconds=61))
+        async with httpx.AsyncClient() as client:
+            worker = TaskWorker(canvas_client.canvas_sessions, client=client)
+            observed = asyncio.create_task(wait_for_chat_event(canvas_client, url, 'look', 'turn.completed', 'turn.failed'))
+            try:
+                while not observed.done():
+                    await worker.tick()
+                    await asyncio.sleep(.03)
+                event = await observed
+            finally:
+                release.set()
+                worker.text_pool.shutdown(wait=True)
+        before, after = result_messages
+        assert before == after and len(inspections) == 1
+    else:
+        event = await wait_for_chat_event(canvas_client, url, 'look', 'turn.completed', 'turn.failed')
+    assert event['type'] == 'turn.completed', event
+    result = result_messages[0]
+    assert result['tool_call_id'] == 'inspect'
+    if large:
+        summary = json.loads(result['content'])
+        assert summary['status'] == 'succeeded'
+        assert summary['result_reference'] == {'turn_id': 'look', 'tool_call_id': 'inspect'}
+        assert summary['file_id'] == file_id
+        assert '红色画面' in summary['excerpt']
+        assert len(result['content']) < 1200
+    else:
+        assert result['content'] == analysis
+    snapshot = await canvas_client.get(url + '/snapshot')
+    assert '最后一条精确观察' not in snapshot.text
+    if large:
+        accepted = await canvas_client.post(url + '/turns', json={'request_id': 'read', 'text': '取回精确观察的原文'})
+        assert accepted.status_code == 202, accepted.text
+        event = await wait_for_chat_event(canvas_client, url, 'read', 'turn.completed', 'turn.failed')
+        assert event['type'] == 'turn.completed', event
+        reread = json.loads(result_messages[-1]['content'])
+        assert reread['content'] == last_observation
+        assert reread['next_offset'] is None
+        assert len(inspections) == 1
+
+        other = (await canvas_client.post('/api/v1/studio/experiment-sessions', json={'lab_type': 'chat'})).json()['data']['id']
+        other_url = f'/api/v1/studio/chat/sessions/chat/{other}'
+        accepted = await canvas_client.post(other_url + '/turns', json={'request_id': 'read', 'text': '取回精确观察的原文'})
+        assert accepted.status_code == 202, accepted.text
+        event = await wait_for_chat_event(canvas_client, other_url, 'read', 'turn.completed', 'turn.failed')
+        assert event['type'] == 'turn.completed', event
+        assert json.loads(result_messages[-1]['content'])['status'] == 'unavailable'

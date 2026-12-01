@@ -13,6 +13,14 @@ from app.services.studio.media_trials import submit_media_trial
 from app.services.studio.session_events import turn_replay_cursor
 
 
+async def compact(db, session_id, owner) -> bool:
+    """Dispatch manual context compaction to profiles that expose the capability."""
+    kind, project = owner
+    if kind == 'canvas':
+        return await CanvasAssistant(db, project or '').compact(canvas_id=session_id)
+    raise HTTPException(404, 'Chat session does not support compaction')
+
+
 async def send(db, session_id, owner, command, idempotency_key):
     """Return the committed receipt while leaving any admitted execution detached."""
     kind, project = owner

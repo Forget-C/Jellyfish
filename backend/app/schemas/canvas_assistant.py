@@ -345,7 +345,7 @@ class CanvasAssistantQueueItem(BaseModel):
     message: CanvasAssistantQueuedText
 
 
-InteractionCapability = Literal['snapshot', 'send', 'events', 'stop', 'approval', 'question', 'queue', 'steer']
+InteractionCapability = Literal['snapshot', 'send', 'events', 'stop', 'approval', 'question', 'queue', 'steer', 'compact']
 
 
 class CanvasAssistantHistory(InteractionSnapshot):

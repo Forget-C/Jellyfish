@@ -26,6 +26,7 @@ class CanvasAssistantSession(Base):
         LargeBinary().with_variant(MEDIUMBLOB(), 'mysql'), nullable=True,
     )
     model_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    compaction: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     approval_mode: Mapped[str] = mapped_column(String(12), nullable=False, server_default='manual')
     approval_revision: Mapped[int] = mapped_column(Integer, nullable=False, server_default='0')
 

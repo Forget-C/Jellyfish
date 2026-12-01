@@ -25,6 +25,7 @@ export type { AIRequest } from './models/AIRequest';
 export type { AnchorDesignFields } from './models/AnchorDesignFields';
 export type { AnchorImageMarker } from './models/AnchorImageMarker';
 export type { ApiResponse_AsyncTaskCreateRead_ } from './models/ApiResponse_AsyncTaskCreateRead_';
+export type { ApiResponse_bool_ } from './models/ApiResponse_bool_';
 export type { ApiResponse_CanvasAssistantApprovalSetting_ } from './models/ApiResponse_CanvasAssistantApprovalSetting_';
 export type { ApiResponse_CanvasAssistantGenerationRead_ } from './models/ApiResponse_CanvasAssistantGenerationRead_';
 export type { ApiResponse_CanvasAssistantHistory_ } from './models/ApiResponse_CanvasAssistantHistory_';

@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { ApiResponse_bool_ } from '../models/ApiResponse_bool_';
 import type { ApiResponse_CanvasAssistantGenerationRead_ } from '../models/ApiResponse_CanvasAssistantGenerationRead_';
 import type { ApiResponse_CanvasAssistantHistory_ } from '../models/ApiResponse_CanvasAssistantHistory_';
 import type { ApiResponse_CanvasAssistantLayout_ } from '../models/ApiResponse_CanvasAssistantLayout_';
@@ -264,6 +265,31 @@ export class ChatService {
             query: {
                 'page': page,
                 'page_size': pageSize,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Compact Bound Session
+     * Summarize older model history and report whether compaction changed it.
+     * @returns ApiResponse_bool_ Successful Response
+     * @throws ApiError
+     */
+    public static chatBoundCompact({
+        kind,
+        sessionId,
+    }: {
+        kind: 'canvas' | 'chat' | 'text' | 'image' | 'video' | 'storyboard',
+        sessionId: string,
+    }): CancelablePromise<ApiResponse_bool_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chat/sessions/{kind}/{session_id}/compact',
+            path: {
+                'kind': kind,
+                'session_id': sessionId,
             },
             errors: {
                 422: `Validation Error`,
