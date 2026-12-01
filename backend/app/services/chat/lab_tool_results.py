@@ -1,17 +1,21 @@
 """Retain the laboratory's model-facing tool result with its originating turn."""
+import asyncio
 import json
 from typing import Annotated, Literal
 
 from langchain.agents.middleware import wrap_tool_call
-from langchain.tools import tool
-from langchain_core.messages import ToolMessage
+from langchain.tools import ToolRuntime, tool
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from pydantic import Field
 from sqlalchemy import select
 
 from app.models.experiment_sessions import ExperimentMessage
 from app.services.chat.artifact_revisions import user_turn
 from app.services.chat.media_tools import ChatTurnStopped
-from app.services.chat.tool_results import present_tool_result, tool_result_fits, tool_result_token_limit
+from app.services.chat.tool_results import (
+    largest_tool_result_fragment, model_input_tokens, model_message_tokens, present_tool_result,
+    tool_result_fits, tool_result_token_limit,
+)
 from app.services.generation_canvas.assistant_media import resolve_assistant_media
 from app.services.studio.experiment_messages import LAB_TOOL_RESULTS_KEY
 from app.services.studio.media_receipts import media_task_receipts, recorded_media_task_receipt
@@ -116,19 +120,92 @@ def capture_lab_tool_results(media, max_input_tokens):
     return capture
 
 
-def _result_fragment(raw, offset, max_input_tokens):
+class LaboratoryContextLimit(Exception):
+    """Preserve the model's existing prose and the first unread offset of blocked results."""
+
+    def __init__(self, messages, reads):
+        self.prose = '\n\n'.join(dict.fromkeys(message.text for message in messages
+                                              if isinstance(message, AIMessage) and message.tool_calls and message.text))
+        scopes = []
+        for read in reads:
+            arguments = read['args']
+            if tool_id := arguments.get('tool_call_id'):
+                turn = str(arguments.get('turn_id') or '')[:80]
+                scopes.append(f"轮次 {turn} 的工具结果 {str(tool_id)[:80]} 自字符偏移量 {arguments.get('offset', 0)} 起")
+            else:
+                scopes.append('工具结果索引')
+        self.notice = '未完成范围：' + '、'.join(dict.fromkeys(scopes or ['本轮对工具结果的后续分析'])) + '。'
+        super().__init__(self.notice)
+
+
+def _model_tool_batch(messages):
+    return next((message.tool_calls for message in reversed(messages) if isinstance(message, AIMessage)), ())
+
+
+def _context_limited(offset):
+    return _json({'status': 'context_limited', 'next_offset': offset})
+
+
+class LaboratoryReadBudget:
+    """Size pages against the next request while retaining paired, already observed receipts."""
+
+    def __init__(self, max_input_tokens, saved_results):
+        self.limit = max_input_tokens
+        self.system_message = None
+        self.tools = []
+        self.lock = asyncio.Lock()
+        self.pages = {call_id: result['content'] for call_id, result in saved_results.items()
+                      if result['tool'] == 'read_tool_result' and result['status'] == 'success'}
+
+    def prepare(self, request):
+        self.system_message = request.system_message
+        self.tools = request.tools
+
+    def fits_page(self, runtime):
+        if self.limit is None:
+            return lambda page: True
+        messages = runtime.state['messages']
+        completed = {message.tool_call_id for message in messages if isinstance(message, ToolMessage)}
+        siblings = []
+        for call in _model_tool_batch(messages):
+            call_id, name = call['id'], call['name']
+            if not call_id or call_id == runtime.tool_call_id or call_id in completed:
+                continue
+            minimum = _context_limited(call['args'].get('offset', 0)) if name == 'read_tool_result' else ''
+            siblings.append(ToolMessage(name=name, tool_call_id=call_id, content=self.pages.get(call_id, minimum)))
+        remaining = self.limit - model_input_tokens([*messages, *siblings], self.system_message, self.tools)
+        return lambda page: model_message_tokens(ToolMessage(
+            content=page, name='read_tool_result', tool_call_id=runtime.tool_call_id,
+        )) <= remaining
+
+    def require_next_request(self, messages, *, reference_only):
+        if self.limit is None:
+            return
+        start = next((index + 1 for index in range(len(messages) - 1, -1, -1)
+                      if isinstance(messages[index], HumanMessage)), 0)
+        active = messages[start:]
+        reads = [call for call in _model_tool_batch(active) if call['name'] == 'read_tool_result']
+        if not reads:
+            return
+        first_tool = next((index for index, message in enumerate(active) if isinstance(message, ToolMessage)), None)
+        if first_tool is None:
+            return
+        blocked = any(json.loads(self.pages.get(call['id'], '{}')).get('status') == 'context_limited' for call in reads)
+        if blocked or model_input_tokens(messages, self.system_message, self.tools) > self.limit:
+            raise LaboratoryContextLimit(active[first_tool:] if reference_only else active, reads)
+
+
+def _result_fragment(raw, offset, max_input_tokens, fits_request):
     def encode(end):
         return _json({'status': 'available', 'content': raw[offset:end],
                       'next_offset': end if end < len(raw) else None})
 
-    size = min(max(0, len(raw) - offset), tool_result_token_limit(max_input_tokens))
-    while size:
-        fragment = encode(offset + size)
-        if tool_result_fits(fragment, max_input_tokens):
-            return fragment
-        size //= 2
-    return (encode(len(raw)) if offset >= len(raw)
-            else _json({'status': 'unavailable', 'reason': '当前模型输入空间无法容纳结果。'}))
+    if offset >= len(raw):
+        fragment = encode(len(raw))
+        return fragment if fits_request(fragment) else _context_limited(offset)
+    end = min(len(raw), offset + tool_result_token_limit(max_input_tokens))
+    return largest_tool_result_fragment(end, offset, encode, max_input_tokens,
+                                        fits_request=fits_request) or _context_limited(offset)
 
 
 async def _reference_payloads(db, media, turn_id, file_id):
@@ -150,7 +227,7 @@ async def _reference_payloads(db, media, turn_id, file_id):
         page = query.where(sequence < rows[-1][0])
 
 
-async def _references(db, media, turn_id, file_id, max_input_tokens):
+async def _references(db, media, turn_id, file_id, max_input_tokens, fits_request):
     references = []
     async for payload in _reference_payloads(db, media, turn_id, file_id):
         for call_id, record in reversed(list(payload.get(LAB_TOOL_RESULTS_KEY, {}).items())):
@@ -161,7 +238,11 @@ async def _references(db, media, turn_id, file_id, max_input_tokens):
                 reference['file_id'] = record['file_id']
             if record.get('task_id'):
                 reference['task_id'] = record['task_id']
-            if not tool_result_fits(_json({'results': [*references, reference]}), max_input_tokens):
+            candidate = _json({'results': [*references, reference]})
+            fits = fits_request(candidate)
+            if not tool_result_fits(candidate, max_input_tokens) or not fits:
+                if not references and not fits:
+                    return _context_limited(0)
                 return _json({'results': references})
             references.append(reference)
     return _json({'results': references})
@@ -190,10 +271,10 @@ async def _read_result(db, media, turn_id, result, view):
     return None
 
 
-def lab_result_reader(media, max_input_tokens):
+def lab_result_reader(media, budget):
     """Offer bounded exact readback within the owning experiment session."""
     @tool
-    async def read_tool_result(turn_id: str | None = None, tool_call_id: str | None = None,
+    async def read_tool_result(runtime: ToolRuntime, turn_id: str | None = None, tool_call_id: str | None = None,
                                file_id: str | None = None, offset: Annotated[int, Field(ge=0)] = 0,
                                view: Literal['original', 'current'] = 'original') -> str:
         """Read a tool result using its turn_id and tool_call_id, advancing next_offset for more text.
@@ -201,15 +282,19 @@ def lab_result_reader(media, max_input_tokens):
         Omit tool_call_id to list recent result references; optionally filter by turn or file.
         For a generation receipt, use view=current to check the task's latest status.
         """
-        async with media.sessions.begin() as db:
-            await media.require_active(db)
-            if not tool_call_id:
-                return await _references(db, media, turn_id, file_id, max_input_tokens)
-            turn = await user_turn(db, media.session_id, turn_id) if turn_id else None
-            result = turn.payload.get(LAB_TOOL_RESULTS_KEY, {}).get(tool_call_id) if turn else None
-            raw = await _read_result(db, media, turn_id, result, view) if result else None
-        if raw is None:
-            return _json({'status': 'unavailable', 'reason': '此会话没有可读取的匹配结果。'})
-        return _result_fragment(raw, offset, max_input_tokens)
+        async with budget.lock:
+            fits_request = budget.fits_page(runtime)
+            async with media.sessions.begin() as db:
+                await media.require_active(db)
+                if tool_call_id:
+                    turn = await user_turn(db, media.session_id, turn_id) if turn_id else None
+                    result = turn.payload.get(LAB_TOOL_RESULTS_KEY, {}).get(tool_call_id) if turn else None
+                    raw = await _read_result(db, media, turn_id, result, view) if result else None
+                    page = (_json({'status': 'unavailable', 'reason': '此会话没有可读取的匹配结果。'}) if raw is None
+                            else _result_fragment(raw, offset, budget.limit, fits_request))
+                else:
+                    page = await _references(db, media, turn_id, file_id, budget.limit, fits_request)
+            budget.pages[runtime.tool_call_id] = page
+            return page
 
     return read_tool_result

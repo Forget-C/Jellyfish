@@ -19,9 +19,10 @@ from app.services.chat import turn_recovery
 from app.services.chat.artifact_revisions import ArtifactQuestionPending, historical_artifacts, revision_tool, user_turn, record_answer
 from app.services.chat.compaction import RECENT_COMPLETE_TURNS, compacted_history_message, summarize_conversation
 from app.services.chat.conversation import require_conversation_generation
-from app.services.chat.lab_tool_results import capture_lab_tool_results, lab_result_reader
+from app.services.chat.lab_tool_results import LaboratoryContextLimit, LaboratoryReadBudget, capture_lab_tool_results, lab_result_reader
 from app.services.chat.media_tools import ChatTurnStopped, LaboratoryMediaTools, observe_rejected_tool
 from app.services.chat.harness import build_chat_agent
+from app.services.chat.tool_results import CONTEXT_LIMIT_ERROR
 from app.services.generation_canvas.assistant_media import resolve_assistant_media, describe_assistant_media
 from app.services.llm.model_capabilities import effective_chat_capabilities
 from app.services.llm.resolver import build_provider_agent_model, get_model_by_category, get_provider_by_model_or_id
@@ -32,7 +33,7 @@ from app.services.studio.experiment_messages import (
 )
 
 
-def laboratory_tools(tools, media, reference_only=False):
+def laboratory_tools(tools, media, read_budget, reference_only=False):
     """Offer only the profile tools and honor a stop before each model request."""
     allowed = {tool.name for tool in tools}
     checkpoint = turn_recovery.ModelSteps()
@@ -42,7 +43,14 @@ def laboratory_tools(tools, media, reference_only=False):
         async with media.sessions.begin() as db:
             await media.require_active(db)
         exposed = [entry for entry in request.tools if getattr(entry, 'name', '') in allowed]
-        response = await checkpoint.invoke(media, request.override(tools=exposed, tool_choice=None), handler)
+        request = request.override(tools=exposed, tool_choice=None)
+        read_budget.prepare(request)
+
+        async def invoke_model(model_request):
+            read_budget.require_next_request(model_request.messages, reference_only=reference_only)
+            return await handler(model_request)
+
+        response = await checkpoint.invoke(media, request, invoke_model)
         if any(call['name'] not in allowed for message in response.result for call in message.tool_calls):
             raise HTTPException(422, 'CHAT_TOOL_MODEL_REQUIRED')
         if reference_only and isinstance(request.messages[-1], HumanMessage):
@@ -364,7 +372,8 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
             media = LaboratoryMediaTools(sessions,
                                         session_id, body.request_id, choices, [*body.file_ids, *(a.file_id for a in artifacts)],
                                         owner, generation)
-            tools = [media.image(), media.video(), lab_result_reader(media, max_input_tokens)] if supports_tools else []
+            read_budget = LaboratoryReadBudget(max_input_tokens, prior.payload.get(LAB_TOOL_RESULTS_KEY, {}) if prior else {})
+            tools = [media.image(), media.video(), lab_result_reader(media, read_budget)] if supports_tools else []
             prompt = '你是综合聊天助手。'
             if supports_tools:
                 prompt += '需要核对本会话的旧工具结果时，使用 read_tool_result 按引用分段读取。'
@@ -376,7 +385,8 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
                 prompt += f'用户已指定使用 generate_{shortcut}。要求充分时执行，关键信息不清时向用户提问。'
             if reference_only:
                 prompt += '附件仅提供文件引用。可以把引用传给生成工具。若请求需要理解文件内容，请说明当前模型无法查看素材。'
-            middleware = [laboratory_tools(tools, media, reference_only and not shortcut), observe_rejected_tool(media)]
+            middleware = [laboratory_tools(tools, media, read_budget, reference_only and not shortcut),
+                          observe_rejected_tool(media)]
             agent = build_chat_agent(client, tools=tools, middleware=middleware,
                                      system_prompt=prompt, on_tool=media.report_tool,
                                      tool_result_middleware=capture_lab_tool_results(media, max_input_tokens),
@@ -400,6 +410,10 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
             await finish(db, session_id, body.request_id, 'completed', text, owner)
     except (ArtifactQuestionPending, ChatTurnStopped):
         await db.rollback()
+    except LaboratoryContextLimit as error:
+        await db.rollback()
+        partial = '\n\n'.join(filter(None, (text or error.prose, error.notice)))
+        await finish(db, session_id, body.request_id, 'failed', partial, owner, error_code=CONTEXT_LIMIT_ERROR)
     except UnsupportedModelInput as error:
         await db.rollback()
         await finish(db, session_id, body.request_id, 'failed', text, owner, error_code='ASSISTANT_MODEL_INPUT_UNSUPPORTED')

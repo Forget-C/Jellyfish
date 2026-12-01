@@ -147,6 +147,7 @@ export function LabChatMode({ sessionId, sessionTitle, onResetClosed, ensureSess
   const upload = useExperimentReferenceUpload<string>(() => {}, uiText('上传失败'))
   const { resetUpload } = upload
   const errorText = useCallback((detail?: string) => detail === 'ASSISTANT_MODEL_INPUT_UNSUPPORTED' ? uiText('主聊天模型无法理解此素材，请更换模型后发送') :
+      detail === 'ASSISTANT_CONTEXT_LIMIT_EXCEEDED' ? uiText('内容超出当前模型的上下文上限，请缩小分析范围或切换助手模型。') :
       detail === 'CHAT_TOOL_MODEL_REQUIRED' ? uiText('请选择支持工具调用的主聊天模型') :
       detail === 'CHAT_IMAGE_MODEL_REQUIRED' ? uiText('请先选择图片模型') :
       detail === 'CHAT_VIDEO_MODEL_REQUIRED' ? uiText('请先选择视频模型') :
