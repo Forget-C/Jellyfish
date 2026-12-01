@@ -8,24 +8,27 @@ import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
 
-from botocore.exceptions import ClientError
 from fastapi import HTTPException, UploadFile
 from sqlalchemy import delete, exists
-from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.api.utils import apply_keyword_filter, apply_order, paginate
 from app.core import storage
-from app.models.studio import FileItem, FileType, Project
+from app.core.contracts.file_service import (
+    FileByteRange, FileDeleted, FileDownload, FileMetadataRepository, FileNotFound,
+    FileRecord, FileService, FileUpload, FileUploadError, InvalidFileRange,
+)
+from app.core.contracts.storage import StorageBackend, StoredFileMissing
+from app.models.studio import FileItem, FileType
 from app.models.task import Task, TaskInput, TaskOutput
 from app.models.studio import ActorImage, CharacterImage, SceneImage, PropImage, CostumeImage
 from app.schemas.common import ApiResponse, PaginatedData, paginated_response
 from app.schemas.studio import FileDetailRead, FileRead, FileUpdate, FileUsageRead, FileUsageWrite
-from app.services.common import get_or_404, create_and_refresh, entity_not_found, flush_and_refresh, patch_model
+from app.services.common import get_or_404, entity_not_found, flush_and_refresh, patch_model
+from app.services.studio.file_metadata import SqlAlchemyFileMetadataRepository
 from app.services.studio.file_usages import upsert_file_usage
 from app.models.studio_file_usages import FileUsage
 
@@ -40,7 +43,7 @@ def _detect_file_type(filename: str) -> FileType:
         return FileType.video
     if ext in {".mp3", ".wav", ".ogg", ".m4a", ".aac", ".flac", ".opus"}:
         return FileType.audio
-    raise HTTPException(status_code=400, detail=f"不支持的文件类型: {ext or '未知后缀'}")
+    raise FileUploadError(f"不支持的文件类型: {ext or '未知后缀'}")
 
 
 def _build_display_name(filename: str, name: str | None) -> str:
@@ -150,6 +153,73 @@ async def update_file_meta(
     return await flush_and_refresh(db, obj)
 
 
+class StudioFileService:
+    """协调业务文件登记、用途关联与对象存储。"""
+
+    def __init__(self, metadata: FileMetadataRepository, file_storage: StorageBackend):
+        self._metadata = metadata
+        self._storage = file_storage
+
+    async def upload_file(self, request: FileUpload) -> FileRecord:
+        """在字节完整保存后登记文件，沿用调用方的数据库事务。"""
+        filename = request.filename
+        if not filename:
+            raise FileUploadError("上传文件缺少文件名")
+        if request.project_id and not await self._metadata.project_exists(request.project_id):
+            raise FileNotFound("Project not found")
+        file_type = _detect_file_type(filename)
+        file_id = request.file_id or uuid.uuid4().hex
+        key = f"files/{file_id}{Path(filename).suffix.lower()}"
+        await self._storage.upload_file(key=key, data=request.data, content_type=request.content_type)
+
+        record = FileRecord(
+            id=file_id, type=file_type, name=_build_display_name(filename, request.name),
+            storage_key=key, content_type=request.content_type or _resolve_download_media_type(filename),
+            size_bytes=request.size,
+        )
+        await self._metadata.add(record)
+        if request.project_id and request.usage_kind:
+            await self._metadata.record_usage(
+                file_id, project_id=request.project_id, chapter_id=request.chapter_id,
+                usage_kind=request.usage_kind, source_ref=request.source_ref,
+            )
+        return record
+
+    async def download_file(self, file_id: str, byte_range: str | None = None) -> FileDownload:
+        """读取业务文件并处理浏览器所请求的单段区间。"""
+        record = await self._metadata.get(file_id)
+        if record is None:
+            raise FileNotFound(entity_not_found("File"))
+        if record.delete_requested_at is not None or record.deleted_at is not None:
+            raise FileDeleted("File deleted")
+        try:
+            content = await self._storage.download_file(key=record.storage_key)
+        except StoredFileMissing as error:
+            raise FileNotFound("File content not found") from error
+        filename = Path(record.storage_key).name or "download"
+        media_type = record.content_type
+        if media_type == "application/octet-stream":
+            media_type = _resolve_download_media_type(filename)
+        if not byte_range:
+            return FileDownload(content, filename, media_type)
+
+        total = len(content)
+        match = re.fullmatch(r"bytes=(\d*)-(\d*)", byte_range.strip())
+        if match is None or not any(match.groups()) or not total:
+            raise InvalidFileRange("Invalid byte range", total)
+        left, right = match.groups()
+        start = int(left) if left else max(0, total - int(right))
+        end = min(total - 1, int(right)) if left and right else total - 1
+        if start >= total or end < start:
+            raise InvalidFileRange("Byte range outside file", total)
+        return FileDownload(content[start:end + 1], filename, media_type, FileByteRange(start, end, total))
+
+
+def build_file_service(db: AsyncSession) -> FileService:
+    """把文件服务绑定到调用方已有的数据库事务和存储后端。"""
+    return StudioFileService(SqlAlchemyFileMetadataRepository(db), storage.storage_backend)
+
+
 async def upload_file(
     db: AsyncSession,
     *,
@@ -157,87 +227,22 @@ async def upload_file(
     name: str | None = None,
     project_id: str | None = None,
     chapter_id: str | None = None,
-
     usage_kind: str | None = None,
     source_ref: str | None = None,
     file_id: str | None = None,
 ) -> FileItem:
-    """上传文件到对象存储，并创建 FileItem 记录。"""
-    if not file.filename:
-        raise HTTPException(status_code=400, detail="上传文件缺少文件名")
-
-    if project_id:
-        await get_or_404(db, Project, project_id, detail="Project not found")
-    file_type = _detect_file_type(file.filename)
-    display_name = _build_display_name(file.filename, name)
-    file_id = file_id or uuid.uuid4().hex
-    key = f"files/{file_id}{Path(file.filename).suffix.lower()}"
-    await storage.upload_file(
-        key=key,
-        data=file.file,
-        content_type=file.content_type,
-    )
-
-    file_item = await create_and_refresh(
-        db,
-        FileItem(
-            id=file_id,
-            type=file_type,
-            name=display_name,
-            content_type=file.content_type or _resolve_download_media_type(file.filename),
-            size_bytes=file.size,
-            tags=[],
-            storage_key=key,
-        ),
-    )
-
-    if project_id and usage_kind:
-        await upsert_file_usage(
-            db,
-            file_id=file_item.id,
-            project_id=project_id,
-            chapter_id=chapter_id,
-
-            usage_kind=usage_kind,
-            source_ref=source_ref,
-        )
-
-    return file_item
-
-
-async def build_download_response(
-    db: AsyncSession,
-    *,
-    file_id: str,
-    range_header: str | None = None,
-) -> StreamingResponse:
-    """下载文件并支持浏览器单区间读取，保证视频可跳转到真实入出点。"""
-    file_item = await require_available_file(db, file_id=file_id, lock=False, allow_project_cover=True)
+    """沿用派生素材调用的 ORM 返回值，共用文件服务的上传流程。"""
     try:
-        content = await storage.download_file(key=file_item.storage_key)
-    except ClientError as error:
-        if error.response.get("Error", {}).get("Code") in {"NoSuchKey", "NotFound", "404"}:
-            raise HTTPException(status_code=404, detail="File content not found") from error
-        raise
-    filename = Path(file_item.storage_key).name or "download"
-    media_type = file_item.content_type if file_item.content_type != "application/octet-stream" else _resolve_download_media_type(filename)
-    headers = {"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}", "Accept-Ranges": "bytes"}
-    status_code = 200
-    total = len(content)
-    if range_header:
-        match = re.fullmatch(r"bytes=(\d*)-(\d*)", range_header.strip())
-        if match is None or not any(match.groups()) or not total:
-            raise HTTPException(status_code=416, detail="Invalid byte range", headers={"Content-Range": f"bytes */{total}"})
-        left, right = match.groups()
-        start = int(left) if left else max(0, total - int(right))
-        end = min(total - 1, int(right)) if left and right else total - 1
-        if start >= total or end < start:
-            raise HTTPException(status_code=416, detail="Byte range outside file", headers={"Content-Range": f"bytes */{total}"})
-        headers["Content-Range"] = f"bytes {start}-{end}/{total}"
-        content = content[start:end + 1]
-        status_code = 206
-    headers["Content-Length"] = str(len(content))
-    return StreamingResponse(iter([content]), status_code=status_code, media_type=media_type, headers=headers)
+        record = await build_file_service(db).upload_file(FileUpload(
+            filename=file.filename, data=file.file, content_type=file.content_type, size=file.size,
+            name=name, project_id=project_id, chapter_id=chapter_id, usage_kind=usage_kind,
+            source_ref=source_ref, file_id=file_id,
+        ))
+    except FileUploadError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    except FileNotFound as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    return await get_or_404(db, FileItem, record.id, detail=entity_not_found("File"))
 
 
 async def get_storage_info(

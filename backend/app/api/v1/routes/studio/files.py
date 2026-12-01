@@ -2,24 +2,26 @@
 
 from __future__ import annotations
 
+from urllib.parse import quote
+
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.contracts.file_service import FileDeleted, FileNotFound, FileUpload, FileUploadError, InvalidFileRange
 from app.dependencies import get_db
 from app.models.types import FileType
 from app.schemas.common import ApiResponse, PaginatedData, created_response, empty_response, paginated_response, success_response
 from app.schemas.studio import FileDetailRead, FileRead, FileUpdate
 from app.services.studio.file_usages import list_files_by_scope_paginated
 from app.services.studio.files import (
-    build_download_response,
+    build_file_service,
     delete_file,
     release_upload_retention,
     get_file_detail as get_file_detail_service,
     get_storage_info,
     list_files_paginated,
     update_file_meta as update_file_meta_service,
-    upload_file,
 )
 router = APIRouter()
 
@@ -94,17 +96,17 @@ async def upload_file_api(
     usage_kind: str | None = Form(None, description="与 project_id 同时提供时写入 file_usages"),
     source_ref: str | None = Form(None),
 ) -> ApiResponse[FileRead]:
-    obj = await upload_file(
-        db,
-        file=file,
-        name=name,
-        project_id=project_id,
-        chapter_id=chapter_id,
-
-        usage_kind=usage_kind,
-        source_ref=source_ref,
-    )
-    return created_response(FileRead.model_validate(obj))
+    try:
+        record = await build_file_service(db).upload_file(FileUpload(
+            filename=file.filename, data=file.file, content_type=file.content_type, size=file.size,
+            name=name, project_id=project_id, chapter_id=chapter_id,
+            usage_kind=usage_kind, source_ref=source_ref,
+        ))
+    except FileUploadError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    except FileNotFound as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    return created_response(FileRead.model_validate(record))
 
 
 @router.get(
@@ -119,7 +121,29 @@ async def download_file_api(
     db: AsyncSession = Depends(get_db),
 ):
     """返回整文件或浏览器请求的单段字节。"""
-    return await build_download_response(db, file_id=file_id, range_header=range_header)
+    try:
+        download = await build_file_service(db).download_file(file_id, range_header)
+    except FileNotFound as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except FileDeleted as error:
+        raise HTTPException(status_code=410, detail=str(error)) from error
+    except InvalidFileRange as error:
+        raise HTTPException(
+            status_code=416, detail=str(error), headers={"Content-Range": f"bytes */{error.total_size}"},
+        ) from error
+
+    headers = {
+        "Content-Disposition": f"attachment; filename*=UTF-8''{quote(download.filename)}",
+        "Accept-Ranges": "bytes",
+        "Content-Length": str(len(download.content)),
+    }
+    status_code = 200
+    if download.byte_range is not None:
+        start, end, total = download.byte_range.start, download.byte_range.end, download.byte_range.total
+        headers["Content-Range"] = f"bytes {start}-{end}/{total}"
+        status_code = 206
+    return StreamingResponse(iter([download.content]), status_code=status_code,
+                             media_type=download.content_type, headers=headers)
 
 
 @router.get(

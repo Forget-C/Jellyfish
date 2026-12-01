@@ -8,16 +8,19 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, BinaryIO
 from urllib.parse import urlparse
 
 from anyio import to_thread
 import boto3
+from boto3.exceptions import Boto3Error
 from botocore.client import Config as BotoConfig
-from botocore.exceptions import ClientError
+from botocore.exceptions import BotoCoreError, ClientError
 
 from app.config import settings
+from app.core.contracts.storage import StorageBackend, StorageFailure, StorageFileInfo, StoredFileMissing
 
 
 @dataclass
@@ -264,3 +267,77 @@ async def delete_file(*, key: str) -> None:
         client.delete_object(Bucket=bucket, Key=s3_key)
 
     await to_thread.run_sync(_delete)
+
+
+@contextmanager
+def _storage_errors(*, missing_file: str | None = None):
+    """在适配器处把 S3 异常转换为文件后端的操作结果。"""
+    try:
+        yield
+    except ClientError as error:
+        code = str(error.response.get("Error", {}).get("Code"))
+        if missing_file is not None and code in {"NoSuchKey", "NotFound", "404"}:
+            raise StoredFileMissing(missing_file) from error
+        raise StorageFailure(str(error)) from error
+    except (BotoCoreError, Boto3Error) as error:
+        raise StorageFailure(str(error)) from error
+
+
+class S3StorageBackend:
+    """适配现有 S3 传输，让调用方使用逻辑 key 和类型化元数据。"""
+
+    async def upload_file(
+        self, *, key: str, data: bytes | BinaryIO, content_type: str | None = None,
+        sha256: str | None = None,
+    ) -> None:
+        """上传到现有 S3 命名空间并按需保存 SHA-256。"""
+        with _storage_errors():
+            if sha256 is None:
+                await upload_file(key=key, data=data, content_type=content_type)
+            else:
+                await upload_file(
+                    key=key, data=data, content_type=content_type,
+                    extra_args={"Metadata": {"sha256": sha256}},
+                )
+
+    async def download_file(self, *, key: str, max_bytes: int | None = None) -> bytes:
+        """读取完整文件或指定上限内的字节。"""
+        with _storage_errors(missing_file=key):
+            if max_bytes is None:
+                return await download_file(key=key)
+            return await download_file(key=key, max_bytes=max_bytes)
+
+    async def get_file_info(self, *, key: str) -> StorageFileInfo:
+        """将 S3 物理 key 保留为存储诊断值。"""
+        with _storage_errors(missing_file=key):
+            info = await get_file_info(key=key)
+        extra = info.extra or {}
+        return StorageFileInfo(
+            key=key.lstrip("/"), url=info.url, size=info.size, content_type=info.content_type,
+            sha256=extra.get("Metadata", {}).get("sha256"), last_modified=extra.get("LastModified"),
+            etag=info.etag, diagnostic_key=info.key,
+        )
+
+    async def list_files_page(
+        self, *, prefix: str, cursor: str | None = None, limit: int = 100,
+    ) -> tuple[list[StorageFileInfo], str | None]:
+        """列出 S3 命名空间内的逻辑 key。"""
+        with _storage_errors():
+            items, next_cursor = await list_files_page(prefix=prefix, cursor=cursor, limit=limit)
+        return [
+            StorageFileInfo(key=item.key, url=item.url, size=item.size,
+                            last_modified=(item.extra or {}).get("LastModified"))
+            for item in items
+        ], next_cursor
+
+    async def delete_file(self, *, key: str) -> None:
+        """移除指定逻辑 key 的对象。"""
+        with _storage_errors():
+            await delete_file(key=key)
+
+    def get_file_url(self, key: str) -> str:
+        """获取当前 S3 设置下文件的访问地址。"""
+        return _build_public_url(key)
+
+
+storage_backend: StorageBackend = S3StorageBackend()
