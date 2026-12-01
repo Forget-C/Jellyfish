@@ -20,6 +20,9 @@ try {
   const existing = {id: 'chat', lab_type: 'chat', title: '会话历史', updated_at: '2026-01-01', created_at: '2026-01-01'}
   let hasHistory = false
   let question
+  let compactCalls = 0
+  let releaseCompaction
+  const compactionPending = new Promise(resolve => { releaseCompaction = resolve })
   const requests = []
   let failedTurn
   let rejectFirstSend
@@ -53,6 +56,16 @@ try {
   const acknowledgeRetry = new Promise(resolve => { secondReply = resolve })
   await page.route('**/api/**', async route => {
     const url = new URL(route.request().url())
+    if (url.pathname.endsWith('/compact')) {
+      assert.equal(url.pathname, '/api/v1/studio/chat/sessions/chat/chat/compact')
+      assert.equal(route.request().method(), 'POST')
+      compactCalls++
+      if (compactCalls === 1) {
+        await compactionPending
+        return route.fulfill({status:409, json:{message:'CHAT_COMPACTION_CHANGED'}})
+      }
+      return route.fulfill({json:{data:true}})
+    }
     if (url.pathname.endsWith('/files/upload')) {
       uploadCalls++
       return route.fulfill({json:{data:{id:'attachment', name:'参考.png', media_type:'image'}}})
@@ -152,14 +165,14 @@ try {
       }
     }
     if (url.pathname.endsWith('/stop')) { active = false; if (exerciseStop) cursor++ }
-    const snapshot = {question, tool_calls: savedCalls, partial_reply:partialReply, session_id: existing.id, cursor, models: {text: 'T', image: 'I'}, messages: savedFailure.length ? savedFailure : failedTurn ? [{id:'failed', role:'assistant', content:'失败', status:'failed', payload:{turn_id:failedTurn}}] : [], capabilities: [], active_turn: active ? activeId : null}
+    const snapshot = {question, tool_calls: savedCalls, partial_reply:partialReply, session_id: existing.id, cursor, models: {text: 'T', image: 'I'}, messages: savedFailure.length ? savedFailure : failedTurn ? [{id:'failed', role:'assistant', content:'失败', status:'failed', payload:{turn_id:failedTurn}}] : [], capabilities: ['compact'], active_turn: active ? activeId : null}
     if (url.pathname.endsWith('/snapshot')) {
       assert.equal(url.pathname, '/api/v1/studio/chat/sessions/chat/chat/snapshot')
       if (exerciseResume) resumeSnapshots++
     }
     const data = url.pathname.endsWith('/experiment-sessions') ? (hasHistory && url.searchParams.get('lab_type') === 'chat' ? [existing] : [])
       : url.pathname.endsWith('/turns') ? turnReceipt(route)
-      : url.pathname.endsWith('/snapshot') ? {kind: 'chat', session_id: existing.id, cursor, capabilities: [], history: snapshot}
+      : url.pathname.endsWith('/snapshot') ? {kind: 'chat', session_id: existing.id, cursor, capabilities: snapshot.capabilities, history: snapshot}
       : url.pathname.includes('/chat/sessions/lab/chat') ? snapshot
       : url.pathname.endsWith('/model-settings') ? {default_text_model_id: 'T', default_image_model_id: 'I'}
       : url.pathname.endsWith('/models/T') ? {id: 'T', name: '主模型T'}
@@ -180,6 +193,9 @@ try {
   await page.goto('http://127.0.0.1:4917/lab?session=chat')
   const stop = page.getByRole('button', {name: '停止回复'})
   await stop.waitFor()
+  const compact = page.getByRole('button', {name: '压缩对话', exact: true})
+  await compact.waitFor()
+  assert.equal(await compact.isDisabled(), true)
   const waiting = page.getByText('等待模型响应', {exact:true})
   await waiting.waitFor()
   assert.equal(await waiting.count(), 1)
@@ -196,6 +212,16 @@ try {
   assert.equal(sendBounds.width, stopBounds.width)
   assert.equal(sendBounds.x, stopBounds.x)
   const composer = page.getByRole('textbox', {name: '聊天消息'})
+  await composer.fill('保留尚未发送的消息')
+  await compact.click()
+  await page.getByRole('status').filter({hasText:'正在压缩对话'}).waitFor()
+  assert.equal(await compact.isDisabled(), true)
+  releaseCompaction()
+  await page.getByRole('status').filter({hasText:'有新消息，压缩未应用。可重新发起。'}).waitFor()
+  await compact.click()
+  await page.getByRole('status').filter({hasText:'对话已压缩'}).waitFor()
+  assert.equal(await composer.inputValue(), '保留尚未发送的消息')
+  assert.equal(compactCalls, 2)
   await composer.fill('/')
   await page.getByText('/imagegen', {exact: true}).click()
   assert.equal((await composer.inputValue()).trim(), '/imagegen')
@@ -229,6 +255,11 @@ try {
   const pick = page.getByRole('region', {name:'选择要修订的产物'})
   const artifact = pick.getByRole('button', {name:/雨夜二/})
   await artifact.waitFor()
+  assert.equal(await compact.isDisabled(), true)
+  assert.ok(await compact.evaluate(el => {
+    const bounds = el.getBoundingClientRect()
+    return bounds.left >= 0 && bounds.right <= innerWidth
+  }))
   const questionEntry = page.getByRole('button', {name:'选择要修订的产物', exact:true})
   const questionBounds = await pick.boundingBox()
   const composerBounds = await composer.boundingBox()
