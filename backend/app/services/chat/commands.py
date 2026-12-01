@@ -19,6 +19,8 @@ async def compact(db, session_id, owner, conversation_generation=0) -> bool:
     kind, project = owner
     if kind == 'canvas':
         return await CanvasAssistant(db, project or '').compact(session_id, conversation_generation=conversation_generation)
+    if kind == 'chat':
+        return await laboratory.compact(db, session_id)
     raise HTTPException(404, 'Chat session does not support compaction')
 
 

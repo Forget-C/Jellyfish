@@ -170,6 +170,132 @@ async def test_canvas_context_limit_keeps_non_streamed_prose_and_actual_read_rec
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('name', ['inspect_canvas_inputs', 'preview_canvas_changes', 'delegate_canvas_tasks'])
+async def test_large_canvas_result_before_model_context_and_scoped_reread(canvas_client, monkeypatch, name):
+    original = '当时实际采用的原文' * (560 if name == 'delegate_canvas_tasks' else 1750)
+    tool_results = []
+    specialist_calls = []
+    resumed_results = []
+    real_send = httpx.AsyncClient.send
+    cards = []
+    text = '检查实际采用的提示词'
+    if name == 'inspect_canvas_inputs':
+        args = {'card_id': 'video'}
+        cards = [{
+            'id': 'video', 'type': 'model.video',
+            'prompt': {'segments': [{'id': 'prompt', 'kind': 'text', 'text': original}]},
+        }]
+    elif name == 'preview_canvas_changes':
+        cards = [{'id': 'notes', 'type': 'content.text', 'text': original}]
+        text = '把所选卡的文字改为新正文'
+        args = {'groups': [{'title': '修改正文', 'changes': [{'kind': 'edit_field', 'change': {
+            'card_id': 'notes', 'target': {'kind': 'card_text'}, 'text': '新正文',
+        }}]}]}
+    else:
+        args = {'tasks': [{'id': f'specialist-{i}', 'role': 'storyboard-design', 'task': f'规划独立镜头 {i}'}
+                          for i in range(4)]}
+
+    async def respond(client, request, **kwargs):
+        if request.url.host != 'example.test':
+            return await real_send(client, request, **kwargs)
+        body = json.loads(request.content)
+        received = [message for message in body['messages'] if message['role'] == 'tool']
+        system = body['messages'][0]['content']
+        user = next(message['content'] for message in reversed(body['messages']) if message['role'] == 'user')
+        message = {'role': 'assistant', 'content': '已检查本轮实际依据。'}
+        if '不得写入画布、审批、提交生成或继续委派' in system:
+            specialist_calls.append(json.loads(user)['任务'])
+            message['content'] = original
+        elif user.startswith('回读旧工具结果') and not received:
+            message['tool_calls'] = [{
+                'id': 'reread-result', 'type': 'function', 'function': {
+                    'name': 'read_canvas', 'arguments': json.dumps({'read_reference': tool_results[0]['read_reference']}),
+                },
+            }]
+        elif received and received[-1]['tool_call_id'] == 'inspect-question':
+            resumed_results.extend(json.loads(item['content']) for item in received if item['tool_call_id'] == name)
+        elif received and received[-1]['tool_call_id'] in (name, 'reread-result'):
+            tool_results.append(json.loads(received[-1]['content']))
+            if received[-1]['tool_call_id'] == 'inspect_canvas_inputs':
+                message['tool_calls'] = [{
+                    'id': 'inspect-question', 'type': 'function', 'function': {
+                        'name': 'ask_canvas_question', 'arguments': json.dumps({
+                            'question': '继续采用本轮实际提示词吗？', 'options': ['继续采用', '暂缓'],
+                        }, ensure_ascii=False),
+                    },
+                }]
+        else:
+            tool_name, call_args = (name, args) if received else ('read_canvas', {})
+            message['tool_calls'] = [{'id': tool_name, 'type': 'function',
+                                      'function': {'name': tool_name, 'arguments': json.dumps(call_args)}}]
+        return httpx.Response(200, request=request, json={
+            'id': 'answer', 'object': 'chat.completion', 'created': 1, 'model': body['model'],
+            'choices': [{'index': 0, 'finish_reason': 'tool_calls' if 'tool_calls' in message else 'stop', 'message': message}],
+        })
+
+    monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
+    async with canvas_client.canvas_sessions.begin() as db:
+        provider = await db.get(Provider, 'canvas-provider')
+        provider.api_key = 'local-test-key'
+        db.add(Model(id='tool-model', name='tool-model', category='text', provider_id=provider.id,
+                     capability_profile={'tool_calling': {'declaration': 'supported'}, 'max_input_tokens': 16000}))
+        db.add(ModelSettings(id=1, default_text_model_id='tool-model'))
+    canvas = (await canvas_client.post('/canvases', json={'name': '超大依据'})).json()['data']
+    url = f"/canvases/{canvas['id']}"
+    draft = dict(canvas['document'], cards=cards)
+    if name == 'preview_canvas_changes':
+        save = await canvas_client.put(url, json={
+            'request_id': 'save-original', 'expected_revision': canvas['revision'], 'document': draft,
+        })
+        assert save.status_code == 200, save.text
+        canvas = save.json()['data']
+    assistant = url + '/assistant'
+    turn = await observe_canvas_turn(canvas_client, assistant, json={
+        'request_id': 'result-turn', 'text': text,
+        'context': {'draft': draft, 'revision': canvas['revision'], 'scope': 'canvas'},
+    })
+    if name == 'inspect_canvas_inputs':
+        assert turn.event['type'] == 'question.asked', turn.detail
+        session = canvas_chat_url(assistant)
+        answered = await canvas_client.post(session + '/turns/result-turn/answer', json={
+            'question_id': turn.detail['question']['id'], 'answer': '继续采用',
+        })
+        assert answered.status_code == 202, answered.text
+        await wait_for_chat_event(canvas_client, session, 'result-turn', 'turn.completed',
+                                  after=answered.json()['data']['cursor'])
+        assert resumed_results == tool_results
+    else:
+        assert turn.event['type'] == 'turn.completed', turn.detail
+    [receipt] = tool_results
+    assert receipt['status'] == 'success'
+    assert receipt['summarized'] is True
+    assert receipt['read_reference'] == {'turn_id': 'result-turn', 'tool_call_id': name}
+    assert original not in json.dumps(receipt, ensure_ascii=False)
+    if name == 'inspect_canvas_inputs':
+        assert receipt['card_id'] == 'video'
+    elif name == 'preview_canvas_changes':
+        assert receipt['preview_id']
+        assert receipt['groups'][0]['card_ids'] == ['notes']
+        assert turn.detail['proposal']['before'] == original
+    else:
+        assert len(specialist_calls) == 4
+        assert [task['status'] for task in receipt['subtasks']] == ['completed'] * 4
+        assert [task['result'] for task in turn.detail['subtasks']] == [original] * 4
+
+    turn = await observe_canvas_turn(canvas_client, assistant, json={
+        'request_id': 'reread-turn', 'text': '回读旧工具结果',
+    })
+    assert turn.event['type'] == 'turn.completed', turn.detail
+    reread = tool_results[-1]
+    assert reread['status'] == 'available'
+    assert reread['read_reference']['tool_call_id'] == name
+    assert original[:500] in reread['content']
+    assert reread['next_offset'] == len(reread['content'])
+    if name == 'delegate_canvas_tasks':
+        assert len(specialist_calls) == 4
+
+
+@pytest.mark.asyncio
 async def test_parallel_canvas_reads_share_remaining_context_and_keep_ordinary_results(canvas_client, monkeypatch):
     provider_requests = []
     window = 16900

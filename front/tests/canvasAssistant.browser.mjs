@@ -988,6 +988,8 @@ try {
         await confirmation.waitFor({ state: 'hidden' })
         assert.equal(await composer.inputValue(), '本窗口尚未发送')
         await resetAction.click()
+        await confirmation.waitFor()
+        await page.screenshot({ path: join(output, 'assistant-reset-confirmation-' + width + '.png') })
 
         if (width === 390) await other.context().setOffline(true)
         await confirmation.getByRole('button', { name: '永久清除对话', exact: true }).click()
@@ -1005,6 +1007,7 @@ try {
         const receipt = await accepted
         assert.equal(receipt.status(), 202, await receipt.text())
         assert.equal(await receipt.request().headerValue('X-Conversation-Generation'), '1')
+        await panel.getByText('答复 重置后第一条', { exact: true }).waitFor()
         assert.equal(await panel.evaluate(node => node.scrollWidth <= node.clientWidth), true)
         await page.screenshot({ path: join(output, 'assistant-reset-' + width + '.png') })
       } finally {

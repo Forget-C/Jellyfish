@@ -5,7 +5,11 @@ import json
 import httpx
 import pytest
 
-from app.models.llm import ModelSettings, Provider
+from app.models.canvas_assistant import (
+    CanvasAssistantPreview, CanvasAssistantQueuedMessage, CanvasAssistantSession, CanvasAssistantTurn,
+)
+from app.models.llm import Model, ModelSettings, Provider
+from app.models.task import Task
 from tests.canvas_urls import append_canvas_path, canvas_url, seed_scene_canvas
 from tests.chat_events import canvas_chat_url, observe_canvas_turn, read_canvas_events, wait_for_chat_event
 from tests.test_generation_canvas_api import canvas_client, canvas_file_store  # pylint: disable=unused-import
@@ -140,3 +144,85 @@ async def test_canvas_reset_waits_for_the_active_reply_and_discards_late_provide
     snapshot = (await canvas_client.get(session + '/snapshot')).json()['data']
     assert snapshot == new.json()['data']
     assert snapshot['history']['turns'] == []
+
+
+@pytest.mark.asyncio
+async def test_canvas_reset_discards_paused_work_after_independent_generation_finishes(canvas_client, monkeypatch):
+    canvas = (await canvas_client.post('/canvases', json={'name': '等待选择的画布'})).json()['data']
+    canvas_id = canvas['id']
+    url = f'/canvases/{canvas_id}'
+    session = canvas_chat_url(url)
+    calls = 0
+    real_send = httpx.AsyncClient.send
+
+    async def respond(client, request, **kwargs):
+        nonlocal calls
+        if request.url.host != 'example.test':
+            return await real_send(client, request, **kwargs)
+        calls += 1
+        return httpx.Response(200, request=request, json={
+            'id': 'choice', 'object': 'chat.completion', 'created': 1, 'model': 'canvas-text',
+            'choices': [{'index': 0, 'finish_reason': 'tool_calls', 'message': {'role': 'assistant', 'tool_calls': [{
+                'id': 'old-tool', 'type': 'function', 'function': {'name': 'ask_canvas_question', 'arguments': json.dumps({
+                    'question': '采用哪种情绪？', 'options': ['紧张逼近', '保持疏离'],
+                })},
+            }]}}],
+        })
+
+    monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
+    async with canvas_client.canvas_sessions.begin() as db:
+        (await db.get(Provider, 'canvas-provider')).api_key = 'local-test-key'
+        (await db.get(Model, 'canvas-text')).capability_profile = {'tool_calling': {'declaration': 'supported'}}
+        db.add(ModelSettings(id=1, default_text_model_id='canvas-text'))
+    paused = await observe_canvas_turn(canvas_client, url, json={'request_id': 'waiting', 'text': '设置场景情绪'})
+    question = paused.detail['question']
+    assert question['options'] == ['紧张逼近', '保持疏离']
+    async with canvas_client.canvas_sessions.begin() as db:
+        db.add_all([
+            CanvasAssistantQueuedMessage(canvas_id=canvas_id, request_id='queued', position=1, state='queued',
+                                         request_digest='queued', command={'text': '排队中的下一条'}),
+            CanvasAssistantPreview(id='old-preview', canvas_id=canvas_id, source_id='waiting',
+                                   model_id='canvas-text', basis='old', draft=False, snapshot={}),
+            Task(id='independent-generation', kind='canvas_media', target_type='canvas_processor', status='running',
+                 input_snapshot={'canvas_id': canvas_id}),
+        ])
+    refused = await canvas_client.post(session + '/reset')
+    assert refused.status_code == 409, refused.text
+    assert refused.json()['detail']['code'] == 'CANVAS_TASK_BUSY'
+    history = (await canvas_client.get(session + '/snapshot')).json()['data']['history']
+    assert history['pending_question']['id'] == question['id'] and history['queue'][0]['request_id'] == 'queued'
+    async with canvas_client.canvas_sessions.begin() as db:
+        task = await db.get(Task, 'independent-generation')
+        task.status = 'succeeded'
+        task.result = {'media': '独立成果'}
+    reset = await canvas_client.post(session + '/reset')
+    assert reset.is_success, reset.text
+    history = reset.json()['data']['history']
+    assert history['pending_request'] is None and history['pending_question'] is None
+    assert history['pending_progress'] is None and history['queue'] == []
+    late_answer = await canvas_client.post(session + '/turns/waiting/answer',
+        json={'question_id': question['id'], 'answer': '保持疏离'})
+    assert late_answer.status_code == 409, late_answer.text
+    assert calls == 1
+    assert [event['type'] for event in await read_canvas_events(canvas_client, url)] == ['conversation.reset']
+    async with canvas_client.canvas_sessions() as db:
+        assert await db.get(CanvasAssistantPreview, 'old-preview') is None
+        assert (await db.get(Task, 'independent-generation')).result == {'media': '独立成果'}
+
+
+@pytest.mark.asyncio
+async def test_reset_stays_after_a_legacy_turn_cursor(canvas_client):
+    canvas = (await canvas_client.post('/canvases', json={'name': '迁移前助手历史'})).json()['data']
+    canvas_id = canvas['id']
+    url = f'/canvases/{canvas_id}'
+    async with canvas_client.canvas_sessions.begin() as db:
+        db.add(CanvasAssistantSession(canvas_id=canvas_id, sequence=5))
+        await db.flush()
+        db.add(CanvasAssistantTurn(canvas_id=canvas_id, request_id='legacy', sequence=5,
+                                   text='旧请求', reply='旧答复', model_id='canvas-text'))
+    [legacy] = await read_canvas_events(canvas_client, url)
+    assert legacy['cursor'] == 5
+    result = await canvas_client.post(canvas_chat_url(url) + '/reset')
+    assert result.is_success
+    [changed] = await read_canvas_events(canvas_client, url, after=legacy['cursor'])
+    assert changed['type'] == 'conversation.reset' and changed['cursor'] == 6
