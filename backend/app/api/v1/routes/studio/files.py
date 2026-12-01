@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.contracts.file_service import FileDeleted, FileNotFound, FileUpload, FileUploadError, InvalidFileRange
+from app.core.contracts.file_service import FileConflict, FileDeleted, FileNotFound, FileUpload, FileUploadError, InvalidFileRange
 from app.dependencies import get_db
 from app.models.types import FileType
 from app.schemas.common import ApiResponse, PaginatedData, created_response, empty_response, paginated_response, success_response
@@ -16,8 +16,6 @@ from app.schemas.studio import FileDetailRead, FileRead, FileUpdate
 from app.services.studio.file_usages import list_files_by_scope_paginated
 from app.services.studio.files import (
     build_file_service,
-    delete_file,
-    release_upload_retention,
     get_file_detail as get_file_detail_service,
     get_storage_info,
     list_files_paginated,
@@ -194,7 +192,10 @@ async def delete_file_api(
     file_id: str,
     db: AsyncSession = Depends(get_db),
 ) -> ApiResponse[None]:
-    await delete_file(db, file_id=file_id)
+    try:
+        await build_file_service(db).request_delete(file_id)
+    except FileConflict as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
     return empty_response()
 
 
@@ -207,5 +208,12 @@ async def release_upload_retention_api(
     file_id: str, project_id: str = Query(...), db: AsyncSession = Depends(get_db, scope="function"),
 ) -> ApiResponse[None]:
     """仅清理指定项目的上传保留；有其他使用者时拒绝，不删除文件字节。"""
-    await release_upload_retention(db, file_id=file_id, project_id=project_id)
+    try:
+        await build_file_service(db).release_upload_retention(file_id, project_id)
+    except FileNotFound as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except FileDeleted as error:
+        raise HTTPException(status_code=410, detail=str(error)) from error
+    except FileConflict as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
     return empty_response()

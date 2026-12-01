@@ -7,14 +7,14 @@ import logging
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import or_, select
 from sqlalchemy.engine import URL, make_url
 
 from app.config import settings
 from app.core import storage
 from app.models.studio_prompts_files_timeline import FileItem
 from app.models.task import Task
-from app.services.task_service import utcnow
+from app.services.studio.files import build_file_service
 
 logger = logging.getLogger(__name__)
 ORPHAN_AUDIT_LOGGER = "app.services.file_cleanup.audit"
@@ -49,32 +49,15 @@ class FileCleaner:
 
     async def run_once(self) -> None:
         """失败删除保留标记供后续轮次重试，不阻塞其他文件。"""
-        await self._delete_requested()
+        async with self.sessions() as db:
+            self.delete_cursor = await build_file_service(db).cleanup_once(
+                after_id=self.delete_cursor, limit=self.batch_size,
+            )
         configured_scope = settings.s3_orphan_cleanup_scope
         bind = getattr(self.sessions, "kw", {}).get("bind")
         database = getattr(bind, "url", None)
         if configured_scope and database is not None and configured_scope == orphan_cleanup_scope(database):
             await self._scan_orphans()
-
-    async def _delete_requested(self) -> None:
-        """先读取不可变 key，删除完成后另开事务记账；重复删除对象安全。"""
-        async with self.sessions() as db:
-            rows = list((await db.execute(select(FileItem.id, FileItem.storage_key, FileItem.thumbnail_key).where(
-                FileItem.delete_requested_at.is_not(None), FileItem.deleted_at.is_(None),
-                FileItem.id > self.delete_cursor,
-            ).order_by(FileItem.id).limit(self.batch_size))).all())
-        for file_id, key, thumbnail in rows:
-            try:
-                for object_key in dict.fromkeys(value for value in (key, thumbnail) if value):
-                    await storage.delete_file(key=object_key)
-                async with self.sessions() as db:
-                    await db.execute(update(FileItem).where(
-                        FileItem.id == file_id, FileItem.delete_requested_at.is_not(None), FileItem.deleted_at.is_(None),
-                    ).values(deleted_at=utcnow()))
-                    await db.commit()
-            except Exception as error:
-                logger.warning("file cleanup failed: file=%s error=%s", file_id, type(error).__name__)
-        self.delete_cursor = rows[-1].id if len(rows) == self.batch_size else ""
 
     async def _scan_orphans(self) -> None:
         """只清理专属前缀下超过一天且无文件登记、无活动任务的对象。"""

@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
+import logging
 import os
 import re
 import uuid
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from fastapi import HTTPException, UploadFile
-from sqlalchemy import delete, exists
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -18,21 +19,20 @@ from sqlalchemy.orm import selectinload
 from app.api.utils import apply_keyword_filter, apply_order, paginate
 from app.core import storage
 from app.core.contracts.file_service import (
-    FileByteRange, FileDeleted, FileDownload, FileMetadataRepository, FileNotFound,
+    FileByteRange, FileConflict, FileDeleted, FileDownload, FileMetadataRepository, FileNotFound,
     FileRecord, FileService, FileUpload, FileUploadError, InvalidFileRange,
 )
 from app.core.contracts.storage import StorageBackend, StoredFileMissing
 from app.models.studio import FileItem, FileType
-from app.models.task import Task, TaskInput, TaskOutput
-from app.models.studio import ActorImage, CharacterImage, SceneImage, PropImage, CostumeImage
 from app.schemas.common import ApiResponse, PaginatedData, paginated_response
 from app.schemas.studio import FileDetailRead, FileRead, FileUpdate, FileUsageRead, FileUsageWrite
 from app.services.common import get_or_404, entity_not_found, flush_and_refresh, patch_model
 from app.services.studio.file_metadata import SqlAlchemyFileMetadataRepository
 from app.services.studio.file_usages import upsert_file_usage
-from app.models.studio_file_usages import FileUsage
+from app.services.task_service import utcnow
 
 FILE_ORDER_FIELDS = {"name", "created_at", "updated_at"}
+logger = logging.getLogger(__name__)
 
 
 def _detect_file_type(filename: str) -> FileType:
@@ -156,9 +156,13 @@ async def update_file_meta(
 class StudioFileService:
     """协调业务文件登记、用途关联与对象存储。"""
 
-    def __init__(self, metadata: FileMetadataRepository, file_storage: StorageBackend):
+    def __init__(
+        self, metadata: FileMetadataRepository, file_storage: StorageBackend,
+        transaction: Callable[[], AbstractAsyncContextManager[object]],
+    ):
         self._metadata = metadata
         self._storage = file_storage
+        self._transaction = transaction
 
     async def upload_file(self, request: FileUpload) -> FileRecord:
         """在字节完整保存后登记文件，沿用调用方的数据库事务。"""
@@ -184,6 +188,45 @@ class StudioFileService:
                 usage_kind=request.usage_kind, source_ref=request.source_ref,
             )
         return record
+
+    async def request_delete(self, file_id: str) -> None:
+        """在文件行锁下核对引用，并由 Worker 在事务提交后清理字节。"""
+        record = await self._metadata.get(file_id, for_update=True)
+        if record is None or record.delete_requested_at is not None:
+            return
+        if record.is_project_cover:
+            raise FileConflict("请在项目设置中管理封面")
+        await self._metadata.require_unreferenced(record)
+        await self._metadata.mark_delete_requested(record.id, utcnow())
+
+    async def release_upload_retention(self, file_id: str, project_id: str) -> None:
+        """释放指定项目的上传保留，其他使用者继续受保护。"""
+        record = await self._metadata.get(file_id, for_update=True)
+        if record is None:
+            raise FileNotFound(entity_not_found("File"))
+        if record.delete_requested_at is not None or record.deleted_at is not None:
+            raise FileDeleted("File deleted")
+        if record.is_project_cover:
+            raise FileNotFound(entity_not_found("File"))
+        ids = await self._metadata.upload_retention_ids(record.id, project_id)
+        if not ids:
+            raise FileNotFound("Upload retention not found")
+        await self._metadata.require_unreferenced(record, ignored_usage_ids=ids)
+        await self._metadata.remove_upload_retention(ids)
+
+    async def cleanup_once(self, *, after_id: str, limit: int) -> str:
+        """关闭读取事务后删除字节，逐项记账，失败时下一轮重试。"""
+        async with self._transaction():
+            pending = await self._metadata.list_pending_deletions(after_id=after_id, limit=limit)
+        for item in pending:
+            try:
+                for key in dict.fromkeys(value for value in (item.storage_key, item.thumbnail_key) if value):
+                    await self._storage.delete_file(key=key)
+                async with self._transaction():
+                    await self._metadata.mark_deleted(item.id, utcnow())
+            except Exception as error:
+                logger.warning("file cleanup failed: file=%s error=%s", item.id, type(error).__name__)
+        return pending[-1].id if len(pending) == limit else ""
 
     async def download_file(self, file_id: str, byte_range: str | None = None) -> FileDownload:
         """读取业务文件并处理浏览器所请求的单段区间。"""
@@ -217,7 +260,7 @@ class StudioFileService:
 
 def build_file_service(db: AsyncSession) -> FileService:
     """把文件服务绑定到调用方已有的数据库事务和存储后端。"""
-    return StudioFileService(SqlAlchemyFileMetadataRepository(db), storage.storage_backend)
+    return StudioFileService(SqlAlchemyFileMetadataRepository(db), storage.storage_backend, db.begin)
 
 
 async def upload_file(
@@ -267,15 +310,11 @@ async def delete_file(
     *,
     file_id: str,
 ) -> None:
-    """登记文件删除请求，保留文件行和任务历史，由 Worker 删除对象字节。"""
-    file_item = await db.get(FileItem, file_id, with_for_update=True, populate_existing=True)
-    if file_item is None or file_item.delete_requested_at is not None:
-        return
-    if file_item.is_project_cover:
-        raise HTTPException(status_code=409, detail="请在项目设置中管理封面")
-    await _ensure_file_is_unreferenced(db, file_id=file_item.id, name=file_item.name)
-    file_item.delete_requested_at = datetime.now(UTC).replace(tzinfo=None)
-    await db.flush()
+    """保留原业务调用的 HTTP 错误语义，共用文件服务的删除申请。"""
+    try:
+        await build_file_service(db).request_delete(file_id)
+    except FileConflict as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
 
 
 async def require_available_file(
@@ -293,35 +332,3 @@ async def require_available_file(
     if expected_type is not None and file.type != expected_type:
         raise HTTPException(status_code=422, detail=f"Expected {expected_type} file")
     return file
-
-
-async def _ensure_file_is_unreferenced(db: AsyncSession, *, file_id: str, name: str, ignored_usage_ids: tuple[int, ...] = ()) -> None:
-    """历史任务引用不阻止删除字节；活动任务与实际业务采用关系必须保护。"""
-    from app.services.studio.resource_references import require_no_saved_references
-
-    await require_no_saved_references(db, {"file_id": file_id}, label=f"图片「{name}」")
-    for model in (FileUsage, ActorImage, CharacterImage, SceneImage, PropImage, CostumeImage):
-        conditions = [model.file_id == file_id]
-        if model is FileUsage and ignored_usage_ids:
-            conditions.append(FileUsage.id.not_in(ignored_usage_ids))
-        if await db.scalar(select(exists().where(*conditions))):
-            raise HTTPException(status_code=409, detail="素材仍被业务使用")
-    for relation in (TaskInput, TaskOutput):
-        active = select(relation.task_id).join(Task, Task.id == relation.task_id).where(
-            relation.file_id == file_id, Task.status.in_(["queued", "running"]),
-        ).limit(1)
-        if await db.scalar(active) is not None:
-            raise HTTPException(status_code=409, detail="素材仍被活动任务使用")
-
-
-async def release_upload_retention(db: AsyncSession, *, file_id: str, project_id: str) -> None:
-    """显式释放本项目的画布上传保留；其他真实引用存在时拒绝，文件删除仍需单独请求。"""
-    file = await require_available_file(db, file_id=file_id)
-    ids = tuple((await db.scalars(select(FileUsage.id).where(
-        FileUsage.file_id == file_id, FileUsage.project_id == project_id,
-        FileUsage.usage_kind == 'generation_upload'))).all())
-    if not ids:
-        raise HTTPException(404, 'Upload retention not found')
-    await _ensure_file_is_unreferenced(db, file_id=file.id, name=file.name, ignored_usage_ids=ids)
-    await db.execute(delete(FileUsage).where(FileUsage.id.in_(ids)))
-    await db.flush()

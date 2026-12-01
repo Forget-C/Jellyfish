@@ -19,6 +19,10 @@ class FileDeleted(LookupError):
     """文件已申请删除或已删除。"""
 
 
+class FileConflict(ValueError):
+    """文件归属或使用状态阻止当前操作。"""
+
+
 class InvalidFileRange(ValueError):
     """请求的字节区间不符合当前文件的长度。"""
 
@@ -79,6 +83,15 @@ class FileDownload:
     byte_range: FileByteRange | None = None
 
 
+@dataclass(frozen=True)
+class PendingFileDeletion:
+    """等待清理的不可变文件标识与逻辑 key。"""
+
+    id: str
+    storage_key: str
+    thumbnail_key: str | None
+
+
 class FileMetadataRepository(Protocol):
     """仓储使用调用方的事务。"""
 
@@ -97,6 +110,26 @@ class FileMetadataRepository(Protocol):
     ) -> None:
         """在文件登记事务中委托业务服务记录用途。"""
 
+    async def require_unreferenced(
+        self, record: FileRecord, *, ignored_usage_ids: tuple[int, ...] = (),
+    ) -> None:
+        """保持现有业务引用检查，可略过本次明确要释放的上传保留。"""
+
+    async def mark_delete_requested(self, file_id: str, at: datetime) -> None:
+        """登记已通过引用检查的删除请求。"""
+
+    async def upload_retention_ids(self, file_id: str, project_id: str) -> tuple[int, ...]:
+        """读取指定项目持有的上传保留关系。"""
+
+    async def remove_upload_retention(self, usage_ids: tuple[int, ...]) -> None:
+        """移除已经校验过的一组上传保留关系。"""
+
+    async def list_pending_deletions(self, *, after_id: str, limit: int) -> list[PendingFileDeletion]:
+        """按文件 ID 分页读取已申请、未完成的删除记录。"""
+
+    async def mark_deleted(self, file_id: str, at: datetime) -> None:
+        """条件更新尚待记账的记录，保留文件及历史关系。"""
+
 
 class FileService(Protocol):
     """通过业务文件身份访问记录和字节。"""
@@ -106,3 +139,12 @@ class FileService(Protocol):
 
     async def download_file(self, file_id: str, byte_range: str | None = None) -> FileDownload:
         """读取指定文件的完整内容或单段字节。"""
+
+    async def request_delete(self, file_id: str) -> None:
+        """检查归属和引用并登记删除请求。"""
+
+    async def release_upload_retention(self, file_id: str, project_id: str) -> None:
+        """释放指定项目的上传保留关系。"""
+
+    async def cleanup_once(self, *, after_id: str, limit: int) -> str:
+        """处理一页已登记删除并返回下一轮的起点。"""

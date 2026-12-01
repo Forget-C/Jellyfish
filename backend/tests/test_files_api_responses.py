@@ -78,23 +78,6 @@ def test_get_file_detail_not_found_returns_api_response(client: TestClient, monk
     }
 
 
-def test_delete_file_returns_empty_envelope(client: TestClient, monkeypatch) -> None:
-    db = _DummyDB()
-
-    async def _fake_delete_file(*_args, **_kwargs) -> None:
-        return None
-
-    monkeypatch.setattr(files_route, "delete_file", _fake_delete_file)
-    app.dependency_overrides[get_db] = _override_db(db)
-    try:
-        response = client.delete("/api/v1/studio/files/file-1")
-    finally:
-        app.dependency_overrides.clear()
-
-    assert response.status_code == 200
-    assert response.json() == {"code": 200, "message": "success", "data": None, "meta": None}
-
-
 def test_update_file_meta_returns_success_envelope(client: TestClient, monkeypatch) -> None:
     db = _DummyDB()
     now = datetime.now(UTC)

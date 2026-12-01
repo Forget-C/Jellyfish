@@ -71,6 +71,11 @@ async def delete_usages_by_file_id(session: AsyncSession, file_id: str) -> None:
     await session.flush()
 
 
+async def remove_upload_retention(session: AsyncSession, usage_ids: tuple[int, ...]) -> None:
+    """在文件事务中移除已校验的上传保留关系。"""
+    await session.execute(delete(FileUsage).where(FileUsage.id.in_(usage_ids)))
+
+
 async def sync_usage_from_character(
     session: AsyncSession,
     *,
