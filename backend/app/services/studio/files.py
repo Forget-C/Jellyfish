@@ -7,32 +7,25 @@ import re
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
 
 from fastapi import HTTPException, UploadFile
 from sqlalchemy import delete, exists
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
-from app.api.utils import apply_keyword_filter, apply_order, paginate
 from app.core import storage
 from app.core.contracts.file_service import (
-    FileByteRange, FileDeleted, FileDownload, FileMetadataRepository, FileNotFound,
-    FileRecord, FileService, FileUpload, FileUploadError, InvalidFileRange,
+    FileByteRange, FileDeleted, FileDownload, FileListQuery, FileMetadataRepository, FileNotFound,
+    FilePatch, FileRecord, FileService, FileStorageInfo, FileUpload, FileUploadError, FileUsageRecord,
+    FileUsageUpdate, FileView, InvalidFileRange,
 )
 from app.core.contracts.storage import StorageBackend, StoredFileMissing
 from app.models.studio import FileItem, FileType
 from app.models.task import Task, TaskInput, TaskOutput
 from app.models.studio import ActorImage, CharacterImage, SceneImage, PropImage, CostumeImage
-from app.schemas.common import ApiResponse, PaginatedData, paginated_response
-from app.schemas.studio import FileDetailRead, FileRead, FileUpdate, FileUsageRead, FileUsageWrite
-from app.services.common import get_or_404, entity_not_found, flush_and_refresh, patch_model
+from app.services.common import get_or_404, entity_not_found
 from app.services.studio.file_metadata import SqlAlchemyFileMetadataRepository
-from app.services.studio.file_usages import upsert_file_usage
 from app.models.studio_file_usages import FileUsage
-
-FILE_ORDER_FIELDS = {"name", "created_at", "updated_at"}
 
 
 def _detect_file_type(filename: str) -> FileType:
@@ -78,89 +71,14 @@ def _resolve_download_media_type(filename: str) -> str:
     return "application/octet-stream"
 
 
-async def list_files_paginated(
-    db: AsyncSession,
-    *,
-    q: str | None,
-    order: str | None,
-    is_desc: bool,
-    page: int,
-    page_size: int,
-    file_type: FileType | None = None,
-) -> ApiResponse[PaginatedData[FileRead]]:
-    """分页查询文件。"""
-    stmt = select(FileItem).where(
-        FileItem.delete_requested_at.is_(None), FileItem.deleted_at.is_(None), FileItem.is_project_cover.is_(False),
-    )
-    if file_type is not None:
-        stmt = stmt.where(FileItem.type == file_type)
-    stmt = apply_keyword_filter(stmt, q=q, fields=[FileItem.name])
-    stmt = apply_order(
-        stmt,
-        model=FileItem,
-        order=order,
-        is_desc=is_desc,
-        allow_fields=FILE_ORDER_FIELDS,
-        default="created_at",
-    )
-    items, total = await paginate(db, stmt=stmt.order_by(FileItem.id), page=page, page_size=page_size)
-    return paginated_response(
-        [FileRead.model_validate(x) for x in items],
-        page=page,
-        page_size=page_size,
-        total=total,
-    )
-
-
-async def get_file_detail(
-    db: AsyncSession,
-    *,
-    file_id: str,
-) -> FileDetailRead:
-    """获取文件详情。"""
-    stmt = select(FileItem).options(selectinload(FileItem.usages)).where(FileItem.id == file_id)
-    res = await db.execute(stmt)
-    obj = res.scalars().first()
-    if obj is None or obj.is_project_cover:
-        raise HTTPException(status_code=404, detail=entity_not_found("File"))
-    usages = [FileUsageRead.model_validate(u) for u in (obj.usages or [])]
-    base = FileRead.model_validate(obj)
-    return FileDetailRead(**base.model_dump(), usages=usages)
-
-
-async def update_file_meta(
-    db: AsyncSession,
-    *,
-    file_id: str,
-    body: FileUpdate,
-) -> FileItem:
-    """更新文件元信息，并按需写入 usage。"""
-    obj = await require_available_file(db, file_id=file_id)
-    data = body.model_dump(exclude_unset=True)
-    usage_payload = data.pop("usage", None)
-    patch_model(obj, data)
-    if usage_payload is not None:
-        u = FileUsageWrite.model_validate(usage_payload)
-        await upsert_file_usage(
-            db,
-            file_id=file_id,
-            project_id=u.project_id,
-            chapter_id=u.chapter_id,
-
-            usage_kind=u.usage_kind,
-            source_ref=u.source_ref,
-        )
-    return await flush_and_refresh(db, obj)
-
-
 class StudioFileService:
-    """协调业务文件登记、用途关联与对象存储。"""
+    """协调业务文件记录、用途关联与对象存储。"""
 
     def __init__(self, metadata: FileMetadataRepository, file_storage: StorageBackend):
         self._metadata = metadata
         self._storage = file_storage
 
-    async def upload_file(self, request: FileUpload) -> FileRecord:
+    async def upload_file(self, request: FileUpload) -> FileView:
         """在字节完整保存后登记文件，沿用调用方的数据库事务。"""
         filename = request.filename
         if not filename:
@@ -183,15 +101,22 @@ class StudioFileService:
                 file_id, project_id=request.project_id, chapter_id=request.chapter_id,
                 usage_kind=request.usage_kind, source_ref=request.source_ref,
             )
-        return record
+        return self._file_view(record)
+
+    def _file_view(self, record: FileRecord) -> FileView:
+        """投影缩略图地址，已删除文件仍可查看业务元数据。"""
+        deleted = record.deleted_at is not None or record.delete_requested_at is not None
+        thumbnail = ""
+        if not deleted:
+            if record.thumbnail_key:
+                thumbnail = self._storage.get_file_url(record.thumbnail_key)
+            elif record.type == FileType.image:
+                thumbnail = f"/api/v1/studio/files/{record.id}/download"
+        return FileView(record.id, record.type, record.name, thumbnail, record.tags, deleted)
 
     async def download_file(self, file_id: str, byte_range: str | None = None) -> FileDownload:
         """读取业务文件并处理浏览器所请求的单段区间。"""
-        record = await self._metadata.get(file_id)
-        if record is None:
-            raise FileNotFound(entity_not_found("File"))
-        if record.delete_requested_at is not None or record.deleted_at is not None:
-            raise FileDeleted("File deleted")
+        record = await self._require_record(file_id, allow_project_cover=True)
         try:
             content = await self._storage.download_file(key=record.storage_key)
         except StoredFileMissing as error:
@@ -213,6 +138,54 @@ class StudioFileService:
         if start >= total or end < start:
             raise InvalidFileRange("Byte range outside file", total)
         return FileDownload(content[start:end + 1], filename, media_type, FileByteRange(start, end, total))
+
+    async def list_files(self, query: FileListQuery) -> tuple[list[FileView], int]:
+        """将目录查询结果投影为可展示的文件。"""
+        records, total = await self._metadata.list_files(query)
+        return [self._file_view(record) for record in records], total
+
+    async def get_file(self, file_id: str) -> tuple[FileView, list[FileUsageRecord]]:
+        """读取文件详情和用途，包含已删除文件。"""
+        result = await self._metadata.get_with_usages(file_id)
+        if result is None or result[0].is_project_cover:
+            raise FileNotFound(entity_not_found("File"))
+        record, usages = result
+        return self._file_view(record), usages
+
+    async def update_file(
+        self, file_id: str, changes: FilePatch, *, usage: FileUsageUpdate | None = None,
+    ) -> FileView:
+        """在文件锁下协调字段更新及可选用途的写入。"""
+        record = await self._require_record(file_id, for_update=True)
+        if changes:
+            record = await self._metadata.update(file_id, changes)
+        if usage is not None:
+            await self._metadata.record_usage(
+                file_id, project_id=usage.project_id, chapter_id=usage.chapter_id,
+                usage_kind=usage.usage_kind, source_ref=usage.source_ref,
+            )
+        return self._file_view(record)
+
+    async def get_storage_info(self, file_id: str) -> FileStorageInfo:
+        """通过逻辑 key 查询存储，保留现有诊断值。"""
+        record = await self._require_record(file_id)
+        info = await self._storage.get_file_info(key=record.storage_key)
+        return FileStorageInfo(
+            info.diagnostic_key if info.diagnostic_key is not None else info.key,
+            info.url, info.size, info.content_type, info.etag,
+        )
+
+    async def _require_record(
+        self, file_id: str, *, for_update: bool = False, allow_project_cover: bool = False,
+    ) -> FileRecord:
+        record = await self._metadata.get(file_id, for_update=for_update)
+        if record is None:
+            raise FileNotFound(entity_not_found("File"))
+        if record.delete_requested_at is not None or record.deleted_at is not None:
+            raise FileDeleted("File deleted")
+        if record.is_project_cover and not allow_project_cover:
+            raise FileNotFound(entity_not_found("File"))
+        return record
 
 
 def build_file_service(db: AsyncSession) -> FileService:
@@ -243,23 +216,6 @@ async def upload_file(
     except FileNotFound as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
     return await get_or_404(db, FileItem, record.id, detail=entity_not_found("File"))
-
-
-async def get_storage_info(
-    db: AsyncSession,
-    *,
-    file_id: str,
-) -> dict[str, Any]:
-    """读取对象存储信息。"""
-    file_item = await require_available_file(db, file_id=file_id, lock=False)
-    info = await storage.get_file_info(key=file_item.storage_key)
-    return {
-        "key": info.key,
-        "url": info.url,
-        "size": info.size,
-        "content_type": info.content_type,
-        "etag": info.etag,
-    }
 
 
 async def delete_file(

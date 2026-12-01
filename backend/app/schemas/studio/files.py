@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from enum import Enum
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class FileTypeEnum(str, Enum):
@@ -66,23 +66,6 @@ class FileRead(FileBase):
 
     model_config = ConfigDict(from_attributes=True)
     deleted: bool = False
-
-    @model_validator(mode="before")
-    @classmethod
-    def project_file(cls, value):
-        """将文件存储字段投影为用户可访问的地址，删除后仍可查看文件元信息。"""
-        if isinstance(value, dict):
-            return value
-        deleted = value.deleted_at is not None or value.delete_requested_at is not None
-        thumbnail = ""
-        if not deleted:
-            if value.thumbnail_key:
-                from app.core.storage import _build_public_url
-                thumbnail = _build_public_url(value.thumbnail_key)
-            elif value.type == "image":
-                thumbnail = f"/api/v1/studio/files/{value.id}/download"
-        return {"id": value.id, "type": value.type, "name": value.name,
-                "tags": value.tags, "thumbnail": thumbnail, "deleted": deleted}
 
 
 class FileDetailRead(FileRead):

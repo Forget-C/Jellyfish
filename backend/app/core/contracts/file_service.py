@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import BinaryIO, Protocol
+from typing import BinaryIO, Protocol, TypedDict
 
 from app.models.types import FileType
 
@@ -61,6 +61,72 @@ class FileUpload:
 
 
 @dataclass(frozen=True)
+class FileListQuery:
+    """文件目录的查询范围、排序和分页。"""
+
+    q: str | None = None
+    order: str | None = None
+    is_desc: bool = False
+    page: int = 1
+    page_size: int = 10
+    project_id: str | None = None
+    file_type: FileType | None = None
+    chapter_title: str | None = None
+
+
+@dataclass(frozen=True)
+class FileView:
+    """供业务调用方展示的文件信息及访问地址。"""
+
+    id: str
+    type: FileType
+    name: str
+    thumbnail: str
+    tags: list[str]
+    deleted: bool
+
+
+@dataclass(frozen=True)
+class FileUsageRecord:
+    """文件详情关联的已登记用途。"""
+
+    id: int
+    file_id: str
+    project_id: str | None
+    chapter_id: str | None
+    usage_kind: str
+    source_ref: str
+
+
+@dataclass(frozen=True)
+class FileUsageUpdate:
+    """通过文件更新请求登记或修改一条用途。"""
+
+    project_id: str
+    chapter_id: str | None
+    usage_kind: str
+    source_ref: str | None
+
+
+class FilePatch(TypedDict, total=False):
+    """只写入请求明确提供的可修改字段。"""
+
+    name: str | None
+    tags: list[str] | None
+
+
+@dataclass(frozen=True)
+class FileStorageInfo:
+    """保留存储详情所需的兼容诊断字段。"""
+
+    key: str
+    url: str
+    size: int | None
+    content_type: str | None
+    etag: str | None
+
+
+@dataclass(frozen=True)
 class FileByteRange:
     """单段读取的位置和文件总长度。"""
 
@@ -85,6 +151,15 @@ class FileMetadataRepository(Protocol):
     async def get(self, file_id: str, *, for_update: bool = False) -> FileRecord | None:
         """查询文件，必要时取得行锁。"""
 
+    async def list_files(self, query: FileListQuery) -> tuple[list[FileRecord], int]:
+        """查询未删除的文件，返回当前页及符合条件的记录总数。"""
+
+    async def get_with_usages(self, file_id: str) -> tuple[FileRecord, list[FileUsageRecord]] | None:
+        """读取文件记录及其已登记的用途。"""
+
+    async def update(self, file_id: str, changes: FilePatch) -> FileRecord:
+        """在持有文件行锁的事务中更新业务字段。"""
+
     async def add(self, record: FileRecord) -> None:
         """登记已完整存储的文件。"""
 
@@ -101,8 +176,22 @@ class FileMetadataRepository(Protocol):
 class FileService(Protocol):
     """通过业务文件身份访问记录和字节。"""
 
-    async def upload_file(self, request: FileUpload) -> FileRecord:
+    async def upload_file(self, request: FileUpload) -> FileView:
         """上传文件并登记文件身份和可选用途。"""
 
     async def download_file(self, file_id: str, byte_range: str | None = None) -> FileDownload:
         """读取指定文件的完整内容或单段字节。"""
+
+    async def list_files(self, query: FileListQuery) -> tuple[list[FileView], int]:
+        """查询可见文件，返回当前页和总数。"""
+
+    async def get_file(self, file_id: str) -> tuple[FileView, list[FileUsageRecord]]:
+        """读取文件信息和已有用途，包含已删除文件。"""
+
+    async def update_file(
+        self, file_id: str, changes: FilePatch, *, usage: FileUsageUpdate | None = None,
+    ) -> FileView:
+        """更新文件信息，并在同一事务登记可选用途。"""
+
+    async def get_storage_info(self, file_id: str) -> FileStorageInfo:
+        """查询可用文件的存储诊断信息。"""

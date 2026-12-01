@@ -8,8 +8,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core.db import Base
 from app.models.studio_prompts_files_timeline import FileItem
-from app.schemas.studio.files import FileRead
-from app.services.studio.files import delete_file, require_available_file, upload_file
+from app.services.studio.files import build_file_service, delete_file, require_available_file, upload_file
 from app.services.task_queries import TaskQueries
 from app.services.task_service import TaskService
 
@@ -35,7 +34,7 @@ async def test_same_upload_name_gets_distinct_storage_identity(monkeypatch):
             assert first.id != second.id and first.storage_key != second.storage_key
             assert uploads == [(first.storage_key, b"first"), (second.storage_key, b"second")]
             assert first.size_bytes == 5 and second.size_bytes == 6
-            view = FileRead.model_validate(first)
+            view, _ = await build_file_service(db).get_file(first.id)
             assert view.thumbnail.endswith(f"/{first.id}/download")
             assert not view.deleted
     finally:
@@ -72,7 +71,8 @@ async def test_active_task_blocks_delete_but_history_survives_delete_request():
             assert error.value.status_code == 410
             with pytest.raises(ValueError):
                 await service.submit(kind="image_generation", snapshot={}, inputs=[("references", 0, file.id)])
-            assert FileRead.model_validate(file).deleted
+            view, _ = await build_file_service(db).get_file(file.id)
+            assert view.deleted
     finally:
         await engine.dispose()
 
