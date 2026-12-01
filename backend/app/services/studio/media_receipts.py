@@ -4,11 +4,34 @@ from collections import defaultdict
 from sqlalchemy import select
 
 from app.core.contracts.task import TaskStatus
-from app.models.experiment_sessions import ExperimentMessage, ExperimentSession
+from app.models.experiment_sessions import ExperimentMessage, ExperimentSession, ExperimentSessionEvent
 from app.models.task import Task, TaskInput
 from app.schemas.media_task import MediaArtifactRead, MediaReferenceRead, MediaTaskReceipt
 from app.services.studio.experiment_messages import epoch_ms
 from app.services.task_queries import TaskQueries
+
+
+_MEDIA_EVENT = {
+    TaskStatus.queued: 'task.accepted', TaskStatus.running: 'task.progress', TaskStatus.failed: 'task.failed',
+    TaskStatus.cancelled: 'task.cancelled', TaskStatus.succeeded: 'task.completed',
+}
+
+
+async def recorded_media_task_receipt(db, session_id, turn_id, task_id, *, status=None, cursor=None):
+    """Find a receipt as it was published, independently of the task's current state."""
+    query = select(ExperimentSessionEvent.cursor, ExperimentSessionEvent.payload).where(
+        ExperimentSessionEvent.session_id == session_id, ExperimentSessionEvent.turn_id == turn_id,
+        ExperimentSessionEvent.payload['task_id'].as_string() == task_id,
+    )
+    if cursor is not None:
+        query = query.where(ExperimentSessionEvent.cursor == cursor)
+    else:
+        kind = _MEDIA_EVENT.get(status)
+        if kind is None:
+            return None
+        query = query.where(ExperimentSessionEvent.kind == kind).order_by(ExperimentSessionEvent.cursor)
+    row = (await db.execute(query.limit(1))).one_or_none()
+    return (row.cursor, MediaTaskReceipt.model_validate(row.payload)) if row else None
 
 
 async def media_task_receipts(db, results):
@@ -58,11 +81,7 @@ async def publish_media_fact(db, task_id, session_id, *, messages=None):
     results = await TaskQueries(db).results([task_id])
     receipt = (await media_task_receipts(db, results))[task_id]
     turn_id = (message.payload or {}).get('turn_id') or (message.payload or {}).get('_interaction_request') or message.id
-    kind = {
-        TaskStatus.queued: 'task.accepted', TaskStatus.running: 'task.progress',
-        TaskStatus.failed: 'task.failed', TaskStatus.cancelled: 'task.cancelled',
-        TaskStatus.succeeded: 'task.completed',
-    }[receipt.status]
+    kind = _MEDIA_EVENT[receipt.status]
     public = receipt.model_dump(mode='json')
     if messages is not None:
         public['messages'] = [item.model_dump(mode='json') for item in messages]
