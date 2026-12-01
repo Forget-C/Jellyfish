@@ -128,7 +128,7 @@ async def test_interactive_storyboard_protects_first_save_with_legacy_agent_disa
 @pytest.mark.asyncio
 @pytest.mark.parametrize('action', ['agree', 'reject', 'opinion', 'blocked', 'auto', 'structure',
                                     'restart_recheck', 'restart_recheck_crash', 'race', 'expired', 'invalid_tool',
-                                    'changed_canvas', 'changed_source', 'changed_span'])
+                                    'changed_canvas', 'changed_source', 'changed_span', 'ordinary_read', 'oversized_read'])
 async def test_interactive_storyboard_answers_resume_the_same_draft(tmp_path, monkeypatch, action):
     """A task accepts a decision through the shared transport and finishes on its original canvas."""
     def disabled(*_args, **_kwargs):
@@ -138,12 +138,17 @@ async def test_interactive_storyboard_answers_resume_the_same_draft(tmp_path, mo
     repair_requests = []
     recheck_entered, release_recheck = asyncio.Event(), asyncio.Event()
     scenario = action
+    original_design = '两人同时坐下和站立。' * 350 if scenario == 'oversized_read' else '两人同时坐下和站立。'
+    retained_reference = None
+    repair_reference = None
+    shot_fragments = []
     restart = scenario in ('restart_recheck', 'restart_recheck_crash')
     stale_question = scenario in ('expired', 'changed_canvas', 'changed_source', 'changed_span')
-    if restart or stale_question or scenario in ('race', 'invalid_tool'):
+    if restart or stale_question or scenario in ('race', 'invalid_tool', 'ordinary_read', 'oversized_read'):
         action = 'agree'
 
     async def provider(request):
+        nonlocal retained_reference, repair_reference
         payload = json.loads(request.content)
         messages = payload['messages']
         inputs = json.loads(next(message['content'] for message in reversed(messages) if message['role'] == 'user'))
@@ -160,6 +165,60 @@ async def test_interactive_storyboard_answers_resume_the_same_draft(tmp_path, mo
             tool_result = next((item for item in reversed(messages) if item['role'] == 'tool'), None)
             if scenario == 'invalid_tool' and not inputs.get('answer') and not tool_result:
                 call = ('read_storyboard_issue', {'issue': 99})
+            elif scenario == 'ordinary_read' and not inputs.get('answer'):
+                if tool_result:
+                    page = json.loads(tool_result['content'])
+                    assert set(page) == {'issue', 'basis', 'shots', 'production', 'production_conflicts', 'listed_models'}
+                    assert page['shots'][0]['narrative_role']['text'] == original_design
+                    call = ('ask_storyboard_question', {'issue': 0, 'question': '两人要坐下交谈吗？',
+                        'suggestion': '两人面对面坐在桌旁。'})
+                else:
+                    call = ('read_storyboard_issue', {'issue': 0})
+            elif scenario == 'oversized_read' and not inputs.get('answer'):
+                if not tool_result:
+                    call = ('read_storyboard_issue', {'issue': 0})
+                elif tool_result['tool_call_id'] == 'issue-read':
+                    page = json.loads(tool_result['content'])
+                    assert page['summarized'] is True
+                    assert page['issue']['requirements'] == '交谈站位矛盾'
+                    assert page['issue']['shot_ids'] == ['conversation']
+                    assert page['basis']['script_text'] == '兄弟在店中交谈'
+                    assert original_design not in tool_result['content']
+                    retained_reference = page['read_reference']
+                    call = ('read_storyboard_issue', {'issue': 0, 'read_reference': retained_reference, 'section': 'shots'})
+                else:
+                    fragment = json.loads(tool_result['content'])
+                    assert fragment['section'] == 'shots' and fragment['status'] == 'available'
+                    assert fragment['offset'] == sum(map(len, shot_fragments))
+                    shot_fragments.append(fragment['content'])
+                    if fragment['next_offset'] is not None:
+                        assert fragment['next_offset'] == sum(map(len, shot_fragments))
+                        call = ('read_storyboard_issue', {'issue': 0, 'read_reference': retained_reference,
+                            'section': 'shots', 'offset': fragment['next_offset']})
+                    else:
+                        assert len(shot_fragments) > 1
+                        [shot] = json.loads(''.join(shot_fragments))
+                        assert shot['narrative_role']['text'] == original_design
+                        call = ('ask_storyboard_question', {'issue': 0, 'question': '两人要坐下交谈吗？',
+                            'suggestion': '两人面对面坐在桌旁。'})
+            elif scenario == 'oversized_read' and tool_result:
+                if tool_result['tool_call_id'] == 'call_storyboard':
+                    receipt = json.loads(tool_result['content'])
+                    assert receipt['summarized'] is True
+                    assert receipt['repair']['status'] == 'applied'
+                    assert receipt['review']['state'] == 'passed'
+                    assert original_design not in tool_result['content']
+                    repair_reference = receipt['read_reference']
+                    call = ('read_storyboard_issue', {'issue': 0, 'read_reference': retained_reference, 'section': 'shots'})
+                elif tool_result['tool_call_id'] == 'stale-issue':
+                    assert '引用不匹配当前任务、草案或问题' in tool_result['content']
+                    call = ('read_storyboard_issue', {'read_reference': repair_reference, 'section': 'repair'})
+                else:
+                    fragment = json.loads(tool_result['content'])
+                    assert fragment['section'] == 'repair' and fragment['status'] == 'available'
+                    assert '两人面对面坐在桌旁。' in fragment['content']
+                    assert fragment['next_offset'] == len(fragment['content'])
+                    result = '已核对原修正回执。'
             elif tool_result and tool_result.get('tool_call_id') != 'invalid-storyboard-tool':
                 result = '已处理分镜。'
             elif action in ('auto', 'structure') or inputs.get('answer') and action != 'blocked':
@@ -195,10 +254,18 @@ async def test_interactive_storyboard_answers_resume_the_same_draft(tmp_path, mo
                 result['shots'][0]['object_ids'] = ['brothers']
         else:
             result = {'shots': [{'id': 'conversation', 'excerpt': inputs['script_text'],
-                'narrative_role': {'state': 'proposal', 'text': '两人同时坐下和站立。'}}]}
+                'narrative_role': {'state': 'proposal', 'text': original_design}}]}
         message = {'role': 'assistant', 'content': None if call else json.dumps(result, ensure_ascii=False) if isinstance(result, dict) else result}
         if call:
-            message['tool_calls'] = [{'id': 'invalid-storyboard-tool' if call[0] == 'read_storyboard_issue' else 'call_storyboard', 'type': 'function',
+            call_id = 'call_storyboard'
+            if call[0] == 'read_storyboard_issue':
+                call_id = 'invalid-storyboard-tool'
+                if scenario in ('ordinary_read', 'oversized_read'):
+                    if inputs.get('answer'):
+                        call_id = 'repair-reread' if call[1]['section'] == 'repair' else 'stale-issue'
+                    else:
+                        call_id = f"issue-reread-{call[1].get('offset', 0)}" if 'read_reference' in call[1] else 'issue-read'
+            message['tool_calls'] = [{'id': call_id, 'type': 'function',
                 'function': {'name': call[0], 'arguments': json.dumps(call[1], ensure_ascii=False)}}]
         if payload.get('stream'):
             if call:
@@ -217,7 +284,10 @@ async def test_interactive_storyboard_answers_resume_the_same_draft(tmp_path, mo
         async with sessions.begin() as db:
             db.add(Provider(id='storyboard-provider', provider_key='openai', name='fixture', base_url='https://story.test/v1', api_key='test'))
             await db.flush()
-            db.add(Model(id='storyboard-model', name='gpt-4.1', category='text', provider_id='storyboard-provider'))
+            model = Model(id='storyboard-model', name='gpt-4.1', category='text', provider_id='storyboard-provider')
+            if scenario == 'oversized_read':
+                model.capability_profile = {'max_input_tokens': 6000, 'tool_calling': {'declaration': 'supported'}}
+            db.add(model)
 
         def data(response):
             assert response.is_success, response.text
@@ -249,6 +319,10 @@ async def test_interactive_storyboard_answers_resume_the_same_draft(tmp_path, mo
                 if scenario == 'invalid_tool':
                     rejected = next(call for call in snapshot['history']['tool_calls'] if call['name'] == 'read_storyboard_issue')
                     assert rejected['state'] == 'failed'
+                if scenario == 'oversized_read':
+                    assert retained_reference['draft_revision'] == question['draft_revision']
+                    assert [call['state'] for call in snapshot['history']['tool_calls']
+                            if call['name'] == 'read_storyboard_issue'] == ['completed'] * (1 + len(shot_fragments))
                 assert not worker.jobs
                 if scenario == 'restart_recheck':
                     worker.text_pool.shutdown(wait=False)
@@ -347,6 +421,10 @@ async def test_interactive_storyboard_answers_resume_the_same_draft(tmp_path, mo
             assert '镜头 1 及相邻承接' in history['messages'][-1]['result_details'][0]
             assert '修正已完成并通过复查。' in history['messages'][-1]['result_details']
         assert all(call['duration_ms'] >= 0 for call in history['tool_calls'] if call['state'] == 'completed')
+        if scenario == 'oversized_read':
+            assert repair_requests == ['两人面对面坐在桌旁。']
+            assert next(call['state'] for call in history['tool_calls'] if call['id'].endswith(':stale-issue')) == 'failed'
+            assert next(call['state'] for call in history['tool_calls'] if call['id'].endswith(':repair-reread')) == 'completed'
         event_stream = await client.get(chat + '/events?follow=false')
         assert event_stream.is_success and 'event: storyboard.message' in event_stream.text
         assert 'event: tool.started' in event_stream.text

@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+from typing import Annotated
 from uuid import uuid4
 
 from langchain.agents.middleware import wrap_model_call
@@ -12,7 +13,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.errors import GraphRecursionError
 from langgraph.types import interrupt
 from openai import APIStatusError, APITimeoutError
-from pydantic import ValidationError
+from pydantic import Field, ValidationError
 
 from app.core.contracts.directing.scene_storyboard import SceneStoryboard, StoryboardOrganization, StoryboardReviewReport
 from app.core.contracts.model_provider import UnsupportedModelInput
@@ -26,10 +27,12 @@ from app.services.directing.storyboard_review import invoke_storyboard_json
 from app.services.directing.storyboard_review_basis import evidence_digest
 from app.services.directing.storyboard_scope import organization_inputs, validate_organization
 from app.services.directing.storyboard_structure import retained_structure, validate_structure_repair
+from app.services.directing.storyboard_tool_results import StoryboardReadReference, present_storyboard_result, read_storyboard_fragment
 from app.services.generation_canvas.assistant_skills import load_skill, skill_catalog
 
 
 logger = logging.getLogger(__name__)
+_STALE_READ = '分镜依据的引用不匹配当前任务、草案或问题，请重新读取当前问题'
 
 
 @wrap_model_call
@@ -41,10 +44,11 @@ async def _draft_only(request, handler):
 class StoryboardHarness:
     """Adapt the shared asynchronous loop to existing bounded storyboard steps."""
 
-    def __init__(self, model, execution_seconds: int, *, used_seconds=0, tools_available=False):
+    def __init__(self, model, execution_seconds: int, *, used_seconds=0, tools_available=False, max_input_tokens=None):
         self.model = model
         self.budget = ExecutionBudget(execution_seconds, used_seconds=used_seconds)
         self.tools_available = tools_available
+        self.max_input_tokens = max_input_tokens
         self.loop = asyncio.get_running_loop()
         self.skills = []
         self.design_instructions = ''
@@ -194,8 +198,29 @@ class StoryboardDecision:
         interrupts = state.get('__interrupt__', [])
         return interrupts[0].value if interrupts else None
 
-    async def read_storyboard_issue(self, issue: int) -> dict:
-        """查看指定审查问题、镜头、原文与生产分段。issue 是当前审查结果的零基索引。"""
+    async def read_storyboard_issue(self, issue: int | None = None, read_reference: StoryboardReadReference | None = None,
+                                    section: str | None = None, offset: Annotated[int, Field(ge=0)] = 0) -> str:
+        """查看指定审查问题、镜头、原文与生产分段。issue 是当前审查结果的零基索引。
+
+        如结果有 read_reference，传回同一引用并选择 issue、basis、shots、production、production_conflicts
+        或 listed_models。修正回执的引用支持 repair、review。按 next_offset 分段读取冻结依据。
+        """
+        if read_reference is None:
+            if issue is None or section is not None or offset:
+                raise ToolException('请选择当前问题，或提供分镜依据的引用及要读取的内容')
+            payload = self._issue_result(issue)
+            return present_storyboard_result(payload, lambda: self._read_reference(payload, issue),
+                                             self.harness.max_input_tokens)
+        if (read_reference.task_id != self.task.id or read_reference.draft_revision != self._draft_revision()
+                or (issue is not None and read_reference.issue != issue)):
+            raise ToolException(_STALE_READ)
+        issue = read_reference.issue
+        payload = self._repair_result() if issue is None else self._issue_result(issue)
+        if section not in payload or read_reference.evidence_revision != evidence_digest(payload):
+            raise ToolException(_STALE_READ)
+        return read_storyboard_fragment(payload[section], read_reference, section, offset, self.harness.max_input_tokens)
+
+    def _issue_result(self, issue: int) -> dict:
         finding = self._finding(issue)
         if finding is None:
             raise ToolException('所选审查问题已不存在')
@@ -206,7 +231,14 @@ class StoryboardDecision:
             'production_conflicts': [item for item in self.checkpoint.get('production_conflicts', []) if item['shot_id'] in shots],
             'listed_models': self.models}
 
-    async def repair_storyboard_issue(self, issue: int, approach: str) -> dict:
+    def _read_reference(self, payload: dict, issue: int | None) -> StoryboardReadReference:
+        return StoryboardReadReference(task_id=self.task.id, draft_revision=self._draft_revision(),
+                                       issue=issue, evidence_revision=evidence_digest(payload))
+
+    def _repair_result(self) -> dict:
+        return {'review': self.review.model_dump(mode='json'), 'repair': self.checkpoint.get('repair_details')}
+
+    async def repair_storyboard_issue(self, issue: int, approach: str) -> str:
         """按明确方案局部修正指定问题，重新生成受影响的提示词并复查。"""
         async with self.tool_lock:
             if self.parked:
@@ -240,7 +272,9 @@ class StoryboardDecision:
         checkpoint, review = await self.repair(self.checkpoint, self.review, selected, approach, opinion, rejected, scope)
         if checkpoint is not None:
             self.checkpoint, self.review = checkpoint, review
-        return {'review': self.review.model_dump(mode='json'), 'repair': self.checkpoint.get('repair_details')}
+        payload = self._repair_result()
+        return present_storyboard_result(payload, lambda: self._read_reference(payload, None),
+                                         self.harness.max_input_tokens)
 
     async def ask_storyboard_question(self, issue: int, question: str, suggestion: str,
                                       change: StoryboardChangeProposal | None = None) -> dict:

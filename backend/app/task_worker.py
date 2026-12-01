@@ -481,7 +481,7 @@ class TaskWorker:
         if task.kind == 'directing_storyboard':
             harness = StoryboardHarness(llm, self.limits.execution_seconds,
                 used_seconds=(task.storyboard_interaction or {}).get('used_seconds', 0),
-                tools_available=capability.tool_results) if interactive else None
+                tools_available=capability.tool_results, max_input_tokens=capability.max_input_tokens) if interactive else None
             await self._storyboard_task(task, harness or llm, stopped, harness=harness)
             return
         if task.kind == STORYBOARD_CHECK_KIND:
