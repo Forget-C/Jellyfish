@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from fastapi import HTTPException
 from langchain.agents.middleware import wrap_model_call
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.core.contracts.model_capabilities import ModelCapabilityProfile
@@ -17,6 +17,7 @@ from app.models.llm import ModelCategoryKey, ModelSettings
 from app.schemas.studio.lab_chat import LabChatCommand, LabChatSnapshot, LabModels
 from app.services.chat import turn_recovery
 from app.services.chat.artifact_revisions import ArtifactQuestionPending, historical_artifacts, revision_tool, user_turn, record_answer
+from app.services.chat.compaction import RECENT_COMPLETE_TURNS, compacted_history_message, summarize_conversation
 from app.services.chat.lab_tool_results import capture_lab_tool_results, lab_result_reader
 from app.services.chat.media_tools import ChatTurnStopped, LaboratoryMediaTools, observe_rejected_tool
 from app.services.chat.harness import build_chat_agent
@@ -24,7 +25,9 @@ from app.services.generation_canvas.assistant_media import resolve_assistant_med
 from app.services.llm.model_capabilities import effective_chat_capabilities
 from app.services.llm.resolver import build_provider_agent_model, get_model_by_category, get_provider_by_model_or_id
 from app.services.studio.session_events import append_session_event, session_event_page, session_tool_calls
-from app.services.studio.experiment_messages import ExperimentMessageDraft, append_experiment_messages, epoch_ms, read_experiment_messages, turn_timing
+from app.services.studio.experiment_messages import (
+    LAB_TOOL_RESULTS_KEY, ExperimentMessageDraft, append_experiment_messages, epoch_ms, read_experiment_messages, turn_timing,
+)
 
 
 def laboratory_tools(tools, media, reference_only=False):
@@ -84,7 +87,7 @@ async def snapshot(db, session_id):
             partial = update_event.payload['text']
     active = await user_turn(db, session_id, session.active_turn) if session.active_turn else None
     return LabChatSnapshot(question=active.payload.get('artifact_question') if active else None, session_id=session_id, cursor=latest.cursor if latest else 0,
-                           capabilities=('snapshot', 'events', 'send', 'stop'), active_turn=session.active_turn,
+                           capabilities=('snapshot', 'events', 'send', 'stop', 'compact'), active_turn=session.active_turn,
                            partial_reply=partial, models=await model_choices(db, session),
                            tool_calls=await session_tool_calls(db, session_id),
                            messages=await read_experiment_messages(db, await messages_for(db, session_id),
@@ -96,13 +99,74 @@ async def events(db, session_id, after):
     return await session_event_page(db, session_id, after)
 
 
-async def prepare(db, model_id, body):
+async def _chat_model(db, model_id):
     model = await get_model_by_category(db, ModelCategoryKey.text, model_or_id=model_id)
     provider = await get_provider_by_model_or_id(db, model)
     profile = ModelCapabilityProfile.model_validate(model.capability_profile or {})
     caps = effective_chat_capabilities(model, provider, profile)
     if not (caps.text_inputs and caps.text_outputs and (caps.non_streaming or caps.native_streaming)):
         raise HTTPException(422, 'ASSISTANT_TEXT_CAPABILITY_REQUIRED')
+    return model, provider, caps
+
+
+def _complete_turns(history):
+    replies = {m.payload['turn_id']: m for m in history
+               if m.role == 'assistant' and m.status == 'completed' and m.payload.get('turn_id')
+               and not m.payload.get('tool_error')}
+    return [(m, replies[m.payload['turn_id']]) for m in history
+            if m.role == 'user' and m.payload.get('turn_id') in replies]
+
+
+def _compaction_turn(user, assistant, artifacts):
+    tool_results = [{'tool_call_id': call_id, 'tool': result['tool'], 'status': result.get('receipt_status', result['status']),
+                     'task_id': result.get('task_id'), 'file_id': result.get('file_id'),
+                     'excerpt': result['content'][:320]}
+                    for call_id, result in user.payload.get(LAB_TOOL_RESULTS_KEY, {}).items()
+                    if result['tool'] != 'read_tool_result']
+    return {'turn_id': user.payload['turn_id'], 'user': user.content, 'assistant': assistant.content,
+            'file_ids': user.payload.get('file_ids', []), 'tool_results': tool_results, 'artifacts': artifacts}
+
+
+async def compact(db, session_id) -> bool:
+    """Replace only model history after checking the admitted-user and compaction state."""
+    session = await session_for(db, session_id, lock=True)
+    if session.active_turn:
+        raise HTTPException(409, 'CHAT_COMPACTION_BUSY')
+    previous = session.compaction or {}
+    history = await messages_for(db, session_id)
+    eligible = [(user, assistant) for user, assistant in _complete_turns(history)[:-RECENT_COMPLETE_TURNS]
+                if user.sequence > previous.get('through', 0)]
+    if not eligible:
+        return False
+    through = eligible[-1][0].sequence
+    # A task can publish progress while the summary runs. Only a newer admitted user turn invalidates this input.
+    watermark = max(message.sequence for message in history if message.role == 'user')
+    artifact_turns = {message.sequence: message.payload.get('turn_id') for message in history if message.role == 'task'}
+    artifacts = {}
+    for artifact in await historical_artifacts(db, session_id, ''):
+        artifacts.setdefault(artifact_turns.get(artifact.sequence), []).append(artifact.model_dump(exclude={'prompt'}))
+    turns = [_compaction_turn(user, assistant, artifacts.get(user.payload['turn_id'], []))
+             for user, assistant in eligible]
+    model, provider, caps = await _chat_model(db, (await model_choices(db, session)).text)
+    streaming = not caps.non_streaming
+    client = build_provider_agent_model(provider=provider, model=model, thinking=False,
+                                       configure=lambda params: params.update(streaming=streaming, disable_streaming=not streaming))
+    await db.rollback()
+    summary = await summarize_conversation(client, previous.get('summary'), turns, max_input_tokens=caps.max_input_tokens)
+    session = await session_for(db, session_id, lock=True)
+    current = await db.scalar(select(func.max(ExperimentMessage.sequence)).where(
+        ExperimentMessage.session_id == session_id, ExperimentMessage.role == 'user'))
+    if current != watermark or (session.compaction or {}) != previous:
+        raise HTTPException(409, 'CHAT_COMPACTION_CHANGED')
+    if session.active_turn:
+        raise HTTPException(409, 'CHAT_COMPACTION_BUSY')
+    session.compaction = {'through': through, 'summary': summary}
+    await db.flush()
+    return True
+
+
+async def prepare(db, model_id, body):
+    model, provider, caps = await _chat_model(db, model_id)
     parts = body.text.split(maxsplit=1)
     if not parts:
         raise HTTPException(422, 'Empty message')
@@ -191,6 +255,7 @@ async def recover_turn(sessions, session_id, turn_id):
 
 async def send(db, session_id, body, *, recovering=None, on_accepted=None):
     session = await session_for(db, session_id, lock=True)
+    compaction = session.compaction
     history = await messages_for(db, session_id)
     prior = next((m for m in history if m.role == 'user' and m.payload.get('turn_id') == body.request_id), None)
     if prior and not recovering:
@@ -233,12 +298,18 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None):
     text = ''
     sessions = async_sessionmaker(db.bind, expire_on_commit=False)
     try:
-        conversation = [(HumanMessage if m.role == 'user' else AIMessage)(content=m.content)
-                        for m in history if m.role in ('user', 'assistant') and m.content]
+        covered_turns = ({user.payload['turn_id'] for user, _ in _complete_turns(history)
+                          if user.sequence <= compaction['through']} if compaction else set())
+        conversation = [compacted_history_message(compaction['summary'])] if compaction else []
+        conversation.extend((HumanMessage if m.role == 'user' else AIMessage)(content=m.content)
+                            for m in history if m.role in ('user', 'assistant') and m.content
+                            and m.payload.get('turn_id') not in covered_turns)
         async with sessions() as reader:
             artifacts = await historical_artifacts(reader, session_id, body.request_id)
         if artifacts:
-            catalog = json.dumps([a.model_dump() for a in artifacts], ensure_ascii=False)
+            covered_tasks = {m.task_id for m in history if m.task_id and m.payload.get('turn_id') in covered_turns}
+            catalog = json.dumps([a.model_dump(exclude={'prompt'} if a.task_id in covered_tasks else None)
+                                  for a in artifacts], ensure_ascii=False)
             conversation.append(HumanMessage(content='本会话此前归档的产物（仅元数据）：' + catalog))
         conversation.append(HumanMessage(content=content))
         async with turn_recovery.heartbeat(sessions, session_id, body.request_id, owner):
