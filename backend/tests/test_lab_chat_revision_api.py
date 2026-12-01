@@ -300,6 +300,11 @@ async def test_lab_model_receives_original_or_bounded_analysis(canvas_client, mo
                     'turn_id': 'look', 'tool_call_id': 'inspect', 'offset': len(analysis) - len(last_observation),
                 }),
             }}]}
+        elif body['messages'][-1]['content'] in ('查找这个旧文件的观察', '列出最近结果'):
+            arguments = {'file_id': file_id} if body['messages'][-1]['content'] == '查找这个旧文件的观察' else {}
+            answer = {'role': 'assistant', 'tool_calls': [{'id': 'list-results', 'type': 'function', 'function': {
+                'name': 'read_tool_result', 'arguments': json.dumps(arguments),
+            }}]}
         else:
             answer = {'role': 'assistant', 'tool_calls': [{'id': 'inspect', 'type': 'function', 'function': {
                 'name': 'inspect_artifact', 'arguments': json.dumps({'file_id': file_id, 'question': '找出画面特征'}),
@@ -355,6 +360,24 @@ async def test_lab_model_receives_original_or_bounded_analysis(canvas_client, mo
         assert reread['content'] == last_observation
         assert reread['next_offset'] is None
         assert len(inspections) == 1
+
+        if not recover:
+            async with canvas_client.canvas_sessions.begin() as db:
+                await append_experiment_messages(db, session_id=sid, drafts=[
+                    ExperimentMessageDraft(role=role, content='其他讨论', payload={'turn_id': f'history-{index}'},
+                                           status='completed' if role == 'assistant' else None)
+                    for index in range(17) for role in ('user', 'assistant')
+                ])
+            for request_id, prompt, results in (
+                ('filter-references', '查找这个旧文件的观察', [{'turn_id': 'look', 'tool_call_id': 'inspect',
+                                                          'tool': 'inspect_artifact', 'file_id': file_id}]),
+                ('recent-references', '列出最近结果', []),
+            ):
+                accepted = await canvas_client.post(url + '/turns', json={'request_id': request_id, 'text': prompt})
+                assert accepted.status_code == 202, accepted.text
+                event = await wait_for_chat_event(canvas_client, url, request_id, 'turn.completed', 'turn.failed')
+                assert event['type'] == 'turn.completed', event
+                assert json.loads(result_messages[-1]['content']) == {'results': results}
 
         other = (await canvas_client.post('/api/v1/studio/experiment-sessions', json={'lab_type': 'chat'})).json()['data']['id']
         other_url = f'/api/v1/studio/chat/sessions/chat/{other}'

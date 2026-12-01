@@ -20,6 +20,7 @@ from app.schemas.generation_canvas import CanvasDocument
 from app.services.approval import ApprovalAccess, ApprovalError, ApprovalScope, ApprovalService
 from app.services.automatic_approval import ApprovalEffect, AutomaticApprovalBasis, AutomaticApprovalService
 from app.services.chat.admission import command_digest
+from app.services.chat.conversation import require_conversation_generation
 from app.services.generation_canvas.approval_tools import (
     CanvasApprovalDecisionTool, CanvasApprovalTools, ConfirmedCanvasApproval, DecideCanvasApproval,
     StagedCanvasApproval, SubmitCanvasApproval,
@@ -613,6 +614,7 @@ async def decide_confirmation_choices(db, project_id, canvas_id, source_id, body
 
 async def decide_proposal_version(
     db: AsyncSession, project_id: str | None, canvas_id: str, source_id: str, body: CanvasAssistantProposalDecision,
+    *, conversation_generation: int | None = None,
 ) -> CanvasAssistantProposalResult:
     """Sign a decision for one linked version and execute it through the Worker receipt path."""
     from app.services.generation_canvas.assistant_generation import advance_waiting_assistant_generation, read_generation
@@ -656,6 +658,7 @@ async def decide_proposal_version(
                 raise HTTPException(422, '自动审批仅能批准已明确授权的改动')
             choices, review = await _automatic_decisions(db, sessions, project_id, turn, request, groups)
             _, session, turn = await _locked_turn(db, project_id, canvas_id, source_id)
+            require_conversation_generation(session.conversation_generation, conversation_generation)
         elif groups:
             choice = DecideCanvasApproval(request_id=request.id, version=request.version, group_ids=groups, action=body.action)
             key = body.decision_id or CanvasStore.command_digest({'source': source_id, 'decision': choice.model_dump(mode='json')})

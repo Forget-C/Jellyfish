@@ -263,7 +263,7 @@ try {
   await selectModel('文本')
   await textInput.fill('显式停止生成')
   await page.getByRole('button', {name: /^发\s*送$/}).click()
-  await page.getByText('显式停止生成', {exact: true}).waitFor()
+  await page.getByRole('region', {name: '会话消息'}).getByText('显式停止生成', {exact: true}).waitFor()
   const stopButton = page.getByRole('button', {name: /^停\s*止$/})
   await stopButton.click()
   await page.getByText('停止生成请求失败，请重试。', {exact: true}).waitFor()

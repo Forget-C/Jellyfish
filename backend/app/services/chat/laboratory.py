@@ -177,13 +177,30 @@ async def reset(db, session_id, *, conversation_generation) -> None:
             raise HTTPException(409, 'LAB_CHAT_REPLY_ACTIVE')
     if await has_active_experiment_tasks(db, session_id):
         raise HTTPException(409, 'LAB_CHAT_TASK_BUSY')
+    session.chat_models = None
+    await _clear_history(db, session)
+
+
+async def clear_legacy_history(db, session_id) -> None:
+    """Clear experiment history while retaining legacy model preferences and activity guards."""
+    session = await lock_experiment_session(db, session_id)
+    if session is None:
+        raise HTTPException(404, 'Experiment session not found')
+    if session.active_turn or await has_active_experiment_tasks(db, session_id):
+        raise HTTPException(409, 'Session with generation tasks cannot be cleared')
+    await _clear_history(db, session)
+
+
+async def _clear_history(db, session) -> None:
+    session_id = session.id
     for model in (ExperimentSessionEvent, ExperimentMessage):
         await db.execute(delete(model).where(model.session_id == session_id))
     session.active_turn = session.chat_execution = session.chat_lease_until = None
-    session.chat_models = session.compaction = None
-    session.conversation_generation += 1
-    await append_session_event(db, session_id, None, 'conversation.reset',
-                               {'conversation_generation': session.conversation_generation})
+    session.compaction = None
+    if session.lab_type == 'chat':
+        session.conversation_generation += 1
+        await append_session_event(db, session_id, None, 'conversation.reset',
+                                   {'conversation_generation': session.conversation_generation})
 
 
 async def prepare(db, model_id, body):

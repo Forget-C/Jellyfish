@@ -226,13 +226,6 @@ class CanvasAssistant:
         if session.pending_request or await pending_queue(self.db, session.canvas_id):
             raise HTTPException(409, 'CHAT_COMPACTION_BUSY')
 
-    async def require_conversation(self, canvas_id: str, generation: int) -> None:
-        """Serialize canvas-scoped conversation commands with reset."""
-        await self.store.get(canvas_id, lock=True)
-        current = await self.db.scalar(select(CanvasAssistantSession.conversation_generation).where(
-            CanvasAssistantSession.canvas_id == canvas_id))
-        require_conversation_generation(current or 0, generation)
-
     async def reset(self, canvas_id: str, *, conversation_generation: int) -> None:
         """Reclaim conversation data under the canvas and session locks, retaining business outcomes."""
         from app.services.generation_canvas.runtime import active_canvas_task
@@ -244,12 +237,6 @@ class CanvasAssistant:
         session = await self._lock_session(canvas_id)
         require_conversation_generation(session.conversation_generation, conversation_generation)
         await require_assistant_idle(self.db, canvas_id, action='reset')
-        approved_layout = await self.db.scalar(select(CanvasAssistantTurn.request_id).where(
-            CanvasAssistantTurn.canvas_id == canvas_id,
-            CanvasAssistantTurn.layout['state'].as_string().in_(('waiting', 'executing'))).limit(1))
-        if approved_layout:
-            raise diagnostic('CANVAS_APPROVED_EDIT_PENDING', '画布仍有已批准的布局待执行，请等待处理结束',
-                             {'canvas_id': canvas_id}, status=409, blocks=['reset'])
         if await active_canvas_task(self.db, [canvas_id]):
             raise diagnostic('CANVAS_TASK_BUSY', '画布仍有活动任务，请等待任务结束后再重置对话',
                              {'canvas_id': canvas_id}, status=409, blocks=['reset'])
@@ -796,8 +783,9 @@ class CanvasAssistant:
         if resuming:
             referenced = pending.get('referenced')
             referenced_cards = pending.get('referenced_cards', [])
+            reference_evidence = pending.get('reference_evidence', [])
         else:
-            referenced, referenced_cards = await resolve_external_canvas_cards(
+            referenced, referenced_cards, reference_evidence = await resolve_external_canvas_cards(
                 self.store, canvas_id, command.canvas_references,
             )
         model, provider, capability = await self._resolve_model(
@@ -863,6 +851,7 @@ class CanvasAssistant:
         session.pending_until = started_at + timedelta(seconds=TURN_LEASE_SECONDS)
         session.pending_request = {'command': request, 'model_id': model_id, 'context': context, 'referenced': referenced,
                                    'referenced_cards': referenced_cards,
+                                   'reference_evidence': reference_evidence,
                                    'execution_budget': {'used_seconds': used, 'active_since': started_at.isoformat()},
                                    'approval_protocol': APPROVAL_PROTOCOL_VERSION}
         if resuming and pending.get('tool_results'):
@@ -1098,6 +1087,8 @@ class CanvasAssistant:
                 conflict_reference = (conflict.model_dump(mode='json') if conflict else
                                       revised_proposal.conflict_retry if revised_proposal is not None else None)
                 proposal_receipt = {}
+                if reference_evidence:
+                    proposal_receipt['_reference_evidence'] = reference_evidence
                 if conflict_reference:
                     proposal_receipt['_conflict_retry'] = conflict_reference
                 if command.revises_card_id:
@@ -1883,7 +1874,13 @@ def compaction_turn(turn: CanvasAssistantTurn) -> dict:
         elif page := canvas_read_page(ToolMessage(name='read_canvas', tool_call_id=call_id, content=content)):
             reads.append({'tool_call_id': call_id, 'revision': page.get('revision'),
                           'card_ids': [card['id'] for card in page['cards']]})
+    attachment_fields = ('file_id', 'name', 'file_type', 'observation', 'at_ms', 'start_ms', 'end_ms', 'audio_start_ms', 'audio_end_ms')
+    attachments = [{key: value[:120] if key == 'name' else value for key, value in item.items()
+                    if key in attachment_fields and value is not None} for item in turn.attachments or ()]
+    references = (turn.proposal_receipt or {}).get('_reference_evidence') or [
+        {'canvas_id': reference['canvas_id'], 'card_ids': reference['card_ids']} for reference in turn.canvas_references or ()]
     facts = {'question_answers': turn.question_answers, 'instructions': turn.instructions,
+             'attachments': attachments, 'canvas_references': references,
              'tool_reads': reads, 'edit_outcomes': historical_edit_outcomes(turn)}
     return {'turn_id': turn.request_id, 'user': turn.text, 'assistant': turn.reply,
             **{key: value for key, value in facts.items() if value}}

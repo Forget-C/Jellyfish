@@ -104,7 +104,7 @@ try {
   }))
   await first.getByRole('button', {name:'更多会话操作'}).click()
   await first.getByRole('menuitem', {name:'重置对话', exact:true}).click()
-  const confirmation = first.getByRole('dialog', {name:'永久清除当前对话'})
+  const confirmation = first.getByRole('dialog', {name:'永久清除对话「待重置会话」', exact:true})
   await confirmation.getByRole('button', {name:'永久清除对话', exact:true}).click()
   await confirmation.getByText('请等待生成任务结束，再重置对话。', {exact:true}).waitFor()
   assert.equal(await draft(first).inputValue(), '旧草稿')
