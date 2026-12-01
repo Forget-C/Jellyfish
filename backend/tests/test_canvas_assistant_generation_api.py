@@ -90,6 +90,10 @@ async def test_worker_resumes_exact_authorized_versions(runtime, monkeypatch):
     refused = await runtime.client.delete(runtime.url, params=delete_params)
     assert refused.status_code == 409, refused.text
     assert refused.json()['detail']['code'] == 'CANVAS_APPROVED_GENERATION_PENDING'
+    reset_url = canvas_chat_url(assistant) + '/reset'
+    refused_reset = await runtime.client.post(reset_url)
+    assert refused_reset.status_code == 409, refused_reset.text
+    assert refused_reset.json()['detail']['code'] == 'CANVAS_APPROVED_GENERATION_PENDING'
     async with runtime.sessions() as db:
         access = ApprovalAccess(scope=ApprovalScope(kind='canvas', id=current['document']['id']),
                                 actor_id='canvas-assistant', permissions={'read', 'submit'})
@@ -169,6 +173,10 @@ async def test_worker_resumes_exact_authorized_versions(runtime, monkeypatch):
     assert any(event['type'] == 'execution.succeeded' and event['subject'] == 'generation'
                and len(event['detail']['generation']['versions']) == 3 for event in final_events)
     assert execution_inputs == ['Frozen prompt'] * 3
+    reset = await runtime.client.post(reset_url)
+    assert reset.is_success, reset.text
+    assert reset.json()['data']['history']['turns'] == []
+    assert (await runtime.client.get(runs)).json()['data']['runs'] == published
     assert (await runtime.client.delete(runtime.url, params=delete_params)).is_success
     async with runtime.sessions() as db:
         for run in published:
