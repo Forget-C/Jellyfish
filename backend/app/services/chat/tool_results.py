@@ -22,6 +22,21 @@ def tool_result_fits(content: str, max_input_tokens: int | None) -> bool:
     return cost <= tool_result_token_limit(max_input_tokens)
 
 
+def largest_tool_result_fragment(length: int, offset: int, encode: Callable[[int], str], max_input_tokens: int | None,
+                                 *, fits_request: Callable[[str], bool] | None = None) -> str | None:
+    """Find the longest nonempty encoded page within both result and request limits."""
+    low, high = offset + 1, min(length, offset + tool_result_token_limit(max_input_tokens) * 2)
+    best = None
+    while low <= high:
+        end = (low + high) // 2
+        fragment = encode(end)
+        if tool_result_fits(fragment, max_input_tokens) and (fits_request is None or fits_request(fragment)):
+            best, low = fragment, end + 1
+        else:
+            high = end - 1
+    return best
+
+
 def present_tool_result(raw: str, *, max_input_tokens: int | None, summarize: Callable[[], str],
                         fallback: Callable[[], str]) -> str:
     """Keep ordinary results verbatim, delegating structured summaries and minimal receipts to the tool."""

@@ -6,7 +6,7 @@ from collections.abc import Callable
 from pydantic import BaseModel
 
 from app.core.contracts.directing.scene_storyboard import StoryboardReviewReport
-from app.services.chat.tool_results import present_tool_result, tool_result_fits, tool_result_token_limit
+from app.services.chat.tool_results import largest_tool_result_fragment, present_tool_result
 
 
 class StoryboardReadReference(BaseModel):
@@ -76,13 +76,5 @@ def read_storyboard_fragment(value, reference: StoryboardReadReference, section:
 
     if offset >= len(raw):
         return encode(len(raw))
-    low, high = offset + 1, min(len(raw), offset + tool_result_token_limit(max_input_tokens) * 2)
-    best = None
-    while low <= high:
-        end = (low + high) // 2
-        fragment = encode(end)
-        if tool_result_fits(fragment, max_input_tokens):
-            best, low = fragment, end + 1
-        else:
-            high = end - 1
+    best = largest_tool_result_fragment(len(raw), offset, encode, max_input_tokens)
     return best or json.dumps({'status': 'context_limited', 'section': section, 'offset': offset}, ensure_ascii=False)

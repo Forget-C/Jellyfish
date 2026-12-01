@@ -25,7 +25,7 @@ from app.services.chat.conversation import require_conversation_generation
 from app.services.chat.execution_budget import ExecutionBudget
 from app.services.chat.harness import build_chat_agent
 from app.services.chat.tool_calls import close_unconfirmed_calls
-from app.services.chat.tool_results import present_tool_result, tool_result_fits, tool_result_token_limit
+from app.services.chat.tool_results import largest_tool_result_fragment, present_tool_result
 from app.models.canvas_assistant import (
     CanvasAssistantEvent, CanvasAssistantGeneration, CanvasAssistantQueuedMessage, CanvasAssistantSession, CanvasAssistantTurn,
 )
@@ -2038,16 +2038,10 @@ def budgeted_canvas_fragment(captured, *, offset, tool_call_id, tools, system, b
         empty = encode(len(raw))
         return (empty if _canvas_read_fits_request(empty, tool_call_id, tools, system, budget, messages)
                 else _CONTEXT_LIMITED_READ)
-    left, right = offset + 1, min(len(raw), offset + tool_result_token_limit(budget) * 2)
-    best = None
-    while left <= right:
-        end = (left + right) // 2
-        fragment = encode(end)
-        if tool_result_fits(fragment, budget) and _canvas_read_fits_request(fragment, tool_call_id, tools, system, budget, messages):
-            best, left = fragment, end + 1
-        else:
-            right = end - 1
-    return best or _CONTEXT_LIMITED_READ
+    return largest_tool_result_fragment(
+        len(raw), offset, encode, budget,
+        fits_request=lambda fragment: _canvas_read_fits_request(fragment, tool_call_id, tools, system, budget, messages),
+    ) or _CONTEXT_LIMITED_READ
 
 
 def _canvas_read_fits_request(page, tool_call_id, tools, system_message, budget, messages):
