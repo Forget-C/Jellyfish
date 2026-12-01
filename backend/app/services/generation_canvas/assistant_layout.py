@@ -72,7 +72,7 @@ class CanvasAssistantLayoutDraft:
                 placement=placement,
                 group=CanvasAssistantGrouping(id=uuid4().hex, name=group_name, card_ids=card_ids) if group_name else None,
             )
-            return self.proposal.model_dump_json()
+            return self.proposal.preview_json()
 
         preview_canvas_layout.handle_tool_error = True
         preview_canvas_layout.handle_validation_error = True

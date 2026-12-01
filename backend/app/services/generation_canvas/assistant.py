@@ -77,7 +77,7 @@ from app.services.generation_canvas.assistant_generation import (
 from app.services.generation_canvas.assistant_stream import invoke_with_reply, public_proposal_prefix, reply_envelope, run_reply_stream, stop_reply_stream
 from app.services.generation_canvas.assistant_structure import structural_preview_tool
 from app.services.generation_canvas.assistant_tool_results import (
-    PROJECTED_CANVAS_TOOLS, canvas_tool_receipt, pending_canvas_subtasks,
+    PROJECTED_CANVAS_TOOLS, canvas_tool_receipt, pending_canvas_subtasks, store_layout_tool_reference,
 )
 from app.services.generation_canvas.assistant_media import (
     describe_assistant_media, resolve_assistant_media, retain_assistant_media,
@@ -802,7 +802,7 @@ class CanvasAssistant:
         for turn in await self._turns(canvas_id) if explanation is None else ():
             if turn.tool_results:
                 read_history[turn.request_id] = (turn.context, turn.tool_results,
-                                                 {task['id']: task for task in turn.subtasks or ()})
+                                                 {task['id']: task for task in turn.subtasks or ()}, turn.layout)
             if turn.confirmation_feedback_intent == 'revise':
                 continue
             readable_approvals.extend((turn.approval_requests or {}).values())
@@ -858,7 +858,7 @@ class CanvasAssistant:
             session.pending_request = {**session.pending_request, 'tool_results': pending['tool_results']}
         read_history[command.request_id] = (
             context, dict(session.pending_request.get('tool_results', {})),
-            {identity: receipt['result'] for identity, receipt in prior_delegations.items()},
+            {identity: receipt['result'] for identity, receipt in prior_delegations.items()}, None,
         )
         if confirmation_child:
             session.pending_request = {**session.pending_request, 'confirmation_child': True}
@@ -1132,6 +1132,7 @@ class CanvasAssistant:
                 if turn.layout:
                     if can_submit_canvas_edit(command.text):
                         await issue_canvas_layout_approval(self.db, turn)
+                        turn.tool_results = store_layout_tool_reference(turn.tool_results, turn.layout)
                     else:
                         turn.layout = None
                 if allow_generation and context and not (card_references or conflict_reference or command.revises_group_id):
@@ -1400,8 +1401,8 @@ class CanvasAssistant:
         page_size = CANVAS_PAGE_SIZE if max_input_tokens is None else max(1, min(CANVAS_PAGE_SIZE, max_input_tokens // 512))
         read_history = read_history or {}
         turn_id = checkpoint.config['configurable']['thread_id'] if checkpoint else None
-        _, tool_results, subtasks = read_history.setdefault(turn_id, (context, {}, {}))
-        historical_reads = any(results for _, results, _ in read_history.values())
+        _, tool_results, subtasks, _ = read_history.setdefault(turn_id, (context, {}, {}, None))
+        historical_reads = any(results for _, results, _, _ in read_history.values())
         read_lock = asyncio.Lock()
 
         @tool
@@ -1573,8 +1574,13 @@ class CanvasAssistant:
             middleware.append(observe_proposal_validation)
         @wrap_tool_call
         async def project_canvas_tool_result(request, handler):
-            response = await handler(request)
             name, call_id = request.tool_call['name'], request.tool_call['id']
+            saved = tool_results.get(call_id)
+            if (layout_draft and name == 'preview_canvas_layout' and isinstance(saved, dict) and saved['name'] == name):
+                # The receipt can commit before LangGraph checkpoints the tool response.
+                layout_draft.proposal = CanvasAssistantLayout.model_validate_json(saved.get('original', saved['content']))
+                return ToolMessage(content=saved['content'], name=name, tool_call_id=call_id)
+            response = await handler(request)
             if (name not in PROJECTED_CANVAS_TOOLS or not isinstance(response, ToolMessage)
                     or response.status == 'error' or not isinstance(response.content, str)):
                 return response
@@ -1615,7 +1621,8 @@ class CanvasAssistant:
                     state = await invoke_with_reply(agent, {'messages': messages}, None, on_reply, on_phase=on_phase)
                 else:
                     state = await CanvasAssistant._resume_reply(
-                        agent, checkpoint, messages, used_skills, layout_draft, question_answers or [], on_reply, on_phase=on_phase,
+                        agent, checkpoint, messages, used_skills, layout_draft, question_answers or [], on_reply,
+                        tool_results=tool_results, on_phase=on_phase,
                     )
         except UnsupportedModelInput as error:
             raise HTTPException(422, MODEL_INPUT_UNSUPPORTED) from error
@@ -1635,7 +1642,7 @@ class CanvasAssistant:
             _use_validated_preview(edit_draft, model_adapter.latest_preview)
         history = state['messages']
         if checkpoint is None:
-            _restore_tool_receipts(history, used_skills, layout_draft)
+            _restore_tool_receipts(history, used_skills, layout_draft, tool_results)
         raw_reply = history[-1].text.strip()
         if explanation is not None:
             if not raw_reply:
@@ -1815,7 +1822,8 @@ class CanvasAssistant:
 
 
     @staticmethod
-    async def _resume_reply(agent, checkpoint, messages, skills, layout, answers, on_reply=None, *, on_phase=None):
+    async def _resume_reply(agent, checkpoint, messages, skills, layout, answers, on_reply=None, *, tool_results,
+                            on_phase=None):
         config = checkpoint.config
         try:
             prior = await agent.aget_state(config)
@@ -1827,7 +1835,7 @@ class CanvasAssistant:
             checkpoint.delete_thread(config['configurable']['thread_id'])
             prior = await agent.aget_state(config)
         if prior.values:
-            _restore_tool_receipts(prior.values.get('messages', ()), skills, layout)
+            _restore_tool_receipts(prior.values.get('messages', ()), skills, layout, tool_results)
         if prior.values and not prior.next:
             state = prior.values
         else:
@@ -1838,7 +1846,7 @@ class CanvasAssistant:
             state = await invoke_with_reply(agent, input_, config, reply_with_design if prefix and on_reply else on_reply,
                                             on_phase=on_phase, durability='sync')
         check_new_question(state, earlier_canvas_prose(state.get('messages', ())))
-        _restore_tool_receipts(state['messages'], skills, layout)
+        _restore_tool_receipts(state['messages'], skills, layout, tool_results)
         return state
 
 
@@ -1866,9 +1874,9 @@ def compaction_turn(turn: CanvasAssistantTurn) -> dict:
     reads = []
     for call_id, content in (turn.tool_results or {}).items():
         if isinstance(content, dict):
-            if 'original' in content or 'subtask_ids' in content:
+            if 'original' in content or 'subtask_ids' in content or content.get('layout_preview'):
                 receipt = json.loads(content['content'])
-                fields = ('read_reference', 'preview_id', 'card_id', 'revision', 'status')
+                fields = ('read_reference', 'preview_id', 'card_id', 'revision', 'status', 'state', 'card_count')
                 reads.append({'tool_call_id': call_id, 'tool': content['name'],
                               **{key: receipt[key] for key in fields if key in receipt}})
         elif page := canvas_read_page(ToolMessage(name='read_canvas', tool_call_id=call_id, content=content)):
@@ -2106,7 +2114,7 @@ def _use_validated_preview(draft, preview):
         draft.reused_cards = set(preview.reused_cards)
 
 
-def _restore_tool_receipts(messages, skills, layout):
+def _restore_tool_receipts(messages, skills, layout, tool_results):
     """Recreate in-memory tool receipts when resuming a completed read-only step."""
     for message in messages:
         if not isinstance(message, ToolMessage) or not isinstance(message.content, str):
@@ -2118,6 +2126,7 @@ def _restore_tool_receipts(messages, skills, layout):
                 skill = CanvasAssistantSkillUse.model_validate_json(message.content)
                 skills[skill.id] = skill
             elif layout and message.name == 'preview_canvas_layout':
-                layout.proposal = CanvasAssistantLayout.model_validate_json(message.content)
+                receipt = tool_results.get(message.tool_call_id, {})
+                layout.proposal = CanvasAssistantLayout.model_validate_json(receipt.get('original', message.content))
         except ValueError:
             continue
