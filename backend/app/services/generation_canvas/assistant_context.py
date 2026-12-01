@@ -2,16 +2,24 @@
 
 import json
 import re
+from typing import Annotated, Literal
 
 from fastapi import HTTPException
-from pydantic import ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
 from app.models.generation_canvas import GenerationCanvas
 from app.schemas.canvas_assistant import CanvasAssistantDraftContext, CanvasAssistantReadContext
+from app.schemas.canvas_assistant_layout import CardId
 from app.schemas.generation_canvas import CanvasDocument
 from app.services.generation_canvas.allowed_cards import validate_canvas_cards
 from app.services.generation_canvas.catalog import CARD_TITLES
-from app.services.generation_canvas.assistant_targets import named_shot_cards
+from app.services.generation_canvas.assistant_targets import named_shot_cards, references_canvas_selection
+
+_CANVAS_DISCOVERY = re.compile(
+    r'整张画布|整个画布|整场|全场|全画布|(?:其他|其余|剩余|同类|所有|全部|每张)[^。？！\n]{0,16}(?:卡|镜头)|'
+    r'\b(?:whole canvas|all cards|other cards|remaining cards|all video cards)\b', re.I,
+)
+_CURRENT_SELECTION = re.compile(r'当前(?:选区|选择|选中)|\bcurrent selection\b', re.I)
 
 
 def resolve_assistant_context(canvas: GenerationCanvas, request: CanvasAssistantDraftContext,
@@ -36,8 +44,11 @@ def resolve_assistant_context(canvas: GenerationCanvas, request: CanvasAssistant
         creating = bool(re.search(r'新建|新增|创建|添加|构思|先给方案|/plan|\bcreate\b|\badd\b', intent, re.I))
         if shots is None and not creating:
             raise HTTPException(422, 'CANVAS_TARGET_UNRESOLVED')
-        if whole_canvas or not (priority or selection):
+        if _CURRENT_SELECTION.search(intent):
+            targets, priority, scope = selection, set(), 'selection'
+        elif whole_canvas or not (priority or selection and references_canvas_selection(intent)):
             targets = list(cards)
+            priority.update(selection)
         else:
             targets = [card_id for card_id in cards if card_id in priority] if priority else selection
             scope = 'selection'
@@ -67,9 +78,13 @@ def card_read_details(canvas_id, cards, display_titles):
     """Resolve names from the same draft that supplied the cards."""
     return [{
         'canvas_id': canvas_id, 'card_id': card['id'],
-        'name': display_titles.get('card:' + card['id']) or card.get('name') or card.get('title')
-        or CARD_TITLES.get(card['type'], card['id']),
+        'name': visible_card_name(card, display_titles.get('card:' + card['id'])),
     } for card in cards]
+
+
+def visible_card_name(card: dict, display_title: str | None) -> str:
+    """Use the visible title first, then the card's name or default label."""
+    return display_title or card.get('name') or card.get('title') or CARD_TITLES.get(card['type'], card['id'])
 
 
 def automatic_targets(draft, intent, supplements):
@@ -78,7 +93,7 @@ def automatic_targets(draft, intent, supplements):
         shots = named_shot_cards(candidate, draft)
         names = (shots or set()) | {card.id for card in draft.cards
                                    if names_card(candidate, card, draft.display_titles.get(f'card:{card.id}'))}
-        whole = bool(re.search(r'整张画布|整个画布|整场|全场|全画布|全部卡片|whole canvas|all cards', candidate, re.I))
+        whole = bool(_CANVAS_DISCOVERY.search(candidate))
         if names or whole or shots is None and draft.cards:
             return candidate, shots, names, whole
     return intent, named_shot_cards(intent, draft), set(), False
@@ -94,6 +109,27 @@ def names_card(intent, card, display_title=None) -> bool:
 
 
 CANVAS_PAGE_SIZE = 20
+CANVAS_READ_DESCRIPTION = ('分页读取本轮可见的卡片。可组合类型、ID 和显示名称筛选；翻页时保留筛选和视图。'
+                           'summary 用于找卡，修改已有卡片前用 detail 阅读正文。')
+_READ_FILTER_FIELDS = {'card_type', 'card_ids', 'query'}
+
+
+class CanvasReadOptions(BaseModel):
+    """Common read parameters for native and text models."""
+
+    model_config = ConfigDict(extra='forbid', frozen=True)
+    offset: int = Field(default=0, ge=0, description='从匹配结果中的这个偏移量开始读取。')
+    limit: int = Field(default=CANVAS_PAGE_SIZE, ge=1, le=CANVAS_PAGE_SIZE, description='每页最多读取的卡片数。')
+    card_type: str | None = Field(default=None, description='精确卡片类型，例如 model.video。')
+    card_ids: tuple[CardId, ...] | None = Field(
+        default=None, min_length=1, max_length=CANVAS_PAGE_SIZE, description='已知卡片 ID，只匹配本轮可见范围。')
+    query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)] | None = Field(
+        default=None, description='按显示名称做不区分大小写的字面子串匹配。')
+    view: Literal['summary', 'detail'] = Field(default='detail', description='summary 只返回 ID、类型和名称；detail 包含正文及关系。')
+
+    def filters(self) -> dict:
+        """Return only the selectors supplied for this read."""
+        return self.model_dump(mode='json', include=_READ_FILTER_FIELDS, exclude_none=True)
 
 
 def prioritize_context_cards(context: CanvasAssistantReadContext, request: str) -> list[dict]:
@@ -113,7 +149,20 @@ def prioritize_context_cards(context: CanvasAssistantReadContext, request: str) 
     return [cards[card_id] for card_id in dict.fromkeys([*priority, *cards])]
 
 
-def context_page(context: CanvasAssistantReadContext, cards: list[dict], *, offset: int, limit: int) -> dict:
+def filter_context_cards(cards: list[dict], display_titles: dict[str, str], *, card_type=None, card_ids=None,
+                         query=None) -> list[dict]:
+    """Filter an ordered, authorized snapshot before taking the page."""
+    if card_type is None and card_ids is None and query is None:
+        return cards
+    ids = set(card_ids) if card_ids is not None else None
+    query = query.casefold() if query is not None else None
+    return [card for card in cards if (card_type is None or card['type'] == card_type)
+            and (ids is None or card['id'] in ids)
+            and (query is None or query in visible_card_name(card, display_titles.get(card['id'])).casefold())]
+
+
+def context_page(context: CanvasAssistantReadContext, cards: list[dict], *, offset: int, limit: int,
+                 options: CanvasReadOptions | None = None) -> dict:
     """Expose only the indexed page and its actual identifiers to the model."""
     page = cards[offset:offset + limit]
     ids = {card['id'] for card in page}
@@ -125,6 +174,12 @@ def context_page(context: CanvasAssistantReadContext, cards: list[dict], *, offs
         'available_card_count': len(cards),
         'next_offset': offset + limit if offset + limit < len(cards) else None,
     }
+    if options is not None:
+        payload.update(options.filters(), view=options.view)
+        if options.view == 'summary':
+            payload['cards'] = [{'id': card['id'], 'type': card['type'],
+                                 'name': visible_card_name(card, context.display_titles.get(card['id']))} for card in page]
+            return payload
     if context.layout_positions is not None:
         payload['layout_positions'] = {key: value.model_dump(mode='json')
                                        for key, value in context.layout_positions.items() if key in ids}
@@ -149,14 +204,29 @@ def read_text_context_coverage(history):
     return {card['id'] for card in payload['cards']}
 
 
-def read_context_coverage(messages):
-    """Count actual, distinct cards returned by the read tool for this request."""
-    observed = set()
-    for message in messages:
-        if message.type == 'tool' and message.name == 'read_canvas' and message.status == 'success':
-            payload = json.loads(message.content)
-            observed.update(card['id'] for card in payload['cards'])
-    return observed
+def read_canvas_pages(messages):
+    """Recover successful read receipts, including those from older checkpoints."""
+    return [json.loads(message.content) for message in messages
+            if message.type == 'tool' and message.name == 'read_canvas' and message.status == 'success']
+
+
+def has_canvas_detail(pages):
+    """Recognize a body read or an unfiltered read of an empty scope."""
+    return any(page.get('view') != 'summary' and (page['cards'] or
+               (page['available_card_count'] == 0 and not _READ_FILTER_FIELDS.intersection(page))) for page in pages)
+
+
+def read_context_coverage(pages, cards, display_titles):
+    """Count only bodies, using the union of the corresponding filters as the coverage scope."""
+    detail_pages = [page for page in pages if page.get('view') != 'summary']
+    observed = {card['id'] for page in detail_pages for card in page['cards']}
+    selectors = {(page.get('card_type'), tuple(page.get('card_ids', ())) or None, page.get('query'))
+                 for page in detail_pages}
+    if (None, None, None) in selectors:
+        return observed, len(cards)
+    candidates = {card['id'] for card_type, card_ids, query in selectors for card in filter_context_cards(
+        cards, display_titles, card_type=card_type, card_ids=card_ids, query=query)}
+    return observed, len(candidates)
 
 
 async def resolve_external_canvas_cards(store, canvas_id, references):

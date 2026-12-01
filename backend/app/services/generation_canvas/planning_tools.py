@@ -18,7 +18,9 @@ from app.schemas.canvas_assistant_edit import (
 from app.schemas.canvas_edit_intents import CanvasEditIntent, VideoDurationEdit
 from app.schemas.generation_canvas import CanvasCompiledInput, CanvasDocument, CanvasRead, VideoModelCard
 from app.services.chat.execution_budget import AttemptBudget, AttemptUsage
-from app.services.generation_canvas.assistant_context import context_page, prioritize_context_cards
+from app.services.generation_canvas.assistant_context import (
+    CanvasReadOptions, context_page, filter_context_cards, prioritize_context_cards,
+)
 from app.services.generation_canvas.assistant_edits import CanvasAssistantEditDraft
 from app.services.generation_canvas.assistant_preview_budget import (
     PREVIEW_ATTEMPT_LIMIT, CanvasPreviewAttempts, auxiliary_preview_scope, preview_fingerprint,
@@ -84,14 +86,22 @@ class CanvasPlanningTools:
             raise diagnostic('REVISION_CONFLICT', '草稿已保存，请重新读取', {'canvas_id': self.canvas_id}, status=409)
         return current.model_copy(update={'revision': 0, 'document': self.planner.visible_document})
 
-    async def read(self, *, offset: int = 0, limit: int = 20) -> dict:
-        """分页读取用户所见与有效来源，同时核对当前画布的可用卡片。"""
+    async def check_read_access(self) -> None:
+        """Recheck canvas access and draft validity before exposing the frozen snapshot."""
         async with self.sessions() as db:
-            await self._current(db)
-            catalog = (canvas_catalog(kind='free') if self.draft
-                       else await canvas_lifecycle(db, self.project_id).catalog(self.canvas_id))
-        cards = prioritize_context_cards(self.context, self.planner.user_request)
-        page = context_page(self.context, cards, offset=max(0, offset), limit=max(1, min(20, limit)))
+            if self.draft:
+                await self._current(db)
+            else:
+                await canvas_lifecycle(db, self.project_id).ensure_access(self.canvas_id)
+
+    async def read(self, options: CanvasReadOptions | None = None) -> dict:
+        """Read the filtered snapshot and the catalog for this canvas kind."""
+        await self.check_read_access()
+        options = options or CanvasReadOptions()
+        catalog = canvas_catalog(kind='scene' if self.project_id else 'free')
+        ordered = prioritize_context_cards(self.context, self.planner.user_request)
+        cards = filter_context_cards(ordered, self.context.display_titles, **options.filters())
+        page = context_page(self.context, cards, offset=options.offset, limit=options.limit, options=options)
         return {**page, 'catalog': [{'type': card.type, 'title': card.title} for card in catalog.cards]}
 
     async def restore_question_preview(self) -> None:

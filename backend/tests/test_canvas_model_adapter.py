@@ -36,7 +36,8 @@ async def test_native_and_text_models_share_plan_and_immutable_approval(tmp_path
             await edits.submit(baseline, request_id='seed')
             canvas = await lifecycle.read(canvas.id)
         context = CanvasAssistantReadContext(revision=canvas.revision, scope='canvas',
-            target_card_ids=['one', 'two'], cards=[card.model_dump(mode='json') for card in canvas.document.cards])
+            target_card_ids=['one', 'two'], cards=[card.model_dump(mode='json') for card in canvas.document.cards],
+            display_titles={'one': 'S07｜第一镜', 'two': 's07｜第二镜'})
         access = ApprovalAccess(scope=ApprovalScope(kind='canvas', id=canvas.id), actor_id='creator',
                                 permissions={'read', 'submit'})
 
@@ -53,6 +54,16 @@ async def test_native_and_text_models_share_plan_and_immutable_approval(tmp_path
         assert 'submit_canvas_approval' not in tools and 'decide_canvas_approval' not in tools
         page = json.loads(await tools['read_canvas'].ainvoke({'limit': 1}))
         assert (await text.text_reply('{"canvas_read":{"limit":1}}')).canvas_page == page
+        search = {'card_type': 'content.text', 'card_ids': ['one', 'outside'], 'query': ' s07 ', 'view': 'summary'}
+        summary = json.loads(await tools['read_canvas'].ainvoke(search))
+        assert (await text.text_reply(json.dumps({'canvas_read': search}))).canvas_page == summary
+        assert summary['cards'] == [{'id': 'one', 'type': 'content.text', 'name': 'S07｜第一镜'}]
+        assert summary['available_card_count'] == 1 and summary['next_offset'] is None
+        body_query = await text.text_reply('{"canvas_read":{"query":"雨夜"}}')
+        assert body_query.canvas_page['cards'] == [] and body_query.canvas_page['available_card_count'] == 0
+        empty_ids = await text.text_reply('{"canvas_read":{"card_ids":[]}}')
+        assert empty_ids.canvas_page is None
+        assert await tools['read_canvas'].ainvoke({'card_ids': []}) == empty_ids.reply
         input_error = await tools['inspect_canvas_inputs'].ainvoke({'card_id': 'missing'})
         assert input_error in (await text.text_reply('{"input_check":{"card_id":"missing"}}')).reply
         native_preview = json.loads(await tools['preview_canvas_changes'].ainvoke({'groups': groups}))

@@ -8,6 +8,10 @@ _SHOT = re.compile(r'(?:第\s*(?P<ordinal>[\d一二两三四五六七八九十]+
                    r'镜头\s*(?:第\s*)?(?P<label>[\d一二两三四五六七八九十]+)|'
                    r'\bshot\s+(?P<english>[0-9]+)\b)', re.I)
 _DIGITS = dict(zip('一二三四五六七八九', range(1, 10))) | {'两': 2}
+_SELECTION_REFERENCE = re.compile(
+    r'(?:选中|所选)的?卡|(?:这|那)(?:张|几张|两张|三张|些)|此卡|'
+    r'\b(?:this card|these cards|selected cards?)\b', re.I,
+)
 
 
 def _shot_number(match) -> int:
@@ -46,6 +50,11 @@ def shot_request_matches(text: str, document: CanvasDocument, card_id: str) -> b
     """Verify one explicitly numbered shot via saved groups or storyboard identity."""
     references = {_shot_number(match) for match in _SHOT.finditer(text)}
     return not references or len(references) == 1 and card_id in _shot_cards(document, next(iter(references)))
+
+
+def references_canvas_selection(text: str) -> bool:
+    """Preserve selection-scoped directives and the existing selected-card generation shortcut."""
+    return bool(_SELECTION_REFERENCE.search(text) or explicit_generation_quantity(text))
 
 
 _CHINESE_REQUEST = re.compile(

@@ -7,7 +7,7 @@ from typing import Annotated
 from fastapi import HTTPException
 from langchain_core.tools import StructuredTool, ToolException
 from langchain_core.utils.json_schema import dereference_refs
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, StrictBool, ValidationError, WithJsonSchema, model_validator
+from pydantic import BaseModel, ConfigDict, JsonValue, StrictBool, ValidationError, WithJsonSchema, model_validator
 
 from app.schemas.canvas_assistant_edit import ProposedCanvasBatchGroup
 from app.schemas.generation_canvas import CanvasCompiledInput
@@ -16,6 +16,7 @@ from app.services.generation_canvas.approval_tools import (
     CanvasApprovalQueryResult, CanvasApprovalTools, QueryCanvasApproval, StagedCanvasApproval, SubmitCanvasApproval,
 )
 from app.services.generation_canvas.approved_edits import OBJECT_TYPE
+from app.services.generation_canvas.assistant_context import CANVAS_READ_DESCRIPTION, CanvasReadOptions
 from app.services.generation_canvas.assistant_preview_budget import PREVIEW_ATTEMPT_LIMIT
 from app.services.generation_canvas.assistant_stream import public_proposal_prefix, reply_envelope
 from app.services.generation_canvas.planning_tools import CanvasPlanningPreview, CanvasPlanningTools
@@ -41,11 +42,6 @@ class CanvasModelApprovalScope(BaseModel):
 
 class _ToolArguments(BaseModel):
     model_config = ConfigDict(extra='forbid', frozen=True)
-
-
-class _ReadCanvas(_ToolArguments):
-    offset: int = Field(default=0, ge=0)
-    limit: int = Field(default=20, ge=1, le=20)
 
 
 def _inline_tool_schema(value: JsonValue) -> JsonValue:
@@ -81,7 +77,7 @@ class TextCanvasControl(_ToolArguments):
     submit_for_approval: StrictBool = False
     approval: SubmitCanvasApproval | None = None
     approval_query: QueryCanvasApproval | None = None
-    canvas_read: _ReadCanvas | None = None
+    canvas_read: CanvasReadOptions | None = None
     input_check: _InspectCanvasInputs | None = None
 
     @model_validator(mode='after')
@@ -155,8 +151,8 @@ class CanvasModelAdapter:
         """仅服务端确认的送审轮次开放写入审批请求。"""
         return bool(self.approval and self.approval.allow_submit and 'submit' in self.approval.access.permissions)
 
-    async def _read(self, offset: int = 0, limit: int = 20) -> str:
-        return await _tool_result(self.planning.read(offset=offset, limit=limit))
+    async def _read(self, **kwargs) -> str:
+        return await _tool_result(self.planning.read(CanvasReadOptions(**kwargs)))
 
     async def _preview(self, groups: list[JsonValue]) -> str:
         async def preview_result():
@@ -176,7 +172,7 @@ class CanvasModelAdapter:
     def native_tools(self) -> list[StructuredTool]:
         """仅注册创作角色可用的工具，模型无法签发审批决定。"""
         tools = [
-            _tool(READ_TOOL, '分页读取当前画布的目标、来源和可用卡片。', _ReadCanvas, self._read),
+            _tool(READ_TOOL, CANVAS_READ_DESCRIPTION, CanvasReadOptions, self._read),
             _tool(PREVIEW_TOOL, (
                 f'预演独立改动组。同一未解决问题最多预演 {PREVIEW_ATTEMPT_LIMIT} 次，回执给出剩余次数。'
                 '额度用完后交付已有成果，或询问用户是否继续。'
@@ -276,7 +272,7 @@ class CanvasModelAdapter:
             elif command.approval_query:
                 result.approval_query = await self.query(command.approval_query)
             elif command.canvas_read:
-                result.canvas_page = await self.planning.read(**command.canvas_read.model_dump())
+                result.canvas_page = await self.planning.read(command.canvas_read)
             elif command.input_check:
                 result.compiled_input = await self.planning.inspect_inputs(**command.input_check.model_dump())
         except (ApprovalError, HTTPException) as error:
