@@ -6,9 +6,9 @@ from langchain.agents.middleware import wrap_tool_call
 from langchain.tools import tool
 from langchain_core.messages import ToolMessage
 from pydantic import Field
-from sqlalchemy import select, update
+from sqlalchemy import select
 
-from app.models.experiment_sessions import ExperimentMessage, ExperimentSession
+from app.models.experiment_sessions import ExperimentMessage
 from app.services.chat.artifact_revisions import user_turn
 from app.services.chat.media_tools import ChatTurnStopped
 from app.services.chat.tool_results import present_tool_result, tool_result_fits, tool_result_token_limit
@@ -29,9 +29,6 @@ def _json(value):
 
 async def _save_tool_result(media, call_id, record, raw):
     async with media.sessions.begin() as db:
-        if db.get_bind().dialect.name == 'sqlite':
-            await db.execute(update(ExperimentSession).where(ExperimentSession.id == media.session_id)
-                             .values(updated_at=ExperimentSession.updated_at))
         await media.require_active(db)
         turn = await user_turn(db, media.session_id, media.turn_id)
         if record.get('summarized') and (task_id := record.get('task_id')):

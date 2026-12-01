@@ -124,6 +124,15 @@ async def read_experiment_page(db: AsyncSession, session_id: str, page: int, pag
     return await read_experiment_messages(db, list(reversed(rows)), include_media_receipts=include_media_receipts)
 
 
+async def lock_experiment_session(db: AsyncSession, session_id: str) -> ExperimentSession | None:
+    """Serialize admission and late tool writes with conversation reset."""
+    if db.get_bind().dialect.name == 'sqlite':
+        # SQLite ignores FOR UPDATE. Take a write lock before reading the current identity.
+        await db.execute(update(ExperimentSession).where(ExperimentSession.id == session_id)
+                         .values(updated_at=ExperimentSession.updated_at))
+    return await db.get(ExperimentSession, session_id, with_for_update=True, populate_existing=True)
+
+
 async def has_active_experiment_tasks(db: AsyncSession, session_id: str) -> bool:
     """直接按任务唯一来源查询活动状态，不依赖展示消息是否存在。"""
     return await db.scalar(select(Task.id).where(

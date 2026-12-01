@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from fastapi import HTTPException
 from langchain.agents.middleware import wrap_model_call
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.core.contracts.model_capabilities import ModelCapabilityProfile
@@ -18,6 +18,7 @@ from app.schemas.studio.lab_chat import LabChatCommand, LabChatSnapshot, LabMode
 from app.services.chat import turn_recovery
 from app.services.chat.artifact_revisions import ArtifactQuestionPending, historical_artifacts, revision_tool, user_turn, record_answer
 from app.services.chat.compaction import RECENT_COMPLETE_TURNS, compacted_history_message, summarize_conversation
+from app.services.chat.conversation import require_conversation_generation
 from app.services.chat.lab_tool_results import capture_lab_tool_results, lab_result_reader
 from app.services.chat.media_tools import ChatTurnStopped, LaboratoryMediaTools, observe_rejected_tool
 from app.services.chat.harness import build_chat_agent
@@ -26,7 +27,8 @@ from app.services.llm.model_capabilities import effective_chat_capabilities
 from app.services.llm.resolver import build_provider_agent_model, get_model_by_category, get_provider_by_model_or_id
 from app.services.studio.session_events import append_session_event, session_event_page, session_tool_calls
 from app.services.studio.experiment_messages import (
-    LAB_TOOL_RESULTS_KEY, ExperimentMessageDraft, append_experiment_messages, epoch_ms, read_experiment_messages, turn_timing,
+    LAB_TOOL_RESULTS_KEY, ExperimentMessageDraft, append_experiment_messages, epoch_ms, has_active_experiment_tasks, lock_experiment_session,
+    read_experiment_messages, turn_timing,
 )
 
 
@@ -52,11 +54,8 @@ def laboratory_tools(tools, media, reference_only=False):
 
 
 async def session_for(db, session_id, *, lock=False):
-    if lock and db.get_bind().dialect.name == 'sqlite':
-        # SQLite ignores FOR UPDATE. Take the write lock before reading command identities.
-        await db.execute(update(ExperimentSession).where(ExperimentSession.id == session_id)
-                         .values(updated_at=ExperimentSession.updated_at))
-    session = await db.get(ExperimentSession, session_id, with_for_update=lock, populate_existing=True)
+    session = (await lock_experiment_session(db, session_id) if lock
+               else await db.get(ExperimentSession, session_id, populate_existing=True))
     if session is None or session.lab_type != 'chat':
         raise HTTPException(404, 'Laboratory chat session not found')
     return session
@@ -87,7 +86,8 @@ async def snapshot(db, session_id):
             partial = update_event.payload['text']
     active = await user_turn(db, session_id, session.active_turn) if session.active_turn else None
     return LabChatSnapshot(question=active.payload.get('artifact_question') if active else None, session_id=session_id, cursor=latest.cursor if latest else 0,
-                           capabilities=('snapshot', 'events', 'send', 'stop', 'compact'), active_turn=session.active_turn,
+                           capabilities=('snapshot', 'events', 'send', 'stop', 'compact', 'reset'),
+                           conversation_generation=session.conversation_generation, active_turn=session.active_turn,
                            partial_reply=partial, models=await model_choices(db, session),
                            tool_calls=await session_tool_calls(db, session_id),
                            messages=await read_experiment_messages(db, await messages_for(db, session_id),
@@ -127,9 +127,10 @@ def _compaction_turn(user, assistant, artifacts):
             'file_ids': user.payload.get('file_ids', []), 'tool_results': tool_results, 'artifacts': artifacts}
 
 
-async def compact(db, session_id) -> bool:
+async def compact(db, session_id, *, conversation_generation=0) -> bool:
     """Replace only model history after checking the admitted-user and compaction state."""
     session = await session_for(db, session_id, lock=True)
+    require_conversation_generation(session.conversation_generation, conversation_generation)
     if session.active_turn:
         raise HTTPException(409, 'CHAT_COMPACTION_BUSY')
     previous = session.compaction or {}
@@ -156,13 +157,33 @@ async def compact(db, session_id) -> bool:
     session = await session_for(db, session_id, lock=True)
     current = await db.scalar(select(func.max(ExperimentMessage.sequence)).where(
         ExperimentMessage.session_id == session_id, ExperimentMessage.role == 'user'))
-    if current != watermark or (session.compaction or {}) != previous:
+    if (session.conversation_generation != conversation_generation or current != watermark
+            or (session.compaction or {}) != previous):
         raise HTTPException(409, 'CHAT_COMPACTION_CHANGED')
     if session.active_turn:
         raise HTTPException(409, 'CHAT_COMPACTION_BUSY')
     session.compaction = {'through': through, 'summary': summary}
     await db.flush()
     return True
+
+
+async def reset(db, session_id, *, conversation_generation) -> None:
+    """Clear the retired conversation and publish its successor under the admission lock."""
+    session = await session_for(db, session_id, lock=True)
+    require_conversation_generation(session.conversation_generation, conversation_generation)
+    if session.active_turn:
+        message = await user_turn(db, session_id, session.active_turn)
+        if not (message and message.payload.get('artifact_question') and session.chat_lease_until is None):
+            raise HTTPException(409, 'LAB_CHAT_REPLY_ACTIVE')
+    if await has_active_experiment_tasks(db, session_id):
+        raise HTTPException(409, 'LAB_CHAT_TASK_BUSY')
+    for model in (ExperimentSessionEvent, ExperimentMessage):
+        await db.execute(delete(model).where(model.session_id == session_id))
+    session.active_turn = session.chat_execution = session.chat_lease_until = None
+    session.chat_models = session.compaction = None
+    session.conversation_generation += 1
+    await append_session_event(db, session_id, None, 'conversation.reset',
+                               {'conversation_generation': session.conversation_generation})
 
 
 async def prepare(db, model_id, body):
@@ -245,6 +266,8 @@ async def recover_turn(sessions, session_id, turn_id):
                 original = await db.scalar(select(ExperimentMessage).where(
                     ExperimentMessage.session_id == session_id, ExperimentMessage.role == 'user',
                     ExperimentMessage.payload['turn_id'].as_string() == turn_id))
+                if original is None:
+                    return
                 command = LabChatCommand(request_id=turn_id, text=original.content, file_ids=original.payload['file_ids'])
                 await send(db, session_id, command, recovering=owner)
             except Exception:
@@ -253,8 +276,14 @@ async def recover_turn(sessions, session_id, turn_id):
                 raise
 
 
-async def send(db, session_id, body, *, recovering=None, on_accepted=None):
+async def send(db, session_id, body, *, recovering=None, on_accepted=None, conversation_generation=0):
     session = await session_for(db, session_id, lock=True)
+    if recovering:
+        if session.active_turn != body.request_id or (session.chat_execution or {}).get('owner') != recovering:
+            return
+    else:
+        require_conversation_generation(session.conversation_generation, conversation_generation)
+    generation = session.conversation_generation
     compaction = session.compaction
     history = await messages_for(db, session_id)
     prior = next((m for m in history if m.role == 'user' and m.payload.get('turn_id') == body.request_id), None)
@@ -314,7 +343,8 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None):
         conversation.append(HumanMessage(content=content))
         async with turn_recovery.heartbeat(sessions, session_id, body.request_id, owner):
             media = LaboratoryMediaTools(sessions,
-                                        session_id, body.request_id, choices, [*body.file_ids, *(a.file_id for a in artifacts)], owner)
+                                        session_id, body.request_id, choices, [*body.file_ids, *(a.file_id for a in artifacts)],
+                                        owner, generation)
             tools = [media.image(), media.video(), lab_result_reader(media, max_input_tokens)] if supports_tools else []
             prompt = '你是综合聊天助手。'
             if supports_tools:
@@ -372,8 +402,9 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None):
     return await snapshot(db, session_id)
 
 
-async def save_models(db, session_id, body):
+async def save_models(db, session_id, body, *, conversation_generation=0):
     session = await session_for(db, session_id, lock=True)
+    require_conversation_generation(session.conversation_generation, conversation_generation)
     choices = body.model_dump(exclude_unset=True)
     for kind, model_id in choices.items():
         if model_id is not None:
@@ -383,9 +414,10 @@ async def save_models(db, session_id, body):
     return await model_choices(db, session)
 
 
-async def answer_turn(db, session_id, turn_id, body, *, on_accepted):
+async def answer_turn(db, session_id, turn_id, body, *, on_accepted, conversation_generation=0):
     """Record the answer and release HTTP before resuming the leased turn."""
     session = await session_for(db, session_id, lock=True)
+    require_conversation_generation(session.conversation_generation, conversation_generation)
     row, changed = await record_answer(db, session, turn_id, body)
     cursor = await db.scalar(select(ExperimentSessionEvent.cursor).where(
         ExperimentSessionEvent.session_id == session_id, ExperimentSessionEvent.turn_id == turn_id,
@@ -409,8 +441,9 @@ async def answer_turn(db, session_id, turn_id, body, *, on_accepted):
         raise
 
 
-async def stop_turn(db, session_id, turn_id):
+async def stop_turn(db, session_id, turn_id, *, conversation_generation=0):
     state = await snapshot(db, session_id)
+    require_conversation_generation(state.conversation_generation, conversation_generation)
     if state.active_turn == turn_id:
         await finish(db, session_id, turn_id, 'stopped', state.partial_reply)
     return await snapshot(db, session_id)
