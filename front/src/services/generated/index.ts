@@ -302,6 +302,7 @@ export type { CharacterPerformanceCard } from './models/CharacterPerformanceCard
 export type { CharacterPortraitAnalysisRequest } from './models/CharacterPortraitAnalysisRequest';
 export type { CharacterSituationCard } from './models/CharacterSituationCard';
 export type { CharacterUpdate } from './models/CharacterUpdate';
+export type { ChatConversationEvent } from './models/ChatConversationEvent';
 export type { ChatEvent } from './models/ChatEvent';
 export type { ChatMessageEvent } from './models/ChatMessageEvent';
 export type { ChatSceneEvent } from './models/ChatSceneEvent';
@@ -319,6 +320,7 @@ export type { ConnectCardsTarget } from './models/ConnectCardsTarget';
 export type { ConstraintMediaExample } from './models/ConstraintMediaExample';
 export type { ContinuityCard } from './models/ContinuityCard';
 export type { ContinuityFields } from './models/ContinuityFields';
+export type { ConversationReset } from './models/ConversationReset';
 export type { CostumeCreate } from './models/CostumeCreate';
 export type { CostumeDescriptionCard } from './models/CostumeDescriptionCard';
 export type { CostumeInfoAnalysisRequest } from './models/CostumeInfoAnalysisRequest';

@@ -14,7 +14,7 @@ from app.models.generation_canvas import GenerationCanvas
 from app.schemas.chat import ChatEvent, ChatSessionKind, ChatSessionSnapshot, ChatTurnReceipt
 from app.schemas.canvas_assistant import CanvasAssistantMessage, CanvasAssistantQuestionAnswer
 from app.schemas.common import ApiResponse, error_response, success_response
-from app.schemas.interaction import InteractionRequestHeader
+from app.schemas.interaction import ConversationGenerationHeader, InteractionRequestHeader
 from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
 from app.schemas.studio.lab_chat import ArtifactAnswer, LabChatCommand
 from app.schemas.studio.text_lab import TextLabRunRequest
@@ -72,7 +72,8 @@ EVENT_RESPONSES = {200: {'content': {'text/event-stream': {'itemSchema': {
 @router.post('/{kind}/{session_id}/turns', operation_id='chat_bound_send',
              response_model=ApiResponse[ChatTurnReceipt], status_code=202)
 async def send_bound_turn(kind: ChatSessionKind, session_id: str, body: Command,
-                          db: Database, idempotency_key: InteractionRequestHeader = None):
+                          db: Database, idempotency_key: InteractionRequestHeader = None,
+                          conversation_generation: ConversationGenerationHeader = 0):
     """Admit a turn in the session identified by the path."""
     owner = await typed_session_owner(db, kind, session_id)
     kind, _ = owner
@@ -84,7 +85,7 @@ async def send_bound_turn(kind: ChatSessionKind, session_id: str, body: Command,
         raise HTTPException(422, 'Idempotency-Key required')
     schemas = {'canvas': CanvasAssistantMessage, 'chat': LabChatCommand, 'text': TextLabRunRequest}
     command = command_for(schemas.get(kind, GenerationSubmitRequest), body)
-    receipt = await commands.send(db, session_id, owner, command, idempotency_key)
+    receipt = await commands.send(db, session_id, owner, command, idempotency_key, conversation_generation)
     return success_response(receipt, code=202)
 
 
@@ -106,14 +107,15 @@ async def bound_media_receipt(kind: ChatSessionKind, session_id: str, db: Databa
 
 @router.post('/{kind}/{session_id}/turns/{turn_id}/answer', operation_id='chat_bound_answer',
              response_model=ApiResponse[ChatTurnReceipt], status_code=202)
-async def answer_bound_turn(kind: ChatSessionKind, session_id: str, turn_id: str, body: Answer, db: Database):
+async def answer_bound_turn(kind: ChatSessionKind, session_id: str, turn_id: str, body: Answer, db: Database,
+                            conversation_generation: ConversationGenerationHeader = 0):
     """Admit an answer to a question in the bound session."""
     owner = await typed_session_owner(db, kind, session_id)
     kind, _ = owner
     schema = {'canvas': CanvasAssistantQuestionAnswer, 'chat': ArtifactAnswer, 'storyboard': StoryboardAnswer}.get(kind)
     if schema is None:
         raise HTTPException(404, 'Chat session does not accept answers')
-    receipt = await commands.answer(db, session_id, turn_id, owner, command_for(schema, body))
+    receipt = await commands.answer(db, session_id, turn_id, owner, command_for(schema, body), conversation_generation)
     return success_response(receipt, code=202)
 
 
@@ -154,7 +156,16 @@ async def bound_snapshot(kind: ChatSessionKind, session_id: str, db: Database, r
 
 
 @router.post('/{kind}/{session_id}/compact', operation_id='chat_bound_compact', response_model=ApiResponse[bool])
-async def compact_bound_session(kind: ChatSessionKind, session_id: str, db: Database):
+async def compact_bound_session(kind: ChatSessionKind, session_id: str, db: Database,
+                                conversation_generation: ConversationGenerationHeader = 0):
     """Summarize older model history and report whether compaction changed it."""
     owner = await typed_session_owner(db, kind, session_id)
-    return success_response(await commands.compact(db, session_id, owner))
+    return success_response(await commands.compact(db, session_id, owner, conversation_generation))
+
+
+@router.post('/{kind}/{session_id}/reset', operation_id='chat_bound_reset', response_model=ApiResponse[ChatSessionSnapshot])
+async def reset_bound_session(kind: ChatSessionKind, session_id: str, db: Database,
+                              conversation_generation: ConversationGenerationHeader = 0):
+    """Permanently replace the observed conversation at its bound session address."""
+    owner = await typed_session_owner(db, kind, session_id)
+    return success_response(await commands.reset(db, session_id, owner, conversation_generation))

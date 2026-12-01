@@ -2,9 +2,10 @@
 from fastapi import HTTPException
 
 from app.core.contracts.generation import GenerationModality
-from app.schemas.chat import ChatTurnReceipt
+from app.schemas.chat import ChatSessionSnapshot, ChatTurnReceipt
 from app.services.chat import laboratory
 from app.services.chat.admission import admit_turn
+from app.services.chat.snapshots import session_snapshot
 from app.services.directing.storyboard_dialogue import answer_storyboard
 from app.services.generation_canvas.assistant import CanvasAssistant
 from app.services.studio import text_trials
@@ -13,22 +14,31 @@ from app.services.studio.media_trials import submit_media_trial
 from app.services.studio.session_events import turn_replay_cursor
 
 
-async def compact(db, session_id, owner) -> bool:
+async def compact(db, session_id, owner, conversation_generation=0) -> bool:
     """Dispatch manual context compaction to profiles that expose the capability."""
     kind, project = owner
     if kind == 'canvas':
-        return await CanvasAssistant(db, project or '').compact(canvas_id=session_id)
+        return await CanvasAssistant(db, project or '').compact(session_id, conversation_generation=conversation_generation)
     raise HTTPException(404, 'Chat session does not support compaction')
 
 
-async def send(db, session_id, owner, command, idempotency_key):
+async def reset(db, session_id, owner, conversation_generation) -> ChatSessionSnapshot:
+    """Return the new bound conversation only after scoped cleanup and event publication."""
+    kind, project = owner
+    if kind != 'canvas':
+        raise HTTPException(404, 'Chat session does not support reset')
+    await CanvasAssistant(db, project or '').reset(session_id, conversation_generation=conversation_generation)
+    return await session_snapshot(db, owner, session_id, 1, 50)
+
+
+async def send(db, session_id, owner, command, idempotency_key, conversation_generation=0):
     """Return the committed receipt while leaving any admitted execution detached."""
     kind, project = owner
     if kind == 'canvas':
         turn_id = command.request_id
         await db.rollback()
         cursor = await admit_turn(db.bind, lambda worker_db, accept: CanvasAssistant(worker_db, project or '').send(
-            session_id, command, on_accepted=accept))
+            session_id, command, on_accepted=accept, conversation_generation=conversation_generation))
         if cursor is None:
             cursor = await CanvasAssistant(db, project or '').turn_replay_cursor(session_id, turn_id)
     elif kind == 'chat':
@@ -55,7 +65,7 @@ async def media_request_receipt(db, session_id: str, request_id: str) -> ChatTur
     return ChatTurnReceipt(session_id=session_id, turn_id=request_id, cursor=cursor)
 
 
-async def answer(db, session_id, turn_id, owner, command):
+async def answer(db, session_id, turn_id, owner, command, conversation_generation=0):
     """Resume a paused turn, admit an authorized successor, or replay the answer receipt."""
     kind, project = owner
     if kind == 'storyboard':
@@ -64,7 +74,7 @@ async def answer(db, session_id, turn_id, owner, command):
     await db.rollback()
     if kind == 'canvas':
         cursor = await admit_turn(db.bind, lambda worker_db, accept: CanvasAssistant(worker_db, project or '').answer(
-            session_id, turn_id, command, on_accepted=accept))
+            session_id, turn_id, command, on_accepted=accept, conversation_generation=conversation_generation))
         if cursor is None:
             turn_id, cursor = await CanvasAssistant(db, project or '').answer_replay(session_id, turn_id, command)
         elif isinstance(cursor, tuple):

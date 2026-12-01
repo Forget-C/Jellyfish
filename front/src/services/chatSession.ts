@@ -108,19 +108,23 @@ type BoundAnswer = Parameters<typeof ChatService.chatBoundAnswer>[0]
 type BoundSnapshot = Parameters<typeof ChatService.chatBoundSnapshot>[0]
 
 /** Keep all public chat operations addressed to the same resolved session. */
-export function bindChatSession(kind: BoundSend['kind'], sessionId: string) {
+export function bindChatSession(kind: BoundSend['kind'], sessionId: string, conversationGeneration?: number | null) {
+  const xConversationGeneration = conversationGeneration ?? undefined
   return {
     kind,
     sessionId,
-    send(command: Omit<BoundSend, 'kind' | 'sessionId'>) {
-      return receiveTurn(ChatService.chatBoundSend({...command, kind, sessionId}), sessionId)
+    send(command: Omit<BoundSend, 'kind' | 'sessionId' | 'xConversationGeneration'>) {
+      return receiveTurn(ChatService.chatBoundSend({...command, kind, sessionId, xConversationGeneration}), sessionId)
     },
-    answer(command: Omit<BoundAnswer, 'kind' | 'sessionId'>, mayOpenNewTurn = false) {
-      return receiveTurn(ChatService.chatBoundAnswer({...command, kind, sessionId}), sessionId,
+    answer(command: Omit<BoundAnswer, 'kind' | 'sessionId' | 'xConversationGeneration'>, mayOpenNewTurn = false) {
+      return receiveTurn(ChatService.chatBoundAnswer({...command, kind, sessionId, xConversationGeneration}), sessionId,
         mayOpenNewTurn ? undefined : command.turnId)
     },
     compact() {
-      return ChatService.chatBoundCompact({kind, sessionId})
+      return ChatService.chatBoundCompact({kind, sessionId, xConversationGeneration})
+    },
+    reset() {
+      return ChatService.chatBoundReset({kind, sessionId, xConversationGeneration})
     },
     mediaReceipt(requestId: string) {
       return receiveTurn(ChatService.chatBoundMediaReceipt({kind, sessionId, requestId}), sessionId, requestId)

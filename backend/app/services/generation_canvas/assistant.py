@@ -16,18 +16,20 @@ from langchain.tools import ToolRuntime
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import ToolException, tool
 from pydantic import Field, ValidationError
-from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.services.chat.admission import command_digest
 from app.services.chat.compaction import RECENT_COMPLETE_TURNS, compacted_history_message, summarize_conversation
+from app.services.chat.conversation import require_conversation_generation
 from app.services.chat.execution_budget import ExecutionBudget
 from app.services.chat.harness import build_chat_agent
 from app.services.chat.tool_calls import close_unconfirmed_calls
 from app.services.chat.tool_results import present_tool_result, tool_result_fits, tool_result_token_limit
 from app.models.canvas_assistant import (
-    CanvasAssistantEvent, CanvasAssistantGeneration, CanvasAssistantSession, CanvasAssistantTurn,
+    CanvasAssistantEvent, CanvasAssistantGeneration, CanvasAssistantQueuedMessage, CanvasAssistantSession, CanvasAssistantTurn,
 )
+from app.models.studio import FileUsage
 from app.core.contracts.model_capabilities import ModelCapabilityProfile
 from app.models.llm import ModelCategoryKey
 from app.schemas.interaction import ChatToolCall, InteractionEvent
@@ -61,8 +63,9 @@ from app.services.generation_canvas.assistant_questions import (
 )
 from app.services.generation_canvas.assistant_events import (
     CARDS_READ, SKILL_HISTORY_EVENTS, TOOL_HISTORY_EVENTS, apply_archived_turn_events, archived_turn_events,
-    event_read, project_tool_history, publish_events, read_card_events,
+    event_read, project_tool_history, publish_conversation_reset, publish_events, read_card_events,
 )
+from app.services.generation_canvas.assistant_lifecycle import clear_removed_canvas_assistant_records, require_assistant_idle
 from app.services.generation_canvas.assistant_queue import (
     complete_queued_turn, pending_queue, queue_item,
 )
@@ -92,6 +95,7 @@ from app.services.generation_canvas.catalog import canvas_catalog
 from app.core.contracts.model_provider import UnsupportedModelInput
 from app.core.integrations.text_capabilities import supports_synchronized_video_audio
 from app.services.generation_canvas.store import CanvasStore
+from app.services.generation_canvas.errors import diagnostic
 from app.services.llm.model_capabilities import effective_chat_capabilities
 from app.services.llm.resolver import build_text_chat_model, get_model_by_category, get_provider_by_model_or_id
 
@@ -186,10 +190,11 @@ class CanvasAssistant:
             CanvasAssistantTurn.canvas_id == canvas_id,
         ).order_by(CanvasAssistantTurn.sequence).execution_options(populate_existing=refresh)))
 
-    async def compact(self, canvas_id: str) -> bool:
+    async def compact(self, canvas_id: str, *, conversation_generation: int = 0) -> bool:
         """Replace only the model's older dialogue after an idle-session compare and set."""
         await self._ensure_session(canvas_id)
         session = await self._lock_session(canvas_id)
+        require_conversation_generation(session.conversation_generation, conversation_generation)
         await self._require_compaction_idle(session)
         previous = session.compaction or {}
         complete = [turn for turn in await self._turns(canvas_id) if compactable_exchange(turn)]
@@ -206,6 +211,7 @@ class CanvasAssistant:
         summary = await summarize_conversation(client, previous.get('summary'), material, max_input_tokens=capability.max_input_tokens)
 
         session = await self._lock_session(canvas_id)
+        require_conversation_generation(session.conversation_generation, conversation_generation)
         await self._require_compaction_idle(session)
         if session.sequence != watermark or (session.compaction or {}) != previous:
             raise HTTPException(409, 'CHAT_COMPACTION_CHANGED')
@@ -216,6 +222,48 @@ class CanvasAssistant:
     async def _require_compaction_idle(self, session: CanvasAssistantSession) -> None:
         if session.pending_request or await pending_queue(self.db, session.canvas_id):
             raise HTTPException(409, 'CHAT_COMPACTION_BUSY')
+
+    async def require_conversation(self, canvas_id: str, generation: int) -> None:
+        """Serialize canvas-scoped conversation commands with reset."""
+        await self.store.get(canvas_id, lock=True)
+        current = await self.db.scalar(select(CanvasAssistantSession.conversation_generation).where(
+            CanvasAssistantSession.canvas_id == canvas_id))
+        require_conversation_generation(current or 0, generation)
+
+    async def reset(self, canvas_id: str, *, conversation_generation: int) -> None:
+        """Reclaim conversation data under the canvas and session locks, retaining business outcomes."""
+        from app.services.generation_canvas.runtime import active_canvas_task
+
+        await self.store.get(canvas_id, lock=True)
+        if await self.db.get(CanvasAssistantSession, canvas_id) is None:
+            self.db.add(CanvasAssistantSession(canvas_id=canvas_id))
+            await self.db.flush()
+        session = await self._lock_session(canvas_id)
+        require_conversation_generation(session.conversation_generation, conversation_generation)
+        await require_assistant_idle(self.db, canvas_id, action='reset')
+        approved_layout = await self.db.scalar(select(CanvasAssistantTurn.request_id).where(
+            CanvasAssistantTurn.canvas_id == canvas_id,
+            CanvasAssistantTurn.layout['state'].as_string().in_(('waiting', 'executing'))).limit(1))
+        if approved_layout:
+            raise diagnostic('CANVAS_APPROVED_EDIT_PENDING', '画布仍有已批准的布局待执行，请等待处理结束',
+                             {'canvas_id': canvas_id}, status=409, blocks=['reset'])
+        if await active_canvas_task(self.db, [canvas_id]):
+            raise diagnostic('CANVAS_TASK_BUSY', '画布仍有活动任务，请等待任务结束后再重置对话',
+                             {'canvas_id': canvas_id}, status=409, blocks=['reset'])
+        await clear_removed_canvas_assistant_records(self.db, self.store.project_id, [canvas_id])
+        for model in (CanvasAssistantGeneration, CanvasAssistantTurn, CanvasAssistantEvent, CanvasAssistantQueuedMessage):
+            await self.db.execute(delete(model).where(model.canvas_id == canvas_id))
+        await self.db.execute(delete(FileUsage).where(
+            FileUsage.project_id == self.store.project_id, FileUsage.usage_kind == 'canvas_assistant_attachment',
+            FileUsage.source_ref == f'{canvas_id}:assistant',
+        ))
+        session.pending_token = session.pending_until = session.pending_request = session.pending_checkpoint = None
+        session.model_id = session.compaction = None
+        session.approval_mode = 'manual'
+        session.approval_revision += 1
+        session.conversation_generation += 1
+        publish_conversation_reset(self.db, session)
+        await self.db.flush()
 
     async def history(self, canvas_id: str) -> CanvasAssistantHistory:
         """Read the current conversation without initializing a model or session."""
@@ -241,7 +289,8 @@ class CanvasAssistant:
         return CanvasAssistantHistory(
             session_id=canvas_id,
             cursor=session.event_cursor if session else 0,
-            capabilities=('snapshot', 'send', 'events', 'stop', 'approval', 'question', 'compact'),
+            capabilities=('snapshot', 'send', 'events', 'stop', 'approval', 'question', 'compact', 'reset'),
+            conversation_generation=session.conversation_generation if session else 0,
             turns=[await self._exchange(turn, events=events_by_turn.get(turn.request_id, ())) for turn in turns],
             pending_request=pending,
             pending_question=session.pending_request.get('question') if pending and session else None,
@@ -268,6 +317,9 @@ class CanvasAssistant:
         ))
         legacy = select(CanvasAssistantTurn).where(
             CanvasAssistantTurn.canvas_id == canvas_id, CanvasAssistantTurn.sequence > after,
+            ~select(CanvasAssistantSession.canvas_id).where(
+                CanvasAssistantSession.canvas_id == canvas_id, CanvasAssistantSession.conversation_generation > 0,
+            ).exists(),
         )
         if first_event is not None:
             legacy = legacy.where(CanvasAssistantTurn.sequence < first_event)
@@ -286,10 +338,12 @@ class CanvasAssistant:
             events.extend(event_read(event) for event in updates)
         return events
 
-    async def set_approval(self, canvas_id: str, choice: CanvasAssistantApprovalSetting) -> CanvasAssistantApprovalSetting:
+    async def set_approval(self, canvas_id: str, choice: CanvasAssistantApprovalSetting, *,
+                           conversation_generation: int = 0) -> CanvasAssistantApprovalSetting:
         """Save the approval preference for the verified canvas."""
         await self._ensure_session(canvas_id)
         session = await self._lock_session(canvas_id)
+        require_conversation_generation(session.conversation_generation, conversation_generation)
         if session.approval_mode != choice.approval_mode:
             session.approval_mode = choice.approval_mode
             session.approval_revision += 1
@@ -330,10 +384,11 @@ class CanvasAssistant:
             )
         return exchange
 
-    async def stop(self, canvas_id: str, source_id: str) -> CanvasAssistantExchange:
+    async def stop(self, canvas_id: str, source_id: str, *, conversation_generation: int = 0) -> CanvasAssistantExchange:
         """Withdraw pending edits and follow-up work at the canvas transaction boundary."""
         await self.store.get(canvas_id, lock=True)
         session = await self._lock_session(canvas_id)
+        require_conversation_generation(session.conversation_generation, conversation_generation)
         turn = await self.db.get(CanvasAssistantTurn, (canvas_id, source_id), with_for_update=True, populate_existing=True)
         if turn is None:
             return await self._stop_pending(session, source_id)
@@ -400,12 +455,14 @@ class CanvasAssistant:
         stop_reply_stream(session.canvas_id, source_id)
         return exchange
 
-    async def set_model(self, canvas_id: str, choice: CanvasAssistantModelSelection) -> CanvasAssistantModelSelection:
+    async def set_model(self, canvas_id: str, choice: CanvasAssistantModelSelection, *,
+                        conversation_generation: int = 0) -> CanvasAssistantModelSelection:
         """Persist a conversation-only model choice after checking its text capability."""
         await self._ensure_session(canvas_id)
         if choice.model_id is not None:
             await self._resolve_model(choice.model_id)
         session = await self._lock_session(canvas_id)
+        require_conversation_generation(session.conversation_generation, conversation_generation)
         if session.model_id != choice.model_id and session.pending_request and session.pending_request.get('question'):
             raise HTTPException(409, 'Answer the current creative question before changing the model')
         if (session.model_id != choice.model_id and session.pending_request
@@ -463,10 +520,11 @@ class CanvasAssistant:
         return session
 
     async def answer(self, canvas_id: str, source_id: str,
-                     answer: CanvasAssistantQuestionAnswer, *, on_accepted=None) -> None:
+                     answer: CanvasAssistantQuestionAnswer, *, on_accepted=None, conversation_generation: int = 0) -> None:
         """Resume or explicitly replace a paused turn, or replay its answer receipt."""
         await self.store.get(canvas_id)
         session = await self._lock_session(canvas_id)
+        require_conversation_generation(session.conversation_generation, conversation_generation)
         if await self._answer_acceptance_cursor(canvas_id, source_id, answer) is not None:
             return
         completed = await self.db.get(CanvasAssistantTurn, (canvas_id, source_id))
@@ -492,7 +550,7 @@ class CanvasAssistant:
                 return
         elif answer.continuation is not None:
             raise HTTPException(422, 'This question does not request budget continuation')
-        await self.send(canvas_id, command, answer=answer, on_accepted=on_accepted)
+        await self.send(canvas_id, command, answer=answer, on_accepted=on_accepted, conversation_generation=conversation_generation)
 
     async def _finish_budget_question(self, session, pending, command, answer, on_accepted):
         """Close the source and atomically admit at most one explicitly authorized successor."""
@@ -636,14 +694,17 @@ class CanvasAssistant:
     async def send(self, canvas_id: str, command: CanvasAssistantMessage, *,
                    answer: CanvasAssistantQuestionAnswer | None = None, on_accepted=None,
                    continuation: tuple[str, CanvasPlanningPreview] | None = None,
-                   resume_interrupted=False, confirmation_child: bool = False) -> CanvasAssistantExchange:
+                   resume_interrupted=False, confirmation_child: bool = False,
+                   conversation_generation: int | None = None) -> CanvasAssistantExchange:
         """Append one ordered exchange, or replay a previously completed request."""
         await self._ensure_session(canvas_id)
         if command.submit_preview_id:
-            return await self._submit_read_only_preview(canvas_id, command)
+            return await self._submit_read_only_preview(canvas_id, command, conversation_generation=conversation_generation)
         if command.conflict_retry and not command.conflict_retry.card_id:
-            return await self._submit_conflict_retry(canvas_id, command, confirmation_child=confirmation_child)
+            return await self._submit_conflict_retry(canvas_id, command, confirmation_child=confirmation_child,
+                                                     conversation_generation=conversation_generation)
         session = await self._lock_session(canvas_id)
+        require_conversation_generation(session.conversation_generation, conversation_generation)
         pending = session.pending_request
         resuming = pending is not None and pending['command']['request_id'] == command.request_id
         if resuming and pending.get('confirmation_child'):
@@ -1110,10 +1171,11 @@ class CanvasAssistant:
                 return await self._interrupt_reply(canvas_id, command, token, model_id, reason, budget)
             raise
 
-    async def _submit_conflict_retry(self, canvas_id, command, *, confirmation_child=False):
+    async def _submit_conflict_retry(self, canvas_id, command, *, confirmation_child=False, conversation_generation=None):
         """Re-preview the original group without granting approval or recalling the model."""
         canvas = await self.store.get(canvas_id, lock=True)
         session = await self._lock_session(canvas_id)
+        require_conversation_generation(session.conversation_generation, conversation_generation)
         accepted = await self._original_send_event(canvas_id, command.request_id)
         replay = self._check_original_send(accepted, command)
         if replay is not None:
@@ -1127,10 +1189,11 @@ class CanvasAssistant:
         return await publish_conflict_preview(self.db, self.store.project_id, session, source, command, preview,
                                               confirmation_child=confirmation_child)
 
-    async def _submit_read_only_preview(self, canvas_id, command):
+    async def _submit_read_only_preview(self, canvas_id, command, *, conversation_generation=None):
         """Submit exactly the reviewed snapshot without running a second creative turn."""
         canvas = await self.store.get(canvas_id, lock=True)
         session = await self._lock_session(canvas_id)
+        require_conversation_generation(session.conversation_generation, conversation_generation)
         accepted = await self._original_send_event(canvas_id, command.request_id)
         replay = self._check_original_send(accepted, command)
         if replay is not None:

@@ -119,7 +119,7 @@ export function GenerationCanvasWorkspace({
   const [promptEditors, setPromptEditors] = useState<Set<string>>(() => new Set())
   const assistantLayout = useRef<AssistantLayoutEditor>()
   const assistantGroupingBefore = useRef<{ sourceId: string, document: CanvasDocument }>()
-  const [assistantMarks, setAssistantMarks] = useState<{ scope: string, value: AssistantHighlight }>()
+  const [assistantMarks, setAssistantMarks] = useState<{ scope: string, value?: AssistantHighlight }>()
   const [assistantTarget, setAssistantTarget] = useState<{ scope: string, cardId: string, serial: number }>()
   const [selectedCards, setSelectedCards] = useState<string[]>([])
   const activePromptDrafts = useRef(new Map<string, () => GenerationCard>())
@@ -326,9 +326,18 @@ export function GenerationCanvasWorkspace({
               if (restored) runtime.invalidate()
               return !!restored
             } } : undefined}
-          approve={async (sourceId, groupIds, automatic, approveLayout, reviewCard, confirmationText, confirmationChoices, versionChoices, confirmationId) => {
+          onConversationReset={(generation, turnIds) => {
+            editor.retireAssistantRecovery(generation)
+            if (assistantHighlight && !turnIds.includes(assistantHighlight.sourceId)) {
+              const stored = readAssistantHighlight(scope)
+              if (stored?.sourceId === assistantHighlight.sourceId) storeAssistantHighlight(scope)
+              setAssistantMarks({ scope })
+              setAssistantTarget(undefined)
+            }
+          }}
+          approve={async (sourceId, conversationGeneration, groupIds, automatic, approveLayout, reviewCard, confirmationText, confirmationChoices, versionChoices, confirmationId) => {
             if (promptEditors.size || !ownership.canEdit()) return false
-            const saved = await editor.commitAssistantProposal(sourceId, groupIds, automatic, approveLayout, reviewCard, confirmationText, confirmationChoices, versionChoices, confirmationId)
+            const saved = await editor.commitAssistantProposal(sourceId, conversationGeneration, groupIds, automatic, approveLayout, reviewCard, confirmationText, confirmationChoices, versionChoices, confirmationId)
             if (saved) runtime.invalidate()
             return saved
           }}
