@@ -7,6 +7,7 @@ from app.models.studio import Project
 from app.models.types import ProjectStyle, ProjectVisualStyle
 from app.schemas.studio.projects import ProjectUpdate
 from app.services.common import entity_not_found, flush_and_refresh, get_or_404, patch_model
+from app.services.generation_canvas.assistant_lifecycle import clear_removed_canvas_assistant_records
 from app.services.studio.project_cover import prepare_cover, require_cover_source, retire_cover
 
 
@@ -89,9 +90,12 @@ async def remove_project(db: AsyncSession, project_id: str) -> None:
     """沿用画布删除守卫，在删除项目的事务内登记私有封面清理。"""
     from app.services.generation_canvas.runtime import ensure_project_idle
 
-    await ensure_project_idle(db, project_id)
+    canvas_ids = await ensure_project_idle(db, project_id)
     project = await _lock_project(db, project_id)
     if project is not None:
+        # A canvas may have committed before the parent lock. Check it before the project cascade.
+        canvas_ids.extend(await ensure_project_idle(db, project_id, checked_ids=canvas_ids))
+        await clear_removed_canvas_assistant_records(db, project_id, canvas_ids)
         await retire_cover(db, project.cover_file_id)
         await db.delete(project)
         await db.flush()

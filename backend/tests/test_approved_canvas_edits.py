@@ -4,10 +4,11 @@ import asyncio
 from uuid import uuid4
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.schemas.generation_canvas import CanvasCreate, CanvasSave, TextContentCard
-from app.services.approval import ApprovalAccess, ApprovalScope, ApprovalService
+from app.services.approval import ApprovalAccess, ApprovalError, ApprovalScope, ApprovalService
 from app.services.generation_canvas.approved_edits import CanvasEditApprovals, advance_approved_canvas_edits
 from app.services.generation_canvas.edits import CanvasEditGroup, canvas_edits
 from app.services.generation_canvas.lifecycle import free_canvas_lifecycle
@@ -117,13 +118,14 @@ async def test_stale_source_keeps_original_decision_and_other_approved_group_exe
 
 
 @pytest.mark.asyncio
-async def test_deleted_canvas_keeps_approved_fact_and_records_failure(tmp_path):
+async def test_canvas_deletion_waits_for_approved_edit_and_preserves_its_receipt(tmp_path):
     async with database(tmp_path) as sessions:
         async with sessions.begin() as db:
             lifecycle = free_canvas_lifecycle(db)
             canvas = await lifecycle.create_free(CanvasCreate(name='旧稿'))
             plan = await canvas_edits(db, None).preview(canvas.id, [
                 CanvasEditGroup(id='draft', cards=[TextContentCard(id='shot', text='雨景')]),
+                CanvasEditGroup(id='pending', cards=[TextContentCard(id='later', text='夜色')]),
             ])
             access = ApprovalAccess(scope=ApprovalScope(kind='canvas', id=canvas.id), actor_id='operator',
                                     permissions={'submit', 'read', 'decide'})
@@ -131,12 +133,26 @@ async def test_deleted_canvas_keeps_approved_fact_and_records_failure(tmp_path):
                                                             idempotency_key='submit')
             decision = await ApprovalService(db).decide(access, request.id, version='v1', group_ids=('draft',),
                                                         action='approve', idempotency_key='approve')
-            await lifecycle.delete(canvas.id, expected_revision=canvas.revision)
+            with pytest.raises(HTTPException) as refused:
+                await lifecycle.delete(canvas.id, expected_revision=canvas.revision)
+            assert refused.value.status_code == 409
+            assert refused.value.detail['code'] == 'CANVAS_APPROVED_EDIT_PENDING'
         await advance_approved_canvas_edits(sessions)
+        async with sessions.begin() as db:
+            lifecycle = free_canvas_lifecycle(db)
+            current = await lifecycle.read(canvas.id)
+            assert [card.id for card in current.document.cards] == ['shot']
+            await lifecycle.delete(canvas.id, expected_revision=current.revision)
         async with sessions() as db:
             receipt, = await CanvasEditApprovals(db).read_receipts(access, decision.id)
-            assert receipt.state == 'failed' and receipt.diagnostic.code == 'CANVAS_NOT_FOUND'
-            assert (await ApprovalService(db).read(access, request.id)).group_states == {'draft': 'approved'}
+            assert receipt.state == 'applied'
+            approvals = ApprovalService(db)
+            status = await approvals.read(access, request.id)
+            assert status.group_states['draft'] == 'approved'
+            assert not status.active
+            with pytest.raises(ApprovalError, match='已失效'):
+                await approvals.decide(access, request.id, version='v1', group_ids=('pending',),
+                                       action='approve', idempotency_key='stale-approve')
 
 
 @pytest.mark.asyncio

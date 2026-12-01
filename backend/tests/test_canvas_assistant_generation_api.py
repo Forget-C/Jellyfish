@@ -7,10 +7,12 @@ import httpx
 import pytest
 
 from app.models.llm import Model, ModelSettings
+from app.models.task import Task
 from app.services.approval import ApprovalAccess, ApprovalScope, ApprovalService
 from app.services.generation_canvas.approved_generation import CanvasGenerationApprovals
 from app.task_worker import TaskWorker, WorkerLimits
 from tests.test_generation_canvas_runs import runtime  # pylint: disable=unused-import
+from tests.canvas_urls import canvas_params
 from tests.chat_events import (canvas_chat_action_url, canvas_chat_url, observe_canvas_turn,
                               read_canvas_chat_snapshot, read_canvas_events)
 
@@ -84,6 +86,10 @@ async def test_worker_resumes_exact_authorized_versions(runtime, monkeypatch):
     assert response.receipt.status_code == 202, response.receipt.text
     assert response.detail['generation']['requested_count'] == 3
     assert (await runtime.client.get(runs)).json()['data']['runs'] == []
+    delete_params = {**canvas_params(runtime.url), 'expected_revision': current['revision']}
+    refused = await runtime.client.delete(runtime.url, params=delete_params)
+    assert refused.status_code == 409, refused.text
+    assert refused.json()['detail']['code'] == 'CANVAS_APPROVED_GENERATION_PENDING'
     async with runtime.sessions() as db:
         access = ApprovalAccess(scope=ApprovalScope(kind='canvas', id=current['document']['id']),
                                 actor_id='canvas-assistant', permissions={'read', 'submit'})
@@ -120,6 +126,9 @@ async def test_worker_resumes_exact_authorized_versions(runtime, monkeypatch):
         assert first_version['occurred_at']
         assert [version['version'] for version in first_version['detail']['generation']['versions']] == [1]
         assert first_version['detail']['generation']['requested_count'] == 3
+        refused = await runtime.client.delete(runtime.url, params=delete_params)
+        assert refused.status_code == 409, refused.text
+        assert refused.json()['detail']['code'] == 'CANVAS_APPROVED_GENERATION_PENDING'
 
         resumed = TaskWorker(runtime.sessions, client=transport)
         running = asyncio.create_task(resumed.run())
@@ -160,6 +169,10 @@ async def test_worker_resumes_exact_authorized_versions(runtime, monkeypatch):
     assert any(event['type'] == 'execution.succeeded' and event['subject'] == 'generation'
                and len(event['detail']['generation']['versions']) == 3 for event in final_events)
     assert execution_inputs == ['Frozen prompt'] * 3
+    assert (await runtime.client.delete(runtime.url, params=delete_params)).is_success
+    async with runtime.sessions() as db:
+        for run in published:
+            assert await db.get(Task, run['nodes'][0]['task_id']) is not None
 
 
 @pytest.mark.asyncio

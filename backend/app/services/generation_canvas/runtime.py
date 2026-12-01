@@ -3,6 +3,7 @@
 锁顺序：既有 Task 行 → event head；受理只创建新 Task，不锁既有 Task。
 文档命令先锁 canvas，不能在 head 锁内等待 canvas 行锁。网络 I/O 不在此模块执行。
 """
+from collections.abc import Sequence
 from datetime import timedelta
 from uuid import uuid4
 from fastapi import HTTPException
@@ -242,13 +243,16 @@ async def active_canvas_task(db: AsyncSession, canvas_ids: list[str]) -> str | N
     )).limit(1))
 
 
-async def ensure_project_idle(db: AsyncSession, project_id: str | None) -> None:
-    """Project deletion and run admission share document locks; neither locks Tasks."""
-    canvases = list(await db.scalars(select(GenerationCanvas).where(GenerationCanvas.project_id == project_id)
-                                    .order_by(GenerationCanvas.id).with_for_update()))
+async def ensure_project_idle(db: AsyncSession, project_id: str | None,
+                              *, checked_ids: Sequence[str] = ()) -> list[str]:
+    """Lock and check project canvases not already checked in this transaction."""
+    canvases = list(await db.scalars(select(GenerationCanvas).where(
+        GenerationCanvas.project_id == project_id, GenerationCanvas.id.not_in(checked_ids),
+    ).order_by(GenerationCanvas.id).with_for_update()))
     store = CanvasStore(db, project_id)
     for canvas in canvases:
         await store.require_idle(canvas)
+    return [canvas.id for canvas in canvases]
 
 
 async def delete_runtime(db: AsyncSession, canvas_id: str) -> None:
