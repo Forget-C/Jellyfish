@@ -108,20 +108,25 @@ export class StudioExperimentSessionsService {
      * Clear Experiment Messages
      * 清空不含生成任务的会话历史，避免运行任务失去展示归属。
      *
-     * P2 的保留策略落地前维持物理删除；后续归档策略不能影响运行中任务保护。
+     * 多模态聊天通过 X-Conversation-Generation 校验会话代次，试模入口沿用原行为。
      * @returns ApiResponse_NoneType_ Successful Response
      * @throws ApiError
      */
     public static clearExperimentMessagesApiV1StudioExperimentSessionsSessionIdMessagesDelete({
         sessionId,
+        xConversationGeneration,
     }: {
         sessionId: string,
+        xConversationGeneration?: number,
     }): CancelablePromise<ApiResponse_NoneType_> {
         return __request(OpenAPI, {
             method: 'DELETE',
             url: '/api/v1/studio/experiment-sessions/{session_id}/messages',
             path: {
                 'session_id': sessionId,
+            },
+            headers: {
+                'X-Conversation-Generation': xConversationGeneration,
             },
             errors: {
                 422: `Validation Error`,

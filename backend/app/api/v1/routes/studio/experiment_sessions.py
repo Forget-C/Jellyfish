@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.dependencies import get_db
 from app.models.experiment_sessions import ExperimentMessage, ExperimentSession
 from app.schemas.common import ApiResponse, created_response, empty_response, success_response
+from app.schemas.interaction import ConversationGenerationHeader
 from app.schemas.studio.experiment_sessions import (
     ExperimentSessionCreate,
     ExperimentSessionRead,
@@ -92,11 +93,12 @@ async def delete_experiment_session(session_id: str, db: AsyncSession = Depends(
 
 
 @router.delete("/{session_id}/messages", response_model=ApiResponse[None])
-async def clear_experiment_messages(session_id: str, db: AsyncSession = Depends(get_db)) -> ApiResponse[None]:
+async def clear_experiment_messages(session_id: str, db: AsyncSession = Depends(get_db),
+                                    conversation_generation: ConversationGenerationHeader = 0) -> ApiResponse[None]:
     """清空不含生成任务的会话历史，避免运行任务失去展示归属。
 
-    P2 的保留策略落地前维持物理删除；后续归档策略不能影响运行中任务保护。
+    多模态聊天通过 X-Conversation-Generation 校验会话代次，试模入口沿用原行为。
     """
-    await clear_legacy_history(db, session_id)
+    await clear_legacy_history(db, session_id, conversation_generation=conversation_generation)
     await db.commit()
     return empty_response()

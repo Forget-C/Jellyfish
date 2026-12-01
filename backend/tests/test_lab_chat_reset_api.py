@@ -96,6 +96,16 @@ async def test_reset_retires_lab_history_and_uses_the_default_model(lab, monkeyp
     assert requests[-1]['model'] == 'canvas-text'
     assert [m['content'] for m in requests[-1]['messages'] if m['role'] != 'system'] == ['全新的消息']
 
+    updated = (await client.get(url + '/snapshot')).json()['data']
+    legacy_url = f'/api/v1/studio/experiment-sessions/{session_id}/messages'
+    for headers in (generation(0), {}):
+        stale_clear = await client.delete(legacy_url, headers=headers)
+        assert stale_clear.status_code == 409 and stale_clear.json()['message'] == 'CHAT_CONVERSATION_CHANGED'
+        assert (await client.get(url + '/snapshot')).json()['data'] == updated
+    assert (await client.delete(legacy_url, headers=generation(1))).is_success
+    cleared = (await client.get(url + '/snapshot')).json()['data']
+    assert cleared['conversation_generation'] == 2 and cleared['history']['messages'] == []
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
