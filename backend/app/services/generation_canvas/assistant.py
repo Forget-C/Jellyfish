@@ -20,6 +20,7 @@ from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.services.chat.admission import command_digest
+from app.services.chat.compaction import RECENT_COMPLETE_TURNS, compacted_history_message, summarize_conversation
 from app.services.chat.execution_budget import ExecutionBudget
 from app.services.chat.harness import build_chat_agent
 from app.services.chat.tool_calls import close_unconfirmed_calls
@@ -185,6 +186,37 @@ class CanvasAssistant:
             CanvasAssistantTurn.canvas_id == canvas_id,
         ).order_by(CanvasAssistantTurn.sequence).execution_options(populate_existing=refresh)))
 
+    async def compact(self, canvas_id: str) -> bool:
+        """Replace only the model's older dialogue after an idle-session compare and set."""
+        await self._ensure_session(canvas_id)
+        session = await self._lock_session(canvas_id)
+        await self._require_compaction_idle(session)
+        previous = session.compaction or {}
+        complete = [turn for turn in await self._turns(canvas_id) if compactable_exchange(turn)]
+        older = [turn for turn in complete[:-RECENT_COMPLETE_TURNS] if turn.sequence > previous.get('through', 0)]
+        if not older:
+            return False
+        through = older[-1].sequence
+        watermark = session.sequence
+        material = [compaction_turn(turn) for turn in older]
+        model, provider, capability = await self._resolve_model(session.model_id)
+        client = await self._model_client(model, provider, capability)
+        await self.db.rollback()
+
+        summary = await summarize_conversation(client, previous.get('summary'), material, max_input_tokens=capability.max_input_tokens)
+
+        session = await self._lock_session(canvas_id)
+        await self._require_compaction_idle(session)
+        if session.sequence != watermark or (session.compaction or {}) != previous:
+            raise HTTPException(409, 'CHAT_COMPACTION_CHANGED')
+        session.compaction = {'through': through, 'summary': summary}
+        await self.db.flush()
+        return True
+
+    async def _require_compaction_idle(self, session: CanvasAssistantSession) -> None:
+        if session.pending_request or await pending_queue(self.db, session.canvas_id):
+            raise HTTPException(409, 'CHAT_COMPACTION_BUSY')
+
     async def history(self, canvas_id: str) -> CanvasAssistantHistory:
         """Read the current conversation without initializing a model or session."""
         await self.store.get(canvas_id)
@@ -209,7 +241,7 @@ class CanvasAssistant:
         return CanvasAssistantHistory(
             session_id=canvas_id,
             cursor=session.event_cursor if session else 0,
-            capabilities=('snapshot', 'send', 'events', 'stop', 'approval', 'question'),
+            capabilities=('snapshot', 'send', 'events', 'stop', 'approval', 'question', 'compact'),
             turns=[await self._exchange(turn, events=events_by_turn.get(turn.request_id, ())) for turn in turns],
             pending_request=pending,
             pending_question=session.pending_request.get('question') if pending and session else None,
@@ -707,12 +739,17 @@ class CanvasAssistant:
         messages = []
         read_history = {}
         readable_approvals = []
+        compaction = session.compaction if explanation is None else None
+        if compaction:
+            messages.append(compacted_history_message(compaction['summary']))
         for turn in await self._turns(canvas_id) if explanation is None else ():
             if turn.context and turn.tool_results:
                 read_history[turn.request_id] = (turn.context, turn.tool_results)
             if turn.confirmation_feedback_intent == 'revise':
                 continue
             readable_approvals.extend((turn.approval_requests or {}).values())
+            if compaction and turn.sequence <= compaction['through'] and compactable_exchange(turn):
+                continue
             results = edit_draft.applied_context(turn.proposal) if edit_draft else []
             reply = turn.reply
             if results:
@@ -1729,6 +1766,25 @@ def _revision_scope(turn, group_id=None):
               and (group_id is None or group['id'] == group_id)]
     first = groups[0]['edits'][0] if groups else {}
     return {**proposal, **first, 'groups': groups}
+
+
+def compactable_exchange(turn: CanvasAssistantTurn) -> bool:
+    """Identify complete dialogue pairs among the canvas's visible business records."""
+    return bool(turn.reply and not turn.stopped and not turn.confirmation_submission
+                and turn.confirmation_feedback_intent != 'revise')
+
+
+def compaction_turn(turn: CanvasAssistantTurn) -> dict:
+    """Include the exchange and evidence identities without copying full tool pages."""
+    reads = []
+    for call_id, content in (turn.tool_results or {}).items():
+        if page := canvas_read_page(ToolMessage(name='read_canvas', tool_call_id=call_id, content=content)):
+            reads.append({'tool_call_id': call_id, 'revision': page.get('revision'),
+                          'card_ids': [card['id'] for card in page['cards']]})
+    facts = {'question_answers': turn.question_answers, 'instructions': turn.instructions,
+             'tool_reads': reads, 'edit_outcomes': historical_edit_outcomes(turn)}
+    return {'turn_id': turn.request_id, 'user': turn.text, 'assistant': turn.reply,
+            **{key: value for key, value in facts.items() if value}}
 
 
 def historical_edit_outcomes(turn: CanvasAssistantTurn) -> list[dict]:

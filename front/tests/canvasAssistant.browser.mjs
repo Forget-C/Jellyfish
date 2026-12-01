@@ -89,6 +89,17 @@ const provider = createHttpServer(async (request, response) => {
   }
   const { model, messages, tools, stream } = JSON.parse(Buffer.concat(chunks).toString())
   const feedbackText = messages.findLast(message => message.role === 'user')?.content
+  if (messages.some(message => message.role === 'system' && typeof message.content === 'string'
+    && message.content.startsWith('压缩较早的对话'))) {
+    assert.equal(tools, undefined)
+    assert.ok(feedbackText.includes('压缩前的约束'))
+    assert.ok(!feedbackText.includes('最近讨论三'))
+    response.writeHead(200, { 'Content-Type': 'application/json' })
+    response.end(JSON.stringify({ id: 'compacted-history', object: 'chat.completion', created: 1, model,
+      choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '已确认固定机位' } }],
+    }))
+    return
+  }
   if (messages.some(message => message.role === 'system' && message.content.includes('先判断用户最新输入对当前卡的意图'))) {
     assert.equal(tools, undefined)
     const results = {
@@ -942,7 +953,37 @@ try {
     await attachment.waitFor()
     assert.equal(await panel.getByRole('button', { name: '发送消息' }).isEnabled(), true)
   }
-  if (process.env.CANVAS_ASSISTANT_PARALLEL_TOOLS_ONLY) {
+  if (process.env.CANVAS_ASSISTANT_COMPACTION_ONLY) {
+    for (const [canvas, width] of [[free, 1440], [scene, 390]]) {
+      const session = canvasChatApi + '/' + canvas.id
+      const texts = ['压缩前的约束', '最近讨论一', '最近讨论二', '最近讨论三']
+      for (const [index, text] of texts.entries()) {
+        const submitted = await fetch(session + '/turns', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ request_id: 'compact-turn-' + index, text }),
+        })
+        assert.equal(submitted.status, 202, await submitted.text())
+        let finished
+        for (let attempt = 0; attempt < 100 && !finished; attempt++) {
+          finished = (await readCanvasChat(canvas.id)).turns.find(turn => turn.text === text)
+          if (!finished) await delay(50)
+        }
+        assert.equal(finished?.reply, '答复 ' + text)
+      }
+      await page.setViewportSize({ width, height: 960 })
+      await page.goto(base + (canvas.project_id ? storyboardCanvasPath(canvas) : '/canvases/' + canvas.id))
+      await open()
+      const composer = panel.getByRole('textbox', { name: '给画布助手发消息' })
+      await composer.fill('尚未发送的下一轮')
+      await panel.getByRole('button', { name: '压缩对话', exact: true }).click()
+      await panel.getByRole('status').getByText('对话已压缩', { exact: true }).waitFor()
+      assert.equal(await composer.inputValue(), '尚未发送的下一轮')
+      await panel.getByText('答复 压缩前的约束', { exact: true }).waitFor()
+      await panel.getByText('答复 最近讨论三', { exact: true }).waitFor()
+      assert.equal(await panel.evaluate(node => node.scrollWidth <= node.clientWidth), true)
+      await page.screenshot({ path: join(output, 'assistant-compaction-' + width + '.png') })
+    }
+  } else if (process.env.CANVAS_ASSISTANT_PARALLEL_TOOLS_ONLY) {
     const canvas = free
     const session = '/api/v1/studio/chat/sessions/canvas/' + canvas.id
     const model = await fetch(canvasApi + '/' + canvas.id + '/assistant/model', {
