@@ -36,15 +36,20 @@ export class ChatService {
     public static chatLabModels({
         sessionId,
         requestBody,
+        xConversationGeneration,
     }: {
         sessionId: string,
         requestBody: LabModels,
+        xConversationGeneration?: number,
     }): CancelablePromise<ApiResponse_LabModels_> {
         return __request(OpenAPI, {
             method: 'PATCH',
             url: '/api/v1/studio/chat/sessions/lab/{session_id}/models',
             path: {
                 'session_id': sessionId,
+            },
+            headers: {
+                'X-Conversation-Generation': xConversationGeneration,
             },
             body: requestBody,
             mediaType: 'application/json',
@@ -61,9 +66,11 @@ export class ChatService {
     public static chatLabStop({
         sessionId,
         turnId,
+        xConversationGeneration,
     }: {
         sessionId: string,
         turnId: string,
+        xConversationGeneration?: number,
     }): CancelablePromise<ApiResponse_LabChatSnapshot_> {
         return __request(OpenAPI, {
             method: 'POST',
@@ -71,6 +78,9 @@ export class ChatService {
             path: {
                 'session_id': sessionId,
                 'turn_id': turnId,
+            },
+            headers: {
+                'X-Conversation-Generation': xConversationGeneration,
             },
             errors: {
                 422: `Validation Error`,

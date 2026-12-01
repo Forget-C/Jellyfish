@@ -1771,6 +1771,7 @@
   "请先停止助手回复或等待回复结束，再重置对话。": "Stop the assistant reply or wait for it to finish before resetting.",
   "请等待已批准的画布修改完成，再重置对话。": "Wait for the approved canvas edits to finish before resetting.",
   "请等待画布生成任务结束，再重置对话。": "Wait for the canvas generation tasks to finish before resetting.",
+  "请等待生成任务结束，再重置对话。": "Wait for generation tasks to finish before resetting.",
   "暂时无法确认对话是否已重置，请重新读取对话。": "Unable to confirm the reset. Reload the conversation to check its status.",
   "输入问题，或输入 / 查看提问建议": "Ask a question, or type / for suggestions",
   "自由画布助手": "Free canvas assistant",

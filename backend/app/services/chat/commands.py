@@ -20,16 +20,19 @@ async def compact(db, session_id, owner, conversation_generation=0) -> bool:
     if kind == 'canvas':
         return await CanvasAssistant(db, project or '').compact(session_id, conversation_generation=conversation_generation)
     if kind == 'chat':
-        return await laboratory.compact(db, session_id)
+        return await laboratory.compact(db, session_id, conversation_generation=conversation_generation)
     raise HTTPException(404, 'Chat session does not support compaction')
 
 
 async def reset(db, session_id, owner, conversation_generation) -> ChatSessionSnapshot:
     """Return the new bound conversation only after scoped cleanup and event publication."""
     kind, project = owner
-    if kind != 'canvas':
+    if kind == 'canvas':
+        await CanvasAssistant(db, project or '').reset(session_id, conversation_generation=conversation_generation)
+    elif kind == 'chat':
+        await laboratory.reset(db, session_id, conversation_generation=conversation_generation)
+    else:
         raise HTTPException(404, 'Chat session does not support reset')
-    await CanvasAssistant(db, project or '').reset(session_id, conversation_generation=conversation_generation)
     return await session_snapshot(db, owner, session_id, 1, 50)
 
 
@@ -47,7 +50,7 @@ async def send(db, session_id, owner, command, idempotency_key, conversation_gen
         turn_id = command.request_id
         await db.rollback()
         await admit_turn(db.bind, lambda worker_db, accept: laboratory.send(
-            worker_db, session_id, command, on_accepted=accept))
+            worker_db, session_id, command, on_accepted=accept, conversation_generation=conversation_generation))
         cursor = await turn_replay_cursor(db, session_id, turn_id)
     elif kind == 'text':
         receipt = await text_trials.send(db, session_id, command, idempotency_key)
@@ -83,7 +86,7 @@ async def answer(db, session_id, turn_id, owner, command, conversation_generatio
             turn_id, cursor = cursor
     elif kind == 'chat':
         cursor = await admit_turn(db.bind, lambda worker_db, accept: laboratory.answer_turn(
-            worker_db, session_id, turn_id, command, on_accepted=accept))
+            worker_db, session_id, turn_id, command, on_accepted=accept, conversation_generation=conversation_generation))
     else:
         raise HTTPException(404, 'Chat session does not accept answers')
     return ChatTurnReceipt(session_id=session_id, turn_id=turn_id, cursor=cursor)

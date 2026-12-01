@@ -1,10 +1,11 @@
-import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { CompressOutlined, MessageOutlined, PlusOutlined, VideoCameraOutlined } from '@ant-design/icons'
 import { Suggestion } from '@ant-design/x'
 import { Alert, Button, Input, Upload } from 'antd'
 import { ExperimentHistory } from '../components/ExperimentHistory'
 import { WorkbenchChatReplyFooter, WorkbenchChatStatus, WorkbenchChatToolCalls } from '../../../../components/workbench/WorkbenchChatTurn'
 import { WorkbenchChatChoice, WorkbenchChatDecision, WorkbenchChatDecisionEntry } from '../../../../components/workbench/WorkbenchChatDecision'
+import { WorkbenchConversationReset } from '../../../../components/workbench/WorkbenchConversationReset'
 import { useWorkbenchChatToolActivity, useWorkbenchChatToolDisclosure } from '../../../../components/workbench/WorkbenchChatToolActivity'
 import { ExperimentMessageBubble } from '../components/ExperimentMessageBubble'
 import { applyReply, bindChatSession, chatClient, closeChatToolCalls, updateChatToolCalls } from '../../../../services/chatSession'
@@ -27,7 +28,7 @@ const labels = { text: '主聊天模型', image: '图片模型', video: '视频�
 type Props = {
   sessionId?: string
   ensureSession: (kind: 'chat') => Promise<ExperimentSessionRead>
-  render: (parts: { history: ReactNode; composer: ReactNode; hasMessages: boolean }) => ReactNode
+  render: (parts: { history: ReactNode; composer: ReactNode; hasMessages: boolean; resetConversation?: () => void; overlays?: ReactNode }) => ReactNode
 }
 
 function ChatModelChoice({kind, value, disabled, onChange, footer}: {
@@ -110,8 +111,8 @@ const labLifecycle: ChatTurnAdapter<LabChatSnapshot> = {
       row.payload?.turn_id === turnId && !row.payload.tool_error)?.status
     if (status === 'completed' || status === 'failed' || status === 'stopped' || status === 'interrupted') return status
   },
-  async stop(sessionId, turnId, signal) {
-    const {data} = await observeChatRequest(chatClient.labStop({sessionId, turnId}), signal)
+  async stop(sessionId, turnId, signal, generation) {
+    const {data} = await observeChatRequest(chatClient.labStop({sessionId, turnId, xConversationGeneration: generation}), signal)
     if (!data) throw new Error('Missing stop snapshot')
     return data
   },
@@ -121,13 +122,18 @@ const labLifecycle: ChatTurnAdapter<LabChatSnapshot> = {
 export function LabChatMode({ sessionId, ensureSession, render }: Props) {
   const uiText = useUiText()
   const lifecycle = useChatTurnLifecycle(sessionId, labLifecycle)
-  const { snapshot, stoppableTurn, stop } = lifecycle
+  const { snapshot, stoppableTurn, stop, getState, refresh, adoptSnapshot } = lifecycle
+  const conversationGeneration = snapshot?.conversation_generation ?? 0
+  const observedGeneration = useRef<number>()
   const [models, setModels] = useState<LabModels>({})
   const [text, setText] = useState('')
   const [files, setFiles] = useState<FileRead[]>([])
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [resetOpen, setResetOpen] = useState(false)
+  const [resetting, setResetting] = useState(false)
+  const [resetError, setResetError] = useState<string>()
   const inFlight = useRef(false)
   const draftVersion = useRef(0)
   const mounted = useRef(false)
@@ -137,6 +143,7 @@ export function LabChatMode({ sessionId, ensureSession, render }: Props) {
   }, [])
   const initialized = useRef(false)
   const upload = useExperimentReferenceUpload<string>(() => {}, uiText('上传失败'))
+  const { resetUpload } = upload
   const errorText = useCallback((detail?: string) => detail === 'ASSISTANT_MODEL_INPUT_UNSUPPORTED' ? uiText('主聊天模型无法理解此素材，请更换模型后发送') :
       detail === 'CHAT_TOOL_MODEL_REQUIRED' ? uiText('请选择支持工具调用的主聊天模型') :
       detail === 'CHAT_IMAGE_MODEL_REQUIRED' ? uiText('请先选择图片模型') :
@@ -145,6 +152,17 @@ export function LabChatMode({ sessionId, ensureSession, render }: Props) {
   const failureText = useCallback((failure: unknown) =>
     errorText(failure instanceof ApiError ? failure.body?.message : failure instanceof Error ? failure.message : undefined), [errorText])
   const report = useCallback((failure: unknown) => setError(failureText(failure)), [failureText])
+  const isCurrentConversation = () => mounted.current &&
+    (getState().snapshot?.conversation_generation ?? 0) === conversationGeneration
+  const reportCommandError = (failure: unknown) => {
+    if (!isCurrentConversation()) return false
+    if (failure instanceof ApiError && failure.body?.message === 'CHAT_CONVERSATION_CHANGED') {
+      void refresh()
+      return false
+    }
+    report(failure)
+    return true
+  }
 
   useEffect(() => {
     let current = true
@@ -157,15 +175,33 @@ export function LabChatMode({ sessionId, ensureSession, render }: Props) {
     return () => { current = false }
   }, [report])
 
-  useEffect(() => {
-    if (snapshot && !initialized.current) {
+  const [closedQuestion, setClosedQuestion] = useState<string>()
+  useLayoutEffect(() => {
+    if (!snapshot) return
+    const previous = observedGeneration.current
+    observedGeneration.current = conversationGeneration
+    const changed = previous !== undefined && previous !== conversationGeneration
+    if (!initialized.current || changed) {
       initialized.current = true
       setModels(snapshot.models)
     }
-  }, [snapshot])
+    if (!changed) return
+    draftVersion.current += 1
+    inFlight.current = false
+    resetUpload()
+    setText('')
+    setFiles([])
+    setError('')
+    setSubmitting(false)
+    setSaving(false)
+    setClosedQuestion(undefined)
+    setResetOpen(false)
+    setResetting(false)
+    setResetError(undefined)
+  }, [conversationGeneration, resetUpload, snapshot])
 
   const sending = submitting || lifecycle.commandPending
-  const draftLocked = (submitting || lifecycle.busy) && !lifecycle.reconnecting && !lifecycle.uncertain
+  const draftLocked = resetting || ((submitting || lifecycle.busy) && !lifecycle.reconnecting && !lifecycle.uncertain)
   useExperimentLeaveStatus(Boolean(text.trim() || files.length))
 
   const selectModel = async (kind: ModelKind, value: string) => {
@@ -173,11 +209,11 @@ export function LabChatMode({ sessionId, ensureSession, render }: Props) {
     if (!sessionId) { setModels(old => ({ ...old, [kind]: value })); return }
     setSaving(true)
     try {
-      const selected = await chatClient.labModels({ sessionId, requestBody: { [kind]: value } })
-      if (selected.data) setModels(selected.data)
-    } catch (e) { report(e) } finally { setSaving(false) }
+      const selected = await chatClient.labModels({ sessionId, xConversationGeneration: conversationGeneration, requestBody: { [kind]: value } })
+      if (selected.data && isCurrentConversation()) setModels(selected.data)
+    } catch (e) { reportCommandError(e) } finally { if (isCurrentConversation()) setSaving(false) }
   }
-  const busy = submitting || lifecycle.busy
+  const busy = submitting || lifecycle.busy || resetting
   const canSend = Boolean(text.trim()) && !busy && !saving && !upload.uploading
   const modelSelect = (kind: ModelKind, footer?: ReactNode) => <ChatModelChoice key={kind} kind={kind} value={models[kind]} footer={footer}
     disabled={busy || saving} onChange={id => void selectModel(kind, id)} />
@@ -186,7 +222,7 @@ export function LabChatMode({ sessionId, ensureSession, render }: Props) {
     inFlight.current = true
     const version = draftVersion.current
     const restoreDraft = () => {
-      if (!mounted.current || draftVersion.current !== version) return
+      if (!isCurrentConversation() || draftVersion.current !== version) return
       setText(text)
       setFiles(files)
     }
@@ -197,44 +233,69 @@ export function LabChatMode({ sessionId, ensureSession, render }: Props) {
     try {
       const body = {request_id: crypto.randomUUID(), text, file_ids: files.map(file => file.id)}
       const session = await ensureSession('chat')
-      if (!mounted.current) return
-      const bound = bindChatSession('chat', session.id)
-      if (!sessionId) await chatClient.labModels({sessionId: session.id, requestBody: models})
-      if (!mounted.current) return
+      if (!isCurrentConversation()) return
+      const bound = bindChatSession('chat', session.id, conversationGeneration)
+      if (!sessionId) await chatClient.labModels({sessionId: session.id, xConversationGeneration: conversationGeneration, requestBody: models})
+      if (!isCurrentConversation()) return
       const result = await lifecycle.submit(session.id, {
         turnId: body.request_id,
         send: () => bound.send({requestBody: body}),
       })
       if (!result || result.outcome === 'failed') restoreDraft()
     } catch (e) {
-      if (mounted.current) report(e)
-      restoreDraft()
+      if (reportCommandError(e)) restoreDraft()
     } finally {
-      inFlight.current = false
-      if (mounted.current) setSubmitting(false)
+      if (isCurrentConversation()) {
+        inFlight.current = false
+        setSubmitting(false)
+      }
     }
   }
   const question = snapshot?.question
   const compactionAvailable = !!sessionId && snapshot?.capabilities.includes('compact')
   const compactionBlocked = busy || !!question
-  const compaction = useChatCompaction('chat', compactionAvailable ? sessionId : undefined, compactionBlocked)
+  const compaction = useChatCompaction('chat', compactionAvailable ? sessionId : undefined, compactionBlocked, conversationGeneration)
+  const resetAvailable = !!sessionId && snapshot?.capabilities.includes('reset')
+  const resetConversation = async () => {
+    if (!resetAvailable || resetting) return
+    setResetting(true)
+    setResetError(undefined)
+    try {
+      const { data } = await bindChatSession('chat', sessionId, conversationGeneration).reset()
+      if (data?.kind !== 'chat' || data.session_id !== sessionId || !('models' in data.history)) {
+        throw new Error('Invalid laboratory conversation reset response')
+      }
+      adoptSnapshot(data.history)
+    } catch (failure) {
+      if (!isCurrentConversation()) return
+      const code = failure instanceof ApiError ? failure.body?.message : undefined
+      if (code === 'CHAT_CONVERSATION_CHANGED' && await refresh()) return
+      if (!isCurrentConversation()) return
+      const message = code === 'LAB_CHAT_REPLY_ACTIVE' ? '请先停止助手回复或等待回复结束，再重置对话。'
+        : code === 'LAB_CHAT_TASK_BUSY' ? '请等待生成任务结束，再重置对话。'
+        : '暂时无法确认对话是否已重置，请重新读取对话。'
+      setResetError(uiText(message))
+      if (!(failure instanceof ApiError)) await refresh()
+    } finally {
+      if (isCurrentConversation()) setResetting(false)
+    }
+  }
   const [decisionTarget, setDecisionTarget] = useState<HTMLDivElement | null>(null)
-  const [closedQuestion, setClosedQuestion] = useState<string>()
-  const questionKey = question && JSON.stringify([sessionId, snapshot.active_turn, question.id])
+  const questionKey = question && JSON.stringify([sessionId, conversationGeneration, snapshot.active_turn, question.id])
   const answer = async (fileId: string) => {
-    if (!sessionId || !snapshot?.active_turn || !question || inFlight.current) return
+    if (!sessionId || !snapshot?.active_turn || !question || inFlight.current || resetting) return
     inFlight.current = true
     setError('')
     const turnId = snapshot.active_turn
-    const bound = bindChatSession('chat', sessionId)
+    const bound = bindChatSession('chat', sessionId, conversationGeneration)
     try {
       await lifecycle.submit(sessionId, {
         turnId,
         questionId: question.id,
         send: () => bound.answer({turnId, requestBody: {question_id: question.id, file_id: fileId}}),
       })
-    } catch (e) { report(e) }
-    finally { inFlight.current = false }
+    } catch (e) { reportCommandError(e) }
+    finally { if (isCurrentConversation()) inFlight.current = false }
   }
   const editText = (value: string) => {
     draftVersion.current++
@@ -304,7 +365,7 @@ export function LabChatMode({ sessionId, ensureSession, render }: Props) {
   }
   const activeCalls = snapshot?.active_turn ? snapshot.tool_calls?.[snapshot.active_turn] ?? [] : []
   const toolActivity = useWorkbenchChatToolActivity(activeCalls)
-  const toolDisclosure = useWorkbenchChatToolDisclosure(sessionId)
+  const toolDisclosure = useWorkbenchChatToolDisclosure(sessionId && `${sessionId}:${conversationGeneration}`)
   const callsForReply = (row: ExperimentMessageRead): ChatToolCall[] => {
     const turnId = row.payload?.turn_id
     return row.role === 'assistant' && !row.payload?.tool_error && turnId !== snapshot?.active_turn
@@ -322,6 +383,9 @@ export function LabChatMode({ sessionId, ensureSession, render }: Props) {
   const hasMessages = messages.length > 0 || Boolean(waitingForReply || snapshot?.active_turn || question || snapshot?.partial_reply)
   const feedback = error || upload.uploadError?.message || (lifecycle.error ? failureText(lifecycle.error) : undefined)
   return render({
+    resetConversation: resetAvailable ? () => { setResetError(undefined); setResetOpen(true) } : undefined,
+    overlays: <WorkbenchConversationReset open={resetOpen} pending={resetting} error={resetError}
+      onCancel={() => setResetOpen(false)} onConfirm={() => void resetConversation()} />,
     hasMessages,
     history: <ExperimentHistory messageCount={messages.length || Number(hasMessages)} emptyDescription={uiText('暂无会话消息')}>
       {messages.map(row => {
@@ -353,7 +417,7 @@ export function LabChatMode({ sessionId, ensureSession, render }: Props) {
         <WorkbenchChatDecision title={uiText('选择要修订的产物')}
           kind={{ label: uiText('问题'), icon: <MessageOutlined aria-hidden="true" /> }}>
           <div className="wb-chat-decision-choices">
-            {question.options.map(option => <WorkbenchChatChoice key={option.file_id} disabled={sending}
+            {question.options.map(option => <WorkbenchChatChoice key={option.file_id} disabled={sending || resetting}
               description={option.prompt} onChoose={() => void answer(option.file_id)}>
               #{option.sequence}.{option.ordinal + 1} {option.name}
             </WorkbenchChatChoice>)}

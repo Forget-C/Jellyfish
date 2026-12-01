@@ -25,6 +25,7 @@ class ExperimentSession(Base, TimestampMixin):
     title: Mapped[str] = mapped_column(String(255), nullable=False, default="新会话", comment="用户可见会话标题")
     chat_models: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     compaction: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    conversation_generation: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default='0')
     active_turn: Mapped[str | None] = mapped_column(String(64), nullable=True)
     chat_execution: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     chat_lease_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
