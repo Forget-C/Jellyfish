@@ -73,6 +73,9 @@ class PollObservation:
     outputs: tuple[MediaResult, ...] = ()
 
 
+REMOTE_TASK_ACCESS_STATUSES = frozenset({401, 403, 404, 410})
+
+
 RemoteCancellation = Literal["unsupported", "accepted", "confirmed", "rejected"]
 
 

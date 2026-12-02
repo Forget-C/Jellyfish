@@ -14,7 +14,7 @@ from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
-from app.core.contracts.task import TASK_TEXT_DELTA_EVENT, TERMINAL_TASK_STATUSES, TaskExecutionMode, TaskStatus
+from app.core.contracts.task import TASK_MEDIA_OUTPUT_EVENT, TASK_TEXT_DELTA_EVENT, TASK_TRACKING_INTERRUPTED, TERMINAL_TASK_STATUSES, TaskExecutionMode, TaskStatus
 from app.core.contracts.provider_media import RemoteCancellation
 from app.core.contracts.text_generation import TEXT_CHAT_PUBLIC_FIELD
 from app.models.generation_canvas import GenerationCanvas
@@ -434,6 +434,11 @@ class TaskService:
             return output
         output = TaskOutput(task_id=task_id, ordinal=ordinal, file_id=file_id)
         self.db.add(output)
+        if row.kind in MEDIA_KINDS:
+            from app.services.task_events import append_task_event
+            append_task_event(self.db, row, TASK_MEDIA_OUTPUT_EVENT, {
+                "ordinal": ordinal, "file_id": file_id, "media_type": file.type,
+            })
         await self.db.flush()
         return output
 
@@ -451,7 +456,8 @@ class TaskService:
             return row
         if cancelled or row.cancel_requested_at is not None:
             status = TaskStatus.cancelled
-            error_code, error = "task_cancelled", row.cancel_reason or "任务已取消"
+            if error_code != TASK_TRACKING_INTERRUPTED:
+                error_code, error = "task_cancelled", row.cancel_reason or "任务已取消"
         elif error_code or error:
             status = TaskStatus.failed
             error_code = error_code or "execution_failed"

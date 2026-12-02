@@ -137,6 +137,35 @@ export class StudioDirectingService {
         });
     }
     /**
+     * Create Shooting Check Task
+     * 创建整章拍摄检查任务，通过同一个任务 ID 读取报告。
+     * @returns ApiResponse_TaskCreatedRead_ Successful Response
+     * @throws ApiError
+     */
+    public static directingCreateShootingCheckTask({
+        projectId,
+        chapterId,
+        requestBody,
+    }: {
+        projectId: string,
+        chapterId: string,
+        requestBody: ShootingCheckRequest,
+    }): CancelablePromise<ApiResponse_TaskCreatedRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/projects/{project_id}/directing/chapters/{chapter_id}/shooting-checks/tasks',
+            path: {
+                'project_id': projectId,
+                'chapter_id': chapterId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
      * Shooting Check Read
      * 读取当前或历史检查的原始结果。
      * @returns ApiResponse_ShootingCheckRead_ Successful Response
@@ -1271,35 +1300,6 @@ export class StudioDirectingService {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/api/v1/studio/projects/{project_id}/directing/chapters/{chapter_id}/analyze',
-            path: {
-                'project_id': projectId,
-                'chapter_id': chapterId,
-            },
-            body: requestBody,
-            mediaType: 'application/json',
-            errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
-     * Create Shooting Check Task
-     * 创建整章拍摄检查任务，通过同一个任务 ID 读取报告。
-     * @returns ApiResponse_TaskCreatedRead_ Successful Response
-     * @throws ApiError
-     */
-    public static directingCreateShootingCheckTask({
-        projectId,
-        chapterId,
-        requestBody,
-    }: {
-        projectId: string,
-        chapterId: string,
-        requestBody: ShootingCheckRequest,
-    }): CancelablePromise<ApiResponse_TaskCreatedRead_> {
-        return __request(OpenAPI, {
-            method: 'POST',
-            url: '/api/v1/studio/projects/{project_id}/directing/chapters/{chapter_id}/shooting-checks/tasks',
             path: {
                 'project_id': projectId,
                 'chapter_id': chapterId,

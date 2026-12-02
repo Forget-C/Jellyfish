@@ -29,12 +29,15 @@ async def test_queued_asset_image_validates_runtime_config(tmp_path, monkeypatch
 
     def provider(request):
         calls.append((request.url, request.headers["Authorization"], json.loads(request.content)))
-        return httpx.Response(200, json={"data": [{"b64_json": "aW1hZ2U="}]})
+        return httpx.Response(200, json={"data": [{"b64_json": "aW1hZ2U="}, {"b64_json": "c2Vjb25k"}]})
 
     async def head(**kwargs):
         raise ClientError({"Error": {"Code": "NoSuchKey"}}, "HeadObject")
 
     async def upload(**kwargs):
+        result = (await client.get(f"/api/v1/film/tasks/{task_id}/result")).json()["data"]
+        assert result["status"] == "running" and result["stage"] == "saving"
+        assert len(result["outputs"]) == len(uploads)
         uploads[kwargs["key"]] = kwargs["data"].read()
 
     async def download(*, key):
@@ -57,7 +60,7 @@ async def test_queued_asset_image_validates_runtime_config(tmp_path, monkeypatch
         slot = (await client.post(images, json={})).json()["data"]["id"]
         accepted = await client.post(f"/api/v1/studio/generation-tasks/actors/subject/slots/{slot}/tasks", json={
             "model_id": "model", "execution_prompt": "酒红围巾",
-            "operation_input": {"kind": "image_generation", "size": "1024x1024"},
+            "operation_input": {"kind": "image_generation", "size": "1024x1024", "count": 2},
         })
         assert accepted.status_code == 201, accepted.text
         task_id = accepted.json()["data"]["task_id"]
@@ -94,12 +97,19 @@ async def test_queued_asset_image_validates_runtime_config(tmp_path, monkeypatch
             return
         assert result.json()["data"]["status"] == "succeeded", result.text
         assert calls == [(httpx.URL("https://images.invalid/images/generations"), "Bearer rotated-key", {
-            "prompt": "酒红围巾", "model": "gpt-image-1", "size": "1024x1024", "n": 1, "response_format": "url",
+            "prompt": "酒红围巾", "model": "gpt-image-1", "size": "1024x1024", "n": 2, "response_format": "url",
         })]
-        file_id = result.json()["data"]["outputs"][0]["file_id"]
-        asset = await client.get(f"/api/v1/studio/files/{file_id}/download")
-        assert asset.status_code == 200, asset.text
-        assert asset.content == b"image"
+        from tests.test_remote_media_task_events import frames
+        output_files = result.json()["data"]["outputs"]
+        events = await client.get(f"/api/v1/film/tasks/{task_id}/events")
+        archived = [event["payload"] for event in frames(events) if event["type"] == "media.output"]
+        assert archived == [{"ordinal": ordinal, "file_id": item["file_id"], "media_type": "image"}
+                            for ordinal, item in enumerate(output_files)]
+        assert len(archived) == 2
+        for item, expected in zip(archived, (b"image", b"second"), strict=True):
+            asset = await client.get(f"/api/v1/studio/files/{item['file_id']}/download")
+            assert asset.status_code == 200, asset.text
+            assert asset.content == expected
         async with sessions() as db:
             task = await db.get(Task, task_id)
             persisted = json.dumps(task.input_snapshot)

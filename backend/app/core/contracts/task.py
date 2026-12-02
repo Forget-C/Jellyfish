@@ -7,6 +7,8 @@ from pydantic import BaseModel
 
 TASK_STATUS_EVENT = "task.status"
 TASK_TEXT_DELTA_EVENT = "text.delta"
+TASK_MEDIA_OUTPUT_EVENT = "media.output"
+TASK_TRACKING_INTERRUPTED = "tracking_interrupted"
 
 
 def validate_public_text_field(output: type[BaseModel], field: str | None) -> None:
