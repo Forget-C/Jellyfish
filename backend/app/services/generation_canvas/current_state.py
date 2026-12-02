@@ -2,7 +2,7 @@
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.models.generation_canvas import CanvasCurrentOutput, CanvasResultSet, CanvasRunNode
+from app.models.generation_canvas import CanvasCurrentOutput, CanvasResultSet
 from app.models.llm import Model, ModelCategoryKey, Provider
 from app.schemas.generation_canvas import CanvasDocument, CanvasDiagnostic, CanvasResolvedOutput, MediaContentCard, ModelCard, OutputIdentity
 from app.services.generation_canvas.capabilities import canvas_text_response_mode, model_capability
@@ -133,9 +133,6 @@ class CanvasCurrentState:
             basis = await self.current_basis(canvas, card_id, result, context=context)
             stored_result = stored[card_id]
             is_current = basis.compiled.can_run and basis.basis_hash == stored_result.basis_hash
-            if basis.compiled.can_run and not is_current:
-                node = await self.db.get(CanvasRunNode, stored_result.node_id)
-                is_current = bool(node and basis.matches_snapshot(stored_result.basis_hash, node.execution_snapshot))
             result[card_id] = [CanvasResolvedOutput.model_validate(item).model_copy(update={
                 "basis_current": is_current, "result_set_id": stored_result.id}) for item in stored_result.outputs]
             # 正式位置保留身份，但文件撤回后不能继续作为可用输入，也不以重跑承诺放行。

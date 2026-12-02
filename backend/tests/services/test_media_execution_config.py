@@ -36,8 +36,8 @@ async def media_database():
         await engine.dispose()
 
 
-async def submit_legacy_media(sessions, *, modality="image", provider_name="Vidu"):
-    """用真实输入构造旧版已受理任务，保留受理时的密钥。"""
+async def submit_media(sessions, *, modality="image", provider_name="Vidu"):
+    """使用公开受理入口创建媒体任务。"""
     async with sessions.begin() as db:
         db.add(Provider(id="provider", provider_key=provider_name.lower(), name="Production", api_key="original-secret",
             base_url="https://common.invalid", image_base_url="https://images.invalid", video_base_url="https://videos.invalid"))
@@ -52,24 +52,19 @@ async def submit_legacy_media(sessions, *, modality="image", provider_name="Vidu
             "request": {"model_id": "model", "execution_prompt": "fixed prompt",
                         "operation_input": {"kind": f"{modality}_generation", **({"ratio": "16:9"} if modality == "video" else {})}},
         }))).task_id
-        task = await db.get(Task, task_id)
-        config = dict(task.input_snapshot["execution_config"])
-        config.pop("runtime_model_id", None)
-        config["api_key"] = "original-secret"
-        task.input_snapshot = {**task.input_snapshot, "execution_config": config}
         return task_id
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("provider_name,modality", [("OpenAI", "image"), ("Vidu", "image"), ("Vidu", "video")])
-async def test_accepted_media_keeps_frozen_route_after_provider_edits(provider_name, modality, monkeypatch):
-    """排队后编辑／停用不改投；重启及多轮查询仍使用原路由与认证。"""
+async def test_accepted_media_uses_rotated_credentials(provider_name, modality, monkeypatch):
+    """轮换凭据后仍按原路由提交和查询。"""
     calls, uploads = [], []
 
     def handle(request):
         calls.append(request)
         assert request.url.host == ("images.invalid" if modality == "image" else "videos.invalid")
-        assert request.headers["authorization"] == ("Bearer original-secret" if provider_name == "OpenAI" else "Token original-secret")
+        assert request.headers["authorization"] == ("Bearer changed-secret" if provider_name == "OpenAI" else "Token changed-secret")
         if request.method == "POST":
             assert json.loads(request.content)["model"] == ("gpt-image-1" if provider_name == "OpenAI" else "viduq2")
             if provider_name == "OpenAI":
@@ -89,12 +84,10 @@ async def test_accepted_media_keeps_frozen_route_after_provider_edits(provider_n
     monkeypatch.setattr("app.core.storage.get_file_info", head)
     monkeypatch.setattr("app.core.storage.upload_file", upload)
     async with media_database() as (_, sessions):
-        task_id = await submit_legacy_media(sessions, modality=modality, provider_name=provider_name)
+        task_id = await submit_media(sessions, modality=modality, provider_name=provider_name)
         async with sessions.begin() as db:
             provider = await db.get(Provider, "provider")
-            provider.name, provider.api_key, provider.status = "Kling", "changed-secret", "disabled"
-            provider.base_url = provider.image_base_url = provider.video_base_url = "https://changed.invalid"
-            (await db.get(Model, "model")).name = "changed-model"
+            provider.api_key = "changed-secret"
         async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
             worker = TaskWorker(sessions, client=client)
             try:
@@ -128,7 +121,7 @@ async def test_accepted_media_keeps_frozen_route_after_provider_edits(provider_n
 
 @pytest.mark.asyncio
 async def test_remote_poll_reads_only_task_facts():
-    """查询远端进度无需模型、供应商、输入文件或完整输入快照。"""
+    """查询远端进度只从供应商解析凭据，无需读取模型、输入文件或完整输入快照。"""
     statements, calls = [], []
 
     def record_sql(connection, cursor, statement, parameters, context, executemany):
@@ -142,7 +135,7 @@ async def test_remote_poll_reads_only_task_facts():
         return httpx.Response(200, json={"state": "processing"})
 
     async with media_database() as (engine, sessions):
-        task_id = await submit_legacy_media(sessions)
+        task_id = await submit_media(sessions)
         async with sessions.begin() as db:
             task = await db.get(Task, task_id)
             # 保留查询必需的配置，故意移除无法重建完整输入的其他字段。
@@ -164,7 +157,7 @@ async def test_remote_poll_reads_only_task_facts():
                     status = await TaskQueries(db).status(task_id)
                     assert status.status == "running" and status.stage == "polling"
                 assert len(calls) == 1
-                for table in ("providers", "models", "task_inputs", "files"):
+                for table in ("models", "task_inputs", "files"):
                     assert not any(f"from {table}" in sql or f"join {table}" in sql for sql in statements)
             finally:
                 worker.text_pool.shutdown(wait=True)
@@ -184,7 +177,7 @@ async def test_invalid_execution_config_fails_without_provider_request(running, 
         return httpx.Response(200, json={"state": "processing"})
 
     async with media_database() as (_, sessions):
-        task_id = await submit_legacy_media(sessions)
+        task_id = await submit_media(sessions)
         async with sessions.begin() as db:
             if running:
                 service = TaskService(db)

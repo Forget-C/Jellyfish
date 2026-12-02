@@ -462,16 +462,20 @@ class TaskWorker:
                        task.input_snapshot.get('storyboard_request', {}).get('interactive', False))
         version = task.input_snapshot.get("agent_output_version")
         operation = ONE_SHOT_AGENTS.get((task.kind, version))
-        # All registered script_* task kinds now require a versioned Agent snapshot.
-        if version is None and task.kind.startswith("script_"):
+        # 已迁移的一次性任务及分镜检查要求版本化快照。
+        if version is None and (task.kind.startswith("script_") or task.kind == STORYBOARD_CHECK_KIND):
             raise ProviderDataError("旧任务快照已退役，请从业务入口重新提交")
         if version is not None and operation is None:
             raise ProviderDataError("task_agent_version_unavailable")
         async with self.sessions() as db:
-            if operation:
+            if operation or task.kind == "directing_storyboard":
                 basis = ModelExecutionBasis.model_validate(task.input_snapshot["model_execution_basis"])
                 cfg = await resolve_task_model_execution(db, basis, ModelCategoryKey.text)
                 params, model_name, profile = runtime_text_parameters(basis.model_params, cfg), basis.model_name, basis.capability_profile
+                if production := task.input_snapshot.get('production_execution_basis'):
+                    await resolve_task_model_execution(
+                        db, ModelExecutionBasis.model_validate(production['model']), ModelCategoryKey(production['category']),
+                    )
             else:
                 model = await db.get(Model, task.input_snapshot.get("model_id"))
                 provider = await db.get(Provider, task.provider_id) if task.provider_id else None
@@ -513,10 +517,8 @@ class TaskWorker:
             await self._storyboard_task(task, harness or llm, stopped, harness=harness)
             return
         if task.kind == STORYBOARD_CHECK_KIND:
-            if operation:
-                await self._run_saved_storyboard_review(task, llm, stopped, execute=operation.invoke)
-            else:
-                await self._saved_storyboard_check(task, llm, stopped)
+            assert operation is not None
+            await self._run_saved_storyboard_review(task, llm, stopped, execute=operation.invoke)
             return
         if task.kind == "text_chat":
             roles = {"system": SystemMessage, "user": HumanMessage, "assistant": AIMessage}
@@ -937,11 +939,7 @@ class TaskWorker:
                 raise DirectingOutputError('任务已取消')
         return checkpoint
 
-    async def _saved_storyboard_check(self, task: Task, llm, stopped: Event) -> None:
-        """读取迁移前提交的已保存画布检查。"""
-        await self._run_saved_storyboard_review(task, llm, stopped)
-
-    async def _run_saved_storyboard_review(self, task: Task, llm, stopped: Event, *, execute=None) -> None:
+    async def _run_saved_storyboard_review(self, task: Task, llm, stopped: Event, *, execute) -> None:
         """检查冻结的设计，并把报告和候选在同一事务交付。"""
         snapshot = task.input_snapshot
         targeted = snapshot.get('review_targeted_repair')
@@ -952,7 +950,7 @@ class TaskWorker:
                 source = await db.get(Task, source_id)
                 prior = source.result or {}
                 fresh_repair = bool(targeted and source.status == TaskStatus.succeeded)
-        args = snapshot['agent_input'] if execute else {'document': snapshot['check_document'], 'revision': snapshot['check_revision']}
+        args = snapshot['agent_input']
         document = CanvasDocument.model_validate(prior.get('document', args['document']))
         checkpoint = {'base_revision': args['revision'], 'document': document.model_dump(mode='json'),
                       'review_state': 'pending', 'check_patches': prior.get('check_patches', []),
@@ -965,7 +963,7 @@ class TaskWorker:
             checkpoint, review = await self._repair_saved_storyboard(task, llm, stopped, document, checkpoint, targeted)
             if checkpoint is None:
                 return
-        elif execute and not checkpoint['review_repair']:
+        elif not checkpoint['review_repair']:
             review = await self._run_script(task, llm, {'document': checkpoint['document'], 'revision': args['revision']},
                                             stopped, execute=execute)
         else:
@@ -1196,23 +1194,18 @@ class TaskWorker:
         from app.core.contracts.generation import FrozenGenerationConfig
         from app.services.generation_canvas.check_models import check_model_parameters
         frozen = FrozenGenerationConfig.model_validate(task.input_snapshot.get('execution_config'))
-        api_key, base_url = frozen.api_key, frozen.base_url
-        config = None
-        if frozen.runtime_model_id is not None:
-            async with self.sessions() as db:
-                config = await resolve_task_model_execution(db, frozen_model_basis(frozen), ModelCategoryKey.text)
-            api_key, base_url = config.api_key, config.base_url
+        async with self.sessions() as db:
+            config = await resolve_task_model_execution(db, frozen_model_basis(frozen), ModelCategoryKey.text)
         if task.kind == 'canvas_check':
             params = check_model_parameters(frozen)
         else:
             params = dict(frozen.model_params)
             if not params.get('use_responses_api'):
                 params['extra_body'] = {**params.get('extra_body', {}), 'enable_thinking': False}
-        if config is not None:
-            params = runtime_text_parameters(params, config)
+        params = runtime_text_parameters(params, config)
         if streaming is not None:
             params.update(streaming=streaming, disable_streaming=not streaming)
-        params.update(model=frozen.model_name, api_key=api_key, base_url=base_url,
+        params.update(model=frozen.model_name, api_key=config.api_key, base_url=config.base_url,
                       max_retries=0, timeout=self.limits.request_seconds, http_async_client=self.client)
         capability = describe_operation(frozen.provider_key, frozen.model_name, ModelCapabilityProfile.model_validate(
             frozen.capability_profile or {},

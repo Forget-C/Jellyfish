@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import or_, select, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.task_presentation import default_task_presentation
@@ -101,6 +101,10 @@ class TaskService:
                          for role, ordinal, file_id in inputs])
         await self.db.flush()
         return row
+
+    async def delete_retired_tasks(self, task_ids: Sequence[str]) -> None:
+        """清理已解除业务引用的开发库历史任务。"""
+        await self.db.execute(delete(Task).where(Task.id.in_(task_ids)))
 
     async def retry(self, task_id: str, *, request_id: str, reject_active: bool) -> tuple[Task, bool]:
         """复制原任务输入，按原任务和动作标识重放受理；调用方负责核对业务准入与占用锁。"""

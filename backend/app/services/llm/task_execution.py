@@ -83,23 +83,11 @@ async def resolve_task_model_execution(
     return config
 
 
-def runtime_generation_config(
-    frozen: FrozenGenerationConfig, model_id: str,
-) -> FrozenGenerationConfig:
-    """Convert a proven historical generation route using its original model identity."""
-    if frozen.runtime_model_id is not None:
-        return frozen
-    return frozen.model_copy(update={
-        "api_key": None, "runtime_model_id": model_id, "base_url": _execution_endpoint(frozen.base_url),
-        "model_params": without_model_credentials(frozen.model_params),
-    })
-
-
 def frozen_model_basis(frozen: FrozenGenerationConfig) -> ModelExecutionBasis:
     """Read the route and original parameters from a runtime-credential generation snapshot."""
     return ModelExecutionBasis.model_validate({
         "model_id": frozen.runtime_model_id,
-        **frozen.model_dump(exclude={"api_key", "runtime_model_id", "text_response_mode"}),
+        **frozen.model_dump(exclude={"runtime_model_id", "text_response_mode"}),
     })
 
 def runtime_text_parameters(params: dict[str, Any], config: ResolvedProviderConfig) -> dict[str, Any]:

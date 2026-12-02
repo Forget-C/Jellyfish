@@ -31,11 +31,7 @@ async def cutover_client(sessions, monkeypatch, *, include_app=False):
             pytest.fail(f'新任务调用了旧分派：{kind}')
         return legacy(kind, *args)
 
-    def guard_saved_storyboard(*_args):
-        pytest.fail('新任务调用了旧分派：directing_storyboard_check')
-
     monkeypatch.setattr(task_worker, 'generate_script_result', guard_dispatch)
-    monkeypatch.setattr(task_worker.TaskWorker, '_saved_storyboard_check', guard_saved_storyboard)
     app = FastAPI()
     app.include_router(router, prefix='/api/v1')
     app.dependency_overrides[get_db] = database

@@ -1,3 +1,4 @@
+import { ExperimentResultMedia } from '../components/ExperimentResultMedia'
 import { ExperimentMediaTask } from '../components/ExperimentMediaTask'
 import { useUiText } from '../../../../uiText'
 import { bindChatSession, readTrialHistory } from '../../../../services/chatSession'
@@ -272,9 +273,10 @@ export function VideoExperimentMode({ sessionId, ensureSession, clearSessionMess
                 ? <div>{item.content}</div> : null
             )}
           {isUser ? <><ExperimentHistoryReferences files={files} references={[...(['first', 'last', 'key'] as FrameSlot[]).flatMap((slot) => item.frameFileIds?.[slot] ? [{ id: item.frameFileIds[slot]!, label: uiText(frameLabels[slot]) }] : []), ...(item.subjectReferences ?? []).flatMap((subject) => subject.media.filter(file => file.kind === 'image').map(({ id }) => ({ id, label: uiText("{{name}}图片", { name: subject.name }) })))]} />{(item.subjectReferences ?? []).flatMap((subject) => subject.media.filter(file => file.kind === 'video').map(({ id }) => <Tag key={`${subject.id}:${id}`} className="mt-1">{subject.name}{uiText("视频：")}{files.find((file) => file.id === id)?.name ?? id}</Tag>))}{item.ratio ? <div className="mt-2 text-xs text-slate-500">{uiText("画幅：")}{item.ratio}</div> : null}</> : null}
-          {!isUser && item.taskId && <ExperimentMediaTask kind="video" receipt={item.receipt} submittedPrompt={item.submittedPrompt}
+          {!isUser && (item.taskId ? <ExperimentMediaTask kind="video" receipt={item.receipt} submittedPrompt={item.submittedPrompt}
             status={item.status} progress={item.progress} unavailable={item.unavailable} error={item.error}
-            urls={item.videoUrl ? [item.videoUrl] : []} onRetry={item.taskId === runningTaskId ? retryStatus : undefined} />}
+            urls={item.videoUrl ? [item.videoUrl] : []} onRetry={item.taskId === runningTaskId ? retryStatus : undefined} />
+            : item.videoUrl && <ExperimentResultMedia kind="video" urls={item.videoUrl ? [item.videoUrl] : []} />)}
       </ExperimentMessageBubble>
     })}
   </ExperimentHistory>

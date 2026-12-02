@@ -44,7 +44,7 @@ class MediaTrackingInterrupted(ProviderDataError):
 async def restore_media_config(
     sessions: async_sessionmaker[AsyncSession], task: Task, *, tracking: bool = False,
 ) -> ProviderConfig:
-    """新快照只保存调用依据，旧任务仍按原快照执行及查询。"""
+    """校验固定路由并取得执行或轮询所需的当前凭据。"""
     try:
         frozen = FrozenGenerationConfig.model_validate(task.input_snapshot.get('execution_config'))
         if frozen.provider_key not in get_args(ProviderKey) or not frozen.base_url:
@@ -53,8 +53,6 @@ async def restore_media_config(
         # 校验异常可能带原始凭据，只向任务记录写入固定摘要。
         raise ProviderDataError("媒体任务缺少有效的供应商配置快照，请重新提交") from error
     provider = cast(ProviderKey, frozen.provider_key)
-    if frozen.api_key is not None:
-        return ProviderConfig(provider=provider, api_key=frozen.api_key, base_url=frozen.base_url)
     basis = frozen_model_basis(frozen)
     category = ModelCategoryKey.image if task.kind == "image_generation" else ModelCategoryKey.video
     async with sessions() as db:
