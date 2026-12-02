@@ -34,7 +34,7 @@ try {
     const req = route.request(), url = new URL(req.url()), path = url.pathname
     requests.push({ path, query: url.search, method: req.method() })
     const respond = data => route.fulfill({ json: { success: true, data } })
-    if (path.endsWith('/script-processing/check-consistency-async')) {
+    if (path.endsWith('/consistency-check/tasks')) {
       const source = req.postDataJSON().script_text
       const notes = (req.postDataJSON().source_explanations ?? []).map(item => ({ kind: 'explanation', excerpt: '', ...item }))
       const noteHash = items => createHash('sha256').update(JSON.stringify(items.map(item => Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b)))))).digest('hex')
@@ -47,7 +47,7 @@ try {
       taskResults.optimize.explanation_version = createHash('sha256').update('[]').digest('hex')
       return respond({ task_id: `check${++checkCount}`, status: 'queued' })
     }
-    if (path.endsWith('/script-processing/optimize-script-async')) return respond({ task_id: 'optimize', status: 'queued' })
+    if (path.endsWith('/optimization/tasks')) return respond({ task_id: 'optimize', status: 'queued' })
     if (path.endsWith('/simplification/tasks')) {
       assert.match(path, /^\/api\/v1\/studio\/chapters\/ch\d+\/simplification\/tasks$/)
       assert.equal(req.method(), 'POST')
@@ -157,7 +157,7 @@ try {
   assert.equal(await englishEditor.getByRole('textbox', { name: 'Chapter source', exact: true }).inputValue(), '她推开门。')
   assert.equal(await englishEditor.getByRole('textbox', { name: 'Chapter name' }).inputValue(), '章节 1')
   await narrowEditorSpacing(englishEditor, 'Chapter name')
-  await page.route('**/script-processing/check-consistency-async', route => route.fulfill({
+  await page.route('**/consistency-check/tasks', route => route.fulfill({
     json: { success: true, data: { task_id: 'check90', status: 'queued' } },
   }), { times: 1 })
   await englishEditor.getByRole('button', { name: 'Source consistency check' }).click()

@@ -289,9 +289,12 @@ export type { CanvasVideoModeDefaultOutput } from './models/CanvasVideoModeDefau
 export type { CanvasVisualContinuity } from './models/CanvasVisualContinuity';
 export type { CardDisplayTitleEdit } from './models/CardDisplayTitleEdit';
 export type { CardTextEdit } from './models/CardTextEdit';
+export type { ChapterConsistencyRequest } from './models/ChapterConsistencyRequest';
 export type { ChapterCreate } from './models/ChapterCreate';
 export type { ChapterOverview } from './models/ChapterOverview';
 export type { ChapterRead } from './models/ChapterRead';
+export type { ChapterRepairBasis } from './models/ChapterRepairBasis';
+export type { ChapterRepairRequest } from './models/ChapterRepairRequest';
 export type { ChapterSequences } from './models/ChapterSequences';
 export type { ChapterSimplificationRequest } from './models/ChapterSimplificationRequest';
 export type { ChapterStatus } from './models/ChapterStatus';
@@ -374,6 +377,7 @@ export type { EntityNameExistenceCheckResponse } from './models/EntityNameExiste
 export type { EntityNameExistenceItem } from './models/EntityNameExistenceItem';
 export type { EnvironmentActivityCard } from './models/EnvironmentActivityCard';
 export type { EnvironmentDesignFields } from './models/EnvironmentDesignFields';
+export type { EvidenceSpan } from './models/EvidenceSpan';
 export type { ExperimentMessageRead } from './models/ExperimentMessageRead';
 export type { ExperimentSessionCreate } from './models/ExperimentSessionCreate';
 export type { ExperimentSessionRead } from './models/ExperimentSessionRead';
@@ -544,6 +548,7 @@ export type { ScriptConsistencyCheckRequest } from './models/ScriptConsistencyCh
 export type { ScriptOperationInput } from './models/ScriptOperationInput';
 export type { ScriptOptimizeRequest } from './models/ScriptOptimizeRequest';
 export type { ScriptSimplifyRequest } from './models/ScriptSimplifyRequest';
+export type { SelectedRepairIssue } from './models/SelectedRepairIssue';
 export type { SequenceCreate } from './models/SequenceCreate';
 export type { SequenceOverview } from './models/SequenceOverview';
 export type { SequenceRead } from './models/SequenceRead';

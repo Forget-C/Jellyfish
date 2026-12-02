@@ -1,3 +1,5 @@
+import type { SelectedRepairIssue } from '../../../../services/generated'
+
 /**
  * 可追溯证据：原文定位（chunk + 起止位置/摘录），用于审核与回查。
  */
@@ -29,7 +31,7 @@ export type ScriptConsistencyIssue = {
      */
     target?: 'source' | 'explanation';
     explanation_id?: string | null;
-    issue_type?: string;
+    issue_type?: SelectedRepairIssue['issue_type'];
     classification?: 'contradiction' | 'ambiguity' | 'optional';
     excerpt?: string;
     candidates?: string[];
