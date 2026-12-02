@@ -151,7 +151,7 @@ async def test_complete_result_sets_use_frozen_automatic_checks_and_durable_edge
             assert (await get(f'/tasks?project_id=wrong-project&target_id={check_task["target_id"]}'))['items'] == []
             assert {len(row['results']) for row in reports} == {0, 2}
             assert all({item['category'] for item in row['items']} == {'R01', 'R03'} for row in reports)
-            assert len(calls) == 3 and {header for header, _ in calls} == {'Bearer frozen-check-key'}
+            assert len(calls) == 3 and {header for header, _ in calls} == {'Bearer new-key'}
             assert all('红色背景' in str(requirements) and '蓝色背景' not in str(requirements) for _, requirements in calls)
             state = await get((url + f'/runtime'))
             node = next(row['nodes'][0] for row in state['runs'] if row['id'] == accepted['run_id'])
@@ -219,7 +219,11 @@ async def test_complete_result_sets_use_frozen_automatic_checks_and_durable_edge
             assert response.status_code == 200, response.text
             await drain()
             reviewed = next(row for row in await get(append_canvas_path(checks, f'/reports')) if row['id'] == response.json()['data']['id'])
-            assert reviewed['product'] == original['product'] and len(reviewed['results']) == 1
-            assert 'frozen-check-key' not in str(reviewed) and calls[-1][0] == 'Bearer frozen-check-key'
+            assert reviewed['product'] == original['product'] and reviewed['results'] == []
+            assert reviewed['executions'][0]['status'] == 'failed'
+            assert reviewed['executions'][0]['reason'] == 'task_provider_unavailable'
+            assert 'frozen-check-key' not in str(reviewed) and len(calls) == 5
+            after = await get(append_canvas_path(checks, '/reports'))
+            assert next(row for row in after if row['id'] == original['id']) == original
         finally:
             worker.text_pool.shutdown(wait=False)

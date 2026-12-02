@@ -87,6 +87,7 @@ class TaskService:
         )
         self.db.add(row)
         await self.db.flush()
+        self._publish_status(row)
         self.db.add_all([TaskInput(task_id=row.id, role_path=role, ordinal=ordinal, file_id=file_id)
                          for role, ordinal, file_id in inputs])
         await self.db.flush()
@@ -149,6 +150,8 @@ class TaskService:
         await self.db.flush()
         if tracked_approval:
             await self._sync_target(row)
+        else:
+            self._publish_status(row)
         return row
 
     async def begin_provider_submission(self, task_id: str, *, worker_id: str) -> bool:
@@ -204,7 +207,10 @@ class TaskService:
             return await self.finish(task_id, error_code="provider_failed", error="供应商生成失败")
         if remote_status == "cancelled":
             return await self.finish(task_id, cancelled=True)
-        row.stage = "saving" if remote_status == "succeeded" else "polling"
+        next_stage = "saving" if remote_status == "succeeded" else "polling"
+        if row.stage != next_stage:
+            row.stage = next_stage
+            self._publish_status(row)
         await self.db.flush()
         return row
 
@@ -226,6 +232,7 @@ class TaskService:
             return
         row.remote_status = "cancelled" if outcome == "confirmed" else f"cancel_{outcome}"
         if outcome == "accepted":
+            self._publish_status(row)
             await self.db.flush()
         else:
             await self.finish(task_id, cancelled=True)
@@ -260,6 +267,7 @@ class TaskService:
             row.storyboard_interaction = {**state, 'used_seconds': used_seconds,
                 'claim_start_used_seconds': (state.get('used_seconds', 0) if state.get('claim_start_used_seconds') is None
                                             else state['claim_start_used_seconds'])}
+        self._publish_status(row)
         await self.db.flush()
         return True
 
@@ -299,6 +307,7 @@ class TaskService:
         self._storyboard_event(row, 'storyboard.question', question, pending=question,
                                pending_scope=question_scope, pending_phase=phase, pending_proposal=proposal, pending_capability=capability,
                                resume=None, repair=None, used_seconds=used_seconds, claim_start_used_seconds=None)
+        self._publish_status(row)
         await self.db.flush()
         return True
 
@@ -341,6 +350,7 @@ class TaskService:
         row.status, row.stage = TaskStatus.queued, 'queued'
         row.started_at = None
         row.deadline_at = utcnow() + timedelta(days=1)
+        self._publish_status(row)
         await self.db.flush()
         return cursor
 
@@ -478,6 +488,7 @@ class TaskService:
         row.status, row.stage = TaskStatus.queued, 'queued'
         row.worker_instance_id = row.started_at = None
         row.deadline_at = now + timedelta(days=1)
+        self._publish_status(row)
         await self.db.flush()
         return True
 
@@ -489,6 +500,7 @@ class TaskService:
         row.status, row.stage = TaskStatus.queued, 'queued'
         row.worker_instance_id, row.started_at = None, None
         row.deadline_at = utcnow() + timedelta(seconds=86400)
+        self._publish_status(row)
         await self.db.flush()
         return True
 
@@ -513,8 +525,15 @@ class TaskService:
                                     .execution_options(populate_existing=True))
 
 
+    def _publish_status(self, row: Task) -> None:
+        """Save a public status projection in the same transaction as the change."""
+        from app.services.task_events import append_task_status
+        append_task_status(self.db, row)
+
     async def _sync_target(self, row: Task, *, delta: str | None = None) -> None:
-        """Publish target updates in the transaction that changes the task."""
+        """Publish task status and domain updates in the transaction that changes the task."""
+        if delta is None:
+            self._publish_status(row)
         if row.target_type == 'canvas_node':
             from app.services.generation_canvas.settlement import sync_task_fact
             await sync_task_fact(self.db, row, delta=delta)
@@ -538,7 +557,9 @@ class TaskService:
             return False
         if row.target_type != 'canvas_node':
             raise ValueError('stream target is not a canvas node')
-        row.stage = 'generating'
+        if row.stage != 'generating':
+            row.stage = 'generating'
+            self._publish_status(row)
         await self.db.flush()
         await self._sync_target(row, delta=delta)
         return True

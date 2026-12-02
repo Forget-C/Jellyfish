@@ -219,6 +219,13 @@ class TaskQueries:
             raise HTTPException(status_code=404, detail="Task not found")
         return status_view(row)
 
+    async def event_head(self, task_id: str) -> tuple[TaskStatusRead, int]:
+        """Read the status and replay head from one committed task version."""
+        row = (await self.db.execute(select(*_VIEW_COLUMNS, Task.event_cursor).where(Task.id == task_id))).first()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Task not found")
+        return status_view(row), row.event_cursor
+
     async def result(self, task_id: str) -> TaskResultRead:
         """返回文本结果及已保存媒体；失败或取消也能查看部分输出。"""
         results = await self.results([task_id])

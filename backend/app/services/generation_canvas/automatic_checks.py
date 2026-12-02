@@ -10,6 +10,7 @@ from app.services.generation_canvas.checks import CanvasChecks
 from app.services.generation_canvas.execution_basis import digest
 from app.services.generation_canvas.post_checks import CanvasPostChecks, is_check_product, estimate_product_calls
 from app.services.generation_canvas.store import CanvasStore
+from app.services.llm.task_execution import runtime_generation_config
 from app.services.task_service import AUTO_CHECK_DISPATCH, TaskService
 
 
@@ -84,6 +85,8 @@ async def _write_automatic_reports(db, canvas, node):
                 or revisions.get(card.id) != plan['edge_revision']):
             continue
         model = FrozenGenerationConfig.model_validate(plan['execution_config']) if plan['execution_config'] else None
+        if model and card.check_model_id:
+            model = runtime_generation_config(model, card.check_model_id)
         for position, output in enumerate(node.outputs):
             if not is_check_product(output):
                 continue

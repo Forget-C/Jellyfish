@@ -27,6 +27,7 @@ from app.services.generation_canvas.execution_basis import digest
 from app.services.generation_canvas.check_sound_capability import SOUND_CAPABILITY_CATEGORY, recheck_sound_capability
 from app.services.generation_canvas.check_text import TEXT_CHECKS
 from app.services.generation_canvas.historical_content import CanvasHistoricalContent
+from app.services.llm.task_execution import runtime_generation_config
 from app.services.task_service import TaskService
 
 RECHECK_INSTRUCTIONS = (
@@ -110,6 +111,10 @@ class CanvasCheckRechecks:
             snapshot = task.input_snapshot
             category = snapshot.get('check_category', ADOPTION_CATEGORY)
             config = FrozenGenerationConfig.model_validate(snapshot['execution_config'])
+            if config.runtime_model_id is None:
+                if not original.check_model_id:
+                    raise ValueError('missing original check model identity')
+                config = runtime_generation_config(config, original.check_model_id)
             observation = snapshot['observation']
             if category in (VISUAL_PRODUCT_CHECK, VIDEO_PRODUCT_CHECK):
                 observation = await self._visual_product_observation(canvas_id, original, observation, item, category)

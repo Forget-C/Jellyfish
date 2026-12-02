@@ -55,6 +55,15 @@ try {
       assert.ok(req.postDataJSON().script_text)
       return respond({ task_id: `simplify${++simplifyCount}`, status: 'queued' })
     }
+    const events = path.match(/\/film\/tasks\/(simplify\d+)\/events$/)
+    if (events) {
+      const status = holdSimplify ? 'running' : 'succeeded'
+      const payload = { task_id: events[1], status, progress: holdSimplify ? 30 : 100 }
+      const cursor = holdSimplify ? 1 : 2
+      const type = 'task.status'
+      return route.fulfill({ contentType: 'text/event-stream', body:
+        `id: ${cursor}\nevent: ${type}\ndata: ${JSON.stringify({ task_id: events[1], cursor, type, payload })}\n\n` })
+    }
     const cancelled = path.match(/\/film\/tasks\/(simplify\d+)\/cancel$/)
     if (cancelled) return respond({ task_id: cancelled[1], status: 'cancelled', effective_immediately: true })
     if (path.endsWith('/film/tasks') && url.searchParams.get('target_type') === 'consistency_check'

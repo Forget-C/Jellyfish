@@ -19,6 +19,10 @@
 
 原文一致性检查和优化分别通过章节下的 `POST …/consistency-check/tasks` 和 `POST …/optimization/tasks` 创建。检查结果包含本次原文版本。优化以该版本的检查和用户选择的修复范围为依据，完整修复稿通过校验后可从通用任务结果接口读取。
 
+## 任务 SSE
+
+`GET /api/v1/film/tasks/{task_id}/events` 返回任务的公开事件流。任务详情和状态提供 `supported_events`。事件的 `id` 是该任务内的游标，重连可传 `cursor` 查询参数或 `Last-Event-ID` 请求头。收到终态后可立即读取该任务的 `result`。
+
 ## 画布选模与运行
 
 以下路径以 `/api/v1/studio/generation-canvases` 为前缀。

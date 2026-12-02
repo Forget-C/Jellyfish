@@ -19,6 +19,7 @@ export type TaskResultRead = {
     started_at_ts?: (number | null);
     finished_at_ts?: (number | null);
     elapsed_ms?: (number | null);
+    supported_events?: Array<string>;
     result?: (Record<string, any> | null);
     operation_key?: (string | null);
     output_version?: (number | null);

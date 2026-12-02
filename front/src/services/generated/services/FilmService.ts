@@ -9,6 +9,7 @@ import type { ApiResponse_TaskResultRead_ } from '../models/ApiResponse_TaskResu
 import type { ApiResponse_TaskStatusRead_ } from '../models/ApiResponse_TaskStatusRead_';
 import type { ApiResponse_Union_ActorImageParametersRead__NoneType__ } from '../models/ApiResponse_Union_ActorImageParametersRead__NoneType__';
 import type { TaskCancelRequest } from '../models/TaskCancelRequest';
+import type { TaskEventRead } from '../models/TaskEventRead';
 import type { TaskStatus } from '../models/TaskStatus';
 import type { CancelablePromise } from '../core/CancelablePromise';
 import { OpenAPI } from '../core/OpenAPI';
@@ -138,6 +139,38 @@ export class FilmService {
             url: '/api/v1/film/tasks/{task_id}/status',
             path: {
                 'task_id': taskId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * 订阅任务进度与结果事件
+     * 按事件序号续读，连接期间每次查询使用独立短事务。
+     * @returns TaskEventRead Successful Response
+     * @throws ApiError
+     */
+    public static taskEvents({
+        taskId,
+        cursor,
+        lastEventId,
+    }: {
+        taskId: string,
+        cursor?: (number | null),
+        lastEventId?: (number | null),
+    }): CancelablePromise<TaskEventRead> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/film/tasks/{task_id}/events',
+            path: {
+                'task_id': taskId,
+            },
+            headers: {
+                'last-event-id': lastEventId,
+            },
+            query: {
+                'cursor': cursor,
             },
             errors: {
                 422: `Validation Error`,
