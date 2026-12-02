@@ -27,25 +27,36 @@ from tests.test_script_processing_agents import _MockChatModel
 
 
 @pytest_asyncio.fixture
-async def chapter_task_client(tmp_path, monkeypatch):
-    engine = create_async_engine(f'sqlite+aiosqlite:///{tmp_path / "tasks.db"}')
+async def chapter_task_client(request, tmp_path, monkeypatch):
+    mysql = getattr(request, "param", None) == "mysql"
+    url = isolated_database_url() if mysql else f'sqlite+aiosqlite:///{tmp_path / "tasks.db"}'
+    engine = create_async_engine(url, isolation_level="READ COMMITTED" if mysql else None)
+    suffix = "-" + uuid4().hex if mysql else ""
+    provider_id, model_id, chapter_id, project_id = (key + suffix for key in ("provider", "model", "chapter", "project"))
+    previous_model_id = None
     try:
-        async with engine.begin() as connection:
-            await connection.run_sync(Base.metadata.create_all)
+        if not mysql:
+            async with engine.begin() as connection:
+                await connection.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine, expire_on_commit=False)
         async with sessions.begin() as db:
             db.add_all([
-                Project(id="project", name="项目", style="真人都市"),
-                Provider(id="provider", provider_key="openai", name="测试供应商", api_key="test-secret",
+                Project(id=project_id, name="项目", style="真人都市"),
+                Provider(id=provider_id, provider_key="openai", name=f"测试供应商{suffix}", api_key="test-secret",
                          base_url="https://provider.invalid/v1"),
             ])
             await db.flush()
             db.add_all([
-                Chapter(id="chapter", project_id="project", index=1, title="章节"),
-                Model(id="model", provider_id="provider", name="gpt-4o", category="text"),
+                Chapter(id=chapter_id, project_id=project_id, index=1, title="章节"),
+                Model(id=model_id, provider_id=provider_id, name="gpt-4o", category="text"),
             ])
             await db.flush()
-            db.add(ModelSettings(id=1, default_text_model_id="model"))
+            settings = await db.get(ModelSettings, 1)
+            if settings is None:
+                db.add(ModelSettings(id=1, default_text_model_id=model_id))
+            else:
+                previous_model_id = settings.default_text_model_id
+                settings.default_text_model_id = model_id
 
         async def database():
             async with sessions.begin() as db:
@@ -61,14 +72,21 @@ async def chapter_task_client(tmp_path, monkeypatch):
         app.dependency_overrides[get_db] = database
 
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            client.chapter_path = f"/api/v1/studio/chapters/{chapter_id}"
+            client.model_id, client.provider_id = model_id, provider_id
             yield client, sessions
     finally:
+        if mysql:
+            async with sessions.begin() as db:
+                settings = await db.get(ModelSettings, 1)
+                if settings is not None and settings.default_text_model_id == model_id:
+                    settings.default_text_model_id = previous_model_id
         await engine.dispose()
 
 
-async def execute_chapter_tasks(sessions, monkeypatch, generated):
+async def execute_chapter_tasks(sessions, monkeypatch, generated, *, model_factory=None):
     """用可控模型响应驱动真实 Worker。"""
-    monkeypatch.setattr("app.task_worker.build_langchain_chat", lambda **_: _MockChatModel(json.dumps(generated)))
+    monkeypatch.setattr("app.task_worker.build_langchain_chat", model_factory or (lambda **_: _MockChatModel(json.dumps(generated))))
     async with httpx.AsyncClient() as model_client:
         worker = TaskWorker(sessions, client=model_client)
         try:
@@ -199,6 +217,91 @@ async def test_chapter_consistency_and_optimization_run_without_legacy_dispatch(
     invalid_id = extra.json()["data"]["task_id"]
     failed = (await client.get(f"/api/v1/film/tasks/{invalid_id}/result")).json()["data"]
     assert failed["status"] == "failed" and failed["result"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("chapter_task_client", ["sqlite", pytest.param("mysql", marks=pytest.mark.integration)], indirect=True)
+async def test_retry_preserves_accepted_inputs_and_deduplicates_requests(chapter_task_client, monkeypatch):
+    client, sessions = chapter_task_client
+    route = f"{client.chapter_path}/simplification/tasks"
+    body = {"request_id": "first-run", "script_text": "灯已坏却发着光。雨停了。"}
+
+    async with sessions.begin() as db:
+        model = await db.get(Model, client.model_id)
+        model.params = {"temperature": 0.2}
+    accepted = await client.post(route, json=body)
+    assert accepted.status_code == 201, accepted.text
+    origin = accepted.json()["data"]["task_id"]
+    retry_route = f"{route}/{origin}/retry"
+    replay = {"request_id": "same-retry"}
+    assert (await client.post(retry_route, json=replay)).status_code == 409
+    await execute_chapter_tasks(sessions, monkeypatch, {
+        "simplified_script_text": "雨停了。", "simplification_summary": "首次结果",
+    })
+
+    assert (await client.patch(client.chapter_path, json={"raw_text": "另一入口改文。"})).is_success
+    async with sessions.begin() as db:
+        model = await db.get(Model, client.model_id)
+        model.params = {"temperature": 0.8}
+        provider = await db.get(Provider, client.provider_id)
+        provider.api_key = "rotated-secret"
+
+    if sessions.kw["bind"].dialect.name == "mysql":
+        replies = await asyncio.gather(*(client.post(retry_route, json=replay) for _ in range(5)))
+    else:
+        replies = [await client.post(retry_route, json=replay) for _ in range(3)]
+    assert all(response.status_code == 201 for response in replies), [response.text for response in replies]
+    child_ids = {response.json()["data"]["task_id"] for response in replies}
+    child, = child_ids
+    assert child != origin
+    assert sum(not response.json()["data"]["reused"] for response in replies) == 1
+    assert (await client.post(retry_route, json={"request_id": "different"})).status_code == 409
+
+    model_calls = []
+    prompts = []
+
+    class ObservedModel(_MockChatModel):
+        def _generate(self, messages, *args, **kwargs):
+            prompts.extend(str(message.content) for message in messages)
+            return super()._generate(messages, *args, **kwargs)
+
+    def observe(**kwargs):
+        model_calls.append((kwargs["model"], kwargs["temperature"], kwargs["api_key"]))
+        return ObservedModel('{"simplified_script_text":"灯坏了。雨停了。","simplification_summary":"重试结果"}')
+
+    await execute_chapter_tasks(sessions, monkeypatch, None, model_factory=observe)
+    assert model_calls == [("gpt-4o", 0.2, "rotated-secret")]
+    assert any(body["script_text"] in prompt for prompt in prompts)
+    assert all("另一入口改文" not in prompt for prompt in prompts)
+    original_result = (await client.get(f"/api/v1/film/tasks/{origin}/result")).json()["data"]
+    child_result = (await client.get(f"/api/v1/film/tasks/{child}/result")).json()["data"]
+    assert original_result["status"] == child_result["status"] == "succeeded"
+    assert original_result["result"]["simplification_summary"] == "首次结果"
+    assert child_result["result"]["simplification_summary"] == "重试结果"
+    assert child_result["retry_of_task_id"] == origin and original_result["retry_of_task_id"] is None
+    status = (await client.get(f"/api/v1/film/tasks/{child}/status")).json()["data"]
+    assert status["retry_of_task_id"] == origin
+    first_request_replay = await client.post(route, json=body)
+    assert first_request_replay.json()["data"]["task_id"] == origin
+    assert (await client.post(retry_route, json=replay)).json()["data"]["task_id"] == child
+
+    accepted = await client.post(retry_route, json={"request_id": "route-changed"})
+    assert accepted.status_code == 201, accepted.text
+    changed_task = accepted.json()["data"]["task_id"]
+    async with sessions.begin() as db:
+        provider = await db.get(Provider, client.provider_id)
+        provider.base_url = "https://other-provider.invalid/v1"
+    await execute_chapter_tasks(sessions, monkeypatch, None, model_factory=observe)
+    changed = (await client.get(f"/api/v1/film/tasks/{changed_task}/result")).json()["data"]
+    assert changed["status"] == "failed"
+    assert len(model_calls) == 1 and changed["retry_of_task_id"] == origin
+    fresh = await client.post(route, json={"request_id": "new-input", "script_text": "另一入口改文。"})
+    assert fresh.status_code == 201
+    fresh_task = fresh.json()["data"]["task_id"]
+    assert fresh_task not in {origin, child, changed_task}
+    status = (await client.get(f"/api/v1/film/tasks/{fresh_task}/status")).json()["data"]
+    assert status["retry_of_task_id"] is None
+    await client.post(f"/api/v1/film/tasks/{fresh_task}/cancel", json={})
 
 
 @asynccontextmanager

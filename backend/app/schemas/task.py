@@ -18,6 +18,12 @@ class TaskCreatedRead(BaseModel):
     reused: bool = False
 
 
+class TaskRetryRequest(BaseModel):
+    """重试请求携带一个稳定的动作标识。"""
+
+    request_id: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+
+
 class TaskStatusRead(BaseModel):
     """任务主表的轻量运行视图。"""
 
@@ -31,6 +37,7 @@ class TaskStatusRead(BaseModel):
     started_at_ts: float | None = None
     finished_at_ts: float | None = None
     elapsed_ms: int | None = None
+    retry_of_task_id: str | None = None
     supported_events: list[str] = Field(default_factory=lambda: ["task.status"])
 
 
