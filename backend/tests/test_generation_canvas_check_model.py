@@ -94,9 +94,9 @@ async def test_check_model_uses_frozen_item_inputs_and_preserves_partial_results
             assert latest[item['id']]['input_stamp'] != item['input_stamp']
     async with runtime.sessions.begin() as db:
         model = await db.get(Model, runtime.model_id)
-        model.name, model.params = 'changed-model', {'temperature': 0.9}
+        model.params = {'temperature': 0.9}
         provider = await db.get(Provider, runtime.provider_id)
-        provider.base_url, provider.api_key = 'https://changed.test/v1', 'changed-secret'
+        provider.api_key = 'changed-secret'
 
     class FakeModel:
         def __init__(self, **params):
@@ -130,7 +130,7 @@ async def test_check_model_uses_frozen_item_inputs_and_preserves_partial_results
         assert len(calls) == 3
         for params, body in calls:
             assert params['model'] == 'frozen-model' and params['temperature'] == 0.3
-            assert params['api_key'] == 'private-secret' and params['max_retries'] == 0
+            assert params['api_key'] == 'changed-secret' and params['max_retries'] == 0
             assert '已修改的内容' not in body['submitted_text']
             if body['requirement']['field_id'] == 'standard':
                 assert body['requirement']['scope']['condition'] == '门外无人'
@@ -138,6 +138,8 @@ async def test_check_model_uses_frozen_item_inputs_and_preserves_partial_results
         result = next(item for item in finished['results'] if item['outcome'] == 'risk' and item.get('submitted_excerpt'))
         assert result['submitted_excerpt'] == '保留室内光线'
         failed = next(item for item in finished['executions'] if item['status'] == 'failed')
+        async with runtime.sessions.begin() as db:
+            (await db.get(Model, runtime.model_id)).name = 'changed-model'
         retry = await run((await preview())['basis'], failed['item_id'])
         assert retry['id'] != finished['id'] and retry['scope'] == 'item'
         assert [item['id'] for item in retry['items']] == [failed['item_id']]
@@ -158,6 +160,8 @@ async def test_check_model_uses_frozen_item_inputs_and_preserves_partial_results
         assert len(calls) == 5
 
         original_result = next(row for row in finished['results'] if row['item_id'] == visible_result['id'])
+        async with runtime.sessions.begin() as db:
+            (await db.get(Model, runtime.model_id)).name = 'frozen-model'
         path = append_canvas_path(checks, f"/reports/{finished['id']}/recheck")
         response = await client.post(path, json={'item_id': visible_result['id'], 'clarification': '实际房间已经全黑'})
         assert response.status_code == 200, response.text
@@ -169,10 +173,12 @@ async def test_check_model_uses_frozen_item_inputs_and_preserves_partial_results
         assert latest['results'][0]['outcome'] == 'indeterminate'
         assert latest['recheck']['original_result'] == original_result
         params, body = calls[-1]
-        assert params['model'] == 'frozen-model' and params['api_key'] == 'private-secret'
+        assert params['model'] == 'frozen-model' and params['api_key'] == 'changed-secret'
         assert body['recheck']['original_result'] == original_result
         assert body['requirement']['text'] == '关门但不关灯' and '已修改的内容' not in body['submitted_text']
 
+        async with runtime.sessions.begin() as db:
+            (await db.get(Model, runtime.model_id)).name = 'changed-model'
         await run((await preview())['basis'], failed['item_id'])
         await worker.tick()
         await asyncio.gather(*worker.jobs.values())
@@ -197,3 +203,70 @@ async def test_adoption_check_does_not_enforce_tentative_content(runtime, monkey
     })
     result = await check_category(runtime, checks, 'P01')
     assert result['outcome'] == 'risk' and result['submitted_excerpt'] == statement
+
+
+@pytest.mark.asyncio
+async def test_check_and_recheck_use_current_key_and_original_report_basis(runtime):
+    import httpx
+
+    from tests.test_generation_canvas_check_consistency import save_requirements
+
+    scope = {'phase': '正式拍摄', 'description': '进门后五秒', 'condition': '门保持打开'}
+    checks = await save_requirements(runtime, [
+        {'id': 'camera', 'type': 'direction.camera', 'scope': scope,
+         'fields': {'position': {'text': '固定机位，不移动', 'state': 'fact'}}},
+        {'id': 'movement', 'type': 'direction.movement', 'scope': scope,
+         'fields': {'movement_path': {'text': '机位持续绕人物移动', 'state': 'fact'}}},
+    ])
+    client = runtime.client
+    preview = (await client.get(checks)).json()['data']
+    item = next(item for item in preview['items'] if item['category'] == 'P02')
+    accepted = await client.post(append_canvas_path(checks, '/runs'), json={
+        'expected_revision': preview['basis']['revision'], 'basis_hash': preview['basis']['basis_hash'],
+        'item_id': item['id'],
+    })
+    assert accepted.status_code == 200, accepted.text
+    async with runtime.sessions.begin() as db:
+        (await db.get(Provider, runtime.provider_id)).api_key = 'check-rotated'
+        (await db.get(Model, runtime.model_id)).params = {'temperature': 0.9}
+    calls = []
+
+    def provider(request):
+        payload = json.loads(request.content)
+        calls.append((request.headers['Authorization'], payload))
+        return httpx.Response(200, json={'choices': [{'index': 0, 'finish_reason': 'stop',
+            'message': {'role': 'assistant', 'content': json.dumps({
+                'outcome': 'nonconforming', 'message': '固定机位与绕行冲突',
+                'left': {'index': 0, 'excerpt': '固定机位，不移动'},
+                'right': {'index': 1, 'excerpt': '机位持续绕人物移动'},
+            })}}]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as transport:
+        worker = TaskWorker(runtime.sessions, client=transport)
+        try:
+            await worker.tick()
+            await asyncio.gather(*worker.jobs.values())
+            original = (await client.get(append_canvas_path(checks, '/reports'))).json()['data'][0]
+            assert original['results'][0]['outcome'] == 'nonconforming', original
+            reviewed = await client.post(append_canvas_path(checks, f"/reports/{original['id']}/recheck"), json={
+                'item_id': item['id'], 'clarification': '再核对机位',
+            })
+            assert reviewed.status_code == 200, reviewed.text
+            async with runtime.sessions.begin() as db:
+                (await db.get(Provider, runtime.provider_id)).api_key = 'recheck-rotated'
+            await worker.tick()
+            await asyncio.gather(*worker.jobs.values())
+        finally:
+            worker.text_pool.shutdown(wait=True)
+    latest, unchanged = (await client.get(append_canvas_path(checks, '/reports'))).json()['data']
+    assert unchanged == original and latest['basis'] == original['basis']
+    assert latest['results'] == original['results']
+    assert [key for key, _ in calls] == ['Bearer check-rotated', 'Bearer recheck-rotated']
+    assert [body['temperature'] for _, body in calls] == [0.3, 0.3]
+    async with runtime.sessions() as db:
+        from sqlalchemy import select
+        from app.models.task import Task
+
+        snapshots = list(await db.scalars(select(Task.input_snapshot).where(Task.kind == 'canvas_check')))
+    assert len(snapshots) == 2
+    assert not any(secret in str(snapshots) for secret in ('private-secret', 'check-rotated', 'recheck-rotated'))

@@ -1143,11 +1143,17 @@ class TaskWorker:
             repair_guidance=dict.fromkeys(prompt_ids, guidance or {}))
         return checkpoint, await self._review_storyboard_checkpoint(task, llm, stopped, checkpoint, guidance=guidance)
 
-    def _frozen_text_model(self, task: Task, *, streaming: bool | None = None) -> BaseChatModel:
-        """Use only the provider and model configuration captured at admission."""
+    async def _frozen_text_model(self, task: Task, *, streaming: bool | None = None) -> BaseChatModel:
+        """Use admitted model parameters and resolve the credentials immediately before invocation."""
         from app.core.contracts.generation import FrozenGenerationConfig
         from app.services.generation_canvas.check_models import check_model_parameters
+        from app.services.llm.task_execution import frozen_model_basis, resolve_task_model_execution
         frozen = FrozenGenerationConfig.model_validate(task.input_snapshot.get('execution_config'))
+        api_key, base_url = frozen.api_key, frozen.base_url
+        if frozen.runtime_model_id is not None:
+            async with self.sessions() as db:
+                config = await resolve_task_model_execution(db, frozen_model_basis(frozen), ModelCategoryKey.text)
+            api_key, base_url = config.api_key, config.base_url
         if task.kind == 'canvas_check':
             params = check_model_parameters(frozen)
         else:
@@ -1156,7 +1162,7 @@ class TaskWorker:
                 params['extra_body'] = {**params.get('extra_body', {}), 'enable_thinking': False}
         if streaming is not None:
             params.update(streaming=streaming, disable_streaming=not streaming)
-        params.update(model=frozen.model_name, api_key=frozen.api_key, base_url=frozen.base_url,
+        params.update(model=frozen.model_name, api_key=api_key, base_url=base_url,
                       max_retries=0, timeout=self.limits.request_seconds, http_async_client=self.client)
         capability = describe_operation(frozen.provider_key, frozen.model_name, ModelCapabilityProfile.model_validate(
             frozen.capability_profile or {},
@@ -1188,7 +1194,8 @@ class TaskWorker:
             instructions, context = recheck_prompt(instructions, observation, snapshot)
             messages = [SystemMessage(content=instructions),
                         HumanMessage(content=json.dumps(context, ensure_ascii=False))]
-            reply = await self._frozen_text_model(task).ainvoke(messages)
+            model = await self._frozen_text_model(task)
+            reply = await model.ainvoke(messages)
             if category == PRODUCT_TEXT_CATEGORY:
                 results = parse_product_text(observation, reply.content)
                 result = {'results': {key: value.model_dump(mode='json') for key, value in results.items()}} if results is not None else None
@@ -1221,7 +1228,8 @@ class TaskWorker:
             {'type': 'text', 'text': json.dumps(context, ensure_ascii=False)},
             {'type': 'image_url', 'image_url': {'url': image_url}},
         ])]
-        reply = await self._frozen_text_model(task).ainvoke(messages)
+        model = await self._frozen_text_model(task)
+        reply = await model.ainvoke(messages)
         return parse_reference_reply(item_id, observation, reply.content)
 
     async def _canvas_product_visual(self, task: Task, observation: dict):
@@ -1258,7 +1266,8 @@ class TaskWorker:
         content = [{'type': 'text', 'text': json.dumps(context, ensure_ascii=False)}]
         content += [{'type': 'image_url', 'image_url': {'url': value}} for value in images]
         messages = [SystemMessage(content=instructions), HumanMessage(content=content)]
-        reply = await self._frozen_text_model(task).ainvoke(messages)
+        model = await self._frozen_text_model(task)
+        reply = await model.ainvoke(messages)
         return parse_product_visual(observation, reply.content, at_ms)
 
     async def _canvas_product_video(self, task: Task, observation: dict):
@@ -1286,14 +1295,15 @@ class TaskWorker:
             {'type': 'video_url', 'video_url': {'url': sequence.data_url}, 'fps': observation['sampling_fps']},
         ]
         messages = [SystemMessage(content=instructions), HumanMessage(content=content)]
-        reply = await self._frozen_text_model(task).ainvoke(messages)
+        model = await self._frozen_text_model(task)
+        reply = await model.ainvoke(messages)
         return parse_product_video(observation, reply.content, sequence)
 
     async def _canvas_text(self, task: Task) -> None:
         """Deliver an incremental stream or publish one full result from the admitted mode."""
         response_mode = task.input_snapshot['execution_config'].get('text_response_mode')
         streaming = response_mode == 'streaming' if response_mode else None
-        llm = self._frozen_text_model(task, streaming=streaming)
+        llm = await self._frozen_text_model(task, streaming=streaming)
         roles = {'system': SystemMessage, 'user': HumanMessage, 'assistant': AIMessage}
         messages = [roles[item['role']](content=item['content']) for item in sorted(
             task.input_snapshot['operation_input']['messages'], key=lambda item: item['sequence'])]

@@ -2,6 +2,7 @@
 from tests.canvas_prompt_fixtures import bind_document_prompts
 from tests.canvas_urls import append_canvas_path, canvas_url, seed_scene_canvas, canvas_params
 import asyncio
+import base64
 import json
 from types import SimpleNamespace
 import httpx
@@ -204,7 +205,7 @@ async def test_ordinary_omni_text_generation_keeps_its_frozen_request_without_ch
     await accept(runtime)
     async with runtime.sessions.begin() as db:
         model = await db.get(Model, runtime.model_id)
-        model.name, model.params = 'changed-model', {'temperature': 0.9}
+        model.params = {'temperature': 0.9}
 
     requests = []
     def provider_reply(request):
@@ -241,11 +242,20 @@ async def test_ordinary_omni_text_generation_keeps_its_frozen_request_without_ch
 
 
 @pytest.mark.asyncio
-async def test_frozen_text_stream_persists_partial_then_publishes_only_complete_result(runtime, monkeypatch):
+async def test_legacy_frozen_text_stream_persists_partial_and_keeps_result_readable(runtime, monkeypatch):
+    from app.models.task import Task
+
     accepted, preview = await accept(runtime)
     assert 'private-secret' not in str(preview)
     assert 'model-private-secret' not in str(preview)
     async with runtime.sessions.begin() as db:
+        task = await db.get(Task, accepted['task_ids'][0])
+        frozen = dict(task.input_snapshot['execution_config'])
+        frozen.pop('runtime_model_id')
+        frozen.update(api_key='private-secret', model_params={
+            'temperature': 0.3, 'default_headers': {'Authorization': 'Bearer model-private-secret'},
+        })
+        task.input_snapshot = {**task.input_snapshot, 'execution_config': frozen}
         model = await db.get(Model, runtime.model_id)
         model.name, model.params = 'changed-model', {'temperature': 0.9}
         provider = await db.get(Provider, runtime.provider_id)
@@ -868,3 +878,134 @@ async def test_current_view_refreshes_after_publication_in_same_transaction(runt
         events = list(await db.scalars(select(CanvasEvent).where(CanvasEvent.canvas_id == runtime.canvas_id)))
         finished = next(event.envelope for event in events if event.envelope['type'] == 'node.finished')
         assert finished['payload']['current_outputs'] == {key: [item.model_dump() for item in values] for key, values in outputs.items()}
+
+
+@pytest.mark.asyncio
+async def test_text_card_precheck_survives_key_rotation_and_worker_uses_current_key(runtime):
+    async with runtime.sessions.begin() as db:
+        (await db.get(Provider, runtime.provider_id)).base_url = (
+            'https://user:preview-secret@frozen.test/v1?api_key=preview-query'
+        )
+        model = await db.get(Model, runtime.model_id)
+        model.params = {**model.params, 'metadata': {'provenance': [{'api_key': 'nested-preview-key', 'flag': 'same'}]}}
+    preview = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'm'})).json()['data']
+    assert preview['can_run']
+    async with runtime.sessions.begin() as db:
+        (await db.get(Provider, runtime.provider_id)).api_key = 'after-preview'
+    response = await runtime.client.post(runtime.url + '/runs', json={
+        'request_id': 'rotated', 'preview_token': preview['preview_token'],
+    })
+    assert response.status_code == 200, response.text
+    async with runtime.sessions.begin() as db:
+        provider = await db.get(Provider, runtime.provider_id)
+        provider.api_key = 'after-acceptance'
+        provider.base_url = 'https://user:current-secret@frozen.test/v1?api_key=current-query'
+        (await db.get(Model, runtime.model_id)).params = {
+            'temperature': 0.3, 'default_headers': {'Authorization': 'Bearer new-model-private'},
+            'metadata': {'provenance': [{'api_key': 'nested-rotated-key', 'flag': 'same'}]},
+        }
+    calls = []
+
+    def reply(request):
+        calls.append(request)
+        chunk = {'choices': [{'index': 0, 'delta': {'content': 'Rotated output'}, 'finish_reason': None}]}
+        return httpx.Response(200, text=f'data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n',
+                              headers={'Content-Type': 'text/event-stream'})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as transport:
+        worker = TaskWorker(runtime.sessions, client=transport)
+        try:
+            await worker.tick()
+            await asyncio.gather(*worker.jobs.values())
+        finally:
+            worker.text_pool.shutdown(wait=True)
+    request, = calls
+    assert base64.b64decode(request.headers['Authorization'].removeprefix('Basic ')) == b'user:current-secret'
+    assert request.url.params['api_key'] == 'current-query'
+    assert json.loads(request.content)['temperature'] == 0.3
+    state = (await runtime.client.get(runtime.url + '/runtime')).json()['data']
+    assert state['current_outputs']['m'][0]['text'] == 'Rotated output'
+    from app.models.generation_canvas import CanvasRunNode
+    from app.models.task import Task
+    node = state['runs'][0]['nodes'][0]
+    async with runtime.sessions() as db:
+        task = await db.get(Task, node['task_id'])
+        stored = await db.get(CanvasRunNode, node['id'])
+        snapshots = repr((task.input_snapshot, stored.execution_snapshot))
+    for secret in ('private-secret', 'after-preview', 'after-acceptance', 'new-model-private',
+                   'preview-secret', 'preview-query', 'current-secret', 'current-query',
+                   'nested-preview-key', 'nested-rotated-key'):
+        assert secret not in snapshots
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(('change', 'reason'), [
+    ('address', 'task_provider_endpoint_changed'),
+    ('model', 'task_model_name_changed'),
+    ('ownership', 'task_model_binding_changed'),
+])
+async def test_queued_text_card_refuses_changed_execution_target(runtime, change, reason):
+    accepted, _ = await accept(runtime)
+    async with runtime.sessions.begin() as db:
+        provider = await db.get(Provider, runtime.provider_id)
+        model = await db.get(Model, runtime.model_id)
+        if change == 'address':
+            provider.base_url = 'https://changed.test'
+        elif change == 'model':
+            model.name = 'changed-model'
+        else:
+            db.add(Provider(id='different-provider', provider_key='openai', name='Other',
+                            api_key='other-key', base_url=provider.base_url))
+            await db.flush()
+            model.provider_id = 'different-provider'
+    calls = []
+
+    def unexpected(request):
+        calls.append(request)
+        return httpx.Response(500)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(unexpected)) as transport:
+        worker = TaskWorker(runtime.sessions, client=transport)
+        try:
+            await worker.tick()
+            await asyncio.gather(*worker.jobs.values())
+        finally:
+            worker.text_pool.shutdown(wait=True)
+    state = (await runtime.client.get(runtime.url + '/runtime')).json()['data']
+    node = state['runs'][0]['nodes'][0]
+    assert node['task_id'] == accepted['task_ids'][0]
+    assert node['status'] == 'failed' and node['error_message'] == reason, node
+    assert not calls
+
+
+@pytest.mark.asyncio
+async def test_legacy_canvas_result_stays_current_after_credential_rotation(runtime):
+    from app.models.generation_canvas import CanvasRunNode, GenerationCanvas
+    from app.models.task import Task
+    from app.services.generation_canvas.current_state import CanvasCurrentState
+    from app.services.generation_canvas.execution_basis import digest
+    from app.services.task_service import TaskService
+
+    accepted, _ = await accept(runtime)
+    async with runtime.sessions.begin() as db:
+        task = await db.get(Task, accepted['task_ids'][0])
+        node = await db.get(CanvasRunNode, task.target_id)
+        canvas = await db.get(GenerationCanvas, runtime.canvas_id)
+        basis = await CanvasCurrentState(db, runtime.project_id).current_basis(canvas, 'm', {})
+        old = dict(node.execution_snapshot['execution_config'])
+        old.pop('runtime_model_id')
+        old.update(api_key='private-secret', model_params={
+            'temperature': 0.3, 'default_headers': {'Authorization': 'Bearer model-private-secret'},
+        })
+        node.execution_snapshot = {**node.execution_snapshot, 'execution_config': old}
+        node.basis_hash = digest({'basis': basis._actual, 'execution': old})
+        task.input_snapshot = {**task.input_snapshot, 'execution_config': old}
+        service = TaskService(db)
+        await service.claim(task.id, worker_id='historical')
+        await service.finish(task.id, result={'text': 'Historical text'})
+    async with runtime.sessions.begin() as db:
+        (await db.get(Provider, runtime.provider_id)).api_key = 'rotated'
+    state = (await runtime.client.get(runtime.url + '/runtime')).json()['data']
+    historical, = state['current_outputs']['m']
+    assert historical['basis_current'] and historical['text'] == 'Historical text'
+    assert 'private-secret' not in str(state)

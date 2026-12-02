@@ -17,6 +17,7 @@ from app.schemas.generation_canvas import (
 from app.services.generation_canvas.capabilities import canvas_text_response_mode, canvas_video_mode, canvas_video_parameters, canvas_video_ratios
 from app.services.generation_canvas.compiler import compile_card, prompt_references
 from app.services.generation_canvas.output_resolution import CanvasOutputContext
+from app.services.llm.task_execution import runtime_generation_config
 
 
 def digest(value) -> str:
@@ -64,6 +65,24 @@ class CanvasBasis:
     def capability(self) -> CanvasModelCapability | None:
         """供检查和预览复用已解析的公开能力。"""
         return self._model_context.capability
+
+    def matches_snapshot(self, stored_hash: str, snapshot: dict | None) -> bool:
+        """Compare legacy outputs using admitted route facts without fetching old credentials."""
+        if self.basis_hash == stored_hash:
+            return True
+        original = (snapshot or {}).get('execution_config')
+        current = self._model_context.execution_config
+        if (not isinstance(original, dict) or not current or not self.card.model_id
+                or original.get('runtime_model_id')):
+            return False
+        try:
+            prior = runtime_generation_config(FrozenGenerationConfig.model_validate(original), self.card.model_id)
+        except ValueError:
+            return False
+        normalized = prior.model_dump(mode='json')
+        if self.card.type == 'model.text' and 'capability_profile' not in original:
+            current = {key: value for key, value in current.items() if key != 'capability_profile'}
+        return normalized == current and digest({'basis': self._actual, 'execution': original}) == stored_hash
 
     def submission_inputs_hash(self) -> str:
         """Bind the input and private route independently of the effective capability hashes."""
