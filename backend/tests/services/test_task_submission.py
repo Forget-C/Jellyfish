@@ -60,7 +60,7 @@ async def test_media_submission_records_project_for_history_filter():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("provider_name,mode", [("OpenAI", "direct"), ("Vidu", "remote")])
 async def test_image_submission_accepts_direct_and_remote_providers(provider_name, mode, monkeypatch):
-    """提交固定有效配置，凭据仅留在私有快照，公开查询不泄漏。"""
+    """提交固定模型和路由，凭据运行时获取，公开查询不泄漏执行快照。"""
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
@@ -101,8 +101,9 @@ async def test_image_submission_accepts_direct_and_remote_providers(provider_nam
             assert task.provider_id == "provider"
             assert task.input_snapshot["execution_config"] == {
                 "model_name": model_name, "model_params": {}, "provider_id": "provider",
-                "provider_key": provider_name.lower(), "api_key": "test-secret", "base_url": "https://images.invalid",
+                "provider_key": provider_name.lower(), "runtime_model_id": "model", "base_url": "https://images.invalid",
             }
+            assert "test-secret" not in str(task.input_snapshot)
             from app.services.task_queries import TaskQueries
             queries = TaskQueries(db)
             public = [(await queries.list()).model_dump_json(), (await queries.status(task.id)).model_dump_json(),
