@@ -14,7 +14,7 @@ from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
-from app.core.contracts.task import TASK_TEXT_DELTA_EVENT, TERMINAL_TASK_STATUSES, TaskExecutionMode, TaskStatus
+from app.core.contracts.task import TASK_MEDIA_OUTPUT_EVENT, TASK_TEXT_DELTA_EVENT, TASK_TRACKING_INTERRUPTED, TERMINAL_TASK_STATUSES, TaskExecutionMode, TaskStatus
 from app.core.contracts.provider_media import RemoteCancellation
 from app.core.contracts.text_generation import TEXT_CHAT_PUBLIC_FIELD
 from app.models.generation_canvas import GenerationCanvas
@@ -95,6 +95,42 @@ class TaskService:
                          for role, ordinal, file_id in inputs])
         await self.db.flush()
         return row
+
+    async def retry(self, task_id: str, *, request_id: str, reject_active: bool) -> tuple[Task, bool]:
+        """复制原任务输入，按原任务和动作标识重放受理；调用方负责核对业务准入与占用锁。"""
+        source = await self._lock(task_id)
+        if source is None:
+            raise HTTPException(404, detail="Task not found")
+        existing = await self.db.scalar(select(Task).where(
+            Task.retry_of_task_id == source.id,
+            Task.input_snapshot["retry_request_id"].as_string() == request_id,
+        ))
+        if existing is not None:
+            return existing, True
+        if source.status not in TERMINAL_TASK_STATUSES:
+            raise HTTPException(409, detail="task_retry_requires_terminal")
+        if reject_active:
+            active = await self.db.scalar(select(Task.id).where(
+                Task.kind == source.kind, Task.target_type == source.target_type, Task.target_id == source.target_id,
+                Task.status.in_((TaskStatus.queued, TaskStatus.running)),
+            ).limit(1))
+            if active is not None:
+                raise HTTPException(409, detail="task_target_busy")
+        snapshot = {key: value for key, value in source.input_snapshot.items() if key != "agent_request_id"}
+        snapshot["retry_request_id"] = request_id
+        input_files = (await self.db.execute(select(TaskInput.role_path, TaskInput.ordinal, TaskInput.file_id)
+                       .where(TaskInput.task_id == source.id))).all()
+        try:
+            child = await self.submit(
+                kind=source.kind, snapshot=snapshot, title=source.title, target_type=source.target_type,
+                target_id=source.target_id, project_id=source.project_id, provider_id=source.provider_id,
+                expected_target_version=source.expected_target_version, execution_mode=TaskExecutionMode(source.execution_mode),
+                retry_of_task_id=source.id, inputs=[tuple(row) for row in input_files],
+                public_text_field=source.public_text_field,
+            )
+        except ValueError as error:
+            raise HTTPException(409, detail="task_retry_input_unavailable") from error
+        return child, False
 
     async def claim(self, task_id: str, *, worker_id: str, timeout_seconds: int = 1800) -> bool:
         """原子领取一次；重复领取、过期和取消任务不获得执行权。"""
@@ -398,6 +434,11 @@ class TaskService:
             return output
         output = TaskOutput(task_id=task_id, ordinal=ordinal, file_id=file_id)
         self.db.add(output)
+        if row.kind in MEDIA_KINDS:
+            from app.services.task_events import append_task_event
+            append_task_event(self.db, row, TASK_MEDIA_OUTPUT_EVENT, {
+                "ordinal": ordinal, "file_id": file_id, "media_type": file.type,
+            })
         await self.db.flush()
         return output
 
@@ -415,7 +456,8 @@ class TaskService:
             return row
         if cancelled or row.cancel_requested_at is not None:
             status = TaskStatus.cancelled
-            error_code, error = "task_cancelled", row.cancel_reason or "任务已取消"
+            if error_code != TASK_TRACKING_INTERRUPTED:
+                error_code, error = "task_cancelled", row.cancel_reason or "任务已取消"
         elif error_code or error:
             status = TaskStatus.failed
             error_code = error_code or "execution_failed"

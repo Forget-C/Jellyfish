@@ -11,6 +11,7 @@ import type { ChapterCreate } from '../models/ChapterCreate';
 import type { ChapterRepairRequest } from '../models/ChapterRepairRequest';
 import type { ChapterSimplificationRequest } from '../models/ChapterSimplificationRequest';
 import type { ChapterUpdate } from '../models/ChapterUpdate';
+import type { TaskRetryRequest } from '../models/TaskRetryRequest';
 import type { CancelablePromise } from '../core/CancelablePromise';
 import { OpenAPI } from '../core/OpenAPI';
 import { request as __request } from '../core/request';
@@ -33,6 +34,35 @@ export class StudioChaptersService {
             url: '/api/v1/studio/chapters/{chapter_id}/simplification/tasks',
             path: {
                 'chapter_id': chapterId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Retry Chapter Simplification Task
+     * 沿用原先受理的章节精简输入创建新任务。
+     * @returns ApiResponse_TaskCreatedRead_ Successful Response
+     * @throws ApiError
+     */
+    public static retryChapterSimplificationTask({
+        chapterId,
+        taskId,
+        requestBody,
+    }: {
+        chapterId: string,
+        taskId: string,
+        requestBody: TaskRetryRequest,
+    }): CancelablePromise<ApiResponse_TaskCreatedRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/simplification/tasks/{task_id}/retry',
+            path: {
+                'chapter_id': chapterId,
+                'task_id': taskId,
             },
             body: requestBody,
             mediaType: 'application/json',

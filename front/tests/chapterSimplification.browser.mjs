@@ -22,6 +22,7 @@ try {
     condensed_text: '', sequence_count: 0, status: 'draft',
   }
   const submissions = []
+  const retryRequests = []
   let usedOldRoute = false
   const cursors = []
   let statusPolls = 0
@@ -38,6 +39,11 @@ try {
     if (path === createPath && req.method() === 'POST') {
       submissions.push(req.postDataJSON())
       return respond({ task_id: 'simplify1', status: 'queued' })
+    }
+    if (path === `${createPath}/simplify1/retry` && req.method() === 'POST') {
+      retryRequests.push(req.postDataJSON())
+      if (retryRequests.length === 1) return route.abort()
+      return respond({ task_id: 'simplify2', status: 'queued', reused: true })
     }
     if (path.endsWith('/film/tasks/simplify1/events')) {
       const cursor = url.searchParams.get('cursor')
@@ -61,6 +67,18 @@ try {
         result: { simplified_script_text: '雨停了。', simplification_summary: '保留天气转折。' },
       })
     }
+    if (path.endsWith('/film/tasks/simplify2/events')) {
+      const task_id = 'simplify2', type = 'task.status'
+      const event = {
+        cursor: 1, task_id, type,
+        payload: { task_id, status: 'succeeded', progress: 100, retry_of_task_id: 'simplify1' },
+      }
+      return route.fulfill({ contentType: 'text/event-stream', body: `id: 1\nevent: ${type}\ndata: ${JSON.stringify(event)}\n\n` })
+    }
+    if (path.endsWith('/film/tasks/simplify2/result')) return respond({
+      task_id: 'simplify2', status: 'succeeded', retry_of_task_id: 'simplify1',
+      result: { simplified_script_text: '整夜雨停了。', simplification_summary: '原输入的另一次结果。' },
+    })
     if (path.endsWith('/projects/p1')) return respond({ id: 'p1', name: '精简验收', stats: {} })
     if (path.endsWith('/studio/chapters/ch1')) return respond(chapter)
     if (path.endsWith('/studio/chapters')) {
@@ -83,6 +101,21 @@ try {
   assert.equal(submissions.length, 1)
   assert.equal(request.script_text, chapter.raw_text)
   assert.ok(request.request_id)
+
+  const resultDialog = page.getByRole('dialog', { name: '精简结果', exact: true })
+  await page.keyboard.press('Escape')
+  await resultDialog.waitFor({ state: 'hidden' })
+  await editor.getByRole('textbox', { name: '章节原文', exact: true }).fill('此后作者改了原文。')
+  await editor.getByRole('button', { name: '精简结果', exact: true }).click()
+  const retry = resultDialog.getByRole('button', { name: '按原输入重试', exact: true })
+  await retry.click()
+  await retry.click()
+  await page.waitForFunction(() => document.querySelector('textarea[aria-label="精简内容"]')?.value === '整夜雨停了。')
+  assert.equal(await text.inputValue(), '整夜雨停了。')
+  assert.equal(submissions.length, 1)
+  assert.equal(retryRequests.length, 2)
+  assert.match(retryRequests[0].request_id, /^[a-z0-9-]+$/)
+  assert.deepEqual(retryRequests, [{ request_id: retryRequests[0].request_id }, { request_id: retryRequests[0].request_id }])
 } finally {
   await cleanup()
 }

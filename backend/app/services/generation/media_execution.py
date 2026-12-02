@@ -30,8 +30,15 @@ from app.models.task import Task, TaskInput, TaskOutput
 from app.models.studio_prompts_files_timeline import FileItem
 from app.services.generation.task_snapshot import restore_snapshot
 from app.services.generation.publishers import AssetImagePublisher
-from app.services.llm.task_execution import ModelExecutionBasis, resolve_task_model_execution
+from app.services.llm.task_execution import frozen_model_basis, resolve_task_model_execution
 from app.services.studio.files import build_file_service
+
+
+class MediaTrackingInterrupted(ProviderDataError):
+    """The submitted task remains a remote fact, but local tracking cannot continue."""
+
+    def __init__(self, reason: str):
+        super().__init__(f"{reason}，本地跟踪中断，远端任务可能仍在执行")
 
 
 async def restore_media_config(
@@ -48,10 +55,7 @@ async def restore_media_config(
     provider = cast(ProviderKey, frozen.provider_key)
     if frozen.api_key is not None:
         return ProviderConfig(provider=provider, api_key=frozen.api_key, base_url=frozen.base_url)
-    basis = ModelExecutionBasis.model_validate({
-        "model_id": frozen.runtime_model_id,
-        **frozen.model_dump(exclude={"api_key", "runtime_model_id", "text_response_mode"}),
-    })
+    basis = frozen_model_basis(frozen)
     category = ModelCategoryKey.image if task.kind == "image_generation" else ModelCategoryKey.video
     async with sessions() as db:
         try:
@@ -67,7 +71,7 @@ async def restore_media_config(
             }
             reason = reasons.get(str(error), "任务执行配置不可用")
             if tracking:
-                reason = f"{reason}，本地跟踪中断，远端任务可能仍在执行"
+                raise MediaTrackingInterrupted(reason) from error
             raise ProviderDataError(reason) from error
     return ProviderConfig(provider=provider, api_key=config.api_key, base_url=config.base_url)
 
