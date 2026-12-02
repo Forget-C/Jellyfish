@@ -143,7 +143,7 @@ try {
   await page.locator('.ant-select-dropdown:visible').getByText('全部类型', { exact: true }).click()
   await page.getByRole('region', { name: '工作台管理', exact: true }).getByTitle('全部类型', { exact: true }).waitFor()
   await page.setViewportSize({ width: 1440, height: 960 })
-  const extraction = await request(objectsUrl + '/extractions', 'POST', { request_id: 'upload-scene-extract' })
+  const extraction = await request(objectsUrl + '/extractions/tasks', 'POST', { request_id: 'upload-scene-extract' })
   let candidate
   for (let attempt = 0; attempt < 60; attempt++) {
     candidate = await request(objectsUrl + '/extractions/' + extraction.task_id + '/candidate')

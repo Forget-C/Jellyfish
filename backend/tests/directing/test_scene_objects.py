@@ -57,15 +57,17 @@ async def test_object_extraction_uses_confirmed_source_and_preserves_candidates_
         assert scene.status_code == 200, scene.text
         endpoint = base + '/sequences/' + scene.json()['data']['id'] + '/objects'
         request = {'request_id': 'extract-once', 'model_id': 'object-model'}
-        admitted = await client.post(endpoint + '/extractions', json=request)
-        assert admitted.status_code == 200, admitted.text
+        admitted = await client.post(endpoint + '/extractions/tasks', json=request)
+        assert admitted.status_code == 201, admitted.text
         queued_path = endpoint + '/extractions/' + admitted.json()['data']['task_id'] + '/candidate'
         queued_details = await client.get(queued_path)
         assert queued_details.status_code == 200, queued_details.text
         assert queued_details.json()['data']['task']['status'] == 'queued'
         assert not queued_details.json()['data']['candidate_available']
-        assert (await client.post(endpoint + '/extractions', json=request)).json() == admitted.json()
-        assert (await client.post(endpoint + '/extractions', json={**request, 'request_id': 'other'})).status_code == 409
+        replay = await client.post(endpoint + '/extractions/tasks', json=request)
+        assert replay.status_code == 201, replay.text
+        assert replay.json()['data'] == {**admitted.json()['data'], 'reused': True}
+        assert (await client.post(endpoint + '/extractions/tasks', json={**request, 'request_id': 'other'})).status_code == 409
         worker = TaskWorker(sessions)
         try:
             async def work():
@@ -116,8 +118,8 @@ async def test_object_extraction_uses_confirmed_source_and_preserves_candidates_
             assert selected['objects'][1]['reference_state'] == 'unassociated'
 
 
-            retry = await client.post(endpoint + '/extractions', json={**request, 'request_id': 'retry'})
-            assert retry.status_code == 200, retry.text
+            retry = await client.post(endpoint + '/extractions/tasks', json={**request, 'request_id': 'retry'})
+            assert retry.status_code == 201, retry.text
             failed = await run()
             assert failed['task']['status'] == 'failed'
             failed_details = await client.get(endpoint + '/extractions/' + failed['task']['task_id'] + '/candidate')
@@ -127,8 +129,8 @@ async def test_object_extraction_uses_confirmed_source_and_preserves_candidates_
             assert failed['objects'] == selected['objects']
             assert len(calls) == 4
 
-            successful_retry = await client.post(endpoint + '/extractions', json={**request, 'request_id': 'valid-retry'})
-            assert successful_retry.status_code == 200, successful_retry.text
+            successful_retry = await client.post(endpoint + '/extractions/tasks', json={**request, 'request_id': 'valid-retry'})
+            assert successful_retry.status_code == 201, successful_retry.text
             refreshed = await run()
             assert refreshed['task']['status'] == 'succeeded'
             assert refreshed['objects'] == selected['objects']
@@ -144,8 +146,8 @@ async def test_object_extraction_uses_confirmed_source_and_preserves_candidates_
             assert preview['modified'][0]['name'] == '前门来客'
             assert preview['retained_choices'][0]['asset_id'] == 'front-asset'
 
-            concurrent = await client.post(endpoint + '/extractions', json={**request, 'request_id': 'concurrent'})
-            assert concurrent.status_code == 200, concurrent.text
+            concurrent = await client.post(endpoint + '/extractions/tasks', json={**request, 'request_id': 'concurrent'})
+            assert concurrent.status_code == 201, concurrent.text
             edited = await client.put(object_url, json={**choice, 'expected_revision': refreshed['revision'], 'asset_id': None})
             assert edited.status_code == 200, edited.text
             preserved = await run()
@@ -252,7 +254,7 @@ async def test_first_object_result_survives_source_and_membership_changes(tmp_pa
             db.add(Model(id='object-model', name='fixture-text', category='text', provider_id='object-provider', params={}))
 
         def data(response):
-            assert response.status_code == 200, response.text
+            assert response.is_success, response.text
             return response.json()['data']
 
         base = '/api/v1/studio/projects/p1/directing/chapters/ch1'
@@ -265,7 +267,7 @@ async def test_first_object_result_survives_source_and_membership_changes(tmp_pa
         worker = TaskWorker(sessions)
         try:
             async def submit(request_id):
-                result = data(await client.post(objects + '/extractions', json={'request_id': request_id, 'model_id': 'object-model'}))
+                result = data(await client.post(objects + '/extractions/tasks', json={'request_id': request_id, 'model_id': 'object-model'}))
                 return f"{objects}/extractions/{result['task_id']}"
 
             async def work():
