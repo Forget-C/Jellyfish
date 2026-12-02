@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.api.v1.routes.film.task_status import router as task_router
 from app.api.v1.routes.studio.chapters import router as chapter_router
 from app.core.db import Base
+from app.core.integrations.media_provider import ProviderDataError
 from app.dependencies import get_db
 from app.models.llm import Model, ModelSettings, Provider
 from app.models.studio import Chapter, Project
@@ -105,6 +106,32 @@ async def test_chapter_simplification_runs_without_old_route_or_dispatch(tmp_pat
             assert "test-secret" not in response.text and body["script_text"] not in response.text
             next_request = await client.post(path, json={**body, "request_id": "new-input", "script_text": "改文"})
             assert next_request.status_code == 201 and next_request.json()["data"]["task_id"] != task_id
+
+            cancel_path = "/api/v1/film/tasks/" + next_request.json()["data"]["task_id"]
+            cancelled = await client.post(cancel_path + "/cancel", json={})
+            assert cancelled.json()["data"]["status"] == "cancelled"
+            replay_cancelled = await client.get(cancel_path + "/events", params={"cursor": 1})
+            assert replay_cancelled.text.count("data: ") == 1
+            assert '"status":"cancelled"' in replay_cancelled.text
+
+            def model_failure(**_):
+                raise ProviderDataError("model_configuration_changed")
+
+            monkeypatch.setattr("app.task_worker.build_langchain_chat", model_failure)
+            failure = await client.post(path, json={**body, "request_id": "failure"})
+            assert failure.status_code == 201, failure.text
+            failure_path = "/api/v1/film/tasks/" + failure.json()["data"]["task_id"]
+            async with httpx.AsyncClient() as model_client:
+                worker = TaskWorker(sessions, client=model_client)
+                try:
+                    await worker.tick()
+                    await asyncio.gather(*list(worker.jobs.values()))
+                finally:
+                    worker.text_pool.shutdown(wait=True)
+            events = await client.get(failure_path + "/events", params={"cursor": 2})
+            assert events.text.count("data: ") == 1 and '"status":"failed"' in events.text
+            failed = (await client.get(failure_path + "/result")).json()["data"]
+            assert failed["status"] == "failed" and failed["error_code"]
     finally:
         await engine.dispose()
 

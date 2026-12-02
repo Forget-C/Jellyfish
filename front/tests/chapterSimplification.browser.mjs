@@ -23,10 +23,13 @@ try {
   }
   const submissions = []
   let usedOldRoute = false
+  const cursors = []
+  let statusPolls = 0
   const createPath = '/api/v1/studio/chapters/ch1/simplification/tasks'
   await page.route('**/api/**', async route => {
     const req = route.request()
-    const path = new URL(req.url()).pathname
+    const url = new URL(req.url())
+    const path = url.pathname
     const respond = data => route.fulfill({ json: { success: true, data } })
     if (path.endsWith('/script-processing/simplify-script-async')) {
       usedOldRoute = true
@@ -36,9 +39,22 @@ try {
       submissions.push(req.postDataJSON())
       return respond({ task_id: 'simplify1', status: 'queued' })
     }
-    if (path.endsWith('/film/tasks/simplify1/status')) {
-      return respond({ task_id: 'simplify1', status: 'succeeded', progress: 100 })
+    if (path.endsWith('/film/tasks/simplify1/events')) {
+      const cursor = url.searchParams.get('cursor')
+      cursors.push(cursor)
+      const frame = (seq, status, progress) => {
+        const type = 'task.status'
+        const task_id = 'simplify1'
+        return `id: ${seq}\nevent: ${type}\ndata: ${JSON.stringify({
+          cursor: seq, task_id, type, payload: { task_id, status, progress },
+        })}\n\n`
+      }
+      return route.fulfill({
+        contentType: 'text/event-stream',
+        body: cursor === null ? frame(1, 'queued', 0) + frame(2, 'running', 30) : frame(3, 'succeeded', 100),
+      })
     }
+    if (path.endsWith('/film/tasks/simplify1/status')) statusPolls++
     if (path.endsWith('/film/tasks/simplify1/result')) {
       return respond({
         task_id: 'simplify1', status: 'succeeded',
@@ -61,6 +77,8 @@ try {
     .getByRole('textbox', { name: '精简内容', exact: true })
   assert.equal(await text.inputValue(), '雨停了。')
   assert.equal(usedOldRoute, false)
+  assert.deepEqual(cursors, [null, '2'])
+  assert.equal(statusPolls, 0)
   const [request] = submissions
   assert.equal(submissions.length, 1)
   assert.equal(request.script_text, chapter.raw_text)
