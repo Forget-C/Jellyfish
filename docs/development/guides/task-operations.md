@@ -29,3 +29,25 @@
 5. **文件删除冲突**。先解除实际使用关系或等待活动任务结束。文件字节由后台清理，任务历史仍可查阅。
 
 排队任务请求取消后立即终结。运行任务先登记意图，由统一终结规则处理。已发送的请求和供应商计费按供应商实际情况判断。
+
+## 核对首批旧执行分派的退役条件
+
+在准备升级的每个部署中，先核对所有任务写入进程已切换到新创建入口。然后在该部署的 MySQL 库用只读账号执行下列查询。查询结果仅包含任务类型、状态及计数。
+
+```sql
+SELECT kind, status, COUNT(*) AS legacy_active_count
+FROM tasks
+WHERE kind IN (
+    'script_consistency', 'script_optimize', 'script_simplify',
+    'script_character_portrait', 'script_scene_info', 'script_prop_info', 'script_costume_info'
+)
+  AND status IN ('queued', 'running')
+  AND (
+    JSON_EXTRACT(input_snapshot, '$.agent_output_version') IS NULL
+    OR JSON_TYPE(JSON_EXTRACT(input_snapshot, '$.agent_output_version')) = 'NULL'
+  )
+GROUP BY kind, status
+ORDER BY kind, status;
+```
+
+查询返回空集表示这个库当时没有这七类旧格式活动任务。有记录时，保留兼容 Worker，待相关任务结束或迁移后复查。移除前还须核对恢复和从历史记录发起重试的路径不会再进入旧分派。章节精简的历史重试遇到缺少原执行依据的快照会返回配置依据缺失，用户可以从当前输入重新提交。终态历史数据继续保留。[首批退役决定](../adr/0027-one-shot-agent-task-protocol.md#首批存量分派退役条件)
