@@ -887,9 +887,12 @@ async def test_text_card_precheck_survives_key_rotation_and_worker_uses_current_
             'https://user:preview-secret@frozen.test/v1?api_key=preview-query'
         )
         model = await db.get(Model, runtime.model_id)
-        model.params = {**model.params, 'metadata': {'provenance': [{'api_key': 'nested-preview-key', 'flag': 'same'}]}}
+        model.params = {**model.params, 'metadata': {
+            'provenance': [{'api_key': 'nested-preview-key', 'x-api-key': 'hidden-in-preview', 'flag': 'same'}],
+        }}
     preview = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'm'})).json()['data']
     assert preview['can_run']
+    assert 'hidden-in-preview' not in str(preview)
     async with runtime.sessions.begin() as db:
         (await db.get(Provider, runtime.provider_id)).api_key = 'after-preview'
     response = await runtime.client.post(runtime.url + '/runs', json={

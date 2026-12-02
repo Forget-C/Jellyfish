@@ -17,21 +17,12 @@ from app.schemas.generation_canvas import (
 from app.services.generation_canvas.capabilities import canvas_text_response_mode, canvas_video_mode, canvas_video_parameters, canvas_video_ratios
 from app.services.generation_canvas.compiler import compile_card, prompt_references
 from app.services.generation_canvas.output_resolution import CanvasOutputContext
-from app.services.llm.task_execution import runtime_generation_config
+from app.services.llm.task_execution import runtime_generation_config, without_model_credentials
 
 
 def digest(value) -> str:
     """规范化 JSON 摘要用于依据比较及原请求核实。"""
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()).hexdigest()
-
-
-def _public_parameters(value):
-    if isinstance(value, dict):
-        sensitive = {'api_key', 'api_secret', 'openai_api_key', 'authorization', 'password', 'access_token'}
-        return {key: _public_parameters(item) for key, item in value.items() if key.lower() not in sensitive}
-    if isinstance(value, list):
-        return [_public_parameters(item) for item in value]
-    return value
 
 
 @dataclass
@@ -227,7 +218,7 @@ def build_basis(document: CanvasDocument, card_id: str, outputs: dict[str, list[
     compiled.can_run = compiled.can_run and not issues
     model = model_context.model
     public = {'card': card.model_dump(exclude={'show_result_cards', 'detached_results'}), 'input': compiled.model_dump(exclude={'revision', 'diagnostics', 'can_run'}),
-              'model': {'id': model['id'], 'name': model['name'], 'params': _public_parameters(model['params']) if card.type == 'model.text' else parameters} if model else {}}
+              'model': {'id': model['id'], 'name': model['name'], 'params': without_model_credentials(model['params'] or {}) if card.type == 'model.text' else parameters} if model else {}}
     # 展示代号、片段 ID、传输 payload 不改变实际请求或既有成果的依据哈希。
     actual = {'card_id': card.id, 'type': card.type, 'model_id': card.model_id,
               'config': parameters, 'text': compiled.text,

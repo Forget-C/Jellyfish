@@ -65,7 +65,7 @@ from app.services.generation_canvas.assistant_generation import publish_generati
 from app.services.generation_canvas.assistant_review import advance_assistant_reviews
 from app.services.generation_canvas.model_options import get_canvas_model_option, list_canvas_model_options
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
-from app.services.llm.task_execution import ModelExecutionBasis, resolve_task_model_execution
+from app.services.llm.task_execution import ModelExecutionBasis, frozen_model_basis, resolve_task_model_execution
 from app.services.one_shot_agents import ONE_SHOT_AGENTS
 from app.services.script_processing_worker import generate_script_result
 from app.services.studio.experiment_messages import ExperimentMessageDraft, append_experiment_messages
@@ -1160,7 +1160,6 @@ class TaskWorker:
         """Use admitted model parameters and resolve the credentials immediately before invocation."""
         from app.core.contracts.generation import FrozenGenerationConfig
         from app.services.generation_canvas.check_models import check_model_parameters
-        from app.services.llm.task_execution import frozen_model_basis, resolve_task_model_execution
         frozen = FrozenGenerationConfig.model_validate(task.input_snapshot.get('execution_config'))
         api_key, base_url = frozen.api_key, frozen.base_url
         if frozen.runtime_model_id is not None:
