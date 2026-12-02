@@ -5,6 +5,7 @@
 import type { GenerationDeliveryResult } from './GenerationDeliveryResult';
 import type { TaskOutputRead } from './TaskOutputRead';
 import type { TaskPartialResultRead } from './TaskPartialResultRead';
+import type { TaskResultPresentation } from './TaskResultPresentation';
 import type { TaskStatus } from './TaskStatus';
 /**
  * 业务面板按需查询结果，媒体结果由输出关系生成，不复制到任务 JSON。
@@ -27,6 +28,7 @@ export type TaskResultRead = {
     operation_key?: (string | null);
     output_version?: (number | null);
     metadata?: (Record<string, any> | null);
+    presentation?: (TaskResultPresentation | null);
     outputs?: Array<TaskOutputRead>;
     generation_delivery?: (GenerationDeliveryResult | null);
     error?: string;

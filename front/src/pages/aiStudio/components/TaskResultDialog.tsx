@@ -1,0 +1,108 @@
+import { Alert, Descriptions, Empty, Modal, Spin, Typography } from 'antd'
+import { useEffect, useState } from 'react'
+import { FilmService, type TaskDisplayField, type TaskDisplaySection, type TaskResultRead } from '../../../services/generated'
+import { uiText, useUiText } from '../../../uiText'
+import { MediaPreview } from '../generationCanvas/MediaContentEditor'
+
+function scalarText(value: unknown, labels?: Record<string, string>): string | undefined {
+  if (typeof value === 'string' && value.trim()) return labels && Object.hasOwn(labels, value) ? labels[value] : value
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+  return undefined
+}
+
+function fieldText(value: unknown, field: TaskDisplayField): string | undefined {
+  if (Array.isArray(value)) {
+    return value.map((item) => scalarText(item, field.value_labels)).filter(Boolean).join('、') || undefined
+  }
+  return scalarText(value, field.value_labels)
+}
+
+function fieldValue(value: unknown, path: string): unknown {
+  return path.split('.').reduce<unknown>((record, field) => {
+    if (!record || typeof record !== 'object' || !Object.hasOwn(record, field)) return undefined
+    return (record as Record<string, unknown>)[field]
+  }, value)
+}
+
+function renderResultSection(section: TaskDisplaySection, result: TaskResultRead) {
+  const value = result.status === 'succeeded' ? fieldValue(result.result, section.field) : undefined
+  const title = uiText(section.label)
+  const description = section.description ? <Typography.Text type="secondary">{uiText(section.description)}</Typography.Text> : null
+  if (section.kind === 'media') {
+    if (!result.outputs?.length) return null
+    return <section key={section.field} className="mb-4" aria-label={title}>
+      <Typography.Title level={5}>{title}</Typography.Title>
+      {description}
+      <ol className="space-y-2 pl-5">
+        {[...result.outputs].sort((left, right) => left.ordinal - right.ordinal).map((output) => <li key={output.ordinal}>
+          {output.deleted ? uiText("文件已删除") : <MediaPreview fileId={output.file_id} type={output.media_type} />}
+        </li>)}
+      </ol>
+    </section>
+  }
+  if (section.kind === 'text') {
+    const text = fieldText(value, section)
+    if (!text) return null
+    return <section key={section.field} aria-label={title}>
+      <Typography.Title level={5}>{title}</Typography.Title>
+      {description}
+      <Typography.Paragraph className="whitespace-pre-wrap">{text}</Typography.Paragraph>
+    </section>
+  }
+  if (!Array.isArray(value) || !value.length) return null
+  const rows = value.flatMap((entry, index) => {
+    if (!section.fields?.length) {
+      const text = fieldText(entry, section)
+      return text ? [<li key={index}>{text}</li>] : []
+    }
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return []
+    const items = section.fields.flatMap((field) => {
+      const text = fieldText(fieldValue(entry, field.field), field)
+      return text ? [{
+        key: field.field,
+        label: <span title={field.description ? uiText(field.description) : undefined}>{uiText(field.label)}</span>,
+        children: <span className="whitespace-pre-wrap">{text}</span>,
+      }] : []
+    })
+    return items.length ? [<li key={index}><Descriptions size="small" column={1} items={items} /></li>] : []
+  })
+  if (!rows.length) return null
+  return <section key={section.field} className="mb-4" aria-label={title}>
+    <Typography.Title level={5}>{title}</Typography.Title>
+    {description}
+    <ol className="space-y-2 pl-5">{rows}</ol>
+  </section>
+}
+
+/** 查看任务的历史结果，按受理时冻结的声明读取用户可见字段。 */
+export function TaskResultDialog({ taskId, onClose }: { taskId: string; onClose: () => void }) {
+  const uiText = useUiText()
+  const [result, setResult] = useState<TaskResultRead>()
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    const request = FilmService.getTaskResultApiV1FilmTasksTaskIdResultGet({ taskId })
+    let active = true
+    void request.then((response) => {
+      if (!active) return
+      if (response.data) setResult(response.data)
+      else setFailed(true)
+    }).catch(() => {
+      if (active) setFailed(true)
+    })
+    return () => { active = false; request.cancel() }
+  }, [taskId])
+  const sections = result?.presentation?.sections.map((section) => renderResultSection(section, result)).filter(Boolean) ?? []
+  return <Modal title={uiText("任务结果")} open onCancel={onClose} footer={null} centered width={660} zIndex={1400}>
+    {failed ? <Alert type="error" showIcon message={uiText("任务结果加载失败")} /> : null}
+    {!failed && !result ? <Spin /> : null}
+    {result ? <div className="max-h-[65vh] overflow-y-auto">
+      {result.error ? <Alert className="mb-4" type="error" showIcon message={result.error} /> : null}
+      {result.partial_result ? <section>
+        <Typography.Title level={5}>{uiText("未完成正文")}</Typography.Title>
+        <Typography.Paragraph className="whitespace-pre-wrap">{result.partial_result.text}</Typography.Paragraph>
+      </section> : null}
+      {sections}
+      {!sections.length && !result.partial_result ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={uiText("暂无可读结果")} /> : null}
+    </div> : null}
+  </Modal>
+}

@@ -13,6 +13,7 @@ from fastapi import HTTPException
 from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.contracts.task_presentation import default_task_presentation
 from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
 from app.core.contracts.task import TASK_MEDIA_OUTPUT_EVENT, TASK_TEXT_DELTA_EVENT, TASK_TRACKING_INTERRUPTED, TERMINAL_TASK_STATUSES, TaskExecutionMode, TaskStatus
 from app.core.contracts.provider_media import RemoteCancellation
@@ -79,10 +80,15 @@ class TaskService:
             file = await self.db.get(FileItem, file_id, with_for_update=True, populate_existing=True)
             if file is None or file.delete_requested_at is not None or file.deleted_at is not None:
                 raise ValueError(f"input file is unavailable: {file_id}")
+        frozen_snapshot = deepcopy(snapshot)
+        if "task_result_presentation" not in frozen_snapshot:
+            presentation = default_task_presentation(kind)
+            if presentation is not None:
+                frozen_snapshot["task_result_presentation"] = presentation.model_dump(mode="json")
         row = Task(
             id=uuid4().hex, kind=kind, title=title[:255], target_type=target_type, target_id=target_id,
             project_id=project_id, expected_target_version=expected_target_version,
-            provider_id=provider_id, execution_mode=mode, input_snapshot=deepcopy(snapshot),
+            provider_id=provider_id, execution_mode=mode, input_snapshot=frozen_snapshot,
             public_text_field=public_text_field,
             status=TaskStatus.queued, stage="queued", progress=0,
             deadline_at=utcnow() + timedelta(seconds=queue_timeout_seconds),

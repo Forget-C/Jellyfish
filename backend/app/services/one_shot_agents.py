@@ -20,6 +20,7 @@ from app.core.contracts.asset_analysis import (
 from app.core.contracts.directing.shooting_preparation import ShootingCheckInput, ShootingCheckReport
 from app.core.contracts.directing.workspace import DivisionResult, DivisionTaskInput
 from app.core.contracts.task import TaskStatus, validate_public_text_field
+from app.core.contracts.task_presentation import TaskResultPresentation
 from app.models.llm import Model, ModelCategoryKey, ModelSettings, Provider
 from app.models.task import Task
 from app.schemas.skills.script_processing import (
@@ -47,6 +48,7 @@ class OneShotAgent(Generic[Input, Output]):
     output_type: type[Output]
     execute: Callable[[BaseChatModel, Input], Output]
     public_text_field: str | None = None
+    presentation: TaskResultPresentation | None = None
 
     def __post_init__(self) -> None:
         validate_public_text_field(self.output_type, self.public_text_field)
@@ -256,6 +258,9 @@ async def submit_one_shot_task(
         "agent_request_id": request_id, "agent_input": payload, "agent_output_version": operation.version,
         "task_public_metadata": metadata, "model_execution_basis": basis.model_dump(mode="json"),
     }
+    presentation = operation.presentation
+    if presentation is not None:
+        snapshot["task_result_presentation"] = presentation.model_dump(mode="json")
     if request_payload is not None:
         snapshot["agent_request"] = request_payload
     task = await TaskService(db).submit(
