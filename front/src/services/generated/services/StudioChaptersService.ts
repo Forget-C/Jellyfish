@@ -6,7 +6,9 @@ import type { ApiResponse_ChapterRead_ } from '../models/ApiResponse_ChapterRead
 import type { ApiResponse_NoneType_ } from '../models/ApiResponse_NoneType_';
 import type { ApiResponse_PaginatedData_ChapterRead__ } from '../models/ApiResponse_PaginatedData_ChapterRead__';
 import type { ApiResponse_TaskCreatedRead_ } from '../models/ApiResponse_TaskCreatedRead_';
+import type { ChapterConsistencyRequest } from '../models/ChapterConsistencyRequest';
 import type { ChapterCreate } from '../models/ChapterCreate';
+import type { ChapterRepairRequest } from '../models/ChapterRepairRequest';
 import type { ChapterSimplificationRequest } from '../models/ChapterSimplificationRequest';
 import type { ChapterUpdate } from '../models/ChapterUpdate';
 import type { CancelablePromise } from '../core/CancelablePromise';
@@ -29,6 +31,58 @@ export class StudioChaptersService {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/api/v1/studio/chapters/{chapter_id}/simplification/tasks',
+            path: {
+                'chapter_id': chapterId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Create Chapter Consistency Check Task
+     * 提交章节原文和当前补充解释的一致性检查。
+     * @returns ApiResponse_TaskCreatedRead_ Successful Response
+     * @throws ApiError
+     */
+    public static createChapterConsistencyCheckTask({
+        chapterId,
+        requestBody,
+    }: {
+        chapterId: string,
+        requestBody: ChapterConsistencyRequest,
+    }): CancelablePromise<ApiResponse_TaskCreatedRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/consistency-check/tasks',
+            path: {
+                'chapter_id': chapterId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Create Chapter Optimization Task
+     * 提交基于已确认异常的限域原文修复。
+     * @returns ApiResponse_TaskCreatedRead_ Successful Response
+     * @throws ApiError
+     */
+    public static createChapterOptimizationTask({
+        chapterId,
+        requestBody,
+    }: {
+        chapterId: string,
+        requestBody: ChapterRepairRequest,
+    }): CancelablePromise<ApiResponse_TaskCreatedRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/optimization/tasks',
             path: {
                 'chapter_id': chapterId,
             },
