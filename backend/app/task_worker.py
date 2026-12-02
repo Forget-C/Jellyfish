@@ -304,7 +304,7 @@ class TaskWorker:
                     else:
                         await self._text(task)
                     return
-                cfg = restore_media_config(task)
+                cfg = await restore_media_config(self.sessions, task)
                 async with self.sessions() as db:
                     snapshot, files = await load_media_inputs(db, task)
                 inp = await build_media_input(task, snapshot, files)
@@ -381,7 +381,7 @@ class TaskWorker:
                 task = await self._load(task_id, handle_remote_cancel=True)
                 if task is None:
                     return
-                cfg = restore_media_config(task)
+                cfg = await restore_media_config(self.sessions, task, tracking=True)
                 provider = bind_media_provider(cfg, client=self.client)
                 reference = RemoteTaskReference(task.kind, task.provider_task_id)
                 try:

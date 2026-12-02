@@ -25,15 +25,19 @@ from app.core.integrations.media_provider import ProviderDataError
 from app.core.integrations.model_capabilities import require_media_operation
 from app.core.integrations.image_capabilities import prepare_image_options
 from app.core.integrations.video_capabilities import validate_video_declaration
+from app.models.llm import ModelCategoryKey
 from app.models.task import Task, TaskInput, TaskOutput
 from app.models.studio_prompts_files_timeline import FileItem
 from app.services.generation.task_snapshot import restore_snapshot
 from app.services.generation.publishers import AssetImagePublisher
+from app.services.llm.task_execution import ModelExecutionBasis, resolve_task_model_execution
 from app.services.studio.files import build_file_service
 
 
-def restore_media_config(task: Task) -> ProviderConfig:
-    """执行与查询共用任务受理时的私有配置，不再解析当前模型或供应商。"""
+async def restore_media_config(
+    sessions: async_sessionmaker[AsyncSession], task: Task, *, tracking: bool = False,
+) -> ProviderConfig:
+    """新快照只保存调用依据，旧任务仍按原快照执行及查询。"""
     try:
         frozen = FrozenGenerationConfig.model_validate(task.input_snapshot.get('execution_config'))
         if frozen.provider_key not in get_args(ProviderKey) or not frozen.base_url:
@@ -41,7 +45,31 @@ def restore_media_config(task: Task) -> ProviderConfig:
     except ValueError as error:
         # 校验异常可能带原始凭据，只向任务记录写入固定摘要。
         raise ProviderDataError("媒体任务缺少有效的供应商配置快照，请重新提交") from error
-    return ProviderConfig(provider=cast(ProviderKey, frozen.provider_key), api_key=frozen.api_key, base_url=frozen.base_url)
+    provider = cast(ProviderKey, frozen.provider_key)
+    if frozen.api_key is not None:
+        return ProviderConfig(provider=provider, api_key=frozen.api_key, base_url=frozen.base_url)
+    basis = ModelExecutionBasis.model_validate({
+        "model_id": frozen.runtime_model_id,
+        **frozen.model_dump(exclude={"api_key", "runtime_model_id", "text_response_mode"}),
+    })
+    category = ModelCategoryKey.image if task.kind == "image_generation" else ModelCategoryKey.video
+    async with sessions() as db:
+        try:
+            config = await resolve_task_model_execution(db, basis, category, verify_model=not tracking)
+        except ProviderDataError as error:
+            reasons = {
+                "task_provider_unavailable": "供应商配置不可用",
+                "task_provider_route_changed": "供应商类型已变化",
+                "task_provider_endpoint_changed": "供应商服务地址已变化",
+                "task_model_unavailable": "模型配置不可用",
+                "task_model_binding_changed": "模型归属或类别已变化",
+                "task_model_name_changed": "模型型号已变化",
+            }
+            reason = reasons.get(str(error), "任务执行配置不可用")
+            if tracking:
+                reason = f"{reason}，本地跟踪中断，远端任务可能仍在执行"
+            raise ProviderDataError(reason) from error
+    return ProviderConfig(provider=provider, api_key=config.api_key, base_url=config.base_url)
 
 
 async def load_media_inputs(db: AsyncSession, task: Task) -> tuple[ResolvedGenerationSnapshot, dict[str, FileItem]]:

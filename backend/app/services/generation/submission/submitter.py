@@ -15,6 +15,7 @@ from app.core.contracts.generation import GenerationTargetKind
 from app.core.integrations.media_validation import validate_media_parameters
 from app.models.llm import Model, ModelCategoryKey, Provider
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
+from app.services.llm.task_execution import freeze_model_execution
 from app.services.generation.submission.capabilities import GenerationCapabilityRegistry, generation_capability_registry
 from app.services.generation.task_snapshot import split_snapshot
 from app.services.task_service import TaskService
@@ -72,9 +73,15 @@ class GenerationSubmitter:
             config = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey(command.modality.value))
             model_name, provider_id, provider_key = model.name, provider.id, config.provider_key
             if command.modality.value in {"image", "video"}:
-                frozen = FrozenGenerationConfig(model_name=model.name, model_params=model.params or {},
-                    capability_profile=model.capability_profile,
-                    provider_id=provider.id, provider_key=config.provider_key, api_key=config.api_key, base_url=config.base_url)
+                if snapshot.canonical_target.kind == GenerationTargetKind.asset_image_slot:
+                    basis = freeze_model_execution(model, provider, config)
+                    frozen = FrozenGenerationConfig(
+                        **basis.model_dump(exclude={"model_id"}), runtime_model_id=basis.model_id,
+                    )
+                else:
+                    frozen = FrozenGenerationConfig(model_name=model.name, model_params=model.params or {},
+                        capability_profile=model.capability_profile,
+                        provider_id=provider.id, provider_key=config.provider_key, api_key=config.api_key, base_url=config.base_url)
                 snapshot = snapshot.model_copy(update={"execution_config": frozen})
         if frozen:
             try:
