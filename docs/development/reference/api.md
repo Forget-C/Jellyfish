@@ -15,6 +15,8 @@
 
 章节一致性检查与四类资产描述分析统一使用 `/api/v1/script-processing/*-async` 任务接口；对应的五个同步入口已退役。演员图片生成参数统一使用 `/api/v1/film/tasks/asset-images/{entity_type}/{entity_id}/{image_id}/parameters`，演员专用旧入口已退役。
 
+章节编辑器通过 `POST /api/v1/studio/chapters/{chapter_id}/simplification/tasks` 提交原文精简。以同一请求标识和原文重发可取回原任务。精简正文、摘要和公开的章节元数据可通过通用任务结果接口读取。
+
 ## 画布选模与运行
 
 以下路径以 `/api/v1/studio/generation-canvases` 为前缀。
