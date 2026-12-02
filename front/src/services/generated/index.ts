@@ -366,6 +366,7 @@ export type { DivisionResult } from './models/DivisionResult';
 export type { DivisionSave } from './models/DivisionSave';
 export type { DivisionSaved } from './models/DivisionSaved';
 export type { DivisionSuggestion } from './models/DivisionSuggestion';
+export type { DivisionTaskRequest } from './models/DivisionTaskRequest';
 export type { DivisionVersionDetail } from './models/DivisionVersionDetail';
 export type { DivisionVersionRef } from './models/DivisionVersionRef';
 export type { DraftAssetPromptRenderBody } from './models/DraftAssetPromptRenderBody';

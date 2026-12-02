@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.directing.workspace import (
-    AIRequest, ChapterOverview, ChapterSequences, SequenceCreate, SequenceRead, SequenceUpdate, TaskAccepted,
+    AIRequest, ChapterOverview, ChapterSequences, DivisionTaskRequest, SequenceCreate, SequenceRead, SequenceUpdate, TaskAccepted,
 )
 from app.core.contracts.directing.division import DivisionDraft, DivisionPreview, DivisionSave, DivisionSaved
 from app.services.directing.division import DivisionService
@@ -30,6 +30,7 @@ from app.core.contracts.directing.division_history import DivisionAnalysisDetail
 from app.services.directing.division_history import DivisionHistoryService
 from app.dependencies import get_db
 from app.schemas.common import ApiResponse, created_response, success_response
+from app.schemas.task import TaskCreatedRead
 from app.services.directing.production import ProductionService
 from app.services.directing.store import RevisionConflict
 
@@ -66,6 +67,14 @@ async def shooting_check_submit(project_id: str, chapter_id: str, body: Shooting
                                  db: AsyncSession = Depends(get_db, scope="function")):
     """检查整章原文及其拍摄解释。"""
     return success_response(await _call(ShootingPreparationService(db, project_id).submit_check(chapter_id, body)))
+
+
+@router.post("/chapters/{chapter_id}/shooting-checks/tasks", status_code=201,
+             response_model=ApiResponse[TaskCreatedRead], operation_id="directing_create_shooting_check_task")
+async def create_shooting_check_task(project_id: str, chapter_id: str, body: ShootingCheckRequest,
+                                     db: AsyncSession = Depends(get_db, scope="function")):
+    """创建整章拍摄检查任务，通过同一个任务 ID 读取报告。"""
+    return created_response(await _call(ShootingPreparationService(db, project_id).submit_check_task(chapter_id, body)))
 
 
 @router.get("/chapters/{chapter_id}/shooting-checks/{task_id}", response_model=ApiResponse[ShootingCheckRead],
@@ -348,3 +357,11 @@ async def analyze(project_id: str, chapter_id: str, body: AIRequest, db: AsyncSe
     """提交原文划场建议，结果通过通用任务查询。"""
     task = await _call(ProductionService(db, project_id).submit_ai(kind="directing_divide", body=body, chapter_id=chapter_id))
     return success_response(TaskAccepted(task_id=task.id))
+
+
+@router.post("/chapters/{chapter_id}/division/tasks", status_code=201,
+             response_model=ApiResponse[TaskCreatedRead], operation_id="directing_create_division_task")
+async def create_division_task(project_id: str, chapter_id: str, body: DivisionTaskRequest,
+                               db: AsyncSession = Depends(get_db, scope="function")):
+    """按确认的原文版本创建划场建议任务。"""
+    return created_response(await _call(DivisionService(db, project_id).submit_analysis(chapter_id, body)))
