@@ -12,6 +12,7 @@ from app.models.studio import Chapter, Project
 from app.models.directing import Sequence
 from app.schemas.common import ApiResponse, PaginatedData, created_response, empty_response, paginated_response, success_response
 from app.services.chapters.explanations import validate_explanations, lock_explanation_update
+from app.services.chapters.script_operations import validate_repair_input
 from app.services.common import (
     create_and_refresh,
     delete_if_exists,
@@ -26,13 +27,25 @@ from app.services.common import (
 from app.schemas.studio.projects import ChapterCreate, ChapterRead, ChapterUpdate
 from app.schemas.task import TaskCreatedRead
 from app.services.one_shot_agents import (
-    ChapterSimplificationRequest, SCRIPT_SIMPLIFICATION, SimplificationInput, submit_one_shot_task,
+    ChapterConsistencyInput, ChapterConsistencyRequest, ChapterRepairInput, ChapterRepairRequest,
+    ChapterSimplificationRequest, SCRIPT_CONSISTENCY, SCRIPT_REPAIR, SCRIPT_SIMPLIFICATION,
+    SimplificationInput, submit_one_shot_task,
 )
-from app.services.script_processing_tasks import SCRIPT_SIMPLIFICATION_RELATION_TYPE
+from app.services.script_processing_tasks import (
+    CONSISTENCY_CHECK_RELATION_TYPE, SCRIPT_OPTIMIZATION_RELATION_TYPE, SCRIPT_SIMPLIFICATION_RELATION_TYPE,
+)
 
 router = APIRouter()
 
 CHAPTER_ORDER_FIELDS = {"index", "title", "created_at", "updated_at", "status"}
+
+
+async def _lock_task_chapter(db: AsyncSession, chapter_id: str) -> Chapter:
+    """序列化同一章节的提交和检查目标占用。"""
+    chapter = await db.get(Chapter, chapter_id, with_for_update=True)
+    if chapter is None:
+        raise HTTPException(404, detail=entity_not_found("Chapter"))
+    return chapter
 
 
 @router.post(
@@ -45,13 +58,55 @@ async def create_chapter_simplification_task(
     chapter_id: str, body: ChapterSimplificationRequest, db: AsyncSession = Depends(get_db, scope="function"),
 ) -> ApiResponse[TaskCreatedRead]:
     """提交章节原文或当前草稿的精简任务。"""
-    chapter = await db.get(Chapter, chapter_id, with_for_update=True)
-    if chapter is None:
-        raise HTTPException(404, detail=entity_not_found("Chapter"))
+    chapter = await _lock_task_chapter(db, chapter_id)
     receipt = await submit_one_shot_task(
         db, operation=SCRIPT_SIMPLIFICATION, request_id=body.request_id,
         inputs=SimplificationInput(script_text=body.script_text),
         target_type=SCRIPT_SIMPLIFICATION_RELATION_TYPE, target_id=chapter.id,
+        project_id=chapter.project_id, metadata={"chapter_id": chapter.id}, reject_active=True,
+    )
+    return created_response(receipt)
+
+
+@router.post(
+    "/{chapter_id}/consistency-check/tasks",
+    response_model=ApiResponse[TaskCreatedRead],
+    status_code=status.HTTP_201_CREATED,
+    operation_id="create_chapter_consistency_check_task",
+)
+async def create_chapter_consistency_check_task(
+    chapter_id: str, body: ChapterConsistencyRequest, db: AsyncSession = Depends(get_db, scope="function"),
+) -> ApiResponse[TaskCreatedRead]:
+    """提交章节原文和当前补充解释的一致性检查。"""
+    chapter = await _lock_task_chapter(db, chapter_id)
+    validate_explanations([note.model_dump(mode="json") for note in body.source_explanations], body.script_text)
+    receipt = await submit_one_shot_task(
+        db, operation=SCRIPT_CONSISTENCY, request_id=body.request_id,
+        inputs=ChapterConsistencyInput(script_text=body.script_text, source_explanations=body.source_explanations),
+        target_type=CONSISTENCY_CHECK_RELATION_TYPE, target_id=chapter.id,
+        project_id=chapter.project_id, metadata={"chapter_id": chapter.id}, reject_active=True,
+    )
+    return created_response(receipt)
+
+
+@router.post(
+    "/{chapter_id}/optimization/tasks",
+    response_model=ApiResponse[TaskCreatedRead],
+    status_code=status.HTTP_201_CREATED,
+    operation_id="create_chapter_optimization_task",
+)
+async def create_chapter_optimization_task(
+    chapter_id: str, body: ChapterRepairRequest, db: AsyncSession = Depends(get_db, scope="function"),
+) -> ApiResponse[TaskCreatedRead]:
+    """提交基于已确认异常的限域原文修复。"""
+    chapter = await _lock_task_chapter(db, chapter_id)
+    validate_repair_input(body.script_text, body.consistency.model_dump(mode="json"),
+                          [note.model_dump(mode="json") for note in body.source_explanations])
+    receipt = await submit_one_shot_task(
+        db, operation=SCRIPT_REPAIR, request_id=body.request_id,
+        inputs=ChapterRepairInput(script_text=body.script_text, source_explanations=body.source_explanations,
+                                 consistency=body.consistency),
+        target_type=SCRIPT_OPTIMIZATION_RELATION_TYPE, target_id=chapter.id,
         project_id=chapter.project_id, metadata={"chapter_id": chapter.id}, reject_active=True,
     )
     return created_response(receipt)

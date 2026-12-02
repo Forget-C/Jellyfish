@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Generic, TypeVar
+from typing import Generic, Literal, TypeVar
 
 from fastapi import HTTPException
 from langchain_core.language_models.chat_models import BaseChatModel
@@ -14,8 +14,12 @@ from app.chains.agents.script_simplifier_agent import ScriptSimplifierAgent
 from app.core.contracts.task import TaskStatus
 from app.models.llm import Model, ModelCategoryKey, ModelSettings, Provider
 from app.models.task import Task
-from app.schemas.skills.script_processing import ScriptSimplificationResult
+from app.schemas.skills.script_processing import (
+    ScriptConsistencyCheckResult, ScriptConsistencyIssue, ScriptOptimizationResult, ScriptSimplificationResult,
+)
+from app.schemas.source_explanations import SourceExplanation
 from app.schemas.task import TaskCreatedRead
+from app.services.chapters.script_operations import check_consistency, optimize_source, validate_repair_input
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
 from app.services.llm.task_execution import freeze_model_execution
 from app.services.task_service import TaskService
@@ -62,12 +66,61 @@ class ChapterSimplificationRequest(SimplificationInput):
     request_id: str = Field(description="业务操作的请求标识", min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
 
 
+class ChapterConsistencyInput(SimplificationInput):
+    """检查章节原文时使用的补充解释。"""
+
+    source_explanations: list[SourceExplanation] = Field(default_factory=list, description="本次检查的补充解释")
+
+
+class ChapterConsistencyRequest(ChapterConsistencyInput):
+    """原文一致性检查的提交回执标识和输入。"""
+
+    request_id: str = Field(description="业务操作的请求标识", min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+
+
+class SelectedRepairIssue(ScriptConsistencyIssue):
+    """用户确认需要修复的原文问题。"""
+
+    resolution: Literal["repair"] = Field(description="允许修复所选摘录")
+    instruction: str = Field(default="", description="用户对问题的处理意见")
+
+
+class ChapterRepairBasis(ScriptConsistencyCheckResult):
+    """检查依据和用户选中的问题。"""
+
+    issues: list[SelectedRepairIssue] = Field(description="明确选择的修复问题")
+
+
+class ChapterRepairInput(ChapterConsistencyInput):
+    """原文修复使用的原文、补充解释和检查依据。"""
+
+    consistency: ChapterRepairBasis = Field(description="同一原文和解释版本的检查结果及修复选择")
+
+
+class ChapterRepairRequest(ChapterRepairInput):
+    """原文优化的提交回执标识和输入。"""
+
+    request_id: str = Field(description="业务操作的请求标识", min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+
+
 def _simplify(llm: BaseChatModel, inputs: SimplificationInput) -> ScriptSimplificationResult:
     return ScriptSimplifierAgent(llm).extract(script_text=inputs.script_text)
 
 
+def _check_consistency(llm: BaseChatModel, inputs: ChapterConsistencyInput) -> ScriptConsistencyCheckResult:
+    return check_consistency(llm, inputs.model_dump(mode="json"))
+
+
+def _optimize_source(llm: BaseChatModel, inputs: ChapterRepairInput) -> ScriptOptimizationResult:
+    args = inputs.model_dump(mode="json")
+    args["source_explanations"] = validate_repair_input(inputs.script_text, args["consistency"], args["source_explanations"])
+    return optimize_source(llm, args)
+
+
 SCRIPT_SIMPLIFICATION = OneShotAgent("script_simplify", 1, SimplificationInput, ScriptSimplificationResult, _simplify)
-ONE_SHOT_AGENTS = {(SCRIPT_SIMPLIFICATION.key, SCRIPT_SIMPLIFICATION.version): SCRIPT_SIMPLIFICATION}
+SCRIPT_CONSISTENCY = OneShotAgent("script_consistency", 1, ChapterConsistencyInput, ScriptConsistencyCheckResult, _check_consistency)
+SCRIPT_REPAIR = OneShotAgent("script_optimize", 1, ChapterRepairInput, ScriptOptimizationResult, _optimize_source)
+ONE_SHOT_AGENTS = {(agent.key, agent.version): agent for agent in (SCRIPT_SIMPLIFICATION, SCRIPT_CONSISTENCY, SCRIPT_REPAIR)}
 
 
 async def submit_one_shot_task(

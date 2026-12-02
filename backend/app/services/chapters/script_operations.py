@@ -1,0 +1,91 @@
+"""计算章节一致性检查及限域修复，供新任务和历史任务复用。"""
+import json
+from difflib import SequenceMatcher
+from typing import Any
+
+from fastapi import HTTPException
+
+from app.chains.agents import ConsistencyCheckerAgent, ScriptOptimizerAgent
+from app.schemas.skills.script_processing import ScriptConsistencyCheckResult, ScriptOptimizationResult
+from app.schemas.source_explanations import SOURCE_POLICY_VERSION
+from app.services.chapters.explanations import source_version, validate_explanations
+
+
+def check_consistency(llm, run_args: dict[str, Any]) -> ScriptConsistencyCheckResult:
+    """执行 consistency 的冻结输入，只返回生成结果。"""
+    agent = ConsistencyCheckerAgent(llm)
+    text = str(run_args.get("script_text") or "")
+    explanations = run_args.get('source_explanations') or []
+    validate_explanations(explanations, text)
+    current = [item for item in explanations if item['source_version'] == source_version(text)]
+    valid = [item for item in current if item.get('policy_version') == SOURCE_POLICY_VERSION]
+    result = agent.extract(script_text=text, explanations=json.dumps(explanations, ensure_ascii=False))
+    for issue in result.issues:
+        if issue.issue_type == 'explanation_scope' and issue.target != 'explanation':
+            raise ValueError('解释问题须定位到具体解释，不能作为正文问题')
+        if issue.target == 'explanation' and issue.explanation_id not in {item['id'] for item in explanations}:
+            raise ValueError('检查引用了不存在的补充解释')
+    result.review_version = source_version(json.dumps(explanations, ensure_ascii=False, sort_keys=True, separators=(',', ':')))
+    result.policy_version = SOURCE_POLICY_VERSION
+    result.check_scope = 'source_consistency'
+    result.source_version = source_version(text)
+    result.explanation_version = source_version(json.dumps(valid, ensure_ascii=False, sort_keys=True, separators=(',', ':')))
+    return result
+
+
+def optimize_source(llm, run_args: dict[str, Any]) -> ScriptOptimizationResult:
+    """执行 optimize 的冻结输入，只返回生成结果。"""
+    agent = ScriptOptimizerAgent(llm)
+    result = agent.extract(
+        script_text=str(run_args.get("script_text") or ""),
+        consistency_json=json.dumps(dict(run_args.get("consistency") or {}), ensure_ascii=False),
+        explanations=json.dumps(run_args.get("source_explanations") or [], ensure_ascii=False),
+    )
+
+    consistency = run_args.get('consistency') or {}
+    source = run_args['script_text']
+    if consistency.get('check_scope') == 'source_consistency':
+        spans = []
+        for issue in consistency.get('issues', []):
+            excerpt = issue.get('excerpt', '')
+            if not excerpt or source.count(excerpt) != 1:
+                raise ValueError('修复问题须包含可唯一定位的原文摘录，请重新检查')
+            start = source.index(excerpt)
+            spans.append((start, start + len(excerpt)))
+        merged = []
+        for left, right in sorted(spans):
+            if merged and left <= merged[-1][1]:
+                merged[-1] = (merged[-1][0], max(right, merged[-1][1]))
+            else:
+                merged.append((left, right))
+        for tag, start, end, _, _ in SequenceMatcher(None, source, result.optimized_script_text, autojunk=False).get_opcodes():
+            if tag != 'equal' and not any(left <= start <= end <= right for left, right in merged):
+                raise ValueError('修改涉及未选问题的原文，整批建议未采用')
+    result.review_version = consistency.get('review_version')
+    result.policy_version = consistency.get('policy_version')
+    result.source_text = source
+    result.explanation_version = consistency.get('explanation_version')
+    return result
+
+
+def validate_repair_input(
+    script_text: str, consistency: dict, source_explanations: list[dict] | None,
+) -> list[dict]:
+    """核对检查依据和授权的原文选区，返回有效的补充解释。"""
+    if consistency.get('check_scope') != 'source_consistency' or consistency.get('policy_version') != SOURCE_POLICY_VERSION:
+        raise HTTPException(409, '旧版检查结果不能用于新修复，请重新检查')
+    if consistency.get('source_version') != source_version(script_text):
+        raise HTTPException(409, '检查依据已变化，请重新检查')
+    validate_explanations(source_explanations or [], script_text)
+    review_version = source_version(json.dumps(source_explanations or [], ensure_ascii=False, sort_keys=True, separators=(',', ':')))
+    if consistency.get('review_version') != review_version:
+        raise HTTPException(409, '检查时的解释内容已变化，请重新检查')
+    valid = [item for item in source_explanations or [] if item['source_version'] == source_version(script_text) and item.get('policy_version') == SOURCE_POLICY_VERSION]
+    version = source_version(json.dumps(valid, ensure_ascii=False, sort_keys=True, separators=(',', ':')))
+    if consistency.get('explanation_version') != version:
+        raise HTTPException(409, '补充解释已变化，请重新检查')
+    issues = consistency.get('issues') or []
+    if not isinstance(issues, list) or not issues or any(not isinstance(item, dict) or item.get('target', 'source') != 'source' or item.get('resolution') != 'repair' or
+                         (item.get('classification') == 'ambiguity' and not str(item.get('instruction', '')).strip()) for item in issues):
+        raise HTTPException(422, '请先确认并选择需要修复的原文异常')
+    return valid

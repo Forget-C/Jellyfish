@@ -11,7 +11,7 @@ import {
   SaveOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons'
-import { FilmService, ScriptProcessingService, StudioChaptersService } from '../../../../services/generated'
+import { FilmService, StudioChaptersService } from '../../../../services/generated'
 import type { ChapterCreate, SourceExplanation, SourceSpan } from '../../../../services/generated'
 import { SourceExplanationsEditor, sourceVersion, SOURCE_POLICY_VERSION } from './SourceExplanationsEditor'
 import type { ScriptConsistencyCheckResult } from './scriptConsistencyResult'
@@ -89,6 +89,7 @@ export function ChapterRawTextEditorDrawer({
   const simplifyTrigger = useRef<HTMLButtonElement>(null)
   const simplifyInput = useRef<{ taskId: string; source: string }>()
   const simplifyRequest = useRef<{ chapterId: string; source: string; requestId: string }>()
+  const pendingSourceRequests = useRef<Partial<Record<'check' | 'repair', { input: string; id: string }>>>({})
   const checkResults = useRef<HTMLDivElement>(null)
   const [chapterTitle, setChapterTitle] = useState('')
   const [savedTitle, setSavedTitle] = useState('')
@@ -555,7 +556,17 @@ export function ChapterRawTextEditorDrawer({
     setSimplifyOpen(false)
   }
 
+  const sourceTaskRequest = (kind: 'check' | 'repair', target: string, input: object) => {
+    const contents = JSON.stringify([target, input])
+    const previous = pendingSourceRequests.current[kind]
+    if (previous?.input === contents) return previous
+    const request = { input: contents, id: crypto.randomUUID() }
+    pendingSourceRequests.current[kind] = request
+    return request
+  }
+
   const handleCheckConsistency = async () => {
+    if (!chapterId) return
     const scriptText = rawText.trim()
     if (!scriptText) {
       message.warning(uiText("请先输入原文"))
@@ -569,12 +580,21 @@ export function ChapterRawTextEditorDrawer({
     }
     setCheckingConsistency(true)
     try {
+      const input = { script_text: rawText, source_explanations: explanations }
+      const request = sourceTaskRequest('check', chapterId, input)
       await executeAsyncTaskCreate({
-        request: () =>
-          ScriptProcessingService.checkConsistencyAsyncApiV1ScriptProcessingCheckConsistencyAsyncPost({
-            requestBody: { script_text: rawText, chapter_id: chapterId ?? null, source_explanations: explanations },
-          }),
-        trackTaskData: trackConsistencyTaskData,
+        request: async () => {
+          const response = await StudioChaptersService.createChapterConsistencyCheckTask({
+            chapterId, requestBody: { ...input, request_id: request.id },
+          })
+          if (response.data && pendingSourceRequests.current.check === request) delete pendingSourceRequests.current.check
+          return response
+        },
+        trackTaskData: data => {
+          if (isActiveTaskStatus(data.status)) return trackConsistencyTaskData(data)
+          void applyConsistencyTaskResult(data.task_id)
+          return null
+        },
         startedMessage: uiText(consistencyTaskCopy.startedMessage),
         reusedMessage: uiText(consistencyTaskCopy.reusedMessage),
         fallbackErrorMessage: uiText("一致性检查失败"),
@@ -603,6 +623,7 @@ export function ChapterRawTextEditorDrawer({
   }
 
   const handleOneClickOptimize = async () => {
+    if (!chapterId) return
     const scriptText = rawText.trim()
     if (!scriptText) {
       message.warning(uiText("请先输入原文"))
@@ -624,21 +645,25 @@ export function ChapterRawTextEditorDrawer({
     if ((consistencyResult.issues ?? []).some((item, index) => decisions[index] === 'repair' && item.classification === 'ambiguity' && !intent[index]?.trim())) {
       message.info(uiText("请先明确所选歧义的处理意见，或将其设为暂不确定")); return
     }
-    const selected = (consistencyResult.issues ?? []).flatMap((item, index) => decisions[index] === 'repair' && item.target !== 'explanation' ? [{ ...item, resolution: 'repair', instruction: intent[index] ?? '' }] : [])
+    const selected = (consistencyResult.issues ?? []).flatMap((item, index) => decisions[index] === 'repair' && item.target !== 'explanation' ? [{ ...item, resolution: 'repair' as const, instruction: intent[index] ?? '' }] : [])
     if (!selected.length) { message.info(uiText("请先选择已确认的原文异常")); return }
     setOptimizingScript(true)
     try {
+      const input = { script_text: rawText, consistency: { ...consistencyResult, issues: selected }, source_explanations: explanations }
+      const request = sourceTaskRequest('repair', chapterId, input)
       await executeAsyncTaskCreate({
-        request: () =>
-          ScriptProcessingService.optimizeScriptAsyncApiV1ScriptProcessingOptimizeScriptAsyncPost({
-            requestBody: {
-              chapter_id: chapterId ?? null,
-              script_text: rawText,
-              consistency: { ...consistencyResult, issues: selected },
-              source_explanations: explanations,
-            },
-          }),
-        trackTaskData: trackOptimizeTaskData,
+        request: async () => {
+          const response = await StudioChaptersService.createChapterOptimizationTask({
+            chapterId, requestBody: { ...input, request_id: request.id },
+          })
+          if (response.data && pendingSourceRequests.current.repair === request) delete pendingSourceRequests.current.repair
+          return response
+        },
+        trackTaskData: data => {
+          if (isActiveTaskStatus(data.status)) return trackOptimizeTaskData(data)
+          void applyOptimizeResult(data.task_id)
+          return null
+        },
         startedMessage: uiText(optimizeTaskCopy.startedMessage),
         reusedMessage: uiText(optimizeTaskCopy.reusedMessage),
         fallbackErrorMessage: uiText("一键优化失败"),
