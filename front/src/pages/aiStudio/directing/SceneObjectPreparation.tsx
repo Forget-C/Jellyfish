@@ -184,10 +184,11 @@ export function SceneObjectPreparation({ projectId, chapterId, sequenceId, edita
       setPendingRequest(undefined)
     }
     try {
-      const response = await StudioDirectingService.directingSceneObjectExtract({ ...scope, requestBody: { request_id: requestId } })
+      const response = await StudioDirectingService.directingCreateSceneObjectExtractionTask({ ...scope, requestBody: { request_id: requestId } })
       if (!response.data) throw new Error(uiText("提取提交结果待核实，请使用原请求重试"))
       clear()
-      const task = response.data
+      const { task_id, status } = response.data
+      const task = { task_id, status, stage: "" }
       setData(previous => previous && { ...previous, task })
       await read()
     } catch (cause) {

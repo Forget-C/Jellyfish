@@ -51,6 +51,7 @@ try {
     source_version: createHash('sha256').update(excerpt).digest('hex'), span: { start: 0, end: Array.from(excerpt).length } })
   const scene = `${scenes}/${sequence.id}`
   const tasks = `${scene}/storyboards`
+  const result = taskId => data(`${api}/api/v1/film/tasks/${taskId}/result`)
   const canvas = (id, suffix = '') => `${studio}/generation-canvases/${id}${suffix}?project_id=${project}`
   const prep = `${origin}/projects/${project}/chapters/${chapter}/sequences/${sequence.id}/canvas-workbench`
   const control = body => http(api + '/test/runtime-controls', body ? 'POST' : 'GET', body)
@@ -64,12 +65,18 @@ try {
   page.setDefaultTimeout(18000)
   page.on('dialog', dialog => void dialog.accept())
   const management = `${origin}/projects/${project}/chapters/${chapter}/workbench-management?sequence=${sequence.id}&step=storyboard`
+  for (const url of ['**/objects/extractions', '**/continuity-check']) {
+    await page.route(url, route => route.request().method() === 'POST'
+      ? route.fulfill({ status: 410, json: { detail: 'Old creation path is disabled' } })
+      : route.continue())
+  }
   await page.goto(management.replace('step=storyboard', 'step=objects'))
   let objectIntent
-  await page.route('**/objects/extractions', async route => {
+  await page.route('**/objects/extractions/tasks', async route => {
     objectIntent = route.request().postDataJSON()
     const response = await route.fetch()
-    assert.ok(response.ok(), await response.text())
+    assert.equal(response.status(), 201, await response.text())
+    assert.ok((await response.json()).data.task_id)
     await route.abort('failed')
   }, { times: 1 })
   await page.getByRole('button', { name: '提取对象', exact: true }).click()
@@ -78,8 +85,11 @@ try {
   await extractionConfirmation.getByRole('button', { name: '开始提取', exact: true }).click()
   await page.getByRole('button', { name: '核实提取请求', exact: true }).waitFor()
   const extracted = await poll(() => data(`${scene}/objects`), row => row.task?.status === 'succeeded')
+  const objects = (await result(extracted.task.task_id)).result.objects
+  assert.deepEqual(objects.filter(object => object.kind === 'character').map(object => object.excerpt),
+    ['前门的阿同', '后门的阿同'])
   await page.reload()
-  const objectReplay = page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith('/objects/extractions'))
+  const objectReplay = page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith('/objects/extractions/tasks'))
   await page.getByRole('button', { name: '核实提取请求', exact: true }).click()
   assert.deepEqual((await objectReplay).postDataJSON(), objectIntent)
   const front = page.getByRole('region', { name: '阿同 · 前门的阿同', exact: true })
@@ -198,8 +208,14 @@ try {
   await page.getByText(latestName, { exact: true }).first().waitFor()
 
   await control({ storyboard_repair_release: true })
+  const creation = page.waitForResponse(response => response.request().method() === 'POST'
+    && response.url().endsWith('/continuity-check/tasks'))
   await page.getByRole('button', { name: '检查分镜连续性', exact: true }).click()
+  const response = await creation
+  assert.equal(response.status(), 201, await response.text())
+  const check = (await response.json()).data
   await page.getByText('检查发现设计冲突', { exact: true }).waitFor()
+  assert.equal((await result(check.task_id)).result.review.issues[0].kind, 'conflict')
   const reviewCheck = page.getByRole('button', { name: '核对检查差异', exact: true })
   const checkDialog = page.getByRole('dialog', { name: '核对分镜差异', exact: true })
   await reviewCheck.click()
