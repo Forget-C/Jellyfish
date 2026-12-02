@@ -98,11 +98,14 @@ def test_public_contract_and_task_registry_keep_new_flow():
 
 
 @pytest.mark.parametrize('operation', ['divide', 'extract', 'merge-entities', 'analyze-variants'])
-def test_retired_text_operations_rejected(operation):
-    """通用文本提交契约不能重新打开旧分镜流程。"""
-    from app.core.contracts.text_generation import ScriptOperationInput
-    with pytest.raises(ValidationError):
-        ScriptOperationInput(operation=operation, source_text='旧流程')
+def test_retired_text_operations_rejected(client, operation):
+    """图片槽位的公开任务入口拒绝旧文本操作请求。"""
+    response = client.post('/api/v1/studio/generation-tasks/actors/retired/slots/1/tasks', json={
+        'execution_prompt': '旧流程',
+        'operation_input': {'kind': 'script_operation', 'operation': operation, 'source_text': '旧流程'},
+    })
+    assert response.status_code == 422
+    assert response.json()['data'] is None
 
 
 def test_all_one_shot_creation_paths_are_retired(client):
