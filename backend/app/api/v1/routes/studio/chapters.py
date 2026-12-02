@@ -7,9 +7,11 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.utils import apply_keyword_filter, apply_order, paginate
+from app.core.contracts.task import TaskStatus
 from app.dependencies import get_db
 from app.models.studio import Chapter, Project
 from app.models.directing import Sequence
+from app.models.task import Task
 from app.schemas.common import ApiResponse, PaginatedData, created_response, empty_response, paginated_response, success_response
 from app.services.chapters.explanations import validate_explanations, lock_explanation_update
 from app.services.chapters.script_operations import validate_repair_input
@@ -25,7 +27,7 @@ from app.services.common import (
     require_entity,
 )
 from app.schemas.studio.projects import ChapterCreate, ChapterRead, ChapterUpdate
-from app.schemas.task import TaskCreatedRead
+from app.schemas.task import TaskCreatedRead, TaskRetryRequest
 from app.services.one_shot_agents import (
     ChapterConsistencyInput, ChapterConsistencyRequest, ChapterRepairInput, ChapterRepairRequest,
     ChapterSimplificationRequest, SCRIPT_CONSISTENCY, SCRIPT_REPAIR, SCRIPT_SIMPLIFICATION,
@@ -34,6 +36,7 @@ from app.services.one_shot_agents import (
 from app.services.script_processing_tasks import (
     CONSISTENCY_CHECK_RELATION_TYPE, SCRIPT_OPTIMIZATION_RELATION_TYPE, SCRIPT_SIMPLIFICATION_RELATION_TYPE,
 )
+from app.services.task_service import TaskService
 
 router = APIRouter()
 
@@ -66,6 +69,27 @@ async def create_chapter_simplification_task(
         project_id=chapter.project_id, metadata={"chapter_id": chapter.id}, reject_active=True,
     )
     return created_response(receipt)
+
+
+@router.post(
+    "/{chapter_id}/simplification/tasks/{task_id}/retry",
+    response_model=ApiResponse[TaskCreatedRead],
+    status_code=status.HTTP_201_CREATED,
+    operation_id="retry_chapter_simplification_task",
+)
+async def retry_chapter_simplification_task(
+    chapter_id: str, task_id: str, body: TaskRetryRequest, db: AsyncSession = Depends(get_db, scope="function"),
+) -> ApiResponse[TaskCreatedRead]:
+    """沿用原先受理的章节精简输入创建新任务。"""
+    chapter = await _lock_task_chapter(db, chapter_id)
+    source = await db.get(Task, task_id)
+    if (source is None or source.kind != SCRIPT_SIMPLIFICATION.key or source.target_id != chapter.id
+            or source.target_type != SCRIPT_SIMPLIFICATION_RELATION_TYPE):
+        raise HTTPException(404, detail="Task not found")
+    if not source.input_snapshot.get("model_execution_basis"):
+        raise HTTPException(409, detail="task_retry_basis_unavailable")
+    task, reused = await TaskService(db).retry(source.id, request_id=body.request_id, reject_active=True)
+    return created_response(TaskCreatedRead(task_id=task.id, status=TaskStatus(task.status), reused=reused))
 
 
 @router.post(

@@ -20,6 +20,7 @@ export type TaskResultRead = {
     started_at_ts?: (number | null);
     finished_at_ts?: (number | null);
     elapsed_ms?: (number | null);
+    retry_of_task_id?: (string | null);
     supported_events?: Array<string>;
     result?: (Record<string, any> | null);
     partial_result?: (TaskPartialResultRead | null);

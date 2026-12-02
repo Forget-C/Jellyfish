@@ -24,7 +24,7 @@ _VIEW_COLUMNS = (
     Task.id, Task.kind, Task.title, Task.target_type, Task.target_id, Task.project_id,
     Task.status, Task.stage, Task.progress, Task.cancel_requested_at,
     Task.provider_task_id, Task.remote_status,
-    Task.started_at, Task.finished_at, Task.created_at, Task.updated_at, Task.public_text_field,
+    Task.started_at, Task.finished_at, Task.created_at, Task.updated_at, Task.public_text_field, Task.retry_of_task_id,
 )
 
 
@@ -64,6 +64,7 @@ def status_view(row) -> TaskStatusRead:
         remote_cancellation=remote_cancellation_view(row),
         cancel_requested_at_ts=timestamp(row.cancel_requested_at),
         started_at_ts=start, finished_at_ts=timestamp(row.finished_at),
+        retry_of_task_id=row.retry_of_task_id,
         elapsed_ms=max(0, int((end - start) * 1000)) if start is not None else None,
     )
 
@@ -246,7 +247,7 @@ class TaskQueries:
         tasks = (await self.db.execute(select(
             Task.id, Task.status, Task.stage, Task.progress, Task.cancel_requested_at,
             Task.started_at, Task.finished_at, Task.kind, Task.result, Task.provider_task_id, Task.remote_status,
-            Task.error_code, Task.error_message, Task.public_text_field,
+            Task.error_code, Task.error_message, Task.public_text_field, Task.retry_of_task_id,
             Task.input_snapshot["agent_output_version"].as_integer().label("agent_output_version"),
             Task.input_snapshot["task_public_metadata"].label("public_metadata"),
         ).where(Task.id.in_(task_ids)))).all()

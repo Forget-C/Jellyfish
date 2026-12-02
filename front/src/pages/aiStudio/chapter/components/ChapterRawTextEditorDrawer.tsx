@@ -89,6 +89,7 @@ export function ChapterRawTextEditorDrawer({
   const simplifyTrigger = useRef<HTMLButtonElement>(null)
   const simplifyInput = useRef<{ taskId: string; source: string }>()
   const simplifyRequest = useRef<{ chapterId: string; source: string; requestId: string }>()
+  const simplifyRetryRequest = useRef<{ sourceTaskId: string; requestId: string }>()
   const pendingSourceRequests = useRef<Partial<Record<'check' | 'repair', { input: string; id: string }>>>({})
   const checkResults = useRef<HTMLDivElement>(null)
   const [chapterTitle, setChapterTitle] = useState('')
@@ -550,6 +551,40 @@ export function ChapterRawTextEditorDrawer({
     }
   }
 
+  const handleRetrySimplification = async () => {
+    if (!chapterId || !simplifySettledTask || simplifyBusy) return
+    const sourceTaskId = simplifySettledTask.taskId
+    const knownSource = simplifySettledTask.status === 'succeeded' ? simplifyResult?.source : undefined
+    const previous = simplifyRetryRequest.current
+    const request = previous?.sourceTaskId === sourceTaskId ? previous : { sourceTaskId, requestId: crypto.randomUUID() }
+    simplifyRetryRequest.current = request
+    setExtracting(true)
+    try {
+      await executeAsyncTaskCreate({
+        request: async () => {
+          const response = await StudioChaptersService.retryChapterSimplificationTask({
+            chapterId, taskId: sourceTaskId, requestBody: { request_id: request.requestId },
+          })
+          if (response.data) {
+            if (knownSource !== undefined) simplifyInput.current = { taskId: response.data.task_id, source: knownSource }
+            if (simplifyRetryRequest.current === request) simplifyRetryRequest.current = undefined
+          }
+          return response
+        },
+        trackTaskData: data => {
+          if (isActiveTaskStatus(data.status)) return trackSimplifyTaskData(data)
+          void applySimplifyResult(data.task_id)
+          return null
+        },
+        startedMessage: uiText(simplifyTaskCopy.startedMessage),
+        reusedMessage: uiText(simplifyTaskCopy.reusedMessage),
+        fallbackErrorMessage: uiText("智能精简失败"),
+      })
+    } finally {
+      setExtracting(false)
+    }
+  }
+
   const replaceSourceWithSimplified = () => {
     if (actionsLoading || !condensedText.trim()) return
     setRawText(condensedText)
@@ -893,6 +928,8 @@ export function ChapterRawTextEditorDrawer({
             {!simplifyOpen && simplifyTask && <Button danger disabled={simplifyTask.cancelRequested} onClick={() => void handleCancelSimplifyTask()}>
               {simplifyTask.cancelRequested ? uiText("正在取消") : uiText("取消精简")}
             </Button>}
+            {!simplifyOpen && (simplifySettledTask?.status === 'failed' || simplifySettledTask?.status === 'cancelled') &&
+              <Button disabled={actionsLoading} onClick={() => void handleRetrySimplification()}>{uiText("按原输入重试")}</Button>}
           </Space>}
         </div>}
         <div className="chapter-editor-feedback" ref={saveFeedback}>
@@ -1123,6 +1160,9 @@ export function ChapterRawTextEditorDrawer({
             <Button loading={simplifyBusy} disabled={actionsLoading || !rawText.trim()}
               onClick={() => { if (!condensedText.trim()) void handleSmartSimplify() }}>{uiText("重新精简")}</Button>
           </Popconfirm>}
+          {!simplifyTask && simplifySettledTask && <Button disabled={actionsLoading} onClick={() => void handleRetrySimplification()}>
+            {uiText("按原输入重试")}
+          </Button>}
           <Button aria-label={uiText("关闭")} onClick={() => setSimplifyOpen(false)}>{uiText("关闭")}</Button>
           <Popconfirm title={uiText("确认用精简稿替换当前原文？")} okText={uiText("确认替换")} cancelText={uiText("取消")}
             disabled={!confirmSimplifyReplace} onConfirm={replaceSourceWithSimplified}>
