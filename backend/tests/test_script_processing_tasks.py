@@ -1,7 +1,6 @@
-"""退役创建入口后仍执行队列中的原始文本快照，并保留历史结果形状。"""
+"""旧分派退役后仍能读取终态历史结果。"""
 
 import asyncio
-import json
 
 import httpx
 import pytest
@@ -12,14 +11,16 @@ from app.services.task_service import TaskService
 from app.task_worker import TaskWorker
 from tests.directing.test_api import client_for
 from tests.directing.test_store import database
-from tests.test_script_processing_agents import _MockChatModel
 
 
 @pytest.mark.asyncio
-async def test_pre_cutover_script_task_can_finish_and_original_result_remains_readable(tmp_path, monkeypatch):
-    original = {'simplified_script_text': '夜雨停了。', 'simplification_summary': '缩短天气描写。'}
+async def test_retired_script_task_is_rejected_and_historical_result_remains_readable(tmp_path, monkeypatch):
     archived = {'simplified_script_text': '旧正文。', 'simplification_summary': '原摘要。'}
-    monkeypatch.setattr('app.task_worker.build_langchain_chat', lambda **_: _MockChatModel(json.dumps(original)))
+
+    def unexpected_model(**_):
+        pytest.fail('旧任务不应再调用模型')
+
+    monkeypatch.setattr('app.task_worker.build_langchain_chat', unexpected_model)
     async with database(tmp_path) as sessions, client_for(sessions) as client:
         async with sessions.begin() as db:
             db.add(Provider(id='legacy-provider', provider_key='openai', name='OpenAI', api_key='fixture',
@@ -53,9 +54,14 @@ async def test_pre_cutover_script_task_can_finish_and_original_result_remains_re
 
         async with sessions() as db:
             assert (await db.get(Task, queued_id)).input_snapshot == snapshot
-        for task_id, expected in ((history_id, archived), (queued_id, original)):
-            response = await client.get(f'/api/v1/film/tasks/{task_id}/result')
-            assert response.is_success, response.text
-            result = response.json()['data']
-            assert result['status'] == 'succeeded' and result['result'] == expected
-            assert result['output_version'] is None
+        response = await client.get(f'/api/v1/film/tasks/{history_id}/result')
+        assert response.is_success, response.text
+        result = response.json()['data']
+        assert result['status'] == 'succeeded' and result['result'] == archived
+        assert result['output_version'] is None
+
+        response = await client.get(f'/api/v1/film/tasks/{queued_id}/result')
+        assert response.is_success, response.text
+        result = response.json()['data']
+        assert result['status'] == 'failed'
+        assert '旧任务快照已退役' in result['error']

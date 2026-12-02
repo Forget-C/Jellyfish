@@ -462,6 +462,9 @@ class TaskWorker:
                        task.input_snapshot.get('storyboard_request', {}).get('interactive', False))
         version = task.input_snapshot.get("agent_output_version")
         operation = ONE_SHOT_AGENTS.get((task.kind, version))
+        # All registered script_* task kinds now require a versioned Agent snapshot.
+        if version is None and task.kind.startswith("script_"):
+            raise ProviderDataError("旧任务快照已退役，请从业务入口重新提交")
         if version is not None and operation is None:
             raise ProviderDataError("task_agent_version_unavailable")
         async with self.sessions() as db:
