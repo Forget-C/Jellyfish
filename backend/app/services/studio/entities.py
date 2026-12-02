@@ -7,7 +7,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.schemas.task import TaskCreatedRead
 from app.services.common import entity_not_found
-from app.services.one_shot_agents import ASSET_ANALYSIS_AGENTS, AssetAnalysisInput, AssetAnalysisRequest, submit_one_shot_task
+from app.services.one_shot_tasks import submit_one_shot_task
+from app.services.one_shot_agents import ASSET_ANALYSIS_AGENTS, AssetAnalysisInput, AssetAnalysisRequest
 from app.services.studio.entity_specs import entity_spec
 from app.services.studio.entity_crud import (
     create_entity as create_entity_service,

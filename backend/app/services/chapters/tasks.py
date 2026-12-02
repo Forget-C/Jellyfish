@@ -10,10 +10,11 @@ from app.schemas.task import TaskCreatedRead, TaskRetryRequest
 from app.services.chapters.explanations import validate_explanations
 from app.services.chapters.script_operations import validate_repair_input
 from app.services.common import entity_not_found
+from app.services.one_shot_tasks import submit_one_shot_task
 from app.services.one_shot_agents import (
     ChapterConsistencyInput, ChapterConsistencyRequest, ChapterRepairInput, ChapterRepairRequest,
     ChapterSimplificationRequest, SCRIPT_CONSISTENCY, SCRIPT_REPAIR, SCRIPT_SIMPLIFICATION,
-    SimplificationInput, submit_one_shot_task,
+    SimplificationInput,
 )
 from app.services.task_service import TaskService
 

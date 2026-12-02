@@ -8,7 +8,8 @@ from datetime import timedelta
 import httpx
 import pytest
 from botocore.exceptions import ClientError
-from sqlalchemy import event
+from fastapi import HTTPException
+from sqlalchemy import event, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core.contracts.generation import GenerationCommand
@@ -36,11 +37,11 @@ async def media_database():
         await engine.dispose()
 
 
-async def submit_media(sessions, *, modality="image", provider_name="Vidu"):
+async def submit_media(sessions, *, modality="image", provider_name="Vidu", image_url="https://images.invalid"):
     """使用公开受理入口创建媒体任务。"""
     async with sessions.begin() as db:
         db.add(Provider(id="provider", provider_key=provider_name.lower(), name="Production", api_key="original-secret",
-            base_url="https://common.invalid", image_base_url="https://images.invalid", video_base_url="https://videos.invalid"))
+            base_url="https://common.invalid", image_base_url=image_url, video_base_url="https://videos.invalid"))
         db.add(ExperimentSession(id="session", lab_type=modality))
         await db.flush()
         db.add(Model(id="model", provider_id="provider", category=modality,
@@ -53,6 +54,16 @@ async def submit_media(sessions, *, modality="image", provider_name="Vidu"):
                         "operation_input": {"kind": f"{modality}_generation", **({"ratio": "16:9"} if modality == "video" else {})}},
         }))).task_id
         return task_id
+
+
+@pytest.mark.asyncio
+async def test_invalid_route_is_rejected_before_media_admission():
+    async with media_database() as (_, sessions):
+        with pytest.raises(HTTPException) as error:
+            await submit_media(sessions, image_url="https://images.invalid:invalid/v1")
+        assert error.value.status_code == 422 and error.value.detail == "generation_model_unavailable"
+        async with sessions() as db:
+            assert await db.scalar(select(Task.id)) is None
 
 
 @pytest.mark.asyncio

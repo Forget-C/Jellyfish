@@ -16,7 +16,8 @@ from app.core.contracts.directing.division import DivisionDraft, DivisionImpact,
 from app.models.directing import ActiveCut, CutTakeReference, DirectingRevision, DivisionCommit, DivisionVersion, RevisionDependency, Sequence, Take
 from app.models.studio import Chapter
 from app.models.task import Task
-from app.services.one_shot_agents import CHAPTER_DIVISION, find_one_shot_request, submit_one_shot_task
+from app.services.one_shot_tasks import create_one_shot_task, find_one_shot_request
+from app.services.one_shot_agents import CHAPTER_DIVISION
 from app.services.directing.store import RevisionConflict
 from app.services.directing.workspace import WorkspaceService
 from app.services.directing.division_versions import current_version, record_version
@@ -54,7 +55,7 @@ class DivisionService(WorkspaceService):
         inputs = DivisionTaskInput(instruction=body.instruction, chapter_id=chapter_id, script_text=chapter.raw_text,
             source_version=body.source_version, division_baseline=dict(members.all()),
             source_explanations=explanation_basis(chapter)['items'])
-        return await submit_one_shot_task(self.db, **lookup, inputs=inputs, project_id=self.project_id,
+        return await create_one_shot_task(self.db, **lookup, inputs=inputs, project_id=self.project_id,
             metadata={'chapter_id': chapter_id, 'source_version': body.source_version},
             reject_active=True, model_id=body.model_id, title="分析章节场次")
 

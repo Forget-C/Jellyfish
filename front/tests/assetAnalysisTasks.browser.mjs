@@ -24,6 +24,7 @@ try {
   const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1440, height: 900 } })
   await page.addInitScript(() => { window.__ENV = { BACKEND_URL: location.origin } })
   const submitted = []
+  const resultReads = []
   let legacyRoute = false
   await page.route('**/api/**', async route => {
     const request = route.request()
@@ -36,11 +37,12 @@ try {
     const create = path.match(/\/studio\/entities\/(actor|scene|prop|costume)\/a1\/analysis\/tasks$/)
     if (create && request.method() === 'POST') {
       submitted.push([create[1], request.postDataJSON()])
-      return respond({ task_id: create[1], status: 'queued' })
+      return respond({ task_id: create[1], status: create[1] === 'scene' ? 'succeeded' : 'queued' })
     }
     const task = path.match(/\/film\/tasks\/(actor|scene|prop|costume)\/(status|result)$/)
     if (task) {
       const [, kind, endpoint] = task
+      if (endpoint === 'result') resultReads.push(kind)
       const { field, value, source } = assets[kind]
       return respond({ task_id: kind, status: 'succeeded', ...(endpoint === 'result' ? {
         result: { issues: [], suggestions: [{ field, value, source: 'explicit', evidence: source }] },
@@ -68,6 +70,7 @@ try {
     await panel.getByText('原文提取', { exact: true }).waitFor()
     await panel.getByText(`原文依据：${asset.source}`, { exact: true }).waitFor()
   }
+  assert.deepEqual(resultReads, Object.keys(assets))
   assert.equal(legacyRoute, false)
   assert.deepEqual(submitted.map(([kind, input]) => [kind, input.context, input.description]),
     Object.entries(assets).map(([kind, asset]) => [kind, asset.name, asset.source]))

@@ -21,7 +21,8 @@ from app.services.directing.scene_canvas import SCENE_TASK_ORDER, SceneCanvasSer
 from app.services.directing.store import RevisionConflict
 from app.services.llm.resolver import get_model_by_category
 from app.schemas.task import TaskCreatedRead
-from app.services.one_shot_agents import SCENE_OBJECT_EXTRACTION, submit_one_shot_task
+from app.services.one_shot_tasks import submit_one_shot_task
+from app.services.one_shot_agents import SCENE_OBJECT_EXTRACTION
 
 
 OBJECT_EXTRACTION_KIND = 'directing_object_extract'

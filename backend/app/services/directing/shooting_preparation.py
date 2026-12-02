@@ -15,7 +15,8 @@ from app.services.chapters.explanations import explanation_basis
 from app.services.directing.division import DivisionService, digest
 from app.services.directing.shooting_explanations import inherited_preparation, source_text
 from app.services.directing.store import RevisionConflict
-from app.services.one_shot_agents import CHAPTER_SHOOTING_CHECK, find_one_shot_request, submit_one_shot_task
+from app.services.one_shot_tasks import create_one_shot_task, one_shot_replay_receipt
+from app.services.one_shot_agents import CHAPTER_SHOOTING_CHECK
 
 
 class ShootingPreparationService(DivisionService):
@@ -128,20 +129,23 @@ class ShootingPreparationService(DivisionService):
         request = body.model_dump(mode='json')
         lookup = dict(operation=CHAPTER_SHOOTING_CHECK, request_id=body.request_id, request_payload=request,
                       target_type='directing_chapter', target_id=chapter_id)
-        replay = await find_one_shot_request(self.db, **lookup)
-        if replay is not None:
-            return replay
+        # Both persisted request layouts share the chapter lock and the same receipt identity.
+        agent_id = Task.input_snapshot['agent_request_id'].as_string()
         existing = await self.db.scalar(self._checks(chapter_id).where(
-            Task.input_snapshot['request']['request_id'].as_string() == body.request_id))
+            func.coalesce(agent_id, Task.input_snapshot['request']['request_id'].as_string()) == body.request_id)
+            .order_by(agent_id.is_not(None).desc()).limit(1))
         if existing is not None:
-            if existing.input_snapshot['request'] != request:
+            snapshot = existing.input_snapshot
+            if 'agent_request_id' in snapshot:
+                return one_shot_replay_receipt(existing, request)
+            if snapshot['request'] != request:
                 raise RevisionConflict('检查身份已用于另一份内容')
             return TaskCreatedRead(task_id=existing.id, status=TaskStatus(existing.status), reused=True)
         text = await source_text(self.db, chapter, body.source_version)
         self._validate_notes(text, body.preparation)
         inputs = ShootingCheckInput(script_text=text, shooting_preparation=body.preparation,
                                     source_explanations=self._explanations(chapter, body.source_version))
-        return await submit_one_shot_task(self.db, **lookup, inputs=inputs, project_id=self.project_id,
+        return await create_one_shot_task(self.db, **lookup, inputs=inputs, project_id=self.project_id,
             metadata={'chapter_id': chapter_id, 'source_version': body.source_version},
             reject_active=False, model_id=body.model_id, title="整章拍摄检查")
 

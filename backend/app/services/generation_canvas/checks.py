@@ -28,7 +28,7 @@ from app.services.generation_canvas.execution_basis import CanvasBasis, digest
 from app.services.generation_canvas.output_resolution import CanvasOutputContext
 from app.services.generation_canvas.store import CanvasStore
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
-from app.services.llm.task_execution import freeze_model_execution
+from app.services.llm.task_execution import freeze_generation_config
 from app.services.task_service import TaskService
 
 CHECK_REPORT_TARGET = 'canvas_check_report'
@@ -130,10 +130,7 @@ class CanvasChecks:
         if provider is not None:
             try:
                 config = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey.text)
-                basis = freeze_model_execution(model, provider, config)
-                return FrozenGenerationConfig(
-                    **basis.model_dump(exclude={'model_id'}), runtime_model_id=basis.model_id,
-                ), None
+                return freeze_generation_config(model, provider, config), None
             except (HTTPException, ValidationError):
                 pass
         return None, '所选检查模型的供应商配置不可用'

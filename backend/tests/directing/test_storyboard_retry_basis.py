@@ -10,6 +10,7 @@ from tests.directing.storyboard_prompt_fixture import video_prompt_response
 import pytest
 
 from app.models.llm import Model, Provider
+from app.models.task import Task
 from app.task_worker import TaskWorker
 from tests.directing.test_api import client_for
 from tests.directing.test_store import database
@@ -78,9 +79,26 @@ async def test_storyboard_retry_confirms_current_basis_and_recovers_same_canvas(
         updated = await data(await client.get(retry + '/basis'))
         assert updated['basis']['source_changed'] and updated['basis']['source_text'] == excerpt
         assert updated['source_kind'] == 'fixed'
+        async with sessions.begin() as db:
+            (await db.get(Model, 'retry-text')).params = {'temperature': 0.8}
+        regenerated = await data(await client.post(retry, json={
+            'request_id': 'new-inputs', 'regenerate': True, 'basis_token': updated['basis']['token'],
+        }))
+        async with sessions() as db:
+            fresh = await db.get(Task, regenerated['task_id'])
+            assert fresh.retry_of_task_id is None
+            assert fresh.input_snapshot['model_execution_basis']['model_params'] == {'temperature': 0.8}
+        await data(await client.post('/api/v1/film/tasks/' + regenerated['task_id'] + '/cancel', json={}))
         command['basis_token'] = updated['basis']['token']
         accepted = await data(await client.post(retry, json=command))
         assert accepted['canvas_id'] == original['canvas_id'] and accepted['task_id'] != original['task_id']
+        async with sessions() as db:
+            child = await db.get(Task, accepted['task_id'])
+            source = await db.get(Task, original['task_id'])
+            assert child.retry_of_task_id == source.id
+            for key in ('model_execution_basis', 'run_args', 'production_execution_basis'):
+                assert child.input_snapshot[key] == source.input_snapshot[key]
+            assert child.input_snapshot['baseline']['document'] == source.input_snapshot['baseline']['document']
         assert accepted['status'] == 'queued'
         assert (await client.get(retry + '/basis')).status_code == 409
         assert (await client.post(retry, json={**command, 'request_id': 'different-retry'})).status_code == 409

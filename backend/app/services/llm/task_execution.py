@@ -5,6 +5,7 @@ from typing import Any
 
 import httpx
 from fastapi import HTTPException
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.generation import FrozenGenerationConfig
@@ -51,6 +52,17 @@ def freeze_model_execution(model: Model, provider: Provider, config: ResolvedPro
         base_url=_execution_endpoint(config.base_url), model_params=without_model_credentials(model.params or {}),
         capability_profile=model.capability_profile,
     )
+
+
+def freeze_generation_config(model: Model, provider: Provider, config: ResolvedProviderConfig) -> FrozenGenerationConfig:
+    """将提交时的模型依据序列化为生成任务和画布共用的私有快照。"""
+    try:
+        basis = freeze_model_execution(model, provider, config)
+        return FrozenGenerationConfig(
+            runtime_model_id=basis.model_id, **basis.model_dump(exclude={"model_id"}),
+        )
+    except (ValidationError, httpx.InvalidURL) as exc:
+        raise HTTPException(422, detail="generation_model_unavailable") from exc
 
 
 async def resolve_task_model_execution(

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { FilmService } from '../../../../services/generated'
 import type { TaskEventRead, TaskStatus, TaskStatusRead } from '../../../../services/generated'
 
@@ -59,7 +59,7 @@ export function createRelationTaskState(
   return {
     taskId: data.task_id,
     status: data.status,
-    progress: 0,
+    progress: data.status === 'succeeded' ? 100 : 0,
     cancelRequested: options?.cancelRequested ?? false,
   }
 }
@@ -134,166 +134,105 @@ export function useRelationTaskPolling({
 }: UseRelationTaskPollingOptions) {
   const [task, setTask] = useState<RelationTaskState | null>(null)
   const [settledTask, setSettledTask] = useState<RelationTaskState | null>(null)
-  const previousTaskIdRef = useRef<string | null>(null)
-  const onTaskSettledRef = useRef<UseRelationTaskPollingOptions['onTaskSettled']>(onTaskSettled)
+  // Receipts can resolve after the editor has switched to another target.
+  const scope = useMemo(() => ({ enabled, relationType, relationEntityId, open: false, revision: 0, settled: new Set<string>() }),
+    [enabled, relationType, relationEntityId])
   const taskRef = useRef<RelationTaskState | null>(null)
+  const onTaskSettledRef = useRef(onTaskSettled)
 
   useEffect(() => {
     onTaskSettledRef.current = onTaskSettled
   }, [onTaskSettled])
 
-  const setTrackedTask = useCallback((next: RelationTaskState | null) => {
-    setTask(next)
+  const setTrackedTask = useCallback((next: RelationTaskState | null, expectedTaskId?: string) => {
+    if (!scope.open || (expectedTaskId && taskRef.current?.taskId !== expectedTaskId)) return
+    const id = next?.taskId ?? expectedTaskId
+    if (id && scope.settled.has(id)) return
+    scope.revision++
+    const active = next && isActiveTaskStatus(next.status) ? next : null
+    taskRef.current = active
+    setTask(active)
+    setSettledTask(active ? null : next)
+    if (!active && id) {
+      scope.settled.add(id)
+      void Promise.resolve(onTaskSettledRef.current?.(id, next)).catch(() => undefined)
+    }
+  }, [scope])
+
+  useEffect(() => {
+    scope.open = !!(scope.enabled && scope.relationEntityId)
+    taskRef.current = null
+    setTask(null)
     setSettledTask(null)
-    taskRef.current = next
-    previousTaskIdRef.current = next?.taskId ?? null
-  }, [])
+    const revision = ++scope.revision
+    if (scope.enabled && scope.relationEntityId) {
+      void loadActiveRelationTask(scope.relationType, scope.relationEntityId).then(next => {
+        if (scope.revision === revision) setTrackedTask(next)
+      }).catch(() => undefined)
+    }
+    return () => { scope.open = false }
+  }, [scope, setTrackedTask])
+
+  const activeTaskId = task?.taskId
 
   useEffect(() => {
+    if (!enabled || !activeTaskId) return
+    if (streamEvents) {
+      const stream = connectEventStream<TaskEventRead>({
+        request: cursor => FilmService.taskEvents({ taskId: activeTaskId, cursor }),
+        onEvent: event => {
+          if (event.task_id === activeTaskId && event.type === 'task.status') {
+            setTrackedTask(toRelationTaskStateFromStatusRead(event.payload as TaskStatusRead), activeTaskId)
+          }
+        },
+      })
+      return () => stream.close()
+    }
     let cancelled = false
-    if (!enabled || !relationEntityId) {
-      setTask(null)
-      setSettledTask(null)
-      taskRef.current = null
-      previousTaskIdRef.current = null
-      return () => {
-        cancelled = true
-      }
-    }
-
-    const load = async () => {
-      try {
-        const nextTask = await loadActiveRelationTask(relationType, relationEntityId)
-        if (cancelled) return
-        setTask(nextTask)
-        setSettledTask(null)
-        taskRef.current = nextTask
-        const previousTaskId = previousTaskIdRef.current
-        if (previousTaskId && !nextTask) {
-          await onTaskSettledRef.current?.(previousTaskId, null)
-        }
-        previousTaskIdRef.current = nextTask?.taskId ?? null
-      } catch {
-        if (!cancelled) {
-          setTask(null)
-          setSettledTask(null)
-          taskRef.current = null
-          previousTaskIdRef.current = null
-        }
-      }
-    }
-
-    void load()
-    return () => {
-      cancelled = true
-    }
-  }, [enabled, relationEntityId, relationType])
-
-  const activeTaskId = isActiveTaskStatus(task?.status) ? task?.taskId : undefined
-
-  useEffect(() => {
-    if (!enabled || !activeTaskId || !streamEvents) return
-    const stream = connectEventStream<TaskEventRead>({
-      request: cursor => FilmService.taskEvents({ taskId: activeTaskId, cursor }),
-      onEvent: event => {
-        if (event.task_id !== activeTaskId || event.type !== 'task.status') return
-        const next = toRelationTaskStateFromStatusRead(event.payload as TaskStatusRead)
-        if (isActiveTaskStatus(next.status)) {
-          setTask(next)
-          taskRef.current = next
-          return
-        }
-        setTask(null)
-        setSettledTask(next)
-        taskRef.current = null
-        previousTaskIdRef.current = null
-        void Promise.resolve(onTaskSettledRef.current?.(activeTaskId, next)).catch(() => undefined)
-      },
-    })
-    return () => stream.close()
-  }, [activeTaskId, enabled, streamEvents])
-
-  useEffect(() => {
-    let cancelled = false
-    let timer: number | null = null
-
-    if (!enabled || streamEvents || !task?.taskId || !isActiveTaskStatus(task.status)) {
-      return () => {
-        cancelled = true
-      }
-    }
-
     const poll = async () => {
       try {
-        const currentTask = taskRef.current
-        if (!currentTask?.taskId) return
-        const nextTask = await loadTaskState(currentTask.taskId)
-        if (cancelled) return
-        if (nextTask && isActiveTaskStatus(nextTask.status)) {
-          setTask(nextTask)
-          setSettledTask(null)
-          taskRef.current = nextTask
-          previousTaskIdRef.current = nextTask.taskId
-          timer = window.setTimeout(() => {
-            void poll()
-          }, pollIntervalMs)
-          return
-        }
-        const settledTaskId = previousTaskIdRef.current
-        setTask(null)
-        setSettledTask(nextTask)
-        taskRef.current = null
-        previousTaskIdRef.current = null
-        if (settledTaskId) {
-          await onTaskSettledRef.current?.(settledTaskId, nextTask)
-        }
-      } catch {
-        if (!cancelled) {
-          timer = window.setTimeout(() => {
-            void poll()
-          }, pollIntervalMs)
-        }
+        const next = await loadTaskState(activeTaskId)
+        if (!cancelled) setTrackedTask(next, activeTaskId)
+      } finally {
+        if (!cancelled && taskRef.current?.taskId === activeTaskId) schedule()
       }
     }
+    const schedule = () => { timer = window.setTimeout(() => void poll().catch(() => undefined), pollIntervalMs) }
+    let timer: number
+    schedule()
+    return () => { cancelled = true; window.clearTimeout(timer) }
+  }, [activeTaskId, enabled, streamEvents, pollIntervalMs, setTrackedTask])
 
-    timer = window.setTimeout(() => {
-      void poll()
-    }, pollIntervalMs)
-
-    return () => {
-      cancelled = true
-      if (timer !== null) window.clearTimeout(timer)
-    }
-  }, [enabled, pollIntervalMs, streamEvents, task?.taskId, task?.status])
-
-  return { task, settledTask, setTrackedTask, previousTaskIdRef }
+  return { task, settledTask, setTrackedTask }
 }
 
 export function useCancelableRelationTask(options: UseRelationTaskPollingOptions) {
-  const relationTask = useRelationTaskPolling(options)
+  const { task, settledTask, setTrackedTask } = useRelationTaskPolling(options)
 
   const trackTaskData = useCallback(
     (data: AsyncTaskCreateLike | null | undefined, taskOptions?: { cancelRequested?: boolean }) => {
       if (!data) return null
       const nextTask = createRelationTaskState(data, taskOptions)
-      relationTask.setTrackedTask(nextTask)
+      setTrackedTask(nextTask)
       return nextTask
     },
-    [relationTask],
+    [setTrackedTask],
   )
 
   const applyCancelData = useCallback(
     (data?: TaskCancelLike | null) => {
-      if (!relationTask.task) return null
-      const nextTask = applyCancelToRelationTaskState(relationTask.task, data)
-      relationTask.setTrackedTask(nextTask)
+      if (!task) return null
+      const nextTask = applyCancelToRelationTaskState(task, data)
+      setTrackedTask(nextTask, task.taskId)
       return nextTask
     },
-    [relationTask],
+    [setTrackedTask, task],
   )
 
   return {
-    ...relationTask,
+    task,
+    settledTask,
+    setTrackedTask,
     trackTaskData,
     applyCancelData,
   }

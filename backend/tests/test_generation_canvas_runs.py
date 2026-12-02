@@ -341,6 +341,15 @@ async def test_success_current_output_receipt_replay_and_failure_keep_prior_publ
     assert all(run['lifecycle'] == 'finished' for run in state['runs'])
     worker.text_pool.shutdown(wait=False)
 
+    async with runtime.sessions.begin() as db:
+        provider = await db.get(Provider, runtime.provider_id)
+        provider.base_url = 'https://frozen.test:invalid/v1'
+    state = (await runtime.client.get(runtime.url + '/runtime')).json()['data']
+    assert state['current_outputs']['m'][0]['text'] == 'Complete output'
+    blocked = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'm'})).json()['data']
+    assert not blocked['can_run'] and blocked['preview_token'] is None
+    assert any(issue['code'] == 'MODEL_UNAVAILABLE' for issue in blocked['diagnostics'])
+
 
 @pytest.mark.asyncio
 async def test_activity_guards_allow_edits_but_reject_card_canvas_project_deletion(runtime):
@@ -933,6 +942,14 @@ async def test_text_card_precheck_survives_key_rotation_and_worker_uses_current_
     async with runtime.sessions() as db:
         task = await db.get(Task, node['task_id'])
         stored = await db.get(CanvasRunNode, node['id'])
+        assert stored.execution_snapshot['execution_config'] == {
+            'runtime_model_id': runtime.model_id, 'model_name': 'frozen-model',
+            'provider_id': runtime.provider_id, 'provider_key': 'openai', 'base_url': 'https://frozen.test/v1',
+            'model_params': {'temperature': 0.3, 'default_headers': {},
+                             'metadata': {'provenance': [{'flag': 'same'}]}},
+        }
+        assert task.input_snapshot['execution_config'] == {**stored.execution_snapshot['execution_config'],
+                                                           'text_response_mode': 'streaming'}
         snapshots = repr((task.input_snapshot, stored.execution_snapshot))
     for secret in ('private-secret', 'after-preview', 'after-acceptance', 'new-model-private',
                    'preview-secret', 'preview-query', 'current-secret', 'current-query',

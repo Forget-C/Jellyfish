@@ -1,5 +1,6 @@
 """当前输出与依据查询；沿用调用方事务，不缓存动态结果或推进任务。"""
 from fastapi import HTTPException
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.generation_canvas import CanvasCurrentOutput, CanvasResultSet
@@ -9,7 +10,7 @@ from app.services.generation_canvas.capabilities import canvas_text_response_mod
 from app.services.generation_canvas.execution_basis import CanvasModelContext, build_basis
 from app.services.generation_canvas.output_resolution import CanvasOutputContext
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
-from app.services.llm.task_execution import freeze_model_execution
+from app.services.llm.task_execution import freeze_generation_config
 
 
 class CanvasCurrentState:
@@ -27,7 +28,7 @@ class CanvasCurrentState:
         if not isinstance(card, ModelCard):
             raise HTTPException(404, 'Model card not found')
         cap = None
-        model, provider, config = None, None, None
+        model, frozen = None, None
         issues = []
         category = ModelCategoryKey(card.type.removeprefix('model.'))
         if card.model_id:
@@ -40,7 +41,8 @@ class CanvasCurrentState:
                     raise HTTPException(422, 'provider_unavailable')
                 config = resolve_provider_config_from_provider(provider=provider, category=category)
                 cap = await model_capability(self.db, card.model_id)
-            except HTTPException:
+                frozen = freeze_generation_config(model, provider, config).model_dump(mode='json')
+            except (HTTPException, ValidationError):
                 issues.append(CanvasDiagnostic(code='MODEL_UNAVAILABLE', message='所选模型或供应商不可用', target={'card_id': card_id, 'path': ['model_id']}, blocks=['run']))
         else:
             issues.append(CanvasDiagnostic(code='MODEL_REQUIRED', message='请选择模型', target={'card_id': card_id, 'path': ['model_id']}, blocks=['run']))
@@ -55,14 +57,9 @@ class CanvasCurrentState:
                 message = '当前模型没有可用的文本响应方式'
             issues.append(CanvasDiagnostic(code='TEXT_CAPABILITY_UNAVAILABLE', message=message,
                                            target={'card_id': card_id, 'path': ['model_id']}, blocks=['run']))
-        frozen = None
-        if config and model and provider:
-            basis = freeze_model_execution(model, provider, config)
-            frozen = basis.model_dump(exclude={'model_id'}, exclude_none=True)
-            frozen.update(base_url=basis.base_url, runtime_model_id=basis.model_id)
-            # Legacy snapshots already stream unless the model disabled streaming.
-            if text_mode and (text_mode == 'non_streaming' or frozen['model_params'].get('disable_streaming')):
-                frozen['text_response_mode'] = text_mode
+        # Omit the default response mode to preserve the hash of admitted streaming inputs.
+        if frozen and text_mode and (text_mode == 'non_streaming' or frozen['model_params'].get('disable_streaming')):
+            frozen['text_response_mode'] = text_mode
         model_context = CanvasModelContext(
             model={'id': model.id, 'name': model.name, 'params': model.params} if model else None,
             execution_config=frozen, capability=cap, diagnostics=issues)
