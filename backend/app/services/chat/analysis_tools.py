@@ -1,0 +1,63 @@
+"""Tool bindings for one-shot operations admitted by laboratory chat."""
+import asyncio
+from hashlib import sha256
+import json
+from typing import Literal
+
+from fastapi import HTTPException
+from langchain.tools import ToolRuntime, tool
+from pydantic import ValidationError
+
+from app.models.llm import ModelCategoryKey
+from app.services.llm.resolver import build_provider_agent_model, get_model_by_category, get_provider_by_model_or_id
+from app.services.one_shot_agents import SCRIPT_SIMPLIFICATION, SimplificationInput, submit_one_shot_task
+from app.services.studio.experiment_messages import ExperimentMessageDraft, append_experiment_messages, publish_analysis_task_message
+
+
+def _input(script_text: str) -> SimplificationInput:
+    try:
+        return SimplificationInput(script_text=script_text)
+    except ValidationError as error:
+        raise HTTPException(422, '请先提供需要精简的原文') from error
+
+
+def laboratory_analysis_tools(turn):
+    """Only this scenario authorizes simplification of the text provided to the tool."""
+
+    @tool
+    async def simplify_script(script_text: str) -> dict:
+        """Condense the supplied text now. Use when the user needs a result in this reply."""
+        inputs = _input(script_text)
+        async with turn.sessions.begin() as db:
+            await turn.require_active(db)
+            model = await get_model_by_category(db, ModelCategoryKey.text, model_or_id=turn.models.text)
+            provider = await get_provider_by_model_or_id(db, model)
+            llm = build_provider_agent_model(provider=provider, model=model, thinking=False)
+        result = await asyncio.to_thread(SCRIPT_SIMPLIFICATION.invoke, llm, inputs.model_dump(mode='json'))
+        async with turn.sessions.begin() as db:
+            await turn.require_active(db)
+        return result.model_dump(mode='json')
+
+    @tool
+    async def submit_analysis_task(runtime: ToolRuntime, operation: Literal['script_simplify'], script_text: str) -> dict:
+        """Submit script_simplify for background execution. Return its task ID without waiting."""
+        inputs = _input(script_text)
+        call_id = runtime.tool_call_id
+        key = sha256(json.dumps([turn.turn_id, call_id]).encode()).hexdigest()
+        async with turn.sessions.begin() as db:
+            await turn.require_active(db)
+            receipt = await submit_one_shot_task(
+                db, operation=SCRIPT_SIMPLIFICATION, request_id=key, inputs=inputs,
+                target_type='experiment_session', target_id=turn.session_id, project_id=None,
+                metadata={'session_id': turn.session_id, 'turn_id': turn.turn_id},
+                reject_active=False, model_id=turn.models.text, title='原文精简',
+            )
+            if not receipt.reused:
+                messages = await append_experiment_messages(db, session_id=turn.session_id, drafts=[
+                    ExperimentMessageDraft(role='task', task_id=receipt.task_id, content='原文精简',
+                        payload={'turn_id': turn.turn_id, 'tool_call_id': call_id, 'modality': 'analysis'}),
+                ])
+                await publish_analysis_task_message(db, receipt.task_id, turn.session_id, message=messages[0])
+        return {**receipt.model_dump(mode='json'), 'operation': operation}
+
+    return [simplify_script, submit_analysis_task]
