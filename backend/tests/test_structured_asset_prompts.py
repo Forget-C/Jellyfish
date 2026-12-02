@@ -157,6 +157,7 @@ async def test_candidate_publisher_does_not_replace_asset_image(asset_db):
 @pytest.mark.asyncio
 async def test_same_numeric_slot_id_cannot_cross_asset_categories(asset_db):
     """不同资产表的数字 ID 重合时，门禁和写回都必须使用目标类别。"""
+    from app.models.task import TaskOutput
     from app.services.generation.gate import GenerationEntityGate
     from app.services.generation.publishers.asset_image import AssetImagePublisher
     from app.core.contracts.generation import GenerationTarget, ResolvedGenerationSnapshot, ImageGenerationOperationInput
@@ -166,13 +167,15 @@ async def test_same_numeric_slot_id_cannot_cross_asset_categories(asset_db):
     asset_db.add(row)
     await asset_db.flush()
     gate = GenerationEntityGate()
-    assert await gate._asset_slot_belongs_to(asset_db, slot_id="1", entity_id="scene", asset_type="scene")
-    assert not await gate._asset_slot_belongs_to(asset_db, slot_id="1", entity_id="actor", asset_type="scene")
+    assert await gate.lock_asset_slot(asset_db, slot_id="1", entity_id="scene", asset_type="scene")
+    assert not await gate.lock_asset_slot(asset_db, slot_id="1", entity_id="actor", asset_type="scene")
     snapshot = ResolvedGenerationSnapshot(
         model_id="test", canonical_target=GenerationTarget(kind="asset_image_slot", asset_type="scene", entity_id="scene", slot_id="1"),
         expected_version_id=row.version_id, operation_input=ImageGenerationOperationInput(),
     )
-    assert await AssetImagePublisher()._publish_file(asset_db, snapshot=snapshot, file_id="replacement", expected_version_id=row.version_id)
+    artifact = TaskOutput(task_id="scene-task", ordinal=0, file_id="replacement")
+    await AssetImagePublisher().publish_terminal(asset_db, snapshot=snapshot, artifacts=[artifact])
+    assert artifact.delivery_status == "published"
     await asset_db.refresh(row)
     assert row.file_id == "replacement"
     assert (await asset_db.get(ActorImage, 1)).file_id == "front"
