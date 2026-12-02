@@ -138,6 +138,7 @@ export type { ArrangeCanvasCards } from './models/ArrangeCanvasCards';
 export type { ArtifactAnswer } from './models/ArtifactAnswer';
 export type { ArtifactOption } from './models/ArtifactOption';
 export type { ArtifactQuestion } from './models/ArtifactQuestion';
+export type { AssetAnalysisRequest } from './models/AssetAnalysisRequest';
 export type { AssetImagePromptRenderBody } from './models/AssetImagePromptRenderBody';
 export type { AssetPromptAudit } from './models/AssetPromptAudit';
 export type { AssetPromptReference } from './models/AssetPromptReference';
