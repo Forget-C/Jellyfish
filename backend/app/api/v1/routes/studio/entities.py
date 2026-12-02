@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -17,9 +17,7 @@ from app.schemas.studio.entity_existence import (
 from app.schemas.studio.cast import ActorCreate, ActorUpdate, CharacterCreate, CharacterUpdate
 from app.schemas.studio.assets import SceneCreate, SceneUpdate, PropCreate, PropUpdate, CostumeCreate, CostumeUpdate
 from app.schemas.task import TaskCreatedRead
-from app.services.common import entity_not_found
-from app.services.one_shot_agents import ASSET_ANALYSIS_AGENTS, AssetAnalysisInput, AssetAnalysisRequest, submit_one_shot_task
-from app.services.studio.entity_specs import entity_spec
+from app.services.one_shot_agents import AssetAnalysisRequest
 from app.services.studio.entities import StudioEntitiesService
 from app.core.contracts.asset_prompts import AssetPromptReference
 
@@ -37,16 +35,7 @@ async def create_asset_analysis_task(
     body: AssetAnalysisRequest, db: AsyncSession = Depends(get_db, scope="function"),
 ) -> ApiResponse[TaskCreatedRead]:
     """分析编辑器中的资产描述并返回任务回执。"""
-    asset = await db.get(entity_spec(entity_type).model, entity_id, with_for_update=True)
-    if asset is None:
-        raise HTTPException(404, detail=entity_not_found("Asset"))
-    receipt = await submit_one_shot_task(
-        db, operation=ASSET_ANALYSIS_AGENTS[entity_type], request_id=body.request_id,
-        inputs=AssetAnalysisInput(description=body.description, context=body.context),
-        target_type="character_portrait_analysis" if entity_type == "actor" else f"{entity_type}_info_analysis",
-        target_id=f"{entity_type}_image:{asset.id}", project_id=asset.project_id,
-        metadata={"asset_type": entity_type, "asset_id": asset.id}, reject_active=True,
-    )
+    receipt = await StudioEntitiesService(db).create_analysis_task(entity_type, entity_id, body)
     return created_response(receipt)
 
 

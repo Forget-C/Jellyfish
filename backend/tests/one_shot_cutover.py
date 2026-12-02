@@ -18,7 +18,7 @@ _MIGRATED_KINDS = {
 
 
 @asynccontextmanager
-async def cutover_client(sessions, monkeypatch):
+async def cutover_client(sessions, monkeypatch, *, include_app=False):
     """Accept new requests with every old route absent and guard all eleven Worker branches."""
     async def database():
         async with sessions.begin() as db:
@@ -44,4 +44,4 @@ async def cutover_client(sessions, monkeypatch):
 
     app.add_exception_handler(CanvasDomainError, http_exception_handler)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
-        yield client
+        yield (client, app) if include_app else client

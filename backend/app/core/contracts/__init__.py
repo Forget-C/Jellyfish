@@ -26,7 +26,7 @@ from app.core.contracts.media import (
     ImageMediaInput, MediaReference, VideoFrameMediaReferences, VideoMediaInput,
     VideoSubjectMediaReference,
 )
-from app.core.contracts.text_generation import ScriptOperationInput, TextChatInput, TextChatMessage
+from app.core.contracts.text_generation import TextChatInput, TextChatMessage
 from app.core.contracts.streaming import (
     GenerationStreamEvent,
     GenerationStreamEventSequence,
@@ -78,7 +78,6 @@ __all__ = [
     "VideoSubjectMediaReference",
     "TextChatInput",
     "TextChatMessage",
-    "ScriptOperationInput",
     "GenerationStreamEvent",
     "GenerationStreamEventSequence",
     "StreamEventType",

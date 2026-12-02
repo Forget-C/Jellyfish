@@ -152,6 +152,7 @@ class TaskService:
         if result.rowcount:
             row = await self.db.get(Task, task_id, populate_existing=True)
             await self._sync_target(row)
+            await self.db.flush()
         return bool(result.rowcount)
 
     async def claim_next(self, *, worker_id: str, kinds: Sequence[str], timeout_seconds: int = 1800) -> Task | None:
@@ -603,14 +604,20 @@ class TaskService:
             await publish_analysis_task_message(self.db, row.id, row.target_id)
 
     async def append_canvas_text(self, task_id: str, delta: str, *, field: str = TEXT_CHAT_PUBLIC_FIELD) -> bool:
-        """Commit a public text batch and its canvas projection under the task lock."""
+        """Commit a canvas text batch and its canvas projection under the task lock."""
+        return await self.append_public_text(task_id, delta, field=field, canvas=True)
+
+    async def append_public_text(self, task_id: str, delta: str, *, field: str, canvas: bool = False) -> bool:
+        """Write a batch only for the admitted public text field."""
         row = await self._lock(task_id)
         if row is None or row.status != TaskStatus.running or row.cancel_requested_at is not None:
             if row is not None and row.status == TaskStatus.running and row.cancel_requested_at is not None:
                 await self.finish(task_id, cancelled=True)
             return False
-        if row.target_type != 'canvas_node':
+        if canvas and row.target_type != 'canvas_node':
             raise ValueError('stream target is not a canvas node')
+        if not canvas and row.public_text_field != field:
+            raise ValueError('stream field was not admitted for public output')
         if row.stage != 'generating':
             row.stage = 'generating'
             self._publish_status(row)
@@ -618,5 +625,6 @@ class TaskService:
             from app.services.task_events import append_task_event
             append_task_event(self.db, row, TASK_TEXT_DELTA_EVENT, {"field": field, "delta": delta})
         await self.db.flush()
-        await self._sync_target(row, delta=delta)
+        if canvas:
+            await self._sync_target(row, delta=delta)
         return True

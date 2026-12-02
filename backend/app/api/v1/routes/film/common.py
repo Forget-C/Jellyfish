@@ -50,7 +50,3 @@ class ShotFramePromptRequest(BaseModel):
     """镜头分镜帧提示词生成任务请求。"""
 
     frame_type: str = Field(..., description="first | last | key")
-
-
-class TaskCreated(BaseModel):
-    task_id: str = Field(..., description="任务 ID")

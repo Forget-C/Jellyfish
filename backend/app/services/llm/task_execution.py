@@ -1,28 +1,17 @@
 """任务提交时固定执行依据，调用供应商时读取当前凭据。"""
 
+from dataclasses import replace
 from typing import Any
 
 import httpx
 from fastapi import HTTPException
-from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.generation import FrozenGenerationConfig
+from app.core.contracts.model_execution import ModelExecutionBasis
 from app.core.integrations.media_provider import ProviderDataError
 from app.models.llm import Model, ModelCategoryKey, Provider
 from app.services.llm.provider_resolver import ResolvedProviderConfig, resolve_provider_config_from_provider
-
-
-class ModelExecutionBasis(BaseModel):
-    """经受理的模型身份、路由及影响产出的参数。"""
-
-    model_id: str
-    model_name: str
-    provider_id: str
-    provider_key: str
-    base_url: str | None
-    model_params: dict[str, Any]
-    capability_profile: dict[str, Any] | None = None
 
 
 _AUTH_FIELDS = {
@@ -87,6 +76,10 @@ async def resolve_task_model_execution(
         raise ProviderDataError("task_provider_unavailable") from error
     if _execution_endpoint(config.base_url) != basis.base_url:
         raise ProviderDataError("task_provider_endpoint_changed")
+    headers = (model.params or {}).get("default_headers") if verify_model else None
+    if isinstance(headers, dict):
+        auth_headers = {key: value for key, value in headers.items() if key.lower() in _AUTH_FIELDS}
+        return replace(config, auth_headers=auth_headers)
     return config
 
 
@@ -108,3 +101,9 @@ def frozen_model_basis(frozen: FrozenGenerationConfig) -> ModelExecutionBasis:
         "model_id": frozen.runtime_model_id,
         **frozen.model_dump(exclude={"api_key", "runtime_model_id", "text_response_mode"}),
     })
+
+def runtime_text_parameters(params: dict[str, Any], config: ResolvedProviderConfig) -> dict[str, Any]:
+    """Use only the current recognized credentials, retaining admitted non-auth defaults."""
+    if not config.auth_headers:
+        return dict(params)
+    return {**params, "default_headers": {**(params.get("default_headers") or {}), **config.auth_headers}}

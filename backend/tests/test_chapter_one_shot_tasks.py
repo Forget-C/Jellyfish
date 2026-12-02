@@ -3,6 +3,7 @@
 import asyncio
 import json
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from hashlib import sha256
 from threading import Event
 from time import perf_counter
@@ -218,7 +219,7 @@ async def test_retry_preserves_accepted_inputs_and_deduplicates_requests(chapter
 
     async with sessions.begin() as db:
         model = await db.get(Model, client.model_id)
-        model.params = {"temperature": 0.2}
+        model.params = {"temperature": 0.2, "default_headers": {"X-Api-Key": "first-header", "X-Project": "original-project"}}
     accepted = await client.post(route, json=body)
     assert accepted.status_code == 201, accepted.text
     origin = accepted.json()["data"]["task_id"]
@@ -233,7 +234,7 @@ async def test_retry_preserves_accepted_inputs_and_deduplicates_requests(chapter
     assert (await client.patch(client.chapter_path, json={"raw_text": "另一入口改文。"})).is_success
     async with sessions.begin() as db:
         model = await db.get(Model, client.model_id)
-        model.params = {"temperature": 0.8}
+        model.params = {"temperature": 0.8, "default_headers": {"x-api-key": "rotated-header", "X-Project": "later-project"}}
         provider = await db.get(Provider, client.provider_id)
         provider.api_key = "rotated-secret"
 
@@ -257,11 +258,15 @@ async def test_retry_preserves_accepted_inputs_and_deduplicates_requests(chapter
             return super()._generate(messages, *args, **kwargs)
 
     def observe(**kwargs):
-        model_calls.append((kwargs["model"], kwargs["temperature"], kwargs["api_key"]))
+        model_calls.append((kwargs["model"], kwargs["temperature"], kwargs["api_key"], kwargs["default_headers"]))
         return ObservedModel('{"simplified_script_text":"灯坏了。雨停了。","simplification_summary":"重试结果"}')
 
     await execute_chapter_tasks(sessions, monkeypatch, None, model_factory=observe)
-    assert model_calls == [("gpt-4o", 0.2, "rotated-secret")]
+    assert model_calls == [("gpt-4o", 0.2, "rotated-secret", {"x-api-key": "rotated-header", "X-Project": "original-project"})]
+    from app.models.task import Task
+    async with sessions() as db:
+        persisted = json.dumps((await db.get(Task, child)).input_snapshot)
+        assert all(secret not in persisted for secret in ("first-header", "rotated-header", "rotated-secret"))
     assert any(body["script_text"] in prompt for prompt in prompts)
     assert all("另一入口改文" not in prompt for prompt in prompts)
     original_result = (await client.get(f"/api/v1/film/tasks/{origin}/result")).json()["data"]
@@ -352,15 +357,6 @@ async def test_mysql_task_subscribers_resume_while_worker_is_running(monkeypatch
     monkeypatch.setattr("app.task_worker.build_langchain_chat", lambda **_: PausedModel(
         '{"simplified_script_text":"雨停了。","simplification_summary":"保留天气转折。"}'))
 
-    app = FastAPI()
-    app.include_router(chapter_router, prefix="/api/v1/studio/chapters")
-    app.include_router(task_router, prefix="/api/v1/film")
-
-    async def database():
-        async with sessions.begin() as db:
-            yield db
-
-    app.dependency_overrides[get_db] = database
     try:
         async with sessions.begin() as db:
             db.add_all([
@@ -379,7 +375,7 @@ async def test_mysql_task_subscribers_resume_while_worker_is_running(monkeypatch
             else:
                 settings.default_text_model_id = model_id
 
-        async with (httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client,
+        async with (cutover_client(sessions, monkeypatch, include_app=True) as (client, app),
                     httpx.AsyncClient() as model_client):
             accepted = await client.post(f"/api/v1/studio/chapters/{chapter_id}/simplification/tasks", json={
                 "request_id": suffix, "script_text": "下了一整晚的雨，终于停了。",
@@ -429,3 +425,51 @@ async def test_mysql_task_subscribers_resume_while_worker_is_running(monkeypatch
             if settings is not None and settings.default_text_model_id == model_id:
                 settings.default_text_model_id = previous_model_id
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_registered_one_shot_streams_only_explicit_public_text(chapter_task_client, monkeypatch):
+    from app.services.chapters import tasks
+    from app.services.one_shot_agents import ONE_SHOT_AGENTS, SCRIPT_SIMPLIFICATION
+    from tests.test_remote_media_task_events import frames
+
+    client, sessions = chapter_task_client
+    release = asyncio.Event()
+    emitted = asyncio.Event()
+
+    async def stream(_llm, _input, publish):
+        assert await publish("雨停了")
+        emitted.set()
+        await release.wait()
+        assert await publish("。")
+        return SCRIPT_SIMPLIFICATION.output_type(simplified_script_text="雨停了。", simplification_summary="私有运行分片之外的最终摘要")
+
+    registered = replace(SCRIPT_SIMPLIFICATION, version=2, public_text_field="simplified_script_text", execute_streaming=stream)
+    monkeypatch.setattr(tasks, "SCRIPT_SIMPLIFICATION", registered)
+    monkeypatch.setitem(ONE_SHOT_AGENTS, (registered.key, registered.version), registered)
+    monkeypatch.setattr("app.task_worker.build_langchain_chat", lambda **_: _MockChatModel("{}"))
+    accepted = await client.post(f"{client.chapter_path}/simplification/tasks",
+                                 json={"request_id": "public-text", "script_text": "雨终于停了。"})
+    assert accepted.status_code == 201, accepted.text
+    path = f"/api/v1/film/tasks/{accepted.json()['data']['task_id']}"
+    status = (await client.get(path + "/status")).json()["data"]
+    assert "text.delta" in status["supported_events"]
+    async with httpx.AsyncClient() as model_client:
+        worker = TaskWorker(sessions, client=model_client)
+        try:
+            await worker.tick()
+            await asyncio.wait_for(emitted.wait(), 5)
+            result = (await client.get(path + "/result")).json()["data"]
+            assert result["status"] == "running" and result["result"] is None
+            release.set()
+            await asyncio.gather(*worker.jobs.values())
+        finally:
+            release.set()
+            worker.text_pool.shutdown(wait=True)
+    events = frames(await client.get(path + "/events"))
+    assert [event["payload"] for event in events if event["type"] == "text.delta"] == [
+        {"field": "simplified_script_text", "delta": "雨停了"},
+        {"field": "simplified_script_text", "delta": "。"},
+    ]
+    result = (await client.get(path + "/result")).json()["data"]
+    assert result["status"] == "succeeded" and result["result"]["simplified_script_text"] == "雨停了。"

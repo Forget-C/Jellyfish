@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.core.contracts.asset_prompts import AssetPromptAudit, AssetPromptReference
 from app.core.contracts.media import ImageMediaInput, VideoMediaInput
-from app.core.contracts.text_generation import ScriptOperationInput, TextChatInput
+from app.core.contracts.text_generation import TextChatInput
 
 
 class GenerationModality(str, Enum):
@@ -36,14 +36,12 @@ class GenerationTargetKind(str, Enum):
     asset_image_slot = "asset_image_slot"
     directing_unit = "directing_unit"
     directing_image = "directing_image"
-    script_processing = "script_processing"
 
 
 class GenerationOperation(str, Enum):
     """由路由 Binder 派生的生成 operation。"""
 
     text_chat = "text_chat"
-    text_agent = "text_agent"
     image_generation = "image_generation"
     video_generation = "video_generation"
 
@@ -95,7 +93,7 @@ class VideoGenerationOperationInput(BaseModel):
 
 
 TypedOperationInput = Annotated[
-    TextChatInput | ScriptOperationInput | ImageGenerationOperationInput | VideoGenerationOperationInput,
+    TextChatInput | ImageGenerationOperationInput | VideoGenerationOperationInput,
     Field(discriminator="kind"),
 ]
 
@@ -115,7 +113,7 @@ class GenerationSubmitRequest(BaseModel):
 
     @model_validator(mode="after")
     def require_prompt_for_prompt_operations(self) -> "GenerationSubmitRequest":
-        """单提示词 operation 必须显式冻结最终提示词，聊天与 Agent 不使用伪 prompt。"""
+        """单提示词 operation 必须显式冻结最终提示词，聊天保留结构化消息。"""
         if isinstance(self.operation_input, (ImageGenerationOperationInput, VideoGenerationOperationInput)):
             has_video_media = isinstance(self.operation_input, VideoGenerationOperationInput) and isinstance(self.media, VideoMediaInput) and bool(self.media.frames.first or self.media.frames.last or self.media.frames.keys or self.media.subjects)
             if not (self.execution_prompt or '').strip() and not has_video_media:

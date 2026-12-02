@@ -47,7 +47,7 @@ def restore_snapshot(task: Task, inputs: Sequence[tuple[TaskInput, FileItem]]) -
     parent_id = data.pop("target_parent_id", None)
     layout = data.pop("media_layout", None)
     # 任务展示和执行路由独立于用户生成输入契约。
-    for key in ("model_name", "provider_key", "execution_config", "task_result_presentation"):
+    for key in ("model_name", "provider_key", "execution_config", "task_result_presentation", "asset_image_request"):
         data.pop(key, None)
     target_type = task.target_type
     target = {"kind": target_type, "entity_id": parent_id or task.target_id}

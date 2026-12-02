@@ -27,6 +27,7 @@ from app.core.db import async_session_maker, close_db
 from app.core.dev_runtime import process_identity
 from app.core.contracts.provider_media import REMOTE_TASK_ACCESS_STATUSES, RemoteTaskReference
 from app.core.contracts.model_capabilities import ModelCapabilityProfile
+from app.core.contracts.model_execution import ModelExecutionBasis
 from app.core.integrations.langchain_chat import build_langchain_chat
 from app.core.integrations.model_capabilities import describe_operation
 from app.core.contracts.model_provider import UnsupportedModelInput
@@ -68,7 +69,7 @@ from app.services.generation_canvas.assistant_generation import publish_generati
 from app.services.generation_canvas.assistant_review import advance_assistant_reviews
 from app.services.generation_canvas.model_options import get_canvas_model_option, list_canvas_model_options
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
-from app.services.llm.task_execution import ModelExecutionBasis, frozen_model_basis, resolve_task_model_execution
+from app.services.llm.task_execution import frozen_model_basis, resolve_task_model_execution, runtime_text_parameters
 from app.services.one_shot_agents import ONE_SHOT_AGENTS
 from app.services.script_processing_worker import generate_script_result
 from app.services.studio.experiment_messages import ExperimentMessageDraft, append_experiment_messages
@@ -467,7 +468,7 @@ class TaskWorker:
             if operation:
                 basis = ModelExecutionBasis.model_validate(task.input_snapshot["model_execution_basis"])
                 cfg = await resolve_task_model_execution(db, basis, ModelCategoryKey.text)
-                params, model_name, profile = dict(basis.model_params), basis.model_name, basis.capability_profile
+                params, model_name, profile = runtime_text_parameters(basis.model_params, cfg), basis.model_name, basis.capability_profile
             else:
                 model = await db.get(Model, task.input_snapshot.get("model_id"))
                 provider = await db.get(Provider, task.provider_id) if task.provider_id else None
@@ -479,7 +480,7 @@ class TaskWorker:
                 params, model_name, profile = dict(model.params or {}), task.input_snapshot["model_name"], model.capability_profile
             params.update(model=model_name, api_key=cfg.api_key, base_url=cfg.base_url,
                           max_retries=0, timeout=self.limits.request_seconds)
-            if task.kind == "text_chat" or interactive:
+            if task.kind == "text_chat" or interactive or (operation and task.public_text_field):
                 params["http_async_client"] = self.client
             if task.kind != "text_chat":
                 params["callbacks"] = [ScriptStopHandler(stopped, monotonic() + self.limits.execution_seconds)]
@@ -529,7 +530,15 @@ class TaskWorker:
                     drafts=[ExperimentMessageDraft(role="assistant", content=text)])
                 result["assistant_message_id"] = messages[0].id
         else:
-            if operation:
+            if operation and task.public_text_field:
+                async def publish(delta: str) -> bool:
+                    async with self.sessions.begin() as db:
+                        return await TaskService(db).append_public_text(task.id, delta, field=task.public_text_field)
+
+                generated = await operation.invoke_streaming(llm, task.input_snapshot["agent_input"], publish)
+                if generated is None:
+                    return
+            elif operation:
                 generated = await self._run_script(task, llm, task.input_snapshot["agent_input"], stopped, execute=operation.invoke)
             else:
                 generated = await self._run_script(task, llm, task.input_snapshot["run_args"], stopped)
@@ -1185,6 +1194,7 @@ class TaskWorker:
         from app.services.generation_canvas.check_models import check_model_parameters
         frozen = FrozenGenerationConfig.model_validate(task.input_snapshot.get('execution_config'))
         api_key, base_url = frozen.api_key, frozen.base_url
+        config = None
         if frozen.runtime_model_id is not None:
             async with self.sessions() as db:
                 config = await resolve_task_model_execution(db, frozen_model_basis(frozen), ModelCategoryKey.text)
@@ -1195,6 +1205,8 @@ class TaskWorker:
             params = dict(frozen.model_params)
             if not params.get('use_responses_api'):
                 params['extra_body'] = {**params.get('extra_body', {}), 'enable_thinking': False}
+        if config is not None:
+            params = runtime_text_parameters(params, config)
         if streaming is not None:
             params.update(streaming=streaming, disable_streaming=not streaming)
         params.update(model=frozen.model_name, api_key=api_key, base_url=base_url,

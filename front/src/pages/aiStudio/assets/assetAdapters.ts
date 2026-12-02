@@ -101,6 +101,7 @@ export const assetAdapters = {
       const res = await StudioGenerationTasksService.submitCharacterImageGenerationTaskApiV1StudioGenerationTasksCharactersCharacterIdSlotsSlotIdTasksPost({
         characterId: id,
         slotId: imageId,
+        idempotencyKey: `image-slot-${imageId}`,
         requestBody: createImageGenerationRequest(payload),
       })
       return res.data?.task_id ?? null
@@ -120,6 +121,7 @@ export const assetAdapters = {
       const res = await StudioGenerationTasksService.submitActorImageGenerationTaskApiV1StudioGenerationTasksActorsActorIdSlotsSlotIdTasksPost({
         actorId: id,
         slotId: imageId,
+        idempotencyKey: `image-slot-${imageId}`,
         requestBody: createImageGenerationRequest(payload),
       })
       return res.data?.task_id ?? null
@@ -140,6 +142,7 @@ export const assetAdapters = {
         assetType: 'scene',
         assetId: id,
         slotId: imageId,
+        idempotencyKey: `image-slot-${imageId}`,
         requestBody: createImageGenerationRequest(payload),
       })
       return res.data?.task_id ?? null
@@ -160,6 +163,7 @@ export const assetAdapters = {
         assetType: 'prop',
         assetId: id,
         slotId: imageId,
+        idempotencyKey: `image-slot-${imageId}`,
         requestBody: createImageGenerationRequest(payload),
       })
       return res.data?.task_id ?? null
@@ -180,6 +184,7 @@ export const assetAdapters = {
         assetType: 'costume',
         assetId: id,
         slotId: imageId,
+        idempotencyKey: `image-slot-${imageId}`,
         requestBody: createImageGenerationRequest(payload),
       })
       return res.data?.task_id ?? null

@@ -1,6 +1,6 @@
 """注册一次性 Agent，供任务执行和业务工具共同调用。"""
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Generic, Literal, TypeVar
 
@@ -21,7 +21,9 @@ from app.core.contracts.directing.scene_objects import SceneObjectExtraction, Sc
 from app.core.contracts.directing.scene_storyboard import SavedStoryboardCheckInput, StoryboardReviewReport
 from app.core.contracts.directing.shooting_preparation import ShootingCheckInput, ShootingCheckReport
 from app.core.contracts.directing.workspace import DivisionResult, DivisionTaskInput
+from app.core.contracts.model_capabilities import ModelCapabilityProfile
 from app.core.contracts.task import TaskStatus, validate_public_text_field
+from app.core.integrations.model_capabilities import describe_operation
 from app.core.contracts.task_presentation import TaskResultPresentation
 from app.models.llm import Model, ModelCategoryKey, ModelSettings, Provider
 from app.models.task import Task
@@ -38,6 +40,7 @@ from app.services.task_service import TaskService
 
 Input = TypeVar("Input", bound=BaseModel)
 Output = TypeVar("Output", bound=BaseModel)
+PublishText = Callable[[str], Awaitable[bool]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,14 +54,26 @@ class OneShotAgent(Generic[Input, Output]):
     execute: Callable[[BaseChatModel, Input], Output]
     public_text_field: str | None = None
     presentation: TaskResultPresentation | None = None
+    execute_streaming: Callable[[BaseChatModel, Input, PublishText], Awaitable[Output | None]] | None = None
 
     def __post_init__(self) -> None:
+        """Require a declared output field and an explicit streaming executor together."""
         validate_public_text_field(self.output_type, self.public_text_field)
+        if (self.public_text_field is None) != (self.execute_streaming is None):
+            raise ValueError("public text requires an explicit streaming executor")
 
     def invoke(self, llm: BaseChatModel, data: dict) -> Output:
         """任务与直接调用经过同一条输入、执行和输出校验链。"""
         result = self.execute(llm, self.input_type.model_validate(data))
         return self.output_type.model_validate(result)
+
+
+    async def invoke_streaming(self, llm: BaseChatModel, data: dict, publish: PublishText) -> Output | None:
+        """Run the declared public stream and apply the same final output validation."""
+        if self.execute_streaming is None:
+            raise ValueError("operation has no streaming executor")
+        output = await self.execute_streaming(llm, self.input_type.model_validate(data), publish)
+        return self.output_type.model_validate(output) if output is not None else None
 
 
 class SimplificationInput(BaseModel):
@@ -283,8 +298,14 @@ async def submit_one_shot_task(
         snapshot["task_result_presentation"] = presentation.model_dump(mode="json")
     if request_payload is not None:
         snapshot["agent_request"] = request_payload
+    public_text_field = None
+    if operation.public_text_field and describe_operation(
+        basis.provider_key, basis.model_name, ModelCapabilityProfile.model_validate(basis.capability_profile or {}),
+        operation="chat",
+    ).features.native_streaming:
+        public_text_field = operation.public_text_field
     task = await TaskService(db).submit(
         kind=operation.key, title=title or operation.key, target_type=target_type, target_id=target_id,
-        project_id=project_id, provider_id=provider.id, snapshot=snapshot,
+        project_id=project_id, provider_id=provider.id, snapshot=snapshot, public_text_field=public_text_field,
     )
     return TaskCreatedRead(task_id=task.id, status=TaskStatus(task.status))

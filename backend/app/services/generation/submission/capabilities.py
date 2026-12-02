@@ -71,7 +71,6 @@ _DEFAULT_CAPABILITIES: Mapping[GenerationOperation, frozenset[GenerationDelivery
         GenerationDelivery.streaming,
         GenerationDelivery.async_polling,
     }),
-    GenerationOperation.text_agent: frozenset({GenerationDelivery.async_polling}),
     GenerationOperation.image_generation: frozenset({GenerationDelivery.async_polling}),
     GenerationOperation.video_generation: frozenset({GenerationDelivery.async_polling}),
 }
@@ -85,9 +84,6 @@ _DEFAULT_TARGET_CAPABILITIES: Mapping[
     (GenerationOperation.text_chat, GenerationTargetKind.experiment_session): frozenset({
         GenerationDelivery.inline,
         GenerationDelivery.streaming,
-        GenerationDelivery.async_polling,
-    }),
-    (GenerationOperation.text_agent, GenerationTargetKind.script_processing): frozenset({
         GenerationDelivery.async_polling,
     }),
     (GenerationOperation.image_generation, GenerationTargetKind.experiment_session): frozenset({

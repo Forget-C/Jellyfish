@@ -58,12 +58,21 @@ async def test_queued_asset_image_validates_runtime_config(tmp_path, monkeypatch
         assert (await client.post(actors, json={"id": "subject", "name": "演员"})).status_code == 201
         images = f"{actors}/subject/images"
         slot = (await client.post(images, json={})).json()["data"]["id"]
-        accepted = await client.post(f"/api/v1/studio/generation-tasks/actors/subject/slots/{slot}/tasks", json={
+        path = f"/api/v1/studio/generation-tasks/actors/subject/slots/{slot}/tasks"
+        body = {
             "model_id": "model", "execution_prompt": "酒红围巾",
             "operation_input": {"kind": "image_generation", "size": "1024x1024", "count": 2},
-        })
+        }
+        headers = {"Idempotency-Key": "first-submission"} if change == "credentials" else {}
+        accepted = await client.post(path, json=body, headers=headers)
         assert accepted.status_code == 201, accepted.text
         task_id = accepted.json()["data"]["task_id"]
+        assert accepted.json()["data"] == {"task_id": task_id, "status": "queued", "reused": False}
+        if headers:
+            replay = await client.post(path, json=body, headers=headers)
+            assert replay.json()["data"] == {"task_id": task_id, "status": "queued", "reused": True}
+            assert (await client.post(path, json={**body, "execution_prompt": "其他围巾"}, headers=headers)).status_code == 409
+        assert (await client.post(path, json=body)).status_code == 409
         async with sessions.begin() as db:
             provider_row = await db.get(Provider, "provider")
             model = await db.get(Model, "model")
