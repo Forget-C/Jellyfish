@@ -476,6 +476,29 @@ try {
   assert.equal(await finishedDetails.getAttribute('aria-expanded'), 'true')
   await page.getByText('video-other', {exact:true}).waitFor()
 
+  const queuedAnalysis = {id:'analysis-task', task_id:'analysis-run', role:'task', status:'queued', sequence:1,
+    content:'原文精简', payload:{turn_id:'analysis-turn', modality:'analysis', progress:0}}
+  const submittedAnalysis = {id:'analysis-reply', role:'assistant', status:'completed', sequence:2,
+    content:'精简任务已提交', payload:{turn_id:'analysis-turn'}}
+  active = false
+  activeId = 'analysis-turn'
+  savedFailure = [queuedAnalysis, submittedAnalysis]
+  savedCalls = {}
+  await page.reload()
+  const analysisCard = page.getByRole('article').filter({hasText:'原文精简'})
+  const analysisCancel = analysisCard.getByRole('button', {name:'取消任务', exact:true})
+  await analysisCancel.waitFor()
+  await page.getByText(submittedAnalysis.content, {exact:true}).waitFor()
+  const result = {simplified_script_text:'归档的精简文本', simplification_summary:'已删去重复段落'}
+  activityFrames.push({session_id:existing.id, turn_id:activeId, cursor:++cursor, category:'scene',
+    type:'message.recorded', payload:null, detail:{message:{...queuedAnalysis, status:'succeeded',
+      payload:{...queuedAnalysis.payload, result, progress:100, finished_at_ts:10}}}})
+  await analysisCard.getByText(result.simplified_script_text, {exact:true}).waitFor()
+  await analysisCard.getByText(result.simplification_summary, {exact:true}).waitFor()
+  assert.equal(await analysisCard.count(), 1)
+  assert.equal(await analysisCancel.count(), 0)
+  assert.equal(await page.getByText(submittedAnalysis.content, {exact:true}).count(), 1)
+
 } finally {
   await cleanup()
 }
