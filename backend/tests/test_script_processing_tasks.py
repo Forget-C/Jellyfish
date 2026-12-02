@@ -31,9 +31,11 @@ async def test_pre_cutover_script_task_can_finish_and_original_result_remains_re
                         'model_name': 'legacy-name', 'provider_key': 'openai'}
             service = TaskService(db)
             async def seed_task():
-                return await service.submit(kind='script_simplify', title='旧精简',
+                task = await service.submit(kind='script_simplify', title='旧精简',
                     target_type='script_simplification', target_id='ch1', project_id='p1',
                     provider_id='legacy-provider', snapshot=snapshot)
+                task.input_snapshot = snapshot
+                return task
 
             history = await seed_task()
             await service.claim(history.id, worker_id='pre-cutover-worker')
