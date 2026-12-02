@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import aclosing
 from dataclasses import dataclass
 from functools import partial
 import logging
@@ -69,6 +70,8 @@ from app.services.llm.task_execution import ModelExecutionBasis, frozen_model_ba
 from app.services.one_shot_agents import ONE_SHOT_AGENTS
 from app.services.script_processing_worker import generate_script_result
 from app.services.studio.experiment_messages import ExperimentMessageDraft, append_experiment_messages
+from app.core.contracts.text_generation import TEXT_CHAT_PUBLIC_FIELD, TextChatOutput
+from app.services.task_text import public_text_batches
 from app.services.task_service import (
     REMOTE_CANCEL_SENT,
     AUTO_CHECK_DISPATCH, CANVAS_MEDIA_PROCESSING, MEDIA_KINDS, SUBMISSION_UNKNOWN, TASK_KINDS, TaskService, utcnow,
@@ -1328,25 +1331,21 @@ class TaskWorker:
         if not text.strip():
             raise ProviderDataError('text_result_empty')
         async with self.sessions() as db:
-            await TaskService(db).finish(task.id, result={'text': text, 'model_id': task.input_snapshot['model_id']})
+            result = TextChatOutput(text=text, model_id=task.input_snapshot["model_id"])
+            await TaskService(db).finish(task.id, result=result.model_dump(mode="json"))
             await db.commit()
 
     async def _stream_canvas_text(self, task_id: str, llm: BaseChatModel, messages: list[BaseMessage]) -> str | None:
-        """Publish chunks in short transactions. A cancelled task stops delivery."""
-        text = ''
-        async for chunk in llm.astream(messages):
-            content = chunk.content
-            if isinstance(content, list):
-                content = ''.join(item.get('text', '') for item in content if isinstance(item, dict))
-            if not isinstance(content, str) or not content:
-                continue
-            async with self.sessions() as db:
-                active = await TaskService(db).append_canvas_text(task_id, content)
-                await db.commit()
-            if not active:
-                return None
-            text += content
-        return text
+        """Commit public batches before exposing them in either task or canvas events."""
+        output = []
+        async with aclosing(public_text_batches(llm.astream(messages))) as batches:
+            async for content in batches:
+                async with self.sessions.begin() as db:
+                    active = await TaskService(db).append_canvas_text(task_id, content, field=TEXT_CHAT_PUBLIC_FIELD)
+                if not active:
+                    return None
+                output.append(content)
+        return "".join(output)
 
     async def _run_script(self, task: Task, llm, args: dict, stopped: Event, *, execute=None):
         """等待超时不代表线程退出；线程实际结束前继续占用文本名额。"""

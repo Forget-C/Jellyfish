@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from app.core.contracts.task import TaskStatus
+from app.core.contracts.task import TASK_STATUS_EVENT, TaskStatus
 from app.core.contracts.generation_delivery import GenerationDeliveryResult
 
 RemoteCancellationStatus = Literal["requested", "unsupported", "accepted", "confirmed", "rejected", "unconfirmed"]
@@ -31,7 +31,7 @@ class TaskStatusRead(BaseModel):
     started_at_ts: float | None = None
     finished_at_ts: float | None = None
     elapsed_ms: int | None = None
-    supported_events: list[str] = Field(default_factory=lambda: ["task.status"])
+    supported_events: list[str] = Field(default_factory=lambda: [TASK_STATUS_EVENT])
 
 
 class TaskEventRead(BaseModel):
@@ -90,10 +90,18 @@ class TaskOutputRead(BaseModel):
     deleted: bool = False
 
 
+class TaskPartialResultRead(BaseModel):
+    """Already published text retained after an unsuccessful execution."""
+
+    field: str
+    text: str
+
+
 class TaskResultRead(TaskStatusRead):
     """业务面板按需查询结果，媒体结果由输出关系生成，不复制到任务 JSON。"""
 
     result: dict | None = None
+    partial_result: TaskPartialResultRead | None = None
     operation_key: str | None = None
     output_version: int | None = None
     metadata: dict | None = None

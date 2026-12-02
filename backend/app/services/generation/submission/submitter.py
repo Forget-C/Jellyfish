@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.generation import FrozenGenerationConfig, GenerationCommand, GenerationDelivery, ResolvedGenerationSnapshot
+from app.core.contracts.text_generation import TEXT_CHAT_PUBLIC_FIELD
 from app.core.contracts.task import TaskExecutionMode
 from app.core.contracts.generation import GenerationTargetKind
 from app.core.integrations.media_validation import validate_media_parameters
@@ -99,6 +100,8 @@ class GenerationSubmitter:
         data, target_type, target_id, inputs = split_snapshot(snapshot)
         data.update(model_name=model_name, provider_key=provider_key)
         kind = command.operation.value
+        public_text_field = (TEXT_CHAT_PUBLIC_FIELD if kind == "text_chat" and target_type == "canvas_node"
+                             and frozen and frozen.text_response_mode == "streaming" else None)
         if kind == "text_agent":
             kind = {
                 "check-consistency": "script_consistency",
@@ -112,7 +115,7 @@ class GenerationSubmitter:
         )])).get("submission")
         task = await TaskService(db).submit(
             kind=kind, snapshot=data, title=kind, target_type=target_type, target_id=target_id,
-            expected_target_version=snapshot.expected_version_id, provider_id=provider_id,
+            expected_target_version=snapshot.expected_version_id, provider_id=provider_id, public_text_field=public_text_field,
             execution_mode=mode, inputs=inputs, project_id=source.project_id if source else None, retry_of_task_id=retry_of_task_id,
         )
         if command.request.asset_references is not None:

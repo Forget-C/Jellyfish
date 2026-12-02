@@ -63,6 +63,12 @@ class GenerationEntityGate:
             if not private or not private.get('execution_config'):
                 raise HTTPException(422, 'canvas_execution_config_missing')
             frozen = FrozenGenerationConfig.model_validate(private['execution_config'])
+            if command.operation.value == "text_chat" and frozen.text_response_mode is None and private.get("capability"):
+                from app.schemas.generation_canvas import CanvasModelCapability
+                from app.services.generation_canvas.capabilities import canvas_text_response_mode
+                declared = CanvasModelCapability.model_validate(private["capability"]).text_capabilities
+                if declared is not None:
+                    frozen = frozen.model_copy(update={"text_response_mode": canvas_text_response_mode(declared)})
         model = None if frozen else await self._resolve_model(db, command)
         await self._validate_media(db, command.request.media)
         return ResolvedGenerationSnapshot(

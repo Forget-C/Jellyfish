@@ -14,8 +14,9 @@ from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
-from app.core.contracts.task import TERMINAL_TASK_STATUSES, TaskExecutionMode, TaskStatus
+from app.core.contracts.task import TASK_TEXT_DELTA_EVENT, TERMINAL_TASK_STATUSES, TaskExecutionMode, TaskStatus
 from app.core.contracts.provider_media import RemoteCancellation
+from app.core.contracts.text_generation import TEXT_CHAT_PUBLIC_FIELD
 from app.models.generation_canvas import GenerationCanvas
 from app.models.studio import FileItem
 from app.models.task import Task, TaskInput, TaskOutput
@@ -60,6 +61,7 @@ class TaskService:
         expected_target_version: int | None = None, provider_id: str | None = None,
         execution_mode: str = TaskExecutionMode.direct, retry_of_task_id: str | None = None,
         inputs: Sequence[tuple[str, int, str]] = (), queue_timeout_seconds: int = 86400,
+        public_text_field: str | None = None,
     ) -> Task:
         """在提交业务事务中冻结一份输入，并登记受删除保护的参考文件。"""
         if kind not in TASK_KINDS:
@@ -81,6 +83,7 @@ class TaskService:
             id=uuid4().hex, kind=kind, title=title[:255], target_type=target_type, target_id=target_id,
             project_id=project_id, expected_target_version=expected_target_version,
             provider_id=provider_id, execution_mode=mode, input_snapshot=deepcopy(snapshot),
+            public_text_field=public_text_field,
             status=TaskStatus.queued, stage="queued", progress=0,
             deadline_at=utcnow() + timedelta(seconds=queue_timeout_seconds),
             retry_of_task_id=retry_of_task_id,
@@ -548,8 +551,8 @@ class TaskService:
             from app.services.studio.media_receipts import publish_media_fact
             await publish_media_fact(self.db, row.id, row.target_id)
 
-    async def append_canvas_text(self, task_id: str, delta: str) -> bool:
-        """Persist a provider chunk under the Task lock; cancellation wins before append."""
+    async def append_canvas_text(self, task_id: str, delta: str, *, field: str = TEXT_CHAT_PUBLIC_FIELD) -> bool:
+        """Commit a public text batch and its canvas projection under the task lock."""
         row = await self._lock(task_id)
         if row is None or row.status != TaskStatus.running or row.cancel_requested_at is not None:
             if row is not None and row.status == TaskStatus.running and row.cancel_requested_at is not None:
@@ -560,6 +563,9 @@ class TaskService:
         if row.stage != 'generating':
             row.stage = 'generating'
             self._publish_status(row)
+        if row.public_text_field == field:
+            from app.services.task_events import append_task_event
+            append_task_event(self.db, row, TASK_TEXT_DELTA_EVENT, {"field": field, "delta": delta})
         await self.db.flush()
         await self._sync_target(row, delta=delta)
         return True

@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.chains.agents.script_simplifier_agent import ScriptSimplifierAgent
-from app.core.contracts.task import TaskStatus
+from app.core.contracts.task import TaskStatus, validate_public_text_field
 from app.models.llm import Model, ModelCategoryKey, ModelSettings, Provider
 from app.models.task import Task
 from app.schemas.skills.script_processing import (
@@ -38,6 +38,11 @@ class OneShotAgent(Generic[Input, Output]):
     input_type: type[Input]
     output_type: type[Output]
     execute: Callable[[BaseChatModel, Input], Output]
+
+    public_text_field: str | None = None
+
+    def __post_init__(self) -> None:
+        validate_public_text_field(self.output_type, self.public_text_field)
 
     def invoke(self, llm: BaseChatModel, data: dict) -> Output:
         """任务与直接调用经过同一条输入、执行和输出校验链。"""
