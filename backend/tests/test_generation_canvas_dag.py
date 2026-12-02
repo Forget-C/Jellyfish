@@ -81,12 +81,12 @@ async def test_single_reuses_valid_upstream_and_freezes_actual_request(runtime, 
     await run(runtime, 'A')
     async with runtime.sessions.begin() as db:
         model = await db.get(Model, runtime.model_id)
-        model.name, model.params = 'changed', {'temperature': .9}
+        model.params = {'temperature': .9}
         provider = await db.get(Provider, runtime.provider_id)
-        provider.api_key, provider.base_url = 'changed', 'https://changed.test'
+        provider.api_key = 'changed'
     await drain(worker)
     assert sorted(item[0] for item in calls) == sorted(['out(A)', 'other run A'])
-    assert all(item[1]['model'] == 'frozen-model' and item[1]['temperature'] == .3 and item[1]['api_key'] == 'private-secret' for item in calls)
+    assert all(item[1]['model'] == 'frozen-model' and item[1]['temperature'] == .3 and item[1]['api_key'] == 'changed' for item in calls)
     state = (await runtime.client.get(runtime.url + '/runtime')).json()['data']
     run_state = next(item for item in state['runs'] if item['id'] == accepted['run_id'])
     assert run_state['lifecycle'] == 'finished'

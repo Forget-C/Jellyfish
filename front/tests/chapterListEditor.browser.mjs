@@ -34,7 +34,7 @@ try {
     const req = route.request(), url = new URL(req.url()), path = url.pathname
     requests.push({ path, query: url.search, method: req.method() })
     const respond = data => route.fulfill({ json: { success: true, data } })
-    if (path.endsWith('/script-processing/check-consistency-async')) {
+    if (path.endsWith('/consistency-check/tasks')) {
       const source = req.postDataJSON().script_text
       const notes = (req.postDataJSON().source_explanations ?? []).map(item => ({ kind: 'explanation', excerpt: '', ...item }))
       const noteHash = items => createHash('sha256').update(JSON.stringify(items.map(item => Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b)))))).digest('hex')
@@ -47,8 +47,23 @@ try {
       taskResults.optimize.explanation_version = createHash('sha256').update('[]').digest('hex')
       return respond({ task_id: `check${++checkCount}`, status: 'queued' })
     }
-    if (path.endsWith('/script-processing/optimize-script-async')) return respond({ task_id: 'optimize', status: 'queued' })
-    if (path.endsWith('/script-processing/simplify-script-async')) return respond({ task_id: `simplify${++simplifyCount}`, status: 'queued' })
+    if (path.endsWith('/optimization/tasks')) return respond({ task_id: 'optimize', status: 'queued' })
+    if (path.endsWith('/simplification/tasks')) {
+      assert.match(path, /^\/api\/v1\/studio\/chapters\/ch\d+\/simplification\/tasks$/)
+      assert.equal(req.method(), 'POST')
+      assert.ok(req.postDataJSON().request_id)
+      assert.ok(req.postDataJSON().script_text)
+      return respond({ task_id: `simplify${++simplifyCount}`, status: 'queued' })
+    }
+    const events = path.match(/\/film\/tasks\/(simplify\d+)\/events$/)
+    if (events) {
+      const status = holdSimplify ? 'running' : 'succeeded'
+      const payload = { task_id: events[1], status, progress: holdSimplify ? 30 : 100 }
+      const cursor = holdSimplify ? 1 : 2
+      const type = 'task.status'
+      return route.fulfill({ contentType: 'text/event-stream', body:
+        `id: ${cursor}\nevent: ${type}\ndata: ${JSON.stringify({ task_id: events[1], cursor, type, payload })}\n\n` })
+    }
     const cancelled = path.match(/\/film\/tasks\/(simplify\d+)\/cancel$/)
     if (cancelled) return respond({ task_id: cancelled[1], status: 'cancelled', effective_immediately: true })
     if (path.endsWith('/film/tasks') && url.searchParams.get('target_type') === 'consistency_check'
@@ -142,7 +157,7 @@ try {
   assert.equal(await englishEditor.getByRole('textbox', { name: 'Chapter source', exact: true }).inputValue(), '她推开门。')
   assert.equal(await englishEditor.getByRole('textbox', { name: 'Chapter name' }).inputValue(), '章节 1')
   await narrowEditorSpacing(englishEditor, 'Chapter name')
-  await page.route('**/script-processing/check-consistency-async', route => route.fulfill({
+  await page.route('**/consistency-check/tasks', route => route.fulfill({
     json: { success: true, data: { task_id: 'check90', status: 'queued' } },
   }), { times: 1 })
   await englishEditor.getByRole('button', { name: 'Source consistency check' }).click()

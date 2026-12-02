@@ -10,7 +10,7 @@ import httpx
 from app.core.contracts.provider import ProviderConfig
 from app.core.contracts.model_provider import ModelProviderConfigurationError
 from app.core.contracts.provider_media import (
-    MediaModelProvider, MediaResult, PollObservation, ProviderImageInput, ProviderVideoInput, RemoteCancellation,
+    REMOTE_TASK_ACCESS_STATUSES, MediaModelProvider, MediaResult, PollObservation, ProviderImageInput, ProviderVideoInput, RemoteCancellation,
     RemoteTaskReference,
 )
 from app.core.integrations.image_capabilities import prepare_image_options
@@ -192,6 +192,8 @@ class MediaProvider:
             f"{base}/ent/v2/tasks/{task_id}/cancel", headers={"Authorization": f"Token {cfg.api_key}"},
             json={"id": reference.task_id},
         )
+        if response.status_code in REMOTE_TASK_ACCESS_STATUSES:
+            response.raise_for_status()
         if 400 <= response.status_code < 500 and response.status_code not in {408, 429}:
             return "rejected"
         response.raise_for_status()

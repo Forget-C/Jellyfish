@@ -145,6 +145,38 @@ export class FilmService {
         });
     }
     /**
+     * 订阅任务进度与结果事件
+     * 按事件序号续读，连接期间每次查询使用独立短事务。
+     * @returns string Successful Response
+     * @throws ApiError
+     */
+    public static taskEvents({
+        taskId,
+        cursor,
+        lastEventId,
+    }: {
+        taskId: string,
+        cursor?: (number | null),
+        lastEventId?: (number | null),
+    }): CancelablePromise<string> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/film/tasks/{task_id}/events',
+            path: {
+                'task_id': taskId,
+            },
+            headers: {
+                'last-event-id': lastEventId,
+            },
+            query: {
+                'cursor': cursor,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
      * 查询任务结果
      * 业务面板按需读取任务结果和已保存的部分产物。
      * @returns ApiResponse_TaskResultRead_ Successful Response

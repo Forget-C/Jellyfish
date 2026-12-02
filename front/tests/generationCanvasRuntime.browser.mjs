@@ -200,6 +200,13 @@ try {
   await runStatus('失败 · 未完成').waitFor()
   await waitText(card.getByRole('region', { name: '运行正文', exact: true }), '第一段第二段')
   assert.equal((await control()).calls.length, 2)
+  const runtime = (await (await fetch(`${base}/${canvas.id}/runtime`)).json()).data
+  const failedTask = runtime.runs.flatMap(run => run.nodes).find(node => node.status === 'failed')
+  const failedResult = (await (await fetch(`${api}/api/v1/film/tasks/${failedTask.task_id}/result`)).json()).data
+  assert.equal(failedResult.status, 'failed')
+  assert.ok(failedResult.error_code)
+  assert.deepEqual(failedResult.partial_result, { field: 'text', text: '第一段第二段' })
+  assert.ok(failedResult.supported_events.includes('text.delta'))
   await waitText(card.getByRole('region', { name: '当前正式输出', exact: true }).locator('.canvas-text-preview > p'), '第一段第二段第三段')
   await card.getByText('依据已变，旧正式输出仍保留', { exact: true }).waitFor()
   // Structured precheck diagnostics locate the actual offending card.

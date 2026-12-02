@@ -2,13 +2,14 @@
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.models.generation_canvas import CanvasCurrentOutput, CanvasResultSet
+from app.models.generation_canvas import CanvasCurrentOutput, CanvasResultSet, CanvasRunNode
 from app.models.llm import Model, ModelCategoryKey, Provider
 from app.schemas.generation_canvas import CanvasDocument, CanvasDiagnostic, CanvasResolvedOutput, MediaContentCard, ModelCard, OutputIdentity
 from app.services.generation_canvas.capabilities import canvas_text_response_mode, model_capability
 from app.services.generation_canvas.execution_basis import CanvasModelContext, build_basis
 from app.services.generation_canvas.output_resolution import CanvasOutputContext
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
+from app.services.llm.task_execution import freeze_model_execution
 
 
 class CanvasCurrentState:
@@ -56,10 +57,9 @@ class CanvasCurrentState:
                                            target={'card_id': card_id, 'path': ['model_id']}, blocks=['run']))
         frozen = None
         if config and model and provider:
-            frozen = {'model_name': model.name, 'model_params': model.params or {}, 'provider_key': config.provider_key,
-                      'provider_id': provider.id, 'api_key': config.api_key, 'base_url': config.base_url}
-            if model.capability_profile and category in (ModelCategoryKey.image, ModelCategoryKey.video):
-                frozen['capability_profile'] = model.capability_profile
+            basis = freeze_model_execution(model, provider, config)
+            frozen = basis.model_dump(exclude={'model_id'}, exclude_none=True)
+            frozen.update(base_url=basis.base_url, runtime_model_id=basis.model_id)
             # Legacy snapshots already stream unless the model disabled streaming.
             if text_mode and (text_mode == 'non_streaming' or frozen['model_params'].get('disable_streaming')):
                 frozen['text_response_mode'] = text_mode
@@ -131,8 +131,13 @@ class CanvasCurrentState:
                 else:
                     pending.extend(source.card_id for source in dependency_sources(cards[source_id], document.id))
             basis = await self.current_basis(canvas, card_id, result, context=context)
+            stored_result = stored[card_id]
+            is_current = basis.compiled.can_run and basis.basis_hash == stored_result.basis_hash
+            if basis.compiled.can_run and not is_current:
+                node = await self.db.get(CanvasRunNode, stored_result.node_id)
+                is_current = bool(node and basis.matches_snapshot(stored_result.basis_hash, node.execution_snapshot))
             result[card_id] = [CanvasResolvedOutput.model_validate(item).model_copy(update={
-                "basis_current": basis.compiled.can_run and basis.basis_hash == stored[card_id].basis_hash, "result_set_id": stored[card_id].id}) for item in stored[card_id].outputs]
+                "basis_current": is_current, "result_set_id": stored_result.id}) for item in stored_result.outputs]
             # 正式位置保留身份，但文件撤回后不能继续作为可用输入，也不以重跑承诺放行。
             for index, output in enumerate(result[card_id]):
                 if not output.file_id:

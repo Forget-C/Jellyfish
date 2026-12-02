@@ -11,7 +11,7 @@ import {
   SaveOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons'
-import { FilmService, ScriptProcessingService, StudioChaptersService } from '../../../../services/generated'
+import { FilmService, StudioChaptersService } from '../../../../services/generated'
 import type { ChapterCreate, SourceExplanation, SourceSpan } from '../../../../services/generated'
 import { SourceExplanationsEditor, sourceVersion, SOURCE_POLICY_VERSION } from './SourceExplanationsEditor'
 import type { ScriptConsistencyCheckResult } from './scriptConsistencyResult'
@@ -88,6 +88,9 @@ export function ChapterRawTextEditorDrawer({
   const [simplifyResult, setSimplifyResult] = useState<{ source?: string; resumed?: boolean }>()
   const simplifyTrigger = useRef<HTMLButtonElement>(null)
   const simplifyInput = useRef<{ taskId: string; source: string }>()
+  const simplifyRequest = useRef<{ chapterId: string; source: string; requestId: string }>()
+  const simplifyRetryRequest = useRef<{ sourceTaskId: string; requestId: string }>()
+  const pendingSourceRequests = useRef<Partial<Record<'check' | 'repair', { input: string; id: string }>>>({})
   const checkResults = useRef<HTMLDivElement>(null)
   const [chapterTitle, setChapterTitle] = useState('')
   const [savedTitle, setSavedTitle] = useState('')
@@ -423,6 +426,7 @@ export function ChapterRawTextEditorDrawer({
   const { task: simplifyTask, settledTask: simplifySettledTask, trackTaskData: trackSimplifyTaskData, applyCancelData: applySimplifyCancelData, setTrackedTask: setTrackedSimplifyTask } = useCancelableRelationTask({
     enabled: open && !!chapterId,
     relationType: SCRIPT_SIMPLIFICATION_RELATION_TYPE,
+    streamEvents: true,
     relationEntityId: chapterId,
     onTaskSettled: applySimplifyResult,
   })
@@ -499,6 +503,7 @@ export function ChapterRawTextEditorDrawer({
   }, [uiText, open, chapterId, projectId, retry])
 
   const handleSmartSimplify = async () => {
+    if (!chapterId) return
     if (!rawText.trim()) {
       message.warning(uiText("请先输入原文"))
       return
@@ -510,17 +515,23 @@ export function ChapterRawTextEditorDrawer({
       return
     }
     setExtracting(true)
+    const previous = simplifyRequest.current
+    const request = previous?.chapterId === chapterId && previous.source === rawText
+      ? previous : { chapterId, source: rawText, requestId: crypto.randomUUID() }
+    simplifyRequest.current = request
     try {
       await executeAsyncTaskCreate({
         request: async () => {
-          const response = await ScriptProcessingService.simplifyScriptAsyncApiV1ScriptProcessingSimplifyScriptAsyncPost({
+          const response = await StudioChaptersService.createChapterSimplificationTask({
+            chapterId,
             requestBody: {
-              chapter_id: chapterId ?? null,
-              script_text: rawText,
+              request_id: request.requestId,
+              script_text: request.source,
             },
           })
-          if (response.data && !response.data.reused) {
-            simplifyInput.current = { taskId: response.data.task_id, source: rawText }
+          if (response.data) {
+            simplifyInput.current = { taskId: response.data.task_id, source: request.source }
+            if (simplifyRequest.current === request) simplifyRequest.current = undefined
           }
           return response
         },
@@ -540,6 +551,40 @@ export function ChapterRawTextEditorDrawer({
     }
   }
 
+  const handleRetrySimplification = async () => {
+    if (!chapterId || !simplifySettledTask || simplifyBusy) return
+    const sourceTaskId = simplifySettledTask.taskId
+    const knownSource = simplifySettledTask.status === 'succeeded' ? simplifyResult?.source : undefined
+    const previous = simplifyRetryRequest.current
+    const request = previous?.sourceTaskId === sourceTaskId ? previous : { sourceTaskId, requestId: crypto.randomUUID() }
+    simplifyRetryRequest.current = request
+    setExtracting(true)
+    try {
+      await executeAsyncTaskCreate({
+        request: async () => {
+          const response = await StudioChaptersService.retryChapterSimplificationTask({
+            chapterId, taskId: sourceTaskId, requestBody: { request_id: request.requestId },
+          })
+          if (response.data) {
+            if (knownSource !== undefined) simplifyInput.current = { taskId: response.data.task_id, source: knownSource }
+            if (simplifyRetryRequest.current === request) simplifyRetryRequest.current = undefined
+          }
+          return response
+        },
+        trackTaskData: data => {
+          if (isActiveTaskStatus(data.status)) return trackSimplifyTaskData(data)
+          void applySimplifyResult(data.task_id)
+          return null
+        },
+        startedMessage: uiText(simplifyTaskCopy.startedMessage),
+        reusedMessage: uiText(simplifyTaskCopy.reusedMessage),
+        fallbackErrorMessage: uiText("智能精简失败"),
+      })
+    } finally {
+      setExtracting(false)
+    }
+  }
+
   const replaceSourceWithSimplified = () => {
     if (actionsLoading || !condensedText.trim()) return
     setRawText(condensedText)
@@ -547,7 +592,17 @@ export function ChapterRawTextEditorDrawer({
     setSimplifyOpen(false)
   }
 
+  const sourceTaskRequest = (kind: 'check' | 'repair', target: string, input: object) => {
+    const contents = JSON.stringify([target, input])
+    const previous = pendingSourceRequests.current[kind]
+    if (previous?.input === contents) return previous
+    const request = { input: contents, id: crypto.randomUUID() }
+    pendingSourceRequests.current[kind] = request
+    return request
+  }
+
   const handleCheckConsistency = async () => {
+    if (!chapterId) return
     const scriptText = rawText.trim()
     if (!scriptText) {
       message.warning(uiText("请先输入原文"))
@@ -561,12 +616,21 @@ export function ChapterRawTextEditorDrawer({
     }
     setCheckingConsistency(true)
     try {
+      const input = { script_text: rawText, source_explanations: explanations }
+      const request = sourceTaskRequest('check', chapterId, input)
       await executeAsyncTaskCreate({
-        request: () =>
-          ScriptProcessingService.checkConsistencyAsyncApiV1ScriptProcessingCheckConsistencyAsyncPost({
-            requestBody: { script_text: rawText, chapter_id: chapterId ?? null, source_explanations: explanations },
-          }),
-        trackTaskData: trackConsistencyTaskData,
+        request: async () => {
+          const response = await StudioChaptersService.createChapterConsistencyCheckTask({
+            chapterId, requestBody: { ...input, request_id: request.id },
+          })
+          if (response.data && pendingSourceRequests.current.check === request) delete pendingSourceRequests.current.check
+          return response
+        },
+        trackTaskData: data => {
+          if (isActiveTaskStatus(data.status)) return trackConsistencyTaskData(data)
+          void applyConsistencyTaskResult(data.task_id)
+          return null
+        },
         startedMessage: uiText(consistencyTaskCopy.startedMessage),
         reusedMessage: uiText(consistencyTaskCopy.reusedMessage),
         fallbackErrorMessage: uiText("一致性检查失败"),
@@ -595,6 +659,7 @@ export function ChapterRawTextEditorDrawer({
   }
 
   const handleOneClickOptimize = async () => {
+    if (!chapterId) return
     const scriptText = rawText.trim()
     if (!scriptText) {
       message.warning(uiText("请先输入原文"))
@@ -616,21 +681,25 @@ export function ChapterRawTextEditorDrawer({
     if ((consistencyResult.issues ?? []).some((item, index) => decisions[index] === 'repair' && item.classification === 'ambiguity' && !intent[index]?.trim())) {
       message.info(uiText("请先明确所选歧义的处理意见，或将其设为暂不确定")); return
     }
-    const selected = (consistencyResult.issues ?? []).flatMap((item, index) => decisions[index] === 'repair' && item.target !== 'explanation' ? [{ ...item, resolution: 'repair', instruction: intent[index] ?? '' }] : [])
+    const selected = (consistencyResult.issues ?? []).flatMap((item, index) => decisions[index] === 'repair' && item.target !== 'explanation' ? [{ ...item, resolution: 'repair' as const, instruction: intent[index] ?? '' }] : [])
     if (!selected.length) { message.info(uiText("请先选择已确认的原文异常")); return }
     setOptimizingScript(true)
     try {
+      const input = { script_text: rawText, consistency: { ...consistencyResult, issues: selected }, source_explanations: explanations }
+      const request = sourceTaskRequest('repair', chapterId, input)
       await executeAsyncTaskCreate({
-        request: () =>
-          ScriptProcessingService.optimizeScriptAsyncApiV1ScriptProcessingOptimizeScriptAsyncPost({
-            requestBody: {
-              chapter_id: chapterId ?? null,
-              script_text: rawText,
-              consistency: { ...consistencyResult, issues: selected },
-              source_explanations: explanations,
-            },
-          }),
-        trackTaskData: trackOptimizeTaskData,
+        request: async () => {
+          const response = await StudioChaptersService.createChapterOptimizationTask({
+            chapterId, requestBody: { ...input, request_id: request.id },
+          })
+          if (response.data && pendingSourceRequests.current.repair === request) delete pendingSourceRequests.current.repair
+          return response
+        },
+        trackTaskData: data => {
+          if (isActiveTaskStatus(data.status)) return trackOptimizeTaskData(data)
+          void applyOptimizeResult(data.task_id)
+          return null
+        },
         startedMessage: uiText(optimizeTaskCopy.startedMessage),
         reusedMessage: uiText(optimizeTaskCopy.reusedMessage),
         fallbackErrorMessage: uiText("一键优化失败"),
@@ -852,13 +921,15 @@ export function ChapterRawTextEditorDrawer({
               checkResults.current?.scrollIntoView({ block: 'start' })
             }}>{uiText("查看检查结果")}</Button>}
             <Button ref={simplifyTrigger} icon={<ThunderboltOutlined aria-hidden />} loading={simplifyBusy}
-              disabled={actionsLoading || (!simplifyResult && !rawText.trim())}
+              disabled={actionsLoading || !chapterId || (!simplifyResult && !rawText.trim())}
               onClick={() => simplifyResult ? setSimplifyOpen(true) : void handleSmartSimplify()}>
               {simplifyBusy ? uiText("精简中") : simplifyResult ? uiText("精简结果") : uiText("智能精简")}
             </Button>
             {!simplifyOpen && simplifyTask && <Button danger disabled={simplifyTask.cancelRequested} onClick={() => void handleCancelSimplifyTask()}>
               {simplifyTask.cancelRequested ? uiText("正在取消") : uiText("取消精简")}
             </Button>}
+            {!simplifyOpen && (simplifySettledTask?.status === 'failed' || simplifySettledTask?.status === 'cancelled') &&
+              <Button disabled={actionsLoading} onClick={() => void handleRetrySimplification()}>{uiText("按原输入重试")}</Button>}
           </Space>}
         </div>}
         <div className="chapter-editor-feedback" ref={saveFeedback}>
@@ -1089,6 +1160,9 @@ export function ChapterRawTextEditorDrawer({
             <Button loading={simplifyBusy} disabled={actionsLoading || !rawText.trim()}
               onClick={() => { if (!condensedText.trim()) void handleSmartSimplify() }}>{uiText("重新精简")}</Button>
           </Popconfirm>}
+          {!simplifyTask && simplifySettledTask && <Button disabled={actionsLoading} onClick={() => void handleRetrySimplification()}>
+            {uiText("按原输入重试")}
+          </Button>}
           <Button aria-label={uiText("关闭")} onClick={() => setSimplifyOpen(false)}>{uiText("关闭")}</Button>
           <Popconfirm title={uiText("确认用精简稿替换当前原文？")} okText={uiText("确认替换")} cancelText={uiText("取消")}
             disabled={!confirmSimplifyReplace} onConfirm={replaceSourceWithSimplified}>

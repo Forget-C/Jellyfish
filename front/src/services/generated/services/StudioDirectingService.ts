@@ -2,7 +2,6 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
-import type { AIRequest } from '../models/AIRequest';
 import type { ApiResponse_CanvasRead_ } from '../models/ApiResponse_CanvasRead_';
 import type { ApiResponse_ChapterOverview_ } from '../models/ApiResponse_ChapterOverview_';
 import type { ApiResponse_ChapterSequences_ } from '../models/ApiResponse_ChapterSequences_';
@@ -26,11 +25,12 @@ import type { ApiResponse_StoryboardBasis_ } from '../models/ApiResponse_Storybo
 import type { ApiResponse_StoryboardDiff_ } from '../models/ApiResponse_StoryboardDiff_';
 import type { ApiResponse_StoryboardRetryBasis_ } from '../models/ApiResponse_StoryboardRetryBasis_';
 import type { ApiResponse_StoryboardTaskRead_ } from '../models/ApiResponse_StoryboardTaskRead_';
-import type { ApiResponse_TaskAccepted_ } from '../models/ApiResponse_TaskAccepted_';
+import type { ApiResponse_TaskCreatedRead_ } from '../models/ApiResponse_TaskCreatedRead_';
 import type { ApiResponse_Union_DivisionSaved__NoneType__ } from '../models/ApiResponse_Union_DivisionSaved__NoneType__';
 import type { ApiResponse_Union_ShootingCheckRead__NoneType__ } from '../models/ApiResponse_Union_ShootingCheckRead__NoneType__';
 import type { DivisionDraft } from '../models/DivisionDraft';
 import type { DivisionSave } from '../models/DivisionSave';
+import type { DivisionTaskRequest } from '../models/DivisionTaskRequest';
 import type { ObjectExtractionRequest } from '../models/ObjectExtractionRequest';
 import type { SceneCanvasCreate } from '../models/SceneCanvasCreate';
 import type { SceneObjectCandidateApplication } from '../models/SceneObjectCandidateApplication';
@@ -106,12 +106,12 @@ export class StudioDirectingService {
         });
     }
     /**
-     * Shooting Check Submit
-     * 检查整章原文及其拍摄解释。
-     * @returns ApiResponse_ShootingCheckRead_ Successful Response
+     * Create Shooting Check Task
+     * 创建整章拍摄检查任务，通过同一个任务 ID 读取报告。
+     * @returns ApiResponse_TaskCreatedRead_ Successful Response
      * @throws ApiError
      */
-    public static directingShootingCheckSubmit({
+    public static directingCreateShootingCheckTask({
         projectId,
         chapterId,
         requestBody,
@@ -119,10 +119,10 @@ export class StudioDirectingService {
         projectId: string,
         chapterId: string,
         requestBody: ShootingCheckRequest,
-    }): CancelablePromise<ApiResponse_ShootingCheckRead_> {
+    }): CancelablePromise<ApiResponse_TaskCreatedRead_> {
         return __request(OpenAPI, {
             method: 'POST',
-            url: '/api/v1/studio/projects/{project_id}/directing/chapters/{chapter_id}/shooting-checks',
+            url: '/api/v1/studio/projects/{project_id}/directing/chapters/{chapter_id}/shooting-checks/tasks',
             path: {
                 'project_id': projectId,
                 'chapter_id': chapterId,
@@ -310,12 +310,12 @@ export class StudioDirectingService {
         });
     }
     /**
-     * Extract Scene Objects
-     * 明确启动场次对象提取，不提交媒体或分镜。
-     * @returns ApiResponse_SceneObjectTaskRead_ Successful Response
+     * Create Scene Object Extraction Task
+     * 提交场次对象提取并返回通用任务回执。
+     * @returns ApiResponse_TaskCreatedRead_ Successful Response
      * @throws ApiError
      */
-    public static directingSceneObjectExtract({
+    public static directingCreateSceneObjectExtractionTask({
         projectId,
         chapterId,
         sequenceId,
@@ -325,10 +325,10 @@ export class StudioDirectingService {
         chapterId: string,
         sequenceId: string,
         requestBody: ObjectExtractionRequest,
-    }): CancelablePromise<ApiResponse_SceneObjectTaskRead_> {
+    }): CancelablePromise<ApiResponse_TaskCreatedRead_> {
         return __request(OpenAPI, {
             method: 'POST',
-            url: '/api/v1/studio/projects/{project_id}/directing/chapters/{chapter_id}/sequences/{sequence_id}/objects/extractions',
+            url: '/api/v1/studio/projects/{project_id}/directing/chapters/{chapter_id}/sequences/{sequence_id}/objects/extractions/tasks',
             path: {
                 'project_id': projectId,
                 'chapter_id': chapterId,
@@ -739,12 +739,12 @@ export class StudioDirectingService {
         });
     }
     /**
-     * Submit Saved Storyboard Check
-     * Review the saved design only after explicit admission.
-     * @returns ApiResponse_StoryboardTaskRead_ Successful Response
+     * Create Saved Storyboard Check Task
+     * 冻结当前已保存画布并返回通用任务回执。
+     * @returns ApiResponse_TaskCreatedRead_ Successful Response
      * @throws ApiError
      */
-    public static directingSavedStoryboardCheckSubmit({
+    public static directingCreateSavedStoryboardCheckTask({
         projectId,
         chapterId,
         sequenceId,
@@ -756,10 +756,10 @@ export class StudioDirectingService {
         sequenceId: string,
         canvasId: string,
         requestBody: StoryboardCheckRequest,
-    }): CancelablePromise<ApiResponse_StoryboardTaskRead_> {
+    }): CancelablePromise<ApiResponse_TaskCreatedRead_> {
         return __request(OpenAPI, {
             method: 'POST',
-            url: '/api/v1/studio/projects/{project_id}/directing/chapters/{chapter_id}/sequences/{sequence_id}/canvases/{canvas_id}/continuity-check',
+            url: '/api/v1/studio/projects/{project_id}/directing/chapters/{chapter_id}/sequences/{sequence_id}/canvases/{canvas_id}/continuity-check/tasks',
             path: {
                 'project_id': projectId,
                 'chapter_id': chapterId,
@@ -1252,23 +1252,23 @@ export class StudioDirectingService {
         });
     }
     /**
-     * Analyze
-     * 提交原文划场建议，结果通过通用任务查询。
-     * @returns ApiResponse_TaskAccepted_ Successful Response
+     * Create Division Task
+     * 按确认的原文版本创建划场建议任务。
+     * @returns ApiResponse_TaskCreatedRead_ Successful Response
      * @throws ApiError
      */
-    public static directingAnalyzeChapter({
+    public static directingCreateDivisionTask({
         projectId,
         chapterId,
         requestBody,
     }: {
         projectId: string,
         chapterId: string,
-        requestBody: AIRequest,
-    }): CancelablePromise<ApiResponse_TaskAccepted_> {
+        requestBody: DivisionTaskRequest,
+    }): CancelablePromise<ApiResponse_TaskCreatedRead_> {
         return __request(OpenAPI, {
             method: 'POST',
-            url: '/api/v1/studio/projects/{project_id}/directing/chapters/{chapter_id}/analyze',
+            url: '/api/v1/studio/projects/{project_id}/directing/chapters/{chapter_id}/division/tasks',
             path: {
                 'project_id': projectId,
                 'chapter_id': chapterId,

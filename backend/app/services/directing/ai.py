@@ -15,15 +15,14 @@ from app.core.contracts.directing.design import SceneDesign
 from app.core.contracts.directing.production import ReviewPacket
 from app.core.contracts.directing.scene_objects import SceneObjectExtraction
 from app.core.contracts.directing.scene_storyboard import SceneStoryboard, StoryboardOrganization
-from app.services.chapters.explanations import explanation_basis
 from app.services.directing.storyboard_assembly import STORYBOARD_KIND, storyboard_design_inputs, validate_storyboard
 from app.services.directing.storyboard_scope import organization_inputs, validate_organization
 from app.core.contracts.directing.review_revision import ReviewRevisionCandidate
 from app.core.contracts.directing.workspace import AIRequest, DivisionResult
-from app.models.directing import DirectingRevision, Sequence
+from app.models.directing import DirectingRevision
 from app.models.llm import ModelCategoryKey, Provider
 from app.models.task import Task
-from app.models.studio import Chapter, Character, Scene, Prop, ProjectSceneLink, ProjectPropLink
+from app.models.studio import Character, Scene, Prop, ProjectSceneLink, ProjectPropLink
 from app.services.directing.errors import DirectingOutputError
 from app.services.directing.scene_objects import OBJECT_EXTRACTION_KIND, object_candidates
 from app.services.directing.workspace import WorkspaceService
@@ -246,34 +245,23 @@ def generate_directing_result(kind: str, llm, args: dict):
 class DirectingAIService(WorkspaceService):
     """提交真实文本任务；任务成功只保留建议，人工采用走已有版本保护。"""
 
-    async def submit_ai(self, *, kind: str, body: AIRequest, chapter_id: str | None = None,
-                        sequence_id: str | None = None, extra: dict | None = None, request_context: dict | None = None) -> Task:
+    async def submit_ai(self, *, kind: str, body: AIRequest, sequence_id: str,
+                         extra: dict | None = None, request_context: dict | None = None) -> Task:
         """冻结原文、人工意见和起始版本，避免 AI 在后台读取变化中的工作区。"""
-        if sequence_id:
-            await self.current_sequence(sequence_id)
-        if kind not in RESULT_CONTRACTS:
+        await self.current_sequence(sequence_id)
+        titles = {"directing_design": "生成导演方案", "directing_review": "六部门审稿", "directing_review_revision": "生成检查修改方案"}
+        if kind not in titles:
             raise ValueError("未知导演操作")
         model = await get_model_by_category(self.db, ModelCategoryKey.text, model_or_id=body.model_id)
         provider = await self.db.get(Provider, model.provider_id)
         config = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey.text)
         args = {"instruction": body.instruction, "task_identity": uuid4().hex}
-        if sequence_id:
-            sequence = await self.read_sequence(sequence_id)
-            if sequence.source_changed:
-                raise ValueError("原文已变化，请先更新场次范围")
-            args.update(script_text=sequence.source_text, sequence_id=sequence_id,
-                        sequence_version=sequence.version, chapter_id=sequence.chapter_id,
-                        source=sequence.source.model_dump(mode="json"))
-        else:
-            await self.chapter(chapter_id)
-            await self.db.scalar(select(Chapter).where(Chapter.id == chapter_id).with_for_update().execution_options(populate_existing=True))
-            members = list(await self.db.scalars(select(Sequence).where(Sequence.chapter_id == chapter_id,
-                Sequence.is_current.is_(True)).order_by(Sequence.id).with_for_update().execution_options(populate_existing=True)))
-            args['division_baseline'] = {row.id: row.version for row in members}
-            chapter = await self.list_sequences(chapter_id)
-            args.update(script_text=chapter.raw_text, chapter_id=chapter.chapter_id, source_version=chapter.source_version)
-        if kind == "directing_divide":
-            args["source_explanations"] = explanation_basis(await self.chapter(args['chapter_id']))["items"]
+        sequence = await self.read_sequence(sequence_id)
+        if sequence.source_changed:
+            raise ValueError("原文已变化，请先更新场次范围")
+        args.update(script_text=sequence.source_text, sequence_id=sequence_id,
+                    sequence_version=sequence.version, chapter_id=sequence.chapter_id,
+                    source=sequence.source.model_dump(mode="json"))
         if not args["script_text"].strip():
             raise ValueError("请先填写章节原文")
         if kind == "directing_design":
@@ -297,10 +285,10 @@ class DirectingAIService(WorkspaceService):
         if kind == "directing_review_revision":
             args["revision_context"]["task_identity"] = args["task_identity"]
         return await TaskService(self.db).submit(
-            kind=kind, title={"directing_divide": "分析章节场次", "directing_design": "生成导演方案", "directing_review": "六部门审稿", "directing_review_revision": "生成检查修改方案"}[kind],
+            kind=kind, title=titles[kind],
             snapshot={**(request_context or {}), "model_id": model.id, "model_name": model.name, "provider_key": config.provider_key, "run_args": args},
             provider_id=provider.id, project_id=self.project_id,
-            target_type="directing_sequence" if sequence_id else "directing_chapter", target_id=sequence_id or chapter_id,
+            target_type="directing_sequence", target_id=sequence_id,
         )
 
     async def apply_design(self, sequence_id: str, task_id: str) -> DirectingRevision:

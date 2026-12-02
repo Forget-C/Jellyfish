@@ -24,10 +24,11 @@ from app.task_worker import TaskWorker
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("discrete", "stored", "storage_denied"), [
-    (False, False, False), (True, False, False), (False, True, False), (False, False, True),
+@pytest.mark.parametrize(("discrete", "stored", "storage_denied", "legacy_config"), [
+    (False, False, False, False), (True, False, False, False), (False, True, False, False),
+    (False, False, True, False), (False, False, False, True),
 ])
-async def test_worker_restart_polls_original_id_without_new_submission(monkeypatch, discrete, stored, storage_denied):
+async def test_worker_restart_polls_original_id_without_new_submission(monkeypatch, discrete, stored, storage_denied, legacy_config):
     """模拟重启后只 GET 原 ID，下载完成才将本地任务置为成功。"""
     from dataclasses import replace
     from app.core.integrations.vidu import video_capabilities
@@ -55,6 +56,7 @@ async def test_worker_restart_polls_original_id_without_new_submission(monkeypat
             return httpx.Response(200, json={"task_id": "original-id"})
         if request.url.host == "media.invalid":
             return httpx.Response(200, content=b"video", headers={"content-type": "video/mp4"})
+        assert request.headers["Authorization"] == ("Token test" if legacy_config else "Token rotated")
         assert request.url.host == "provider.invalid"
         assert request.url.path == "/ent/v2/tasks/original-id/creations"
         return httpx.Response(200, json={"state": "success", "creations": [{"url": "https://media.invalid/video"}]})
@@ -131,9 +133,17 @@ async def test_worker_restart_polls_original_id_without_new_submission(monkeypat
             try:
                 async with sessions() as db:
                     provider = await db.get(Provider, "provider")
-                    provider.base_url = "https://changed.invalid"
+                    provider.api_key = "rotated"
+                    (await db.get(Model, "model")).name = "renamed-after-admission"
                     task = await db.get(Task, task_id)
                     assert task.provider_task_id == "original-id"
+                    if legacy_config:
+                        # 模拟迁移前已提交且只保存静态凭据的在途记录。
+                        frozen = dict(task.input_snapshot["execution_config"])
+                        frozen.pop("runtime_model_id")
+                        frozen["api_key"] = "test"
+                        task.input_snapshot = {**task.input_snapshot, "execution_config": frozen}
+                        provider.base_url = "https://changed.invalid"
                     task.next_poll_at = task.created_at
                     await TaskService(db).interrupt_previous_workers(worker_id=worker.worker_id)
                     await db.commit()

@@ -45,7 +45,7 @@ try {
     title: '候车', position: 0, source_version: source.source_version, span: { start: 0, end: raw.length },
   })
   const sceneApi = chapterApi + '/sequences/' + scene.id
-  await data(sceneApi + '/objects/extractions', 'POST', { request_id: 'creation-objects' })
+  await data(sceneApi + '/objects/extractions/tasks', 'POST', { request_id: 'creation-objects' })
   for (let attempt = 0; attempt < 80; attempt++) {
     const result = await data(sceneApi + '/objects')
     if (result.task?.status === 'succeeded') break
@@ -63,7 +63,7 @@ try {
   const location = 'http://127.0.0.1:4386/projects/' + project + '/chapters/' + chapter + '/workbench-management?sequence=' + scene.id + '&step=storyboard'
   const probe=await context.newPage()
   let analysisCalls=0
-  await probe.route('**/analyze',async route=>{analysisCalls++;await route.fulfill({status:503,json:{detail:'隔离确认测试'}})})
+  await probe.route('**/division/tasks',async route=>{analysisCalls++;await route.fulfill({status:503,json:{detail:'隔离确认测试'}})})
   await probe.goto(location.replace('step=storyboard','step=division'))
   await probe.getByRole('button',{name:'智能划分',exact:true}).click()
   const analysisConfirmation=probe.locator('.ant-modal-confirm').filter({hasText:'确认智能划分？'})

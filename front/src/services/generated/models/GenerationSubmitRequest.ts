@@ -6,7 +6,6 @@ import type { AssetPromptAudit } from './AssetPromptAudit';
 import type { AssetPromptReference } from './AssetPromptReference';
 import type { ImageGenerationOperationInput } from './ImageGenerationOperationInput';
 import type { ImageMediaInput } from './ImageMediaInput';
-import type { ScriptOperationInput } from './ScriptOperationInput';
 import type { TextChatInput } from './TextChatInput';
 import type { VideoGenerationOperationInput } from './VideoGenerationOperationInput';
 import type { VideoMediaInput_Input } from './VideoMediaInput_Input';
@@ -20,5 +19,5 @@ export type GenerationSubmitRequest = {
     render_id?: (string | null);
     asset_prompt_audit?: (AssetPromptAudit | null);
     asset_references?: (Array<AssetPromptReference> | null);
-    operation_input: (TextChatInput | ScriptOperationInput | ImageGenerationOperationInput | VideoGenerationOperationInput);
+    operation_input: (TextChatInput | ImageGenerationOperationInput | VideoGenerationOperationInput);
 };

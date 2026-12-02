@@ -141,13 +141,13 @@ function ShootingExplanationEditor({ id, projectId, chapterId, sourceText, sourc
     intervened.current = false
     setBusy(true); setError('')
     try {
-      const response = await StudioDirectingService.directingShootingCheckSubmit({ projectId, chapterId, requestBody: {
+      const response = await StudioDirectingService.directingCreateShootingCheckTask({ projectId, chapterId, requestBody: {
         request_id: crypto.randomUUID(), source_version: sourceVersion, preparation } })
       if (!response.data) throw new Error(uiText("未收到检查任务"))
       submittedHere.current = true
       setDiscoveredId(response.data.task_id)
       autoReview.current = response.data.task_id
-      setCheck(response.data)
+      setCheck({ task_id: response.data.task_id, status: response.data.status, source_text: sourceText, preparation })
     } catch (cause) { setError(apiErrorMessage(cause)) } finally { setBusy(false) }
   }
   const save = async () => {

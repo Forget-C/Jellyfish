@@ -2,17 +2,31 @@
 
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi.responses import StreamingResponse
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.contracts.task import TaskStatus
 from app.dependencies import get_db
 from app.schemas.common import ApiResponse, success_response
-from app.schemas.task import TaskCancelRead, TaskCancelRequest, TaskPageRead, TaskResultRead, TaskStatusRead, TaskOutputPageRead, ActorImageParametersRead
+from app.schemas.task import TaskCancelRead, TaskCancelRequest, TaskPageRead, TaskResultRead, TaskStatusRead, TaskOutputPageRead, ActorImageParametersRead, TaskEventRead
+from app.services.task_events import stream_task_events
 from app.services.task_queries import TaskQueries, remote_cancellation_view, timestamp
 from app.services.task_service import TaskService
 
 router = APIRouter()
+
+
+class TaskEventStream(StreamingResponse):
+    """Serve an SSE body whose data frames carry individual task events."""
+
+    media_type = "text/event-stream"
+
+
+TASK_EVENT_RESPONSES = {200: {"content": {"text/event-stream": {"itemSchema": {
+    "type": "object", "required": ["data"], "properties": {
+        "data": {"type": "string", "contentMediaType": "application/json",
+                 "contentSchema": {"$ref": "#/components/schemas/TaskEventRead"}}}}}}}}
 
 
 @router.get("/tasks", response_model=ApiResponse[TaskPageRead], summary="任务历史与活动任务列表")
@@ -61,6 +75,23 @@ async def get_asset_image_parameters(
 async def get_task_status(task_id: str, db: AsyncSession = Depends(get_db)) -> ApiResponse[TaskStatusRead]:
     """直接返回主表轻量状态。"""
     return success_response(await TaskQueries(db).status(task_id))
+
+
+@router.get("/tasks/{task_id}/events", response_model=TaskEventRead, operation_id="task_events",
+            response_class=TaskEventStream, responses=TASK_EVENT_RESPONSES, summary="订阅任务进度与结果事件")
+async def task_events(
+    task_id: str, cursor: int | None = Query(None, ge=0, le=2147483647),
+    last_event_id: int | None = Header(None, ge=0, le=2147483647),
+    db: AsyncSession = Depends(get_db, scope="function"),
+):
+    """按事件序号续读，连接期间每次查询使用独立短事务。"""
+    _, head = await TaskQueries(db).event_head(task_id)
+    after = cursor if cursor is not None else last_event_id
+    if after is not None and after > head:
+        raise HTTPException(status_code=422, detail="invalid_task_event_cursor")
+    sessions = async_sessionmaker(db.bind, expire_on_commit=False)
+    return TaskEventStream(stream_task_events(sessions, task_id, after),
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 @router.get("/tasks/{task_id}/result", response_model=ApiResponse[TaskResultRead], summary="查询任务结果")

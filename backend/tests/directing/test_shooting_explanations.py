@@ -70,9 +70,9 @@ async def test_whole_chapter_check_keeps_original_report(tmp_path, monkeypatch):
             db.add(Model(id='text', name='text', category='text', provider_id='provider'))
         chapter = (await client.get(BASE)).json()['data']
         path = BASE + '/shooting-checks'
-        response = await client.post(path, json={'source_version': chapter['source_version'],
+        response = await client.post(path + '/tasks', json={'source_version': chapter['source_version'],
                                                 'request_id': 'chapter-check', 'model_id': 'text'})
-        assert response.status_code == 200, response.text
+        assert response.status_code == 201, response.text
         worker = TaskWorker(sessions)
         try:
             await worker.tick()

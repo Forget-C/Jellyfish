@@ -12,6 +12,184 @@ from tests.test_generation_canvas_api import canvas_client, canvas_file_store  #
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
+async def test_lab_simplification_can_deliver_now_or_finish_a_durable_task(canvas_client, monkeypatch):
+    """同一项精简可在轮次内返回，也可后台完成并更新原任务消息。"""
+    import asyncio
+    from app.task_worker import TaskWorker
+
+    async with canvas_client.canvas_sessions.begin() as db:
+        (await db.get(Provider, 'canvas-provider')).api_key = 'local'
+        (await db.get(Model, 'canvas-text')).capability_profile = {
+            'tool_calling': {'declaration': 'supported'}, 'native_streaming': {'declaration': 'unsupported'}}
+        db.add(ModelSettings(id=1, default_text_model_id='canvas-text'))
+    original_send = httpx.AsyncClient.send
+    replies, analysis_calls = [], []
+    source = '昨晚下了一整夜的雨，天亮后终于停了。'
+    expected = {'simplified_script_text': '天亮时雨停了。', 'simplification_summary': '保留天气转折。'}
+
+    async def respond(client, request, **kwargs):
+        if request.url.host != 'example.test':
+            return await original_send(client, request, **kwargs)
+        body = json.loads(request.content)
+        messages = body['messages']
+        names = {entry['function']['name'] for entry in body.get('tools', [])}
+        if any('智能精简剧本Agent' in str(msg.get('content', '')) for msg in messages):
+            assert source in json.dumps(messages, ensure_ascii=False)
+            analysis_calls.append(source)
+            answer = {'role': 'assistant', 'content': json.dumps(expected, ensure_ascii=False)}
+            if names:
+                called = next(iter(names))
+                answer = {'role': 'assistant', 'tool_calls': [{'id': 'structured', 'type': 'function',
+                           'function': {'name': called, 'arguments': json.dumps(expected, ensure_ascii=False)}}]}
+        else:
+            assert {'simplify_script', 'submit_analysis_task'} <= names
+            if messages[-1]['role'] == 'tool':
+                replies.append(json.loads(messages[-1]['content']))
+                answer = {'role': 'assistant', 'content': '已收到结果或回执'}
+            else:
+                background = '后台' in messages[-1]['content']
+                args = {'script_text': source}
+                if background:
+                    args['operation'] = 'script_simplify'
+                answer = {'role': 'assistant', 'tool_calls': [{'id': 'same-provider-call-id', 'type': 'function',
+                           'function': {'name': 'submit_analysis_task' if background else 'simplify_script',
+                                        'arguments': json.dumps(args, ensure_ascii=False)}}]}
+        return httpx.Response(200, request=request, json={'choices': [{'index': 0, 'message': answer,
+                'finish_reason': 'tool_calls' if 'tool_calls' in answer else 'stop'}]})
+
+    monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
+    session = await canvas_client.post('/api/v1/studio/experiment-sessions', json={'lab_type': 'chat'})
+    url = '/api/v1/studio/chat/sessions/chat/' + session.json()['data']['id']
+    for turn_id, text in [('analysis-now', '直接精简原文'), ('analysis-background', '后台精简这份原文')]:
+        body = {'request_id': turn_id, 'text': text}
+        response = await canvas_client.post(url + '/turns', json=body)
+        assert response.status_code == 202
+        await wait_for_chat_event(canvas_client, url, turn_id, 'turn.completed')
+        assert (await canvas_client.post(url + '/turns', json=body)).status_code == 202
+
+    assert replies[0] == expected and len(analysis_calls) == 1
+    receipt = replies[1]
+    assert receipt['status'] == 'queued'
+    tasks = (await canvas_client.get(url + '/snapshot')).json()['data']['history']['messages']
+    task, = [row for row in tasks if row['role'] == 'task']
+    assert task['task_id'] == receipt['task_id']
+    assert task['payload']['modality'] == 'analysis'
+    assert task['payload']['turn_id'] == 'analysis-background'
+
+    async with httpx.AsyncClient() as model_client:
+        worker = TaskWorker(canvas_client.canvas_sessions, client=model_client)
+        try:
+            await worker.tick()
+            await asyncio.gather(*list(worker.jobs.values()))
+        finally:
+            worker.text_pool.shutdown(wait=True)
+    public = (await canvas_client.get(f"/api/v1/film/tasks/{task['task_id']}/result")).json()['data']
+    assert public['status'] == 'succeeded' and public['result'] == expected
+    after = (await canvas_client.get(url + '/snapshot')).json()['data']['history']
+    updated, = [row for row in after['messages'] if row['role'] == 'task']
+    assert updated['id'] == task['id'] and updated['payload']['result'] == expected
+    assert after['active_turn'] is None and len(replies) == len(analysis_calls) == 2
+    events = (await canvas_client.get(url + '/events', params={'follow': False})).text
+    assert 'event: message.recorded' in events and expected['simplified_script_text'] in events
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
+async def test_lab_waits_for_generated_image_and_uses_its_file_once_for_video(canvas_client, monkeypatch):
+    import asyncio
+    from botocore.exceptions import ClientError
+    from app.task_worker import TaskWorker
+
+    async with canvas_client.canvas_sessions.begin() as db:
+        (await db.get(Provider, 'canvas-provider')).api_key = 'local'
+        (await db.get(Model, 'canvas-text')).capability_profile = {
+            'tool_calling': {'declaration': 'supported'}, 'native_streaming': {'declaration': 'unsupported'}}
+        db.add(Provider(id='chain-video-provider', provider_key='vidu', name='Vidu', api_key='local',
+                        base_url='https://video.test'))
+        await db.flush()
+        video = await db.get(Model, 'canvas-video')
+        video.name, video.provider_id = 'viduq2', 'chain-video-provider'
+        db.add(ModelSettings(id=1, default_text_model_id='canvas-text', default_image_model_id='canvas-image',
+                             default_video_model_id=video.id))
+    blobs = {}
+    original_send = httpx.AsyncClient.send
+    chosen_images, submitted_media = [], []
+
+    async def upload(*, key, data, **_):
+        blobs[key] = data.read()
+
+    async def download(*, key):
+        return blobs[key]
+
+    async def head(**_):
+        raise ClientError({'Error': {'Code': 'NoSuchKey'}}, 'HeadObject')
+
+    def tool_call(name, arguments):
+        return {'role': 'assistant', 'tool_calls': [{'id': name, 'type': 'function',
+                'function': {'name': name, 'arguments': json.dumps(arguments)}}]}
+
+    async def chat(client, request, **kwargs):
+        if request.url.host != 'example.test' or 'chat/completions' not in request.url.path:
+            return await original_send(client, request, **kwargs)
+        latest = json.loads(request.content)['messages'][-1]
+        if latest['role'] != 'tool':
+            message = tool_call('generate_image', {'prompt': 'rain'})
+        elif latest['tool_call_id'] == 'generate_image':
+            receipt = json.loads(latest['content'])
+            assert receipt['status'] == 'succeeded'
+            image, = receipt['artifacts']
+            chosen_images.append(image['file_id'])
+            message = tool_call('generate_video', {'prompt': 'push in', 'first_frame_id': image['file_id'],
+                                                   'seconds': 4})
+        else:
+            receipt = json.loads(latest['content'])
+            assert receipt['status'] == 'succeeded' and receipt['artifacts'][0]['media_type'] == 'video'
+            message = {'role': 'assistant', 'content': '图片与视频已完成'}
+        return httpx.Response(200, request=request, json={'choices': [{'index': 0, 'message': message,
+            'finish_reason': 'tool_calls' if 'tool_calls' in message else 'stop'}]})
+
+    def generate(request):
+        if request.method == 'GET':
+            assert request.url.path.endswith('/chain-remote-video/creations')
+            return httpx.Response(200, json={'state': 'success', 'creations': [{'b64_json': 'dg=='}]})
+        payload = json.loads(request.content)
+        submitted_media.append((request.url.host, payload))
+        if request.url.host == 'example.test':
+            return httpx.Response(200, json={'data': [{'b64_json': 'YQ=='}]})
+        return httpx.Response(200, json={'task_id': 'chain-remote-video'})
+
+    monkeypatch.setattr('app.core.storage.upload_file', upload)
+    monkeypatch.setattr('app.core.storage.download_file', download)
+    monkeypatch.setattr('app.core.storage.get_file_info', head)
+    monkeypatch.setattr(httpx.AsyncClient, 'send', chat)
+    session = await canvas_client.post('/api/v1/studio/experiment-sessions', json={'lab_type': 'chat'})
+    url = '/api/v1/studio/chat/sessions/chat/' + session.json()['data']['id']
+    body = {'request_id': 'chain', 'text': '先生成雨夜图，再用它作为视频首帧'}
+    assert (await canvas_client.post(url + '/turns', json=body)).status_code == 202
+    async with httpx.AsyncClient(transport=httpx.MockTransport(generate)) as client:
+        worker = TaskWorker(canvas_client.canvas_sessions, client=client)
+        try:
+            async with asyncio.timeout(10):
+                while True:
+                    state = (await canvas_client.get(url + '/snapshot')).json()['data']['history']
+                    if state['active_turn'] is None:
+                        break
+                    await worker.tick()
+                    await asyncio.gather(*list(worker.jobs.values()))
+                    await asyncio.sleep(.05)
+        finally:
+            worker.text_pool.shutdown(wait=True)
+    image, video = [row['media_receipt'] for row in state['messages'] if row['role'] == 'task']
+    assert image['status'] == video['status'] == 'succeeded'
+    assert chosen_images == [image['artifacts'][0]['file_id']]
+    assert [reference['file_id'] for reference in video['references']] == chosen_images
+    assert [host for host, _ in submitted_media] == ['example.test', 'video.test']
+    assert submitted_media[1][1]['images'] == ['data:image/png;base64,YQ==']
+    assert len(blobs) == 2 and state['messages'][-1]['content'] == '图片与视频已完成'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
 @pytest.mark.parametrize('insert_returning', [True, False], ids=['returning', 'no-returning'])
 async def test_lab_chat_replays_messages_and_uses_previous_turn(canvas_client, monkeypatch, insert_returning):
     # MySQL does not return server-generated timestamps as part of an INSERT.
@@ -257,7 +435,8 @@ async def test_chat_model_submits_requested_image_and_receives_task_receipt(canv
             return await original(client, request, **kwargs)
         body = json.loads(request.content)
         calls.append(body)
-        assert [tool['function']['name'] for tool in body['tools']] == ['generate_image', 'generate_video', 'read_tool_result']
+        assert [tool['function']['name'] for tool in body['tools']] == [
+            'generate_image', 'generate_video', 'read_tool_result', 'simplify_script', 'submit_analysis_task']
         if body['messages'][-1]['role'] == 'tool':
             answer = {'role': 'assistant', 'content': '已提交'}
         elif body['messages'][-1]['content'] in ('查看受理回执', '查看任务进度'):

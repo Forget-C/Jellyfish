@@ -517,7 +517,7 @@ try {
   await request(emptyPath, 'PUT', { title: liveScene.title, position: liveScene.position,
     expected_version: liveScene.version, source_version: sourceVersion,
     span: { start: excerpt.length, end: excerpt.length + 1 } })
-  const failedTask = await request(`${emptyPath}/objects/extractions`, 'POST', { request_id: 'failed-object-link' })
+  const failedTask = await request(`${emptyPath}/objects/extractions/tasks`, 'POST', { request_id: 'failed-object-link' })
   await page.goto(management.replace(`sequence=${sequence.id}`, `sequence=${emptyScene.id}`) + `&objectTask=${failedTask.task_id}`)
   const taskDialog = page.getByRole('dialog', { name: '对象提取任务', exact: true })
   await taskDialog.getByText('对象提取失败', { exact: true }).waitFor()

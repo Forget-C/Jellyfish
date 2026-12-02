@@ -119,6 +119,26 @@ class DivisionResult(Contract):
     scenes: list[DivisionSuggestion] = Field(min_length=1)
 
 
+class DivisionTaskRequest(Contract):
+    """一次章节划场的提交身份及用户确认的原文版本。"""
+
+    request_id: Identity
+    source_version: Identity
+    model_id: Identity | None = None
+    instruction: str = ""
+
+
+class DivisionTaskInput(Contract):
+    """受理时固定的章节原文、相关解释及当前场次集合。"""
+
+    instruction: str = ""
+    script_text: Text
+    chapter_id: Identity
+    source_version: Identity
+    division_baseline: dict[str, int]
+    source_explanations: list[dict] = Field(default_factory=list)
+
+
 class AIRequest(Contract):
     """冻结本轮人工意见和起始版本供异步 AI 操作使用。"""
 
@@ -195,12 +215,6 @@ class ShootRequest(Contract):
     prompt_revision_id: Identity
     review_revision_id: Identity
     request_id: Identity
-
-
-class TaskAccepted(Contract):
-    """异步操作的轻量任务入口。"""
-
-    task_id: Identity
 
 
 class WorkspaceRead(Contract):

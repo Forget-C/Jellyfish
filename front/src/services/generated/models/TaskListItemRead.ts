@@ -18,6 +18,8 @@ export type TaskListItemRead = {
     started_at_ts?: (number | null);
     finished_at_ts?: (number | null);
     elapsed_ms?: (number | null);
+    retry_of_task_id?: (string | null);
+    supported_events?: Array<string>;
     source?: (TaskSourceRead | null);
     task_kind: string;
     title: string;

@@ -15,6 +15,7 @@ import { ApiError, FilmService, LlmService, type ChatEvent, type ChatToolCall, t
 import { useUiText } from '../../../../uiText'
 import { useExperimentLeaveStatus } from '../ExperimentLeaveGuard'
 import { ExperimentMediaTask } from '../components/ExperimentMediaTask'
+import { ExperimentTaskStatus } from '../components/ExperimentTaskStatus'
 import { elapsedBetween, ExperimentElapsed } from '../components/ExperimentElapsed'
 import { ExperimentReferenceImage } from '../components/ExperimentReferenceImage'
 import { buildFileDownloadUrl } from '../../assets/utils'
@@ -323,9 +324,31 @@ export function LabChatMode({ sessionId, sessionTitle, onResetClosed, ensureSess
   }
   const mediaKind = (row: ExperimentMessageRead) =>
     row.payload?.modality === 'video' || row.media_receipt?.parameters?.kind === 'video_generation' ? 'video' : 'image'
+  const cancelTask = async (taskId: string) => {
+    try {
+      const { data } = await FilmService.cancelTaskApiV1FilmTasksTaskIdCancelPost({
+        taskId, requestBody: { reason: 'user_cancelled' },
+      })
+      return Boolean(data)
+    } catch (error) { report(error); return false }
+  }
   const renderMessage = (row: ExperimentMessageRead, hasLead: boolean) => {
     const receipt = row.media_receipt
     if (row.task_id && row.role === 'task') {
+      if (row.payload?.modality === 'analysis') {
+        const active = row.status === 'queued' || row.status === 'running'
+        const { simplified_script_text: text, simplification_summary: summary } = row.payload.result ?? {}
+        const taskId = row.task_id
+        return <div className="experiment-media-task">
+          <ExperimentTaskStatus status={row.status ?? undefined} progress={row.payload.progress} />
+          {active && <Button type="text" size="small" disabled={Boolean(row.payload.cancel_requested)} onClick={() => void cancelTask(taskId)}>
+            {uiText(row.payload.cancel_requested ? '正在取消' : '取消任务')}
+          </Button>}
+          {row.status === 'succeeded' && typeof text === 'string' && <p style={{whiteSpace: 'pre-wrap'}}>{text}</p>}
+          {row.status === 'succeeded' && typeof summary === 'string' && <p>{summary}</p>}
+          {typeof row.payload.error === 'string' && <p className="experiment-result-error">{row.payload.error}</p>}
+        </div>
+      }
       const kind = mediaKind(row)
       const urls = receipt?.artifacts?.filter(file => !file.deleted).flatMap(file => buildFileDownloadUrl(file.file_id) ?? []) ?? []
       return <ExperimentMediaTask kind={kind} hideActivityLabel={hasLead} receipt={receipt ?? undefined} status={receipt?.status ?? row.status ?? undefined}
@@ -333,31 +356,30 @@ export function LabChatMode({ sessionId, sessionTitle, onResetClosed, ensureSess
         unavailable={(lifecycle.reconnecting || lifecycle.uncertain) && (receipt?.status === 'running' || receipt?.status === 'queued')}
         onRetry={() => void lifecycle.refresh()}
         sourceUrl={row.payload?.source_file_id ? buildFileDownloadUrl(row.payload.source_file_id) : undefined}
-        onCancel={receipt ? async () => {
-          try {
-            const { data } = await FilmService.cancelTaskApiV1FilmTasksTaskIdCancelPost({
-              taskId: receipt.task_id, requestBody: { reason: 'user_cancelled' },
-            })
-            return Boolean(data)
-          } catch (error) { report(error); return false }
-        } : undefined} />
+        onCancel={receipt ? () => cancelTask(receipt.task_id) : undefined} />
     }
     return messageText(row)
   }
   const messages = snapshot?.messages ?? []
-  const mediaByTurn = new Map<string, ExperimentMessageRead[]>()
+  const tasksByTurn = new Map<string, ExperimentMessageRead[]>()
   for (const row of messages) {
     if (row.role !== 'task' || typeof row.payload?.turn_id !== 'string') continue
     const turn = row.payload.turn_id
-    const tasks = mediaByTurn.get(turn) ?? []
+    const tasks = tasksByTurn.get(turn) ?? []
     tasks.push(row)
-    mediaByTurn.set(turn, tasks)
+    tasksByTurn.set(turn, tasks)
   }
   const turnElapsed = (row: ExperimentMessageRead) => {
     const timing = row.payload?.turn_timing
     if (row.role !== 'assistant' || !timing) return undefined
     let finished = timing.finished_at_ms
-    for (const task of mediaByTurn.get(row.payload?.turn_id) ?? []) {
+    for (const task of tasksByTurn.get(row.payload?.turn_id) ?? []) {
+      if (task.payload?.modality === 'analysis') {
+        const taskFinished = task.payload.finished_at_ts
+        if (typeof taskFinished !== 'number' || !Number.isFinite(taskFinished)) return undefined
+        finished = Math.max(finished, taskFinished * 1000)
+        continue
+      }
       const receipt = task.media_receipt
       const taskFinished = receipt?.finished_at_ms
       if (typeof taskFinished !== 'number' || !Number.isFinite(taskFinished) ||
@@ -378,11 +400,11 @@ export function LabChatMode({ sessionId, sessionTitle, onResetClosed, ensureSess
     {snapshot.partial_reply}
   </ExperimentMessageBubble> : null
   const firstActiveMedia = partialReply && snapshot?.active_turn
-    ? mediaByTurn.get(snapshot.active_turn)?.find(task => ['queued', 'running'].includes(task.media_receipt?.status ?? ''))
+    ? tasksByTurn.get(snapshot.active_turn)?.find(task => ['queued', 'running'].includes(task.media_receipt?.status ?? ''))
     : undefined
   const waitingForReply = !partialReply && !question && (sending || snapshot?.active_turn) &&
     (activeCalls.length > 0 ||
-      !mediaByTurn.get(snapshot?.active_turn ?? '')?.some(task => ['queued', 'running'].includes(task.media_receipt?.status ?? '')))
+      !tasksByTurn.get(snapshot?.active_turn ?? '')?.some(task => ['queued', 'running'].includes(task.media_receipt?.status ?? '')))
   const hasMessages = messages.length > 0 || Boolean(waitingForReply || snapshot?.active_turn || question || snapshot?.partial_reply)
   const feedback = error || upload.uploadError?.message || (lifecycle.error ? failureText(lifecycle.error) : undefined)
   return render({
@@ -397,14 +419,15 @@ export function LabChatMode({ sessionId, sessionTitle, onResetClosed, ensureSess
           {firstActiveMedia?.id === row.id && partialReply}
           <ExperimentMessageBubble
             identity={uiText(row.role === 'user' ? '你' : row.role === 'task'
-              ? mediaKind(row) === 'video' ? '视频生成' : '图片生成' : '模型')}
+              ? row.payload?.modality === 'analysis' ? '原文精简' : mediaKind(row) === 'video' ? '视频生成' : '图片生成' : '模型')}
             footer={row.role === 'assistant' && !row.payload?.tool_error
               ? <WorkbenchChatReplyFooter text={row.content}
                 details={calls.length > 0 ? <WorkbenchChatToolCalls calls={calls} /> : undefined}
                 {...toolDisclosure(row.payload?.turn_id)} /> : undefined}
             status={<ExperimentElapsed milliseconds={turnElapsed(row)} />}
             tone={row.role === 'user' ? 'user' : 'assistant'} result={row.role === 'task'}
-            media={row.role === 'task' ? {kind: mediaKind(row), receipt: row.media_receipt ?? undefined, hideElapsed: true} : undefined}>
+            media={row.role === 'task' && row.payload?.modality !== 'analysis'
+              ? {kind: mediaKind(row), receipt: row.media_receipt ?? undefined, hideElapsed: true} : undefined}>
             {renderMessage(row, firstActiveMedia?.id === row.id)}
           </ExperimentMessageBubble>
         </Fragment>

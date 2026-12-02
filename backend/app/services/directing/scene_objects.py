@@ -8,20 +8,20 @@ from sqlalchemy import select
 
 from app.core.contracts.directing.scene_objects import (
     ObjectExtractionRequest, SceneObjectCandidate, SceneObjectCandidateApplication, SceneObjectCandidateReceipt,
-    SceneObjectCandidateReview, SceneObjectChoice, SceneObjectExtraction,
+    SceneObjectCandidateReview, SceneObjectChoice, SceneObjectExtraction, SceneObjectExtractionInput,
     SceneObjectExtractionResult, SceneObjectRead, SceneObjectsRead, SceneObjectTaskRead,
 )
 from app.core.contracts.directing.workspace import SourceSpan
 from app.core.contracts.task import TERMINAL_TASK_STATUSES, TaskStatus
 from app.models.directing import Sequence
-from app.models.llm import ModelCategoryKey, Provider
+from app.models.llm import ModelCategoryKey
 from app.models.studio import FileUsage
 from app.models.task import Task
 from app.services.directing.scene_canvas import SCENE_TASK_ORDER, SceneCanvasService
 from app.services.directing.store import RevisionConflict
-from app.services.llm.provider_resolver import resolve_provider_config_from_provider
 from app.services.llm.resolver import get_model_by_category
-from app.services.task_service import TaskService
+from app.schemas.task import TaskCreatedRead
+from app.services.one_shot_agents import SCENE_OBJECT_EXTRACTION, submit_one_shot_task
 
 
 OBJECT_EXTRACTION_KIND = 'directing_object_extract'
@@ -95,8 +95,8 @@ class SceneObjectService(SceneCanvasService):
                 (prepared.get('explanation_version') or source_version('[]')) != explanation_basis(chapter)['version'])), objects=objects, assets=assets,
             task=self.task_read(task) if task else None, candidate_task_id=candidate_task_id)
 
-    async def submit_extraction(self, chapter_id: str, sequence_id: str, body: ObjectExtractionRequest) -> SceneObjectTaskRead:
-        """冻结已确认场次摘录和有限资产目录，禁止同场重复排队。"""
+    async def submit_extraction_task(self, chapter_id: str, sequence_id: str, body: ObjectExtractionRequest) -> TaskCreatedRead:
+        """在场次写锁下冻结依据，由通用任务服务受理。"""
         sequence, chapter = await self._scene(chapter_id, sequence_id, lock=True)
         request = body.model_dump(mode='json')
         tasks = self._tasks(sequence_id)
@@ -104,28 +104,34 @@ class SceneObjectService(SceneCanvasService):
         if existing:
             if existing.input_snapshot['object_extraction'] != request:
                 raise RevisionConflict('对象提取请求身份已用于另一份内容')
-            return self.task_read(existing)
+            return TaskCreatedRead(task_id=existing.id, status=TaskStatus(existing.status), reused=True)
         source = self.sequence_read(sequence, chapter).source
         if not sequence.is_current or not sequence.source_text.strip() or source.kind != 'chapter' or source.reference != chapter.id:
             raise ValueError('此场次没有可用的已确认原文')
         if await self.db.scalar(tasks.where(Task.status.not_in(TERMINAL_TASK_STATUSES)).limit(1)):
             raise RevisionConflict('本场已有对象提取任务，请等待或重试核实')
         model = await get_model_by_category(self.db, ModelCategoryKey.text, model_or_id=body.model_id)
-        provider = await self.db.get(Provider, model.provider_id)
-        config = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey.text)
         assets = sorted(await self.assets(), key=lambda asset: (asset.kind, asset.name, asset.id))
+        explanations = explanation_basis(chapter) if source.version == source_version(chapter.raw_text) else None
         args = {'sequence_id': sequence_id, 'script_text': sequence.source_text, 'source_start': sequence.source_start, 'source_version': source.version,
                 'source_digest': _source_digest(sequence.source_text, source.version, sequence.source_start),
-                'source_explanations': explanation_basis(chapter)['items'] if source.version == source_version(chapter.raw_text) else [],
-                'explanation_version': explanation_basis(chapter)['version'] if source.version == source_version(chapter.raw_text) else source_version('[]'),
+                'source_explanations': explanations['items'] if explanations else [],
+                'explanation_version': explanations['version'] if explanations else source_version('[]'),
                 'preparation_revision': (sequence.object_preparation or {}).get('revision', 0),
                 'existing_assets': [{'id': asset.id, 'kind': asset.kind, 'name': asset.name, 'description': asset.description[:800]}
                                     for asset in assets[:120]]}
-        task = await TaskService(self.db).submit(kind=OBJECT_EXTRACTION_KIND, title='提取场次对象',
-            snapshot={'scene_admission_order': await self._next_scene_task_order(sequence_id), 'object_extraction': request, 'chapter_id': chapter.id, 'model_id': model.id, 'model_name': model.name,
-                      'provider_key': config.provider_key, 'run_args': args}, project_id=self.project_id, provider_id=provider.id,
-            target_type='directing_sequence', target_id=sequence_id)
-        return self.task_read(task)
+        return await submit_one_shot_task(
+            self.db, operation=SCENE_OBJECT_EXTRACTION, request_id=body.request_id,
+            inputs=SceneObjectExtractionInput.model_validate(args), target_type='directing_sequence',
+            target_id=sequence_id, project_id=self.project_id, model_id=model.id, reject_active=False,
+            title='提取场次对象', request_payload=request, metadata={'chapter_id': chapter.id, 'sequence_id': sequence_id},
+            snapshot_metadata={'scene_admission_order': await self._next_scene_task_order(sequence_id),
+                               'object_extraction': request, 'chapter_id': chapter.id})
+
+    @staticmethod
+    def _extraction_args(task: Task) -> dict:
+        """新任务和迁移前的候选均可读取提交时的依据。"""
+        return task.input_snapshot.get('agent_input') or task.input_snapshot['run_args']
 
     async def save_choice(self, chapter_id: str, sequence_id: str, object_id: str, body: SceneObjectChoice) -> SceneObjectsRead:
         """按候选、资产类型与项目归属校验，只保存本场资源选用。"""
@@ -171,8 +177,9 @@ class SceneObjectService(SceneCanvasService):
         revision = prepared.get('revision', 0)
         digest = _source_digest(sequence.source_text, sequence.source['version'], sequence.source_start)
         current_explanation_version = explanation_basis(await self.chapter(sequence.chapter_id))['version']
-        source_changed = (digest != task.input_snapshot['run_args']['source_digest'] or
-            task.input_snapshot['run_args'].get('explanation_version', source_version('[]'))
+        args = self._extraction_args(task)
+        source_changed = (digest != args['source_digest'] or
+            args.get('explanation_version', source_version('[]'))
             != current_explanation_version)
         previous = {row['id']: SceneObjectCandidate.model_validate(row) for row in prepared.get('objects', [])}
         new_ids = {row.id for row in result.objects}
@@ -243,7 +250,7 @@ class SceneObjectService(SceneCanvasService):
         if review.revision != body.expected_revision or review.preview_token != body.preview_token:
             raise RevisionConflict('场次对象准备已更新，请重新核对差异')
         revision = review.revision + 1
-        await self._save_preparation(sequence, task.input_snapshot['run_args'], merged, revision)
+        await self._save_preparation(sequence, self._extraction_args(task), merged, revision)
         result.pending_application = False
         result.applied_revision = revision
         result.application = body
@@ -265,7 +272,7 @@ class SceneObjectService(SceneCanvasService):
 
     async def complete_extraction(self, task: Task, result: SceneObjectExtraction) -> SceneObjectExtractionResult:
         """首次适用结果直接交付，其他成功结果保留为待核对候选。"""
-        args = task.input_snapshot['run_args']
+        args = self._extraction_args(task)
         await self._lock_sqlite_scene(task.input_snapshot['chapter_id'], task.target_id)
         sequence = await self.db.scalar(select(Sequence).where(Sequence.id == task.target_id,
             Sequence.chapter_id == task.input_snapshot['chapter_id']).with_for_update().execution_options(populate_existing=True))

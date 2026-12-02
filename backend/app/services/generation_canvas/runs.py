@@ -13,6 +13,7 @@ from app.schemas.generation_canvas import (
     CanvasCardOutputs, CanvasResolvedOutput, CanvasRunAccepted, CanvasRunRead, CanvasRunSubmit, CanvasRuntimeEvent, CanvasSnapshot,
     ImageContentCard, TextContentCard, VideoContentCard,
 )
+from app.schemas.task import TaskCreatedRead
 from app.services.generation_canvas.check_rechecks import CanvasCheckRechecks
 from app.services.generation_canvas.checks import CanvasChecks
 from app.services.generation_canvas.historical_content import CanvasHistoricalContent
@@ -126,6 +127,11 @@ class StoryboardRuns(Protocol):
     async def saved_check(
         self, chapter_id: str, sequence_id: str, canvas_id: str, body: StoryboardCheckRequest | None = None,
     ) -> StoryboardTaskRead | None:
+        ...
+
+    async def submit_saved_check_task(
+        self, chapter_id: str, sequence_id: str, canvas_id: str, body: StoryboardCheckRequest,
+    ) -> TaskCreatedRead:
         ...
 
 

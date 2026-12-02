@@ -10,11 +10,13 @@ from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.generation import FrozenGenerationConfig, GenerationCommand, GenerationDelivery, ResolvedGenerationSnapshot
-from app.core.contracts.task import TaskExecutionMode
+from app.core.contracts.text_generation import TEXT_CHAT_PUBLIC_FIELD
+from app.core.contracts.task import TaskExecutionMode, TaskStatus
 from app.core.contracts.generation import GenerationTargetKind
 from app.core.integrations.media_validation import validate_media_parameters
 from app.models.llm import Model, ModelCategoryKey, Provider
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
+from app.services.llm.task_execution import freeze_model_execution
 from app.services.generation.submission.capabilities import GenerationCapabilityRegistry, generation_capability_registry
 from app.services.generation.task_snapshot import split_snapshot
 from app.services.task_service import TaskService
@@ -34,6 +36,7 @@ class GenerationAccepted:
 
     task_id: str
     model_id: str
+    status: TaskStatus = TaskStatus.queued
 
 
 class GenerationSubmitter:
@@ -47,7 +50,7 @@ class GenerationSubmitter:
         self._entity_gate = entity_gate
         self._capability_registry = capability_registry
 
-    async def submit_async(self, db: AsyncSession, command: GenerationCommand, *, retry_of_task_id: str | None = None) -> GenerationAccepted:
+    async def submit_async(self, db: AsyncSession, command: GenerationCommand, *, retry_of_task_id: str | None = None, receipt: dict | None = None) -> GenerationAccepted:
         """在调用方事务中创建任务与输入关系，不额外维护投递表或执行状态。"""
         self._capability_registry.require_supported(
             operation=command.operation, delivery=command.delivery, target_kind=command.target.kind,
@@ -55,10 +58,10 @@ class GenerationSubmitter:
         if command.delivery is not GenerationDelivery.async_polling:
             raise ValueError("submit_async requires async_polling delivery")
         snapshot = await self._entity_gate.validate(db, command)
-        return await self.persist_async_task(db=db, command=command, snapshot=snapshot, retry_of_task_id=retry_of_task_id)
+        return await self.persist_async_task(db=db, command=command, snapshot=snapshot, retry_of_task_id=retry_of_task_id, receipt=receipt)
 
     async def persist_async_task(
-        self, *, db: AsyncSession, command: GenerationCommand, snapshot: ResolvedGenerationSnapshot, retry_of_task_id: str | None = None,
+        self, *, db: AsyncSession, command: GenerationCommand, snapshot: ResolvedGenerationSnapshot, retry_of_task_id: str | None = None, receipt: dict | None = None,
     ) -> GenerationAccepted:
         """媒体任务受理时冻结有效执行配置；保留画布运行已固定的更早依据。"""
         frozen = snapshot.execution_config
@@ -72,9 +75,10 @@ class GenerationSubmitter:
             config = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey(command.modality.value))
             model_name, provider_id, provider_key = model.name, provider.id, config.provider_key
             if command.modality.value in {"image", "video"}:
-                frozen = FrozenGenerationConfig(model_name=model.name, model_params=model.params or {},
-                    capability_profile=model.capability_profile,
-                    provider_id=provider.id, provider_key=config.provider_key, api_key=config.api_key, base_url=config.base_url)
+                basis = freeze_model_execution(model, provider, config)
+                frozen = FrozenGenerationConfig(
+                    **basis.model_dump(exclude={"model_id"}), runtime_model_id=basis.model_id,
+                )
                 snapshot = snapshot.model_copy(update={"execution_config": frozen})
         if frozen:
             try:
@@ -91,21 +95,18 @@ class GenerationSubmitter:
             mode = TaskExecutionMode.remote
         data, target_type, target_id, inputs = split_snapshot(snapshot)
         data.update(model_name=model_name, provider_key=provider_key)
+        if receipt is not None:
+            data["asset_image_request"] = receipt
         kind = command.operation.value
-        if kind == "text_agent":
-            kind = {
-                "check-consistency": "script_consistency",
-                "analyze-character-portrait": "script_character_portrait", "analyze-prop-info": "script_prop_info",
-                "analyze-scene-info": "script_scene_info", "analyze-costume-info": "script_costume_info",
-                "optimize-script": "script_optimize", "simplify-script": "script_simplify",
-            }[snapshot.operation_input.operation]
+        public_text_field = (TEXT_CHAT_PUBLIC_FIELD if kind == "text_chat" and target_type == "canvas_node"
+                             and frozen and frozen.text_response_mode == "streaming" else None)
         source = (await resolve_task_sources(db, [SimpleNamespace(
             id="submission", target_type=target_type, target_id=target_id,
             target_parent_id=data.get("target_parent_id"),
         )])).get("submission")
         task = await TaskService(db).submit(
             kind=kind, snapshot=data, title=kind, target_type=target_type, target_id=target_id,
-            expected_target_version=snapshot.expected_version_id, provider_id=provider_id,
+            expected_target_version=snapshot.expected_version_id, provider_id=provider_id, public_text_field=public_text_field,
             execution_mode=mode, inputs=inputs, project_id=source.project_id if source else None, retry_of_task_id=retry_of_task_id,
         )
         if command.request.asset_references is not None:
@@ -115,4 +116,4 @@ class GenerationSubmitter:
             asset = await db.get(spec.model, command.target.entity_id)
             await validate_resource_references(db, command.target.asset_type, asset.project_id,
                 [ref.model_dump(exclude_none=True) for ref in command.request.asset_references])
-        return GenerationAccepted(task_id=task.id, model_id=snapshot.model_id)
+        return GenerationAccepted(task_id=task.id, model_id=snapshot.model_id, status=TaskStatus(task.status))

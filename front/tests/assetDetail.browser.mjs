@@ -41,7 +41,10 @@ try {
     const fail = () => route.fulfill({ status: 503, json: { detail: '测试失败' } })
     if (path.endsWith('/files/broken/download')) return route.fulfill({ status: 404 })
     if (/\/files\/(portrait|new-portrait|history|landscape)\/download$/.test(path)) return route.fulfill({ contentType: 'image/svg+xml', body: `<svg xmlns="http://www.w3.org/2000/svg" width="${path.includes('landscape') ? 960 : 240}" height="480"><rect width="100%" height="100%" fill="#6f91b5"/></svg>` })
-    if (path.endsWith('/analyze-character-portrait-async')) {
+    if (path.endsWith('/studio/entities/actor/a1/analysis/tasks')) {
+      const input = request.postDataJSON()
+      assert.ok(input.request_id)
+      assert.equal(input.context, '检测时未保存的名称')
       detectionStatus = 'running'
       cancelRequested = false
       return respond({ task_id: 'detect', status: detectionStatus })

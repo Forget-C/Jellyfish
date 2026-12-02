@@ -1,10 +1,12 @@
-"""文本生成与 Agent operation 的强类型输入契约。"""
+"""文本生成的强类型输入契约。"""
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from app.core.contracts.task import validate_public_text_field
 
 
 class TextChatMessage(BaseModel):
@@ -26,18 +28,12 @@ class TextChatInput(BaseModel):
     messages: list[TextChatMessage] = Field(min_length=1)
 
 
-class ScriptOperationInput(BaseModel):
-    """剧本 Agent 的强类型入口基类，保留 operation 而不是退化为任意字典。"""
+class TextChatOutput(BaseModel):
+    """Final output of a text generation task."""
 
-    model_config = ConfigDict(extra="forbid")
-
-    kind: Literal["script_operation"] = "script_operation"
-    operation: Literal[
-        "check-consistency", "analyze-character-portrait",
-        "analyze-prop-info", "analyze-scene-info", "analyze-costume-info",
-        "optimize-script", "simplify-script",
-    ]
-    source_text: str = Field(min_length=1)
+    text: str
+    model_id: str
 
 
-TypedTextOperationInput = Annotated[TextChatInput | ScriptOperationInput, Field(discriminator="kind")]
+TEXT_CHAT_PUBLIC_FIELD = "text"
+validate_public_text_field(TextChatOutput, TEXT_CHAT_PUBLIC_FIELD)

@@ -98,7 +98,7 @@ class DivisionHistoryService(WorkspaceService):
         if task is None:
             raise ValueError('分析记录不属于当前章节')
         snapshot = task.input_snapshot if isinstance(task.input_snapshot, dict) else {}
-        args = snapshot.get('run_args', {})
+        args = snapshot.get('agent_input', snapshot.get('run_args', {}))
         args = args if isinstance(args, dict) else {}
         raw_text, source_version = args.get('script_text'), args.get('source_version')
         issues = []

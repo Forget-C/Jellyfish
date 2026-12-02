@@ -60,7 +60,7 @@ async def test_media_submission_records_project_for_history_filter():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("provider_name,mode", [("OpenAI", "direct"), ("Vidu", "remote")])
 async def test_image_submission_accepts_direct_and_remote_providers(provider_name, mode, monkeypatch):
-    """提交固定有效配置，凭据仅留在私有快照，公开查询不泄漏。"""
+    """提交固定模型和路由，凭据运行时获取，公开查询不泄漏执行快照。"""
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
@@ -101,8 +101,9 @@ async def test_image_submission_accepts_direct_and_remote_providers(provider_nam
             assert task.provider_id == "provider"
             assert task.input_snapshot["execution_config"] == {
                 "model_name": model_name, "model_params": {}, "provider_id": "provider",
-                "provider_key": provider_name.lower(), "api_key": "test-secret", "base_url": "https://images.invalid",
+                "provider_key": provider_name.lower(), "runtime_model_id": "model", "base_url": "https://images.invalid",
             }
+            assert "test-secret" not in str(task.input_snapshot)
             from app.services.task_queries import TaskQueries
             queries = TaskQueries(db)
             public = [(await queries.list()).model_dump_json(), (await queries.status(task.id)).model_dump_json(),
@@ -154,38 +155,3 @@ def test_grouped_media_and_asset_identity_round_trip():
     rows = [(TaskInput(task_id="task", role_path=role, ordinal=ordinal, file_id=file_id), files[file_id])
             for role, ordinal, file_id in references]
     assert restore_snapshot(task, rows) == snapshot
-
-
-@pytest.mark.asyncio
-async def test_script_submission_reuses_active_task_and_keeps_single_input():
-    """脚本活动任务查询使用主表；终态之后创建新任务且保留历史。"""
-    from app.models.llm import ModelSettings
-    from app.services.script_processing_tasks import create_script_simplification_task
-    from app.services.task_service import TaskService
-
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
-    try:
-        async with sessions() as db:
-            db.add(Provider(id="provider", provider_key='openai', name="OpenAI", base_url="https://example.invalid", api_key="test-secret"))
-            await db.flush()
-            db.add(Model(id="text-model", name="text-model", category="text", provider_id="provider"))
-            await db.flush()
-            db.add(ModelSettings(id=1, default_text_model_id="text-model"))
-            await db.flush()
-            first = await create_script_simplification_task(db, relation_entity_id="source", script_text="original")
-            repeated = await create_script_simplification_task(db, relation_entity_id="source", script_text="changed")
-            assert repeated.reused and repeated.task_id == first.task_id
-            task = await db.get(Task, first.task_id)
-            assert task.input_snapshot["run_args"] == {"script_text": "original"}
-            assert "command" not in task.input_snapshot
-            assert "snapshot" not in task.input_snapshot
-            await TaskService(db).request_cancel(task.id)
-            second = await create_script_simplification_task(db, relation_entity_id="source", script_text="changed")
-            await db.commit()
-            assert not second.reused and second.task_id != first.task_id
-            assert (await db.get(Task, first.task_id)).status == "cancelled"
-    finally:
-        await engine.dispose()

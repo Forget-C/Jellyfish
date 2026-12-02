@@ -17,4 +17,6 @@ export type TaskStatusRead = {
     started_at_ts?: (number | null);
     finished_at_ts?: (number | null);
     elapsed_ms?: (number | null);
+    retry_of_task_id?: (string | null);
+    supported_events?: Array<string>;
 };

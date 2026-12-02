@@ -46,7 +46,7 @@ try {
   const fixedCanvas = await request(firstApi + '/canvases', 'POST', { name: '固定原文方案' })
   const readCanvas = () => request(studio + '/generation-canvases/' + fixedCanvas.id + '?project_id=' + project)
   const originalCanvas = await readCanvas()
-  const extraction = await request(firstApi + '/objects/extractions', 'POST', { request_id: 'initial-preparation' })
+  const extraction = await request(firstApi + '/objects/extractions/tasks', 'POST', { request_id: 'initial-preparation' })
   for (let attempt = 0; ; attempt++) {
     const objects = await request(firstApi + '/objects')
     if (objects.task?.task_id === extraction.task_id && objects.task.status === 'succeeded') {
@@ -134,7 +134,10 @@ try {
   await review.getByRole('button', { name: '丢弃剩余结果', exact: true }).click()
   let releasePoll
   const blockedPoll = new Promise(resolve => { releasePoll = resolve })
-  await page.route('**/shooting-checks/*', async route => { await blockedPoll; await route.continue() })
+  await page.route('**/shooting-checks/*', async route => {
+    if (route.request().method() === 'GET') await blockedPoll
+    await route.continue()
+  })
   await prepDialog.getByRole('button', { name: 'AI 分析全文', exact: true }).click()
   const explanation = prepDialog.getByRole('textbox', { name: '说明内容' })
   await explanation.fill('点灯动作发生在前厅，走近后再点灯')
@@ -221,7 +224,8 @@ try {
   const analysisTime = prepDialog.getByRole('region', { name: '章节原文' }).locator('time')
   assert.equal(await analysisTime.count(), 0)
   const emptyReport = page.waitForResponse(async response => {
-    if (!response.ok() || !response.url().includes(`/${emptyChapter}/shooting-checks/`)) return false
+    if (response.request().method() !== 'GET' || !response.ok()
+        || !response.url().includes(`/${emptyChapter}/shooting-checks/`)) return false
     return (await response.json()).data?.status === 'succeeded'
   })
   await prepDialog.getByRole('button', { name: 'AI 分析全文', exact: true }).click()

@@ -1,0 +1,475 @@
+"""章节任务 API 与 Worker 使用同一次已受理操作。"""
+
+import asyncio
+import json
+from contextlib import asynccontextmanager
+from dataclasses import replace
+from hashlib import sha256
+from threading import Event
+from time import perf_counter
+from uuid import uuid4
+
+import httpx
+import pytest
+import pytest_asyncio
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from app.core.db import Base
+from app.core.integrations.media_provider import ProviderDataError
+from app.models.llm import Model, ModelSettings, Provider
+from app.models.studio import Chapter, Project
+from app.task_worker import TaskWorker
+from tests.one_shot_cutover import cutover_client
+from tests.services.test_task_mysql import isolated_database_url
+from tests.test_script_processing_agents import _MockChatModel
+
+
+@pytest_asyncio.fixture
+async def chapter_task_client(request, tmp_path, monkeypatch):
+    mysql = getattr(request, "param", None) == "mysql"
+    url = isolated_database_url() if mysql else f'sqlite+aiosqlite:///{tmp_path / "tasks.db"}'
+    engine = create_async_engine(url, isolation_level="READ COMMITTED" if mysql else None)
+    suffix = "-" + uuid4().hex if mysql else ""
+    provider_id, model_id, chapter_id, project_id = (key + suffix for key in ("provider", "model", "chapter", "project"))
+    previous_model_id = None
+    try:
+        if not mysql:
+            async with engine.begin() as connection:
+                await connection.run_sync(Base.metadata.create_all)
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        async with sessions.begin() as db:
+            db.add_all([
+                Project(id=project_id, name="项目", style="真人都市"),
+                Provider(id=provider_id, provider_key="openai", name=f"测试供应商{suffix}", api_key="test-secret",
+                         base_url="https://provider.invalid/v1"),
+            ])
+            await db.flush()
+            db.add_all([
+                Chapter(id=chapter_id, project_id=project_id, index=1, title="章节"),
+                Model(id=model_id, provider_id=provider_id, name="gpt-4o", category="text"),
+            ])
+            await db.flush()
+            settings = await db.get(ModelSettings, 1)
+            if settings is None:
+                db.add(ModelSettings(id=1, default_text_model_id=model_id))
+            else:
+                previous_model_id = settings.default_text_model_id
+                settings.default_text_model_id = model_id
+
+        async with cutover_client(sessions, monkeypatch) as client:
+            client.chapter_path = f"/api/v1/studio/chapters/{chapter_id}"
+            client.model_id, client.provider_id = model_id, provider_id
+            yield client, sessions
+    finally:
+        if mysql:
+            async with sessions.begin() as db:
+                settings = await db.get(ModelSettings, 1)
+                if settings is not None and settings.default_text_model_id == model_id:
+                    settings.default_text_model_id = previous_model_id
+        await engine.dispose()
+
+
+async def execute_chapter_tasks(sessions, monkeypatch, generated, *, model_factory=None):
+    """用可控模型响应驱动真实 Worker。"""
+    monkeypatch.setattr("app.task_worker.build_langchain_chat", model_factory or (lambda **_: _MockChatModel(json.dumps(generated))))
+    async with httpx.AsyncClient() as model_client:
+        worker = TaskWorker(sessions, client=model_client)
+        try:
+            await worker.tick()
+            await asyncio.gather(*list(worker.jobs.values()))
+        finally:
+            worker.text_pool.shutdown(wait=True)
+
+
+@pytest.mark.asyncio
+async def test_chapter_simplification_runs_without_old_route_or_dispatch(chapter_task_client, monkeypatch):
+    client, sessions = chapter_task_client
+    path = "/api/v1/studio/chapters/chapter/simplification/tasks"
+    body = {"request_id": "simplify-once", "script_text": "下了一整晚的雨，终于停了。"}
+    assert (await client.post("/api/v1/script-processing/simplify-script-async", json=body)).status_code == 404
+    assert (await client.post(path, json={**body, "script_text": "   "})).status_code == 422
+    accepted = await client.post(path, json=body)
+    assert accepted.status_code == 201, accepted.text
+    task_id = accepted.json()["data"]["task_id"]
+    replay = await client.post(path, json=body)
+    assert replay.json()["data"]["task_id"] == task_id
+    assert (await client.post(path, json={**body, "script_text": "改文"})).status_code == 409
+    busy = await client.post(path, json={**body, "request_id": "different-request", "script_text": "改文"})
+    assert busy.status_code == 409 and busy.json()["detail"] == "task_target_busy"
+
+    await execute_chapter_tasks(sessions, monkeypatch, {
+        "simplified_script_text": "雨停了。", "simplification_summary": "保留天气转折。",
+    })
+
+    status_path = f"/api/v1/film/tasks/{task_id}/status"
+    assert (await client.get(status_path)).json()["data"]["supported_events"] == ["task.status"]
+    events_path = f"/api/v1/film/tasks/{task_id}/events"
+    events = await client.get(events_path)
+    assert events.status_code == 200 and events.headers["content-type"].startswith("text/event-stream")
+    records = [json.loads(line.removeprefix("data: ")) for line in events.text.splitlines()
+               if line.startswith("data: ")]
+    assert [entry["payload"]["status"] for entry in records] == ["queued", "running", "succeeded"]
+    assert [entry["cursor"] for entry in records] == [1, 2, 3]
+    resumed = await client.get(events_path, headers={"Last-Event-ID": "2"})
+    assert resumed.text.count("data: ") == 1 and "id: 3\n" in resumed.text
+    assert (await client.get(f"{events_path}?cursor=3")).text == ""
+
+    response = await client.get(f"/api/v1/film/tasks/{task_id}/result")
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["status"] == "succeeded", data
+    assert data["result"] == {"simplified_script_text": "雨停了。", "simplification_summary": "保留天气转折。"}
+    assert data["operation_key"] == "script_simplify"
+    assert data["output_version"] == 1
+    assert data["metadata"] == {"chapter_id": "chapter"}
+    assert "test-secret" not in response.text and body["script_text"] not in response.text
+    next_request = await client.post(path, json={**body, "request_id": "new-input", "script_text": "改文"})
+    assert next_request.status_code == 201 and next_request.json()["data"]["task_id"] != task_id
+
+    cancel_path = "/api/v1/film/tasks/" + next_request.json()["data"]["task_id"]
+    cancelled = await client.post(cancel_path + "/cancel", json={})
+    assert cancelled.json()["data"]["status"] == "cancelled"
+    replay_cancelled = await client.get(cancel_path + "/events", params={"cursor": 1})
+    assert replay_cancelled.text.count("data: ") == 1
+    assert '"status":"cancelled"' in replay_cancelled.text
+
+    def model_failure(**_):
+        raise ProviderDataError("model_configuration_changed")
+
+    monkeypatch.setattr("app.task_worker.build_langchain_chat", model_failure)
+    failure = await client.post(path, json={**body, "request_id": "failure"})
+    assert failure.status_code == 201, failure.text
+    failure_path = "/api/v1/film/tasks/" + failure.json()["data"]["task_id"]
+    async with httpx.AsyncClient() as model_client:
+        worker = TaskWorker(sessions, client=model_client)
+        try:
+            await worker.tick()
+            await asyncio.gather(*list(worker.jobs.values()))
+        finally:
+            worker.text_pool.shutdown(wait=True)
+    events = await client.get(failure_path + "/events", params={"cursor": 2})
+    assert events.text.count("data: ") == 1 and '"status":"failed"' in events.text
+    failed = (await client.get(failure_path + "/result")).json()["data"]
+    assert failed["status"] == "failed" and failed["error_code"]
+
+
+@pytest.mark.asyncio
+async def test_chapter_consistency_and_optimization_run_without_legacy_dispatch(chapter_task_client, monkeypatch):
+    client, sessions = chapter_task_client
+    check_path = "/api/v1/studio/chapters/chapter/consistency-check/tasks"
+    repair_path = "/api/v1/studio/chapters/chapter/optimization/tasks"
+    text = "灯已坏却发着光。雨停了。"
+    check_body = {"request_id": "check-source", "script_text": text, "source_explanations": []}
+    assert (await client.post("/api/v1/script-processing/check-consistency-async", json=check_body)).status_code == 404
+    assert (await client.post("/api/v1/script-processing/optimize-script-async", json=check_body)).status_code == 404
+    accepted = await client.post(check_path, json=check_body)
+    assert accepted.status_code == 201, accepted.text
+    check_id = accepted.json()["data"]["task_id"]
+    await execute_chapter_tasks(sessions, monkeypatch, {
+        "has_issues": True, "issues": [{
+            "issue_type": "fact", "classification": "contradiction", "excerpt": "灯已坏却发着光。",
+            "description": "灯的状态矛盾", "suggestion": "改为灯已熄灭",
+        }],
+    })
+    check = (await client.get(f"/api/v1/film/tasks/{check_id}/result")).json()["data"]
+    assert check["status"] == "succeeded", check
+    assert check["result"]["source_version"] == sha256(text.encode()).hexdigest()
+    issue, = check["result"]["issues"]
+    assert issue["description"] == "灯的状态矛盾" and issue["excerpt"] == "灯已坏却发着光。"
+
+    repair = {
+        **check_body, "request_id": "repair-source",
+        "consistency": {**check["result"], "issues": [{**issue, "resolution": "repair", "instruction": ""}]},
+    }
+    assert (await client.post(repair_path, json={**repair, "script_text": "已经改文。"})).status_code == 409
+    wrong_scope = {**repair, "consistency": {**repair["consistency"], "check_scope": "character_confusion"}}
+    assert (await client.post(repair_path, json=wrong_scope)).status_code == 409
+    wrong_issues = {**repair, "consistency": {**repair["consistency"], "issues": ["invalid"]}}
+    assert (await client.post(repair_path, json=wrong_issues)).status_code == 422
+    obsolete_policy = {**repair, "consistency": {**repair["consistency"], "policy_version": 1}}
+    assert (await client.post(repair_path, json=obsolete_policy)).status_code == 409
+    missing_selection = {**repair, "consistency": {**repair["consistency"], "issues": []}}
+    assert (await client.post(repair_path, json=missing_selection)).status_code == 422
+    accepted = await client.post(repair_path, json=repair)
+    assert accepted.status_code == 201, accepted.text
+    repair_id = accepted.json()["data"]["task_id"]
+    edited = await client.patch("/api/v1/studio/chapters/chapter", json={"raw_text": "另一入口改文。"})
+    assert edited.is_success, edited.text
+    await execute_chapter_tasks(sessions, monkeypatch, {"optimized_script_text": "灯已熄灭。雨停了。", "change_summary": "修复状态矛盾"})
+    output = (await client.get(f"/api/v1/film/tasks/{repair_id}/result")).json()["data"]
+    assert output["status"] == "succeeded", output
+    assert output["result"]["source_text"] == text
+    assert output["result"]["optimized_script_text"] == "灯已熄灭。雨停了。"
+    assert output["result"]["change_summary"] == "修复状态矛盾"
+
+    extra = await client.post(repair_path, json={**repair, "request_id": "out-of-scope"})
+    assert extra.status_code == 201, extra.text
+    await execute_chapter_tasks(sessions, monkeypatch, {"optimized_script_text": "灯已熄灭。天晴了。", "change_summary": "越界改文"})
+    invalid_id = extra.json()["data"]["task_id"]
+    failed = (await client.get(f"/api/v1/film/tasks/{invalid_id}/result")).json()["data"]
+    assert failed["status"] == "failed" and failed["result"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("chapter_task_client", ["sqlite", pytest.param("mysql", marks=pytest.mark.integration)], indirect=True)
+async def test_retry_preserves_accepted_inputs_and_deduplicates_requests(chapter_task_client, monkeypatch):
+    client, sessions = chapter_task_client
+    route = f"{client.chapter_path}/simplification/tasks"
+    body = {"request_id": "first-run", "script_text": "灯已坏却发着光。雨停了。"}
+
+    async with sessions.begin() as db:
+        model = await db.get(Model, client.model_id)
+        model.params = {"temperature": 0.2, "default_headers": {"X-Api-Key": "first-header", "X-Project": "original-project"}}
+    accepted = await client.post(route, json=body)
+    assert accepted.status_code == 201, accepted.text
+    origin = accepted.json()["data"]["task_id"]
+    retry_route = f"{route}/{origin}/retry"
+    replay = {"request_id": "same-retry"}
+    assert (await client.post(retry_route, json=replay)).status_code == 409
+    assert (await client.post(retry_route, json={**replay, "script_text": "替换输入"})).status_code == 422
+    await execute_chapter_tasks(sessions, monkeypatch, {
+        "simplified_script_text": "雨停了。", "simplification_summary": "首次结果",
+    })
+
+    assert (await client.patch(client.chapter_path, json={"raw_text": "另一入口改文。"})).is_success
+    async with sessions.begin() as db:
+        model = await db.get(Model, client.model_id)
+        model.params = {"temperature": 0.8, "default_headers": {"x-api-key": "rotated-header", "X-Project": "later-project"}}
+        provider = await db.get(Provider, client.provider_id)
+        provider.api_key = "rotated-secret"
+
+    if sessions.kw["bind"].dialect.name == "mysql":
+        replies = await asyncio.gather(*(client.post(retry_route, json=replay) for _ in range(5)))
+    else:
+        replies = [await client.post(retry_route, json=replay) for _ in range(3)]
+    assert all(response.status_code == 201 for response in replies), [response.text for response in replies]
+    child_ids = {response.json()["data"]["task_id"] for response in replies}
+    child, = child_ids
+    assert child != origin
+    assert sum(not response.json()["data"]["reused"] for response in replies) == 1
+    assert (await client.post(retry_route, json={"request_id": "different"})).status_code == 409
+
+    model_calls = []
+    prompts = []
+
+    class ObservedModel(_MockChatModel):
+        def _generate(self, messages, *args, **kwargs):
+            prompts.extend(str(message.content) for message in messages)
+            return super()._generate(messages, *args, **kwargs)
+
+    def observe(**kwargs):
+        model_calls.append((kwargs["model"], kwargs["temperature"], kwargs["api_key"], kwargs["default_headers"]))
+        return ObservedModel('{"simplified_script_text":"灯坏了。雨停了。","simplification_summary":"重试结果"}')
+
+    await execute_chapter_tasks(sessions, monkeypatch, None, model_factory=observe)
+    assert model_calls == [("gpt-4o", 0.2, "rotated-secret", {"x-api-key": "rotated-header", "X-Project": "original-project"})]
+    from app.models.task import Task
+    async with sessions() as db:
+        persisted = json.dumps((await db.get(Task, child)).input_snapshot)
+        assert all(secret not in persisted for secret in ("first-header", "rotated-header", "rotated-secret"))
+    assert any(body["script_text"] in prompt for prompt in prompts)
+    assert all("另一入口改文" not in prompt for prompt in prompts)
+    original_result = (await client.get(f"/api/v1/film/tasks/{origin}/result")).json()["data"]
+    child_result = (await client.get(f"/api/v1/film/tasks/{child}/result")).json()["data"]
+    assert original_result["status"] == child_result["status"] == "succeeded"
+    assert original_result["result"]["simplification_summary"] == "首次结果"
+    assert child_result["result"]["simplification_summary"] == "重试结果"
+    assert child_result["retry_of_task_id"] == origin and original_result["retry_of_task_id"] is None
+    status = (await client.get(f"/api/v1/film/tasks/{child}/status")).json()["data"]
+    assert status["retry_of_task_id"] == origin
+    first_request_replay = await client.post(route, json=body)
+    assert first_request_replay.json()["data"]["task_id"] == origin
+    assert (await client.post(retry_route, json=replay)).json()["data"]["task_id"] == child
+
+    accepted = await client.post(retry_route, json={"request_id": "route-changed"})
+    assert accepted.status_code == 201, accepted.text
+    changed_task = accepted.json()["data"]["task_id"]
+    async with sessions.begin() as db:
+        provider = await db.get(Provider, client.provider_id)
+        provider.base_url = "https://other-provider.invalid/v1"
+    await execute_chapter_tasks(sessions, monkeypatch, None, model_factory=observe)
+    changed = (await client.get(f"/api/v1/film/tasks/{changed_task}/result")).json()["data"]
+    assert changed["status"] == "failed"
+    assert changed["error"] == "task_provider_endpoint_changed"
+    assert len(model_calls) == 1 and changed["retry_of_task_id"] == origin
+    fresh = await client.post(route, json={"request_id": "new-input", "script_text": "另一入口改文。"})
+    assert fresh.status_code == 201
+    fresh_task = fresh.json()["data"]["task_id"]
+    assert fresh_task not in {origin, child, changed_task}
+    status = (await client.get(f"/api/v1/film/tasks/{fresh_task}/status")).json()["data"]
+    assert status["retry_of_task_id"] is None
+    await client.post(f"/api/v1/film/tasks/{fresh_task}/cancel", json={})
+
+
+@asynccontextmanager
+async def task_subscription(app, path, *, after=None):
+    """Send SSE frames as ASGI receives them, without httpx's response buffering."""
+    incoming, outgoing = asyncio.Queue(), asyncio.Queue()
+    await incoming.put({"type": "http.request", "body": b""})
+    headers = [] if after is None else [(b"last-event-id", str(after).encode())]
+    scope = {"type": "http", "asgi": {"version": "3.0", "spec_version": "2.3"}, "http_version": "1.1",
+             "method": "GET", "path": path, "query_string": b"", "headers": headers,
+             "scheme": "http", "server": ("test", 80), "client": ("test", 1234)}
+    request = asyncio.create_task(app(scope, incoming.get, outgoing.put))
+    seen = []
+
+    async def read():
+        """Ignore heartbeat comments and assert the public SSE framing."""
+        async with asyncio.timeout(5):
+            while True:
+                frame = await outgoing.get()
+                if frame["type"] == "http.response.start":
+                    assert frame["status"] == 200
+                    continue
+                body = frame["body"].decode()
+                if not body:
+                    return None
+                if body.startswith(":"):
+                    continue
+                lines = body.splitlines()
+                value = json.loads(lines[2].removeprefix("data: "))
+                assert lines[:2] == [f"id: {value['cursor']}", f"event: {value['type']}"]
+                seen.append(value["cursor"])
+                return value
+
+    try:
+        yield read, seen
+    finally:
+        await incoming.put({"type": "http.disconnect"})
+        await asyncio.wait_for(request, 5)
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_mysql_task_subscribers_resume_while_worker_is_running(monkeypatch):
+    suffix = uuid4().hex
+    chapter_id, project_id, provider_id, model_id = (f"{key}-{suffix}" for key in ("c", "p", "m", "model"))
+    engine = create_async_engine(isolated_database_url(), isolation_level="READ COMMITTED")
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+
+    class PausedModel(_MockChatModel):
+        def _generate(self, *args, **kwargs):
+            assert release_worker.wait(15), "worker did not receive test release"
+            return super()._generate(*args, **kwargs)
+
+    release_worker = Event()
+    previous_model_id = None
+    monkeypatch.setattr("app.task_worker.build_langchain_chat", lambda **_: PausedModel(
+        '{"simplified_script_text":"雨停了。","simplification_summary":"保留天气转折。"}'))
+
+    try:
+        async with sessions.begin() as db:
+            db.add_all([
+                Project(id=project_id, name="项目", style="真人都市"),
+                Provider(id=provider_id, provider_key="openai", name=f"测试供应商-{suffix}", api_key="test-secret",
+                         base_url="https://provider.invalid/v1"),
+            ])
+            await db.flush()
+            db.add_all([Chapter(id=chapter_id, project_id=project_id, index=1, title="章节"),
+                        Model(id=model_id, provider_id=provider_id, name="gpt-4o", category="text")])
+            await db.flush()
+            settings = await db.get(ModelSettings, 1)
+            previous_model_id = settings.default_text_model_id if settings else None
+            if settings is None:
+                db.add(ModelSettings(id=1, default_text_model_id=model_id))
+            else:
+                settings.default_text_model_id = model_id
+
+        async with (cutover_client(sessions, monkeypatch, include_app=True) as (client, app),
+                    httpx.AsyncClient() as model_client):
+            accepted = await client.post(f"/api/v1/studio/chapters/{chapter_id}/simplification/tasks", json={
+                "request_id": suffix, "script_text": "下了一整晚的雨，终于停了。",
+            })
+            assert accepted.status_code == 201, accepted.text
+            task_path = "/api/v1/film/tasks/" + accepted.json()["data"]["task_id"]
+            events_path = task_path + "/events"
+            worker = TaskWorker(sessions, client=model_client)
+            jobs = []
+            try:
+                async with task_subscription(app, events_path) as (read, seen):
+                    queued = await read()
+                    assert queued["payload"]["status"] == "queued"
+                    started = perf_counter()
+                    await worker.tick()
+                    jobs = list(worker.jobs.values())
+                    tick_ms = (perf_counter() - started) * 1000
+                    running = await read()
+                    assert running["payload"]["status"] == "running"
+                    running_ms = (perf_counter() - started) * 1000
+                assert seen == [1, 2]
+                assert (await client.get(task_path + "/status")).json()["data"]["status"] == "running"
+                async with (task_subscription(app, events_path, after=1) as (observe, full_tail),
+                            task_subscription(app, events_path, after=2) as (resume, resumed_tail)):
+                    replay_started = perf_counter()
+                    assert await observe() == running
+                    replay_ms = (perf_counter() - replay_started) * 1000
+                    completed_at = perf_counter()
+                    release_worker.set()
+                    first, second = await asyncio.gather(observe(), resume())
+                    terminal_ms = (perf_counter() - completed_at) * 1000
+                    assert first == second and first["payload"]["status"] == "succeeded"
+                    assert first["payload"]["progress"] == 100
+                    result = (await client.get(task_path + "/result")).json()["data"]
+                    assert result["result"] == {"simplified_script_text": "雨停了。", "simplification_summary": "保留天气转折。"}
+                    assert await observe() is None and await resume() is None
+                    assert full_tail == [2, 3] and resumed_tail == [3]
+                    print(f"Task SSE worker tick={tick_ms:.1f}ms running visibility={running_ms:.1f}ms "
+                          f"one-event replay={replay_ms:.1f}ms two-subscriber terminal visibility={terminal_ms:.1f}ms")
+            finally:
+                release_worker.set()
+                await asyncio.gather(*jobs)
+                worker.text_pool.shutdown(wait=True)
+    finally:
+        async with sessions.begin() as db:
+            settings = await db.get(ModelSettings, 1)
+            if settings is not None and settings.default_text_model_id == model_id:
+                settings.default_text_model_id = previous_model_id
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_registered_one_shot_streams_only_explicit_public_text(chapter_task_client, monkeypatch):
+    from app.services.chapters import tasks
+    from app.services.one_shot_agents import ONE_SHOT_AGENTS, SCRIPT_SIMPLIFICATION
+    from tests.test_remote_media_task_events import frames
+
+    client, sessions = chapter_task_client
+    release = asyncio.Event()
+    emitted = asyncio.Event()
+
+    async def stream(_llm, _input, publish):
+        assert await publish("雨停了")
+        emitted.set()
+        await release.wait()
+        assert await publish("。")
+        return SCRIPT_SIMPLIFICATION.output_type(simplified_script_text="雨停了。", simplification_summary="私有运行分片之外的最终摘要")
+
+    registered = replace(SCRIPT_SIMPLIFICATION, version=2, public_text_field="simplified_script_text", execute_streaming=stream)
+    monkeypatch.setattr(tasks, "SCRIPT_SIMPLIFICATION", registered)
+    monkeypatch.setitem(ONE_SHOT_AGENTS, (registered.key, registered.version), registered)
+    monkeypatch.setattr("app.task_worker.build_langchain_chat", lambda **_: _MockChatModel("{}"))
+    accepted = await client.post(f"{client.chapter_path}/simplification/tasks",
+                                 json={"request_id": "public-text", "script_text": "雨终于停了。"})
+    assert accepted.status_code == 201, accepted.text
+    path = f"/api/v1/film/tasks/{accepted.json()['data']['task_id']}"
+    status = (await client.get(path + "/status")).json()["data"]
+    assert "text.delta" in status["supported_events"]
+    async with httpx.AsyncClient() as model_client:
+        worker = TaskWorker(sessions, client=model_client)
+        try:
+            await worker.tick()
+            await asyncio.wait_for(emitted.wait(), 5)
+            result = (await client.get(path + "/result")).json()["data"]
+            assert result["status"] == "running" and result["result"] is None
+            release.set()
+            await asyncio.gather(*worker.jobs.values())
+        finally:
+            release.set()
+            worker.text_pool.shutdown(wait=True)
+    events = frames(await client.get(path + "/events"))
+    assert [event["payload"] for event in events if event["type"] == "text.delta"] == [
+        {"field": "simplified_script_text", "delta": "雨停了"},
+        {"field": "simplified_script_text", "delta": "。"},
+    ]
+    result = (await client.get(path + "/result")).json()["data"]
+    assert result["status"] == "succeeded" and result["result"]["simplified_script_text"] == "雨停了。"

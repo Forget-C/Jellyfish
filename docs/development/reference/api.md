@@ -13,7 +13,28 @@
 
 前端统一使用 `front/src/services/generated` 客户端。接口契约变化时按 [OpenAPI 同步指南](../guides/openapi.md)操作。状态语义见[任务执行架构](../architecture/task-execution.md)。
 
-章节一致性检查与四类资产描述分析统一使用 `/api/v1/script-processing/*-async` 任务接口；对应的五个同步入口已退役。演员图片生成参数统一使用 `/api/v1/film/tasks/asset-images/{entity_type}/{entity_id}/{image_id}/parameters`，演员专用旧入口已退役。
+人物画像、场景、道具和服装分析通过 `POST /api/v1/studio/entities/{entity_type}/{entity_id}/analysis/tasks` 创建任务。路径指定已存在的资产，提交内容可包含编辑器尚未保存的描述。任务结果返回已校验的候选及证据。演员图片生成参数使用 `/api/v1/film/tasks/asset-images/{entity_type}/{entity_id}/{image_id}/parameters`。
+
+章节编辑器通过 `POST /api/v1/studio/chapters/{chapter_id}/simplification/tasks` 提交原文精简。以同一请求标识和原文重发可取回原任务。精简正文、摘要和公开的章节元数据可通过通用任务结果接口读取。
+
+对已终结且保有执行依据的原文精简，可调用 `POST …/simplification/tasks/{task_id}/retry` 创建关联任务。请求仅携带 `request_id`，重复请求返回同一个子任务。任务状态和结果中的 `retry_of_task_id` 指向原任务。
+
+原文一致性检查和优化分别通过章节下的 `POST …/consistency-check/tasks` 和 `POST …/optimization/tasks` 创建。检查结果包含本次原文版本。优化以该版本的检查和用户选择的修复范围为依据，完整修复稿通过校验后可从通用任务结果接口读取。
+
+工作台的创建入口相对于 `/api/v1/studio/projects/{project_id}/directing/chapters/{chapter_id}`。
+
+| 操作 | 创建入口 | 业务结果 |
+| --- | --- | --- |
+| 章节划场 | `POST /division/tasks` | `GET /division/analyses/{task_id}` |
+| 整章拍摄检查 | `POST /shooting-checks/tasks` | `GET /shooting-checks/{task_id}` |
+| 场次对象提取 | `POST /sequences/{sequence_id}/objects/extractions/tasks` | `GET /sequences/{sequence_id}/objects/extractions/{task_id}/candidate` |
+| 已保存分镜连续性检查 | `POST /sequences/{sequence_id}/canvases/{canvas_id}/continuity-check/tasks` | `GET /sequences/{sequence_id}/storyboards/{task_id}` |
+
+以上入口返回通用任务回执。任务 ID 可用于通用结果及对应的业务候选、报告和历史记录。旧创建路径和迁移范围见 [ADR 0028](../adr/0028-one-shot-agent-task-protocol.md)。
+
+## 任务 SSE
+
+`GET /api/v1/film/tasks/{task_id}/events` 返回任务的公开事件流。任务详情和状态提供 `supported_events`。事件的 `id` 是该任务内的游标，重连可传 `cursor` 查询参数或 `Last-Event-ID` 请求头。收到终态后可立即读取该任务的 `result`。
 
 ## 画布选模与运行
 

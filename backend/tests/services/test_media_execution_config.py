@@ -36,8 +36,8 @@ async def media_database():
         await engine.dispose()
 
 
-async def submit_media(sessions, *, modality="image", provider_name="Vidu"):
-    """通过真实提交器受理实验室媒体任务，使用类别专用地址。"""
+async def submit_legacy_media(sessions, *, modality="image", provider_name="Vidu"):
+    """用真实输入构造旧版已受理任务，保留受理时的密钥。"""
     async with sessions.begin() as db:
         db.add(Provider(id="provider", provider_key=provider_name.lower(), name="Production", api_key="original-secret",
             base_url="https://common.invalid", image_base_url="https://images.invalid", video_base_url="https://videos.invalid"))
@@ -46,12 +46,18 @@ async def submit_media(sessions, *, modality="image", provider_name="Vidu"):
         db.add(Model(id="model", provider_id="provider", category=modality,
                      name="gpt-image-1" if provider_name == "OpenAI" else "viduq2"))
         await db.flush()
-        return (await GenerationSubmitter(entity_gate=GenerationEntityGate()).submit_async(db, GenerationCommand.model_validate({
+        task_id = (await GenerationSubmitter(entity_gate=GenerationEntityGate()).submit_async(db, GenerationCommand.model_validate({
             "modality": modality, "operation": f"{modality}_generation", "delivery": "async_polling",
             "target": {"kind": "experiment_session", "entity_id": "session"},
             "request": {"model_id": "model", "execution_prompt": "fixed prompt",
                         "operation_input": {"kind": f"{modality}_generation", **({"ratio": "16:9"} if modality == "video" else {})}},
         }))).task_id
+        task = await db.get(Task, task_id)
+        config = dict(task.input_snapshot["execution_config"])
+        config.pop("runtime_model_id", None)
+        config["api_key"] = "original-secret"
+        task.input_snapshot = {**task.input_snapshot, "execution_config": config}
+        return task_id
 
 
 @pytest.mark.asyncio
@@ -83,7 +89,7 @@ async def test_accepted_media_keeps_frozen_route_after_provider_edits(provider_n
     monkeypatch.setattr("app.core.storage.get_file_info", head)
     monkeypatch.setattr("app.core.storage.upload_file", upload)
     async with media_database() as (_, sessions):
-        task_id = await submit_media(sessions, modality=modality, provider_name=provider_name)
+        task_id = await submit_legacy_media(sessions, modality=modality, provider_name=provider_name)
         async with sessions.begin() as db:
             provider = await db.get(Provider, "provider")
             provider.name, provider.api_key, provider.status = "Kling", "changed-secret", "disabled"
@@ -136,7 +142,7 @@ async def test_remote_poll_reads_only_task_facts():
         return httpx.Response(200, json={"state": "processing"})
 
     async with media_database() as (engine, sessions):
-        task_id = await submit_media(sessions)
+        task_id = await submit_legacy_media(sessions)
         async with sessions.begin() as db:
             task = await db.get(Task, task_id)
             # 保留查询必需的配置，故意移除无法重建完整输入的其他字段。
@@ -178,7 +184,7 @@ async def test_invalid_execution_config_fails_without_provider_request(running, 
         return httpx.Response(200, json={"state": "processing"})
 
     async with media_database() as (_, sessions):
-        task_id = await submit_media(sessions)
+        task_id = await submit_legacy_media(sessions)
         async with sessions.begin() as db:
             if running:
                 service = TaskService(db)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import aclosing
 from dataclasses import dataclass
 from functools import partial
 import logging
@@ -24,15 +25,16 @@ from app.services.chat.turn_recovery import abandoned
 from app.services.chat.laboratory import recover_turn
 from app.core.db import async_session_maker, close_db
 from app.core.dev_runtime import process_identity
-from app.core.contracts.provider_media import RemoteTaskReference
+from app.core.contracts.provider_media import REMOTE_TASK_ACCESS_STATUSES, RemoteTaskReference
 from app.core.contracts.model_capabilities import ModelCapabilityProfile
+from app.core.contracts.model_execution import ModelExecutionBasis
 from app.core.integrations.langchain_chat import build_langchain_chat
 from app.core.integrations.model_capabilities import describe_operation
 from app.core.contracts.model_provider import UnsupportedModelInput
 from app.core.integrations.media_provider import bind_media_provider, ProviderDataError
 from app.core.contracts.directing.scene_storyboard import SceneStoryboard, StoryboardApplication, StoryboardOrganization, StoryboardReviewReport
 from app.core.contracts.storage import StorageFailure
-from app.core.contracts.task import TaskStatus
+from app.core.contracts.task import TASK_TRACKING_INTERRUPTED, TaskExecutionMode, TaskStatus
 from app.models.llm import Model, ModelCategoryKey, Provider
 from app.models.task import Task
 from app.services.file_cleanup import FileCleaner, ORPHAN_AUDIT_LOGGER
@@ -56,7 +58,9 @@ from app.services.directing.existing_storyboard_check import (
 from app.schemas.generation_canvas import CanvasDocument
 from app.schemas.interaction import ChatToolCall
 from app.services.directing.store import DirectingStore, ContinuityNotReady, RevisionConflict
-from app.services.generation.media_execution import build_media_input, deliver_media, load_media_inputs, restore_media_config, store_media_output
+from app.services.generation.media_execution import (
+    MediaTrackingInterrupted, build_media_input, deliver_media, load_media_inputs, restore_media_config, store_media_output,
+)
 from app.services.generation_canvas.approved_edits import advance_approved_canvas_edits
 from app.services.generation_canvas.approved_generation import (
     advance_approved_canvas_generations, begin_approved_provider_submission, preserve_approved_provider_submission,
@@ -65,8 +69,12 @@ from app.services.generation_canvas.assistant_generation import publish_generati
 from app.services.generation_canvas.assistant_review import advance_assistant_reviews
 from app.services.generation_canvas.model_options import get_canvas_model_option, list_canvas_model_options
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
+from app.services.llm.task_execution import frozen_model_basis, resolve_task_model_execution, runtime_text_parameters
+from app.services.one_shot_agents import ONE_SHOT_AGENTS
 from app.services.script_processing_worker import generate_script_result
 from app.services.studio.experiment_messages import ExperimentMessageDraft, append_experiment_messages
+from app.core.contracts.text_generation import TEXT_CHAT_PUBLIC_FIELD, TextChatOutput
+from app.services.task_text import public_text_batches
 from app.services.task_service import (
     REMOTE_CANCEL_SENT,
     AUTO_CHECK_DISPATCH, CANVAS_MEDIA_PROCESSING, MEDIA_KINDS, SUBMISSION_UNKNOWN, TASK_KINDS, TaskService, utcnow,
@@ -302,7 +310,7 @@ class TaskWorker:
                     else:
                         await self._text(task)
                     return
-                cfg = restore_media_config(task)
+                cfg = await restore_media_config(self.sessions, task)
                 async with self.sessions() as db:
                     snapshot, files = await load_media_inputs(db, task)
                 inp = await build_media_input(task, snapshot, files)
@@ -379,7 +387,7 @@ class TaskWorker:
                 task = await self._load(task_id, handle_remote_cancel=True)
                 if task is None:
                     return
-                cfg = restore_media_config(task)
+                cfg = await restore_media_config(self.sessions, task, tracking=True)
                 provider = bind_media_provider(cfg, client=self.client)
                 reference = RemoteTaskReference(task.kind, task.provider_task_id)
                 try:
@@ -398,6 +406,8 @@ class TaskWorker:
                         return
                     observed = await provider.poll(reference)
                 except (httpx.TransportError, httpx.HTTPStatusError) as error:
+                    if isinstance(error, httpx.HTTPStatusError) and error.response.status_code in REMOTE_TASK_ACCESS_STATUSES:
+                        raise MediaTrackingInterrupted("当前供应商账号无法访问此远端任务") from error
                     if task.deadline_at and task.deadline_at <= utcnow():
                         await self._fail(task_id, "tracking_timeout", "供应商状态跟踪超时")
                     else:
@@ -415,6 +425,8 @@ class TaskWorker:
         except asyncio.CancelledError:
             # 已有远端 ID 的任务不因本地退出而失败，下次启动继续查询同一 ID。
             raise
+        except MediaTrackingInterrupted as error:
+            await self._fail(task_id, TASK_TRACKING_INTERRUPTED, str(error))
         except Exception as error:
             await self._fail(task_id, "result_failed", self._error_message(error))
         # pylint: enable=try-except-raise
@@ -426,6 +438,9 @@ class TaskWorker:
             raise ProviderDataError("provider_output_count_mismatch")
         async with self.download_slots:
             self.phases[task.id] = "download"
+            if task.execution_mode == TaskExecutionMode.direct:
+                async with self.sessions.begin() as db:
+                    await TaskService(db).report_progress(task.id, progress=None, stage="saving")
             for ordinal, output in enumerate(outputs):
                 if await self._load(task.id) is None:
                     return
@@ -445,18 +460,30 @@ class TaskWorker:
         stopped = Event()
         interactive = (task.kind == 'directing_storyboard' and
                        task.input_snapshot.get('storyboard_request', {}).get('interactive', False))
+        version = task.input_snapshot.get("agent_output_version")
+        operation = ONE_SHOT_AGENTS.get((task.kind, version))
+        # All registered script_* task kinds now require a versioned Agent snapshot.
+        if version is None and task.kind.startswith("script_"):
+            raise ProviderDataError("旧任务快照已退役，请从业务入口重新提交")
+        if version is not None and operation is None:
+            raise ProviderDataError("task_agent_version_unavailable")
         async with self.sessions() as db:
-            model = await db.get(Model, task.input_snapshot.get("model_id"))
-            provider = await db.get(Provider, task.provider_id) if task.provider_id else None
-            if model is None or provider is None or model.category != ModelCategoryKey.text or model.provider_id != provider.id:
-                raise ProviderDataError("text_model_unavailable")
-            cfg = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey.text)
-            if cfg.provider_key != task.input_snapshot.get("provider_key"):
-                raise ProviderDataError("provider_route_changed")
-            params = dict(model.params or {})
-            params.update(model=task.input_snapshot["model_name"], api_key=cfg.api_key, base_url=cfg.base_url,
+            if operation:
+                basis = ModelExecutionBasis.model_validate(task.input_snapshot["model_execution_basis"])
+                cfg = await resolve_task_model_execution(db, basis, ModelCategoryKey.text)
+                params, model_name, profile = runtime_text_parameters(basis.model_params, cfg), basis.model_name, basis.capability_profile
+            else:
+                model = await db.get(Model, task.input_snapshot.get("model_id"))
+                provider = await db.get(Provider, task.provider_id) if task.provider_id else None
+                if model is None or provider is None or model.category != ModelCategoryKey.text or model.provider_id != provider.id:
+                    raise ProviderDataError("text_model_unavailable")
+                cfg = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey.text)
+                if cfg.provider_key != task.input_snapshot.get("provider_key"):
+                    raise ProviderDataError("provider_route_changed")
+                params, model_name, profile = dict(model.params or {}), task.input_snapshot["model_name"], model.capability_profile
+            params.update(model=model_name, api_key=cfg.api_key, base_url=cfg.base_url,
                           max_retries=0, timeout=self.limits.request_seconds)
-            if task.kind == "text_chat" or interactive:
+            if task.kind == "text_chat" or interactive or (operation and task.public_text_field):
                 params["http_async_client"] = self.client
             if task.kind != "text_chat":
                 params["callbacks"] = [ScriptStopHandler(stopped, monotonic() + self.limits.execution_seconds)]
@@ -466,8 +493,8 @@ class TaskWorker:
                 params["streaming"] = True
             if (directing or task.kind == "text_chat") and not params.get("use_responses_api"):
                 params["extra_body"] = {**params.get("extra_body", {}), "enable_thinking": False}
-            capability = describe_operation(cfg.provider_key, model.name, ModelCapabilityProfile.model_validate(
-                model.capability_profile or {},
+            capability = describe_operation(cfg.provider_key, model_name, ModelCapabilityProfile.model_validate(
+                profile or {},
             ), operation="chat").features
             llm = build_langchain_chat(provider_key=cfg.provider_key, tools_available=capability.tool_results, **params)
             stage = {"directing_storyboard": "extracting_storyboard", STORYBOARD_CHECK_KIND: 'reviewing_storyboard',
@@ -486,7 +513,10 @@ class TaskWorker:
             await self._storyboard_task(task, harness or llm, stopped, harness=harness)
             return
         if task.kind == STORYBOARD_CHECK_KIND:
-            await self._saved_storyboard_check(task, llm, stopped)
+            if operation:
+                await self._run_saved_storyboard_review(task, llm, stopped, execute=operation.invoke)
+            else:
+                await self._saved_storyboard_check(task, llm, stopped)
             return
         if task.kind == "text_chat":
             roles = {"system": SystemMessage, "user": HumanMessage, "assistant": AIMessage}
@@ -503,8 +533,18 @@ class TaskWorker:
                     drafts=[ExperimentMessageDraft(role="assistant", content=text)])
                 result["assistant_message_id"] = messages[0].id
         else:
-            args = task.input_snapshot["run_args"]
-            generated = await self._run_script(task, llm, args, stopped)
+            if operation and task.public_text_field:
+                async def publish(delta: str) -> bool:
+                    async with self.sessions.begin() as db:
+                        return await TaskService(db).append_public_text(task.id, delta, field=task.public_text_field)
+
+                generated = await operation.invoke_streaming(llm, task.input_snapshot["agent_input"], publish)
+                if generated is None:
+                    return
+            elif operation:
+                generated = await self._run_script(task, llm, task.input_snapshot["agent_input"], stopped, execute=operation.invoke)
+            else:
+                generated = await self._run_script(task, llm, task.input_snapshot["run_args"], stopped)
             result = generated.model_dump()
 
             deliver = None
@@ -898,7 +938,11 @@ class TaskWorker:
         return checkpoint
 
     async def _saved_storyboard_check(self, task: Task, llm, stopped: Event) -> None:
-        """Inspect a frozen saved design, optionally applying one requested patch to its candidate only."""
+        """读取迁移前提交的已保存画布检查。"""
+        await self._run_saved_storyboard_review(task, llm, stopped)
+
+    async def _run_saved_storyboard_review(self, task: Task, llm, stopped: Event, *, execute=None) -> None:
+        """检查冻结的设计，并把报告和候选在同一事务交付。"""
         snapshot = task.input_snapshot
         targeted = snapshot.get('review_targeted_repair')
         prior = {}
@@ -908,8 +952,9 @@ class TaskWorker:
                 source = await db.get(Task, source_id)
                 prior = source.result or {}
                 fresh_repair = bool(targeted and source.status == TaskStatus.succeeded)
-        document = CanvasDocument.model_validate(prior.get('document', snapshot['check_document']))
-        checkpoint = {'base_revision': snapshot['check_revision'], 'document': document.model_dump(mode='json'),
+        args = snapshot['agent_input'] if execute else {'document': snapshot['check_document'], 'revision': snapshot['check_revision']}
+        document = CanvasDocument.model_validate(prior.get('document', args['document']))
+        checkpoint = {'base_revision': args['revision'], 'document': document.model_dump(mode='json'),
                       'review_state': 'pending', 'check_patches': prior.get('check_patches', []),
                       'review_repair': None if fresh_repair else prior.get('review_repair')}
         stage = 'rechecking_storyboard' if checkpoint['review_repair'] else 'repairing_storyboard' if targeted else 'reviewing_storyboard'
@@ -920,6 +965,9 @@ class TaskWorker:
             checkpoint, review = await self._repair_saved_storyboard(task, llm, stopped, document, checkpoint, targeted)
             if checkpoint is None:
                 return
+        elif execute and not checkpoint['review_repair']:
+            review = await self._run_script(task, llm, {'document': checkpoint['document'], 'revision': args['revision']},
+                                            stopped, execute=execute)
         else:
             review = await self._recheck_saved_storyboard(task, llm, stopped, document, checkpoint.get('review_repair'))
         async with self.sessions() as db:
@@ -1143,20 +1191,28 @@ class TaskWorker:
             repair_guidance=dict.fromkeys(prompt_ids, guidance or {}))
         return checkpoint, await self._review_storyboard_checkpoint(task, llm, stopped, checkpoint, guidance=guidance)
 
-    def _frozen_text_model(self, task: Task, *, streaming: bool | None = None) -> BaseChatModel:
-        """Use only the provider and model configuration captured at admission."""
+    async def _frozen_text_model(self, task: Task, *, streaming: bool | None = None) -> BaseChatModel:
+        """Use admitted model parameters and resolve the credentials immediately before invocation."""
         from app.core.contracts.generation import FrozenGenerationConfig
         from app.services.generation_canvas.check_models import check_model_parameters
         frozen = FrozenGenerationConfig.model_validate(task.input_snapshot.get('execution_config'))
+        api_key, base_url = frozen.api_key, frozen.base_url
+        config = None
+        if frozen.runtime_model_id is not None:
+            async with self.sessions() as db:
+                config = await resolve_task_model_execution(db, frozen_model_basis(frozen), ModelCategoryKey.text)
+            api_key, base_url = config.api_key, config.base_url
         if task.kind == 'canvas_check':
             params = check_model_parameters(frozen)
         else:
             params = dict(frozen.model_params)
             if not params.get('use_responses_api'):
                 params['extra_body'] = {**params.get('extra_body', {}), 'enable_thinking': False}
+        if config is not None:
+            params = runtime_text_parameters(params, config)
         if streaming is not None:
             params.update(streaming=streaming, disable_streaming=not streaming)
-        params.update(model=frozen.model_name, api_key=frozen.api_key, base_url=frozen.base_url,
+        params.update(model=frozen.model_name, api_key=api_key, base_url=base_url,
                       max_retries=0, timeout=self.limits.request_seconds, http_async_client=self.client)
         capability = describe_operation(frozen.provider_key, frozen.model_name, ModelCapabilityProfile.model_validate(
             frozen.capability_profile or {},
@@ -1188,7 +1244,8 @@ class TaskWorker:
             instructions, context = recheck_prompt(instructions, observation, snapshot)
             messages = [SystemMessage(content=instructions),
                         HumanMessage(content=json.dumps(context, ensure_ascii=False))]
-            reply = await self._frozen_text_model(task).ainvoke(messages)
+            model = await self._frozen_text_model(task)
+            reply = await model.ainvoke(messages)
             if category == PRODUCT_TEXT_CATEGORY:
                 results = parse_product_text(observation, reply.content)
                 result = {'results': {key: value.model_dump(mode='json') for key, value in results.items()}} if results is not None else None
@@ -1221,7 +1278,8 @@ class TaskWorker:
             {'type': 'text', 'text': json.dumps(context, ensure_ascii=False)},
             {'type': 'image_url', 'image_url': {'url': image_url}},
         ])]
-        reply = await self._frozen_text_model(task).ainvoke(messages)
+        model = await self._frozen_text_model(task)
+        reply = await model.ainvoke(messages)
         return parse_reference_reply(item_id, observation, reply.content)
 
     async def _canvas_product_visual(self, task: Task, observation: dict):
@@ -1258,7 +1316,8 @@ class TaskWorker:
         content = [{'type': 'text', 'text': json.dumps(context, ensure_ascii=False)}]
         content += [{'type': 'image_url', 'image_url': {'url': value}} for value in images]
         messages = [SystemMessage(content=instructions), HumanMessage(content=content)]
-        reply = await self._frozen_text_model(task).ainvoke(messages)
+        model = await self._frozen_text_model(task)
+        reply = await model.ainvoke(messages)
         return parse_product_visual(observation, reply.content, at_ms)
 
     async def _canvas_product_video(self, task: Task, observation: dict):
@@ -1286,14 +1345,15 @@ class TaskWorker:
             {'type': 'video_url', 'video_url': {'url': sequence.data_url}, 'fps': observation['sampling_fps']},
         ]
         messages = [SystemMessage(content=instructions), HumanMessage(content=content)]
-        reply = await self._frozen_text_model(task).ainvoke(messages)
+        model = await self._frozen_text_model(task)
+        reply = await model.ainvoke(messages)
         return parse_product_video(observation, reply.content, sequence)
 
     async def _canvas_text(self, task: Task) -> None:
         """Deliver an incremental stream or publish one full result from the admitted mode."""
         response_mode = task.input_snapshot['execution_config'].get('text_response_mode')
         streaming = response_mode == 'streaming' if response_mode else None
-        llm = self._frozen_text_model(task, streaming=streaming)
+        llm = await self._frozen_text_model(task, streaming=streaming)
         roles = {'system': SystemMessage, 'user': HumanMessage, 'assistant': AIMessage}
         messages = [roles[item['role']](content=item['content']) for item in sorted(
             task.input_snapshot['operation_input']['messages'], key=lambda item: item['sequence'])]
@@ -1306,25 +1366,21 @@ class TaskWorker:
         if not text.strip():
             raise ProviderDataError('text_result_empty')
         async with self.sessions() as db:
-            await TaskService(db).finish(task.id, result={'text': text, 'model_id': task.input_snapshot['model_id']})
+            result = TextChatOutput(text=text, model_id=task.input_snapshot["model_id"])
+            await TaskService(db).finish(task.id, result=result.model_dump(mode="json"))
             await db.commit()
 
     async def _stream_canvas_text(self, task_id: str, llm: BaseChatModel, messages: list[BaseMessage]) -> str | None:
-        """Publish chunks in short transactions. A cancelled task stops delivery."""
-        text = ''
-        async for chunk in llm.astream(messages):
-            content = chunk.content
-            if isinstance(content, list):
-                content = ''.join(item.get('text', '') for item in content if isinstance(item, dict))
-            if not isinstance(content, str) or not content:
-                continue
-            async with self.sessions() as db:
-                active = await TaskService(db).append_canvas_text(task_id, content)
-                await db.commit()
-            if not active:
-                return None
-            text += content
-        return text
+        """Commit public batches before exposing them in either task or canvas events."""
+        output = []
+        async with aclosing(public_text_batches(llm.astream(messages))) as batches:
+            async for content in batches:
+                async with self.sessions.begin() as db:
+                    active = await TaskService(db).append_canvas_text(task_id, content, field=TEXT_CHAT_PUBLIC_FIELD)
+                if not active:
+                    return None
+                output.append(content)
+        return "".join(output)
 
     async def _run_script(self, task: Task, llm, args: dict, stopped: Event, *, execute=None):
         """等待超时不代表线程退出；线程实际结束前继续占用文本名额。"""

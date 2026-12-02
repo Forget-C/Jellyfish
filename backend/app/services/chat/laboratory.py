@@ -16,6 +16,7 @@ from app.models.experiment_sessions import ExperimentSessionEvent, ExperimentMes
 from app.models.llm import ModelCategoryKey, ModelSettings
 from app.schemas.studio.lab_chat import LabChatCommand, LabChatSnapshot, LabModels
 from app.services.chat import turn_recovery
+from app.services.chat.analysis_tools import laboratory_analysis_tools
 from app.services.chat.artifact_revisions import ArtifactQuestionPending, historical_artifacts, revision_tool, user_turn, record_answer
 from app.services.chat.compaction import RECENT_COMPLETE_TURNS, compacted_history_message, summarize_conversation
 from app.services.chat.conversation import require_conversation_generation
@@ -377,6 +378,10 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
             prompt = '你是综合聊天助手。'
             if supports_tools:
                 prompt += '需要核对本会话的旧工具结果时，使用 read_tool_result 按引用分段读取。'
+            if supports_tools and not shortcut and not reference_only:
+                tools.extend(laboratory_analysis_tools(media))
+                prompt += ('用户需要在本轮取得原文精简结果时使用 simplify_script。'
+                           '用户只要求后台处理时，可用 submit_analysis_task 提交精简并返回任务回执。')
             if supports_tools and artifacts:
                 tools.extend([revision_tool(media), inspection_tool(media, artifacts)])
                 prompt += ('用户要求修改此前产物时使用 revise_artifact，只传需改动的参数。指代有歧义时省略文件标识，由用户选择。'

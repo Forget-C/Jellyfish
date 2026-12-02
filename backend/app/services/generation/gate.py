@@ -63,6 +63,12 @@ class GenerationEntityGate:
             if not private or not private.get('execution_config'):
                 raise HTTPException(422, 'canvas_execution_config_missing')
             frozen = FrozenGenerationConfig.model_validate(private['execution_config'])
+            if command.operation.value == "text_chat" and frozen.text_response_mode is None and private.get("capability"):
+                from app.schemas.generation_canvas import CanvasModelCapability
+                from app.services.generation_canvas.capabilities import canvas_text_response_mode
+                declared = CanvasModelCapability.model_validate(private["capability"]).text_capabilities
+                if declared is not None:
+                    frozen = frozen.model_copy(update={"text_response_mode": canvas_text_response_mode(declared)})
         model = None if frozen else await self._resolve_model(db, command)
         await self._validate_media(db, command.request.media)
         return ResolvedGenerationSnapshot(
@@ -133,7 +139,7 @@ class GenerationEntityGate:
             revision = await db.get(DirectingRevision, target.entity_id)
             exists = revision is not None and revision.kind == "prompt" and revision.confirmed_at is not None
         elif target.kind == GenerationTargetKind.asset_image_slot:
-            exists = target.slot_id is not None and await self._asset_slot_belongs_to(
+            exists = target.slot_id is not None and await self.lock_asset_slot(
                 db,
                 slot_id=target.slot_id,
                 entity_id=target.entity_id,
@@ -150,8 +156,6 @@ class GenerationEntityGate:
                 ).limit(1))
                 if row.file_id or previous is not None:
                     raise HTTPException(409, "每次生成必须使用新的空图片记录")
-        elif target.kind == GenerationTargetKind.script_processing:
-            exists = bool(target.entity_id)
         if exists and target.kind in (GenerationTargetKind.directing_image, GenerationTargetKind.directing_unit):
             sequence = await db.get(Sequence, revision.sequence_id, with_for_update=True, populate_existing=True)
             if sequence is None or not sequence.is_current:
@@ -159,7 +163,7 @@ class GenerationEntityGate:
         if not exists:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="target_not_found")
 
-    async def _asset_slot_belongs_to(self, db: AsyncSession, *, slot_id: str, entity_id: str, asset_type: str) -> bool:
+    async def lock_asset_slot(self, db: AsyncSession, *, slot_id: str, entity_id: str, asset_type: str) -> bool:
         """确认资产图片槽位存在且属于路径绑定的资产，拒绝跨资产写回。"""
         try:
             numeric_id = int(slot_id)

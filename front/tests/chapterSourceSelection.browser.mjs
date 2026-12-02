@@ -38,8 +38,11 @@ try {
       if (failRead) return route.fulfill({ status: 503, json: { detail: '原文暂不可用' } })
       return respond({ chapter_id: source[1], title: chapters.find(row => row.id === source[1]).title, raw_text: source[1] === 'ch1' ? sourceRaw : chapters[1].raw_text, source_version: version, sequences: source[1] === 'ch1' ? sequences : [], task_ids: taskIds })
     }
-    if (path.endsWith('/chapters/ch1/analyze')) {
-      analyses++; taskIds.push('ai1'); tasks.set('ai1', { ...task('ai1', version), ...(queueAnalysis ? { status: 'queued', division: null } : {}) }); return respond({ task_id: 'ai1' })
+    if (path.endsWith('/chapters/ch1/division/tasks')) {
+      const submitted = req.postDataJSON()
+      assert.ok(submitted.request_id)
+      assert.equal(submitted.source_version, version)
+      analyses++; taskIds.push('ai1'); tasks.set('ai1', { ...task('ai1', version), ...(queueAnalysis ? { status: 'queued', division: null } : {}) }); return respond({ task_id: 'ai1', status: 'queued', reused: false })
     }
     const taskRead = path.match(/\/directing\/tasks\/([^/]+)$/)
     if (taskRead) return respond(tasks.get(taskRead[1]))

@@ -1,22 +1,21 @@
 """Maintain shooting explanations and run checks on a full chapter source."""
 from hashlib import sha256
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 
 from app.core.contracts.directing.shooting_preparation import (
-    ShootingCheckRead, ShootingCheckRequest, ShootingExplanationRead, ShootingExplanationSave, ShootingPreparation,
+    ShootingCheckInput, ShootingCheckRead, ShootingCheckRequest, ShootingExplanationRead, ShootingExplanationSave, ShootingPreparation,
 )
+from app.core.contracts.task import TaskStatus
 from app.models.directing import ChapterShootingExplanation
-from app.models.llm import ModelCategoryKey, Provider
 from app.models.studio import Chapter
 from app.models.task import Task
+from app.schemas.task import TaskCreatedRead
 from app.services.chapters.explanations import explanation_basis
 from app.services.directing.division import DivisionService, digest
 from app.services.directing.shooting_explanations import inherited_preparation, source_text
 from app.services.directing.store import RevisionConflict
-from app.services.llm.provider_resolver import resolve_provider_config_from_provider
-from app.services.llm.resolver import get_model_by_category
-from app.services.task_service import TaskService
+from app.services.one_shot_agents import CHAPTER_SHOOTING_CHECK, find_one_shot_request, submit_one_shot_task
 
 
 class ShootingPreparationService(DivisionService):
@@ -98,8 +97,8 @@ class ShootingPreparationService(DivisionService):
         if value.check_task_id:
             report = await self.read_check(chapter_id, value.check_task_id)
             task = await self.db.get(Task, value.check_task_id)
-            if (task.input_snapshot['request'].get('source_version') != body.source_version
-                    or task.input_snapshot['request'].get('draft_key')):
+            request = task.input_snapshot.get('agent_request') or task.input_snapshot['request']
+            if request.get('source_version') != body.source_version or request.get('draft_key'):
                 raise ValueError('报告不属于该版整章原文')
             value.check_covered = report.status == 'succeeded' and report.basis_current and report.preparation.notes == value.notes
         payload = value.model_dump(mode='json')
@@ -123,29 +122,28 @@ class ShootingPreparationService(DivisionService):
     def _explanations(chapter, version):
         return explanation_basis(chapter)['items'] if sha256(chapter.raw_text.encode()).hexdigest() == version else []
 
-    async def submit_check(self, chapter_id, body: ShootingCheckRequest):
-        """Freeze the server-owned full text and draft explanations for one source version."""
+    async def submit_check_task(self, chapter_id: str, body: ShootingCheckRequest) -> TaskCreatedRead:
+        """Use the new operation contract while preserving report and request identities."""
         chapter = await self._lock_chapter(chapter_id)
-        text = await source_text(self.db, chapter, body.source_version)
-        if not text.strip():
-            raise ValueError('请先填写章节原文')
-        self._validate_notes(text, body.preparation)
+        request = body.model_dump(mode='json')
+        lookup = dict(operation=CHAPTER_SHOOTING_CHECK, request_id=body.request_id, request_payload=request,
+                      target_type='directing_chapter', target_id=chapter_id)
+        replay = await find_one_shot_request(self.db, **lookup)
+        if replay is not None:
+            return replay
         existing = await self.db.scalar(self._checks(chapter_id).where(
             Task.input_snapshot['request']['request_id'].as_string() == body.request_id))
-        if existing:
-            if existing.input_snapshot['request'] != body.model_dump(mode='json'):
+        if existing is not None:
+            if existing.input_snapshot['request'] != request:
                 raise RevisionConflict('检查身份已用于另一份内容')
-            return await self.read_check(chapter_id, existing.id)
-        model = await get_model_by_category(self.db, ModelCategoryKey.text, model_or_id=body.model_id)
-        provider = await self.db.get(Provider, model.provider_id)
-        config = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey.text)
-        task = await TaskService(self.db).submit(kind='directing_shooting_check', title='整章拍摄检查',
-            target_type='directing_chapter', target_id=chapter_id, project_id=self.project_id, provider_id=provider.id,
-            snapshot={'request': body.model_dump(mode='json'), 'model_id': model.id, 'model_name': model.name,
-                'provider_key': config.provider_key, 'run_args': {'script_text': text, 'source_start': 0,
-                    'shooting_preparation': body.preparation.model_dump(mode='json'),
-                    'source_explanations': self._explanations(chapter, body.source_version)}})
-        return await self.read_check(chapter_id, task.id)
+            return TaskCreatedRead(task_id=existing.id, status=TaskStatus(existing.status), reused=True)
+        text = await source_text(self.db, chapter, body.source_version)
+        self._validate_notes(text, body.preparation)
+        inputs = ShootingCheckInput(script_text=text, shooting_preparation=body.preparation,
+                                    source_explanations=self._explanations(chapter, body.source_version))
+        return await submit_one_shot_task(self.db, **lookup, inputs=inputs, project_id=self.project_id,
+            metadata={'chapter_id': chapter_id, 'source_version': body.source_version},
+            reject_active=False, model_id=body.model_id, title="整章拍摄检查")
 
     async def read_check(self, chapter_id, task_id):
         """Read frozen inputs and the original report without editing either."""
@@ -153,8 +151,9 @@ class ShootingPreparationService(DivisionService):
         task = await self.db.scalar(self._checks(chapter_id).where(Task.id == task_id))
         if task is None:
             raise ValueError('检查不属于当前章节')
-        args = task.input_snapshot['run_args']
-        version = task.input_snapshot['request'].get('source_version')
+        args = task.input_snapshot.get('agent_input') or task.input_snapshot['run_args']
+        request = task.input_snapshot.get('agent_request') or task.input_snapshot['request']
+        version = request.get('source_version')
         return ShootingCheckRead(task_id=task.id, status=task.status, error=task.error_message,
             source_text=args['script_text'], preparation=args['shooting_preparation'],
             report=task.result if task.status == 'succeeded' else None,
@@ -164,7 +163,8 @@ class ShootingPreparationService(DivisionService):
         """Recover the latest whole-chapter check for the selected source version."""
         await self.chapter(chapter_id)
         task = await self.db.scalar(self._checks(chapter_id).where(
-            Task.input_snapshot['request']['source_version'].as_string() == source_version,
+            func.coalesce(Task.input_snapshot['agent_request']['source_version'].as_string(),
+                          Task.input_snapshot['request']['source_version'].as_string()) == source_version,
             Task.input_snapshot['request']['draft_key'].as_string().is_(None))
             .order_by(Task.created_at.desc(), Task.id.desc()).limit(1))
         return await self.read_check(chapter_id, task.id) if task else None

@@ -24,10 +24,65 @@ from app.services.common import (
     require_entity,
 )
 from app.schemas.studio.projects import ChapterCreate, ChapterRead, ChapterUpdate
+from app.schemas.task import TaskCreatedRead, TaskRetryRequest
+from app.services.chapters import tasks as chapter_tasks
+from app.services.one_shot_agents import ChapterConsistencyRequest, ChapterRepairRequest, ChapterSimplificationRequest
 
 router = APIRouter()
 
 CHAPTER_ORDER_FIELDS = {"index", "title", "created_at", "updated_at", "status"}
+
+
+@router.post(
+    "/{chapter_id}/simplification/tasks",
+    response_model=ApiResponse[TaskCreatedRead],
+    status_code=status.HTTP_201_CREATED,
+    operation_id="create_chapter_simplification_task",
+)
+async def create_chapter_simplification_task(
+    chapter_id: str, body: ChapterSimplificationRequest, db: AsyncSession = Depends(get_db, scope="function"),
+) -> ApiResponse[TaskCreatedRead]:
+    """提交章节原文或当前草稿的精简任务。"""
+    return created_response(await chapter_tasks.create_chapter_simplification_task(db, chapter_id, body))
+
+
+@router.post(
+    "/{chapter_id}/simplification/tasks/{task_id}/retry",
+    response_model=ApiResponse[TaskCreatedRead],
+    status_code=status.HTTP_201_CREATED,
+    operation_id="retry_chapter_simplification_task",
+)
+async def retry_chapter_simplification_task(
+    chapter_id: str, task_id: str, body: TaskRetryRequest, db: AsyncSession = Depends(get_db, scope="function"),
+) -> ApiResponse[TaskCreatedRead]:
+    """沿用原先受理的章节精简输入创建新任务。"""
+    return created_response(await chapter_tasks.retry_chapter_simplification_task(db, chapter_id, task_id, body))
+
+
+@router.post(
+    "/{chapter_id}/consistency-check/tasks",
+    response_model=ApiResponse[TaskCreatedRead],
+    status_code=status.HTTP_201_CREATED,
+    operation_id="create_chapter_consistency_check_task",
+)
+async def create_chapter_consistency_check_task(
+    chapter_id: str, body: ChapterConsistencyRequest, db: AsyncSession = Depends(get_db, scope="function"),
+) -> ApiResponse[TaskCreatedRead]:
+    """提交章节原文和当前补充解释的一致性检查。"""
+    return created_response(await chapter_tasks.create_chapter_consistency_check_task(db, chapter_id, body))
+
+
+@router.post(
+    "/{chapter_id}/optimization/tasks",
+    response_model=ApiResponse[TaskCreatedRead],
+    status_code=status.HTTP_201_CREATED,
+    operation_id="create_chapter_optimization_task",
+)
+async def create_chapter_optimization_task(
+    chapter_id: str, body: ChapterRepairRequest, db: AsyncSession = Depends(get_db, scope="function"),
+) -> ApiResponse[TaskCreatedRead]:
+    """提交基于已确认异常的限域原文修复。"""
+    return created_response(await chapter_tasks.create_chapter_optimization_task(db, chapter_id, body))
 
 
 @router.get(

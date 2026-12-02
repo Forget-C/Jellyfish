@@ -7,6 +7,7 @@ import { FilmService, StudioProjectsService, type TaskListItemRead, type TaskSta
 import { TASK_KIND_TITLE_MAP } from './taskCopy'
 import { mergeTaskUiItems, useTaskUiStore, type TaskUiItem } from './taskUiStore'
 import { useResolvedTaskCenterTasks } from './taskCenterMeta'
+import { TaskResultDialog } from './TaskResultDialog'
 
 const STATUS_LABELS: Record<TaskStatus, string> = {
   queued: '排队中', running: '运行中', succeeded: '已完成', failed: '失败', cancelled: '已取消',
@@ -29,6 +30,7 @@ export function TaskHistory({ open, onClose }: { open: boolean; onClose: () => v
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(false)
   const [revision, setRevision] = useState(0)
+  const [resultTaskId, setResultTaskId] = useState<string>()
   const cursor = cursors[cursors.length - 1]
   const createdFrom = dates?.[0]?.startOf('day').toISOString()
   const createdBefore = dates?.[1]?.add(1, 'day').startOf('day').toISOString()
@@ -90,7 +92,7 @@ export function TaskHistory({ open, onClose }: { open: boolean; onClose: () => v
   const resolved = useResolvedTaskCenterTasks(items, navigate)
   const byId = useMemo(() => new Map(rows.map((row) => [row.task_id, row])), [rows])
 
-  return (
+  return (<>
     <Modal title={uiText("任务历史")} open={open} onCancel={onClose} footer={null} width={900} centered zIndex={1300}>
       <div className="mb-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
         <Select getPopupContainer={trigger => trigger.parentElement!} aria-label={uiText("任务状态")} allowClear placeholder={uiText("全部状态")} value={status}
@@ -112,8 +114,10 @@ export function TaskHistory({ open, onClose }: { open: boolean; onClose: () => v
           { title: uiText("状态"), width: 95, render: (_, item) => <Tag>{item.cancelRequested && ['queued', 'running'].includes(item.status) ? uiText("取消中") : uiText(STATUS_LABELS[item.status])}</Tag> },
           { title: uiText("进度"), width: 75, render: (_, item) => { const progress = byId.get(item.taskId)?.progress; return progress === null || progress === undefined ? '—' : `${progress}%` } },
           { title: uiText("创建时间"), width: 170, render: (_, item) => new Date((byId.get(item.taskId)?.created_at_ts ?? 0) * 1000).toLocaleString(currentLanguage(), { hour12: false }) },
-          { title: uiText("操作"), width: 125, render: (_, item) => <Space>
+          { title: uiText("操作"), width: 185, render: (_, item) => <Space>
             {item.onNavigate ? <Button type="link" size="small" onClick={() => { item.onNavigate?.(); onClose() }}>{uiText("查看")}</Button> : null}
+            {!['queued', 'running'].includes(item.status) ? <Button type="link" size="small"
+              onClick={() => setResultTaskId(item.taskId)}>{uiText("查看结果")}</Button> : null}
             {['queued', 'running'].includes(item.status) ? <Button type="link" danger size="small" disabled={item.cancelRequested}
               onClick={() => { void cancelTask(item.taskId).then(() => setRevision((value) => value + 1)) }}>{uiText("取消")}</Button> : null}
           </Space> },
@@ -127,5 +131,6 @@ export function TaskHistory({ open, onClose }: { open: boolean; onClose: () => v
         </Space>
       </div>
     </Modal>
-  )
+    {open && resultTaskId ? <TaskResultDialog key={resultTaskId} taskId={resultTaskId} onClose={() => setResultTaskId(undefined)} /> : null}
+  </>)
 }

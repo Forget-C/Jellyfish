@@ -13,9 +13,11 @@ from fastapi import HTTPException
 from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.contracts.task_presentation import default_task_presentation
 from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
-from app.core.contracts.task import TERMINAL_TASK_STATUSES, TaskExecutionMode, TaskStatus
+from app.core.contracts.task import TASK_MEDIA_OUTPUT_EVENT, TASK_TEXT_DELTA_EVENT, TASK_TRACKING_INTERRUPTED, TERMINAL_TASK_STATUSES, TaskExecutionMode, TaskStatus
 from app.core.contracts.provider_media import RemoteCancellation
+from app.core.contracts.text_generation import TEXT_CHAT_PUBLIC_FIELD
 from app.models.generation_canvas import GenerationCanvas
 from app.models.studio import FileItem
 from app.models.task import Task, TaskInput, TaskOutput
@@ -60,6 +62,7 @@ class TaskService:
         expected_target_version: int | None = None, provider_id: str | None = None,
         execution_mode: str = TaskExecutionMode.direct, retry_of_task_id: str | None = None,
         inputs: Sequence[tuple[str, int, str]] = (), queue_timeout_seconds: int = 86400,
+        public_text_field: str | None = None,
     ) -> Task:
         """在提交业务事务中冻结一份输入，并登记受删除保护的参考文件。"""
         if kind not in TASK_KINDS:
@@ -77,20 +80,63 @@ class TaskService:
             file = await self.db.get(FileItem, file_id, with_for_update=True, populate_existing=True)
             if file is None or file.delete_requested_at is not None or file.deleted_at is not None:
                 raise ValueError(f"input file is unavailable: {file_id}")
+        frozen_snapshot = deepcopy(snapshot)
+        if "task_result_presentation" not in frozen_snapshot:
+            presentation = default_task_presentation(kind)
+            if presentation is not None:
+                frozen_snapshot["task_result_presentation"] = presentation.model_dump(mode="json")
         row = Task(
             id=uuid4().hex, kind=kind, title=title[:255], target_type=target_type, target_id=target_id,
             project_id=project_id, expected_target_version=expected_target_version,
-            provider_id=provider_id, execution_mode=mode, input_snapshot=deepcopy(snapshot),
+            provider_id=provider_id, execution_mode=mode, input_snapshot=frozen_snapshot,
+            public_text_field=public_text_field,
             status=TaskStatus.queued, stage="queued", progress=0,
             deadline_at=utcnow() + timedelta(seconds=queue_timeout_seconds),
             retry_of_task_id=retry_of_task_id,
         )
         self.db.add(row)
         await self.db.flush()
+        self._publish_status(row)
         self.db.add_all([TaskInput(task_id=row.id, role_path=role, ordinal=ordinal, file_id=file_id)
                          for role, ordinal, file_id in inputs])
         await self.db.flush()
         return row
+
+    async def retry(self, task_id: str, *, request_id: str, reject_active: bool) -> tuple[Task, bool]:
+        """复制原任务输入，按原任务和动作标识重放受理；调用方负责核对业务准入与占用锁。"""
+        source = await self._lock(task_id)
+        if source is None:
+            raise HTTPException(404, detail="Task not found")
+        existing = await self.db.scalar(select(Task).where(
+            Task.retry_of_task_id == source.id,
+            Task.input_snapshot["retry_request_id"].as_string() == request_id,
+        ))
+        if existing is not None:
+            return existing, True
+        if source.status not in TERMINAL_TASK_STATUSES:
+            raise HTTPException(409, detail="task_retry_requires_terminal")
+        if reject_active:
+            active = await self.db.scalar(select(Task.id).where(
+                Task.kind == source.kind, Task.target_type == source.target_type, Task.target_id == source.target_id,
+                Task.status.in_((TaskStatus.queued, TaskStatus.running)),
+            ).limit(1))
+            if active is not None:
+                raise HTTPException(409, detail="task_target_busy")
+        snapshot = {key: value for key, value in source.input_snapshot.items() if key != "agent_request_id"}
+        snapshot["retry_request_id"] = request_id
+        input_files = (await self.db.execute(select(TaskInput.role_path, TaskInput.ordinal, TaskInput.file_id)
+                       .where(TaskInput.task_id == source.id))).all()
+        try:
+            child = await self.submit(
+                kind=source.kind, snapshot=snapshot, title=source.title, target_type=source.target_type,
+                target_id=source.target_id, project_id=source.project_id, provider_id=source.provider_id,
+                expected_target_version=source.expected_target_version, execution_mode=TaskExecutionMode(source.execution_mode),
+                retry_of_task_id=source.id, inputs=[tuple(row) for row in input_files],
+                public_text_field=source.public_text_field,
+            )
+        except ValueError as error:
+            raise HTTPException(409, detail="task_retry_input_unavailable") from error
+        return child, False
 
     async def claim(self, task_id: str, *, worker_id: str, timeout_seconds: int = 1800) -> bool:
         """原子领取一次；重复领取、过期和取消任务不获得执行权。"""
@@ -106,6 +152,7 @@ class TaskService:
         if result.rowcount:
             row = await self.db.get(Task, task_id, populate_existing=True)
             await self._sync_target(row)
+            await self.db.flush()
         return bool(result.rowcount)
 
     async def claim_next(self, *, worker_id: str, kinds: Sequence[str], timeout_seconds: int = 1800) -> Task | None:
@@ -149,6 +196,8 @@ class TaskService:
         await self.db.flush()
         if tracked_approval:
             await self._sync_target(row)
+        else:
+            self._publish_status(row)
         return row
 
     async def begin_provider_submission(self, task_id: str, *, worker_id: str) -> bool:
@@ -204,7 +253,10 @@ class TaskService:
             return await self.finish(task_id, error_code="provider_failed", error="供应商生成失败")
         if remote_status == "cancelled":
             return await self.finish(task_id, cancelled=True)
-        row.stage = "saving" if remote_status == "succeeded" else "polling"
+        next_stage = "saving" if remote_status == "succeeded" else "polling"
+        if row.stage != next_stage:
+            row.stage = next_stage
+            self._publish_status(row)
         await self.db.flush()
         return row
 
@@ -226,6 +278,7 @@ class TaskService:
             return
         row.remote_status = "cancelled" if outcome == "confirmed" else f"cancel_{outcome}"
         if outcome == "accepted":
+            self._publish_status(row)
             await self.db.flush()
         else:
             await self.finish(task_id, cancelled=True)
@@ -260,6 +313,7 @@ class TaskService:
             row.storyboard_interaction = {**state, 'used_seconds': used_seconds,
                 'claim_start_used_seconds': (state.get('used_seconds', 0) if state.get('claim_start_used_seconds') is None
                                             else state['claim_start_used_seconds'])}
+        self._publish_status(row)
         await self.db.flush()
         return True
 
@@ -299,6 +353,7 @@ class TaskService:
         self._storyboard_event(row, 'storyboard.question', question, pending=question,
                                pending_scope=question_scope, pending_phase=phase, pending_proposal=proposal, pending_capability=capability,
                                resume=None, repair=None, used_seconds=used_seconds, claim_start_used_seconds=None)
+        self._publish_status(row)
         await self.db.flush()
         return True
 
@@ -341,6 +396,7 @@ class TaskService:
         row.status, row.stage = TaskStatus.queued, 'queued'
         row.started_at = None
         row.deadline_at = utcnow() + timedelta(days=1)
+        self._publish_status(row)
         await self.db.flush()
         return cursor
 
@@ -385,6 +441,11 @@ class TaskService:
             return output
         output = TaskOutput(task_id=task_id, ordinal=ordinal, file_id=file_id)
         self.db.add(output)
+        if row.kind in MEDIA_KINDS:
+            from app.services.task_events import append_task_event
+            append_task_event(self.db, row, TASK_MEDIA_OUTPUT_EVENT, {
+                "ordinal": ordinal, "file_id": file_id, "media_type": file.type,
+            })
         await self.db.flush()
         return output
 
@@ -402,7 +463,8 @@ class TaskService:
             return row
         if cancelled or row.cancel_requested_at is not None:
             status = TaskStatus.cancelled
-            error_code, error = "task_cancelled", row.cancel_reason or "任务已取消"
+            if error_code != TASK_TRACKING_INTERRUPTED:
+                error_code, error = "task_cancelled", row.cancel_reason or "任务已取消"
         elif error_code or error:
             status = TaskStatus.failed
             error_code = error_code or "execution_failed"
@@ -478,6 +540,7 @@ class TaskService:
         row.status, row.stage = TaskStatus.queued, 'queued'
         row.worker_instance_id = row.started_at = None
         row.deadline_at = now + timedelta(days=1)
+        self._publish_status(row)
         await self.db.flush()
         return True
 
@@ -489,6 +552,7 @@ class TaskService:
         row.status, row.stage = TaskStatus.queued, 'queued'
         row.worker_instance_id, row.started_at = None, None
         row.deadline_at = utcnow() + timedelta(seconds=86400)
+        self._publish_status(row)
         await self.db.flush()
         return True
 
@@ -513,8 +577,15 @@ class TaskService:
                                     .execution_options(populate_existing=True))
 
 
+    def _publish_status(self, row: Task) -> None:
+        """Save a public status projection in the same transaction as the change."""
+        from app.services.task_events import append_task_status
+        append_task_status(self.db, row)
+
     async def _sync_target(self, row: Task, *, delta: str | None = None) -> None:
-        """Publish target updates in the transaction that changes the task."""
+        """Publish task status and domain updates in the transaction that changes the task."""
+        if delta is None:
+            self._publish_status(row)
         if row.target_type == 'canvas_node':
             from app.services.generation_canvas.settlement import sync_task_fact
             await sync_task_fact(self.db, row, delta=delta)
@@ -528,17 +599,32 @@ class TaskService:
         elif row.target_type == "experiment_session" and row.kind in MEDIA_KINDS:
             from app.services.studio.media_receipts import publish_media_fact
             await publish_media_fact(self.db, row.id, row.target_id)
+        elif row.target_type == "experiment_session" and row.input_snapshot.get("agent_output_version") is not None:
+            from app.services.studio.experiment_messages import publish_analysis_task_message
+            await publish_analysis_task_message(self.db, row.id, row.target_id)
 
-    async def append_canvas_text(self, task_id: str, delta: str) -> bool:
-        """Persist a provider chunk under the Task lock; cancellation wins before append."""
+    async def append_canvas_text(self, task_id: str, delta: str, *, field: str = TEXT_CHAT_PUBLIC_FIELD) -> bool:
+        """Commit a canvas text batch and its canvas projection under the task lock."""
+        return await self.append_public_text(task_id, delta, field=field, canvas=True)
+
+    async def append_public_text(self, task_id: str, delta: str, *, field: str, canvas: bool = False) -> bool:
+        """Write a batch only for the admitted public text field."""
         row = await self._lock(task_id)
         if row is None or row.status != TaskStatus.running or row.cancel_requested_at is not None:
             if row is not None and row.status == TaskStatus.running and row.cancel_requested_at is not None:
                 await self.finish(task_id, cancelled=True)
             return False
-        if row.target_type != 'canvas_node':
+        if canvas and row.target_type != 'canvas_node':
             raise ValueError('stream target is not a canvas node')
-        row.stage = 'generating'
+        if not canvas and row.public_text_field != field:
+            raise ValueError('stream field was not admitted for public output')
+        if row.stage != 'generating':
+            row.stage = 'generating'
+            self._publish_status(row)
+        if row.public_text_field == field:
+            from app.services.task_events import append_task_event
+            append_task_event(self.db, row, TASK_TEXT_DELTA_EVENT, {"field": field, "delta": delta})
         await self.db.flush()
-        await self._sync_target(row, delta=delta)
+        if canvas:
+            await self._sync_target(row, delta=delta)
         return True

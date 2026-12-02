@@ -24,7 +24,7 @@ async def read_directing_task(db: AsyncSession, project_id: str, task_id: str) -
     if (task is None or task.project_id != project_id
             or task.target_type not in TASK_TARGETS):
         raise ValueError("任务不属于当前工作区")
-    run_args = task.input_snapshot.get("run_args", {})
+    run_args = task.input_snapshot.get("agent_input", task.input_snapshot.get("run_args", {}))
     result = {}
     result_contract = TASK_RESULT_CONTRACTS.get(task.kind)
     if task.status == "succeeded" and result_contract:

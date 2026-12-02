@@ -16,10 +16,27 @@ from app.schemas.studio.entity_existence import (
 )
 from app.schemas.studio.cast import ActorCreate, ActorUpdate, CharacterCreate, CharacterUpdate
 from app.schemas.studio.assets import SceneCreate, SceneUpdate, PropCreate, PropUpdate, CostumeCreate, CostumeUpdate
+from app.schemas.task import TaskCreatedRead
+from app.services.one_shot_agents import AssetAnalysisRequest
 from app.services.studio.entities import StudioEntitiesService
 from app.core.contracts.asset_prompts import AssetPromptReference
 
 router = APIRouter()
+
+
+@router.post(
+    "/{entity_type}/{entity_id}/analysis/tasks",
+    response_model=ApiResponse[TaskCreatedRead],
+    status_code=status.HTTP_201_CREATED,
+    operation_id="create_asset_analysis_task",
+)
+async def create_asset_analysis_task(
+    entity_type: Literal["actor", "scene", "prop", "costume"], entity_id: str,
+    body: AssetAnalysisRequest, db: AsyncSession = Depends(get_db, scope="function"),
+) -> ApiResponse[TaskCreatedRead]:
+    """分析编辑器中的资产描述并返回任务回执。"""
+    receipt = await StudioEntitiesService(db).create_analysis_task(entity_type, entity_id, body)
+    return created_response(receipt)
 
 
 class UploadedAssetImage(BaseModel):

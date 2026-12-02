@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.directing.workspace import (
-    AIRequest, ChapterOverview, ChapterSequences, SequenceCreate, SequenceRead, SequenceUpdate, TaskAccepted,
+    ChapterOverview, ChapterSequences, DivisionTaskRequest, SequenceCreate, SequenceRead, SequenceUpdate,
 )
 from app.core.contracts.directing.division import DivisionDraft, DivisionPreview, DivisionSave, DivisionSaved
 from app.services.directing.division import DivisionService
@@ -30,6 +30,7 @@ from app.core.contracts.directing.division_history import DivisionAnalysisDetail
 from app.services.directing.division_history import DivisionHistoryService
 from app.dependencies import get_db
 from app.schemas.common import ApiResponse, created_response, success_response
+from app.schemas.task import TaskCreatedRead
 from app.services.directing.production import ProductionService
 from app.services.directing.store import RevisionConflict
 
@@ -60,12 +61,12 @@ async def shooting_check_latest(project_id: str, chapter_id: str, source_version
     return success_response(await _call(ShootingPreparationService(db, project_id).latest_check(chapter_id, source_version)))
 
 
-@router.post("/chapters/{chapter_id}/shooting-checks", response_model=ApiResponse[ShootingCheckRead],
-             operation_id="directing_shooting_check_submit")
-async def shooting_check_submit(project_id: str, chapter_id: str, body: ShootingCheckRequest,
-                                 db: AsyncSession = Depends(get_db, scope="function")):
-    """检查整章原文及其拍摄解释。"""
-    return success_response(await _call(ShootingPreparationService(db, project_id).submit_check(chapter_id, body)))
+@router.post("/chapters/{chapter_id}/shooting-checks/tasks", status_code=201,
+             response_model=ApiResponse[TaskCreatedRead], operation_id="directing_create_shooting_check_task")
+async def create_shooting_check_task(project_id: str, chapter_id: str, body: ShootingCheckRequest,
+                                     db: AsyncSession = Depends(get_db, scope="function")):
+    """创建整章拍摄检查任务，通过同一个任务 ID 读取报告。"""
+    return created_response(await _call(ShootingPreparationService(db, project_id).submit_check_task(chapter_id, body)))
 
 
 @router.get("/chapters/{chapter_id}/shooting-checks/{task_id}", response_model=ApiResponse[ShootingCheckRead],
@@ -116,12 +117,12 @@ async def scene_objects(project_id: str, chapter_id: str, sequence_id: str,
     return success_response(await SceneObjectService(db, project_id).read_objects(chapter_id, sequence_id))
 
 
-@router.post("/chapters/{chapter_id}/sequences/{sequence_id}/objects/extractions",
-             response_model=ApiResponse[SceneObjectTaskRead], operation_id="directing_scene_object_extract")
-async def extract_scene_objects(project_id: str, chapter_id: str, sequence_id: str, body: ObjectExtractionRequest,
-                                db: AsyncSession = Depends(get_db, scope="function")):
-    """明确启动场次对象提取，不提交媒体或分镜。"""
-    return success_response(await _call(SceneObjectService(db, project_id).submit_extraction(chapter_id, sequence_id, body)))
+@router.post("/chapters/{chapter_id}/sequences/{sequence_id}/objects/extractions/tasks", status_code=201,
+             response_model=ApiResponse[TaskCreatedRead], operation_id="directing_create_scene_object_extraction_task")
+async def create_scene_object_extraction_task(project_id: str, chapter_id: str, sequence_id: str,
+                                              body: ObjectExtractionRequest, db: AsyncSession = Depends(get_db, scope="function")):
+    """提交场次对象提取并返回通用任务回执。"""
+    return created_response(await _call(SceneObjectService(db, project_id).submit_extraction_task(chapter_id, sequence_id, body)))
 
 
 @router.get("/chapters/{chapter_id}/sequences/{sequence_id}/objects/extractions/{task_id}/candidate",
@@ -223,12 +224,12 @@ async def read_saved_storyboard_check(project_id: str, chapter_id: str, sequence
     return success_response(await _call(storyboard_runs(db, project_id).saved_check(chapter_id, sequence_id, canvas_id)))
 
 
-@router.post("/chapters/{chapter_id}/sequences/{sequence_id}/canvases/{canvas_id}/continuity-check",
-             response_model=ApiResponse[StoryboardTaskRead], operation_id="directing_saved_storyboard_check_submit")
-async def submit_saved_storyboard_check(project_id: str, chapter_id: str, sequence_id: str, canvas_id: str, body: StoryboardCheckRequest,
-                                        db: AsyncSession = Depends(get_db, scope="function")):
-    """Review the saved design only after explicit admission."""
-    return created_response(await _call(storyboard_runs(db, project_id).saved_check(chapter_id, sequence_id, canvas_id, body)))
+@router.post("/chapters/{chapter_id}/sequences/{sequence_id}/canvases/{canvas_id}/continuity-check/tasks", status_code=201,
+             response_model=ApiResponse[TaskCreatedRead], operation_id="directing_create_saved_storyboard_check_task")
+async def create_saved_storyboard_check_task(project_id: str, chapter_id: str, sequence_id: str, canvas_id: str,
+                                             body: StoryboardCheckRequest, db: AsyncSession = Depends(get_db, scope="function")):
+    """冻结当前已保存画布并返回通用任务回执。"""
+    return created_response(await _call(storyboard_runs(db, project_id).submit_saved_check_task(chapter_id, sequence_id, canvas_id, body)))
 
 
 @router.get("/chapters/{chapter_id}/sequences/{sequence_id}/storyboards/{task_id}/retry/basis",
@@ -343,8 +344,9 @@ async def update_sequence(project_id: str, chapter_id: str, sequence_id: str, bo
     return success_response(await _call(ProductionService(db, project_id).write_sequence(chapter_id, body, sequence_id)))
 
 
-@router.post("/chapters/{chapter_id}/analyze", response_model=ApiResponse[TaskAccepted], operation_id="directing_analyze_chapter")
-async def analyze(project_id: str, chapter_id: str, body: AIRequest, db: AsyncSession = Depends(get_db, scope="function")):
-    """提交原文划场建议，结果通过通用任务查询。"""
-    task = await _call(ProductionService(db, project_id).submit_ai(kind="directing_divide", body=body, chapter_id=chapter_id))
-    return success_response(TaskAccepted(task_id=task.id))
+@router.post("/chapters/{chapter_id}/division/tasks", status_code=201,
+             response_model=ApiResponse[TaskCreatedRead], operation_id="directing_create_division_task")
+async def create_division_task(project_id: str, chapter_id: str, body: DivisionTaskRequest,
+                               db: AsyncSession = Depends(get_db, scope="function")):
+    """按确认的原文版本创建划场建议任务。"""
+    return created_response(await _call(DivisionService(db, project_id).submit_analysis(chapter_id, body)))

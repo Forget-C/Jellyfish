@@ -169,7 +169,7 @@ try {
   await renameFreeCanvas(page, '自由方案仍可更名')
   await poll(() => request(`${studio}/generation-canvases/${free.id}`), row => row.document.name === '自由方案仍可更名')
 
-  await request(`${sceneApi}/objects/extractions`, 'POST', { request_id: 'object-prep' })
+  await request(`${sceneApi}/objects/extractions/tasks`, 'POST', { request_id: 'object-prep' })
   await poll(() => request(`${sceneApi}/objects`), row => row.task?.status === 'succeeded')
   await delay(1050)
   const storyboard = await request(`${sceneApi}/storyboards`, 'POST', {

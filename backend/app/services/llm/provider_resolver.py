@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,8 +17,9 @@ from app.services.llm.provider_registry import (
 @dataclass(frozen=True, slots=True)
 class ResolvedProviderConfig:
     provider_key: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str | None
+    auth_headers: dict[str, str] = field(default_factory=dict, repr=False)
 
 
 def _status_value(value: ProviderStatus | str | None) -> str:
