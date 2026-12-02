@@ -5,12 +5,40 @@
 import type { ApiResponse_ChapterRead_ } from '../models/ApiResponse_ChapterRead_';
 import type { ApiResponse_NoneType_ } from '../models/ApiResponse_NoneType_';
 import type { ApiResponse_PaginatedData_ChapterRead__ } from '../models/ApiResponse_PaginatedData_ChapterRead__';
+import type { ApiResponse_TaskCreatedRead_ } from '../models/ApiResponse_TaskCreatedRead_';
 import type { ChapterCreate } from '../models/ChapterCreate';
+import type { ChapterSimplificationRequest } from '../models/ChapterSimplificationRequest';
 import type { ChapterUpdate } from '../models/ChapterUpdate';
 import type { CancelablePromise } from '../core/CancelablePromise';
 import { OpenAPI } from '../core/OpenAPI';
 import { request as __request } from '../core/request';
 export class StudioChaptersService {
+    /**
+     * Create Chapter Simplification Task
+     * 提交章节原文或当前草稿的精简任务。
+     * @returns ApiResponse_TaskCreatedRead_ Successful Response
+     * @throws ApiError
+     */
+    public static createChapterSimplificationTask({
+        chapterId,
+        requestBody,
+    }: {
+        chapterId: string,
+        requestBody: ChapterSimplificationRequest,
+    }): CancelablePromise<ApiResponse_TaskCreatedRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/simplification/tasks',
+            path: {
+                'chapter_id': chapterId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
     /**
      * 章节列表（分页）
      * @returns ApiResponse_PaginatedData_ChapterRead__ Successful Response

@@ -234,6 +234,8 @@ class TaskQueries:
             Task.id, Task.status, Task.stage, Task.progress, Task.cancel_requested_at,
             Task.started_at, Task.finished_at, Task.kind, Task.result, Task.provider_task_id, Task.remote_status,
             Task.error_code, Task.error_message,
+            Task.input_snapshot["agent_output_version"].as_integer().label("agent_output_version"),
+            Task.input_snapshot["task_public_metadata"].label("public_metadata"),
         ).where(Task.id.in_(task_ids)))).all()
         rows = (await self.db.execute(select(
             TaskOutput.task_id, TaskOutput.ordinal, FileItem.id.label("file_id"), FileItem.type,
@@ -268,5 +270,7 @@ def _result_view(task, rows: list) -> TaskResultRead:
         )
     return TaskResultRead(
         **status_view(task).model_dump(), result=task.result, outputs=outputs,
+        operation_key=task.kind if task.agent_output_version is not None else None,
+        output_version=task.agent_output_version, metadata=task.public_metadata,
         generation_delivery=delivery, error=task.error_message or "", error_code=task.error_code,
     )

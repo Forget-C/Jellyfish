@@ -65,6 +65,8 @@ from app.services.generation_canvas.assistant_generation import publish_generati
 from app.services.generation_canvas.assistant_review import advance_assistant_reviews
 from app.services.generation_canvas.model_options import get_canvas_model_option, list_canvas_model_options
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
+from app.services.llm.task_execution import ModelExecutionBasis, resolve_task_model_execution
+from app.services.one_shot_agents import ONE_SHOT_AGENTS
 from app.services.script_processing_worker import generate_script_result
 from app.services.studio.experiment_messages import ExperimentMessageDraft, append_experiment_messages
 from app.services.task_service import (
@@ -445,16 +447,25 @@ class TaskWorker:
         stopped = Event()
         interactive = (task.kind == 'directing_storyboard' and
                        task.input_snapshot.get('storyboard_request', {}).get('interactive', False))
+        version = task.input_snapshot.get("agent_output_version")
+        operation = ONE_SHOT_AGENTS.get((task.kind, version))
+        if version is not None and operation is None:
+            raise ProviderDataError("task_agent_version_unavailable")
         async with self.sessions() as db:
-            model = await db.get(Model, task.input_snapshot.get("model_id"))
-            provider = await db.get(Provider, task.provider_id) if task.provider_id else None
-            if model is None or provider is None or model.category != ModelCategoryKey.text or model.provider_id != provider.id:
-                raise ProviderDataError("text_model_unavailable")
-            cfg = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey.text)
-            if cfg.provider_key != task.input_snapshot.get("provider_key"):
-                raise ProviderDataError("provider_route_changed")
-            params = dict(model.params or {})
-            params.update(model=task.input_snapshot["model_name"], api_key=cfg.api_key, base_url=cfg.base_url,
+            if operation:
+                basis = ModelExecutionBasis.model_validate(task.input_snapshot["model_execution_basis"])
+                cfg = await resolve_task_model_execution(db, basis, ModelCategoryKey.text)
+                params, model_name, profile = dict(basis.model_params), basis.model_name, basis.capability_profile
+            else:
+                model = await db.get(Model, task.input_snapshot.get("model_id"))
+                provider = await db.get(Provider, task.provider_id) if task.provider_id else None
+                if model is None or provider is None or model.category != ModelCategoryKey.text or model.provider_id != provider.id:
+                    raise ProviderDataError("text_model_unavailable")
+                cfg = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey.text)
+                if cfg.provider_key != task.input_snapshot.get("provider_key"):
+                    raise ProviderDataError("provider_route_changed")
+                params, model_name, profile = dict(model.params or {}), task.input_snapshot["model_name"], model.capability_profile
+            params.update(model=model_name, api_key=cfg.api_key, base_url=cfg.base_url,
                           max_retries=0, timeout=self.limits.request_seconds)
             if task.kind == "text_chat" or interactive:
                 params["http_async_client"] = self.client
@@ -466,8 +477,8 @@ class TaskWorker:
                 params["streaming"] = True
             if (directing or task.kind == "text_chat") and not params.get("use_responses_api"):
                 params["extra_body"] = {**params.get("extra_body", {}), "enable_thinking": False}
-            capability = describe_operation(cfg.provider_key, model.name, ModelCapabilityProfile.model_validate(
-                model.capability_profile or {},
+            capability = describe_operation(cfg.provider_key, model_name, ModelCapabilityProfile.model_validate(
+                profile or {},
             ), operation="chat").features
             llm = build_langchain_chat(provider_key=cfg.provider_key, tools_available=capability.tool_results, **params)
             stage = {"directing_storyboard": "extracting_storyboard", STORYBOARD_CHECK_KIND: 'reviewing_storyboard',
@@ -503,8 +514,10 @@ class TaskWorker:
                     drafts=[ExperimentMessageDraft(role="assistant", content=text)])
                 result["assistant_message_id"] = messages[0].id
         else:
-            args = task.input_snapshot["run_args"]
-            generated = await self._run_script(task, llm, args, stopped)
+            if operation:
+                generated = await self._run_script(task, llm, task.input_snapshot["agent_input"], stopped, execute=operation.invoke)
+            else:
+                generated = await self._run_script(task, llm, task.input_snapshot["run_args"], stopped)
             result = generated.model_dump()
 
             deliver = None

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,10 +24,37 @@ from app.services.common import (
     require_entity,
 )
 from app.schemas.studio.projects import ChapterCreate, ChapterRead, ChapterUpdate
+from app.schemas.task import TaskCreatedRead
+from app.services.one_shot_agents import (
+    ChapterSimplificationRequest, SCRIPT_SIMPLIFICATION, SimplificationInput, submit_one_shot_task,
+)
+from app.services.script_processing_tasks import SCRIPT_SIMPLIFICATION_RELATION_TYPE
 
 router = APIRouter()
 
 CHAPTER_ORDER_FIELDS = {"index", "title", "created_at", "updated_at", "status"}
+
+
+@router.post(
+    "/{chapter_id}/simplification/tasks",
+    response_model=ApiResponse[TaskCreatedRead],
+    status_code=status.HTTP_201_CREATED,
+    operation_id="create_chapter_simplification_task",
+)
+async def create_chapter_simplification_task(
+    chapter_id: str, body: ChapterSimplificationRequest, db: AsyncSession = Depends(get_db, scope="function"),
+) -> ApiResponse[TaskCreatedRead]:
+    """提交章节原文或当前草稿的精简任务。"""
+    chapter = await db.get(Chapter, chapter_id, with_for_update=True)
+    if chapter is None:
+        raise HTTPException(404, detail=entity_not_found("Chapter"))
+    receipt = await submit_one_shot_task(
+        db, operation=SCRIPT_SIMPLIFICATION, request_id=body.request_id,
+        inputs=SimplificationInput(script_text=body.script_text),
+        target_type=SCRIPT_SIMPLIFICATION_RELATION_TYPE, target_id=chapter.id,
+        project_id=chapter.project_id, metadata={"chapter_id": chapter.id}, reject_active=True,
+    )
+    return created_response(receipt)
 
 
 @router.get(

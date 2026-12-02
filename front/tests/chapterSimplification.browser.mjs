@@ -1,0 +1,70 @@
+import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
+import { createServer } from 'vite'
+import { browserCleanup } from './browser-runtime.mjs'
+
+const { chromium } = createRequire(import.meta.url)('playwright')
+const root = fileURLToPath(new URL('..', import.meta.url))
+process.chdir(root)
+const port = Number(process.env.CHAPTER_SIMPLIFICATION_PORT || 4226)
+const server = await createServer({ root, server: { host: '127.0.0.1', port, strictPort: true } })
+let browser
+const cleanup = browserCleanup(() => ({ browser, server }))
+
+try {
+  await server.listen()
+  browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL || undefined })
+  const page = await browser.newPage()
+  await page.addInitScript(() => { window.__ENV = { BACKEND_URL: location.origin } })
+  const chapter = {
+    id: 'ch1', project_id: 'p1', index: 1, title: '原文精简', raw_text: '下了一整晚的雨，终于停了。',
+    condensed_text: '', sequence_count: 0, status: 'draft',
+  }
+  const submissions = []
+  let usedOldRoute = false
+  const createPath = '/api/v1/studio/chapters/ch1/simplification/tasks'
+  await page.route('**/api/**', async route => {
+    const req = route.request()
+    const path = new URL(req.url()).pathname
+    const respond = data => route.fulfill({ json: { success: true, data } })
+    if (path.endsWith('/script-processing/simplify-script-async')) {
+      usedOldRoute = true
+      return route.fulfill({ status: 404 })
+    }
+    if (path === createPath && req.method() === 'POST') {
+      submissions.push(req.postDataJSON())
+      return respond({ task_id: 'simplify1', status: 'queued' })
+    }
+    if (path.endsWith('/film/tasks/simplify1/status')) {
+      return respond({ task_id: 'simplify1', status: 'succeeded', progress: 100 })
+    }
+    if (path.endsWith('/film/tasks/simplify1/result')) {
+      return respond({
+        task_id: 'simplify1', status: 'succeeded',
+        result: { simplified_script_text: '雨停了。', simplification_summary: '保留天气转折。' },
+      })
+    }
+    if (path.endsWith('/projects/p1')) return respond({ id: 'p1', name: '精简验收', stats: {} })
+    if (path.endsWith('/studio/chapters/ch1')) return respond(chapter)
+    if (path.endsWith('/studio/chapters')) {
+      return respond({ items: [chapter], pagination: { page: 1, page_size: 10, total: 1, max_page: 1 } })
+    }
+    return respond({ items: [], total: 0 })
+  })
+
+  await page.goto(`http://127.0.0.1:${port}/projects/p1?tab=chapters&edit=ch1`)
+  const editor = page.getByRole('dialog', { name: /^编辑章节/ })
+  await editor.getByRole('button', { name: '智能精简', exact: true }).click()
+  await editor.getByRole('button', { name: '精简结果', exact: true }).click()
+  const text = page.getByRole('dialog', { name: '精简结果', exact: true })
+    .getByRole('textbox', { name: '精简内容', exact: true })
+  assert.equal(await text.inputValue(), '雨停了。')
+  assert.equal(usedOldRoute, false)
+  const [request] = submissions
+  assert.equal(submissions.length, 1)
+  assert.equal(request.script_text, chapter.raw_text)
+  assert.ok(request.request_id)
+} finally {
+  await cleanup()
+}

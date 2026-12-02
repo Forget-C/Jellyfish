@@ -10,6 +10,14 @@ from app.core.contracts.generation_delivery import GenerationDeliveryResult
 RemoteCancellationStatus = Literal["requested", "unsupported", "accepted", "confirmed", "rejected", "unconfirmed"]
 
 
+class TaskCreatedRead(BaseModel):
+    """业务任务创建的统一回执。"""
+
+    task_id: str
+    status: TaskStatus
+    reused: bool = False
+
+
 class TaskStatusRead(BaseModel):
     """任务主表的轻量运行视图。"""
 
@@ -76,6 +84,9 @@ class TaskResultRead(TaskStatusRead):
     """业务面板按需查询结果，媒体结果由输出关系生成，不复制到任务 JSON。"""
 
     result: dict | None = None
+    operation_key: str | None = None
+    output_version: int | None = None
+    metadata: dict | None = None
     outputs: list[TaskOutputRead] = Field(default_factory=list)
     generation_delivery: GenerationDeliveryResult | None = None
     error: str = ""
