@@ -1,0 +1,121 @@
+"""公开的资产任务入口贯穿真实 Worker 和结果读取。"""
+
+import asyncio
+import json
+
+import httpx
+import pytest
+import pytest_asyncio
+from fastapi import FastAPI
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from app.api.v1.routes.film.task_status import router as task_router
+from app.api.v1.routes.studio.entities import router as entity_router
+from app.core.db import Base
+from app.dependencies import get_db
+from app.models.llm import Model, ModelSettings, Provider
+from app.models.studio import Actor, Costume, Project, Prop, Scene
+from app.task_worker import TaskWorker
+from tests.test_script_processing_agents import _MockChatModel
+
+
+@pytest_asyncio.fixture
+async def asset_task_client(tmp_path, monkeypatch):
+    engine = create_async_engine(f'sqlite+aiosqlite:///{tmp_path / "asset-tasks.db"}')
+    try:
+        async with engine.begin() as connection:
+            await connection.run_sync(Base.metadata.create_all)
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        async with sessions.begin() as db:
+            db.add_all([
+                Project(id="project", name="项目", style="真人都市"),
+                Provider(id="provider", provider_key="openai", name="测试供应商",
+                         api_key="secret", base_url="https://provider.invalid/v1"),
+            ])
+            await db.flush()
+            db.add_all([
+                Actor(id="asset", name="人物", project_id="project"), Scene(id="asset", name="场景"),
+                Prop(id="asset", name="道具"), Costume(id="asset", name="服装"),
+                Model(id="model", provider_id="provider", name="gpt-4o", category="text"),
+            ])
+            await db.flush()
+            db.add(ModelSettings(id=1, default_text_model_id="model"))
+
+        async def database():
+            async with sessions.begin() as db:
+                yield db
+
+        def legacy_dispatch(*_args):
+            pytest.fail("新资产任务调用了旧分派")
+
+        monkeypatch.setattr("app.task_worker.generate_script_result", legacy_dispatch)
+        app = FastAPI()
+        app.include_router(entity_router, prefix="/api/v1/studio/entities")
+        app.include_router(task_router, prefix="/api/v1/film")
+        app.dependency_overrides[get_db] = database
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            yield client, sessions
+    finally:
+        await engine.dispose()
+
+
+async def process_task(sessions, monkeypatch, candidates):
+    model_output = json.dumps({"suggestions": candidates, "issues": ["可补充细节"]})
+    monkeypatch.setattr("app.task_worker.build_langchain_chat", lambda **_: _MockChatModel(model_output))
+    async with httpx.AsyncClient() as model_client:
+        worker = TaskWorker(sessions, client=model_client)
+        try:
+            await worker.tick()
+            await asyncio.gather(*list(worker.jobs.values()))
+        finally:
+            worker.text_pool.shutdown(wait=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("entity_type", "operation", "field", "value"), [
+    ("actor", "character-portrait", "hair", "短发"),
+    ("scene", "scene-info", "spatial_layout", "狭长走廊"),
+    ("prop", "prop-info", "materials", "黄铜"),
+    ("costume", "costume-info", "colors", "深蓝"),
+])
+async def test_asset_analysis_uses_new_task_chain(asset_task_client, monkeypatch, entity_type, operation, field, value):
+    client, sessions = asset_task_client
+    samples = {"actor": "留短发", "scene": "经过狭长走廊", "prop": "黄铜钥匙", "costume": "深蓝外套"}
+    path = f"/api/v1/studio/entities/{entity_type}/asset/analysis/tasks"
+    body = {"request_id": "analyze", "description": samples[entity_type], "context": "当前资产"}
+    assert (await client.post(f"/api/v1/script-processing/analyze-{operation}-async", json=body)).status_code == 404
+    accepted = await client.post(path, json=body)
+    assert accepted.status_code == 201, accepted.text
+    task_id = accepted.json()["data"]["task_id"]
+    assert (await client.post(path, json=body)).json()["data"]["task_id"] == task_id
+    assert (await client.post(path, json={**body, "description": "改变描述"})).status_code == 409
+
+    inferred = {"field": "supplementary_info", "value": "可补充磨损细节", "source": "inferred", "evidence": ""}
+    explicit = {"field": field, "value": value, "source": "explicit", "evidence": samples[entity_type]}
+    await process_task(sessions, monkeypatch, [explicit, inferred])
+    response = (await client.get(f"/api/v1/film/tasks/{task_id}/result")).json()["data"]
+    assert response["status"] == "succeeded", response
+    assert response["result"] == {"suggestions": [explicit, inferred], "issues": ["可补充细节"]}
+    assert response["metadata"] == {"asset_type": entity_type, "asset_id": "asset"}
+    task_page = (await client.get("/api/v1/film/tasks", params={"target_id": f"{entity_type}_image:asset"})).json()
+    item, = task_page["data"]["items"]
+    assert item["task_id"] == task_id and item["source"]["kind"] == entity_type
+    assert item["project_id"] == ("project" if entity_type == "actor" else None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("violation", ["field", "duplicate", "evidence"])
+async def test_asset_analysis_never_returns_unvalidated_candidates(asset_task_client, monkeypatch, violation):
+    client, sessions = asset_task_client
+    base = {"field": "hair", "value": "短发", "source": "explicit", "evidence": "短发"}
+    invalid = {
+        "field": [{**base, "field": "unknown"}], "duplicate": [base, base],
+        "evidence": [{**base, "evidence": "原文没有这句话"}],
+    }[violation]
+    path = "/api/v1/studio/entities/actor/asset/analysis/tasks"
+    response = await client.post(path, json={"request_id": "invalid-output", "description": "短发"})
+    assert response.status_code == 201, response.text
+    task_id = response.json()["data"]["task_id"]
+    await process_task(sessions, monkeypatch, invalid)
+    result = (await client.get(f"/api/v1/film/tasks/{task_id}/result")).json()["data"]
+    assert result["status"] == "failed" and result["result"] is None

@@ -1,9 +1,9 @@
 import { useUiText } from '../../../../uiText'
 import type { AssetFieldSuggestion } from './assetAnalysisResult'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Alert, Button, Card, Space, Tag } from 'antd'
-import { FilmService, ScriptProcessingService } from '../../../../services/generated'
-import { useCancelableRelationTask } from '../../project/ProjectWorkbench/relationTasks'
+import { FilmService, StudioEntitiesService } from '../../../../services/generated'
+import { isActiveTaskStatus, useCancelableRelationTask } from '../../project/ProjectWorkbench/relationTasks'
 import { handleTaskResultSafely } from '../../components/taskResultHelpers'
 import { ASSET_FIELDS, previewAssetDescription, type AssetFacts, type AssetFieldName, type StructuredAssetType } from './AssetFactsFields'
 
@@ -21,6 +21,7 @@ export function ResourceAnalysis({ kind, id, name, facts, supplement, disabled, 
   const [suggestions, setSuggestions] = useState<AssetFieldSuggestion[]>([])
   const [issues, setIssues] = useState<string[]>([])
   const [baseline, setBaseline] = useState('')
+  const pendingRequest = useRef<{ input: string; id: string }>()
   const current = JSON.stringify({ name, facts, supplement })
   const readResult = async (taskId: string) => {
     setReading(true); setError('')
@@ -32,10 +33,12 @@ export function ResourceAnalysis({ kind, id, name, facts, supplement, disabled, 
     })
     setReading(false)
   }
-  const { task, trackTaskData, applyCancelData } = useCancelableRelationTask({ enabled: !!id,
+  const { task, settledTask, trackTaskData, applyCancelData } = useCancelableRelationTask({ enabled: !!id,
     relationType: kind === 'actor' ? 'character_portrait_analysis' : `${kind}_info_analysis`,
     relationEntityId: `${kind}_image:${id}`, onTaskSettled: async taskId => { await readResult(taskId) },
   })
+  const settledStatus = settledTask?.status ?? task?.status
+  const lastTaskId = (settledTask ?? task)?.taskId
   const busy = submitting || !!task && ['queued', 'running'].includes(task.status)
   const cancel = useCallback(async () => {
     if (!task?.taskId) return false
@@ -45,28 +48,32 @@ export function ResourceAnalysis({ kind, id, name, facts, supplement, disabled, 
       return true
     } catch { setError(uiText("取消检测失败，请重试")); return false }
   }, [uiText, task?.taskId, applyCancelData])
-  useEffect(() => { onState({ busy, cancelling: !!task?.cancelRequested, cancel, completed: !busy && !reading && task?.status === 'succeeded', error }) }, [busy, task?.cancelRequested, task?.status, cancel, onState, error, reading])
+  useEffect(() => { onState({ busy, cancelling: !!task?.cancelRequested, cancel, completed: !busy && !reading && settledStatus === 'succeeded', error }) }, [busy, task?.cancelRequested, settledStatus, cancel, onState, error, reading])
   const detect = async () => {
-    if (busy || disabled) return
+    if (busy || disabled || !id) return
     const description = previewAssetDescription(kind, facts, supplement)
     if (!description) { setError(uiText("请先输入描述再进行智能检测")); return }
     setSubmitting(true); setError(''); setSuggestions([]); setIssues([]); setBaseline(current)
+    const input = JSON.stringify([kind, id, description, name])
+    const previous = pendingRequest.current
+    const request = previous?.input === input ? previous : { input, id: crypto.randomUUID() }
+    pendingRequest.current = request
     try {
-      const relation_entity_id = `${kind}_image:${id}`
-      const response = kind === 'actor'
-        ? await ScriptProcessingService.analyzeCharacterPortraitAsyncApiV1ScriptProcessingAnalyzeCharacterPortraitAsyncPost({ requestBody: { relation_entity_id, character_description: description, character_context: name } })
-        : kind === 'scene' ? await ScriptProcessingService.analyzeSceneInfoAsyncApiV1ScriptProcessingAnalyzeSceneInfoAsyncPost({ requestBody: { relation_entity_id, scene_description: description, scene_context: name } })
-          : kind === 'prop' ? await ScriptProcessingService.analyzePropInfoAsyncApiV1ScriptProcessingAnalyzePropInfoAsyncPost({ requestBody: { relation_entity_id, prop_description: description, prop_context: name } })
-            : await ScriptProcessingService.analyzeCostumeInfoAsyncApiV1ScriptProcessingAnalyzeCostumeInfoAsyncPost({ requestBody: { relation_entity_id, costume_description: description, costume_context: name } })
-      trackTaskData(response.data)
+      const { data } = await StudioEntitiesService.createAssetAnalysisTask({
+        entityType: kind, entityId: id, requestBody: { request_id: request.id, description, context: name },
+      })
+      if (!data) throw new Error('missing asset task receipt')
+      if (pendingRequest.current === request) pendingRequest.current = undefined
+      trackTaskData(data)
+      if (!isActiveTaskStatus(data.status)) await readResult(data.task_id)
     } catch { setError(uiText("智能检测提交失败，输入已保留")) }
     finally { setSubmitting(false) }
   }
   useEffect(() => { if (request) void detect() }, [request]) // eslint-disable-line react-hooks/exhaustive-deps
   return <div className="resource-editor-fields"><Space wrap>
-    <Button disabled={disabled || busy} loading={submitting} onClick={() => void detect()}>{task ? uiText("重新检测") : uiText("智能检测")}</Button>
+    <Button disabled={disabled || busy} loading={submitting} onClick={() => void detect()}>{task || settledTask ? uiText("重新检测") : uiText("智能检测")}</Button>
     {busy && <><span role="status">{task?.cancelRequested ? uiText("等待取消确认") : uiText("智能检测进行中")}</span><Button disabled={task?.cancelRequested} onClick={() => void cancel()}>{uiText("取消检测")}</Button></>}
-  </Space>{baseline && baseline !== current && <Alert type="warning" message={uiText("结果已过期，请重新检测")} />}{task?.status === 'succeeded' && !reading && !error && !suggestions.length && !issues.length && <p>{uiText("检测完成，暂无修改建议")}</p>}{error && <Alert type="error" message={error} action={task?.taskId && !busy && <Button onClick={() => void readResult(task.taskId)}>{uiText("重试读取检测结果")}</Button>} />}{issues.map(issue => <Alert key={issue} type="warning" message={issue} />)}
+  </Space>{baseline && baseline !== current && <Alert type="warning" message={uiText("结果已过期，请重新检测")} />}{settledStatus === 'succeeded' && !reading && !error && !suggestions.length && !issues.length && <p>{uiText("检测完成，暂无修改建议")}</p>}{error && <Alert type="error" message={error} action={lastTaskId && !busy && <Button onClick={() => void readResult(lastTaskId)}>{uiText("重试读取检测结果")}</Button>} />}{issues.map(issue => <Alert key={issue} type="warning" message={issue} />)}
     {suggestions.map(suggestion => {
       const field = ASSET_FIELDS[kind].find(field => field.key === suggestion.field)
       if (!field && suggestion.field !== 'supplementary_info') return null
