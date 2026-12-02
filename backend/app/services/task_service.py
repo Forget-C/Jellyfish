@@ -598,6 +598,9 @@ class TaskService:
         elif row.target_type == "experiment_session" and row.kind in MEDIA_KINDS:
             from app.services.studio.media_receipts import publish_media_fact
             await publish_media_fact(self.db, row.id, row.target_id)
+        elif row.target_type == "experiment_session" and row.input_snapshot.get("agent_output_version") is not None:
+            from app.services.studio.experiment_messages import publish_analysis_task_message
+            await publish_analysis_task_message(self.db, row.id, row.target_id)
 
     async def append_canvas_text(self, task_id: str, delta: str, *, field: str = TEXT_CHAT_PUBLIC_FIELD) -> bool:
         """Commit a public text batch and its canvas projection under the task lock."""

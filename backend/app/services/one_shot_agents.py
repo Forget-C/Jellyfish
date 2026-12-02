@@ -17,6 +17,8 @@ from app.chains.agents.script_simplifier_agent import ScriptSimplifierAgent
 from app.core.contracts.asset_analysis import (
     CharacterPortraitAnalysisResult, CostumeInfoAnalysisResult, PropInfoAnalysisResult, SceneInfoAnalysisResult,
 )
+from app.core.contracts.directing.scene_objects import SceneObjectExtraction, SceneObjectExtractionInput
+from app.core.contracts.directing.scene_storyboard import SavedStoryboardCheckInput, StoryboardReviewReport
 from app.core.contracts.directing.shooting_preparation import ShootingCheckInput, ShootingCheckReport
 from app.core.contracts.directing.workspace import DivisionResult, DivisionTaskInput
 from app.core.contracts.task import TaskStatus, validate_public_text_field
@@ -173,6 +175,23 @@ def _check_chapter_shooting(llm: BaseChatModel, inputs: ShootingCheckInput) -> S
 CHAPTER_DIVISION = OneShotAgent("directing_divide", 1, DivisionTaskInput, DivisionResult, _divide_chapter)
 CHAPTER_SHOOTING_CHECK = OneShotAgent("directing_shooting_check", 1, ShootingCheckInput, ShootingCheckReport, _check_chapter_shooting)
 
+def _extract_scene_objects(llm: BaseChatModel, inputs: SceneObjectExtractionInput) -> SceneObjectExtraction:
+    from app.services.directing.ai import generate_directing_result
+
+    return generate_directing_result("directing_object_extract", llm, inputs.model_dump(mode="json"))
+
+
+def _check_saved_storyboard(llm: BaseChatModel, inputs: SavedStoryboardCheckInput) -> StoryboardReviewReport:
+    from app.services.directing.storyboard_review import review_storyboard
+    from app.services.directing.existing_storyboard_check import saved_review_inputs
+
+    return review_storyboard(llm, saved_review_inputs(inputs.document))
+
+
+SCENE_OBJECT_EXTRACTION = OneShotAgent("directing_object_extract", 1, SceneObjectExtractionInput, SceneObjectExtraction, _extract_scene_objects)
+SAVED_STORYBOARD_CHECK = OneShotAgent("directing_storyboard_check", 1, SavedStoryboardCheckInput, StoryboardReviewReport, _check_saved_storyboard)
+
+
 ASSET_ANALYSIS_AGENTS = {
     "actor": OneShotAgent(
         "script_character_portrait", 1, AssetAnalysisInput, CharacterPortraitAnalysisResult,
@@ -199,7 +218,7 @@ ONE_SHOT_AGENTS = {
     (agent.key, agent.version): agent
     for agent in (
         SCRIPT_SIMPLIFICATION, SCRIPT_CONSISTENCY, SCRIPT_REPAIR, CHAPTER_DIVISION, CHAPTER_SHOOTING_CHECK,
-        *ASSET_ANALYSIS_AGENTS.values(),
+        SCENE_OBJECT_EXTRACTION, SAVED_STORYBOARD_CHECK, *ASSET_ANALYSIS_AGENTS.values(),
     )
 }
 
@@ -224,7 +243,7 @@ async def submit_one_shot_task(
     db: AsyncSession, *, operation: OneShotAgent, request_id: str, inputs: BaseModel,
     target_type: str, target_id: str, project_id: str | None, metadata: dict,
     reject_active: bool, model_id: str | None = None, request_payload: dict | None = None,
-    title: str | None = None,
+    title: str | None = None, snapshot_metadata: dict | None = None,
 ) -> TaskCreatedRead:
     """在调用方锁定业务目标后处理请求重放与受理。"""
     payload = operation.input_type.model_validate(inputs.model_dump()).model_dump(mode="json")
@@ -255,6 +274,7 @@ async def submit_one_shot_task(
     config = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey.text)
     basis = freeze_model_execution(model, provider, config)
     snapshot = {
+        **(snapshot_metadata or {}),
         "agent_request_id": request_id, "agent_input": payload, "agent_output_version": operation.version,
         "task_public_metadata": metadata, "model_execution_basis": basis.model_dump(mode="json"),
     }

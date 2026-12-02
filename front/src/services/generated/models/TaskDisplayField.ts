@@ -3,7 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * A named result field and its meaning at admission time.
+ * An admitted field path and its meaning for readers.
  */
 export type TaskDisplayField = {
     field: string;

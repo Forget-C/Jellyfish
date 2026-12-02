@@ -509,7 +509,10 @@ class TaskWorker:
             await self._storyboard_task(task, harness or llm, stopped, harness=harness)
             return
         if task.kind == STORYBOARD_CHECK_KIND:
-            await self._saved_storyboard_check(task, llm, stopped)
+            if operation:
+                await self._run_saved_storyboard_review(task, llm, stopped, execute=operation.invoke)
+            else:
+                await self._saved_storyboard_check(task, llm, stopped)
             return
         if task.kind == "text_chat":
             roles = {"system": SystemMessage, "user": HumanMessage, "assistant": AIMessage}
@@ -923,7 +926,11 @@ class TaskWorker:
         return checkpoint
 
     async def _saved_storyboard_check(self, task: Task, llm, stopped: Event) -> None:
-        """Inspect a frozen saved design, optionally applying one requested patch to its candidate only."""
+        """读取迁移前提交的已保存画布检查。"""
+        await self._run_saved_storyboard_review(task, llm, stopped)
+
+    async def _run_saved_storyboard_review(self, task: Task, llm, stopped: Event, *, execute=None) -> None:
+        """检查冻结的设计，并把报告和候选在同一事务交付。"""
         snapshot = task.input_snapshot
         targeted = snapshot.get('review_targeted_repair')
         prior = {}
@@ -933,8 +940,9 @@ class TaskWorker:
                 source = await db.get(Task, source_id)
                 prior = source.result or {}
                 fresh_repair = bool(targeted and source.status == TaskStatus.succeeded)
-        document = CanvasDocument.model_validate(prior.get('document', snapshot['check_document']))
-        checkpoint = {'base_revision': snapshot['check_revision'], 'document': document.model_dump(mode='json'),
+        args = snapshot['agent_input'] if execute else {'document': snapshot['check_document'], 'revision': snapshot['check_revision']}
+        document = CanvasDocument.model_validate(prior.get('document', args['document']))
+        checkpoint = {'base_revision': args['revision'], 'document': document.model_dump(mode='json'),
                       'review_state': 'pending', 'check_patches': prior.get('check_patches', []),
                       'review_repair': None if fresh_repair else prior.get('review_repair')}
         stage = 'rechecking_storyboard' if checkpoint['review_repair'] else 'repairing_storyboard' if targeted else 'reviewing_storyboard'
@@ -945,6 +953,9 @@ class TaskWorker:
             checkpoint, review = await self._repair_saved_storyboard(task, llm, stopped, document, checkpoint, targeted)
             if checkpoint is None:
                 return
+        elif execute and not checkpoint['review_repair']:
+            review = await self._run_script(task, llm, {'document': checkpoint['document'], 'revision': args['revision']},
+                                            stopped, execute=execute)
         else:
             review = await self._recheck_saved_storyboard(task, llm, stopped, document, checkpoint.get('review_repair'))
         async with self.sessions() as db:

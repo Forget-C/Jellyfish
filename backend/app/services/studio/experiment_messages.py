@@ -97,6 +97,8 @@ async def read_experiment_messages(
                 if source_file_id := (message.payload or {}).get('source_file_id'):
                     payload['source_file_id'] = source_file_id
                 payload.update(progress=task.progress, outputs=[item.model_dump() for item in task.outputs])
+                if payload["modality"] == "analysis":
+                    payload.update(cancel_requested=task.cancel_requested, finished_at_ts=task.finished_at_ts)
                 if task.generation_delivery is not None:
                     payload["result"] = task.generation_delivery.model_dump(mode="json")
                 elif task.result is not None:
@@ -109,6 +111,23 @@ async def read_experiment_messages(
                 view = view.model_copy(update={"status": None, "payload": {**payload, "error": "关联任务不存在"}})
         result.append(view)
     return result
+
+
+async def publish_analysis_task_message(db: AsyncSession, task_id: str, session_id: str, *,
+                                        message: ExperimentMessage | None = None) -> None:
+    """Update the same task card on admission and later Worker transitions."""
+    from app.services.studio.session_events import append_session_event
+
+    if message is None:
+        message = await db.scalar(select(ExperimentMessage).where(
+            ExperimentMessage.task_id == task_id, ExperimentMessage.session_id == session_id,
+            ExperimentMessage.role == "task",
+        ))
+    if message is None or message.payload.get("modality") != "analysis":
+        return
+    public, = await read_experiment_messages(db, [message])
+    await append_session_event(db, session_id, message.payload["turn_id"], "message.recorded",
+                               {"message": public.model_dump(mode="json")})
 
 
 async def read_experiment_page(db: AsyncSession, session_id: str, page: int, page_size: int, *, include_media_receipts: bool = False):

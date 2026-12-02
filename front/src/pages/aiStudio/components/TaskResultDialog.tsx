@@ -5,7 +5,7 @@ import { uiText, useUiText } from '../../../uiText'
 import { MediaPreview } from '../generationCanvas/MediaContentEditor'
 
 function scalarText(value: unknown, labels?: Record<string, string>): string | undefined {
-  if (typeof value === 'string' && value.trim()) return labels && Object.hasOwn(labels, value) ? labels[value] : value
+  if (typeof value === 'string' && value.trim()) return labels && Object.prototype.hasOwnProperty.call(labels, value) ? labels[value] : value
   if (typeof value === 'number' || typeof value === 'boolean') return String(value)
   return undefined
 }
@@ -19,7 +19,7 @@ function fieldText(value: unknown, field: TaskDisplayField): string | undefined 
 
 function fieldValue(value: unknown, path: string): unknown {
   return path.split('.').reduce<unknown>((record, field) => {
-    if (!record || typeof record !== 'object' || !Object.hasOwn(record, field)) return undefined
+    if (!record || typeof record !== 'object' || !Object.prototype.hasOwnProperty.call(record, field)) return undefined
     return (record as Record<string, unknown>)[field]
   }, value)
 }

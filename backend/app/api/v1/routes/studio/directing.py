@@ -133,6 +133,14 @@ async def extract_scene_objects(project_id: str, chapter_id: str, sequence_id: s
     return success_response(await _call(SceneObjectService(db, project_id).submit_extraction(chapter_id, sequence_id, body)))
 
 
+@router.post("/chapters/{chapter_id}/sequences/{sequence_id}/objects/extractions/tasks", status_code=201,
+             response_model=ApiResponse[TaskCreatedRead], operation_id="directing_create_scene_object_extraction_task")
+async def create_scene_object_extraction_task(project_id: str, chapter_id: str, sequence_id: str,
+                                              body: ObjectExtractionRequest, db: AsyncSession = Depends(get_db, scope="function")):
+    """提交场次对象提取并返回通用任务回执。"""
+    return created_response(await _call(SceneObjectService(db, project_id).submit_extraction_task(chapter_id, sequence_id, body)))
+
+
 @router.get("/chapters/{chapter_id}/sequences/{sequence_id}/objects/extractions/{task_id}/candidate",
             response_model=ApiResponse[SceneObjectCandidateReview], operation_id="directing_scene_object_candidate")
 async def read_scene_object_candidate(project_id: str, chapter_id: str, sequence_id: str, task_id: str,
@@ -238,6 +246,14 @@ async def submit_saved_storyboard_check(project_id: str, chapter_id: str, sequen
                                         db: AsyncSession = Depends(get_db, scope="function")):
     """Review the saved design only after explicit admission."""
     return created_response(await _call(storyboard_runs(db, project_id).saved_check(chapter_id, sequence_id, canvas_id, body)))
+
+
+@router.post("/chapters/{chapter_id}/sequences/{sequence_id}/canvases/{canvas_id}/continuity-check/tasks", status_code=201,
+             response_model=ApiResponse[TaskCreatedRead], operation_id="directing_create_saved_storyboard_check_task")
+async def create_saved_storyboard_check_task(project_id: str, chapter_id: str, sequence_id: str, canvas_id: str,
+                                             body: StoryboardCheckRequest, db: AsyncSession = Depends(get_db, scope="function")):
+    """冻结当前已保存画布并返回通用任务回执。"""
+    return created_response(await _call(storyboard_runs(db, project_id).submit_saved_check_task(chapter_id, sequence_id, canvas_id, body)))
 
 
 @router.get("/chapters/{chapter_id}/sequences/{sequence_id}/storyboards/{task_id}/retry/basis",
