@@ -9,6 +9,8 @@ import type { ApiResponse_dict_str__Any__ } from '../models/ApiResponse_dict_str
 import type { ApiResponse_EntityNameExistenceCheckResponse_ } from '../models/ApiResponse_EntityNameExistenceCheckResponse_';
 import type { ApiResponse_NoneType_ } from '../models/ApiResponse_NoneType_';
 import type { ApiResponse_PaginatedData_dict_str__Any___ } from '../models/ApiResponse_PaginatedData_dict_str__Any___';
+import type { ApiResponse_TaskCreatedRead_ } from '../models/ApiResponse_TaskCreatedRead_';
+import type { AssetAnalysisRequest } from '../models/AssetAnalysisRequest';
 import type { CharacterCreate } from '../models/CharacterCreate';
 import type { CharacterUpdate } from '../models/CharacterUpdate';
 import type { CostumeCreate } from '../models/CostumeCreate';
@@ -24,6 +26,35 @@ import type { CancelablePromise } from '../core/CancelablePromise';
 import { OpenAPI } from '../core/OpenAPI';
 import { request as __request } from '../core/request';
 export class StudioEntitiesService {
+    /**
+     * Create Asset Analysis Task
+     * 分析编辑器中的资产描述并返回任务回执。
+     * @returns ApiResponse_TaskCreatedRead_ Successful Response
+     * @throws ApiError
+     */
+    public static createAssetAnalysisTask({
+        entityType,
+        entityId,
+        requestBody,
+    }: {
+        entityType: 'actor' | 'scene' | 'prop' | 'costume',
+        entityId: string,
+        requestBody: AssetAnalysisRequest,
+    }): CancelablePromise<ApiResponse_TaskCreatedRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/entities/{entity_type}/{entity_id}/analysis/tasks',
+            path: {
+                'entity_type': entityType,
+                'entity_id': entityId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
     /**
      * 从上传图片或资产库创建独立图片来源对象
      * @returns ApiResponse_dict_str__Any__ Successful Response

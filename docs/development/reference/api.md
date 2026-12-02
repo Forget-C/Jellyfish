@@ -13,7 +13,7 @@
 
 前端统一使用 `front/src/services/generated` 客户端。接口契约变化时按 [OpenAPI 同步指南](../guides/openapi.md)操作。状态语义见[任务执行架构](../architecture/task-execution.md)。
 
-四类资产描述分析使用 `/api/v1/script-processing/*-async` 任务接口。演员图片生成参数使用 `/api/v1/film/tasks/asset-images/{entity_type}/{entity_id}/{image_id}/parameters`。
+人物画像、场景、道具和服装分析通过 `POST /api/v1/studio/entities/{entity_type}/{entity_id}/analysis/tasks` 创建任务。路径指定已存在的资产，提交内容可包含编辑器尚未保存的描述。任务结果返回已校验的候选及证据。演员图片生成参数使用 `/api/v1/film/tasks/asset-images/{entity_type}/{entity_id}/{image_id}/parameters`。
 
 章节编辑器通过 `POST /api/v1/studio/chapters/{chapter_id}/simplification/tasks` 提交原文精简。以同一请求标识和原文重发可取回原任务。精简正文、摘要和公开的章节元数据可通过通用任务结果接口读取。
 

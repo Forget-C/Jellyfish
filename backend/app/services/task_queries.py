@@ -10,13 +10,13 @@ from fastapi import HTTPException
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.contracts.task import TERMINAL_TASK_STATUSES
+from app.core.contracts.task import TASK_STATUS_EVENT, TASK_TEXT_DELTA_EVENT, TERMINAL_TASK_STATUSES
 from app.core.contracts.generation_delivery import DeliveredArtifact, GenerationDeliveryResult
-from app.models.task import Task, TaskOutput
+from app.models.task import Task, TaskEvent, TaskOutput
 from app.services.task_sources import resolve_task_sources
 from app.services.task_service import AUTO_CHECK_DISPATCH
 from app.models.studio_prompts_files_timeline import FileItem
-from app.schemas.task import RemoteCancellationStatus, TaskListItemRead, TaskOutputRead, TaskPageRead, TaskResultRead, TaskStatusRead, TaskOutputHistoryRead, TaskOutputPageRead, ActorImageParametersRead
+from app.schemas.task import RemoteCancellationStatus, TaskListItemRead, TaskOutputRead, TaskPageRead, TaskResultRead, TaskStatusRead, TaskOutputHistoryRead, TaskOutputPageRead, ActorImageParametersRead, TaskPartialResultRead
 
 
 # 列表不加载大输入、文本结果、供应商响应或错误正文。
@@ -24,7 +24,7 @@ _VIEW_COLUMNS = (
     Task.id, Task.kind, Task.title, Task.target_type, Task.target_id, Task.project_id,
     Task.status, Task.stage, Task.progress, Task.cancel_requested_at,
     Task.provider_task_id, Task.remote_status,
-    Task.started_at, Task.finished_at, Task.created_at, Task.updated_at,
+    Task.started_at, Task.finished_at, Task.created_at, Task.updated_at, Task.public_text_field,
 )
 
 
@@ -52,7 +52,11 @@ def status_view(row) -> TaskStatusRead:
     """从任务行或轻量投影生成状态，不维护独立缓存状态。"""
     start = timestamp(row.started_at)
     end = timestamp(row.finished_at) or datetime.now(UTC).timestamp()
+    supported_events = [TASK_STATUS_EVENT]
+    if row.public_text_field:
+        supported_events.append(TASK_TEXT_DELTA_EVENT)
     return TaskStatusRead(
+        supported_events=supported_events,
         task_id=row.id, status=row.status, stage=row.stage, progress=row.progress,
         cancel_requested=row.cancel_requested_at is not None,
         remote_cancellation=remote_cancellation_view(row),
@@ -240,7 +244,7 @@ class TaskQueries:
         tasks = (await self.db.execute(select(
             Task.id, Task.status, Task.stage, Task.progress, Task.cancel_requested_at,
             Task.started_at, Task.finished_at, Task.kind, Task.result, Task.provider_task_id, Task.remote_status,
-            Task.error_code, Task.error_message,
+            Task.error_code, Task.error_message, Task.public_text_field,
             Task.input_snapshot["agent_output_version"].as_integer().label("agent_output_version"),
             Task.input_snapshot["task_public_metadata"].label("public_metadata"),
         ).where(Task.id.in_(task_ids)))).all()
@@ -253,10 +257,22 @@ class TaskQueries:
         grouped: dict[str, list] = {}
         for row in rows:
             grouped.setdefault(row.task_id, []).append(row)
-        return {task.id: _result_view(task, grouped.get(task.id, [])) for task in tasks}
+        interrupted = {task.id: task.public_text_field for task in tasks if task.public_text_field
+                       and task.status in {"failed", "cancelled"}}
+        partial = {}
+        if interrupted:
+            deltas = await self.db.execute(select(TaskEvent.task_id, TaskEvent.payload).where(
+                TaskEvent.task_id.in_(interrupted), TaskEvent.type == TASK_TEXT_DELTA_EVENT,
+            ).order_by(TaskEvent.task_id, TaskEvent.cursor))
+            pieces: dict[str, list[str]] = {}
+            for task_id, payload in deltas:
+                pieces.setdefault(task_id, []).append(payload["delta"])
+            partial = {task_id: TaskPartialResultRead(field=interrupted[task_id], text="".join(text))
+                       for task_id, text in pieces.items()}
+        return {task.id: _result_view(task, grouped.get(task.id, []), partial.get(task.id)) for task in tasks}
 
 
-def _result_view(task, rows: list) -> TaskResultRead:
+def _result_view(task, rows: list, partial: TaskPartialResultRead | None) -> TaskResultRead:
     """将数据库事实组成响应；不会回写消息或其他业务表。"""
     outputs = [TaskOutputRead(
         ordinal=output.ordinal, file_id=output.file_id, media_type=output.type,
@@ -276,7 +292,7 @@ def _result_view(task, rows: list) -> TaskResultRead:
             ) for output in outputs],
         )
     return TaskResultRead(
-        **status_view(task).model_dump(), result=task.result, outputs=outputs,
+        **status_view(task).model_dump(), result=task.result, partial_result=partial, outputs=outputs,
         operation_key=task.kind if task.agent_output_version is not None else None,
         output_version=task.agent_output_version, metadata=task.public_metadata,
         generation_delivery=delivery, error=task.error_message or "", error_code=task.error_code,

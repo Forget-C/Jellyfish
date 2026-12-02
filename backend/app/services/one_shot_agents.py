@@ -10,10 +10,16 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.chains.agents import (
+    CharacterPortraitAnalysisAgent, CostumeInfoAnalysisAgent, PropInfoAnalysisAgent, SceneInfoAnalysisAgent,
+)
 from app.chains.agents.script_simplifier_agent import ScriptSimplifierAgent
+from app.core.contracts.asset_analysis import (
+    CharacterPortraitAnalysisResult, CostumeInfoAnalysisResult, PropInfoAnalysisResult, SceneInfoAnalysisResult,
+)
 from app.core.contracts.directing.shooting_preparation import ShootingCheckInput, ShootingCheckReport
 from app.core.contracts.directing.workspace import DivisionResult, DivisionTaskInput
-from app.core.contracts.task import TaskStatus
+from app.core.contracts.task import TaskStatus, validate_public_text_field
 from app.models.llm import Model, ModelCategoryKey, ModelSettings, Provider
 from app.models.task import Task
 from app.schemas.skills.script_processing import (
@@ -40,6 +46,10 @@ class OneShotAgent(Generic[Input, Output]):
     input_type: type[Input]
     output_type: type[Output]
     execute: Callable[[BaseChatModel, Input], Output]
+    public_text_field: str | None = None
+
+    def __post_init__(self) -> None:
+        validate_public_text_field(self.output_type, self.public_text_field)
 
     def invoke(self, llm: BaseChatModel, data: dict) -> Output:
         """任务与直接调用经过同一条输入、执行和输出校验链。"""
@@ -105,6 +115,28 @@ class ChapterRepairRequest(ChapterRepairInput):
     request_id: str = Field(description="业务操作的请求标识", min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
 
 
+class AssetAnalysisInput(BaseModel):
+    """以编辑器中的描述和上下文分析资产设定。"""
+
+    model_config = ConfigDict(extra="forbid")
+    description: str = Field(description="本次分析使用的资产描述", min_length=1)
+    context: str | None = Field(default=None, description="资产名称或补充上下文")
+
+    @field_validator("description")
+    @classmethod
+    def validate_description(cls, value: str) -> str:
+        """保留证据定位需要的原文，同时拒绝纯空白输入。"""
+        if not value.strip():
+            raise ValueError("请先输入描述")
+        return value
+
+
+class AssetAnalysisRequest(AssetAnalysisInput):
+    """提交或重放一次资产分析。"""
+
+    request_id: str = Field(description="业务操作的请求标识", min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+
+
 def _simplify(llm: BaseChatModel, inputs: SimplificationInput) -> ScriptSimplificationResult:
     return ScriptSimplifierAgent(llm).extract(script_text=inputs.script_text)
 
@@ -122,6 +154,8 @@ def _optimize_source(llm: BaseChatModel, inputs: ChapterRepairInput) -> ScriptOp
 SCRIPT_SIMPLIFICATION = OneShotAgent("script_simplify", 1, SimplificationInput, ScriptSimplificationResult, _simplify)
 SCRIPT_CONSISTENCY = OneShotAgent("script_consistency", 1, ChapterConsistencyInput, ScriptConsistencyCheckResult, _check_consistency)
 SCRIPT_REPAIR = OneShotAgent("script_optimize", 1, ChapterRepairInput, ScriptOptimizationResult, _optimize_source)
+
+
 def _divide_chapter(llm: BaseChatModel, inputs: DivisionTaskInput) -> DivisionResult:
     from app.services.directing.ai import generate_directing_result
 
@@ -136,9 +170,36 @@ def _check_chapter_shooting(llm: BaseChatModel, inputs: ShootingCheckInput) -> S
 
 CHAPTER_DIVISION = OneShotAgent("directing_divide", 1, DivisionTaskInput, DivisionResult, _divide_chapter)
 CHAPTER_SHOOTING_CHECK = OneShotAgent("directing_shooting_check", 1, ShootingCheckInput, ShootingCheckReport, _check_chapter_shooting)
-ONE_SHOT_AGENTS = {(agent.key, agent.version): agent for agent in (
-    SCRIPT_SIMPLIFICATION, SCRIPT_CONSISTENCY, SCRIPT_REPAIR, CHAPTER_DIVISION, CHAPTER_SHOOTING_CHECK,
-)}
+
+ASSET_ANALYSIS_AGENTS = {
+    "actor": OneShotAgent(
+        "script_character_portrait", 1, AssetAnalysisInput, CharacterPortraitAnalysisResult,
+        lambda llm, inputs: CharacterPortraitAnalysisAgent(llm).analyze_character_description(
+            character_description=inputs.description, character_context=inputs.context),
+    ),
+    "scene": OneShotAgent(
+        "script_scene_info", 1, AssetAnalysisInput, SceneInfoAnalysisResult,
+        lambda llm, inputs: SceneInfoAnalysisAgent(llm).analyze_scene_description(
+            scene_description=inputs.description, scene_context=inputs.context),
+    ),
+    "prop": OneShotAgent(
+        "script_prop_info", 1, AssetAnalysisInput, PropInfoAnalysisResult,
+        lambda llm, inputs: PropInfoAnalysisAgent(llm).analyze_prop_description(
+            prop_description=inputs.description, prop_context=inputs.context),
+    ),
+    "costume": OneShotAgent(
+        "script_costume_info", 1, AssetAnalysisInput, CostumeInfoAnalysisResult,
+        lambda llm, inputs: CostumeInfoAnalysisAgent(llm).analyze_costume_description(
+            costume_description=inputs.description, costume_context=inputs.context),
+    ),
+}
+ONE_SHOT_AGENTS = {
+    (agent.key, agent.version): agent
+    for agent in (
+        SCRIPT_SIMPLIFICATION, SCRIPT_CONSISTENCY, SCRIPT_REPAIR, CHAPTER_DIVISION, CHAPTER_SHOOTING_CHECK,
+        *ASSET_ANALYSIS_AGENTS.values(),
+    )
+}
 
 
 async def find_one_shot_request(
@@ -155,7 +216,6 @@ async def find_one_shot_request(
     if existing.input_snapshot.get("agent_request", existing.input_snapshot["agent_input"]) != request_payload:
         raise HTTPException(409, detail="task_request_conflict")
     return TaskCreatedRead(task_id=existing.id, status=TaskStatus(existing.status), reused=True)
-
 
 
 async def submit_one_shot_task(

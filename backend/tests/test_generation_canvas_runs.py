@@ -45,10 +45,12 @@ async def runtime(tmp_path, request):
         from app.main import app
     else:
         app = FastAPI()
+        from app.api.v1.routes.film.task_status import router as task_router
         from app.api.v1.routes.studio.chat_sessions import router as chat_sessions_router
         from app.api.v1.routes.studio.session_transport import router as session_transport_router
         from tests.chat_events import CHAT_SESSIONS
         app.include_router(router, prefix='/canvases')
+        app.include_router(task_router, prefix='/api/v1/film')
         app.include_router(chat_sessions_router, prefix=CHAT_SESSIONS)
         app.include_router(session_transport_router, prefix=CHAT_SESSIONS)
         from app.api.v1.routes.studio.projects import router as projects_router
@@ -187,6 +189,12 @@ async def test_non_streaming_text_model_keeps_accepted_response_mode(runtime):
     assert node['task_id'] == accepted['task_ids'][0]
     assert node['status'] == 'succeeded' and node['text'] == 'Complete supplier response'
     assert node['result_set_id']
+    task_path = f"/api/v1/film/tasks/{node['task_id']}"
+    detail = (await runtime.client.get(task_path + "/result")).json()["data"]
+    assert detail["supported_events"] == ["task.status"] and detail["partial_result"] is None
+    events = await runtime.client.get(task_path + "/events")
+    assert events.status_code == 200 and "event: text.delta" not in events.text
+    assert "Complete supplier response" not in events.text
 
 
 @pytest.mark.asyncio
@@ -1012,3 +1020,82 @@ async def test_legacy_canvas_result_stays_current_after_credential_rotation(runt
     historical, = state['current_outputs']['m']
     assert historical['basis_current'] and historical['text'] == 'Historical text'
     assert 'private-secret' not in str(state)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("runtime", ["sqlite", "mysql"], indirect=True)
+async def test_public_canvas_text_reconnects_and_retains_only_committed_partial(runtime, monkeypatch):
+    from tests.test_chapter_one_shot_tasks import task_subscription
+
+    accepted, _ = await accept(runtime)
+    task_id = accepted["task_ids"][0]
+    path = f"/api/v1/film/tasks/{task_id}"
+    assert (await runtime.client.get(path + "/status")).json()["data"]["supported_events"] == ["task.status", "text.delta"]
+    write_more = asyncio.Event()
+
+    class TextWithPrivateBlocks:
+        def __init__(self, **_):
+            pass
+
+        async def astream(self, _messages):
+            yield SimpleNamespace(content=[{"type": "reasoning", "text": "internal reasoning"}])
+            yield SimpleNamespace(content="First ")
+            await write_more.wait()
+            yield SimpleNamespace(content=[{"type": "text", "text": "second"}, {"type": "tool_use", "text": "private call"}])
+            yield SimpleNamespace(content=" part")
+            await asyncio.Event().wait()
+
+    monkeypatch.setattr("app.task_worker.build_langchain_chat", TextWithPrivateBlocks)
+
+    async def next_delta(read):
+        while (frame := await read()) is not None:
+            if frame["type"] == "text.delta":
+                return frame
+        pytest.fail("missing committed text delta")
+
+    worker = TaskWorker(runtime.sessions)
+    try:
+        async with task_subscription(runtime.app, path + "/events") as (read, _seen):
+            await worker.tick()
+            job = worker.jobs[task_id]
+            first = await next_delta(read)
+            assert first["payload"] == {"field": "text", "delta": "First "}
+        async with task_subscription(runtime.app, path + "/events", after=first["cursor"]) as (read, seen):
+            write_more.set()
+            second = await next_delta(read)
+            assert second["payload"] == {"field": "text", "delta": "second part"}
+            job.cancel()
+            await asyncio.gather(job, return_exceptions=True)
+            terminal = await read()
+            assert terminal["type"] == "task.status" and terminal["payload"]["status"] == "failed"
+            output = (await runtime.client.get(path + "/result")).json()["data"]
+            assert output["result"] is None
+            assert output["partial_result"] == {"field": "text", "text": "First second part"}
+            assert output["error_code"] == "execution_interrupted"
+            assert await read() is None and seen == [second["cursor"], terminal["cursor"]]
+        state = (await runtime.client.get(runtime.url + "/runtime")).json()["data"]
+        failed = state["runs"][0]["nodes"][0]
+        assert failed["status"] == "failed" and failed["text"] == "First second part"
+        assert "internal reasoning" not in str(state) and "private call" not in str(state)
+
+        class NextText:
+            def __init__(self, **_):
+                pass
+
+            async def astream(self, _messages):
+                yield SimpleNamespace(content="New output only")
+
+        monkeypatch.setattr("app.task_worker.build_langchain_chat", NextText)
+        next_run, _ = await accept(runtime, "new-run")
+        await worker.tick()
+        await asyncio.gather(*worker.jobs.values())
+        new_id = next_run["task_ids"][0]
+        result = (await runtime.client.get(f"/api/v1/film/tasks/{new_id}/result")).json()["data"]
+        assert result["result"]["text"] == "New output only" and result["partial_result"] is None
+        old = (await runtime.client.get(path + "/result")).json()["data"]
+        assert old["partial_result"]["text"] == "First second part"
+    finally:
+        for pending in tuple(worker.jobs.values()):
+            pending.cancel()
+        await asyncio.gather(*worker.jobs.values(), return_exceptions=True)
+        worker.text_pool.shutdown(wait=True)

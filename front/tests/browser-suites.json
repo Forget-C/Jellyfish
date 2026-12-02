@@ -50,6 +50,7 @@
     "workbench-storyboard-retry": { "file": "workbenchStoryboardRetry.browser.mjs", "ports": [4388, 8388], "timeoutMs": 180000 },
     "lab-composer": { "file": "labComposer.browser.mjs", "ports": [4811], "timeoutMs": 180000 },
     "asset-detail": { "file": "assetDetail.browser.mjs", "ports": [4810], "timeoutMs": 180000 },
+    "asset-analysis-tasks": { "file": "assetAnalysisTasks.browser.mjs", "ports": [4811], "timeoutMs": 90000 },
     "generation-canvas-associations": { "file": "generationCanvasAssociations.browser.mjs", "ports": [4291, 8291], "timeoutMs": 180000 },
     "generation-canvas-sound-reference": { "file": "generationCanvasSoundReference.browser.mjs", "ports": [4289, 8289], "timeoutMs": 180000 },
     "generation-canvas-anchor-reference": {"file":"generationCanvasAnchorReference.browser.mjs","ports":[4287,8287],"timeoutMs":180000},
@@ -182,7 +183,7 @@
   },
   "suites": {
     "independent-canvas": ["independent-canvas"],
-    "management-ui": ["resource-editor","image-source","asset-detail", "provider-management", "model-management", "runtime-settings", "management-assets", "prompt-management", "file-management", "agent-management"],
+    "management-ui": ["resource-editor","image-source","asset-detail", "asset-analysis-tasks", "provider-management", "model-management", "runtime-settings", "management-assets", "prompt-management", "file-management", "agent-management"],
     "home-project-layout": ["appearance-preferences", "home-activity", "project-lobby", "project-overview", "project-chapters-ui", "project-actors", "project-roles", "project-resources", "project-files", "project-settings", "management-navigation", "lab-navigation", "legacy-labs"],
 
     "lab-ui": ["lab-multimodal-chat", "lab-composer", "lab-navigation", "lab-template-configuration", "lab-image-references", "lab-video-references", "lab-results", "lab-submission-recovery", "lab-draft-guard"],
