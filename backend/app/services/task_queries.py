@@ -10,11 +10,11 @@ from fastapi import HTTPException
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.contracts.task import TASK_STATUS_EVENT, TASK_TEXT_DELTA_EVENT, TERMINAL_TASK_STATUSES
+from app.core.contracts.task import TASK_MEDIA_OUTPUT_EVENT, TASK_STATUS_EVENT, TASK_TEXT_DELTA_EVENT, TERMINAL_TASK_STATUSES
 from app.core.contracts.generation_delivery import DeliveredArtifact, GenerationDeliveryResult
 from app.models.task import Task, TaskEvent, TaskOutput
 from app.services.task_sources import resolve_task_sources
-from app.services.task_service import AUTO_CHECK_DISPATCH
+from app.services.task_service import AUTO_CHECK_DISPATCH, MEDIA_KINDS
 from app.models.studio_prompts_files_timeline import FileItem
 from app.schemas.task import RemoteCancellationStatus, TaskListItemRead, TaskOutputRead, TaskPageRead, TaskResultRead, TaskStatusRead, TaskOutputHistoryRead, TaskOutputPageRead, ActorImageParametersRead, TaskPartialResultRead
 
@@ -53,6 +53,8 @@ def status_view(row) -> TaskStatusRead:
     start = timestamp(row.started_at)
     end = timestamp(row.finished_at) or datetime.now(UTC).timestamp()
     supported_events = [TASK_STATUS_EVENT]
+    if row.kind in MEDIA_KINDS:
+        supported_events.append(TASK_MEDIA_OUTPUT_EVENT)
     if row.public_text_field:
         supported_events.append(TASK_TEXT_DELTA_EVENT)
     return TaskStatusRead(

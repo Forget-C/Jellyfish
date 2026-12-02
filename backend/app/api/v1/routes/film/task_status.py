@@ -17,6 +17,18 @@ from app.services.task_service import TaskService
 router = APIRouter()
 
 
+class TaskEventStream(StreamingResponse):
+    """Serve an SSE body whose data frames carry individual task events."""
+
+    media_type = "text/event-stream"
+
+
+TASK_EVENT_RESPONSES = {200: {"content": {"text/event-stream": {"itemSchema": {
+    "type": "object", "required": ["data"], "properties": {
+        "data": {"type": "string", "contentMediaType": "application/json",
+                 "contentSchema": {"$ref": "#/components/schemas/TaskEventRead"}}}}}}}}
+
+
 @router.get("/tasks", response_model=ApiResponse[TaskPageRead], summary="任务历史与活动任务列表")
 async def list_tasks(
     db: AsyncSession = Depends(get_db),
@@ -66,7 +78,7 @@ async def get_task_status(task_id: str, db: AsyncSession = Depends(get_db)) -> A
 
 
 @router.get("/tasks/{task_id}/events", response_model=TaskEventRead, operation_id="task_events",
-            summary="订阅任务进度与结果事件")
+            response_class=TaskEventStream, responses=TASK_EVENT_RESPONSES, summary="订阅任务进度与结果事件")
 async def task_events(
     task_id: str, cursor: int | None = Query(None, ge=0, le=2147483647),
     last_event_id: int | None = Header(None, ge=0, le=2147483647),
@@ -78,7 +90,7 @@ async def task_events(
     if after is not None and after > head:
         raise HTTPException(status_code=422, detail="invalid_task_event_cursor")
     sessions = async_sessionmaker(db.bind, expire_on_commit=False)
-    return StreamingResponse(stream_task_events(sessions, task_id, after), media_type="text/event-stream",
+    return TaskEventStream(stream_task_events(sessions, task_id, after),
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 

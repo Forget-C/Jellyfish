@@ -25,7 +25,7 @@ from app.services.chat.turn_recovery import abandoned
 from app.services.chat.laboratory import recover_turn
 from app.core.db import async_session_maker, close_db
 from app.core.dev_runtime import process_identity
-from app.core.contracts.provider_media import RemoteTaskReference
+from app.core.contracts.provider_media import REMOTE_TASK_ACCESS_STATUSES, RemoteTaskReference
 from app.core.contracts.model_capabilities import ModelCapabilityProfile
 from app.core.integrations.langchain_chat import build_langchain_chat
 from app.core.integrations.model_capabilities import describe_operation
@@ -33,7 +33,7 @@ from app.core.contracts.model_provider import UnsupportedModelInput
 from app.core.integrations.media_provider import bind_media_provider, ProviderDataError
 from app.core.contracts.directing.scene_storyboard import SceneStoryboard, StoryboardApplication, StoryboardOrganization, StoryboardReviewReport
 from app.core.contracts.storage import StorageFailure
-from app.core.contracts.task import TaskStatus
+from app.core.contracts.task import TASK_TRACKING_INTERRUPTED, TaskExecutionMode, TaskStatus
 from app.models.llm import Model, ModelCategoryKey, Provider
 from app.models.task import Task
 from app.services.file_cleanup import FileCleaner, ORPHAN_AUDIT_LOGGER
@@ -57,7 +57,9 @@ from app.services.directing.existing_storyboard_check import (
 from app.schemas.generation_canvas import CanvasDocument
 from app.schemas.interaction import ChatToolCall
 from app.services.directing.store import DirectingStore, ContinuityNotReady, RevisionConflict
-from app.services.generation.media_execution import build_media_input, deliver_media, load_media_inputs, restore_media_config, store_media_output
+from app.services.generation.media_execution import (
+    MediaTrackingInterrupted, build_media_input, deliver_media, load_media_inputs, restore_media_config, store_media_output,
+)
 from app.services.generation_canvas.approved_edits import advance_approved_canvas_edits
 from app.services.generation_canvas.approved_generation import (
     advance_approved_canvas_generations, begin_approved_provider_submission, preserve_approved_provider_submission,
@@ -403,6 +405,8 @@ class TaskWorker:
                         return
                     observed = await provider.poll(reference)
                 except (httpx.TransportError, httpx.HTTPStatusError) as error:
+                    if isinstance(error, httpx.HTTPStatusError) and error.response.status_code in REMOTE_TASK_ACCESS_STATUSES:
+                        raise MediaTrackingInterrupted("当前供应商账号无法访问此远端任务") from error
                     if task.deadline_at and task.deadline_at <= utcnow():
                         await self._fail(task_id, "tracking_timeout", "供应商状态跟踪超时")
                     else:
@@ -420,6 +424,8 @@ class TaskWorker:
         except asyncio.CancelledError:
             # 已有远端 ID 的任务不因本地退出而失败，下次启动继续查询同一 ID。
             raise
+        except MediaTrackingInterrupted as error:
+            await self._fail(task_id, TASK_TRACKING_INTERRUPTED, str(error))
         except Exception as error:
             await self._fail(task_id, "result_failed", self._error_message(error))
         # pylint: enable=try-except-raise
@@ -431,6 +437,9 @@ class TaskWorker:
             raise ProviderDataError("provider_output_count_mismatch")
         async with self.download_slots:
             self.phases[task.id] = "download"
+            if task.execution_mode == TaskExecutionMode.direct:
+                async with self.sessions.begin() as db:
+                    await TaskService(db).report_progress(task.id, progress=None, stage="saving")
             for ordinal, output in enumerate(outputs):
                 if await self._load(task.id) is None:
                     return

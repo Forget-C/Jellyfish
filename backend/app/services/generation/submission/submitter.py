@@ -74,15 +74,10 @@ class GenerationSubmitter:
             config = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey(command.modality.value))
             model_name, provider_id, provider_key = model.name, provider.id, config.provider_key
             if command.modality.value in {"image", "video"}:
-                if snapshot.canonical_target.kind == GenerationTargetKind.asset_image_slot:
-                    basis = freeze_model_execution(model, provider, config)
-                    frozen = FrozenGenerationConfig(
-                        **basis.model_dump(exclude={"model_id"}), runtime_model_id=basis.model_id,
-                    )
-                else:
-                    frozen = FrozenGenerationConfig(model_name=model.name, model_params=model.params or {},
-                        capability_profile=model.capability_profile,
-                        provider_id=provider.id, provider_key=config.provider_key, api_key=config.api_key, base_url=config.base_url)
+                basis = freeze_model_execution(model, provider, config)
+                frozen = FrozenGenerationConfig(
+                    **basis.model_dump(exclude={"model_id"}), runtime_model_id=basis.model_id,
+                )
                 snapshot = snapshot.model_copy(update={"execution_config": frozen})
         if frozen:
             try:

@@ -55,6 +55,7 @@ async def test_worker_restart_polls_original_id_without_new_submission(monkeypat
             return httpx.Response(200, json={"task_id": "original-id"})
         if request.url.host == "media.invalid":
             return httpx.Response(200, content=b"video", headers={"content-type": "video/mp4"})
+        assert request.headers["Authorization"] == "Token rotated"
         assert request.url.host == "provider.invalid"
         assert request.url.path == "/ent/v2/tasks/original-id/creations"
         return httpx.Response(200, json={"state": "success", "creations": [{"url": "https://media.invalid/video"}]})
@@ -131,7 +132,8 @@ async def test_worker_restart_polls_original_id_without_new_submission(monkeypat
             try:
                 async with sessions() as db:
                     provider = await db.get(Provider, "provider")
-                    provider.base_url = "https://changed.invalid"
+                    provider.api_key = "rotated"
+                    (await db.get(Model, "model")).name = "renamed-after-admission"
                     task = await db.get(Task, task_id)
                     assert task.provider_task_id == "original-id"
                     task.next_poll_at = task.created_at
