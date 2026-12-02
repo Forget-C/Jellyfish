@@ -17,6 +17,8 @@
 
 章节编辑器通过 `POST /api/v1/studio/chapters/{chapter_id}/simplification/tasks` 提交原文精简。以同一请求标识和原文重发可取回原任务。精简正文、摘要和公开的章节元数据可通过通用任务结果接口读取。
 
+对已终结且保有执行依据的原文精简，可调用 `POST …/simplification/tasks/{task_id}/retry` 创建关联任务。请求仅携带 `request_id`，重复请求返回同一个子任务。任务状态和结果中的 `retry_of_task_id` 指向原任务。
+
 原文一致性检查和优化分别通过章节下的 `POST …/consistency-check/tasks` 和 `POST …/optimization/tasks` 创建。检查结果包含本次原文版本。优化以该版本的检查和用户选择的修复范围为依据，完整修复稿通过校验后可从通用任务结果接口读取。
 
 ## 任务 SSE

@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.contracts.task import TASK_STATUS_EVENT, TaskStatus
 from app.core.contracts.generation_delivery import GenerationDeliveryResult
@@ -21,6 +21,7 @@ class TaskCreatedRead(BaseModel):
 class TaskRetryRequest(BaseModel):
     """重试请求携带一个稳定的动作标识。"""
 
+    model_config = ConfigDict(extra="forbid")
     request_id: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
 
 

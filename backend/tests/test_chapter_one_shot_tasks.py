@@ -235,6 +235,7 @@ async def test_retry_preserves_accepted_inputs_and_deduplicates_requests(chapter
     retry_route = f"{route}/{origin}/retry"
     replay = {"request_id": "same-retry"}
     assert (await client.post(retry_route, json=replay)).status_code == 409
+    assert (await client.post(retry_route, json={**replay, "script_text": "替换输入"})).status_code == 422
     await execute_chapter_tasks(sessions, monkeypatch, {
         "simplified_script_text": "雨停了。", "simplification_summary": "首次结果",
     })
@@ -294,6 +295,7 @@ async def test_retry_preserves_accepted_inputs_and_deduplicates_requests(chapter
     await execute_chapter_tasks(sessions, monkeypatch, None, model_factory=observe)
     changed = (await client.get(f"/api/v1/film/tasks/{changed_task}/result")).json()["data"]
     assert changed["status"] == "failed"
+    assert changed["error"] == "task_provider_endpoint_changed"
     assert len(model_calls) == 1 and changed["retry_of_task_id"] == origin
     fresh = await client.post(route, json={"request_id": "new-input", "script_text": "另一入口改文。"})
     assert fresh.status_code == 201

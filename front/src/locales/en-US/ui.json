@@ -2115,6 +2115,7 @@
   "指定报告条目暂不可用": "Requested report item unavailable",
   "指定检查项暂不可用": "Requested check unavailable",
   "按任务类型筛选": "Filter by task type",
+  "按原输入重试": "Retry with original input",
   "按原报告复核": "Recheck against original report",
   "按原报告的目标、要求和依据复核。本次说明用于定位证据。": "Recheck using the original report's target, requirements and basis. Use notes to identify the evidence.",
   "按名称/类型/创建者搜索": "Search by name, type or creator",
