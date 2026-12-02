@@ -63,7 +63,7 @@ try {
   const location = 'http://127.0.0.1:4386/projects/' + project + '/chapters/' + chapter + '/workbench-management?sequence=' + scene.id + '&step=storyboard'
   const probe=await context.newPage()
   let analysisCalls=0
-  await probe.route('**/analyze',async route=>{analysisCalls++;await route.fulfill({status:503,json:{detail:'隔离确认测试'}})})
+  await probe.route('**/division/tasks',async route=>{analysisCalls++;await route.fulfill({status:503,json:{detail:'隔离确认测试'}})})
   await probe.goto(location.replace('step=storyboard','step=division'))
   await probe.getByRole('button',{name:'智能划分',exact:true}).click()
   const analysisConfirmation=probe.locator('.ant-modal-confirm').filter({hasText:'确认智能划分？'})

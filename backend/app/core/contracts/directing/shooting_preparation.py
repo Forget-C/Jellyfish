@@ -54,6 +54,15 @@ class ShootingCheckRequest(Contract):
     model_id: Identity | None = None
 
 
+class ShootingCheckInput(Contract):
+    """检查时实际看到的整章原文和解释。"""
+
+    script_text: Text
+    source_start: Literal[0] = 0
+    shooting_preparation: ShootingPreparation
+    source_explanations: list[dict] = Field(default_factory=list)
+
+
 class ShootingIssue(Contract):
     """生成前疑点，不引用尚不存在的镜头。"""
     id: Identity

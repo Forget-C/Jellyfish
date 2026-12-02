@@ -183,7 +183,9 @@ export function ChapterSourcePanel({ projectId, chapterId, onChanged, onEdit, re
     writing.current = true; setBusy(true); setError('')
     const startedEpoch = epoch.current, startedChapter = editor.chapter
     try {
-      const response = await StudioDirectingService.directingAnalyzeChapter({ projectId, chapterId, requestBody: {} })
+      const response = await StudioDirectingService.directingCreateDivisionTask({ projectId, chapterId, requestBody: {
+        request_id: crypto.randomUUID(), source_version: startedChapter.source_version,
+      } })
       if (!response.data) throw new Error(uiText("未收到分析任务，请从历史版本核对受理情况"))
       setRunning({ id: response.data.task_id, epoch: startedEpoch, chapter: startedChapter }); setHistoryRefresh(value => value + 1)
       setNotice(uiText("正在分析，可以继续编辑；分析期间有新修改时，结果会保留到历史版本。"))

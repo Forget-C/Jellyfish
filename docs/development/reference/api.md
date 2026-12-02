@@ -23,6 +23,8 @@
 
 `GET /api/v1/film/tasks/{task_id}/events` 返回任务的公开事件流。任务详情和状态提供 `supported_events`。事件的 `id` 是该任务内的游标，重连可传 `cursor` 查询参数或 `Last-Event-ID` 请求头。收到终态后可立即读取该任务的 `result`。
 
+工作台通过项目下的章节业务路径创建划场和整章拍摄检查任务。划场使用 `POST …/chapters/{chapter_id}/division/tasks`，提交请求身份与原文版本。整章拍摄检查使用 `POST …/chapters/{chapter_id}/shooting-checks/tasks`，提交原文版本及拍摄解释。两者返回通用任务回执，报告和历史入口继续按相同任务 ID 读取。
+
 ## 画布选模与运行
 
 以下路径以 `/api/v1/studio/generation-canvases` 为前缀。

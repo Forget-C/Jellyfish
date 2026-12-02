@@ -27,10 +27,12 @@ import type { ApiResponse_StoryboardDiff_ } from '../models/ApiResponse_Storyboa
 import type { ApiResponse_StoryboardRetryBasis_ } from '../models/ApiResponse_StoryboardRetryBasis_';
 import type { ApiResponse_StoryboardTaskRead_ } from '../models/ApiResponse_StoryboardTaskRead_';
 import type { ApiResponse_TaskAccepted_ } from '../models/ApiResponse_TaskAccepted_';
+import type { ApiResponse_TaskCreatedRead_ } from '../models/ApiResponse_TaskCreatedRead_';
 import type { ApiResponse_Union_DivisionSaved__NoneType__ } from '../models/ApiResponse_Union_DivisionSaved__NoneType__';
 import type { ApiResponse_Union_ShootingCheckRead__NoneType__ } from '../models/ApiResponse_Union_ShootingCheckRead__NoneType__';
 import type { DivisionDraft } from '../models/DivisionDraft';
 import type { DivisionSave } from '../models/DivisionSave';
+import type { DivisionTaskRequest } from '../models/DivisionTaskRequest';
 import type { ObjectExtractionRequest } from '../models/ObjectExtractionRequest';
 import type { SceneCanvasCreate } from '../models/SceneCanvasCreate';
 import type { SceneObjectCandidateApplication } from '../models/SceneObjectCandidateApplication';
@@ -123,6 +125,35 @@ export class StudioDirectingService {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/api/v1/studio/projects/{project_id}/directing/chapters/{chapter_id}/shooting-checks',
+            path: {
+                'project_id': projectId,
+                'chapter_id': chapterId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Create Shooting Check Task
+     * 创建整章拍摄检查任务，通过同一个任务 ID 读取报告。
+     * @returns ApiResponse_TaskCreatedRead_ Successful Response
+     * @throws ApiError
+     */
+    public static directingCreateShootingCheckTask({
+        projectId,
+        chapterId,
+        requestBody,
+    }: {
+        projectId: string,
+        chapterId: string,
+        requestBody: ShootingCheckRequest,
+    }): CancelablePromise<ApiResponse_TaskCreatedRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/projects/{project_id}/directing/chapters/{chapter_id}/shooting-checks/tasks',
             path: {
                 'project_id': projectId,
                 'chapter_id': chapterId,
@@ -1269,6 +1300,35 @@ export class StudioDirectingService {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/api/v1/studio/projects/{project_id}/directing/chapters/{chapter_id}/analyze',
+            path: {
+                'project_id': projectId,
+                'chapter_id': chapterId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Create Division Task
+     * 按确认的原文版本创建划场建议任务。
+     * @returns ApiResponse_TaskCreatedRead_ Successful Response
+     * @throws ApiError
+     */
+    public static directingCreateDivisionTask({
+        projectId,
+        chapterId,
+        requestBody,
+    }: {
+        projectId: string,
+        chapterId: string,
+        requestBody: DivisionTaskRequest,
+    }): CancelablePromise<ApiResponse_TaskCreatedRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/projects/{project_id}/directing/chapters/{chapter_id}/division/tasks',
             path: {
                 'project_id': projectId,
                 'chapter_id': chapterId,

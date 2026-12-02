@@ -11,11 +11,12 @@ from sqlalchemy.orm import aliased
 
 from app.services.chapters.explanations import explanation_basis
 from app.core.contracts.directing.common import Source
-from app.core.contracts.directing.workspace import ChapterSequences
+from app.core.contracts.directing.workspace import ChapterSequences, DivisionTaskInput, DivisionTaskRequest
 from app.core.contracts.directing.division import DivisionDraft, DivisionImpact, DivisionPreview, DivisionSave, DivisionSaved
 from app.models.directing import ActiveCut, CutTakeReference, DirectingRevision, DivisionCommit, DivisionVersion, RevisionDependency, Sequence, Take
 from app.models.studio import Chapter
 from app.models.task import Task
+from app.services.one_shot_agents import CHAPTER_DIVISION, find_one_shot_request, submit_one_shot_task
 from app.services.directing.store import RevisionConflict
 from app.services.directing.workspace import WorkspaceService
 from app.services.directing.division_versions import current_version, record_version
@@ -33,6 +34,29 @@ class DivisionService(WorkspaceService):
         await self.chapter(chapter_id)
         return await self.db.scalar(select(Chapter).where(Chapter.id == chapter_id)
             .with_for_update().execution_options(populate_existing=True))
+
+    async def submit_analysis(self, chapter_id: str, body: DivisionTaskRequest):
+        """Freeze the server-owned chapter text and current sequence versions."""
+        if self.db.get_bind().dialect.name == 'sqlite':
+            await self.db.execute(update(Chapter).where(Chapter.id == chapter_id, Chapter.project_id == self.project_id)
+                .values(updated_at=Chapter.updated_at).execution_options(synchronize_session=False))
+        chapter = await self._lock_chapter(chapter_id)
+        request = body.model_dump(mode='json')
+        lookup = dict(operation=CHAPTER_DIVISION, request_id=body.request_id, request_payload=request,
+                      target_type='directing_chapter', target_id=chapter_id)
+        replay = await find_one_shot_request(self.db, **lookup)
+        if replay is not None:
+            return replay
+        if sha256(chapter.raw_text.encode()).hexdigest() != body.source_version:
+            raise RevisionConflict('章节原文已变化，请重新读取后分析')
+        members = await self.db.execute(select(Sequence.id, Sequence.version).where(
+            Sequence.chapter_id == chapter_id, Sequence.is_current.is_(True)).order_by(Sequence.id).with_for_update())
+        inputs = DivisionTaskInput(instruction=body.instruction, chapter_id=chapter_id, script_text=chapter.raw_text,
+            source_version=body.source_version, division_baseline=dict(members.all()),
+            source_explanations=explanation_basis(chapter)['items'])
+        return await submit_one_shot_task(self.db, **lookup, inputs=inputs, project_id=self.project_id,
+            metadata={'chapter_id': chapter_id, 'source_version': body.source_version},
+            reject_active=True, model_id=body.model_id, title="分析章节场次")
 
     async def _source_chapter(self, chapter, draft):
         """旧原文仅从本章不可变版本取回，不能接受客户端任意正文。"""
@@ -69,7 +93,7 @@ class DivisionService(WorkspaceService):
                     self.project_id, 'directing_chapter', chapter.id, 'directing_divide', 'succeeded'):
                 raise ValueError('分析结果不属于本章节或尚未成功')
             snapshot = task.input_snapshot if isinstance(task.input_snapshot, dict) else {}
-            args = snapshot.get('run_args', {})
+            args = snapshot.get('agent_input', snapshot.get('run_args', {}))
             if not isinstance(args, dict):
                 raise ValueError('历史分析资料不完整，不能载入保存')
             if (args.get('source_version') != draft.source_version or args.get('division_baseline') != {row.id: row.version for row in rows}
