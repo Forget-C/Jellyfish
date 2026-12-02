@@ -12,7 +12,7 @@ def _read(row):
         return InteractionEvent[ChatToolCall](session_id=row.session_id, turn_id=row.turn_id, cursor=row.cursor,
                                                type=row.kind, payload=ChatToolCall.model_validate(payload),
                                                occurred_at=payload.get('occurred_at'))
-    return InteractionEvent(session_id=row.session_id, turn_id=row.turn_id, cursor=row.cursor,
+    return InteractionEvent(session_id=row.session_id, turn_id=row.turn_id or None, cursor=row.cursor,
                             type=row.kind, payload=payload)
 
 
@@ -20,7 +20,8 @@ async def append_session_event(db, session_id, turn_id, kind, payload):
     """Serialize writers in one session so a cursor cannot skip an uncommitted event."""
     await db.execute(update(ExperimentSession).where(ExperimentSession.id == session_id)
                      .values(updated_at=ExperimentSession.updated_at))
-    event = ExperimentSessionEvent(session_id=session_id, turn_id=turn_id, kind=kind, payload=payload)
+    # Conversation-wide events use an empty storage key in the non-null legacy column.
+    event = ExperimentSessionEvent(session_id=session_id, turn_id=turn_id or '', kind=kind, payload=payload)
     db.add(event)
     await db.flush()
     return _read(event)

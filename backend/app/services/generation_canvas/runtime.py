@@ -3,6 +3,7 @@
 锁顺序：既有 Task 行 → event head；受理只创建新 Task，不锁既有 Task。
 文档命令先锁 canvas，不能在 head 锁内等待 canvas 行锁。网络 I/O 不在此模块执行。
 """
+from collections.abc import Sequence
 from datetime import timedelta
 from uuid import uuid4
 from fastapi import HTTPException
@@ -223,8 +224,8 @@ class CanvasRuntime:
 
 
 
-async def active_canvas_task(db: AsyncSession, canvas_ids: list[str]) -> str | None:
-    """检查模型、检查派发和媒体处理任务；只读状态，避免反转 Task→画布锁序。"""
+async def active_canvas_task(db: AsyncSession, canvas_ids: list[str], *, include_checks: bool = True) -> str | None:
+    """检查活动生成和媒体任务；删除画布时还需等待独立检查结束。"""
     from sqlalchemy import and_, or_
     from app.models.task import Task
     from app.models.generation_canvas import CanvasCheckReport
@@ -232,23 +233,29 @@ async def active_canvas_task(db: AsyncSession, canvas_ids: list[str]) -> str | N
     if not canvas_ids:
         return None
     nodes = select(CanvasRunNode.id).where(CanvasRunNode.canvas_id.in_(canvas_ids))
-    reports = select(CanvasCheckReport.id).where(CanvasCheckReport.canvas_id.in_(canvas_ids))
     results = select(CanvasResultSet.id).where(CanvasResultSet.canvas_id.in_(canvas_ids))
-    return await db.scalar(select(Task.id).where(Task.status.not_in(TERMINAL_TASK_STATUSES), or_(
+    targets = [
         and_(Task.target_type == 'canvas_node', Task.target_id.in_(nodes)),
-        and_(Task.target_type == 'canvas_check_report', Task.target_id.in_(reports)),
         and_(Task.target_type == 'canvas_result_set', Task.target_id.in_(results)),
         and_(Task.target_type == 'canvas_processor', Task.input_snapshot['canvas_id'].as_string().in_(canvas_ids)),
-    )).limit(1))
+    ]
+    if include_checks:
+        reports = select(CanvasCheckReport.id).where(CanvasCheckReport.canvas_id.in_(canvas_ids))
+        targets.append(and_(Task.target_type == 'canvas_check_report', Task.target_id.in_(reports)))
+    # 只读状态，避免反转 Task→画布锁序。
+    return await db.scalar(select(Task.id).where(Task.status.not_in(TERMINAL_TASK_STATUSES), or_(*targets)).limit(1))
 
 
-async def ensure_project_idle(db: AsyncSession, project_id: str | None) -> None:
-    """Project deletion and run admission share document locks; neither locks Tasks."""
-    canvases = list(await db.scalars(select(GenerationCanvas).where(GenerationCanvas.project_id == project_id)
-                                    .order_by(GenerationCanvas.id).with_for_update()))
+async def ensure_project_idle(db: AsyncSession, project_id: str | None,
+                              *, checked_ids: Sequence[str] = ()) -> list[str]:
+    """Lock and check project canvases not already checked in this transaction."""
+    canvases = list(await db.scalars(select(GenerationCanvas).where(
+        GenerationCanvas.project_id == project_id, GenerationCanvas.id.not_in(checked_ids),
+    ).order_by(GenerationCanvas.id).with_for_update()))
     store = CanvasStore(db, project_id)
     for canvas in canvases:
         await store.require_idle(canvas)
+    return [canvas.id for canvas in canvases]
 
 
 async def delete_runtime(db: AsyncSession, canvas_id: str) -> None:

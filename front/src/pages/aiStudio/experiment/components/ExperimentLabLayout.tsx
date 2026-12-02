@@ -14,15 +14,17 @@ type ExperimentLabLayoutProps = {
   welcomeTitle?: ReactNode
   hasMessages?: boolean
   clearContent?: () => Promise<void>
+  resetConversation?: () => void
   sidebar: (close: () => void) => ReactNode
   sidebarTrigger: RefObject<HTMLButtonElement>
+  actionsTrigger: RefObject<HTMLButtonElement>
   history: ReactNode
   composer: ReactNode
   overlays?: ReactNode
 }
 
 /** 实验室类型与会话共用同一侧栏，输入区独立于会话和消息滚动。 */
-export function ExperimentLabLayout({ title, sessionTitle, draft, welcomeTitle, hasMessages, clearContent, sidebar, sidebarTrigger, history, composer, overlays }: ExperimentLabLayoutProps) {
+export function ExperimentLabLayout({ title, sessionTitle, draft, welcomeTitle, hasMessages, clearContent, resetConversation, sidebar, sidebarTrigger, actionsTrigger, history, composer, overlays }: ExperimentLabLayoutProps) {
   const uiText = useUiText()
   const { key } = useLocation()
   const [conversationStarted, setConversationStarted] = useState(!draft)
@@ -60,7 +62,12 @@ export function ExperimentLabLayout({ title, sessionTitle, draft, welcomeTitle, 
           <PageToolbar className="experiment-toolbar" title={<>{title}<span className="experiment-session-title" title={sessionTitle}> · {sessionTitle ?? uiText("新会话")}</span></>}>
             {!wide && <Button className="experiment-navigation-trigger" ref={sidebarTrigger} type="text" icon={<MenuOutlined />}
               title={uiText("会话导航")} aria-label={uiText("会话导航")} aria-expanded={sessionsOpen} onClick={() => setSessionsOpen(true)}><span className="experiment-navigation-label">{uiText("会话导航")}</span></Button>}
-            <Dropdown trigger={['click']} menu={{ items: [{
+            <Dropdown trigger={['click']} menu={{ items: [resetConversation ? {
+              key: 'reset',
+              label: uiText('重置对话'),
+              danger: true,
+              onClick: resetConversation,
+            } : {
               key: 'clear',
               label: uiText("清空会话内容"),
               danger: true,
@@ -69,7 +76,7 @@ export function ExperimentLabLayout({ title, sessionTitle, draft, welcomeTitle, 
                 if (clearContent) setClearTarget({ title: sessionTitle ?? uiText("当前会话"), run: clearContent })
               },
             }] }}>
-              <Button type="text" className="experiment-icon-action" icon={<MoreOutlined />} aria-label={uiText("更多会话操作")} />
+              <Button ref={actionsTrigger} type="text" className="experiment-icon-action" icon={<MoreOutlined />} aria-label={uiText("更多会话操作")} />
             </Dropdown>
           </PageToolbar>
           <div className={showWelcome ? "app-lab-content app-lab-welcome" : "app-lab-content"}>

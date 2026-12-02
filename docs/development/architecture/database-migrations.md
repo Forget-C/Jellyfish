@@ -14,6 +14,8 @@ MySQL 就绪后，Compose 先运行 `backend-migrate`，随后运行 `backend-se
 
 退役跨场衔接接口后，空库初始化省略 `directing_chapter_transitions`。此前已到达 `68e14fd0c209` 的库沿用原版本号，保留该表、记录及外键。同一 revision 下的这处结构差异是预期行为。若将来通过 Alembic autogenerate 比较已初始化的库，需从生成结果中排除这张历史表的删除操作，除非另行确认存量退役。
 
+`3bc0c3d84c51` 将画布工具结果绑定到所属轮次。`b92a71e4c6df` 和 `c4e87a193b5d` 分别增加画布与实验室的手动压缩状态。`1c83ea5279bd` 和 `e7c29af64d0b` 为两类会话新增初始值为 0 的对话代次。重置推进代次并继续使用同一个会话资源地址。[会话数据生命周期](../adr/0027-chat-context-and-session-lifecycle.md)
+
 ## 系统种子
 
 `app.scripts.seed_system_data` 在同一事务执行 `backend/sql/001-init-prompt-template.sql`。缺失时创建 `model_settings.id = 1`，已有默认模型及设置不被覆盖。首次初始化为演员、角色、道具、服装各创建一个可生成的默认模板。重复初始化只补缺失的系统模板，保留已有模板的版本、显式引用和类别默认选择。已有用户模板保留，若占用系统保留 ID，种子失败并回滚，请检查冲突来源。

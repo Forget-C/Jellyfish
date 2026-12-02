@@ -5,18 +5,20 @@ from __future__ import annotations
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import delete, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.dependencies import get_db
-from app.models.experiment_sessions import ExperimentMessage, ExperimentSession, ExperimentSessionEvent
+from app.models.experiment_sessions import ExperimentMessage, ExperimentSession
 from app.schemas.common import ApiResponse, created_response, empty_response, success_response
+from app.schemas.interaction import ConversationGenerationHeader
 from app.schemas.studio.experiment_sessions import (
     ExperimentSessionCreate,
     ExperimentSessionRead,
     ExperimentSessionUpdate,
     LabType,
 )
+from app.services.chat.laboratory import clear_legacy_history
 from app.services.studio.experiment_messages import has_active_experiment_tasks
 
 router = APIRouter()
@@ -91,20 +93,12 @@ async def delete_experiment_session(session_id: str, db: AsyncSession = Depends(
 
 
 @router.delete("/{session_id}/messages", response_model=ApiResponse[None])
-async def clear_experiment_messages(session_id: str, db: AsyncSession = Depends(get_db)) -> ApiResponse[None]:
+async def clear_experiment_messages(session_id: str, db: AsyncSession = Depends(get_db),
+                                    conversation_generation: ConversationGenerationHeader = 0) -> ApiResponse[None]:
     """清空不含生成任务的会话历史，避免运行任务失去展示归属。
 
-    P2 的保留策略落地前维持物理删除；后续归档策略不能影响运行中任务保护。
+    多模态聊天通过 X-Conversation-Generation 校验会话代次，试模入口沿用原行为。
     """
-    session = await db.get(ExperimentSession, session_id, with_for_update=True)
-    if session is None:
-        raise HTTPException(status_code=404, detail="Experiment session not found")
-    has_task = await has_active_experiment_tasks(db, session_id)
-    if session.active_turn or has_task:
-        raise HTTPException(status_code=409, detail="Session with generation tasks cannot be cleared")
-    await db.execute(delete(ExperimentSessionEvent).where(ExperimentSessionEvent.session_id == session_id))
-    rows = (await db.execute(select(ExperimentMessage).where(ExperimentMessage.session_id == session_id))).scalars().all()
-    for row in rows:
-        await db.delete(row)
+    await clear_legacy_history(db, session_id, conversation_generation=conversation_generation)
     await db.commit()
     return empty_response()

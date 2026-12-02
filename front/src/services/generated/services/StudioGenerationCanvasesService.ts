@@ -328,16 +328,21 @@ export class StudioGenerationCanvasesService {
         canvasId,
         requestBody,
         projectId = '',
+        xConversationGeneration,
     }: {
         canvasId: string,
         requestBody: CanvasAssistantModelSelection,
         projectId?: string,
+        xConversationGeneration?: number,
     }): CancelablePromise<ApiResponse_CanvasAssistantModelSelection_> {
         return __request(OpenAPI, {
             method: 'PATCH',
             url: '/api/v1/studio/generation-canvases/{canvas_id}/assistant/model',
             path: {
                 'canvas_id': canvasId,
+            },
+            headers: {
+                'X-Conversation-Generation': xConversationGeneration,
             },
             query: {
                 'project_id': projectId,
@@ -359,16 +364,21 @@ export class StudioGenerationCanvasesService {
         canvasId,
         requestBody,
         projectId = '',
+        xConversationGeneration,
     }: {
         canvasId: string,
         requestBody: CanvasAssistantApprovalSetting,
         projectId?: string,
+        xConversationGeneration?: number,
     }): CancelablePromise<ApiResponse_CanvasAssistantApprovalSetting_> {
         return __request(OpenAPI, {
             method: 'PATCH',
             url: '/api/v1/studio/generation-canvases/{canvas_id}/assistant/approval',
             path: {
                 'canvas_id': canvasId,
+            },
+            headers: {
+                'X-Conversation-Generation': xConversationGeneration,
             },
             query: {
                 'project_id': projectId,

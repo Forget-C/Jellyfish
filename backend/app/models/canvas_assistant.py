@@ -19,6 +19,7 @@ class CanvasAssistantSession(Base):
     )
     sequence: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     event_cursor: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default='0')
+    conversation_generation: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default='0')
     pending_token: Mapped[str | None] = mapped_column(String(32), nullable=True)
     pending_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     pending_request: Mapped[dict | None] = mapped_column(JSON, nullable=True)
@@ -26,6 +27,7 @@ class CanvasAssistantSession(Base):
         LargeBinary().with_variant(MEDIUMBLOB(), 'mysql'), nullable=True,
     )
     model_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    compaction: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     approval_mode: Mapped[str] = mapped_column(String(12), nullable=False, server_default='manual')
     approval_revision: Mapped[int] = mapped_column(Integer, nullable=False, server_default='0')
 
@@ -47,6 +49,7 @@ class CanvasAssistantTurn(Base):
     text: Mapped[str] = mapped_column(Text, nullable=False)
     reply: Mapped[str] = mapped_column(Text().with_variant(MEDIUMTEXT(), 'mysql'), nullable=False)
     context: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    tool_results: Mapped[dict[str, str | dict] | None] = mapped_column(JSON, nullable=True)
     canvas_references: Mapped[list[dict] | None] = mapped_column(JSON, nullable=True)
     proposal: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     proposal_receipt: Mapped[dict | None] = mapped_column(JSON, nullable=True)

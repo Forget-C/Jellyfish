@@ -12,7 +12,7 @@ from app.models.base import TimestampMixin
 
 
 class ExperimentSession(Base, TimestampMixin):
-    """承载单一实验室类型的用户可见历史，不参与模型上下文拼接。
+    """承载单一实验室类型的历史和聊天上下文状态。
 
     当前系统没有用户和权限领域，因此会话暂为全局数据。后续接入身份体系时，
     需通过独立迁移增加 ``owner_id``、索引和外键，不能复用 ``lab_type`` 代替归属。
@@ -24,6 +24,8 @@ class ExperimentSession(Base, TimestampMixin):
     lab_type: Mapped[str] = mapped_column(String(16), nullable=False, index=True, comment="实验室类型：text/image/video")
     title: Mapped[str] = mapped_column(String(255), nullable=False, default="新会话", comment="用户可见会话标题")
     chat_models: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    compaction: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    conversation_generation: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default='0')
     active_turn: Mapped[str | None] = mapped_column(String(64), nullable=True)
     chat_execution: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     chat_lease_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

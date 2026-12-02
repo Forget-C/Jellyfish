@@ -89,6 +89,17 @@ const provider = createHttpServer(async (request, response) => {
   }
   const { model, messages, tools, stream } = JSON.parse(Buffer.concat(chunks).toString())
   const feedbackText = messages.findLast(message => message.role === 'user')?.content
+  if (messages.some(message => message.role === 'system' && typeof message.content === 'string'
+    && message.content.startsWith('压缩较早的对话'))) {
+    assert.equal(tools, undefined)
+    assert.ok(feedbackText.includes('压缩前的约束'))
+    assert.ok(!feedbackText.includes('最近讨论三'))
+    response.writeHead(200, { 'Content-Type': 'application/json' })
+    response.end(JSON.stringify({ id: 'compacted-history', object: 'chat.completion', created: 1, model,
+      choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '已确认固定机位' } }],
+    }))
+    return
+  }
   if (messages.some(message => message.role === 'system' && message.content.includes('先判断用户最新输入对当前卡的意图'))) {
     assert.equal(tools, undefined)
     const results = {
@@ -942,7 +953,145 @@ try {
     await attachment.waitFor()
     assert.equal(await panel.getByRole('button', { name: '发送消息' }).isEnabled(), true)
   }
-  if (process.env.CANVAS_ASSISTANT_PARALLEL_TOOLS_ONLY) {
+  if (process.env.CANVAS_ASSISTANT_RESET_ONLY) {
+    for (const [canvas, width] of [[free, 1440], [scene, 390]]) {
+      const session = canvasChatApi + '/' + canvas.id
+      const submitted = await fetch(session + '/turns', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ request_id: 'before-reset', text: '重置前的原始讨论' }),
+      })
+      assert.equal(submitted.status, 202, await submitted.text())
+      const path = base + (canvas.project_id ? storyboardCanvasPath(canvas) : '/canvases/' + canvas.id)
+      await page.setViewportSize({ width, height: 960 })
+      await page.goto(path)
+      await open()
+      await panel.getByText('答复 重置前的原始讨论', { exact: true }).waitFor()
+      const other = await browser.newPage({ viewport: { width, height: 960 } })
+      try {
+        await other.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
+        await other.goto(path)
+        await other.getByRole('button', { name: '打开画布助手', exact: true }).click()
+        const otherPanel = other.getByRole('complementary', { name: '画布助手' })
+        await otherPanel.getByText('答复 重置前的原始讨论', { exact: true }).waitFor()
+        const composer = panel.getByRole('textbox', { name: '给画布助手发消息' })
+        const otherComposer = otherPanel.getByRole('textbox', { name: '给画布助手发消息' })
+        await composer.fill('本窗口尚未发送')
+        await otherComposer.fill('另一窗口尚未发送')
+        await otherPanel.locator('input[aria-label="上传对话参考素材"]').setInputFiles(clipPath)
+        const attachment = otherPanel.getByRole('button', { name: '移除 known-silent-clip', exact: true })
+        await attachment.waitFor()
+
+        const resetAction = panel.getByRole('button', { name: '重置对话', exact: true })
+        const confirmation = page.getByRole('dialog', { name: `永久清除对话「${canvas.document.name}」`, exact: true })
+        if (width === 1440) {
+          const resetRequest = '**/chat/sessions/canvas/' + canvas.id + '/reset'
+          const snapshotRequest = '**/chat/sessions/canvas/' + canvas.id + '/snapshot*'
+          await page.route(resetRequest, route => route.fulfill({ status: 409, json: { message: 'CHAT_CONVERSATION_CHANGED' } }))
+          await page.route(snapshotRequest, route => route.fulfill({ status: 503, json: { message: 'Temporarily unavailable' } }))
+          try {
+            await resetAction.press('Enter')
+            await confirmation.getByRole('button', { name: '永久清除对话', exact: true }).click()
+            await confirmation.getByRole('alert').getByText('暂时无法确认对话是否已重置，请重新读取对话。').waitFor()
+            await confirmation.press('Escape')
+            await confirmation.waitFor({ state: 'hidden' })
+          } finally {
+            await page.unroute(resetRequest)
+            await page.unroute(snapshotRequest)
+          }
+        }
+        const confirm = confirmation.getByRole('button', { name: '永久清除对话', exact: true })
+        for (const [theme, key, background, scheme] of [
+          ['经典深色', 'dark', 'rgb(27, 27, 27)', 'dark'],
+          ['雾蓝微渐变', 'mist', 'rgb(255, 255, 255)', 'light'],
+          ['雾蓝纯色', 'light', 'rgb(255, 255, 255)', 'light'],
+        ]) {
+          await page.setViewportSize({ width: 1440, height: 960 })
+          await page.getByRole('button', { name: '画布配色', exact: true }).click()
+          await page.getByRole('menuitemradio', { name: theme, exact: true }).click()
+          await page.setViewportSize({ width, height: 960 })
+          assert.equal(await panel.evaluate(element => getComputedStyle(element).backgroundColor), background)
+          await resetAction.press('Enter')
+          await page.waitForFunction(() => {
+            const dialog = document.querySelector('.wb-modal [role="dialog"]')
+            if (!dialog?.contains(document.activeElement)) return false
+            for (let element = dialog; element; element = element.parentElement) {
+              if (Number(getComputedStyle(element).opacity) < 0.99 || element.getAnimations().length) return false
+            }
+            return true
+          })
+          const dialogAppearance = await confirmation.evaluate(element => ({
+            scheme: getComputedStyle(element).colorScheme,
+            fits: element.getBoundingClientRect().width <= innerWidth,
+            focusInside: element.contains(document.activeElement),
+          }))
+          assert.deepEqual(dialogAppearance, { scheme, fits: true, focusInside: true })
+          await confirmation.getByRole('button', { name: '取消', exact: true }).focus()
+          await page.keyboard.press('Tab')
+          assert.equal(await confirm.evaluate(element => element === document.activeElement), true)
+          await page.screenshot({ path: join(output, `assistant-reset-confirmation-${key}-${width}.png`) })
+          await page.keyboard.press('Escape')
+          await confirmation.waitFor({ state: 'hidden' })
+          await page.waitForFunction(() => document.activeElement?.textContent?.trim() === '重置对话')
+          assert.equal(await composer.inputValue(), '本窗口尚未发送')
+        }
+        await resetAction.click()
+
+        if (width === 390) await other.context().setOffline(true)
+        await confirm.click()
+        await confirmation.waitFor({ state: 'hidden' })
+        await panel.getByText('答复 重置前的原始讨论', { exact: true }).waitFor({ state: 'hidden' })
+        if (width === 390) await other.context().setOffline(false)
+        await otherPanel.getByText('答复 重置前的原始讨论', { exact: true }).waitFor({ state: 'hidden', timeout: 15000 })
+        await attachment.waitFor({ state: 'hidden' })
+        assert.equal(await composer.inputValue(), '')
+        assert.equal(await otherComposer.inputValue(), '')
+
+        await composer.fill('重置后第一条')
+        const accepted = page.waitForResponse(reply => reply.url().endsWith('/turns') && reply.request().method() === 'POST')
+        await panel.getByRole('button', { name: '发送消息', exact: true }).click()
+        const receipt = await accepted
+        assert.equal(receipt.status(), 202, await receipt.text())
+        assert.equal(await receipt.request().headerValue('X-Conversation-Generation'), '1')
+        await panel.getByText('答复 重置后第一条', { exact: true }).waitFor()
+        assert.equal(await panel.evaluate(node => node.scrollWidth <= node.clientWidth), true)
+        await page.screenshot({ path: join(output, 'assistant-reset-' + width + '.png') })
+      } finally {
+        await other.close()
+      }
+    }
+  } else if (process.env.CANVAS_ASSISTANT_COMPACTION_ONLY) {
+    for (const [canvas, width] of [[free, 1440], [scene, 390]]) {
+      const session = canvasChatApi + '/' + canvas.id
+      const texts = ['压缩前的约束', '最近讨论一', '最近讨论二', '最近讨论三']
+      for (const [index, text] of texts.entries()) {
+        const submitted = await fetch(session + '/turns', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ request_id: 'compact-turn-' + index, text }),
+        })
+        assert.equal(submitted.status, 202, await submitted.text())
+        let finished
+        for (let attempt = 0; attempt < 100 && !finished; attempt++) {
+          finished = (await readCanvasChat(canvas.id)).turns.find(turn => turn.text === text)
+          if (!finished) await delay(50)
+        }
+        assert.equal(finished?.reply, '答复 ' + text)
+      }
+      await page.setViewportSize({ width, height: 960 })
+      await page.goto(base + (canvas.project_id ? storyboardCanvasPath(canvas) : '/canvases/' + canvas.id))
+      await open()
+      const composer = panel.getByRole('textbox', { name: '给画布助手发消息' })
+      await composer.fill('尚未发送的下一轮')
+      const compact = panel.getByRole('button', { name: '压缩对话', exact: true })
+      await compact.press('Enter')
+      await panel.getByRole('status').getByText('对话已压缩', { exact: true }).waitFor()
+      assert.equal(await compact.evaluate(element => element === document.activeElement), true)
+      assert.equal(await composer.inputValue(), '尚未发送的下一轮')
+      await panel.getByText('答复 压缩前的约束', { exact: true }).waitFor()
+      await panel.getByText('答复 最近讨论三', { exact: true }).waitFor()
+      assert.equal(await panel.evaluate(node => node.scrollWidth <= node.clientWidth), true)
+      await page.screenshot({ path: join(output, 'assistant-compaction-' + width + '.png') })
+    }
+  } else if (process.env.CANVAS_ASSISTANT_PARALLEL_TOOLS_ONLY) {
     const canvas = free
     const session = '/api/v1/studio/chat/sessions/canvas/' + canvas.id
     const model = await fetch(canvasApi + '/' + canvas.id + '/assistant/model', {

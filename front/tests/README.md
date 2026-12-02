@@ -261,6 +261,8 @@ UX 回归另覆盖画布局部键盘焦点提示与方向键平移、输入后�
 
 使用 `pnpm --dir front run test:browser canvas-assistant-journey`。用例通过真实浏览器、HTTP API 和独立 Worker 跑自由画布与分镜画布，供应商响应和媒体存储使用本机隔离替身，视频观察使用 FFmpeg 生成的两秒无声样片。结果覆盖草稿选区、审批前无提交、分镜共享运镜保护、单次生成和按实际观察区间审看。需要已安装 FFmpeg 与 FFprobe。
 
+`pnpm --dir front run test:browser canvas-assistant-compaction` 验证压缩后的可见历史和草稿。`pnpm --dir front run test:browser canvas-assistant-reset` 验证永久清除确认、失败反馈、双窗口同步、断线重连、三种工作台配色与键盘焦点。这两个用例均由 CI 默认运行，与画布助手主流程共用 4462／8462 端口，需顺序执行。
+
 画布助手预算与交付的专项可在同一命令前设置单个环境变量。
 
 - `CANVAS_ASSISTANT_DESIGN_ONLY=1` 验证预演失败时交付设计。

@@ -17,6 +17,9 @@ from app.models.experiment_sessions import ExperimentMessage, ExperimentSession
 from app.models.task import Task
 
 
+LAB_TOOL_RESULTS_KEY = '_chat_tool_results'
+
+
 def epoch_ms(value: datetime | None) -> int | None:
     """Normalize persisted UTC datetimes for comparisons across task and message records."""
     if value is None:
@@ -85,6 +88,8 @@ async def read_experiment_messages(
     result = []
     for message in messages:
         view = ExperimentMessageRead.model_validate(message)
+        if LAB_TOOL_RESULTS_KEY in (view.payload or {}):
+            view.payload = {key: value for key, value in view.payload.items() if key != LAB_TOOL_RESULTS_KEY}
         if view.payload and (partial := view.payload.get('_stream_partial')):
             view.payload = {key: value for key, value in view.payload.items() if key != '_stream_partial'}
             view.payload['partial_text'] = ''.join(chunk for _, chunk in partial)
@@ -117,6 +122,15 @@ async def read_experiment_page(db: AsyncSession, session_id: str, page: int, pag
         ExperimentMessage.session_id == session_id,
     ).order_by(ExperimentMessage.sequence.desc()).offset((page - 1) * page_size).limit(page_size))).all()
     return await read_experiment_messages(db, list(reversed(rows)), include_media_receipts=include_media_receipts)
+
+
+async def lock_experiment_session(db: AsyncSession, session_id: str) -> ExperimentSession | None:
+    """Serialize admission and late tool writes with conversation reset."""
+    if db.get_bind().dialect.name == 'sqlite':
+        # SQLite ignores FOR UPDATE. Take a write lock before reading the current identity.
+        await db.execute(update(ExperimentSession).where(ExperimentSession.id == session_id)
+                         .values(updated_at=ExperimentSession.updated_at))
+    return await db.get(ExperimentSession, session_id, with_for_update=True, populate_existing=True)
 
 
 async def has_active_experiment_tasks(db: AsyncSession, session_id: str) -> bool:

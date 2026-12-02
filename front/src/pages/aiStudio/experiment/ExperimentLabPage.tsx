@@ -17,7 +17,7 @@ function parseMode(mode: string | null): ExperimentLabType | undefined {
   return undefined
 }
 
-type LabSlots = { history: ReactNode; composer: ReactNode; clearContent?: () => Promise<void>; overlays?: ReactNode; hasMessages?: boolean; disabled?: boolean }
+type LabSlots = { history: ReactNode; composer: ReactNode; clearContent?: () => Promise<void>; resetConversation?: () => void; overlays?: ReactNode; hasMessages?: boolean; disabled?: boolean }
 
 /** 将会话选择写入唯一实验室路由，同时使草稿态保持显式模态。 */
 export default function ExperimentLabPage() {
@@ -29,6 +29,7 @@ export default function ExperimentLabPage() {
   const requestedMode = parseMode(searchParams.get('mode'))
   const initialLabType = useRef(initialSessionId ? undefined : requestedMode).current
   const sidebarTrigger = useRef<HTMLButtonElement>(null)
+  const actionsTrigger = useRef<HTMLButtonElement>(null)
   const [contextRevision, setContextRevision] = useState(0)
   const { register, request, allowNavigation, dialog, dirty, textRunActive, isTextRunActive, pendingNavigation } = useExperimentLeaveGuard()
   const {
@@ -116,7 +117,9 @@ export default function ExperimentLabPage() {
       sessionTitle={selectedSession?.title}
       draft={!selectedSessionId}
       clearContent={slots.clearContent}
+      resetConversation={slots.resetConversation}
       sidebarTrigger={sidebarTrigger}
+      actionsTrigger={actionsTrigger}
       sidebar={(close) => <ExperimentSessionSidebar
         value={selectedSessionId}
         sessions={sessions}
@@ -153,7 +156,9 @@ export default function ExperimentLabPage() {
 
   return <ExperimentLeaveStatusContext.Provider value={register}>
     {selectedLabType === 'chat'
-      ? <LabChatMode key={contextRevision} sessionId={selectedSessionId} ensureSession={ensureSession} render={renderLayout(uiText("实验室 · 多模态聊天"))} />
+      ? <LabChatMode key={contextRevision} sessionId={selectedSessionId} sessionTitle={selectedSession?.title}
+          onResetClosed={() => actionsTrigger.current?.focus({ preventScroll: true })}
+          ensureSession={ensureSession} render={renderLayout(uiText("实验室 · 多模态聊天"))} />
       : selectedLabType === 'image'
       ? <ImageExperimentMode key={contextRevision} sessionId={selectedSessionId} ensureSession={ensureSession} clearSessionMessages={clearSessionMessages} render={renderLayout(uiText("实验室 · 图片"))} />
       : selectedLabType === 'video'

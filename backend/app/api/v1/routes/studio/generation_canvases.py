@@ -10,6 +10,7 @@ from app.schemas.canvas_assistant import CanvasAssistantApprovalSetting, CanvasA
 from app.schemas.canvas_assistant_draft import CanvasDraftSave, CanvasDraftSaved
 from app.schemas.common import PaginatedData, paginated_response, ApiResponse, created_response, empty_response, success_response
 from app.schemas.generation_canvas import CanvasRename, CanvasSummary, CanvasCreate, CanvasRead, CanvasSave, CanvasSaved, CanvasError, CanvasModelCapability, CanvasCompiledInput
+from app.schemas.interaction import ConversationGenerationHeader
 from app.services.generation_canvas.lifecycle import canvas_lifecycle, free_canvas_lifecycle
 from app.services.generation_canvas.edits import canvas_edits, free_canvas_edits
 from app.services.generation_canvas.generation_inputs import canvas_generation_inputs
@@ -79,17 +80,21 @@ async def get_canvas(canvas_id: str, project_id: str = '', db: AsyncSession = De
 @router.patch('/{canvas_id}/assistant/model', response_model=ApiResponse[CanvasAssistantModelSelection],
               operation_id='canvas_assistant_set_model')
 async def set_assistant_model(canvas_id: str, body: CanvasAssistantModelSelection, project_id: str = '',
-                              db: AsyncSession = Depends(get_db, scope='function')):
+                              db: AsyncSession = Depends(get_db, scope='function'),
+                              conversation_generation: ConversationGenerationHeader = 0):
     """Set the assistant model for this canvas independently of card generation."""
-    return success_response(await CanvasAssistant(db, project_id).set_model(canvas_id, body))
+    return success_response(await CanvasAssistant(db, project_id).set_model(
+        canvas_id, body, conversation_generation=conversation_generation))
 
 
 @router.patch('/{canvas_id}/assistant/approval', response_model=ApiResponse[CanvasAssistantApprovalSetting],
               operation_id='canvas_assistant_set_approval')
 async def set_assistant_approval(canvas_id: str, body: CanvasAssistantApprovalSetting, project_id: str = '',
-                                 db: AsyncSession = Depends(get_db, scope='function')):
+                                 db: AsyncSession = Depends(get_db, scope='function'),
+                                 conversation_generation: ConversationGenerationHeader = 0):
     """Set the assistant approval mode for this canvas."""
-    return success_response(await CanvasAssistant(db, project_id).set_approval(canvas_id, body))
+    return success_response(await CanvasAssistant(db, project_id).set_approval(
+        canvas_id, body, conversation_generation=conversation_generation))
 
 
 @router.put('/{canvas_id}', response_model=ApiResponse[CanvasSaved], operation_id='canvas_save',

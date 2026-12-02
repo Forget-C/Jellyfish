@@ -17,8 +17,10 @@ from app.models.experiment_sessions import ExperimentMessage, ExperimentSession,
 from app.schemas.interaction import ChatToolCall
 from app.services.generation.gate import GenerationEntityGate
 from app.services.generation.submission import GenerationSubmitter
-from app.services.studio.experiment_messages import ExperimentMessageDraft, append_experiment_messages, read_experiment_messages
-from app.services.studio.media_receipts import media_task_receipts, publish_media_fact
+from app.services.studio.experiment_messages import (
+    ExperimentMessageDraft, append_experiment_messages, lock_experiment_session, read_experiment_messages,
+)
+from app.services.studio.media_receipts import media_task_receipts, publish_media_fact, recorded_media_task_receipt
 from app.services.studio.session_events import append_session_event
 from app.services.task_queries import TaskQueries
 
@@ -32,17 +34,18 @@ class ChatTurnStopped(Exception):
 class LaboratoryMediaTools:
     """Keep tool call identity, accepted task and user-visible receipt in the same transaction."""
 
-    def __init__(self, sessions, session_id, turn_id, models, file_ids, owner):
+    def __init__(self, sessions, session_id, turn_id, models, file_ids, owner, conversation_generation):
         self.sessions = sessions
         self.session_id = session_id
         self.turn_id = turn_id
         self.owner = owner
+        self.conversation_generation = conversation_generation
         self.models = models
         self.file_ids = set(file_ids)
         self._recovered_tool_starts: dict[str, datetime] = {}
 
     async def require_active(self, db):
-        session = await db.get(ExperimentSession, self.session_id, with_for_update=True, populate_existing=True)
+        session = await lock_experiment_session(db, self.session_id)
         if not session or session.active_turn != self.turn_id or (session.chat_execution or {}).get('owner') != self.owner:
             raise ChatTurnStopped()
         return session
@@ -55,6 +58,9 @@ class LaboratoryMediaTools:
                 await self.require_active(db)
                 live = True
             except ChatTurnStopped:
+                session = await db.get(ExperimentSession, self.session_id)
+                if session is None or session.conversation_generation != self.conversation_generation:
+                    return
                 stopped = await db.scalar(select(ExperimentSessionEvent.cursor).where(
                     ExperimentSessionEvent.session_id == self.session_id,
                     ExperimentSessionEvent.turn_id == self.turn_id,
@@ -127,6 +133,10 @@ class LaboratoryMediaTools:
             else:
                 task_id = row.task_id
                 submit_only = row.payload.get('submit_only', submit_only)
+            if submit_only:
+                accepted = await recorded_media_task_receipt(db, self.session_id, self.turn_id, task_id, status='queued')
+                if accepted:
+                    return {**identity, **accepted[1].model_dump(mode='json')}
         while True:
             async with self.sessions.begin() as db:
                 await self.require_active(db)

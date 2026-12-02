@@ -131,7 +131,7 @@ async def test_assistant_reads_filtered_summaries_before_preview(canvas_client, 
             return await original_send(client, request, **kwargs)
         body = json.loads(request.content)
         tool_schema = next(tool['function']['parameters'] for tool in body['tools'] if tool['function']['name'] == 'read_canvas')
-        assert set(tool_schema['properties']) == {'offset', 'limit', 'card_type', 'card_ids', 'query', 'view'}
+        assert set(tool_schema['properties']) == {'offset', 'limit', 'card_type', 'card_ids', 'query', 'view', 'read_reference'}
         receipts = {item['tool_call_id']: item['content'] for item in body['messages'] if item['role'] == 'tool'}
         if 'second' in receipts:
             second = json.loads(receipts['second'])
@@ -215,7 +215,7 @@ async def test_assistant_reopens_isolated_canvas_history_and_replays_turn(canvas
         assert snapshot['turns'] == []
         assert snapshot['cursor'] == 0
         assert snapshot['session_id'] == url.split('?')[0].split('/')[-2]
-        assert snapshot['capabilities'] == ['snapshot', 'send', 'events', 'stop', 'approval', 'question']
+        assert snapshot['capabilities'] == ['snapshot', 'send', 'events', 'stop', 'approval', 'question', 'compact', 'reset']
     assert prompts == []
 
     async def send(url, request_id, text):

@@ -1,5 +1,6 @@
 """Browser-local layout proposals and their editor receipts."""
 
+import json
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
@@ -45,6 +46,12 @@ class CanvasAssistantLayout(BaseModel):
     group_membership: dict[str, str | None]
     placement: CanvasAssistantPlacement | None = None
     group: CanvasAssistantGrouping | None = None
+
+    def preview_json(self) -> str:
+        """Reproduce the original receipt after storage reorders keys or approval changes state."""
+        payload = self.model_dump(mode='json')
+        payload['state'] = 'proposed'
+        return json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
 
 
 class CanvasAssistantLayoutDecision(BaseModel):

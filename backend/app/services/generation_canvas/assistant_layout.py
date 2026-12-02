@@ -15,6 +15,7 @@ from app.schemas.canvas_assistant import CanvasAssistantExchange
 from app.services.approval import ApprovalAccess, ApprovalError, ApprovalScope, ApprovalService, ApprovalSubmission
 from app.services.generation_canvas.approval_upgrade import expired_approval, require_unexpired_approval
 from app.services.generation_canvas.assistant_events import publish_events
+from app.services.generation_canvas.assistant_lifecycle import require_canvas_conversation
 from app.schemas.generation_canvas import CanvasDocument
 from app.services.generation_canvas.store import CanvasStore
 
@@ -71,23 +72,28 @@ class CanvasAssistantLayoutDraft:
                 placement=placement,
                 group=CanvasAssistantGrouping(id=uuid4().hex, name=group_name, card_ids=card_ids) if group_name else None,
             )
-            return self.proposal.model_dump_json()
+            return self.proposal.preview_json()
 
         preview_canvas_layout.handle_tool_error = True
         preview_canvas_layout.handle_validation_error = True
         return preview_canvas_layout
 
 
-async def decide_assistant_layout(db, project_id, canvas_id, source_id, action) -> CanvasAssistantLayout:
+async def decide_assistant_layout(db, project_id, canvas_id, source_id, action, *,
+                                  conversation_generation: int | None = None) -> CanvasAssistantLayout:
     """Persist approval separately from a browser's idempotent layout acknowledgement."""
     canvas = await CanvasStore(db, project_id).get(canvas_id, lock=True)
+    if conversation_generation is not None:
+        await require_canvas_conversation(db, canvas_id, conversation_generation)
     turn = await db.get(CanvasAssistantTurn, (canvas_id, source_id), with_for_update=True, populate_existing=True)
     if turn is None or turn.layout is None:
         raise HTTPException(404, 'Canvas assistant layout proposal not found')
     require_unexpired_approval(turn, 'layout')
     result = CanvasAssistantLayout.model_validate(turn.layout)
     request_id = (turn.approval_requests or {}).get('layout')
-    if not request_id or (turn.stopped and action != 'reject'):
+    # The editor may replay its existing claim and report the result after stop.
+    starts_execution = action == 'claim' and result.state != 'executing'
+    if not request_id or (turn.stopped and (action == 'approve' or starts_execution)):
         raise expired_approval()
     service = ApprovalService(db)
     access = _layout_access(canvas_id)

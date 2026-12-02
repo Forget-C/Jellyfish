@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.core.db import Base
 from app.dependencies import get_db
 from app.models.studio import Project
-from sqlalchemy import delete, select
+from sqlalchemy import delete, event, select
 
 @pytest.fixture
 def canvas_file_store():
@@ -28,6 +28,10 @@ async def canvas_client(request, monkeypatch, canvas_file_store, tmp_path):
     else:
         url = f'sqlite+aiosqlite:///{tmp_path / "canvas.db"}'
     engine = create_async_engine(url, isolation_level='READ COMMITTED' if mysql else None)
+    if getattr(request, 'param', None) == 'foreign-keys':
+        @event.listens_for(engine.sync_engine, 'connect')
+        def enable_foreign_keys(connection, _record):
+            connection.execute('PRAGMA foreign_keys=ON')
     if not mysql:
         async with engine.begin() as connection:
             await connection.run_sync(Base.metadata.create_all)

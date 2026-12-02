@@ -5,6 +5,7 @@ import httpx
 import pytest
 
 from app.models.llm import Model, ModelSettings, Provider
+from app.services.task_service import TaskService
 from tests.chat_events import wait_for_chat_event
 from tests.test_generation_canvas_api import canvas_client, canvas_file_store  # pylint: disable=unused-import
 
@@ -236,30 +237,42 @@ async def test_native_text_stream_publishes_real_model_chunks(canvas_client, mon
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
-@pytest.mark.parametrize('action', ['submit', 'wait', 'fail', 'stop', 'invalid'])
+@pytest.mark.parametrize('action', ['submit', 'oversized', 'fallback', 'wait', 'fail', 'stop', 'invalid'])
 async def test_chat_model_submits_requested_image_and_receives_task_receipt(canvas_client, monkeypatch, action):
     import asyncio
     from app.task_worker import TaskWorker
+    windows = {'oversized': 4096, 'fallback': 512}
     async with canvas_client.canvas_sessions.begin() as db:
         (await db.get(Provider, 'canvas-provider')).api_key = 'local'
         (await db.get(Model, 'canvas-text')).capability_profile = {
-            'tool_calling': {'declaration': 'supported'}, 'native_streaming': {'declaration': 'unsupported'}}
+            'tool_calling': {'declaration': 'supported'}, 'native_streaming': {'declaration': 'unsupported'},
+            **({'max_input_tokens': windows[action]} if action in windows else {})}
         db.add(ModelSettings(id=1, default_text_model_id='canvas-text', default_image_model_id='canvas-image'))
     original = httpx.AsyncClient.send
     calls = []
+    submit_only = action == 'submit' or action in windows
 
     async def respond(client, request, **kwargs):
         if request.url.host != 'example.test' or 'chat/completions' not in request.url.path:
             return await original(client, request, **kwargs)
         body = json.loads(request.content)
         calls.append(body)
-        assert [tool['function']['name'] for tool in body['tools']] == ['generate_image', 'generate_video']
+        assert [tool['function']['name'] for tool in body['tools']] == ['generate_image', 'generate_video', 'read_tool_result']
         if body['messages'][-1]['role'] == 'tool':
-            assert body['messages'][-1]['tool_call_id'] == 'rain-one'
             answer = {'role': 'assistant', 'content': '已提交'}
+        elif body['messages'][-1]['content'] in ('查看受理回执', '查看任务进度'):
+            view = 'original' if body['messages'][-1]['content'] == '查看受理回执' else 'current'
+            answer = {'role': 'assistant', 'tool_calls': [{'id': 'read-receipt', 'type': 'function', 'function': {
+                'name': 'read_tool_result', 'arguments': json.dumps({
+                    'turn_id': 'illustrate', 'tool_call_id': 'rain-one', 'view': view,
+                }),
+            }}]}
         else:
             answer = {'role': 'assistant', 'tool_calls': [{'id': 'rain-one', 'type': 'function',
-                'function': {'name': 'generate_image', 'arguments': json.dumps({'prompt': 'rain', 'reference_file_ids': ['missing'] if action == 'invalid' else [], 'submit_only': action == 'submit'})}}]}
+                'function': {'name': 'generate_image', 'arguments': json.dumps({
+                    'prompt': 'rain' * (2000 if action in windows else 1),
+                    'reference_file_ids': ['missing'] if action == 'invalid' else [], 'submit_only': submit_only,
+                })}}]}
         return httpx.Response(200, request=request, json={'choices': [{'index': 0,
             'finish_reason': 'tool_calls' if 'tool_calls' in answer else 'stop', 'message': answer}]})
 
@@ -292,7 +305,7 @@ async def test_chat_model_submits_requested_image_and_receives_task_receipt(canv
         started, = [event for event in tool_events if event['type'] == 'tool.started']
         assert 'message' not in started['payload']
         return
-    if action != 'submit':
+    if not submit_only:
         async with asyncio.timeout(8):
             while True:
                 snap = (await canvas_client.get(url + '/snapshot')).json()['data']['history']
@@ -340,18 +353,41 @@ async def test_chat_model_submits_requested_image_and_receives_task_receipt(canv
         assert receipt['status'] == 'failed'
     else:
         assert task['status'] == 'queued'
+    if action != 'stop':
+        assert calls[-1]['messages'][-1]['tool_call_id'] == 'rain-one'
+    if action in windows:
+        received = calls[-1]['messages'][-1]['content']
+        compact = json.loads(received)
+        assert len(received) < 1200
+        assert compact['task_id'] == receipt['task_id'] and compact['status'] == 'queued'
+        assert compact['result_reference'] == {'turn_id': 'illustrate', 'tool_call_id': 'rain-one'}
+        assert compact.get('summary_unavailable', False) is (action == 'fallback')
     assert (await canvas_client.post(url + '/turns', json=body)).status_code == 202
     assert len(calls) == (1 if action == 'stop' else 2)
     events = (await canvas_client.get(url + '/events', params={'follow': False})).text
     assert 'event: task.accepted' in events
     call, = snap['tool_calls']['illustrate']
     assert call['id'] == 'rain-one' and call['name'] == 'generate_image'
-    if action in ('submit', 'wait'):
+    if submit_only or action == 'wait':
         assert call['state'] == 'completed' and call['duration_ms'] >= 0
     if action == 'wait':
         assert call['duration_ms'] >= 100
     if action != 'stop':
         assert ('event: tool.failed' if action == 'fail' else 'event: tool.completed') in events
+    if action == 'oversized':
+        async with canvas_client.canvas_sessions.begin() as db:
+            assert await TaskService(db).claim(receipt['task_id'], worker_id='receipt-test')
+        for request_id, prompt, status in (('original', '查看受理回执', 'queued'), ('current', '查看任务进度', 'running')):
+            result = await canvas_client.post(url + '/turns', json={'text': prompt, 'request_id': request_id})
+            assert result.status_code == 202, result.text
+            event = await wait_for_chat_event(canvas_client, url, request_id, 'turn.completed', 'turn.failed')
+            assert event['type'] == 'turn.completed', event
+            fragment = json.loads(calls[-1]['messages'][-1]['content'])
+            assert fragment['status'] == 'available'
+            assert receipt['task_id'] in fragment['content']
+            assert f'"status": "{status}"' in fragment['content']
+        later = (await canvas_client.get(url + '/snapshot')).json()['data']['history']
+        assert len([message for message in later['messages'] if message['role'] == 'task']) == 1
 
 
 @pytest.mark.asyncio

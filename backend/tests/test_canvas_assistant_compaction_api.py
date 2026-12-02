@@ -1,0 +1,275 @@
+"""Manual compaction through the shared interaction session interface."""
+import asyncio
+from io import BytesIO
+import json
+
+import httpx
+from PIL import Image
+import pytest
+
+from app.models.canvas_assistant import CanvasAssistantTurn
+from app.models.llm import Model, ModelSettings, Provider
+from tests.canvas_urls import append_canvas_path, canvas_url, seed_scene_canvas
+from tests.chat_events import canvas_chat_url, observe_canvas_turn, read_canvas_chat_snapshot
+from tests.test_canvas_assistant_media_api import recorded_media_storage  # pylint: disable=unused-import
+from tests.test_generation_canvas_api import canvas_client, canvas_file_store  # pylint: disable=unused-import
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('scene_owned', [False, True])
+async def test_compaction_preserves_visible_history_and_the_three_latest_complete_turns(canvas_client, monkeypatch, scene_owned):
+    requests = []
+    compacting = False
+    real_send = httpx.AsyncClient.send
+
+    async def respond(client, request, **kwargs):
+        if request.url.host != 'example.test':
+            return await real_send(client, request, **kwargs)
+        body = json.loads(request.content)
+        requests.append(body)
+        reply = '旧镜头约束摘要' if compacting else f"答复 {body['messages'][-1]['content']}"
+        return httpx.Response(200, request=request, json={
+            'id': 'answer', 'object': 'chat.completion', 'created': 1, 'model': body['model'],
+            'choices': [{'index': 0, 'finish_reason': 'stop', 'message': {'role': 'assistant', 'content': reply}}],
+        })
+
+    monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
+    async with canvas_client.canvas_sessions.begin() as db:
+        provider = await db.get(Provider, 'canvas-provider')
+        provider.api_key = 'local-test-key'
+        db.add(ModelSettings(id=1, default_text_model_id='canvas-text'))
+    if scene_owned:
+        canvas = (await seed_scene_canvas(canvas_client, '/canvases/p', json={'name': '分镜画布'})).json()['data']
+        assistant_url = append_canvas_path(canvas_url(f"/canvases/p/{canvas['id']}"), '/assistant')
+    else:
+        canvas = (await canvas_client.post('/canvases', json={'name': '自由画布'})).json()['data']
+        assistant_url = f"/canvases/{canvas['id']}/assistant"
+
+    async def send(index, text):
+        return await observe_canvas_turn(canvas_client, assistant_url, json={'request_id': f'turn-{index}', 'text': text})
+
+    originals = ['旧镜头使用固定机位', '最近讨论一', '最近讨论二', '最近讨论三']
+    for index, text in enumerate(originals):
+        assert (await send(index, text)).detail['reply'] == f'答复 {text}'
+
+    compacting = True
+    result = await canvas_client.post(canvas_chat_url(assistant_url) + '/compact')
+    assert result.is_success, result.text
+    assert result.json()['data'] is True
+    compacting = False
+
+    summary_request = requests[-1]
+    assert summary_request['model'] == 'canvas-text'
+    assert not summary_request.get('tools')
+    material = json.dumps(summary_request['messages'], ensure_ascii=False)
+    assert '旧镜头使用固定机位' in material
+    assert not any(text in material for text in originals[1:])
+
+    snapshot = (await read_canvas_chat_snapshot(canvas_client, assistant_url)).json()['data']
+    assert 'compact' in snapshot['capabilities']
+    assert [turn['text'] for turn in snapshot['history']['turns']] == originals
+
+    assert (await send(4, '继续最近的讨论')).detail['reply'] == '答复 继续最近的讨论'
+    messages = requests[-1]['messages']
+    assert '旧镜头约束摘要' in json.dumps(messages, ensure_ascii=False)
+    assert '旧镜头使用固定机位' not in json.dumps(messages, ensure_ascii=False)
+    assert [(message['role'], message['content']) for message in messages[-7:]] == [
+        ('user', '最近讨论一'), ('assistant', '答复 最近讨论一'),
+        ('user', '最近讨论二'), ('assistant', '答复 最近讨论二'),
+        ('user', '最近讨论三'), ('assistant', '答复 最近讨论三'),
+        ('user', '继续最近的讨论'),
+    ]
+
+    compacting = True
+    assert (await canvas_client.post(canvas_chat_url(assistant_url) + '/compact')).json()['data'] is True
+    repeated = json.dumps(requests[-1]['messages'], ensure_ascii=False)
+    assert '旧镜头约束摘要' in repeated
+    assert '最近讨论一' in repeated
+    assert '旧镜头使用固定机位' not in repeated and '最近讨论二' not in repeated
+    calls = len(requests)
+    assert (await canvas_client.post(canvas_chat_url(assistant_url) + '/compact')).json()['data'] is False
+    assert len(requests) == calls
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('reference_storage', ['captured', 'without-groups', 'legacy'])
+async def test_canvas_summary_includes_attachment_and_frozen_cross_canvas_evidence(recorded_media_storage, monkeypatch, reference_storage):
+    client = recorded_media_storage
+    real_send = httpx.AsyncClient.send
+    model_requests = []
+
+    async def respond(client, request, **kwargs):
+        if request.url.host != 'example.test':
+            return await real_send(client, request, **kwargs)
+        body = json.loads(request.content)
+        model_requests.append(body)
+        return httpx.Response(200, request=request, json={
+            'id': 'answer', 'object': 'chat.completion', 'created': 1, 'model': body['model'],
+            'choices': [{'index': 0, 'finish_reason': 'stop', 'message': {'role': 'assistant', 'content': '创作建议'}}],
+        })
+
+    monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
+    async with client.canvas_sessions.begin() as db:
+        (await db.get(Provider, 'canvas-provider')).api_key = 'local-test-key'
+        (await db.get(Model, 'canvas-text')).capability_profile = {'image_inputs': {'declaration': 'supported'}}
+        db.add(ModelSettings(id=1, default_text_model_id='canvas-text'))
+    with BytesIO() as buffer:
+        Image.new('RGB', (12, 12), 'red').save(buffer, 'PNG')
+        upload = await client.post('/files/upload', files={'file': ('调色参考.png', buffer.getvalue(), 'image/png')})
+    assert upload.status_code == 201, upload.text
+    uploaded_file = upload.json()['data']
+    file_id = uploaded_file['id']
+    canvas = (await client.post('/canvases', json={'name': '当前画布'})).json()['data']
+    source = (await client.post('/canvases', json={'name': '依据画布'})).json()['data']
+    source_url = f"/canvases/{source['id']}"
+    document = {**source['document'], 'cards': [{'id': 'previous-shot', 'type': 'content.text', 'text': '不复制完整卡片正文'}],
+                'display_titles': {'card:previous-shot': '旧版镜头名'},
+                'groups': [{'id': 'source-group', 'name': '来源画布中的组名', 'card_ids': ['previous-shot']}]}
+    saved = await client.put(source_url, json={'request_id': 'set-source', 'expected_revision': source['revision'], 'document': document})
+    assert saved.is_success, saved.text
+    original_revision = saved.json()['data']['revision']
+    assistant = f"/canvases/{canvas['id']}/assistant"
+    pasted_group = {'id': 'source-group', 'name': '粘贴记录中的组名', 'card_ids': ['previous-shot']}
+    initial = await observe_canvas_turn(client, assistant, json={'request_id': 'first', 'text': '对照这两份参考',
+        'attachment_file_ids': [file_id], 'canvas_references': [{'canvas_id': source['id'], 'card_ids': ['previous-shot'],
+                                                              'groups': [pasted_group]}]})
+    assert initial.receipt.status_code == 202 and initial.detail['reply'] == '创作建议'
+    assert any(block['type'] == 'image_url' for block in model_requests[-1]['messages'][-1]['content'])
+    if reference_storage != 'captured':
+        async with client.canvas_sessions.begin() as db:
+            origin = await db.get(CanvasAssistantTurn, (canvas['id'], 'first'))
+            receipt = dict(origin.proposal_receipt)
+            references = receipt.pop('_reference_evidence')
+            if reference_storage == 'without-groups':
+                receipt['_reference_evidence'] = [{key: value for key, value in reference.items() if key != 'groups'}
+                                                  for reference in references]
+            origin.proposal_receipt = receipt
+    document['display_titles']['card:previous-shot'] = '后来改的标题'
+    document['groups'][0]['name'] = '后来改的组名'
+    assert (await client.put(source_url, json={'request_id': 'edit-source', 'expected_revision': original_revision,
+                                             'document': document})).is_success
+    for index in range(3):
+        sent = await observe_canvas_turn(client, assistant, json={'request_id': f'later-{index}', 'text': '后续讨论'})
+        assert sent.detail['reply'] == '创作建议'
+    assert (await client.post(canvas_chat_url(assistant) + '/compact')).json()['data'] is True
+    material = model_requests[-1]['messages'][-1]['content']
+    [turn] = json.loads(material)['turns']
+    assert turn['attachments'] == [{'file_id': file_id, 'name': uploaded_file['name'], 'file_type': 'image', 'observation': 'image'}]
+    group = {**pasted_group, 'name': '来源画布中的组名'} if reference_storage == 'captured' else pasted_group
+    reference = {'canvas_id': source['id'], 'groups': [group]}
+    if reference_storage == 'legacy':
+        reference['card_ids'] = ['previous-shot']
+    else:
+        reference.update(revision=original_revision, name='依据画布', cards=[{'card_id': 'previous-shot', 'name': '旧版镜头名'}])
+    assert turn['canvas_references'] == [reference]
+    assert 'image_url' not in material and 'base64' not in material
+    assert not any(text in material for text in ('后来改的标题', '后来改的组名', '不复制完整卡片正文'))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(('kind', 'status', 'code'), [
+    ('failure', 502, 'CHAT_COMPACTION_FAILED'),
+    ('timeout', 504, 'CHAT_COMPACTION_TIMEOUT'),
+    ('concurrent', 409, 'CHAT_COMPACTION_CHANGED'),
+])
+async def test_compaction_keeps_the_previous_context_on_failure_or_new_turn(canvas_client, monkeypatch, kind, status, code):
+    summary_started = asyncio.Event()
+    release_summary = asyncio.Event()
+    received = []
+    real_send = httpx.AsyncClient.send
+
+    async def respond(client, request, **kwargs):
+        if request.url.host != 'example.test':
+            return await real_send(client, request, **kwargs)
+        body = json.loads(request.content)
+        received.append(body['messages'])
+        if body['messages'][0]['content'].startswith('压缩较早的对话'):
+            if kind == 'failure':
+                return httpx.Response(503, request=request, json={'error': {'message': 'provider unavailable'}})
+            if kind == 'timeout':
+                raise httpx.ReadTimeout('provider timeout', request=request)
+            summary_started.set()
+            await release_summary.wait()
+            reply = '过期摘要'
+        else:
+            reply = '原始答复'
+        return httpx.Response(200, request=request, json={
+            'id': 'answer', 'object': 'chat.completion', 'created': 1, 'model': body['model'],
+            'choices': [{'index': 0, 'finish_reason': 'stop', 'message': {'role': 'assistant', 'content': reply}}],
+        })
+
+    monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
+    async with canvas_client.canvas_sessions.begin() as db:
+        provider = await db.get(Provider, 'canvas-provider')
+        provider.api_key = 'local-test-key'
+        db.add(ModelSettings(id=1, default_text_model_id='canvas-text'))
+    canvas = (await canvas_client.post('/canvases', json={'name': '压缩时保护对话'})).json()['data']
+    assistant_url = f"/canvases/{canvas['id']}/assistant"
+
+    async def send(index, text):
+        result = await observe_canvas_turn(canvas_client, assistant_url, json={'request_id': f'turn-{index}', 'text': text})
+        assert result.detail['reply'] == '原始答复'
+
+    for index, text in enumerate(['最早的对话原文', '对话一', '对话二', '对话三']):
+        await send(index, text)
+    compaction = asyncio.create_task(canvas_client.post(canvas_chat_url(assistant_url) + '/compact'))
+    try:
+        if kind == 'concurrent':
+            await asyncio.wait_for(summary_started.wait(), timeout=5)
+            await asyncio.wait_for(send(4, '其他窗口先发送'), timeout=5)
+    finally:
+        release_summary.set()
+    result = await asyncio.wait_for(compaction, timeout=5)
+    assert result.status_code == status, result.text
+    body = result.json()
+    assert body.get('message') == code or body.get('detail') == code
+
+    await send(5, '失败后继续使用原历史')
+    next_material = json.dumps(received[-1], ensure_ascii=False)
+    assert '最早的对话原文' in next_material
+    assert '过期摘要' not in next_material
+    if kind == 'concurrent':
+        assert '其他窗口先发送' in next_material
+
+
+@pytest.mark.asyncio
+async def test_compaction_carries_the_summary_across_a_history_that_exceeds_the_model_window(canvas_client, monkeypatch):
+    batches = []
+    real_send = httpx.AsyncClient.send
+
+    async def respond(client, request, **kwargs):
+        if request.url.host != 'example.test':
+            return await real_send(client, request, **kwargs)
+        body = json.loads(request.content)
+        reply = '场次答复'
+        if body['messages'][0]['content'].startswith('压缩较早的对话'):
+            if sum(len(message['content']) for message in body['messages']) > 8192:
+                return httpx.Response(400, request=request, json={'error': {'message': 'model input too large'}})
+            batches.append(body['messages'][-1]['content'])
+            reply = f'摘要阶段 {len(batches)}'
+        return httpx.Response(200, request=request, json={
+            'id': 'answer', 'object': 'chat.completion', 'created': 1, 'model': body['model'],
+            'choices': [{'index': 0, 'finish_reason': 'stop', 'message': {'role': 'assistant', 'content': reply}}],
+        })
+
+    monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
+    async with canvas_client.canvas_sessions.begin() as db:
+        provider = await db.get(Provider, 'canvas-provider')
+        provider.api_key = 'local-test-key'
+        model = await db.get(Model, 'canvas-text')
+        model.capability_profile = {'max_input_tokens': 4096}
+        db.add(ModelSettings(id=1, default_text_model_id='canvas-text'))
+    canvas = (await canvas_client.post('/canvases', json={'name': '长对话压缩'})).json()['data']
+    assistant_url = f"/canvases/{canvas['id']}/assistant"
+    labels = [f'约束 {index:02d}。' for index in range(12)]
+    for index, label in enumerate(labels):
+        result = await observe_canvas_turn(canvas_client, assistant_url,
+            json={'request_id': f'turn-{index}', 'text': label + '延续场次的光线。' * 130})
+        assert result.detail['reply'] == '场次答复'
+
+    compact = await canvas_client.post(canvas_chat_url(assistant_url) + '/compact')
+    assert compact.is_success, compact.text
+    assert compact.json()['data'] is True
+    assert len(batches) > 1
+    assert [label for batch in batches for label in labels if label in batch] == labels[:-3]
+    assert all(f'摘要阶段 {index}' in batch for index, batch in enumerate(batches[1:], start=1))

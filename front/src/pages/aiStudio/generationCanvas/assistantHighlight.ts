@@ -9,8 +9,12 @@ export function readAssistantHighlight(scope: string): AssistantHighlight | unde
   } catch { /* A failed storage read leaves the canvas unmarked. */ }
 }
 
-export function storeAssistantHighlight(scope: string, highlight: AssistantHighlight) {
-  try { window.localStorage.setItem('jellyfish:assistant-highlight:' + scope, JSON.stringify(highlight)) }
+export function storeAssistantHighlight(scope: string, highlight?: AssistantHighlight) {
+  try {
+    const key = 'jellyfish:assistant-highlight:' + scope
+    if (highlight) window.localStorage.setItem(key, JSON.stringify(highlight))
+    else window.localStorage.removeItem(key)
+  }
   catch { /* This session keeps the selected range in memory. */ }
 }
 

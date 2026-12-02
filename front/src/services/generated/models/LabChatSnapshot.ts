@@ -10,6 +10,7 @@ export type LabChatSnapshot = {
     session_id: string;
     cursor: number;
     capabilities: Array<string>;
+    conversation_generation?: (number | null);
     active_turn: (string | null);
     models: LabModels;
     messages: Array<ExperimentMessageRead>;

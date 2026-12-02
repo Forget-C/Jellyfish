@@ -9,7 +9,8 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 
 from app.models.generation_canvas import GenerationCanvas
 from app.schemas.canvas_assistant import CanvasAssistantDraftContext, CanvasAssistantReadContext
-from app.schemas.canvas_assistant_layout import CardId
+from app.schemas.canvas_assistant_layout import CanvasAssistantLayout, CardId
+from app.schemas.canvas_assistant_subtasks import CanvasAssistantSubtask
 from app.schemas.generation_canvas import CanvasDocument
 from app.services.generation_canvas.allowed_cards import validate_canvas_cards
 from app.services.generation_canvas.catalog import CARD_TITLES
@@ -132,6 +133,14 @@ class CanvasReadOptions(BaseModel):
         return self.model_dump(mode='json', include=_READ_FILTER_FIELDS, exclude_none=True)
 
 
+class CanvasReadReference(BaseModel):
+    """The original page receipt or the latest matching read of a historical card."""
+
+    turn_id: str | None = None
+    tool_call_id: str | None = None
+    card_id: str | None = None
+
+
 def prioritize_context_cards(context: CanvasAssistantReadContext, request: str) -> list[dict]:
     """Read explicitly named targets and their adopted sources before the rest of the canvas."""
     request = request.casefold()
@@ -190,6 +199,84 @@ def context_page(context: CanvasAssistantReadContext, cards: list[dict], *, offs
     return payload
 
 
+def summarize_canvas_page(page: dict, reference: dict, *, preview: bool = True) -> dict:
+    """Keep the page's exact coverage and provide short, non-authoritative card previews."""
+    cards = []
+    for card in page['cards']:
+        item = {key: card[key] for key in ('id', 'type')}
+        if preview:
+            for key in ('title', 'name', 'text'):
+                if isinstance(value := card.get(key), str) and value:
+                    item[f'{key}_preview'] = value[:120]
+        cards.append(item)
+    fields = {'revision', 'scope', 'target_card_ids', 'available_card_count', 'next_offset', 'view'} | _READ_FILTER_FIELDS
+    summary = {key: value for key, value in page.items() if key in fields}
+    return {**summary, 'cards': cards, 'summarized': True, 'read_reference': reference,
+            **({'details_unavailable': True} if not preview else {})}
+
+
+def captured_canvas_read(history, reference: CanvasReadReference, *, current_turn: str | None):
+    """Resolve only previously returned evidence from this conversation."""
+    for turn_id, (context, results, subtasks, layout) in reversed(history.items()):
+        if reference.turn_id and turn_id != reference.turn_id:
+            continue
+        if turn_id == current_turn and not (reference.turn_id or reference.tool_call_id):
+            continue
+        for call_id, content in reversed(results.items()):
+            if reference.tool_call_id and call_id != reference.tool_call_id:
+                continue
+            identity = {'turn_id': turn_id, 'tool_call_id': call_id, 'card_id': reference.card_id}
+            if isinstance(content, dict):
+                if not (reference.turn_id and reference.tool_call_id) or reference.card_id:
+                    continue
+                if content.get('layout_preview'):
+                    if layout:
+                        return identity, CanvasAssistantLayout.model_validate(layout).preview_json()
+                    continue
+                if 'subtask_ids' not in content:
+                    return identity, content.get('original', content['content'])
+                ids = content['subtask_ids']
+                if all(task_id in subtasks for task_id in ids):
+                    tasks = [CanvasAssistantSubtask.model_validate(subtasks[task_id]).model_dump(mode='json') for task_id in ids]
+                    return identity, json.dumps(tasks, ensure_ascii=False)
+                continue
+            page = _canvas_read_payload(content) if context is not None else None
+            if page and (not reference.card_id or any(card['id'] == reference.card_id for card in page['cards'])):
+                frozen = _frozen_canvas_page(context, page)
+                if reference.card_id:
+                    frozen = next(card for card in frozen['cards'] if card['id'] == reference.card_id)
+                return identity, frozen
+    return None
+
+
+def _frozen_canvas_page(context, page):
+    if not page.get('summarized'):
+        return page
+    frozen = CanvasAssistantReadContext.model_validate(context)
+    cards = {card['id']: card for card in frozen.cards}
+    returned = [cards[card['id']] for card in page['cards']]
+    options = None
+    if 'view' in page:
+        options = CanvasReadOptions(**{key: page[key] for key in _READ_FILTER_FIELDS | {'view'} if key in page})
+    original = context_page(frozen, returned, offset=0, limit=len(returned), options=options)
+    return {**original, 'available_card_count': page['available_card_count'], 'next_offset': page['next_offset']}
+
+
+def _canvas_read_payload(content):
+    try:
+        payload = json.loads(content)
+    except (TypeError, ValueError):
+        return None
+    return payload if isinstance(payload, dict) and 'cards' in payload else None
+
+
+def canvas_read_page(message):
+    """Recognize a successful scoped page and leave historical fragments out of coverage."""
+    if message.type == 'tool' and message.name == 'read_canvas' and message.status == 'success':
+        return _canvas_read_payload(message.content)
+    return None
+
+
 def read_text_context_coverage(history):
     """Recover the actual text page from the checkpointed user message."""
     message = next(entry for entry in reversed(history) if entry.type == 'human')
@@ -206,8 +293,7 @@ def read_text_context_coverage(history):
 
 def read_canvas_pages(messages):
     """Recover successful read receipts, including those from older checkpoints."""
-    return [json.loads(message.content) for message in messages
-            if message.type == 'tool' and message.name == 'read_canvas' and message.status == 'success']
+    return [page for message in messages if (page := canvas_read_page(message)) is not None]
 
 
 def has_canvas_detail(pages):
@@ -229,10 +315,17 @@ def read_context_coverage(pages, cards, display_titles):
     return observed, len(candidates)
 
 
+def compact_reference_groups(groups: list[dict]) -> list[dict]:
+    """Retain only the pasted group identity, display name, and selected membership."""
+    return [{'id': group['id'], 'name': group['name'][:120], 'card_ids': group['card_ids'][:20]}
+            for group in groups[:20]]
+
+
 async def resolve_external_canvas_cards(store, canvas_id, references):
     """Freeze explicitly pasted card bodies through the ordinary canvas read boundary."""
     snapshots = []
     evidence = []
+    saved_references = []
     for reference in references:
         if reference.canvas_id == canvas_id:
             raise HTTPException(422, 'Select local cards through the current canvas draft')
@@ -249,8 +342,14 @@ async def resolve_external_canvas_cards(store, canvas_id, references):
         if groups:
             snapshot['groups'] = groups
         snapshots.append(snapshot)
-        evidence.extend(card_read_details(source.id, snapshot['cards'], document.get('display_titles') or {}))
+        observed = card_read_details(source.id, snapshot['cards'], document.get('display_titles') or {})
+        evidence.extend(observed)
+        source_evidence = {'canvas_id': source.id, 'revision': source.revision, 'name': snapshot['name'][:120],
+                           'cards': [{'card_id': card['card_id'], 'name': card['name'][:120]} for card in observed]}
+        if groups:
+            source_evidence['groups'] = compact_reference_groups(groups)
+        saved_references.append(source_evidence)
     payload = json.dumps(snapshots, ensure_ascii=False)
     if len(payload) > 24000:
         raise HTTPException(422, 'Referenced canvas cards exceed the assistant reading limit')
-    return (payload if snapshots else None), evidence
+    return (payload if snapshots else None), evidence, saved_references

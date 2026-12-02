@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 
 from app.models.canvas_assistant import CanvasAssistantEvent, CanvasAssistantSession, CanvasAssistantTurn
-from app.schemas.interaction import ChatToolCall, InteractionEvent
+from app.schemas.interaction import ChatToolCall, ConversationReset, InteractionEvent
 from app.schemas.canvas_assistant import (
     CanvasAssistantCardsRead, CanvasAssistantEventPayload, CanvasAssistantExchange, CanvasAssistantQueueItem, CanvasAssistantSkillLoad,
 )
@@ -99,6 +99,12 @@ def publish_queue_event(db, session, item: CanvasAssistantQueueItem, kind: str) 
     _publish(db, session, item.request_id, kind, item.model_dump(mode='json'))
 
 
+def publish_conversation_reset(db, session: CanvasAssistantSession) -> None:
+    """Notify observers at the next cursor after clearing the previous conversation."""
+    reset = ConversationReset(conversation_generation=session.conversation_generation)
+    _publish(db, session, '', 'conversation.reset', reset.model_dump(mode='json'))
+
+
 def publish_tool_event(db, session, turn_id, call):
     """Append only the public facts for one tool transition."""
     _publish(db, session, turn_id, f'tool.{call.state}', call.model_dump(mode='json', exclude_none=True))
@@ -148,7 +154,9 @@ def _publish(db, session, source_id, kind, payload):
 
 def event_read(event: CanvasAssistantEvent) -> InteractionEvent[CanvasAssistantEventPayload]:
     """Return the saved event without recomputing historical decisions."""
-    if event.kind.startswith('tool.'):
+    if event.kind == 'conversation.reset':
+        payload = ConversationReset.model_validate(event.payload)
+    elif event.kind.startswith('tool.'):
         payload = tool_call_read(event)
     elif event.kind.startswith('skill.'):
         payload = CanvasAssistantSkillLoad.model_validate(event.payload)
@@ -159,7 +167,7 @@ def event_read(event: CanvasAssistantEvent) -> InteractionEvent[CanvasAssistantE
     else:
         payload = CanvasAssistantExchange.model_validate(event.payload)
     return InteractionEvent[CanvasAssistantEventPayload](
-        session_id=event.canvas_id, turn_id=payload.turn_id if isinstance(payload, CanvasAssistantQueueItem) else event.source_id,
+        session_id=event.canvas_id, turn_id=payload.turn_id if isinstance(payload, CanvasAssistantQueueItem) else event.source_id or None,
         cursor=event.cursor, type=event.kind, payload=payload, **event.payload.get('_event', {}),
         occurred_at=event.created_at.replace(tzinfo=UTC) if event.created_at else None,
     )

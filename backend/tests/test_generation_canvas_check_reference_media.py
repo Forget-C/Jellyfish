@@ -13,6 +13,7 @@ from app.models.llm import Model, Provider
 from app.models.studio import FileItem
 from app.services.studio.file_usages import upsert_file_usage
 from app.task_worker import TaskWorker
+from tests.chat_events import canvas_chat_action_url
 from tests.test_generation_canvas_carried_images import reference_field
 from tests.test_generation_canvas_checks import connect_check, save_canvas
 from tests.test_generation_canvas_images import image_storage  # noqa: F401
@@ -88,6 +89,10 @@ async def test_p03_only_sends_relevant_adopted_image_and_records_observed_eviden
     assert accepted['results'] == []
     execution, = accepted['executions']
     assert execution['item_id'] == item['id'] and execution['status'] == 'queued'
+
+    reset = await runtime.client.post(canvas_chat_action_url(runtime.url, '/reset'))
+    assert reset.is_success, reset.text
+    assert reset.json()['data']['conversation_generation'] == 1
 
     def provider(request):
         assert request.url.host == 'vision.test' and request.url.path.endswith('/chat/completions')

@@ -21,6 +21,7 @@ from app.schemas.generation_canvas import (
     CanvasSave, CanvasSummary, CanvasSceneAssociation, CreativeBasisCard, ModelCard,
 )
 from app.services.common import get_or_404
+from app.services.generation_canvas.assistant_lifecycle import clear_removed_canvas_assistant_records, require_assistant_idle
 from app.services.generation_canvas.errors import diagnostic
 from app.services.generation_canvas.capabilities import model_capability
 
@@ -387,6 +388,7 @@ class CanvasStore:
         # Explicit child cleanup supports SQLite tests without relying on FK pragmas.
         from app.services.generation_canvas.runtime import delete_runtime
         await delete_runtime(self.db, canvas_id)
+        await clear_removed_canvas_assistant_records(self.db, self.project_id, [canvas_id])
         await self.db.execute(delete(CanvasCheckReport).where(CanvasCheckReport.canvas_id == canvas_id))
         await self.db.execute(delete(CanvasSaveReceipt).where(CanvasSaveReceipt.canvas_id == canvas_id))
         await self.db.execute(delete(FileUsage).where(
@@ -407,6 +409,7 @@ class CanvasStore:
         if await active_canvas_task(self.db, [canvas_id]):
             raise diagnostic('CANVAS_TASK_BUSY', '画布仍有活动任务，请等待任务结束后再删除',
                              {'canvas_id': canvas_id}, status=409, blocks=['delete'])
+        await require_assistant_idle(self.db, canvas_id)
         if canvas.sequence_id:
             from app.services.directing.storyboard_assembly import STORYBOARD_KIND
             from app.services.directing.existing_storyboard_check import STORYBOARD_CHECK_KIND

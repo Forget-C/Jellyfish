@@ -19,6 +19,7 @@ from app.services.generation_canvas.assistant_events import publish_events
 from app.services.generation_canvas.assistant_generation_approvals import (
     generation_status, reconcile_generation, stage_generation,
 )
+from app.services.generation_canvas.assistant_lifecycle import require_canvas_conversation
 from app.services.generation_canvas.assistant_targets import explicit_generation_quantity, shot_request_matches
 from app.services.generation_canvas.store import CanvasStore
 from app.services.task_service import SUBMISSION_UNKNOWN, utcnow
@@ -199,9 +200,11 @@ async def publish_generation_changes(sessions):
             await db.commit()
 
 
-async def reapprove_generation(db, project_id, canvas_id, source_id, command: CanvasAssistantGenerationApproval):
+async def reapprove_generation(db, project_id, canvas_id, source_id, command: CanvasAssistantGenerationApproval, *,
+                               conversation_generation: int):
     """Approve changed input after checking the exact preview against the current canvas."""
     await CanvasStore(db, project_id).get(canvas_id, lock=True)
+    await require_canvas_conversation(db, canvas_id, conversation_generation)
     require_unexpired_approval(await db.get(CanvasAssistantTurn, (canvas_id, source_id)), 'generation')
     entry = await db.get(CanvasAssistantGeneration, (canvas_id, source_id), with_for_update=True, populate_existing=True)
     if entry is None:
