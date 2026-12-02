@@ -2,6 +2,18 @@
 
 from enum import Enum
 
+from pydantic import BaseModel
+
+
+TASK_STATUS_EVENT = "task.status"
+TASK_TEXT_DELTA_EVENT = "text.delta"
+
+
+def validate_public_text_field(output: type[BaseModel], field: str | None) -> None:
+    """Reject declarations that do not name a top-level string output."""
+    if field is not None and (field not in output.model_fields or output.model_fields[field].annotation is not str):
+        raise ValueError(f"{output.__name__}.{field} is not a text output field")
+
 
 class TaskStatus(str, Enum):
     """本地任务唯一主状态；终态不允许重新进入执行。"""

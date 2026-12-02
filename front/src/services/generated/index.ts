@@ -627,6 +627,7 @@ export type { TaskOutputHistoryRead } from './models/TaskOutputHistoryRead';
 export type { TaskOutputPageRead } from './models/TaskOutputPageRead';
 export type { TaskOutputRead } from './models/TaskOutputRead';
 export type { TaskPageRead } from './models/TaskPageRead';
+export type { TaskPartialResultRead } from './models/TaskPartialResultRead';
 export type { TaskResultRead } from './models/TaskResultRead';
 export type { TaskSourceRead } from './models/TaskSourceRead';
 export type { TaskStatus } from './models/TaskStatus';

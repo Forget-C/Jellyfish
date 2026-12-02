@@ -4,6 +4,7 @@
 /* eslint-disable */
 import type { GenerationDeliveryResult } from './GenerationDeliveryResult';
 import type { TaskOutputRead } from './TaskOutputRead';
+import type { TaskPartialResultRead } from './TaskPartialResultRead';
 import type { TaskStatus } from './TaskStatus';
 /**
  * 业务面板按需查询结果，媒体结果由输出关系生成，不复制到任务 JSON。
@@ -21,6 +22,7 @@ export type TaskResultRead = {
     elapsed_ms?: (number | null);
     supported_events?: Array<string>;
     result?: (Record<string, any> | null);
+    partial_result?: (TaskPartialResultRead | null);
     operation_key?: (string | null);
     output_version?: (number | null);
     metadata?: (Record<string, any> | null);

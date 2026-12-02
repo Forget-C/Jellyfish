@@ -6,6 +6,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.core.contracts.task import validate_public_text_field
+
 
 class TextChatMessage(BaseModel):
     """单轮文本聊天的有序消息；不以空 prompt 伪造聊天上下文。"""
@@ -24,6 +26,17 @@ class TextChatInput(BaseModel):
 
     kind: Literal["text_chat"] = "text_chat"
     messages: list[TextChatMessage] = Field(min_length=1)
+
+
+class TextChatOutput(BaseModel):
+    """Final output of a text generation task."""
+
+    text: str
+    model_id: str
+
+
+TEXT_CHAT_PUBLIC_FIELD = "text"
+validate_public_text_field(TextChatOutput, TEXT_CHAT_PUBLIC_FIELD)
 
 
 class ScriptOperationInput(BaseModel):

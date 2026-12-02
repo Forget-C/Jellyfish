@@ -29,6 +29,7 @@ class Task(Base, TimestampMixin):
     stage: Mapped[str] = mapped_column(String(32), nullable=False, default="queued")
     progress: Mapped[int | None] = mapped_column(Integer)
     event_cursor: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    public_text_field: Mapped[str | None] = mapped_column(String(128))
     execution_mode: Mapped[str] = mapped_column(String(16), nullable=False, default=TaskExecutionMode.direct)
     worker_instance_id: Mapped[str | None] = mapped_column(String(64))
     input_snapshot: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
