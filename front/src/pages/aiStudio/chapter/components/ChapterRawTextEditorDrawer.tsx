@@ -88,6 +88,7 @@ export function ChapterRawTextEditorDrawer({
   const [simplifyResult, setSimplifyResult] = useState<{ source?: string; resumed?: boolean }>()
   const simplifyTrigger = useRef<HTMLButtonElement>(null)
   const simplifyInput = useRef<{ taskId: string; source: string }>()
+  const simplifyRequest = useRef<{ chapterId: string; source: string; requestId: string }>()
   const checkResults = useRef<HTMLDivElement>(null)
   const [chapterTitle, setChapterTitle] = useState('')
   const [savedTitle, setSavedTitle] = useState('')
@@ -499,6 +500,7 @@ export function ChapterRawTextEditorDrawer({
   }, [uiText, open, chapterId, projectId, retry])
 
   const handleSmartSimplify = async () => {
+    if (!chapterId) return
     if (!rawText.trim()) {
       message.warning(uiText("请先输入原文"))
       return
@@ -510,17 +512,23 @@ export function ChapterRawTextEditorDrawer({
       return
     }
     setExtracting(true)
+    const previous = simplifyRequest.current
+    const request = previous?.chapterId === chapterId && previous.source === rawText
+      ? previous : { chapterId, source: rawText, requestId: crypto.randomUUID() }
+    simplifyRequest.current = request
     try {
       await executeAsyncTaskCreate({
         request: async () => {
-          const response = await ScriptProcessingService.simplifyScriptAsyncApiV1ScriptProcessingSimplifyScriptAsyncPost({
+          const response = await StudioChaptersService.createChapterSimplificationTask({
+            chapterId,
             requestBody: {
-              chapter_id: chapterId ?? null,
-              script_text: rawText,
+              request_id: request.requestId,
+              script_text: request.source,
             },
           })
-          if (response.data && !response.data.reused) {
-            simplifyInput.current = { taskId: response.data.task_id, source: rawText }
+          if (response.data) {
+            simplifyInput.current = { taskId: response.data.task_id, source: request.source }
+            if (simplifyRequest.current === request) simplifyRequest.current = undefined
           }
           return response
         },
@@ -852,7 +860,7 @@ export function ChapterRawTextEditorDrawer({
               checkResults.current?.scrollIntoView({ block: 'start' })
             }}>{uiText("查看检查结果")}</Button>}
             <Button ref={simplifyTrigger} icon={<ThunderboltOutlined aria-hidden />} loading={simplifyBusy}
-              disabled={actionsLoading || (!simplifyResult && !rawText.trim())}
+              disabled={actionsLoading || !chapterId || (!simplifyResult && !rawText.trim())}
               onClick={() => simplifyResult ? setSimplifyOpen(true) : void handleSmartSimplify()}>
               {simplifyBusy ? uiText("精简中") : simplifyResult ? uiText("精简结果") : uiText("智能精简")}
             </Button>

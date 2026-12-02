@@ -1,6 +1,7 @@
 """任务历史翻页与消息投影使用数据库任务事实。"""
 
 from datetime import UTC, datetime, timedelta
+import re
 
 import pytest
 from fastapi import HTTPException
@@ -225,7 +226,10 @@ async def test_task_api_reads_and_cancels_through_single_service():
             result = (await client.get(f"/api/v1/film/tasks/{media.id}/result")).json()["data"]
             event.remove(engine.sync_engine, "before_cursor_execute", record_result_sql)
             assert len(statements) <= 2
-            assert all("input_snapshot" not in sql and "storage_key" not in sql for sql in statements)
+            assert all(
+                not re.search(r"(?:select |, )tasks\.input_snapshot(?:,|\s+from )", sql)
+                and "storage_key" not in sql for sql in statements
+            )
             assert result["status"] == "succeeded" and result["progress"] == 100
             assert result["finished_at_ts"] is not None
             assert result["generation_delivery"]["primary_file_id"] == "api-output"

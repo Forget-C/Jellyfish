@@ -48,7 +48,13 @@ try {
       return respond({ task_id: `check${++checkCount}`, status: 'queued' })
     }
     if (path.endsWith('/script-processing/optimize-script-async')) return respond({ task_id: 'optimize', status: 'queued' })
-    if (path.endsWith('/script-processing/simplify-script-async')) return respond({ task_id: `simplify${++simplifyCount}`, status: 'queued' })
+    if (path.endsWith('/simplification/tasks')) {
+      assert.match(path, /^\/api\/v1\/studio\/chapters\/ch\d+\/simplification\/tasks$/)
+      assert.equal(req.method(), 'POST')
+      assert.ok(req.postDataJSON().request_id)
+      assert.ok(req.postDataJSON().script_text)
+      return respond({ task_id: `simplify${++simplifyCount}`, status: 'queued' })
+    }
     const cancelled = path.match(/\/film\/tasks\/(simplify\d+)\/cancel$/)
     if (cancelled) return respond({ task_id: cancelled[1], status: 'cancelled', effective_immediately: true })
     if (path.endsWith('/film/tasks') && url.searchParams.get('target_type') === 'consistency_check'
