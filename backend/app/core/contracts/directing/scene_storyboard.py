@@ -272,6 +272,13 @@ class StoryboardReviewIssue(Contract):
     repair_targets: list[StoryboardRepairTarget] = Field(default_factory=list, max_length=60)
 
 
+class SavedStoryboardCheckInput(Contract):
+    """检查冻结的已保存设计及其连续性证据。"""
+
+    document: CanvasDocument = Field(description="待检查的已保存分镜画布")
+    revision: int = Field(ge=0, description="画布保存修订")
+
+
 class StoryboardReviewReport(Contract):
     """A successful semantic inspection may still report blocking conflicts."""
 

@@ -94,13 +94,22 @@ export function SceneStoryboardCheck({ scope, current, editable, saving, prepare
         intent.current = { requestId: crypto.randomUUID(), taskId: retryId, revision: prepared.revision }
       }
       const request = intent.current
-      const response = request.taskId
-        ? await Directing.directingStoryboardRetry({ ...scope, taskId: request.taskId, requestBody: { request_id: request.requestId } })
-        : await Directing.directingSavedStoryboardCheckSubmit({ ...scope, canvasId,
-            requestBody: { request_id: request.requestId, expected_revision: request.revision! } })
-      if (!response.data?.saved_check || response.data.canvas_id !== canvasId) throw new Error(uiText("检查提交结果待核实"))
+      let result: StoryboardTaskRead | undefined
+      if (request.taskId) {
+        const { data } = await Directing.directingStoryboardRetry({ ...scope, taskId: request.taskId,
+          requestBody: { request_id: request.requestId } })
+        result = data ?? undefined
+      } else {
+        const { data: receipt } = await Directing.directingCreateSavedStoryboardCheckTask({ ...scope, canvasId,
+          requestBody: { request_id: request.requestId, expected_revision: request.revision! } })
+        if (receipt) {
+          const { data } = await Directing.directingStoryboardGet({ ...scope, taskId: receipt.task_id })
+          result = data ?? undefined
+        }
+      }
+      if (!result?.saved_check || result.canvas_id !== canvasId) throw new Error(uiText("检查提交结果待核实"))
       intent.current = undefined
-      setTask(response.data)
+      setTask(result)
     } catch (cause) {
       if (cause instanceof ApiError && [400, 404, 409, 422].includes(cause.status)) intent.current = undefined
       setError(apiErrorMessage(cause))

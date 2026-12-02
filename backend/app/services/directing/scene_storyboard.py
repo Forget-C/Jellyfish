@@ -11,7 +11,7 @@ from sqlalchemy import select
 from app.core.contracts.directing.scene_canvas import SceneCanvasCreate
 from app.core.contracts.directing.scene_objects import SceneObjectsRead
 from app.core.contracts.directing.scene_storyboard import (SceneStoryboard, StoryboardApplication, StoryboardBasis,
-    StoryboardBasisObject, StoryboardCandidate, StoryboardCheckRequest, StoryboardConflictChoice, StoryboardContinuityDiff,
+    StoryboardBasisObject, StoryboardCandidate, SavedStoryboardCheckInput, StoryboardCheckRequest, StoryboardConflictChoice, StoryboardContinuityDiff,
     StoryboardDiff, StoryboardDiffCard, StoryboardFrozenBasis, StoryboardProductionRequest, StoryboardReextractRequest, StoryboardRepairResult, StoryboardRequest,
     StoryboardRestore, StoryboardReviewReport,
     StoryboardRetry, StoryboardRetryBasis, StoryboardTaskRead, StoryboardTaskSummary)
@@ -47,6 +47,8 @@ from app.services.generation_canvas.store import CanvasStore
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
 from app.services.llm.resolver import get_model_by_category
 from app.services.studio.file_usages import upsert_file_usage
+from app.schemas.task import TaskCreatedRead
+from app.services.one_shot_agents import SAVED_STORYBOARD_CHECK, submit_one_shot_task
 from app.services.task_service import AWAITING_STORYBOARD_ANSWER, TaskService
 
 
@@ -65,24 +67,38 @@ class SceneStoryboardService(SceneObjectService):
     async def saved_check(self, chapter_id: str, sequence_id: str, canvas_id: str,
                           body: StoryboardCheckRequest | None = None) -> StoryboardTaskRead | None:
         """Read the latest check, or admit an explicitly selected saved revision."""
-        sequence, _ = await self._scene(chapter_id, sequence_id, lock=body is not None)
-        store = CanvasStore(self.db, self.project_id)
-        canvas = await store.get(canvas_id, lock=body is not None)
-        if canvas.sequence_id != sequence_id:
-            raise HTTPException(404, 'Canvas not found in scene')
-        query = self._scene_tasks(sequence_id, STORYBOARD_CHECK_KIND).where(
+        if body is not None:
+            receipt = await self.submit_saved_check_task(chapter_id, sequence_id, canvas_id, body)
+            return await self.read_storyboard(chapter_id, sequence_id, receipt.task_id)
+        await self._saved_check_canvas(chapter_id, sequence_id, canvas_id)
+        latest = await self.db.scalar(self._saved_checks(chapter_id, sequence_id, canvas_id)
+            .order_by(SCENE_TASK_ORDER.desc(), Task.created_at.desc(), Task.id.desc()).limit(1))
+        return await self._storyboard_read(latest) if latest else None
+
+    def _saved_checks(self, chapter_id: str, sequence_id: str, canvas_id: str):
+        return self._scene_tasks(sequence_id, STORYBOARD_CHECK_KIND).where(
             Task.input_snapshot['canvas_id'].as_string() == canvas_id,
             Task.input_snapshot['chapter_id'].as_string() == chapter_id)
-        if body is None:
-            latest = await self.db.scalar(query.order_by(SCENE_TASK_ORDER.desc(), Task.created_at.desc(), Task.id.desc()).limit(1))
-            return await self._storyboard_read(latest) if latest else None
+
+    async def _saved_check_canvas(self, chapter_id: str, sequence_id: str, canvas_id: str, *, lock=False):
+        sequence, _ = await self._scene(chapter_id, sequence_id, lock=lock)
+        canvas = await CanvasStore(self.db, self.project_id).get(canvas_id, lock=lock)
+        if canvas.sequence_id != sequence_id:
+            raise HTTPException(404, 'Canvas not found in scene')
+        return sequence, canvas
+
+    async def submit_saved_check_task(self, chapter_id: str, sequence_id: str, canvas_id: str,
+                                      body: StoryboardCheckRequest) -> TaskCreatedRead:
+        """按场次与画布锁定已保存的设计和对应修订。"""
+        sequence, canvas = await self._saved_check_canvas(chapter_id, sequence_id, canvas_id, lock=True)
+        query = self._saved_checks(chapter_id, sequence_id, canvas_id)
         request = body.model_dump(mode='json')
         existing = await self.db.scalar(query.where(
             Task.input_snapshot['storyboard_request']['request_id'].as_string() == body.request_id))
         if existing:
             if existing.input_snapshot['storyboard_request'] != request:
                 raise RevisionConflict('检查请求身份已用于另一份内容')
-            return await self._storyboard_read(existing)
+            return TaskCreatedRead(task_id=existing.id, status=TaskStatus(existing.status), reused=True)
         if not sequence.is_current or canvas.revision != body.expected_revision:
             raise RevisionConflict('画布修订已变化，请重新核对')
         document = CanvasDocument.model_validate(canvas.document)
@@ -92,18 +108,18 @@ class SceneStoryboardService(SceneObjectService):
         applied = await self.db.get(Task, document.storyboard.task_id)
         model = await get_model_by_category(self.db, ModelCategoryKey.text,
             model_or_id=applied.input_snapshot.get('model_id') if applied else None)
-        provider = await self.db.get(Provider, model.provider_id)
-        config = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey.text)
         fixed = next(card for card in document.cards if card.id == document.fixed_source.card_id)
-        task = await TaskService(self.db).submit(kind=STORYBOARD_CHECK_KIND, title='检查分镜连续性',
-            target_type='directing_sequence', target_id=sequence_id, project_id=self.project_id, provider_id=provider.id,
-            snapshot={'scene_admission_order': await self._next_scene_task_order(sequence_id), 'chapter_id': chapter_id,
-                      'canvas_id': canvas_id, 'storyboard_request': request, 'check_revision': canvas.revision,
-                      'check_document': document.model_dump(mode='json'), 'review_basis': capture_review_basis(document),
-                      'model_id': model.id, 'model_name': model.name, 'provider_key': config.provider_key,
-                      'run_args': {'mode': document.storyboard.mode, 'script_text': fixed.text, 'objects': [],
-                                   'production_model_id': None, 'pending_modality': 'video'}})
-        return await self._storyboard_read(task)
+        return await submit_one_shot_task(
+            self.db, operation=SAVED_STORYBOARD_CHECK, request_id=f'{canvas_id}:{body.request_id}',
+            inputs=SavedStoryboardCheckInput(document=document, revision=canvas.revision),
+            target_type='directing_sequence', target_id=sequence_id, project_id=self.project_id,
+            model_id=model.id, reject_active=False, title='检查分镜连续性', request_payload=request,
+            metadata={'chapter_id': chapter_id, 'sequence_id': sequence_id, 'canvas_id': canvas_id},
+            snapshot_metadata={'scene_admission_order': await self._next_scene_task_order(sequence_id),
+                'chapter_id': chapter_id, 'canvas_id': canvas_id, 'storyboard_request': request,
+                'review_basis': capture_review_basis(document), 'model_id': model.id, 'model_name': model.name,
+                'run_args': {'mode': document.storyboard.mode, 'script_text': fixed.text, 'objects': [],
+                             'production_model_id': None, 'pending_modality': 'video'}})
 
     async def submit_storyboard(self, chapter_id: str, sequence_id: str, body: StoryboardRequest) -> StoryboardTaskRead:
         """在同一事务建立空白目标及冻结任务，重放不重复创建。"""
@@ -436,7 +452,7 @@ class SceneStoryboardService(SceneObjectService):
 
     async def _submit_review_resume(self, sequence_id: str, source: Task, body: StoryboardRetry, source_id: str,
                                     stage: str, repair: dict | None = None, *, review_plan: dict | None = None) -> StoryboardTaskRead:
-        snapshot = source.input_snapshot
+        snapshot = {key: value for key, value in source.input_snapshot.items() if key not in {'agent_request_id', 'agent_request'}}
         files = sorted({item['image_file_id'] for item in snapshot['run_args']['objects'] if item.get('image_file_id')})
         task = await TaskService(self.db).submit(kind=source.kind, title='重试分镜审查',
             target_type='directing_sequence', target_id=sequence_id, project_id=self.project_id,

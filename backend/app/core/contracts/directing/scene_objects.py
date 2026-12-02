@@ -7,6 +7,7 @@ from pydantic import Field
 from app.core.contracts.directing.common import Contract, Identity, Text
 from app.core.contracts.directing.workspace import AssetSummary, SourceSpan
 from app.core.contracts.task import TaskStatus
+from app.schemas.source_explanations import SourceExplanation
 
 
 class ObjectExtractionRequest(Contract):
@@ -14,6 +15,29 @@ class ObjectExtractionRequest(Contract):
 
     request_id: Identity
     model_id: Identity | None = None
+
+
+class SceneObjectAssetEvidence(Contract):
+    """提交时可与对象关联的项目资产摘要。"""
+
+    id: Identity = Field(description="资产 ID")
+    kind: Literal['character', 'scene', 'prop'] = Field(description="资产类型")
+    name: str = Field(description="资产名称")
+    description: str = Field(description="资产描述摘要")
+
+
+class SceneObjectExtractionInput(Contract):
+    """从冻结的场次原文与同一版本解释中提取对象。"""
+
+    sequence_id: Identity = Field(description="场次 ID")
+    script_text: Text = Field(description="场次中的原文摘录")
+    source_start: int | None = Field(description="场次摘录在章节中的起始位置")
+    source_version: str = Field(description="场次所属的章节原文版本")
+    source_digest: str = Field(description="场次摘录和位置的摘要")
+    source_explanations: list[SourceExplanation] = Field(description="同版本原文解释")
+    explanation_version: str = Field(description="解释依据版本")
+    preparation_revision: int = Field(description="提交时的对象准备修订")
+    existing_assets: list[SceneObjectAssetEvidence] = Field(max_length=120, description="已核实的项目资产目录摘要")
 
 
 class ExtractedSceneObject(Contract):
