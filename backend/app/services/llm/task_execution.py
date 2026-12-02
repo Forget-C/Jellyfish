@@ -2,10 +2,12 @@
 
 from typing import Any
 
+import httpx
 from fastapi import HTTPException
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.contracts.generation import FrozenGenerationConfig
 from app.core.integrations.media_provider import ProviderDataError
 from app.models.llm import Model, ModelCategoryKey, Provider
 from app.services.llm.provider_resolver import ResolvedProviderConfig, resolve_provider_config_from_provider
@@ -23,21 +25,41 @@ class ModelExecutionBasis(BaseModel):
     capability_profile: dict[str, Any] | None = None
 
 
-def _without_credentials(params: dict[str, Any]) -> dict[str, Any]:
-    private = {"authorization", "proxy-authorization", "api-key", "x-api-key", "api_key",
-               "api_secret", "openai_api_key", "access_token", "access_key", "secret_key",
-               "token", "client_secret", "password"}
-    return {
-        key: _without_credentials(value) if isinstance(value, dict) else value
-        for key, value in params.items() if key.lower() not in private
-    }
+_AUTH_FIELDS = {
+    "authorization", "proxy-authorization", "api-key", "x-api-key", "api_key",
+    "api_secret", "openai_api_key", "access_token", "access_key", "secret_key",
+    "token", "client_secret", "password",
+}
+
+
+def _execution_endpoint(base_url: str | None) -> str | None:
+    if not base_url:
+        return base_url
+    url = httpx.URL(base_url)
+    query = url.params.multi_items()
+    public_query = [(key, value) for key, value in query if key.lower() not in _AUTH_FIELDS]
+    if not url.userinfo and len(public_query) == len(query):
+        return base_url
+    return str(url.copy_with(userinfo=None, params=public_query))
+
+
+def without_model_credentials(params: dict[str, Any]) -> dict[str, Any]:
+    """Keep the persisted model parameters free of transport authentication."""
+    def clean(value: Any) -> Any:
+        if isinstance(value, list):
+            return [clean(item) for item in value]
+        if isinstance(value, dict):
+            return {name: clean(item) for name, item in value.items() if name.lower() not in _AUTH_FIELDS}
+        return value
+
+    return clean(params)
 
 
 def freeze_model_execution(model: Model, provider: Provider, config: ResolvedProviderConfig) -> ModelExecutionBasis:
     """构造不包含认证材料的模型执行依据。"""
     return ModelExecutionBasis(
         model_id=model.id, model_name=model.name, provider_id=provider.id, provider_key=config.provider_key,
-        base_url=config.base_url, model_params=_without_credentials(model.params or {}),
+        base_url=_execution_endpoint(config.base_url), model_params=without_model_credentials(model.params or {}),
         capability_profile=model.capability_profile,
     )
 
@@ -63,6 +85,26 @@ async def resolve_task_model_execution(
         config = resolve_provider_config_from_provider(provider=provider, category=category)
     except HTTPException as error:
         raise ProviderDataError("task_provider_unavailable") from error
-    if config.base_url != basis.base_url:
+    if _execution_endpoint(config.base_url) != basis.base_url:
         raise ProviderDataError("task_provider_endpoint_changed")
     return config
+
+
+def runtime_generation_config(
+    frozen: FrozenGenerationConfig, model_id: str,
+) -> FrozenGenerationConfig:
+    """Convert a proven historical generation route using its original model identity."""
+    if frozen.runtime_model_id is not None:
+        return frozen
+    return frozen.model_copy(update={
+        "api_key": None, "runtime_model_id": model_id, "base_url": _execution_endpoint(frozen.base_url),
+        "model_params": without_model_credentials(frozen.model_params),
+    })
+
+
+def frozen_model_basis(frozen: FrozenGenerationConfig) -> ModelExecutionBasis:
+    """Read the route and original parameters from a runtime-credential generation snapshot."""
+    return ModelExecutionBasis.model_validate({
+        "model_id": frozen.runtime_model_id,
+        **frozen.model_dump(exclude={"api_key", "runtime_model_id", "text_response_mode"}),
+    })

@@ -64,7 +64,7 @@ async def sync_task_fact(db: AsyncSession, task, *, delta: str | None = None):
                 context = CanvasOutputContext(CanvasDocument.model_validate(canvas.document))
                 basis = await current_state.current_basis(canvas, node.card_id,
                     await current_state.current_outputs(canvas, context=context), context=context)
-                can_publish = basis.compiled.can_run and basis.basis_hash == node.basis_hash
+                can_publish = basis.compiled.can_run and basis.matches_snapshot(node.basis_hash, node.execution_snapshot)
             except HTTPException:
                 can_publish = False
             if can_publish:

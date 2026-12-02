@@ -149,7 +149,7 @@ async def setup_video(runtime, provider='volcengine', segments=None, can_run=Tru
 @pytest.mark.asyncio
 @pytest.mark.parametrize('runtime', ['sqlite', 'mysql'], indirect=True)
 @pytest.mark.parametrize('named', [False, True])
-async def test_actual_worker_video_frame_fields_and_every_poll_keep_frozen_route(runtime, image_storage, monkeypatch, named):
+async def test_actual_worker_video_frame_fields_and_every_poll_keep_original_target(runtime, image_storage, monkeypatch, named):
     accepted, preview = await setup_video(runtime, named=named)
     rejected = await runtime.client.delete(runtime.url, params={**canvas_params(runtime.url), **({'expected_revision': 2})})
     assert rejected.status_code == 409 and rejected.json()['detail']['code'] == 'RUN_SCOPE_BUSY'
@@ -184,7 +184,7 @@ async def test_actual_worker_video_frame_fields_and_every_poll_keep_frozen_route
         await asyncio.sleep(0)
         async with runtime.sessions.begin() as db:
             selected = await db.get(Provider, runtime.provider_id)
-            selected.provider_key, selected.base_url, selected.api_key = 'openai', 'https://changed.test', 'changed'
+            selected.api_key = 'changed'
             model = await db.get(Model, runtime.model_id)
             model.name = 'changed'
         clock[0] += timedelta(seconds=1)
@@ -197,7 +197,7 @@ async def test_actual_worker_video_frame_fields_and_every_poll_keep_frozen_route
         worker.text_pool.shutdown(wait=False)
     assert len(calls) == 4
     assert [str(call.url) for call in calls[:3]] == ['https://frozen.test/v1/contents/generations/tasks', 'https://frozen.test/v1/contents/generations/tasks/remote-video', 'https://frozen.test/v1/contents/generations/tasks/remote-video']
-    assert [call.headers['authorization'] for call in calls[:3]] == ['Bearer private-secret'] * 3
+    assert [call.headers['authorization'] for call in calls[:3]] == ['Bearer private-secret', 'Bearer changed', 'Bearer changed']
     body = json.loads(calls[0].content)
     if named:
         assert body['content'].pop(0) == {'type': 'text', 'text': '人物·小雪正面 = 首帧（正面）\n人物·小雪正面 = 关键帧 2（正面）\n人物·小雪侧面 = 尾帧（侧面）\n人物·小雪侧面 = 关键帧 1（侧面）'}

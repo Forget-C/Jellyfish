@@ -367,7 +367,7 @@ async def test_third_download_failure_retains_two_unfinished_images_and_previous
 
 
 @pytest.mark.asyncio
-async def test_remote_image_submission_and_every_poll_use_frozen_route_after_edits(runtime, image_storage, monkeypatch):
+async def test_remote_image_submission_and_every_poll_use_current_credentials(runtime, image_storage, monkeypatch):
     from app.models.llm import Provider
     from app.task_worker import TaskWorker
     await image_card(runtime, 1)
@@ -377,16 +377,16 @@ async def test_remote_image_submission_and_every_poll_use_frozen_route_after_edi
     accepted, preview = await accept(runtime)
     async with runtime.sessions.begin() as db:
         provider = await db.get(Provider, runtime.provider_id)
-        provider.api_key, provider.base_url, provider.provider_key = 'changed-secret', 'https://changed.test', 'openai'
+        provider.api_key = 'changed-secret'
         model = await db.get(Model, runtime.model_id)
-        model.name, model.params = 'changed-image', {'seed': 44}
+        model.params = {'seed': 44}
     runtime.document['cards'][0]['config']['count'] = 2
     assert (await runtime.client.put(runtime.url, json={'request_id': 'edit-during-run', 'expected_revision': 2, 'document': runtime.document})).status_code == 200
     calls = []
     def provider(request):
         calls.append(request)
         assert request.url.host == 'frozen.test'
-        assert request.headers['Authorization'] == 'Token private-secret'
+        assert request.headers['Authorization'] == 'Token changed-secret'
         if request.method == 'POST':
             assert json.loads(request.content)['model'] == 'image-model'
             assert json.loads(request.content)['prompt'] == preview['input']['text']
