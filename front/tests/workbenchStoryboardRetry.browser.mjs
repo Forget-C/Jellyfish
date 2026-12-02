@@ -55,7 +55,7 @@ try {
     title: '候车', position: 0, source_version: source.source_version, span: { start: 0, end: raw.length },
   })
   const sceneApi = chapterApi + '/sequences/' + scene.id
-  await data(sceneApi + '/objects/extractions', 'POST', { request_id: 'retry-objects' })
+  await data(sceneApi + '/objects/extractions/tasks', 'POST', { request_id: 'retry-objects' })
   const prepared = await poll(() => data(sceneApi + '/objects'), value => value.task?.status === 'succeeded')
   const firstObject = prepared.objects.find(item => item.excerpt === '前门的阿同')
   await data(sceneApi + '/objects/' + firstObject.id, 'PUT', {

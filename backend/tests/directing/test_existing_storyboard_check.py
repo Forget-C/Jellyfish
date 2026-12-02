@@ -11,9 +11,9 @@ import pytest
 from app.models.llm import Model, ModelSettings, Provider
 from app.models.studio import Chapter
 from app.task_worker import TaskWorker
-from tests.directing.test_api import client_for
 from tests.directing.test_store import database
 from tests.directing.test_storyboard_scope import read_data
+from tests.one_shot_cutover import cutover_client
 
 
 @pytest.mark.asyncio
@@ -59,9 +59,7 @@ async def test_saved_check_recovers_and_applies_an_exact_correction(tmp_path, mo
             return SimpleNamespace(content=json.dumps(result, ensure_ascii=False))
 
     monkeypatch.setattr('app.task_worker.build_langchain_chat', ControlledModel)
-    pattern = '/projects/{project_id}/directing/chapters/{chapter_id}/sequences/{sequence_id}'
-    retired = {pattern + '/objects/extractions', pattern + '/canvases/{canvas_id}/continuity-check'}
-    async with database(tmp_path) as sessions, client_for(sessions, retired_posts=retired) as client:
+    async with database(tmp_path) as sessions, cutover_client(sessions, monkeypatch) as client:
         async with sessions.begin() as db:
             (await db.get(Chapter, 'ch1')).raw_text = original
             db.add(Provider(id='saved-provider', provider_key='openai', name='openai', base_url='https://fixture.test/v1', api_key='test'))
@@ -95,11 +93,6 @@ async def test_saved_check_recovers_and_applies_an_exact_correction(tmp_path, mo
                 assert response.status_code == 201, response.text
                 return response.json()['data']
 
-            def legacy_dispatch(*_args):
-                pytest.fail('new scene task used legacy Worker dispatch')
-
-            monkeypatch.setattr('app.task_worker.generate_script_result', legacy_dispatch)
-            monkeypatch.setattr(TaskWorker, '_saved_storyboard_check', legacy_dispatch)
             objects_path = scene_path + '/objects/extractions'
             request = {'request_id': 'objects'}
             assert (await client.post(objects_path, json=request)).status_code in {404, 405}

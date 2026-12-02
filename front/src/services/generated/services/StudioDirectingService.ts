@@ -2,7 +2,6 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
-import type { AIRequest } from '../models/AIRequest';
 import type { ApiResponse_CanvasRead_ } from '../models/ApiResponse_CanvasRead_';
 import type { ApiResponse_ChapterOverview_ } from '../models/ApiResponse_ChapterOverview_';
 import type { ApiResponse_ChapterSequences_ } from '../models/ApiResponse_ChapterSequences_';
@@ -26,7 +25,6 @@ import type { ApiResponse_StoryboardBasis_ } from '../models/ApiResponse_Storybo
 import type { ApiResponse_StoryboardDiff_ } from '../models/ApiResponse_StoryboardDiff_';
 import type { ApiResponse_StoryboardRetryBasis_ } from '../models/ApiResponse_StoryboardRetryBasis_';
 import type { ApiResponse_StoryboardTaskRead_ } from '../models/ApiResponse_StoryboardTaskRead_';
-import type { ApiResponse_TaskAccepted_ } from '../models/ApiResponse_TaskAccepted_';
 import type { ApiResponse_TaskCreatedRead_ } from '../models/ApiResponse_TaskCreatedRead_';
 import type { ApiResponse_Union_DivisionSaved__NoneType__ } from '../models/ApiResponse_Union_DivisionSaved__NoneType__';
 import type { ApiResponse_Union_ShootingCheckRead__NoneType__ } from '../models/ApiResponse_Union_ShootingCheckRead__NoneType__';
@@ -102,35 +100,6 @@ export class StudioDirectingService {
             query: {
                 'source_version': sourceVersion,
             },
-            errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
-     * Shooting Check Submit
-     * 检查整章原文及其拍摄解释。
-     * @returns ApiResponse_ShootingCheckRead_ Successful Response
-     * @throws ApiError
-     */
-    public static directingShootingCheckSubmit({
-        projectId,
-        chapterId,
-        requestBody,
-    }: {
-        projectId: string,
-        chapterId: string,
-        requestBody: ShootingCheckRequest,
-    }): CancelablePromise<ApiResponse_ShootingCheckRead_> {
-        return __request(OpenAPI, {
-            method: 'POST',
-            url: '/api/v1/studio/projects/{project_id}/directing/chapters/{chapter_id}/shooting-checks',
-            path: {
-                'project_id': projectId,
-                'chapter_id': chapterId,
-            },
-            body: requestBody,
-            mediaType: 'application/json',
             errors: {
                 422: `Validation Error`,
             },
@@ -335,38 +304,6 @@ export class StudioDirectingService {
                 'chapter_id': chapterId,
                 'sequence_id': sequenceId,
             },
-            errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
-     * Extract Scene Objects
-     * 明确启动场次对象提取，不提交媒体或分镜。
-     * @returns ApiResponse_SceneObjectTaskRead_ Successful Response
-     * @throws ApiError
-     */
-    public static directingSceneObjectExtract({
-        projectId,
-        chapterId,
-        sequenceId,
-        requestBody,
-    }: {
-        projectId: string,
-        chapterId: string,
-        sequenceId: string,
-        requestBody: ObjectExtractionRequest,
-    }): CancelablePromise<ApiResponse_SceneObjectTaskRead_> {
-        return __request(OpenAPI, {
-            method: 'POST',
-            url: '/api/v1/studio/projects/{project_id}/directing/chapters/{chapter_id}/sequences/{sequence_id}/objects/extractions',
-            path: {
-                'project_id': projectId,
-                'chapter_id': chapterId,
-                'sequence_id': sequenceId,
-            },
-            body: requestBody,
-            mediaType: 'application/json',
             errors: {
                 422: `Validation Error`,
             },
@@ -764,41 +701,6 @@ export class StudioDirectingService {
                 'sequence_id': sequenceId,
                 'canvas_id': canvasId,
             },
-            errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
-     * Submit Saved Storyboard Check
-     * Review the saved design only after explicit admission.
-     * @returns ApiResponse_StoryboardTaskRead_ Successful Response
-     * @throws ApiError
-     */
-    public static directingSavedStoryboardCheckSubmit({
-        projectId,
-        chapterId,
-        sequenceId,
-        canvasId,
-        requestBody,
-    }: {
-        projectId: string,
-        chapterId: string,
-        sequenceId: string,
-        canvasId: string,
-        requestBody: StoryboardCheckRequest,
-    }): CancelablePromise<ApiResponse_StoryboardTaskRead_> {
-        return __request(OpenAPI, {
-            method: 'POST',
-            url: '/api/v1/studio/projects/{project_id}/directing/chapters/{chapter_id}/sequences/{sequence_id}/canvases/{canvas_id}/continuity-check',
-            path: {
-                'project_id': projectId,
-                'chapter_id': chapterId,
-                'sequence_id': sequenceId,
-                'canvas_id': canvasId,
-            },
-            body: requestBody,
-            mediaType: 'application/json',
             errors: {
                 422: `Validation Error`,
             },
@@ -1274,35 +1176,6 @@ export class StudioDirectingService {
                 'project_id': projectId,
                 'chapter_id': chapterId,
                 'sequence_id': sequenceId,
-            },
-            body: requestBody,
-            mediaType: 'application/json',
-            errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
-     * Analyze
-     * 提交原文划场建议，结果通过通用任务查询。
-     * @returns ApiResponse_TaskAccepted_ Successful Response
-     * @throws ApiError
-     */
-    public static directingAnalyzeChapter({
-        projectId,
-        chapterId,
-        requestBody,
-    }: {
-        projectId: string,
-        chapterId: string,
-        requestBody: AIRequest,
-    }): CancelablePromise<ApiResponse_TaskAccepted_> {
-        return __request(OpenAPI, {
-            method: 'POST',
-            url: '/api/v1/studio/projects/{project_id}/directing/chapters/{chapter_id}/analyze',
-            path: {
-                'project_id': projectId,
-                'chapter_id': chapterId,
             },
             body: requestBody,
             mediaType: 'application/json',

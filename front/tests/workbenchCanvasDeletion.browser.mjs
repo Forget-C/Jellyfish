@@ -50,7 +50,7 @@ try {
     title: '删除目标', position: 0, source_version: source.source_version, span: { start: 0, end: raw.length },
   })
   const sceneApi = chapterApi + '/sequences/' + scene.id
-  await request(sceneApi + '/objects/extractions', 'POST', { request_id: 'prepare-delete' })
+  await request(sceneApi + '/objects/extractions/tasks', 'POST', { request_id: 'prepare-delete' })
   for (let attempt = 0; ; attempt++) {
     const row = await request(sceneApi + '/objects')
     if (row.task?.status === 'succeeded') break

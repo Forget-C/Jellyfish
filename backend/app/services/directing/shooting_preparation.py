@@ -8,7 +8,6 @@ from app.core.contracts.directing.shooting_preparation import (
 )
 from app.core.contracts.task import TaskStatus
 from app.models.directing import ChapterShootingExplanation
-from app.models.llm import ModelCategoryKey, Provider
 from app.models.studio import Chapter
 from app.models.task import Task
 from app.schemas.task import TaskCreatedRead
@@ -16,10 +15,7 @@ from app.services.chapters.explanations import explanation_basis
 from app.services.directing.division import DivisionService, digest
 from app.services.directing.shooting_explanations import inherited_preparation, source_text
 from app.services.directing.store import RevisionConflict
-from app.services.llm.provider_resolver import resolve_provider_config_from_provider
-from app.services.llm.resolver import get_model_by_category
 from app.services.one_shot_agents import CHAPTER_SHOOTING_CHECK, find_one_shot_request, submit_one_shot_task
-from app.services.task_service import TaskService
 
 
 class ShootingPreparationService(DivisionService):
@@ -125,30 +121,6 @@ class ShootingPreparationService(DivisionService):
     @staticmethod
     def _explanations(chapter, version):
         return explanation_basis(chapter)['items'] if sha256(chapter.raw_text.encode()).hexdigest() == version else []
-
-    async def submit_check(self, chapter_id, body: ShootingCheckRequest):
-        """Freeze the server-owned full text and draft explanations for one source version."""
-        chapter = await self._lock_chapter(chapter_id)
-        text = await source_text(self.db, chapter, body.source_version)
-        if not text.strip():
-            raise ValueError('请先填写章节原文')
-        self._validate_notes(text, body.preparation)
-        existing = await self.db.scalar(self._checks(chapter_id).where(
-            Task.input_snapshot['request']['request_id'].as_string() == body.request_id))
-        if existing:
-            if existing.input_snapshot['request'] != body.model_dump(mode='json'):
-                raise RevisionConflict('检查身份已用于另一份内容')
-            return await self.read_check(chapter_id, existing.id)
-        model = await get_model_by_category(self.db, ModelCategoryKey.text, model_or_id=body.model_id)
-        provider = await self.db.get(Provider, model.provider_id)
-        config = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey.text)
-        task = await TaskService(self.db).submit(kind='directing_shooting_check', title='整章拍摄检查',
-            target_type='directing_chapter', target_id=chapter_id, project_id=self.project_id, provider_id=provider.id,
-            snapshot={'request': body.model_dump(mode='json'), 'model_id': model.id, 'model_name': model.name,
-                'provider_key': config.provider_key, 'run_args': {'script_text': text, 'source_start': 0,
-                    'shooting_preparation': body.preparation.model_dump(mode='json'),
-                    'source_explanations': self._explanations(chapter, body.source_version)}})
-        return await self.read_check(chapter_id, task.id)
 
     async def submit_check_task(self, chapter_id: str, body: ShootingCheckRequest) -> TaskCreatedRead:
         """Use the new operation contract while preserving report and request identities."""

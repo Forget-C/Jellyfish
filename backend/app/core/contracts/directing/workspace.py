@@ -217,12 +217,6 @@ class ShootRequest(Contract):
     request_id: Identity
 
 
-class TaskAccepted(Contract):
-    """异步操作的轻量任务入口。"""
-
-    task_id: Identity
-
-
 class WorkspaceRead(Contract):
     """一份场次共享上下文，三视图不维护不同版本的真值。"""
 

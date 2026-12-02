@@ -57,7 +57,7 @@ async def test_confirmed_storyboard_basis_is_rechecked_then_frozen(tmp_path, mon
         assert not initial['preparation_revision'] and initial['objects'] == []
         request = {'request_id': 'create-storyboard', 'name': '方案', 'text_model_id': 'basis-model',
                    'basis_token': initial['token']}
-        await data(await client.post(path + '/objects/extractions', json={
+        await data(await client.post(path + '/objects/extractions/tasks', json={
             'request_id': 'objects-before', 'model_id': 'basis-model',
         }))
         assert (await client.post(tasks, json=request)).status_code == 409
@@ -72,7 +72,7 @@ async def test_confirmed_storyboard_basis_is_rechecked_then_frozen(tmp_path, mon
             await asyncio.gather(*worker.jobs.values())
             prepared = await data(await client.get(basis_path))
             assert prepared['preparation_revision'] == 1 and prepared['objects'] == []
-            await data(await client.post(path + '/objects/extractions', json={
+            await data(await client.post(path + '/objects/extractions/tasks', json={
                 'request_id': 'objects-again', 'model_id': 'basis-model',
             }))
             waiting_saved = await data(await client.get(basis_path))

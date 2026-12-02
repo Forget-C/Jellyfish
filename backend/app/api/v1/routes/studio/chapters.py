@@ -33,12 +33,13 @@ from app.services.one_shot_agents import (
     ChapterSimplificationRequest, SCRIPT_CONSISTENCY, SCRIPT_REPAIR, SCRIPT_SIMPLIFICATION,
     SimplificationInput, submit_one_shot_task,
 )
-from app.services.script_processing_tasks import (
-    CONSISTENCY_CHECK_RELATION_TYPE, SCRIPT_OPTIMIZATION_RELATION_TYPE, SCRIPT_SIMPLIFICATION_RELATION_TYPE,
-)
 from app.services.task_service import TaskService
 
 router = APIRouter()
+
+CONSISTENCY_CHECK_RELATION_TYPE = "consistency_check"
+SCRIPT_OPTIMIZATION_RELATION_TYPE = "script_optimization"
+SCRIPT_SIMPLIFICATION_RELATION_TYPE = "script_simplification"
 
 CHAPTER_ORDER_FIELDS = {"index", "title", "created_at", "updated_at", "status"}
 

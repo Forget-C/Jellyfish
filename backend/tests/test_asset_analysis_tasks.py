@@ -6,16 +6,13 @@ import json
 import httpx
 import pytest
 import pytest_asyncio
-from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.api.v1.routes.film.task_status import router as task_router
-from app.api.v1.routes.studio.entities import router as entity_router
 from app.core.db import Base
-from app.dependencies import get_db
 from app.models.llm import Model, ModelSettings, Provider
 from app.models.studio import Actor, Costume, Project, Prop, Scene
 from app.task_worker import TaskWorker
+from tests.one_shot_cutover import cutover_client
 from tests.test_script_processing_agents import _MockChatModel
 
 
@@ -41,19 +38,7 @@ async def asset_task_client(tmp_path, monkeypatch):
             await db.flush()
             db.add(ModelSettings(id=1, default_text_model_id="model"))
 
-        async def database():
-            async with sessions.begin() as db:
-                yield db
-
-        def legacy_dispatch(*_args):
-            pytest.fail("新资产任务调用了旧分派")
-
-        monkeypatch.setattr("app.task_worker.generate_script_result", legacy_dispatch)
-        app = FastAPI()
-        app.include_router(entity_router, prefix="/api/v1/studio/entities")
-        app.include_router(task_router, prefix="/api/v1/film")
-        app.dependency_overrides[get_db] = database
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        async with cutover_client(sessions, monkeypatch) as client:
             yield client, sessions
     finally:
         await engine.dispose()

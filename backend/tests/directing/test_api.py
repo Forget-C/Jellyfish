@@ -77,17 +77,10 @@ async def test_take_thumbnail_checks_project_before_accessing_storage(tmp_path, 
 
 
 @asynccontextmanager
-async def client_for(sessions, *, retired_posts=()):
+async def client_for(sessions):
     """每次 HTTP 请求使用独立事务，错误请求不得污染后续工作区。"""
     app = FastAPI()
-    if retired_posts:
-        from fastapi import APIRouter
-
-        active = APIRouter()
-        active.routes.extend(route for route in router.routes if route.path not in retired_posts or 'POST' not in route.methods)
-        app.include_router(active, prefix="/api/v1/studio")
-    else:
-        app.include_router(router, prefix="/api/v1/studio")
+    app.include_router(router, prefix="/api/v1/studio")
     from app.api.v1.routes.studio.session_transport import router as chat_router
     app.include_router(chat_router, prefix="/api/v1/studio/chat/sessions")
     app.include_router(task_router, prefix="/api/v1/film")

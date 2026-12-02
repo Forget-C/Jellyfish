@@ -4,17 +4,13 @@ import asyncio
 import json
 from types import SimpleNamespace
 
-import httpx
 import pytest
-from fastapi import APIRouter, FastAPI
 
-from app.api.v1.routes.film.task_status import router as tasks
-from app.api.v1.routes.studio.directing import router as directing
-from app.dependencies import get_db
 from app.models.llm import Model, ModelSettings, Provider
 from app.models.studio import Chapter
 from app.task_worker import TaskWorker
 from tests.directing.test_store import database
+from tests.one_shot_cutover import cutover_client
 
 CHAPTER = '/api/v1/studio/projects/p1/directing/chapters/ch1'
 SOURCE = '前厅点灯。次日，后院下雨。'
@@ -22,9 +18,6 @@ SOURCE = '前厅点灯。次日，后院下雨。'
 
 @pytest.mark.asyncio
 async def test_division_and_shooting_check_run_without_legacy_paths(tmp_path, monkeypatch):
-    def legacy_dispatch(*_args):
-        pytest.fail('workbench task called legacy Worker dispatch')
-
     class ModelReply:
         def __init__(self, **_params):
             pass
@@ -44,7 +37,6 @@ async def test_division_and_shooting_check_run_without_legacy_paths(tmp_path, mo
                 ]}
             return SimpleNamespace(content=json.dumps(result))
 
-    monkeypatch.setattr('app.task_worker.generate_script_result', legacy_dispatch)
     monkeypatch.setattr('app.task_worker.build_langchain_chat', ModelReply)
     async with database(tmp_path) as sessions:
         async with sessions.begin() as db:
@@ -56,20 +48,7 @@ async def test_division_and_shooting_check_run_without_legacy_paths(tmp_path, mo
             await db.flush()
             db.add(ModelSettings(id=1, default_text_model_id='text'))
 
-        async def request_db():
-            async with sessions.begin() as db:
-                yield db
-
-        routes = APIRouter()
-        chapter_pattern = '/projects/{project_id}/directing/chapters/{chapter_id}'
-        retired = {chapter_pattern + suffix for suffix in ('/analyze', '/shooting-checks')}
-        routes.routes.extend(route for route in directing.routes
-                             if route.path not in retired or 'POST' not in route.methods)
-        app = FastAPI()
-        app.include_router(routes, prefix='/api/v1/studio')
-        app.include_router(tasks, prefix='/api/v1/film')
-        app.dependency_overrides[get_db] = request_db
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
+        async with cutover_client(sessions, monkeypatch) as client:
             source_version = (await client.get(CHAPTER)).json()['data']['source_version']
             analysis = {'request_id': 'divide', 'source_version': source_version}
             check = {'request_id': 'check', 'source_version': source_version, 'model_id': 'text',

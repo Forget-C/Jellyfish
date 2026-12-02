@@ -11,17 +11,14 @@ from uuid import uuid4
 import httpx
 import pytest
 import pytest_asyncio
-from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.api.v1.routes.film.task_status import router as task_router
-from app.api.v1.routes.studio.chapters import router as chapter_router
 from app.core.db import Base
 from app.core.integrations.media_provider import ProviderDataError
-from app.dependencies import get_db
 from app.models.llm import Model, ModelSettings, Provider
 from app.models.studio import Chapter, Project
 from app.task_worker import TaskWorker
+from tests.one_shot_cutover import cutover_client
 from tests.services.test_task_mysql import isolated_database_url
 from tests.test_script_processing_agents import _MockChatModel
 
@@ -58,20 +55,7 @@ async def chapter_task_client(request, tmp_path, monkeypatch):
                 previous_model_id = settings.default_text_model_id
                 settings.default_text_model_id = model_id
 
-        async def database():
-            async with sessions.begin() as db:
-                yield db
-
-        def legacy_dispatch(*_args):
-            pytest.fail("新任务调用了旧分派")
-
-        monkeypatch.setattr("app.task_worker.generate_script_result", legacy_dispatch)
-        app = FastAPI()
-        app.include_router(chapter_router, prefix="/api/v1/studio/chapters")
-        app.include_router(task_router, prefix="/api/v1/film")
-        app.dependency_overrides[get_db] = database
-
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        async with cutover_client(sessions, monkeypatch) as client:
             client.chapter_path = f"/api/v1/studio/chapters/{chapter_id}"
             client.model_id, client.provider_id = model_id, provider_id
             yield client, sessions
@@ -197,6 +181,12 @@ async def test_chapter_consistency_and_optimization_run_without_legacy_dispatch(
         "consistency": {**check["result"], "issues": [{**issue, "resolution": "repair", "instruction": ""}]},
     }
     assert (await client.post(repair_path, json={**repair, "script_text": "已经改文。"})).status_code == 409
+    wrong_scope = {**repair, "consistency": {**repair["consistency"], "check_scope": "character_confusion"}}
+    assert (await client.post(repair_path, json=wrong_scope)).status_code == 409
+    wrong_issues = {**repair, "consistency": {**repair["consistency"], "issues": ["invalid"]}}
+    assert (await client.post(repair_path, json=wrong_issues)).status_code == 422
+    obsolete_policy = {**repair, "consistency": {**repair["consistency"], "policy_version": 1}}
+    assert (await client.post(repair_path, json=obsolete_policy)).status_code == 409
     missing_selection = {**repair, "consistency": {**repair["consistency"], "issues": []}}
     assert (await client.post(repair_path, json=missing_selection)).status_code == 422
     accepted = await client.post(repair_path, json=repair)

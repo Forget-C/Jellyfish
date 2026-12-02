@@ -69,6 +69,10 @@ def test_legacy_production_operations_are_unrouted(client, method, relative_path
     '/api/v1/studio/generation-prompts/shots/old/frames/first/render',
     '/api/v1/script-processing/divide', '/api/v1/script-processing/divide-async',
     '/api/v1/script-processing/extract', '/api/v1/script-processing/extract-async',
+    '/api/v1/script-processing/check-consistency', '/api/v1/script-processing/optimize-script',
+    '/api/v1/script-processing/simplify-script', '/api/v1/script-processing/analyze-character-portrait',
+    '/api/v1/script-processing/analyze-prop-info', '/api/v1/script-processing/analyze-scene-info',
+    '/api/v1/script-processing/analyze-costume-info',
 ])
 def test_retired_routes_cannot_mutate(client, path):
     """真实路由匹配拒绝旧地址，测试不会连接数据库或模型。"""
@@ -99,3 +103,26 @@ def test_retired_text_operations_rejected(operation):
     from app.core.contracts.text_generation import ScriptOperationInput
     with pytest.raises(ValidationError):
         ScriptOperationInput(operation=operation, source_text='旧流程')
+
+
+def test_all_one_shot_creation_paths_are_retired(client):
+    """同一生产路由实例拒绝 ADR 0027 的全部旧创建请求。"""
+    script = '/api/v1/script-processing'
+    chapter = '/api/v1/studio/projects/{project_id}/directing/chapters/{chapter_id}'
+    scene = chapter + '/sequences/{sequence_id}'
+    old_paths = [
+        *(script + '/' + suffix + '-async' for suffix in (
+            'check-consistency', 'optimize-script', 'simplify-script', 'analyze-character-portrait',
+            'analyze-scene-info', 'analyze-prop-info', 'analyze-costume-info',
+        )),
+        chapter + '/analyze', chapter + '/shooting-checks',
+        scene + '/objects/extractions', scene + '/canvases/{canvas_id}/continuity-check',
+    ]
+    paths = client.get('/openapi.json').json()['paths']
+    assert not [path for path in old_paths if 'post' in paths.get(path, {})]
+    responses = {path: client.post(re.sub(r'\{[^}]+\}', 'retired', path), json={}, follow_redirects=False).status_code
+                 for path in old_paths}
+    assert all(status in {404, 405} for status in responses.values()), responses
+    assert 'get' in paths[chapter + '/shooting-checks']
+    assert 'get' in paths[scene + '/canvases/{canvas_id}/continuity-check']
+    assert 'get' in paths[scene + '/objects/extractions/{task_id}/candidate']

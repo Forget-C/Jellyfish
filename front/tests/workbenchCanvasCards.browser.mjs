@@ -48,7 +48,7 @@ try {
   })
   const sceneApi = chapterApi + '/sequences/' + sequence.id
   const control = body => request(api + '/test/runtime-controls', 'POST', body)
-  await data(sceneApi + '/objects/extractions', 'POST', { request_id: 'prepare-cards' })
+  await data(sceneApi + '/objects/extractions/tasks', 'POST', { request_id: 'prepare-cards' })
   let prepared
   for (let attempt = 0; attempt < 80; attempt++) {
     prepared = await data(sceneApi + '/objects')

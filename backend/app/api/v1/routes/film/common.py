@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
-from app.core.contracts.task import TaskStatus
 
 
 class TextChunkInput(BaseModel):
@@ -55,11 +54,3 @@ class ShotFramePromptRequest(BaseModel):
 
 class TaskCreated(BaseModel):
     task_id: str = Field(..., description="任务 ID")
-
-
-class AsyncTaskCreateRead(BaseModel):
-    task_id: str = Field(..., description="任务 ID")
-    status: TaskStatus = Field(..., description="任务状态")
-    reused: bool = Field(False, description="是否复用了当前业务实体已有的活跃任务")
-    relation_type: str | None = Field(None, description="业务关联类型")
-    relation_entity_id: str | None = Field(None, description="业务关联实体 ID")

@@ -45,7 +45,7 @@ try {
     title: '候车', position: 0, source_version: source.source_version, span: { start: 0, end: raw.length },
   })
   const sceneApi = chapterApi + '/sequences/' + scene.id
-  await data(sceneApi + '/objects/extractions', 'POST', { request_id: 'creation-objects' })
+  await data(sceneApi + '/objects/extractions/tasks', 'POST', { request_id: 'creation-objects' })
   for (let attempt = 0; attempt < 80; attempt++) {
     const result = await data(sceneApi + '/objects')
     if (result.task?.status === 'succeeded') break

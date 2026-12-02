@@ -19,7 +19,7 @@ from tests.directing.test_store import database
 
 async def read_data(client, method, path, body=None):
     response = await client.request(method, path, json=body)
-    assert response.status_code == 200, response.text
+    assert response.is_success, response.text
     return response.json()['data']
 
 
@@ -119,7 +119,7 @@ async def test_complex_scope_reaches_real_compiler_without_expanding_dependencie
                 await worker.tick()
                 await asyncio.gather(*worker.jobs.values())
 
-            await read_data(client, 'POST', endpoint + '/objects/extractions', {'request_id': 'objects', 'model_id': 'scope-text'})
+            await read_data(client, 'POST', endpoint + '/objects/extractions/tasks', {'request_id': 'objects', 'model_id': 'scope-text'})
             await work()
             prepared = await read_data(client, 'GET', endpoint + '/objects')
             await read_data(client, 'PUT', endpoint + '/objects/' + prepared['objects'][0]['id'],
@@ -284,7 +284,7 @@ async def test_parked_van_still_informs_the_offscreen_detail_shot(tmp_path, monk
         endpoint = chapter_path + '/sequences/' + scene['id']
         worker = TaskWorker(sessions)
         try:
-            await read_data(client, 'POST', endpoint + '/objects/extractions', {'request_id': 'rain-objects', 'model_id': 'rain-text-model'})
+            await read_data(client, 'POST', endpoint + '/objects/extractions/tasks', {'request_id': 'rain-objects', 'model_id': 'rain-text-model'})
             await worker.tick()
             await asyncio.gather(*worker.jobs.values())
             objects = await read_data(client, 'GET', endpoint + '/objects')

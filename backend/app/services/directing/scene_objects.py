@@ -95,11 +95,6 @@ class SceneObjectService(SceneCanvasService):
                 (prepared.get('explanation_version') or source_version('[]')) != explanation_basis(chapter)['version'])), objects=objects, assets=assets,
             task=self.task_read(task) if task else None, candidate_task_id=candidate_task_id)
 
-    async def submit_extraction(self, chapter_id: str, sequence_id: str, body: ObjectExtractionRequest) -> SceneObjectTaskRead:
-        """冻结已确认场次摘录和有限资产目录，禁止同场重复排队。"""
-        receipt = await self.submit_extraction_task(chapter_id, sequence_id, body)
-        return self.task_read(await self._extraction_task(chapter_id, sequence_id, receipt.task_id))
-
     async def submit_extraction_task(self, chapter_id: str, sequence_id: str, body: ObjectExtractionRequest) -> TaskCreatedRead:
         """在场次写锁下冻结依据，由通用任务服务受理。"""
         sequence, chapter = await self._scene(chapter_id, sequence_id, lock=True)

@@ -46,7 +46,7 @@ try {
   const fixedCanvas = await request(firstApi + '/canvases', 'POST', { name: '固定原文方案' })
   const readCanvas = () => request(studio + '/generation-canvases/' + fixedCanvas.id + '?project_id=' + project)
   const originalCanvas = await readCanvas()
-  const extraction = await request(firstApi + '/objects/extractions', 'POST', { request_id: 'initial-preparation' })
+  const extraction = await request(firstApi + '/objects/extractions/tasks', 'POST', { request_id: 'initial-preparation' })
   for (let attempt = 0; ; attempt++) {
     const objects = await request(firstApi + '/objects')
     if (objects.task?.task_id === extraction.task_id && objects.task.status === 'succeeded') {

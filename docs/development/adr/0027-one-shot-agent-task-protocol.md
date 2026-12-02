@@ -38,9 +38,9 @@ status: accepted
 
 ## 创建接口的退役范围
 
-以下 11 个现有 `POST` 按业务逐项迁移到对应模块的 `…/tasks` 创建入口。表中剧本和资产路径相对于 `/api/v1/script-processing`，工作台路径相对于 `/api/v1/studio/projects/{project_id}/directing/chapters/{chapter_id}`。
+以下 11 个旧 `POST` 已停用，对应操作通过各业务模块的 `…/tasks` 创建入口受理。表中旧剧本和资产路径相对于 `/api/v1/script-processing`，工作台路径相对于 `/api/v1/studio/projects/{project_id}/directing/chapters/{chapter_id}`。
 
-| 模块 | 操作 | 待退役的创建路径 |
+| 模块 | 操作 | 已退役的创建路径 |
 | --- | --- | --- |
 | 剧本 | 一致性检查 | `/check-consistency-async` |
 | 剧本 | 原文优化 | `/optimize-script-async` |
@@ -54,7 +54,7 @@ status: accepted
 | 工作台 | 场次对象提取 | `/sequences/{sequence_id}/objects/extractions` |
 | 工作台 | 分镜连续性检查 | `/sequences/{sequence_id}/canvases/{canvas_id}/continuity-check` |
 
-每项操作在新入口承接原有业务校验、调用方切换后下线旧 `POST`，同步更新 OpenAPI、生成客户端及相关测试。七个剧本和资产 Agent 的提示词、输出定义与业务校验继续复用。专用于旧入口的请求包装、创建回执和手写分派随各自调用方迁移而退出。
+新入口承接原有业务校验，OpenAPI 与生成客户端同步移除了旧创建操作。七个剧本和资产 Agent 继续复用现有提示词、输出定义和业务校验。存量 Worker 分派仅处理迁移前受理的快照。
 
 通用任务查询、状态、结果和取消接口继续使用。三个已采用 `…/slots/{slot_id}/tasks` 的图片创建接口沿用现有路径。会话与画布保留各自的运行、快照和事件接口，工作台保留候选读取、差异、采用与放弃等业务操作。
 
