@@ -7,8 +7,14 @@ type CursorEvent = { cursor: number; type?: string }
 
 /** Shared incremental SSE transport. HTTP discovery stays in generated operations;
  * reconnect only resumes observation, and commits a cursor after the consumer accepts it. */
-export function connectEventStream<T extends CursorEvent>({ url, onEvent, onConnection, config = OpenAPI, reconnectMs = 1000 }: {
-  url: () => Promise<string>; onEvent: (event: T) => void; onConnection?: (state: StreamConnection) => void;
+type StreamSource =
+  | { url: () => Promise<string>; request?: never }
+  | { request: (cursor?: number) => PromiseLike<unknown> & { cancel: () => void }; url?: never }
+
+export function connectEventStream<T extends CursorEvent>({
+  url, request, onEvent, onConnection, config = OpenAPI, reconnectMs = 1000,
+}: StreamSource & {
+  onEvent: (event: T) => void; onConnection?: (state: StreamConnection) => void;
   config?: OpenAPIConfig; reconnectMs?: number;
 }) {
   const controller = new AbortController()
@@ -18,17 +24,31 @@ export function connectEventStream<T extends CursorEvent>({ url, onEvent, onConn
     while (!controller.signal.aborted) {
       onConnection?.(reconnecting ? 'reconnecting' : 'connecting')
       try {
-        const endpoint = await url()
-        if (controller.signal.aborted) break
-        const base = config.BASE || (typeof window !== 'undefined' ? window.location.origin : undefined)
-        const target = new URL(endpoint, base)
-        if (cursor !== undefined) target.searchParams.set('cursor', String(cursor))
-        const headers = await getHeaders(config, { method: 'GET', url: target.href, headers: { Accept: 'text/event-stream' } })
-        const response = await fetch(target, { headers, signal: controller.signal,
-          credentials: config.WITH_CREDENTIALS ? config.CREDENTIALS : undefined })
-        if (!response.ok || !response.body) throw new Error(`Stream HTTP ${response.status}`)
+        let response: unknown
+        if (request) {
+          const pending = request(cursor)
+          const cancel = () => pending.cancel()
+          controller.signal.addEventListener('abort', cancel, { once: true })
+          try { response = await pending } finally { controller.signal.removeEventListener('abort', cancel) }
+        } else {
+          const endpoint = await url()
+          if (controller.signal.aborted) break
+          const base = config.BASE || (typeof window !== 'undefined' ? window.location.origin : undefined)
+          const target = new URL(endpoint, base)
+          if (cursor !== undefined) target.searchParams.set('cursor', String(cursor))
+          const headers = await getHeaders(config, { method: 'GET', url: target.href, headers: { Accept: 'text/event-stream' } })
+          response = await fetch(target, { headers, signal: controller.signal,
+            credentials: config.WITH_CREDENTIALS ? config.CREDENTIALS : undefined })
+        }
+        if (!(response instanceof Response) || !response.ok || !response.body ||
+            !response.headers.get('content-type')?.startsWith('text/event-stream')) {
+          throw new Error('Event stream unavailable')
+        }
         onConnection?.('connected')
         const reader = response.body.getReader(), decoder = new TextDecoder()
+        const closeReader = () => { void reader.cancel().catch(() => {}) }
+        controller.signal.addEventListener('abort', closeReader, { once: true })
+        if (controller.signal.aborted) closeReader()
         let buffer = '', data: string[] = []
         const line = (value: string) => {
           if (!value) {
@@ -53,7 +73,11 @@ export function connectEventStream<T extends CursorEvent>({ url, onEvent, onConn
               line(buffer.slice(0, end)); buffer = buffer.slice(end + size)
             }
           }
-        } finally { await reader.cancel().catch(() => {}); reader.releaseLock() }
+        } finally {
+          controller.signal.removeEventListener('abort', closeReader)
+          await reader.cancel().catch(() => {})
+          reader.releaseLock()
+        }
       } catch { /* Preserve the last confirmed projection and resume from its cursor. */ }
       if (controller.signal.aborted) break
       reconnecting = true

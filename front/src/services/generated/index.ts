@@ -615,6 +615,7 @@ export type { TaskCancelRead } from './models/TaskCancelRead';
 export type { TaskCancelRequest } from './models/TaskCancelRequest';
 export type { TaskCreated } from './models/TaskCreated';
 export type { TaskCreatedRead } from './models/TaskCreatedRead';
+export type { TaskEventRead } from './models/TaskEventRead';
 export type { TaskListItemRead } from './models/TaskListItemRead';
 export type { TaskOutputHistoryRead } from './models/TaskOutputHistoryRead';
 export type { TaskOutputPageRead } from './models/TaskOutputPageRead';

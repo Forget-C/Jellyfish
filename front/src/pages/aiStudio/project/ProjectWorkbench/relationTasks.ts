@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { FilmService } from '../../../../services/generated'
-import type { TaskStatus, TaskStatusRead } from '../../../../services/generated'
+import type { TaskEventRead, TaskStatus, TaskStatusRead } from '../../../../services/generated'
+
+import { connectEventStream } from '../../../../services/eventStream'
 
 export const CONSISTENCY_CHECK_RELATION_TYPE = 'consistency_check'
 export const SCRIPT_OPTIMIZATION_RELATION_TYPE = 'script_optimization'
@@ -37,6 +39,7 @@ type UseRelationTaskPollingOptions = {
   relationType: string
   relationEntityId?: string | null
   pollIntervalMs?: number
+  streamEvents?: boolean
   onTaskSettled?: (taskId: string, finalTask?: RelationTaskState | null) => Promise<void> | void
 }
 
@@ -126,6 +129,7 @@ export function useRelationTaskPolling({
   relationType,
   relationEntityId,
   pollIntervalMs = RELATION_TASK_POLL_INTERVAL_MS,
+  streamEvents = false,
   onTaskSettled,
 }: UseRelationTaskPollingOptions) {
   const [task, setTask] = useState<RelationTaskState | null>(null)
@@ -185,11 +189,35 @@ export function useRelationTaskPolling({
     }
   }, [enabled, relationEntityId, relationType])
 
+  const activeTaskId = isActiveTaskStatus(task?.status) ? task?.taskId : undefined
+
+  useEffect(() => {
+    if (!enabled || !activeTaskId || !streamEvents) return
+    const stream = connectEventStream<TaskEventRead>({
+      request: cursor => FilmService.taskEvents({ taskId: activeTaskId, cursor }),
+      onEvent: event => {
+        if (event.task_id !== activeTaskId || event.type !== 'task.status') return
+        const next = toRelationTaskStateFromStatusRead(event.payload as TaskStatusRead)
+        if (isActiveTaskStatus(next.status)) {
+          setTask(next)
+          taskRef.current = next
+          return
+        }
+        setTask(null)
+        setSettledTask(next)
+        taskRef.current = null
+        previousTaskIdRef.current = null
+        void Promise.resolve(onTaskSettledRef.current?.(activeTaskId, next)).catch(() => undefined)
+      },
+    })
+    return () => stream.close()
+  }, [activeTaskId, enabled, streamEvents])
+
   useEffect(() => {
     let cancelled = false
     let timer: number | null = null
 
-    if (!enabled || !task?.taskId || !isActiveTaskStatus(task.status)) {
+    if (!enabled || streamEvents || !task?.taskId || !isActiveTaskStatus(task.status)) {
       return () => {
         cancelled = true
       }
@@ -236,7 +264,7 @@ export function useRelationTaskPolling({
       cancelled = true
       if (timer !== null) window.clearTimeout(timer)
     }
-  }, [enabled, pollIntervalMs, task?.taskId, task?.status])
+  }, [enabled, pollIntervalMs, streamEvents, task?.taskId, task?.status])
 
   return { task, settledTask, setTrackedTask, previousTaskIdRef }
 }

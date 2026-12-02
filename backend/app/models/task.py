@@ -3,7 +3,7 @@
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, JSON, String, Text
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, JSON, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.contracts.task import TaskExecutionMode, TaskStatus
@@ -28,6 +28,7 @@ class Task(Base, TimestampMixin):
     status: Mapped[str] = mapped_column(String(16), nullable=False, default=TaskStatus.queued)
     stage: Mapped[str] = mapped_column(String(32), nullable=False, default="queued")
     progress: Mapped[int | None] = mapped_column(Integer)
+    event_cursor: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
     execution_mode: Mapped[str] = mapped_column(String(16), nullable=False, default=TaskExecutionMode.direct)
     worker_instance_id: Mapped[str | None] = mapped_column(String(64))
     input_snapshot: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
@@ -89,3 +90,14 @@ class TaskOutput(Base):
         CheckConstraint("delivery_status IS NULL OR delivery_status IN ('published','conflicted','skipped')", name="ck_task_outputs_delivery"),
         CheckConstraint("ordinal >= 0", name="ck_task_outputs_ordinal"),
     )
+
+
+class TaskEvent(Base):
+    """Committed task events replayed by their per-task sequence number."""
+
+    __tablename__ = "task_events"
+
+    task_id: Mapped[str] = mapped_column(ForeignKey("tasks.id", ondelete="CASCADE"), primary_key=True)
+    cursor: Mapped[int] = mapped_column(Integer, primary_key=True)
+    type: Mapped[str] = mapped_column(String(64), nullable=False)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)

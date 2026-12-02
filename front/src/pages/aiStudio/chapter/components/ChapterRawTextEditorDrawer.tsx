@@ -424,6 +424,7 @@ export function ChapterRawTextEditorDrawer({
   const { task: simplifyTask, settledTask: simplifySettledTask, trackTaskData: trackSimplifyTaskData, applyCancelData: applySimplifyCancelData, setTrackedTask: setTrackedSimplifyTask } = useCancelableRelationTask({
     enabled: open && !!chapterId,
     relationType: SCRIPT_SIMPLIFICATION_RELATION_TYPE,
+    streamEvents: true,
     relationEntityId: chapterId,
     onTaskSettled: applySimplifyResult,
   })

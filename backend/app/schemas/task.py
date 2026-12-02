@@ -31,6 +31,16 @@ class TaskStatusRead(BaseModel):
     started_at_ts: float | None = None
     finished_at_ts: float | None = None
     elapsed_ms: int | None = None
+    supported_events: list[str] = Field(default_factory=lambda: ["task.status"])
+
+
+class TaskEventRead(BaseModel):
+    """One committed event in a task's resumable stream."""
+
+    task_id: str
+    cursor: int
+    type: str
+    payload: dict
 
 
 class TaskSourceRead(BaseModel):
