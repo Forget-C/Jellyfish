@@ -68,7 +68,7 @@ try {
   const history = page.getByRole('dialog', { name: 'Task history' })
   await history.getByRole('combobox', { name: 'Task status' }).click()
   await page.locator('.ant-select-item-option').filter({ hasText: 'Completed' }).click()
-  await history.getByRole('row').filter({ hasText: '试验 2' }).getByRole('button', { name: 'View' }).click()
+  await history.getByRole('row').filter({ hasText: '试验 2' }).getByRole('button', { name: 'View', exact: true }).click()
   await page.waitForURL(url => url.pathname === '/lab' && url.searchParams.get('session') === 'lab-2')
   console.log('Task filters, elapsed time, cancellation ID and return to source verified in English.')
 } finally {

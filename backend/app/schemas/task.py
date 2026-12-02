@@ -4,6 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.core.contracts.task_presentation import TaskResultPresentation
 from app.core.contracts.task import TASK_STATUS_EVENT, TaskStatus
 from app.core.contracts.generation_delivery import GenerationDeliveryResult
 
@@ -113,6 +114,7 @@ class TaskResultRead(TaskStatusRead):
     operation_key: str | None = None
     output_version: int | None = None
     metadata: dict | None = None
+    presentation: TaskResultPresentation | None = None
     outputs: list[TaskOutputRead] = Field(default_factory=list)
     generation_delivery: GenerationDeliveryResult | None = None
     error: str = ""

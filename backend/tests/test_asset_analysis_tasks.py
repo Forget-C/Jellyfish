@@ -2,15 +2,19 @@
 
 import asyncio
 import json
+from dataclasses import replace
 
 import httpx
 import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from app.core.contracts.task_presentation import TaskResultPresentation
 from app.core.db import Base
 from app.models.llm import Model, ModelSettings, Provider
 from app.models.studio import Actor, Costume, Project, Prop, Scene
+from app.models.task import Task
+from app.services.one_shot_agents import ASSET_ANALYSIS_AGENTS, ONE_SHOT_AGENTS
 from app.task_worker import TaskWorker
 from tests.one_shot_cutover import cutover_client
 from tests.test_script_processing_agents import _MockChatModel
@@ -104,3 +108,61 @@ async def test_asset_analysis_never_returns_unvalidated_candidates(asset_task_cl
     await process_task(sessions, monkeypatch, invalid)
     result = (await client.get(f"/api/v1/film/tasks/{task_id}/result")).json()["data"]
     assert result["status"] == "failed" and result["result"] is None
+
+
+@pytest.mark.asyncio
+async def test_task_details_keep_the_output_and_presentation_used_when_admitted(asset_task_client, monkeypatch):
+    client, sessions = asset_task_client
+    path = "/api/v1/studio/entities/actor/asset/analysis/tasks"
+    request = {"request_id": "before-change", "description": "她留着短发"}
+    original = await client.post(path, json=request)
+    assert original.status_code == 201, original.text
+    original_id = original.json()["data"]["task_id"]
+    original_path = f"/api/v1/film/tasks/{original_id}/result"
+    running = (await client.get(original_path)).json()["data"]
+    assert running["result"] is None
+    original_presentation = running["presentation"]
+    suggestions, issues = original_presentation["sections"]
+    assert (suggestions["kind"], suggestions["field"], suggestions["label"]) == ("list", "suggestions", "资产建议")
+    assert [definition["field"] for definition in suggestions["fields"]] == ["field", "value", "source", "evidence"]
+    assert suggestions["fields"][0]["value_labels"]["hair"] == "发型发色"
+    assert suggestions["fields"][2]["value_labels"]["explicit"] == "原文明示"
+
+    current = ASSET_ANALYSIS_AGENTS["actor"]
+    changed = TaskResultPresentation.model_validate({"sections": [
+        {**suggestions, "label": "新版资产建议", "fields": [
+            {**suggestions["fields"][0], "value_labels": {"hair": "新版发型"}}, *suggestions["fields"][1:],
+        ]}, issues,
+    ]})
+    updated = replace(current, version=2, presentation=changed)
+    monkeypatch.setitem(ASSET_ANALYSIS_AGENTS, "actor", updated)
+    monkeypatch.setitem(ONE_SHOT_AGENTS, (updated.key, updated.version), updated)
+    candidate = {"field": "hair", "value": "短发", "source": "explicit", "evidence": "留着短发"}
+    await process_task(sessions, monkeypatch, [candidate])
+    second = await client.post(path, json={**request, "request_id": "after-change"})
+    assert second.status_code == 201, second.text
+    await process_task(sessions, monkeypatch, [candidate])
+
+    old = (await client.get(original_path)).json()["data"]
+    new = (await client.get(f"/api/v1/film/tasks/{second.json()['data']['task_id']}/result")).json()["data"]
+    assert old["output_version"] == 1 and old["presentation"] == original_presentation
+    assert new["output_version"] == 2 and new["presentation"] == changed.model_dump(mode="json")
+    assert old["result"]["suggestions"] == new["result"]["suggestions"] == [candidate]
+    assert "secret" not in json.dumps(old)
+
+
+@pytest.mark.asyncio
+async def test_historical_asset_result_without_a_presentation_remains_readable(asset_task_client, monkeypatch):
+    client, sessions = asset_task_client
+    accepted = await client.post("/api/v1/studio/entities/actor/asset/analysis/tasks",
+                                 json={"request_id": "legacy", "description": "她留着短发"})
+    task_id = accepted.json()["data"]["task_id"]
+    candidate = {"field": "hair", "value": "短发", "source": "explicit", "evidence": "留着短发"}
+    await process_task(sessions, monkeypatch, [candidate])
+    async with sessions.begin() as db:
+        row = await db.get(Task, task_id)
+        row.input_snapshot = {key: value for key, value in row.input_snapshot.items() if key not in {"task_result_presentation", "agent_output_version"}}
+
+    response = (await client.get(f"/api/v1/film/tasks/{task_id}/result")).json()["data"]
+    assert response["output_version"] is None and response["result"]["suggestions"] == [candidate]
+    assert response["presentation"]["sections"][0]["fields"][0]["value_labels"]["hair"] == "发型发色"

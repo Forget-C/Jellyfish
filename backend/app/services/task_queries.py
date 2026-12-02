@@ -11,6 +11,7 @@ from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.task import TASK_MEDIA_OUTPUT_EVENT, TASK_STATUS_EVENT, TASK_TEXT_DELTA_EVENT, TERMINAL_TASK_STATUSES
+from app.core.contracts.task_presentation import default_task_presentation
 from app.core.contracts.generation_delivery import DeliveredArtifact, GenerationDeliveryResult
 from app.models.task import Task, TaskEvent, TaskOutput
 from app.services.task_sources import resolve_task_sources
@@ -250,6 +251,7 @@ class TaskQueries:
             Task.error_code, Task.error_message, Task.public_text_field, Task.retry_of_task_id,
             Task.input_snapshot["agent_output_version"].as_integer().label("agent_output_version"),
             Task.input_snapshot["task_public_metadata"].label("public_metadata"),
+            Task.input_snapshot["task_result_presentation"].label("presentation"),
         ).where(Task.id.in_(task_ids)))).all()
         rows = (await self.db.execute(select(
             TaskOutput.task_id, TaskOutput.ordinal, FileItem.id.label("file_id"), FileItem.type,
@@ -298,5 +300,6 @@ def _result_view(task, rows: list, partial: TaskPartialResultRead | None) -> Tas
         **status_view(task).model_dump(), result=task.result, partial_result=partial, outputs=outputs,
         operation_key=task.kind if task.agent_output_version is not None else None,
         output_version=task.agent_output_version, metadata=task.public_metadata,
+        presentation=task.presentation if task.presentation is not None else default_task_presentation(task.kind),
         generation_delivery=delivery, error=task.error_message or "", error_code=task.error_code,
     )
