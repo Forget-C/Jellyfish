@@ -11,6 +11,21 @@ from app.services.generation_canvas.output_resolution import CanvasOutputContext
 from app.services.generation_canvas.current_state import CanvasCurrentState
 
 
+async def available_video_result(db, result):
+    """成功的单视频结果必须有一个仍可用的视频文件。"""
+    from app.services.studio.files import require_available_file
+    if len(result.outputs) != 1:
+        return False
+    video = CanvasResolvedOutput.model_validate(result.outputs[0])
+    if video.modality != 'video' or not video.file_id or not video.available:
+        return False
+    try:
+        await require_available_file(db, file_id=video.file_id, expected_type='video')
+    except HTTPException:
+        return False
+    return True
+
+
 async def sync_task_fact(db: AsyncSession, task, *, delta: str | None = None):
     """Task 已锁定并写事实后调用；覆盖所有真实终态，不能自行提交或发网络请求。"""
     if task.target_type != 'canvas_node':
@@ -60,13 +75,17 @@ async def sync_task_fact(db: AsyncSession, task, *, delta: str | None = None):
             await enqueue_automatic_checks(db, node, task.project_id)
             canvas = await db.get(GenerationCanvas, node.canvas_id, populate_existing=True)
             current_state = CanvasCurrentState(db, canvas.project_id)
-            try:
-                context = CanvasOutputContext(CanvasDocument.model_validate(canvas.document))
-                basis = await current_state.current_basis(canvas, node.card_id,
-                    await current_state.current_outputs(canvas, context=context), context=context)
-                can_publish = basis.compiled.can_run and basis.basis_hash == node.basis_hash
-            except HTTPException:
-                can_publish = False
+            context = CanvasOutputContext(CanvasDocument.model_validate(canvas.document))
+            if task.kind == 'video_generation':
+                card = context.cards.get(node.card_id)
+                can_publish = card is not None and card.type == 'model.video' and await available_video_result(db, result)
+            else:
+                try:
+                    basis = await current_state.current_basis(canvas, node.card_id,
+                        await current_state.current_outputs(canvas, context=context), context=context)
+                    can_publish = basis.compiled.can_run and basis.basis_hash == node.basis_hash
+                except HTTPException:
+                    can_publish = False
             if can_publish:
                 pointer = await db.get(CanvasCurrentOutput, (node.canvas_id, node.card_id))
                 if pointer:

@@ -240,6 +240,10 @@ async def test_published_video_updates_frame_without_changing_accepted_next_shot
             accepted = await accept('b', 'frozen')
             color = 'blue'
             await accept('a', 'blue-video')
+            next(card for card in doc['cards'] if card['id'] == 'a')['config']['seconds'] = None
+            edited = await runtime.client.put(runtime.url, json={'request_id': 'edit-during-video',
+                'expected_revision': 3, 'document': doc})
+            assert edited.status_code == 200, edited.text
             await tick()
             assert (await precheck('b'))['input']['video_media']['frames']['first']['file_id'] == red
             await tick()

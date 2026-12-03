@@ -127,9 +127,12 @@ class CanvasCurrentState:
                     await resolve(source_id)
                 else:
                     pending.extend(source.card_id for source in dependency_sources(cards[source_id], document.id))
-            basis = await self.current_basis(canvas, card_id, result, context=context)
             stored_result = stored[card_id]
-            is_current = basis.compiled.can_run and basis.basis_hash == stored_result.basis_hash
+            # 已发布视频按结果集消费，卡片参数只用于下一次生成。
+            is_current = True
+            if cards[card_id].type != 'model.video':
+                basis = await self.current_basis(canvas, card_id, result, context=context)
+                is_current = basis.compiled.can_run and basis.basis_hash == stored_result.basis_hash
             result[card_id] = [CanvasResolvedOutput.model_validate(item).model_copy(update={
                 "basis_current": is_current, "result_set_id": stored_result.id}) for item in stored_result.outputs]
             # 正式位置保留身份，但文件撤回后不能继续作为可用输入，也不以重跑承诺放行。

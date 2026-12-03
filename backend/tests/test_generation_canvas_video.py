@@ -154,12 +154,13 @@ async def test_actual_worker_video_frame_fields_and_every_poll_keep_original_tar
     rejected = await runtime.client.delete(runtime.url, params={**canvas_params(runtime.url), **({'expected_revision': 2})})
     assert rejected.status_code == 409 and rejected.json()['detail']['code'] == 'RUN_SCOPE_BUSY'
     assert preview['input']['video_media']['frames']['keys'][0]['file_id'] != preview['input']['video_media']['frames']['first']['file_id']
+    changed = (await runtime.client.get(runtime.url)).json()['data']['document']
+    next(card for card in changed['cards'] if card['id'] == 'v')['config']['seconds'] = None
     if named:
-        changed = (await runtime.client.get(runtime.url)).json()['data']['document']
         changed['cards'][0]['name'] = '新名字'
         changed['cards'][1]['angle'] = '背面'
-        saved = await runtime.client.put(runtime.url, json={'request_id': 'edit-after-acceptance', 'expected_revision': 2, 'document': changed})
-        assert saved.status_code == 200, saved.text
+    saved = await runtime.client.put(runtime.url, json={'request_id': 'edit-after-acceptance', 'expected_revision': 2, 'document': changed})
+    assert saved.status_code == 200, saved.text
 
     calls = []
     video_bytes = b'complete-video-original-audio-track'
@@ -206,7 +207,12 @@ async def test_actual_worker_video_frame_fields_and_every_poll_keep_original_tar
     assert image_storage['generated/' + accepted['task_ids'][0] + '/0'][0] == video_bytes
     state = (await runtime.client.get(runtime.url + '/runtime')).json()['data']
     node = state['runs'][0]['nodes'][0]
-    assert node['status'] == 'succeeded' and node['result_set_id'] and not node['current_output_updated']
+    assert node['status'] == 'succeeded' and node['result_set_id'] and node['current_output_updated']
+    video = state['current_outputs']['v'][0]
+    assert video['result_set_id'] == node['result_set_id'] and video['basis_current'] and video['available']
+    assert node['basis']['card']['config']['seconds'] == 5
+    reopened = (await runtime.client.get(runtime.url)).json()['data']['document']
+    assert next(card for card in reopened['cards'] if card['id'] == 'v')['config']['seconds'] is None
     saved = await runtime.client.get(runtime.url + f"/runs/{accepted['run_id']}/nodes/{node['id']}/outputs/0/content")
     assert saved.status_code == 200, saved.text
     assert saved.json()['data']['type'] == 'content.video'

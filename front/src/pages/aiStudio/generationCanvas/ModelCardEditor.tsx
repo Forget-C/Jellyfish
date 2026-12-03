@@ -304,7 +304,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
       <p role="status">{uiText(canvasNodeStatusLabels[node.status] || node.status)} · {uiText(node.stage === 'queued' ? '等待执行' : canvasNodeStageLabels[node.stage] || node.stage)}{node.progress !== undefined && node.progress !== null && ` · ${node.progress}%`}</p>
       {node.text && <div role="region" aria-label={uiText("运行正文")}><CanvasTextPreview text={node.text} label={uiText("生成正文")} /></div>}
       {node.error_message && <Alert type="error" message={`${node.error_code || uiText("运行失败")}: ${node.error_message}`} />}
-      {node.status === 'succeeded' && !node.current_output_updated && <small>{uiText("配置已改变，结果保留在本次运行，未替换当前输出")}</small>}
+      {node.status === 'succeeded' && !node.current_output_updated && <small>{uiText(card.type === 'model.video' ? "本次结果仅入历史" : "配置已改变，结果保留在本次运行，未替换当前输出")}</small>}
       {!activeNode(node) && node.status !== 'succeeded' && node.text && <small>{uiText("未完成正文保留；未成为正式输出")}</small>}
     </section>}
     {formalOutputs.length > 0 && <section aria-label={uiText("当前正式输出")}>{card.type === 'model.text'

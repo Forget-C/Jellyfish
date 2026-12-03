@@ -24,7 +24,7 @@ export function CardStatusSummary({ card, node, outputs, readonly, missingImage,
   const stale = outputs.some(output => output.basis_current === false)
   const retained = outputs.length > 0 && !!node && node.status !== 'succeeded'
   const changed = node?.status === 'succeeded' && !node.current_output_updated
-  const reasons = [node?.error_message, stale && '依据已变，旧正式输出仍保留', changed && '配置已变，本次结果未替换正式输出'].filter(Boolean)
+  const reasons = [node?.error_message, stale && '依据已变，旧正式输出仍保留', changed && (card.type === 'model.video' ? '本次结果仅入历史' : '配置已变，本次结果未替换正式输出')].filter(Boolean)
   const config = 'config' in card ? card.config : undefined
   const specification = [config && 'target_ratio' in config && config.target_ratio, config && 'resolution_profile' in config && config.resolution_profile].filter(value => typeof value === 'string' && value).join(' · ')
   return <section className="generation-card-status" aria-label={model ? uiText("模型状态摘要") : uiText("卡片状态摘要")}>
