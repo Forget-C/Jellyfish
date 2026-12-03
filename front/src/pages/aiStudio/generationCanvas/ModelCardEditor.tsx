@@ -297,7 +297,6 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
     </div>
   }
   const automatic = savedVideo ? resolved.compiled?.automatic_subject_images || {} : {}
-  const excluded = (videoCard?.excluded_subject_card_ids || []).filter(id => !adopted.some(binding => binding.source.card_id === id && binding.input_port === 'subject_image'))
   const entries: AssociationEntry[] = associationSources(document, card.id, sources).map(entry => {
     const selected = entry.outputs.some(output => !!automatic[output.source.card_id] || bindings.some(binding => sourceKey(binding.source) === sourceKey(output.source)))
     const name = labelFor(entry.outputs[0])
@@ -316,7 +315,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
         message={`${diagnostic.code}: ${diagnostic.message}`} />)}
     </section>
     {card.type !== 'model.image' && resolved.candidates.map(output => <PhotographyInputScope key={sourceKey(output.source)} card={card} output={output} binding={bindings.find(value => sourceKey(value.source) === sourceKey(output.source))} onChange={onChange} disabled={disabled} />)}
-    {card.type === 'model.video' && <VideoInputBindings adoptionIssue={videoAdoptionIssue} document={document} labels={labels} card={card as VideoModelCard} candidates={resolved.candidates} loading={resolved.loading} capability={capability} disabled={disabled} onChange={onChange} />}
+    {card.type === 'model.video' && <VideoInputBindings automatic={automatic} adoptionIssue={videoAdoptionIssue} document={document} labels={labels} card={card as VideoModelCard} candidates={resolved.candidates} loading={resolved.loading} capability={capability} disabled={disabled} onChange={onChange} />}
     <details className="generation-material-results"><summary>{uiText("运行状态与正式输出")}</summary>
 
     {node && <section aria-label={uiText("本次运行")} data-run-id={node.run_id}>
@@ -339,7 +338,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
     const keys = new Set(entry.outputs.map(output => sourceKey(output.source)))
     return <>
       {entry.outputs.map(output => directInput(output, context))}
-      {card.type === 'model.video' && <VideoInputBindings adoptionIssue={videoAdoptionIssue} document={document} labels={labels} card={card as VideoModelCard} candidates={entry.outputs} sourceOnly={keys} onLocate={() => context.close(false)} loading={resolved.loading} capability={capability} disabled={disabled} onChange={onChange} />}
+      {card.type === 'model.video' && <VideoInputBindings automatic={automatic} adoptionIssue={videoAdoptionIssue} document={document} labels={labels} card={card as VideoModelCard} candidates={entry.outputs} sourceOnly={keys} onLocate={() => context.close(false)} loading={resolved.loading} capability={capability} disabled={disabled} onChange={onChange} />}
       {card.type !== 'model.video' && entry.outputs.map(output => <WorkbenchButton key={sourceKey(output.source)} disabled={disabled || resolved.loading || !!candidateIssue(output)} onClick={() => {
         context.close(false)
         promptEditor.current?.insertReference(output.source)
@@ -351,17 +350,6 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
   const associations = <CanvasAssociations entries={entries} sourceActions={sourceActions} sessionKey={`${card.id}:${editorOpen}`} loading={resolved.loading} error={resolved.error} renderDetails={renderDetails} onLocateSource={onLocateDesign} onInspect={() => { if (management.current) management.current.open = false }} />
   return <CardComposer associations={associations} parameters={modelParameters} parameterAction={resultDisplay} status={status}
     submit={<WorkbenchIconButton className="generation-material-submit" variant="primary" label={busy ? uiText("运行中") : uiText("预检运行")} icon={<ArrowUpOutlined />} loading={checking} disabled={submitDisabled} onClick={submit} />}>
-    {videoCard && resolved.candidates.filter(output => output.modality === 'image' && (automatic[output.source.card_id] || excluded.includes(output.source.card_id))).map(output => {
-      const id = output.source.card_id
-      const omitted = excluded.includes(id)
-      const source = document.cards?.find(item => item.id === id)
-      const name = automatic[id] || (source && 'name' in source && source.name) || displayLabel(output)
-      return <div key={id}><span>{uiText(omitted ? "已排除同名参考 · {{name}}" : "按角色名自动采用 · {{name}}", { name })}</span>
-        {output.file_id && <details><summary>{uiText("预览")} {name}</summary><MediaPreview fileId={output.file_id} type="image" /></details>}
-        <WorkbenchButton size="small" disabled={disabled || resolved.loading} onClick={() => onChange({ ...videoCard,
-          excluded_subject_card_ids: omitted ? excluded.filter(value => value !== id) : [...excluded, id],
-        })}>{uiText(omitted ? "恢复{{name}}" : "排除{{name}}", { name })}</WorkbenchButton></div>
-    })}
     {diagnostics.length > 0 && <Alert type="warning" message={<ul>{diagnostics.map(message => <li key={message}>{message}</li>)}</ul>} />}
     {videoCard?.model_id && capability && (!audioSwitch || hasSavedSoundDesign) && <small aria-label={uiText("原生声音输出能力")}>
       {hasSavedSoundDesign && uiText("已保存输入采用声音设计 · ")}

@@ -12,8 +12,8 @@ import { useGraphRules } from './CanvasCatalogContext'
 import { trimVideoSubjectName, videoSubjectKey } from './videoCardOptions'
 
 /** 管理显式用途与主体分组，同名角色的自动采用由编译结果展示。 */
-export function VideoInputBindings({ document, card, candidates, labels, capability, loading, disabled, onChange, sourceOnly, onLocate, adoptionIssue }: {
-  document: CanvasDocument; sourceOnly?: Set<string>; onLocate?: () => void; card: VideoModelCard; candidates: CanvasResolvedOutput[]; labels: Map<string, string>; capability?: CanvasModelCapability; loading?: boolean; disabled?: boolean; onChange: (card: VideoModelCard) => void; adoptionIssue: (next: VideoModelCard) => string | undefined
+export function VideoInputBindings({ document, card, candidates, labels, automatic, capability, loading, disabled, onChange, sourceOnly, onLocate, adoptionIssue }: {
+  automatic: Record<string, string>; document: CanvasDocument; sourceOnly?: Set<string>; onLocate?: () => void; card: VideoModelCard; candidates: CanvasResolvedOutput[]; labels: Map<string, string>; capability?: CanvasModelCapability; loading?: boolean; disabled?: boolean; onChange: (card: VideoModelCard) => void; adoptionIssue: (next: VideoModelCard) => string | undefined
 }) {
   const uiText = useUiText()
   const { portLabels, cardDefinitions, candidatePorts } = useGraphRules()
@@ -36,8 +36,16 @@ export function VideoInputBindings({ document, card, candidates, labels, capabil
       const key = sourceKey(output.source)
       const label = labels.get(key) || output.token
       const supported = candidatePorts(document, output.source, card.id, capability)
+      const id = output.source.card_id
+      const excluded = card.excluded_subject_card_ids || []
+      const omitted = excluded.includes(id) && !bindings.some(binding => binding.source.card_id === id && binding.input_port === 'subject_image')
+      const characterImage = output.source.port_id === 'image' && output.source.position === 0 && document.cards?.find(source => source.id === id && source.type === 'reference.character')
+      const automaticName = characterImage && 'name' in characterImage && (omitted ? characterImage.name || label : automatic[id])
       return <div key={key}>
-        <strong>{label} · {output.available ? uiText("候选") : pendingOutputLabel(output)}</strong>
+        <strong>{label} · {automaticName ? uiText(omitted ? "已排除同名参考 · {{name}}" : "按角色名自动采用 · {{name}}", { name: automaticName }) : output.available ? uiText("候选") : pendingOutputLabel(output)}</strong>
+        {automaticName && <WorkbenchButton size="small" disabled={disabled || loading} onClick={() => onChange({ ...card,
+          excluded_subject_card_ids: omitted ? excluded.filter(value => value !== id) : [...excluded, id],
+        })}>{uiText(omitted ? "恢复自动采用" : "排除自动采用")}</WorkbenchButton>}
         <NamedImageSummary output={output} displayLabel={label} />
         {supported.some(port => port.startsWith('subject_')) && <Input aria-label={uiText("主体分组 {{label}}", { label })} placeholder={uiText("明确填写主体分组名称")} value={names[key] || ''}
           disabled={disabled} onChange={event => setNames({ ...names, [key]: event.target.value })} />}

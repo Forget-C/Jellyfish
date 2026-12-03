@@ -75,21 +75,34 @@ try {
   page.on('pageerror', error => console.log('PAGE ERROR', error.message))
   await page.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
   const omni = await createStoryboardCanvas(base, 'S02 悟空挥棒')
-  const upload = new FormData()
-  upload.append('file', new Blob([Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64')], { type: 'image/png' }), 'character.png')
-  upload.append('project_id', 'canvas-project')
-  upload.append('usage_kind', 'canvas_upload')
-  upload.append('source_ref', omni.id)
-  const file = (await (await fetch(api + '/api/v1/studio/files/upload', { method: 'POST', body: upload })).json()).data
+  const uploadReference = async filename => {
+    const upload = new FormData()
+    upload.append('file', new Blob([Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64')], { type: 'image/png' }), filename)
+    upload.append('project_id', 'canvas-project')
+    upload.append('usage_kind', 'canvas_upload')
+    upload.append('source_ref', omni.id)
+    const response = await fetch(api + '/api/v1/studio/files/upload', { method: 'POST', body: upload })
+    assert.ok(response.ok, await response.clone().text())
+    return (await response.json()).data
+  }
+  const file = await uploadReference('character.png')
+  const valley = await uploadReference('valley.png')
+  assert.notEqual(file.id, valley.id)
   const source = { canvas_id: omni.id, card_id: 'picture', port_id: 'image', position: 0 }
   const omniDoc = withFixedSource(omni, { ...omni.document, cards: [
-    { id: 's02', type: 'model.video', model_id: 'video-omni', prompt: { segments: [{ id: 'p', kind: 'text', text: '孙悟空挥棒' }] } },
+    { id: 's02', type: 'model.video', model_id: 'video-omni',
+      input_bindings: [{ id: 'place-use', input_port: 'subject_image', prompt_owned: true, source: { ...source, card_id: 'place' } }],
+      prompt: { segments: [{ id: 'p', kind: 'text', text: '孙悟空挥棒' }, { id: 'valley-ref', kind: 'reference', binding_id: 'place-use' }] } },
+    { id: 'background', type: 'content.image', file_id: valley.id },
+    { id: 'place', type: 'reference.place', name: '荒芜山谷', image_binding: { source: { ...source, card_id: 'background' }, file_id: valley.id } },
     { id: 'picture', type: 'content.image', file_id: file.id },
     { id: 'character', type: 'reference.character', name: '孙悟空', image_binding: { source, file_id: file.id } },
   ], edges: [
+    { id: 'place-image', source_card: 'background', source_port: 'image', target_card: 'place', target_port: 'image_source' },
+    { id: 'place-subject', source_card: 'place', source_port: 'image', target_card: 's02', target_port: 'subject_image' },
     { id: 'image-use', source_card: 'picture', source_port: 'image', target_card: 'character', target_port: 'image_source' },
     { id: 'role', source_card: 'character', source_port: 'image', target_card: 's02', target_port: 'subject_image' },
-  ], input_order: { character: { image_source: ['image-use'] }, s02: { subject_image: ['role'] } } })
+  ], input_order: { character: { image_source: ['image-use'] }, place: { image_source: ['place-image'] }, s02: { subject_image: ['role', 'place-subject'] } } })
   const omniSeed = await fetch(storyboardCanvasApi(base, omni.id), { method: 'PUT', headers: jsonHeaders,
     body: JSON.stringify({ request_id: 'omni-seed', expected_revision: 0, document: omniDoc }) })
   assert.ok(omniSeed.ok, await omniSeed.text())
@@ -98,25 +111,33 @@ try {
   const warning = page.getByRole('button', { name: '主体参考警告', exact: true })
   await warning.hover()
   await page.getByRole('button', { name: '启用图片类型' }).click()
-  const exclude = page.getByRole('button', { name: '排除孙悟空', exact: true })
-  await exclude.waitFor()
+  const characterTile = page.getByRole('button', { name: /孙悟空.*使用中/ })
+  await characterTile.waitFor()
+  assert.equal(await page.getByRole('button', { name: /排除/ }).count(), 0)
   await page.getByRole('button', { name: '预检运行', exact: true }).click()
   const omniPreview = page.getByRole('region', { name: '运行预检', exact: true })
   await omniPreview.getByText('按角色名自动采用 · 孙悟空', { exact: true }).waitFor()
   await omniPreview.getByRole('img').first().waitFor()
   let selected = await precheckVideo(omni, 's02')
-  assert.deepEqual(selected.input.video_media.subjects.map(group => [group.name, group.media[0].file_id]), [['孙悟空', file.id]])
+  const subjectFiles = preview => preview.input.video_media.subjects.flatMap(group => group.media.map(item => item.file_id)).sort()
+  assert.deepEqual(subjectFiles(selected), [file.id, valley.id].sort())
   await page.getByRole('dialog', { name: '运行预检', exact: true }).press('Escape')
-  await exclude.click()
+  await characterTile.click()
+  await page.getByRole('button', { name: '排除自动采用', exact: true }).click()
   await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
   await page.reload()
   await page.locator('[data-card-id="s02"]').press('Enter')
-  const restore = page.getByRole('button', { name: '恢复孙悟空', exact: true })
+  await page.getByRole('button', { name: /孙悟空.*候选/ }).waitFor()
+  const management = page.locator('.wb-details:visible').getByLabel('管理候选与采用', { exact: true })
+  await management.filter({ hasText: '已采用 1' }).click()
+  const restore = page.getByRole('button', { name: '恢复自动采用', exact: true })
   await restore.waitFor()
   selected = await precheckVideo(omni, 's02')
-  assert.deepEqual(selected.input.video_media.subjects, [])
+  assert.deepEqual(subjectFiles(selected), [valley.id])
   await restore.click()
-  await exclude.waitFor()
+  await characterTile.waitFor()
+  await management.filter({ hasText: '已采用 2' }).waitFor()
+  assert.deepEqual(subjectFiles(await precheckVideo(omni, 's02')), [file.id, valley.id].sort())
   assert.equal((await providerSubmissions()).length, 0)
   const waiting = await createStoryboardCanvas(base, '尾帧占位')
   const waitingDoc = { ...waiting.document, cards: [
