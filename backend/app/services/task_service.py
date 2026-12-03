@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import or_, select, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.task_presentation import default_task_presentation
@@ -24,6 +24,7 @@ from app.models.task import Task, TaskInput, TaskOutput
 from app.schemas.interaction import ChatToolCall
 from app.schemas.storyboard_interaction import StoryboardDialogueMessage
 
+from app.services.one_shot_agents import ONE_SHOT_AGENTS
 from app.services.chat.tool_calls import close_unconfirmed_calls
 
 AWAITING_STORYBOARD_ANSWER = 'awaiting_storyboard_answer'
@@ -34,12 +35,8 @@ SUBMISSION_UNKNOWN = 'submission_unknown'
 REMOTE_CANCEL_SENT = {"cancel_sending", "cancel_accepted"}
 TASK_KINDS = frozenset({
     "text_chat", "canvas_check", CANVAS_MEDIA_PROCESSING, AUTO_CHECK_DISPATCH, "image_generation", "video_generation",
-    "script_consistency",
-    "script_character_portrait", "script_prop_info", "script_scene_info", "script_costume_info",
-    "script_optimize", "script_simplify",
-    "directing_storyboard", "directing_storyboard_check", "directing_object_extract", "directing_shooting_check", "directing_divide",
-    "directing_design", "directing_review", "directing_review_revision",
-})
+    "directing_storyboard", "directing_design", "directing_review", "directing_review_revision",
+}) | frozenset(key for key, _version in ONE_SHOT_AGENTS)
 MEDIA_KINDS = frozenset({"image_generation", "video_generation"})
 Delivery = Callable[[AsyncSession, Task], Awaitable[None]]
 
@@ -101,6 +98,10 @@ class TaskService:
                          for role, ordinal, file_id in inputs])
         await self.db.flush()
         return row
+
+    async def delete_retired_tasks(self, task_ids: Sequence[str]) -> None:
+        """清理已解除业务引用的开发库历史任务。"""
+        await self.db.execute(delete(Task).where(Task.id.in_(task_ids)))
 
     async def retry(self, task_id: str, *, request_id: str, reject_active: bool) -> tuple[Task, bool]:
         """复制原任务输入，按原任务和动作标识重放受理；调用方负责核对业务准入与占用锁。"""

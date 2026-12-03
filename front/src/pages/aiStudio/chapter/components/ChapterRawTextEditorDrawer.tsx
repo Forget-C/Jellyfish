@@ -19,13 +19,11 @@ import {
   CONSISTENCY_CHECK_RELATION_TYPE,
   SCRIPT_OPTIMIZATION_RELATION_TYPE,
   SCRIPT_SIMPLIFICATION_RELATION_TYPE,
-  isActiveTaskStatus,
   useCancelableRelationTask,
 } from '../../project/ProjectWorkbench/relationTasks'
 import { executeAsyncTaskCreate, executeTaskCancel, notifyExistingTask } from '../../components/taskActionHelpers'
 import { handleTaskResultSafely } from '../../components/taskResultHelpers'
 import { useRelationTaskNotification } from '../../components/taskNotificationHelpers'
-import { useTaskUiStore } from '../../components/taskUiStore'
 import { useTaskPageContext } from '../../components/taskPageContext'
 import { TASK_COPY } from '../../components/taskCopy'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
@@ -423,7 +421,7 @@ export function ChapterRawTextEditorDrawer({
     if (typeof time === 'number') setLastCheckAt(previous => Math.max(previous ?? time, time))
   }, [consistencySettledTask])
 
-  const { task: simplifyTask, settledTask: simplifySettledTask, trackTaskData: trackSimplifyTaskData, applyCancelData: applySimplifyCancelData, setTrackedTask: setTrackedSimplifyTask } = useCancelableRelationTask({
+  const { task: simplifyTask, settledTask: simplifySettledTask, trackTaskData: trackSimplifyTaskData, applyCancelData: applySimplifyCancelData } = useCancelableRelationTask({
     enabled: open && !!chapterId,
     relationType: SCRIPT_SIMPLIFICATION_RELATION_TYPE,
     streamEvents: true,
@@ -535,11 +533,7 @@ export function ChapterRawTextEditorDrawer({
           }
           return response
         },
-        trackTaskData: data => {
-          if (isActiveTaskStatus(data.status)) return trackSimplifyTaskData(data)
-          void applySimplifyResult(data.task_id)
-          return null
-        },
+        trackTaskData: trackSimplifyTaskData,
         startedMessage: uiText(simplifyTaskCopy.startedMessage),
         reusedMessage: uiText(simplifyTaskCopy.reusedMessage),
         fallbackErrorMessage: uiText("智能精简失败"),
@@ -571,11 +565,7 @@ export function ChapterRawTextEditorDrawer({
           }
           return response
         },
-        trackTaskData: data => {
-          if (isActiveTaskStatus(data.status)) return trackSimplifyTaskData(data)
-          void applySimplifyResult(data.task_id)
-          return null
-        },
+        trackTaskData: trackSimplifyTaskData,
         startedMessage: uiText(simplifyTaskCopy.startedMessage),
         reusedMessage: uiText(simplifyTaskCopy.reusedMessage),
         fallbackErrorMessage: uiText("智能精简失败"),
@@ -626,11 +616,7 @@ export function ChapterRawTextEditorDrawer({
           if (response.data && pendingSourceRequests.current.check === request) delete pendingSourceRequests.current.check
           return response
         },
-        trackTaskData: data => {
-          if (isActiveTaskStatus(data.status)) return trackConsistencyTaskData(data)
-          void applyConsistencyTaskResult(data.task_id)
-          return null
-        },
+        trackTaskData: trackConsistencyTaskData,
         startedMessage: uiText(consistencyTaskCopy.startedMessage),
         reusedMessage: uiText(consistencyTaskCopy.reusedMessage),
         fallbackErrorMessage: uiText("一致性检查失败"),
@@ -695,11 +681,7 @@ export function ChapterRawTextEditorDrawer({
           if (response.data && pendingSourceRequests.current.repair === request) delete pendingSourceRequests.current.repair
           return response
         },
-        trackTaskData: data => {
-          if (isActiveTaskStatus(data.status)) return trackOptimizeTaskData(data)
-          void applyOptimizeResult(data.task_id)
-          return null
-        },
+        trackTaskData: trackOptimizeTaskData,
         startedMessage: uiText(optimizeTaskCopy.startedMessage),
         reusedMessage: uiText(optimizeTaskCopy.reusedMessage),
         fallbackErrorMessage: uiText("一键优化失败"),
@@ -717,15 +699,7 @@ export function ChapterRawTextEditorDrawer({
       await executeTaskCancel({
         taskId: simplifyTask.taskId,
         reason: '用户在原文编辑抽屉取消智能精简任务',
-        applyCancelData: data => {
-          const next = applySimplifyCancelData(data)
-          if (next && !isActiveTaskStatus(next.status)) {
-            setTrackedSimplifyTask(null)
-            useTaskUiStore.getState().removeTask(next.taskId)
-            if (next.status === 'succeeded') void applySimplifyResult(next.taskId)
-          }
-          return next
-        },
+        applyCancelData: applySimplifyCancelData,
         cancelledImmediatelyMessage: uiText(simplifyTaskCopy.cancelledImmediatelyMessage),
         cancelRequestedMessage: uiText(simplifyTaskCopy.cancelRequestedMessage),
         fallbackErrorMessage: uiText("取消智能精简任务失败"),

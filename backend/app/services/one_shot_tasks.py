@@ -1,0 +1,109 @@
+"""在业务目标锁下受理一次性 Agent 任务。"""
+
+from fastapi import HTTPException
+from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.contracts.task import TaskStatus
+from app.core.contracts.model_capabilities import ModelCapabilityProfile
+from app.core.integrations.model_capabilities import describe_operation
+from app.models.llm import Model, ModelCategoryKey, ModelSettings, Provider
+from app.models.task import Task
+from app.schemas.task import TaskCreatedRead
+from app.services.llm.provider_resolver import resolve_provider_config_from_provider
+from app.services.llm.task_execution import freeze_model_execution
+from app.services.one_shot_agents import OneShotAgent
+from app.services.task_service import TaskService
+
+
+async def find_one_shot_request(
+    db: AsyncSession, *, operation: OneShotAgent, request_id: str, request_payload: dict,
+    target_type: str, target_id: str,
+) -> TaskCreatedRead | None:
+    """Match a replay against the original request even if server-owned inputs changed."""
+    existing = await db.scalar(select(Task).where(
+        Task.kind == operation.key, Task.target_type == target_type, Task.target_id == target_id,
+        Task.input_snapshot["agent_request_id"].as_string() == request_id,
+    ))
+    if existing is None:
+        return None
+    return one_shot_replay_receipt(existing, request_payload)
+
+
+def one_shot_replay_receipt(existing: Task, request_payload: dict) -> TaskCreatedRead:
+    """同一任务身份只能重放原始业务请求。"""
+    if existing.input_snapshot.get("agent_request", existing.input_snapshot["agent_input"]) != request_payload:
+        raise HTTPException(409, detail="task_request_conflict")
+    return TaskCreatedRead(task_id=existing.id, status=TaskStatus(existing.status), reused=True)
+
+
+async def submit_one_shot_task(
+    db: AsyncSession, *, operation: OneShotAgent, request_id: str, inputs: BaseModel,
+    target_type: str, target_id: str, project_id: str | None, metadata: dict,
+    reject_active: bool, model_id: str | None = None, request_payload: dict | None = None,
+    title: str | None = None, snapshot_metadata: dict | None = None,
+) -> TaskCreatedRead:
+    """在调用方锁定业务目标后处理请求重放与受理。"""
+    replay = await find_one_shot_request(
+        db, operation=operation, request_id=request_id,
+        request_payload=inputs.model_dump(mode="json") if request_payload is None else request_payload,
+        target_type=target_type, target_id=target_id,
+    )
+    if replay is not None:
+        return replay
+    return await create_one_shot_task(
+        db, operation=operation, request_id=request_id, inputs=inputs, target_type=target_type, target_id=target_id,
+        project_id=project_id, metadata=metadata, reject_active=reject_active, model_id=model_id,
+        request_payload=request_payload, title=title, snapshot_metadata=snapshot_metadata,
+    )
+
+
+async def create_one_shot_task(
+    db: AsyncSession, *, operation: OneShotAgent, request_id: str, inputs: BaseModel,
+    target_type: str, target_id: str, project_id: str | None, metadata: dict,
+    reject_active: bool, model_id: str | None = None, request_payload: dict | None = None,
+    title: str | None = None, snapshot_metadata: dict | None = None,
+) -> TaskCreatedRead:
+    """在同一个业务锁内确认没有回执、准备好输入后创建任务。"""
+    payload = operation.input_type.model_validate(inputs.model_dump()).model_dump(mode="json")
+    if reject_active:
+        active = await db.scalar(select(Task).where(
+            Task.target_type == target_type, Task.target_id == target_id, Task.kind == operation.key,
+            Task.status.in_((TaskStatus.queued, TaskStatus.running)),
+        ).limit(1))
+        if active is not None:
+            raise HTTPException(409, detail="task_target_busy")
+
+    if model_id is None:
+        settings = await db.get(ModelSettings, 1)
+        model_id = settings.default_text_model_id if settings else None
+    model = await db.get(Model, model_id) if model_id else None
+    if model is None or model.category != ModelCategoryKey.text:
+        raise HTTPException(400, detail="model_unavailable")
+    provider = await db.get(Provider, model.provider_id)
+    if provider is None:
+        raise HTTPException(400, detail="model_unavailable")
+    config = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey.text)
+    basis = freeze_model_execution(model, provider, config)
+    snapshot = {
+        **(snapshot_metadata or {}),
+        "agent_request_id": request_id, "agent_input": payload, "agent_output_version": operation.version,
+        "task_public_metadata": metadata, "model_execution_basis": basis.model_dump(mode="json"),
+    }
+    presentation = operation.presentation
+    if presentation is not None:
+        snapshot["task_result_presentation"] = presentation.model_dump(mode="json")
+    if request_payload is not None:
+        snapshot["agent_request"] = request_payload
+    public_text_field = None
+    if operation.public_text_field and describe_operation(
+        basis.provider_key, basis.model_name, ModelCapabilityProfile.model_validate(basis.capability_profile or {}),
+        operation="chat",
+    ).features.native_streaming:
+        public_text_field = operation.public_text_field
+    task = await TaskService(db).submit(
+        kind=operation.key, title=title or operation.key, target_type=target_type, target_id=target_id,
+        project_id=project_id, provider_id=provider.id, snapshot=snapshot, public_text_field=public_text_field,
+    )
+    return TaskCreatedRead(task_id=task.id, status=TaskStatus(task.status))

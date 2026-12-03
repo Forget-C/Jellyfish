@@ -5,6 +5,7 @@ from typing import Any
 
 import httpx
 from fastapi import HTTPException
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.generation import FrozenGenerationConfig
@@ -53,6 +54,17 @@ def freeze_model_execution(model: Model, provider: Provider, config: ResolvedPro
     )
 
 
+def freeze_generation_config(model: Model, provider: Provider, config: ResolvedProviderConfig) -> FrozenGenerationConfig:
+    """将提交时的模型依据序列化为生成任务和画布共用的私有快照。"""
+    try:
+        basis = freeze_model_execution(model, provider, config)
+        return FrozenGenerationConfig(
+            runtime_model_id=basis.model_id, **basis.model_dump(exclude={"model_id"}),
+        )
+    except (ValidationError, httpx.InvalidURL) as exc:
+        raise HTTPException(422, detail="generation_model_unavailable") from exc
+
+
 async def resolve_task_model_execution(
     db: AsyncSession, basis: ModelExecutionBasis, category: ModelCategoryKey, *, verify_model: bool = True,
 ) -> ResolvedProviderConfig:
@@ -83,23 +95,11 @@ async def resolve_task_model_execution(
     return config
 
 
-def runtime_generation_config(
-    frozen: FrozenGenerationConfig, model_id: str,
-) -> FrozenGenerationConfig:
-    """Convert a proven historical generation route using its original model identity."""
-    if frozen.runtime_model_id is not None:
-        return frozen
-    return frozen.model_copy(update={
-        "api_key": None, "runtime_model_id": model_id, "base_url": _execution_endpoint(frozen.base_url),
-        "model_params": without_model_credentials(frozen.model_params),
-    })
-
-
 def frozen_model_basis(frozen: FrozenGenerationConfig) -> ModelExecutionBasis:
     """Read the route and original parameters from a runtime-credential generation snapshot."""
     return ModelExecutionBasis.model_validate({
         "model_id": frozen.runtime_model_id,
-        **frozen.model_dump(exclude={"api_key", "runtime_model_id", "text_response_mode"}),
+        **frozen.model_dump(exclude={"runtime_model_id", "text_response_mode"}),
     })
 
 def runtime_text_parameters(params: dict[str, Any], config: ResolvedProviderConfig) -> dict[str, Any]:

@@ -4,11 +4,8 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Generic, Literal, TypeVar
 
-from fastapi import HTTPException
 from langchain_core.language_models.chat_models import BaseChatModel
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.chains.agents import (
     CharacterPortraitAnalysisAgent, CostumeInfoAnalysisAgent, PropInfoAnalysisAgent, SceneInfoAnalysisAgent,
@@ -21,21 +18,13 @@ from app.core.contracts.directing.scene_objects import SceneObjectExtraction, Sc
 from app.core.contracts.directing.scene_storyboard import SavedStoryboardCheckInput, StoryboardReviewReport
 from app.core.contracts.directing.shooting_preparation import ShootingCheckInput, ShootingCheckReport
 from app.core.contracts.directing.workspace import DivisionResult, DivisionTaskInput
-from app.core.contracts.model_capabilities import ModelCapabilityProfile
-from app.core.contracts.task import TaskStatus, validate_public_text_field
-from app.core.integrations.model_capabilities import describe_operation
+from app.core.contracts.task import validate_public_text_field
 from app.core.contracts.task_presentation import TaskResultPresentation
-from app.models.llm import Model, ModelCategoryKey, ModelSettings, Provider
-from app.models.task import Task
 from app.schemas.skills.script_processing import (
     ScriptConsistencyCheckResult, ScriptConsistencyIssue, ScriptOptimizationResult, ScriptSimplificationResult,
 )
 from app.schemas.source_explanations import SourceExplanation
-from app.schemas.task import TaskCreatedRead
 from app.services.chapters.script_operations import check_consistency, optimize_source, validate_repair_input
-from app.services.llm.provider_resolver import resolve_provider_config_from_provider
-from app.services.llm.task_execution import freeze_model_execution
-from app.services.task_service import TaskService
 
 
 Input = TypeVar("Input", bound=BaseModel)
@@ -236,76 +225,3 @@ ONE_SHOT_AGENTS = {
         SCENE_OBJECT_EXTRACTION, SAVED_STORYBOARD_CHECK, *ASSET_ANALYSIS_AGENTS.values(),
     )
 }
-
-
-async def find_one_shot_request(
-    db: AsyncSession, *, operation: OneShotAgent, request_id: str, request_payload: dict,
-    target_type: str, target_id: str,
-) -> TaskCreatedRead | None:
-    """Match a replay against the original request even if server-owned inputs changed."""
-    existing = await db.scalar(select(Task).where(
-        Task.kind == operation.key, Task.target_type == target_type, Task.target_id == target_id,
-        Task.input_snapshot["agent_request_id"].as_string() == request_id,
-    ))
-    if existing is None:
-        return None
-    if existing.input_snapshot.get("agent_request", existing.input_snapshot["agent_input"]) != request_payload:
-        raise HTTPException(409, detail="task_request_conflict")
-    return TaskCreatedRead(task_id=existing.id, status=TaskStatus(existing.status), reused=True)
-
-
-async def submit_one_shot_task(
-    db: AsyncSession, *, operation: OneShotAgent, request_id: str, inputs: BaseModel,
-    target_type: str, target_id: str, project_id: str | None, metadata: dict,
-    reject_active: bool, model_id: str | None = None, request_payload: dict | None = None,
-    title: str | None = None, snapshot_metadata: dict | None = None,
-) -> TaskCreatedRead:
-    """在调用方锁定业务目标后处理请求重放与受理。"""
-    payload = operation.input_type.model_validate(inputs.model_dump()).model_dump(mode="json")
-    replay = await find_one_shot_request(
-        db, operation=operation, request_id=request_id,
-        request_payload=payload if request_payload is None else request_payload,
-        target_type=target_type, target_id=target_id,
-    )
-    if replay is not None:
-        return replay
-    if reject_active:
-        active = await db.scalar(select(Task).where(
-            Task.target_type == target_type, Task.target_id == target_id, Task.kind == operation.key,
-            Task.status.in_((TaskStatus.queued, TaskStatus.running)),
-        ).limit(1))
-        if active is not None:
-            raise HTTPException(409, detail="task_target_busy")
-
-    if model_id is None:
-        settings = await db.get(ModelSettings, 1)
-        model_id = settings.default_text_model_id if settings else None
-    model = await db.get(Model, model_id) if model_id else None
-    if model is None or model.category != ModelCategoryKey.text:
-        raise HTTPException(400, detail="model_unavailable")
-    provider = await db.get(Provider, model.provider_id)
-    if provider is None:
-        raise HTTPException(400, detail="model_unavailable")
-    config = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey.text)
-    basis = freeze_model_execution(model, provider, config)
-    snapshot = {
-        **(snapshot_metadata or {}),
-        "agent_request_id": request_id, "agent_input": payload, "agent_output_version": operation.version,
-        "task_public_metadata": metadata, "model_execution_basis": basis.model_dump(mode="json"),
-    }
-    presentation = operation.presentation
-    if presentation is not None:
-        snapshot["task_result_presentation"] = presentation.model_dump(mode="json")
-    if request_payload is not None:
-        snapshot["agent_request"] = request_payload
-    public_text_field = None
-    if operation.public_text_field and describe_operation(
-        basis.provider_key, basis.model_name, ModelCapabilityProfile.model_validate(basis.capability_profile or {}),
-        operation="chat",
-    ).features.native_streaming:
-        public_text_field = operation.public_text_field
-    task = await TaskService(db).submit(
-        kind=operation.key, title=title or operation.key, target_type=target_type, target_id=target_id,
-        project_id=project_id, provider_id=provider.id, snapshot=snapshot, public_text_field=public_text_field,
-    )
-    return TaskCreatedRead(task_id=task.id, status=TaskStatus(task.status))

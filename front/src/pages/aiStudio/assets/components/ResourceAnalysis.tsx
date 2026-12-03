@@ -3,7 +3,7 @@ import type { AssetFieldSuggestion } from './assetAnalysisResult'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Alert, Button, Card, Space, Tag } from 'antd'
 import { FilmService, StudioEntitiesService } from '../../../../services/generated'
-import { isActiveTaskStatus, useCancelableRelationTask } from '../../project/ProjectWorkbench/relationTasks'
+import { useCancelableRelationTask } from '../../project/ProjectWorkbench/relationTasks'
 import { handleTaskResultSafely } from '../../components/taskResultHelpers'
 import { ASSET_FIELDS, previewAssetDescription, type AssetFacts, type AssetFieldName, type StructuredAssetType } from './AssetFactsFields'
 
@@ -65,7 +65,6 @@ export function ResourceAnalysis({ kind, id, name, facts, supplement, disabled, 
       if (!data) throw new Error('missing asset task receipt')
       if (pendingRequest.current === request) pendingRequest.current = undefined
       trackTaskData(data)
-      if (!isActiveTaskStatus(data.status)) await readResult(data.task_id)
     } catch { setError(uiText("智能检测提交失败，输入已保留")) }
     finally { setSubmitting(false) }
   }

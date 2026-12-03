@@ -26,6 +26,7 @@ try {
   let usedOldRoute = false
   const cursors = []
   let statusPolls = 0
+  let resultReads = 0
   const createPath = '/api/v1/studio/chapters/ch1/simplification/tasks'
   await page.route('**/api/**', async route => {
     const req = route.request()
@@ -57,11 +58,12 @@ try {
       }
       return route.fulfill({
         contentType: 'text/event-stream',
-        body: cursor === null ? frame(1, 'queued', 0) + frame(2, 'running', 30) : frame(3, 'succeeded', 100),
+        body: cursor === null ? frame(1, 'queued', 0) + frame(2, 'running', 30) : frame(3, 'succeeded', 100) + frame(4, 'succeeded', 100),
       })
     }
     if (path.endsWith('/film/tasks/simplify1/status')) statusPolls++
     if (path.endsWith('/film/tasks/simplify1/result')) {
+      resultReads++
       return respond({
         task_id: 'simplify1', status: 'succeeded',
         result: { simplified_script_text: '雨停了。', simplification_summary: '保留天气转折。' },
@@ -96,6 +98,7 @@ try {
   assert.equal(await text.inputValue(), '雨停了。')
   assert.equal(usedOldRoute, false)
   assert.deepEqual(cursors, [null, '2'])
+  assert.equal(resultReads, 1)
   assert.equal(statusPolls, 0)
   const [request] = submissions
   assert.equal(submissions.length, 1)

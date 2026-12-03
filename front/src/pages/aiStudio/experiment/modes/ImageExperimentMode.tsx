@@ -1,3 +1,4 @@
+import { ExperimentResultMedia } from '../components/ExperimentResultMedia'
 import { ExperimentMediaTask } from '../components/ExperimentMediaTask'
 import { useUiText } from '../../../../uiText'
 import { bindChatSession, readTrialHistory } from '../../../../services/chatSession'
@@ -224,9 +225,10 @@ export function ImageExperimentMode({ sessionId, ensureSession, clearSessionMess
                 ? <div>{item.content}</div> : null
             )}
             {isUser ? <ExperimentHistoryReferences files={files} references={(item.referenceFileIds ?? []).map((id) => ({ id, label: uiText("参考图") }))} /> : null}
-            {!isUser && item.taskId && <ExperimentMediaTask kind="image" receipt={item.receipt} submittedPrompt={item.submittedPrompt}
+            {!isUser && (item.taskId ? <ExperimentMediaTask kind="image" receipt={item.receipt} submittedPrompt={item.submittedPrompt}
             status={item.status} progress={item.progress} unavailable={item.unavailable} error={item.error}
-            urls={item.resultUrls ?? []} onRetry={item.taskId === runningTaskId ? retryStatus : undefined} />}
+            urls={item.resultUrls ?? []} onRetry={item.taskId === runningTaskId ? retryStatus : undefined} />
+            : (item.resultUrls?.length ?? 0) > 0 && <ExperimentResultMedia kind="image" urls={item.resultUrls ?? []} />)}
         </ExperimentMessageBubble>
       })}
     </div>

@@ -10,7 +10,8 @@ from pydantic import ValidationError
 
 from app.models.llm import ModelCategoryKey
 from app.services.llm.resolver import build_provider_agent_model, get_model_by_category, get_provider_by_model_or_id
-from app.services.one_shot_agents import SCRIPT_SIMPLIFICATION, SimplificationInput, submit_one_shot_task
+from app.services.one_shot_tasks import submit_one_shot_task
+from app.services.one_shot_agents import SCRIPT_SIMPLIFICATION, SimplificationInput
 from app.services.studio.experiment_messages import ExperimentMessageDraft, append_experiment_messages, publish_analysis_task_message
 
 

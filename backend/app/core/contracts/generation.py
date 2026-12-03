@@ -150,16 +150,8 @@ class FrozenGenerationConfig(BaseModel):
     )
     provider_id: str = Field(min_length=1)
     provider_key: str = Field(min_length=1)
-    api_key: str | None = Field(default=None, min_length=1, repr=False, exclude_if=lambda value: value is None)
-    runtime_model_id: str | None = Field(default=None, min_length=1, exclude_if=lambda value: value is None)
+    runtime_model_id: str = Field(min_length=1)
     base_url: str | None
-
-    @model_validator(mode="after")
-    def require_credential_source(self) -> "FrozenGenerationConfig":
-        """旧快照含固定密钥，新快照通过固定模型身份取得运行时凭据。"""
-        if (self.api_key is None) == (self.runtime_model_id is None):
-            raise ValueError("exactly one media credential source is required")
-        return self
 
 
 class ResolvedGenerationSnapshot(BaseModel):

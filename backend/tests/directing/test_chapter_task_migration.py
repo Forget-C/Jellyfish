@@ -5,9 +5,11 @@ import json
 from types import SimpleNamespace
 
 import pytest
+from sqlalchemy import event
 
 from app.models.llm import Model, ModelSettings, Provider
 from app.models.studio import Chapter
+from app.models.task import Task
 from app.task_worker import TaskWorker
 from tests.directing.test_store import database
 from tests.one_shot_cutover import cutover_client
@@ -60,12 +62,24 @@ async def test_division_and_shooting_check_run_without_legacy_paths(tmp_path, mo
             invalid_preparation = {'notes': [{'id': 'wrong', 'text': '范围越界', 'scope': {'start': 0, 'end': 100}}]}
             invalid = await client.post(CHAPTER + '/shooting-checks/tasks', json={**check, 'preparation': invalid_preparation})
             assert invalid.status_code == 422
-            division_response = await client.post(CHAPTER + '/division/tasks', json=analysis)
+            receipt_queries = []
+            def record_lookup(_conn, _cursor, statement, _params, _context, _many):
+                if 'FROM tasks' in statement and 'JSON_EXTRACT' in statement:
+                    receipt_queries.append(statement)
+
+            event.listen(sessions.kw['bind'].sync_engine, 'before_cursor_execute', record_lookup)
+            division_response, division_duplicate = await asyncio.gather(*(
+                client.post(CHAPTER + '/division/tasks', json=analysis) for _ in range(2)))
             assert division_response.status_code == 201, division_response.text
-            check_response = await client.post(CHAPTER + '/shooting-checks/tasks', json=check)
+            check_response, check_duplicate = await asyncio.gather(*(
+                client.post(CHAPTER + '/shooting-checks/tasks', json=check) for _ in range(2)))
             assert check_response.status_code == 201, check_response.text
+            event.remove(sessions.kw['bind'].sync_engine, 'before_cursor_execute', record_lookup)
+            assert len(receipt_queries) == 4  # One lookup per submission, including both replays.
             division_id = division_response.json()['data']['task_id']
             check_id = check_response.json()['data']['task_id']
+            assert division_duplicate.json()['data']['task_id'] == division_id
+            assert check_duplicate.json()['data']['task_id'] == check_id
             async with sessions.begin() as db:
                 (await db.get(Chapter, 'ch1')).raw_text = '已改原文'
             replay = await client.post(CHAPTER + '/division/tasks', json=analysis)
@@ -73,6 +87,8 @@ async def test_division_and_shooting_check_run_without_legacy_paths(tmp_path, mo
             replay_check = await client.post(CHAPTER + '/shooting-checks/tasks', json=check)
             assert replay_check.json()['data']['task_id'] == check_id and replay_check.json()['data']['reused']
             conflict = await client.post(CHAPTER + '/division/tasks', json={**analysis, 'instruction': '另按镜头划分'})
+            assert conflict.status_code == 409
+            conflict = await client.post(CHAPTER + '/shooting-checks/tasks', json={**check, 'model_id': 'changed'})
             assert conflict.status_code == 409
             worker = TaskWorker(sessions)
             try:
@@ -99,3 +115,12 @@ async def test_division_and_shooting_check_run_without_legacy_paths(tmp_path, mo
             assert {item['task_id']: item['title'] for item in listed.json()['data']['items']} == {
                 division_id: '分析章节场次', check_id: '整章拍摄检查',
             }
+
+            # A historical shooting check has the same business identity in its older request field.
+            async with sessions.begin() as db:
+                row = await db.get(Task, check_id)
+                row.input_snapshot = {'request': row.input_snapshot['agent_request'], 'run_args': row.input_snapshot['agent_input']}
+            legacy_replay = await client.post(CHAPTER + '/shooting-checks/tasks', json=check)
+            assert legacy_replay.json()['data'] == {'task_id': check_id, 'status': 'succeeded', 'reused': True}
+            legacy_conflict = await client.post(CHAPTER + '/shooting-checks/tasks', json={**check, 'model_id': 'other'})
+            assert legacy_conflict.status_code == 409

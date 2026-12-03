@@ -28,7 +28,7 @@ def test_infer_ratio_from_size_supports_ratio_and_resolution() -> None:
 
 def test_unconnected_resolution_declaration_does_not_disable_video_generation() -> None:
     config = FrozenGenerationConfig(
-        model_name="sora-2", provider_id="provider", provider_key="openai", api_key="test", base_url=None,
+        model_name="sora-2", provider_id="provider", provider_key="openai", runtime_model_id="model", base_url=None,
         capability_profile={"video_modes": {"text_to_video": {
             "supported": True, "duration_by_resolution": {"720p": [5, 10]},
         }}},
@@ -41,7 +41,7 @@ def test_unconnected_resolution_declaration_does_not_disable_video_generation() 
 
 def test_vidu_subject_declared_rules_accept_known_implicit_output_parameters() -> None:
     config = FrozenGenerationConfig(
-        model_name="viduq2-pro", provider_id="provider", provider_key="vidu", api_key="test", base_url=None,
+        model_name="viduq2-pro", provider_id="provider", provider_key="vidu", runtime_model_id="model", base_url=None,
         capability_profile={"video_modes": {"subject_reference": {
             "supported": True, "duration_by_resolution": {"720p": [5, 8], "1080p": [5]},
         }}},

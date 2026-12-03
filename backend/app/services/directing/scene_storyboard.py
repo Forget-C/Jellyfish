@@ -45,10 +45,12 @@ from app.services.generation_canvas.document_save import prepare_document
 from app.services.directing.storyboard_save import StoryboardSaveEvidence
 from app.services.generation_canvas.store import CanvasStore
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
+from app.services.llm.task_execution import freeze_model_execution
 from app.services.llm.resolver import get_model_by_category
 from app.services.studio.file_usages import upsert_file_usage
 from app.schemas.task import TaskCreatedRead
-from app.services.one_shot_agents import SAVED_STORYBOARD_CHECK, submit_one_shot_task
+from app.services.one_shot_tasks import submit_one_shot_task
+from app.services.one_shot_agents import SAVED_STORYBOARD_CHECK
 from app.services.task_service import AWAITING_STORYBOARD_ANSWER, TaskService
 
 
@@ -212,17 +214,16 @@ class SceneStoryboardService(SceneObjectService):
             return await self._retry_production(chapter_id, sequence_id, failed, body)
         request = self._retry_request(failed, body.request_id, body.basis_token, use_saved=body.use_saved_objects)
         return await self._submit(chapter_id, sequence_id, request,
-                                  canvas_id=failed.input_snapshot['canvas_id'], retry_of_task_id=task_id, regenerate=body.regenerate, structure_choice_id=body.structure_choice_id, correction_notes=body.correction_notes.strip())
+                                  canvas_id=failed.input_snapshot['canvas_id'], failed=failed, regenerate=body.regenerate, structure_choice_id=body.structure_choice_id, correction_notes=body.correction_notes.strip())
 
     @staticmethod
     def _retry_request(failed: Task, request_id: str, basis_token: str | None = None, *,
-                       use_saved: bool = False, preview: bool = False) -> StoryboardReextractRequest:
+                       use_saved: bool = False) -> StoryboardReextractRequest:
         """保留原任务实际文本模型，单独记录本次确认依据。"""
         config = {**{key: value for key, value in failed.input_snapshot['storyboard_request'].items()
                      if key not in ('regenerate', 'structure_choice_id', 'correction_notes')}, 'request_id': request_id,
                   'basis_token': basis_token, 'use_saved_objects': use_saved}
-        if basis_token or preview:
-            config['text_model_id'] = failed.input_snapshot['model_id']
+        config['text_model_id'] = failed.input_snapshot['model_id']
         return StoryboardReextractRequest.model_validate(config)
 
     async def read_storyboard_retry_basis(self, chapter_id: str, sequence_id: str, task_id: str) -> StoryboardRetryBasis:
@@ -243,7 +244,7 @@ class SceneStoryboardService(SceneObjectService):
             preview = await self._production_retry_basis(sequence, chapter, failed)
             await self._ensure_no_active_storyboard(sequence_id, preview.canvas_id)
             return preview
-        body = self._retry_request(failed, 'preview', preview=True)
+        body = self._retry_request(failed, 'preview')
         canvas, prior_task_id = await self._reextract_baseline(sequence, chapter, failed.input_snapshot['canvas_id'], body, lock=False)
         await self._ensure_no_active_storyboard(sequence_id, canvas.id)
         await self._ensure_not_retried(sequence_id, task_id)
@@ -487,6 +488,13 @@ class SceneStoryboardService(SceneObjectService):
             raise ValueError('请选择可用的图片或视频生产模型')
         return model, production, await model_capability(self.db, production.id)
 
+    async def _production_execution_basis(self, model: Model) -> dict:
+        """固定制作规划所依据的视频模型身份和路由。"""
+        provider = await self.db.get(Provider, model.provider_id)
+        category = ModelCategoryKey(model.category)
+        config = resolve_provider_config_from_provider(provider=provider, category=category)
+        return {'category': category.value, 'model': freeze_model_execution(model, provider, config).model_dump(mode='json')}
+
     async def _interactive_video_capability(self, model_id: str) -> CanvasModelCapability:
         option = await get_canvas_model_option(self.db, model_id)
         if option.category != ModelCategoryKey.video or not option.capability:
@@ -525,7 +533,7 @@ class SceneStoryboardService(SceneObjectService):
             **snapshot, 'storyboard_request': request, 'production_plan_source': task_id, 'run_args': args,
             'baseline': {**snapshot['baseline'], 'revision': canvas.revision},
             'interactive_initial_revision': canvas.revision, 'review_current_document': canvas.document,
-            'review_basis': basis,
+            'review_basis': basis, 'production_execution_basis': await self._production_execution_basis(production),
         })
 
     async def _production_baseline(self, sequence, chapter, source: Task, revision: int, *, lock: bool):
@@ -571,10 +579,12 @@ class SceneStoryboardService(SceneObjectService):
             raise RevisionConflict('对象提取进行中，请等待或明确使用已保存对象继续')
 
     async def _submit(self, chapter_id: str, sequence_id: str, body: StoryboardRequest,
-                      *, canvas_id: str | None = None, retry_of_task_id: str | None = None, regenerate: bool = False,
+                      *, canvas_id: str | None = None, failed: Task | None = None, regenerate: bool = False,
                       structure_choice_id: str | None = None, correction_notes: str = "") -> StoryboardTaskRead:
         sequence, chapter = await self._scene(chapter_id, sequence_id, lock=True)
         request = body.model_dump(mode='json')
+        original = failed if failed and not regenerate and not body.use_saved_objects else None
+        retry_parent_id = original.id if original else None
         if correction_notes:
             request['correction_notes'] = correction_notes
         if regenerate:
@@ -586,37 +596,64 @@ class SceneStoryboardService(SceneObjectService):
         if existing:
             snapshot = existing.input_snapshot
             if (snapshot['storyboard_request'] != request or snapshot.get('reextract_canvas_id') != canvas_id
-                    or existing.retry_of_task_id != retry_of_task_id):
+                    or existing.retry_of_task_id != retry_parent_id):
                 raise RevisionConflict('分镜请求身份已用于另一份内容')
             return await self._storyboard_read(existing)
         if not sequence.is_current:
             raise RevisionConflict('历史场次不能重新提取或重试分镜' if canvas_id else '历史场次不能新建分镜画布')
-        if retry_of_task_id:
-            await self._ensure_not_retried(sequence_id, retry_of_task_id)
-        objects = await self.read_objects(chapter_id, sequence_id)
-        prepared_inputs = self._prepared_object_inputs(objects)
-        if not canvas_id and body.basis_token is not None:
-            confirmed = await self._storyboard_basis(sequence, chapter, objects, prepared_inputs)
-            self._verify_basis(confirmed, body)
-        if objects.source_changed and not canvas_id:
-            raise ValueError('场次原文范围已变化，请先刷新对象准备')
-        model, production, capability = await self._storyboard_models(body)
-        provider = await self.db.get(Provider, model.provider_id)
-        config = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey.text)
-        prior_task_id = None
+        if failed:
+            await self._ensure_not_retried(sequence_id, failed.id)
+        # A preview token still checks current scene state, even when execution uses the original inputs.
+        if not original or body.basis_token:
+            objects = await self.read_objects(chapter_id, sequence_id)
+            if not canvas_id and body.basis_token:
+                confirmed = await self._storyboard_basis(sequence, chapter, objects, self._prepared_object_inputs(objects))
+                self._verify_basis(confirmed, body)
+            if not canvas_id and objects.source_changed:
+                raise ValueError('场次原文范围已变化，请先刷新对象准备')
+            model, production, capability = await self._storyboard_models(body)
+
         if canvas_id:
             canvas, prior_task_id = await self._reextract_baseline(sequence, chapter, canvas_id, body)
             await self._ensure_no_active_storyboard(sequence_id, canvas_id)
         else:
             canvas = await self.create_canvas(chapter_id, sequence_id, SceneCanvasCreate(name=body.name))
-        fixed, basis = self._canvas_evidence(canvas)
-        frozen_objects = await self._inputs_for_canvas(sequence, canvas, prior_task_id, objects)
-        if retry_of_task_id and body.basis_token:
-            settings = self._retry_settings(retry_of_task_id, body, model, production, capability)
-            confirmed = await self._storyboard_basis(sequence, chapter, objects, frozen_objects, canvas=canvas, settings=settings)
-            self._verify_basis(confirmed, body)
+            prior_task_id = None
+        if not original or body.basis_token:
+            frozen_objects = await self._inputs_for_canvas(sequence, canvas, prior_task_id, objects)
+            if failed and body.basis_token:
+                settings = self._retry_settings(failed.id, body, model, production, capability)
+                confirmed = await self._storyboard_basis(sequence, chapter, objects, frozen_objects, canvas=canvas, settings=settings)
+                self._verify_basis(confirmed, body)
 
-        files = sorted({item['image_file_id'] for item in frozen_objects if item['image_file_id']})
+        if original:
+            snapshot = original.input_snapshot
+            execution = {key: snapshot[key] for key in (
+                'model_id', 'model_name', 'provider_key', 'model_execution_basis')}
+            execution['production_execution_basis'] = snapshot.get('production_execution_basis')
+            # Keep the generation document and target this admission's canvas revision for application.
+            execution['baseline'] = {**snapshot['baseline'], 'revision': canvas.revision}
+            provider_id = original.provider_id
+            args = {key: value for key, value in snapshot['run_args'].items() if key != 'structure_resume'}
+        else:
+            provider = await self.db.get(Provider, model.provider_id)
+            config = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey.text)
+            provider_id = provider.id
+            execution = {'baseline': canvas.model_dump(mode='json'), 'model_id': model.id, 'model_name': model.name,
+                         'provider_key': config.provider_key,
+                         'model_execution_basis': freeze_model_execution(model, provider, config).model_dump(mode='json'),
+                         'production_execution_basis': await self._production_execution_basis(production) if production else None}
+            fixed, basis = self._canvas_evidence(canvas)
+            # Availability labels belong to confirmation, not frozen model inputs.
+            model_objects = [{key: value for key, value in item.items() if key != 'reference_unavailable'} for item in frozen_objects]
+            args = {'mode': body.mode, 'script_text': basis.text, 'source_version': fixed.chapter_version,
+                    'source_explanations': fixed.source_explanations, 'source_start': basis.selection_start,
+                    'shooting_notes': fixed.shooting_notes,
+                    'objects': model_objects, 'scene_object_sequence_id': sequence_id, 'production_model_id': body.production_model_id, 'pending_modality': body.pending_modality or 'image',
+                    'production_capability': capability.model_dump(mode='json') if capability else None,
+                    **({'model_aware_production': True, 'production_model_name': production.name if production else None}
+                       if body.interactive else {})}
+        files = sorted({item['image_file_id'] for item in args['objects'] if item.get('image_file_id')})
         if files:
             # A verified asset slot can own an image without a separate project FileUsage.
             # Freeze that already-authorized project association for this canvas and its undo history.
@@ -626,21 +663,11 @@ class SceneStoryboardService(SceneObjectService):
                 if file_id not in linked:
                     await upsert_file_usage(self.db, file_id=file_id, project_id=self.project_id,
                         chapter_id=chapter.id, usage_kind='canvas_storyboard_source', source_ref=f'{canvas.id}:{file_id}')
-        # Availability labels belong to confirmation, not frozen model inputs.
-        model_objects = [{key: value for key, value in item.items() if key != 'reference_unavailable'} for item in frozen_objects]
-        args = {'mode': body.mode, 'script_text': basis.text, 'source_version': fixed.chapter_version,
-                'source_explanations': fixed.source_explanations, 'source_start': basis.selection_start,
-                'shooting_notes': fixed.shooting_notes,
-                'objects': model_objects, 'scene_object_sequence_id': sequence_id, 'production_model_id': body.production_model_id, 'pending_modality': body.pending_modality or 'image',
-                'production_capability': capability.model_dump(mode='json') if capability else None,
-                **({'model_aware_production': True, 'production_model_name': production.name if production else None}
-                   if body.interactive else {})}
-        failed = await self.db.get(Task, retry_of_task_id) if retry_of_task_id else None
         if failed and not regenerate:
             saved = ((failed.result or {}).get('storyboard_structure')
                      or failed.input_snapshot['run_args'].get('structure_resume'))
-            prior_args = {key: value for key, value in failed.input_snapshot['run_args'].items() if key != 'structure_resume'}
             if saved and saved.get('draft'):
+                prior_args = {key: value for key, value in failed.input_snapshot['run_args'].items() if key != 'structure_resume'}
                 if prior_args != args:
                     raise RevisionConflict('提取依据已变化，无法继续原草案纠错，请明确选择重新生成')
                 options = saved.get('options', [])
@@ -659,16 +686,16 @@ class SceneStoryboardService(SceneObjectService):
         review_basis = capture_review_basis(CanvasDocument.model_validate(current))
         authorization = {}
         if body.interactive:
-            previous = failed.input_snapshot if failed else None
-            initial_revision = previous['interactive_initial_revision'] if previous else canvas.revision
-            authorization = {'interactive_initial_revision': initial_revision}
+            authorization = {'interactive_initial_revision': canvas.revision}
+            if original and (original.input_snapshot.get('retry_requires_application')
+                             or original.input_snapshot['interactive_initial_revision'] != canvas.revision):
+                authorization['retry_requires_application'] = True
         task = await TaskService(self.db).submit(kind=STORYBOARD_KIND,
             title='生成完整分镜' if body.mode == 'complete' else '忠实提取分镜', target_type='directing_sequence',
-            target_id=sequence_id, project_id=self.project_id, provider_id=provider.id, retry_of_task_id=retry_of_task_id,
+            target_id=sequence_id, project_id=self.project_id, provider_id=provider_id, retry_of_task_id=retry_parent_id,
             inputs=[('prepared-reference', index, file_id) for index, file_id in enumerate(files)],
             snapshot={'scene_admission_order': await self._next_scene_task_order(sequence_id), 'storyboard_request': request, 'chapter_id': chapter.id, 'canvas_id': canvas.id,
-                      'reextract_canvas_id': canvas_id, 'baseline': canvas.model_dump(mode='json'), 'model_id': model.id, 'model_name': model.name,
-                      'provider_key': config.provider_key, 'run_args': args,
+                      'reextract_canvas_id': canvas_id, **execution, 'run_args': args,
                       'review_protected_designs': sorted(protected), 'review_basis': review_basis,
                       **authorization,
                       **({'review_current_document': current} if canvas_id else {})})
@@ -881,7 +908,8 @@ class SceneStoryboardService(SceneObjectService):
         current = await service.finish(task.id, result=result)
         if current is None or current.status != TaskStatus.succeeded:
             return
-        if result['review_state'] != 'passed' or snapshot.get('review_exact_plan') or snapshot.get('review_targeted_repair'):
+        if (result['review_state'] != 'passed' or snapshot.get('review_exact_plan')
+                or snapshot.get('review_targeted_repair') or snapshot.get('retry_requires_application')):
             text = result.get('decision_reason') or '分镜审查已完成，草案已保留，等待处理审查结果。'
         else:
             try:
