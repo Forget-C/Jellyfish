@@ -91,7 +91,7 @@ async def test_media_catalog_combines_published_options_with_local_model_default
                 "ratios": ["9:16"], "native_audio_output": False,
                 "duration_by_resolution": {"720p": [5, 10]},
             }, "first_frame": {"supported": True, "max_references": -1}}},
-            {"id": "studio-custom", "video_modes": {"text_to_video": {"ratios": ["1:1"]}}},
+            {"id": "studio-custom", "video_modes": {"text_to_video": {"ratios": ["1:1"]}, "subject_reference": {"supported": False}}},
         ]})
 
     catalog = await list_provider_models(
@@ -110,6 +110,9 @@ async def test_media_catalog_combines_published_options_with_local_model_default
     assert video.video_modes["first_frame"].max_references is None
     assert catalog.models[2].category == "video"
     assert custom.video_modes["text_to_video"].ratios == ["1:1"]
+    assert custom.video_modes["subject_reference"].supported is False
+    assert custom.video_modes["key_frames"].supported is True
+    assert custom.video_modes["key_frames"].native_audio_output is True
 
 
 @pytest.mark.asyncio

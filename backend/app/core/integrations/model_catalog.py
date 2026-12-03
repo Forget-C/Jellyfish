@@ -65,7 +65,7 @@ class BuiltinModelCatalog:
             provider_key=self._provider,
             source="provider_catalog",
             models=[model.model_copy(update={"capability_profile": model_profile(
-                self._provider, model.name, model.category, model.capability_profile)}) for model in self._models],
+                self._provider, model.name, model.category, model.capability_profile, for_creation=True)}) for model in self._models],
         )
 
 
@@ -101,7 +101,7 @@ def _parse_remote_catalog(provider: str, payload: dict[str, Any]) -> ProviderMod
             values["video_modes"] = video_modes
         candidates[name, category] = ProviderModelCandidate(
             name=name, category=category, description=row.get("description") or "",
-            capability_profile=model_profile(provider, name, category, ModelCapabilityProfile.model_validate(values)),
+            capability_profile=model_profile(provider, name, category, ModelCapabilityProfile.model_validate(values), for_creation=True),
         )
     return ProviderModelCatalog(provider_key=provider, source="provider_api",
                                 models=[candidates[key] for key in sorted(candidates)])

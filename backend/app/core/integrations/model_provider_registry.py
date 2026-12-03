@@ -43,7 +43,7 @@ def local_catalog_profile(provider: str, name: str, category: str,
     """Resolve built-in catalog and model defaults without querying the provider."""
     entry = next((item for item in _BUILTIN_CATALOGS.get(provider, ())
                   if item.name == name and item.category == category), None)
-    return model_profile(provider, name, category, overrides, preset=entry.capability_profile if entry else None)
+    return model_profile(provider, name, category, overrides, preset=entry.capability_profile if entry else None, for_creation=True)
 
 
 def bind_text_provider(

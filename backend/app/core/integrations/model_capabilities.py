@@ -53,7 +53,7 @@ def describe_media_adapter(provider: str, model: str, category: str) -> ModelOpe
 
 def model_profile(provider: str, model: str, category: str,
                   overrides: ModelCapabilityProfile | None = None, *,
-                  preset: ModelCapabilityProfile | None = None) -> ModelCapabilityProfile:
+                  preset: ModelCapabilityProfile | None = None, for_creation: bool = False) -> ModelCapabilityProfile:
     """Resolve sparse saved or catalog settings against the current model defaults."""
     values = overrides.model_dump(exclude_unset=True) if overrides else {}
     preset_values = preset.model_dump(exclude_unset=True) if preset else {}
@@ -97,6 +97,11 @@ def model_profile(provider: str, model: str, category: str,
             for field in type(mode).model_fields:
                 if field != "supported" and isinstance(getattr(mode, field), bool):
                     setattr(mode, field, False)
+    if for_creation and category == "video":
+        # 默认勾选生成模式和视频带音轨；执行时再与适配器能力求交。
+        for mode in modes.values():
+            mode.supported = True
+            mode.native_audio_output = True
     for declarations in (preset_values.pop(mode_key, {}), values.pop(mode_key, {})):
         for name, options in declarations.items():
             if name in modes:

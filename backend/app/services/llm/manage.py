@@ -307,13 +307,16 @@ async def create_model(
         status_code=400,
     )
     _ensure_provider_supports_category(provider=provider, category=body.category)
+    profile = body.capability_profile
+    if body.category == ModelCategoryKey.video:
+        profile = local_catalog_profile(provider.provider_key, body.name, body.category, profile)
     model = Model(
         id=body.id,
         name=body.name,
         category=body.category,
         provider_id=body.provider_id,
         params=body.params,
-        capability_profile=body.capability_profile.model_dump(exclude_unset=True) if body.capability_profile else None,
+        capability_profile=profile.model_dump(exclude_unset=True) if profile else None,
         description=body.description,
         created_by=body.created_by,
     )
@@ -511,7 +514,7 @@ def list_supported_providers(*, category: ModelCategoryKey | None) -> list[Provi
             key=spec.key,
             display_name=spec.display_name,
             test_prompts={c: PROMPTS[c] for c in TEST_CATEGORIES.get(spec.key, {}) if c in spec.supported_categories},
-            capability_defaults={c: model_profile(spec.key, "", c) for c in spec.supported_categories},
+            capability_defaults={c: model_profile(spec.key, "", c, for_creation=True) for c in spec.supported_categories},
             live_model_catalog=has_remote_model_catalog(spec.key),
             aliases=list(spec.aliases),
             supported_categories=list(spec.supported_categories),

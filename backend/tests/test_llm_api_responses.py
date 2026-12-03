@@ -312,8 +312,32 @@ def test_media_defaults_resolve_named_model_and_adapter_without_remote_catalog(c
 
     assert response.status_code == 200
     data = response.json()["data"]
-    assert data["capability_profile"]["video_modes"]["first_frame"]["supported"] is True
+    modes = data["capability_profile"]["video_modes"]
+    for mode in ("text_to_video", "first_frame", "first_last_frames", "key_frames", "subject_reference"):
+        assert modes[mode]["supported"] is True
+        assert modes[mode]["native_audio_output"] is True
+    assert modes["text_to_video"]["audio_switch"] is False
+    assert modes["text_to_video"]["audio_reference_input"] is False
     assert data["adapter_capabilities"]["video_modes"]["subject_reference"]["supported"] is False
+
+
+def test_create_video_model_applies_defaults_and_preserves_explicit_choices(client: TestClient) -> None:
+    db = _FakeLlmDB()
+    provider = _seed_provider(db)
+    llm_app.dependency_overrides[get_db] = _override_db(db)
+    try:
+        response = client.post("/api/v1/llm/models", json={
+            "id": "new-video", "name": "sora-2", "category": "video", "provider_id": provider.id,
+            "capability_profile": {"video_modes": {"key_frames": {"supported": False}}},
+        })
+        assert response.status_code == 201, response.text
+        data = client.get("/api/v1/llm/models/new-video").json()["data"]
+    finally:
+        llm_app.dependency_overrides.clear()
+    modes = data["capability_profile"]["video_modes"]
+    assert modes["key_frames"]["supported"] is False
+    assert modes["subject_reference"]["supported"] and modes["subject_reference"]["native_audio_output"]
+    assert not data["effective_video_modes"]["subject_reference"]["supported"]
 
 
 def test_get_video_generation_options_returns_ratio_capability(client: TestClient) -> None:
