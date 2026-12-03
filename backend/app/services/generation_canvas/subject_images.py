@@ -11,7 +11,8 @@ def resolve_subject_images(context, card, capability, candidates):
     outputs = {identity_key(item.source): item for item in candidates}
     warnings, skipped = [], {}
     for binding in card.input_bindings:
-        if binding.input_port != 'subject_image' or not isinstance(context.cards.get(binding.source.card_id), NamedImageReferenceCard):
+        if (binding.input_port != 'subject_image' or binding.source.port_id != 'image'
+                or not (capability.advisory_subject_image_limit is not None or isinstance(context.cards.get(binding.source.card_id), NamedImageReferenceCard))):
             continue
         output = outputs.get(identity_key(binding.source))
         if not output or not output.available or not output.file_id:

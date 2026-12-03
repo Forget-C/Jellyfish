@@ -171,8 +171,12 @@ async def test_storyboard_optional_empty_reference_and_explicit_media_admission(
                     'subject_name': blank['name'] if modality == 'video' else None})
                 await save(bound, 'unavailable-actual-input')
                 unavailable = await precheck(first)
-                assert not unavailable['can_run'] and unavailable['preview_token'] is None, unavailable
-                assert any(item['code'] == 'OUTPUT_MISSING' and 'run' in item['blocks'] for item in unavailable['diagnostics'])
+                if modality == 'video':
+                    assert unavailable['can_run'] and unavailable['preview_token']
+                    assert any(item['code'] == 'SUBJECT_IMAGE_SKIPPED' and not item['blocks'] for item in unavailable['diagnostics'])
+                else:
+                    assert not unavailable['can_run'] and unavailable['preview_token'] is None, unavailable
+                    assert any(item['code'] == 'OUTPUT_MISSING' and 'run' in item['blocks'] for item in unavailable['diagnostics'])
                 assert not any(item['code'] == 'CREATIVE_REFERENCE_IMAGE_MISSING' for item in unavailable['diagnostics'])
                 # 提取元数据仍记载曾采用，但人工已经取消实际绑定。
                 bound['storyboard']['shots'][0]['reference_uses'][0]['active'] = True

@@ -12,6 +12,7 @@ import { CanvasTextPreview } from '../../../components/workbench/CanvasTextPrevi
 /** Preview is bound to the current edit generation; diagnostics use stable targets. */
 export function RunPreview({ preview, canvas, catalog, submitting, disabled, onSubmit, onLocate }: { preview: CanvasPrecheck; canvas?: CanvasDocument; catalog?: CanvasCatalog; submitting: boolean; disabled: boolean; onSubmit: () => void; onLocate: (target: Record<string, unknown>) => void }) {
   const uiText = useUiText()
+  const hasSubjectWarning = preview.diagnostics?.some(item => item.code.startsWith('SUBJECT_IMAGE_') || (preview.input.video_media && item.code === 'CREATIVE_REFERENCE_IMAGE_MISSING'))
   const methods = { text: '文字模型检查', image: '图片模型检查', video_frame: '视频静帧检查',
     video_sequence: '视频序列检查', video_mixed: '视频序列与静帧检查' }
   const labels = canvas ? referenceLabels(canvas, preview.input.used || [], preview.card_id) : new Map<string, string>()
@@ -59,8 +60,8 @@ export function RunPreview({ preview, canvas, catalog, submitting, disabled, onS
         {plan.reason && ` · ${plan.reason}`}
       </p>)}
     </section>}
-    <Space><Button variant="primary" loading={submitting} disabled={disabled || !preview.can_run || !preview.preview_token} onClick={onSubmit}>{uiText(preview.diagnostics?.some(item => item.code.startsWith('SUBJECT_IMAGE_')) ? "继续提交" : "确认执行")}</Button>
-      {preview.diagnostics?.some(item => item.code.startsWith('SUBJECT_IMAGE_')) && <Button onClick={() => onLocate({ card_id: preview.card_id, path: ['input_bindings'] })}>{uiText("返回画布")}</Button>}
+    <Space><Button variant="primary" loading={submitting} disabled={disabled || !preview.can_run || !preview.preview_token} onClick={onSubmit}>{uiText(hasSubjectWarning ? "继续提交" : "确认执行")}</Button>
+      {hasSubjectWarning && <Button onClick={() => onLocate({ card_id: preview.card_id, path: ['input_bindings'] })}>{uiText("返回画布")}</Button>}
       {!preview.can_run && <span>{uiText("请修正阻塞问题并重新预检")}</span>}</Space>
   </section>
 }

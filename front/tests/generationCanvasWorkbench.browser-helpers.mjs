@@ -24,11 +24,12 @@ export async function omitMissingStoryboardImages(page, cardId, read, precheck, 
   const model = document.cards.find(card => card.id === cardId)
   const port = model.type === 'model.video' ? 'subject_image' : 'image'
   const blocked = await precheck()
-  assert.equal(blocked.can_run, false, 'an adopted empty main image blocks precheck')
-  const missing = blocked.diagnostics.filter(issue => issue.code === 'OUTPUT_MISSING')
+  const optional = port === 'subject_image'
+  assert.equal(blocked.can_run, optional, JSON.stringify(blocked.diagnostics))
+  const missing = blocked.diagnostics.filter(issue => issue.code === (optional ? 'SUBJECT_IMAGE_SKIPPED' : 'OUTPUT_MISSING'))
   const inputs = missing.map(issue => {
     assert.equal(issue.target.path[0], 'input_bindings')
-    const binding = model.input_bindings.find(item => item.id === issue.target.segment_id)
+    const binding = model.input_bindings.find(item => item.id === issue.target.path[1])
     assert.ok(binding)
     assert.equal(binding.input_port, port)
     assert.equal(binding.source.port_id, 'image')

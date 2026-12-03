@@ -86,6 +86,8 @@ class MediaProvider:
             raise ProviderDataError("provider response is not JSON") from error
         if not isinstance(data, dict):
             raise ProviderDataError("provider response is not an object")
+        if omni and response.is_client_error and data.get("message"):
+            raise ProviderDataError(kling_omni.failure_reason(self.config, data.get("code") or response.status_code, data["message"]))
         if self.config.provider == "kling" and data.get("code") not in (None, 0, "0", 200, "200"):
             if omni:
                 raise ProviderDataError(kling_omni.failure_reason(self.config, data.get("code"), data.get("message")))
@@ -104,7 +106,7 @@ class MediaProvider:
                 raise SubmissionUnconfirmed("可灵受理回执无效") from error
             raise
         if omni:
-            if not extract_task_id(data):
+            if not (extract_task_id(data) or "").strip():
                 raise SubmissionUnconfirmed("可灵受理回执缺少任务 ID")
             return kling_omni.receipt(response, self._task_id(data), data.get("request_id"))
         if isinstance(input_, ProviderVideoInput):

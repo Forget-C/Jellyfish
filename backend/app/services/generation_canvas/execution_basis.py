@@ -201,7 +201,7 @@ def build_basis(document: CanvasDocument, card_id: str, outputs: dict[str, list[
     model = model_context.model
     public = {'card': card.model_dump(exclude={'show_result_cards', 'detached_results'}), 'input': compiled.model_dump(exclude={'revision', 'diagnostics', 'can_run'}),
               'model': {'id': model['id'], 'name': model['name'], 'params': without_model_credentials(model['params'] or {}) if card.type == 'model.text' else parameters} if model else {}}
-    subject_warnings = [d.message for d in compiled.diagnostics if d.code.startswith("SUBJECT_IMAGE_")]
+    subject_warnings = [d.message for d in compiled.diagnostics if d.code.startswith("SUBJECT_IMAGE_") or d.code == "CREATIVE_REFERENCE_IMAGE_MISSING"]
     if subject_warnings:
         public["subject_warnings"] = subject_warnings
     # 展示代号、片段 ID、传输 payload 不改变实际请求或既有成果的依据哈希。

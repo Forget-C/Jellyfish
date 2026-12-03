@@ -3,7 +3,7 @@ import { CanvasAssociations, type AssociationEntry, type AssociationDetailContex
 import { associationSources, includeConnectedSources, pendingOutputLabel, associationIssues } from './associationSources'
 import { InputBindingReferences } from './InputBindingReferences'
 import { DesignVideoMediaUses } from './DesignVideoMediaUses'
-import { Alert, Popover, Space, Switch } from 'antd'
+import { Alert, Popover, Space, Switch, theme } from 'antd'
 import { ArrowUpOutlined, ExclamationCircleTwoTone } from '@ant-design/icons'
 import { StudioGenerationCanvasesService as Canvases } from '../../../services/generated'
 import type { AudioCapability, CanvasResolvedOutput, ImageModelCard, ModelCategoryKey, TextModelCard, VideoModelCard } from '../../../services/generated'
@@ -43,6 +43,7 @@ function audioCapabilityStatus(capability?: AudioCapability) {
 /** 模型卡共享受控 Composer 布局，参数由各模态组件表达。 */
 export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPending, document, disabled, onChange, onModelSelect, onPendingVideoDuration, modelName, defaultModelReason, capability, capabilityError, references, modelOutputs, node, busy, checking, runDisabled, onPrecheck, sourceActions, defaultModelId, onLocateDesign, editorOpen, suppressAutomaticDefaults }: CardRendererProps) {
   const uiText = useUiText()
+  const { token } = theme.useToken()
   const promptEditor = useRef<PromptEditorHandle>(null)
   const management = useRef<HTMLDetailsElement>(null)
   const attemptedDefault = useRef<string | undefined>(undefined)
@@ -232,7 +233,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
   const submitDisabled = !!(disabled || busy || checking || runDisabled || promptDraft || videoOutput?.secondsIssue || !hasInput)
   const submit = () => { if (!submitDisabled && commitSeconds()) onPrecheck?.() }
   const [subjectActionError, setSubjectActionError] = useState('')
-  const subjectWarnings = videoCard ? resolved.compiled?.diagnostics?.filter(item => item.code.startsWith('SUBJECT_IMAGE_')) || [] : []
+  const subjectWarnings = videoCard ? resolved.compiled?.diagnostics?.filter(item => item.code.startsWith('SUBJECT_IMAGE_') || item.code === 'CREATIVE_REFERENCE_IMAGE_MISSING') || [] : []
   const enableImages = async () => {
     if (!card.model_id) return
     try {
@@ -251,7 +252,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
     })}
     {capability?.can_enable_subject_images && <WorkbenchButton disabled={disabled} size="small" title={uiText("更新当前模型的主体参考能力")} onClick={() => void enableImages()}>{uiText("启用图片类型")}</WorkbenchButton>}
     {subjectActionError && <p role="alert">{subjectActionError}</p>}
-  </section>}><WorkbenchButton size="small" aria-label={uiText("主体参考警告")}><ExclamationCircleTwoTone twoToneColor="#d89614" /></WorkbenchButton></Popover>
+  </section>}><span><WorkbenchIconButton variant="quiet" size="small" label={uiText("主体参考警告")} tooltipOpen={false} icon={<ExclamationCircleTwoTone twoToneColor={token.colorWarning} />} /></span></Popover>
   const modelParameters = <><CanvasModelSelect className="generation-material-model" modelName={modelName} category={category}
     size="small" variant="borderless" aria-label={uiText("选择模型")} data-diagnostic-control="model_id" placeholder={uiText("选择模型")}
     disabled={disabled} value={card.model_id || undefined} onChange={id => { if (id) onModelSelect?.(id) }} />{subjectWarning}{parameters}</>

@@ -30,7 +30,7 @@ def storyboard_reference_warnings(context, card, capability, *, model_outputs):
     if not storyboard or not isinstance(card, ModelCard) or not capability:
         return []
     port = {'model.image': 'image', 'model.video': 'subject_image'}.get(card.type)
-    if capability.modality != card.type.removeprefix('model.') or port not in capability.input_ports:
+    if capability.modality != card.type.removeprefix('model.') or (port not in capability.input_ports and card.type != 'model.video'):
         return []
     bindings = {binding.id for binding in card.input_bindings}
     adopted = {
@@ -50,7 +50,12 @@ def storyboard_reference_warnings(context, card, capability, *, model_outputs):
                     or use.object_id not in shot.object_ids or use.object_id in adopted):
                 continue
             reference = context.cards.get(shot.reference_overrides.get(use.object_id, defaults.get(use.object_id)))
-            if (isinstance(reference, NamedImageReferenceCard) and not reference.image_binding
+            if (card.type == 'model.video' and port not in capability.input_ports and isinstance(reference, NamedImageReferenceCard)
+                    and _reference_object(reference) == use.object_id):
+                warnings[reference.id] = CanvasDiagnostic(code='SUBJECT_IMAGE_UNSUPPORTED',
+                    message=f'{reference.name}参考图本次跳过（模型未启用主体图片）', severity='warning',
+                    target={'card_id': card.id, 'path': ['model_id']}, blocks=[])
+            elif (isinstance(reference, NamedImageReferenceCard) and not reference.image_binding
                     and _reference_object(reference) == use.object_id and not reference_name_issue(context.document, reference)
                     and not any(output.source.port_id == 'image' and output.source.position == 0 and output.available
                                 for output in context.published_outputs(reference.id, model_outputs=model_outputs))):

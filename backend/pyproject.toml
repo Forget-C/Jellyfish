@@ -18,6 +18,7 @@ dependencies = [
     "aiosqlite>=0.20.0",
     "aiomysql>=0.3.0",
     "cryptography>=42.0.0",
+    "pyjwt>=2.10,<3",
     "pydantic>=2.0.0",
     "pydantic-settings>=2.0.0",
     "python-dotenv>=1.0.0",

@@ -9,7 +9,7 @@ from app.schemas.generation_canvas import (
 )
 from app.services.generation_canvas.capabilities import canvas_video_mode, image_reference_issues, parameter_diagnostics, video_reference_issues
 from app.services.generation_canvas.output_resolution import CanvasOutputContext, identity_key, prompt_references
-from app.services.generation_canvas.reference_rules import reference_name_issue
+from app.services.generation_canvas.reference_rules import reference_name_issue, storyboard_reference_warnings
 
 COMMAND_PORTS = {'首帧参考': 'first_frame', '尾帧参考': 'last_frame', '关键帧参考': 'key_frame', '主体参考': 'subject_image'}
 
@@ -51,6 +51,9 @@ def compile_card(document: CanvasDocument, card_id: str, *,
     prepared = prepare_inputs(context, card, candidates, model_outputs)
     result = compile_inputs(document.id, prepared, capability, label_sources=include_dependencies)
     result.diagnostics.extend(warnings)
+    if card.type == 'model.video':
+        for warning in storyboard_reference_warnings(context, context.cards[card_id], capability, model_outputs=model_outputs):
+            result.diagnostics.append(warning)
     for binding in card.input_bindings:
         source = context.cards.get(binding.source.card_id)
         if isinstance(source, NamedImageReferenceCard) and (problem := reference_name_issue(document, source)):

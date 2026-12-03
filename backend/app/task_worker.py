@@ -338,6 +338,7 @@ class TaskWorker:
                 if isinstance(result, RemoteTaskReference):
                     async with self.sessions() as db:
                         if result.omni and task.target_type == "canvas_node":
+                            await db.get(Task, task_id, with_for_update=True)
                             node = await db.get(CanvasRunNode, task.target_id, with_for_update=True)
                             if node:
                                 references = [ref for group in snapshot.media.subjects for ref in sorted(group.media, key=lambda ref: ref.ordinal)]
