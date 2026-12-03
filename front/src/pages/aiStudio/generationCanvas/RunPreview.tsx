@@ -28,6 +28,8 @@ export function RunPreview({ preview, canvas, catalog, submitting, disabled, onS
       </div>)}
     </section>}
     <p>{uiText("模型：")}{preview.model?.name || preview.model?.id || uiText("未选择")}</p>
+    {preview.input.video_media && <p>{uiText("生成有声视频")} · {uiText(preview.model?.params?.audio === true ? "已开启"
+      : preview.model?.params?.audio === false ? "已关闭" : "本次不发送音轨设置")}</p>}
     <details><summary>{uiText("有效模型参数")}</summary><pre>{JSON.stringify(preview.model?.params || {}, null, 2)}</pre></details>
     {preview.input.video_media && preview.input.media?.map(output => {
       const name = preview.input.automatic_subject_images?.[output.source.card_id]

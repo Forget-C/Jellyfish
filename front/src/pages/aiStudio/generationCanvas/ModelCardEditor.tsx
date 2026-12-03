@@ -192,7 +192,6 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
     if (value.ratio && !videoRatios(capability, videoMode).includes(value.ratio)) diagnostics.push(uiText("当前模式不支持已有视频画幅，配置已保留"))
     if (value.resolution && !videoOutput?.resolutions.includes(value.resolution)) diagnostics.push(uiText("当前模式不支持已有视频分辨率，配置已保留"))
     if (typeof value.audio === 'boolean' && !audioSwitch) diagnostics.push(uiText("当前视频模式无法切换音轨，已有设置已保留"))
-    else if (value.audio === true && !nativeAudio) diagnostics.push(uiText("当前视频模式不支持带音轨，已有设置已保留"))
     if (typeof value.seed === 'number' && !capability.supports_seed) diagnostics.push(uiText("当前模型不支持已有随机种子，配置已保留"))
   }
   const labelFor = (output: CanvasResolvedOutput) => {

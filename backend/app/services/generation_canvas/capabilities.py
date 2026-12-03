@@ -8,7 +8,7 @@ from app.core.contracts.video_generation import AudioCapability
 from app.services.llm.model_capabilities import model_operation_capabilities
 from app.core.integrations.kling.omni import OMNI_IMAGE_LIMIT
 from app.core.integrations.image_capabilities import resolve_image_capability, resolve_image_mode, DEFAULT_VIDEO_REFERENCE_RATIO_SIZE_MAP
-from app.core.integrations.video_capabilities import resolve_video_capability, video_audio_issue, video_output_issue, video_reference_mode
+from app.core.integrations.video_capabilities import resolve_video_capability, supports_video_audio_switch, video_output_issue, video_reference_mode
 from app.models.llm import Model, Provider
 from app.schemas.generation_canvas import CanvasImageModeCapability, CanvasModelCapability, CanvasResolvedOutput, CanvasVideoModeDefaultOutput, ModelCard
 from app.services.common import get_or_404
@@ -73,6 +73,9 @@ async def model_capability(db: AsyncSession, model_id: str) -> CanvasModelCapabi
     if model.category == 'video':
         operation = model_operation_capabilities(model, provider, "video_generation")
         result.video_modes = canvas_video_modes(key, operation.video_modes)
+        # On the canvas the sound declaration sets the initial choice. The adapter determines editability.
+        for mode, rule in result.video_modes.items():
+            rule.audio_switch = supports_video_audio_switch(key, model.name, mode)
         cap = resolve_video_capability(provider=key, model=model.name)
         result.requires_first_frame_for_last_frame = key == 'vidu'
         result.video_default_outputs = {mode: CanvasVideoModeDefaultOutput(resolution=resolution, seconds=seconds)
@@ -134,15 +137,19 @@ def canvas_video_ratios(capability: CanvasModelCapability, mode: VideoOperationM
 
 
 def canvas_video_parameters(config: dict, capability: CanvasModelCapability, media: VideoMediaInput) -> dict:
-    """Resolve an empty ratio to the current mode without changing the saved card."""
-    if config.get('ratio'):
-        return config
+    """Resolve effective output options for this run, preserving the saved preferences."""
     mode = canvas_video_mode(media)
     rule = capability.video_modes.get(mode)
-    ratios = canvas_video_ratios(capability, mode)
-    if ratios and (rule is None or rule.supported):
-        return {**config, 'ratio': '16:9' if '16:9' in ratios else ratios[0]}
-    return config
+    params = dict(config)
+    if not config.get('ratio'):
+        ratios = canvas_video_ratios(capability, mode)
+        if ratios and (rule is None or rule.supported):
+            params['ratio'] = '16:9' if '16:9' in ratios else ratios[0]
+    if rule and rule.supported and rule.audio_switch:
+        params['audio'] = bool(rule.native_audio_output) if config.get('audio') is None else config['audio']
+    else:
+        params['audio'] = None
+    return params
 
 
 def video_reference_issues(capability: CanvasModelCapability, media: VideoMediaInput) -> list[tuple[str, str]]:
@@ -223,12 +230,10 @@ def parameter_diagnostics(card: ModelCard, capability: CanvasModelCapability, *,
                                 or (capability.max_seconds is not None and seconds > capability.max_seconds)):
         issue('seconds', '时长超出模型允许范围')
     video_rule = capability.video_modes.get(video_mode) if video_mode else None
-    if video_mode:
-        audio_issue = video_audio_issue(video_rule, config.get('audio'))
-        if audio_issue == 'switch':
-            issue('audio', '当前视频模式无法切换音轨，已有设置已保留')
-        elif audio_issue == 'native_output':
-            issue('audio', '当前视频模式不支持带音轨，已有设置已保留')
+    if video_mode and config.get('audio') is not None and not (video_rule and video_rule.supported and video_rule.audio_switch):
+        issues.append({'code': 'VIDEO_AUDIO_PREFERENCE_INACTIVE', 'severity': 'warning',
+                       'message': '本次不发送音轨设置，卡片偏好已保留', 'blocks': [],
+                       'target': {'card_id': card.id, 'path': ['config', 'audio']}})
     if video_rule and video_rule.supported:
         declared_default = capability.video_default_outputs.get(video_mode)
         defaults = (declared_default.resolution, declared_default.seconds) if declared_default else None

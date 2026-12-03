@@ -114,6 +114,8 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
         rule = capability.video_modes.get(video_mode)
         audio = capability.native_audio_output
         native_audio = rule.supported and rule.native_audio_output if rule else audio.connected
+        if rule and rule.supported and rule.audio_switch and card.config.audio is True:
+            native_audio = True
         if not native_audio and any(isinstance(item.payload, DesignTextPayload)
                                        and item.payload.design_type in ('direction.dialogue', 'direction.sound')
                                        and item.available and item.text for item in result.used):

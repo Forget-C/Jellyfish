@@ -22,6 +22,13 @@ DEFAULT_RATIO_TO_SIZE_MAPPING: dict[str, str] = {
 }
 
 
+def supports_video_audio_switch(provider: ProviderKey, model: str | None, mode: VideoOperationMode) -> bool:
+    """Whether this adapter can send an explicit sound setting in this request mode."""
+    name = (model or "").strip().lower()
+    return (provider == "vidu" and name.startswith("viduq3")) or (
+        provider == "kling" and name == "kling-3.0" and mode == "subject_reference")
+
+
 def describe_video_modes(
     provider: ProviderKey, model: str, declarations: dict[VideoOperationMode, VideoModeDeclaration],
 ) -> dict[VideoOperationMode, VideoModeDeclaration]:
@@ -39,7 +46,6 @@ def describe_video_modes(
         supported_modes.add("key_frames")
     if usage.subject_media_kinds and (capability.supports_subject_image_reference or capability.supports_subject_video_reference):
         supported_modes.add("subject_reference")
-    audio = provider == "vidu" and model.startswith("viduq3")
     declarations = dict(declarations)
     if capability.seconds_by_resolution:
         for mode in supported_modes:
@@ -47,6 +53,7 @@ def describe_video_modes(
     low, high = capability.min_seconds or 1, capability.max_seconds
     options = {}
     for mode, rule in declarations.items():
+        audio = supports_video_audio_switch(provider, model, mode)
         duration_options = {}
         if provider == "vidu":
             durations = rule.duration_by_resolution or capability.seconds_by_resolution
@@ -145,15 +152,15 @@ def validate_video_declaration(
     """校验配置声明中的模式、参考组合与分辨率时长约束。"""
     if input_.resolution is not None and provider != "vidu":
         raise ValueError("resolution is not supported by this video adapter")
-    if input_.audio is not None and (provider != "vidu" or not (input_.model or "").startswith("viduq3")):
-        raise ValueError("audio is not supported by this video adapter")
     frames = input_.frame_references
     frame_count = int(bool(frames.first_frame)) + int(bool(frames.last_frame)) + len(frames.key_frames)
     subjects = input_.subject_references
     mode = video_reference_mode(first=bool(frames.first_frame), last=bool(frames.last_frame),
                                 keys=bool(frames.key_frames), subjects=bool(subjects))
+    if input_.audio is not None and not supports_video_audio_switch(provider, input_.model, mode):
+        raise ValueError("audio is not supported by this video adapter")
     rule = modes.get(mode)
-    audio_issue = video_audio_issue(rule, input_.audio)
+    audio_issue = None if canvas_submission else video_audio_issue(rule, input_.audio)
     if audio_issue == "switch":
         raise ValueError("audio is unsupported in this video mode")
     if audio_issue == "native_output":

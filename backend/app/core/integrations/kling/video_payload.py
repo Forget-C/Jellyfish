@@ -34,6 +34,8 @@ def build_create_video_request(input_: VideoGenerationInput, *, connection_test:
         body = {"model_name": "kling-v3-omni", "image_list": images,
                 "prompt": "角色外观参考：" + "；".join(mapping) + "\n" + (input_.prompt or ""),
                 "aspect_ratio": input_.ratio}
+        if input_.audio is not None:
+            body["sound"] = "on" if input_.audio else "off"
         if input_.seconds is not None:
             body["duration"] = str(input_.seconds)
         return OMNI_PATH, body

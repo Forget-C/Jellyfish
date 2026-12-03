@@ -2,7 +2,7 @@ import { useUiText } from '../../../uiText'
 import { useContext, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { CanvasEditorFooter } from './CanvasCardEditor'
-import { Input, InputNumber, Select, Tooltip, theme, type InputRef } from 'antd'
+import { Input, InputNumber, Select, Switch, Tooltip, theme, type InputRef } from 'antd'
 import type { CanvasImageModeCapability, CanvasModelCapability, ImageModelCard, VideoModelCard } from '../../../services/generated'
 import { videoAudioCapabilities, videoRatios, type CanvasVideoMode, type videoOutputChoices } from './videoCardOptions'
 
@@ -110,15 +110,13 @@ export function VideoModelParameters({ card, capability, disabled, onChange, mod
   const hint = <>{secondsIssue && <div>{uiText(secondsIssue)}</div>}<div>{secondsHint}</div><div>{defaultHint}</div></>
   const ratios = videoRatios(capability, mode)
   const { audioSwitch, nativeAudio } = videoAudioCapabilities(capability, mode)
-  const audio = config.audio === true ? 'sound' : config.audio === false ? 'mute' : 'default'
-  const audioOptions = [
-    { value: 'default', label: uiText("默认") },
-    ...((audioSwitch && nativeAudio) || audio === 'sound'
-      ? [{ value: 'sound', label: uiText("带音轨"), disabled: !audioSwitch || !nativeAudio }] : []),
-    ...(audioSwitch || audio === 'mute'
-      ? [{ value: 'mute', label: uiText("静音"), disabled: !audioSwitch }] : []),
-  ]
+  const knownAudio = capability?.native_audio_output?.declaration === 'unsupported'
+    || Object.values(capability?.video_modes || {}).some(rule => rule.native_audio_output)
   const advancedSettings = <div id={advancedId} ref={advancedPanel} className="generation-video-advanced-panel" hidden={!advancedOpen}>
+    <label>{uiText("生成有声视频")} <Switch size="small" aria-label={uiText("生成有声视频")}
+      data-diagnostic-control="audio" disabled={disabled || !audioSwitch} checked={audioSwitch && (config.audio ?? nativeAudio)}
+      onChange={audio => onChange({ ...card, config: { ...config, audio } })} /></label>
+    {!audioSwitch && <small>{uiText(nativeAudio ? "当前视频模式支持原生音轨，音轨由供应商决定" : knownAudio ? "当前模式不支持有声视频" : "声音能力未确认")}</small>}
     <label>{uiText("随机种子")} <InputNumber size="small" aria-label={uiText("随机种子")} data-diagnostic-control="seed" value={config.seed} disabled={disabled || !capability?.supports_seed}
       onChange={value => onChange({ ...card, config: { ...config, seed: value } })} /></label>
     {config.seed !== undefined && config.seed !== null && !capability?.supports_seed && <span role="alert">{uiText("当前模型不支持已有随机种子，配置已保留")}</span>}
@@ -146,10 +144,6 @@ export function VideoModelParameters({ card, capability, disabled, onChange, mod
         {list && <span className="generation-duration-measure" aria-hidden><span ref={measureRef}>{list}</span></span>}
       </div>
     </Tooltip>
-    {(audioSwitch || audio !== 'default') && <Select size="small" bordered={false} disabled={disabled}
-      aria-label={uiText("视频音轨")} data-diagnostic-control="audio" value={audio} options={audioOptions}
-      labelRender={({ value, label }) => value === 'default' ? uiText("默认音轨") : label}
-      onChange={value => onChange({ ...card, config: { ...config, audio: value === 'default' ? null : value === 'sound' } })} />}
     <details ref={advancedTrigger} className="generation-video-advanced" onToggle={event => setAdvancedOpen(event.currentTarget.open)}>
       <summary aria-controls={advancedId}>{uiText("高级设置")}</summary>
     </details>

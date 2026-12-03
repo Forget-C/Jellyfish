@@ -82,7 +82,8 @@ async def seed():
         db.add(Provider(id='omni-provider', provider_key='kling', name='kling', api_key='test', base_url='https://video.test'))
         await db.flush()
         db.add(Model(id='video-omni', name='kling-3.0', category='video', provider_id='omni-provider',
-                     capability_profile={'video_modes': {'subject_reference': {'supported': True, 'reference_kinds': []}}}))
+                     capability_profile={'video_modes': {'subject_reference': {'supported': True, 'reference_kinds': [],
+                         'native_audio_output': False, 'audio_switch': False}}}))
         db.add_all([Model(id='video-frames', name='doubao-seedance', category='video', provider_id='frames-provider'), Model(id='video-subjects', name='viduq2-pro', category='video', provider_id='subjects-provider')])
 
 

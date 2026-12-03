@@ -401,11 +401,11 @@ async def save_video_audio(runtime, audio, declaration):
 @pytest.mark.parametrize(('audio', 'declaration'), [
     (True, {'native_audio_output': False}), (False, {'audio_switch': False}),
 ])
-async def test_video_audio_rejects_unavailable_explicit_choice_and_retains_draft(runtime, audio, declaration):
+async def test_canvas_video_audio_explicit_choice_overrides_declaration(runtime, audio, declaration):
     preview = await save_video_audio(runtime, audio, declaration)
-    assert not preview['can_run']
-    assert not preview['preview_token']
-    assert [item['target']['path'] for item in preview['diagnostics']] == [['config', 'audio']]
+    assert preview['can_run'] and preview['preview_token']
+    assert preview['model']['params']['audio'] is audio
+    assert preview['diagnostics'] == []
     persisted = (await runtime.client.get(runtime.url)).json()['data']['document']['cards'][0]
     assert persisted['config']['audio'] is audio
 
@@ -416,7 +416,7 @@ async def test_stale_video_audio_locates_setting_without_admitting_run(runtime):
     before = await save_video_audio(runtime, True, {})
     assert before['can_run']
     changed = await runtime.client.patch(f'/api/v1/llm/models/{runtime.model_id}', json={
-        'capability_profile': {'video_modes': {'text_to_video': {'audio_switch': False}}},
+        'capability_profile': {'video_modes': {'text_to_video': {'native_audio_output': False}}},
     })
     assert changed.status_code == 200, changed.text
     response = await runtime.client.post(runtime.url + '/runs', json={
@@ -435,7 +435,8 @@ async def test_stale_video_audio_locates_setting_without_admitting_run(runtime):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(('audio', 'declaration'), [
-    (None, {'audio_switch': False}), (True, {}), (False, {'native_audio_output': False}),
+    (None, {'audio_switch': False}), (True, {}), (None, {'native_audio_output': False}),
+    (True, {'native_audio_output': False, 'audio_switch': False}), (False, {'native_audio_output': False}),
 ])
 @pytest.mark.parametrize('runtime', ['app-handler'], indirect=True)
 async def test_video_audio_sends_default_or_explicit_choice_to_supplier(runtime, audio, declaration):
@@ -462,10 +463,7 @@ async def test_video_audio_sends_default_or_explicit_choice_to_supplier(runtime,
     assert len(requests) == 1
     path, body = requests[0]
     assert path.endswith('/ent/v2/text2video')
-    if audio is None:
-        assert 'audio' not in body
-    else:
-        assert body['audio'] is audio
+    assert body['audio'] is (declaration.get('native_audio_output', True) if audio is None else audio)
 
 
 @pytest.mark.asyncio
@@ -792,6 +790,8 @@ async def test_kling_omni_worker_sends_bound_character_image(runtime, image_stor
         'input_bindings': [{'id': 'character', 'input_port': 'subject_image', 'source': source, 'subject_name': '孙悟空'}]}],
         edges=[{'id': 'use', 'source_card': 'wukong', 'source_port': 'image', 'target_card': 's02', 'target_port': 'subject_image'}],
         input_order={'s02': {'subject_image': ['use']}})
+    if outcome == 'accepted' and image_count:
+        doc['cards'][1]['config']['audio'] = False
     if outcome == 'success':
         doc['cards'][1]['input_bindings'] = []
         doc['cards'][1]['prompt']['segments'][0]['text'] = '孙悟空挥棒'
@@ -817,6 +817,8 @@ async def test_kling_omni_worker_sends_bound_character_image(runtime, image_stor
     assert enabled.status_code == 200, enabled.text
     preview = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 's02'})).json()['data']
     assert preview['can_run'], preview['diagnostics']
+    if image_count:
+        assert preview['model']['params']['audio'] is (outcome != 'accepted')
     if image_count == 0:
         assert any(d['code'] == 'SUBJECT_IMAGE_SKIPPED' and '图片不可用' in d['message'] for d in preview['diagnostics'])
     if image_count > 7:
@@ -859,6 +861,7 @@ async def test_kling_omni_worker_sends_bound_character_image(runtime, image_stor
         claims = jwt.decode(token, 'offline-test-signing-key-only-32-bytes', algorithms=['HS256'], issuer='test-access-key')
         assert claims['exp'] > claims['nbf']
     body = json.loads(request.content)
+    assert body['sound'] == ('off' if outcome == 'accepted' else 'on')
     assert body['model_name'] == 'kling-v3-omni' and '<<<image_1>>>' in body['prompt'] and '孙悟空挥棒' in body['prompt']
     assert len(body['image_list']) == image_count
     item = body['image_list'][0]
