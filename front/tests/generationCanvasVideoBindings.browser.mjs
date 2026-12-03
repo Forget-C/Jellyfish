@@ -325,15 +325,21 @@ try {
     const trigger = editor.getByRole('button', { name: '高级设置', exact: true })
     const seed = editor.getByRole('spinbutton', { name: '随机种子', exact: true })
     const prompt = editor.getByLabel('输入区', { exact: true })
-    const before = await Promise.all([editor.boundingBox(), prompt.boundingBox(), trigger.boundingBox()])
+    const editorGeometry = async () => {
+      const [frame, body, button] = await Promise.all([editor.boundingBox(), prompt.boundingBox(), trigger.boundingBox()])
+      return [{ width: frame.width, height: frame.height }, ...[body, button].map(box => ({
+        ...box, x: box.x - frame.x, y: box.y - frame.y,
+      }))]
+    }
+    const before = await editorGeometry()
     await trigger.click()
     await seed.waitFor()
     const buttonBox = await trigger.boundingBox()
     const panel = editor.locator('.generation-video-advanced-panel')
     const seedBox = await panel.boundingBox()
-    const after = await Promise.all([editor.boundingBox(), prompt.boundingBox(), trigger.boundingBox()])
+    const after = await editorGeometry()
     for (const [index, box] of after.entries()) {
-      for (const dimension of ['x', 'y', 'width', 'height']) {
+      for (const dimension of Object.keys(box)) {
         assert.ok(Math.abs(box[dimension] - before[index][dimension]) < 0.5, 'advanced settings preserve editor, prompt and trigger geometry')
       }
     }
