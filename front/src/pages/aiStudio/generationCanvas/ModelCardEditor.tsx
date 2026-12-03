@@ -269,6 +269,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
       </div>)}
     </section>
   }
+  const automatic = savedVideo ? resolved.compiled?.automatic_subject_images || {} : {}
   const directInput = (output: CanvasResolvedOutput, context?: AssociationDetailContext) => {
 
     const binding = bindings.find(value => sourceKey(value.source) === sourceKey(output.source))
@@ -277,7 +278,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
     const index = binding ? bindings.indexOf(binding) : -1
     const adoptionIssue = !binding ? imageReferenceIssue(output) : undefined
     return <div key={sourceKey(output.source)} data-reference-source={sourceKey(output.source)}>
-      <strong>{displayLabel(output)} · {binding ? uiText("已采用") : uiText("候选")}</strong>
+      <strong>{displayLabel(output)} · {binding || (output.source.port_id === 'image' && output.source.position === 0 && automatic[output.source.card_id]) ? uiText("已采用") : uiText("候选")}</strong>
       {output.available === false ? <small>{pendingOutputLabel(output)}</small> : output.modality === 'text'
         ? <CanvasTextPreview text={output.text || ''} label={uiText("已保存来源")} /> : <small>{output.modality} · {output.file_id}</small>}
       <NamedImageSummary output={output} displayLabel={displayLabel(output)} />
@@ -296,7 +297,6 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
       </Space>}
     </div>
   }
-  const automatic = savedVideo ? resolved.compiled?.automatic_subject_images || {} : {}
   const entries: AssociationEntry[] = associationSources(document, card.id, sources).map(entry => {
     const selected = entry.outputs.some(output => !!automatic[output.source.card_id] || bindings.some(binding => sourceKey(binding.source) === sourceKey(output.source)))
     const name = labelFor(entry.outputs[0])
