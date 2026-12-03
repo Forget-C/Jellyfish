@@ -1,0 +1,72 @@
+.video-material-candidate {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  max-height: min(420px, calc(100dvh - 64px));
+  color: var(--wb-text);
+  font-size: 14px;
+}
+.video-material-candidate > header,
+.video-material-candidate-use {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.video-material-candidate > header > strong {
+  flex: 1;
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.video-material-candidate-type { color: var(--wb-muted); font-size: 16px; }
+.video-material-candidate-state {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: var(--wb-radius);
+  background: var(--wb-raised);
+  font-size: 12px;
+}
+.video-material-candidate-body {
+  display: grid;
+  gap: 8px;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding: 4px;
+  margin: -4px;
+}
+.video-material-candidate-media {
+  position: relative;
+  display: grid;
+  place-items: center;
+  border-radius: var(--wb-radius);
+  background: var(--wb-raised);
+}
+.video-material-candidate-media > img {
+  width: 100%;
+  height: min(144px, 30dvh);
+  object-fit: contain;
+}
+.video-material-candidate-media > .generation-playback-content { width: 100%; }
+.video-material-candidate-media video { max-height: min(156px, 30dvh); }
+.video-material-candidate-media > .wb-icon-trigger { position: absolute; inset: auto 4px 4px auto; }
+.video-material-candidate-full { display: block; max-width: 100%; max-height: 65dvh; margin: auto; object-fit: contain; }
+.video-material-candidate-use small,
+.video-material-candidate-binding > small,
+.video-material-candidate-context { color: var(--wb-muted); font-size: 12px; }
+.video-material-candidate-binding,
+.video-material-candidate-group { display: grid; gap: 4px; min-width: 0; }
+.video-material-candidate-binding + .video-material-candidate-binding { border-top: 1px solid var(--wb-border); padding-top: 8px; }
+.video-material-candidate-problem,
+.video-material-candidate-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.video-material-candidate-problem { font-size: 12px; }
+.video-material-candidate > footer { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.video-material-candidate > footer > .video-material-candidate-context { flex: 0 0 100%; }
+.video-material-candidate > footer > .wb-action[data-variant="primary"] { margin-inline-start: auto; }
+@media (max-width: 700px) {
+  .canvas-association-inspect .video-material-candidate > footer .wb-action { min-height: 36px; }
+}
