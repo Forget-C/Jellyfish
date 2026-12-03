@@ -153,13 +153,31 @@ export function videoReferenceIssue(capability: CanvasModelCapability, uses: Vid
   }
 }
 
-export function videoOutputChoices(config: VideoModelCard['config'], capability: CanvasModelCapability | undefined, mode: CanvasVideoMode) {
+/** 空时长沿用适配器默认值，已声明的默认值须适用于当前模式与分辨率。 */
+export function videoOutputChoices(config: VideoModelCard['config'], capability: CanvasModelCapability | undefined, mode: CanvasVideoMode, secondsDraft?: string) {
   const rules = capability?.video_modes?.[mode]?.duration_by_resolution || {}
+  const resolutions = Object.keys(rules)
   const defaults = capability?.video_default_outputs?.[mode]
   const resolution = config?.resolution || defaults?.resolution
   const duration = resolution ? rules[resolution] : undefined
-  const seconds = config?.seconds ?? defaults?.seconds
-  const validSeconds = typeof seconds === 'number' && (Array.isArray(duration) ? duration.includes(seconds)
-    : !duration || duration.min_seconds <= seconds && seconds <= duration.max_seconds)
-  return { resolutions: Object.keys(rules), resolution, duration, seconds, validSeconds }
+  const needsResolution = resolutions.length > 0 && !duration
+  const input = secondsDraft?.trim()
+  const seconds = input === undefined ? config?.seconds ?? null : !input ? null : /^-?\d+$/.test(input) ? Number(input) : NaN
+  const globalMin = capability?.min_seconds ?? undefined
+  const globalMax = capability?.max_seconds ?? undefined
+  const min = duration && !Array.isArray(duration) ? Math.max(duration.min_seconds, globalMin ?? duration.min_seconds) : globalMin
+  const max = duration && !Array.isArray(duration) ? Math.min(duration.max_seconds, globalMax ?? duration.max_seconds) : globalMax
+  const inMode = (value: number) => Array.isArray(duration) ? duration.includes(value)
+    : !duration || duration.min_seconds <= value && value <= duration.max_seconds
+  const inModel = (value: number) => (globalMin === undefined || value >= globalMin) && (globalMax === undefined || value <= globalMax)
+  const defaultSeconds = defaults && !needsResolution
+    && inModel(defaults.seconds) && inMode(defaults.seconds) ? defaults.seconds : undefined
+  let secondsIssue: string | undefined
+  if (seconds === null) {
+    if (duration && defaultSeconds === undefined) secondsIssue = '当前模式和分辨率需要填写时长'
+  } else if (!Number.isSafeInteger(seconds)) secondsIssue = '请输入整数秒数'
+  else if (needsResolution) secondsIssue = '请先选择有效分辨率'
+  else if (!inMode(seconds)) secondsIssue = '时长超出当前视频模式及分辨率允许范围'
+  else if (!inModel(seconds)) secondsIssue = '视频时长超出模型范围，配置已保留'
+  return { resolutions, resolution, duration, seconds, defaultSeconds, secondsIssue, needsResolution, min, max }
 }

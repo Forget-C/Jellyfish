@@ -1,7 +1,8 @@
 import { useUiText } from '../../../uiText'
-import { InputNumber, Select } from 'antd'
+import { useId } from 'react'
+import { Input, InputNumber, Select, theme } from 'antd'
 import type { CanvasImageModeCapability, CanvasModelCapability, ImageModelCard, VideoModelCard } from '../../../services/generated'
-import { videoAudioCapabilities, videoOutputChoices, videoRatios, type CanvasVideoMode } from './videoCardOptions'
+import { videoAudioCapabilities, videoRatios, type CanvasVideoMode, type videoOutputChoices } from './videoCardOptions'
 
 type Props<T> = { card: T; capability?: CanvasModelCapability; disabled?: boolean; onChange: (next: T) => void }
 const options = (values: string[] = []) => values.map(value => ({ value, label: value }))
@@ -27,10 +28,23 @@ export function ImageModelParameters({ card, capability, disabled, onChange, mod
   </>
 }
 
-export function VideoModelParameters({ card, capability, disabled, onChange, mode }: Props<VideoModelCard> & { mode: CanvasVideoMode }) {
+export function VideoModelParameters({ card, capability, disabled, onChange, mode, output, secondsDraft, onSecondsDraftChange, onSecondsCommit }: Props<VideoModelCard> & {
+  mode: CanvasVideoMode; output: ReturnType<typeof videoOutputChoices>; secondsDraft?: string
+  onSecondsDraftChange: (value: string) => void; onSecondsCommit: () => void
+}) {
   const uiText = useUiText()
+  const secondsId = useId()
+  const { token } = theme.useToken()
   const config = card.config || {}
-  const { resolutions, resolution, duration, seconds } = videoOutputChoices(config, capability, mode)
+  const { resolutions, resolution, duration, defaultSeconds, secondsIssue, needsResolution, min, max } = output
+  const seconds = secondsDraft ?? String(config.seconds ?? '')
+  const secondsHint = needsResolution ? uiText("视频时长（秒）") : Array.isArray(duration) ? uiText("仅支持 {{values}} 秒", { values: duration.join(uiText("、")) })
+    : min !== undefined && max !== undefined ? (min === max ? uiText("仅支持 {{values}} 秒", { values: min })
+      : uiText("{{min}}–{{max}} 秒", { min, max }))
+      : min !== undefined ? uiText("至少 {{value}} 秒", { value: min })
+        : max !== undefined ? uiText("最多 {{value}} 秒", { value: max }) : uiText("视频时长（秒）")
+  const secondsPlaceholder = defaultSeconds !== undefined ? uiText("默认 {{value}} 秒", { value: defaultSeconds })
+    : needsResolution ? uiText("先选择分辨率") : duration ? uiText("填写时长") : uiText("模型默认")
   const ratios = videoRatios(capability, mode)
   const { audioSwitch, nativeAudio } = videoAudioCapabilities(capability, mode)
   const audio = config.audio === true ? 'sound' : config.audio === false ? 'mute' : 'default'
@@ -44,19 +58,25 @@ export function VideoModelParameters({ card, capability, disabled, onChange, mod
   return <>
     <Select size="small" bordered={false} disabled={disabled || !ratios.length} aria-label={uiText("视频画幅")} data-diagnostic-control="ratio" placeholder={uiText("读取默认画幅")} value={config.ratio || undefined} style={{ width: 100 }} options={options(ratios)}
       onChange={value => onChange({ ...card, config: { ...config, ratio: value ?? null } })} />
-    {resolutions.length > 0 || config.resolution ? <Select size="small" bordered={false} disabled={disabled} aria-label={uiText('分辨率')}
+    {(resolutions.length > 0 || config.resolution) && <Select size="small" bordered={false} disabled={disabled} aria-label={uiText('分辨率')}
       data-diagnostic-control="resolution" placeholder={uiText('分辨率')} allowClear value={resolution}
-      options={options(resolutions)} onChange={value => onChange({ ...card, config: { ...config, resolution: value ?? null } })} />
-      : <Select size="small" bordered={false} disabled={disabled} aria-label={uiText("视频时长模式")} value={typeof config.seconds === 'number' ? 'custom' : 'default'} options={[{ value: 'default', label: uiText("默认时长") }, { value: 'custom', label: uiText("自定义时长") }]}
-        onChange={value => onChange({ ...card, config: { ...config, seconds: value === 'default' ? null : Math.min(capability?.max_seconds ?? Infinity, Math.max(capability?.min_seconds ?? 1, 5)) } })} />}
-    {Array.isArray(duration) ? <Select size="small" bordered={false} disabled={disabled} aria-label={uiText('视频时长（秒）')}
-      data-diagnostic-control="seconds" allowClear value={seconds ?? undefined} placeholder={uiText('视频时长（秒）')}
-      options={duration.map(value => ({ value, label: value }))} onChange={value => onChange({ ...card, config: { ...config, seconds: value ?? null } })} />
-      : (duration || typeof config.seconds === 'number') && <InputNumber size="small" bordered={false} disabled={disabled}
-        aria-label={uiText("视频时长（秒）")} data-diagnostic-control="seconds" value={seconds ?? null}
-        min={Math.max(duration?.min_seconds ?? 1, capability?.min_seconds ?? 1)}
-        max={duration ? Math.min(duration.max_seconds, capability?.max_seconds ?? Infinity) : capability?.max_seconds ?? undefined}
-        onChange={value => onChange({ ...card, config: { ...config, seconds: value } })} />}
+      options={options(resolutions)} onChange={value => onChange({ ...card, config: { ...config, resolution: value ?? null } })} />}
+    <div className="generation-video-duration">
+      <Input size="small" variant="borderless" disabled={disabled || !capability} inputMode="numeric"
+        aria-label={uiText("视频时长（秒）")} aria-invalid={!!secondsIssue} status={secondsIssue ? 'error' : undefined}
+        aria-describedby={secondsId}
+        data-diagnostic-control="seconds" value={seconds} placeholder={secondsPlaceholder} suffix={<span>{seconds && uiText("秒")}</span>}
+        onChange={event => onSecondsDraftChange(event.target.value)} onBlur={onSecondsCommit} onPressEnter={event => {
+          if (event.nativeEvent.isComposing) return
+          event.preventDefault()
+          event.stopPropagation()
+          event.currentTarget.blur()
+        }} />
+      <div id={secondsId}>
+        <small>{secondsHint}</small>
+        {secondsIssue && <small role="alert" style={{ color: token.colorError }}>{uiText(secondsIssue)}</small>}
+      </div>
+    </div>
     {(audioSwitch || audio !== 'default') && <Select size="small" bordered={false} disabled={disabled}
       aria-label={uiText("视频音轨")} data-diagnostic-control="audio" value={audio} options={audioOptions}
       labelRender={({ value, label }) => value === 'default' ? uiText("默认音轨") : label}

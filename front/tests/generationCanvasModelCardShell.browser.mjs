@@ -69,9 +69,10 @@ try {
   const nextVideoId = await upload('next-clip.mp4', readFileSync(videoPath), 'video/mp4')
   contentCards.push({ id: 'voice', type: 'content.audio', file_id: voiceId }, { id: 'clip', type: 'content.video', file_id: videoId })
   Object.assign(positions, { voice: { x: 1550, y: 700 }, clip: { x: 1550, y: 960 } })
+  positions['first-video'] = { x: 1950, y: 700 }
   Object.assign(sizes, { voice: { width: 300, height: 251 }, clip: { width: 300, height: 251 } })
   const seeded = await fetch(`${base}/${canvas.id}`, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({request_id:'seed',expected_revision:0,document:{...canvas.document,cards:[
-    ...ids.map(id=>({id,type:`model.${['image','video'].includes(id)?id:'text'}`,...(['long','image','video'].includes(id)?{show_result_cards:true}:{})})), ...contentCards
+    ...ids.map(id=>({id,type:`model.${['image','video'].includes(id)?id:'text'}`,...(['long','image','video'].includes(id)?{show_result_cards:true}:{})})), { id: 'first-video', type: 'model.video' }, ...contentCards
   ],edges:[{id:'caption',source_card:'short',source_port:'text',target_card:'image',target_port:'text'}],input_order:{image:{text:['caption']}}}})})
   assert.ok(seeded.ok,await seeded.text())
   const out = (id,position,modality,extra) => ({source:{canvas_id:canvas.id,card_id:id,port_id:modality,position},modality,available:true,basis_current:true,...extra})
@@ -89,7 +90,7 @@ try {
   await page.route('**/runtime?project_id=*', async route => {
     const outputs = scenario === 'empty' ? {} : {short:[out('short',0,'text',{text:'一行短文本'})], long:[out('long',0,'text',{text:'很长的生成内容。'.repeat(1000)})], image:[out('image',0,'image',{file_id:imageId}),out('image',1,'image',{file_id:imageId})],video:[out('video',0,'video',{file_id:videoId}),out('video',1,'audio',{file_id:voiceId})]}
     scenarioOutputs = outputs
-    const nodes = scenario === 'empty' ? [] : ids.filter(id=>id!=='empty').map(id=>({id:'node-'+id,run_id:'run',card_id:id,task_id:null,status:scenario,stage:scenario==='running'?'generating':'finished',progress:scenario==='running'?30:100,text:scenario==='running'?'正在生成'.repeat(500):'',basis:{},outputs:outputs[id]||[],result_set_id:null,current_output_updated:scenario==='succeeded',error_code:scenario==='failed'?'fixture_failure':null,error_message:scenario==='failed'?'生成失败，保留上次结果':null}))
+    const nodes = scenario === 'empty' ? [] : [...ids.filter(id=>id!=='empty'), 'first-video'].map(id=>({id:'node-'+id,run_id:'run',card_id:id,task_id:null,status:scenario,stage:scenario==='running'?'generating':'finished',progress:scenario==='running'?30:100,text:scenario==='running'&&id!=='first-video'?'正在生成'.repeat(500):'',basis:{},outputs:outputs[id]||[],result_set_id:null,current_output_updated:scenario==='succeeded',error_code:scenario==='failed'?'fixture_failure':null,error_message:scenario==='failed'?'生成失败，保留上次结果':null}))
     await route.fulfill({json:{code:200,message:'success',data:{cursor:0,runs:nodes.length?[{id:'run',canvas_id:canvas.id,lifecycle:scenario==='running'?'active':'finished',nodes}]:[],current_outputs:outputs},meta:null}})
   })
   await page.addInitScript(({layoutKey,positions,sizes,transform})=>{
@@ -135,10 +136,21 @@ try {
     assert.deepEqual(layout.manuallyPlaced,['short','video'])
     for(const id of ids) assert.deepEqual(layout.sizes[id],{width:360,height:modelHeights[id]})
   }
-  for (scenario of ['succeeded','empty','running','failed','cancelled']) {
+  for (scenario of ['running','succeeded','empty','failed','cancelled']) {
     await page.goto(url);await page.locator('[data-card-id="video"] .generation-card-footer').waitFor()
     if(scenario!=='empty')await page.locator('[data-card-id="short"]').getByText(scenario==='succeeded'?'已完成':scenario==='running'?'运行中':scenario==='failed'?'失败 · 未完成':'已取消 · 未完成',{exact:true}).waitFor()
     if(scenario!=='empty') assert.equal(await page.locator('[data-card-id="image"] .generation-image-result > img').evaluate(e=>getComputedStyle(e).objectFit),'contain','generated image remains fully visible')
+    const videoPreview = page.locator('[data-card-id="video"]').getByRole('region', { name: '模型输出预览' })
+    const firstVideo = page.locator('[data-card-id="first-video"]').getByRole('region', { name: '模型输出预览' })
+    if (scenario === 'empty') await firstVideo.getByText('尚未生成', { exact: true }).waitFor()
+    if (scenario === 'running') {
+      await firstVideo.getByRole('status').filter({ hasText: '生成中 · 30%' }).waitFor()
+      assert.equal(await firstVideo.getByText('尚未生成', { exact: true }).count(), 0)
+      await videoPreview.getByRole('status').filter({ hasText: '正在重新生成 · 生成中 · 30%' }).waitFor()
+    }
+    if (['running', 'failed', 'cancelled'].includes(scenario)) {
+      assert.ok((await videoPreview.getByLabel('视频预览', { exact: true }).getAttribute('src')).includes(videoId))
+    }
     await checkGeometry()
     if(scenario==='succeeded') {
       await page.waitForFunction(()=>window.firstTextModelHeight!==undefined)
@@ -164,7 +176,7 @@ try {
     }
     if(scenario==='succeeded') {
       const imageCard=page.locator('[data-card-id="image"]');await imageCard.getByRole('button',{name:'预览下一张图片',exact:true}).click();await imageCard.getByText('2 / 2',{exact:true}).waitFor()
-      await imageCard.getByRole('button',{name:'打开完整图片',exact:true}).click();await page.getByRole('dialog',{name:'图片预览',exact:true}).getByRole('button',{name:'Close',exact:true}).click();await page.getByRole('dialog',{name:'图片预览',exact:true}).waitFor({state:'hidden'})
+      await imageCard.getByRole('button',{name:'打开完整图片',exact:true}).click();await page.getByRole('dialog',{name:'图片预览',exact:true}).getByRole('button',{name:/^(Close|关闭)$/}).click();await page.getByRole('dialog',{name:'图片预览',exact:true}).waitFor({state:'hidden'})
       const video=page.locator('[data-card-id="video"] video');await video.evaluate(e=>{e.muted=true;return e.play()});assert.equal(await video.evaluate(e=>e.paused),false);await video.evaluate(e=>e.pause())
     }
     await page.screenshot({path:join(output,`model-cards-${scenario}.png`),fullPage:true})
@@ -183,13 +195,15 @@ try {
   await page.screenshot({path:join(output,'model-cards-mobile.png')})
   await page.setViewportSize({width:1440,height:1200})
   const header=page.locator('[data-card-id="short"] > header')
-  await header.hover()
-  const box=await header.boundingBox()
-  await page.mouse.move(box.x+80,box.y+box.height/2);await page.mouse.down();await page.mouse.move(box.x+125,box.y+box.height/2+27,{steps:8});await page.mouse.up()
+  const moveHandle = header.getByRole('button', { name: '移动布局：文本模型卡', exact: true })
+  await moveHandle.hover()
+  const box = await moveHandle.boundingBox()
+  const start = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+  await page.mouse.move(start.x, start.y);await page.mouse.down();await page.mouse.move(start.x+45,start.y+27,{steps:8});await page.mouse.up()
   positions.short={x:positions.short.x+50,y:positions.short.y+30}
   await page.waitForFunction(point=>Math.abs(parseFloat(document.querySelector('[data-card-id="short"]').style.left)-point.x)<.1,positions.short)
   await checkGeometry(.9)
-  await header.getByRole('button',{name:'移动布局：文本模型卡',exact:true}).press('ArrowRight')
+  await moveHandle.press('ArrowRight')
   positions.short.x+=10;await checkGeometry(.9)
   await page.reload();await page.locator('[data-card-id="short"] .generation-card-footer').waitFor();await checkGeometry(.9)
   for(const scale of [.8,.7,.6,.5]) {

@@ -24,7 +24,7 @@ import { sourceKey, referencesIn } from './promptRules'
 import { resultScopeIncludes } from './resultConnections'
 import { referenceLabels } from './referenceLabels'
 import { WorkbenchButton, WorkbenchIconButton } from '../../../components/workbench/WorkbenchButton'
-import { activeNode, canvasNodeStatusLabels } from './useGenerationCanvasRuntime'
+import { activeNode, canvasNodeStageLabels, canvasNodeStatusLabels } from './useGenerationCanvasRuntime'
 import { PromptDraftContext, PromptEditingContext } from './PromptEditingContext'
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
@@ -40,7 +40,7 @@ function audioCapabilityStatus(capability?: AudioCapability) {
 }
 
 /** 模型卡共享受控 Composer 布局，参数由各模态组件表达。 */
-export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPending, document, disabled, onChange, onModelSelect, modelName, defaultModelReason, capability, capabilityError, references, modelOutputs, node, busy, checking, runDisabled, onPrecheck, sourceActions, defaultModelId, onLocateDesign, editorOpen, suppressAutomaticDefaults }: CardRendererProps) {
+export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPending, document, disabled, onChange, onModelSelect, onPendingVideoDuration, modelName, defaultModelReason, capability, capabilityError, references, modelOutputs, node, busy, checking, runDisabled, onPrecheck, sourceActions, defaultModelId, onLocateDesign, editorOpen, suppressAutomaticDefaults }: CardRendererProps) {
   const uiText = useUiText()
   const promptEditor = useRef<PromptEditorHandle>(null)
   const management = useRef<HTMLDetailsElement>(null)
@@ -85,6 +85,24 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
     ? compiledVideoReferences(videoCard, resolved.compiled) : undefined
   const videoUses = videoCard && !savedVideo ? videoReferenceUses(videoCard, videoOutputs) : []
   const videoMode = savedVideo?.mode ?? videoReferenceMode(videoUses)
+  const [secondsDraft, setSecondsDraft] = useState<string>()
+  const durationPending = !!(videoCard && editorOpen && !disabled && secondsDraft !== undefined)
+  useLayoutEffect(() => {
+    if (!durationPending || !onPendingVideoDuration) return
+    onPendingVideoDuration(card.id)
+    return () => onPendingVideoDuration(undefined)
+  }, [card.id, durationPending, onPendingVideoDuration])
+  const videoOutput = videoCard && videoOutputChoices(videoCard.config, capability, videoMode, secondsDraft)
+  const commitSeconds = () => {
+    if (!videoCard || !videoOutput || secondsDraft === undefined) return true
+    if (disabled || !capability) return false
+    const { seconds, secondsIssue } = videoOutput
+    if (seconds !== null && secondsIssue) return false
+    if (seconds !== (videoCard.config?.seconds ?? null)
+      && onChange({ ...videoCard, config: { ...videoCard.config, seconds } }) === false) return false
+    setSecondsDraft(undefined)
+    return true
+  }
   const plannedFramePair = document.storyboard?.shots.some(shot => shot.segments?.some(segment =>
     segment.model_card_id === card.id && segment.mode === 'first_last_frames'))
   const { audioSwitch, nativeAudio } = videoAudioCapabilities(capability, videoMode)
@@ -136,8 +154,9 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
   }
   let parameters: ReactNode = null
   if (card.type === 'model.image') parameters = <ImageModelParameters mode={imageMode} card={card as ImageModelCard} capability={capability} disabled={disabled} onChange={onChange} />
-  if (videoCard) parameters = <VideoModelParameters card={videoCard} capability={capability} mode={videoMode}
-    disabled={disabled} onChange={onChange} />
+  if (videoCard && videoOutput) parameters = <VideoModelParameters card={videoCard} capability={capability} mode={videoMode}
+    disabled={disabled} onChange={onChange} output={videoOutput} secondsDraft={secondsDraft}
+    onSecondsDraftChange={setSecondsDraft} onSecondsCommit={commitSeconds} />
   const hasSavedSoundDesign = !resolved.loading && resolved.compiled?.used?.some(item =>
     item.available !== false && !!item.text && item.payload && 'design_type' in item.payload &&
     ['direction.dialogue', 'direction.sound'].includes(item.payload.design_type))
@@ -169,11 +188,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
     const referenceIssue = savedVideo ? savedVideo.issue : videoReferenceIssue(capability, videoUses, videoCard.prompt, plannedFramePair)
     if (referenceIssue) diagnostics.push(uiText(referenceIssue))
     if (value.ratio && !videoRatios(capability, videoMode).includes(value.ratio)) diagnostics.push(uiText("当前模式不支持已有视频画幅，配置已保留"))
-    const output = videoOutputChoices(value, capability, videoMode)
-    if (value.resolution && !output.resolutions.includes(value.resolution)) diagnostics.push(uiText("当前模式不支持已有视频分辨率，配置已保留"))
-    const seconds = value.seconds
-    if (output.duration && typeof seconds === 'number' && !output.validSeconds) diagnostics.push(uiText("时长超出当前视频模式及分辨率允许范围"))
-    else if (typeof seconds === 'number' && (seconds < (capability.min_seconds ?? 1) || typeof capability.max_seconds === 'number' && seconds > capability.max_seconds)) diagnostics.push(uiText("视频时长超出模型范围，配置已保留"))
+    if (value.resolution && !videoOutput?.resolutions.includes(value.resolution)) diagnostics.push(uiText("当前模式不支持已有视频分辨率，配置已保留"))
     if (typeof value.audio === 'boolean' && !audioSwitch) diagnostics.push(uiText("当前视频模式无法切换音轨，已有设置已保留"))
     else if (value.audio === true && !nativeAudio) diagnostics.push(uiText("当前视频模式不支持带音轨，已有设置已保留"))
     if (typeof value.seed === 'number' && !capability.supports_seed) diagnostics.push(uiText("当前模型不支持已有随机种子，配置已保留"))
@@ -213,8 +228,8 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
     if (promptDraft || missingPromptConnection(prompt)) setPromptDraft(prompt)
     else onChange(withEditorPrompt(card, prompt))
   }
-  const submitDisabled = !!(disabled || busy || checking || runDisabled || promptDraft || !hasInput)
-  const submit = () => { if (!submitDisabled) onPrecheck?.() }
+  const submitDisabled = !!(disabled || busy || checking || runDisabled || promptDraft || videoOutput?.secondsIssue || !hasInput)
+  const submit = () => { if (!submitDisabled && commitSeconds()) onPrecheck?.() }
   const modelParameters = <><CanvasModelSelect className="generation-material-model" modelName={modelName} category={category}
     size="small" variant="borderless" aria-label={uiText("选择模型")} data-diagnostic-control="model_id" placeholder={uiText("选择模型")}
     disabled={disabled} value={card.model_id || undefined} onChange={id => { if (id) onModelSelect?.(id) }} />{parameters}</>
@@ -286,7 +301,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
     <details className="generation-material-results"><summary>{uiText("运行状态与正式输出")}</summary>
 
     {node && <section aria-label={uiText("本次运行")} data-run-id={node.run_id}>
-      <p role="status">{uiText(canvasNodeStatusLabels[node.status] || node.status)} · {({ queued: '等待执行', generating: '生成中', archiving: '归档中', cancelling: '取消中，等待任务终态', finished: '已结束' } as Record<string, string>)[node.stage] || node.stage}{node.progress !== undefined && node.progress !== null && ` · ${node.progress}%`}</p>
+      <p role="status">{uiText(canvasNodeStatusLabels[node.status] || node.status)} · {uiText(node.stage === 'queued' ? '等待执行' : canvasNodeStageLabels[node.stage] || node.stage)}{node.progress !== undefined && node.progress !== null && ` · ${node.progress}%`}</p>
       {node.text && <div role="region" aria-label={uiText("运行正文")}><CanvasTextPreview text={node.text} label={uiText("生成正文")} /></div>}
       {node.error_message && <Alert type="error" message={`${node.error_code || uiText("运行失败")}: ${node.error_message}`} />}
       {node.status === 'succeeded' && !node.current_output_updated && <small>{uiText("配置已改变，结果保留在本次运行，未替换当前输出")}</small>}

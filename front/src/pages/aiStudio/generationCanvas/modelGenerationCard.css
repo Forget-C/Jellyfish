@@ -1,6 +1,8 @@
 /* 模型预览内容；几何和状态区由 GenerationCardFrame 共用。 */
 .generation-model-empty { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--wb-muted); font-size: 12px; }
 .generation-model-empty > .anticon { font-size: 20px; }
+.generation-model-video-preview { position: relative; height: 100%; }
+.generation-video-retry-status { position: absolute; inset-block-start: 8px; inset-inline-start: 8px; max-width: calc(100% - 16px); padding: 4px 8px; border-radius: var(--wb-radius); color: var(--wb-text); background: var(--wb-surface); font-size: 12px; pointer-events: none; }
 .generation-image-result, .generation-video-result { position: relative; height: 100%; overflow: hidden; }
 .generation-output-preview .generation-image-result > img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .generation-output-preview .generation-video-result > video { display: block; width: 100%; height: 100%; object-fit: contain; }

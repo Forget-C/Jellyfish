@@ -7,6 +7,7 @@ import type { StreamConnection } from '../../../services/eventStream'
 
 /** 画布各阅读入口使用同一可读运行状态，不向用户暴露传输枚举。 */
 export const canvasNodeStatusLabels: Record<string, string> = { waiting: '等待上游', queued: '排队中', running: '运行中', succeeded: '已完成', failed: '失败 · 未完成', cancelled: '已取消 · 未完成', blocked: '已阻止 · 未完成' }
+export const canvasNodeStageLabels: Record<string, string> = { queued: '排队中', generating: '生成中', archiving: '归档中', cancelling: '取消中，等待任务终态', finished: '已结束' }
 
 export const activeNode = (node?: CanvasNodeRead) => !!node && ['waiting', 'queued', 'running'].includes(node.status)
 type RuntimeSnapshot = CanvasSnapshot & { outputScope?: string }

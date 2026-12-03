@@ -192,6 +192,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
   const [movingIds, setMovingIds] = useState<readonly string[]>([])
   const [expandRequest, setExpandRequest] = useState<{id:string;serial:number}>()
   const [detailId, setRawDetailId] = useState<string | undefined>()
+  const [pendingVideoDurationCard, setPendingVideoDurationCard] = useState<string>()
   const promptEditingRef = useRef(promptEditing); promptEditingRef.current = promptEditing
   const setDetailId = useCallback((value: SetStateAction<string | undefined>) => {
     if (!promptEditingRef.current) setRawDetailId(value)
@@ -737,7 +738,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
     setSourceFocus(undefined); setMultiSelectMode(false); setSelected([id]); setSelectedEdgeId(undefined); setDetailTrigger(trigger); setDetailId(id)
   }
   const precheckFromCard = async (id: string, trigger?: HTMLElement) => {
-    if (currentReadonly.current || !runtime || runtime.disabled || runtime.busyCards.has(id) || preparingModelCard.current) return
+    if (currentReadonly.current || !runtime || runtime.disabled || runtime.busyCards.has(id) || preparingModelCard.current || pendingVideoDurationCard === id) return
     const findCard = () => latest.current.cards?.find(card => card.id === id)
     const liveVideo = () => {
       const card = findCard()
@@ -1470,6 +1471,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
         {/* 只读文本仍可聚焦选取；写入由正文readOnly和导入禁用保护。 */}
         {DetailRenderer && <ConfigProvider componentDisabled={detailReadonly}><fieldset disabled={detailReadonly && !(detailCard.type === 'review.check' || detailCard.type === 'content.text' || !!source && detailCard.type === 'content.basis' || detailCard.type?.startsWith('model.') || isReferenceDesign(detailCard))} className="generation-card-body" data-canvas-details={document.id} data-card-details={detailCard.id}><DesignReferenceBoundary onChange={updateCard} onDisconnect={id => { const edge = latest.current.edges?.find(item => item.id === id); if (edge) removeEdge(edge) }} onLocateDesign={(cardId, fieldId) => { setDesignFieldTarget({ cardId, fieldId, serial: Date.now() }); navigateInspection.current(cardId) }} targetField={targetField} card={detailCard} document={document} savedRevision={savedRevision} modelOutputs={runtime?.outputs} sourceActions={sourceStack ? undefined : modelSources(detailCard)} disabled={detailReadonly} editorOpen={detailId === detailCard.id}><DetailRenderer suppressAutomaticDefaults={!!diagnostic || !!source || detailCard.id !== detailId} requirementNameValidationRequested={invalidRequirementNames.has(detailCard.id)} onLocateDesign={(cardId, fieldId) => { setDesignFieldTarget({ cardId, fieldId, serial: Date.now() }); navigateInspection.current(cardId) }} onUndoDesign={history?.canUndo && !detailReadonly ? history.undo : undefined} editorOpen={detailId === detailCard.id} savedCard={savedDocument?.cards?.find(card => card.id === detailCard.id)} savedRevision={savedRevision} documentPending={!!editingStatus} key={detailCard.id} card={detailCard} document={document} projectId={(document.project_id || '')} onChange={updateCard}
           onModelSelect={(id, source) => void selectModel(detailCard.id, id, source)} defaultModelId={defaultModelId}
+          onPendingVideoDuration={setPendingVideoDurationCard}
           defaultModelReason={defaultModelId ? modelIssue(detailCard, defaultModelId) : undefined}
           modelName={selectedModelId ? modelDetails.get(selectedModelId)?.option?.name : undefined} capability={capability(detailCard)}
           automaticCheckRunId={automaticCheckRunId} capabilityError={selectedModelId ? modelIssue(detailCard, selectedModelId) : undefined} references={sourceStack ? undefined : references(detailCard)} disabled={detailReadonly} modelOutputs={runtime?.outputs} node={runtime?.nodes[detailCard.id]} busy={runtime?.busyCards.has(detailCard.id)} checking={runtime?.checking === detailCard.id} runDisabled={sourceStack || runtime?.disabled} onPrecheck={sourceStack ? undefined : () => runtime?.precheck(detailCard.id)} sourceActions={sourceStack ? undefined : modelSources(detailCard)} /></DesignReferenceBoundary></fieldset></ConfigProvider>}
@@ -1845,7 +1847,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
           const outputs = runtime?.outputs[card.id] || []
           const node = runtime?.nodes[card.id]
           const isModel = card.type?.startsWith('model.')
-          const precheckDisabled = readonly || !runtime || runtime.disabled || runtime.busyCards.has(card.id) || !!preparingModel
+          const precheckDisabled = readonly || !runtime || runtime.disabled || runtime.busyCards.has(card.id) || !!preparingModel || pendingVideoDurationCard === card.id
           const visualDesign = isReferenceDesign(card)
           const issues = (diagnostics || []).filter(issue => issue.target.card_id === card.id)
           const sources = [...(sourceItems[card.id] || []), ...(modelCardSources?.(card, document) || [])]
