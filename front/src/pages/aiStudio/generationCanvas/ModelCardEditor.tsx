@@ -12,6 +12,7 @@ import { useGraphRules } from './CanvasCatalogContext'
 import { PhotographyInputScope } from './PhotographyInputScope'
 import { NamedImageSummary } from './NamedImageSummary'
 import { VideoInputBindings } from './VideoInputBindings'
+import { VideoMaterialCandidateDetails } from './VideoMaterialCandidateDetails'
 import { PromptEditor, type PromptEditorHandle } from './PromptEditor'
 import type { EditorPromptDocument } from './inputBindings'
 import { WorkbenchModal } from '../../../components/workbench/WorkbenchModal'
@@ -332,6 +333,14 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
   const renderDetails = (entry: AssociationEntry, context: AssociationDetailContext) => {
     const sourceId = entry.outputs[0].source.card_id
     const design = document.cards?.find(source => source.id === sourceId)
+    if (videoCard && entry.kind === 'material') return <VideoMaterialCandidateDetails key={entry.id} entry={entry} document={document} card={videoCard}
+      automatic={automatic} compiledGroups={resolved.compiled?.video_media?.subjects?.map(group => group.name)} capability={capability}
+      disabled={disabled} loading={resolved.loading} onChange={onChange} adoptionIssue={videoAdoptionIssue}
+      getLabel={source => {
+        const output = sources.find(item => sourceKey(item.source) === sourceKey(source))
+        return output ? displayLabel(output) : uiText("来源已不可用")
+      }} onLocateSource={design && onLocateDesign ? () => { context.close(false); onLocateDesign(sourceId, '') } : undefined}
+      onLocateReference={() => context.close(false)} />
     const used = entry.outputs.some(output => bindings.some(binding => sourceKey(binding.source) === sourceKey(output.source)))
     const criteria = used && design && 'input_bindings' in design ? compiledCriteria.filter(criterion => design.input_bindings?.some(binding => binding.input_port === 'acceptance_basis' && binding.source.card_id === criterion.source.card_id)) : []
     const keys = new Set(entry.outputs.map(output => sourceKey(output.source)))
