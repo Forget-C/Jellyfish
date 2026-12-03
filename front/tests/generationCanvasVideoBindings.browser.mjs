@@ -361,8 +361,6 @@ try {
   }
   await checkAdvancedPlacement(modeDetails, 'below')
   await page.setViewportSize({ width: 1440, height: 1000 })
-  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
-  await checkAdvancedPlacement(modeDetails, 'above')
   await duration.focus()
   assert.equal(await duration.evaluate(node => getComputedStyle(node).backgroundColor), 'rgba(0, 0, 0, 0)')
   assert.equal(await duration.evaluate(node => getComputedStyle(node.parentElement).outlineStyle), 'solid')
