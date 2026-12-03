@@ -29,10 +29,15 @@ export function RunPreview({ preview, canvas, catalog, submitting, disabled, onS
     </section>}
     <p>{uiText("模型：")}{preview.model?.name || preview.model?.id || uiText("未选择")}</p>
     <details><summary>{uiText("有效模型参数")}</summary><pre>{JSON.stringify(preview.model?.params || {}, null, 2)}</pre></details>
-    {preview.input.media?.map(output => {
+    {preview.input.video_media && preview.input.media?.map(output => {
       const name = preview.input.automatic_subject_images?.[output.source.card_id]
-      return name && output.file_id && output.modality === 'image' && <section key={output.source.card_id}>
-        <p>{uiText("按角色名自动采用 · {{name}}", { name })}</p><MediaPreview fileId={output.file_id} type="image" />
+      if (!output.file_id || output.modality !== 'image') return null
+      const payload = output.payload
+      const referenceName = payload?.kind === 'named_image' && 'name' in payload && payload.name?.trim()
+      if (!name && !referenceName) return null
+      return <section key={sourceKey(output.source)}>
+        <p>{name ? uiText("按角色名自动采用 · {{name}}", { name }) : <>{uiText("参考图片")} · {labels.get(sourceKey(output.source)) || referenceName}</>}</p>
+        <MediaPreview fileId={output.file_id} type="image" />
       </section>
     })}
     {preview.input.video_media && <details open><summary>{uiText("实际视频用途")}</summary><pre>{JSON.stringify(preview.input.video_media, null, 2)}</pre></details>}
