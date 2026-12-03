@@ -352,8 +352,8 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
     {diagnostics.length > 0 && <Alert type="warning" message={<ul>{diagnostics.map(message => <li key={message}>{message}</li>)}</ul>} />}
     {videoCard?.model_id && capability && (!audioSwitch || hasSavedSoundDesign) && <small aria-label={uiText("原生声音输出能力")}>
       {hasSavedSoundDesign && uiText("已保存输入采用声音设计 · ")}
-      {nativeAudio && !audioSwitch ? uiText("当前视频模式支持原生音轨，音轨由供应商决定") : <>
-        {uiText("原生声音输出：")}{nativeAudio ? uiText("可用") : audioSwitch || capability.native_audio_output?.connected || someModeHasNativeAudio
+      {audioSwitch ? uiText((videoCard.config?.audio ?? nativeAudio) ? "已开启" : "已关闭") : nativeAudio ? uiText("当前视频模式支持原生音轨，音轨由供应商决定") : <>
+        {uiText("原生声音输出：")}{capability.native_audio_output?.connected || someModeHasNativeAudio
           ? uiText("当前模式不支持") : audioCapabilityStatus(capability.native_audio_output)}
       </>}
     </small>}

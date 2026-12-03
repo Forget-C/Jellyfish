@@ -24,9 +24,8 @@ DEFAULT_RATIO_TO_SIZE_MAPPING: dict[str, str] = {
 
 def supports_video_audio_switch(provider: ProviderKey, model: str | None, mode: VideoOperationMode) -> bool:
     """Whether this adapter can send an explicit sound setting in this request mode."""
-    name = (model or "").strip().lower()
-    return (provider == "vidu" and name.startswith("viduq3")) or (
-        provider == "kling" and name == "kling-3.0" and mode == "subject_reference")
+    return (provider == "vidu" and (model or "").startswith("viduq3")) or (
+        provider == "kling" and (model or "").strip().lower() == "kling-3.0" and mode == "subject_reference")
 
 
 def describe_video_modes(

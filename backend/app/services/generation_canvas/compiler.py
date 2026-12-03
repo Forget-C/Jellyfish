@@ -114,8 +114,8 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
         rule = capability.video_modes.get(video_mode)
         audio = capability.native_audio_output
         native_audio = rule.supported and rule.native_audio_output if rule else audio.connected
-        if rule and rule.supported and rule.audio_switch and card.config.audio is True:
-            native_audio = True
+        if rule and rule.supported and rule.audio_switch and card.config.audio is not None:
+            native_audio = card.config.audio
         if not native_audio and any(isinstance(item.payload, DesignTextPayload)
                                        and item.payload.design_type in ('direction.dialogue', 'direction.sound')
                                        and item.available and item.text for item in result.used):
@@ -124,7 +124,9 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
                 'unsupported': '当前模型不支持原生声音输出',
                 'unknown': '当前模型的原生声音输出能力未知',
             }[audio.declaration]
-            if audio.connected or (rule and rule.audio_switch) or any(
+            if rule and rule.supported and rule.audio_switch:
+                detail = '本次生成已关闭声音，可在高级设置中打开'
+            elif audio.connected or any(
                 mode.supported and mode.native_audio_output for mode in capability.video_modes.values()
             ):
                 detail = '当前视频模式不支持原生声音输出'
