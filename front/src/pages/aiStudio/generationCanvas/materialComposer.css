@@ -39,10 +39,18 @@
 .generation-material-parameters .ant-select-content-value { font-size: 12px; }
 .generation-material-parameters .ant-input-number { width: 64px; flex: 0 0 64px; }
 .generation-material-parameters .ant-input-number-input { font-size: 12px; }
-.generation-video-duration { flex: 0 0 116px; padding-block: 4px; }
-.generation-video-duration .ant-input-affix-wrapper { font-size: 12px; }
-.generation-video-duration .ant-input-affix-wrapper:focus-within { outline: 1px solid var(--wb-focus); outline-offset: -1px; }
-.generation-video-duration small { display: block; padding-inline: 8px; color: var(--wb-muted); font-size: 10px; line-height: 1.3; overflow-wrap: anywhere; }
+.generation-material-parameters:has(> .generation-video-duration) > .generation-material-model { width: max-content; max-width: 144px; flex-shrink: 1; }
+.generation-material-parameters > [data-diagnostic-control="ratio"] { width: 64px; }
+.generation-material-parameters > [data-diagnostic-control="resolution"] { width: 80px; }
+.generation-material-parameters > [data-diagnostic-control="audio"] { width: 88px; }
+.generation-video-duration { position: relative; flex: 0 0 80px; min-width: 0; font-size: 12px; }
+.generation-video-duration .ant-input-affix-wrapper, .generation-video-duration input.ant-input { font-size: inherit; }
+.generation-video-duration .ant-input-affix-wrapper { padding-inline: 4px; border: 1px solid transparent; }
+.generation-video-duration .ant-input-affix-wrapper:focus-within { outline: 1px solid var(--wb-focus); outline-offset: 0; }
+.generation-video-duration:has(input:not(:placeholder-shown)) input.ant-input { flex: none; width: auto; field-sizing: content; max-width: calc(100% - 24px); }
+.generation-video-duration:has(input:placeholder-shown) .ant-input-suffix { display: none; }
+.generation-duration-measure > span { display: inline-block; }
+.generation-duration-measure { position: absolute; width: 0; overflow: hidden; visibility: hidden; white-space: pre; pointer-events: none; }
 .generation-result-display { display: inline-flex; align-items: center; gap: 6px; flex: none; color: var(--wb-text); font-size: 11px; white-space: nowrap; }
 .generation-material-parameters > span { color: var(--wb-muted); font-size: 11px; white-space: nowrap; }
 .generation-material-parameters > details { flex: none; font-size: 11px; }

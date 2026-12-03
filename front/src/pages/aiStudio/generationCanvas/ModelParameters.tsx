@@ -1,6 +1,6 @@
 import { useUiText } from '../../../uiText'
-import { useId } from 'react'
-import { Input, InputNumber, Select, theme } from 'antd'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { Input, InputNumber, Select, Tooltip, theme, type InputRef } from 'antd'
 import type { CanvasImageModeCapability, CanvasModelCapability, ImageModelCard, VideoModelCard } from '../../../services/generated'
 import { videoAudioCapabilities, videoRatios, type CanvasVideoMode, type videoOutputChoices } from './videoCardOptions'
 
@@ -43,8 +43,33 @@ export function VideoModelParameters({ card, capability, disabled, onChange, mod
       : uiText("{{min}}–{{max}} 秒", { min, max }))
       : min !== undefined ? uiText("至少 {{value}} 秒", { value: min })
         : max !== undefined ? uiText("最多 {{value}} 秒", { value: max }) : uiText("视频时长（秒）")
-  const secondsPlaceholder = defaultSeconds !== undefined ? uiText("默认 {{value}} 秒", { value: defaultSeconds })
+  const defaultHint = defaultSeconds !== undefined ? uiText("默认 {{value}} 秒", { value: defaultSeconds })
     : needsResolution ? uiText("先选择分辨率") : duration ? uiText("填写时长") : uiText("模型默认")
+  const inputRef = useRef<InputRef>(null)
+  const measureRef = useRef<HTMLSpanElement>(null)
+  const [listFits, setListFits] = useState(false)
+  const list = Array.isArray(duration) ? uiText("{{values}} 秒", { values: duration.join(' / ') }) : undefined
+  useLayoutEffect(() => {
+    // 用实际输入容器的内宽衡量本语言的完整枚举，包括字体加载后的变化。
+    const wrapper = inputRef.current?.input?.parentElement
+    const sample = measureRef.current
+    if (!wrapper || !sample) return
+    const measure = () => {
+      const style = getComputedStyle(wrapper)
+      const available = wrapper.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+      setListFits(sample.getBoundingClientRect().width <= available)
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(wrapper)
+    observer.observe(sample)
+    return () => observer.disconnect()
+  }, [list])
+  const placeholder = needsResolution ? uiText("先选择分辨率")
+    : list && Array.isArray(duration) ? (listFits ? list : uiText("{{count}} 档时长", { count: duration.length }))
+      : min !== undefined && min === max ? uiText("{{seconds}} 秒", { seconds: min })
+        : min !== undefined || max !== undefined ? secondsHint : defaultHint
+  const hint = <>{secondsIssue && <div>{uiText(secondsIssue)}</div>}<div>{secondsHint}</div><div>{defaultHint}</div></>
   const ratios = videoRatios(capability, mode)
   const { audioSwitch, nativeAudio } = videoAudioCapabilities(capability, mode)
   const audio = config.audio === true ? 'sound' : config.audio === false ? 'mute' : 'default'
@@ -56,27 +81,28 @@ export function VideoModelParameters({ card, capability, disabled, onChange, mod
       ? [{ value: 'mute', label: uiText("静音"), disabled: !audioSwitch }] : []),
   ]
   return <>
-    <Select size="small" bordered={false} disabled={disabled || !ratios.length} aria-label={uiText("视频画幅")} data-diagnostic-control="ratio" placeholder={uiText("读取默认画幅")} value={config.ratio || undefined} style={{ width: 100 }} options={options(ratios)}
+    <Select size="small" bordered={false} disabled={disabled || !ratios.length} aria-label={uiText("视频画幅")} data-diagnostic-control="ratio" placeholder={uiText("读取默认画幅")} value={config.ratio || undefined} options={options(ratios)}
       onChange={value => onChange({ ...card, config: { ...config, ratio: value ?? null } })} />
     {(resolutions.length > 0 || config.resolution) && <Select size="small" bordered={false} disabled={disabled} aria-label={uiText('分辨率')}
       data-diagnostic-control="resolution" placeholder={uiText('分辨率')} allowClear value={resolution}
       options={options(resolutions)} onChange={value => onChange({ ...card, config: { ...config, resolution: value ?? null } })} />}
-    <div className="generation-video-duration">
-      <Input size="small" variant="borderless" disabled={disabled || !capability} inputMode="numeric"
-        aria-label={uiText("视频时长（秒）")} aria-invalid={!!secondsIssue} status={secondsIssue ? 'error' : undefined}
-        aria-describedby={secondsId}
-        data-diagnostic-control="seconds" value={seconds} placeholder={secondsPlaceholder} suffix={<span>{seconds && uiText("秒")}</span>}
-        onChange={event => onSecondsDraftChange(event.target.value)} onBlur={onSecondsCommit} onPressEnter={event => {
-          if (event.nativeEvent.isComposing) return
-          event.preventDefault()
-          event.stopPropagation()
-          event.currentTarget.blur()
-        }} />
-      <div id={secondsId}>
-        <small>{secondsHint}</small>
-        {secondsIssue && <small role="alert" style={{ color: token.colorError }}>{uiText(secondsIssue)}</small>}
+    <Tooltip trigger={['hover', 'focus']} title={hint}>
+      <div className="generation-video-duration">
+        <Input ref={inputRef} size="small" variant="borderless" style={secondsIssue ? { borderColor: token.colorError } : undefined} disabled={disabled || !capability} inputMode="numeric"
+          aria-label={uiText("视频时长（秒）")} aria-invalid={!!secondsIssue} status={secondsIssue ? 'error' : undefined}
+          aria-describedby={secondsId}
+          data-diagnostic-control="seconds" value={seconds} placeholder={placeholder} suffix={<span>{seconds && uiText("{{seconds}} 秒", { seconds: "" }).trim()}</span>}
+          onChange={event => onSecondsDraftChange(event.target.value)} onBlur={onSecondsCommit} onPressEnter={event => {
+            if (event.nativeEvent.isComposing) return
+            event.preventDefault()
+            event.stopPropagation()
+            event.currentTarget.blur()
+          }} />
+        <span hidden id={secondsId}>{[secondsIssue && uiText(secondsIssue), secondsHint, defaultHint].filter(Boolean).join(' · ')}</span>
+        <span className="sr-only" aria-live="polite">{secondsIssue && uiText(secondsIssue)}</span>
+        {list && <span className="generation-duration-measure" aria-hidden><span ref={measureRef}>{list}</span></span>}
       </div>
-    </div>
+    </Tooltip>
     {(audioSwitch || audio !== 'default') && <Select size="small" bordered={false} disabled={disabled}
       aria-label={uiText("视频音轨")} data-diagnostic-control="audio" value={audio} options={audioOptions}
       labelRender={({ value, label }) => value === 'default' ? uiText("默认音轨") : label}

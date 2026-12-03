@@ -205,7 +205,7 @@ try {
   assert.equal((await providerSubmissions()).length, 0, 'a blocked tail-only preview sends no provider request')
   const videoModes = {
     text_to_video: { ratios: ['16:9'] },
-    first_frame: { ratios: ['9:16'], duration_by_resolution: { '720p': { min_seconds: 4, max_seconds: 8 }, '1080p': [5, 10] } },
+    first_frame: { ratios: ['9:16'], duration_by_resolution: { '720p': { min_seconds: 4, max_seconds: 8 }, '1080p': [5, 10], '540p': [1, 2, 3, 4, 5, 6, 7, 8] } },
     first_last_frames: { supported: false },
     key_frames: { max_references: 2 },
     subject_reference: { max_references: 3 },
@@ -236,7 +236,7 @@ try {
   await duration.press('Tab')
   await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
   assert.equal(await savedDuration(), null, 'clearing the input delegates duration to the model')
-  assert.equal(await duration.getAttribute('placeholder'), '模型默认')
+  assert.equal(await duration.evaluate(el => el.closest('.generation-video-duration').getBoundingClientRect().width), 80)
   await duration.fill('8')
   await duration.press('Enter')
   const modeUses = modeDetails.getByRole('region', { name: '视频实际输入' })
@@ -251,16 +251,25 @@ try {
   await resolution.click()
   const visibleOptions = page.locator('.ant-select-dropdown:visible .ant-select-item-option')
   await visibleOptions.filter({ hasText: /^720p$/ }).click()
-  await modeDetails.getByText('4–8 秒', { exact: true }).waitFor()
+  assert.equal(await duration.getAttribute('placeholder'), '4–8 秒')
   assert.equal(await duration.getAttribute('aria-invalid'), 'false', 'the upper bound is inclusive')
   await resolution.click()
+  await visibleOptions.filter({ hasText: /^540p$/ }).click()
+  assert.equal(await duration.getAttribute('placeholder'), '8 档时长')
+  await duration.focus()
+  const tooltip = page.getByRole('tooltip')
+  await tooltip.getByText('仅支持 1、2、3、4、5、6、7、8 秒', { exact: true }).waitFor()
+  await resolution.click()
   await visibleOptions.filter({ hasText: /^1080p$/ }).click()
-  await modeDetails.getByText('时长超出当前视频模式及分辨率允许范围', { exact: true }).waitFor()
+  assert.equal(await duration.getAttribute('placeholder'), '5 / 10 秒')
+  await duration.hover()
+  await tooltip.getByText('时长超出当前视频模式及分辨率允许范围', { exact: true }).waitFor()
   assert.equal(await duration.inputValue(), '8', 'changing resolution preserves the previously saved duration')
-  await modeDetails.getByText('仅支持 5、10 秒', { exact: true }).waitFor()
+  await tooltip.getByText('仅支持 5、10 秒', { exact: true }).waitFor()
   await duration.fill('5.5')
   await duration.press('Tab')
-  await modeDetails.getByText('请输入整数秒数', { exact: true }).waitFor()
+  await duration.focus()
+  await tooltip.getByText('请输入整数秒数', { exact: true }).waitFor()
   assert.equal(await modeDetails.getByRole('button', { name: '预检运行', exact: true }).isDisabled(), true)
   assert.equal(await savedDuration(), 8, 'invalid numeric drafts do not overwrite the saved duration')
   await duration.fill('10')

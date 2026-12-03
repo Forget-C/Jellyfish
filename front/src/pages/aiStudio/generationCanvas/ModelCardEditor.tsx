@@ -86,13 +86,13 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
   const videoUses = videoCard && !savedVideo ? videoReferenceUses(videoCard, videoOutputs) : []
   const videoMode = savedVideo?.mode ?? videoReferenceMode(videoUses)
   const [secondsDraft, setSecondsDraft] = useState<string>()
-  const durationPending = !!(videoCard && editorOpen && !disabled && secondsDraft !== undefined)
+  const videoOutput = videoCard && videoOutputChoices(videoCard.config, capability, videoMode, secondsDraft)
+  const durationPending = !!(videoCard && editorOpen && !disabled && (secondsDraft !== undefined || videoOutput?.secondsIssue))
   useLayoutEffect(() => {
     if (!durationPending || !onPendingVideoDuration) return
     onPendingVideoDuration(card.id)
     return () => onPendingVideoDuration(undefined)
   }, [card.id, durationPending, onPendingVideoDuration])
-  const videoOutput = videoCard && videoOutputChoices(videoCard.config, capability, videoMode, secondsDraft)
   const commitSeconds = () => {
     if (!videoCard || !videoOutput || secondsDraft === undefined) return true
     if (disabled || !capability) return false
@@ -234,7 +234,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
     size="small" variant="borderless" aria-label={uiText("选择模型")} data-diagnostic-control="model_id" placeholder={uiText("选择模型")}
     disabled={disabled} value={card.model_id || undefined} onChange={id => { if (id) onModelSelect?.(id) }} />{parameters}</>
   const resultDisplay = <label className="generation-result-display"><Switch size="small" aria-label={uiText("显示结果卡")} checked={!!card.show_result_cards} disabled={disabled}
-    onChange={checked => onChange({ ...card, show_result_cards: checked })} />{uiText("显示结果卡")}</label>
+    onChange={checked => onChange({ ...card, show_result_cards: checked })} />{uiText("结果卡")}</label>
   const compiledCriteria = resolved.compiled?.used?.filter(item => item.payload && 'design_type' in item.payload && item.payload.design_type === 'direction.criterion') || []
   const carriedInputs = (sourceId: string, close: AssociationDetailContext['close']) => {
     const media = resolved.compiled?.media?.filter(item => item.design_sources?.some(origin => origin.source.card_id === sourceId)) || []
