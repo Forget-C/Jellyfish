@@ -4658,5 +4658,10 @@
   "未选择模型": "No model selected",
   "预计调用 {{estimated_calls}} 次": "{{estimated_calls}} estimated calls",
   "该卡片仍在运行": "This card is still running",
-  "浏览器存储不可用，请恢复后重试": "Browser storage is unavailable. Restore it and try again."
+  "浏览器存储不可用，请恢复后重试": "Browser storage is unavailable. Restore it and try again.",
+  "采用为输入": "Use as input",
+  "采用为参考图": "Use as reference image",
+  "采用为文本依据": "Use as text basis",
+  "文本依据": "Text basis",
+  "顺序 {{value1}}": "Position {{value1}}"
 }

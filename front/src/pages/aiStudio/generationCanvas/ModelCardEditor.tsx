@@ -12,6 +12,7 @@ import { useGraphRules } from './CanvasCatalogContext'
 import { PhotographyInputScope } from './PhotographyInputScope'
 import { NamedImageSummary } from './NamedImageSummary'
 import { VideoInputBindings } from './VideoInputBindings'
+import { ModelMaterialCandidateDetails } from './ModelMaterialCandidateDetails'
 import { VideoMaterialCandidateDetails } from './VideoMaterialCandidateDetails'
 import { PromptEditor, type PromptEditorHandle } from './PromptEditor'
 import type { EditorPromptDocument } from './inputBindings'
@@ -205,19 +206,17 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
   const hasSourceConnection = (source: CanvasResolvedOutput['source']) => source.canvas_id === document.id
     && document.edges?.some(edge => edge.target_card === card.id && edge.source_card === source.card_id
       && edge.source_port === source.port_id && resultScopeIncludes(edge.result_scope, source.position))
-  const candidateIssue = (output: CanvasResolvedOutput) => {
+  const candidateSourceIssue = (output: CanvasResolvedOutput) => {
     if (output.source.canvas_id !== document.id) return uiText("来源属于其他画布")
     const source = document.cards?.find(item => item.id === output.source.card_id)
     if (!source || !hasSourceConnection(output.source)) return uiText("来源未连接")
-    if (output.available === false && !output.processing_status) return uiText("来源输出缺失")
-    const imageIssue = imageReferenceIssue(output)
-    if (imageIssue) return imageIssue
-    if (!supportedPorts(output).includes(promptInputPort(card, output.source))) return uiText("当前模型不支持直接引用此输入")
+    if (output.available === false && (!output.processing_status || output.processing_status === 'failed')) return pendingOutputLabel(output)
     if ('uploading' in source && source.uploading) return uiText("上传中")
     if ('file_id' in source && source.file_id !== output.file_id) return uiText("正在更新候选")
     if (output.basis_current === false) return uiText("来源依据已变，需重新生成")
-    return undefined
   }
+  const candidateIssue = (output: CanvasResolvedOutput) => candidateSourceIssue(output) || imageReferenceIssue(output)
+    || (!supportedPorts(output).includes(promptInputPort(card, output.source)) ? uiText("当前模型不支持直接引用此输入") : undefined)
   // 保存刷新期间仍展示已采用但暂未解析的来源，不将缺失来源误报为新候选。
   let sources: CanvasResolvedOutput[] = [...resolved.candidates]
   for (const binding of adopted) if (!sources.some(output => sourceKey(output.source) === sourceKey(binding.source))) sources.push({ source: binding.source, modality: 'text', available: false })
@@ -340,6 +339,18 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
         const output = sources.find(item => sourceKey(item.source) === sourceKey(source))
         return output ? displayLabel(output) : uiText("来源已不可用")
       }} onLocateSource={design && onLocateDesign ? () => { context.close(false); onLocateDesign(sourceId, '') } : undefined}
+      onLocateReference={() => context.close(false)} />
+    if ((card.type === 'model.text' || card.type === 'model.image') && entry.kind === 'material') return <ModelMaterialCandidateDetails
+      key={entry.id} entry={entry} card={card} loading={resolved.loading} readOnly={disabled} getLabel={displayLabel}
+      adoptionIssue={output => candidateSourceIssue(output) || imageReferenceIssue(output)
+        || (!supportedPorts(output).includes(output.modality) ? uiText("当前模型不支持此候选用途") : undefined)}
+      referenceIssue={candidateIssue}
+      onAdopt={(output, binding) => onChange({ ...card, input_bindings: binding
+        ? bindings.map(value => value.id === binding.id ? { ...value, prompt_owned: false } : value)
+        : [...bindings, { id: crypto.randomUUID(), prompt_owned: false, input_port: output.modality, source: output.source }] })}
+      onRemove={binding => onChange(withoutInputBinding(card, binding.id))}
+      onReference={output => { context.close(false); promptEditor.current?.insertReference(output.source) }}
+      onLocateSource={design && entry.outputs[0].source.canvas_id === document.id && onLocateDesign ? () => { context.close(false); onLocateDesign(sourceId, '') } : undefined}
       onLocateReference={() => context.close(false)} />
     const used = entry.outputs.some(output => bindings.some(binding => sourceKey(binding.source) === sourceKey(output.source)))
     const criteria = used && design && 'input_bindings' in design ? compiledCriteria.filter(criterion => design.input_bindings?.some(binding => binding.input_port === 'acceptance_basis' && binding.source.card_id === criterion.source.card_id)) : []

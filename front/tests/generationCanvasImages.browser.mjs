@@ -71,11 +71,31 @@ try {
   assert.equal((await (await fetch(`${base}/${canvas.id}`)).json()).data.revision, revision)
   await open('consumer')
   const inputs = page.getByRole('region', { name: '已保存直接输入' })
-  await inputs.getByText('预览 @图片3', { exact: true }).click()
+  const sources = card.getByRole('region', { name: '关联来源', exact: true })
+  const candidate = page.getByRole('region', { name: '素材候选详情', exact: true })
+  const image3 = sources.getByRole('button', { name: /@图片3/ })
+  const savedInputs = async count => {
+    for (let attempt = 0; attempt < 80; attempt++) {
+      const current = (await (await fetch(`${base}/${canvas.id}`)).json()).data.document.cards.find(item => item.id === 'consumer')
+      if (current.input_bindings.length === count) return current.input_bindings
+      await delay(100)
+    }
+    assert.fail(`Expected ${count} saved inputs`)
+  }
+  await image3.click()
+  await candidate.getByRole('img', { name: '图片预览', exact: true }).waitFor()
   assert.equal((await (await fetch(`${base}/${canvas.id}`)).json()).data.document.cards.find(item => item.id === 'consumer').input_bindings.length, 0)
-  await inputs.getByRole('button', { name: '采用 @图片3', exact: true }).click()
+  await candidate.getByRole('button', { name: '采用为参考图', exact: true }).click()
+  await candidate.getByText(/顺序 1/).waitFor()
+  await savedInputs(1)
+  await page.keyboard.press('Escape')
+  await candidate.waitFor({ state: 'hidden' })
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label')?.includes('@图片3'))
+  await openModelInspection(page)
   await inputs.getByRole('button', { name: '采用 @文本1', exact: true }).click()
+  await savedInputs(2)
   await inputs.getByRole('button', { name: '采用 @图片1', exact: true }).click()
+  await savedInputs(3)
   await inputs.getByRole('button', { name: '前移 @图片1', exact: true }).click()
   await inputs.getByRole('button', { name: '前移 @图片1', exact: true }).click()
   await consumer.getByRole('button', { name: '预检运行', exact: true }).click()
@@ -144,6 +164,17 @@ try {
   const detail = page.locator('.wb-details:not([hidden])')
   const box = await detail.boundingBox()
   assert.ok(box.x >= 0 && box.x + box.width <= 391, 'mobile detail stays inside viewport')
+  if (await image3.count()) await image3.click()
+  else {
+    await sources.getByRole('button', { name: /素材更多/ }).click()
+    await page.locator('.canvas-association-inspect:visible').getByRole('button', { name: /@图片3/ }).click()
+  }
+  const mobileCancel = candidate.getByRole('button', { name: '取消采用', exact: true })
+  await mobileCancel.click({ trial: true })
+  assert.ok(await mobileCancel.evaluate(node => node.getBoundingClientRect().bottom <= innerHeight))
+  await candidate.screenshot({ path: join(output, 'mobile-image-candidate.png'), animations: 'disabled' })
+  await page.keyboard.press('Escape')
+  await candidate.waitFor({ state: 'hidden' })
   await page.screenshot({ path: join(output, 'mobile-independent-adoption.png'), fullPage: true })
   await page.setViewportSize({ width: 1440, height: 1000 })
   const modeCanvas = (await (await fetch(base, { method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -152,9 +183,10 @@ try {
     { id: 'mode', type: 'model.image', model_id: 'canvas-image-mode-options', config: { count: 2, target_ratio: '1:1' } },
     { id: 'one', type: 'content.image', file_id: original[0].file_id },
     { id: 'two', type: 'content.image', file_id: original[1].file_id },
-  ], edges: ['one', 'two'].map(id => ({
+    { id: 'duplicate', type: 'content.image', file_id: original[0].file_id },
+  ], edges: ['one', 'two', 'duplicate'].map(id => ({
     id, source_card: id, source_port: 'image', target_card: 'mode', target_port: 'image',
-  })), input_order: { mode: { image: ['one', 'two'] } } }
+  })), input_order: { mode: { image: ['one', 'two', 'duplicate'] } } }
   const savedMode = await fetch(`${base}/${modeCanvas.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ request_id: 'mode', expected_revision: 0, document: modeDocument }) })
   assert.ok(savedMode.ok, await savedMode.text())
@@ -171,6 +203,11 @@ try {
   await card.getByText('当前模型不支持已有图片画幅，配置已保留', { exact: true }).waitFor()
   assert.equal(await card.getByRole('spinbutton', { name: '图片数量' }).getAttribute('aria-valuemax'), '1')
   assert.ok(await inputs.getByRole('button', { name: '采用 @图片2', exact: true }).isDisabled(), 'edit reference limit controls new adoption')
+  await sources.getByRole('button', { name: /@图片2/ }).click()
+  await candidate.getByText('实际提交图片数量超出模型允许范围', { exact: true }).waitFor()
+  assert.ok(await candidate.getByRole('button', { name: '采用为参考图', exact: true }).isDisabled())
+  await page.keyboard.press('Escape')
+  await candidate.waitFor({ state: 'hidden' })
   await ratio.locator('..').locator('..').click()
   await option('16:9').click()
   const resolution = card.getByRole('combobox', { name: '图片分辨率' })
@@ -194,5 +231,28 @@ try {
   assert.ok(await inputs.getByRole('button', { name: '采用 @图片2', exact: true }).isDisabled())
   const persisted = (await (await fetch(`${base}/${modeCanvas.id}`)).json()).data.document.cards.find(item => item.id === 'mode')
   assert.deepEqual(persisted.config, { count: 2, target_ratio: '16:9', resolution_profile: 'high' }, 'mode changes keep the prior configuration')
+  const forbidDuplicates = await fetch(`${api}/api/v1/llm/models/canvas-image-mode-options`, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ capability_profile: { image_modes: {
+      edit: { supported: true, max_reference_images: 3 },
+    } } }),
+  })
+  assert.ok(forbidDuplicates.ok, await forbidDuplicates.text())
+  const isModeCapability = url => url.pathname.endsWith('/models/canvas-image-mode-options/capability')
+  await page.route(isModeCapability, async route => {
+    const response = await route.fetch()
+    const body = await response.json()
+    body.data.capability.supports_duplicate_reference_images = false
+    await route.fulfill({ response, json: body })
+  })
+  const duplicateCapability = page.waitForResponse(response => isModeCapability(new URL(response.url())))
+  await page.reload()
+  await open('mode')
+  assert.equal((await (await duplicateCapability).json()).data.capability.supports_duplicate_reference_images, false)
+  await sources.locator('[data-design-source*="duplicate"]').click()
+  await candidate.getByRole('button', { name: '采用为参考图', exact: true }).waitFor()
+  assert.match(await candidate.textContent(), /当前模型不支持不同来源使用同一图片文件/)
+  await candidate.getByText('当前模型不支持不同来源使用同一图片文件', { exact: true }).waitFor()
+  assert.ok(await candidate.getByRole('button', { name: '采用为参考图', exact: true }).isDisabled())
   console.log('PASS actual multi-image output selection/history/partial/save/independent reference/one SSE', output)
 } finally { await cleanup() }

@@ -1,0 +1,73 @@
+.material-candidate {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  max-height: min(420px, calc(100dvh - 64px));
+  color: var(--wb-text);
+  font-size: 14px;
+}
+.material-candidate > header,
+.material-candidate-use {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.material-candidate > header > strong {
+  flex: 1;
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.material-candidate-type { color: var(--wb-muted); font-size: 16px; }
+.material-candidate-state {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: var(--wb-radius);
+  background: var(--wb-raised);
+  font-size: 12px;
+}
+.material-candidate-body {
+  display: grid;
+  gap: 8px;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding: 4px;
+  margin: -4px;
+}
+.material-candidate-media {
+  position: relative;
+  display: grid;
+  place-items: center;
+  border-radius: var(--wb-radius);
+  background: var(--wb-raised);
+}
+.material-candidate-media > img {
+  width: 100%;
+  height: min(144px, 30dvh);
+  object-fit: contain;
+}
+.material-candidate-media > .generation-playback-content { width: 100%; }
+.material-candidate-media video { max-height: min(156px, 30dvh); }
+.material-candidate-media > .wb-icon-trigger { position: absolute; inset: auto 4px 4px auto; }
+.material-candidate-full { display: block; max-width: 100%; max-height: 65dvh; margin: auto; object-fit: contain; }
+.material-candidate-use small,
+.material-candidate-binding > small,
+.material-candidate-context { color: var(--wb-muted); font-size: 12px; }
+.material-candidate-binding,
+.material-candidate-group { display: grid; gap: 4px; min-width: 0; }
+.material-candidate-binding + .material-candidate-binding { border-top: 1px solid var(--wb-border); padding-top: 8px; }
+.material-candidate-problem,
+.material-candidate-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.material-candidate-problem { font-size: 12px; }
+.material-candidate > footer { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.material-candidate > footer > .material-candidate-context { flex: 0 0 100%; }
+.material-candidate > footer > .wb-action[data-variant="primary"] { margin-inline-start: auto; }
+@media (max-width: 700px) {
+  .canvas-association-inspect .material-candidate > footer .wb-action { min-height: 36px; }
+}
