@@ -1,8 +1,9 @@
 import { useUiText } from '../../../uiText'
-import { useContext, useId, useLayoutEffect, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
-import { CanvasEditorFooter } from './CanvasCardEditor'
-import { Input, InputNumber, Select, Switch, Tooltip, theme, type InputRef } from 'antd'
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { CanvasEditorTitle } from './CanvasCardEditor'
+import { CaretDownOutlined, CaretRightOutlined } from '@ant-design/icons'
+import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
+import { Input, InputNumber, Popover, Select, Switch, Tooltip, theme, type GetRef, type InputRef } from 'antd'
 import type { CanvasImageModeCapability, CanvasModelCapability, ImageModelCard, VideoModelCard } from '../../../services/generated'
 import { videoAudioCapabilities, videoRatios, type CanvasVideoMode, type videoOutputChoices } from './videoCardOptions'
 
@@ -35,42 +36,22 @@ export function VideoModelParameters({ card, capability, disabled, onChange, mod
   onSecondsDraftChange: (value: string) => void; onSecondsCommit: () => void
 }) {
   const uiText = useUiText()
-  const footerHost = useContext(CanvasEditorFooter)
+  const editor = useContext(CanvasEditorTitle)
   const advancedId = useId()
-  const advancedTrigger = useRef<HTMLDetailsElement>(null)
-  const advancedPanel = useRef<HTMLDivElement>(null)
+  const advancedTrigger = useRef<HTMLElement>(null)
+  const advancedPopup = useRef<GetRef<typeof Popover>>(null)
   const [advancedOpen, setAdvancedOpen] = useState(false)
-
+  useEffect(() => {
+    if (!editor?.open) setAdvancedOpen(false)
+  }, [editor?.open])
   useLayoutEffect(() => {
-    const trigger = advancedTrigger.current?.querySelector('summary')
-    const panel = advancedPanel.current
-    if (!advancedOpen || !footerHost || !trigger || !panel) return
-    const editor = footerHost.closest('.generation-card-editor')
-    const align = () => {
-      const anchor = trigger.getBoundingClientRect()
-      const footer = footerHost.getBoundingClientRect()
-      const maxLeft = Math.max(0, footer.width - panel.offsetWidth - 8)
-      const inline = (editor?.getBoundingClientRect().bottom ?? anchor.bottom) + panel.offsetHeight + 4 > window.innerHeight
-      panel.toggleAttribute('data-inline', inline)
-      panel.style.setProperty('--advanced-left', `${Math.max(8, Math.min(anchor.left - footer.left, maxLeft))}px`)
-      panel.style.setProperty('--advanced-top', `${anchor.bottom - footer.top + 4}px`)
-    }
-    align()
-    const observer = new ResizeObserver(align)
-    observer.observe(footerHost)
-    observer.observe(panel)
-    // Canvas panning moves the editor without scrolling or resizing the footer.
-    const placementObserver = new MutationObserver(align)
-    if (editor) placementObserver.observe(editor, { attributes: true, attributeFilter: ['style'] })
-    window.addEventListener('resize', align)
-    window.addEventListener('scroll', align, true)
-    return () => {
-      observer.disconnect()
-      placementObserver.disconnect()
-      window.removeEventListener('resize', align)
-      window.removeEventListener('scroll', align, true)
-    }
-  }, [advancedOpen, footerHost])
+    const anchor = advancedTrigger.current?.closest('.generation-card-editor')
+    if (!advancedOpen || !anchor) return
+    // Panning can move the editor without resizing or scrolling the popup container.
+    const observer = new MutationObserver(() => advancedPopup.current?.forceAlign())
+    observer.observe(anchor, { attributes: true, attributeFilter: ['style', 'data-expanded'] })
+    return () => observer.disconnect()
+  }, [advancedOpen])
   const secondsId = useId()
   const { token } = theme.useToken()
   const config = card.config || {}
@@ -112,7 +93,7 @@ export function VideoModelParameters({ card, capability, disabled, onChange, mod
   const { audioSwitch, nativeAudio } = videoAudioCapabilities(capability, mode)
   const knownAudio = capability?.native_audio_output?.declaration === 'unsupported'
     || Object.values(capability?.video_modes || {}).some(rule => rule.native_audio_output)
-  const advancedSettings = <div id={advancedId} ref={advancedPanel} className="generation-video-advanced-panel" hidden={!advancedOpen}>
+  const advancedSettings = <div id={advancedId} className="generation-video-advanced-panel">
     <label>{uiText("生成有声视频")} <Switch size="small" aria-label={uiText("生成有声视频")}
       data-diagnostic-control="audio" disabled={disabled || !audioSwitch} checked={audioSwitch && (config.audio ?? nativeAudio)}
       onChange={audio => onChange({ ...card, config: { ...config, audio } })} /></label>
@@ -144,9 +125,18 @@ export function VideoModelParameters({ card, capability, disabled, onChange, mod
         {list && <span className="generation-duration-measure" aria-hidden><span ref={measureRef}>{list}</span></span>}
       </div>
     </Tooltip>
-    <details ref={advancedTrigger} className="generation-video-advanced" onToggle={event => setAdvancedOpen(event.currentTarget.open)}>
-      <summary aria-controls={advancedId}>{uiText("高级设置")}</summary>
-    </details>
-    {footerHost && createPortal(advancedSettings, footerHost)}
+    <Popover ref={advancedPopup} placement="bottomLeft" autoAdjustOverflow
+      trigger="click" arrow={false} destroyOnHidden open={advancedOpen && !!editor?.open} onOpenChange={setAdvancedOpen}
+      getPopupContainer={trigger => trigger.closest<HTMLElement>('.generation-card-editor') || document.body}
+      content={advancedSettings}>
+      <WorkbenchButton ref={advancedTrigger} size="small" variant="quiet" className="generation-video-advanced"
+        aria-expanded={advancedOpen} aria-controls={advancedOpen ? advancedId : undefined}
+        icon={advancedOpen ? <CaretDownOutlined /> : <CaretRightOutlined />}
+        onKeyDown={event => {
+          if (!advancedOpen || event.key !== 'Tab' || event.shiftKey) return
+          const field = document.getElementById(advancedId)?.querySelector<HTMLElement>('button:not(:disabled), input:not(:disabled)')
+          if (field) { event.preventDefault(); field.focus() }
+        }}>{uiText("高级设置")}</WorkbenchButton>
+    </Popover>
   </>
 }

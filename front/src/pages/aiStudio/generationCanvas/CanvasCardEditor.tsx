@@ -139,9 +139,12 @@ export function CanvasCardEditor({ title, editableTitle = false, typeLabel = tit
     let frame = 0, attempts = 0
     const focus = () => {
       const node = panel.current
+      const advanced = node?.querySelector<HTMLButtonElement>('.generation-video-advanced')
+      if (!node?.inert && advanced?.getAttribute('aria-expanded') === 'false'
+        && ['[data-diagnostic-control="audio"]', '[data-diagnostic-control="seed"]'].includes(diagnosticSelector!)) advanced.click()
       const target = node?.querySelector<HTMLElement>(diagnosticSelector!)
       if (node && target && !node.inert) {
-        const disclosure = target.closest('details') || (target.closest('.generation-video-advanced-panel') && node.querySelector<HTMLDetailsElement>('.generation-video-advanced'))
+        const disclosure = target.closest('details')
         if (disclosure) disclosure.open = true
         if (target.getClientRects().length) {
           const control = target.querySelector<HTMLElement>('input:not(:disabled), button:not(:disabled)') || target
@@ -210,7 +213,11 @@ export function CanvasCardEditor({ title, editableTitle = false, typeLabel = tit
         .filter(menu => !menu.closest('[inert]') && menu.getClientRects().length && getComputedStyle(menu).visibility !== 'hidden')
       if (menus.some(menu => menu.matches('[role="menu"]')) || node?.querySelector('[role="combobox"][aria-expanded="true"]')) return
       if (event.key === 'Escape') {
-        const materials = node?.querySelector<HTMLDetailsElement>('.generation-video-advanced[open]') || node?.querySelector<HTMLDetailsElement>('.generation-material-candidates[open]')
+        const advanced = node?.querySelector<HTMLButtonElement>('.generation-video-advanced[aria-expanded="true"]')
+        if (advanced) {
+          event.preventDefault(); event.stopPropagation(); advanced.click(); advanced.focus(); return
+        }
+        const materials = node?.querySelector<HTMLDetailsElement>('.generation-material-candidates[open]')
         if (materials) {
           event.preventDefault(); event.stopPropagation(); materials.open = false; materials.querySelector('summary')?.focus(); return
         }
@@ -231,7 +238,7 @@ export function CanvasCardEditor({ title, editableTitle = false, typeLabel = tit
     return () => { observer.disconnect(); if (node) node.inert = false; document.removeEventListener('keydown', keyboard); if (modal && workbench) workbench.inert = !!prior; if (node?.contains(document.activeElement)) opener.current?.focus({preventScroll:true}) }
   }, [visible, modal, expanded, forceModal, desktop])
   return createPortal(<>
-    {visible && modal && <div className="generation-editor-mask" onPointerDown={() => { menuAtMaskPress.current = !!panel.current?.querySelector('[data-design-menu-open="true"]') }} onClick={() => {
+    {visible && modal && <div className="generation-editor-mask" onPointerDown={() => { menuAtMaskPress.current = !!panel.current?.querySelector('[data-design-menu-open="true"], .generation-video-advanced[aria-expanded="true"]') }} onClick={() => {
       if (menuAtMaskPress.current) { menuAtMaskPress.current = false; return }
       if (desktop && expanded && !forceModal) setExpanded(false)
       else dismiss.current()

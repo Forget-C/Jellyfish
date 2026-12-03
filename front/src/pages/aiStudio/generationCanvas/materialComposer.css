@@ -55,11 +55,8 @@
 .generation-duration-measure { position: absolute; width: 0; overflow: hidden; visibility: hidden; white-space: pre; pointer-events: none; }
 .generation-result-display { display: inline-flex; align-items: center; gap: 6px; flex: none; color: var(--wb-text); font-size: 11px; white-space: nowrap; }
 .generation-material-parameters > span { color: var(--wb-muted); font-size: 11px; white-space: nowrap; }
-.generation-video-advanced { flex: none; font-size: 11px; }
-.generation-video-advanced summary { cursor: pointer; white-space: nowrap; }
-.generation-card-editor[data-material="true"] .generation-editor-actions:has(> .generation-video-advanced-panel) { position: relative; display: flex; flex-direction: column; }
-.generation-video-advanced-panel { position: absolute; inset: var(--advanced-top) auto auto var(--advanced-left); z-index: 6; box-sizing: border-box; width: max-content; max-width: calc(100% - 16px); padding: 8px 12px; border: 1px solid var(--wb-border); border-radius: var(--wb-radius); background: var(--wb-surface); }
-.generation-video-advanced-panel[data-inline] { position: relative; order: 1; inset: auto; margin: 0 8px 8px var(--advanced-left); }
+.generation-video-advanced { flex: none; white-space: nowrap; }
+.generation-video-advanced-panel { max-width: calc(100vw - 40px); max-height: min(320px, calc(100dvh - 40px)); overflow: auto; }
 .generation-video-advanced-panel label { display: flex; align-items: center; gap: 8px; }
 .generation-video-advanced-panel [role="alert"] { display: block; max-width: 240px; margin-top: 4px; }
 .generation-material-divider { color: var(--wb-strongBorder); }
