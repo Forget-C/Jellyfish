@@ -3485,7 +3485,7 @@
   "系统预置": "System preset",
   "素材": "Media",
   "素材 {{length}}": "Media ({{length}})",
-  "素材连接提供候选，需明确采用用途；关键帧与同组媒体按下列顺序提交。视频保留原音轨，不自动取帧。": "Media connections provide candidates. Select their intended uses. Key frames and grouped media are submitted in the order shown. Videos retain their audio tracks and are not automatically converted to frames.",
+  "同名角色图可自动采用。其他素材请指定用途，关键帧与同组媒体按所选顺序提交。视频保留原音轨。": "Character images can be matched by name. Select a use for other media. Key frames and grouped media follow the selected order. Videos retain their audio tracks.",
   "紧密观察主体局部，强调细节。": "Frame part of the subject tightly to emphasize detail.",
   "累计耗时": "Total elapsed",
   "纠错意见": "Correction notes",

@@ -11,7 +11,7 @@ import { sourceKey } from './promptRules'
 import { useGraphRules } from './CanvasCatalogContext'
 import { trimVideoSubjectName, videoSubjectKey } from './videoCardOptions'
 
-/** 直接候选只在明确选择用途和主体后采用；所有实际顺序及分组保存在绑定中。 */
+/** 管理显式用途与主体分组，同名角色的自动采用由编译结果展示。 */
 export function VideoInputBindings({ document, card, candidates, labels, capability, loading, disabled, onChange, sourceOnly, onLocate, adoptionIssue }: {
   document: CanvasDocument; sourceOnly?: Set<string>; onLocate?: () => void; card: VideoModelCard; candidates: CanvasResolvedOutput[]; labels: Map<string, string>; capability?: CanvasModelCapability; loading?: boolean; disabled?: boolean; onChange: (card: VideoModelCard) => void; adoptionIssue: (next: VideoModelCard) => string | undefined
 }) {
@@ -29,7 +29,7 @@ export function VideoInputBindings({ document, card, candidates, labels, capabil
     onChange(next)
   }
   return <section role="region" aria-label={uiText("视频实际输入")}>
-    <small>{uiText("素材连接提供候选，需明确采用用途；关键帧与同组媒体按下列顺序提交。视频保留原音轨，不自动取帧。")}</small>
+    <small>{uiText("同名角色图可自动采用。其他素材请指定用途，关键帧与同组媒体按所选顺序提交。视频保留原音轨。")}</small>
     {loading && <p role="status">{uiText("正在读取直接候选，实际绑定已保留")}</p>}
     {!capability && <p>{uiText("选择模型并加载能力后可采用输入")}</p>}
     {candidates.map(output => {
@@ -47,7 +47,10 @@ export function VideoInputBindings({ document, card, candidates, labels, capabil
           const single = cardDefinitions[card.type || '']?.inputs.some(input => input.id === port && input.max_sources === 1)
           const prior = single ? bindings.filter(binding => binding.input_port === port) : []
           const protectedBinding = prior.find(binding => bindingReferences(card, binding.id).length)
-          const next = (id: string): VideoModelCard => ({ ...card, input_bindings: [
+          const next = (id: string): VideoModelCard => ({ ...card,
+            ...(port === 'subject_image' && card.excluded_subject_card_ids?.includes(output.source.card_id)
+              ? { excluded_subject_card_ids: card.excluded_subject_card_ids.filter(id => id !== output.source.card_id) } : {}),
+            input_bindings: [
             ...bindings.filter(binding => !prior.includes(binding)),
             { id, prompt_owned: false, source: output.source, input_port: port, subject_name },
           ] })

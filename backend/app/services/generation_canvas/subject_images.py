@@ -7,6 +7,7 @@ from app.services.directing.storyboard_visual_continuity import suspended_subjec
 
 from app.schemas.generation_canvas import CanvasDiagnostic, NamedImageReferenceCard, PromptInstruction, PromptReference, PromptText
 from app.services.generation_canvas.output_resolution import identity_key
+from app.services.generation_canvas.reference_rules import reference_object_id
 
 
 def _automatic_bindings(context, card, warnings):
@@ -16,7 +17,7 @@ def _automatic_bindings(context, card, warnings):
     paused = suspended_subject_sources(storyboard, card) if storyboard else set()
     excluded = set(card.excluded_subject_card_ids)
     selected = {b.source.card_id for b in card.input_bindings if b.input_port == 'subject_image'}
-    used = {b.source.card_id for b in card.input_bindings}
+    used = {identity_key(b.source) for b in card.input_bindings}
     groups = defaultdict(dict)
     order = context.document.input_order.get(card.id, {})
     for port in dict.fromkeys(['subject_image', *order]):
@@ -43,9 +44,8 @@ def _automatic_bindings(context, card, warnings):
     for name, roles in groups.items():
         if name not in matched:
             continue
-        roles = {key: role for key, role in roles.items() if key not in excluded}
-        identities = {role.name_binding.object_id if role.name_binding else role.object_id
-                      or (role.scene_object_source.object_id if role.scene_object_source else role.id) for role in roles.values()}
+        roles = {key: role for key, role in roles.items() if key not in excluded or key in selected}
+        identities = {reference_object_id(role) for role in roles.values()}
         if len(identities) > 1:
             if not selected.intersection(roles):
                 warnings.append(CanvasDiagnostic(code='SUBJECT_IMAGE_AMBIGUOUS', severity='warning', blocks=[],
@@ -54,7 +54,7 @@ def _automatic_bindings(context, card, warnings):
             continue
         for role in roles.values():
             source = OutputIdentity(canvas_id=context.document.id, card_id=role.id, port_id='image', position=0)
-            if role.id in used or identity_key(source) in paused:
+            if identity_key(source) in used or identity_key(source) in paused:
                 continue
             bindings.append(InputBinding(id=f'auto-subject:{role.id}', input_port='subject_image', subject_name=name, source=source))
     return bindings

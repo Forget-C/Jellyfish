@@ -297,7 +297,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
     </div>
   }
   const automatic = savedVideo ? resolved.compiled?.automatic_subject_images || {} : {}
-  const excluded = videoCard?.excluded_subject_card_ids || []
+  const excluded = (videoCard?.excluded_subject_card_ids || []).filter(id => !adopted.some(binding => binding.source.card_id === id && binding.input_port === 'subject_image'))
   const entries: AssociationEntry[] = associationSources(document, card.id, sources).map(entry => {
     const selected = entry.outputs.some(output => !!automatic[output.source.card_id] || bindings.some(binding => sourceKey(binding.source) === sourceKey(output.source)))
     const name = labelFor(entry.outputs[0])

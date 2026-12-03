@@ -43,11 +43,11 @@ class CanvasOutputContext:
         for edge in document.edges:
             self.incoming.setdefault(edge.target_card, []).append(edge)
 
-    def published_outputs(self, card_id, *, model_outputs, allow_reference_drafts=False, reference_tokens=None, paused_media=None):
+    def published_outputs(self, card_id, *, model_outputs, allow_reference_drafts=False, distinguish_characters=False, reference_tokens=None, paused_media=None):
         """仅把已采用的直接对象出口交给本卡处理器，按 DAG 逐层解析。"""
         document = self.document
         card = self.cards[card_id]
-        if isinstance(card, NamedImageReferenceCard) and (issue := reference_name_issue(document, card)):
+        if isinstance(card, NamedImageReferenceCard) and (issue := reference_name_issue(document, card, distinguish_characters=distinguish_characters)):
             if not allow_reference_drafts or issue[0] not in ('DUPLICATE_REFERENCE_NAME', 'REFERENCE_NAME_REQUIRED'):
                 return []
         adopted = []
@@ -101,7 +101,9 @@ class CanvasOutputContext:
             for edge_id in order:
                 edge = edges[edge_id]
                 source = cards[edge.source_card]
-                outputs = [item for item in self.published_outputs(source.id, model_outputs=model_outputs, allow_reference_drafts=allow_reference_drafts) if item.source.port_id == edge.source_port]
+                outputs = [item for item in self.published_outputs(source.id, model_outputs=model_outputs,
+                    allow_reference_drafts=allow_reference_drafts, distinguish_characters=receiver.type == 'model.video' and edge.source_port == 'image')
+                    if item.source.port_id == edge.source_port]
                 positions = {item.source.position for item in outputs}
                 outputs = list(outputs) + [CanvasResolvedOutput(source=ref, modality=edge.source_port if edge.source_port in ('image', 'video', 'audio') else 'text', available=False)
                     for ref in retained if ref.canvas_id == document.id and ref.card_id == source.id and ref.port_id == edge.source_port and ref.position not in positions]

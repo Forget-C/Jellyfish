@@ -57,7 +57,7 @@ def compile_card(document: CanvasDocument, card_id: str, *,
             result.diagnostics.append(warning)
     for binding in card.input_bindings:
         source = context.cards.get(binding.source.card_id)
-        if isinstance(source, NamedImageReferenceCard) and (problem := reference_name_issue(document, source)):
+        if isinstance(source, NamedImageReferenceCard) and (problem := reference_name_issue(document, source, distinguish_characters=card.type == 'model.video' and binding.input_port == 'subject_image')):
             result.diagnostics.append(CanvasDiagnostic(code=problem[0], message=problem[1], severity='error', target={'card_id': source.id, 'path': ['name']}, blocks=['run']))
     if capability:
         incoming = context.incoming.get(card_id, ())

@@ -903,7 +903,7 @@ async def test_connected_character_names_resolve_by_identity_in_precheck(runtime
     roles = [card for card in doc['cards'] if card['type'] == 'reference.character']
     video = next(card for card in doc['cards'] if card['id'] == 'v')
     roles[0]['name'] = '孙悟空'
-    roles[1]['name'] = '孙悟空'
+    roles[1].update(name='孙悟空', angle='正面')
     video['prompt']['segments'][0]['text'] = '孙悟空挥棒'
     revision = 2
     async def preview():
@@ -917,6 +917,12 @@ async def test_connected_character_names_resolve_by_identity_in_precheck(runtime
     assert any(d['code'] == 'SUBJECT_IMAGE_AMBIGUOUS' for d in ambiguous['diagnostics'])
     video['excluded_subject_card_ids'] = ['b']
     assert (await preview())['input']['automatic_subject_images'] == {'a': '孙悟空'}
+    video['input_bindings'] = [{'id': 'manual-b', 'source': {'canvas_id': runtime.canvas_id, 'card_id': 'b', 'port_id': 'image', 'position': 0},
+                                'input_port': 'subject_image', 'subject_name': '孙悟空'}]
+    chosen = await preview()
+    assert chosen['can_run'] and not chosen['input'].get('automatic_subject_images')
+    assert [r['file_id'] for r in chosen['input']['video_media']['subjects'][0]['media']] == [roles[1]['image_binding']['file_id']]
+    video['input_bindings'] = []
     video['excluded_subject_card_ids'] = []
     roles[1]['name'] = '悟空'
     assert (await preview())['input']['automatic_subject_images'] == {'a': '孙悟空'}

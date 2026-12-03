@@ -4,7 +4,7 @@ from app.schemas.generation_canvas import (
 )
 
 
-def reference_name_issue(document, card):
+def reference_name_issue(document, card, *, distinguish_characters=False):
     """按类型、去首尾空白的名称及角度判重；不同角度可共享同一对象。"""
     if card.name_binding:
         source = next((item for item in document.cards if item.id == card.name_binding.card_id), None)
@@ -15,13 +15,14 @@ def reference_name_issue(document, card):
     if not name:
         return 'REFERENCE_NAME_REQUIRED', '请填写参考名称'
     if sum(isinstance(item, NamedImageReferenceCard) and item.type == card.type and item.name.strip() == name
+           and (not distinguish_characters or card.type != 'reference.character' or reference_object_id(item) == reference_object_id(card))
            and (item.angle.strip() or '正面') == (card.angle.strip() or '正面') for item in document.cards) > 1:
         return 'DUPLICATE_REFERENCE_NAME', '同类型、同名称、同角度的参考已存在'
     return None
 
 
-def _reference_object(card):
-    return card.name_binding.object_id if card.name_binding else card.object_id or card.id
+def reference_object_id(card):
+    return card.name_binding.object_id if card.name_binding else card.object_id or (card.scene_object_source.object_id if card.scene_object_source else card.id)
 
 
 def storyboard_reference_warnings(context, card, capability, *, model_outputs):
@@ -34,7 +35,7 @@ def storyboard_reference_warnings(context, card, capability, *, model_outputs):
         return []
     bindings = {binding.id for binding in card.input_bindings}
     adopted = {
-        _reference_object(source)
+        reference_object_id(source)
         for binding in card.input_bindings
         if binding.input_port == port and binding.source.port_id == 'image'
         and isinstance(source := context.cards.get(binding.source.card_id), NamedImageReferenceCard)
@@ -51,12 +52,12 @@ def storyboard_reference_warnings(context, card, capability, *, model_outputs):
                 continue
             reference = context.cards.get(shot.reference_overrides.get(use.object_id, defaults.get(use.object_id)))
             if (card.type == 'model.video' and port not in capability.input_ports and isinstance(reference, NamedImageReferenceCard)
-                    and _reference_object(reference) == use.object_id):
+                    and reference_object_id(reference) == use.object_id):
                 warnings[reference.id] = CanvasDiagnostic(code='SUBJECT_IMAGE_UNSUPPORTED',
                     message=f'{reference.name}参考图本次跳过（模型未启用主体图片）', severity='warning',
                     target={'card_id': card.id, 'path': ['model_id']}, blocks=[])
             elif (isinstance(reference, NamedImageReferenceCard) and not reference.image_binding
-                    and _reference_object(reference) == use.object_id and not reference_name_issue(context.document, reference)
+                    and reference_object_id(reference) == use.object_id and not reference_name_issue(context.document, reference)
                     and not any(output.source.port_id == 'image' and output.source.position == 0 and output.available
                                 for output in context.published_outputs(reference.id, model_outputs=model_outputs))):
                 warnings[reference.id] = CanvasDiagnostic(
