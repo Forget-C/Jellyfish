@@ -54,6 +54,8 @@ class FileRecord:
     is_project_cover: bool = False
     delete_requested_at: datetime | None = None
     deleted_at: datetime | None = None
+    width: int | None = None
+    height: int | None = None
 
 
 @dataclass(frozen=True)
@@ -96,6 +98,8 @@ class FileView:
     thumbnail: str
     tags: list[str]
     deleted: bool
+    width: int | None = None
+    height: int | None = None
 
 
 @dataclass(frozen=True)

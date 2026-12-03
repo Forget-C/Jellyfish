@@ -18,3 +18,10 @@
 
 .generation-text-card-preview { padding: 8px 14px 4px; overflow-wrap: anywhere; }
 .generation-card .generation-text-card-preview .canvas-card-summary { margin: 0; }
+
+.generation-native-video { max-height: 260px; }
+.generation-card:is([data-card-type="content.video"], [data-card-type="result.video"]) .generation-playback-card-preview { padding: 0; }
+.generation-card:is([data-card-type="content.video"], [data-card-type="result.video"]) .generation-playback-content { height: 100%; }
+.generation-workbench .generation-card .generation-output-preview video[data-preview-file-id] { width: 100%; height: 100%; max-height: none; margin: 0; object-fit: contain; }
+
+.generation-workbench .generation-card:is([data-card-type="model.image"], [data-card-type="model.video"], [data-card-type="content.image"], [data-card-type="content.video"], [data-card-type="result.image"], [data-card-type="result.video"], [data-card-type^="reference."]) { min-width: 220px; min-height: 178px; }

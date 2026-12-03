@@ -65,6 +65,7 @@ import { DescriptionCard, isDescriptionCard } from './DescriptionCard'
 import { ModelGenerationCard } from './ModelGenerationCard'
 import { defaultVideoRatio } from './modelCardDefaults'
 import { useCanvasModelDetails } from './useCanvasModelDetails'
+import { cardPreviewFile, mediaCardSize, mediaOutputFile, modelPlaceholderRatio, useMediaRatios } from './mediaCardGeometry'
 import { designHeightBands, generationCardSize, useDesignCardSizes } from './cardGeometry'
 import { knownResultPositions, linkedResultCards, placeLinkedResults, retainedResultIds, resultPositionId, type LinkedResult } from './linkedResults'
 import { resultScopeIncludes } from './resultConnections'
@@ -395,7 +396,15 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
     activeGroups: typeof viewGroups, visible: string[], retained?: Record<string, CanvasPoint>) => {
     const basePoint = (id: string) => base[id] || { x: 0, y: 0 }
     const { cardFrames, groupFrames } = generationVisibleFrames(visible, activeGroups, basePoint, sizes)
-    const positions = placeLinkedResults(linkedResults, base, sizes, [...cardFrames, ...groupFrames.values()], retained && { ...historicalPositions.current, ...retained })
+    // Reserve the maximum possible height for a new result whose dimensions are still loading.
+    const placementSizes = { ...sizes }
+    for (const { id, output } of linkedResults) {
+      const file = mediaOutputFile(output)
+      if (file && !ratios[file] && !retained?.[id]) {
+        placementSizes[id] = { width: sizes[id].width, height: 326 }
+      }
+    }
+    const positions = placeLinkedResults(linkedResults, base, placementSizes, [...cardFrames, ...groupFrames.values()], retained && { ...historicalPositions.current, ...retained })
     for (const id of cachedResultIds) if (!positions[id] && retained?.[id]) positions[id] = retained[id]
     return positions
   }
@@ -405,11 +414,26 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
   ]
   const designSizes = useDesignCardSizes(cards, lockedDesignCardIds)
   const sizesReady = cards.every(card => !designHeightBands(card.type) || hidden.has(card.id) || designSizes.measured(card.id))
+  const [mediaPositions, setMediaPositions] = useState<Record<string, number>>({})
+  const previewFile = (card: GenerationCard) => cardPreviewFile(card, runtime?.outputs[card.id] || [], mediaPositions[card.id] || 0)
+  const { ratios, measure } = useMediaRatios([...cards.map(previewFile), ...linkedResults.map(result => mediaOutputFile(result.output))])
+  const lastCardSizes = useRef<Record<string, GraphSize>>({})
+  const sizeOfCard = (card: GenerationCard) => {
+    const file = previewFile(card)
+    if (file && !ratios[file] && lastCardSizes.current[card.id]) return lastCardSizes.current[card.id]
+    return mediaCardSize(card.type, file ? ratios[file] : modelPlaceholderRatio(card, runtime?.nodes[card.id]))
+      ?? designSizes.sizes[card.id] ?? generationCardSize(card.type)
+  }
   const nodes = [
-    ...cards.map(card => ({ id: card.id, size: designSizes.sizes[card.id] })),
-    ...linkedResults.map(result => ({ id: result.id, size: generationCardSize(`result.${result.output.modality}`) })),
+    ...cards.map(card => ({ id: card.id, size: sizeOfCard(card) })),
+    ...linkedResults.map(({ id, output }) => {
+      const file = mediaOutputFile(output), type = `result.${output.modality}`
+      const size = file && !ratios[file] && lastCardSizes.current[id]
+      return { id, size: size || mediaCardSize(type, file ? ratios[file] : undefined) || generationCardSize(type) }
+    }),
   ]
   const cardSizes = Object.fromEntries(nodes.map(({ id, size }) => [id, size]))
+  useLayoutEffect(() => { lastCardSizes.current = cardSizes })
   const viewportWidth = container.current?.clientWidth || (initialLayout ? window.innerWidth : 1200)
   const layout = useGraphLayout({ storageKey: layoutKey, viewId: 'canvas',
     initialTop: window.innerWidth > 700 ? 180 : 300, initialLeft: window.innerWidth > 700 ? 200 : 80,
@@ -932,11 +956,13 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
     }
     if(pastePending.current)return
     pastePending.current=true
+    const copiedMediaRatios: Record<string, number> = {}
     try {
       const fileIds=clipboard.cards.flatMap(card=>'file_id' in card && card.file_id ? [card.file_id] : 'image_binding' in card && card.image_binding?.file_id ? [card.image_binding.file_id] : [])
       await Promise.all([...new Set(fileIds)].map(async fileId=>{
         const {data}=await StudioFilesService.getFileDetailApiV1StudioFilesFileIdGet({fileId})
         if(!data || data.deleted || (document.project_id || '') && !data.usages?.some(usage=>(usage.project_id || '')===(document.project_id || '')))throw new Error(uiText("文件不可用或不属于当前项目"))
+        if (data.width && data.height) copiedMediaRatios[fileId] = data.width / data.height
       }))
     } catch {setReason(uiText("无法粘贴：媒体不可用或项目归属不匹配"));pastePending.current=false;return}
     pastePending.current=false
@@ -951,6 +977,24 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
     const left=Math.min(...clipboard.positions.map(point=>point.x)), top=Math.min(...clipboard.positions.map(point=>point.y))
     const copies=clipboard.cards.map(cloneCard)
     const positions=Object.fromEntries(copies.map((card,index)=>[card.id,{x:origin.x+clipboard.positions[index].x-left,y:origin.y+clipboard.positions[index].y-top}]))
+    if (copies.some(card => mediaCardSize(card.type, undefined))) {
+      // Move the copied set together so the relative layout within it is preserved.
+      const copyFrames = copies.map(card => {
+        const file = cardPreviewFile(card, [], 0)
+        const ratio = file ? ratios[file] ?? copiedMediaRatios[file] : modelPlaceholderRatio(card)
+        return { ...positions[card.id], ...(file && !ratio ? { width: 300, height: 326 } : mediaCardSize(card.type, ratio) || sizeOfCard(card)) }
+      })
+      let offsetY = 0
+      const occupied = visibleFrames.flatMap(frame => copyFrames.flatMap(copy =>
+        copy.x < frame.x + frame.width + 16 && copy.x + copy.width + 16 > frame.x
+          ? [{ start: frame.y - copy.y - copy.height - 16, end: frame.y + frame.height + 16 - copy.y }]
+          : []))
+      for (const { start, end } of occupied.sort((a, b) => a.start - b.start)) {
+        if (start < offsetY && offsetY < end) offsetY = end
+      }
+      Object.values(positions).forEach(point => { point.y += offsetY })
+      origin.y += offsetY
+    }
     if (box) pastedView.current = { ids: copies.map(card => card.id), origin, transform: pasteTransform }
     layout.setView(previous=>({...previous,positions:{...previous.positions,...positions}}))
     edit({...latest.current,cards:[...(latest.current.cards || []),...copies]})
@@ -1692,7 +1736,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
       onLostPointerCapture={event => { surfaceGesture.interrupt(); delete event.currentTarget.dataset.panning; viewport.surfaceProps.onLostPointerCapture?.(event) }}>
 
       {selectionBox && <div className="generation-selection-box" aria-hidden="true" style={{ left: selectionBox.x, top: selectionBox.y, width: selectionBox.width, height: selectionBox.height }} />}
-      <div className="generation-world" style={{ visibility: sizesReady ? undefined : 'hidden', transform: `translate(${transform.x}px, ${transform.y}px) scale(${transform.scale})`, '--generation-canvas-scale': transform.scale } as CSSProperties}>
+      <div className="generation-world" onLoadCapture={measure} onLoadedMetadataCapture={measure} style={{ visibility: sizesReady ? undefined : 'hidden', transform: `translate(${transform.x}px, ${transform.y}px) scale(${transform.scale})`, '--generation-canvas-scale': transform.scale } as CSSProperties}>
         <svg className="generation-edges" width={12000} height={12000}>
           {linkedResults.map(result => resultPath(result.output.source.card_id, result.id, '随生成更新 · ' + linkedResultTitle(result.output), result))}
           {projectedConnections.map(({ edge, results, projected, direct }) => {
@@ -1894,6 +1938,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
             {isDescription && <DescriptionCard card={card} readonly={readonly} />}
             {isReference && <ReferenceCard outputs={runtime?.outputs[card.id]} card={card as NamedImageReferenceCard} readonly={readonly} error={referenceNameError(card as NamedImageReferenceCard, cards)} />}
             {isModel && <ModelGenerationCard card={card} node={node} outputs={outputs} readonly={readonly}
+              position={mediaPositions[card.id] || 0} onPositionChange={position => setMediaPositions(previous => ({ ...previous, [card.id]: position }))}
               action={renderModelCardAction?.({ card, document, runs: runtime?.runs ?? [], runStatus: node?.status, disabled: precheckDisabled, checking: runtime?.checking === card.id || preparingModel === card.id,
                 precheck: trigger => void precheckFromCard(card.id, trigger) })} />}
           </CardShell>

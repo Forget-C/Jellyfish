@@ -170,7 +170,7 @@ class StudioFileService:
                 thumbnail = self._storage.get_file_url(record.thumbnail_key)
             elif record.type == FileType.image:
                 thumbnail = f"/api/v1/studio/files/{record.id}/download"
-        return FileView(record.id, record.type, record.name, thumbnail, record.tags, deleted)
+        return FileView(record.id, record.type, record.name, thumbnail, record.tags, deleted, record.width, record.height)
 
     async def request_delete(self, file_id: str) -> None:
         """在文件行锁下核对引用，并由 Worker 在事务提交后清理字节。"""

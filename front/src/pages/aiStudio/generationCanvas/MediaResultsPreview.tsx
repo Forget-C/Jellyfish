@@ -11,9 +11,11 @@ import { ImageCardPreview } from './ImageContentCardSummary'
 import { MediaPreview } from './MediaContentEditor'
 
 /** 预览选择仅保留本地状态；卡面可将完整图片按钮放到独立的底栏容器。 */
-export function MediaResultsPreview({ outputs, showBasisStatus = true, cardPreview = false, imageActionHost }: { outputs: CanvasResolvedOutput[]; showBasisStatus?: boolean; cardPreview?: boolean; imageActionHost?: HTMLElement | null }) {
+export function MediaResultsPreview({ outputs, showBasisStatus = true, cardPreview = false, imageActionHost, selectedPosition, onPositionChange }: { outputs: CanvasResolvedOutput[]; showBasisStatus?: boolean; cardPreview?: boolean; imageActionHost?: HTMLElement | null; selectedPosition?: number; onPositionChange?: (position: number) => void }) {
   const uiText = useUiText()
-  const [position, setPosition] = useState(0)
+  const [localPosition, setLocalPosition] = useState(0)
+  const position = selectedPosition ?? localPosition
+  const setPosition = onPositionChange ?? setLocalPosition
   const [fullImage, setFullImage] = useState(false)
   const selectedIndex = Math.min(position, outputs.length - 1)
   const selected = outputs[selectedIndex]

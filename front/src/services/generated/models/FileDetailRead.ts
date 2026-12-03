@@ -30,5 +30,7 @@ export type FileDetailRead = {
     tags?: Array<string>;
     deleted?: boolean;
     usages?: Array<FileUsageRead>;
+    width?: (number | null);
+    height?: (number | null);
 };
 

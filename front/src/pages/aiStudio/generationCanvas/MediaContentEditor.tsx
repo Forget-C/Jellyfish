@@ -25,7 +25,7 @@ export function MediaPreview({ fileId, type, onDuration, onError }: { fileId: st
   const uiText = useUiText()
   const src = buildFileDownloadUrl(fileId)
   if (type === 'audio') return <audio aria-label={uiText("音频预览")} src={src} controls onError={onError} onLoadedMetadata={event => { if (Number.isFinite(event.currentTarget.duration)) onDuration?.(event.currentTarget.duration) }} preload="metadata" style={{ width: '100%' }} />
-  if (type === 'video') return <video aria-label={uiText("视频预览")} src={src} controls playsInline onError={onError} onLoadedMetadata={event => { if (Number.isFinite(event.currentTarget.duration)) onDuration?.(event.currentTarget.duration) }} preload="metadata" style={{ width: '100%', maxHeight: 260 }} />
+  if (type === 'video') return <video className="generation-native-video" data-preview-file-id={fileId} aria-label={uiText("视频预览")} src={src} controls playsInline onError={onError} onLoadedMetadata={event => { if (Number.isFinite(event.currentTarget.duration)) onDuration?.(event.currentTarget.duration) }} preload="metadata" style={{ width: '100%' }} />
   return <ImageCardPreview fileId={fileId} style={{ maxWidth: '100%', maxHeight: 260 }} />
 }
 

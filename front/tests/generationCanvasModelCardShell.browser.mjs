@@ -60,7 +60,7 @@ try {
   }
   const imageId = await upload('reference.png',Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=','base64'),'image/png')
   const videoPath = join(output,'clip.mp4')
-  execFileSync('ffmpeg',['-hide_banner','-loglevel','error','-f','lavfi','-i','color=c=gray:s=240x120:d=4','-f','lavfi','-i','sine=frequency=440:duration=4','-c:v','libx264','-pix_fmt','yuv420p','-c:a','aac','-shortest',videoPath])
+  execFileSync('ffmpeg',['-hide_banner','-loglevel','error','-f','lavfi','-i','color=c=gray:s=320x180:d=4','-f','lavfi','-i','sine=frequency=440:duration=4','-c:v','libx264','-pix_fmt','yuv420p','-c:a','aac','-shortest',videoPath])
   const videoId = await upload('clip.mp4',readFileSync(videoPath),'video/mp4')
   const voicePath = join(output, 'voice.wav')
   execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=4', voicePath])
@@ -72,7 +72,7 @@ try {
   positions['first-video'] = { x: 1950, y: 700 }
   Object.assign(sizes, { voice: { width: 300, height: 251 }, clip: { width: 300, height: 251 } })
   const seeded = await fetch(`${base}/${canvas.id}`, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({request_id:'seed',expected_revision:0,document:{...canvas.document,cards:[
-    ...ids.map(id=>({id,type:`model.${['image','video'].includes(id)?id:'text'}`,...(['long','image','video'].includes(id)?{show_result_cards:true}:{})})), { id: 'first-video', type: 'model.video' }, ...contentCards
+    ...ids.map(id=>({id,type:`model.${['image','video'].includes(id)?id:'text'}`,...(['long','image','video'].includes(id)?{show_result_cards:true}:{})})), { id: 'first-video', type: 'model.video', config: { ratio: '16:9' } }, ...contentCards
   ],edges:[{id:'caption',source_card:'short',source_port:'text',target_card:'image',target_port:'text'}],input_order:{image:{text:['caption']}}}})})
   assert.ok(seeded.ok,await seeded.text())
   const out = (id,position,modality,extra) => ({source:{canvas_id:canvas.id,card_id:id,port_id:modality,position},modality,available:true,basis_current:true,...extra})
@@ -91,7 +91,7 @@ try {
     const outputs = scenario === 'empty' ? {} : {short:[out('short',0,'text',{text:'一行短文本'})], long:[out('long',0,'text',{text:'很长的生成内容。'.repeat(1000)})], image:[out('image',0,'image',{file_id:imageId}),out('image',1,'image',{file_id:imageId})],video:[out('video',0,'video',{file_id:videoId}),out('video',1,'audio',{file_id:voiceId})]}
     if (scenario === 'succeeded') outputs.video[0].result_set_id = 'recovered-video'
     scenarioOutputs = outputs
-    const nodes = scenario === 'empty' ? [] : [...ids.filter(id=>id!=='empty'), 'first-video'].map(id=>({id:'node-'+id,run_id:'run',card_id:id,task_id:null,status:scenario,stage:scenario==='running'?'generating':'finished',progress:scenario==='running'?30:100,text:scenario==='running'&&id!=='first-video'?'正在生成'.repeat(500):'',basis:{},outputs:outputs[id]||[],result_set_id:id==='video' && scenario==='succeeded'?'recovered-video':null,current_output_updated:scenario==='succeeded' && id!=='video',error_code:scenario==='failed'?'fixture_failure':null,error_message:scenario==='failed'?'生成失败，保留上次结果':null}))
+    const nodes = scenario === 'empty' ? [] : [...ids.filter(id=>id!=='empty'), 'first-video'].map(id=>({id:'node-'+id,run_id:'run',card_id:id,task_id:null,status:scenario,stage:scenario==='running'?'generating':'finished',progress:scenario==='running'?30:100,text:scenario==='running'&&id!=='first-video'?'正在生成'.repeat(500):'',basis:id==='first-video'?{model:{params:{ratio:'16:9'}}}:{},outputs:outputs[id]||[],result_set_id:id==='video' && scenario==='succeeded'?'recovered-video':null,current_output_updated:scenario==='succeeded' && id!=='video',error_code:scenario==='failed'?'fixture_failure':null,error_message:scenario==='failed'?'生成失败，保留上次结果':null}))
     await route.fulfill({json:{code:200,message:'success',data:{cursor:0,runs:nodes.length?[{id:'run',canvas_id:canvas.id,lifecycle:scenario==='running'?'active':'finished',nodes}]:[],current_outputs:outputs},meta:null}})
   })
   await page.addInitScript(({layoutKey,positions,sizes,transform})=>{
@@ -104,8 +104,11 @@ try {
     requestAnimationFrame(captureFirstFrame)
   },{layoutKey,positions,sizes,transform})
   const url=`http://127.0.0.1:${port}/canvases/${canvas.id}`
-  const modelHeights = {short:304,long:304,empty:304,image:424,video:424}
+  const waitForCardHeight = (id, height) => page.waitForFunction(({ id, height }) =>
+    document.querySelector(`[data-card-id="${id}"]`)?.offsetHeight === height, { id, height })
   const checkGeometry = async (scale=1) => {
+    const modelHeights = {short:304,long:304,empty:304,image:scenario==='empty'?178:424,video:scenario==='empty'?178:267}
+    for (const [id, height] of Object.entries({ ...modelHeights, clip: 234, 'first-video': 267 })) await waitForCardHeight(id, height)
     for (const id of ids) {
       const card = page.locator(`[data-card-id="${id}"]`), body = card.locator(':scope > .generation-card-body'), footer=card.locator('.generation-card-footer')
       const outer=await card.boundingBox(), b=await body.boundingBox(),f=await footer.boundingBox()
@@ -130,7 +133,7 @@ try {
     }
     const layout=await page.evaluate(key=>JSON.parse(localStorage.getItem(key)),layoutKey)
     for (const [id, point] of Object.entries(positions)) assert.deepEqual(layout.positions[id],point)
-    for (const [id, expected] of [['content',{width:400,height:172}],['description',{width:400,height:172}],['basis',{width:400,height:172}],['voice',{width:300,height:172}],['clip',{width:300,height:251}]]) {
+    for (const [id, expected] of [['content',{width:400,height:172}],['description',{width:400,height:172}],['basis',{width:400,height:172}],['voice',{width:300,height:172}],['clip',{width:300,height:234}]]) {
       assert.deepEqual(layout.sizes[id],expected)
       assert.deepEqual(await page.locator(`[data-card-id="${id}"]`).evaluate(card=>({width:card.offsetWidth,height:card.offsetHeight})),expected)
     }
@@ -268,7 +271,8 @@ try {
     const linked = page.getByRole('article', { name, exact: true })
     const detail = page.getByRole('complementary', { name, exact: true })
     if (tag === 'video') {
-      assert.deepEqual(await linked.evaluate(node => [node.offsetWidth, node.offsetHeight]), [300, 251])
+      await waitForCardHeight(await linked.getAttribute('data-card-id'), 234)
+      assert.deepEqual(await linked.evaluate(node => [node.offsetWidth, node.offsetHeight]), [300, 234])
       await linked.getByLabel(previewName, { exact: true }).click({ position: { x: 14, y: 14 } })
       assert.equal(await detail.isVisible(), false, 'using an embedded player does not open details')
     }

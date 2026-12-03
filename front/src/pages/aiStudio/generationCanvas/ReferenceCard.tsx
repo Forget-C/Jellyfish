@@ -7,6 +7,7 @@ import { GenerationCardFrame } from './GenerationCardFrame'
 import { ReferenceCardSummary } from './ReferenceCardSummary'
 import { CardComposer } from './CardComposer'
 import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
+import { referencePreviewFile } from './mediaCardGeometry'
 import './referenceCard.css'
 
 /** 四类参考卡共用显示基础；摘要展示本卡名称及角度，图片独立固定。 */
@@ -14,9 +15,9 @@ export function ReferenceCard({ card, readonly, error, outputs }: {
   card: NamedImageReferenceCard; readonly: boolean; error?: string; outputs?: CanvasResolvedOutput[]
 }) {
   const uiText = useUiText()
-  const fileId = card.scene_object_source ? outputs?.find(output => output.modality === 'image' && output.source.position === 0 && output.available !== false)?.file_id : card.image_binding?.file_id
+  const fileId = referencePreviewFile(card, outputs)
   return <GenerationCardFrame label={uiText("参考图片预览")} status={<>{readonly && <span>{uiText("只读")}</span>}<ReferenceCardSummary card={card} /><span>{error || (fileId ? uiText("1 张参考图") : uiText("缺少主图"))}</span></>}>
-    <div className="generation-reference-preview">{fileId ? <img alt={uiText("参考图片")} src={buildFileDownloadUrl(fileId)} /> : <div><PictureOutlined aria-hidden /><span>{uiText("未选择参考图")}</span></div>}</div>
+    <div className="generation-reference-preview">{fileId ? <img data-preview-file-id={fileId} alt={uiText("参考图片")} src={buildFileDownloadUrl(fileId)} /> : <div><PictureOutlined aria-hidden /><span>{uiText("未选择参考图")}</span></div>}</div>
   </GenerationCardFrame>
 }
 

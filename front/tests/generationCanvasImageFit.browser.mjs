@@ -45,6 +45,9 @@ try {
     modelOutputs['model-'+shape]=[{source:{canvas_id:canvas.id,card_id:'model-'+shape,port_id:'image',position:0},modality:'image',available:true,basis_current:true,file_id:fileId}]
     cards.push({id:'model-'+shape,type:'model.image',model_id:null},{id:'image-'+shape,type:'content.image',file_id:fileId},{id:'reference-'+shape,type:'reference.place',name:shape,angle:'正面',image_binding:{file_id:fileId,source:{canvas_id:canvas.id,card_id:'image-'+shape,port_id:'image',position:0}}})
   }
+  const landscapeOutput = modelOutputs['model-landscape'][0]
+  modelOutputs['model-landscape'].push({ ...landscapeOutput,
+    file_id: modelOutputs['model-portrait'][0].file_id, source: { ...landscapeOutput.source, position: 1 } })
   await json(`/api/v1/studio/generation-canvases/${canvas.id}`,'PUT',{request_id:'seed',expected_revision:0,document:{...canvas.document,cards,edges:cards.filter(card=>card.type==='reference.place').map(card=>({id:card.id,source_card:card.id.replace('reference-','image-'),source_port:'image',target_card:card.id,target_port:'image_source'})),input_order:Object.fromEntries(cards.filter(card=>card.type==='reference.place').map(card=>[card.id,{image_source:[card.id]}]))}})
   await page.route('**/runtime?project_id=*',route=>route.fulfill({json:{code:200,message:'success',data:{cursor:0,runs:[],current_outputs:modelOutputs},meta:null}}))
   const failures=[],measurements=[]
@@ -60,6 +63,28 @@ try {
   }
   const url=`http://127.0.0.1:4621/canvases/${canvas.id}`
   await page.goto(url)
+  for (const prefix of ['image', 'reference', 'model']) {
+    const expected = prefix === 'model' ? [[360, 305], [241, 424], [360, 178]] : [[300, 265], [220, 326], [300, 178]]
+    for (const [index, shape] of ['landscape', 'portrait', 'panorama'].entries()) {
+      await page.waitForFunction(({ id, size }) => {
+        const card = document.querySelector(`[data-card-id="${id}"]`)
+        return card?.offsetWidth === size[0] && card.offsetHeight === size[1]
+      }, { id: `${prefix}-${shape}`, size: expected[index] }).catch(async error => {
+        const actual = await page.locator(`[data-card-id="${prefix}-${shape}"]`).evaluate(card => [card.offsetWidth, card.offsetHeight, card.querySelector('img')?.naturalWidth])
+        throw new Error(`${prefix}-${shape}: expected ${expected[index]}, saw ${actual}`, { cause: error })
+      })
+    }
+  }
+
+  const switched = page.locator('[data-card-id="model-landscape"]')
+  const position = await switched.evaluate(card => [card.offsetLeft, card.offsetTop])
+  await page.getByRole('button', { name: '适应全部', exact: true }).click()
+  await switched.getByRole('button', { name: '预览下一张图片', exact: true }).click()
+  await page.waitForFunction(() => document.querySelector('[data-card-id="model-landscape"]')?.offsetWidth === 241)
+  assert.deepEqual(await switched.evaluate(card => [card.offsetLeft, card.offsetTop, card.offsetHeight]), [...position, 424])
+  await switched.getByRole('button', { name: '预览上一张图片', exact: true }).click()
+  await page.waitForFunction(() => document.querySelector('[data-card-id="model-landscape"]')?.offsetWidth === 360)
+
   for(const [width,height]of[[1440,960],[390,844]]){
     await close();await page.setViewportSize({width,height});await page.getByRole('button',{name:'适应全部',exact:true}).click()
     for(const card of cards){

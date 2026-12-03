@@ -74,3 +74,5 @@ class FileDetailRead(FileRead):
     model_config = ConfigDict(from_attributes=True)
 
     usages: list[FileUsageRead] = Field(default_factory=list)
+    width: int | None = None
+    height: int | None = None

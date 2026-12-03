@@ -12,7 +12,7 @@ from app.core import storage
 from app.core.db import Base
 from app.dependencies import get_db
 from app.main import app
-from app.models.studio import Project
+from app.models.studio import FileItem, Project
 
 
 class MemoryS3:
@@ -75,6 +75,12 @@ async def test_upload_and_download_keep_identity_ranges_and_storage_error_respon
             assert backend.objects == {f"space/media/files/{file_id}.mp4": data}
             detail = (await client.get(f"{path}/{file_id}")).json()["data"]
             assert [use["source_ref"] for use in detail["usages"]] == ["upload-test"]
+            assert (detail["width"], detail["height"]) == (None, None)
+            async with sessions.begin() as db:
+                item = await db.get(FileItem, file_id)
+                item.width, item.height = 1920, 1080
+            detail = (await client.get(f"{path}/{file_id}")).json()["data"]
+            assert (detail["width"], detail["height"]) == (1920, 1080)
             download = f"{path}/{file_id}/download"
             response = await client.get(download)
             assert (response.status_code, response.content) == (200, data)

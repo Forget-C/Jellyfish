@@ -16,7 +16,7 @@ export function ImageCardPreview({ fileId, onLoad, style }: {
   if (failedFile === fileId) return <div className="generation-basic-image-empty" role="status">
     <PictureOutlined aria-hidden /><span>{uiText("图片暂不可预览")}</span>
   </div>
-  return <img className="generation-basic-image-preview" alt={uiText("图片预览")} src={buildFileDownloadUrl(fileId)}
+  return <img data-preview-file-id={fileId} className="generation-basic-image-preview" alt={uiText("图片预览")} src={buildFileDownloadUrl(fileId)}
     style={style} onLoad={onLoad} onError={() => setFailedFile(fileId)} />
 }
 

@@ -28,7 +28,7 @@ def _file_record(item: FileItem) -> FileRecord:
         id=item.id, type=item.type, name=item.name, storage_key=item.storage_key,
         content_type=item.content_type, size_bytes=item.size_bytes, tags=item.tags,
         thumbnail_key=item.thumbnail_key, is_project_cover=item.is_project_cover,
-        content_hash=item.content_hash, duration_ms=item.duration_ms,
+        content_hash=item.content_hash, duration_ms=item.duration_ms, width=item.width, height=item.height,
         delete_requested_at=item.delete_requested_at, deleted_at=item.deleted_at,
     )
 
