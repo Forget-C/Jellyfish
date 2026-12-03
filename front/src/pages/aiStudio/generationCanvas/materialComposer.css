@@ -55,7 +55,9 @@
 .generation-duration-measure { position: absolute; width: 0; overflow: hidden; visibility: hidden; white-space: pre; pointer-events: none; }
 .generation-result-display { display: inline-flex; align-items: center; gap: 6px; flex: none; color: var(--wb-text); font-size: 11px; white-space: nowrap; }
 .generation-material-parameters > span { color: var(--wb-muted); font-size: 11px; white-space: nowrap; }
-.generation-video-advanced { flex: none; white-space: nowrap; }
+.generation-video-advanced { display: inline-flex; flex: none; align-items: center; gap: 2px; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; font-size: 11px; line-height: 20px; white-space: nowrap; cursor: pointer; }
+.generation-video-advanced .anticon { font-size: 9px; }
+.generation-video-advanced:focus-visible { outline: 1px solid var(--wb-focus); outline-offset: 2px; border-radius: 2px; }
 .generation-video-advanced-panel { max-width: calc(100vw - 40px); max-height: min(320px, calc(100dvh - 40px)); overflow: auto; }
 .generation-video-advanced-panel label { display: flex; align-items: center; gap: 8px; }
 .generation-video-advanced-panel [role="alert"] { display: block; max-width: 240px; margin-top: 4px; }

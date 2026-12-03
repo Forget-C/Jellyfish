@@ -2,7 +2,6 @@ import { useUiText } from '../../../uiText'
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { CanvasEditorTitle } from './CanvasCardEditor'
 import { CaretDownOutlined, CaretRightOutlined } from '@ant-design/icons'
-import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
 import { Input, InputNumber, Popover, Select, Switch, Tooltip, theme, type GetRef, type InputRef } from 'antd'
 import type { CanvasImageModeCapability, CanvasModelCapability, ImageModelCard, VideoModelCard } from '../../../services/generated'
 import { videoAudioCapabilities, videoRatios, type CanvasVideoMode, type videoOutputChoices } from './videoCardOptions'
@@ -38,7 +37,7 @@ export function VideoModelParameters({ card, capability, disabled, onChange, mod
   const uiText = useUiText()
   const editor = useContext(CanvasEditorTitle)
   const advancedId = useId()
-  const advancedTrigger = useRef<HTMLElement>(null)
+  const advancedTrigger = useRef<HTMLButtonElement>(null)
   const advancedPopup = useRef<GetRef<typeof Popover>>(null)
   const [advancedOpen, setAdvancedOpen] = useState(false)
   useEffect(() => {
@@ -129,14 +128,11 @@ export function VideoModelParameters({ card, capability, disabled, onChange, mod
       trigger="click" arrow={false} destroyOnHidden open={advancedOpen && !!editor?.open} onOpenChange={setAdvancedOpen}
       getPopupContainer={trigger => trigger.closest<HTMLElement>('.generation-card-editor') || document.body}
       content={advancedSettings}>
-      <WorkbenchButton ref={advancedTrigger} size="small" variant="quiet" className="generation-video-advanced"
-        aria-expanded={advancedOpen} aria-controls={advancedOpen ? advancedId : undefined}
-        icon={advancedOpen ? <CaretDownOutlined /> : <CaretRightOutlined />}
-        onKeyDown={event => {
-          if (!advancedOpen || event.key !== 'Tab' || event.shiftKey) return
-          const field = document.getElementById(advancedId)?.querySelector<HTMLElement>('button:not(:disabled), input:not(:disabled)')
-          if (field) { event.preventDefault(); field.focus() }
-        }}>{uiText("高级设置")}</WorkbenchButton>
+      <button ref={advancedTrigger} type="button" className="generation-video-advanced"
+        aria-expanded={advancedOpen} aria-controls={advancedOpen ? advancedId : undefined}>
+        {advancedOpen ? <CaretDownOutlined aria-hidden /> : <CaretRightOutlined aria-hidden />}
+        {uiText("高级设置")}
+      </button>
     </Popover>
   </>
 }
