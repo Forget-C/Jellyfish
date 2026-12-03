@@ -53,7 +53,7 @@ try {
   await page.locator('.wb-details:not([hidden])').getByRole('button',{name:'预检运行',exact:true}).click()
   const preview=page.getByRole('dialog',{name:'运行预检',exact:true})
   await preview.waitFor()
-  await preview.getByRole('button',{name:'确认执行',exact:true}).click()
+  await preview.getByRole('button',{name: /^(?:仍然)?生成(?:文本|图片|视频)$/}).click()
   await page.locator('[data-card-id="b"]').getByText('第一段',{exact:true}).waitFor()
   await closePrecheck(page)
   await page.waitForFunction(() => !document.querySelector('.generation-card-editor:not([hidden])')?.inert)

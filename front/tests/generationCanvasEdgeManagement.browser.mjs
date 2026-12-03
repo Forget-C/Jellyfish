@@ -193,9 +193,9 @@ try {
   await target.press('Enter')
   await page.locator('.wb-details:visible').waitFor()
   await page.locator('.wb-details:visible').getByRole('button', { name: '预检运行', exact: true }).click()
-  const preview = page.getByRole('region', { name: '运行预检', exact: true })
+  const preview = page.getByRole('dialog', { name: '运行预检', exact: true })
   const accepted = page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith('/runs'))
-  await preview.getByRole('button', { name: '确认执行', exact: true }).click()
+  await preview.getByRole('button', { name: /^(?:仍然)?生成(?:文本|图片|视频)$/ }).click()
   await accepted
   await fetch(`${api}/test/video-controls`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ release: true }) })
   await openModelInspection(page)

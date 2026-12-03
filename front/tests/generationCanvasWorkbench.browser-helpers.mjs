@@ -112,7 +112,7 @@ export async function expandCanvasDetails(page) {
 export async function closePrecheck(page) {
   const dialog = page.getByRole('dialog', { name: '运行预检', exact: true })
   if (await dialog.isVisible()) {
-    try { await dialog.press('Escape', { timeout: 1500 }) }
+    try { await dialog.getByRole('button', { name: '返回画布', exact: true }).click({ timeout: 1500 }) }
     catch (error) { if (await dialog.isVisible()) throw error } // 提交也可能已自动关闭操作。
     await dialog.waitFor({ state: 'hidden' })
   }

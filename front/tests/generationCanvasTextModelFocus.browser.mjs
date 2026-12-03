@@ -50,7 +50,7 @@ try {
   await request(`${api}/test/runtime-controls`,{release:2})
   await editor.getByRole('button',{name:'预检运行',exact:true}).click()
   const preview=page.getByRole('dialog',{name:'运行预检',exact:true})
-  await preview.getByRole('button',{name:'确认执行',exact:true}).click()
+  await preview.getByRole('button',{name: /^(?:仍然)?生成(?:文本|图片|视频)$/}).click()
   for(let i=0;i<100;i++){const data=(await request(`${base}/${canvas.id}/runtime`)).data;if(data.current_outputs.m?.length)break;await delay(100)}
   await page.locator('[data-card-id="m"]').getByText('第一段第二段第三段',{exact:true}).waitFor()
   const manifest=[]

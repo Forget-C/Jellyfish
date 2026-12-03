@@ -110,8 +110,8 @@ try {
     await openCanvasCard(page, 'diagnostics')
     for (const [index, segment] of ['first', 'second'].entries()) {
       await page.getByRole('button', { name: '预检运行', exact: true }).click()
-      const preview = page.getByRole('region', { name: '运行预检', exact: true })
-      await preview.getByRole('alert').filter({ hasText: 'INSTRUCTION_REFERENCE_REQUIRED' }).nth(index).getByRole('button', { name: '定位问题', exact: true }).click()
+      const preview = page.getByRole('dialog', { name: '运行预检', exact: true })
+      await preview.getByRole('alert').filter({ hasText: '指令缺少实际引用' }).nth(index).getByRole('button', { name: '定位问题', exact: true }).click()
       await page.waitForFunction(id => document.activeElement?.getAttribute('data-segment-id') === id, segment)
       const model = page.getByRole('textbox', { name: '模型正文', exact: true })
       await model.focus()

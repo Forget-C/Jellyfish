@@ -75,10 +75,10 @@ try {
   await open('consumer')
   await poll(state => state.document.cards.find(item => item.id === 'consumer').input_bindings?.length === 1)
   await card.getByRole('button', { name: '预检运行', exact: true }).click()
-  const preview = page.getByRole('region', { name: '运行预检', exact: true })
+  const preview = page.getByRole('dialog', { name: '运行预检', exact: true })
   await preview.waitFor()
   assert.match(await preview.textContent(), /图片不包含声音/)
-  await preview.getByRole('button', { name: '确认执行', exact: true }).click()
+  await preview.getByRole('button', { name: /^(?:仍然)?生成(?:文本|图片|视频)$/ }).click()
   await card.getByRole('region', { name: '当前正式输出', exact: true }).getByRole('button', { name: '预览输出 3', exact: true }).waitFor()
   const calls = (await (await fetch(`${api}/test/image-controls`)).json()).calls
   assert.equal(calls.length, 1)

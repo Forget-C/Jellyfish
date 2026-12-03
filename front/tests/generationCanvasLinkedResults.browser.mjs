@@ -49,14 +49,14 @@ try {
   const open = async id => { await page.locator(`[data-card-id="${id}"]`).press('Enter'); await page.locator('.wb-details:not([hidden])').waitFor(); await openModelInspection(page) }
   await open('m')
   const card = page.locator('.wb-details:not([hidden])')
-  const preview = page.getByRole('region', { name: '运行预检', exact: true })
+  const preview = page.getByRole('dialog', { name: '运行预检', exact: true })
   const control = async body => (await fetch(`${api}/test/image-controls`, body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json()
   const runtime = async () => (await (await fetch(storyboardCanvasApi(base, canvas.id, `/runtime`))).json()).data
   const readDocument = async () => (await (await fetch(storyboardCanvasApi(base, canvas.id))).json()).data
   const start = async () => {
     await card.getByRole('button', { name: '预检运行', exact: true }).click()
     const received = page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith('/runs'))
-    await preview.getByRole('button', { name: '确认执行', exact: true }).click()
+    await preview.getByRole('button', { name: /^(?:仍然)?生成(?:文本|图片|视频)$/ }).click()
     return (await (await received).json()).data
   }
 

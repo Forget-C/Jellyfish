@@ -46,13 +46,13 @@ try {
   const open = async id => { await page.locator(`[data-card-id="${id}"]`).press('Enter'); await page.locator('.wb-details:not([hidden])').waitFor(); await openModelInspection(page) }
   await open('m')
   const card = page.locator('.wb-details:not([hidden])'), consumer = card
-  const preview = page.getByRole('region', { name: '运行预检', exact: true })
+  const preview = page.getByRole('dialog', { name: '运行预检', exact: true })
   const control = async body => (await fetch(`${api}/test/image-controls`, body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json()
   const runtime = async () => (await (await fetch(`${base}/${canvas.id}/runtime`)).json()).data
   const start = async () => {
     await card.getByRole('button', { name: '预检运行', exact: true }).click()
     const received = page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith('/runs'))
-    await preview.getByRole('button', { name: '确认执行', exact: true }).click()
+    await preview.getByRole('button', { name: /^(?:仍然)?生成(?:文本|图片|视频)$/ }).click()
     return (await (await received).json()).data
   }
   const first = await start()
@@ -84,10 +84,10 @@ try {
   const selected = (await (await fetch(`${base}/${canvas.id}`)).json()).data.document.cards.find(item => item.id === 'consumer')
   assert.deepEqual(selected.input_bindings.map(item => item.source.position), [0, 2, 0])
   assert.equal(selected.prompt.segments.length, 0, 'independent adoption does not rewrite prompt')
-  const actualImages = preview.getByRole('region', { name: '实际参考图片', exact: true })
+  const actualImages = preview.getByRole('region', { name: '本次参考', exact: true })
   await actualImages.getByRole('img', { name: '图片预览', exact: true }).nth(1).waitFor()
   assert.equal(await actualImages.getByRole('img', { name: '图片预览', exact: true }).count(), 2)
-  assert.match(await actualImages.textContent(), /参考图片 1.*参考图片 2/s)
+  assert.match(await actualImages.textContent(), /1 · .*2 · /s)
   await page.getByRole('dialog', { name: '运行预检', exact: true }).locator('button.ant-modal-close').click()
   await inputs.getByRole('button', { name: '取消采用 @图片1', exact: true }).click()
   await inputs.getByRole('button', { name: '取消采用 @文本1', exact: true }).click()
@@ -124,8 +124,8 @@ try {
   await inputs.getByRole('button', { name: '采用 @图片4', exact: true }).click()
   await consumer.getByRole('button', { name: '预检运行', exact: true }).click()
   await preview.waitFor()
-  assert.equal(await preview.getByRole('region', { name: '实际提交文本', exact: true }).textContent(), '')
-  await preview.getByRole('alert').filter({ hasText: 'TEXT_REQUIRED' }).waitFor()
+  assert.equal(await preview.getByRole('region', { name: '实际提交文本', exact: true }).count(), 0)
+  await preview.getByRole('alert').filter({ hasText: '请提供非空文本输入' }).waitFor()
   await page.screenshot({ path: join(output, 'ordered-references-and-diagnostic.png'), fullPage: true })
   await preview.getByRole('button', { name: '定位问题', exact: true }).click()
   await preview.waitFor({ state: 'hidden' })

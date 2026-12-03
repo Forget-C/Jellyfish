@@ -84,12 +84,12 @@ try {
   assert.equal(await a.getAttribute('data-selected'), 'true')
   assert.equal(await b.getAttribute('data-selected'), 'true')
   assert.equal(await page.getByRole('button', { name: /运行所选模型/ }).count(), 0, 'multi-select does not expose batch execution')
-  const preview = page.getByRole('region', { name: '运行预检' })
+  const preview = page.getByRole('dialog', { name: '运行预检' })
   const cDetails = await openCanvasCard(page, 'C')
   await cDetails.getByRole('button', { name: '预检运行', exact: true }).click()
   await preview.waitFor()
   assert.match(await preview.textContent(), /INPUT_STALE/)
-  assert.equal(await preview.getByRole('button', { name: '确认执行', exact: true }).isEnabled(), false)
+  assert.equal(await preview.getByRole('button', { name: '返回修改', exact: true }).isEnabled(), true)
   assert.equal((await request('/runtime', undefined, 'GET')).runs.length, 3, 'stale predecessor creates no run')
   await page.screenshot({ path: join(output, 'selection-omitted-middle.png'), fullPage: true })
   await closePrecheck(page)
@@ -98,7 +98,7 @@ try {
     await details.getByRole('button', { name: '预检运行', exact: true }).click()
     await preview.waitFor()
     const [response] = await Promise.all([page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/runs') && response.request().method() === 'POST'),
-      preview.getByRole('button', { name: '确认执行', exact: true }).click()])
+      preview.getByRole('button', { name: /^(?:仍然)?生成(?:文本|图片|视频)$/ }).click()])
     const accepted = (await response.json()).data
     await closePrecheck(page)
     return accepted.run_id

@@ -88,12 +88,12 @@ try {
   await inputs.getByRole('button', { name: '前移主体图片 @小李侧面', exact: true }).click()
   await poll(state => state.document.cards.find(item => item.id === 'v').input_bindings[0].source.card_id === side.id)
   await card.getByRole('button', { name: '预检运行', exact: true }).click()
-  const preview = page.getByRole('region', { name: '运行预检', exact: true })
+  const preview = page.getByRole('dialog', { name: '运行预检', exact: true })
   await preview.waitFor()
   const text = await preview.getByRole('region', { name: '实际提交文本', exact: true }).textContent()
   assert.equal(text, '保持自由正文\n人物·小李正面 = @小李组 图片 2（正面）\n人物·小李侧面 = @小李组 图片 1（侧面）')
   await page.screenshot({ path: join(output, 'multi-view-video-mapping.png'), fullPage: true })
-  await preview.getByRole('button', { name: '确认执行', exact: true }).click()
+  await preview.getByRole('button', { name: /^(?:仍然)?生成(?:文本|图片|视频)$/ }).click()
   let calls
   for (let i = 0; i < 80; i++) { calls = (await (await fetch(`${api}/test/video-controls`)).json()).calls; if (calls.some(call => call.method === 'POST')) break; await delay(150) }
   const body = calls.find(call => call.method === 'POST').body

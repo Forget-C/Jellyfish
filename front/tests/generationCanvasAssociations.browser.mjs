@@ -156,7 +156,7 @@ try {
   await page.locator('[data-card-id="diagnostic-model"]').press('Enter')
   await page.getByRole('button', { name: '预检运行', exact: true }).click()
   const preview = page.getByRole('dialog', { name: '运行预检', exact: true })
-  await preview.getByText('EDGE_DIAGNOSTIC: 请核对明确的候选连接', { exact: true }).waitFor()
+  await preview.getByText('请核对明确的候选连接', { exact: true }).waitFor()
   const previewRelated = preview.getByRole('alert').filter({ hasText: '有多个明确的相关对象' })
   assert.equal(await previewRelated.getByRole('button').count(), 2)
   await previewRelated.getByText('相关卡片 3 已不可用', { exact: true }).waitFor()

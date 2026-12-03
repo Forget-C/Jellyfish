@@ -51,7 +51,7 @@ try {
     await openCanvasCard(page, 'm')
     await card.getByRole('button', { name: '预检运行', exact: true }).click()
     const accepted = page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith('/runs'))
-    await page.getByRole('region', { name: '运行预检' }).getByRole('button', { name: '确认执行', exact: true }).click()
+    await page.getByRole('dialog', { name: '运行预检' }).getByRole('button', { name: /^(?:仍然)?生成(?:文本|图片|视频)$/ }).click()
     const receipt = (await (await accepted).json()).data
     await waitText(card.locator(`[data-run-id="${receipt.run_id}"]`).getByRole('region', { name: '运行正文', exact: true }), '第一段')
     return (await runtime()).runs.find(run => run.id === receipt.run_id)

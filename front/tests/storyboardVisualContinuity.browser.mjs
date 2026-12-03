@@ -100,7 +100,7 @@ try {
   await dialog.getByRole('button', { name: '取消', exact: true }).click()
   await model.getByRole('button', { name: '生成视频', exact: true }).click()
   const preview = page.getByRole('dialog', { name: '运行预检', exact: true })
-  await poll(() => preview.getByRole('button', { name: '确认执行' }).isEnabled(), Boolean, 'video precheck was not ready: ' + await preview.textContent())
+  await poll(() => preview.getByRole('button', { name: /^(?:仍然)?生成(?:文本|图片|视频)$/ }).isEnabled(), Boolean, 'video precheck was not ready: ' + await preview.textContent())
   await closePrecheck(page)
   const run = async (id, targetCanvas = canvas, expectedStatus = 'succeeded') => {
     const checked = await request(canvasUrl(targetCanvas, '/precheck'), 'POST', { card_id: id })

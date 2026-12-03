@@ -122,8 +122,8 @@ try {
   const execute = async id => {
     await open(id)
     await details.getByRole('button',{name:'预检运行',exact:true}).click()
-    const preview=page.getByRole('region',{name:'运行预检',exact:true});await preview.waitFor()
-    await preview.getByRole('button',{name:'确认执行',exact:true}).click()
+    const preview=page.getByRole('dialog', {name:'运行预检',exact:true});await preview.waitFor()
+    await preview.getByRole('button',{name: /^(?:仍然)?生成(?:文本|图片|视频)$/}).click()
   }
   await execute('upstream')
   for(let i=0;i<80;i++){const snapshot=(await(await fetch(`${base}/${canvas.id}/runtime`)).json()).data;if(snapshot.current_outputs.upstream?.length)break;await delay(100);if(i===79)throw Error('upstream never published')}

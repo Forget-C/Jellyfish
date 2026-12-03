@@ -108,8 +108,8 @@ try {
   await poll(() => request(sceneApi + '/objects'), result => result.objects[0].image_file_id === 'object-browser-image', 'resource primary reference did not update')
 
   const preview = page.getByRole('dialog', { name: '运行预检', exact: true })
-  const confirm = preview.getByRole('button', { name: '确认执行', exact: true })
-  const warning = preview.getByRole('alert').filter({ hasText: 'CREATIVE_REFERENCE_IMAGE_MISSING' })
+  const confirm = preview.getByRole('button', { name: /^(?:仍然)?生成(?:文本|图片|视频)$/ })
+  const warning = preview.getByRole('alert').filter({ hasText: '尚未选择创作参考图' })
   const modelSettingsUrl = api + '/api/v1/llm/model-settings'
   const modelSettings = await request(modelSettingsUrl)
   let callCount = 0
@@ -307,7 +307,7 @@ try {
     }
     const detail = await precheck()
     assert.equal(await warning.count(), 1)
-    assert.match(await warning.textContent(), /尚未选择创作参考图.*阻止：无/)
+    assert.match(await warning.textContent(), /尚未选择创作参考图.*继续/)
     assert.equal(await confirm.isEnabled(), true)
     await warning.getByRole('button', { name: '定位问题', exact: true }).click()
     await preview.waitFor({ state: 'hidden' })
@@ -409,7 +409,7 @@ try {
       await request(canvasUrl(canvas), 'PUT', { request_id: 'explicit-required-frame', expected_revision: current.revision, document: current.document })
       await page.reload()
       await precheck('再次生成')
-      await preview.getByRole('alert').filter({ hasText: 'INSTRUCTION_REFERENCE_REQUIRED' }).waitFor()
+      await preview.getByRole('alert').filter({ hasText: '指令缺少实际引用' }).waitFor()
       assert.equal(await confirm.isDisabled(), true)
       assert.equal((await readRuntime()).runs.filter(item => item.nodes.some(node => node.card_id === cardId)).length, 3)
       assert.equal((await request(controls)).media_calls.length, callCount)

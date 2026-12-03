@@ -46,7 +46,7 @@ try {
   const source = page.locator('[data-card-id="m"]')
   const card = await openCanvasCard(page, 'm')
   await card.getByRole('button', { name: '预检运行', exact: true }).click()
-  await page.getByRole('region', { name: '运行预检', exact: true }).getByRole('button', { name: '确认执行', exact: true }).click()
+  await page.getByRole('dialog', { name: '运行预检', exact: true }).getByRole('button', { name: /^(?:仍然)?生成(?:文本|图片|视频)$/ }).click()
   await card.getByRole('region', { name: '当前正式输出', exact: true }).getByRole('button', { name: '预览输出 3', exact: true }).waitFor()
   const runtime = (await (await fetch(url + '/runtime')).json()).data
   const fileId = runtime.current_outputs.m[0].file_id

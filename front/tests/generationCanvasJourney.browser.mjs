@@ -175,7 +175,7 @@ try {
   assert.equal(await page.locator('.generation-world').getAttribute('style'),unchangedView)
   await page.screenshot({path:join(output,'journey-model-desktop.png'),fullPage:true})
   await detail.getByRole('button',{name:'预检运行',exact:true}).click()
-  await page.getByRole('button',{name:'确认执行',exact:true}).click()
+  await page.getByRole('button',{name: /^(?:仍然)?生成(?:文本|图片|视频)$/}).click()
   let runtime
   for(let i=0;i<100;i++){
     runtime=(await (await fetch(storyboardCanvasApi(base, journeyId, `/runtime`))).json()).data
