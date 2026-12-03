@@ -1,5 +1,7 @@
 import { useUiText } from '../../../uiText'
-import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { useContext, useId, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { CanvasEditorFooter } from './CanvasCardEditor'
 import { Input, InputNumber, Select, Tooltip, theme, type InputRef } from 'antd'
 import type { CanvasImageModeCapability, CanvasModelCapability, ImageModelCard, VideoModelCard } from '../../../services/generated'
 import { videoAudioCapabilities, videoRatios, type CanvasVideoMode, type videoOutputChoices } from './videoCardOptions'
@@ -33,6 +35,42 @@ export function VideoModelParameters({ card, capability, disabled, onChange, mod
   onSecondsDraftChange: (value: string) => void; onSecondsCommit: () => void
 }) {
   const uiText = useUiText()
+  const footerHost = useContext(CanvasEditorFooter)
+  const advancedId = useId()
+  const advancedTrigger = useRef<HTMLDetailsElement>(null)
+  const advancedPanel = useRef<HTMLDivElement>(null)
+  const [advancedOpen, setAdvancedOpen] = useState(false)
+
+  useLayoutEffect(() => {
+    const trigger = advancedTrigger.current?.querySelector('summary')
+    const panel = advancedPanel.current
+    if (!advancedOpen || !footerHost || !trigger || !panel) return
+    const editor = footerHost.closest('.generation-card-editor')
+    const align = () => {
+      const anchor = trigger.getBoundingClientRect()
+      const footer = footerHost.getBoundingClientRect()
+      const maxLeft = Math.max(0, footer.width - panel.offsetWidth - 8)
+      const inline = (editor?.getBoundingClientRect().bottom ?? anchor.bottom) + panel.offsetHeight + 4 > window.innerHeight
+      panel.toggleAttribute('data-inline', inline)
+      panel.style.setProperty('--advanced-left', `${Math.max(8, Math.min(anchor.left - footer.left, maxLeft))}px`)
+      panel.style.setProperty('--advanced-top', `${anchor.bottom - footer.top + 4}px`)
+    }
+    align()
+    const observer = new ResizeObserver(align)
+    observer.observe(footerHost)
+    observer.observe(panel)
+    // Canvas panning moves the editor without scrolling or resizing the footer.
+    const placementObserver = new MutationObserver(align)
+    if (editor) placementObserver.observe(editor, { attributes: true, attributeFilter: ['style'] })
+    window.addEventListener('resize', align)
+    window.addEventListener('scroll', align, true)
+    return () => {
+      observer.disconnect()
+      placementObserver.disconnect()
+      window.removeEventListener('resize', align)
+      window.removeEventListener('scroll', align, true)
+    }
+  }, [advancedOpen, footerHost])
   const secondsId = useId()
   const { token } = theme.useToken()
   const config = card.config || {}
@@ -80,6 +118,11 @@ export function VideoModelParameters({ card, capability, disabled, onChange, mod
     ...(audioSwitch || audio === 'mute'
       ? [{ value: 'mute', label: uiText("静音"), disabled: !audioSwitch }] : []),
   ]
+  const advancedSettings = <div id={advancedId} ref={advancedPanel} className="generation-video-advanced-panel" hidden={!advancedOpen}>
+    <label>{uiText("随机种子")} <InputNumber size="small" aria-label={uiText("随机种子")} data-diagnostic-control="seed" value={config.seed} disabled={disabled || !capability?.supports_seed}
+      onChange={value => onChange({ ...card, config: { ...config, seed: value } })} /></label>
+    {config.seed !== undefined && config.seed !== null && !capability?.supports_seed && <span role="alert">{uiText("当前模型不支持已有随机种子，配置已保留")}</span>}
+  </div>
   return <>
     <Select size="small" bordered={false} disabled={disabled || !ratios.length} aria-label={uiText("视频画幅")} data-diagnostic-control="ratio" placeholder={uiText("读取默认画幅")} value={config.ratio || undefined} options={options(ratios)}
       onChange={value => onChange({ ...card, config: { ...config, ratio: value ?? null } })} />
@@ -87,7 +130,7 @@ export function VideoModelParameters({ card, capability, disabled, onChange, mod
       data-diagnostic-control="resolution" placeholder={uiText('分辨率')} allowClear value={resolution}
       options={options(resolutions)} onChange={value => onChange({ ...card, config: { ...config, resolution: value ?? null } })} />}
     <Tooltip trigger={['hover', 'focus']} title={hint}>
-      <div className="generation-video-duration">
+      <div className="generation-video-duration" data-invalid={!!secondsIssue}>
         <Input ref={inputRef} size="small" variant="borderless" style={secondsIssue ? { borderColor: token.colorError } : undefined} disabled={disabled || !capability} inputMode="numeric"
           aria-label={uiText("视频时长（秒）")} aria-invalid={!!secondsIssue} status={secondsIssue ? 'error' : undefined}
           aria-describedby={secondsId}
@@ -107,9 +150,9 @@ export function VideoModelParameters({ card, capability, disabled, onChange, mod
       aria-label={uiText("视频音轨")} data-diagnostic-control="audio" value={audio} options={audioOptions}
       labelRender={({ value, label }) => value === 'default' ? uiText("默认音轨") : label}
       onChange={value => onChange({ ...card, config: { ...config, audio: value === 'default' ? null : value === 'sound' } })} />}
-    <details><summary>{uiText("高级设置")}</summary><label>{uiText("随机种子")} <InputNumber aria-label={uiText("随机种子")} data-diagnostic-control="seed" value={config.seed} disabled={disabled || !capability?.supports_seed}
-      onChange={value => onChange({ ...card, config: { ...config, seed: value } })} /></label>
-      {card.config?.seed !== undefined && card.config?.seed !== null && !capability?.supports_seed && <span role="alert">{uiText("当前模型不支持已有随机种子，配置已保留")}</span>}
+    <details ref={advancedTrigger} className="generation-video-advanced" onToggle={event => setAdvancedOpen(event.currentTarget.open)}>
+      <summary aria-controls={advancedId}>{uiText("高级设置")}</summary>
     </details>
+    {footerHost && createPortal(advancedSettings, footerHost)}
   </>
 }
