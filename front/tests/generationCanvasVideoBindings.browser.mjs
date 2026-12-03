@@ -74,6 +74,42 @@ try {
   page.setDefaultTimeout(12000)
   page.on('pageerror', error => console.log('PAGE ERROR', error.message))
   await page.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
+  const omni = await createStoryboardCanvas(base, 'S02 悟空挥棒')
+  const upload = new FormData()
+  upload.append('file', new Blob([Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64')], { type: 'image/png' }), 'character.png')
+  upload.append('project_id', 'canvas-project')
+  upload.append('usage_kind', 'canvas_upload')
+  upload.append('source_ref', omni.id)
+  const file = (await (await fetch(api + '/api/v1/studio/files/upload', { method: 'POST', body: upload })).json()).data
+  const source = { canvas_id: omni.id, card_id: 'picture', port_id: 'image', position: 0 }
+  const omniDoc = withFixedSource(omni, { ...omni.document, cards: [
+    { id: 's02', type: 'model.video', model_id: 'video-omni', prompt: { segments: [{ id: 'p', kind: 'text', text: '人物：孙悟空（金眼圈）挥棒' }] } },
+    { id: 'picture', type: 'content.image', file_id: file.id },
+    { id: 'character', type: 'reference.character', name: 'character.png', image_binding: { source, file_id: file.id } },
+  ], edges: [
+    { id: 'image-use', source_card: 'picture', source_port: 'image', target_card: 'character', target_port: 'image_source' },
+    { id: 'role', source_card: 'character', source_port: 'image', target_card: 's02', target_port: 'subject_image' },
+  ], input_order: { character: { image_source: ['image-use'] }, s02: { subject_image: ['role'] } } })
+  const omniSeed = await fetch(storyboardCanvasApi(base, omni.id), { method: 'PUT', headers: jsonHeaders,
+    body: JSON.stringify({ request_id: 'omni-seed', expected_revision: 0, document: omniDoc }) })
+  assert.ok(omniSeed.ok, await omniSeed.text())
+  await page.goto('http://127.0.0.1:4279' + storyboardCanvasPath(omni))
+  await page.locator('[data-card-id="s02"]').press('Enter')
+  const warning = page.getByRole('button', { name: '主体参考警告', exact: true })
+  await warning.hover()
+  await page.getByRole('button', { name: '启用图片类型' }).click()
+  await page.getByRole('button', { name: /采用 *孙悟空/ }).waitFor()
+  await page.getByRole('button', { name: '预检运行', exact: true }).click()
+  const omniPreview = page.getByRole('region', { name: '运行预检', exact: true })
+  assert.equal(await omniPreview.getByRole('button', { name: '继续提交' }).isEnabled(), true)
+  await omniPreview.getByRole('button', { name: '返回画布' }).click()
+  await omniPreview.waitFor({ state: 'hidden' })
+  await warning.hover()
+  await page.getByRole('button', { name: /采用 *孙悟空/ }).click()
+  await warning.waitFor({ state: 'hidden' })
+  const selected = await precheckVideo(omni, 's02')
+  assert.deepEqual(selected.input.video_media.subjects.map(group => [group.name, group.media[0].file_id]), [['孙悟空', file.id]])
+  assert.equal((await providerSubmissions()).length, 0)
   const waiting = await createStoryboardCanvas(base, '尾帧占位')
   const waitingDoc = { ...waiting.document, cards: [
     { id: 'tail', type: 'processor.last_frame' },

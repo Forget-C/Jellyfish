@@ -71,7 +71,7 @@ async def restore_media_config(
             if tracking:
                 raise MediaTrackingInterrupted(reason) from error
             raise ProviderDataError(reason) from error
-    return ProviderConfig(provider=provider, api_key=config.api_key, base_url=config.base_url)
+    return ProviderConfig(provider=provider, api_key=config.api_key, base_url=config.base_url, api_secret=config.api_secret)
 
 
 async def load_media_inputs(db: AsyncSession, task: Task) -> tuple[ResolvedGenerationSnapshot, dict[str, FileItem]]:
@@ -147,7 +147,7 @@ async def build_media_input(task: Task, snapshot: ResolvedGenerationSnapshot, fi
     if config:
         profile = ModelCapabilityProfile.model_validate(config.capability_profile or {})
         effective = require_media_operation(config.provider_key, model_name, profile, "video_generation")
-        validate_video_declaration(config.provider_key, video, effective.video_modes)
+        validate_video_declaration(config.provider_key, video, effective.video_modes, canvas_submission=task.target_type == "canvas_node")
     return video
 
 

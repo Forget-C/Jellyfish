@@ -140,6 +140,7 @@ def validate_video_declaration(
     provider: ProviderKey,
     input_: VideoGenerationInput,
     modes: dict[VideoOperationMode, VideoModeDeclaration],
+    *, canvas_submission: bool = False,
 ) -> None:
     """校验配置声明中的模式、参考组合与分辨率时长约束。"""
     if input_.resolution is not None and provider != "vidu":
@@ -173,7 +174,10 @@ def validate_video_declaration(
             reference_kinds.extend(reference.media_kind for reference in subject.media)
     if rule.reference_kinds is not None and set(reference_kinds).difference(rule.reference_kinds):
         raise ValueError("reference media type is unsupported in this video mode")
-    if rule.max_references is not None and len(reference_kinds) > rule.max_references:
+    from app.core.integrations.kling.omni import uses_omni
+    advisory = (canvas_submission and uses_omni(provider, input_.model, subjects)
+                and mode == 'subject_reference' and set(reference_kinds) == {'image'})
+    if not advisory and rule.max_references is not None and len(reference_kinds) > rule.max_references:
         raise ValueError("reference count exceeds the declared video limit")
     if rule.duration_by_resolution:
         defaults = resolve_video_capability(provider=provider, model=input_.model).default_output_by_mode.get(mode)

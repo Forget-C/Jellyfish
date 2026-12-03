@@ -31,6 +31,8 @@ export type CanvasModelCapability = {
     video_default_outputs?: Record<string, CanvasVideoModeDefaultOutput>;
     supports_seed?: boolean;
     supports_subject_reference_with_frame_reference?: boolean;
+    advisory_subject_image_limit?: (number | null);
+    can_enable_subject_images?: boolean;
     requires_first_frame_for_last_frame?: boolean;
     max_subjects?: (number | null);
     max_images_per_subject?: (number | null);

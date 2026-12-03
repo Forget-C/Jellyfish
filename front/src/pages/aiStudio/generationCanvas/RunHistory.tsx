@@ -58,6 +58,8 @@ export function RunHistory({ runs, targetRun, targetNode, disabled, onSave, onCa
             <p>{uiText("模型：")}{node.basis?.model?.name || node.basis?.model?.id || uiText("未记录")}</p>
             <pre>{JSON.stringify(node.basis?.model?.params || {}, null, 2)}</pre>
             {node.basis?.input?.video_media && <section aria-label={uiText("历史视频用途")}><pre>{JSON.stringify(node.basis.input.video_media, null, 2)}</pre></section>}
+            {node.basis?.subject_warnings?.map((message: string, index: number) => <p key={index}>{message}</p>)}
+            {node.provider_receipt && <section aria-label={uiText("供应商受理回执")}><strong>{uiText("供应商受理回执")}</strong><pre>{JSON.stringify(node.provider_receipt, null, 2)}</pre></section>}
             {!!node.basis?.input?.mapping?.length && <pre>{JSON.stringify(node.basis.input.mapping, null, 2)}</pre>}
           </details>
           {node.text && <section aria-label={uiText("历史累计正文")}><CanvasTextPreview text={node.text} label={uiText("历史正文")} /><Button onClick={() => void copy(node.text)}>{uiText("复制正文")}</Button></section>}

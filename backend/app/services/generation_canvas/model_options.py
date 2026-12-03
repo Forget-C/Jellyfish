@@ -18,6 +18,22 @@ from app.services.llm.provider_registry import list_registered_providers
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
 
 
+async def enable_subject_images(db: AsyncSession, model_id: str):
+    model = await db.get(Model, model_id, with_for_update=True)
+    if model is None:
+        raise HTTPException(404, 'Model not found')
+    capability = await model_capability(db, model_id)
+    if capability.can_enable_subject_images:
+        profile = dict(model.capability_profile)
+        modes = dict(profile['video_modes'])
+        modes['subject_reference'] = {**modes['subject_reference'], 'reference_kinds': ['image']}
+        model.capability_profile = {**profile, 'video_modes': modes}
+        await db.flush()
+    elif 'subject_image' not in capability.input_ports:
+        raise HTTPException(409, '模型能力已变更，请重新检查主体参考设置')
+    return await get_canvas_model_option(db, model_id)
+
+
 def _supports_canvas_operation(model: Model, provider: Provider, purpose: CanvasModelPurpose | None) -> bool:
     if model.category == ModelCategoryKey.text:
         features = model_operation_capabilities(model, provider, 'chat').features

@@ -22,6 +22,7 @@ _KLING_TURBO = VideoModelCapability(
     max_seconds=15,
 )
 _KLING_OMNI = VideoModelCapability(
+    supports_subject_image_reference=True,
     supports_seed=False,
     supports_watermark=True,
     allowed_ratios=_KLING_VIDEO_RATIOS,

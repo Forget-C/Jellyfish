@@ -31,11 +31,13 @@ from app.core.contracts.model_execution import ModelExecutionBasis
 from app.core.integrations.langchain_chat import build_langchain_chat
 from app.core.integrations.model_capabilities import describe_operation
 from app.core.contracts.model_provider import UnsupportedModelInput
+from app.core.integrations.kling.omni import uses_omni
 from app.core.integrations.media_provider import bind_media_provider, ProviderDataError
 from app.core.contracts.directing.scene_storyboard import SceneStoryboard, StoryboardApplication, StoryboardOrganization, StoryboardReviewReport
 from app.core.contracts.storage import StorageFailure
 from app.core.contracts.task import TASK_TRACKING_INTERRUPTED, TaskExecutionMode, TaskStatus
 from app.models.llm import Model, ModelCategoryKey, Provider
+from app.models.generation_canvas import CanvasRunNode
 from app.models.task import Task
 from app.services.file_cleanup import FileCleaner, ORPHAN_AUDIT_LOGGER
 from app.services.directing.errors import DirectingOutputError
@@ -111,6 +113,11 @@ class WorkerLimits:
     request_seconds: int = 120
     execution_seconds: int = 1800
     tracking_seconds: int = 86400
+
+
+def _kling_omni(task: Task) -> bool:
+    snapshot = task.input_snapshot or {}
+    return uses_omni(snapshot.get("provider_key"), snapshot.get("model_name"), (snapshot.get("media_layout") or {}).get("subjects"))
 
 
 class TaskWorker:
@@ -319,7 +326,7 @@ class TaskWorker:
                 if task.target_type == "directing_unit":
                     async with self.sessions() as db:
                         await DirectingStore(db, task.project_id).validate_task_continuity(task)
-                if task.target_type == 'canvas_node':
+                if task.target_type == 'canvas_node' and not _kling_omni(task):
                     async with self.sessions.begin() as db:
                         if not await begin_approved_provider_submission(db, task_id, worker_id=self.worker_id):
                             return
@@ -330,6 +337,14 @@ class TaskWorker:
                 result = await bind_media_provider(cfg, client=self.client).invoke(inp)
                 if isinstance(result, RemoteTaskReference):
                     async with self.sessions() as db:
+                        if result.omni and task.target_type == "canvas_node":
+                            node = await db.get(CanvasRunNode, task.target_id, with_for_update=True)
+                            if node:
+                                references = [ref for group in snapshot.media.subjects for ref in sorted(group.media, key=lambda ref: ref.ordinal)]
+                                receipt = {"model_name": "kling-v3-omni", "task_id": result.task_id, "request_id": result.request_id,
+                                           "images": [{"ordinal": index, "file_id": ref.file_id, "sha256": digest}
+                                                      for index, (ref, digest) in enumerate(zip(references, result.image_sha256, strict=True), 1)]}
+                                node.execution_snapshot = {**(node.execution_snapshot or {}), "provider_receipt": receipt}
                         await TaskService(db).record_submission(task_id, provider_task_id=result.task_id, tracking_seconds=self.limits.tracking_seconds)
                         await db.commit()
                 else:
@@ -374,7 +389,7 @@ class TaskWorker:
             if await preserve_approved_provider_submission(db, task_id):
                 return True
             task = await db.get(Task, task_id, with_for_update=True, populate_existing=True)
-            if task is None or task.execution_mode != "remote" or task.target_type == "canvas_node":
+            if task is None or task.execution_mode != "remote" or (task.target_type == "canvas_node" and not _kling_omni(task)):
                 return False
             return bool(task.provider_task_id) or await TaskService(db).mark_provider_submission_unknown(task_id)
 
@@ -389,7 +404,7 @@ class TaskWorker:
                     return
                 cfg = await restore_media_config(self.sessions, task, tracking=True)
                 provider = bind_media_provider(cfg, client=self.client)
-                reference = RemoteTaskReference(task.kind, task.provider_task_id)
+                reference = RemoteTaskReference(task.kind, task.provider_task_id, _kling_omni(task))
                 try:
                     if task.cancel_requested_at and task.remote_status not in REMOTE_CANCEL_SENT:
                         async with self.sessions.begin() as db:

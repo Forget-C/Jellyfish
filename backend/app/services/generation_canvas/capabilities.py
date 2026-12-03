@@ -6,6 +6,7 @@ from app.core.contracts.model_capabilities import EffectiveModelCapabilities, Vi
 from app.core.contracts.media import VideoMediaInput
 from app.core.contracts.video_generation import AudioCapability
 from app.services.llm.model_capabilities import model_operation_capabilities
+from app.core.integrations.kling.omni import OMNI_IMAGE_LIMIT
 from app.core.integrations.image_capabilities import resolve_image_capability, resolve_image_mode, DEFAULT_VIDEO_REFERENCE_RATIO_SIZE_MAP
 from app.core.integrations.video_capabilities import resolve_video_capability, video_audio_issue, video_output_issue, video_reference_mode
 from app.models.llm import Model, Provider
@@ -88,6 +89,10 @@ async def model_capability(db: AsyncSession, model_id: str) -> CanvasModelCapabi
             if viable_modes & modes:
                 result.input_ports.append(port)
         subject_mode = result.video_modes.get('subject_reference')
+        if key == 'kling' and model.name.strip().lower() == 'kling-3.0':
+            declared = ((model.capability_profile or {}).get('video_modes') or {}).get('subject_reference') or {}
+            result.can_enable_subject_images = declared.get('supported') is True and declared.get('reference_kinds') == []
+            result.advisory_subject_image_limit = min(OMNI_IMAGE_LIMIT, subject_mode.max_references) if subject_mode and subject_mode.max_references is not None else OMNI_IMAGE_LIMIT
         if subject_mode and subject_mode.supported:
             for kind in ('image', 'video'):
                 if kind in (subject_mode.reference_kinds or []):
@@ -159,6 +164,10 @@ def video_mode_reference_issues(
         return []
     if not rule.supported:
         return [('VIDEO_MODE_UNSUPPORTED', '当前模型不支持已采用素材对应的视频模式')]
+    if mode == 'subject_reference' and capability.advisory_subject_image_limit is not None and set(kinds) == {'image'}:
+        limit = capability.advisory_subject_image_limit
+        if len(kinds) > limit:
+            return [('SUBJECT_IMAGE_COUNT_WARNING', f'已选 {len(kinds)} 张可用主体图，限制为 {limit} 张。继续将提交全部图片，也可返回画布解除关联。')]
     if rule.max_references is not None and len(kinds) > rule.max_references:
         return [('VIDEO_REFERENCE_LIMIT_EXCEEDED', '实际提交参考素材数量超出当前模式范围')]
     if rule.reference_kinds is not None and any(kind not in rule.reference_kinds for kind in kinds):

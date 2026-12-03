@@ -192,7 +192,7 @@ def build_basis(document: CanvasDocument, card_id: str, outputs: dict[str, list[
                 operation = ImageGenerationOperationInput(**card.config.model_dump())
                 media = ImageMediaInput(references=[MediaReference(file_id=item.file_id, media_kind='image', ordinal=index)
                                                     for index, item in enumerate(compiled.media)])
-            validate_media_parameters(FrozenGenerationConfig.model_validate(config), operation, media, compiled.text)
+            validate_media_parameters(FrozenGenerationConfig.model_validate(config), operation, media, compiled.text, canvas_submission=True)
         except ValueError as exc:
             issues.append(CanvasDiagnostic(code='INVALID_PARAMETER', message=str(exc),
                                            target={'card_id': card_id, 'path': ['config']}, blocks=['run']))
@@ -201,6 +201,9 @@ def build_basis(document: CanvasDocument, card_id: str, outputs: dict[str, list[
     model = model_context.model
     public = {'card': card.model_dump(exclude={'show_result_cards', 'detached_results'}), 'input': compiled.model_dump(exclude={'revision', 'diagnostics', 'can_run'}),
               'model': {'id': model['id'], 'name': model['name'], 'params': without_model_credentials(model['params'] or {}) if card.type == 'model.text' else parameters} if model else {}}
+    subject_warnings = [d.message for d in compiled.diagnostics if d.code.startswith("SUBJECT_IMAGE_")]
+    if subject_warnings:
+        public["subject_warnings"] = subject_warnings
     # 展示代号、片段 ID、传输 payload 不改变实际请求或既有成果的依据哈希。
     actual = {'card_id': card.id, 'type': card.type, 'model_id': card.model_id,
               'config': parameters, 'text': compiled.text,

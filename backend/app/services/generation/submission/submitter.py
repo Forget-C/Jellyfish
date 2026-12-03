@@ -81,6 +81,7 @@ class GenerationSubmitter:
             try:
                 validate_media_parameters(
                     frozen, snapshot.operation_input, snapshot.media, snapshot.execution_prompt,
+                    canvas_submission=snapshot.canonical_target.kind == GenerationTargetKind.canvas_node,
                     image_purpose="asset_image" if snapshot.canonical_target.kind == GenerationTargetKind.asset_image_slot else "video_reference",
                 )
             except ValueError as exc:

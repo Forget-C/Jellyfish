@@ -46,8 +46,11 @@ def compile_card(document: CanvasDocument, card_id: str, *,
     elif include_acceptance:
         from app.services.generation_canvas.acceptance import acceptance_inputs
         card, candidates = acceptance_inputs(context, card, candidates, model_outputs)
+    from app.services.generation_canvas.subject_images import resolve_subject_images
+    card, warnings = resolve_subject_images(context, card, capability, candidates)
     prepared = prepare_inputs(context, card, candidates, model_outputs)
     result = compile_inputs(document.id, prepared, capability, label_sources=include_dependencies)
+    result.diagnostics.extend(warnings)
     for binding in card.input_bindings:
         source = context.cards.get(binding.source.card_id)
         if isinstance(source, NamedImageReferenceCard) and (problem := reference_name_issue(document, source)):
@@ -296,7 +299,7 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
             adopted = next((binding for binding in reversed(card.input_bindings) if binding.input_port in mode_port), None)
             for code, message in video_reference_issues(capability, media):
                 path = ['input_bindings', adopted.id] if adopted else ['model_id']
-                issue(code, message, adopted.id if adopted else None, path)
+                issue(code, message, adopted.id if adopted else None, path, warning=code == "SUBJECT_IMAGE_COUNT_WARNING")
     if capability:
         if card.type == 'model.image':
             for code, message in image_reference_issues(capability, result.media):

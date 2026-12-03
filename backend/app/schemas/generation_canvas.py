@@ -318,6 +318,8 @@ class CanvasModelCapability(BaseModel):
     video_default_outputs: dict[VideoOperationMode, CanvasVideoModeDefaultOutput] = Field(default_factory=dict)
     supports_seed: bool = False
     supports_subject_reference_with_frame_reference: bool = False
+    advisory_subject_image_limit: int | None = None
+    can_enable_subject_images: bool = False
     requires_first_frame_for_last_frame: bool = False
     max_subjects: int | None = None
     max_images_per_subject: int | None = None
@@ -1249,6 +1251,7 @@ class CanvasNodeRead(BaseModel):
     outputs: list[CanvasResolvedOutput]
     result_set_id: str | None
     current_output_updated: bool
+    provider_receipt: dict[str, Any] | None = None
     automatic_check_card_ids: list[str] = Field(default_factory=list)
     error_code: str | None
     error_message: str | None

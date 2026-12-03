@@ -15,7 +15,7 @@ from app.services.generation_canvas.lifecycle import canvas_lifecycle, free_canv
 from app.services.generation_canvas.edits import canvas_edits, free_canvas_edits
 from app.services.generation_canvas.generation_inputs import canvas_generation_inputs
 from app.schemas.generation_canvas import CanvasModelOptionDetail, CanvasModelOptionPage, CanvasModelPurpose
-from app.services.generation_canvas.model_options import get_canvas_model_option, list_canvas_model_options
+from app.services.generation_canvas.model_options import enable_subject_images, get_canvas_model_option, list_canvas_model_options
 from app.services.generation_canvas.assistant import CanvasAssistant
 
 router = APIRouter()
@@ -69,6 +69,13 @@ async def model_options(category: ModelCategoryKey,
 async def model_option(model_id: str, db: AsyncSession = Depends(get_db, scope='function')):
     """读取选定模型的当前有效能力，支持尚未保存的自由画布草稿。"""
     return success_response(await get_canvas_model_option(db, model_id))
+
+
+@router.post('/models/{model_id}/subject-images', response_model=ApiResponse[CanvasModelOptionDetail],
+             operation_id='canvas_enable_subject_images')
+async def enable_model_subject_images(model_id: str, db: AsyncSession = Depends(get_db, scope='function')):
+    """显式启用所选模型的主体图片类型，保留其他声明。"""
+    return success_response(await enable_subject_images(db, model_id))
 
 
 @router.get('/{canvas_id}', response_model=ApiResponse[CanvasRead], operation_id='canvas_get')

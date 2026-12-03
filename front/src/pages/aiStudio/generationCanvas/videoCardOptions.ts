@@ -148,7 +148,7 @@ export function videoReferenceIssue(capability: CanvasModelCapability, uses: Vid
       || exceeds(videos, capability.max_videos_per_subject) || exceeds(total, capability.max_media_per_subject))) {
     return '主体参考数量超出模型限制'
   }
-  if (exceeds(frames.length + counts.reduce((count, group) => count + group.total, 0), rule?.max_references)) {
+  if (!(subjects.length && capability.advisory_subject_image_limit != null) && exceeds(frames.length + counts.reduce((count, group) => count + group.total, 0), rule?.max_references)) {
     return '实际提交参考素材数量超出当前模式范围'
   }
 }

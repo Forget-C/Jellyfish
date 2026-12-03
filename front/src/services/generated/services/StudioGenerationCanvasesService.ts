@@ -229,6 +229,28 @@ export class StudioGenerationCanvasesService {
         });
     }
     /**
+     * Enable Model Subject Images
+     * 显式启用所选模型的主体图片类型，保留其他声明。
+     * @returns ApiResponse_CanvasModelOptionDetail_ Successful Response
+     * @throws ApiError
+     */
+    public static canvasEnableSubjectImages({
+        modelId,
+    }: {
+        modelId: string,
+    }): CancelablePromise<ApiResponse_CanvasModelOptionDetail_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/generation-canvases/models/{model_id}/subject-images',
+            path: {
+                'model_id': modelId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
      * Get Canvas
      * 读取当前文档。
      * @returns ApiResponse_CanvasRead_ Successful Response

@@ -17,6 +17,7 @@ def validate_media_parameters(
     media: ImageMediaInput | VideoMediaInput | None,
     prompt: str | None,
     *,
+    canvas_submission: bool = False,
     image_purpose: ImagePurpose = "video_reference",
 ) -> None:
     """在加载媒体字节前，使用任务配置及实际参考组合校验生成参数。"""
@@ -46,4 +47,4 @@ def validate_media_parameters(
             validate_kling_video_options(video)
         else:
             validate_video_options(provider=provider, model=name, input_=video)
-        validate_video_declaration(provider, video, effective.video_modes)
+        validate_video_declaration(provider, video, effective.video_modes, canvas_submission=canvas_submission)

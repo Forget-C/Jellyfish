@@ -59,7 +59,8 @@ export function RunPreview({ preview, canvas, catalog, submitting, disabled, onS
         {plan.reason && ` · ${plan.reason}`}
       </p>)}
     </section>}
-    <Space><Button variant="primary" loading={submitting} disabled={disabled || !preview.can_run || !preview.preview_token} onClick={onSubmit}>{uiText("确认执行")}</Button>
+    <Space><Button variant="primary" loading={submitting} disabled={disabled || !preview.can_run || !preview.preview_token} onClick={onSubmit}>{uiText(preview.diagnostics?.some(item => item.code.startsWith('SUBJECT_IMAGE_')) ? "继续提交" : "确认执行")}</Button>
+      {preview.diagnostics?.some(item => item.code.startsWith('SUBJECT_IMAGE_')) && <Button onClick={() => onLocate({ card_id: preview.card_id, path: ['input_bindings'] })}>{uiText("返回画布")}</Button>}
       {!preview.can_run && <span>{uiText("请修正阻塞问题并重新预检")}</span>}</Space>
   </section>
 }

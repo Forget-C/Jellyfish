@@ -6,6 +6,7 @@ from typing import Any
 
 from app.core.integrations.video_adapter_usage import KLING_FRAME_ROLES, ordered_video_frames
 from app.core.contracts.video_generation import VideoGenerationInput
+from app.core.integrations.kling.omni import OMNI_PATH
 from app.core.integrations.kling.video_capabilities import validate_kling_video_options
 
 
@@ -18,6 +19,24 @@ def build_create_video_request(input_: VideoGenerationInput, *, connection_test:
     else:
         validate_kling_video_options(input_)
         model = model.lower()
+    if input_.subject_references:
+        if model != "kling-3.0":
+            raise ValueError("主体图片参考需要可灵 3.0 Omni")
+        images = []
+        mapping = []
+        for subject in input_.subject_references:
+            markers = []
+            for image in subject.images:
+                encoded = image.partition(",")[2] if image.startswith("data:") else image
+                images.append({"image_url": encoded})
+                markers.append(f"<<<image_{len(images)}>>>")
+            mapping.append(f"{subject.name}：{'、'.join(markers)}")
+        body = {"model_name": "kling-v3-omni", "image_list": images,
+                "prompt": "角色外观参考：" + "；".join(mapping) + "\n" + (input_.prompt or ""),
+                "aspect_ratio": input_.ratio}
+        if input_.seconds is not None:
+            body["duration"] = str(input_.seconds)
+        return OMNI_PATH, body
     references = _frame_contents(input_)
     if references:
         path = "/image-to-video/kling-3.0"

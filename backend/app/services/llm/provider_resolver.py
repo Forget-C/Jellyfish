@@ -20,6 +20,7 @@ class ResolvedProviderConfig:
     api_key: str = field(repr=False)
     base_url: str | None
     auth_headers: dict[str, str] = field(default_factory=dict, repr=False)
+    api_secret: str | None = field(default=None, repr=False)
 
 
 def _status_value(value: ProviderStatus | str | None) -> str:
@@ -84,6 +85,7 @@ def resolve_provider_config_from_provider(
     return ResolvedProviderConfig(
         provider_key=provider_key,
         api_key=api_key,
+        api_secret=provider.api_secret if provider_key == "kling" else None,
         base_url=base_url,
     )
 

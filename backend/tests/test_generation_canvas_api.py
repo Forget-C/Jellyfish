@@ -752,7 +752,7 @@ async def test_video_candidate_ports_respect_effective_modes(canvas_client):
 @pytest.mark.asyncio
 @pytest.mark.parametrize(('provider_name', 'model_name', 'ports'), [
     ('openai', 'sora-2', ['text', 'first_frame']),
-    ('kling', ' Kling-3.0 ', ['text', 'first_frame', 'last_frame']),
+    ('kling', ' Kling-3.0 ', ['text', 'first_frame', 'last_frame', 'subject_image']),
     ('kling', 'kling-3.0-turbo', ['text']),
     ('kling', 'unknown', ['text']),
     ('vidu', 'viduq2-pro', ['text', 'first_frame', 'last_frame', 'key_frame', 'subject_image', 'subject_video']),

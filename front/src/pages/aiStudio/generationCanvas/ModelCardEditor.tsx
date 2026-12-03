@@ -3,8 +3,9 @@ import { CanvasAssociations, type AssociationEntry, type AssociationDetailContex
 import { associationSources, includeConnectedSources, pendingOutputLabel, associationIssues } from './associationSources'
 import { InputBindingReferences } from './InputBindingReferences'
 import { DesignVideoMediaUses } from './DesignVideoMediaUses'
-import { Alert, Space, Switch } from 'antd'
-import { ArrowUpOutlined } from '@ant-design/icons'
+import { Alert, Popover, Space, Switch } from 'antd'
+import { ArrowUpOutlined, ExclamationCircleTwoTone } from '@ant-design/icons'
+import { StudioGenerationCanvasesService as Canvases } from '../../../services/generated'
 import type { AudioCapability, CanvasResolvedOutput, ImageModelCard, ModelCategoryKey, TextModelCard, VideoModelCard } from '../../../services/generated'
 import type { CardRendererProps } from './rendererRegistry'
 import { useGraphRules } from './CanvasCatalogContext'
@@ -230,9 +231,30 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
   }
   const submitDisabled = !!(disabled || busy || checking || runDisabled || promptDraft || videoOutput?.secondsIssue || !hasInput)
   const submit = () => { if (!submitDisabled && commitSeconds()) onPrecheck?.() }
+  const [subjectActionError, setSubjectActionError] = useState('')
+  const subjectWarnings = videoCard ? resolved.compiled?.diagnostics?.filter(item => item.code.startsWith('SUBJECT_IMAGE_')) || [] : []
+  const enableImages = async () => {
+    if (!card.model_id) return
+    try {
+      await Canvases.canvasEnableSubjectImages({ modelId: card.model_id })
+      onModelSelect?.(card.model_id)
+      setSubjectActionError('')
+    } catch { setSubjectActionError(uiText("启用失败，请刷新模型能力后重试")) }
+  }
+  const subjectWarning = videoCard && !!subjectWarnings.length && <Popover trigger={['hover', 'focus', 'click']} content={<section>
+    {subjectWarnings.map((warning, index) => {
+      const source = resolved.candidates.find(item => item.source.card_id === warning.target.source_card_id && item.modality === 'image')
+      const name = String(warning.target.subject_name || '')
+      const adoptedSource = source && adopted.some(binding => binding.input_port === 'subject_image' && sourceKey(binding.source) === sourceKey(source.source))
+      return <div key={index}>{warning.message} {source?.available && name && !adoptedSource && capability?.input_ports.includes('subject_image') && <WorkbenchButton size="small" disabled={disabled || resolved.loading}
+        onClick={() => onChange({ ...videoCard, input_bindings: [...adopted, { id: crypto.randomUUID(), prompt_owned: false, input_port: 'subject_image', subject_name: name, source: source.source }] })}>{uiText("采用")} {name}</WorkbenchButton>}</div>
+    })}
+    {capability?.can_enable_subject_images && <WorkbenchButton disabled={disabled} size="small" title={uiText("更新当前模型的主体参考能力")} onClick={() => void enableImages()}>{uiText("启用图片类型")}</WorkbenchButton>}
+    {subjectActionError && <p role="alert">{subjectActionError}</p>}
+  </section>}><WorkbenchButton size="small" aria-label={uiText("主体参考警告")}><ExclamationCircleTwoTone twoToneColor="#d89614" /></WorkbenchButton></Popover>
   const modelParameters = <><CanvasModelSelect className="generation-material-model" modelName={modelName} category={category}
     size="small" variant="borderless" aria-label={uiText("选择模型")} data-diagnostic-control="model_id" placeholder={uiText("选择模型")}
-    disabled={disabled} value={card.model_id || undefined} onChange={id => { if (id) onModelSelect?.(id) }} />{parameters}</>
+    disabled={disabled} value={card.model_id || undefined} onChange={id => { if (id) onModelSelect?.(id) }} />{subjectWarning}{parameters}</>
   const resultDisplay = <label className="generation-result-display"><Switch size="small" aria-label={uiText("显示结果卡")} checked={!!card.show_result_cards} disabled={disabled}
     onChange={checked => onChange({ ...card, show_result_cards: checked })} />{uiText("结果卡")}</label>
   const compiledCriteria = resolved.compiled?.used?.filter(item => item.payload && 'design_type' in item.payload && item.payload.design_type === 'direction.criterion') || []

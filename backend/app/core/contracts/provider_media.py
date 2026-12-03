@@ -63,6 +63,9 @@ class RemoteTaskReference:
 
     kind: str
     task_id: str
+    omni: bool = False
+    image_sha256: tuple[str, ...] = ()
+    request_id: str | None = None
 
 
 @dataclass(frozen=True)

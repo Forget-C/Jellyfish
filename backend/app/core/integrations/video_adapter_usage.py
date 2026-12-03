@@ -12,7 +12,7 @@ def resolve_video_adapter_usage(*, provider: ProviderKey, model: str | None) -> 
         return VideoAdapterUsage(("key_frame", "first_frame", "last_frame"), (), True)
     if provider == "kling":
         name = (model or "").strip().lower()
-        return VideoAdapterUsage(KLING_FRAME_ROLES if name == "kling-3.0" else (), (),
+        return VideoAdapterUsage(KLING_FRAME_ROLES if name == "kling-3.0" else (), ("image",) if name == "kling-3.0" else (),
                                  name in {"kling-3.0", "kling-3.0-turbo"})
     return VideoAdapterUsage(("first_frame", "last_frame", "key_frame"),
                              ("image", "video") if provider == "vidu" else (),

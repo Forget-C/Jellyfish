@@ -759,3 +759,92 @@ def test_automatic_subject_limit_keeps_body_fallback_diagnostic_order():
          'target': {'card_id': 'v', 'segment_id': segment, 'path': ['prompt', 'segments', segment]}, 'blocks': ['run']}
         for segment in ['主体参考', '主体参考second', 'abody']]
     assert not compiled.can_run
+
+
+@pytest.fixture
+def subject_image_bytes():
+    return base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=')
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('image_count', [1, 8])
+async def test_kling_omni_worker_sends_bound_character_image(runtime, image_storage, subject_image_bytes, image_count):
+    from hashlib import sha256
+    from app.api.v1.routes.studio.files import router
+    from app.task_worker import TaskWorker
+    runtime.app.include_router(router, prefix='/files')
+    uploaded = await runtime.client.post('/files/upload', files={'file': ('wukong.png', subject_image_bytes, 'image/png')},
+        data={'project_id': runtime.project_id, 'usage_kind': 'canvas_upload', 'source_ref': runtime.canvas_id})
+    assert uploaded.status_code == 201, uploaded.text
+    file_id = uploaded.json()['data']['id']
+    async with runtime.sessions.begin() as db:
+        model = await db.get(Model, runtime.model_id)
+        model.category, model.name, model.params = 'video', 'kling-3.0', {}
+        (await db.get(Provider, runtime.provider_id)).provider_key = 'kling'
+    doc = runtime.document
+    source = {'canvas_id': runtime.canvas_id, 'card_id': 'wukong', 'port_id': 'image', 'position': 0}
+    doc.update(cards=[{'id': 'wukong', 'type': 'reference.character', 'name': '孙悟空', 'object_id': 'wukong',
+        'image_binding': {'file_id': file_id}}, {'id': 's02', 'type': 'model.video', 'model_id': runtime.model_id,
+        'config': {'ratio': '16:9', 'seconds': 5}, 'prompt': {'segments': [{'id': 'p', 'kind': 'text', 'text': '孙悟空挥棒。'}]},
+        'input_bindings': [{'id': 'character', 'input_port': 'subject_image', 'source': source, 'subject_name': '孙悟空'}]}],
+        edges=[{'id': 'use', 'source_card': 'wukong', 'source_port': 'image', 'target_card': 's02', 'target_port': 'subject_image'}],
+        input_order={'s02': {'subject_image': ['use']}})
+    for index in range(1, image_count):
+        card_id = f'other-{index}'
+        doc['cards'].append({**doc['cards'][0], 'id': card_id, 'name': card_id, 'object_id': card_id,
+                             'image_binding': {'file_id': file_id}})
+        doc['cards'][1]['input_bindings'].append({'id': card_id, 'input_port': 'subject_image',
+            'source': {**source, 'card_id': card_id}, 'subject_name': card_id})
+        doc['edges'].append({**doc['edges'][0], 'id': card_id, 'source_card': card_id})
+        doc['input_order']['s02']['subject_image'].append(card_id)
+    response = await runtime.client.put(runtime.url, json={'expected_revision': 1, 'request_id': 's02', 'document': reference_image_sources(doc)})
+    assert response.status_code == 200, response.text
+    async with runtime.sessions.begin() as db:
+        model = await db.get(Model, runtime.model_id)
+        model.capability_profile = {'video_modes': {'subject_reference': {'supported': True, 'reference_kinds': []}}}
+    missing = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 's02'})).json()['data']
+    assert missing['can_run'] and not missing['input']['video_media']['subjects']
+    assert len([d for d in missing['diagnostics'] if d['code'] == 'SUBJECT_IMAGE_SKIPPED']) == image_count
+    enabled = await runtime.client.post('/canvases/models/' + runtime.model_id + '/subject-images')
+    assert enabled.status_code == 200, enabled.text
+    preview = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 's02'})).json()['data']
+    assert preview['can_run'], preview['diagnostics']
+    if image_count > 7:
+        warning, = [d for d in preview['diagnostics'] if d['code'] == 'SUBJECT_IMAGE_COUNT_WARNING']
+        assert '8' in warning['message'] and '7' in warning['message'] and not warning['blocks']
+    accepted = await runtime.client.post(runtime.url + '/runs', json={'preview_token': preview['preview_token'], 'request_id': 's02-run'})
+    assert accepted.status_code == 200, accepted.text
+    calls = []
+    def capture(request):
+        calls.append(request)
+        return httpx.Response(200, json={'code': 0, 'data': {'task_id': 'mock-omni-id'}})
+    async with httpx.AsyncClient(transport=httpx.MockTransport(capture)) as client:
+        worker = TaskWorker(runtime.sessions, client=client)
+        try:
+            await worker.tick()
+            await asyncio.gather(*worker.jobs.values())
+        finally:
+            worker.text_pool.shutdown(wait=False)
+    request, = calls
+    assert request.method == 'POST' and request.url.path.endswith('/v1/videos/omni-video')
+    body = json.loads(request.content)
+    assert body['model_name'] == 'kling-v3-omni' and '<<<image_1>>>' in body['prompt'] and '孙悟空挥棒。' in body['prompt']
+    assert len(body['image_list']) == image_count
+    item = body['image_list'][0]
+    assert sha256(base64.b64decode(item['image_url'], validate=True)).digest() == sha256(subject_image_bytes).digest()
+    history = (await runtime.client.get(runtime.url + '/runtime')).json()['data']
+    node = history['runs'][-1]['nodes'][0]
+    assert node['provider_receipt']['images'][0] == {'ordinal': 1, 'file_id': file_id, 'sha256': sha256(subject_image_bytes).hexdigest()}
+    queries = []
+    def reject(request):
+        queries.append(request)
+        return httpx.Response(200, json={'code': 0, 'data': {'task_status': 'failed', 'task_status_msg': '参考素材数量超出限制'}})
+    async with httpx.AsyncClient(transport=httpx.MockTransport(reject)) as client:
+        worker = TaskWorker(runtime.sessions, client=client)
+        try:
+            await worker._poll(node['task_id'])
+        finally:
+            worker.text_pool.shutdown(wait=False)
+    assert [(q.method, q.url.path.split('/v1/')[-1]) for q in queries] == [('GET', 'videos/omni-video/mock-omni-id')]
+    node = (await runtime.client.get(runtime.url + '/runtime')).json()['data']['runs'][-1]['nodes'][0]
+    assert node['status'] == 'failed' and '参考素材数量超出限制' in node['error_message']

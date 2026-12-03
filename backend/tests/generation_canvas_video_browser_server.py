@@ -79,7 +79,10 @@ async def seed():
     await prepare()
     async with sessions.begin() as db:
         db.add_all([Provider(id='frames-provider', provider_key='volcengine', name='volcengine', api_key='test', base_url='https://video.test'), Provider(id='subjects-provider', provider_key='vidu', name='vidu', api_key='test', base_url='https://video.test')])
+        db.add(Provider(id='omni-provider', provider_key='kling', name='kling', api_key='test', base_url='https://video.test'))
         await db.flush()
+        db.add(Model(id='video-omni', name='kling-3.0', category='video', provider_id='omni-provider',
+                     capability_profile={'video_modes': {'subject_reference': {'supported': True, 'reference_kinds': []}}}))
         db.add_all([Model(id='video-frames', name='doubao-seedance', category='video', provider_id='frames-provider'), Model(id='video-subjects', name='viduq2-pro', category='video', provider_id='subjects-provider')])
 
 
