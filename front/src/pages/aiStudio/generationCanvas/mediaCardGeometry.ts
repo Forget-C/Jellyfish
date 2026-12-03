@@ -40,12 +40,12 @@ export function modelPlaceholderRatio(card: GenerationCard, node?: CanvasNodeRea
 }
 
 /** Keep one outer rectangle for painting and every layout consumer. */
-export function mediaCardSize(type: string | undefined, ratio: number | undefined): GraphSize | undefined {
+export function mediaCardSize(type: string | undefined, ratio: number | undefined, reservePending = false): GraphSize | undefined {
   const model = type === 'model.image' || type === 'model.video'
   if (!model && !['content.image', 'content.video', 'result.image', 'result.video'].includes(type || '') && !type?.startsWith('reference.')) return undefined
   const maxWidth = model ? 360 : 300
   const maxPreviewHeight = model ? 358 : 260
-  if (!ratio || !Number.isFinite(ratio)) return { width: maxWidth, height: model ? 178 : 251 }
+  if (!ratio || !Number.isFinite(ratio)) return { width: maxWidth, height: reservePending ? maxPreviewHeight + 66 : model ? 178 : 251 }
   const previewWidth = Math.min(maxWidth - 2, maxPreviewHeight * ratio)
   return { width: Math.max(220, Math.round(previewWidth + 2)), height: Math.max(112, Math.round(previewWidth / ratio)) + 66 }
 }

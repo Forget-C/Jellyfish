@@ -20,7 +20,7 @@ export function ImageCardPreview({ fileId, onLoad, style }: {
     style={style} onLoad={onLoad} onError={() => setFailedFile(fileId)} />
 }
 
-/** 卡面在固定区域完整等比预览；尺寸仍取自原图，不改写文件或发布输出。 */
+/** 卡面完整等比预览；尺寸仍取自原图，不改写文件或发布输出。 */
 export function ImageContentCardSummary({ card, readonly }: { card: ImageContentCard; readonly: boolean }) {
   const uiText = useUiText()
   const [size, setSize] = useState<{ fileId: string; width: number; height: number }>()

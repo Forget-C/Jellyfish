@@ -11,7 +11,7 @@ import './modelGenerationCard.css'
 
 import { GenerationCardFrame } from './GenerationCardFrame'
 
-/** 三类模型的只读展示：预览限于固定区域，状态独立靠底；所有画布交互仍由 CardShell 管理。 */
+/** 三类模型的只读展示：预览随外框适配，状态独立靠底；所有画布交互仍由 CardShell 管理。 */
 export function ModelGenerationCard({ card, node, outputs, readonly, action, position, onPositionChange }: {
   card: GenerationCard; node?: CanvasNodeRead; outputs: CanvasResolvedOutput[]; readonly: boolean; action?: ReactNode; position: number; onPositionChange: (position: number) => void
 }) {

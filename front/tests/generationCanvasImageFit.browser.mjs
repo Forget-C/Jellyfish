@@ -104,6 +104,17 @@ try {
     }
   }
   for(const kind of ['image','reference'])for(const [width,modes]of [[1440,['normal','expanded']],[390,['mobile']]])for(const mode of modes){const heights=measurements.filter(item=>item.label.startsWith(kind+'-')&&item.label.endsWith(`/${width}/${mode}`)).map(item=>item.bounds.height);if(Math.max(...heights)-Math.min(...heights)>1)failures.push(`${kind}/${width}/${mode}: preview height depends on original aspect ratio`)}
+  await close()
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await page.getByRole('button', { name: '适应全部', exact: true }).click()
+  const original = page.locator('[data-card-id="image-portrait"]')
+  await original.locator('header').click({ button: 'right' })
+  await page.getByRole('menuitem', { name: '复制副本', exact: true }).click()
+  const duplicate = page.locator('[data-card-type="content.image"]:not([data-card-id^="image-"])')
+  await duplicate.waitFor()
+  assert.deepEqual(await duplicate.evaluate(card => [card.offsetWidth, card.offsetHeight]), [220, 326])
+  const originalBottom = await original.evaluate(card => card.offsetTop + card.offsetHeight)
+  assert.ok(await duplicate.evaluate(card => card.offsetTop) >= originalBottom + 16, 'a portrait copy clears the original media box')
   writeFileSync(join(output,'measurements.json'),JSON.stringify(measurements,null,2))
   assert.deepEqual(failures,[])
   console.log('PASS landscape, portrait and panorama fit content/reference/model cards and image editors without cropping')

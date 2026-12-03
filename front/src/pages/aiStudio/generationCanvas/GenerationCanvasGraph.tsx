@@ -395,15 +395,8 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
   const completeArrangement = (base: Record<string, CanvasPoint>, sizes: Record<string, GraphSize>,
     activeGroups: typeof viewGroups, visible: string[], retained?: Record<string, CanvasPoint>) => {
     const basePoint = (id: string) => base[id] || { x: 0, y: 0 }
-    const { cardFrames, groupFrames } = generationVisibleFrames(visible, activeGroups, basePoint, sizes)
-    // Reserve the maximum possible height for a new result whose dimensions are still loading.
-    const placementSizes = { ...sizes }
-    for (const { id, output } of linkedResults) {
-      const file = mediaOutputFile(output)
-      if (file && !ratios[file] && !retained?.[id]) {
-        placementSizes[id] = { width: sizes[id].width, height: 326 }
-      }
-    }
+    const placementSizes = { ...sizes, ...pendingMediaSizes }
+    const { cardFrames, groupFrames } = generationVisibleFrames(visible, activeGroups, basePoint, placementSizes)
     const positions = placeLinkedResults(linkedResults, base, placementSizes, [...cardFrames, ...groupFrames.values()], retained && { ...historicalPositions.current, ...retained })
     for (const id of cachedResultIds) if (!positions[id] && retained?.[id]) positions[id] = retained[id]
     return positions
@@ -433,6 +426,18 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
     }),
   ]
   const cardSizes = Object.fromEntries(nodes.map(({ id, size }) => [id, size]))
+  // Avoid placing new cards in space that a pending media preview may grow into.
+  const pendingMediaSizes: Record<string, GraphSize> = {}
+  for (const card of cards) {
+    const file = previewFile(card)
+    const size = file && !ratios[file] && mediaCardSize(card.type, undefined, true)
+    if (size) pendingMediaSizes[card.id] = size
+  }
+  for (const { id, output } of linkedResults) {
+    const file = mediaOutputFile(output)
+    const size = file && !ratios[file] && mediaCardSize(`result.${output.modality}`, undefined, true)
+    if (size) pendingMediaSizes[id] = size
+  }
   useLayoutEffect(() => { lastCardSizes.current = cardSizes })
   const viewportWidth = container.current?.clientWidth || (initialLayout ? window.innerWidth : 1200)
   const layout = useGraphLayout({ storageKey: layoutKey, viewId: 'canvas',
@@ -981,11 +986,11 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
       // Move the copied set together so the relative layout within it is preserved.
       const copyFrames = copies.map(card => {
         const file = cardPreviewFile(card, [], 0)
-        const ratio = file ? ratios[file] ?? copiedMediaRatios[file] : modelPlaceholderRatio(card)
-        return { ...positions[card.id], ...(file && !ratio ? { width: 300, height: 326 } : mediaCardSize(card.type, ratio) || sizeOfCard(card)) }
+        const ratio = file ? placementGeometry.current.ratios[file] ?? copiedMediaRatios[file] : modelPlaceholderRatio(card)
+        return { ...positions[card.id], ...(mediaCardSize(card.type, ratio, !!file) || sizeOfCard(card)) }
       })
       let offsetY = 0
-      const occupied = visibleFrames.flatMap(frame => copyFrames.flatMap(copy =>
+      const occupied = placementGeometry.current.frames.flatMap(frame => copyFrames.flatMap(copy =>
         copy.x < frame.x + frame.width + 16 && copy.x + copy.width + 16 > frame.x
           ? [{ start: frame.y - copy.y - copy.height - 16, end: frame.y + frame.height + 16 - copy.y }]
           : []))
@@ -1345,6 +1350,13 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
   const point = (id: string) => layout.view.positions[id] || { x: 0, y: 0 }
   const { cardFrames, groupFrames } = generationVisibleFrames([...visibleCardIds, ...linkedResults.map(({ id }) => id)], viewGroups, point, cardSizes)
   const visibleFrames = [...cardFrames, ...groupFrames.values()]
+  const placementFrames = () => generationVisibleFrames([...visibleCardIds, ...linkedResults.map(({ id }) => id)],
+    viewGroups, point, { ...cardSizes, ...pendingMediaSizes })
+  const placementGeometry = useRef({ ratios, frames: visibleFrames })
+  useLayoutEffect(() => {
+    const { cardFrames, groupFrames } = placementFrames()
+    placementGeometry.current = { ratios, frames: [...cardFrames, ...groupFrames.values()] }
+  })
   // 新卡和副本先挂载摘要测量，完成后在首次绘制前提交落点与可见性修正。
   useLayoutEffect(() => {
     if (!sizesReady || !layout.ready) return
@@ -1359,7 +1371,8 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
         const top = ((wide ? 180 : 300) - offsetY) / scale
         const availableWidth = Math.max(320, (box.width - (wide ? 600 : 140)) / scale)
         const availableHeight = Math.max(250, (box.height - 320) / scale)
-        const { width, height } = cardSizes[creation.cardId]
+        const { width, height } = pendingMediaSizes[creation.cardId] || cardSizes[creation.cardId]
+        const { cardFrames, groupFrames } = placementFrames()
         const occupied = [...cardFrames.filter(frame => frame.id !== creation.cardId), ...groupFrames.values()]
         let position = { x: left, y: top }
         search: for (let y = top; y < top + availableHeight; y += 40) {
