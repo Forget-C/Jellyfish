@@ -216,6 +216,7 @@ class ImageModelCard(ModelCard):
 class VideoModelCard(ModelCard):
     """视频处理卡；目标端口固定帧与主体用途。"""
     type: Literal['model.video'] = 'model.video'
+    excluded_subject_card_ids: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
     generated_prompt: GeneratedVideoPrompt | None = Field(default=None, exclude_if=lambda value: value is None)
     config: VideoModelConfig = Field(default_factory=VideoModelConfig)
     design_media_uses: list[DesignMediaUse] = Field(default_factory=list)
@@ -1184,6 +1185,7 @@ class CanvasCompiledInput(BaseModel):
     used: list[CanvasResolvedOutput] = Field(default_factory=list)
     media: list[CanvasResolvedOutput] = Field(default_factory=list)
     video_media: VideoMediaInput | None = None
+    automatic_subject_images: dict[str, str] = Field(default_factory=dict, exclude_if=lambda value: not value)
     mapping: list[CanvasSourceMapping | NamedImageMapping] = Field(default_factory=list)
     diagnostics: list[CanvasDiagnostic] = Field(default_factory=list)
     can_run: bool = True

@@ -17,6 +17,7 @@ export type CanvasCompiledInput = {
     used?: Array<CanvasResolvedOutput>;
     media?: Array<CanvasResolvedOutput>;
     video_media?: (VideoMediaInput_Output | null);
+    automatic_subject_images?: Record<string, string>;
     mapping?: Array<(CanvasSourceMapping | NamedImageMapping)>;
     diagnostics?: Array<CanvasDiagnostic>;
     can_run?: boolean;

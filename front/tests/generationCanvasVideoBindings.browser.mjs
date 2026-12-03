@@ -83,9 +83,9 @@ try {
   const file = (await (await fetch(api + '/api/v1/studio/files/upload', { method: 'POST', body: upload })).json()).data
   const source = { canvas_id: omni.id, card_id: 'picture', port_id: 'image', position: 0 }
   const omniDoc = withFixedSource(omni, { ...omni.document, cards: [
-    { id: 's02', type: 'model.video', model_id: 'video-omni', prompt: { segments: [{ id: 'p', kind: 'text', text: '人物：孙悟空（金眼圈）挥棒' }] } },
+    { id: 's02', type: 'model.video', model_id: 'video-omni', prompt: { segments: [{ id: 'p', kind: 'text', text: '孙悟空挥棒' }] } },
     { id: 'picture', type: 'content.image', file_id: file.id },
-    { id: 'character', type: 'reference.character', name: 'character.png', image_binding: { source, file_id: file.id } },
+    { id: 'character', type: 'reference.character', name: '孙悟空', image_binding: { source, file_id: file.id } },
   ], edges: [
     { id: 'image-use', source_card: 'picture', source_port: 'image', target_card: 'character', target_port: 'image_source' },
     { id: 'role', source_card: 'character', source_port: 'image', target_card: 's02', target_port: 'subject_image' },
@@ -98,17 +98,25 @@ try {
   const warning = page.getByRole('button', { name: '主体参考警告', exact: true })
   await warning.hover()
   await page.getByRole('button', { name: '启用图片类型' }).click()
-  await page.getByRole('button', { name: /采用 *孙悟空/ }).waitFor()
+  const exclude = page.getByRole('button', { name: '排除孙悟空', exact: true })
+  await exclude.waitFor()
   await page.getByRole('button', { name: '预检运行', exact: true }).click()
   const omniPreview = page.getByRole('region', { name: '运行预检', exact: true })
-  assert.equal(await omniPreview.getByRole('button', { name: '继续提交' }).isEnabled(), true)
-  await omniPreview.getByRole('button', { name: '返回画布' }).click()
-  await omniPreview.waitFor({ state: 'hidden' })
-  await warning.hover()
-  await page.getByRole('button', { name: /采用 *孙悟空/ }).click()
-  await warning.waitFor({ state: 'hidden' })
-  const selected = await precheckVideo(omni, 's02')
+  await omniPreview.getByText('按角色名自动采用 · 孙悟空', { exact: true }).waitFor()
+  await omniPreview.getByRole('img').first().waitFor()
+  let selected = await precheckVideo(omni, 's02')
   assert.deepEqual(selected.input.video_media.subjects.map(group => [group.name, group.media[0].file_id]), [['孙悟空', file.id]])
+  await page.getByRole('dialog', { name: '运行预检', exact: true }).press('Escape')
+  await exclude.click()
+  await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
+  await page.reload()
+  await page.locator('[data-card-id="s02"]').press('Enter')
+  const restore = page.getByRole('button', { name: '恢复孙悟空', exact: true })
+  await restore.waitFor()
+  selected = await precheckVideo(omni, 's02')
+  assert.deepEqual(selected.input.video_media.subjects, [])
+  await restore.click()
+  await exclude.waitFor()
   assert.equal((await providerSubmissions()).length, 0)
   const waiting = await createStoryboardCanvas(base, '尾帧占位')
   const waitingDoc = { ...waiting.document, cards: [

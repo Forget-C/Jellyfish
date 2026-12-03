@@ -243,13 +243,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
     } catch { setSubjectActionError(uiText("启用失败，请刷新模型能力后重试")) }
   }
   const subjectWarning = videoCard && !!subjectWarnings.length && <Popover trigger={['hover', 'focus', 'click']} content={<section>
-    {subjectWarnings.map((warning, index) => {
-      const source = resolved.candidates.find(item => item.source.card_id === warning.target.source_card_id && item.modality === 'image')
-      const name = String(warning.target.subject_name || '')
-      const adoptedSource = source && adopted.some(binding => binding.input_port === 'subject_image' && sourceKey(binding.source) === sourceKey(source.source))
-      return <div key={index}>{warning.message} {source?.available && name && !adoptedSource && capability?.input_ports.includes('subject_image') && <WorkbenchButton size="small" disabled={disabled || resolved.loading}
-        onClick={() => onChange({ ...videoCard, input_bindings: [...adopted, { id: crypto.randomUUID(), prompt_owned: false, input_port: 'subject_image', subject_name: name, source: source.source }] })}>{uiText("采用")} {name}</WorkbenchButton>}</div>
-    })}
+    {subjectWarnings.map((warning, index) => <div key={index}>{warning.message}</div>)}
     {capability?.can_enable_subject_images && <WorkbenchButton disabled={disabled} size="small" title={uiText("更新当前模型的主体参考能力")} onClick={() => void enableImages()}>{uiText("启用图片类型")}</WorkbenchButton>}
     {subjectActionError && <p role="alert">{subjectActionError}</p>}
   </section>}><span><WorkbenchIconButton variant="quiet" size="small" label={uiText("主体参考警告")} tooltipOpen={false} icon={<ExclamationCircleTwoTone twoToneColor={token.colorWarning} />} /></span></Popover>
@@ -302,14 +296,16 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
       </Space>}
     </div>
   }
+  const automatic = savedVideo ? resolved.compiled?.automatic_subject_images || {} : {}
+  const excluded = videoCard?.excluded_subject_card_ids || []
   const entries: AssociationEntry[] = associationSources(document, card.id, sources).map(entry => {
-    const selected = entry.outputs.some(output => bindings.some(binding => sourceKey(binding.source) === sourceKey(output.source)))
+    const selected = entry.outputs.some(output => !!automatic[output.source.card_id] || bindings.some(binding => sourceKey(binding.source) === sourceKey(output.source)))
     const name = labelFor(entry.outputs[0])
     const empty = !selected && entry.outputs.every(output => output.available === false && !output.processing_status) && document.cards?.find(source => source.id === entry.outputs[0].source.card_id)
     const issue = empty ? empty.type?.startsWith('model.') ? '尚无生成结果' : '暂无可用内容' : [...new Set(entry.outputs.flatMap(output => associationIssues(output).map(issue => issue.message)))].join('；') || undefined
     return { ...entry, label: entry.kind === 'design' ? name : displayLabel(entry.outputs[0]), description: `${name} ${displayLabel(entry.outputs[0])} · ${selected ? '使用中' : '候选'}`, used: selected, issue }
   })
-  const status = <><details ref={management} className="generation-material-candidates"><summary aria-label={uiText("管理候选与采用")} title={uiText("管理候选与采用")}>{uiText("关联")} {entries.length} {uiText("· 已采用")} {adopted.length}{resolved.compiled?.media?.some(item => item.design_sources?.length) && uiText(" · 携带 {{length}}", { length: resolved.compiled.media.filter(item => item.design_sources?.length).length })}</summary>
+  const status = <><details ref={management} className="generation-material-candidates"><summary aria-label={uiText("管理候选与采用")} title={uiText("管理候选与采用")}>{uiText("关联")} {entries.length} {uiText("· 已采用")} {adopted.length + Object.keys(automatic).length}{resolved.compiled?.media?.some(item => item.design_sources?.length) && uiText(" · 携带 {{length}}", { length: resolved.compiled.media.filter(item => item.design_sources?.length).length })}</summary>
     <div ref={setReferenceTools} />
     <section aria-label={uiText("候选参考区")}>{references}</section>
     <section role="region" aria-label={uiText("已保存直接输入")}>
@@ -355,6 +351,17 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
   const associations = <CanvasAssociations entries={entries} sourceActions={sourceActions} sessionKey={`${card.id}:${editorOpen}`} loading={resolved.loading} error={resolved.error} renderDetails={renderDetails} onLocateSource={onLocateDesign} onInspect={() => { if (management.current) management.current.open = false }} />
   return <CardComposer associations={associations} parameters={modelParameters} parameterAction={resultDisplay} status={status}
     submit={<WorkbenchIconButton className="generation-material-submit" variant="primary" label={busy ? uiText("运行中") : uiText("预检运行")} icon={<ArrowUpOutlined />} loading={checking} disabled={submitDisabled} onClick={submit} />}>
+    {videoCard && resolved.candidates.filter(output => output.modality === 'image' && (automatic[output.source.card_id] || excluded.includes(output.source.card_id))).map(output => {
+      const id = output.source.card_id
+      const omitted = excluded.includes(id)
+      const source = document.cards?.find(item => item.id === id)
+      const name = automatic[id] || (source && 'name' in source && source.name) || displayLabel(output)
+      return <div key={id}><span>{uiText(omitted ? "已排除同名参考 · {{name}}" : "按角色名自动采用 · {{name}}", { name })}</span>
+        {output.file_id && <details><summary>{uiText("预览")} {name}</summary><MediaPreview fileId={output.file_id} type="image" /></details>}
+        <WorkbenchButton size="small" disabled={disabled || resolved.loading} onClick={() => onChange({ ...videoCard,
+          excluded_subject_card_ids: omitted ? excluded.filter(value => value !== id) : [...excluded, id],
+        })}>{uiText(omitted ? "恢复{{name}}" : "排除{{name}}", { name })}</WorkbenchButton></div>
+    })}
     {diagnostics.length > 0 && <Alert type="warning" message={<ul>{diagnostics.map(message => <li key={message}>{message}</li>)}</ul>} />}
     {videoCard?.model_id && capability && (!audioSwitch || hasSavedSoundDesign) && <small aria-label={uiText("原生声音输出能力")}>
       {hasSavedSoundDesign && uiText("已保存输入采用声音设计 · ")}

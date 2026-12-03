@@ -96,7 +96,7 @@ from tests.test_generation_canvas_runs import runtime  # noqa: F401
 from tests.test_generation_canvas_images import image_storage  # noqa: F401
 
 
-async def setup_video(runtime, provider='volcengine', segments=None, can_run=True, named=False, *, select_after_save=False):
+async def setup_video(runtime, provider='volcengine', segments=None, can_run=True, named=False, *, select_after_save=False, side_object_id="alice"):
     from app.api.v1.routes.studio.files import router
     runtime.app.include_router(router, prefix='/files')
     files = []
@@ -127,7 +127,7 @@ async def setup_video(runtime, provider='volcengine', segments=None, can_run=Tru
         # JSON object member order can change on persistence; the edge arrays retain order.
         doc['input_order']['v'] = dict(reversed(list(doc['input_order']['v'].items())))
         doc['cards'][0] = {'id': 'a', 'type': 'reference.character', 'name': '小雪正面', 'object_id': 'alice', 'image_binding': {'file_id': files[0]}}
-        doc['cards'][1] = {'id': 'b', 'type': 'reference.character', 'name': '小雪侧面', 'object_id': 'alice', 'angle': '侧面', 'image_binding': {'file_id': files[1]}}
+        doc['cards'][1] = {'id': 'b', 'type': 'reference.character', 'name': '小雪侧面', 'object_id': side_object_id, 'angle': '侧面', 'image_binding': {'file_id': files[1]}}
     reference_image_sources(doc)
     if select_after_save:
         doc['cards'][-1]['model_id'] = None
@@ -792,6 +792,9 @@ async def test_kling_omni_worker_sends_bound_character_image(runtime, image_stor
         'input_bindings': [{'id': 'character', 'input_port': 'subject_image', 'source': source, 'subject_name': '孙悟空'}]}],
         edges=[{'id': 'use', 'source_card': 'wukong', 'source_port': 'image', 'target_card': 's02', 'target_port': 'subject_image'}],
         input_order={'s02': {'subject_image': ['use']}})
+    if outcome == 'success':
+        doc['cards'][1]['input_bindings'] = []
+        doc['cards'][1]['prompt']['segments'][0]['text'] = '孙悟空挥棒'
     for index in range(1, image_count):
         card_id = f'other-{index}'
         doc['cards'].append({**doc['cards'][0], 'id': card_id, 'name': card_id, 'object_id': card_id,
@@ -821,6 +824,14 @@ async def test_kling_omni_worker_sends_bound_character_image(runtime, image_stor
         assert '8' in warning['message'] and '7' in warning['message'] and not warning['blocks']
     accepted = await runtime.client.post(runtime.url + '/runs', json={'preview_token': preview['preview_token'], 'request_id': 's02-run'})
     assert accepted.status_code == 200, accepted.text
+    if outcome == 'success':
+        video = doc['cards'][1]
+        video['prompt']['segments'][0]['text'] = '天空放晴'
+        video['excluded_subject_card_ids'] = ['wukong']
+        changed = await runtime.client.put(runtime.url, json={'expected_revision': 2, 'request_id': 'edit-after-submit', 'document': doc})
+        assert changed.status_code == 200, changed.text
+        current = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 's02'})).json()['data']
+        assert not current['input']['video_media']['subjects']
     calls = []
     def capture(request):
         calls.append(request)
@@ -848,7 +859,7 @@ async def test_kling_omni_worker_sends_bound_character_image(runtime, image_stor
         claims = jwt.decode(token, 'offline-test-signing-key-only-32-bytes', algorithms=['HS256'], issuer='test-access-key')
         assert claims['exp'] > claims['nbf']
     body = json.loads(request.content)
-    assert body['model_name'] == 'kling-v3-omni' and '<<<image_1>>>' in body['prompt'] and '孙悟空挥棒。' in body['prompt']
+    assert body['model_name'] == 'kling-v3-omni' and '<<<image_1>>>' in body['prompt'] and '孙悟空挥棒' in body['prompt']
     assert len(body['image_list']) == image_count
     item = body['image_list'][0]
     assert sha256(base64.b64decode(item['image_url'], validate=True)).digest() == sha256(subject_image_bytes).digest()
@@ -883,3 +894,33 @@ async def test_kling_omni_worker_sends_bound_character_image(runtime, image_stor
         assert node['status'] == 'succeeded' and node['current_output_updated'] and len(node['outputs']) == 1
     else:
         assert node['status'] == 'failed' and '参考素材数量超出限制' in node['error_message']
+
+
+@pytest.mark.asyncio
+async def test_connected_character_names_resolve_by_identity_in_precheck(runtime, image_storage):
+    await setup_video(runtime, 'vidu', [{'id': 'body', 'kind': 'text', 'text': '起身'}], named=True, side_object_id='second')
+    doc = (await runtime.client.get(runtime.url)).json()['data']['document']
+    roles = [card for card in doc['cards'] if card['type'] == 'reference.character']
+    video = next(card for card in doc['cards'] if card['id'] == 'v')
+    roles[0]['name'] = '孙悟空'
+    roles[1]['name'] = '孙悟空'
+    video['prompt']['segments'][0]['text'] = '孙悟空挥棒'
+    revision = 2
+    async def preview():
+        nonlocal revision
+        saved = await runtime.client.put(runtime.url, json={'expected_revision': revision, 'request_id': f'edit-{revision}', 'document': doc})
+        assert saved.status_code == 200, saved.text
+        revision += 1
+        return (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'v'})).json()['data']
+    ambiguous = await preview()
+    assert not ambiguous['input']['video_media']['subjects']
+    assert any(d['code'] == 'SUBJECT_IMAGE_AMBIGUOUS' for d in ambiguous['diagnostics'])
+    video['excluded_subject_card_ids'] = ['b']
+    assert (await preview())['input']['automatic_subject_images'] == {'a': '孙悟空'}
+    video['excluded_subject_card_ids'] = []
+    roles[1]['name'] = '悟空'
+    assert (await preview())['input']['automatic_subject_images'] == {'a': '孙悟空'}
+    video['prompt']['segments'][0]['text'] += '，悟空上前'
+    assert (await preview())['input']['automatic_subject_images'] == {'a': '孙悟空', 'b': '悟空'}
+    video['prompt']['segments'][0]['text'] = '山间风起'
+    assert not (await preview())['input']['video_media']['subjects']

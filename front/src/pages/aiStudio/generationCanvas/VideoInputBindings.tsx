@@ -20,7 +20,14 @@ export function VideoInputBindings({ document, card, candidates, labels, capabil
   const [names, setNames] = useState<Record<string, string>>({})
   const bindings = card.input_bindings || []
   const change = (input_bindings: InputBinding[]) => onChange({ ...card, input_bindings })
-  const remove = (id: string) => onChange(withoutInputBinding(card, id) as VideoModelCard)
+  const remove = (id: string) => {
+    const next = withoutInputBinding(card, id) as VideoModelCard
+    const binding = bindings.find(item => item.id === id)
+    if (next !== card && binding?.input_port === 'subject_image' && document.cards?.some(source => source.id === binding.source.card_id && source.type === 'reference.character')) {
+      next.excluded_subject_card_ids = [...new Set([...(next.excluded_subject_card_ids || []), binding.source.card_id])]
+    }
+    onChange(next)
+  }
   return <section role="region" aria-label={uiText("视频实际输入")}>
     <small>{uiText("素材连接提供候选，需明确采用用途；关键帧与同组媒体按下列顺序提交。视频保留原音轨，不自动取帧。")}</small>
     {loading && <p role="status">{uiText("正在读取直接候选，实际绑定已保留")}</p>}

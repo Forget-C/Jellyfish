@@ -47,9 +47,10 @@ def compile_card(document: CanvasDocument, card_id: str, *,
         from app.services.generation_canvas.acceptance import acceptance_inputs
         card, candidates = acceptance_inputs(context, card, candidates, model_outputs)
     from app.services.generation_canvas.subject_images import resolve_subject_images
-    card, warnings = resolve_subject_images(context, card, capability, candidates)
+    card, warnings, automatic = resolve_subject_images(context, card, capability, candidates)
     prepared = prepare_inputs(context, card, candidates, model_outputs)
     result = compile_inputs(document.id, prepared, capability, label_sources=include_dependencies)
+    result.automatic_subject_images = automatic
     result.diagnostics.extend(warnings)
     if card.type == 'model.video':
         for warning in storyboard_reference_warnings(context, context.cards[card_id], capability, model_outputs=model_outputs):
