@@ -89,8 +89,9 @@ try {
   let scenarioOutputs
   await page.route('**/runtime?project_id=*', async route => {
     const outputs = scenario === 'empty' ? {} : {short:[out('short',0,'text',{text:'一行短文本'})], long:[out('long',0,'text',{text:'很长的生成内容。'.repeat(1000)})], image:[out('image',0,'image',{file_id:imageId}),out('image',1,'image',{file_id:imageId})],video:[out('video',0,'video',{file_id:videoId}),out('video',1,'audio',{file_id:voiceId})]}
+    if (scenario === 'succeeded') outputs.video[0].result_set_id = 'recovered-video'
     scenarioOutputs = outputs
-    const nodes = scenario === 'empty' ? [] : [...ids.filter(id=>id!=='empty'), 'first-video'].map(id=>({id:'node-'+id,run_id:'run',card_id:id,task_id:null,status:scenario,stage:scenario==='running'?'generating':'finished',progress:scenario==='running'?30:100,text:scenario==='running'&&id!=='first-video'?'正在生成'.repeat(500):'',basis:{},outputs:outputs[id]||[],result_set_id:null,current_output_updated:scenario==='succeeded',error_code:scenario==='failed'?'fixture_failure':null,error_message:scenario==='failed'?'生成失败，保留上次结果':null}))
+    const nodes = scenario === 'empty' ? [] : [...ids.filter(id=>id!=='empty'), 'first-video'].map(id=>({id:'node-'+id,run_id:'run',card_id:id,task_id:null,status:scenario,stage:scenario==='running'?'generating':'finished',progress:scenario==='running'?30:100,text:scenario==='running'&&id!=='first-video'?'正在生成'.repeat(500):'',basis:{},outputs:outputs[id]||[],result_set_id:id==='video' && scenario==='succeeded'?'recovered-video':null,current_output_updated:scenario==='succeeded' && id!=='video',error_code:scenario==='failed'?'fixture_failure':null,error_message:scenario==='failed'?'生成失败，保留上次结果':null}))
     await route.fulfill({json:{code:200,message:'success',data:{cursor:0,runs:nodes.length?[{id:'run',canvas_id:canvas.id,lifecycle:scenario==='running'?'active':'finished',nodes}]:[],current_outputs:outputs},meta:null}})
   })
   await page.addInitScript(({layoutKey,positions,sizes,transform})=>{
@@ -153,6 +154,7 @@ try {
     }
     await checkGeometry()
     if(scenario==='succeeded') {
+      assert.equal(await page.locator('[data-card-id="video"]').getByText('本次结果仅入历史', {exact:true}).count(), 0)
       await page.waitForFunction(()=>window.firstTextModelHeight!==undefined)
       assert.equal(await page.evaluate(()=>window.firstTextModelHeight),304,'a legacy 424px cache does not appear in the first visible frame')
     }

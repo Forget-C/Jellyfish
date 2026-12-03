@@ -4,7 +4,7 @@ import { Popover } from 'antd'
 import { InfoCircleOutlined, LinkOutlined } from '@ant-design/icons'
 import type { CanvasNodeRead, CanvasResolvedOutput } from '../../../services/generated'
 import type { GenerationCard } from './graphRules'
-import { canvasNodeStatusLabels } from './useGenerationCanvasRuntime'
+import { canvasNodeStatusLabels, resultOnlyInHistory } from './useGenerationCanvasRuntime'
 import { WorkbenchIconButton } from '../../../components/workbench/WorkbenchButton'
 import './cardStatusSummary.css'
 
@@ -23,7 +23,7 @@ export function CardStatusSummary({ card, node, outputs, readonly, missingImage,
   const model = 'model_id' in card
   const stale = outputs.some(output => output.basis_current === false)
   const retained = outputs.length > 0 && !!node && node.status !== 'succeeded'
-  const changed = node?.status === 'succeeded' && !node.current_output_updated
+  const changed = resultOnlyInHistory(node, outputs)
   const reasons = [node?.error_message, stale && '依据已变，旧正式输出仍保留', changed && (card.type === 'model.video' ? '本次结果仅入历史' : '配置已变，本次结果未替换正式输出')].filter(Boolean)
   const config = 'config' in card ? card.config : undefined
   const specification = [config && 'target_ratio' in config && config.target_ratio, config && 'resolution_profile' in config && config.resolution_profile].filter(value => typeof value === 'string' && value).join(' · ')

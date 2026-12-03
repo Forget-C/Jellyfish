@@ -31,8 +31,6 @@ async def restore_video_outputs(db, canvas_id, project_id):
             continue
         if await available_video_result(db, result):
             db.add(CanvasCurrentOutput(canvas_id=canvas_id, card_id=card_id, result_set_id=result_id))
-            node = await db.get(CanvasRunNode, node_id)
-            node.current_output_updated = True
             missing.remove(card_id)
             restored += 1
     if restored:

@@ -41,6 +41,9 @@ async def test_restore_only_latest_available_video_on_existing_empty_cards(runti
     for _ in range(2):
         async with runtime.sessions.kw['bind'].begin() as connection:
             await connection.run_sync(upgrade)
-        outputs = (await runtime.client.get(runtime.url + '/runtime')).json()['data']['current_outputs']
+        state = (await runtime.client.get(runtime.url + '/runtime')).json()['data']
+        recovered = next(run['nodes'][0] for run in state['runs'] if run['id'] == 'run1')
+        assert not recovered['current_output_updated']
+        outputs = state['current_outputs']
         assert {key: values[0]['result_set_id'] for key, values in outputs.items()} == {
             'missing': 'result1', 'existing': 'result3'}

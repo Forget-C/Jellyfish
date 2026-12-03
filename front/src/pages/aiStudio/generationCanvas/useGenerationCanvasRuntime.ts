@@ -1,7 +1,7 @@
 import { useUiText } from '../../../uiText'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, StudioGenerationCanvasesService as Canvases } from '../../../services/generated'
-import type { CanvasDiagnostic, CanvasNodeRead, CanvasPrecheck, CanvasRunSubmit, CanvasRuntimeEvent, CanvasSnapshot } from '../../../services/generated'
+import type { CanvasDiagnostic, CanvasNodeRead, CanvasPrecheck, CanvasRunSubmit, CanvasRuntimeEvent, CanvasResolvedOutput, CanvasSnapshot } from '../../../services/generated'
 import { connectEventStream } from '../../../services/eventStream'
 import type { StreamConnection } from '../../../services/eventStream'
 
@@ -10,6 +10,11 @@ export const canvasNodeStatusLabels: Record<string, string> = { waiting: '等待
 export const canvasNodeStageLabels: Record<string, string> = { queued: '排队中', generating: '生成中', archiving: '归档中', cancelling: '取消中，等待任务终态', finished: '已结束' }
 
 export const activeNode = (node?: CanvasNodeRead) => !!node && ['waiting', 'queued', 'running'].includes(node.status)
+/** 历史视频可在升级后恢复为当前输出，节点仍记录原结算事实。 */
+export const resultOnlyInHistory = (node: CanvasNodeRead | undefined, outputs: CanvasResolvedOutput[]) =>
+  node?.status === 'succeeded' && !node.current_output_updated &&
+  !(node.result_set_id && outputs.some(output => output.result_set_id === node.result_set_id))
+
 type RuntimeSnapshot = CanvasSnapshot & { outputScope?: string }
 const empty = (): RuntimeSnapshot => ({ cursor: 0, runs: [], current_outputs: {} })
 const describe = (reason: unknown) => reason instanceof ApiError && reason.body?.data?.code
