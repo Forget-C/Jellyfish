@@ -106,7 +106,7 @@ try {
   await input.press('Enter'); assert.ok((await checked).ok())
   await page.getByRole('dialog', { name: '运行预检', exact: true }).waitFor()
   assert.equal((await read()).document.cards.find(card => card.id === 'image').prompt.segments[0].text, '保存最新正文后预检')
-  await page.getByRole('dialog', { name: '运行预检', exact: true }).getByRole('button', { name: 'Close', exact: true }).click()
+  await page.getByRole('dialog', { name: '运行预检', exact: true }).press('Escape')
   await page.waitForFunction(() => !document.querySelector('.generation-card-editor:not([hidden])')?.inert)
   await input.fill('@文'); await input.press('Enter')
   assert.equal(requests.length, 1, 'Enter selects a reference before submitting')

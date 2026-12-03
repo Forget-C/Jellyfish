@@ -173,7 +173,7 @@ try {
   },{}, {reducedMotion:'reduce'})
   const p2TextModel=await request('/api/v1/llm/models',{id:'p2-text-model',name:'text-model',category:'text',provider_id:'canvas-image-provider'})
   for(const motion of ['reduce','no-preference']) for(const kind of ['reference','text-model']) await probe(`${kind} ${motion} editor compressed close grow move reopen reveals its restored final height`,async({card,position,view,facts})=>{
-    await page.setViewportSize({width:1920,height:450});await card.press('Enter')
+    await page.setViewportSize({width:1920,height:kind==='text-model'?500:450});await card.press('Enter')
     const panel=page.locator('.generation-card-editor:visible');await panel.waitFor();await delay(220)
     facts.compressed=await panel.boundingBox();assert.ok(facts.compressed.height<320,'initial window really constrains editor')
     await page.keyboard.press('Escape');await panel.waitFor({state:'hidden'})
@@ -193,10 +193,26 @@ try {
       assert.ok(action.y>=b.y&&action.y+action.height<=tools.y-9,'precheck action is fully inside the usable viewport')
       await precheck.click()
       const dialog=page.getByRole('dialog',{name:'运行预检',exact:true});await dialog.waitFor()
-      await dialog.getByRole('button',{name:'Close',exact:true}).click();await dialog.waitFor({state:'hidden'})
+      await dialog.press('Escape');await dialog.waitFor({state:'hidden'})
     }
     const revealed=await view();await delay(220);assert.equal(await view(),revealed,'final size does not trigger repeated fitting')
   },kind==='text-model'?{cards:[{id:'place',type:'model.text',model_id:p2TextModel.id,prompt:{segments:[{id:'p2-prompt',kind:'text',text:'重开后保持预检可用'}]},config:{}}]}:{}, {reducedMotion:motion})
+  await probe('short desktop keeps the model prompt and parameter row reachable', async ({card, position}) => {
+    const initial = await position()
+    await page.setViewportSize({ width: 1440, height: 310 })
+    await card.press('Enter')
+    const panel = page.locator('.generation-card-editor:visible')
+    await panel.waitFor()
+    assert.equal(await panel.getAttribute('role'), 'dialog')
+    const prompt = panel.getByRole('textbox', { name: '模型正文', exact: true })
+    await prompt.click()
+    assert.match(await prompt.innerText(), /短视口仍可编辑/)
+    const input = await prompt.boundingBox()
+    const footer = await panel.getByLabel('参数状态区', { exact: true }).boundingBox()
+    assert.ok(input.height >= 64 && input.y + input.height <= footer.y + 1)
+    assert.deepEqual(await position(), initial)
+  }, { cards: [{ id: 'place', type: 'model.text', model_id: p2TextModel.id,
+    prompt: { segments: [{ id: 'short-prompt', kind: 'text', text: '短视口仍可编辑' }] } }] }, { reducedMotion: 'reduce' })
   writeFileSync(join(output,'audit.json'),JSON.stringify({results},null,2))
   assert.equal(results.filter(result=>result.status==='failed').length,0,JSON.stringify(results))
 }finally{await cleanup()}

@@ -2017,7 +2017,6 @@
   "当前模型最多支持 {{max_subjects}} 个主体": "Maximum subjects for this model: {{max_subjects}}",
   "当前模型最多支持 {{max_total_subject_videos}} 个主体视频": "Maximum subject videos for this model: {{max_total_subject_videos}}",
   "当前模型的参考能力已变化，请重新选择用途": "Model reference support changed. Choose a purpose again.",
-  "当前模型运行中": "Model running",
   "当前正式结果不可固定": "This result cannot be pinned",
   "当前正式输出": "Current published output",
   "当前没有任务记录": "No task records",

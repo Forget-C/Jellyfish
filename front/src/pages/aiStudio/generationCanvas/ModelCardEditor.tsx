@@ -382,7 +382,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
       }}><p>{uiText("修改主体提示词可能改变分镜表达，已采用的设计仍会参与生成。修改不会同步更新设计卡。")}</p></WorkbenchModal>
       <PromptEditor referenceActionsRef={promptEditor} compact onSubmit={submit} submitDisabled={submitDisabled} toolsHost={referenceTools} document={document} card={card} value={promptDraft || editorPrompt(card)} candidates={sources.map(item => ({ source: item.source, token: item.token || '', displayLabel: displayLabel(item), available: item.available !== false || !!item.processing_status, inputPorts: supportedPorts(item), disabledReason: candidateIssue(item), ...(card.type === 'model.image' ? { name: labelFor(item), fileId: item.modality === 'image' ? item.file_id : undefined, adopted: adopted.some(binding => sourceKey(binding.source) === sourceKey(item.source)) } : {}) }))} disabled={disabled || !!generated && !promptDraft} onChange={changePrompt} />
     </div>
-    {(disabled || busy || runDisabled) && <small role="status">{busy ? uiText("当前模型运行中") : uiText("当前不可提交，请核对保存与运行状态")}</small>}
+    {!busy && (disabled || runDisabled) && <small role="status">{uiText("当前不可提交，请核对保存与运行状态")}</small>}
   </CardComposer>
 }
 

@@ -2,6 +2,8 @@
 .generation-card-editor.wb-details[data-material="true"] { width: min(700px, calc(100vw - 32px)); height: min(320px, calc(100dvh - 160px)); border-radius: 24px; }
 .generation-card-editor.wb-details[data-material="true"] .wb-details-body { padding: 0; overflow: hidden; display: flex; }
 .generation-card-editor.wb-details[data-material="true"] .generation-card-body { padding: 0; flex: 1; min-height: 0; display: flex; }
+.generation-card-editor.wb-details[data-compact-model-editor="true"] .wb-details-body { overflow-y: auto; }
+.generation-card-editor[data-compact-model-editor="true"] .generation-material-input { min-height: 96px; }
 .generation-card-editor.wb-details[data-material="true"] .generation-editor-actions { padding: 0; border: 0; background: transparent; }
 .generation-card-editor.wb-details[data-expanded="true"][data-material="true"] { height: min(760px, calc(100dvh - 32px)); }
 .generation-card-editor.wb-details .generation-model-editor-chrome { position: absolute; top: 8px; right: 8px; padding: 0; border: 0; min-height: 0; z-index: 2; background: transparent; }

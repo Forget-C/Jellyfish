@@ -59,7 +59,11 @@ export function CanvasCardEditor({ title, editableTitle = false, typeLabel = tit
       }
     }))
   }
-  const modal = forceModal || expanded || !desktop
+  // References, a usable prompt and the fixed footer need room even without status text.
+  const minModelEditorHeight = 232
+  const modelEditor = !!cardType?.startsWith('model.')
+  const compactModal = modelEditor && placement.maxHeight < minModelEditorHeight
+  const modal = forceModal || expanded || !desktop || compactModal
   const anchoredHeightLimit = material ? 320 : 360
   const previousOpen = useRef(false)
   const lastModal = useRef(modal)
@@ -75,7 +79,7 @@ export function CanvasCardEditor({ title, editableTitle = false, typeLabel = tit
     if (suppressed) { cancelReveal.current?.(); return }
     if (modal) cancelReveal.current?.()
     // The available rectangle excludes persistent canvas chrome, not just the viewport edge.
-    const chrome = [...document.querySelectorAll<HTMLElement>('.generation-card-categories, .generation-workbench-header, .generation-browse, .generation-view-tools, .generation-bottom-right')]
+    const chrome = [...(anchor.closest('.generation-workbench') || document).querySelectorAll<HTMLElement>('.generation-card-categories, .generation-workbench-header, .generation-browse, .generation-view-tools, .generation-bottom-right')]
     const available = () => {
       const bounds = { left: 16, top: 80, right: window.innerWidth - 16, bottom: window.innerHeight - 16 }
       for (const element of chrome) {
@@ -91,15 +95,16 @@ export function CanvasCardEditor({ title, editableTitle = false, typeLabel = tit
       const box = anchor.getBoundingClientRect(), bounds = available()
       const width = Math.min(focusLayout || material ? 700 : 680, Math.max(100, bounds.right - bounds.left))
       const maxHeight = Math.max(100, bounds.bottom - bounds.top)
+      const nextModal = forceModal || expanded || !desktop || (modelEditor && maxHeight < minModelEditorHeight)
       // 先应用本次尺寸再测量，避免重开时沿用上次受限高度，恢复高度后底部越界。
-      if (!modal) {
+      if (!nextModal && !modal) {
         node.style.width = `${width}px`
         node.style.maxHeight = `${Math.min(anchoredHeightLimit, maxHeight)}px`
       }
       const height = Math.min(node.getBoundingClientRect().height || anchoredHeightLimit, anchoredHeightLimit, maxHeight)
       const left = box.left, top = box.bottom + 16
       const shrinking = window.innerWidth < lastViewport.current.width || window.innerHeight < lastViewport.current.height
-      if (!modal && (!previousOpen.current || lastModal.current || shrinking)) {
+      if (!nextModal && !modal && (!previousOpen.current || lastModal.current || shrinking)) {
         // 整体能放下时一起让位；过大时优先保证编辑区，卡片允许部分离开视口。
         const fitsHeight = box.height + 16 + height <= bounds.bottom - bounds.top
         const fitsWidth = Math.max(box.width, width) <= bounds.right - bounds.left
@@ -110,7 +115,7 @@ export function CanvasCardEditor({ title, editableTitle = false, typeLabel = tit
         if (x || y) cancelReveal.current = reveal.current({ x, y })
       }
       previousOpen.current = true
-      lastModal.current = modal
+      lastModal.current = modal || nextModal
       lastViewport.current = { width: window.innerWidth, height: window.innerHeight }
       setPlacement({ left, top, width, maxHeight })
     }
@@ -124,7 +129,7 @@ export function CanvasCardEditor({ title, editableTitle = false, typeLabel = tit
     chrome.forEach(element => observer.observe(element))
     window.addEventListener('resize', position)
     return () => { observer.disconnect(); window.removeEventListener('resize', position) }
-  }, [open, anchor, layoutKey, desktop, expanded, material, focusLayout, cardType, slotSelected, anchoredHeightLimit, modal, suppressed])
+  }, [open, anchor, layoutKey, desktop, expanded, material, focusLayout, cardType, slotSelected, anchoredHeightLimit, modal, suppressed, forceModal, modelEditor])
   useEffect(() => {
     if (!open) { activated.current = false; return }
     if (slot?.active === slotId) activated.current = true
@@ -225,7 +230,7 @@ export function CanvasCardEditor({ title, editableTitle = false, typeLabel = tit
       if (menus.length) return
       if (event.key === 'Escape') {
         event.preventDefault(); event.stopPropagation()
-        if (desktop && expanded && !forceModal) { setExpanded(false) } else dismiss.current()
+        if (desktop && expanded && !forceModal && !compactModal) { setExpanded(false) } else dismiss.current()
       }
       if (modal && event.key === 'Tab' && node) {
         const items = canvasEditorFocusTargets(node)
@@ -236,21 +241,21 @@ export function CanvasCardEditor({ title, editableTitle = false, typeLabel = tit
     }
     document.addEventListener('keydown', keyboard)
     return () => { observer.disconnect(); if (node) node.inert = false; document.removeEventListener('keydown', keyboard); if (modal && workbench) workbench.inert = !!prior; if (node?.contains(document.activeElement)) opener.current?.focus({preventScroll:true}) }
-  }, [visible, modal, expanded, forceModal, desktop])
+  }, [visible, modal, expanded, forceModal, desktop, compactModal])
   return createPortal(<>
     {visible && modal && <div className="generation-editor-mask" onPointerDown={() => { menuAtMaskPress.current = !!panel.current?.querySelector('[data-design-menu-open="true"], .generation-video-advanced[aria-expanded="true"]') }} onClick={() => {
       if (menuAtMaskPress.current) { menuAtMaskPress.current = false; return }
-      if (desktop && expanded && !forceModal) setExpanded(false)
+      if (desktop && expanded && !forceModal && !compactModal) setExpanded(false)
       else dismiss.current()
     }} />}
     <section ref={panel} hidden={!visible} tabIndex={-1} role={modal ? 'dialog' : 'complementary'} aria-modal={modal || undefined} aria-label={title}
-      className="canvas-workbench-dialog wb-details generation-card-editor" data-expanded={modal} data-narrow={!desktop} data-form-layout={formLayout} data-long-form={longForm} data-material={material} data-focus-layout={focusLayout} data-card-type={cardType}
+      className="canvas-workbench-dialog wb-details generation-card-editor" data-expanded={modal} data-narrow={!desktop} data-compact-model-editor={compactModal} data-form-layout={formLayout} data-long-form={longForm} data-material={material} data-focus-layout={focusLayout} data-card-type={cardType}
       style={!modal ? { left: placement.left, top: placement.top, width: placement.width, maxHeight: Math.min(anchoredHeightLimit, placement.maxHeight) } : undefined}>
       <header className={`wb-details-header${material ? ' generation-model-editor-chrome' : ''}`}>{!material && <div className="generation-editor-heading" data-name-editor={editableTitle}>{focusLayout && <span className="generation-editor-modality" aria-hidden="true">{modality === 'image' ? <PictureOutlined /> : <FileTextOutlined />}</span>}{editableTitle ? <div ref={setTitleHost} className="design-title-host" /> : <h2 title={title}>{title}</h2>}{status && <small role="status">{status}</small>}</div>}
         <div ref={setHeader} className="generation-editor-tools" />
         {modal && layoutAction}
-        {desktop && !forceModal && <WorkbenchIconButton variant="quiet" label={expanded ? uiText("收起详情") : uiText("展开详情")} icon={expanded ? <ShrinkOutlined /> : <ExpandOutlined />} onClick={() => setExpanded(value=>!value)} />}
-        {(!desktop || !material) && <WorkbenchIconButton style={!desktop && formLayout ? { minWidth: 44, minHeight: 44 } : undefined} variant="quiet" label={uiText("关闭详情")} icon={<CloseOutlined />} onClick={() => desktop && expanded && !forceModal ? setExpanded(false) : dismiss.current()} />}
+        {desktop && !forceModal && !compactModal && <WorkbenchIconButton variant="quiet" label={expanded ? uiText("收起详情") : uiText("展开详情")} icon={expanded ? <ShrinkOutlined /> : <ExpandOutlined />} onClick={() => setExpanded(value=>!value)} />}
+        {(!desktop || !material || compactModal) && <WorkbenchIconButton style={!desktop && formLayout ? { minWidth: 44, minHeight: 44 } : undefined} variant="quiet" label={uiText("关闭详情")} icon={<CloseOutlined />} onClick={() => desktop && expanded && !forceModal && !compactModal ? setExpanded(false) : dismiss.current()} />}
       </header>
       <div className="wb-details-body">{diagnosticSerial !== undefined && unavailableDiagnostic === diagnosticSerial && <p role="status">{uiText("原问题位置当前不可用，已打开相关卡片。")}</p>}{/* 隐藏时保留页脚宿主，避免 portal 重建导致媒体选择状态丢失。 */}<CanvasEditorTitle.Provider value={{ host: titleHost, open: visible, typeLabel }}><CanvasEditorHeader.Provider value={header}><CanvasEditorFooter.Provider value={footer}><WorkbenchReadingContext.Provider value>{sourceFocus && sourceNotice?.serial === sourceFocus.serial && <div role="status">{sourceNotice.message}</div>}{children}</WorkbenchReadingContext.Provider></CanvasEditorFooter.Provider></CanvasEditorHeader.Provider></CanvasEditorTitle.Provider></div>
       <div ref={setFooter} className="generation-editor-actions" />
