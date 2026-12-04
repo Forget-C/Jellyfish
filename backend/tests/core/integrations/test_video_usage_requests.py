@@ -107,6 +107,7 @@ async def test_vidu_q3_reference_protocol_preserves_image_order_and_named_prompt
 @pytest.mark.asyncio
 @pytest.mark.parametrize('kwargs', [
     {'model': 'viduq3-pro', 'frame_references': {'key_frames': ['image']}},
+    {'model': ' viduq3-pro ', 'frame_references': {'key_frames': ['image']}},
     {'model': 'viduq3-mix'},
     {'model': 'viduq3-drama', 'reference_images': ['https://example.test/1.png'], 'seconds': 1},
     {'model': 'viduq3-turbo', 'reference_images': ['https://example.test/1.png'], 'seconds': 16},

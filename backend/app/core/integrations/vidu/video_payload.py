@@ -16,7 +16,8 @@ from app.core.integrations.vidu.video_capabilities import validate_vidu_video_op
 def build_create_video_request(input_: VideoGenerationInput) -> tuple[str, dict[str, Any]]:
     """按主体或帧参考语义选择 Vidu 视频端点，二者不混用。"""
     model = (input_.model or "").strip()
-    if not resolve_video_adapter_usage(provider="vidu", model=input_.model).model_supported:
+    input_ = input_.model_copy(update={"model": model})
+    if not resolve_video_adapter_usage(provider="vidu", model=model).model_supported:
         raise ValueError("Vidu video generation requires model")
     validate_vidu_video_options(input_)
     references = _ordered_references(input_)
