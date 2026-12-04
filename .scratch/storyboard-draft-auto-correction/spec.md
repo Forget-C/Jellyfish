@@ -2,6 +2,12 @@
 
 Status: ready-for-agent
 
+Completion: resolved
+
+Integration branch: codex-storyboard-draft-auto-correction
+
+Validated revision: c50ad064
+
 ## Problem Statement
 
 在「分镜画布-20261204-155417」中，助手已经生成 9 个镜头，却在写入画布前停下。第 5、6 镜把“孙悟空的分身”登记为新增角色，引用的原句是“孙悟空施展七十二变，化作千只分身围攻。”逐字校验拦下了角色名称。创作者看到的最后一条提示是处理预算已用尽，无法据此决定怎样保留这份草案。
