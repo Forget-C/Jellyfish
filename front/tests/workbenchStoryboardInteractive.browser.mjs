@@ -323,6 +323,11 @@ try {
   const groundedSaved = await data(canvas(grounded.canvas_id))
   assert.deepEqual(groundedSaved.document.storyboard.shots.map(shot => shot.object_ids.length), [3, 1])
 
+  const groundedLight = groundedSaved.document.cards.find(item => item.type === 'direction.lighting')
+  assert.equal(groundedLight.fields.light_direction.text, '侧光从左方照入。照明对象：前门的阿同。')
+  const groundedMovement = groundedSaved.document.cards.find(item => item.type === 'direction.movement')
+  assert.equal(groundedMovement.fields.movement_path.text, '镜头跟随前门的阿同')
+
   await writeFile(join(output, 'harness-cutover.json'), JSON.stringify({
     legacyDisabled: finalCalls.legacy_storyboard_disabled,
     legacyAttempts: finalCalls.legacy_storyboard_attempts,
@@ -525,6 +530,23 @@ try {
   await card('拒绝失败后的建议').getByRole('button', { name: '处理提取问题', exact: true }).click()
   await assistant.getByText(/当前没有可执行的替代方案/).waitFor()
   assert.equal(await failureCard.getByRole('button', { name: '重新生成整份分镜', exact: true }).count(), 0)
+  await page.goto(location)
+  await control({ design_subject_case: 'blocked' })
+  const blockedSubject = await launchAdditionalStoryboard('保留唯一照明依据')
+  await failureCard.getByText(/无法无损保存照明对象/).first().waitFor()
+  assert.equal((await data(storyboard(blockedSubject.task_id))).status, 'failed')
+  assert.ok(!(await data(canvas(blockedSubject.canvas_id))).document.storyboard)
+  await closeAssistant()
+  await control({ design_subject_case: 'unregistered' })
+  const unknownSubject = await launchAdditionalStoryboard('确认照明对象')
+  await question.getByText(/无法确定照明对象/).waitFor()
+  assert.ok(!(await data(canvas(unknownSubject.canvas_id))).document.storyboard)
+  await question.getByRole('button', { name: '同意', exact: true }).click()
+  await assistant.getByRole('button', { name: '进入画布', exact: true }).waitFor()
+  const confirmedLight = (await data(canvas(unknownSubject.canvas_id))).document.cards.find(item => item.type === 'direction.lighting')
+  assert.equal(confirmedLight.fields.light_direction.text, '侧光从左方照入。照明对象：前门的阿同。')
+  await closeAssistant()
+  await control({ design_subject_case: '' })
   const battleChapter = 'draft-findings'
   const battleSource = '孙悟空举棒。山谷响起雷声。奥特曼落地。双方对峙。孙悟空施展七十二变，化作千只分身围攻。奥特曼击破分身。金光冲天。银光迎击。白芒遮住山谷。'
   await data(studio + '/chapters', 'POST', { id: battleChapter, project_id: project, index: 1, title: '山谷', raw_text: battleSource })
@@ -539,7 +561,7 @@ try {
   const mixed = await launchAdditionalStoryboard('九镜草案问题')
   await failureCard.getByText('镜头 05、镜头 06', { exact: true }).waitFor()
   await failureCard.getByText(/镜头 09.*待定/).waitFor()
-  await failureCard.getByText(/镜头 01.*光影与色彩/).waitFor()
+  await assistant.getByText(/镜头 1.*光影与色彩.*已保留照明对象/).waitFor()
   await failureCard.getByText(/角色身份确认后/).waitFor()
   assert.equal(await failureCard.getByText(/孙悟空的分身.*未出现在原文/).count(), 1)
   assert.ok(!(await data(canvas(mixed.canvas_id))).document.storyboard)
