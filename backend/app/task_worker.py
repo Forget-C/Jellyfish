@@ -43,7 +43,8 @@ from app.models.task import Task
 from app.services.file_cleanup import FileCleaner, ORPHAN_AUDIT_LOGGER
 from app.services.directing.errors import DirectingOutputError
 from app.services.directing.review_revision import ReviewRevisionService
-from app.services.directing.storyboard_assembly import repair_unsupported_storyboard_subjects, validate_storyboard
+from app.services.directing.storyboard_assembly import validate_storyboard
+from app.services.directing.storyboard_design_subjects import repair_design_subjects, apply_subject_answer
 from app.services.directing.storyboard_harness import StoryboardDecision, StoryboardHarness, draft_storyboard
 from app.services.directing.storyboard_production import plan_storyboard_production
 from app.services.directing.storyboard_prompt import prompt_units
@@ -827,16 +828,31 @@ class TaskWorker:
             failure = DirectingOutputError('分镜校验未完成，已保留草案。')
             failure.storyboard_structure = saved
             raise failure
-        grounded = None
-        if not args.get('structure_resume') and not (task.storyboard_interaction or {}).get('resume'):
-            grounded = repair_unsupported_storyboard_subjects(retained['draft'], args)
-        if grounded:
-            repair, details = grounded
-            pending, reason = None, None
-            history = {**saved, 'grounded_repair_details': details}
+        subjects = repair_design_subjects(retained['draft'], args)
+        revision = approved_draft_revision({'review_draft': retained['draft']})
+        resume = (task.storyboard_interaction or {}).get('resume') or {}
+        subjects = apply_subject_answer(subjects, retained['draft'], args, resume, revision)
+        if subjects.details:
+            saved = {**retained, 'draft': subjects.candidate.model_dump(mode='json'), 'grounded_repair_details': [
+                *retained.get('grounded_repair_details', []), *subjects.details]}
+            retained = diagnose_retained_structure(saved, args)
+            saved = retained
+        if retained['issues'] and saved.get('grounded_repair_details'):
+            async with self.sessions() as db:
+                if not await self._save_storyboard_checkpoint(db, task, {'storyboard_structure': saved}, 'repairing_structure'):
+                    return None
+        history = saved
+        if not retained['issues']:
+            repair, pending, reason = subjects.candidate, None, None
+        elif subjects.choice:
+            choice = subjects.choice
+            question = StoryboardQuestion(id=uuid4().hex, draft_revision=approved_draft_revision({'review_draft': saved['draft']}),
+                **{key: choice[key] for key in ('question', 'impact', 'suggestion', 'shot_ids')})
+            repair, pending, reason = None, {'question': question.model_dump(mode='json'), 'scope': choice['scope']}, None
+        elif subjects.blocker:
+            repair, pending, reason = None, None, subjects.blocker
         else:
             repair, pending, reason = await self._decide_storyboard_structure(task, harness, stopped, retained, args)
-            history = saved
         if repair:
             async with self.sessions() as db:
                 if not await self._save_storyboard_checkpoint(db, task, {

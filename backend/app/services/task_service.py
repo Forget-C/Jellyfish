@@ -301,6 +301,12 @@ class TaskService:
         if (row is None or row.kind not in ('directing_storyboard', 'directing_storyboard_check')
                 or row.status != TaskStatus.running or row.cancel_requested_at):
             return False
+        repaired = (draft.get('storyboard_structure') or {}).get('grounded_repair_details', [])
+        previous = ((row.result or {}).get('storyboard_structure') or {}).get('grounded_repair_details', [])
+        added = [description for description in repaired if description not in previous]
+        if added:
+            message = StoryboardDialogueMessage(id=uuid4().hex, role='assistant', text='已完成可核实的局部修正。', result_details=added)
+            self._storyboard_event(row, 'storyboard.message', message.model_dump(mode='json'))
         row.result = deepcopy(draft)
         row.stage = stage
         if repair:
