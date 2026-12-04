@@ -147,7 +147,7 @@ export function RunHistory({ menuTrigger, runs, canvas, catalog, currentOutputs,
             const acceptedAt = latestRun.acceptedAt && new Date(latestRun.acceptedAt)
             const time = acceptedAt && Number.isFinite(acceptedAt.getTime())
               ? (acceptedAt.getFullYear() === currentYear ? timeFormat.recent : timeFormat.archive).format(acceptedAt) : undefined
-            return <Button key={id} variant="quiet" className="generation-history-row generation-history-card-row" data-history-card={id} onClick={() => openCard(id)}>
+            return <Button key={id} variant="quiet" className="generation-drawer-row generation-history-row generation-history-card-row" data-history-card={id} onClick={() => openCard(id)}>
               <strong>{cardName(id, node)}</strong><span>{status(node)} <RightOutlined aria-hidden /></span>
               <small>
                 <span>{uiText("{{count}} 次运行", { count: records.size })}{!actualCards.has(id) && ` · ${uiText("源卡已删除")}`}{node.basis?.model?.name && ` · ${node.basis.model.name}`}</span>
@@ -167,7 +167,7 @@ export function RunHistory({ menuTrigger, runs, canvas, catalog, currentOutputs,
               {filtered.map(({ item, number }) => {
                 const node = item.nodes[0]
                 const count = item.nodes.reduce((total, value) => total + (value.outputs.length || Number(!!value.text && !activeNode(value))), 0)
-                return <Button key={item.runId} variant="quiet" className="generation-history-row" data-history-run={item.runId} onClick={() => openRun(item.runId)}>
+                return <Button key={item.runId} variant="quiet" className="generation-drawer-row generation-history-row" data-history-run={item.runId} onClick={() => openRun(item.runId)}>
                   <strong>{uiText("第 {{value1}} 次运行", { value1: number })}</strong><span>{status(node)} <RightOutlined aria-hidden /></span>
                   <small>{[node.basis?.model?.name, count > 0 && uiText("{{value}} 份产物", { value: count }), node.error_message].filter(Boolean).join(' · ')}</small>
                 </Button>

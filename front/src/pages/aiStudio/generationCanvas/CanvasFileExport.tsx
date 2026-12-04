@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { DownloadOutlined } from '@ant-design/icons'
 import { Alert, Checkbox } from 'antd'
 import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
+import { WorkbenchDialogActions } from '../../../components/workbench/WorkbenchModal'
 import { ApiError, StudioGenerationCanvasesService as Canvases } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
 import { resolveAssetUrl } from '../assets/utils'
@@ -114,11 +115,11 @@ export function CanvasFileExportActions({ state, total, onSelectAll }: {
       action={failedId && <WorkbenchButton size="small" onClick={() => state.toggleSelection(failedId, false)}>
         {uiText('移除失败文件')}
       </WorkbenchButton>} />}
-    <div className="generation-files-export-actions">
-      {total !== undefined && <WorkbenchButton disabled={total === 0 || state.loading} loading={state.selecting}
-        onClick={onSelectAll}>{uiText('全选筛选结果（{{count}}）', { count: total })}</WorkbenchButton>}
+    <WorkbenchDialogActions secondary={
+      total !== undefined && <WorkbenchButton disabled={total === 0 || state.loading} loading={state.selecting}
+        onClick={onSelectAll}>{uiText('全选筛选结果（{{count}}）', { count: total })}</WorkbenchButton>}>
       <WorkbenchButton variant="primary" icon={<DownloadOutlined />} disabled={state.selected.size === 0 || state.selecting} loading={state.loading}
         onClick={() => void state.start()}>{uiText('导出所选（{{count}}）', { count: state.selected.size })}</WorkbenchButton>
-    </div>
+    </WorkbenchDialogActions>
   </footer>
 }

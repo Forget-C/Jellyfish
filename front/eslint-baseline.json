@@ -23,13 +23,6 @@
       "count": 1
     },
     {
-      "file": "src/components/workbench/WorkbenchDetails.tsx",
-      "rule": "react-hooks/exhaustive-deps",
-      "severity": 1,
-      "fingerprint": "517ede19ad3ec025f572686de973a0c455c3c387ed91627fb0468cefd4e1cf33",
-      "count": 1
-    },
-    {
       "file": "src/pages/aiStudio/agents/AgentEdit.tsx",
       "rule": "react-hooks/exhaustive-deps",
       "severity": 1,

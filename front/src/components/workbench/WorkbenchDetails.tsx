@@ -21,9 +21,9 @@ export function WorkbenchDetailsProvider({ children }: { children: ReactNode }) 
 }
 
 /** 非事务性详情外壳；保留同一编辑会话，保存和关闭保护由调用方负责。 */
-export function WorkbenchDetails({ title, status, open, onClose, trigger, children, initialExpanded = false, closeDisabled = false, onDeactivate, focusTarget, headerLeading, drawer = false, ariaLabel }: {
+export function WorkbenchDetails({ title, status, open, onClose, trigger, children, initialExpanded = false, closeDisabled = false, onDeactivate, focusTarget, headerLeading, drawer = false, expandable = !drawer, ariaLabel }: {
   focusTarget?: { fieldId: string; serial: number }
-  headerLeading?: ReactNode; drawer?: boolean; ariaLabel?: string
+  headerLeading?: ReactNode; drawer?: boolean; expandable?: boolean; ariaLabel?: string
   title: string; status?: ReactNode; open: boolean; onClose: () => void; trigger?: HTMLElement; children: ReactNode; initialExpanded?: boolean; closeDisabled?: boolean; onDeactivate?: () => void;
 }) {
   const uiText = useUiText()
@@ -107,7 +107,7 @@ export function WorkbenchDetails({ title, status, open, onClose, trigger, childr
         target?.focus({ preventScroll: true })
       }
     }
-  }, [visible, modal, drawer])
+  }, [visible, modal, drawer, trigger])
   useEffect(() => {
     if (!visible || !focusTarget?.fieldId) return
     const field = document.getElementById(focusTarget.fieldId)
@@ -120,7 +120,7 @@ export function WorkbenchDetails({ title, status, open, onClose, trigger, childr
     aria-modal={modal ? true : undefined} aria-label={ariaLabel} aria-labelledby={ariaLabel ? undefined : titleId}
     className="canvas-workbench-dialog wb-details" data-expanded={expanded} data-drawer={drawer || undefined}>
     <header className="wb-details-header">{headerLeading}<div className="wb-details-heading"><h2 id={titleId} tabIndex={drawer ? -1 : undefined}>{title}</h2>{status && <small role="status">{status}</small>}</div>
-      {!drawer && <WorkbenchIconButton variant="quiet" label={expanded ? uiText("收起详情") : uiText("展开详情")} icon={expanded ? <ShrinkOutlined /> : <ExpandOutlined />} onClick={() => setExpanded(value => !value)} />}
+      {expandable && (!drawer || desktop) && <WorkbenchIconButton variant="quiet" label={expanded ? uiText("收起详情") : uiText("展开详情")} icon={expanded ? <ShrinkOutlined /> : <ExpandOutlined />} onClick={() => setExpanded(value => !value)} />}
       <WorkbenchIconButton variant="quiet" label={uiText("关闭详情")} icon={<CloseOutlined />} disabled={closeDisabled} onClick={() => close.current()} />
     </header>
     <div className="wb-details-body"><WorkbenchReadingContext.Provider value>{children}</WorkbenchReadingContext.Provider></div>

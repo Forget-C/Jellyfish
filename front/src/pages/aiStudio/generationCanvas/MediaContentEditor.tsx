@@ -21,16 +21,20 @@ export type MediaContentEditorProps = {
 }
 
 /** 固定文件的原生预览保留视频音轨，音频不走图片兜底。 */
-export function MediaPreview({ fileId, type, onDuration, onError }: { fileId: string; type: string; onDuration?: (seconds: number) => void; onError?: () => void }) {
+export function MediaPreview({ fileId, type, label, poster, onDuration, onError }: {
+  fileId: string; type: string; label?: string; poster?: string; onDuration?: (seconds: number) => void; onError?: () => void
+}) {
   const uiText = useUiText()
   const src = buildFileDownloadUrl(fileId)
-  if (type === 'audio') return <audio aria-label={uiText("音频预览")} src={src} controls onError={onError} onLoadedMetadata={event => { if (Number.isFinite(event.currentTarget.duration)) onDuration?.(event.currentTarget.duration) }} preload="metadata" style={{ width: '100%' }} />
-  if (type === 'video') return <video className="generation-native-video" data-preview-file-id={fileId} aria-label={uiText("视频预览")} src={src} controls playsInline onError={onError} onLoadedMetadata={event => { if (Number.isFinite(event.currentTarget.duration)) onDuration?.(event.currentTarget.duration) }} preload="metadata" style={{ width: '100%' }} />
+  if (type === 'audio') return <audio aria-label={label ?? uiText("音频预览")} src={src} controls onError={onError} onLoadedMetadata={event => { if (Number.isFinite(event.currentTarget.duration)) onDuration?.(event.currentTarget.duration) }} preload="metadata" style={{ width: '100%' }} />
+  if (type === 'video') return <video className="generation-native-video" data-preview-file-id={fileId} aria-label={label ?? uiText("视频预览")} src={src} poster={poster} controls playsInline onError={onError} onLoadedMetadata={event => { if (Number.isFinite(event.currentTarget.duration)) onDuration?.(event.currentTarget.duration) }} preload="metadata" style={{ width: '100%' }} />
   return <ImageCardPreview fileId={fileId} style={{ maxWidth: '100%', maxHeight: 260 }} />
 }
 
 /** 同一文件的播放器随状态刷新保留，调用方按文件身份重建以清除旧播放位置。 */
-export function PlaybackContent({ fileId, type, onDuration }: { fileId: string; type: 'audio' | 'video'; onDuration?: (seconds: number | undefined) => void }) {
+export function PlaybackContent({ fileId, type, label, poster, onDuration }: {
+  fileId: string; type: 'audio' | 'video'; label?: string; poster?: string; onDuration?: (seconds: number | undefined) => void
+}) {
   const uiText = useUiText()
   const preview = useRef<HTMLDivElement>(null)
   const [failed, setFailed] = useState(false)
@@ -40,7 +44,7 @@ export function PlaybackContent({ fileId, type, onDuration }: { fileId: string; 
   }, [])
   return <div className="generation-playback-content" ref={preview}>
     {failed && <small role="status">{uiText("媒体暂不可播放")}</small>}
-    <MediaPreview fileId={fileId} type={type} onDuration={seconds => { setFailed(false); onDuration?.(seconds) }}
+    <MediaPreview fileId={fileId} type={type} label={label} poster={poster} onDuration={seconds => { setFailed(false); onDuration?.(seconds) }}
       onError={() => { setFailed(true); onDuration?.(undefined) }} />
   </div>
 }

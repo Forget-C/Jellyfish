@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Alert, Empty, Select, Spin } from 'antd'
 import { ArrowLeftOutlined, FileImageOutlined, FolderOpenOutlined, PlayCircleOutlined, SoundOutlined } from '@ant-design/icons'
 import { currentLanguage } from '../../../i18n'
@@ -10,6 +10,8 @@ import type { CanvasFilePage, CanvasFileRead, CanvasFileSource, FileType } from 
 import { buildFileDownloadUrl, resolveAssetUrl } from '../assets/utils'
 import { CanvasFileExportActions, CanvasFileSelection, useCanvasFileExport } from './CanvasFileExport'
 import { CanvasFileUsages } from './CanvasFileUsages'
+import { ImageCardPreview } from './ImageContentCardSummary'
+import { PlaybackContent } from './MediaContentEditor'
 
 type UsageStatus = 'in_use' | 'unused'
 
@@ -31,12 +33,27 @@ export function CanvasFiles({ canvasId, projectId, menuTrigger, savedRevision, p
   const [sourceCardId, setSourceCardId] = useState<string>()
   const [usageStatus, setUsageStatus] = useState<UsageStatus>()
   const [page, setPage] = useState(1)
-  const [result, setResult] = useState<CanvasFilePage>()
+  const [result, setResult] = useState<{ key: string; data: CanvasFilePage }>()
   const [loading, setLoading] = useState(false)
   const [failed, setFailed] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const [preview, setPreview] = useState<CanvasFileRead>()
-  const [previewFailed, setPreviewFailed] = useState(false)
+  const previewTrigger = useRef<HTMLElement>()
+  const previewArea = useRef<HTMLElement>(null)
+  const listArea = useRef<HTMLElement>(null)
+  const queryKey = JSON.stringify([mediaType, sourceCardId, usageStatus, page])
+  const currentResult = result?.key === queryKey ? result.data : undefined
+
+  useLayoutEffect(() => {
+    if (!open) return
+    if (preview) {
+      previewArea.current?.focus({ preventScroll: true })
+    } else if (previewTrigger.current) {
+      const trigger = previewTrigger.current.isConnected ? previewTrigger.current : listArea.current
+      trigger?.focus({ preventScroll: true })
+      previewTrigger.current = undefined
+    }
+  }, [open, preview])
 
   useEffect(() => {
     if (!open) return
@@ -46,7 +63,7 @@ export function CanvasFiles({ canvasId, projectId, menuTrigger, savedRevision, p
     setFailed(false)
     request.then(({ data }) => {
       if (!current) return
-      setResult(data || undefined)
+      setResult(data ? { key: queryKey, data } : undefined)
       if (data && page > data.pagination.max_page) setPage(data.pagination.max_page)
     }).catch(() => {
       if (current) setFailed(true)
@@ -54,86 +71,88 @@ export function CanvasFiles({ canvasId, projectId, menuTrigger, savedRevision, p
       if (current) setLoading(false)
     })
     return () => { current = false; request.cancel() }
-  }, [open, canvasId, projectId, mediaType, sourceCardId, usageStatus, page, attempt, savedRevision, publication])
+  }, [open, canvasId, projectId, mediaType, sourceCardId, usageStatus, page, queryKey, attempt, savedRevision, publication])
 
   const sourceName = (source: CanvasFileSource) => source.deleted
     ? uiText('{{name}} · 来源卡已删除', { name: source.name })
     : source.name
-  const close = () => { setOpen(false); setPreview(undefined) }
+  const close = () => { previewTrigger.current = undefined; setOpen(false); setPreview(undefined) }
   const locate = (cardId: string) => { close(); onLocate(cardId) }
   const formattedTime = new Intl.DateTimeFormat(currentLanguage(), { dateStyle: 'medium', timeStyle: 'short' })
 
   return <>
     <Button variant="quiet" icon={<FolderOpenOutlined />} data-menu-close aria-expanded={open}
       onClick={open ? close : () => setOpen(true)}>{uiText('画布文件')}</Button>
-    <WorkbenchDetails title={uiText('画布文件')} open={open} onClose={close} trigger={menuTrigger || undefined}
+    <WorkbenchDetails drawer expandable ariaLabel={uiText('画布文件')} title={preview?.name ?? uiText('画布文件')}
+      open={open} onClose={close} trigger={menuTrigger || undefined}
       headerLeading={preview && <WorkbenchIconButton variant="quiet" icon={<ArrowLeftOutlined />}
         label={uiText('返回画布文件')} onClick={() => setPreview(undefined)} />}>
-      {open && (preview ? <section className="generation-files-preview" aria-label={uiText('媒体预览')}>
-        <h3>{preview.name}</h3>
-        {preview.media_type === 'image' && <img src={buildFileDownloadUrl(preview.file_id)} alt={preview.name}
-          onError={() => setPreviewFailed(true)} />}
-        {preview.media_type === 'video' && <video src={buildFileDownloadUrl(preview.file_id)} aria-label={preview.name}
-          poster={resolveAssetUrl(preview.thumbnail)} controls playsInline onError={() => setPreviewFailed(true)} />}
-        {preview.media_type === 'audio' && <audio src={buildFileDownloadUrl(preview.file_id)} aria-label={preview.name}
-          controls onError={() => setPreviewFailed(true)} />}
-        {previewFailed && <Alert type="error" message={uiText('媒体文件无法预览')} />}
-      </section> : <section className="generation-files" aria-label={uiText('画布文件列表')}>
-        <div className="generation-files-filters">
-          <Select aria-label={uiText('媒体类型')} value={mediaType ?? ''} options={[
-            { value: '', label: uiText('全部类型') },
-            ...Object.entries(mediaLabels).map(([value, label]) => ({ value, label: uiText(label) })),
-          ]} onChange={value => { setMediaType((value || undefined) as FileType | undefined); setPage(1); exportState.clearSelection() }} />
-          <Select aria-label={uiText('来源卡片')} value={sourceCardId || ''} options={[
-            { value: '', label: uiText('全部来源卡片') },
-            ...(result?.sources || []).map(source => ({ value: source.card_id, label: sourceName(source) })),
-          ]} onChange={value => { setSourceCardId(value || undefined); setPage(1); exportState.clearSelection() }} />
-          <Select<UsageStatus | ''> aria-label={uiText('使用状态')} value={usageStatus ?? ''} options={[
-            { value: '' as const, label: uiText('全部状态') },
-            { value: 'in_use' as const, label: uiText('在用') },
-            { value: 'unused' as const, label: uiText('未在用') },
-          ]} onChange={value => { setUsageStatus(value || undefined); setPage(1); exportState.clearSelection() }} />
-        </div>
-        {loading ? <Spin aria-label={uiText('正在读取画布文件')} /> : failed ?
-          <Alert type="error" message={uiText('读取画布文件失败')} action={
-            <Button size="small" onClick={() => setAttempt(value => value + 1)}>{uiText('重试')}</Button>
-          } /> : result && <>
-            <small role="status">{uiText('共 {{count}} 项文件', { count: result.pagination.total })}</small>
-            {result.items.length ? <ul className="generation-files-list">
-              {result.items.map(file => {
-                const Icon = mediaIcons[file.media_type]
-                const thumbnail = resolveAssetUrl(file.thumbnail) ?? (file.media_type === 'image' ? buildFileDownloadUrl(file.file_id) : undefined)
-                return <li key={file.file_id}>
-                  <CanvasFileSelection fileId={file.file_id} name={file.name} state={exportState} />
-                  <Button className="generation-files-row" variant="quiet" aria-label={uiText('预览 {{name}}', { name: file.name })}
-                    onClick={() => { setPreviewFailed(false); setPreview(file) }}>
-                    <span className="generation-files-thumbnail">
-                      {thumbnail ? <img src={thumbnail} alt="" loading="lazy" /> : <Icon aria-hidden />}
-                    </span>
-                    <span className="generation-files-metadata">
-                      <strong>{file.name}</strong>
-                      <small>{uiText(mediaLabels[file.media_type])} · <time dateTime={file.created_at}>{formattedTime.format(new Date(file.created_at))}</time></small>
-                      <small>{file.sources.map(sourceName).join(' / ') || uiText('来源卡未知')}</small>
-                    </span>
-                  </Button>
-                  <CanvasFileUsages usage={file.used_by} onLocate={locate} />
-                </li>
-              })}
-            </ul> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description={uiText(mediaType || sourceCardId || usageStatus ? '没有符合筛选条件的文件' : '暂无画布文件')} />}
-            {result.pagination.max_page > 1 && <div className="generation-files-pagination">
-              <Button size="small" disabled={page === 1} onClick={() => setPage(value => value - 1)}>{uiText('上一页')}</Button>
-              <small>{result.pagination.page} / {result.pagination.max_page}</small>
-              <Button size="small" disabled={page >= result.pagination.max_page} onClick={() => setPage(value => value + 1)}>{uiText('下一页')}</Button>
-            </div>}
-          </>}
-        <CanvasFileExportActions state={exportState} total={loading || failed ? undefined : result?.pagination.total}
-          onSelectAll={() => void exportState.selectAll(async () => {
-            const { data } = await Canvases.canvasFilesSelect({ canvasId, projectId, mediaType, sourceCardId, usageStatus })
-            if (!data) throw new Error('Missing canvas file selection')
-            return data.file_ids
-          })} />
-      </section>)}
+      {open && <>
+        {preview && <section ref={previewArea} tabIndex={-1} className="generation-drawer-media generation-files-preview" aria-label={uiText('媒体预览')}>
+          {preview.media_type === 'image'
+            ? <ImageCardPreview key={preview.file_id} fileId={preview.file_id} alt={preview.name} />
+            : <PlaybackContent key={preview.file_id} fileId={preview.file_id} type={preview.media_type}
+              label={preview.name} poster={resolveAssetUrl(preview.thumbnail)} />}
+        </section>}
+        <section ref={listArea} tabIndex={-1} className="generation-files" hidden={!!preview} aria-label={uiText('画布文件列表')}>
+          <div className="generation-files-filters">
+            <Select aria-label={uiText('媒体类型')} value={mediaType ?? ''} options={[
+              { value: '', label: uiText('全部类型') },
+              ...Object.entries(mediaLabels).map(([value, label]) => ({ value, label: uiText(label) })),
+            ]} onChange={value => { setMediaType((value || undefined) as FileType | undefined); setPage(1); exportState.clearSelection() }} />
+            <Select aria-label={uiText('来源卡片')} value={sourceCardId || ''}
+              classNames={{ popup: { root: 'generation-file-source-options' } }} options={[
+              { value: '', label: uiText('全部来源') },
+              ...(result?.data.sources || []).map(source => ({ value: source.card_id, label: sourceName(source) })),
+            ]} onChange={value => { setSourceCardId(value || undefined); setPage(1); exportState.clearSelection() }} />
+            <Select<UsageStatus | ''> aria-label={uiText('使用状态')} value={usageStatus ?? ''} options={[
+              { value: '' as const, label: uiText('全部状态') },
+              { value: 'in_use' as const, label: uiText('在用') },
+              { value: 'unused' as const, label: uiText('未在用') },
+            ]} onChange={value => { setUsageStatus(value || undefined); setPage(1); exportState.clearSelection() }} />
+          </div>
+          {loading && !currentResult && <Spin aria-label={uiText('正在读取画布文件')} />}
+          {failed && <Alert type="error" message={uiText('读取画布文件失败')} action={
+              <Button size="small" onClick={() => setAttempt(value => value + 1)}>{uiText('重试')}</Button>
+            } />}
+          {currentResult && <>
+              <small role="status">{uiText('共 {{count}} 项文件', { count: currentResult.pagination.total })}</small>
+              {currentResult.items.length ? <ul className="generation-files-list">
+                {currentResult.items.map(file => {
+                  const Icon = mediaIcons[file.media_type]
+                  const thumbnail = resolveAssetUrl(file.thumbnail) ?? (file.media_type === 'image' ? buildFileDownloadUrl(file.file_id) : undefined)
+                  return <li key={file.file_id} className="generation-drawer-row">
+                    <CanvasFileSelection fileId={file.file_id} name={file.name} state={exportState} />
+                    <Button className="generation-files-row" variant="quiet" aria-label={uiText('预览 {{name}}', { name: file.name })}
+                      onClick={event => { previewTrigger.current = event.currentTarget; setPreview(file) }}>
+                      <span className="generation-files-thumbnail">
+                        {thumbnail ? <img src={thumbnail} alt="" loading="lazy" /> : <Icon aria-hidden />}
+                      </span>
+                      <span className="generation-files-metadata">
+                        <strong>{file.name}</strong>
+                        <small>{uiText(mediaLabels[file.media_type])} · <time dateTime={file.created_at}>{formattedTime.format(new Date(file.created_at))}</time></small>
+                        <small>{file.sources.map(sourceName).join(' / ') || uiText('来源卡未知')}</small>
+                      </span>
+                    </Button>
+                    <CanvasFileUsages usage={file.used_by} onLocate={locate} />
+                  </li>
+                })}
+              </ul> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description={uiText(mediaType || sourceCardId || usageStatus ? '没有符合筛选条件的文件' : '暂无画布文件')} />}
+              {currentResult.pagination.max_page > 1 && <div className="generation-files-pagination">
+                <Button size="small" disabled={page === 1} onClick={() => setPage(value => value - 1)}>{uiText('上一页')}</Button>
+                <small>{currentResult.pagination.page} / {currentResult.pagination.max_page}</small>
+                <Button size="small" disabled={page >= currentResult.pagination.max_page} onClick={() => setPage(value => value + 1)}>{uiText('下一页')}</Button>
+              </div>}
+            </>}
+          <CanvasFileExportActions state={exportState} total={loading || failed ? undefined : currentResult?.pagination.total}
+            onSelectAll={() => void exportState.selectAll(async () => {
+              const { data } = await Canvases.canvasFilesSelect({ canvasId, projectId, mediaType, sourceCardId, usageStatus })
+              if (!data) throw new Error('Missing canvas file selection')
+              return data.file_ids
+            })} />
+        </section>
+      </>}
     </WorkbenchDetails>
   </>
 }

@@ -8,15 +8,15 @@ import { CardStatusSummary } from './CardStatusSummary'
 import { GenerationCardFrame } from './GenerationCardFrame'
 
 /** 基础图片和生成图片均从同一文件下载接口完整预览。 */
-export function ImageCardPreview({ fileId, onLoad, style }: {
-  fileId: string; onLoad?: ReactEventHandler<HTMLImageElement>; style?: CSSProperties
+export function ImageCardPreview({ fileId, onLoad, style, alt }: {
+  fileId: string; onLoad?: ReactEventHandler<HTMLImageElement>; style?: CSSProperties; alt?: string
 }) {
   const uiText = useUiText()
   const [failedFile, setFailedFile] = useState<string>()
   if (failedFile === fileId) return <div className="generation-basic-image-empty" role="status">
     <PictureOutlined aria-hidden /><span>{uiText("图片暂不可预览")}</span>
   </div>
-  return <img data-preview-file-id={fileId} className="generation-basic-image-preview" alt={uiText("图片预览")} src={buildFileDownloadUrl(fileId)}
+  return <img data-preview-file-id={fileId} className="generation-basic-image-preview" alt={alt ?? uiText("图片预览")} src={buildFileDownloadUrl(fileId)}
     style={style} onLoad={onLoad} onError={() => setFailedFile(fileId)} />
 }
 

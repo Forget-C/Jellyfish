@@ -59,8 +59,8 @@ export function RunHistoryNode({ node, currentResult, disabled, saving, cancelli
       {!active && node.status !== 'succeeded' && hasResult && <small className="generation-history-badge">{uiText("部分成果")}</small>}
     </div>
     {hasResult && <div className="generation-history-result">
-      {image && <div className="generation-history-media"><MediaPreview key={image} fileId={image} type="image" /></div>}
-      {playableFile && playerType && <div className="generation-history-media" data-player-open={playerOpen}>
+      {image && <div className="generation-drawer-media generation-history-media"><MediaPreview key={image} fileId={image} type="image" /></div>}
+      {playableFile && playerType && <div className="generation-drawer-media generation-history-media" data-player-open={playerOpen}>
         <WorkbenchButton variant="quiet" aria-expanded={playerOpen} icon={playerOpen ? undefined : <PlayCircleOutlined />}
           onClick={() => setPlayerOpen(!playerOpen)}>
           {playerOpen ? uiText("收起播放器") : playerType === 'video' ? uiText("播放视频") : uiText("播放音频")}

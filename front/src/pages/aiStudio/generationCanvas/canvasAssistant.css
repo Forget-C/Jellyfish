@@ -47,6 +47,9 @@
   inset: 72px 8px 8px auto;
   width: min(calc(100% - 16px), var(--canvas-drawer-width));
 }
+@media (min-width: 1280px) {
+  .wb-details[data-drawer][data-expanded="true"] { width: min(880px, calc(100vw - 16px)); }
+}
 .wb-details[data-drawer] .wb-details-header {
   min-block-size: 40px;
   padding: 0 6px 0 14px;

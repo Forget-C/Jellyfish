@@ -18,7 +18,7 @@
   "媒体类型": "Media type",
   "返回画布文件": "Back to canvas files",
   "画布文件列表": "Canvas file list",
-  "全部来源卡片": "All source cards",
+  "全部来源": "All sources",
   "正在读取画布文件": "Loading canvas files",
   "读取画布文件失败": "Could not load canvas files",
   "共 {{count}} 项文件": "{{count}} files",
