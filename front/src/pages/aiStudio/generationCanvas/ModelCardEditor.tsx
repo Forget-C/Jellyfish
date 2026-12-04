@@ -83,7 +83,8 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
   const referenceSources = new Set(incomingEdges.map(edge => edge.source_card))
   const referenceScope = videoCard && JSON.stringify([document.id, card.id, card.model_id, capability, incomingEdges,
     document.input_order?.[card.id], document.cards?.filter(source => referenceSources.has(source.id) && source.type?.startsWith('reference.')),
-    videoCard.input_bindings, videoCard.design_media_uses, videoCard.excluded_subject_card_ids, videoCard.config])
+    videoCard.input_bindings?.map(binding => [sourceKey(binding.source), binding.input_port, binding.subject_name || '']),
+    videoCard.design_media_uses, videoCard.excluded_subject_card_ids, videoCard.config])
   const [pausedScope, setPausedScope] = useState<string>()
   const refreshTimer = useRef<ReturnType<typeof setTimeout>>()
   useEffect(() => () => clearTimeout(refreshTimer.current), [card.id])
@@ -101,12 +102,12 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
   const videoOutputs = [...resolved.candidates, ...(resolved.compiled?.media || [])]
   const videoCompilation = videoCard?.model_id === savedModelId ? resolved.compiled : undefined
   const savedVideo = videoCard && videoCompilation ? compiledVideoReferences(videoCard, videoCompilation) : undefined
-  const refreshingVideo = !!videoCard && (documentPending || resolved.loading || refreshPaused)
+  const refreshingVideo = !!videoCard && (documentPending || resolved.loading || refreshPaused || resolved.error)
   const videoUses = videoCard && !savedVideo ? videoReferenceUses(videoCard, videoOutputs) : []
   const videoMode = savedVideo?.mode ?? videoReferenceMode(videoUses)
   const [secondsDraft, setSecondsDraft] = useState<string>()
   const videoOutput = videoCard && videoOutputChoices(videoCard.config, capability, videoMode, secondsDraft)
-  const savedDurationIssue = !refreshingVideo && videoOutput?.secondsIssue
+  const savedDurationIssue = !refreshingVideo && !resolved.error && videoCompilation?.revision === savedRevision && videoOutput?.secondsIssue
   const durationPending = !!(videoCard && editorOpen && !disabled && (secondsDraft !== undefined || savedDurationIssue))
   useLayoutEffect(() => {
     if (!durationPending || !onPendingVideoDuration) return
@@ -264,7 +265,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
   </section>}><span><WorkbenchIconButton variant="quiet" size="small" label={uiText("主体参考警告")} tooltipOpen={false} icon={<ExclamationCircleTwoTone twoToneColor={token.colorWarning} />} /></span></Popover>
   const modelParameters = <><CanvasModelSelect className="generation-material-model" modelName={modelName} category={category}
     size="small" variant="borderless" aria-label={uiText("选择模型")} data-diagnostic-control="model_id" placeholder={uiText("选择模型")}
-    disabled={disabled} value={card.model_id || undefined} onChange={id => { if (id) onModelSelect?.(id) }} />{subjectWarning}{parameters}</>
+    disabled={disabled} value={card.model_id || undefined} onChange={id => { if (id) onModelSelect?.(id) }} />{videoCard && <span className="generation-video-subject-warning">{subjectWarning}</span>}{parameters}</>
   const resultDisplay = <label className="generation-result-display"><Switch size="small" aria-label={uiText("显示结果卡")} checked={!!card.show_result_cards} disabled={disabled}
     onChange={checked => onChange({ ...card, show_result_cards: checked })} />{uiText("结果卡")}</label>
   const compiledCriteria = resolved.compiled?.used?.filter(item => item.payload && 'design_type' in item.payload && item.payload.design_type === 'direction.criterion') || []
@@ -334,7 +335,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
     <div ref={setReferenceTools} />
     <section aria-label={uiText("候选参考区")}>{references}</section>
     <section role="region" aria-label={uiText("已保存直接输入")}>
-      <small>{uiText("已保存 revision")} {resolved.revision ?? savedRevision} {uiText("· 本地修改保存后更新")}</small>
+      <small>{uiText("已保存 revision")} {videoCompilation?.revision ?? resolved.revision ?? savedRevision} {uiText("· 本地修改保存后更新")}</small>
       {card.type === 'model.image' && capability && <small>{uiText("参考图片上限：")}{maxImageReferences ?? uiText("未声明")} · {capability.supports_duplicate_reference_images ? uiText("允许重复图片文件") : uiText("不允许重复图片文件")}</small>}
       {sources.map(output => directInput(output))}
       {(resolved.compiled?.diagnostics || []).map((diagnostic, index) => <Alert key={`${diagnostic.code}:${index}`} type={diagnostic.severity === 'warning' ? 'warning' : 'error'}

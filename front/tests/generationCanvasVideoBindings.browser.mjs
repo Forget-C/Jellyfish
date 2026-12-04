@@ -174,22 +174,27 @@ try {
     await page.keyboard.insertText(text)
   }
   await modelEditor.and(page.locator('[data-narrow="false"][data-expanded="false"]')).waitFor()
-  const initialBounds = await prompt.boundingBox()
+  const layout = async () => ({
+    prompt: await prompt.boundingBox(),
+    footer: await modelEditor.getByRole('button', { name: '预检运行', exact: true }).boundingBox(),
+    ratio: await modelEditor.getByRole('combobox', { name: '视频画幅', exact: true }).boundingBox(),
+  })
+  const initialBounds = await layout()
   await prompt.dispatchEvent('compositionstart')
   await editOpeningText('孙悟空双手挥棒')
   await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
-  assert.deepEqual(await prompt.boundingBox(), initialBounds)
+  assert.deepEqual(await layout(), initialBounds)
   assert.equal(compileReads, 0, 'composition does not trigger background compilation')
   assert.ok(await characterTile.isVisible())
   const afterComposition = page.waitForResponse(compileResponse)
   await prompt.dispatchEvent('compositionend')
   await afterComposition
   await characterTile.waitFor()
-  assert.deepEqual(await prompt.boundingBox(), initialBounds)
+  assert.deepEqual(await layout(), initialBounds)
   assert.ok(await prompt.evaluate(editor => editor === document.activeElement && editor.contains(getSelection().anchorNode)))
   await editOpeningText('双手挥棒')
   await associations.getByRole('button', { name: /孙悟空.*候选/ }).waitFor()
-  assert.deepEqual(await prompt.boundingBox(), initialBounds)
+  assert.deepEqual(await layout(), initialBounds)
   await editOpeningText('孙悟空挥棒')
   await page.getByRole('button', { name: '预检运行', exact: true }).click()
   await omniPreview.getByText(/@孙悟空 · 按角色名匹配/).waitFor()
