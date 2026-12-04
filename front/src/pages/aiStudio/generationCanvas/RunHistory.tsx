@@ -1,22 +1,23 @@
 import { useUiText } from '../../../uiText'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { currentLanguage } from '../../../i18n'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Alert, Empty, Segmented } from 'antd'
 import { ArrowLeftOutlined, RightOutlined } from '@ant-design/icons'
-import { WorkbenchButton as Button } from '../../../components/workbench/WorkbenchButton'
+import { WorkbenchButton as Button, WorkbenchIconButton } from '../../../components/workbench/WorkbenchButton'
 import type { CanvasCatalog, CanvasDocument, CanvasNodeRead, CanvasResolvedOutput, CanvasRunRead } from '../../../services/generated'
 import { WorkbenchDetails } from '../../../components/workbench/WorkbenchDetails'
 import { RunHistoryNode } from './RunHistoryNode'
 import { activeNode, canvasNodeStatusLabels } from './useGenerationCanvasRuntime'
 
-type CardRun = { runId: string; nodes: CanvasNodeRead[] }
-type HistoryFilter = 'all' | 'active' | 'problem'
+type CardRun = { runId: string; acceptedAt?: string | null; nodes: CanvasNodeRead[] }
+type HistoryFilter = 'all' | 'active'
 type HistoryPage = { cardId?: string; runId?: string }
 
 function cardHistory(runs: CanvasRunRead[]) {
   const cards = new Map<string, Map<string, CardRun>>()
   for (const run of [...runs].reverse()) for (const node of run.nodes) {
     const records = cards.get(node.card_id) || new Map<string, CardRun>()
-    const record = records.get(run.id) || { runId: run.id, nodes: [] }
+    const record = records.get(run.id) || { runId: run.id, acceptedAt: run.accepted_at, nodes: [] }
     record.nodes.push(node)
     records.set(run.id, record)
     cards.set(node.card_id, records)
@@ -32,6 +33,14 @@ export function RunHistory({ runs, canvas, catalog, currentOutputs, targetRun, t
   onCancel: (runId: string, nodeId?: string) => Promise<void>; cancelling: Set<string>; onClose: () => void
 }) {
   const uiText = useUiText()
+  const locale = currentLanguage()
+  const timeFormat = useMemo(() => {
+    const options = { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' } as const
+    return {
+      recent: new Intl.DateTimeFormat(locale, options),
+      archive: new Intl.DateTimeFormat(locale, { ...options, year: 'numeric' }),
+    }
+  }, [locale])
   const [open, setOpen] = useState(false)
   const [page, setPage] = useState<HistoryPage>({})
   const [filter, setFilter] = useState<HistoryFilter>('all')
@@ -67,16 +76,16 @@ export function RunHistory({ runs, canvas, catalog, currentOutputs, targetRun, t
     const scroller = root.current.closest<HTMLElement>('.wb-details-body')
     const selector = focus.current
     focus.current = undefined
-    const target = selector ? root.current.querySelector<HTMLElement>(selector) : undefined
+    const target = selector ? scroller?.parentElement?.querySelector<HTMLElement>(selector) : undefined
     if (scroller) scroller.scrollTop = page.runId ? 0 : page.cardId ? scroll.current.runs : scroll.current.cards
-    if (selector) (target || root.current.querySelector<HTMLElement>('[data-history-heading]'))?.focus({ preventScroll: true })
+    if (selector) (target || scroller?.parentElement?.querySelector<HTMLElement>('header h2'))?.focus({ preventScroll: true })
   }, [open, page.cardId, page.runId])
 
   const scrollTop = () => root.current?.closest<HTMLElement>('.wb-details-body')?.scrollTop || 0
   const openCard = (cardId: string) => {
     scroll.current = { cards: scrollTop(), runs: 0 }
     setFilter('all')
-    focus.current = '[data-history-heading]'
+    focus.current = 'header h2'
     setPage({ cardId })
   }
   const openRun = (runId: string) => {
@@ -90,8 +99,7 @@ export function RunHistory({ runs, canvas, catalog, currentOutputs, targetRun, t
     setPage(page.runId ? { cardId: page.cardId } : {})
   }
   const status = (node: CanvasNodeRead) => uiText(node.stage === 'cancelling' || cancelling.has(node.id) ? "取消中" : canvasNodeStatusLabels[node.status] || node.status)
-  const showing = (item: CardRun) => filter === 'all' || (filter === 'active'
-    ? item.nodes.some(activeNode) : item.nodes.some(node => node.status === 'failed' || node.status === 'blocked'))
+  const showing = (item: CardRun) => filter === 'all' || item.nodes.some(activeNode)
   const cardName = (id: string, node: CanvasNodeRead) => {
     const card = actualCards.get(id)
     const type = card?.type || node.basis?.card?.type
@@ -111,34 +119,47 @@ export function RunHistory({ runs, canvas, catalog, currentOutputs, targetRun, t
     finally { setSaving('') }
   }
 
+  const currentYear = new Date().getFullYear()
   const cardRuns = group ? [...group.values()] : []
   const latest = cardRuns[0]?.nodes[0]
-  const filtered = cardRuns.map((item, index) => ({ item, number: cardRuns.length - index })).filter(({ item }) => showing(item))
+  const ordered = cardRuns.map((item, index) => ({ item, number: cardRuns.length - index }))
+  const filtered = ordered.filter(({ item }) => showing(item))
+  const selected = ordered.find(({ item }) => item === record)
+  const title = selected ? uiText("第 {{value1}} 次运行", { value1: selected.number })
+    : page.cardId && latest ? cardName(page.cardId, latest) : uiText("运行历史")
   const targetFocus = record?.runId === targetRun && linkedNode
     ? { fieldId: `run-history-node-${linkedNode.id}`, serial: 0 } : undefined
   return <>
     <Button ref={trigger} aria-expanded={open} onClick={open ? close : () => setOpen(true)}>{uiText("运行历史")}</Button>
-    <WorkbenchDetails title={uiText("运行历史")} open={open} onClose={close} trigger={trigger.current || undefined} focusTarget={targetFocus}>
+    <WorkbenchDetails drawer ariaLabel={uiText("运行历史")} title={title} open={open} onClose={close}
+      trigger={trigger.current || undefined} focusTarget={targetFocus}
+      headerLeading={page.cardId && <WorkbenchIconButton variant="quiet" icon={<ArrowLeftOutlined />} onClick={back}
+        label={page.runId ? uiText("返回运行列表") : uiText("返回卡片汇总")} />}>
       {open && <section ref={root} aria-label={uiText("画布运行历史")} className="generation-run-history">
         {message && <p role="status">{message}</p>}{error && <Alert type="error" message={error} />}
         {targetRun && !target && <p role="status">{uiText("正在恢复目标运行记录；若记录不存在，请核实画布来源")}</p>}
         {!page.cardId && <div className="generation-history-list" aria-label={uiText("卡片汇总")} role="region">
           {groups.size === 0 && <Empty description={uiText("尚无运行记录")} />}
           {[...groups].map(([id, records]) => {
-            const node = records.values().next().value!.nodes[0]
-            return <Button key={id} variant="quiet" className="generation-history-row" data-history-card={id} onClick={() => openCard(id)}>
+            const latestRun = records.values().next().value!
+            const node = latestRun.nodes[0]
+            const acceptedAt = latestRun.acceptedAt && new Date(latestRun.acceptedAt)
+            const time = acceptedAt && Number.isFinite(acceptedAt.getTime())
+              ? (acceptedAt.getFullYear() === currentYear ? timeFormat.recent : timeFormat.archive).format(acceptedAt) : undefined
+            return <Button key={id} variant="quiet" className="generation-history-row generation-history-card-row" data-history-card={id} onClick={() => openCard(id)}>
               <strong>{cardName(id, node)}</strong><span>{status(node)} <RightOutlined aria-hidden /></span>
-              <small>{uiText("{{count}} 次运行", { count: records.size })}{!actualCards.has(id) && ` · ${uiText("源卡已删除")}`}{node.basis?.model?.name && ` · ${node.basis.model.name}`}</small>
+              <small>
+                <span>{uiText("{{count}} 次运行", { count: records.size })}{!actualCards.has(id) && ` · ${uiText("源卡已删除")}`}{node.basis?.model?.name && ` · ${node.basis.model.name}`}</span>
+                {time && latestRun.acceptedAt && <span> · <time dateTime={latestRun.acceptedAt}>{uiText("最近 {{time}}", { time })}</time></span>}
+              </small>
             </Button>
           })}
         </div>}
         {page.cardId && latest && <>
-          <Button variant="quiet" icon={<ArrowLeftOutlined />} onClick={back}>{page.runId ? uiText("返回运行列表") : uiText("返回卡片汇总")}</Button>
-          <h3 data-history-heading tabIndex={-1}>{cardName(page.cardId, latest)}</h3>
           {!actualCards.has(page.cardId) && <small>{uiText("源卡已删除")}</small>}
           {!record ? <>
             <Segmented<HistoryFilter> aria-label={uiText("筛选运行")} value={filter} onChange={setFilter} options={[
-              { value: 'all', label: uiText("全部") }, { value: 'active', label: uiText("进行中") }, { value: 'problem', label: uiText("有异常") },
+              { value: 'all', label: uiText("全部") }, { value: 'active', label: uiText("进行中") },
             ]} />
             <div className="generation-history-list">
               {!filtered.length && <Empty description={uiText("没有符合筛选的运行记录")} />}

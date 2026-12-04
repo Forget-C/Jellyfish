@@ -1264,6 +1264,7 @@ class CanvasRunRead(BaseModel):
     id: str
     canvas_id: str
     lifecycle: Literal['active', 'finished']
+    accepted_at: datetime | None = None
     nodes: list[CanvasNodeRead]
 
 

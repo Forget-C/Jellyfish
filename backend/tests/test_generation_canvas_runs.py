@@ -809,6 +809,7 @@ async def test_snapshot_keeps_admission_order_when_run_timestamps_tie_and_events
     recovered = (await runtime.client.get(runtime.url + '/runtime')).json()['data']
     assert [run['id'] for run in recovered['runs']] == [first['run_id'], second['run_id']]
     assert recovered['current_outputs'] == state['current_outputs']
+    assert [run['accepted_at'] for run in recovered['runs']] == ['2026-10-29T12:00:00Z'] * 2
 
 
 @pytest.mark.asyncio

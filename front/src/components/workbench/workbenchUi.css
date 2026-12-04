@@ -63,7 +63,7 @@
 .wb-details[hidden] { display: none; }
 .wb-details[data-expanded="true"] { width: min(880px, calc(100vw - 32px)); }
 .wb-details-header { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--wb-border); }
-.wb-details-header > div:first-child { flex: 1; min-width: 0; }
+.wb-details-header > div:is(:first-child, .wb-details-heading) { flex: 1; min-width: 0; }
 .wb-details-header h2 { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
 .wb-details-header small { color: var(--wb-muted); }
 .wb-details-body { flex: 1; min-height: 0; overflow-y: auto; overflow-wrap: anywhere; scrollbar-gutter: stable; padding: 16px; }

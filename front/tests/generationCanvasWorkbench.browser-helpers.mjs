@@ -406,14 +406,20 @@ export async function renameFreeCanvas(page, name) {
   await settings.waitFor({ state: 'hidden' })
 }
 
+export function runHistoryPanel(page) {
+  const name = { name: '运行历史', exact: true }
+  return page.getByRole('complementary', name).or(page.getByRole('dialog', name))
+}
+
 export async function openRunHistoryRecord(history, { cardId, runId } = {}) {
   await history.waitFor()
   const detail = history.locator('div[data-history-run]')
+  const panel = runHistoryPanel(history.page())
   if (await detail.count()) {
     if (!runId || await detail.getAttribute('data-history-run') === runId) return detail
-    await history.getByRole('button', { name: '返回运行列表', exact: true }).click()
+    await panel.getByRole('button', { name: '返回运行列表', exact: true }).click()
   }
-  const backCards = history.getByRole('button', { name: '返回卡片汇总', exact: true })
+  const backCards = panel.getByRole('button', { name: '返回卡片汇总', exact: true })
   const runRow = runId ? history.locator(`button[data-history-run="${runId}"]`) : history.locator('button[data-history-run]').first()
   if (await backCards.isVisible() && !await runRow.count()) await backCards.click()
   if (!await backCards.isVisible()) {

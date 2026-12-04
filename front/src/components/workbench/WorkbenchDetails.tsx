@@ -21,8 +21,9 @@ export function WorkbenchDetailsProvider({ children }: { children: ReactNode }) 
 }
 
 /** 非事务性详情外壳；保留同一编辑会话，保存和关闭保护由调用方负责。 */
-export function WorkbenchDetails({ title, status, open, onClose, trigger, children, initialExpanded = false, closeDisabled = false, onDeactivate, focusTarget }: {
+export function WorkbenchDetails({ title, status, open, onClose, trigger, children, initialExpanded = false, closeDisabled = false, onDeactivate, focusTarget, headerLeading, drawer = false, ariaLabel }: {
   focusTarget?: { fieldId: string; serial: number }
+  headerLeading?: ReactNode; drawer?: boolean; ariaLabel?: string
   title: string; status?: ReactNode; open: boolean; onClose: () => void; trigger?: HTMLElement; children: ReactNode; initialExpanded?: boolean; closeDisabled?: boolean; onDeactivate?: () => void;
 }) {
   const uiText = useUiText()
@@ -54,9 +55,13 @@ export function WorkbenchDetails({ title, status, open, onClose, trigger, childr
     const node = panel.current
     const workbench = document.querySelector<HTMLElement>('.canvas-workbench')
     const toolbar = workbench?.querySelector<HTMLElement>('.canvas-workbench-toolbar, .workbench-toolbar')
-    const position = () => { if (!modal && node && toolbar) node.style.top = `${Math.max(88, toolbar.getBoundingClientRect().bottom + 8)}px` }
+    const position = () => {
+      if (!node || !toolbar) return
+      const bottom = toolbar.getBoundingClientRect().bottom
+      node.style.top = drawer ? `${bottom + (window.innerWidth <= 600 ? 4 : 8)}px` : `${Math.max(88, bottom + 8)}px`
+    }
     const toolbarObserver = new ResizeObserver(position)
-    if (toolbar && !modal) { toolbarObserver.observe(toolbar); position() }
+    if (toolbar && (!modal || drawer)) { toolbarObserver.observe(toolbar); position() }
     const wasInert = workbench?.inert
     if (modal) {
       if (workbench) workbench.inert = true
@@ -102,7 +107,7 @@ export function WorkbenchDetails({ title, status, open, onClose, trigger, childr
         target?.focus({ preventScroll: true })
       }
     }
-  }, [visible, modal])
+  }, [visible, modal, drawer])
   useEffect(() => {
     if (!visible || !focusTarget?.fieldId) return
     const field = document.getElementById(focusTarget.fieldId)
@@ -112,10 +117,10 @@ export function WorkbenchDetails({ title, status, open, onClose, trigger, childr
     }
   }, [visible, focusTarget?.fieldId, focusTarget?.serial])
   return createPortal(<section ref={panel} hidden={!visible} tabIndex={-1} role={modal ? 'dialog' : 'complementary'}
-    aria-modal={modal ? true : undefined} aria-labelledby={titleId}
-    className="canvas-workbench-dialog wb-details" data-expanded={expanded}>
-    <header className="wb-details-header"><div><h2 id={titleId}>{title}</h2>{status && <small role="status">{status}</small>}</div>
-      <WorkbenchIconButton variant="quiet" label={expanded ? uiText("收起详情") : uiText("展开详情")} icon={expanded ? <ShrinkOutlined /> : <ExpandOutlined />} onClick={() => setExpanded(value => !value)} />
+    aria-modal={modal ? true : undefined} aria-label={ariaLabel} aria-labelledby={ariaLabel ? undefined : titleId}
+    className="canvas-workbench-dialog wb-details" data-expanded={expanded} data-drawer={drawer || undefined}>
+    <header className="wb-details-header">{headerLeading}<div className="wb-details-heading"><h2 id={titleId} tabIndex={drawer ? -1 : undefined}>{title}</h2>{status && <small role="status">{status}</small>}</div>
+      {!drawer && <WorkbenchIconButton variant="quiet" label={expanded ? uiText("收起详情") : uiText("展开详情")} icon={expanded ? <ShrinkOutlined /> : <ExpandOutlined />} onClick={() => setExpanded(value => !value)} />}
       <WorkbenchIconButton variant="quiet" label={uiText("关闭详情")} icon={<CloseOutlined />} disabled={closeDisabled} onClick={() => close.current()} />
     </header>
     <div className="wb-details-body"><WorkbenchReadingContext.Provider value>{children}</WorkbenchReadingContext.Provider></div>
