@@ -9,6 +9,7 @@ from app.schemas.storyboard_interaction import StoryboardDialogueMessage, Storyb
 from app.services.chapters.explanations import explanation_basis, source_version
 from app.services.directing.scene_canvas import SceneCanvasService
 from app.services.directing.shooting_explanations import scene_shooting_notes
+from app.services.directing.storyboard_structure import user_structure_issues
 from app.services.task_service import AWAITING_STORYBOARD_ANSWER, TaskService
 
 
@@ -64,6 +65,34 @@ def storyboard_snapshot(task):
             text = '分镜已通过审查并保存。' if saved else '分镜尚未写入画布，请核对处理结果。'
         messages.append(StoryboardDialogueMessage(id=task.id, role='assistant', text=text))
     return len(events), StoryboardHistory(pending_question=pending, tool_calls=list(calls.values()), messages=messages)
+
+
+async def storyboard_conversation_snapshot(db, task):
+    """Prepend committed replies from retries in this canvas, keeping the active cursor task-local."""
+    cursor, history = storyboard_snapshot(task)
+    preceding = []
+    seen = {task.id}
+    retry_of = task.retry_of_task_id
+    while retry_of and retry_of not in seen:
+        previous = await db.get(Task, retry_of)
+        if (not is_storyboard_session(previous) or previous.project_id != task.project_id
+                or previous.target_id != task.target_id
+                or previous.input_snapshot['canvas_id'] != task.input_snapshot['canvas_id']):
+            break
+        seen.add(previous.id)
+        _, earlier = storyboard_snapshot(previous)
+        saved = (previous.result or {}).get('storyboard_structure') or {}
+        args = previous.input_snapshot['run_args']
+        if earlier.messages and previous.status == TaskStatus.failed and saved.get('draft'):
+            issues = user_structure_issues(saved, args['objects'], source_text=args['script_text'])
+            details = [issue['explanation'] for issue in issues if issue['title'] not in ('待定位的问题', '需要调整处理方式')]
+            if details:
+                outcome = earlier.messages[-1]
+                earlier.messages[-1] = outcome.model_copy(update={'result_details': [*outcome.result_details, *details]})
+        preceding.append(earlier.messages)
+        retry_of = previous.retry_of_task_id
+    history.messages = [message for attempt in reversed(preceding) for message in attempt] + history.messages
+    return cursor, history
 
 
 def _answered_message(payload, answers):

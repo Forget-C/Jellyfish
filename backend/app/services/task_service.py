@@ -401,6 +401,12 @@ class TaskService:
         await self.db.flush()
         return cursor
 
+    async def record_storyboard_retry(self, task: Task, text: str) -> None:
+        """Record the accepted retry decision with the new task's admission."""
+        message = StoryboardDialogueMessage(id=uuid4().hex, role='user', text=text)
+        self._storyboard_event(task, 'storyboard.message', message.model_dump(mode='json'))
+        await self.db.flush()
+
     async def record_storyboard_outcome(self, task: Task, text: str, *, details: list[str] | None = None) -> None:
         """Project an actual result in the same transaction as the task outcome."""
         self._close_storyboard_tools(task)

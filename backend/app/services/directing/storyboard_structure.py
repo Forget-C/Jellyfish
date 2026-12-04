@@ -144,7 +144,7 @@ def validate_structure_repair(original: dict, updated: dict, issues: list[str], 
     check(original, updated)
 
 
-def user_structure_issues(saved: dict, objects: list[dict]) -> list[dict]:
+def user_structure_issues(saved: dict, objects: list[dict], *, source_text: str = "") -> list[dict]:
     """Translate known diagnostics without exposing paths or guessing missing identities."""
     draft = saved.get('draft') or {}
     shots = draft.get('shots', [])
@@ -157,6 +157,19 @@ def user_structure_issues(saved: dict, objects: list[dict]) -> list[dict]:
         seen.add(issue)
         row = {'title': '待定位的问题', 'explanation': '暂时无法定位具体内容，请展开技术诊断查看原始记录。',
                'decision': '请核对原文与草案，说明处理方式；依据不足时保留问题。', 'context': ''}
+        if '补漏对象名称必须来自原文' in issue:
+            for item in draft.get('missed_objects', []):
+                if item['name'] in item['excerpt']:
+                    continue
+                location = '、'.join(f'镜头 {index + 1:02d}' for index, shot in enumerate(shots)
+                                    if item['id'] in shot.get('object_ids', []))
+                result.append({
+                    'title': location or '补漏对象命名',
+                    'explanation': f'补漏对象「{item["name"]}」未出现在原文摘录中。',
+                    'decision': f'重新生成整份分镜，将重做全部 {len(shots)} 个镜头。',
+                    'context': item['excerpt'] if item['excerpt'] in source_text else '',
+                })
+            continue
         rejection_reasons = {
             '结构纠错修改了未涉及错误的关联': '纠错修改了本次问题范围之外的关联，整批修改未采用，原草案保持不变。',
             '结构纠错改变了无关参与对象': '纠错改变了本次问题范围之外的参与对象，整批修改未采用，原草案保持不变。',

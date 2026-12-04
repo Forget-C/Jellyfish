@@ -286,7 +286,8 @@ class SceneStoryboardService(SceneObjectService):
             saved = {}
         evidence = diagnose_retained_structure(saved, failed.input_snapshot['run_args'])
         converted = user_structure_issues(evidence,
-                                         failed.input_snapshot.get('run_args', {}).get('objects', [])) if saved.get('draft') else []
+                                         failed.input_snapshot['run_args'].get('objects', []),
+                                         source_text=failed.input_snapshot['run_args']['script_text']) if saved.get('draft') else []
         return {'user_issues': [issue for issue in converted if issue['title'] not in ('上次纠错未采用', '需要调整处理方式')],
                 'current_attempt': structure_attempt(failed), 'history': [structure_attempt(task) for task in lineage[1:]]}
 
@@ -455,7 +456,8 @@ class SceneStoryboardService(SceneObjectService):
                                     stage: str, repair: dict | None = None, *, review_plan: dict | None = None) -> StoryboardTaskRead:
         snapshot = {key: value for key, value in source.input_snapshot.items() if key not in {'agent_request_id', 'agent_request'}}
         files = sorted({item['image_file_id'] for item in snapshot['run_args']['objects'] if item.get('image_file_id')})
-        task = await TaskService(self.db).submit(kind=source.kind, title='重试分镜审查',
+        service = TaskService(self.db)
+        task = await service.submit(kind=source.kind, title='重试分镜审查',
             target_type='directing_sequence', target_id=sequence_id, project_id=self.project_id,
             provider_id=source.provider_id, retry_of_task_id=source.id,
             inputs=[('prepared-reference', index, file_id) for index, file_id in enumerate(files)],
@@ -463,6 +465,8 @@ class SceneStoryboardService(SceneObjectService):
                 'storyboard_request': {**snapshot['storyboard_request'], 'request_id': body.request_id, 'correction_notes': ''},
                 'review_retry_request': body.model_dump(mode='json'), 'review_retry_from': source_id, 'review_retry_stage': stage,
                 'review_targeted_repair': repair})
+        if 'interactive_initial_revision' in snapshot and source.status in (TaskStatus.failed, TaskStatus.cancelled):
+            await service.record_storyboard_retry(task, '同意建议，从分镜审查继续。')
         return await self._storyboard_read(task)
 
     async def _ensure_no_active_storyboard(self, sequence_id: str, canvas_id: str) -> None:
@@ -555,10 +559,13 @@ class SceneStoryboardService(SceneObjectService):
                                           retry_of: str | None = None) -> StoryboardTaskRead:
         """Queue model planning against a verified saved design and its frozen references."""
         files = sorted({item['image_file_id'] for item in snapshot['run_args']['objects'] if item.get('image_file_id')})
-        task = await TaskService(self.db).submit(kind=STORYBOARD_KIND, title='规划分镜制作片段',
+        service = TaskService(self.db)
+        task = await service.submit(kind=STORYBOARD_KIND, title='规划分镜制作片段',
             target_type='directing_sequence', target_id=sequence_id, project_id=self.project_id, provider_id=provider_id,
             inputs=[('prepared-reference', index, file_id) for index, file_id in enumerate(files)], retry_of_task_id=retry_of,
             snapshot={**snapshot, 'scene_admission_order': await self._next_scene_task_order(sequence_id)})
+        if retry_of:
+            await service.record_storyboard_retry(task, '同意建议，重试制作分段。')
         return await self._storyboard_read(task)
 
     @staticmethod
@@ -584,7 +591,8 @@ class SceneStoryboardService(SceneObjectService):
         sequence, chapter = await self._scene(chapter_id, sequence_id, lock=True)
         request = body.model_dump(mode='json')
         original = failed if failed and not regenerate and not body.use_saved_objects else None
-        retry_parent_id = original.id if original else None
+        retry_parent = failed if failed and body.interactive else original
+        retry_parent_id = retry_parent.id if retry_parent else None
         if correction_notes:
             request['correction_notes'] = correction_notes
         if regenerate:
@@ -690,7 +698,8 @@ class SceneStoryboardService(SceneObjectService):
             if original and (original.input_snapshot.get('retry_requires_application')
                              or original.input_snapshot['interactive_initial_revision'] != canvas.revision):
                 authorization['retry_requires_application'] = True
-        task = await TaskService(self.db).submit(kind=STORYBOARD_KIND,
+        service = TaskService(self.db)
+        task = await service.submit(kind=STORYBOARD_KIND,
             title='生成完整分镜' if body.mode == 'complete' else '忠实提取分镜', target_type='directing_sequence',
             target_id=sequence_id, project_id=self.project_id, provider_id=provider_id, retry_of_task_id=retry_parent_id,
             inputs=[('prepared-reference', index, file_id) for index, file_id in enumerate(files)],
@@ -699,6 +708,10 @@ class SceneStoryboardService(SceneObjectService):
                       'review_protected_designs': sorted(protected), 'review_basis': review_basis,
                       **authorization,
                       **({'review_current_document': current} if canvas_id else {})})
+        if failed and body.interactive:
+            text = ('同意建议，在原画布继续处理分镜。' if 'structure_resume' in args
+                    else '同意建议，重新生成整份分镜。')
+            await service.record_storyboard_retry(task, text)
         return await self._storyboard_read(task)
 
     @staticmethod

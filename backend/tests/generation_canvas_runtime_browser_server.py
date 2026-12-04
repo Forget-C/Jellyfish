@@ -218,6 +218,9 @@ class ControlledModel:
                 {'id': 'back', 'excerpt': '后门的阿同等待。', 'object_ids': [objects['后门的阿同']]},
                 *extra,
             ]}
+            if self.params.get('interactive_fixture') and control.get('storyboard_invalid_name_on') == control.get('storyboard_calls'):
+                missed['name'] = '阿同的前门'
+                result['shots'][1]['object_ids'].append(missed['id'])
             revision = control.get('visual_continuity_revision') if storyboard_video_fixture else None
             if revision in ('source', 'target'):
                 result['shots'].pop(0 if revision == 'source' else 1)
@@ -336,7 +339,7 @@ async def set_control(body: dict = Body(...)):
     if storyboard_recovery_fixture:
         for key in ('storyboard_release', 'storyboard_fail_on', 'legacy_storyboard_disabled', 'storyboard_review_release',
                     'storyboard_review_fail_on', 'storyboard_review_conflict_on', 'storyboard_repair_on',
-                    'storyboard_repair_release', 'storyboard_recheck_release', 'storyboard_structure_choices'):
+                    'storyboard_repair_release', 'storyboard_recheck_release', 'storyboard_structure_choices', 'storyboard_invalid_name_on'):
             if key in body:
                 control[key] = body[key]
     return control
@@ -370,6 +373,8 @@ class HarnessProvider(BaseChatModel):
                                             'excerpts': ['兄弟走到桌边站定。', '两人面对面交谈。'], 'seconds': [5, 5]}}}])
                 else:
                     message = AIMessage(content='已保留当前设计。')
+            elif any('补漏对象名称必须来自原文' in issue.get('requirements', '') for issue in inputs.get('issues', [])):
+                message = AIMessage(content='已保留草案。')
             elif any(message.type == 'tool' for message in messages):
                 message = AIMessage(content='已处理问题。')
             elif answer := inputs.get('answer'):

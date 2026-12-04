@@ -1,7 +1,7 @@
 """Compose the public checkpoint from one profile's committed history."""
 from app.schemas.chat import ChatSessionSnapshot, TrialChatHistory
 from app.services.chat import laboratory
-from app.services.directing.storyboard_dialogue import storyboard_session, storyboard_snapshot
+from app.services.directing.storyboard_dialogue import storyboard_conversation_snapshot, storyboard_session
 from app.services.generation_canvas.assistant import CanvasAssistant
 from app.services.studio import text_trials
 from app.services.studio.media_trials import media_snapshot
@@ -22,7 +22,8 @@ async def session_snapshot(db, owner, session_id, page, page_size):
     """Read history and its SSE cursor from the same session projection."""
     kind, project = owner
     if kind == 'storyboard':
-        cursor, history = storyboard_snapshot(await storyboard_session(db, session_id))
+        task = await storyboard_session(db, session_id)
+        cursor, history = await storyboard_conversation_snapshot(db, task)
         return ChatSessionSnapshot(kind=kind, session_id=session_id, cursor=cursor,
                                    capabilities=('observe', 'answer'), history=history)
     if kind in ('text', 'image', 'video'):

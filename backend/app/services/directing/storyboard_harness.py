@@ -188,8 +188,11 @@ class StoryboardDecision:
             async with self.harness.budget.timeout():
                 state = await agent.ainvoke({'messages': [HumanMessage(content=json.dumps(evidence, ensure_ascii=False))]},
                     {'configurable': {'thread_id': self.task.id}, 'recursion_limit': 18})
-        except (TimeoutError, GraphRecursionError):
-            self.reason = '本次分镜处理预算已用尽，已保留草案与复查结果。'
+        except TimeoutError:
+            self.reason = '分镜助手处理超时。'
+            return None
+        except GraphRecursionError:
+            self.reason = '分镜助手已达到处理轮数上限。'
             return None
         except (DirectingOutputError, UnsupportedModelInput, APIStatusError, APITimeoutError) as error:
             logger.warning('storyboard decision failed: %s', type(error).__name__)

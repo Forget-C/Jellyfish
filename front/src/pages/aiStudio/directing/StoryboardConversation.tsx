@@ -95,7 +95,7 @@ export function StoryboardConversation({ taskId, active, progress, applied, onEn
   }
 
   const messages = history?.messages ?? []
-  const running = active && !messages.some(message => message.role === 'assistant')
+  const running = active && messages[messages.length - 1]?.role !== 'assistant'
   const calls = history?.tool_calls ?? []
   const callDetails = calls.length ? <WorkbenchChatToolCalls calls={calls} /> : undefined
   const questionContext = (detail: StoryboardQuestion) => <>

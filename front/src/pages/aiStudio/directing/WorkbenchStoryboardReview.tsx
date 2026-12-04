@@ -160,7 +160,7 @@ export function WorkbenchStoryboardReview({ projectId, chapterId, sequenceId, ca
         editor.handoffStoryboardApplication(); onEnter()
       }}>{uiText("进入当前画布")}</Button>}
       </>}
-      {displayedTask && <WorkbenchStoryboardRetry inline actionHost={actionHost} {...{ projectId, chapterId, sequenceId, canvas, historical, onReviewSource }}
+      {displayedTask && task && <WorkbenchStoryboardRetry inline assistantMode={!!interactive} actionHost={actionHost} {...{ projectId, chapterId, sequenceId, canvas, historical, onReviewSource }}
         onAccepted={onChange} onSubmissionChange={onSubmissionChange} />}
     </Space>
     </div>

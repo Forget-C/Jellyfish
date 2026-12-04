@@ -283,6 +283,38 @@ try {
       finalCursor: committed.cursor, questionAndResult: messages.filter(message => message.question_id === pending.id),
       toolCalls: calls.map(({ name, state }) => ({ name, state })), rechecks: finalCalls.storyboard_recheck_calls },
   }, null, 2) + '\n')
+  await control({ storyboard_invalid_name_on: (await request(api + '/test/runtime-controls')).storyboard_calls + 1 })
+  await page.goto(location)
+  await page.getByRole('button', { name: '生成新分镜画布', exact: true }).click()
+  await creation.getByRole('textbox', { name: '画布名称', exact: true }).fill('补漏对象命名失败')
+  const [failedResponse] = await Promise.all([
+    page.waitForResponse(response => response.request().method() === 'POST' && response.url().endsWith('/storyboards')),
+    creation.getByRole('button', { name: '开始生成', exact: true }).click(),
+  ])
+  const failed = (await failedResponse.json()).data
+  const failureCard = assistant.getByRole('region', { name: '处理分镜生成失败' })
+  await failureCard.getByText('失败原因', { exact: true }).waitFor()
+  await failureCard.getByText(/阿同的前门.*未出现在原文/).waitFor()
+  await failureCard.getByText(/镜头 01、镜头 02/).waitFor()
+  await failureCard.getByText(/重新生成整份分镜.*2 个镜头/).waitFor()
+  await assistant.getByRole('button', { name: '关闭助手', exact: true }).click()
+  await card('补漏对象命名失败').getByRole('button', { name: '处理提取问题', exact: true }).click()
+  await failureCard.getByText('处理建议', { exact: true }).waitFor()
+  const [retryResponse] = await Promise.all([
+    page.waitForResponse(response => response.request().method() === 'POST' && response.url().endsWith('/retry')),
+    failureCard.getByRole('button', { name: '按建议处理', exact: true }).click(),
+  ])
+  const retried = (await retryResponse.json()).data
+  assert.equal(retried.canvas_id, failed.canvas_id)
+  assert.equal(retried.retry_of_task_id, failed.task_id)
+  const replayed = await data(storyboard(failed.task_id) + '/retry', 'POST', retryResponse.request().postDataJSON())
+  assert.equal(replayed.task_id, retried.task_id)
+  assert.equal((await data(storyboard(failed.task_id))).status, 'failed')
+  await assistant.getByText(/同意建议.*重新生成整份分镜/).waitFor()
+  const retryHistory = await data(studio + '/chat/sessions/storyboard/' + retried.task_id + '/snapshot')
+  assert.equal(retryHistory.history.messages.filter(message => message.role === 'user').length, 1)
+  await assistant.getByText(/阿同的前门.*未出现在原文/).waitFor()
+  await assistant.getByRole('button', { name: '进入画布', exact: true }).waitFor()
   process.stdout.write(JSON.stringify({ output, passed: true }) + '\n')
 
 } finally {

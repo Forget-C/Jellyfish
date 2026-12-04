@@ -9,6 +9,8 @@ import type { SceneCanvasSummary, StoryboardRetry, StoryboardRetryBasis } from '
 import { workbenchManagementLocation } from './chapterNavigation'
 import { apiErrorMessage } from '../../../services/apiErrorMessage'
 import { StoryboardBasisPreview } from './StoryboardBasisPreview'
+import { WorkbenchChatDecision } from '../../../components/workbench/WorkbenchChatDecision'
+import { StoryboardIssueSections } from './StoryboardIssueSections'
 
 type RetryIntent = { taskId: string; body: StoryboardRetry }
 
@@ -36,12 +38,13 @@ function RetryContainer({ inline, actionHost, ...props }: React.ComponentProps<t
 }
 
 /** 确认本次依据后重试原画布，未知结果只重放已保存的同一请求。 */
-export function WorkbenchStoryboardRetry({ projectId, chapterId, sequenceId, canvas, historical, onAccepted, onSubmissionChange, onReviewSource, inline = false, actionHost }: {
+export function WorkbenchStoryboardRetry({ projectId, chapterId, sequenceId, canvas, historical, onAccepted, onSubmissionChange, onReviewSource, inline = false, assistantMode = false, actionHost }: {
   projectId: string; chapterId: string; sequenceId: string; canvas: SceneCanvasSummary
   historical: boolean; onAccepted: (taskId: string) => void
   onSubmissionChange: (submitting: boolean) => void
   actionHost?: HTMLElement | null
   inline?: boolean
+  assistantMode?: boolean
   onReviewSource: () => void
 }) {
   useUiText()
@@ -135,16 +138,74 @@ export function WorkbenchStoryboardRetry({ projectId, chapterId, sequenceId, can
   }
   const refresh = () => setRevision(value => value + 1)
   const basis = preview?.basis
+  const assistantChoice = assistantMode && preview?.structure_options?.length === 1 ? preview.structure_options[0] : undefined
+  const regenerateDraft = regenerate || !!(assistantMode && preview?.structure_only && !assistantChoice)
   const ready = (!preview?.review_only || !preview?.review_basis_changed || confirmedReviewBasis) && !loading && retryable && task?.task_id === target && !!basis && !basis.preparation_stale
     && (!basis.object_task_active || basis.preparation_revision > 0 && useSaved)
-    && (regenerate || !preview?.structure_options?.length || (choice === null ? !!notes.trim() : !!choice))
+    && (regenerateDraft || !!assistantChoice || !preview?.structure_options?.length || (choice === null ? !!notes.trim() : !!choice))
   const confirm = () => {
     if (pending) void submit(pending)
     else if (ready && basis && target) void submit({ taskId: target, body: {
-      request_id: crypto.randomUUID(), basis_token: basis.token, regenerate, structure_choice_id: regenerate ? undefined : choice ?? undefined, correction_notes: regenerate || reviewOnly || preview?.production_only ? '' : notes.trim(), use_saved_objects: basis.object_task_active && useSaved,
+      request_id: crypto.randomUUID(), basis_token: basis.token, regenerate: regenerateDraft,
+      structure_choice_id: regenerateDraft ? undefined : assistantChoice?.id ?? choice ?? undefined,
+      correction_notes: assistantMode || regenerateDraft || reviewOnly || preview?.production_only ? '' : notes.trim(),
+      use_saved_objects: basis.object_task_active && useSaved,
     } })
   }
   const verifyLabel = uiText("核实提交结果")
+  if (assistantMode && (target || pending)) {
+    const issues = preview?.user_issues ?? []
+    const diagnostics = preview?.current_attempt?.diagnostics ?? []
+    const retained = !!(preview?.structure_only || preview?.review_only || preview?.prompt_only)
+    const title = uiText('处理分镜生成失败')
+    const advice = basis?.preparation_stale ? uiText('请先刷新对象准备，再核对重试依据。')
+      : basis?.object_task_active && !useSaved ? uiText('请等待对象提取完成，或在下方确认使用已保存对象。')
+      : preview?.review_only ? uiText('从分镜审查继续。')
+      : preview?.production_only ? uiText('按已保存的设计重试制作分段。')
+      : preview?.prompt_only ? uiText('继续编写未完成的提示词。')
+      : regenerateDraft ? (issues.find(issue => issue.decision.startsWith('重新生成整份分镜'))?.decision ?? uiText('重新生成整份分镜，将重做全部镜头。'))
+      : assistantChoice ? assistantChoice.title : uiText('在原画布重新生成整份分镜。')
+    return <WorkbenchChatDecision title={title}
+      actions={(!!preview || !!pending) && <Button type="primary" loading={submitting} disabled={!pending && !ready} onClick={confirm}>
+        {pending ? verifyLabel : uiText('按建议处理')}
+      </Button>}>
+      <StoryboardIssueSections failed
+        reason={issues.length ? <>
+          <p>{uiText('分镜草案未通过结构校验。')}</p>
+          {issues.map((issue, index) => <div key={index}><p>{uiText(issue.explanation)}</p>{issue.context && <blockquote>{issue.context}</blockquote>}</div>)}
+          {task?.error && <p>{uiText('执行停止原因')} · {uiText(task.error)}</p>}
+        </> : uiText(task?.error || preview?.current_attempt?.reason || '分镜生成未完成。')}
+        impact={<>
+          {issues.map((issue, index) => <div key={index}>{uiText(issue.title)}</div>)}
+          {preview && <div>{uiText(retained ? '已保留分镜草案，尚未写入画布。' : '本次尝试未写入画布。')}</div>}
+          {assistantChoice && <div>{assistantChoice.impact}</div>}
+        </>}
+        suggestion={loading ? <Spin aria-label={uiText('正在读取重试依据')} /> : error ? <p role="alert">{error}</p> : preview ? advice : uiText('请先核对提交结果。')} />
+      {pending && !submitting && <Alert type="warning" showIcon message={uiText('重试结果待核实，将使用同一请求身份。')} />}
+      {error && !pending && !loading && <Button size="small" onClick={refresh}>{uiText('重新读取依据')}</Button>}
+      {!!diagnostics.length && <details><summary>{uiText('本轮技术诊断')}</summary><ul>{diagnostics.map((issue, index) => <li key={index}>{issue}</li>)}</ul></details>}
+      {preview?.review_only && preview.review_basis_changed && <Checkbox checked={confirmedReviewBasis} disabled={!!pending || submitting || !preview.review_diff}
+        onChange={event => setConfirmedReviewBasis(event.target.checked)}>{uiText('已核对合并变化，确认审查本次方案')}</Checkbox>}
+      {preview?.review_only && preview.review_basis_changed && preview.review_diff && <details open>
+        <summary>{uiText('本次合并方案')}</summary>
+        {(['added', 'modified', 'removed', 'orphaned'] as const).map((kind, index) => <div key={kind}>
+          <h4>{uiText(['新增', '更新', '移除', '引用受影响'][index])}</h4>
+          <ul>{preview.review_diff?.[kind].map(card => <li key={card.id}>{card.type_name} · {card.name}</li>)}</ul>
+        </div>)}
+      </details>}
+      {preview && <details open={basis?.preparation_stale || basis?.object_task_active || basis?.source_changed || undefined}>
+        <summary>{uiText('本次使用的原文、对象与模型')}</summary>
+        <Descriptions column={1} size="small" items={[
+          { key: 'text', label: uiText('文本模型'), children: preview.text_model_name },
+          { key: 'production', label: uiText('生产模型'), children: preview.production_model_name },
+        ]} />
+        <StoryboardBasisPreview basis={preview.review_only ? { ...preview.basis, source_changed: false } : preview.basis}
+          useSaved={useSaved} onUseSaved={setUseSaved} onRefresh={refresh}
+          emptyText={uiText('本次重试未采用对象参考，可以继续核对。')}
+          onOpenSource={onReviewSource} onOpenObjects={() => navigate(workbenchManagementLocation(projectId, chapterId, sequenceId, 'objects'))} />
+      </details>}
+    </WorkbenchChatDecision>
+  }
   return <>
     {pending && !target ? <Button loading={submitting} onClick={confirm}>{verifyLabel}</Button>
       : !inline && retryable && <Button onClick={() => setTarget(task.task_id)}>{reviewOnly ? uiText("重试审查") : uiText("重试分镜")}</Button>}
