@@ -168,6 +168,21 @@ class ControlledModel:
             return SimpleNamespace(content=json.dumps(result, ensure_ascii=False))
         if args['script_text'] == '空镜。' and 'mode' not in args:
             return SimpleNamespace(content='{"objects": []}')
+        if '化作千只分身围攻' in args['script_text']:
+            if 'mode' not in args:
+                result = {'objects': [{'kind': 'character', 'name': '孙悟空', 'excerpt': '孙悟空举棒'}]}
+            else:
+                hero = args['objects'][0]['id']
+                shots = [{'id': f's{index}', 'excerpt': sentence + '。', 'object_ids': [hero]}
+                         for index, sentence in enumerate(args['script_text'].rstrip('。').split('。'), 1)]
+                for shot in shots[4:6]:
+                    shot['object_ids'].append('clones')
+                shots[0]['designs'] = [{'id': 'gold', 'card_type': 'direction.lighting', 'object_id': hero,
+                    'fields': {'light_direction': {'state': 'proposal', 'text': '金光照亮孙悟空的脸'}}}]
+                shots[8]['visible_result'] = {'state': 'undecided', 'text': '白芒之后谁胜谁负？'}
+                result = {'shots': shots, 'missed_objects': [{'id': 'clones', 'name': '孙悟空的分身',
+                    'kind': 'character', 'excerpt': shots[4]['excerpt']}]}
+            return SimpleNamespace(content=json.dumps(result, ensure_ascii=False))
         assert '前门的阿同' in args['script_text']
         if os.environ.get('CANVAS_BROWSER_STORYBOARD_REEXTRACT') == '1' and '放下信封' in args['script_text']:
             revised = '前门的阿同放下信封。'

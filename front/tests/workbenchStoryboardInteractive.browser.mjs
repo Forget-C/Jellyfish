@@ -11,14 +11,16 @@ import { browserOutput, browserCleanup, captureBackend } from './browser-runtime
 const { chromium } = createRequire(import.meta.url)('playwright')
 const root = fileURLToPath(new URL('..', import.meta.url))
 const output = await browserOutput('jellyfish-workbench-storyboard-interactive-')
-const api = 'http://127.0.0.1:8397', studio = api + '/api/v1/studio'
+const backendPort = process.env.STORYBOARD_BROWSER_API_PORT || '8397'
+const frontendPort = Number(process.env.STORYBOARD_BROWSER_UI_PORT || '4397')
+const api = 'http://127.0.0.1:' + backendPort, studio = api + '/api/v1/studio'
 const project = 'canvas-project', chapter = 'workbench-interactive-storyboard'
 const backend = spawn('uv', ['run', '--no-sync', 'python', '-m', 'tests.generation_canvas_runtime_browser_server'], {
   cwd: join(root, '../backend'),
   env: { ...process.env, PYTHONPATH: join(root, '../backend'), UV_CACHE_DIR: '/tmp/jellyfish-uv-cache',
     CANVAS_BROWSER_SCENE_OBJECTS: '1', CANVAS_BROWSER_STORYBOARD_RECOVERY: '1',
     CANVAS_BROWSER_MEDIA_STORAGE: join(output, 'media'), CANVAS_BROWSER_DATABASE: join(output, 'browser.sqlite'),
-    CANVAS_BROWSER_PORT: '8397' },
+    CANVAS_BROWSER_PORT: backendPort },
   stdio: ['ignore', 'pipe', 'pipe'],
 })
 captureBackend(backend, output)
@@ -59,7 +61,7 @@ try {
   }
   assert.equal(prepared.task?.status, 'succeeded')
   server = await createServer({ root, cacheDir: join(output, 'vite-cache'), server: {
-    host: '127.0.0.1', port: 4397, strictPort: true, hmr: false, proxy: { '/api': api },
+    host: '127.0.0.1', port: frontendPort, strictPort: true, hmr: false, proxy: { '/api': api },
   } })
   await server.listen()
   browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL })
@@ -80,7 +82,7 @@ try {
   })
   const page = await context.newPage()
   page.setDefaultTimeout(12000)
-  const location = 'http://127.0.0.1:4397/projects/' + project + '/chapters/' + chapter + '/workbench-management?sequence=' + sequence.id + '&step=storyboard'
+  const location = 'http://127.0.0.1:' + frontendPort + '/projects/' + project + '/chapters/' + chapter + '/workbench-management?sequence=' + sequence.id + '&step=storyboard'
   const list = page.getByRole('list', { name: '本场画布' })
   const card = name => list.getByRole('listitem').filter({ has: page.getByRole('heading', { name, exact: true }) })
   await control({ storyboard_release: 100, legacy_storyboard_disabled: true, storyboard_review_release: 0 })
@@ -523,6 +525,24 @@ try {
   await card('拒绝失败后的建议').getByRole('button', { name: '处理提取问题', exact: true }).click()
   await assistant.getByText(/当前没有可执行的替代方案/).waitFor()
   assert.equal(await failureCard.getByRole('button', { name: '重新生成整份分镜', exact: true }).count(), 0)
+  const battleChapter = 'draft-findings'
+  const battleSource = '孙悟空举棒。山谷响起雷声。奥特曼落地。双方对峙。孙悟空施展七十二变，化作千只分身围攻。奥特曼击破分身。金光冲天。银光迎击。白芒遮住山谷。'
+  await data(studio + '/chapters', 'POST', { id: battleChapter, project_id: project, index: 1, title: '山谷', raw_text: battleSource })
+  const battleApi = studio + '/projects/' + project + '/directing/chapters/' + battleChapter
+  const battle = await data(battleApi + '/sequences', 'POST', { title: '交手', position: 0,
+    source_version: (await data(battleApi)).source_version, span: { start: 0, end: battleSource.length } })
+  const battleObjects = battleApi + '/sequences/' + battle.id + '/objects'
+  await data(battleObjects + '/extractions/tasks', 'POST', { request_id: 'prepare-battle-cards' })
+  for (let attempt = 0; attempt < 80 && (await data(battleObjects)).task?.status !== 'succeeded'; attempt++) await delay(100)
+  assert.equal((await data(battleObjects)).task.status, 'succeeded')
+  await page.goto(location.replace(chapter, battleChapter).replace(sequence.id, battle.id))
+  const mixed = await launchAdditionalStoryboard('九镜草案问题')
+  await failureCard.getByText('镜头 05、镜头 06', { exact: true }).waitFor()
+  await failureCard.getByText(/镜头 09.*待定/).waitFor()
+  await failureCard.getByText(/镜头 01.*光影与色彩/).waitFor()
+  await failureCard.getByText(/角色身份确认后/).waitFor()
+  assert.equal(await failureCard.getByText(/孙悟空的分身.*未出现在原文/).count(), 1)
+  assert.ok(!(await data(canvas(mixed.canvas_id))).document.storyboard)
   process.stdout.write(JSON.stringify({ output, passed: true }) + '\n')
 
 } finally {

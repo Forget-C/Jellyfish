@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 from pydantic import ValidationError
 
+from app.services.directing.storyboard_draft_findings import draft_findings
 from app.services.generation_canvas.catalog import CARD_TITLES
 from app.core.contracts.directing.scene_storyboard import SceneStoryboard, StoryboardStructureOption
 
@@ -223,7 +224,9 @@ def user_structure_issues(saved: dict, objects: list[dict], *, source_text: str 
     draft = saved.get('draft') or {}
     shots = draft.get('shots', [])
     names = {item['id']: item['name'] for item in objects + draft.get('missed_objects', [])}
-    result = []
+    located = draft_findings(draft, objects, source_text)
+    result = [finding.issue for finding in located]
+    kinds = {finding.kind for finding in located}
     seen = set()
     for issue in saved.get('issues', []):
         if issue in seen or issue == saved.get('decision_reason'):
@@ -231,18 +234,9 @@ def user_structure_issues(saved: dict, objects: list[dict], *, source_text: str 
         seen.add(issue)
         row = {'title': '待定位的问题', 'explanation': '暂时无法定位具体内容，请展开技术诊断查看原始记录。',
                'decision': '请核对原文与草案，说明处理方式；依据不足时保留问题。', 'context': ''}
-        if '补漏对象名称必须来自原文' in issue:
-            for item in draft.get('missed_objects', []):
-                if item['name'] in item['excerpt']:
-                    continue
-                location = '、'.join(f'镜头 {index + 1:02d}' for index, shot in enumerate(shots)
-                                    if item['id'] in shot.get('object_ids', []))
-                result.append({
-                    'title': location or '补漏对象命名',
-                    'explanation': f'补漏对象「{item["name"]}」未出现在原文摘录中。',
-                    'decision': f'重新生成整份分镜，将重做全部 {len(shots)} 个镜头。',
-                    'context': item['excerpt'] if item['excerpt'] in source_text else '',
-                })
+        if (('object_name' in kinds and '补漏对象名称必须来自原文' in issue)
+                or ('pending_text' in kinds and '待确定或不适用字段不得带推断内容' in issue)
+                or ('unsupported_subject' in kinds and '不接受设计主体' in issue)):
             continue
         rejection_reasons = {
             '结构纠错修改了未涉及错误的关联': '纠错修改了本次问题范围之外的关联，整批修改未采用，原草案保持不变。',
