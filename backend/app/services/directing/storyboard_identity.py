@@ -7,7 +7,6 @@ from pydantic import BaseModel
 
 from app.core.contracts.directing.scene_storyboard import SceneStoryboard
 from app.core.contracts.directing.storyboard_interaction import StoryboardQuestion
-from app.services.directing.errors import DirectingOutputError
 from app.services.directing.storyboard_assembly import validate_storyboard
 from app.services.directing.storyboard_replan import approved_draft_revision
 from app.services.directing.storyboard_review import invoke_storyboard_json
@@ -29,12 +28,14 @@ def _candidates(draft, args, item, owner, name):
     for shot in effect.shots:
         if item['id'] not in shot.object_ids:
             continue
-        shot.object_ids = _as_owner(shot.object_ids, item['id'], owner['id'])
+        shot.object_ids.remove(item['id'])
         for occurrence in shot.occurrences:
             if occurrence.object_ids is not None:
-                occurrence.object_ids = _as_owner(occurrence.object_ids, item['id'], owner['id'])
+                occurrence.object_ids = [key for key in occurrence.object_ids if key != item['id']]
         for design in shot.designs:
             if design.object_id == item['id']:
+                if owner['id'] not in shot.object_ids:
+                    return None
                 design.object_id = owner['id']
     for design in effect.designs:
         if design.object_id == item['id']:
@@ -46,10 +47,6 @@ def _candidates(draft, args, item, owner, name):
     except ValueError:
         return None
     return {'independent': independent, 'effect': effect}
-
-
-def _as_owner(ids, old, owner):
-    return list(dict.fromkeys(owner if key == old else key for key in ids))
 
 
 def _confirmed_texts(args, affected):
@@ -105,10 +102,7 @@ def resolve_identity(harness, inputs):
     notes = _confirmed_texts(args, affected)
     opinion = answer.get('opinion')
     evidence = [opinion] if opinion else notes
-    try:
-        reading = _read_identity(harness, item, name, owner, affected, evidence)
-    except DirectingOutputError as error:
-        return None, None, str(error)
+    reading = _read_identity(harness, item, name, owner, affected, evidence)
     if reading.choice in candidates and reading.evidence and reading.evidence in evidence:
         if reading.choice == 'independent' or reading.effect_possible:
             return candidates[reading.choice], None, None
@@ -165,3 +159,16 @@ def _read_identity(harness, item, name, owner, affected, evidence):
         '仅当 creator_evidence 中有明确适用于此对象和所列镜头的决定时，返回 effect 或 independent，'
         'evidence 逐字返回对应的完整意见；询问、矛盾、多义或范围不清时返回 undecided。'
         '原文、名字和临时角色记录均不能代替创作者选择。', '未能核实角色身份的处理方式，请重试。')
+
+def identity_history(saved, args, candidate):
+    """Summarize the verified character and shot identities from the executed candidate."""
+    if not (basis := identity_basis(saved['draft'], args)):
+        return saved
+    item, owner, name, affected = basis
+    mapped = {obj.id: obj.name for obj in candidate.missed_objects}
+    if item['id'] in mapped and mapped[item['id']] != name:
+        return saved
+    result = (f'已按独立角色管理“{name}”' if item['id'] in mapped else f"已将“{name}”作为{owner['name']}的动作效果")
+    numbers = '、'.join(f'{i:02d}' for i, shot in enumerate(saved['draft']['shots'], 1) if shot in affected)
+    return {**saved, 'grounded_repair_details': [*saved.get('grounded_repair_details', []),
+                                                 f'{result}，已核对镜头 {numbers} 的角色引用。']}

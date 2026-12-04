@@ -46,7 +46,7 @@ from app.services.directing.review_revision import ReviewRevisionService
 from app.services.directing.storyboard_assembly import validate_storyboard
 from app.services.directing.storyboard_design_subjects import repair_design_subjects, apply_subject_answer
 from app.services.directing.storyboard_harness import StoryboardDecision, StoryboardHarness, draft_storyboard
-from app.services.directing.storyboard_identity import identity_basis, resolve_identity
+from app.services.directing.storyboard_identity import identity_basis, identity_history, resolve_identity
 from app.services.directing.storyboard_production import plan_storyboard_production
 from app.services.directing.storyboard_prompt import prompt_units
 from app.services.directing.storyboard_replan import (
@@ -859,12 +859,8 @@ class TaskWorker:
         else:
             repair, pending, reason = await self._decide_storyboard_structure(task, harness, stopped, retained, args)
         if repair:
-            async with self.sessions() as db:
-                if not await self._save_storyboard_checkpoint(db, task, {
-                    'structure_history': history, **self._storyboard_draft_data(repair),
-                }, 'assembling_storyboard'):
-                    return None
-            return repair
+            history = identity_history(history, args, repair)
+            return await self._save_identity_draft(task, history, repair)
         if pending:
             await self._pause_storyboard_decision(task, harness, {'storyboard_structure': saved}, pending, phase='structure')
             return None
@@ -872,11 +868,22 @@ class TaskWorker:
         failure.storyboard_structure = {**saved, 'decision_reason': reason}
         raise failure
 
+    async def _save_identity_draft(self, task, history, repair):
+        async with self.sessions() as db:
+            if not await self._save_storyboard_checkpoint(db, task, {
+                'structure_history': history, **self._storyboard_draft_data(repair),
+            }, 'assembling_storyboard'):
+                return None
+        return repair
+
     async def _identity_resolution(self, task, harness, stopped, draft, args):
         if basis := identity_basis(draft, args):
             inputs = {'draft': draft, 'args': args, 'basis': basis, 'state': task.storyboard_interaction or {}}
             stopped.clear()
-            return await self._run_script(task, harness, inputs, stopped, execute=resolve_identity)
+            try:
+                return await self._run_script(task, harness, inputs, stopped, execute=resolve_identity)
+            except DirectingOutputError as error:
+                return None, None, str(error)
         return None
 
     async def _check_source_named_identity(self, task, harness, stopped, generated):
@@ -886,10 +893,11 @@ class TaskWorker:
         if not resolution:
             return generated
         candidate, pending, reason = resolution
-        if candidate:
-            return candidate
         saved = {'source_named_identity': True, 'draft': draft, 'output': generated.model_dump_json(),
                  'issues': [], 'draft_issues': [], 'attempt_issues': []}
+        if candidate:
+            history = identity_history(saved, task.input_snapshot['run_args'], candidate)
+            return await self._save_identity_draft(task, history, candidate)
         if pending:
             await self._pause_storyboard_decision(task, harness, {'storyboard_structure': saved}, pending, phase='structure')
             return None

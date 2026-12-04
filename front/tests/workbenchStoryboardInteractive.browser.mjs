@@ -584,8 +584,13 @@ try {
     assert.equal(clones.length, independent ? 1 : 0)
     for (const [i, shot] of shots.entries()) {
       const active = independent && [4, 5].includes(i)
-      assert.deepEqual(new Set(shot.object_ids), new Set(active ? [actor.object_id, clones[0].object_id] : [actor.object_id]))
+      const expected = i === 5 ? [] : [actor.object_id]
+      if (active) expected.push(clones[0].object_id)
+      assert.deepEqual(new Set(shot.object_ids), new Set(expected))
     }
+    const design = document.cards.find(c => c.type === 'direction.performance' && c.physical_action?.text === '分身从四面围攻')
+    assert.equal(design.input_bindings.find(binding => binding.input_port === 'participant').source.object_id, independent ? clones[0].object_id : actor.object_id)
+    await assistant.getByText(independent ? /已按独立角色管理“分身”/ : /已将“分身”作为孙悟空的动作效果/).waitFor()
     assert.ok(JSON.stringify(document.cards.find(c => c.id === shots[4].card_id)).includes('围攻'))
     assert.ok(JSON.stringify(document.cards.find(c => c.id === shots[5].card_id)).includes('击破'))
     await enter.click()

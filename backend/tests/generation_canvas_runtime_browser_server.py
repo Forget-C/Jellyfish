@@ -189,6 +189,9 @@ class ControlledModel:
                 shots[8]['visible_result'] = {'state': 'undecided', 'text': '白芒之后谁胜谁负？'}
                 if control.get('storyboard_identity_only'):
                     del shots[0]['designs'], shots[8]['visible_result']
+                    shots[5]['object_ids'].remove(hero)
+                    shots[4]['designs'] = [{'id': 'encircle', 'card_type': 'direction.performance', 'object_id': 'clones',
+                        'fields': {'physical_action': {'state': 'proposal', 'text': '分身从四面围攻'}}}]
                 clone_name = '分身' if control.get('storyboard_identity_only') == 'source-name' else '孙悟空的分身'
                 result = {'shots': shots, 'missed_objects': [{'id': 'clones', 'name': clone_name,
                     'kind': 'character', 'excerpt': shots[4]['excerpt']}]}
