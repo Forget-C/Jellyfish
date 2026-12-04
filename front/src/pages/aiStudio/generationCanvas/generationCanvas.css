@@ -58,19 +58,33 @@
 .generation-history-card-row > small { display: flex; gap: 0 4px; flex-wrap: wrap; white-space: normal; }
 .generation-history-card-row time { white-space: nowrap; }
 .generation-history-row :is(span, small) { font-size: 12px; }
-.generation-history-line, .generation-history-actions, .generation-history-outputs { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.generation-history-line { justify-content: space-between; }
+.generation-history-line, .generation-history-outputs { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.generation-history-line { min-height: 24px; font-size: 13px; }
+.generation-history-badge { background: var(--wb-raised); border-radius: var(--wb-radius); padding: 2px 8px; }
+.generation-history-result { display: grid; gap: 8px; }
+.generation-history-text, .generation-history-media { background: var(--wb-raised); border-radius: var(--wb-radius); }
+.generation-history-text { padding: 12px; }
+.generation-history-media { text-align: center; }
+.generation-history-media[data-player-open="false"] { display: grid; place-items: center; min-height: 104px; }
+.generation-history-media[data-player-open="true"] { text-align: end; }
+.generation-history-actions.wb-dialog-actions { border: 0; padding: 0; }
+.generation-history-actions.wb-dialog-actions > :last-child { margin-inline-start: auto; }
+.generation-history-empty, .generation-history-feedback { color: var(--wb-muted); font-size: 13px; }
+.generation-history-disclosures { border-top: 1px solid var(--wb-border); }
+.generation-history-disclosures details + details { border-top: 1px solid var(--wb-border); }
+.generation-history-disclosures summary { padding: 8px 0; color: var(--wb-muted); font-size: 13px; font-weight: 500; }
+.generation-history-disclosures dl { display: grid; gap: 4px; margin: 0 0 8px; font-size: 12px; }
+.generation-history-disclosures dl > div { display: flex; flex-wrap: wrap; gap: 4px 8px; }
+.generation-history-disclosures dt { color: var(--wb-muted); }
+.generation-history-disclosures dd { margin: 0; }
 .generation-history-node + .generation-history-node { border-top: 1px solid var(--wb-border); padding-top: 12px; margin-top: 12px; }
 .generation-history-outputs .wb-action.ant-btn { min-width: 36px; height: auto; padding: 4px 8px; }
 .generation-history-outputs img { width: 36px; height: 32px; object-fit: contain; }
-.generation-history-media { position: relative; text-align: center; background: var(--wb-raised); border-radius: var(--wb-radius); }
-.generation-history-media > .wb-icon-trigger { position: absolute; right: 4px; bottom: 4px; }
 .generation-history-full-image { display: block; max-width: 100%; max-height: 65dvh; margin: auto; object-fit: contain; }
 .generation-run-history summary { cursor: pointer; }
 @media (max-width: 600px) {
   .generation-run-history .wb-action { min-height: 36px; }
 }
-.generation-run-history pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .generation-run-history [data-history-node]:focus-visible { outline: 1px solid var(--wb-focus); outline-offset: 2px; }
 
 .generation-selection-box { position: absolute; border: 1px solid var(--ant-color-primary, #1677ff); background: rgb(22 119 255 / 10%); pointer-events: none; z-index: 20; }

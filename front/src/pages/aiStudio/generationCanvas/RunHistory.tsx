@@ -129,6 +129,7 @@ export function RunHistory({ runs, canvas, catalog, currentOutputs, targetRun, t
     : page.cardId && latest ? cardName(page.cardId, latest) : uiText("运行历史")
   const targetFocus = record?.runId === targetRun && linkedNode
     ? { fieldId: `run-history-node-${linkedNode.id}`, serial: 0 } : undefined
+  const feedback = <>{message && <p role="status" className="generation-history-feedback">{message}</p>}{error && <Alert type="error" message={error} />}</>
   return <>
     <Button ref={trigger} aria-expanded={open} onClick={open ? close : () => setOpen(true)}>{uiText("运行历史")}</Button>
     <WorkbenchDetails drawer ariaLabel={uiText("运行历史")} title={title} open={open} onClose={close}
@@ -136,7 +137,7 @@ export function RunHistory({ runs, canvas, catalog, currentOutputs, targetRun, t
       headerLeading={page.cardId && <WorkbenchIconButton variant="quiet" icon={<ArrowLeftOutlined />} onClick={back}
         label={page.runId ? uiText("返回运行列表") : uiText("返回卡片汇总")} />}>
       {open && <section ref={root} aria-label={uiText("画布运行历史")} className="generation-run-history">
-        {message && <p role="status">{message}</p>}{error && <Alert type="error" message={error} />}
+        {!record && feedback}
         {targetRun && !target && <p role="status">{uiText("正在恢复目标运行记录；若记录不存在，请核实画布来源")}</p>}
         {!page.cardId && <div className="generation-history-list" aria-label={uiText("卡片汇总")} role="region">
           {groups.size === 0 && <Empty description={uiText("尚无运行记录")} />}
@@ -174,7 +175,8 @@ export function RunHistory({ runs, canvas, catalog, currentOutputs, targetRun, t
             </div>
           </> : <div data-history-run={record.runId}>
             {targetNode && targetRun === record.runId && !target?.nodes.some(node => node.id === targetNode) && <p role="status">{uiText("目标节点不可用，已打开运行记录")}</p>}
-            {record.nodes.map(node => <RunHistoryNode key={node.id} node={node} disabled={disabled} saving={saving} cancelling={cancelling.has(node.id)}
+            {record.nodes.map((node, index) => <RunHistoryNode key={node.id} node={node} disabled={disabled} saving={saving} cancelling={cancelling.has(node.id)}
+              feedback={index === 0 ? feedback : undefined}
               currentResult={!!node.result_set_id && !!currentOutputs?.[node.card_id]?.some(output => output.result_set_id === node.result_set_id)}
               onSave={(value, position) => void save(value, position)} onCopy={value => void copy(value)}
               onCancel={() => void onCancel(record.runId, node.id)} />)}
