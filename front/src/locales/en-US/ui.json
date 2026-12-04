@@ -1,4 +1,11 @@
 {
+  "部分成果": "Partial output",
+  "暂无成果": "No output yet",
+  "运行编号": "Run ID",
+  "节点编号": "Node ID",
+  "任务编号": "Task ID",
+  "错误代码": "Error code",
+  "失败原因": "failure reason",
   "播放音频": "Play audio",
   "收起播放器": "Close player",
   "卡片汇总": "Card summary",
