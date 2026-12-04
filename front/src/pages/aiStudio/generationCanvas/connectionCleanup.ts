@@ -30,11 +30,39 @@ export function cleanConnectionDocument(original: CanvasDocument, rules: Pick<Re
     endpoints.add(key)
     return true
   }) || []
+  // Recovery compares independently cleaned snapshots. The same endpoints must get a stable ID.
+  const usedIds = new Set(document.edges.map(edge => edge.id))
+  const repairId = (edge: GenerationEdge) => {
+    const key = JSON.stringify([edge.target_card, edge.target_port, edge.source_card, edge.source_port])
+    let hash = 2166136261
+    for (let index = 0; index < key.length; index++) hash = Math.imul(hash ^ key.charCodeAt(index), 16777619)
+    const base = 'connection-' + (hash >>> 0).toString(36)
+    let id = base
+    for (let suffix = 1; usedIds.has(id); suffix++) id = base + '-' + suffix
+    usedIds.add(id)
+    return id
+  }
+  const renamed = new Map<string, string>()
+  for (const edge of document.edges) {
+    if (edge.id.length <= 64) continue
+    const id = repairId(edge)
+    renamed.set(edge.id, id)
+    edge.id = id
+  }
+  if (renamed.size) {
+    for (const edge of document.edges) {
+      const anchor = edge.order_anchor
+      if (anchor) anchor.edge_id = renamed.get(anchor.edge_id) ?? anchor.edge_id
+    }
+    for (const ports of Object.values(document.input_order || {})) {
+      for (const [port, ids] of Object.entries(ports)) ports[port] = ids.map(id => renamed.get(id) ?? id)
+    }
+  }
   const add = (source: OutputIdentity, card: GenerationCard, port: string) => {
     const edge = endpoint(source, card, port)
     if (document.edges!.some(member => sameResultConnection(member, edge) && member.target_port === port)) return
     const scope = document.edges!.find(member => sameResultConnection(member, edge))?.result_scope
-    document.edges!.push({ ...edge, id: `connection:${card.id}:${port}:${source.card_id}:${source.port_id}`, ...(scope ? { result_scope: scope } : {}) })
+    document.edges!.push({ ...edge, id: repairId(edge), ...(scope ? { result_scope: scope } : {}) })
   }
   for (const card of document.cards || []) {
     if ('input_bindings' in card) {

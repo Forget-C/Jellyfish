@@ -293,3 +293,27 @@ test('restoring equal multi-use source documents produces equal stable edge iden
   assert.equal(localOperations.clean(restored), restored)
 
 })
+
+test('repairing missing candidate edges and recovering old drafts respects the 64-character edge ID limit', () => {
+  const origin = 'a'.repeat(32), target = 'b'.repeat(32)
+  const existing = { ...edge, id: 'repair-1', source_card: origin, target_card: target }
+  const before = document({ cards: [{ ...image, id: origin }, { ...model, id: target, input_bindings: [] }],
+    edges: [existing], input_order: { [target]: { image: [existing.id] } } })
+  const cleaned = operations.clean(before)
+  assert.equal(cleaned.edges.length, 2)
+  assert.ok(cleaned.edges.every(item => item.id.length <= 64))
+  assert.equal(new Set(cleaned.edges.map(item => item.id)).size, 2)
+  assert.deepEqual(operations.clean(before), cleaned)
+  const legacy = structuredClone(cleaned)
+  const repaired = legacy.edges.find(item => item.target_port === 'first_frame')
+  const oldId = repaired.id = `connection:${target}:first_frame:${origin}:image`
+  legacy.input_order[target].first_frame = [oldId]
+  legacy.edges[0].order_anchor = { edge_id: oldId, position: 0 }
+  const recovered = operations.clean(legacy)
+  const id = recovered.edges.find(item => item.target_port === 'first_frame').id
+  assert.ok(id.length <= 64)
+  assert.deepEqual(recovered.input_order[target].first_frame, [id])
+  assert.equal(recovered.edges[0].order_anchor.edge_id, id)
+  assert.equal(recovered.edges[0].id, existing.id)
+  assert.equal(operations.clean(recovered), recovered)
+})
