@@ -34,6 +34,7 @@ from app.core.contracts.model_provider import UnsupportedModelInput
 from app.core.integrations.kling.omni import uses_omni
 from app.core.integrations.media_provider import bind_media_provider, ProviderDataError
 from app.core.contracts.directing.scene_storyboard import SceneStoryboard, StoryboardApplication, StoryboardOrganization, StoryboardReviewReport
+from app.core.contracts.directing.storyboard_interaction import StoryboardQuestion
 from app.core.contracts.storage import StorageFailure
 from app.core.contracts.task import TASK_TRACKING_INTERRUPTED, TaskExecutionMode, TaskStatus
 from app.models.llm import Model, ModelCategoryKey, Provider
@@ -53,7 +54,7 @@ from app.services.directing.storyboard_replan import (
 from app.services.directing.storyboard_repair import apply_repair, merge_recheck, repair_fields, repair_storyboard
 from app.services.directing.storyboard_review import review_storyboard
 from app.services.directing.storyboard_review_basis import affected_shots, canvas_review_evidence, canvas_review_fingerprint
-from app.services.directing.storyboard_structure import diagnose_retained_structure
+from app.services.directing.storyboard_structure import diagnose_retained_structure, shared_subject_scope_choice
 from app.services.directing.existing_storyboard_check import (
     STORYBOARD_CHECK_KIND, patch_saved_design, saved_repair_fields, saved_review_inputs,
 )
@@ -846,6 +847,8 @@ class TaskWorker:
 
     async def _decide_storyboard_structure(self, task, harness, stopped, retained, args):
         """Process remaining structural choices through the shared decision loop."""
+        if resolution := self._resolve_shared_subject_scope(task, retained, args):
+            return resolution
         repair = None
 
         async def correct(draft, report, _selected, approach, opinion, rejected, _scope):
@@ -870,6 +873,29 @@ class TaskWorker:
         }]})
         decision, pending = await self._run_storyboard_decision(task, harness, stopped, {'review_draft': retained['draft']}, report, correct)
         return repair, pending, decision.reason
+
+    @staticmethod
+    def _resolve_shared_subject_scope(task, retained, args):
+        """Wait for an answer before applying an independently verified scope proposal."""
+        scope = 'structure:shared-subject-scope'
+        state = task.storyboard_interaction or {}
+        resume = state.get('resume') or {}
+        choice = shared_subject_scope_choice(retained, args)
+        answered = any(entry['scope'] == scope for entry in state.get('answers', {}).values())
+        if choice is None or (answered and (resume.get('scope') != scope or resume['answer']['action'] == 'opinion')):
+            return None
+        if choice.candidate is None:
+            return None, None, f'{choice.reason}目前无法核实可执行的范围修正，请明确角色身份或适用镜头。已保留分镜草案。'
+        revision = approved_draft_revision({'review_draft': retained['draft']})
+        if resume.get('scope') == scope:
+            if (resume['question']['draft_revision'], resume['question']['suggestion']) != (revision, choice.suggestion):
+                return None, None, '草案已变更，请重新核对共享设计的适用范围。'
+            if resume['answer']['action'] == 'agree':
+                return choice.candidate, None, None
+            return None, None, '已拒绝缩小共享设计的适用范围。请明确同名角色是否为同一身份，已保留分镜草案。'
+        question = StoryboardQuestion(id=uuid4().hex, draft_revision=revision, question=choice.reason,
+            impact=choice.impact, suggestion=choice.suggestion, shot_ids=choice.shot_ids)
+        return None, {'question': question.model_dump(mode='json'), 'scope': scope}, None
 
     async def _decide_storyboard_issues(self, task, harness, stopped, checkpoint, review, *, attempted=()):
         """Bind the shared model tools to the current draft and the existing Worker validators."""
@@ -1108,6 +1134,8 @@ class TaskWorker:
                 scope = [shot['id'] for shot in inputs['effective_canvas']['shots']]
             inputs['recheck_shot_ids'] = scope
         if isinstance(llm, StoryboardHarness):
+            args = task.input_snapshot['run_args']
+            inputs['interactive_basis'] = {key: args.get(key, []) for key in ('source_explanations', 'shooting_notes')}
             async with self.sessions.begin() as db:
                 await TaskService(db).report_progress(task.id, progress=None,
                     stage='rechecking_storyboard' if repair else 'reviewing_storyboard')

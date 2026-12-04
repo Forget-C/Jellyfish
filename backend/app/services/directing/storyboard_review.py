@@ -47,6 +47,10 @@ def review_storyboard(llm, inputs: dict) -> StoryboardReviewReport:
         '冲突必须引用具体字段原文并解释为何无法同时满足；只因描述含糊、空间基准不明或可能省略扭身动作时标 insufficient_basis。不得因修正困难把真实冲突降级。'
         '没有问题返回空 issues。只返回符合以下结构的 JSON：'
     )
+    if 'interactive_basis' in inputs:
+        instruction += ('结合已确认的拍摄依据。若角色身份、剧情含义、镜头结构或必要参考有多种合理解读，'
+                        '不同取舍会实质影响结果时，标为 insufficient_basis，说明受影响镜头和需要用户确认的决定。'
+                        '普通拍摄细节保留待定即可。')
     if inputs.get('rejected_approaches'):
         instruction += '复查还须核对用户已拒绝的 rejected_approaches；若草案或提示词仍采用等价处理，标为 conflict。'
     if inputs.get('reviewed_creative_decision'):

@@ -3,6 +3,7 @@
 import json
 import re
 from copy import deepcopy
+from dataclasses import dataclass
 
 from pydantic import ValidationError
 
@@ -50,6 +51,79 @@ def diagnose_retained_structure(saved: dict, args: dict) -> dict:
     except ValueError as error:
         issues = ['design：' + str(error)]
     return {**saved, 'issues': issues, 'draft_issues': issues}
+
+
+@dataclass(frozen=True)
+class SharedSubjectScope:
+    """One executable scope proposal for otherwise ambiguous character participation."""
+
+    candidate: SceneStoryboard | None
+    shot_ids: list[str]
+    reason: str
+    impact: str
+    suggestion: str
+
+
+def _narrow_shared_subject(design, shots, subjects):
+    affected, excluded, changes = set(), set(), []
+    name = subjects[design['object_id']]['name']
+    for note in design['fields'].values():
+        scope = note.get('scope') or {}
+        targets = scope.get('shot_ids') or list(shots)
+        keep = [key for key in targets if design['object_id'] in shots[key]['object_ids']]
+        removed = set(targets) - set(keep)
+        if removed:
+            changes.append((note, scope, keep))
+            affected.update(targets)
+            excluded.update(removed)
+    if not any(subjects.get(item, {}).get('name') == name
+               for key in excluded for item in shots[key]['object_ids']):
+        return None
+    executable = all(keep for _, _, keep in changes)
+    if executable:
+        for note, scope, keep in changes:
+            note['scope'] = {**scope, 'shot_ids': keep}
+    return affected, excluded, executable
+
+
+def shared_subject_scope_choice(saved: dict, args: dict) -> SharedSubjectScope | None:
+    """Prevalidate narrowing a shared design where a different prepared character has the same name."""
+    issues = saved['issues']
+    if len(issues) != 1 or '设计主体未参与其声明的镜头' not in issues[0]:
+        return None
+    draft = deepcopy(saved['draft'])
+    subjects = {item['id']: item for item in args['objects'] if item['kind'] == 'character'}
+    design = next((row for row in draft['designs'] if row.get('object_id') in subjects
+                   and f"设计 scene:design:{row['id']}，" in issues[0]), None)
+    if design is None:
+        return None
+    shots = {shot['id']: shot for shot in draft['shots']}
+    if not (ranges := _narrow_shared_subject(design, shots, subjects)):
+        return None
+    affected, excluded, executable = ranges
+    candidate = _verified_shared_subject_candidate(draft, saved, args) if executable else None
+    numbers = {key: f'镜头 {index}' for index, key in enumerate(shots, 1)}
+    location = '、'.join(numbers[key] for key in shots if key in affected)
+    covered = '、'.join(numbers[key] for key in shots if key in affected - excluded)
+    label = CARD_TITLES.get(design['card_type'], '设计卡')
+    name = subjects[design['object_id']]['name']
+    excerpt = ' / '.join(shots[key]['excerpt'] for key in shots if key in excluded)[:320]
+    return SharedSubjectScope(candidate, [key for key in shots if key in affected],
+        f'「{label}」采用的角色「{name}」与部分镜头的参与对象同名，但当前采用的角色身份不同。'
+        f'需要确认这项共享设计是否覆盖这些镜头。相关原文「{excerpt}」',
+        f'{location}的共享设计适用范围。保留角色身份、镜头顺序和设计正文。',
+        f'将「{label}」仅应用于{covered}。')
+
+
+def _verified_shared_subject_candidate(draft, saved, args):
+    from app.services.directing.storyboard_assembly import validate_storyboard
+    try:
+        candidate = SceneStoryboard.model_validate(draft)
+        validate_structure_repair(saved['draft'], candidate.model_dump(mode='json'), saved['issues'], args['objects'])
+        validate_storyboard(candidate, args)
+    except ValueError:
+        return None
+    return candidate
 
 
 def structure_feedback(saved: dict) -> str:

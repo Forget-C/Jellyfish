@@ -10,6 +10,7 @@ import { observeChatSession } from '../../../services/chatSessionObservation'
 import { observeChatRequest } from '../../../services/chatTurnLifecycle'
 import type { StoryboardAnswer, StoryboardDialogueMessage, StoryboardHistory, StoryboardQuestion } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
+import { StoryboardIssueSections } from './StoryboardIssueSections'
 
 export function StoryboardConversation({ taskId, active, progress, applied, onEnter, resultDetails }: {
   taskId: string
@@ -98,10 +99,8 @@ export function StoryboardConversation({ taskId, active, progress, applied, onEn
   const running = active && messages[messages.length - 1]?.role !== 'assistant'
   const calls = history?.tool_calls ?? []
   const callDetails = calls.length ? <WorkbenchChatToolCalls calls={calls} /> : undefined
-  const questionContext = (detail: StoryboardQuestion) => <>
-    <div><strong>{uiText('影响范围')}</strong><div>{detail.impact}</div></div>
-    <div><strong>{uiText('建议处理方式')}</strong><div>{detail.suggestion}</div></div>
-  </>
+  const questionContext = (detail: StoryboardQuestion) => <StoryboardIssueSections
+    reason={detail.question} impact={detail.impact} suggestion={detail.suggestion} />
   return <>
     {connectionError && <Alert showIcon type="warning" message={uiText('正在重新连接分镜助手。')} />}
     {messages.length > 0 && <WorkbenchConversation items={messages.map((message, index) => {
@@ -123,7 +122,7 @@ export function StoryboardConversation({ taskId, active, progress, applied, onEn
       return { key: message.id, role: isUser ? 'user' : 'ai', placement: isUser ? 'end' : 'start', content }
     })} />}
     {(question || !running) && callDetails && <WorkbenchChatReplyFooter details={callDetails} />}
-    {question ? <WorkbenchChatDecision title={question.question} ariaLabel={uiText('待确认的分镜问题')}
+    {question ? <WorkbenchChatDecision title={uiText('待确认的分镜问题')} ariaLabel={uiText('待确认的分镜问题')}
       headingRef={heading} actions={<WorkbenchConfirmationActions note={note} disabled={false} busy={busy} onNote={setNote}
         onChoose={action => void answer(action === 'approve' ? 'agree' : 'reject')}
         onFeedback={() => void answer('opinion', note?.trim())} />}>

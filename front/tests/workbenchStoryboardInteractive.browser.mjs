@@ -338,6 +338,48 @@ try {
   assert.equal(retryHistory.history.messages.filter(message => message.role === 'user').length, 1)
   await assistant.getByText(/阿同的前门.*未出现在原文/).waitFor()
   await assistant.getByRole('button', { name: '进入画布', exact: true }).waitFor()
+  // The model's shared design names the front subject, but extends it to a
+  // second shot featuring a separately prepared, identically named subject.
+  const ambiguityCall = (await request(api + '/test/runtime-controls')).storyboard_calls + 1
+  await control({ storyboard_shared_subject_on: ambiguityCall })
+  await page.goto(location)
+  await page.getByRole('button', { name: '生成新分镜画布', exact: true }).click()
+  await creation.getByRole('textbox', { name: '画布名称', exact: true }).fill('等待共享设计取舍')
+  const [ambiguityResponse] = await Promise.all([
+    page.waitForResponse(response => response.request().method() === 'POST' && response.url().endsWith('/storyboards')),
+    creation.getByRole('button', { name: '开始生成', exact: true }).click(),
+  ])
+  const ambiguous = (await ambiguityResponse.json()).data
+  const ambiguitySession = studio + '/chat/sessions/storyboard/' + ambiguous.task_id
+  await question.getByText(/后门的阿同等待/).waitFor({ timeout: 7000 })
+  await question.getByText('待确认原因', { exact: true }).waitFor()
+  await question.getByText('影响范围', { exact: true }).waitFor()
+  await question.getByText('处理建议', { exact: true }).waitFor()
+  await question.getByText(/将.*仅应用于镜头 1/).waitFor()
+  const ambiguityQuestion = (await data(ambiguitySession + '/snapshot')).history.pending_question
+  assert.deepEqual(ambiguityQuestion.shot_ids, ['front', 'back'])
+  const ambiguityBefore = await data(canvas(ambiguous.canvas_id))
+  assert.equal((await data(storyboard(ambiguous.task_id))).stage, 'awaiting_storyboard_answer')
+  assert.ok(!ambiguityBefore.document.storyboard)
+  const ambiguityButton = card('等待共享设计取舍').getByRole('button', { name: '查看提取进度', exact: true })
+  await closeAssistant()
+  await ambiguityButton.click()
+  await question.getByText('待确认原因', { exact: true }).waitFor()
+  await page.reload()
+  await ambiguityButton.click()
+  await question.getByText('待确认原因', { exact: true }).waitFor()
+  assert.equal((await data(ambiguitySession + '/snapshot')).history.pending_question.id, ambiguityQuestion.id)
+  await question.getByRole('button', { name: '同意', exact: true }).click()
+  await assistant.getByText(/同意建议/).waitFor()
+  await assistant.getByRole('button', { name: '进入画布', exact: true }).waitFor()
+  const ambiguitySaved = await data(canvas(ambiguous.canvas_id))
+  assert.equal(ambiguitySaved.document.storyboard.task_id, ambiguous.task_id)
+  const savedStoryboard = ambiguitySaved.document.storyboard
+  assert.deepEqual(savedStoryboard.shots.map(shot => shot.object_ids.length), [3, 1])
+  const sharedDesign = ambiguitySaved.document.cards.find(item => item.type === 'direction.blocking')
+  assert.equal(sharedDesign.position.text, '靠门停留')
+  assert.deepEqual(savedStoryboard.origins[sharedDesign.id].applicability.shot_ids, [savedStoryboard.shots[0].shot_id])
+  assert.equal((await request(api + '/test/runtime-controls')).storyboard_calls, ambiguityCall)
   process.stdout.write(JSON.stringify({ output, passed: true }) + '\n')
 
 } finally {

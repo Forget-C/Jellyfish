@@ -86,6 +86,8 @@ def draft_storyboard(harness: StoryboardHarness, args: dict) -> SceneStoryboard:
     instruction = (f'{harness.design_instructions}\n场次原文在 script_text，补漏对象放入 missed_objects。'
                    '事实、提议、待定分别用 fact、proposal、undecided 表示。'
                    '按动作、对白和所需停顿估算每镜 estimated_seconds。证据不足则保持待定。'
+                   '如果原文或已确认依据无法判定角色身份、剧情含义、镜头结构或必要参考，不要当作事实落定，'
+                   '保留对应的待定内容供分镜审查。'
                    '如设计明确要求首帧或首尾帧参考，填写 planned_frame_mode，保留已采用的对象参考需求。'
                    '只返回符合以下结构的 JSON 对象。')
     inputs = storyboard_design_inputs(args)
@@ -169,7 +171,9 @@ class StoryboardDecision:
             middleware=[decision_tools], on_tool=self.observe, budget=self.harness.budget, checkpointer=InMemorySaver(),
             system_prompt=(
                 '你负责处理当前分镜的审查问题。先利用所给的审查、原文和草案；需要定位时可查看指定问题。'
-                '可以根据已有证据可靠解决的事项，直接局部修正并复查。只在不同创作选择实质影响结果、且证据不足时提问。'
+                '可以根据已有证据可靠解决的事项，直接局部修正并复查。'
+                '角色身份、剧情含义、镜头结构或必要参考存在多种合理处理且影响结果时，请在选择前主动提问。'
+                '仅在有依据且可以执行时提出具体建议。复查仍是同一问题时，提请用户取舍或保留问题，避免反复尝试。'
                 '仅在原镜头和受影响片段内局部修正，不得篡改原文事实或已确认的设计。'
                 '改变镜头结构、时长、必要参考、拍法或模型时用提问工具的 change 字段提交明确方案，未获同意不得执行。'
                 '拆镜给出依序覆盖原镜头的各段 excerpts，合镜给出相邻镜头所覆盖的一个原文摘录，重排按期望顺序填写 shot_ids。'
