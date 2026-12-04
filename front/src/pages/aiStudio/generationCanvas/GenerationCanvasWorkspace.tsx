@@ -11,7 +11,7 @@ import { useGenerationCanvasEditor, type CanvasSettingsChanges, type StoryboardR
 import { GenerationCanvasGraph, type CanvasModelCardActionContext, type CanvasModelCardMenuContext } from './GenerationCanvasGraph'
 import type { GenerationCanvasLayoutPolicy } from './generationLayout'
 import { useGenerationCanvasRuntime } from './useGenerationCanvasRuntime'
-import { RunPreview } from './RunPreview'
+import { RunPreview, RunPreviewActions } from './RunPreview'
 import { RunHistory } from './RunHistory'
 import { readAssistantHighlight, storeAssistantHighlight, type AssistantHighlight } from './assistantHighlight'
 import { CanvasAssistant } from './CanvasAssistant'
@@ -168,8 +168,14 @@ export function GenerationCanvasWorkspace({
   const runtime = useGenerationCanvasRuntime(projectId, (!current || uncreated) ? null : canvasId, save, ownership.canEdit, current?.revision)
   const staleIssue = runtime.staleIssue
   const staleCard = document?.cards?.find(card => card.id === staleIssue?.target.card_id)
+  const staleRunCard = document?.cards?.find(card => card.id === runtime.staleRunCardId)
   useEffect(() => { if (runtime.preview) setPreviewOpen(true) }, [runtime.preview])
-  const change: typeof edit = (next, arrangement) => { runtime.invalidate(); edit(next, arrangement) }
+  const locatePreviewIssue = (target: Record<string, unknown>) => {
+    if (!runtime.preview) return
+    pendingInspect.current = { cardId: String(target.card_id || runtime.preview.card_id), diagnostic: target, serial: Date.now() }
+    setPreviewOpen(false)
+  }
+  const change: typeof edit = (next, arrangement) => { runtime.invalidate(previewOpen); edit(next, arrangement) }
   const scope = `${projectId}:${canvasId}`, latestScope = useRef(scope); latestScope.current = scope
   const persistedHighlight = useMemo(() => readAssistantHighlight(scope), [scope])
   const assistantHighlight = assistantMarks?.scope === scope ? assistantMarks.value : persistedHighlight
@@ -257,7 +263,8 @@ export function GenerationCanvasWorkspace({
           applyReview: editor.applyReviewedCandidate, reloadReview: editor.reload,
           editable: management.editable && !editor.recovery && !editor.conflict && !editor.initialApplying })}
         {document && <RunHistory onClose={() => { setAssistantHistoryTarget(undefined); onCloseRunHistory?.() }}
-          key={document.id} runs={runtime.snapshot.runs} targetRun={assistantRun ?? targetRun} targetNode={assistantRun ? undefined : targetNode}
+          key={document.id} canvas={document} catalog={catalog.current} runs={runtime.snapshot.runs}
+          currentOutputs={runtime.outputsVerified ? runtime.snapshot.current_outputs : undefined} targetRun={assistantRun ?? targetRun} targetNode={assistantRun ? undefined : targetNode}
           disabled={!ownership.editable || !!editor.recovery || editor.conflict} onSave={saveOutput} onCancel={runtime.cancel} cancelling={runtime.cancelling} />}
         <CanvasAppearancePicker compact />
         <TaskCenter workbench />
@@ -277,8 +284,11 @@ export function GenerationCanvasWorkspace({
 
       {runtime.error && <Alert type="error" message={runtime.error} />}
       {staleIssue && <Alert type="warning" message={uiText(staleIssue.message)}
-        action={staleCard && <Button size="small" onClick={() => setInspectTarget({ cardId: staleCard.id, diagnostic: staleIssue.target, serial: Date.now() })}>{uiText("定位问题")}</Button>} />}
-      {runtime.pending && <Alert type="warning" message={uiText("运行请求结果待核实；将使用原请求身份取得回执")} action={<Button loading={runtime.submitting} disabled={!ownership.editable} onClick={() => void runtime.submit()}>{uiText("核实运行请求")}</Button>} />}
+        action={(staleCard || staleRunCard) && <Space wrap>
+          {staleCard && typeof staleIssue.target.capability === 'string' && <Button onClick={() => setInspectTarget({ cardId: staleCard.id, diagnostic: staleIssue.target, serial: Date.now() })}>{uiText("定位问题")}</Button>}
+          {staleRunCard && <Button disabled={!ownership.editable || !!runtime.checking || !!runtime.pending || runtime.storageBlocked || !!editor.recovery || editor.conflict || runtime.busyCards.has(staleRunCard.id) || !!promptEditors.size} onClick={() => void runtime.precheck(staleRunCard.id)}>{uiText("重新预检")}</Button>}
+        </Space>} />}
+      {runtime.pending && !(previewOpen && runtime.preview) && <Alert type="warning" message={uiText("运行请求结果待核实；将使用原请求身份取得回执")} action={<Button loading={runtime.submitting} disabled={!ownership.editable} onClick={() => void runtime.submit()}>{uiText("核实运行请求")}</Button>} />}
     </div>
       <WorkbenchModal title={uiText("核对画布内容")} open={(!!editor.recovery && !assistantApprovalRecovery) || editor.conflict} closable={false} footer={null}>
     {editor.recovery && <Alert type="warning" message={uiText("发现本地未保存内容；恢复前将核实服务器及未明请求")} action={<Space><Button onClick={editor.restore} disabled={!ownership.editable || saving}>{uiText("恢复本地内容")}</Button><Button onClick={() => editor.reload()} disabled={!ownership.editable || saving}>{uiText("使用服务器内容")}</Button></Space>} />}
@@ -287,8 +297,15 @@ export function GenerationCanvasWorkspace({
       <WorkbenchModal title={uiText("运行预检")} afterClose={() => {
         // 预检操作容器解除底层 inert 后，再由详情定位真实编辑片段。
         if (pendingInspect.current) { setInspectTarget(pendingInspect.current); pendingInspect.current = undefined }
-      }} open={previewOpen && !!runtime.preview && !editor.recovery && !editor.conflict} onCancel={() => setPreviewOpen(false)} footer={null}>
-        {runtime.preview && <RunPreview canvas={document || undefined} catalog={catalog.current} preview={runtime.preview} submitting={runtime.submitting} disabled={!ownership.editable || !!runtime.pending || runtime.busyCards.has(runtime.preview.card_id)} onSubmit={() => void runtime.submit()} onLocate={target => { pendingInspect.current = { cardId: String(target.card_id || runtime.preview!.card_id), diagnostic: target, serial: Date.now() }; setPreviewOpen(false) }} />}
+      }} open={previewOpen && !!runtime.preview && !editor.recovery && !editor.conflict} onCancel={() => setPreviewOpen(false)}
+        rootClassName="generation-run-preview-modal" destroyOnHidden footer={runtime.preview && <RunPreviewActions preview={runtime.preview} canvas={document || undefined}
+          catalog={catalog.current} onLocate={locatePreviewIssue} submitting={runtime.submitting} pending={!!runtime.pending} disabledReason={!ownership.editable ? "此画布当前只读" : runtime.storageBlocked ? "浏览器存储不可用，请恢复后重试"
+            : !runtime.pending && runtime.busyCards.has(runtime.preview.card_id) ? "该卡片仍在运行" : undefined}
+          onSubmit={() => void runtime.submit()} onBack={() => setPreviewOpen(false)} onCorrect={() => {
+            pendingInspect.current = { cardId: runtime.preview!.card_id, serial: Date.now() }
+            setPreviewOpen(false)
+          }} />}>
+        {runtime.preview && <RunPreview canvas={document || undefined} catalog={catalog.current} preview={runtime.preview} onLocate={locatePreviewIssue} />}
       </WorkbenchModal>
     {!!promptEditors.size && <Alert type="info" message={uiText("提示词正在编辑，请保存修改或取消编辑后再离开、预检或生成。")} />}
     {!document || !current ? <Empty className="generation-empty" description={uiText("创建或选择一张画布")} /> : <div className="generation-stage">

@@ -1,3 +1,4 @@
+import { openRunHistoryRecord } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { browserOutput, browserCleanup, captureBackend } from './browser-runtime.mjs'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -107,7 +108,7 @@ try {
     await f.input.press('End');await f.input.press('@');await refreshed;await delay(150)
     assert.equal(await list.locator('[aria-selected="true"]').count(),0)
     await f.input.press('Enter');assert.equal(await f.input.innerText(),'@@')
-    assert.equal(await list.isVisible(),true);assert.equal(await page.getByRole('region',{name:'运行预检',exact:true}).count(),0)
+    assert.equal(await list.isVisible(),true);assert.equal(await page.getByRole('dialog', {name:'运行预检',exact:true}).count(),0)
     await f.input.press('ArrowDown');assert.equal(await list.locator('[aria-selected="true"]').getAttribute('aria-label'),'@图片2')
   })
   await probe('English unavailable candidate explains why it is disabled and keeps the source name',async()=>{
@@ -177,7 +178,7 @@ try {
     assert.equal(compiled.mapping.find(item=>item.token).media_position,1)
     assert.equal(compiled.media[0].source.card_id,'ref')
     const accepted=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/runs')&&r.request().method()==='POST')
-    await preview.getByRole('button',{name:'确认执行',exact:true}).click()
+    await preview.getByRole('button',{name: /^(?:仍然)?生成(?:文本|图片|视频)$/}).click()
     const runId=(await(await accepted).json()).data.run_id
     await saved(async()=>(await request(f.endpoint+'/runtime')).runs.some(run=>run.id===runId&&run.nodes.every(node=>node.status==='succeeded')))
     await preview.waitFor({state:'hidden'})
@@ -191,8 +192,8 @@ try {
     await saved(async()=>(await f.read()).document.cards.find(c=>c.id==='ref').name==='王五')
     assert.deepEqual((await request(f.endpoint+'/runtime')).runs.find(run=>run.id===runId).nodes[0].basis,historic)
     await page.getByRole('button',{name:'运行历史',exact:true}).click()
-    const history=page.getByLabel('画布运行历史',{exact:true});await history.locator('summary').first().click()
-    await history.getByText('本次实际输入与模型参数',{exact:true}).click()
+    const history=page.getByLabel('画布运行历史',{exact:true});await openRunHistoryRecord(history, { cardId: 'model', runId })
+    await history.getByText('本次输入',{exact:true}).click()
     assert.match(await history.getByLabel('历史实际输入',{exact:true}).textContent(),/张三/)
     assert.doesNotMatch(await history.getByLabel('历史实际输入',{exact:true}).textContent(),/王五/)
 

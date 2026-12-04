@@ -74,10 +74,10 @@ try {
   const card = await openCanvasCard(page, 'C')
   assert.equal(await page.getByRole('button', { name: '运行到此处', exact: true }).count(), 0)
   await card.getByRole('button', { name: '预检运行', exact: true }).click()
-  const preview = page.getByRole('region', { name: '运行预检' })
+  const preview = page.getByRole('dialog', { name: '运行预检' })
   await preview.waitFor()
   assert.match(await preview.textContent(), /INPUT_STALE/)
-  assert.equal(await preview.getByRole('button', { name: '确认执行', exact: true }).isEnabled(), false)
+  assert.equal(await preview.getByRole('button', { name: '返回修改', exact: true }).isEnabled(), true)
   assert.equal((await request('/runtime', undefined, 'GET')).runs.length, 3, 'single target does not automatically execute stale upstream')
   await page.screenshot({ path: join(output, 'target-preview.png'), fullPage: true })
   await closePrecheck(page)
@@ -86,7 +86,7 @@ try {
     await details.getByRole('button', { name: '预检运行', exact: true }).click()
     await preview.waitFor()
     const [response] = await Promise.all([page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith('/runs')),
-      preview.getByRole('button', { name: '确认执行', exact: true }).click()])
+      preview.getByRole('button', { name: /^(?:仍然)?生成(?:文本|图片|视频)$/ }).click()])
     const accepted = (await response.json()).data
     const run = await waitRun(accepted.run_id)
     assert.deepEqual(run.nodes.map(node => node.card_id), [id], 'each explicit stage runs exactly one model')

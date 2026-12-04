@@ -96,10 +96,10 @@ try {
   await modelCard.press('Enter')
   await openModelInspection(page)
   await details.getByRole('button',{name:'预检运行',exact:true}).click()
-  const runPreview = page.getByRole('region',{name:'运行预检',exact:true})
+  const runPreview = page.getByRole('dialog', {name:'运行预检',exact:true})
   await runPreview.waitFor()
   await fetch(`${api}/test/runtime-controls`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({release:2})})
-  await runPreview.getByRole('button',{name:'确认执行',exact:true}).click()
+  await runPreview.getByRole('button',{name: /^(?:仍然)?生成(?:文本|图片|视频)$/}).click()
   for(let i=0;i<80;i++){const controls=await(await fetch(`${api}/test/runtime-controls`)).json();if(controls.calls.length){assert.match(controls.calls[0].text,/被隐藏但明确采用的内容/);break}await delay(100);if(i===79)throw Error('provider was not called')}
   await closePrecheck(page)
   await closeCanvasDetails(page)

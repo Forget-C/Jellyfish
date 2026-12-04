@@ -97,7 +97,7 @@ try {
   await dialog.getByRole('button', { name: '取消', exact: true }).click()
   await model.getByRole('button', { name: '生成视频', exact: true }).click()
   const preview = page.getByRole('dialog', { name: '运行预检', exact: true })
-  assert.equal(await preview.getByRole('button', { name: '确认执行' }).isEnabled(), true)
+  assert.equal(await preview.getByRole('button', { name: /^(?:仍然)?生成(?:文本|图片|视频)$/ }).isEnabled(), true)
   await closePrecheck(page)
   const run = async (id) => {
     const checked = await request(canvasUrl(canvas, '/precheck'), 'POST', { card_id: id })

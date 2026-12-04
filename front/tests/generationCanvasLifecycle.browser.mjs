@@ -1,3 +1,4 @@
+import { openRunHistoryRecord } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { createStoryboardCanvas, storyboardCanvasPath } from './storyboard-canvas-fixture.mjs'
 import { openCardList, openSummaryMenu } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { openCanvasCard, closeCanvasDetails } from './generationCanvasWorkbench.browser-helpers.mjs'
@@ -46,7 +47,7 @@ try {
   const source = page.locator('[data-card-id="m"]')
   const card = await openCanvasCard(page, 'm')
   await card.getByRole('button', { name: '预检运行', exact: true }).click()
-  await page.getByRole('region', { name: '运行预检', exact: true }).getByRole('button', { name: '确认执行', exact: true }).click()
+  await page.getByRole('dialog', { name: '运行预检', exact: true }).getByRole('button', { name: /^(?:仍然)?生成(?:文本|图片|视频)$/ }).click()
   await card.getByRole('region', { name: '当前正式输出', exact: true }).getByRole('button', { name: '预览输出 3', exact: true }).waitFor()
   const runtime = (await (await fetch(url + '/runtime')).json()).data
   const fileId = runtime.current_outputs.m[0].file_id
@@ -83,7 +84,7 @@ try {
   await closeCanvasDetails(page)
   await page.getByRole('button', { name: '运行历史', exact: true }).click()
   const history = page.getByRole('region', { name: '画布运行历史', exact: true })
-  await history.locator('summary').first().click()
+  await openRunHistoryRecord(history)
   await history.getByRole('img', { name: '图片预览', exact: true }).first().waitFor()
   assert.equal(await history.getByRole('img', { name: '图片预览', exact: true }).first().evaluate(image => image.complete && image.naturalWidth === 240), true)
   await page.screenshot({ path: join(output, 'deleted-card-history-readable.png'), fullPage: true })

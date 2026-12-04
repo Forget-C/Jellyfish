@@ -1,3 +1,4 @@
+import { openRunHistoryRecord } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { createStoryboardCanvas, storyboardCanvasApi, storyboardCanvasPath } from './storyboard-canvas-fixture.mjs'
 import { openDesignAssociation, selectReferenceName, selectCanvasReferenceImage, openCardList, closeCardList, closePrecheck, openCanvasCard, closeCanvasDetails } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { browserOutput, browserCleanup, captureBackend } from './browser-runtime.mjs'
@@ -175,7 +176,7 @@ try {
   assert.equal(await page.locator('.generation-world').getAttribute('style'),unchangedView)
   await page.screenshot({path:join(output,'journey-model-desktop.png'),fullPage:true})
   await detail.getByRole('button',{name:'预检运行',exact:true}).click()
-  await page.getByRole('button',{name:'确认执行',exact:true}).click()
+  await page.getByRole('button',{name: /^(?:仍然)?生成(?:文本|图片|视频)$/}).click()
   let runtime
   for(let i=0;i<100;i++){
     runtime=(await (await fetch(storyboardCanvasApi(base, journeyId, `/runtime`))).json()).data
@@ -237,7 +238,7 @@ try {
   }
   await page.setViewportSize({width:1440,height:960});await stable()
   await page.getByRole('button',{name:/运行历史/}).click()
-  await page.locator('[data-history-run] > summary').first().click()
+  await openRunHistoryRecord(page.getByRole('region', { name: '画布运行历史', exact: true }))
   await page.getByRole('button',{name:'另存为图片内容卡',exact:true}).first().click()
   const copied=await poll(state=>state.document.cards.some(card=>card.type==='content.image'&&card.origin))
   const savedImage=copied.document.cards.find(card=>card.type==='content.image'&&card.origin)

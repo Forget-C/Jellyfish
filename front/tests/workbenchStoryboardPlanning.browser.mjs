@@ -109,7 +109,7 @@ try {
   const fit = () => page.getByRole('button', { name: '适应全部', exact: true }).click()
   await fit()
   const precheck = page.getByRole('dialog', { name: '运行预检', exact: true })
-  const confirm = precheck.getByRole('button', { name: '确认执行', exact: true })
+  const confirm = precheck.getByRole('button', { name: /^(?:仍然)?生成(?:文本|图片|视频)$/ })
   const canvasApi = suffix => studio + '/generation-canvases/' + defaulted.canvas_id + suffix + '?project_id=' + project
   const verifyNoAutomaticRuns = async count => assert.equal((await data(canvasApi('/runtime'))).runs.length, count)
   const run = async id => {

@@ -2675,7 +2675,7 @@ try {
   assert.equal(await panel.getByRole('button', { name: '查看运行', exact: true }).count(), 2)
   await page.screenshot({ path: join(output, 'assistant-generation.png') })
   await panel.getByRole('button', { name: '查看运行', exact: true }).last().click()
-  await page.getByRole('region', { name: '画布运行历史' }).locator('details[data-history-run][open]')
+  await page.getByRole('region', { name: '画布运行历史' }).locator('div[data-history-run]')
     .getByText('旁白生成完成', { exact: true }).waitFor()
   await page.goto(base + '/canvases/' + free.id)
   await page.locator('[data-card-id="voiceover"]').click()
@@ -2687,7 +2687,7 @@ try {
   await open()
   await panel.getByText('该次运行没有可审看的图片或视频。', { exact: true }).waitFor({ timeout: 15_000 })
   await panel.getByRole('button', { name: '查看审看的运行', exact: true }).click()
-  await page.getByRole('region', { name: '画布运行历史' }).locator('details[data-history-run][open]')
+  await page.getByRole('region', { name: '画布运行历史' }).locator('div[data-history-run]')
     .getByText('旁白生成完成', { exact: true }).waitFor()
 
   for (const canvas of [free, scene]) {

@@ -1,80 +1,221 @@
-import { useUiText } from '../../../uiText'
+import { useUiText, uiText as translate } from '../../../uiText'
 import { Alert, Space } from 'antd'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { WorkbenchButton as Button } from '../../../components/workbench/WorkbenchButton'
-import type { CanvasCatalog, CanvasDocument, CanvasPrecheck } from '../../../services/generated'
+import { WorkbenchDialogActions } from '../../../components/workbench/WorkbenchModal'
+import type { CanvasCatalog, CanvasDiagnostic, CanvasDocument, CanvasPrecheck, MediaReference, NamedImageMapping } from '../../../services/generated'
 import { referenceLabels } from './referenceLabels'
 import { sourceKey } from './promptRules'
 import { diagnosticCardAction } from './canvasDiagnosticNavigation'
 import { diagnosticRelatedCards } from './canvasRelationNavigation'
-import { MediaPreview } from './MediaContentEditor'
+import { MediaPreview, PlaybackContent } from './MediaContentEditor'
 import { CanvasTextPreview } from '../../../components/workbench/CanvasTextPreview'
 
-/** Preview is bound to the current edit generation; diagnostics use stable targets. */
-export function RunPreview({ preview, canvas, catalog, submitting, disabled, onSubmit, onLocate }: { preview: CanvasPrecheck; canvas?: CanvasDocument; catalog?: CanvasCatalog; submitting: boolean; disabled: boolean; onSubmit: () => void; onLocate: (target: Record<string, unknown>) => void }) {
+const methods = { text: '文字模型检查', image: '图片模型检查', video_frame: '视频静帧检查',
+  video_sequence: '视频序列检查', video_mixed: '视频序列与静帧检查' }
+const impactCodes = new Set(['SUBJECT_IMAGE_UNSUPPORTED', 'SUBJECT_IMAGE_AMBIGUOUS', 'SUBJECT_IMAGE_SKIPPED',
+  'SUBJECT_IMAGE_COUNT_WARNING', 'CREATIVE_REFERENCE_IMAGE_MISSING', 'NATIVE_AUDIO_OUTPUT_UNAVAILABLE'])
+
+function impactsSubmission(issue: CanvasDiagnostic) {
+  return !issue.blocks.includes('run') && impactCodes.has(issue.code)
+}
+
+function issuesFor(preview: CanvasPrecheck) {
+  const issues = new Map((preview.diagnostics || []).map(issue => [JSON.stringify([issue.message, issue.target, issue.blocks]), issue]))
+  const priority = (issue: CanvasDiagnostic) => issue.blocks.includes('run') ? 0 : impactsSubmission(issue) ? 1 : 2
+  return [...issues.values()].sort((a, b) => priority(a) - priority(b))
+}
+
+export function RunPreviewActions({ preview, canvas, submitting, pending, disabledReason, catalog, onLocate, onSubmit, onBack, onCorrect }: {
+  preview: CanvasPrecheck; canvas?: CanvasDocument; submitting: boolean; pending: boolean; disabledReason?: string; catalog?: CanvasCatalog
+  onLocate: (target: Record<string, unknown>) => void
+  onSubmit: () => void; onBack: () => void; onCorrect: () => void
+}) {
   const uiText = useUiText()
-  const hasSubjectWarning = preview.diagnostics?.some(item => item.code.startsWith('SUBJECT_IMAGE_') || (preview.input.video_media && item.code === 'CREATIVE_REFERENCE_IMAGE_MISSING'))
-  const methods = { text: '文字模型检查', image: '图片模型检查', video_frame: '视频静帧检查',
-    video_sequence: '视频序列检查', video_mixed: '视频序列与静帧检查' }
+  const type = canvas?.cards?.find(card => card.id === preview.card_id)?.type
+  const allowed = preview.can_run && !!preview.preview_token
+  const impacts = allowed ? issuesFor(preview).filter(impactsSubmission) : []
+  const generate = type === 'model.video' ? (impacts.length ? '仍然生成视频' : '生成视频')
+    : type === 'model.image' ? (impacts.length ? '仍然生成图片' : '生成图片') : (impacts.length ? '仍然生成文本' : '生成文本')
+  const impactArea = useRef<HTMLDivElement>(null)
+  const [impactsReviewed, setImpactsReviewed] = useState(false)
+  const readImpacts = () => {
+    const area = impactArea.current
+    setImpactsReviewed(!area || area.scrollHeight - area.clientHeight - area.scrollTop <= 1)
+  }
+  useLayoutEffect(() => {
+    const area = impactArea.current
+    if (area) area.scrollTop = 0
+    readImpacts()
+    if (!area) return
+    const observer = new ResizeObserver(readImpacts)
+    observer.observe(area)
+    return () => observer.disconnect()
+  }, [preview, pending, submitting])
+  const action = pending && !submitting ? '核实运行请求' : allowed ? generate : '返回修改'
+  return <div className="generation-run-preview-footer">
+    {pending && !submitting ? <p role="status">{uiText("运行请求结果待核实；将使用原请求身份取得回执")}</p>
+      : impacts.length > 0 && <div className="generation-run-preview-impact" ref={impactArea} onScroll={event => {
+        if (event.currentTarget.scrollHeight - event.currentTarget.clientHeight - event.currentTarget.scrollTop <= 1) setImpactsReviewed(true)
+      }} tabIndex={impactsReviewed ? undefined : 0} aria-label={uiText("提交影响")}>
+        <PreviewIssues issues={impacts} preview={preview} canvas={canvas} catalog={catalog} onLocate={onLocate} />
+      </div>}
+    {(allowed || pending) && disabledReason && <p role="status">{uiText(disabledReason)}</p>}
+    {!pending && impacts.length > 0 && !impactsReviewed && <p role="status">{uiText("请查看全部提交影响")}</p>}
+    <WorkbenchDialogActions secondary={<Button variant="quiet" onClick={onBack}>{uiText("返回画布")}</Button>}>
+      <Button variant="primary" loading={submitting} disabled={((allowed || pending) && !!disabledReason) || (!pending && impacts.length > 0 && !impactsReviewed)}
+        onClick={allowed || pending ? onSubmit : onCorrect}>{uiText(action)}</Button>
+    </WorkbenchDialogActions>
+  </div>
+}
+
+/** The published video slots determine the previews. Use a source label only when it can be resolved unambiguously. */
+function videoReferences(input: CanvasPrecheck['input'], labels: Map<string, string>) {
+  const video = input.video_media
+  if (!video) return []
+  const media = input.media || []
+  const named = (input.mapping || []).filter((item): item is NamedImageMapping => !('source' in item))
+  const makeRow = (reference: MediaReference, port: string, position: number, group?: string) => {
+    const matches = named.filter(item => item.input_port === port && item.purpose_position === position
+      && (item.subject_name || undefined) === group && media[item.media_position - 1]?.file_id === reference.file_id)
+    const bySlot = new Set(matches.map(item => media[item.media_position - 1]))
+    const sameFile = media.filter(item => item.file_id === reference.file_id && item.modality === reference.media_kind)
+    const output = bySlot.size === 1 ? [...bySlot][0] : sameFile.length === 1 ? sameFile[0] : undefined
+    const label = output && (labels.get(sourceKey(output.source)) || output.token)
+    const automatic = output && group && input.automatic_subject_images?.[output.source.card_id] === group
+    return { reference, position, label, automatic }
+  }
+  const frames = video.frames
+  return [
+    ...(frames?.first ? [{ key: 'first', label: translate('首帧'), rows: [makeRow(frames.first, 'first_frame', 1)] }] : []),
+    ...(frames?.last ? [{ key: 'last', label: translate('尾帧'), rows: [makeRow(frames.last, 'last_frame', 1)] }] : []),
+    ...(frames?.keys?.length ? [{ key: 'keys', label: translate('关键帧'), rows: frames.keys.map((ref, index) => makeRow(ref, 'key_frame', index + 1)) }] : []),
+    ...(video.subjects || []).map(subject => ({ key: 'subject:' + subject.name, label: translate("主体参考") + " · " + subject.name,
+      rows: (subject.media || []).map((ref, index) => makeRow(ref, ref.media_kind === 'image' ? 'subject_image' : 'subject_video', index + 1, subject.name)) })),
+  ]
+}
+
+function RuntimeMedia({ reference, label }: { reference: MediaReference; label: string }) {
+  const uiText = useUiText()
+  const [open, setOpen] = useState(false)
+  return <details className="generation-run-preview-media" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>
+      {reference.media_kind === 'image' && <MediaPreview fileId={reference.file_id} type="image" />}
+      <span>{reference.media_kind === 'video' && uiText("视频") + " · "}{label}</span>
+      <span className="generation-run-preview-media-expand" aria-hidden>⌄</span>
+    </summary>
+    {open && (reference.media_kind === 'image' ? <MediaPreview fileId={reference.file_id} type="image" /> : <PlaybackContent fileId={reference.file_id} type="video" />)}
+  </details>
+}
+
+/** 同一份已编译的素材用途用于预检和历史阅读。 */
+export function RunInputReferences({ input, labels, regionLabel }: {
+  input: CanvasPrecheck['input']; labels?: Map<string, string>; regionLabel?: string
+}) {
+  const uiText = useUiText()
+  const sourceLabels = labels || new Map<string, string>()
+  const video = videoReferences(input, sourceLabels)
+  const images = input.video_media ? [] : (input.media || []).filter(output => output.modality === 'image' && output.file_id)
+  return (video.length > 0 || images.length > 0) ? <section aria-label={regionLabel || uiText("本次参考")} className="generation-run-preview-input">
+      <h3>{uiText("本次参考")}</h3>
+      {video.map(group => <div key={group.key}>
+        <h4>{group.label}</h4>
+        {group.rows.map(({ reference, position, label, automatic }) => <RuntimeMedia key={position} reference={reference}
+          label={[group.rows.length > 1 ? position + ' · ' + (label || uiText("参考素材")) : label || uiText("素材 {{position}}", { position }), automatic && uiText("按角色名匹配")].filter(Boolean).join(' · ')} />)}
+      </div>)}
+      {images.map((output, index) => <RuntimeMedia key={sourceKey(output.source)} reference={{ file_id: output.file_id!, media_kind: 'image' }}
+        label={`${index + 1} · ${sourceLabels.get(sourceKey(output.source)) || output.token || uiText("参考图片")}`} />)}
+    </section> : null
+}
+
+function PreviewIssues({ issues, preview, canvas, catalog, onLocate }: {
+  issues: CanvasDiagnostic[]; preview: CanvasPrecheck; canvas?: CanvasDocument; catalog?: CanvasCatalog
+  onLocate: (target: Record<string, unknown>) => void
+}) {
+  const uiText = useUiText()
+  const cards = new Map(canvas?.cards?.map(card => [card.id, card]))
+  return issues.length > 0 ? <section aria-label={uiText("预检问题")}>
+      {issues.map((diagnostic, index) => {
+        const { target } = diagnostic
+        const related = diagnosticRelatedCards(target)
+        const segment = target.segment_id ?? target.reference_id
+        const cardId = typeof target.card_id === 'string' ? target.card_id : typeof segment === 'string' ? preview.card_id : undefined
+        const card = cardId ? cards.get(cardId) : undefined
+        const fields = catalog?.cards.find(definition => definition.type === card?.type)?.fields || []
+        const explicitLocation = card && diagnosticCardAction(card, target, fields)
+        return <Alert key={index} showIcon type={diagnostic.blocks.includes('run') ? 'error' : 'warning'}
+          message={uiText(diagnostic.message)} description={cardId && !card ? uiText("问题所指的卡片已不可用") : undefined}
+          action={(explicitLocation || related.length > 0) && <Space wrap>
+            {explicitLocation && <Button variant="quiet" onClick={() => onLocate(target)}>{uiText(explicitLocation === '查看卡片' ? explicitLocation : '定位问题')}</Button>}
+            {related.map((id, position) => {
+              const relatedCard = cards.get(id)
+              const name = canvas?.display_titles?.['card:' + id] || (relatedCard && 'name' in relatedCard && relatedCard.name?.trim()) || uiText("相关卡片 {{value1}}", { value1: position + 1 })
+              return cards.has(id) ? <Button key={id} variant="quiet" onClick={() => onLocate({ card_id: id, path: [] })}>{uiText("定位")} {uiText(name)}</Button>
+                : <small key={id}>{name} {uiText("已不可用")}</small>
+            })}
+          </Space>} />
+      })}
+    </section> : null
+}
+
+export function RunPreview({ preview, canvas, catalog, onLocate }: {
+  preview: CanvasPrecheck; canvas?: CanvasDocument; catalog?: CanvasCatalog; onLocate: (target: Record<string, unknown>) => void
+}) {
+  const uiText = useUiText()
+  const cards = new Map(canvas?.cards?.map(card => [card.id, card]))
+  const cardName = (id: string) => {
+    const card = cards.get(id)
+    return canvas?.display_titles?.['card:' + id] || (card && 'name' in card && card.name?.trim()) || catalog?.cards.find(definition => definition.type === card?.type)?.title
+  }
+  const type = cards.get(preview.card_id)?.type
+  const params = preview.model?.params || {}
+  const specs = [params.ratio ?? params.target_ratio, params.resolution ?? params.resolution_profile].filter(value => typeof value === 'string' && value)
+  if (type === 'model.video') {
+    if (typeof params.seconds === 'number') specs.push(uiText("{{value}} 秒", { value: params.seconds }))
+    specs.push(uiText(params.audio === true ? "音轨开启" : params.audio === false ? "音轨关闭" : "音轨未指定"))
+  }
+  if (type === 'model.image' && typeof params.count === 'number' && params.count > 0) {
+    specs.push(uiText("{{value}} 份产物", { value: params.count }))
+  }
+  const allowed = preview.can_run && !!preview.preview_token
+  const checks = preview.automatic_checks || []
+  const issues = issuesFor(preview)
   const labels = canvas ? referenceLabels(canvas, preview.input.used || [], preview.card_id) : new Map<string, string>()
   const mediaKinds = new Map((preview.input.used || []).map(output => [sourceKey(output.source), output.modality]))
   return <section aria-label={uiText("运行预检")} className="generation-run-preview">
-    <strong>{uiText("运行预检 · revision")} {preview.revision}</strong>
-    <p>{uiText("执行")} {preview.execution_nodes.join('、')} {uiText("· 复用已有结果")} {preview.reused_results?.length || 0} {uiText("项")}</p>
-    <section aria-label={uiText("实际提交文本")}><CanvasTextPreview text={preview.input.text || ''} label={uiText("实际提交文本")} /></section>
-    {!preview.input.video_media && !!preview.input.media?.length && <section aria-label={uiText("实际参考图片")}>
-      {preview.input.media.filter(output => output.modality === 'image').map((output, index) => <div key={`${output.source.card_id}:${output.source.position}`}>
-        <p>{uiText("参考图片")} {index + 1} · {labels.get(sourceKey(output.source)) || output.token} → image {index + 1} {uiText("· 来源")} {output.source.card_id} {uiText("/ 输出")} {output.source.position + 1}</p>
-        {output.file_id && <MediaPreview fileId={output.file_id} type="image" />}
-      </div>)}
+    <header className="generation-run-preview-summary">
+      <div><strong>{uiText(cardName(preview.card_id) || "当前生成卡")}</strong><span> · {preview.model?.name || uiText("未选择模型")}</span></div>
+      <span className="generation-run-preview-status" data-allowed={allowed}>{uiText(!allowed ? "需要修改" : issues.some(impactsSubmission) ? "有提交警告" : "可生成")}</span>
+      {specs.length > 0 && <small>{specs.join(' · ')}</small>}
+      {checks.length > 0 && <small>{uiText("生成后检查 {{count}} 项 · 预计调用 {{calls}} 次", { count: checks.length, calls: checks.reduce((total, plan) => total + plan.estimated_calls, 0) })}</small>}
+      {!!preview.reused_results?.length && <small>{uiText("复用 {{count}} 项结果", { count: preview.reused_results.length })}</small>}
+    </header>
+    <PreviewIssues issues={allowed ? issues.filter(issue => !impactsSubmission(issue)) : issues} preview={preview} canvas={canvas} catalog={catalog} onLocate={onLocate} />
+    <RunInputReferences input={preview.input} labels={labels} />
+    {(preview.input.text || preview.input.mapping?.length) ? <section aria-label={uiText("提交明细")} className="generation-run-preview-input">
+      <h3>{uiText("提交明细")}</h3>
+      {!!preview.input.text && <h4>{uiText("实际提交文本")}</h4>}
+      {!!preview.input.text && <section aria-label={uiText("实际提交文本")} className="generation-run-preview-input">
+      <CanvasTextPreview text={preview.input.text} label={uiText("实际提交文本")} lines={3} />
     </section>}
-    <p>{uiText("模型：")}{preview.model?.name || preview.model?.id || uiText("未选择")}</p>
-    {preview.input.video_media && <p>{uiText("生成有声视频")} · {uiText(preview.model?.params?.audio === true ? "已开启"
-      : preview.model?.params?.audio === false ? "已关闭" : "本次不发送音轨设置")}</p>}
-    <details><summary>{uiText("有效模型参数")}</summary><pre>{JSON.stringify(preview.model?.params || {}, null, 2)}</pre></details>
-    {preview.input.video_media && preview.input.media?.map(output => {
-      const name = preview.input.automatic_subject_images?.[output.source.card_id]
-      if (!output.file_id || output.modality !== 'image') return null
-      const payload = output.payload
-      const referenceName = payload?.kind === 'named_image' && 'name' in payload && payload.name?.trim()
-      if (!name && !referenceName) return null
-      return <section key={sourceKey(output.source)}>
-        <p>{name ? uiText("按角色名自动采用 · {{name}}", { name }) : <>{uiText("参考图片")} · {labels.get(sourceKey(output.source)) || referenceName}</>}</p>
-        <MediaPreview fileId={output.file_id} type="image" />
+    {!!preview.input.mapping?.length && <details><summary>{uiText("引用与实际媒体映射")}</summary>
+      <section aria-label={uiText("引用与实际媒体映射")}>
+        {preview.input.mapping.map((item, index) => 'source' in item
+          ? <p key={index}>{item.token}{labels.get(sourceKey(item.source)) && labels.get(sourceKey(item.source)) !== item.token && ` · ${labels.get(sourceKey(item.source))}`} → {item.media_position
+            ? `${mediaKinds.get(sourceKey(item.source)) || 'media'} ${item.media_position}` : uiText("文本输入")}</p>
+          : <p key={index}>{item.name} → {uiText("参考图片")} {item.media_position}{item.subject_name && ` · ${item.subject_name}`}</p>)}
       </section>
-    })}
-    {preview.input.video_media && <details open><summary>{uiText("实际视频用途")}</summary><pre>{JSON.stringify(preview.input.video_media, null, 2)}</pre></details>}
-    {!!preview.input.mapping?.length && <section aria-label={uiText("引用与实际媒体映射")}>{preview.input.mapping.filter(item => 'source' in item).map(item => 'source' in item && <p key={sourceKey(item.source)}>{labels.get(sourceKey(item.source)) || item.token} → {item.media_position ? `${mediaKinds.get(sourceKey(item.source)) || 'media'} ${item.media_position}` : uiText("文本输入")} · {item.token}</p>)}</section>}
-    {!!preview.input.mapping?.length && <details><summary>{uiText("实际使用来源及媒体对应关系")}</summary><pre>{JSON.stringify(preview.input.mapping, null, 2)}</pre></details>}
-    {(preview.diagnostics || []).map((diagnostic, index) => {
-      const { target } = diagnostic
-      const related = diagnosticRelatedCards(target)
-      const segment = target.segment_id ?? target.reference_id
-      const cardId = typeof target.card_id === 'string' ? target.card_id : typeof segment === 'string' ? preview.card_id : undefined
-      const card = canvas?.cards?.find(item => item.id === cardId)
-      const fields = catalog?.cards.find(definition => definition.type === card?.type)?.fields || []
-      const explicitLocation = card && diagnosticCardAction(card, target, fields)
-      const unavailableCard = cardId && !card
-      return <Alert key={`${diagnostic.code}:${index}`} type={diagnostic.severity === 'warning' ? 'warning' : 'error'}
-        message={`${diagnostic.code}: ${diagnostic.message}`} description={<><div>{uiText("阻止：{{value1}}", { value1: diagnostic.blocks.map(action => uiText({ run: '运行', save: '保存' }[action] || action)).join(uiText('、')) || uiText("无") })}</div>{unavailableCard && <small>{uiText("问题所指的卡片已不可用")}</small>}</>}
-        action={(explicitLocation || related.length > 0) && <Space wrap>
-          {explicitLocation && <Button size="small" onClick={() => onLocate(target)}>{explicitLocation === '查看卡片' ? uiText(explicitLocation) : uiText("定位问题")}</Button>}
-          {related.map((id, position) => {
-            const card = canvas?.cards?.find(item => item.id === id)
-            const label = card && 'name' in card && card.name?.trim() || uiText("相关卡片 {{value1}}", { value1: position + 1 })
-            return card ? <Button key={id} size="small" onClick={() => onLocate({ card_id: id, path: [] })}>{uiText("定位")} {label}</Button> : <small key={id}>{label} {uiText("已不可用")}</small>
-          })}
-        </Space>} />
-    })}
-    {!!preview.automatic_checks?.length && <section aria-label={uiText("本次自动生成后检查")}>
-      <h4>{uiText("完整交付后自动检查")}</h4>
-      {preview.automatic_checks.map(plan => <p key={plan.check_card_id}>
-        {uiText("检查卡")} {plan.check_card_id} {uiText("· 生成目标")} {plan.target_card_id} {uiText("· 产物")} {plan.product_count} {uiText("份 ·")} {uiText(methods[plan.observation_method])}
-        {uiText(" · 预计调用 {{estimated_calls}} 次", { estimated_calls: plan.estimated_calls })}
-        {plan.reason && ` · ${plan.reason}`}
-      </p>)}
-    </section>}
-    <Space><Button variant="primary" loading={submitting} disabled={disabled || !preview.can_run || !preview.preview_token} onClick={onSubmit}>{uiText(hasSubjectWarning ? "继续提交" : "确认执行")}</Button>
-      {hasSubjectWarning && <Button onClick={() => onLocate({ card_id: preview.card_id, path: ['input_bindings'] })}>{uiText("返回画布")}</Button>}
-      {!preview.can_run && <span>{uiText("请修正阻塞问题并重新预检")}</span>}</Space>
+    </details>}
+    </section> : null}
+    {checks.length > 0 && <details><summary>{uiText("完整交付后自动检查")}</summary>
+      <section aria-label={uiText("本次自动生成后检查")}>
+        {checks.map(plan => <p key={plan.check_card_id}>{uiText(cardName(plan.check_card_id) || "检查卡")} · {uiText("产物 {{value}} 份", { value: plan.product_count })} · {uiText(methods[plan.observation_method])} · {uiText("预计调用 {{estimated_calls}} 次", { estimated_calls: plan.estimated_calls })}{plan.reason && ` · ${plan.reason}`}</p>)}
+      </section>
+    </details>}
+    <details><summary>{uiText("技术明细")}</summary>
+      <p>revision {preview.revision}</p>
+      <pre>{JSON.stringify({ execution_nodes: preview.execution_nodes, reused_results: preview.reused_results,
+        model: preview.model, video_media: preview.input.video_media, mapping: preview.input.mapping, diagnostics: preview.diagnostics }, null, 2)}</pre>
+    </details>
   </section>
 }

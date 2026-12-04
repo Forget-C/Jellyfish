@@ -16,6 +16,19 @@ export function pendingOutputLabel(output: CanvasResolvedOutput) {
   return output.processing_status ? uiText("等待源视频") : uiText("来源输出缺失")
 }
 
+/** 来源缺失和依据变化按输出说明，不从接收端用途推断。 */
+export function materialCandidateSourceIssue(output: CanvasResolvedOutput, cardType: string | undefined, adopted: boolean, loading?: boolean) {
+  if (output.available === false && output.processing_status) return pendingOutputLabel(output)
+  if (!loading && output.available === false) {
+    if (output.file_id) return uiText("文件不可用")
+    if (adopted) return uiText("来源输出缺失")
+    if (cardType?.startsWith('model.')) return uiText("尚无生成结果")
+    if (output.modality === 'image' && cardType?.startsWith('reference.')) return uiText("尚未选择图片")
+    return uiText("暂无可用内容")
+  }
+  if (output.basis_current === false) return uiText("依据已变，需重新生成来源")
+}
+
 /** 来源可读与其内部引用有效分别判断，错误同时供方块和溢出入口展示。 */
 export function associationIssues(output: CanvasResolvedOutput): { message: string; fieldId?: string }[] {
   const issues: { message: string; fieldId?: string }[] = []

@@ -107,7 +107,7 @@ try {
   await details.getByRole('textbox',{name:'模型正文',exact:true}).fill('视觉验收运行与失败状态')
   await details.getByRole('button',{name:'预检运行',exact:true}).click()
   await snapshot('generation-precheck-desktop')
-  await page.getByRole('button',{name:'确认执行',exact:true}).click()
+  await page.getByRole('button',{name: /^(?:仍然)?生成(?:文本|图片|视频)$/}).click()
   const waitStatus=async status=>{for(let i=0;i<80;i++){const runtime=(await(await fetch(storyboardCanvasApi(base, canvas.id, `/runtime`))).json()).data;if(runtime.runs.some(run=>run.nodes.some(node=>node.card_id==='model'&&node.status===status)))return;await delay(100)}throw Error(`runtime never reached ${status}`)}
   await waitStatus('running')
   await closePrecheck(page)

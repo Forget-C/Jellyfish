@@ -70,7 +70,7 @@ try {
   await preview.waitFor()
   await page.screenshot({path:join(output,'single-model-precheck.png')})
   const accepted=page.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname.endsWith('/runs'))
-  await preview.getByRole('button',{name:'确认执行',exact:true}).click()
+  await preview.getByRole('button',{name: /^(?:仍然)?生成(?:文本|图片|视频)$/}).click()
   const run=(await (await accepted).json()).data
   await editor.getByRole('region',{name:'当前正式输出',exact:true}).waitFor()
   const snapshot=(await (await fetch(`${base}/${canvas.id}/runtime`)).json()).data

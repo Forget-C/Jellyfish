@@ -43,7 +43,7 @@ try{
   await inputs.getByRole('button',{name:'采用 @文本1',exact:true}).click();await inputs.getByRole('button',{name:'采用 @图片1',exact:true}).click();await material.press('Escape')
   await page.getByLabel('画布保存状态').getByText('已保存',{exact:true}).waitFor()
   assert.equal((await read()).document.cards.find(c=>c.id==='m').input_bindings.length,2,'text and image are independently adopted')
-  const start=async()=>{await editor.getByRole('button',{name:'预检运行',exact:true}).click();const preview=page.getByRole('dialog',{name:'运行预检',exact:true});await preview.getByRole('button',{name:'确认执行',exact:true}).click()}
+  const start=async()=>{await editor.getByRole('button',{name:'预检运行',exact:true}).click();const preview=page.getByRole('dialog',{name:'运行预检',exact:true});await preview.getByRole('button',{name: /^(?:仍然)?生成(?:文本|图片|视频)$/}).click()}
   await start();for(let i=0;i<120;i++){if((await runtime()).current_outputs.m?.length===3)break;await delay(100)}
   const originals=(await runtime()).current_outputs.m;assert.equal(originals.length,3)
   await close()

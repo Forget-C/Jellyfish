@@ -190,7 +190,7 @@ try {
   const nodeId = runtime.runs.find(run => run.id === runId).nodes[0].id
   const pageUrl = `http://127.0.0.1:4311${storyboardCanvasPath(canvas)}`
   await page.goto(`${pageUrl}&${new URLSearchParams({ run: runId, node: nodeId, context: 'kept' })}`)
-  await page.getByRole('region', { name: '画布运行历史' }).locator(`[data-history-run="${runId}"][open] [data-history-node="${nodeId}"]`).waitFor()
+  await page.getByRole('region', { name: '画布运行历史' }).locator(`[data-history-run="${runId}"] [data-history-node="${nodeId}"]`).waitFor()
   await page.getByRole('button', { name: '运行历史', exact: true }).click()
   await page.waitForURL(url => !url.searchParams.has('run') && !url.searchParams.has('node'))
   assert.equal(new URL(page.url()).searchParams.get('canvas'), canvas.id)

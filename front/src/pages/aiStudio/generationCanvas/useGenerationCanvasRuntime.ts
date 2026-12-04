@@ -34,6 +34,7 @@ export function useGenerationCanvasRuntime(projectId: string, canvasId: string |
   const [pending, setPending] = useState<Pending>()
   const [error, setError] = useState('')
   const [staleIssue, setStaleIssue] = useState<CanvasDiagnostic>()
+  const [staleRunCardId, setStaleRunCardId] = useState<string>()
   const [storageBlocked, setStorageBlocked] = useState(false)
   const [cancelling, setCancelling] = useState<Set<string>>(new Set())
   const cancelRequests = useRef(new Set<string>())
@@ -56,7 +57,7 @@ export function useGenerationCanvasRuntime(projectId: string, canvasId: string |
     const s = { scope, generation: 0, snapshotRequest: 0, previewGeneration: -1, checking: false, submitting: false, pending: undefined as Pending | undefined }
     state.current = s
     cancelRequests.current = new Set(); setCancelling(new Set())
-    setSnapshot(empty()); setPreview(undefined); setChecking(undefined); setSubmitting(false); setPending(undefined); setError(''); setStaleIssue(undefined); setStorageBlocked(false); setConnection('connecting')
+    setSnapshot(empty()); setPreview(undefined); setChecking(undefined); setSubmitting(false); setPending(undefined); setError(''); setStaleIssue(undefined); setStaleRunCardId(undefined); setStorageBlocked(false); setConnection('connecting')
     if (!canvasId) return
     try {
       const raw = localStorage.getItem(key)
@@ -103,11 +104,18 @@ export function useGenerationCanvasRuntime(projectId: string, canvasId: string |
   }, [uiText, scope, canvasId, key, projectId, refreshSnapshot])
   // Ordinary saves can invalidate outputs without producing task events.
   useEffect(() => { if (savedRevision !== undefined) refreshSnapshot() }, [savedRevision, refreshSnapshot])
-  const invalidate = () => { state.current.generation++; setPreview(undefined); setStaleIssue(undefined) }
+  const invalidate = (previewWasOpen = false) => {
+    state.current.generation++
+    setPreview(undefined)
+    setStaleRunCardId(previewWasOpen ? preview?.card_id : undefined)
+    setStaleIssue(previewWasOpen && preview ? {
+      code: 'PREVIEW_STALE', message: uiText("画布内容已变化，请重新预检"), target: { card_id: preview.card_id }, blocks: ['run'],
+    } : undefined)
+  }
   const precheck = async (cardId: string) => {
     const s = state.current, generation = s.generation
     if (!canvasId || s.scope !== scope || s.checking || s.submitting || s.pending || storageBlocked || !canEdit()) return
-    s.checking = true; setChecking(cardId); setPreview(undefined); setError(''); setStaleIssue(undefined)
+    s.checking = true; setChecking(cardId); setPreview(undefined); setError(''); setStaleIssue(undefined); setStaleRunCardId(undefined)
     try {
       if (!await save() || s !== state.current || generation !== s.generation) return
       const response = await Canvases.canvasPrecheck({ projectId, canvasId, requestBody: { card_id: cardId, kind: 'single' } })
@@ -135,7 +143,8 @@ export function useGenerationCanvasRuntime(projectId: string, canvasId: string |
         s.pending = undefined; setPending(undefined); setPreview(undefined)
         try { localStorage.removeItem(key) } catch { /* Original command remains safe to replay. */ }
         const issue: CanvasDiagnostic | undefined = reason.body?.data
-        if (issue?.code === 'PREVIEW_STALE' && typeof issue.target?.capability === 'string') {
+        if (issue?.code === 'PREVIEW_STALE') {
+          setStaleRunCardId(command.cardId)
           setStaleIssue(issue)
           return
         }
@@ -162,5 +171,5 @@ export function useGenerationCanvasRuntime(projectId: string, canvasId: string |
   const nodes = snapshot.runs.flatMap(run => run.nodes)
   const latestNodes = Object.fromEntries(nodes.map(node => [node.card_id, node])) as Record<string, CanvasNodeRead>
   const busyCards = new Set(nodes.filter(activeNode).map(node => node.card_id))
-  return { snapshot, outputsVerified: snapshot.outputScope === scope, latestNodes, busyCards, connection, preview, checking, submitting, pending, error, staleIssue, storageBlocked, invalidate, precheck, submit, cancelling, cancel }
+  return { snapshot, outputsVerified: snapshot.outputScope === scope, latestNodes, busyCards, connection, preview, checking, submitting, pending, error, staleIssue, staleRunCardId, storageBlocked, invalidate, precheck, submit, cancelling, cancel }
 }

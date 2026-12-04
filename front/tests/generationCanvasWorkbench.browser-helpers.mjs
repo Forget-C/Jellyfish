@@ -112,7 +112,7 @@ export async function expandCanvasDetails(page) {
 export async function closePrecheck(page) {
   const dialog = page.getByRole('dialog', { name: '运行预检', exact: true })
   if (await dialog.isVisible()) {
-    try { await dialog.press('Escape', { timeout: 1500 }) }
+    try { await dialog.getByRole('button', { name: '返回画布', exact: true }).click({ timeout: 1500 }) }
     catch (error) { if (await dialog.isVisible()) throw error } // 提交也可能已自动关闭操作。
     await dialog.waitFor({ state: 'hidden' })
   }
@@ -404,4 +404,23 @@ export async function renameFreeCanvas(page, name) {
   await settings.getByRole('textbox', { name: '画布名称', exact: true }).fill(name)
   await settings.getByRole('button', { name: '保存设置', exact: true }).click()
   await settings.waitFor({ state: 'hidden' })
+}
+
+export async function openRunHistoryRecord(history, { cardId, runId } = {}) {
+  await history.waitFor()
+  const detail = history.locator('div[data-history-run]')
+  if (await detail.count()) {
+    if (!runId || await detail.getAttribute('data-history-run') === runId) return detail
+    await history.getByRole('button', { name: '返回运行列表', exact: true }).click()
+  }
+  const backCards = history.getByRole('button', { name: '返回卡片汇总', exact: true })
+  const runRow = runId ? history.locator(`button[data-history-run="${runId}"]`) : history.locator('button[data-history-run]').first()
+  if (await backCards.isVisible() && !await runRow.count()) await backCards.click()
+  if (!await backCards.isVisible()) {
+    const cardRow = cardId ? history.locator(`button[data-history-card="${cardId}"]`) : history.locator('button[data-history-card]').first()
+    await cardRow.click()
+  }
+  await runRow.click()
+  await detail.waitFor()
+  return detail
 }

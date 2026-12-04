@@ -553,7 +553,7 @@ try {
     await preview.press('ArrowRight')
     await preview.press('Delete')
     assert.deepEqual(await pos(), before)
-    await preview.getByRole('button', { name: '确认执行', exact: true }).click()
+    await preview.getByRole('button', { name: /^(?:仍然)?生成(?:文本|图片|视频)$/ }).click()
     await closePrecheck(page)
     await closeCanvasDetails(page)
     await page.mouse.click(1850,150)

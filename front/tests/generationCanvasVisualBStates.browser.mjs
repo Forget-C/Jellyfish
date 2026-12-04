@@ -76,7 +76,7 @@ try {
   release();await page.getByRole('dialog',{name:'运行预检',exact:true}).waitFor()
   await page.unroute(`**/${canvas.id}/precheck?project_id=*`)
   await fetch(`${api}/test/image-controls`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({fail_next:true})})
-  await page.getByRole('button',{name:'确认执行',exact:true}).click()
+  await page.getByRole('button',{name: /^(?:仍然)?生成(?:文本|图片|视频)$/}).click()
   await editor.getByRole('alert').filter({hasText:/submission_failed|归档|失败/}).first().waitFor()
   await editor.screenshot({path:join(output,'model-error-summary.png'),animations:'disabled'})
   const observer=await page.context().newPage()
