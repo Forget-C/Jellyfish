@@ -14,13 +14,13 @@ from app.schemas.canvas_assistant_subtasks import CanvasAssistantSubtask
 from app.schemas.generation_canvas import CanvasDocument
 from app.services.generation_canvas.allowed_cards import validate_canvas_cards
 from app.services.generation_canvas.catalog import CARD_TITLES
-from app.services.generation_canvas.assistant_targets import named_shot_cards, references_canvas_selection
+from app.services.generation_canvas.assistant_targets import explicit_generation_quantity, named_shot_cards
 
 _CANVAS_DISCOVERY = re.compile(
     r'整张画布|整个画布|整场|全场|全画布|(?:其他|其余|剩余|同类|所有|全部|每张)[^。？！\n]{0,16}(?:卡|镜头)|'
     r'\b(?:whole canvas|all cards|other cards|remaining cards|all video cards)\b', re.I,
 )
-_CURRENT_SELECTION = re.compile(r'当前(?:选区|选择|选中)|\bcurrent selection\b', re.I)
+_CURRENT_SELECTION = re.compile(r'当前(?:选区|选择|选中)|只(?:改|修改|处理)选中的?卡|\bcurrent selection\b', re.I)
 
 
 def resolve_assistant_context(canvas: GenerationCanvas, request: CanvasAssistantDraftContext,
@@ -42,17 +42,17 @@ def resolve_assistant_context(canvas: GenerationCanvas, request: CanvasAssistant
     scope = 'canvas' if request.scope == 'auto' else request.scope
     if request.scope == 'auto':
         intent, shots, priority, whole_canvas = automatic_targets(draft, intent, supplements)
-        creating = bool(re.search(r'新建|新增|创建|添加|构思|先给方案|/plan|\bcreate\b|\badd\b', intent, re.I))
-        if shots is None and not creating:
-            raise HTTPException(422, 'CANVAS_TARGET_UNRESOLVED')
+        generation = explicit_generation_quantity(intent)
         if _CURRENT_SELECTION.search(intent):
             targets, priority, scope = selection, set(), 'selection'
-        elif whole_canvas or not (priority or selection and references_canvas_selection(intent)):
-            targets = list(cards)
-            priority.update(selection)
-        else:
+        elif generation and not whole_canvas:
+            if shots is None:
+                raise HTTPException(422, 'CANVAS_TARGET_UNRESOLVED')
             targets = [card_id for card_id in cards if card_id in priority] if priority else selection
             scope = 'selection'
+        else:
+            targets = list(cards)
+            priority.update(selection)
 
     adopted = dict.fromkeys(sorted(targets, key=lambda card_id: card_id not in priority))
     pending = list(targets)

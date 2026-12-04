@@ -59,7 +59,7 @@ from app.services.generation_canvas.assistant_edits import (
 )
 from app.services.generation_canvas.assistant_approval import automatic_approval_allowed
 from app.services.generation_canvas.assistant_questions import (
-    CreativeQuestionPending, ask_canvas_question, check_new_question, resume_question,
+    CreativeQuestionPending, ask_canvas_question, candidate_options, check_new_question, resume_question,
 )
 from app.services.generation_canvas.assistant_events import (
     CARDS_READ, SKILL_HISTORY_EVENTS, TOOL_HISTORY_EVENTS, apply_archived_turn_events, archived_turn_events,
@@ -557,6 +557,26 @@ class CanvasAssistant:
                 return
         elif answer.continuation is not None:
             raise HTTPException(422, 'This question does not request budget continuation')
+        if question.get('id') == answer.question_id and 'card_choices' in pending:
+            canvas = await self.store.get(canvas_id)
+            draft = command.context
+            if canvas.revision > draft.revision:
+                draft = draft.model_copy(update={'draft': canvas.document, 'revision': canvas.revision,
+                    'card_ids': [cid for cid in draft.card_ids if any(card['id'] == cid for card in canvas.document['cards'])]})
+            scoped = resolve_assistant_context(canvas, draft, command.text)
+            chosen = pending['card_choices'].get(answer.answer)
+            if chosen:
+                available = chosen in scoped.target_card_ids
+                scoped.target_card_ids = [chosen] if available else []
+                resolution = (f'用户选定卡片 ID {chosen}。先按 ID 读取最新正文，再继续原任务。' if available
+                              else f'选定的卡片 {chosen} 已不存在或不在允许范围。请说明并重新请用户选择。')
+            else:
+                resolution = answer.answer
+            command = command.model_copy(update={'context': draft})
+            session.pending_request = {**pending, 'context': scoped.model_dump(mode='json'),
+                'command': command.model_dump(mode='json'), 'target_answer': {
+                    'question_id': answer.question_id, 'answer': resolution, 'card_id': chosen},
+                'validated_preview': None}
         await self.send(canvas_id, command, answer=answer, on_accepted=on_accepted, conversation_generation=conversation_generation)
 
     async def _finish_budget_question(self, session, pending, command, answer, on_accepted):
@@ -892,6 +912,9 @@ class CanvasAssistant:
                 **pending['progress'], 'phase': None, 'phase_started_at': {},
                 'reply': None if retry_feedback else pending['progress'].get('reply'),
             }}
+        target_answer = pending.get('target_answer') if resuming else None
+        if target_answer:
+            session.pending_request = {**session.pending_request, 'target_answer': target_answer}
         if answers or instructions:
             session.pending_request = {**session.pending_request, 'answers': answers, 'instructions': instructions}
         if prior_delegations:
@@ -981,7 +1004,8 @@ class CanvasAssistant:
                         checkpoint=checkpoint, budget=budget, on_reply=(lambda text: checkpoint.report_progress(reply=text))
                         if command.stream_reply and not command.confirmation_feedback else None,
                         on_phase=(lambda phase: checkpoint.report_progress(phase=phase)) if command.stream_reply else None,
-                        max_input_tokens=capability.max_input_tokens, question_answers=answers, delegation=delegation,
+                        max_input_tokens=capability.max_input_tokens, question_answers=[target_answer if target_answer and item['question_id'] == target_answer['question_id'] else item
+                            for item in answers], delegation=delegation,
                         read_names=(canvas_id, command.context.draft.get('display_titles', {})) if command.context else None,
                         selection_hint=command.context.card_ids if command.context and command.context.scope == 'auto' else (),
                         read_history=read_history,
@@ -999,7 +1023,7 @@ class CanvasAssistant:
                 return stopped
             except CreativeQuestionPending as pause:
                 return await self._pause_question(canvas_id, command, token, pause.question, reply=pause.reply, budget=budget, continue_for=pause.continue_for,
-                                                  preview_scope=pause.preview_scope)
+                                                  preview_scope=pause.preview_scope, candidates=pause.candidates)
             except (HTTPException, TimeoutError) as error:
                 if isinstance(error, TimeoutError):
                     error = HTTPException(504, MODEL_TIMEOUT)
@@ -1317,7 +1341,7 @@ class CanvasAssistant:
             return stopped
         raise error
 
-    async def _pause_question(self, canvas_id, command, token, question, *, reply, budget, continue_for, preview_scope):
+    async def _pause_question(self, canvas_id, command, token, question, *, reply, budget, continue_for, preview_scope, candidates):
         session = await self._lock_session(canvas_id)
         if session.pending_token != token:
             stopped = await self._stopped_exchange(canvas_id, command.request_id)
@@ -1327,6 +1351,10 @@ class CanvasAssistant:
         session.pending_token = session.pending_until = None
         pending = session.pending_request
         preview = CanvasPlanningPreview.model_validate(pending.get('validated_preview') or {})
+        if candidates:
+            choices = candidate_options(candidates, pending.get('context') or {})
+            question = question.model_copy(update={'options': [*choices, '都不是，补充描述']})
+            pending = {**pending, 'card_choices': choices}
         if continue_for is not None:
             if continue_for == 'preview':
                 recent_scopes = {receipt.get('scope') for receipt in preview.preview_attempts if receipt.get('scope')}
@@ -1541,7 +1569,10 @@ class CanvasAssistant:
                 tools.append(ask_canvas_question)
                 guidance += ('当不同创作方向会实质改变交付且信息不足时，用 ask_canvas_question 提问，'
                              '先交付已有设计，再独立调用该工具并等待答复。'
-                             '目标范围有歧义时，用找到的卡片名称、类型或数量给出可核对的选项，等待确认后再预演这些卡片。'
+                             '区分要修改的卡、普通选中卡与描述中的角色或参考材料。用目录、类型及正文判断。'
+                             '唯一符合就继续；用户要求全部时逐项预演。多个合理候选、仅有候选与描述冲突或要求超出明确选区时，'
+                             '调用 ask_canvas_question，candidates 填真实 card_id 和区分同名卡的正文摘要。'
+                             '无匹配时说明查找范围，请用户补充描述或选卡。收到选择后按该 ID 重新读 detail，再预演。'
                              '参数有取舍时提供实际支持的选项和暂缓选项。答复后只重验受影响的改动组及依赖。'
                              '创作问题的回答不代表用户批准画布写入或生成。')
             guidance += skill_guidance()
@@ -1588,6 +1619,12 @@ class CanvasAssistant:
                     latest = history[-1]
                     reading_summary = isinstance(latest, AIMessage) and any(
                         call['name'] == 'read_canvas' and call['args'].get('view') == 'summary' for call in latest.tool_calls)
+                    target = next((item for item in reversed(question_answers or []) if item.get('card_id')), None)
+                    if target and (not context.target_card_ids or not any(
+                            page.get('revision') == context.revision and page.get('view') != 'summary'
+                            and any(card['id'] == target['card_id'] for card in page['cards']) for page in pages)):
+                        return ToolMessage(content='请确认仍存在的目标，并按所选 ID 读取最新正文。',
+                                           name=name, tool_call_id=request.tool_call['id'], status='error')
                     if (pages or reading_summary) and not has_canvas_detail(pages):
                         return ToolMessage(content='请先用 read_canvas 的 detail 视图读取本次修改涉及的卡片。',
                                            name=name, tool_call_id=request.tool_call['id'], status='error')

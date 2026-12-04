@@ -1,7 +1,7 @@
 import { assistantSkillDetails, AssistantSkillDetails } from './AssistantSkillDetails'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowUpOutlined, CommentOutlined, CloseOutlined, MessageOutlined, StopOutlined } from '@ant-design/icons'
-import { Alert, Input, Select, Spin } from 'antd'
+import { Alert, Input, Select, Spin, type InputRef } from 'antd'
 import { XMarkdown } from '@ant-design/x-markdown'
 import { Sender, Suggestion, ThoughtChain } from '@ant-design/x'
 import { WorkbenchChatCopy, WorkbenchChatReplyFooter, WorkbenchChatStatus, WorkbenchChatToolCalls } from '../../../components/workbench/WorkbenchChatTurn'
@@ -228,6 +228,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
       if (isCurrentConversation()) setResetting(false)
     }
   }
+  const customAnswerInput = useRef<InputRef>(null)
   const [questionAnswer, setQuestionAnswer] = useState('')
   const [decisionTarget, setDecisionTarget] = useState<HTMLDivElement | null>(null)
   const [closedQuestion, setClosedQuestion] = useState<string>()
@@ -680,7 +681,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
           attachment_file_ids: referenceFiles.map(file => file.id),
           canvas_references: crossCanvas,
           context: explicitReferences.length ? {
-            ...readDraft(), scope: 'selection', card_ids: explicitReferences,
+            ...readDraft(), scope: 'auto', card_ids: explicitReferences,
           } : crossCanvas.length ? undefined : {
             ...readDraft(), scope: 'auto', card_ids: selectedCards,
           },
@@ -1208,7 +1209,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
               <WorkbenchChatDecision context={pendingServerRequest.text} title={pendingQuestion.text}
                 kind={{ label: uiText('问题'), icon: <MessageOutlined aria-hidden="true" /> }}
                 actions={!pendingQuestion.continuation && <>
-                  <Input aria-label={uiText('自定义回答')} placeholder={uiText('自定义回答')} value={questionAnswer} maxLength={2000}
+                  <Input ref={customAnswerInput} aria-label={uiText('自定义回答')} placeholder={uiText('自定义回答')} value={questionAnswer} maxLength={2000}
                     onChange={event => setQuestionAnswer(event.target.value)} disabled={sending} />
                   <WorkbenchButton variant="primary" htmlType="submit" disabled={sending || !questionAnswer.trim()}>
                     {uiText('提交回答')}
@@ -1223,7 +1224,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
                       {uiText('暂缓')}
                     </WorkbenchChatChoice>
                   </> : pendingQuestion.options.map(option => <WorkbenchChatChoice key={option} disabled={sending}
-                    onChoose={() => void answerQuestion(option)}>{option}</WorkbenchChatChoice>)}
+                    onChoose={() => option === '都不是，补充描述' ? customAnswerInput.current?.focus() : void answerQuestion(option)}>{option}</WorkbenchChatChoice>)}
                 </div>
               </WorkbenchChatDecision>
             </form>

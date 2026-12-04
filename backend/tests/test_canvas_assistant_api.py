@@ -41,8 +41,9 @@ async def test_assistant_discovers_cards_from_conversation(canvas_client, monkey
     current = (await canvas_client.get(url)).json()['data']
     original_send = httpx.AsyncClient.send
     filter_args = {} if clarify else {'card_type': 'model.video', 'card_ids': ['s06', 's05']}
+    if prompt == '把这张卡的标题改一下':
+        filter_args['card_ids'] = ['s05']
     read_pages = []
-    option = '只处理其他视频模型卡'
 
     async def respond(client, request, **kwargs):
         if request.url.host != 'example.test':
@@ -54,10 +55,13 @@ async def test_assistant_discovers_cards_from_conversation(canvas_client, monkey
             action = ('scope-read', 'read_canvas', filter_args)
         elif clarify and 'scope-question' not in receipts:
             action = ('scope-question', 'ask_canvas_question', {'question': '其他模型卡包括图片模型卡吗？',
-                'options': [option, '也检查图片模型卡']})
+                'candidates': [{'card_id': 's06', 'summary': '转身'}]})
+        elif clarify and 'chosen-read' not in receipts:
+            assert 's06' in receipts['scope-question']
+            action = ('chosen-read', 'read_canvas', {'card_ids': ['s06']})
         elif 'scope-preview' not in receipts:
             if clarify:
-                assert option in receipts['scope-question']
+                assert json.loads(receipts['chosen-read'])['display_titles']['s06'] == 'S06｜用户刚改名'
             changes = [{'kind': 'edit_field', 'change': {'card_id': card_id,
                 'target': {'kind': 'card_display_title'}, 'text': '镜头 ' + card_id.upper()}} for card_id in targets]
             action = ('scope-preview', 'preview_canvas_changes', {'groups': [{'title': '修改镜头标题', 'changes': changes}]})
@@ -81,9 +85,15 @@ async def test_assistant_discovers_cards_from_conversation(canvas_client, monkey
     if clarify:
         assert {'s05', 's06', 'image'}.issubset(read_ids)
         assert result.event['type'] == 'question.asked' and not result.detail.get('proposal')
+        [choice, custom] = result.detail['question']['options']
+        assert '视频' in choice and '转身' in choice and custom == '都不是，补充描述'
+        updated = {**current['document'], 'display_titles': {'card:s06': 'S06｜用户刚改名'}}
+        saved = await canvas_client.put(url, json={'request_id': 'rename', 'expected_revision': current['revision'], 'document': updated})
+        assert saved.is_success, saved.text
+        current = (await canvas_client.get(url)).json()['data']
         session = canvas_chat_url(url)
         answer = await canvas_client.post(session + '/turns/range/answer', json={
-            'question_id': result.detail['question']['id'], 'answer': option,
+            'question_id': result.detail['question']['id'], 'answer': result.detail['question']['options'][0],
         })
         assert answer.status_code == 202, answer.text
         event = await wait_for_chat_event(canvas_client, session, 'range', 'turn.completed', after=answer.json()['data']['cursor'])
@@ -112,9 +122,10 @@ async def test_assistant_reads_filtered_summaries_before_preview(canvas_client, 
     document = {**canvas['document'], 'cards': [
         {'id': 'one', 'type': 'model.video'},
         {'id': 'image', 'type': 'model.image'},
+        {'id': 'hero', 'type': 'reference.character', 'name': '孙悟空'},
         {'id': 'two', 'type': 'model.video', 'prompt': {'segments': [{'id': 'text', 'kind': 'text', 'text': '镜头正文'}]}},
         {'id': 'body-only', 'type': 'model.video', 'prompt': {'segments': [{'id': 'text', 'kind': 'text', 'text': 'S07 正文'}]}},
-    ], 'display_titles': {'card:one': 'S07｜第一镜', 'card:image': 'S07｜参考图', 'card:two': 's07｜第二镜'}}
+    ], 'display_titles': {'card:one': 'S07｜第一镜', 'card:image': 'S07｜参考图', 'card:two': 'S05｜金光砸下 vs 斯派修姆光线' if mode == 'detail' else 's07｜第二镜'}}
     saved = await canvas_client.put(url, json={'request_id': 'seed', 'expected_revision': canvas['revision'], 'document': document})
     assert saved.is_success, saved.text
     current = (await canvas_client.get(url)).json()['data']
@@ -122,7 +133,7 @@ async def test_assistant_reads_filtered_summaries_before_preview(canvas_client, 
     search = {'card_type': 'model.video', 'query': ' S07 ', 'view': 'summary', 'limit': 1}
     prose = '第二镜可以用更短的卡面标题。'
     preview = ('preview', 'preview_canvas_changes', {'groups': [{'title': '改标题', 'changes': [
-        {'kind': 'edit_field', 'change': {'card_id': 'two', 'target': {'kind': 'card_display_title'}, 'text': '新版镜头'}},
+        {'kind': 'edit_field', 'change': {'card_id': 'two', 'target': {'kind': 'video_prompt_segment', 'segment_id': 'text'}, 'text': '金箍棒砸下，金光随棒头向下延伸'}},
     ]}]})
     read_detail = mode == 'detail'
 
@@ -139,13 +150,14 @@ async def test_assistant_reads_filtered_summaries_before_preview(canvas_client, 
             assert second['available_card_count'] == 2 and second['next_offset'] is None
         action = None
         if 'first' not in receipts:
-            action = ('first', 'read_canvas', search)
-        elif 'second' not in receipts:
+            action = ('first', 'read_canvas', {**search, 'query': 's05'} if read_detail else search)
+        elif 'second' not in receipts and not read_detail:
             first = json.loads(receipts['first'])
             assert first['cards'] == [{'id': 'one', 'name': 'S07｜第一镜', 'type': 'model.video'}]
             assert first['available_card_count'] == 2 and first['next_offset'] == 1
             action = ('second', 'read_canvas', {**search, 'offset': first['next_offset']})
         elif read_detail and 'detail' not in receipts:
+            assert json.loads(receipts['first'])['cards'] == [{'id': 'two', 'name': 'S05｜金光砸下 vs 斯派修姆光线', 'type': 'model.video'}]
             action = ('detail', 'read_canvas', {'card_ids': ['two']})
         elif 'preview' not in receipts:
             if read_detail:
@@ -164,8 +176,8 @@ async def test_assistant_reads_filtered_summaries_before_preview(canvas_client, 
                 'finish_reason': 'tool_calls' if action else 'stop'}]})
 
     monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
-    result = await observe_canvas_turn(canvas_client, url, json={'request_id': 'filtered', 'text': '查找并修改第二镜的卡面标题',
-        'context': {'draft': current['document'], 'revision': current['revision'], 'scope': 'canvas'}})
+    result = await observe_canvas_turn(canvas_client, url, json={'request_id': 'filtered', 'text': '优化 s05 视频卡的提示词，孙悟空挥棒' if read_detail else '查找并修改第二镜的卡面标题',
+        'context': {'draft': current['document'], 'revision': current['revision'], 'scope': 'auto', 'card_ids': ['hero']}})
     assert result.event['type'] == 'turn.completed'
     assert prose in result.detail['reply']
     assert '其他卡片未审看' not in result.detail['reply']
@@ -819,7 +831,7 @@ async def test_running_turn_refuses_new_messages_queue_and_steering(canvas_clien
     ]}
     request = {'request_id': 'active', 'text': '检查镜头后生成一版',
         'context': {'draft': document, 'revision': canvas['revision'], 'scope': 'auto', 'card_ids': ['shot-four']}}
-    unresolved = await observe_canvas_turn(canvas_client, url, json={**request, 'request_id': 'unresolved', 'text': '修改镜头 99'})
+    unresolved = await observe_canvas_turn(canvas_client, url, json={**request, 'request_id': 'unresolved', 'text': '把镜头 99 的推近放慢并生成一版'})
     assert unresolved.receipt.status_code == 422 and unresolved.receipt.json()['detail'] == 'CANVAS_TARGET_UNRESOLVED'
     session = canvas_chat_url(url)
     admitted = await canvas_client.post(session + '/turns', json=request)

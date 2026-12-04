@@ -4,11 +4,39 @@ from typing import Annotated, Literal
 
 from langchain_core.tools import tool
 from langgraph.types import Command, interrupt
-from pydantic import Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints
 
+from app.schemas.canvas_assistant_layout import CardId
+from app.services.generation_canvas.assistant_context import visible_card_name
+from app.services.generation_canvas.catalog import CARD_TITLES
 from app.schemas.canvas_assistant import CanvasAssistantQuestion
 
 QuestionText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+
+
+class CandidateCard(BaseModel):
+    """A visible card and the detail that distinguishes it from similar choices."""
+
+    card_id: CardId
+    summary: Annotated[str, StringConstraints(max_length=160)] = ''
+
+
+def candidate_options(candidates, context):
+    """Bind displayed choices to the exact visible identities at question time."""
+    cards = {card['id']: card for card in context.get('cards', [])}
+    titles = context.get('display_titles', {})
+    options = {}
+    for candidate in candidates:
+        card_id = candidate['card_id']
+        if card_id not in cards or card_id in options.values():
+            continue
+        card = cards[card_id]
+        title = visible_card_name(card, titles.get(card_id))
+        label = f"{len(options) + 1}. {title} · {CARD_TITLES[card['type']]}"
+        if candidate.get('summary'):
+            label += ' · ' + candidate['summary']
+        options[label] = card_id
+    return options
 
 
 class CreativeQuestionPending(Exception):
@@ -16,6 +44,7 @@ class CreativeQuestionPending(Exception):
 
     def __init__(self, pause, reply: str = ''):
         super().__init__(pause.id)
+        self.candidates = pause.value.get('candidates')
         self.question = CanvasAssistantQuestion(id=pause.id, **pause.value)
         self.reply = reply
         self.continue_for = pause.value.get('continue_for')
@@ -25,9 +54,14 @@ class CreativeQuestionPending(Exception):
 @tool
 def ask_canvas_question(question: QuestionText,
                         options: Annotated[list[QuestionText], Field(max_length=5)] | None = None,
+                        candidates: Annotated[list[CandidateCard], Field(min_length=1, max_length=20)] | None = None,
                         continue_for: Annotated[int, Field(ge=1, le=300)] | Literal['preview'] | None = None,
                         preview_scope: Annotated[str, StringConstraints(pattern=r'^[0-9a-f]{64}$')] | None = None) -> str:
     """Ask after sharing available design. For budget consent, set continue_for to the estimated active seconds still needed or 'preview' for an unresolved preview with its receipt's preview_scope; otherwise leave it unset. Use supported choices or deferral for parameter trade-offs."""
+    if candidates:
+        if options or continue_for is not None:
+            return 'Candidates must be presented separately from other choices.'
+        return interrupt({'text': question, 'options': [], 'candidates': [item.model_dump() for item in candidates]})
     return interrupt({'text': question, 'options': list(dict.fromkeys(options or [])), 'continue_for': continue_for, 'preview_scope': preview_scope})
 
 
