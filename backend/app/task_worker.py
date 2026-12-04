@@ -43,8 +43,9 @@ from app.models.task import Task
 from app.services.file_cleanup import FileCleaner, ORPHAN_AUDIT_LOGGER
 from app.services.directing.errors import DirectingOutputError
 from app.services.directing.review_revision import ReviewRevisionService
+from app.services.directing.storyboard_assembly import validate_storyboard
+from app.services.directing.storyboard_design_subjects import repair_design_subjects, apply_subject_answer
 from app.services.directing.storyboard_pending_notes import pending_paths, prepare_pending_notes
-from app.services.directing.storyboard_assembly import repair_unsupported_storyboard_subjects, validate_storyboard
 from app.services.directing.storyboard_harness import StoryboardDecision, StoryboardHarness, draft_storyboard
 from app.services.directing.storyboard_production import plan_storyboard_production
 from app.services.directing.storyboard_prompt import prompt_units
@@ -827,6 +828,50 @@ class TaskWorker:
 
     async def _process_retained_draft(self, task, harness, stopped, args, saved):
         """Preserve independently verified edits while resolving outstanding findings."""
+        retained = diagnose_retained_structure(saved, args)
+        subjects = repair_design_subjects(retained['draft'], args)
+        revision = approved_draft_revision({'review_draft': retained['draft']})
+        resume = (task.storyboard_interaction or {}).get('resume') or {}
+        subjects = apply_subject_answer(subjects, retained['draft'], args, resume, revision)
+        if subjects.details:
+            saved = {**retained, 'draft': subjects.candidate.model_dump(mode='json'), 'grounded_repair_details': [
+                *retained.get('grounded_repair_details', []), *subjects.details]}
+            retained = diagnose_retained_structure(saved, args)
+            saved = retained
+        saved, narrative_card = await self._process_pending_notes(task, harness, stopped, saved, args)
+        retained = diagnose_retained_structure(saved, args)
+        if not retained['issues'] and not saved.get('grounded_repair_details'):
+            failure = DirectingOutputError('分镜校验未完成，已保留草案。')
+            failure.storyboard_structure = saved
+            raise failure
+        if retained['issues'] and saved.get('grounded_repair_details'):
+            async with self.sessions() as db:
+                if not await self._save_storyboard_checkpoint(db, task, {'storyboard_structure': saved}, 'repairing_structure'):
+                    return None
+        history = saved
+        if not retained['issues']:
+            repair, pending, reason = SceneStoryboard.model_validate(saved['draft']), None, None
+        elif narrative_card:
+            repair, pending, reason = None, narrative_card, None
+        elif subjects.choice:
+            choice = subjects.choice
+            question = StoryboardQuestion(id=uuid4().hex, draft_revision=approved_draft_revision({'review_draft': saved['draft']}),
+                **{key: choice[key] for key in ('question', 'impact', 'suggestion', 'shot_ids')})
+            repair, pending, reason = None, {'question': question.model_dump(mode='json'), 'scope': choice['scope']}, None
+        elif subjects.blocker:
+            repair, pending, reason = None, None, subjects.blocker
+        else:
+            repair, pending, reason = await self._decide_storyboard_structure(task, harness, stopped, retained, args)
+        if repair:
+            return await self._save_repaired_draft(task, history, repair)
+        if pending:
+            await self._pause_storyboard_decision(task, harness, {'storyboard_structure': saved}, pending, phase='structure')
+            return None
+        failure = DirectingOutputError(reason)
+        failure.storyboard_structure = {**saved, 'decision_reason': reason}
+        raise failure
+
+    async def _process_pending_notes(self, task, harness, stopped, saved, args):
         if paths := pending_paths(saved, args):
             try:
                 stopped.clear()
@@ -837,35 +882,8 @@ class TaskWorker:
             except DirectingOutputError as error:
                 error.storyboard_structure = saved
                 raise
-            if pending:
-                await self._pause_storyboard_decision(task, harness, {'storyboard_structure': saved}, pending, phase='structure')
-                return None
-        retained = diagnose_retained_structure(saved, args)
-        if not retained['issues'] and saved.get('grounded_repair_details'):
-            repair = SceneStoryboard.model_validate(retained['draft'])
-            return await self._save_repaired_draft(task, saved, repair)
-        if not retained['issues']:
-            failure = DirectingOutputError('分镜校验未完成，已保留草案。')
-            failure.storyboard_structure = saved
-            raise failure
-        grounded = None
-        if not args.get('structure_resume') and not (task.storyboard_interaction or {}).get('resume'):
-            grounded = repair_unsupported_storyboard_subjects(retained['draft'], args)
-        if grounded:
-            repair, details = grounded
-            pending, reason = None, None
-            history = {**saved, 'grounded_repair_details': details}
-        else:
-            repair, pending, reason = await self._decide_storyboard_structure(task, harness, stopped, retained, args)
-            history = saved
-        if repair:
-            return await self._save_repaired_draft(task, history, repair)
-        if pending:
-            await self._pause_storyboard_decision(task, harness, {'storyboard_structure': saved}, pending, phase='structure')
-            return None
-        failure = DirectingOutputError(reason)
-        failure.storyboard_structure = {**saved, 'decision_reason': reason}
-        raise failure
+            return saved, pending
+        return saved, None
 
     async def _save_repaired_draft(self, task, history, repair):
         async with self.sessions() as db:

@@ -226,9 +226,6 @@ def user_structure_issues(saved: dict, objects: list[dict], *, source_text: str 
     names = {item['id']: item['name'] for item in objects + draft.get('missed_objects', [])}
     located = draft_findings(draft, objects, source_text)
     result = [finding.issue for finding in located]
-    for detail in saved.get('grounded_repair_details', []):
-        result.append({'title': '已完成的局部修正', 'explanation': detail,
-                       'decision': '已保留修正结果，可继续处理剩余问题。', 'context': ''})
     messages = {'object_name': '补漏对象名称必须来自原文', 'pending_text': '待确定或不适用字段不得带推断内容',
                 'unsupported_subject': '不接受设计主体'}
     located_messages = {messages[finding.kind] for finding in located}

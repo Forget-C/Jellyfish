@@ -262,6 +262,19 @@ class ControlledModel:
                 }}})
             if control.get('storyboard_grounded_repair_on', 0) == control.get('storyboard_calls') and args['mode'] == 'complete':
                 designs[-1]['object_id'] = front
+                designs.extend([
+                    {'id': 'side-light', 'card_type': 'direction.lighting', 'object_id': front,
+                     'fields': {'light_direction': {'state': 'proposal', 'text': '侧光从左方照入'}}},
+                    {'id': 'follow', 'card_type': 'direction.movement', 'object_id': front,
+                     'fields': {'movement_path': {'state': 'proposal', 'text': '镜头跟随前门的阿同'}}},
+                ])
+            if example := control.get('design_subject_case'):
+                light = {'id': 'unresolved-light', 'card_type': 'direction.lighting',
+                         'object_id': front if example == 'blocked' else 'unknown',
+                         'fields': {'light_direction': {'state': 'proposal', 'text': '侧光从左方照入'}}}
+                if example == 'blocked':
+                    light['fields']['exposure_color'] = {'state': 'proposal', 'text': '使用青色'}
+                designs.append(light)
             missed = {'id': 'door', 'kind': 'scene', 'name': '前门', 'excerpt': '前门的阿同拿着信封。'}
             if args['mode'] == 'complete' and len(messages) == 2 and not self.params.get('interactive_fixture'):
                 missed = {'id': 'door', 'kind': 'character', 'name': '阿同', 'excerpt': '前门的阿同'}
@@ -399,7 +412,7 @@ async def set_control(body: dict = Body(...)):
                     'storyboard_review_fail_on', 'storyboard_review_conflict_on', 'storyboard_repair_on',
                     'storyboard_repair_release', 'storyboard_recheck_release', 'storyboard_structure_choices',
                     'storyboard_invalid_name_on', 'storyboard_grounded_repair_on', 'storyboard_shared_subject_on',
-                    'storyboard_local_subject_on', 'storyboard_ending'):
+                    'storyboard_local_subject_on', 'design_subject_case', 'storyboard_ending'):
             if key in body:
                 control[key] = body[key]
     return control
