@@ -933,7 +933,7 @@ class SceneStoryboardService(SceneObjectService):
     @staticmethod
     def _storyboard_recheck_summary(result: dict) -> list[str]:
         """Describe the executed recheck and repair from the persisted outcome."""
-        details = []
+        details = list((result.get('structure_history') or {}).get('grounded_repair_details', []))
         rechecked = set(result.get('rechecked_storyboard_shots', []))
         if rechecked:
             numbers = '、'.join(str(number) for number, shot in enumerate(result['review_draft']['shots'], 1)

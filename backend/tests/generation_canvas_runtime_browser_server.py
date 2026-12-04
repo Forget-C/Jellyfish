@@ -210,6 +210,8 @@ class ControlledModel:
                 designs.append({'id': 'camera', 'card_type': 'direction.camera', 'fields': {'viewpoint': {
                     'state': 'proposal', 'text': '低机位跟拍', 'excerpt': '前门的阿同拿着信封。', 'reason': '突出手部动作',
                 }}})
+            if control.get('storyboard_grounded_repair_on', 0) == control.get('storyboard_calls') and args['mode'] == 'complete':
+                designs[-1]['object_id'] = front
             missed = {'id': 'door', 'kind': 'scene', 'name': '前门', 'excerpt': '前门的阿同拿着信封。'}
             if args['mode'] == 'complete' and len(messages) == 2 and not self.params.get('interactive_fixture'):
                 missed = {'id': 'door', 'kind': 'character', 'name': '阿同', 'excerpt': '前门的阿同'}
@@ -336,7 +338,8 @@ async def set_control(body: dict = Body(...)):
     if storyboard_recovery_fixture:
         for key in ('storyboard_release', 'storyboard_fail_on', 'legacy_storyboard_disabled', 'storyboard_review_release',
                     'storyboard_review_fail_on', 'storyboard_review_conflict_on', 'storyboard_repair_on',
-                    'storyboard_repair_release', 'storyboard_recheck_release', 'storyboard_structure_choices'):
+                    'storyboard_repair_release', 'storyboard_recheck_release', 'storyboard_structure_choices',
+                    'storyboard_grounded_repair_on'):
             if key in body:
                 control[key] = body[key]
     return control

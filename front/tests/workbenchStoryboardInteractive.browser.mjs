@@ -275,6 +275,29 @@ try {
   assert.equal(finalCalls.storyboard_review_calls, 2)
   assert.equal(finalCalls.storyboard_repair_calls, 1)
   assert.equal(finalCalls.storyboard_recheck_calls, 1)
+  await control({ storyboard_grounded_repair_on: 3, storyboard_review_release: 2 })
+  await page.goto(location)
+  await page.getByRole('button', { name: '生成新分镜画布', exact: true }).click()
+  await creation.getByRole('textbox', { name: '画布名称', exact: true }).fill('自动修正的分镜')
+  const [groundedResponse] = await Promise.all([
+    page.waitForResponse(response => response.url().endsWith('/storyboards') && response.request().method() === 'POST'),
+    creation.getByRole('button', { name: '开始生成', exact: true }).click(),
+  ])
+  const grounded = (await groundedResponse.json()).data
+  await assistant.waitFor()
+  await assistant.getByRole('status').getByText('正在审查分镜连续性', { exact: true }).waitFor()
+  const groundedBefore = await data(canvas(grounded.canvas_id))
+  assert.ok(!groundedBefore.document.storyboard)
+  await control({ storyboard_review_release: 100 })
+  await assistant.getByText('已移除「机位与视角卡」不支持的主体关联（镜头 1），保留镜头参与对象和设计正文。', { exact: true }).waitFor()
+  await assistant.getByRole('button', { name: '进入画布', exact: true }).waitFor()
+  const groundedHistory = await data(studio + '/chat/sessions/storyboard/' + grounded.task_id + '/snapshot')
+  assert.equal(groundedHistory.history.pending_question, null)
+  assert.equal(groundedHistory.history.messages.some(message => message.role === 'user'), false)
+  await enterSavedCanvas(grounded, groundedBefore, 'interactive-storyboard-grounded-canvas.png', '低机位跟拍')
+  const groundedSaved = await data(canvas(grounded.canvas_id))
+  assert.deepEqual(groundedSaved.document.storyboard.shots.map(shot => shot.object_ids.length), [3, 1])
+
   await writeFile(join(output, 'harness-cutover.json'), JSON.stringify({
     legacyDisabled: finalCalls.legacy_storyboard_disabled,
     legacyAttempts: finalCalls.legacy_storyboard_attempts,
