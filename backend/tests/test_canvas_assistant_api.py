@@ -1017,6 +1017,14 @@ async def test_cross_canvas_reference_observes_allowed_source_and_rejects_other_
     })
     assert denied.receipt.status_code == 404, denied.receipt.text
     assert len(prompt) == 1
+    local = {**primary['document'], 'cards': [{'id': 's05', 'type': 'model.video'}],
+             'display_titles': {'card:s05': 'S05｜海面'}}
+    mixed = await observe_canvas_turn(canvas_client, url, json={**message, 'request_id': 'mixed',
+        'text': '参考晨雾笔记，调整 S05 的提示词',
+        'context': {'draft': local, 'revision': primary['revision'], 'scope': 'auto'}})
+    assert mixed.receipt.status_code == 202
+    assert mixed.detail['context']['target_card_ids'] == ['s05']
+    assert mixed.detail['canvas_references'] == message['canvas_references']
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('stop', [False, True])

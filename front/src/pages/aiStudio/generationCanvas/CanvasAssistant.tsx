@@ -680,11 +680,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
           repairs: repairSource,
           attachment_file_ids: referenceFiles.map(file => file.id),
           canvas_references: crossCanvas,
-          context: explicitReferences.length ? {
-            ...readDraft(), scope: 'auto', card_ids: explicitReferences,
-          } : crossCanvas.length ? undefined : {
-            ...readDraft(), scope: 'auto', card_ids: selectedCards,
-          },
+          context: { ...readDraft(), scope: 'auto', card_ids: explicitReferences.length ? explicitReferences : selectedCards },
         }
     const consumeDraft = !resume || (!!(resume.submit_preview_id || resume.revises_card_id) && draft.trim() === text)
       || (replan && pending.current === resume && draft.trim() === text)
