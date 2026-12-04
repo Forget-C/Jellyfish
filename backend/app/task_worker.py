@@ -47,7 +47,7 @@ from app.services.directing.storyboard_assembly import validate_storyboard
 from app.services.directing.storyboard_design_subjects import repair_design_subjects, apply_subject_answer
 from app.services.directing.storyboard_pending_notes import pending_paths, prepare_pending_notes
 from app.services.directing.storyboard_harness import StoryboardDecision, StoryboardHarness, draft_storyboard
-from app.services.directing.storyboard_identity import identity_basis, identity_history, resolve_identity
+from app.services.directing.storyboard_identity import identity_bases, identity_history, resolve_identity
 from app.services.directing.storyboard_production import plan_storyboard_production
 from app.services.directing.storyboard_prompt import prompt_units
 from app.services.directing.storyboard_replan import (
@@ -869,10 +869,8 @@ class TaskWorker:
             repair, pending, reason = None, {'question': question.model_dump(mode='json'), 'scope': choice['scope']}, None
         elif subjects.blocker:
             repair, pending, reason = None, None, subjects.blocker
-        elif resolution := await self._identity_resolution(task, harness, stopped, retained['draft'], args):
-            repair, pending, reason = resolution
-            if repair:
-                history = identity_history(saved, args, repair)
+        elif identity_bases(retained['draft'], args) and all('补漏对象名称必须来自原文' in issue for issue in retained['issues']):
+            return await self._check_source_named_identity(task, harness, stopped, SceneStoryboard.model_validate(saved['draft']), saved)
         else:
             repair, pending, reason = await self._decide_storyboard_structure(task, harness, stopped, retained, args)
         if repair:
@@ -884,34 +882,42 @@ class TaskWorker:
         failure.storyboard_structure = {**saved, 'decision_reason': reason}
         raise failure
 
-    async def _identity_resolution(self, task, harness, stopped, draft, args):
-        if basis := identity_basis(draft, args):
+    async def _check_source_named_identity(self, task, harness, stopped, generated, history=None):
+        """Resolve each grounded owning relationship against the current revision before writing."""
+        args = task.input_snapshot['run_args']
+        saved = dict(history or {})
+        resolved = list(saved.get('resolved_identity_ids', []))
+        for basis in identity_bases(generated.model_dump(mode='json'), args):
+            if basis[0]['id'] in resolved:
+                continue
+            draft = generated.model_dump(mode='json')
+            saved.update(source_named_identity=True, draft=draft, resolved_identity_ids=resolved)
+            saved.setdefault('output', generated.model_dump_json())
+            for key in ('issues', 'draft_issues', 'attempt_issues'):
+                saved.setdefault(key, [])
             inputs = {'draft': draft, 'args': args, 'basis': basis, 'state': task.storyboard_interaction or {}}
             stopped.clear()
             try:
-                return await self._run_script(task, harness, inputs, stopped, execute=resolve_identity)
+                resolution = await self._run_script(task, harness, inputs, stopped, execute=resolve_identity)
             except DirectingOutputError as error:
-                return None, None, str(error)
-        return None
-
-    async def _check_source_named_identity(self, task, harness, stopped, generated, history=None):
-        """Literal names still need a decision when one action can represent two character identities."""
-        draft = generated.model_dump(mode='json')
-        resolution = await self._identity_resolution(task, harness, stopped, draft, task.input_snapshot['run_args'])
-        if not resolution:
-            return await self._save_repaired_draft(task, history, generated) if history else generated
-        candidate, pending, reason = resolution
-        saved = {**(history or {}), 'source_named_identity': True, 'draft': draft, 'output': generated.model_dump_json(),
-                 'issues': [], 'draft_issues': [], 'attempt_issues': []}
-        if candidate:
-            history = identity_history(saved, task.input_snapshot['run_args'], candidate)
-            return await self._save_repaired_draft(task, history, candidate)
-        if pending:
-            await self._pause_storyboard_decision(task, harness, {'storyboard_structure': saved}, pending, phase='structure')
-            return None
-        failure = DirectingOutputError(reason)
-        failure.storyboard_structure = {**saved, 'decision_reason': reason}
-        raise failure
+                error.storyboard_structure = saved
+                raise
+            if resolution:
+                candidate, pending, reason = resolution
+                if pending:
+                    await self._pause_storyboard_decision(task, harness, {'storyboard_structure': saved}, pending, phase='structure')
+                    return None
+                if reason:
+                    failure = DirectingOutputError(reason)
+                    failure.storyboard_structure = {**saved, 'decision_reason': reason}
+                    raise failure
+                generated = candidate
+                saved = identity_history(saved, basis, candidate)
+            resolved.append(basis[0]['id'])
+        if saved:
+            validate_storyboard(generated, args)
+            return await self._save_repaired_draft(task, saved, generated)
+        return generated
 
     async def _process_pending_notes(self, task, harness, stopped, saved, args):
         if paths := pending_paths(saved, args):

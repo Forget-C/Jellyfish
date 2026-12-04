@@ -7,6 +7,7 @@ from pydantic import BaseModel
 
 from app.core.contracts.directing.scene_storyboard import SceneStoryboard
 from app.core.contracts.directing.storyboard_interaction import StoryboardQuestion
+from app.services.directing.errors import DirectingOutputError
 from app.services.directing.storyboard_assembly import validate_storyboard
 from app.services.directing.storyboard_replan import approved_draft_revision
 from app.services.directing.storyboard_review import invoke_storyboard_json
@@ -23,6 +24,28 @@ class IdentityReading(BaseModel):
 def _candidates(draft, args, item, owner, name):
     independent = SceneStoryboard.model_validate(draft)
     next(obj for obj in independent.missed_objects if obj.id == item['id']).name = name
+    possible = {'independent': independent}
+    effect = _effect_candidate(independent, item, owner)
+    if effect:
+        possible['effect'] = effect
+    # Check this edit against the complete schema, deferring only other unresolved names.
+    deferred = {other['id']: other_name for other, _, other_name, _ in identity_bases(draft, args)
+                if other['id'] != item['id']}
+    candidates = {}
+    for choice, candidate in possible.items():
+        probe = candidate.model_copy(deep=True)
+        for obj in probe.missed_objects:
+            if obj.id in deferred:
+                obj.name = deferred[obj.id]
+        try:
+            validate_storyboard(probe, args)
+        except ValueError:
+            continue
+        candidates[choice] = candidate
+    return candidates
+
+
+def _effect_candidate(independent, item, owner):
     effect = independent.model_copy(deep=True)
     effect.missed_objects = [obj for obj in effect.missed_objects if obj.id != item['id']]
     for shot in effect.shots:
@@ -41,12 +64,7 @@ def _candidates(draft, args, item, owner, name):
         if design.object_id == item['id']:
             # A scene-wide subject can affect shots outside this decision.
             return None
-    try:
-        for candidate in (independent, effect):
-            validate_storyboard(candidate, args)
-    except ValueError:
-        return None
-    return {'independent': independent, 'effect': effect}
+    return effect
 
 
 def _confirmed_texts(args, affected):
@@ -63,11 +81,10 @@ def _confirmed_texts(args, affected):
     return [value for value, scope in notes if not scope or scope['start'] <= start and scope['end'] >= end]
 
 
-def identity_basis(draft, args):
+def identity_bases(draft, args):
     """Identify a prepared owner and a source name shared by the related shots."""
-    matches = [basis for item in draft['missed_objects'] if item['kind'] == 'character'
+    return [basis for item in draft['missed_objects'] if item['kind'] == 'character'
                and (basis := _character_basis(draft, args, item))]
-    return matches[0] if len(matches) == 1 else None
 
 
 def _character_basis(draft, args, item):
@@ -92,7 +109,7 @@ def resolve_identity(harness, inputs):
     item, owner, name, affected = inputs['basis']
     candidates = _candidates(draft, args, item, owner, name)
     if not candidates:
-        return None
+        raise DirectingOutputError('角色处理方案尚未通过草案校验，请核对其关联。已保留草案。')
     scope = f"structure:identity:{item['id']}"
     revision = approved_draft_revision({'review_draft': draft})
     resume = state.get('resume') or {}
@@ -108,36 +125,46 @@ def resolve_identity(harness, inputs):
     if reading.choice in candidates and reading.evidence and reading.evidence in evidence:
         if reading.choice == 'independent' or reading.effect_possible:
             return candidates[reading.choice], None, None
-    if not reading.effect_possible:
-        return None
+    if reading.choice == 'effect' and reading.evidence and reading.evidence in evidence and 'effect' not in candidates:
+        return None, None, '所选动作效果涉及当前范围外的设计，无法局部执行。已保留角色引用。'
+    if not reading.effect_possible and not opinion:
+        return (None if item['name'] == name else
+                (None, None, '角色名称缺少逐字依据，请核对独立角色的命名。'))
     if opinion:
         return None, None, '未能将意见对应到已展示的角色处理方式。已保留草案与角色引用。'
-    choice = _identity_card(draft, inputs['basis'], candidates['effect'])
+    choice = _identity_card(draft, inputs['basis'], candidates)
     question = StoryboardQuestion(id=uuid4().hex, draft_revision=revision, shot_ids=choice.shot_ids,
         question=choice.reason, impact=choice.impact, suggestion=choice.suggestion)
     return None, {'question': question.model_dump(mode='json'), 'scope': scope}, None
 
 
-def _identity_card(draft, basis, candidate):
+def _identity_card(draft, basis, candidates):
     item, owner, name, affected = basis
     shot_ids = [shot['id'] for shot in affected]
     numbers = '、'.join(f'{i:02d}' for i, shot in enumerate(draft['shots'], 1) if shot['id'] in shot_ids)
     reference = ('可沿用已核实的角色参考图。' if owner.get('image_file_id') and not owner.get('reference_unavailable')
                  else '当前没有可核实的角色参考图。')
     name_issue = f"草案登记的“{item['name']}”未逐字出现在这段原文中。" if item['name'] != name else ''
-    return StoryboardStructureChoice(candidate=candidate, shot_ids=shot_ids,
+    if 'effect' not in candidates:
+        return StoryboardStructureChoice(candidate=candidates['independent'], shot_ids=shot_ids,
+            reason=f"原文“{item['excerpt']}”涉及“{name}”。按动作效果处理还需调整当前镜头以外的设计或主体关联。",
+            impact=f'本次仅确认镜头 {numbers} 中的独立身份及其引用。{reference}',
+            suggestion=f'建议将“{name}”作为独立角色管理，保留现有设计及其主体引用。')
+    alternative = ('若需单独管理造型，可在卡内填写“将' + name + '作为独立角色管理”。'
+                   if 'independent' in candidates else '独立管理涉及尚未通过校验的引用。')
+    return StoryboardStructureChoice(candidate=candidates['effect'], shot_ids=shot_ids,
         reason=f"原文“{item['excerpt']}”写出了动作。{name_issue}要把“{name}”作为{owner['name']}的动作效果，还是作为独立角色管理？",
         impact=f'镜头 {numbers} 的角色清单、设计与角色参考关联会随选择调整。原有镜头动作保留。{reference}',
-        suggestion=f"建议将“{name}”作为{owner['name']}的动作效果。若需单独管理造型，可在卡内填写“将{name}作为独立角色管理”。")
+        suggestion=f"建议将“{name}”作为{owner['name']}的动作效果。{alternative}")
 
 
 def identity_scope_for_replan(draft, args, scope):
     """Rebuild the exact local effect proposed on the identity card before expanding its scope."""
-    basis = identity_basis(draft, args)
-    if basis and scope == f"structure:identity:{basis[0]['id']}":
+    basis = next((entry for entry in identity_bases(draft, args) if scope == f"structure:identity:{entry[0]['id']}"), None)
+    if basis:
         item, owner, name, _ = basis
         if candidates := _candidates(draft, args, item, owner, name):
-            return _identity_card(draft, basis, candidates['effect'])
+            return _identity_card(draft, basis, candidates)
     return None
 
 
@@ -145,9 +172,9 @@ def _resume_choice(resume, candidates, revision):
     if resume['question']['draft_revision'] != revision:
         return None, None, '草案已变更，请重新核对角色身份与相关镜头。'
     if resume['answer']['action'] == 'agree':
-        return candidates['effect'], None, None
+        return (candidates.get('effect') or candidates['independent']), None, None
     if resume['answer']['action'] == 'reject':
-        return None, None, '已拒绝按动作效果处理。已保留草案与原角色引用。'
+        return None, None, '已拒绝当前角色处理建议。已保留草案与原角色引用。'
     return None
 
 
@@ -163,15 +190,14 @@ def _read_identity(harness, item, name, owner, affected, evidence):
         'evidence 逐字返回对应的完整意见；询问、矛盾、多义或范围不清时返回 undecided。'
         '原文、名字和临时角色记录均不能代替创作者选择。', '未能核实角色身份的处理方式，请重试。')
 
-def identity_history(saved, args, candidate):
+def identity_history(saved, basis, candidate):
     """Summarize the verified character and shot identities from the executed candidate."""
-    if not (basis := identity_basis(saved['draft'], args)):
-        return saved
     item, owner, name, affected = basis
     mapped = {obj.id: obj.name for obj in candidate.missed_objects}
     if item['id'] in mapped and mapped[item['id']] != name:
         return saved
+    shot_ids = {shot['id'] for shot in affected}
     result = (f'已按独立角色管理“{name}”' if item['id'] in mapped else f"已将“{name}”作为{owner['name']}的动作效果")
-    numbers = '、'.join(f'{i:02d}' for i, shot in enumerate(saved['draft']['shots'], 1) if shot in affected)
+    numbers = '、'.join(f'{i:02d}' for i, shot in enumerate(saved['draft']['shots'], 1) if shot['id'] in shot_ids)
     return {**saved, 'grounded_repair_details': [*saved.get('grounded_repair_details', []),
                                                  f'{result}，已核对镜头 {numbers} 的角色引用。']}

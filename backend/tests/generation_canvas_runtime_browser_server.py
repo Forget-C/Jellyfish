@@ -201,9 +201,16 @@ class ControlledModel:
                     shots[5]['object_ids'].remove(hero)
                     shots[4]['designs'] = [{'id': 'encircle', 'card_type': 'direction.performance', 'object_id': 'clones',
                         'fields': {'physical_action': {'state': 'proposal', 'text': '分身从四面围攻'}}}]
-                clone_name = '分身' if control.get('storyboard_identity_only') in ('source-name', 'source-name-with-light') else '孙悟空的分身'
+                clone_name = '分身' if control.get('storyboard_identity_only') in ('source-name', 'source-name-with-light', 'two-identities') else '孙悟空的分身'
                 result = {'shots': shots, 'missed_objects': [{'id': 'clones', 'name': clone_name,
                     'kind': 'character', 'excerpt': shots[4]['excerpt']}]}
+                if control.get('storyboard_identity_only') == 'shared-identity':
+                    result['designs'] = shots[4].pop('designs')
+                    result['designs'][0]['fields']['physical_action']['scope'] = {'shot_ids': ['s5', 's6']}
+                if control.get('storyboard_identity_only') == 'two-identities':
+                    result['missed_objects'].append({'id': 'change', 'name': '七十二变', 'kind': 'character',
+                        'excerpt': '孙悟空施展七十二变'})
+                    shots[4]['object_ids'].append('change')
                 if control.get('storyboard_ending'):
                     result.pop('missed_objects')
                     for shot in shots:
@@ -289,6 +296,16 @@ class ControlledModel:
                          'fields': {'light_direction': {'state': 'proposal', 'text': '侧光从左方照入'}}}
                 if example == 'blocked':
                     light['fields']['exposure_color'] = {'state': 'proposal', 'text': '使用青色'}
+                if example == 'redundant':
+                    light.update(object_id=front)
+                    light['fields']['light_direction']['text'] = '金光仅照亮前门的阿同'
+                    light['fields']['exposure_color'] = {'state': 'proposal', 'text': '使用青色'}
+                if example == 'negative':
+                    light.update(object_id=front)
+                    light['fields']['light_direction']['text'] = '不要照亮前门的阿同'
+                if example == 'conflict':
+                    light.update(object_id=front)
+                    light['fields']['light_direction']['text'] = '金光仅照亮信封'
                 designs.append(light)
             missed = {'id': 'door', 'kind': 'scene', 'name': '前门', 'excerpt': '前门的阿同拿着信封。'}
             if args['mode'] == 'complete' and len(messages) == 2 and not self.params.get('interactive_fixture'):
