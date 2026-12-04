@@ -110,6 +110,27 @@ def validate_storyboard(result: SceneStoryboard, args: dict) -> None:
     StoryboardDesignPlan(result).validate_relations(result)
 
 
+def repair_unsupported_storyboard_subjects(draft: dict, args: dict) -> tuple[SceneStoryboard, list[str]] | None:
+    """Remove impossible subject links while preserving participation and all design text."""
+    candidate = SceneStoryboard.model_validate(draft)
+    groups = [('全场', candidate.designs)]
+    groups.extend((f'镜头 {number}', shot.designs) for number, shot in enumerate(candidate.shots, 1))
+    details = []
+    for location, designs in groups:
+        for design in designs:
+            if design.object_id and design.card_type not in SUBJECT_PORTS:
+                design.object_id = None
+                title = CARD_TITLES.get(design.card_type, '设计卡')
+                details.append(f'已移除「{title}」不支持的主体关联（{location}），保留镜头参与对象和设计正文。')
+    if not details:
+        return None
+    try:
+        validate_storyboard(candidate, args)
+    except ValueError:
+        return None
+    return candidate, details
+
+
 def _validate_occurrences(shot, conditions, occurrence_ids) -> None:
     if len(set(shot.condition_ids)) != len(shot.condition_ids) or not set(shot.condition_ids) <= conditions.keys():
         raise ValueError('镜头引用未声明或重复的条件')

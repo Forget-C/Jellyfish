@@ -42,7 +42,7 @@ from app.models.task import Task
 from app.services.file_cleanup import FileCleaner, ORPHAN_AUDIT_LOGGER
 from app.services.directing.errors import DirectingOutputError
 from app.services.directing.review_revision import ReviewRevisionService
-from app.services.directing.storyboard_assembly import validate_storyboard
+from app.services.directing.storyboard_assembly import repair_unsupported_storyboard_subjects, validate_storyboard
 from app.services.directing.storyboard_harness import StoryboardDecision, StoryboardHarness, draft_storyboard
 from app.services.directing.storyboard_production import plan_storyboard_production
 from app.services.directing.storyboard_prompt import prompt_units
@@ -641,7 +641,8 @@ class TaskWorker:
                     await db.commit()
             if harness and args.get('model_aware_production') and args.get('production_capability') and not source_id:
                 async with self.sessions() as db:
-                    if not await self._save_storyboard_checkpoint(db, task, {**prior, **self._storyboard_draft_data(generated)},
+                    latest = (await db.get(Task, task.id)).result or {}
+                    if not await self._save_storyboard_checkpoint(db, task, {**latest, **self._storyboard_draft_data(generated)},
                                                                    'assembling_storyboard'):
                         return
                 stopped.clear()
@@ -819,6 +820,32 @@ class TaskWorker:
             failure = DirectingOutputError('分镜校验未完成，已保留草案。')
             failure.storyboard_structure = saved
             raise failure
+        grounded = None
+        if not args.get('structure_resume') and not (task.storyboard_interaction or {}).get('resume'):
+            grounded = repair_unsupported_storyboard_subjects(retained['draft'], args)
+        if grounded:
+            repair, details = grounded
+            pending, reason = None, None
+            history = {**saved, 'grounded_repair_details': details}
+        else:
+            repair, pending, reason = await self._decide_storyboard_structure(task, harness, stopped, retained, args)
+            history = saved
+        if repair:
+            async with self.sessions() as db:
+                if not await self._save_storyboard_checkpoint(db, task, {
+                    'structure_history': history, **self._storyboard_draft_data(repair),
+                }, 'assembling_storyboard'):
+                    return None
+            return repair
+        if pending:
+            await self._pause_storyboard_decision(task, harness, {'storyboard_structure': saved}, pending, phase='structure')
+            return None
+        failure = DirectingOutputError(reason)
+        failure.storyboard_structure = {**saved, 'decision_reason': reason}
+        raise failure
+
+    async def _decide_storyboard_structure(self, task, harness, stopped, retained, args):
+        """Process remaining structural choices through the shared decision loop."""
         repair = None
 
         async def correct(draft, report, _selected, approach, opinion, rejected, _scope):
@@ -842,19 +869,7 @@ class TaskWorker:
             'requirements': '；'.join(retained['issues'])[:1200], 'suggestion': '核对关联范围及原文依据',
         }]})
         decision, pending = await self._run_storyboard_decision(task, harness, stopped, {'review_draft': retained['draft']}, report, correct)
-        if repair:
-            async with self.sessions() as db:
-                if not await self._save_storyboard_checkpoint(db, task, {
-                    'structure_history': saved, **self._storyboard_draft_data(repair),
-                }, 'assembling_storyboard'):
-                    return None
-            return repair
-        if pending:
-            await self._pause_storyboard_decision(task, harness, {'storyboard_structure': saved}, pending, phase='structure')
-            return None
-        failure = DirectingOutputError(decision.reason)
-        failure.storyboard_structure = {**saved, 'decision_reason': decision.reason}
-        raise failure
+        return repair, pending, decision.reason
 
     async def _decide_storyboard_issues(self, task, harness, stopped, checkpoint, review, *, attempted=()):
         """Bind the shared model tools to the current draft and the existing Worker validators."""
