@@ -142,6 +142,7 @@ async def build_media_input(task: Task, snapshot: ResolvedGenerationSnapshot, fi
             ))
     video = ProviderVideoInput(prompt=snapshot.execution_prompt, model=model_name, ratio=operation.ratio,
                                seconds=operation.seconds, seed=operation.seed, resolution=operation.resolution,
+                               reference_images=[urls[r.file_id] for r in sorted(media.reference_images, key=lambda r: r.ordinal)] if media else [],
                                audio=operation.audio, frame_references=frames, subject_references=subjects)
     config = snapshot.execution_config
     if config:

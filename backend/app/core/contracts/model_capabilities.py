@@ -6,7 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt, model_validator
 
 ImageOperationMode = Literal["text_to_image", "reference_image", "edit"]
-VideoOperationMode = Literal["text_to_video", "first_frame", "first_last_frames", "key_frames", "subject_reference"]
+VideoOperationMode = Literal["text_to_video", "first_frame", "first_last_frames", "key_frames", "reference_images", "subject_reference"]
 
 
 class ImageModeDeclaration(BaseModel):

@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { MediaReference } from './MediaReference';
 import type { VideoFrameMediaReferences } from './VideoFrameMediaReferences';
 import type { VideoSubjectMediaReference } from './VideoSubjectMediaReference';
 /**
@@ -9,6 +10,7 @@ import type { VideoSubjectMediaReference } from './VideoSubjectMediaReference';
  */
 export type VideoMediaInput_Input = {
     frames?: VideoFrameMediaReferences;
+    reference_images?: Array<MediaReference>;
     subjects?: Array<VideoSubjectMediaReference>;
 };
 

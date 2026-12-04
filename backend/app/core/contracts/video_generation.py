@@ -23,7 +23,7 @@ def _strip_optional_b64(value: str | None) -> str | None:
     return stripped or None
 
 
-VideoRatio = Literal["16:9", "4:3", "1:1", "3:4", "9:16", "21:9"]
+VideoRatio = Literal["16:9", "4:3", "1:1", "3:4", "9:16", "21:9", "auto"]
 
 
 VideoFrameRole = Literal["first_frame", "last_frame", "key_frame"]
@@ -107,6 +107,7 @@ class VideoGenerationInput(BaseModel):
     prompt: Optional[str] = Field(None, description="文本提示词；可与参考图二选一或同时存在")
 
     frame_references: VideoFrameReferences = Field(default_factory=VideoFrameReferences)
+    reference_images: list[MediaReference] = Field(default_factory=list)
     subject_references: list[VideoSubjectReference] = Field(
         default_factory=list,
         description="命名主体参考；与首帧/尾帧/关键帧语义独立，由模型能力决定是否可组合",
@@ -136,6 +137,7 @@ class VideoGenerationInput(BaseModel):
                 self.frame_references.last_frame,
                 self.frame_references.key_frames,
                 self.subject_references,
+                self.reference_images,
             ]
         )
         if not has_prompt and not has_ref:

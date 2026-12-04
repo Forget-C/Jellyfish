@@ -36,6 +36,7 @@ def split_snapshot(snapshot: ResolvedGenerationSnapshot) -> tuple[dict, str, str
             if ref is not None:
                 inputs.append((role, ref.ordinal, ref.file_id))
         inputs.extend(("frames.keys", ref.ordinal, ref.file_id) for ref in media.frames.keys)
+        inputs.extend(("reference_images", ref.ordinal, ref.file_id) for ref in media.reference_images)
         for index, subject in enumerate(media.subjects):
             inputs.extend((f"subjects.{index}", ref.ordinal, ref.file_id) for ref in subject.media)
     return data, target_type, target_id, inputs
@@ -70,7 +71,7 @@ def restore_snapshot(task: Task, inputs: Sequence[tuple[TaskInput, FileItem]]) -
             "first": next(iter(groups.get("frames.first", [])), None),
             "last": next(iter(groups.get("frames.last", [])), None),
             "keys": groups.get("frames.keys", []),
-        }, "subjects": [{"name": name, "media": groups.get(f"subjects.{index}", [])}
+        }, "reference_images": groups.get("reference_images", []), "subjects": [{"name": name, "media": groups.get(f"subjects.{index}", [])}
                          for index, name in enumerate(layout["subjects"])]}
     return ResolvedGenerationSnapshot.model_validate({
         **data, "canonical_target": target, "expected_version_id": task.expected_target_version, "media": media,

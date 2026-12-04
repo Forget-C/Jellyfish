@@ -26,7 +26,7 @@ def test_video_purposes_preserve_frame_order_and_do_not_require_body_references(
     doc = document([instruction('首帧参考', ['a']), instruction('尾帧参考', ['b']), instruction('关键帧参考', ['a', 'b'])])
     compiled = compile_card(doc, 'v')
     media = video_media(doc, 'v', compiled)
-    assert media.model_dump() == {'frames': {'first': {'file_id': 'a', 'media_kind': 'image', 'ordinal': 0},
+    assert media.model_dump() == {'reference_images': [], 'frames': {'first': {'file_id': 'a', 'media_kind': 'image', 'ordinal': 0},
         'last': {'file_id': 'b', 'media_kind': 'image', 'ordinal': 0}, 'keys': [
             {'file_id': 'a', 'media_kind': 'image', 'ordinal': 0}, {'file_id': 'b', 'media_kind': 'image', 'ordinal': 1}]}, 'subjects': []}
     assert compiled.can_run
@@ -933,3 +933,38 @@ async def test_connected_character_names_resolve_by_identity_in_precheck(runtime
     assert (await preview())['input']['automatic_subject_images'] == {'a': '孙悟空', 'b': '悟空'}
     video['prompt']['segments'][0]['text'] = '山间风起'
     assert not (await preview())['input']['video_media']['subjects']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('explicit_subject', [False, True])
+async def test_vidu_ordinary_reference_precheck(runtime, image_storage, subject_image_bytes, explicit_subject):
+    from app.api.v1.routes.studio.files import router
+    runtime.app.include_router(router, prefix='/files')
+    response = await runtime.client.post('/files/upload', files={'file': ('role.png', subject_image_bytes, 'image/png')},
+        data={'project_id': runtime.project_id, 'usage_kind': 'canvas_upload', 'source_ref': runtime.canvas_id})
+    file_id = response.json()['data']['id']
+    async with runtime.sessions.begin() as db:
+        model = await db.get(Model, runtime.model_id)
+        model.category, model.name = 'video', 'viduq3-drama'
+        (await db.get(Provider, runtime.provider_id)).provider_key = 'vidu'
+    source = {'canvas_id': runtime.canvas_id, 'card_id': 'role', 'port_id': 'image', 'position': 0}
+    bindings = [{'id': 'ordinary', 'source': source, 'input_port': 'reference_image'}]
+    if explicit_subject:
+        bindings.append({'id': 'named', 'source': source, 'input_port': 'subject_image', 'subject_name': '孙悟空'})
+    doc = runtime.document
+    doc.update(cards=[{'id': 'role', 'type': 'reference.character', 'name': '孙悟空', 'object_id': 'role',
+                       'image_binding': {'file_id': file_id}},
+                      {'id': 'video', 'type': 'model.video', 'model_id': runtime.model_id, 'config': {'ratio': '16:9'},
+                       'prompt': {'segments': [{'id': 'p', 'kind': 'text', 'text': '孙悟空挥棒'}]}, 'input_bindings': bindings}],
+               edges=[{'id': 'edge', 'source_card': 'role', 'source_port': 'image', 'target_card': 'video', 'target_port': 'reference_image'}],
+               input_order={'video': {'reference_image': ['edge']}})
+    saved = await runtime.client.put(runtime.url, json={'expected_revision': 1, 'request_id': 'vidu-ordinary', 'document': reference_image_sources(doc)})
+    assert saved.status_code == 200, saved.text
+    preview = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'video'})).json()['data']
+    if explicit_subject:
+        assert not preview['can_run']
+        assert any(d['code'] == 'REFERENCE_MODE_CONFLICT' for d in preview['diagnostics'])
+    else:
+        assert preview['can_run'], preview['diagnostics']
+        assert not preview['input']['video_media']['subjects']
+        assert [r['file_id'] for r in preview['input']['video_media']['reference_images']] == [file_id]

@@ -368,3 +368,25 @@ async def test_renamed_configs_use_their_own_models_endpoints_and_credentials(mo
                                 ('https://lab.test/v1/models', 'Bearer key-lab')]
     finally:
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("name", "ordinary", "named"), [
+    ("viduq3", True, True), ("viduq3-drama", True, True), ("viduq3-turbo", True, True),
+    ("viduq3-mix", True, False), ("viduq3-ad", True, False), ("viduq3-pro", False, False),
+])
+async def test_vidu_q3_model_creation_reference_modes(name, ordinary, named):
+    db, engine = await _build_session()
+    async with db:
+        await create_provider(db, body=ProviderCreate(id="vidu", provider_key="vidu", name="Vidu",
+                              base_url="https://api.vidu.cn", api_key="test"))
+        model = await create_model(db, body=ModelCreate(id="video", provider_id="vidu", name=name,
+                                                       category=ModelCategoryKey.video))
+        modes = model.capability_profile["video_modes"]
+        assert modes["subject_reference"]["supported"] is named
+        assert modes["reference_images"]["supported"] is ordinary
+        if ordinary:
+            assert modes["reference_images"]["max_references"] == 7
+        if named:
+            assert modes["subject_reference"]["reference_kinds"] == ["image"]
+    await engine.dispose()

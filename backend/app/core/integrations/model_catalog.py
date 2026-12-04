@@ -175,6 +175,8 @@ def _infer_category(model_name: str) -> ModelCategoryKey:
 VIDU_MODELS = [
     ProviderModelCandidate(name="viduq2", category="image", description="文生图、参考图生图和图片编辑"),
     ProviderModelCandidate(name="viduq1", category="image", description="参考图生图"),
+    ProviderModelCandidate(name="viduq3", category="video", description="普通多图与命名主体参考视频"),
+    ProviderModelCandidate(name="viduq3-pro-fast", category="video", description="快速单图和首尾帧视频"),
     ProviderModelCandidate(name="viduq3-pro", category="video", description="高质量文生、单图和首尾帧视频"),
     ProviderModelCandidate(name="viduq3-mix", category="video", description="多参考图一致性视频"),
     ProviderModelCandidate(name="viduq3-drama", category="video", description="短剧/漫画场景视频"),

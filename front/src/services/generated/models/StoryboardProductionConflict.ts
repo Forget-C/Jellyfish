@@ -12,7 +12,7 @@ export type StoryboardProductionConflict = {
     model_id: string;
     estimated_seconds?: (number | null);
     requirements: string;
-    modes?: Array<'text_to_video' | 'first_frame' | 'first_last_frames' | 'key_frames' | 'subject_reference'>;
+    modes?: Array<'text_to_video' | 'first_frame' | 'first_last_frames' | 'key_frames' | 'reference_images' | 'subject_reference'>;
     available_options?: Array<StoryboardProductionOption>;
     attempted_segments?: Array<StoryboardProductionSegment>;
 };

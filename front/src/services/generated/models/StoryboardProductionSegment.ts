@@ -12,7 +12,7 @@ export type StoryboardProductionSegment = {
     seconds?: (number | null);
     ratio: string;
     resolution?: (string | null);
-    mode?: ('text_to_video' | 'first_frame' | 'first_last_frames' | 'key_frames' | 'subject_reference' | null);
+    mode?: ('text_to_video' | 'first_frame' | 'first_last_frames' | 'key_frames' | 'reference_images' | 'subject_reference' | null);
     start_state?: (StoryboardBoundaryState | null);
     end_state?: (StoryboardBoundaryState | null);
     cut_reason?: (string | null);

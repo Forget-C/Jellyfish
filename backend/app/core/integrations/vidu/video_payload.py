@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 from urllib.parse import urlparse
 
@@ -31,10 +32,18 @@ def build_create_video_request(input_: VideoGenerationInput) -> tuple[str, dict[
             raise ValueError("audio is not supported by this Vidu model")
         body["audio"] = input_.audio
 
+    if input_.reference_images:
+        _validate_subject_media(input_.reference_images, media_kind="image")
+        body["images"] = input_.reference_images
+        return "/ent/v2/reference2video", body
     if input_.subject_references:
         for subject in input_.subject_references:
             _validate_subject_media(subject.images, media_kind="image")
             _validate_subject_media(subject.videos, media_kind="video")
+        from app.core.integrations.vidu.q3 import SUBJECT_MODELS
+        if model in SUBJECT_MODELS:
+            names = sorted((s.name for s in input_.subject_references), key=len, reverse=True)
+            body["prompt"] = _subject_prompt(body["prompt"], names)
         body["subjects"] = [
             {
                 "name": subject.name,
@@ -51,6 +60,9 @@ def build_create_video_request(input_: VideoGenerationInput) -> tuple[str, dict[
                                 keys=any(_strip_optional_b64(value) for value in frames.key_frames), subjects=False)
     if mode == 'text_to_video':
         return "/ent/v2/text2video", body
+    from app.core.integrations.vidu.q3 import FRAME_MODELS
+    if model in FRAME_MODELS and mode in ("first_frame", "first_last_frames"):
+        body.pop("aspect_ratio")
     body["images"] = references
     paths = {
         'first_frame': '/ent/v2/img2video',
@@ -58,6 +70,19 @@ def build_create_video_request(input_: VideoGenerationInput) -> tuple[str, dict[
         'key_frames': '/ent/v2/reference2video',
     }
     return paths[mode], body
+
+
+def _subject_prompt(prompt: str, names: list[str]) -> str:
+    """Compile adopted names once, preserving unrelated tokens and complete ASCII words."""
+    literal = "|".join(map(re.escape, names))
+    words = "|".join(r"(?<![A-Za-z0-9_])" + re.escape(name) + r"(?![A-Za-z0-9_])"
+                     if name.isascii() else re.escape(name) for name in names)
+    known = set(names)
+    pattern = r"\[@([^\]]+)\]|@(" + literal + r")(?![A-Za-z0-9_])|(" + words + ")"
+    def render(match):
+        name = match[1] or match[2] or match[3]
+        return "[@" + name + "]" if name in known else match[0]
+    return re.sub(pattern, render, prompt)
 
 
 def _validate_subject_media(values: list[str], *, media_kind: str) -> None:

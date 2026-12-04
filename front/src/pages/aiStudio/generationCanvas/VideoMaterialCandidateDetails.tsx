@@ -132,7 +132,7 @@ export function VideoMaterialCandidateDetails({ entry, document, card, automatic
         const protectedUse = bindingReferences(card, binding.id).length > 0
         const useIssue = capability && !capability.input_ports.includes(binding.input_port) ? uiText("当前模型不支持此用途，已保留采用")
           : output === preview ? undefined : sourceIssue(output)
-        const ordered = binding.input_port === 'key_frame' ? bindings.filter(use => use.input_port === binding.input_port) : []
+        const ordered = ['key_frame', 'reference_image'].includes(binding.input_port) ? bindings.filter(use => use.input_port === binding.input_port) : []
         const order = ordered.indexOf(binding)
         const others = ordered.filter(use => outputsByKey.has(sourceKey(use.source)))
         const index = others.indexOf(binding)

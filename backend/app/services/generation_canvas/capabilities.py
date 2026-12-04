@@ -88,6 +88,7 @@ async def model_capability(db: AsyncSession, model_id: str) -> CanvasModelCapabi
             ('first_frame', {'first_frame', 'first_last_frames'}),
             ('last_frame', {'first_last_frames'}),
             ('key_frame', {'key_frames'}),
+            ('reference_image', {'reference_images'}),
         ):
             if viable_modes & modes:
                 result.input_ports.append(port)
@@ -125,6 +126,8 @@ def canvas_video_modes(
 
 def canvas_video_mode(media: VideoMediaInput) -> VideoOperationMode:
     """Classify the media actually included in canvas input compilation."""
+    if media.reference_images:
+        return "reference_images"
     frames = media.frames
     return video_reference_mode(first=bool(frames.first), last=bool(frames.last),
                                 keys=bool(frames.keys), subjects=bool(media.subjects))
@@ -155,9 +158,12 @@ def canvas_video_parameters(config: dict, capability: CanvasModelCapability, med
 def video_reference_issues(capability: CanvasModelCapability, media: VideoMediaInput) -> list[tuple[str, str]]:
     """Checks that require the complete set of actual canvas references."""
     frames = media.frames
+    if media.reference_images and (media.subjects or frames.keys or frames.first or frames.last):
+        return [("REFERENCE_MODE_CONFLICT", "普通参考图片与命名主体或帧参考不能同时提交，请选择一种用途")]
     if frames.last and not frames.first and capability.requires_first_frame_for_last_frame:
         return [('FIRST_FRAME_REQUIRED', '当前模型使用尾帧时需要先采用首帧')]
     kinds = ['image'] * (int(bool(frames.first)) + int(bool(frames.last)) + len(frames.keys))
+    kinds += ["image"] * len(media.reference_images)
     kinds += [reference.media_kind for group in media.subjects for reference in group.media]
     return video_mode_reference_issues(capability, canvas_video_mode(media), kinds)
 

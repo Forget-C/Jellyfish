@@ -20,6 +20,7 @@
 
 - 图片：使用 Vidu 文档支持的图片模型名，例如 `viduq2` 或 `viduq1`；`viduq2` 支持纯提示词和 0–7 张参考图。
 - 视频：填写所选 Vidu 视频模型名，例如 `viduq2`、`viduq3` 系列。运行时会按输入选择 `text2video`、`img2video`、`start-end2video` 或 `reference2video`，无需在模型参数中填写端点。
+- Q3 普通参考支持 `viduq3`、Turbo、Drama、Mix、Ad。命名主体支持 `viduq3`、Turbo、Drama，每次最多 7 个主体，每个主体最多 3 张图。普通参考按顺序发送 1–7 张图。Pro 支持文生、单图和首尾帧，Pro Fast 支持单图和首尾帧。[普通参考](https://platform.vidu.cn/docs/api-reference/video-models/vidu-q3/reference-to-video) [主体调用](https://platform.vidu.cn/docs/api-reference/video-models/vidu-q3/reference-to-video-subject)
 - 按图片或视频类别配置默认模型后，相应生成入口可使用该配置。Vidu 不支持项目通用 `watermark` 参数；带该参数的请求会在调用前被拒绝，避免静默丢参。
 
 ### 配置可灵 AI

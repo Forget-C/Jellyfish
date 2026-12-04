@@ -24,6 +24,10 @@ DEFAULT_RATIO_TO_SIZE_MAPPING: dict[str, str] = {
 
 def supports_video_audio_switch(provider: ProviderKey, model: str | None, mode: VideoOperationMode) -> bool:
     """Whether this adapter can send an explicit sound setting in this request mode."""
+    from app.core.integrations.vidu.q3 import Q3_MODELS, official_modes
+    if provider == "vidu" and model in Q3_MODELS:
+        rule = official_modes(model).get(mode)
+        return bool(rule and rule.audio_switch)
     return (provider == "vidu" and (model or "").startswith("viduq3")) or (
         provider == "kling" and (model or "").strip().lower() == "kling-3.0" and mode == "subject_reference")
 
@@ -49,14 +53,31 @@ def describe_video_modes(
     if capability.seconds_by_resolution:
         for mode in supported_modes:
             declarations.setdefault(mode, VideoModeDeclaration())
-    low, high = capability.min_seconds or 1, capability.max_seconds
+    from app.core.integrations.vidu.q3 import Q3_MODELS, official_modes
+    official = official_modes(model) if provider == "vidu" and model in Q3_MODELS else None
+    if official is not None:
+        supported_modes = set(official)
     options = {}
     for mode, rule in declarations.items():
         audio = supports_video_audio_switch(provider, model, mode)
+        documented = official.get(mode) if official else None
+        if documented:
+            audio = documented.audio_switch
+            limit = documented.max_references
+            rule = rule.model_copy(update={
+                "max_references": min(rule.max_references, limit) if rule.max_references is not None else limit,
+                "ratios": [r for r in documented.ratios if rule.ratios is None or r in rule.ratios],
+            })
         duration_options = {}
         if provider == "vidu":
-            durations = rule.duration_by_resolution or capability.seconds_by_resolution
+            durations = rule.duration_by_resolution or (documented.duration_by_resolution if documented else capability.seconds_by_resolution)
             for resolution, duration in durations.items():
+                low, high = capability.min_seconds or 1, capability.max_seconds
+                if documented:
+                    allowed = documented.duration_by_resolution.get(resolution)
+                    if allowed is None:
+                        continue
+                    low, high = allowed.min_seconds, allowed.max_seconds
                 if capability.seconds_by_resolution:
                     values = capability.seconds_by_resolution.get(resolution, ())
                     if isinstance(duration, VideoDurationRange):
@@ -85,6 +106,8 @@ def describe_video_modes(
             exposed_kinds = set() if mode == "text_to_video" else {"image"}
         if rule.reference_kinds is not None:
             exposed_kinds.intersection_update(rule.reference_kinds)
+        if official is not None and mode not in official:
+            exposed_kinds.clear()
         options[mode] = rule.model_copy(update={
             "supported": (rule.supported is not False and usage.model_supported and mode in supported_modes
                           and (provider != "vidu" or not rule.duration_by_resolution or bool(duration_options))),
@@ -156,6 +179,8 @@ def validate_video_declaration(
     subjects = input_.subject_references
     mode = video_reference_mode(first=bool(frames.first_frame), last=bool(frames.last_frame),
                                 keys=bool(frames.key_frames), subjects=bool(subjects))
+    if input_.reference_images:
+        mode = "reference_images"
     if input_.audio is not None and not supports_video_audio_switch(provider, input_.model, mode):
         raise ValueError("audio is not supported by this video adapter")
     rule = modes.get(mode)
@@ -172,7 +197,7 @@ def validate_video_declaration(
         raise ValueError("ratio is outside the declared video options")
     if frames and frame_count and subjects and rule.combine_subjects_and_frames is False:
         raise ValueError("subject and frame references cannot be combined in this video mode")
-    reference_kinds = ["image"] * frame_count
+    reference_kinds = ["image"] * (frame_count + len(input_.reference_images))
     for subject in subjects:
         if isinstance(input_, ProviderVideoInput):
             reference_kinds.extend(["image"] * len(subject.images) + ["video"] * len(subject.videos))
@@ -360,6 +385,15 @@ def validate_video_options(
     if input_.watermark is not None and not cap.supports_watermark:
         raise ValueError(f"watermark is not supported by provider={provider} model={model or '<default>'}")
     subjects = input_.subject_references
+    if input_.reference_images:
+        from app.core.integrations.vidu.q3 import REFERENCE_MODELS
+        if provider != "vidu" or model not in REFERENCE_MODELS:
+            raise ValueError("ordinary reference images are unsupported for this model")
+        frames = input_.frame_references
+        if subjects or frames.first_frame or frames.last_frame or frames.key_frames:
+            raise ValueError("ordinary references cannot be combined with subjects or frames")
+        if len(input_.reference_images) > 7:
+            raise ValueError("ordinary references support at most 7 images")
     if not subjects:
         return
     has_frame_reference = any(

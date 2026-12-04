@@ -65,7 +65,21 @@ def resolve_subject_images(context, card, capability, candidates):
         return card, [], {}
     outputs = {identity_key(item.source): item for item in candidates}
     warnings, skipped = [], {}
-    automatic = _automatic_bindings(context, card, warnings)
+    ordinary = capability.requires_first_frame_for_last_frame and any(
+        b.input_port == 'reference_image' for b in card.input_bindings)
+    if ordinary and any(b.input_port.startswith('subject_') for b in card.input_bindings):
+        warnings.append(CanvasDiagnostic(code='REFERENCE_MODE_CONFLICT', severity='error', blocks=['run'],
+            message='普通参考图片与命名主体不能同时提交，请选择一种用途',
+            target={'card_id': card.id, 'path': ['input_bindings']}))
+    if 'reference_image' in capability.input_ports:
+        bindings = []
+        for binding in card.input_bindings:
+            source = context.cards.get(binding.source.card_id)
+            if binding.input_port == 'subject_image' and not binding.subject_name and isinstance(source, NamedImageReferenceCard):
+                binding = binding.model_copy(update={'subject_name': source.name})
+            bindings.append(binding)
+        card = card.model_copy(update={'input_bindings': bindings})
+    automatic = [] if ordinary else _automatic_bindings(context, card, warnings)
     card = card.model_copy(update={'input_bindings': [*card.input_bindings, *automatic]})
     for binding in card.input_bindings:
         if (binding.input_port != 'subject_image' or binding.source.port_id != 'image'

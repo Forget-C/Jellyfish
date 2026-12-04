@@ -2,7 +2,7 @@ import type { CanvasCompiledInput, CanvasModelCapability, CanvasResolvedOutput, 
 import { sourceKey } from './promptRules'
 
 type VideoReferenceUse = Pick<InputBinding, 'id' | 'source' | 'input_port' | 'subject_name'>
-export type CanvasVideoMode = 'text_to_video' | 'first_frame' | 'first_last_frames' | 'key_frames' | 'subject_reference'
+export type CanvasVideoMode = 'text_to_video' | 'first_frame' | 'first_last_frames' | 'key_frames' | 'reference_images' | 'subject_reference'
 
 // Python str.strip includes four additional ASCII separators and preserves U+FEFF.
 const subjectWhitespace = `[\\p{White_Space}${String.fromCharCode(0x1c)}-${String.fromCharCode(0x1f)}]`
@@ -52,6 +52,7 @@ function referenceMode({ first, last, keys, subjects }: { first: boolean; last: 
 }
 
 export function videoReferenceMode(uses: VideoReferenceUse[]): CanvasVideoMode {
+  if (uses.some(use => use.input_port === 'reference_image')) return 'reference_images'
   return referenceMode({
     first: uses.some(use => use.input_port === 'first_frame'),
     last: uses.some(use => use.input_port === 'last_frame'),
@@ -61,7 +62,7 @@ export function videoReferenceMode(uses: VideoReferenceUse[]): CanvasVideoMode {
 }
 
 const videoCombinationDiagnostics = new Set([
-  'FRAME_COUNT_EXCEEDED', 'UNSUPPORTED_REFERENCE_COMBINATION', 'FIRST_FRAME_REQUIRED',
+  'REFERENCE_MODE_CONFLICT', 'FRAME_COUNT_EXCEEDED', 'UNSUPPORTED_REFERENCE_COMBINATION', 'FIRST_FRAME_REQUIRED',
   'VIDEO_MODE_UNSUPPORTED', 'SUBJECT_LIMIT_EXCEEDED', 'VIDEO_REFERENCE_LIMIT_EXCEEDED',
 ])
 
@@ -69,7 +70,7 @@ const videoCombinationDiagnostics = new Set([
 export function compiledVideoReferences(card: VideoModelCard, compiled: CanvasCompiledInput) {
   const media = compiled.video_media
   if (!media) return undefined
-  const mode = referenceMode({
+  const mode = media.reference_images?.length ? 'reference_images' : referenceMode({
     first: !!media.frames?.first, last: !!media.frames?.last,
     keys: !!media.frames?.keys?.length, subjects: !!media.subjects?.length,
   })
@@ -99,7 +100,7 @@ export function videoRatios(capability: CanvasModelCapability | undefined, mode:
 
 /** Check the prospective combination after adding or replacing a reference from a candidate. */
 export function videoReferenceIssue(capability: CanvasModelCapability, uses: VideoReferenceUse[], prompt: VideoModelCard['prompt'], plannedFramePair = false) {
-  const frames = uses.filter(use => !use.input_port.startsWith('subject_'))
+  const frames = uses.filter(use => use.input_port !== 'reference_image' && !use.input_port.startsWith('subject_'))
   const subjects = uses.filter(use => use.input_port.startsWith('subject_'))
   if (['first_frame', 'last_frame'].some(port => frames.filter(use => use.input_port === port).length > 1)) {
     return '首尾帧各至多一项'
@@ -148,7 +149,7 @@ export function videoReferenceIssue(capability: CanvasModelCapability, uses: Vid
       || exceeds(videos, capability.max_videos_per_subject) || exceeds(total, capability.max_media_per_subject))) {
     return '主体参考数量超出模型限制'
   }
-  if (!(subjects.length && capability.advisory_subject_image_limit != null) && exceeds(frames.length + counts.reduce((count, group) => count + group.total, 0), rule?.max_references)) {
+  if (!(subjects.length && capability.advisory_subject_image_limit != null) && exceeds(uses.filter(use => use.input_port === 'reference_image').length + frames.length + counts.reduce((count, group) => count + group.total, 0), rule?.max_references)) {
     return '实际提交参考素材数量超出当前模式范围'
   }
 }

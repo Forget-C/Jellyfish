@@ -24,7 +24,7 @@ REFERENCE_INSTRUCTIONS = (
     'visible_evidence 只能是单条字符串或 null。输出字段以此格式为准，不复制复核上下文的结构。'
 )
 REFERENCE_BOUNDARY = '仅核对附带参考图片中的可见特征与声明用途。'
-_PURPOSES = {'first_frame': '首帧', 'last_frame': '尾帧', 'key_frame': '关键帧',
+_PURPOSES = {'reference_image': '普通参考图片', 'first_frame': '首帧', 'last_frame': '尾帧', 'key_frame': '关键帧',
              'subject_image': '主体图片', 'subject_video': '主体视频'}
 _CLAUSE_BOUNDARY = re.compile(r'[\n。！？；.!?;]')
 
@@ -75,7 +75,7 @@ def _purposes(basis: CanvasBasis, media: CanvasResolvedOutput) -> tuple[str, ...
         return ()
     frames = actual.frames
     available = {(port, '') for port, refs in [('first_frame', [frames.first]), ('last_frame', [frames.last]),
-                                                ('key_frame', frames.keys)]
+                                                ('key_frame', frames.keys), ('reference_image', actual.reference_images)]
                  if any(ref and ref.file_id == media.file_id for ref in refs)}
     available.update((f'subject_{ref.media_kind}', group.name) for group in actual.subjects
                      for ref in group.media if ref.file_id == media.file_id)

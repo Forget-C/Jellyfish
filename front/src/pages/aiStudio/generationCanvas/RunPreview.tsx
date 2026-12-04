@@ -90,6 +90,7 @@ function videoReferences(input: CanvasPrecheck['input'], labels: Map<string, str
     ...(frames?.first ? [{ key: 'first', label: translate('首帧'), rows: [makeRow(frames.first, 'first_frame', 1)] }] : []),
     ...(frames?.last ? [{ key: 'last', label: translate('尾帧'), rows: [makeRow(frames.last, 'last_frame', 1)] }] : []),
     ...(frames?.keys?.length ? [{ key: 'keys', label: translate('关键帧'), rows: frames.keys.map((ref, index) => makeRow(ref, 'key_frame', index + 1)) }] : []),
+    ...(video.reference_images?.length ? [{ key: 'reference_images', label: translate('普通参考图片'), rows: video.reference_images.map((ref, index) => makeRow(ref, 'reference_image', index + 1)) }] : []),
     ...(video.subjects || []).map(subject => ({ key: 'subject:' + subject.name, label: translate("主体参考") + " · " + subject.name,
       rows: (subject.media || []).map((ref, index) => makeRow(ref, ref.media_kind === 'image' ? 'subject_image' : 'subject_video', index + 1, subject.name)) })),
   ]

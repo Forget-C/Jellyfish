@@ -51,7 +51,8 @@ def compile_card(document: CanvasDocument, card_id: str, *,
     prepared = prepare_inputs(context, card, candidates, model_outputs)
     result = compile_inputs(document.id, prepared, capability, label_sources=include_dependencies)
     result.automatic_subject_images = automatic
-    result.diagnostics.extend(warnings)
+    result.diagnostics.extend(item for item in warnings if item.code != "REFERENCE_MODE_CONFLICT" or
+                              not any(d.code == item.code for d in result.diagnostics))
     if card.type == 'model.video':
         for warning in storyboard_reference_warnings(context, context.cards[card_id], capability, model_outputs=model_outputs):
             result.diagnostics.append(warning)
@@ -240,7 +241,7 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
         if capability and binding.input_port not in capability.input_ports:
             issue('UNSUPPORTED_INPUT', '当前模型不支持实际使用的输入', binding.id, ['input_bindings', binding.id])
         item = by_source.get(identity_key(binding.source))
-        expected = {'text': 'text', 'first_frame': 'image', 'last_frame': 'image', 'key_frame': 'image', 'subject_image': 'image', 'subject_video': 'video'}
+        expected = {'text': 'text', 'first_frame': 'image', 'last_frame': 'image', 'reference_image': 'image', 'key_frame': 'image', 'subject_image': 'image', 'subject_video': 'video'}
         if card.type == 'model.video' and expected.get(binding.input_port) != binding.source.port_id:
             issue('INPUT_BINDING_TYPE', '输入用途与来源类型不匹配，不提供隐式转换', binding.id, ['input_bindings', binding.id])
         if (card.type == 'model.video' and (binding.id not in mentioned or binding.subject_name is not None)
@@ -302,7 +303,7 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
             mode_port = {
                 'first_frame': ('first_frame', 'last_frame'),
                 'first_last_frames': ('last_frame',), 'key_frames': ('key_frame',),
-                'subject_reference': ('subject_image', 'subject_video'),
+                'subject_reference': ('subject_image', 'subject_video'), 'reference_images': ('reference_image',),
             }.get(video_mode, ())
             adopted = next((binding for binding in reversed(card.input_bindings) if binding.input_port in mode_port), None)
             for code, message in video_reference_issues(capability, media):

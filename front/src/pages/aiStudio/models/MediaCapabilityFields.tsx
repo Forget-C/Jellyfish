@@ -15,6 +15,7 @@ export const VIDEO_MODES = [
   ['text_to_video', '文生视频'],
   ['first_frame', '首帧'],
   ['first_last_frames', '首尾帧'],
+  ['reference_images', '普通参考图片'],
   ['key_frames', '关键帧'],
   ['subject_reference', '主体参考'],
 ] as const
@@ -206,7 +207,7 @@ export function VideoCapabilityFields({ model, providerKey, defaults, adapter, s
     ?? VIDEO_MODES.find(([mode]) => declaration(mode).supported)?.[0] ?? VIDEO_MODES[0][0]
   const spec = declaration(active)
   const subject = declaration('subject_reference')
-  const frameMode = VIDEO_MODES.slice(1, 4).find(([mode]) => mode === active)?.[0]
+  const frameMode = VIDEO_MODES.filter(([mode]) => mode !== 'text_to_video' && mode !== 'subject_reference').find(([mode]) => mode === active)?.[0]
   const frameFields = ['capability_profile', 'video_modes', frameMode ?? '']
   const subjectFields = ['capability_profile', 'video_modes', 'subject_reference']
   const savedSubject = model?.capability_profile?.video_modes?.subject_reference

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from app.core.contracts.video_generation import AudioCapability
 
+from app.core.integrations.vidu.q3 import Q3_MODELS, SUBJECT_MODELS, official_modes
 from app.core.integrations.video_capabilities import VideoModelCapability
 
 if TYPE_CHECKING:
@@ -29,18 +30,6 @@ _VIDU_Q2_Q3 = VideoModelCapability(
     allowed_ratios=_VIDU_Q2_Q3_RATIOS,
     default_ratio="16:9",
     min_seconds=1,
-    max_seconds=16,
-    supports_subject_image_reference=True,
-    max_subjects=7,
-    max_images_per_subject=3,
-    max_media_per_subject=3,
-)
-_VIDU_Q3 = VideoModelCapability(
-    supports_seed=True,
-    supports_watermark=False,
-    allowed_ratios=_VIDU_Q2_Q3_RATIOS,
-    default_ratio="16:9",
-    min_seconds=3,
     max_seconds=16,
     supports_subject_image_reference=True,
     max_subjects=7,
@@ -86,17 +75,28 @@ _VIDU_Q2_PRO = VideoModelCapability(
     default_output_by_mode={"subject_reference": ("720p", 5)},
 )
 
-_VIDU_MODEL_OVERRIDES: dict[str, VideoModelCapability] = {
+_BUILTIN_MODELS: dict[str, VideoModelCapability] = {
     "viduq2-pro": _VIDU_Q2_PRO,
     "viduq2": _VIDU_Q2,
     "viduq1": _VIDU_Q1,
     "vidu2.0": _VIDU_2,
-    "viduq3-mix": _VIDU_DEFAULT,
-    "viduq3-pro": _VIDU_DEFAULT,
-    "viduq3-drama": _VIDU_DEFAULT,
-    "viduq3-ad": _VIDU_DEFAULT,
-    "viduq3": _VIDU_Q3,
 }
+
+
+
+def _q3_capability(value: str) -> VideoModelCapability:
+    modes = official_modes(value)
+    named = value in SUBJECT_MODELS
+    durations = [duration for mode in modes.values() for duration in mode.duration_by_resolution.values()]
+    return replace(_VIDU_DEFAULT, allowed_ratios={ratio for mode in modes.values() for ratio in mode.ratios},
+                   min_seconds=min(d.min_seconds for d in durations), max_seconds=max(d.max_seconds for d in durations),
+                   supports_subject_image_reference=named, max_subjects=7 if named else None,
+                   max_images_per_subject=3 if named else None, max_media_per_subject=3 if named else None,
+                   native_audio_output=AudioCapability(declaration='supported'),
+                   default_output_by_mode={m: ('1080p', 8) if value == 'viduq3-drama' else ('720p', 5) for m in modes})
+
+_BUILTIN_MODELS.update({name: _q3_capability(name) for name in Q3_MODELS})
+_VIDU_MODEL_OVERRIDES = dict(_BUILTIN_MODELS)
 
 
 def register_vidu_video_capability(*, model_prefix: str, capability: VideoModelCapability) -> None:
@@ -110,31 +110,16 @@ def register_vidu_video_capability(*, model_prefix: str, capability: VideoModelC
 def clear_vidu_video_capability_overrides() -> None:
     """清除测试或运行时新增的 Vidu 视频能力覆盖，保留内置模型规则。"""
     _VIDU_MODEL_OVERRIDES.clear()
-    _VIDU_MODEL_OVERRIDES.update(
-        {
-            "viduq3-mix": _VIDU_DEFAULT,
-            "viduq3-pro": _VIDU_DEFAULT,
-            "viduq3-drama": _VIDU_DEFAULT,
-            "viduq3-ad": _VIDU_DEFAULT,
-            "viduq2-pro": _VIDU_Q2_PRO,
-            "viduq2": _VIDU_Q2,
-            "viduq1": _VIDU_Q1,
-            "vidu2.0": _VIDU_2,
-            "viduq3": _VIDU_Q3,
-        }
-    )
+    _VIDU_MODEL_OVERRIDES.update(_BUILTIN_MODELS)
 
 
 def resolve_vidu_video_capability(model: str | None) -> VideoModelCapability:
-    """按最长模型前缀选择 Vidu 视频能力，未知模型采用通用交集。"""
+    """Q3 按官方型号精确匹配；其他已注册前缀保留最长匹配规则。"""
     value = (model or "").strip().lower()
-    capability = next((cap for prefix, cap in sorted(_VIDU_MODEL_OVERRIDES.items(), key=lambda item: len(item[0]), reverse=True)
-                       if value.startswith(prefix)), _VIDU_DEFAULT)
-    # Q3 Pro declares audio output. The mode contract controls explicit audio requests.
-    # https://platform.vidu.com/docs/api-reference/video-models/vidu-q3/reference-to-video
-    if value == 'viduq3-pro' and capability.native_audio_output.declaration == 'unknown':
-        return replace(capability, native_audio_output=AudioCapability(declaration='supported'))
-    return capability
+    if value in _VIDU_MODEL_OVERRIDES:
+        return _VIDU_MODEL_OVERRIDES[value]
+    return next((cap for prefix, cap in sorted(_VIDU_MODEL_OVERRIDES.items(), key=lambda item: -len(item[0]))
+                 if prefix not in Q3_MODELS and value.startswith(prefix)), _VIDU_DEFAULT)
 
 
 def validate_vidu_video_options(input_: VideoGenerationInput) -> None:

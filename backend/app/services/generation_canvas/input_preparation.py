@@ -164,6 +164,8 @@ def build_video_inputs(card: ModelCard, media: list[CanvasResolvedOutput]) -> Vi
         if frame and frame.media_kind == 'image':
             if binding.input_port in ('first_frame', 'last_frame'):
                 setattr(result.frames, 'first' if binding.input_port == 'first_frame' else 'last', frame)
+            elif binding.input_port == 'reference_image':
+                result.reference_images.append(frame.model_copy(update={'ordinal': len(result.reference_images)}))
             elif binding.input_port == 'key_frame':
                 result.frames.keys.append(frame)
     for item in media:
