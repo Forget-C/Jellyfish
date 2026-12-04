@@ -10,4 +10,5 @@ export type StoryboardAnswer = {
     draft_revision: string;
     action: 'agree' | 'reject' | 'opinion';
     opinion?: (string | null);
+    feedback_id?: (string | null);
 };

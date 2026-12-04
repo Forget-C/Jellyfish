@@ -12,4 +12,5 @@ export type StoryboardHistory = {
     pending_question: (StoryboardQuestion | null);
     messages: Array<StoryboardDialogueMessage>;
     tool_calls: Array<ChatToolCall>;
+    failed_suggestion?: ('regenerate' | 'closed' | null);
 };

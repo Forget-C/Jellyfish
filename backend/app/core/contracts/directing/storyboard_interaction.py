@@ -24,6 +24,7 @@ class StoryboardAnswer(BaseModel):
     draft_revision: str = Field(min_length=1, max_length=64)
     action: Literal['agree', 'reject', 'opinion']
     opinion: str | None = Field(default=None, min_length=1, max_length=16000)
+    feedback_id: str | None = Field(default=None, min_length=1, max_length=64)
 
     @model_validator(mode='after')
     def check_opinion(self):

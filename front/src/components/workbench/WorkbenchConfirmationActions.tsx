@@ -5,10 +5,12 @@ import { WorkbenchButton } from './WorkbenchButton'
 import './workbenchConfirmation.css'
 
 export function WorkbenchConfirmationActions({
-  note, disabled, feedbackDisabled, submitDisabled, busy, onNote, onChoose, onFeedback,
+  note, disabled, approveDisabled, approveText, feedbackDisabled, submitDisabled, busy, onNote, onChoose, onFeedback,
 }: {
   note?: string
   disabled: boolean
+  approveDisabled?: boolean
+  approveText?: string
   feedbackDisabled?: boolean
   submitDisabled?: boolean
   busy: boolean
@@ -29,7 +31,7 @@ export function WorkbenchConfirmationActions({
   }, [note, feedbackDisabled])
 
   if (note === undefined) return <div className="workbench-confirmation-controls" aria-busy={busy}>
-    <WorkbenchButton autoInsertSpace={false} disabled={disabled || busy} onClick={() => onChoose('approve')}>{uiText('同意')}</WorkbenchButton>
+    <WorkbenchButton autoInsertSpace={false} disabled={disabled || approveDisabled || busy} onClick={() => onChoose('approve')}>{approveText ?? uiText('同意')}</WorkbenchButton>
     <WorkbenchButton variant="quiet" autoInsertSpace={false} disabled={disabled || busy} onClick={() => onChoose('reject')}>{uiText('拒绝')}</WorkbenchButton>
     <WorkbenchButton variant="quiet" ref={feedbackButton} disabled={feedbackDisabled || busy} onClick={() => onNote('')}>{uiText('输入其他意见')}</WorkbenchButton>
   </div>

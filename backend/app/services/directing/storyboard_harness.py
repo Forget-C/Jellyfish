@@ -309,8 +309,8 @@ class StoryboardDecision:
         except ValueError as error:
             raise ToolException(str(error)) from error
         if any(item.get('proposal') == proposal if proposal else
-               item['scope'] == scope and (item['question']['draft_revision'] == revision
-                   or _normalized(item['question']['suggestion']) == _normalized(suggestion)) for item in answers):
+               item['scope'] == scope and (_normalized(item['question']['suggestion']) == _normalized(suggestion)
+                   or item['question']['draft_revision'] == revision and item['answer']['action'] != 'reject') for item in answers):
             self.reason = '该问题已经收到答复，当前草案仍缺少安全的处理办法。'
             raise ToolException(self.reason)
         if len(self.state.get('answers', {})) >= 8:

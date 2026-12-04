@@ -365,7 +365,7 @@ class TaskService:
             raise HTTPException(404, 'Chat session not found')
         state = row.storyboard_interaction or {}
         answers = state.get('answers', {})
-        answer = command.model_dump(mode='json')
+        answer = command.model_dump(mode='json', exclude={'feedback_id'})
         if previous := answers.get(command.question_id):
             if previous['answer'] == answer:
                 return previous['cursor']
@@ -398,6 +398,23 @@ class TaskService:
         row.started_at = None
         row.deadline_at = utcnow() + timedelta(days=1)
         self._publish_status(row)
+        await self.db.flush()
+        return cursor
+
+    async def record_storyboard_feedback(self, task: Task, feedback_id: str, command: dict, reply: str,
+                                         *, pending: dict | None = None, failed_suggestion: str | None = None) -> int:
+        """Append read-only feedback and an optional replacement card under the task lock."""
+        state = task.storyboard_interaction or {}
+        cursor = len(state.get('events', []))
+        self._storyboard_event(task, 'storyboard.message', StoryboardDialogueMessage(
+            id=uuid4().hex, role='user', text=command.get('opinion') or '拒绝建议').model_dump(mode='json'))
+        self._storyboard_event(task, 'storyboard.message', StoryboardDialogueMessage(
+            id=uuid4().hex, role='assistant', text=reply).model_dump(mode='json'),
+            feedback_receipts={**state.get('feedback_receipts', {}), feedback_id: {'command': command, 'cursor': cursor}},
+            failed_suggestion=failed_suggestion or state.get('failed_suggestion'))
+        if pending:
+            self._storyboard_event(task, 'storyboard.question', pending['question'], pending=pending['question'],
+                                   pending_proposal=pending['proposal'], pending_capability=pending.get('capability'))
         await self.db.flush()
         return cursor
 

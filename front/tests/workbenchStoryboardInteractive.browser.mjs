@@ -214,6 +214,21 @@ try {
   await question.getByRole('button', { name: '取消', exact: true }).click()
   assert.equal(await opinion.evaluate(element => document.activeElement === element), true)
   await opinion.click()
+  await notes.fill('为什么建议固定机位？')
+  const [followupResponse] = await Promise.all([
+    page.waitForResponse(response => response.request().method() === 'POST' && response.url().endsWith('/answer')),
+    question.getByRole('button', { name: '确认', exact: true }).click(),
+  ])
+  await assistant.getByText('为什么建议固定机位？', { exact: true }).waitFor({ timeout: 4500 })
+  await assistant.getByText('固定机位保留已准备的前门角色依据。', { exact: true }).waitFor()
+  const followup = followupResponse.request().postDataJSON()
+  assert.deepEqual(await data(chat + '/turns/' + questioned.task_id + '/answer', 'POST', followup),
+    (await followupResponse.json()).data)
+  const afterFollowup = (await data(chat + '/snapshot')).history
+  assert.equal(afterFollowup.pending_question.id, pending.id)
+  assert.equal(afterFollowup.messages.filter(message => message.text === '为什么建议固定机位？').length, 1)
+  assert.equal((await data(storyboard(questioned.task_id))).stage, 'awaiting_storyboard_answer')
+  await opinion.click()
   await notes.fill('保持原地，固定机位切近')
   const answerRoute = `**/storyboard/${questioned.task_id}/turns/${questioned.task_id}/answer`
   await page.route(answerRoute, route => route.abort(), { times: 1 })
@@ -320,6 +335,14 @@ try {
   await failureCard.getByText(/阿同的前门.*未出现在原文/).waitFor()
   await failureCard.getByText(/镜头 01、镜头 02/).waitFor()
   await failureCard.getByText(/重新生成整份分镜.*2 个镜头/).waitFor()
+  await failureCard.getByRole('button', { name: '输入其他意见', exact: true }).click()
+  await failureCard.getByRole('textbox', { name: '其他意见', exact: true }).fill('为什么要重做全部镜头？')
+  await failureCard.getByRole('button', { name: '确认', exact: true }).click()
+  await assistant.getByText('为什么要重做全部镜头？', { exact: true }).waitFor()
+  await assistant.getByText('补漏对象名称超出当前草案的局部纠错能力。', { exact: true }).waitFor()
+  assert.equal((await data(storyboard(failed.task_id))).status, 'failed')
+  await failureCard.getByRole('button', { name: '按建议处理', exact: true }).waitFor()
+
   await assistant.getByRole('button', { name: '关闭助手', exact: true }).click()
   await card('补漏对象命名失败').getByRole('button', { name: '处理提取问题', exact: true }).click()
   await failureCard.getByText('处理建议', { exact: true }).waitFor()
@@ -335,7 +358,7 @@ try {
   assert.equal((await data(storyboard(failed.task_id))).status, 'failed')
   await assistant.getByText(/同意建议.*重新生成整份分镜/).waitFor()
   const retryHistory = await data(studio + '/chat/sessions/storyboard/' + retried.task_id + '/snapshot')
-  assert.equal(retryHistory.history.messages.filter(message => message.role === 'user').length, 1)
+  assert.equal(retryHistory.history.messages.filter(message => message.role === 'user').length, 2)
   await assistant.getByText(/阿同的前门.*未出现在原文/).waitFor()
   await assistant.getByRole('button', { name: '进入画布', exact: true }).waitFor()
   // The model's shared design names the front subject, but extends it to a
@@ -380,6 +403,50 @@ try {
   assert.equal(sharedDesign.position.text, '靠门停留')
   assert.deepEqual(savedStoryboard.origins[sharedDesign.id].applicability.shot_ids, [savedStoryboard.shots[0].shot_id])
   assert.equal((await request(api + '/test/runtime-controls')).storyboard_calls, ambiguityCall)
+  // A wider opinion replaces the visible card without making the Worker runnable.
+  const expandedReviewCall = (await request(api + '/test/runtime-controls')).storyboard_review_calls + 1
+  await control({ storyboard_repair_on: expandedReviewCall })
+  await page.goto(location)
+  async function launchAdditionalStoryboard(name) {
+    await page.getByRole('button', { name: '生成新分镜画布', exact: true }).click()
+    await creation.getByRole('textbox', { name: '画布名称', exact: true }).fill(name)
+    const [response] = await Promise.all([
+      page.waitForResponse(item => item.url().endsWith('/storyboards') && item.request().method() === 'POST'),
+      creation.getByRole('button', { name: '开始生成', exact: true }).click(),
+    ])
+    return (await response.json()).data
+  }
+  const expanded = await launchAdditionalStoryboard('扩大分镜意见范围')
+  await question.getByText('待确认原因', { exact: true }).waitFor()
+  const expandedChat = studio + '/chat/sessions/storyboard/' + expanded.task_id
+  const originalQuestion = (await data(expandedChat + '/snapshot')).history.pending_question
+  await question.getByRole('button', { name: '输入其他意见', exact: true }).click()
+  await question.getByRole('textbox', { name: '其他意见', exact: true }).fill('把前门和后门都改成固定机位。')
+  await question.getByRole('button', { name: '确认', exact: true }).click()
+  await question.getByText(/两个镜头都使用固定机位/).waitFor()
+  const replacement = (await data(expandedChat + '/snapshot')).history.pending_question
+  assert.notEqual(replacement.id, originalQuestion.id)
+  assert.deepEqual(replacement.shot_ids, ['front', 'back'])
+  assert.equal((await data(storyboard(expanded.task_id))).stage, 'awaiting_storyboard_answer')
+  assert.ok(!(await data(canvas(expanded.canvas_id))).document.storyboard)
+  await question.getByRole('button', { name: '拒绝', exact: true }).click()
+  await assistant.getByText(/拒绝建议/).waitFor()
+  await question.waitFor({state: 'hidden'})
+
+  // Rejecting the failure suggestion leaves the original task terminal and closes the card on reopen.
+  await control({ storyboard_invalid_name_on: (await request(api + '/test/runtime-controls')).storyboard_calls + 1 })
+  await page.goto(location)
+  const rejectedFailure = await launchAdditionalStoryboard('拒绝失败后的建议')
+  await failureCard.getByRole('button', { name: '拒绝', exact: true }).click()
+  await assistant.getByText(/当前没有可执行的替代方案/).waitFor()
+  const failureSession = studio + '/chat/sessions/storyboard/' + rejectedFailure.task_id
+  assert.equal((await data(failureSession + '/snapshot')).history.failed_suggestion, 'closed')
+  assert.equal((await data(storyboard(rejectedFailure.task_id))).status, 'failed')
+  assert.ok(!(await data(canvas(rejectedFailure.canvas_id))).document.storyboard)
+  await closeAssistant()
+  await card('拒绝失败后的建议').getByRole('button', { name: '处理提取问题', exact: true }).click()
+  await assistant.getByText(/当前没有可执行的替代方案/).waitFor()
+  assert.equal(await failureCard.getByRole('button', { name: '按建议处理', exact: true }).count(), 0)
   process.stdout.write(JSON.stringify({ output, passed: true }) + '\n')
 
 } finally {

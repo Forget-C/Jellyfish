@@ -358,6 +358,22 @@ async def set_control(body: dict = Body(...)):
     return control
 
 
+class ConfirmationFeedbackProvider:
+    async def ainvoke(self, messages):
+        submission = json.loads(messages[1].content)
+        text = submission['input']
+        if text == '为什么建议固定机位？':
+            result = {'intent': 'answer', 'reply': '固定机位保留已准备的前门角色依据。'}
+        elif text == '为什么要重做全部镜头？':
+            result = {'intent': 'answer', 'reply': '补漏对象名称超出当前草案的局部纠错能力。'}
+        elif text == '把前门和后门都改成固定机位。':
+            result = {'intent': 'expand', 'change': {'kind': 'change_shooting', 'shot_ids': ['front', 'back'],
+                                                  'direction': '两个镜头都使用固定机位'}}
+        else:
+            result = {'intent': 'revise'}
+        return AIMessage(content=json.dumps(result, ensure_ascii=False))
+
+
 class HarnessProvider(BaseChatModel):
     """Respond to the real harness at the model boundary."""
 
@@ -394,6 +410,8 @@ class HarnessProvider(BaseChatModel):
                     'args': {'issue': 0, 'approach': '将共享走位的范围限制到前门镜头'}}])
             elif any(message.type == 'tool' for message in messages):
                 message = AIMessage(content='已处理问题。')
+            elif (inputs.get('answer') or {}).get('action') == 'reject':
+                message = AIMessage(content='已保留草案。')
             elif answer := inputs.get('answer'):
                 assert answer['opinion'] == '保持原地，固定机位切近'
                 message = AIMessage(content='', tool_calls=[{'id': 'browser-repair', 'name': 'repair_storyboard_issue',
@@ -415,6 +433,8 @@ def controlled_model(**params):
 @asynccontextmanager
 async def lifespan(_app):
     worker_module.build_langchain_chat = controlled_model
+    from app.services.directing import storyboard_confirmation_feedback
+    storyboard_confirmation_feedback.build_langchain_chat = lambda **_: ConfirmationFeedbackProvider()
     original_script = worker_module.generate_script_result
 
     def controlled_script(kind, *args):

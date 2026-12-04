@@ -28,6 +28,7 @@ export function StoryboardConversation({ taskId, active, progress, applied, onEn
   const [note, setNote] = useState<string>()
   const [busy, setBusy] = useState(false)
   const submission = useRef<AbortController>()
+  const feedback = useRef<{ text: string; id: string }>()
   const heading = useRef<HTMLHeadingElement>(null)
 
   useEffect(() => {
@@ -72,6 +73,7 @@ export function StoryboardConversation({ taskId, active, progress, applied, onEn
   const question = history?.pending_question
   useEffect(() => {
     setNote(undefined)
+    feedback.current = undefined
     setAnswerError('')
     setBusy(false)
     heading.current?.focus({ preventScroll: true })
@@ -82,9 +84,16 @@ export function StoryboardConversation({ taskId, active, progress, applied, onEn
     submission.current = controller
     setBusy(true)
     setAnswerError('')
+    if (opinion && feedback.current?.text !== opinion) feedback.current = { text: opinion, id: crypto.randomUUID() }
     try {
       await observeChatRequest(session.answer({ turnId: taskId,
-        requestBody: { question_id: question.id, draft_revision: question.draft_revision, action, opinion } }), controller.signal)
+        requestBody: { question_id: question.id, draft_revision: question.draft_revision, action, opinion,
+          feedback_id: opinion ? feedback.current?.id : undefined } }), controller.signal)
+      if (opinion) {
+        feedback.current = undefined
+        setNote(undefined)
+        setBusy(false)
+      }
     } catch (cause) {
       if (!controller.signal.aborted) {
         setAnswerError(apiErrorMessage(cause))

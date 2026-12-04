@@ -25,3 +25,4 @@ class StoryboardHistory(BaseModel):
     pending_question: StoryboardQuestion | None
     messages: list[StoryboardDialogueMessage]
     tool_calls: list[ChatToolCall]
+    failed_suggestion: Literal['regenerate', 'closed'] | None = Field(default=None, exclude_if=lambda value: value is None)

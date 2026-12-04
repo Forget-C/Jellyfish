@@ -10,6 +10,8 @@ import { workbenchManagementLocation } from './chapterNavigation'
 import { apiErrorMessage } from '../../../services/apiErrorMessage'
 import { StoryboardBasisPreview } from './StoryboardBasisPreview'
 import { WorkbenchChatDecision } from '../../../components/workbench/WorkbenchChatDecision'
+import { bindChatSession } from '../../../services/chatSession'
+import { WorkbenchConfirmationActions } from '../../../components/workbench/WorkbenchConfirmationActions'
 import { StoryboardIssueSections } from './StoryboardIssueSections'
 
 type RetryIntent = { taskId: string; body: StoryboardRetry }
@@ -71,6 +73,11 @@ export function WorkbenchStoryboardRetry({ projectId, chapterId, sequenceId, can
   const [confirmedReviewBasis, setConfirmedReviewBasis] = useState(false)
   const [regenerate, setRegenerate] = useState(false)
   const [choice, setChoice] = useState<string | null>()
+  const [feedbackNote, setFeedbackNote] = useState<string>()
+  const [feedbackBusy, setFeedbackBusy] = useState(false)
+  const [failedSuggestion, setFailedSuggestion] = useState<'regenerate' | 'closed' | null>()
+  const feedbackRequest = useRef<{ text: string; id: string }>()
+  const resetFeedback = () => { feedbackRequest.current = undefined; setFeedbackNote(undefined) }
   useEffect(() => {
     if (inline) setTarget(retryable ? task?.task_id : undefined)
     setNotes(readDraftNotes(draftKey))
@@ -84,6 +91,18 @@ export function WorkbenchStoryboardRetry({ projectId, chapterId, sequenceId, can
   useEffect(() => {
     if (!target) return
     let active = true
+    if (assistantMode && task?.status === 'failed') {
+      resetFeedback()
+      setFailedSuggestion(undefined)
+      const session = bindChatSession('storyboard', target)
+      void session.snapshot().then(({ data }) => {
+        if (active && data?.kind === 'storyboard' && 'pending_question' in data.history && 'messages' in data.history) {
+          setFailedSuggestion(data.history.failed_suggestion ?? null)
+        }
+      }).catch(cause => { if (active) setError(retryError(cause)) })
+    } else {
+      setFailedSuggestion(null)
+    }
     setConfirmedReviewBasis(false); setPreview(undefined); setError(''); setUseSaved(false); setChoice(undefined); setRegenerate(false); setLoading(true)
     const request = Directing.directingStoryboardRetryBasis({ projectId, chapterId, sequenceId, taskId: target })
     void request.then(response => {
@@ -94,7 +113,7 @@ export function WorkbenchStoryboardRetry({ projectId, chapterId, sequenceId, can
       if (active) setError(retryError(cause))
     }).finally(() => { if (active) setLoading(false) })
     return () => { active = false; request.cancel() }
-  }, [projectId, chapterId, sequenceId, target, canvasId, revision])
+  }, [projectId, chapterId, sequenceId, target, canvasId, revision, assistantMode, task?.status])
 
   const submit = async (intent: RetryIntent) => {
     if (sending.current) return
@@ -138,8 +157,8 @@ export function WorkbenchStoryboardRetry({ projectId, chapterId, sequenceId, can
   }
   const refresh = () => setRevision(value => value + 1)
   const basis = preview?.basis
-  const assistantChoice = assistantMode && preview?.structure_options?.length === 1 ? preview.structure_options[0] : undefined
-  const regenerateDraft = regenerate || !!(assistantMode && preview?.structure_only && !assistantChoice)
+  const assistantChoice = assistantMode && failedSuggestion !== 'regenerate' && preview?.structure_options?.length === 1 ? preview.structure_options[0] : undefined
+  const regenerateDraft = regenerate || failedSuggestion === 'regenerate' || !!(assistantMode && preview?.structure_only && !assistantChoice)
   const ready = (!preview?.review_only || !preview?.review_basis_changed || confirmedReviewBasis) && !loading && retryable && task?.task_id === target && !!basis && !basis.preparation_stale
     && (!basis.object_task_active || basis.preparation_revision > 0 && useSaved)
     && (regenerateDraft || !!assistantChoice || !preview?.structure_options?.length || (choice === null ? !!notes.trim() : !!choice))
@@ -152,7 +171,37 @@ export function WorkbenchStoryboardRetry({ projectId, chapterId, sequenceId, can
       use_saved_objects: basis.object_task_active && useSaved,
     } })
   }
+  async function submitFeedback(action: 'opinion' | 'reject') {
+    if (!basis || !target || feedbackBusy || sending.current || !mounted.current) return
+    const opinion = action === 'opinion' ? feedbackNote?.trim() : undefined
+    const key = opinion ?? action
+    if (feedbackRequest.current?.text !== key) feedbackRequest.current = { text: key, id: crypto.randomUUID() }
+    const session = bindChatSession('storyboard', target)
+    setFeedbackBusy(true)
+    setError('')
+    try {
+      const receipt = await session.answer({ turnId: target, requestBody: {
+        question_id: failedSuggestion === 'regenerate' ? target + ':regenerate' : target,
+        draft_revision: basis.token, action, opinion, feedback_id: feedbackRequest.current.id,
+      } }, true)
+      if (!mounted.current) return
+      if (receipt.turn_id !== target) {
+        onAccepted(receipt.turn_id)
+      } else {
+        const { data } = await session.snapshot()
+        if (mounted.current && data?.kind === 'storyboard' && 'pending_question' in data.history && 'messages' in data.history) {
+          setFailedSuggestion(data.history.failed_suggestion ?? null)
+        }
+      }
+      resetFeedback()
+    } catch (cause) {
+      if (mounted.current) setError(retryError(cause))
+    } finally {
+      if (mounted.current) setFeedbackBusy(false)
+    }
+  }
   const verifyLabel = uiText("核实提交结果")
+  if (assistantMode && failedSuggestion === 'closed') return null
   if (assistantMode && (target || pending)) {
     const issues = preview?.user_issues ?? []
     const diagnostics = preview?.current_attempt?.diagnostics ?? []
@@ -166,9 +215,14 @@ export function WorkbenchStoryboardRetry({ projectId, chapterId, sequenceId, can
       : regenerateDraft ? (issues.find(issue => issue.decision.startsWith('重新生成整份分镜'))?.decision ?? uiText('重新生成整份分镜，将重做全部镜头。'))
       : assistantChoice ? assistantChoice.title : uiText('在原画布重新生成整份分镜。')
     return <WorkbenchChatDecision title={title}
-      actions={(!!preview || !!pending) && <Button type="primary" loading={submitting} disabled={!pending && !ready} onClick={confirm}>
-        {pending ? verifyLabel : uiText('按建议处理')}
-      </Button>}>
+      actions={pending ? <Button type="primary" loading={submitting} onClick={confirm}>{verifyLabel}</Button>
+        : preview && failedSuggestion !== undefined && (task?.status === 'failed'
+          ? <WorkbenchConfirmationActions approveText={uiText('按建议处理')} note={feedbackNote} busy={submitting || feedbackBusy}
+            disabled={false} approveDisabled={!ready} onNote={setFeedbackNote} onChoose={action => {
+              if (action === 'approve') confirm()
+              else void submitFeedback('reject')
+            }} onFeedback={() => void submitFeedback('opinion')} />
+          : <Button type="primary" loading={submitting} disabled={!ready} onClick={confirm}>{uiText('按建议处理')}</Button>)}>
       <StoryboardIssueSections failed
         reason={issues.length ? <>
           <p>{uiText('分镜草案未通过结构校验。')}</p>

@@ -192,8 +192,11 @@ class SceneStoryboardService(SceneObjectService):
     async def retry_storyboard(self, chapter_id: str, sequence_id: str, task_id: str,
                                body: StoryboardRetry) -> StoryboardTaskRead:
         """保留原配置与画布身份，仍按当前画布基线组织差异。"""
-        await self._scene(chapter_id, sequence_id)
+        await self._scene(chapter_id, sequence_id, lock=True)
         failed = await self._get_storyboard(chapter_id, sequence_id, task_id)
+        suggestion = (failed.storyboard_interaction or {}).get('failed_suggestion')
+        if suggestion == 'closed' or suggestion == 'regenerate' and not body.regenerate:
+            raise RevisionConflict('处理建议已变化，请重新核对')
         other_intent = body.regenerate or body.targeted_repair or body.review_plan
         review_only = self._review_source(failed) or failed.kind == STORYBOARD_CHECK_KIND
         if body.correction_notes.strip() and (other_intent or review_only):
@@ -711,6 +714,8 @@ class SceneStoryboardService(SceneObjectService):
         if failed and body.interactive:
             text = ('同意建议，在原画布继续处理分镜。' if 'structure_resume' in args
                     else '同意建议，重新生成整份分镜。')
+            if correction_notes:
+                text = '其他意见。 ' + correction_notes
             await service.record_storyboard_retry(task, text)
         return await self._storyboard_read(task)
 

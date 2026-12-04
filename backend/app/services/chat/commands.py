@@ -74,7 +74,7 @@ async def answer(db, session_id, turn_id, owner, command, conversation_generatio
     """Resume a paused turn, admit an authorized successor, or replay the answer receipt."""
     kind, project = owner
     if kind == 'storyboard':
-        cursor = await answer_storyboard(db, session_id, turn_id, command)
+        turn_id, cursor = await answer_storyboard(db, session_id, turn_id, command)
         return ChatTurnReceipt(session_id=session_id, turn_id=turn_id, cursor=cursor)
     await db.rollback()
     if kind == 'canvas':
