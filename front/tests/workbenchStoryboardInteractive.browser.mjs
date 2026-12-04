@@ -654,6 +654,11 @@ try {
   await question.getByText(/化作千只分身围攻/).first().waitFor()
   await question.getByRole('button', { name: '同意', exact: true }).click()
   await verifyIdentityCanvas(namedIdentity, false)
+  await control({ storyboard_identity_only: 'source-name-with-light' })
+  const repairedIdentity = await launchAdditionalStoryboard('修正灯光后仍需身份取舍')
+  await question.getByText(/化作千只分身围攻/).first().waitFor()
+  await question.getByRole('button', { name: '同意', exact: true }).click()
+  await verifyIdentityCanvas(repairedIdentity, false)
   await control({ storyboard_identity_only: true })
   const basisVersion = (await data(battleApi)).source_version
   for (const [choice, note] of [[false, '将分身作为孙悟空的动作效果'], [true, '将分身作为独立角色管理']]) {

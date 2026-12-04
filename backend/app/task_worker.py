@@ -828,7 +828,7 @@ class TaskWorker:
             else:
                 return await self._check_source_named_identity(task, harness, stopped, generated)
         if saved.get('source_named_identity'):
-            return await self._check_source_named_identity(task, harness, stopped, SceneStoryboard.model_validate(saved['draft']))
+            return await self._check_source_named_identity(task, harness, stopped, SceneStoryboard.model_validate(saved['draft']), saved)
         return await self._process_retained_draft(task, harness, stopped, args, saved)
 
     async def _process_retained_draft(self, task, harness, stopped, args, saved):
@@ -855,7 +855,7 @@ class TaskWorker:
                     return None
         history = saved
         if not retained['issues']:
-            repair, pending, reason = SceneStoryboard.model_validate(saved['draft']), None, None
+            return await self._check_source_named_identity(task, harness, stopped, SceneStoryboard.model_validate(saved['draft']), saved)
         elif narrative_card:
             repair, pending, reason = None, narrative_card, None
         elif subjects.choice:
@@ -865,10 +865,13 @@ class TaskWorker:
             repair, pending, reason = None, {'question': question.model_dump(mode='json'), 'scope': choice['scope']}, None
         elif subjects.blocker:
             repair, pending, reason = None, None, subjects.blocker
+        elif resolution := await self._identity_resolution(task, harness, stopped, retained['draft'], args):
+            repair, pending, reason = resolution
+            if repair:
+                history = identity_history(saved, args, repair)
         else:
             repair, pending, reason = await self._decide_storyboard_structure(task, harness, stopped, retained, args)
         if repair:
-            history = identity_history(history, args, repair)
             return await self._save_repaired_draft(task, history, repair)
         if pending:
             await self._pause_storyboard_decision(task, harness, {'storyboard_structure': saved}, pending, phase='structure')
@@ -887,14 +890,14 @@ class TaskWorker:
                 return None, None, str(error)
         return None
 
-    async def _check_source_named_identity(self, task, harness, stopped, generated):
+    async def _check_source_named_identity(self, task, harness, stopped, generated, history=None):
         """Literal names still need a decision when one action can represent two character identities."""
         draft = generated.model_dump(mode='json')
         resolution = await self._identity_resolution(task, harness, stopped, draft, task.input_snapshot['run_args'])
         if not resolution:
-            return generated
+            return await self._save_repaired_draft(task, history, generated) if history else generated
         candidate, pending, reason = resolution
-        saved = {'source_named_identity': True, 'draft': draft, 'output': generated.model_dump_json(),
+        saved = {**(history or {}), 'source_named_identity': True, 'draft': draft, 'output': generated.model_dump_json(),
                  'issues': [], 'draft_issues': [], 'attempt_issues': []}
         if candidate:
             history = identity_history(saved, task.input_snapshot['run_args'], candidate)
@@ -930,8 +933,6 @@ class TaskWorker:
 
     async def _decide_storyboard_structure(self, task, harness, stopped, retained, args):
         """Process remaining structural choices through the shared decision loop."""
-        if resolution := await self._identity_resolution(task, harness, stopped, retained['draft'], args):
-            return resolution
         if resolution := self._resolve_shared_subject_scope(task, retained, args):
             return resolution
         repair = None

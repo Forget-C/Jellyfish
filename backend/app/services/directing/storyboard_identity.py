@@ -65,10 +65,12 @@ def _confirmed_texts(args, affected):
 
 def identity_basis(draft, args):
     """Identify a prepared owner and a source name shared by the related shots."""
-    characters = [item for item in draft['missed_objects'] if item['kind'] == 'character']
-    if len(characters) != 1:
-        return None
-    item = characters[0]
+    matches = [basis for item in draft['missed_objects'] if item['kind'] == 'character'
+               and (basis := _character_basis(draft, args, item))]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _character_basis(draft, args, item):
     prefix, separator, name = item['name'].partition('的')
     if not separator:
         name = item['name']
@@ -122,8 +124,9 @@ def _identity_card(draft, basis, candidate):
     numbers = '、'.join(f'{i:02d}' for i, shot in enumerate(draft['shots'], 1) if shot['id'] in shot_ids)
     reference = ('可沿用已核实的角色参考图。' if owner.get('image_file_id') and not owner.get('reference_unavailable')
                  else '当前没有可核实的角色参考图。')
+    name_issue = f"草案登记的“{item['name']}”未逐字出现在这段原文中。" if item['name'] != name else ''
     return StoryboardStructureChoice(candidate=candidate, shot_ids=shot_ids,
-        reason=f"原文“{item['excerpt']}”写出了动作。要把“{name}”作为{owner['name']}的动作效果，还是作为独立角色管理？",
+        reason=f"原文“{item['excerpt']}”写出了动作。{name_issue}要把“{name}”作为{owner['name']}的动作效果，还是作为独立角色管理？",
         impact=f'镜头 {numbers} 的角色清单、设计与角色参考关联会随选择调整。原有镜头动作保留。{reference}',
         suggestion=f"建议将“{name}”作为{owner['name']}的动作效果。若需单独管理造型，可在卡内填写“将{name}作为独立角色管理”。")
 

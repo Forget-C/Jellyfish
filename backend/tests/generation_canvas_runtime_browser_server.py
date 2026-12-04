@@ -195,11 +195,13 @@ class ControlledModel:
                     'fields': {'light_direction': {'state': 'proposal', 'text': '金光照亮孙悟空的脸'}}}]
                 shots[8]['visible_result'] = {'state': 'undecided', 'text': '白芒之后谁胜谁负？'}
                 if control.get('storyboard_identity_only'):
-                    del shots[0]['designs'], shots[8]['visible_result']
+                    del shots[8]['visible_result']
+                    if control['storyboard_identity_only'] != 'source-name-with-light':
+                        del shots[0]['designs']
                     shots[5]['object_ids'].remove(hero)
                     shots[4]['designs'] = [{'id': 'encircle', 'card_type': 'direction.performance', 'object_id': 'clones',
                         'fields': {'physical_action': {'state': 'proposal', 'text': '分身从四面围攻'}}}]
-                clone_name = '分身' if control.get('storyboard_identity_only') == 'source-name' else '孙悟空的分身'
+                clone_name = '分身' if control.get('storyboard_identity_only') in ('source-name', 'source-name-with-light') else '孙悟空的分身'
                 result = {'shots': shots, 'missed_objects': [{'id': 'clones', 'name': clone_name,
                     'kind': 'character', 'excerpt': shots[4]['excerpt']}]}
                 if control.get('storyboard_ending'):
