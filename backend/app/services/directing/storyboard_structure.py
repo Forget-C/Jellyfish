@@ -226,7 +226,9 @@ def user_structure_issues(saved: dict, objects: list[dict], *, source_text: str 
     names = {item['id']: item['name'] for item in objects + draft.get('missed_objects', [])}
     located = draft_findings(draft, objects, source_text)
     result = [finding.issue for finding in located]
-    kinds = {finding.kind for finding in located}
+    messages = {'object_name': '补漏对象名称必须来自原文', 'pending_text': '待确定或不适用字段不得带推断内容',
+                'unsupported_subject': '不接受设计主体'}
+    located_messages = {messages[finding.kind] for finding in located}
     seen = set()
     for issue in saved.get('issues', []):
         if issue in seen or issue == saved.get('decision_reason'):
@@ -234,9 +236,7 @@ def user_structure_issues(saved: dict, objects: list[dict], *, source_text: str 
         seen.add(issue)
         row = {'title': '待定位的问题', 'explanation': '暂时无法定位具体内容，请展开技术诊断查看原始记录。',
                'decision': '请核对原文与草案，说明处理方式；依据不足时保留问题。', 'context': ''}
-        if (('object_name' in kinds and '补漏对象名称必须来自原文' in issue)
-                or ('pending_text' in kinds and '待确定或不适用字段不得带推断内容' in issue)
-                or ('unsupported_subject' in kinds and '不接受设计主体' in issue)):
+        if any(message in issue for message in located_messages):
             continue
         rejection_reasons = {
             '结构纠错修改了未涉及错误的关联': '纠错修改了本次问题范围之外的关联，整批修改未采用，原草案保持不变。',
