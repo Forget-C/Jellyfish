@@ -93,7 +93,8 @@ export function useGenerationCanvasRuntime(projectId: string, canvasId: string |
             if (index < 0) { index = runs.length; runs.push({ id: node.run_id, canvas_id: canvasId, lifecycle: 'active', nodes: [] }) }
             const nodes = [...runs[index].nodes], position = nodes.findIndex(item => item.id === node.id)
             if (position < 0) nodes.push(node); else nodes[position] = node
-            runs[index] = { ...runs[index], nodes }
+            const acceptedAt = event.payload.accepted_at
+            runs[index] = { ...runs[index], nodes, accepted_at: runs[index].accepted_at ?? (typeof acceptedAt === 'string' ? acceptedAt : undefined) }
             if (node.current_output_updated && !event.payload.current_outputs) outputs[node.card_id] = node.outputs
           }
           return { cursor: event.cursor, runs, current_outputs: outputs, outputScope: event.payload.current_outputs ? scope : previous.outputScope }

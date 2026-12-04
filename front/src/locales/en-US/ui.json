@@ -6,7 +6,7 @@
   "源卡已删除": "Source card deleted",
   "筛选运行": "Filter runs",
   "进行中": "In progress",
-  "有异常": "Failed or blocked",
+  "最近 {{time}}": "Last run {{time}}",
   "没有符合筛选的运行记录": "No runs match this filter",
   "第 {{value1}} 次运行": "Run {{value1}}",
   "目标节点不可用，已打开运行记录": "The requested node is unavailable. Showing the run record.",

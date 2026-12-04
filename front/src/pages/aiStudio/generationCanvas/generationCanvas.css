@@ -50,13 +50,13 @@
 }
 .generation-card [aria-label="本次运行"] { margin-top: 12px; }
 .generation-run-history, .generation-history-list, .generation-history-node, .generation-history-input { display: grid; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
-.generation-run-history h3, .generation-run-history p { margin: 0; }
-.generation-run-history h3 { font-size: 14px; font-weight: 600; }
+.generation-run-history p { margin: 0; }
 .generation-run-history small { color: var(--wb-muted); }
-.generation-run-history > .wb-action { justify-self: start; }
 .generation-run-history .generation-history-row.ant-btn { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; height: auto; min-height: 50px; text-align: start; padding: 8px; border-bottom: 1px solid var(--wb-border); }
 .generation-history-row > :is(strong, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .generation-history-row > small { grid-column: 1 / -1; }
+.generation-history-card-row > small { display: flex; gap: 0 4px; flex-wrap: wrap; white-space: normal; }
+.generation-history-card-row time { white-space: nowrap; }
 .generation-history-row :is(span, small) { font-size: 12px; }
 .generation-history-line, .generation-history-actions, .generation-history-outputs { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .generation-history-line { justify-content: space-between; }
@@ -71,7 +71,7 @@
   .generation-run-history .wb-action { min-height: 36px; }
 }
 .generation-run-history pre { white-space: pre-wrap; overflow-wrap: anywhere; }
-.generation-run-history :is([data-history-node], [data-history-heading]):focus-visible { outline: 1px solid var(--wb-focus); outline-offset: 2px; }
+.generation-run-history [data-history-node]:focus-visible { outline: 1px solid var(--wb-focus); outline-offset: 2px; }
 
 .generation-selection-box { position: absolute; border: 1px solid var(--ant-color-primary, #1677ff); background: rgb(22 119 255 / 10%); pointer-events: none; z-index: 20; }
 

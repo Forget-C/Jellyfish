@@ -4,7 +4,7 @@
 文档命令先锁 canvas，不能在 head 锁内等待 canvas 行锁。网络 I/O 不在此模块执行。
 """
 from collections.abc import Sequence
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 from fastapi import HTTPException
 from sqlalchemy import delete, select
@@ -25,6 +25,17 @@ from app.services.generation_canvas.current_state import CanvasCurrentState
 from app.services.task_service import TaskService, utcnow
 from app.services.generation_canvas.events import event_head, append_event
 
+
+
+def _accepted_at(run: CanvasRun) -> datetime:
+    created_at = run.created_at
+    return created_at.replace(tzinfo=UTC) if created_at.tzinfo is None else created_at.astimezone(UTC)
+
+
+def _run_read(run: CanvasRun, nodes: Sequence[CanvasRunNode]) -> CanvasRunRead:
+    return CanvasRunRead(id=run.id, canvas_id=run.canvas_id, lifecycle=run.lifecycle,
+                         accepted_at=_accepted_at(run),
+                         nodes=[CanvasNodeRead.model_validate(node) for node in nodes])
 
 
 def _admission_hash(generation_hash: str, checks: dict) -> str:
@@ -123,6 +134,7 @@ class CanvasRuntime:
         run = CanvasRun(id=uuid4().hex, canvas_id=canvas_id, revision=canvas.revision)
         self.db.add(run)
         await self.db.flush()
+        await self.db.refresh(run, ['created_at'])
         # 创建新 Task，不取得既有 Task 锁；事件头先于文件锁。
         head = await event_head(self.db, canvas_id)
         from app.services.studio.file_usages import upsert_file_usage
@@ -145,7 +157,10 @@ class CanvasRuntime:
             await upsert_file_usage(self.db, file_id=file_id, project_id=self.project_id,
                 chapter_id=None, usage_kind='canvas_run', source_ref=f'{canvas_id}:{node.id}')
         await start_node(self.db, node, basis)
-        await append_event(self.db, head, 'node.updated', node=node, payload={'node': CanvasNodeRead.model_validate(node).model_dump()})
+        await append_event(self.db, head, 'node.updated', node=node, payload={
+            'node': CanvasNodeRead.model_validate(node).model_dump(),
+            'accepted_at': _accepted_at(run).isoformat().replace('+00:00', 'Z'),
+        })
         response = {'request_id': command.request_id, 'canvas_id': canvas_id, 'run_id': run.id,
                     'task_ids': [node.task_id]}
         self.db.add(CanvasRunReceipt(canvas_id=canvas_id, request_id=command.request_id, request_hash=request_hash, response=response))
@@ -168,8 +183,7 @@ class CanvasRuntime:
         if row is None:
             return None
         run, node = row
-        return CanvasRunRead(id=run.id, canvas_id=canvas_id, lifecycle=run.lifecycle,
-                             nodes=[CanvasNodeRead.model_validate(node)])
+        return _run_read(run, [node])
 
     async def read_events(self, canvas_id: str, cursor: int | None = None) -> list[CanvasRuntimeEvent]:
         """读取一批已提交事件。无法续接时返回一致快照作为新起点。"""
@@ -205,8 +219,7 @@ class CanvasRuntime:
         await self.db.refresh(run)
         for node in nodes:
             await self.db.refresh(node)
-        return CanvasRunRead(id=run.id, canvas_id=canvas_id, lifecycle=run.lifecycle,
-                             nodes=[CanvasNodeRead.model_validate(node) for node in nodes])
+        return _run_read(run, nodes)
 
     async def snapshot(self, canvas_id: str) -> CanvasSnapshot:
         """先锁事件头再读事实，调用方必须立即提交，不把事务留给 SSE 生命周期。"""
@@ -217,8 +230,7 @@ class CanvasRuntime:
         nodes = list(await self.db.scalars(select(CanvasRunNode).where(CanvasRunNode.canvas_id == canvas_id).execution_options(populate_existing=True)))
         by_run = {node.run_id: node for node in nodes}
         runs.sort(key=lambda run: by_run[run.id].execution_snapshot['admitted_cursor'])
-        return CanvasSnapshot(cursor=head.cursor, runs=[CanvasRunRead(id=run.id, canvas_id=canvas_id, lifecycle=run.lifecycle,
-            nodes=[CanvasNodeRead.model_validate(by_run[run.id])]) for run in runs],
+        return CanvasSnapshot(cursor=head.cursor, runs=[_run_read(run, [by_run[run.id]]) for run in runs],
             current_outputs=await CanvasCurrentState(self.db, self.project_id).current_outputs(canvas))
 
 

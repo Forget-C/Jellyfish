@@ -1,8 +1,8 @@
-.generation-stage { --canvas-assistant-width: clamp(420px, 38vw, 560px); }
+.generation-stage, .wb-details[data-drawer] { --canvas-drawer-width: clamp(420px, 38vw, 560px); }
 
 @media (min-width: 801px) {
   .generation-stage:has(> .canvas-assistant-dock[data-open="true"]) > .generation-graph {
-    width: calc(100% - var(--canvas-assistant-width) - 16px);
+    width: calc(100% - var(--canvas-drawer-width) - 16px);
   }
 }
 
@@ -25,19 +25,51 @@
   position: absolute;
   inset-block: calc(var(--workbench-toolbar-bottom, 64px) + 8px) 8px;
   inset-inline-end: 8px;
-  inline-size: min(calc(100% - 16px), var(--canvas-assistant-width));
+  inline-size: min(calc(100% - 16px), var(--canvas-drawer-width));
   box-sizing: border-box;
   min-inline-size: 0;
   overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   pointer-events: auto;
+}
+
+.canvas-assistant-panel, .wb-details[data-drawer] {
   color: var(--wb-text);
   background: var(--wb-surface);
   border: 1px solid var(--wb-border);
   border-radius: 12px;
   box-shadow: 0 3px 12px var(--wb-light-shadow, #0004);
   animation: canvas-assistant-enter 180ms ease-out;
+}
+
+.wb-details[data-drawer] {
+  inset: 72px 8px 8px auto;
+  width: min(calc(100% - 16px), var(--canvas-drawer-width));
+}
+.wb-details[data-drawer] .wb-details-header {
+  min-block-size: 40px;
+  padding: 0 6px 0 14px;
+  border-bottom: 0;
+}
+.wb-details[data-drawer] .wb-details-header:has(> .wb-icon-trigger:first-child) { padding-inline-start: 6px; }
+.wb-details[data-drawer] .wb-details-header h2 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 600;
+}
+.wb-details[data-drawer] .wb-details-body {
+  overscroll-behavior: contain;
+  padding: 12px clamp(12px, 1.2vw, 20px);
+}
+@media (max-width: 600px) {
+  .wb-details[data-drawer] { inset: 68px 4px 4px; width: auto; }
+  .wb-details[data-drawer] .wb-details-header { min-block-size: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wb-details[data-drawer] { animation: none; }
 }
 
 @keyframes canvas-assistant-enter {

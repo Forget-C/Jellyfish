@@ -10,5 +10,6 @@ export type CanvasRunRead = {
     id: string;
     canvas_id: string;
     lifecycle: 'active' | 'finished';
+    accepted_at?: (string | null);
     nodes: Array<CanvasNodeRead>;
 };
