@@ -538,8 +538,14 @@ if __name__ == '__main__':
         async def download_file(*, key):
             return readable_path(key, 'GetObject').read_bytes()
 
+        async def copy_file_to(*, key, target):
+            from shutil import copyfileobj
+            with readable_path(key, 'GetObject').open('rb') as source:
+                copyfileobj(source, target, length=1024 * 1024)
+
         storage.upload_file = upload_file
         storage.download_file = download_file
+        storage.copy_file_to = copy_file_to
         from botocore.exceptions import ClientError
 
         async def get_file_info(*, key):

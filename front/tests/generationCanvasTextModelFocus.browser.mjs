@@ -1,4 +1,4 @@
-import { closeCanvasDetails, openModelInspection } from './generationCanvasWorkbench.browser-helpers.mjs'
+import { toggleRunHistory, closeCanvasDetails, openModelInspection } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { browserOutput, browserCleanup, captureBackend } from './browser-runtime.mjs'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -143,7 +143,7 @@ try {
   await candidate.getByRole('button', { name: '采用为输入', exact: true }).waitFor()
   await page.keyboard.press('Escape')
   await candidate.waitFor({ state: 'hidden' })
-  await close();await page.getByRole('button',{name:'运行历史',exact:true}).click();await page.getByRole('region',{name:'画布运行历史',exact:true}).waitFor()
+  await close();await toggleRunHistory(page);await page.getByRole('region',{name:'画布运行历史',exact:true}).waitFor()
   assert.equal((await request(`${api}/test/runtime-controls`)).calls.length,1,'viewing and editing never auto-runs')
   writeFileSync(join(output,'manifest.json'),JSON.stringify(manifest,null,2));console.log('PASS C58 public page+HTTP, actual text Worker and F07–F09 threeviewports',output)
 } catch(error){if(page)await page.screenshot({path:join(output,'failure.png'),fullPage:true});throw error} finally {await cleanup()}

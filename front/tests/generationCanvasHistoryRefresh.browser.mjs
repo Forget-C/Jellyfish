@@ -1,3 +1,4 @@
+import { toggleRunHistory } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { browserOutput, browserCleanup, captureBackend } from './browser-runtime.mjs'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -44,7 +45,7 @@ try {
   for(let i=0;i<80;i++){node=(await request('/runtime')).runs.find(run=>run.id===accepted.run_id)?.nodes[0];if(node)break;await delay(50)}
   assert.ok(node,'real task has a historical node to locate')
   const target=clean+`&run=${accepted.run_id}&node=${node.id}`
-  const history=page.getByRole('region',{name:'画布运行历史',exact:true}),toggle=page.getByRole('button',{name:'运行历史',exact:true})
+  const history=page.getByRole('region',{name:'画布运行历史',exact:true})
   await page.goto(clean);await waitForCanvas();assert.equal(await history.isVisible(),false,'runtime snapshots alone do not open history')
   for(const close of ['details','toggle','escape','narrow']){
     await page.setViewportSize({width:close==='narrow'?390:1440,height:1000})
@@ -52,7 +53,7 @@ try {
     await page.waitForFunction(id=>document.activeElement?.getAttribute('data-history-node')===id,node.id)
     if(close==='details'||close==='narrow')await page.getByRole(close==='narrow'?'dialog':'complementary',{name:'运行历史',exact:true}).getByRole('button',{name:'关闭详情',exact:true}).click()
     else if(close==='escape')await page.keyboard.press('Escape')
-    else await toggle.click()
+    else await toggleRunHistory(page)
     await history.waitFor({state:'hidden'})
     await page.reload();await waitForCanvas()
     assert.equal(await history.isVisible(),false,`history dismissed by ${close} must stay closed after refresh`)
@@ -60,9 +61,9 @@ try {
     assert.equal(url.pathname,`/canvases/${canvas.id}`)
     assert.equal(url.searchParams.get('context'), 'kept')
     const dismissedUrl=page.url()
-    await toggle.click();await history.waitFor()
+    await toggleRunHistory(page);await history.waitFor()
     if(close==='narrow')await page.getByRole('dialog',{name:'运行历史',exact:true}).getByRole('button',{name:'关闭详情',exact:true}).click()
-    else await toggle.click()
+    else await toggleRunHistory(page)
     await history.waitFor({state:'hidden'});assert.equal(page.url(),dismissedUrl,'manual history browsing does not change the address')
   }
   await page.setViewportSize({width:1440,height:1000});await page.goto(target)

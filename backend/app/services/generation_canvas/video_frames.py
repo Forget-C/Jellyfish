@@ -70,7 +70,8 @@ class CanvasVideoFrames:
         canvas = await store.get(canvas_id)
         result_set_id = await self._source(canvas, body)
         target = {'card_id': body.source_card_id}
-        card = _frame_card(canvas_id, body, result_set_id, body.at_ms) if body.at_ms is not None else None
+        at_ms = body.at_ms
+        card = _frame_card(canvas_id, body, result_set_id, at_ms) if at_ms is not None else None
         if card and await self.db.get(FileItem, card.file_id) is not None:
             await require_available_file(self.db, file_id=card.file_id, lock=False, expected_type='image')
             return card
@@ -104,10 +105,10 @@ class CanvasVideoFrames:
         video = await require_available_file(self.db, file_id=body.source_file_id, expected_type='video')
         if video.storage_key != source_key:
             raise diagnostic('INVALID_FRAME_SOURCE', '视频来源已变化，请重新选择', target)
-        await create_and_refresh(self.db, FileItem(id=file_id, type=FileType.image, name=f'frame-{card.frame_origin.at_ms}',
+        await create_and_refresh(self.db, FileItem(id=file_id, type=FileType.image, name=f'frame-{at_ms}',
             content_type='image/png', size_bytes=len(frame), tags=[], storage_key=frame_key))
         await upsert_file_usage(self.db, file_id=file_id, project_id=self.project_id, chapter_id=None,
-                               usage_kind='generation_upload', source_ref=f'{canvas_id}:frame:{file_id}')
+                               usage_kind='generation_upload', source_ref=f'{canvas_id}:media:{body.source_card_id}')
         return card
 
     async def _source(self, canvas, body: CanvasVideoFrameRequest) -> str | None:

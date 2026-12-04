@@ -1,4 +1,4 @@
-import { openRunHistoryRecord } from './generationCanvasWorkbench.browser-helpers.mjs'
+import { toggleRunHistory, openRunHistoryRecord } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { createStoryboardCanvas, storyboardCanvasPath } from './storyboard-canvas-fixture.mjs'
 import { openCardList, openSummaryMenu } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { openCanvasCard, closeCanvasDetails } from './generationCanvasWorkbench.browser-helpers.mjs'
@@ -82,7 +82,7 @@ try {
   assert.deepEqual(saved.document.cards.map(card => card.id), ['consumer'])
   assert.deepEqual(saved.document.edges, [])
   await closeCanvasDetails(page)
-  await page.getByRole('button', { name: '运行历史', exact: true }).click()
+  await toggleRunHistory(page)
   const history = page.getByRole('region', { name: '画布运行历史', exact: true })
   await openRunHistoryRecord(history)
   await history.getByRole('img', { name: '图片预览', exact: true }).first().waitFor()

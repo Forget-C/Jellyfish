@@ -1,6 +1,6 @@
 import { createStoryboardCanvas, storyboardCanvasApi, storyboardCanvasPath } from './storyboard-canvas-fixture.mjs'
 import { browserOutput, browserCleanup, captureBackend } from './browser-runtime.mjs'
-import { closeCanvasDetails, openCanvasCard, openCardList } from './generationCanvasWorkbench.browser-helpers.mjs'
+import { toggleRunHistory, closeCanvasDetails, openCanvasCard, openCardList } from './generationCanvasWorkbench.browser-helpers.mjs'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createRequire } from 'node:module'
@@ -285,7 +285,7 @@ try {
   assert.equal(await page.evaluate(()=>!!document.activeElement?.closest('.generation-context-popup')),true,'keyboard reaches the third-level nodes')
   await page.keyboard.press('Tab');await menu.waitFor({state:'hidden'});assert.equal(await menu.count(),0,'Tab closes the whole menu group')
   await page.mouse.click(1300,900,{button:'right'});await menu.waitFor()
-  await page.getByRole('button',{name:'运行历史',exact:true}).click()
+  await toggleRunHistory(page)
   assert.equal(await page.getByRole('region',{name:'画布运行历史',exact:true}).isVisible(),false,'outside click is consumed without opening history')
   await page.mouse.click(1300,900,{button:'right'})
   await menu.waitFor();const scaleBefore=await text.boundingBox()

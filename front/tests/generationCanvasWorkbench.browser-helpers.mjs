@@ -430,3 +430,9 @@ export async function openRunHistoryRecord(history, { cardId, runId } = {}) {
   await detail.waitFor()
   return detail
 }
+
+export async function toggleRunHistory(page) {
+  const more = page.getByRole('button', { name: '更多操作', exact: true })
+  if (await more.getAttribute('aria-expanded') !== 'true') await more.click()
+  await page.getByRole('group', { name: '更多操作选项', exact: true }).getByRole('button', { name: '运行历史', exact: true }).click()
+}

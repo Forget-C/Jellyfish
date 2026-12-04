@@ -6,7 +6,7 @@ import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
 /** 工具菜单只改变可见性，子组件持续挂载，避免收起菜单中断任务或丢失输入。 */
 export function CanvasToolbarMenu({ label, children, icon, caption, compact = false }: {
   label: string
-  children: ReactNode | ((focusTrigger: () => void) => ReactNode)
+  children: ReactNode | ((focusTrigger: () => void, trigger: HTMLButtonElement | null) => ReactNode)
   icon?: ReactNode
   caption?: ReactNode
   compact?: boolean
@@ -41,7 +41,7 @@ export function CanvasToolbarMenu({ label, children, icon, caption, compact = fa
           setOpen(false); trigger.current?.focus({ preventScroll: true })
         }
       }}>
-      {typeof children === 'function' ? children(() => trigger.current?.focus({ preventScroll: true })) : children}
+      {typeof children === 'function' ? children(() => trigger.current?.focus({ preventScroll: true }), trigger.current) : children}
     </div>
   </div>
 }

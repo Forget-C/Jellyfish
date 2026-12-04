@@ -1,4 +1,4 @@
-import { openRunHistoryRecord, runHistoryPanel } from './generationCanvasWorkbench.browser-helpers.mjs'
+import { toggleRunHistory, openRunHistoryRecord, runHistoryPanel } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { openSummaryMenu } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { openCanvasCard, openModelInspection, closeCanvasDetails, closePrecheck } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { browserOutput, browserCleanup, captureBackend } from './browser-runtime.mjs'
@@ -41,10 +41,9 @@ try {
   await page.goto(`http://127.0.0.1:4277/canvases/${canvas.id}`)
   const sourceSummary = page.locator('[data-card-id="m"]')
   const card = await openCanvasCard(page, 'm')
-  const historyToggle = page.getByRole('button', { name: '运行历史', exact: true })
   const history = page.getByRole('region', { name: '画布运行历史', exact: true })
   const header = runHistoryPanel(page).locator('header').first()
-  const toggleHistory = async () => { await historyToggle.click() }
+  const toggleHistory = () => toggleRunHistory(page)
   const control = async body => (await fetch(`${api}/test/runtime-controls`, body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json()
   const runtime = async () => (await (await fetch(`${base}/${canvas.id}/runtime`)).json()).data
   const waitText = async (locator, text) => { await locator.filter({ hasText: new RegExp(`^${text}$`) }).waitFor(); assert.equal(await locator.textContent(), text) }

@@ -191,7 +191,7 @@ async def execute_processing(sessions, task):
                         size_bytes=len(content), tags=[], storage_key=storage_key))
         await db.flush()
         await upsert_file_usage(db, file_id=file_id, project_id=task.project_id, chapter_id=None,
-                                usage_kind='generation_upload', source_ref=f"{snapshot['canvas_id']}:processor:{file_id}")
+                                usage_kind='generation_upload', source_ref=f"{snapshot['canvas_id']}:media:{snapshot['card_id']}")
 
     async with sessions.begin() as db:
         await TaskService(db).finish(task.id, result=result, deliver=publish)

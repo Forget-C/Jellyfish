@@ -39,6 +39,9 @@ class StorageBackend(Protocol):
     async def download_file(self, *, key: str, max_bytes: int | None = None) -> bytes:
         """读取文件或其前 max_bytes 字节。"""
 
+    async def copy_file_to(self, *, key: str, target: BinaryIO) -> None:
+        """Copy original bytes to a caller-owned binary stream with bounded reads."""
+
     async def get_file_info(self, *, key: str) -> StorageFileInfo:
         """查询文件元数据，无需加载字节。"""
 

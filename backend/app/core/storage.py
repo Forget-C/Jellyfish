@@ -8,8 +8,9 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
+from shutil import copyfileobj
 from typing import Any, BinaryIO
 from urllib.parse import urlparse
 
@@ -190,6 +191,22 @@ async def download_file(*, key: str, max_bytes: int | None = None) -> bytes:
     return await to_thread.run_sync(_download)
 
 
+async def copy_file_to(*, key: str, target: BinaryIO) -> None:
+    """Copy an S3 object without holding its full content in memory."""
+    client = _build_s3_client()
+    bucket = settings.s3_bucket_name
+    if bucket is None:
+        raise RuntimeError("S3 未配置：缺少 s3_bucket_name")
+    s3_key = _normalize_key(key)
+
+    def _copy() -> None:
+        response = client.get_object(Bucket=bucket, Key=s3_key)
+        with closing(response["Body"]) as body:
+            copyfileobj(body, target, length=1024 * 1024)
+
+    await to_thread.run_sync(_copy)
+
+
 async def get_file_info(*, key: str) -> StoredFileInfo:
     """获取文件元信息（不下载内容）。"""
     client = _build_s3_client()
@@ -306,6 +323,10 @@ class S3StorageBackend:
             if max_bytes is None:
                 return await download_file(key=key)
             return await download_file(key=key, max_bytes=max_bytes)
+
+    async def copy_file_to(self, *, key: str, target: BinaryIO) -> None:
+        with _storage_errors(missing_file=key):
+            await copy_file_to(key=key, target=target)
 
     async def get_file_info(self, *, key: str) -> StorageFileInfo:
         """将 S3 物理 key 保留为存储诊断值。"""

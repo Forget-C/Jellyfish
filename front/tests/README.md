@@ -205,7 +205,7 @@ UX 回归另覆盖画布局部键盘焦点提示与方向键平移、输入后�
 
 ### 运行历史刷新
 
-`generation-canvas-history-refresh` 使用一个真实运行验证任务深链接首次定位；关闭按钮、顶部开关、Escape、窄屏关闭或切换到卡片详情后刷新均保持关闭，只清理 `run/node` 并保留其他地址参数。另验证手动重新打开、后退不回到已关闭的定位地址，以及刷新不重新生成。纳入 `generation` 和 `canvas-layout`。
+`generation-canvas-history-refresh` 使用一个真实运行验证任务深链接首次定位；关闭按钮、「更多操作」中的历史开关、Escape、窄屏关闭或切换到卡片详情后刷新均保持关闭，只清理 `run/node` 并保留其他地址参数。另验证手动重新打开、后退不回到已关闭的定位地址，以及刷新不重新生成。纳入 `generation` 和 `canvas-layout`。
 
 
 ### 生成画布右键菜单

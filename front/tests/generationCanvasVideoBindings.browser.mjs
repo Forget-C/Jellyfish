@@ -1,4 +1,4 @@
-import { openRunHistoryRecord } from './generationCanvasWorkbench.browser-helpers.mjs'
+import { toggleRunHistory, openRunHistoryRecord } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { createStoryboardCanvas, storyboardCanvasApi, storyboardCanvasPath, withFixedSource } from './storyboard-canvas-fixture.mjs'
 import { closeCanvasDetails, openModelInspection } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { browserOutput, browserCleanup, captureBackend } from './browser-runtime.mjs'
@@ -712,7 +712,7 @@ try {
   await video.evaluate(async element => { element.muted = true; await element.play() })
   assert.equal(await video.evaluate(element => element.captureStream().getAudioTracks().length), 1, 'complete output retains original audio')
   await closeCanvasDetails(page)
-  await page.getByRole('button', { name: '运行历史', exact: true }).click()
+  await toggleRunHistory(page)
   const history = page.getByRole('region', { name: '画布运行历史', exact: true })
   await openRunHistoryRecord(history, { cardId: 'm', runId: run.run_id })
   await history.locator('summary').filter({ hasText: '本次输入' }).click()

@@ -1,4 +1,4 @@
-import { openRunHistoryRecord } from './generationCanvasWorkbench.browser-helpers.mjs'
+import { toggleRunHistory, openRunHistoryRecord } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { openCanvasCard, closeCanvasDetails, closePrecheck } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { browserOutput, browserCleanup, captureBackend } from './browser-runtime.mjs'
 import assert from 'node:assert/strict'
@@ -107,7 +107,7 @@ try {
   }
   const producer = await submit('A'), independent = await submit('X'), sibling = await submit('Y')
   await closeCanvasDetails(page)
-  await page.getByRole('button', { name: '运行历史', exact: true }).click()
+  await toggleRunHistory(page)
   const history = page.getByRole('region', { name: '画布运行历史', exact: true })
   const firstCard = history.locator('button[data-history-card="A"]')
   const secondCard = history.locator('button[data-history-card="X"]')

@@ -130,6 +130,7 @@
 .generation-workbench .generation-stage { position: absolute; inset: 0; margin: 0; }
 .generation-workbench .generation-surface { border: 0; border-radius: 0; }
 .generation-workbench .generation-workbench-header { z-index: 60; }
+.generation-workbench .generation-workbench-header:has(.canvas-toolbar-popover:not([hidden])) { z-index: 995; }
 .generation-workbench .generation-feedback { position: absolute; z-index: 50; top: var(--workbench-toolbar-bottom, 64px); left: 16px; right: 16px; }
 .generation-workbench .generation-empty { position: absolute; top: 45%; left: 50%; transform: translateX(-50%); }
 .generation-workbench .generation-toolbar-center { min-width: 0; }
@@ -525,3 +526,26 @@
   outline: 2px solid var(--wb-focus);
   outline-offset: -2px;
 }
+
+.wb-details:has(.generation-files) .wb-details-body { display: flex; overflow: hidden; }
+.generation-files { display: flex; flex-direction: column; flex: 1; min-width: 0; gap: 12px; }
+.generation-files-preview { display: grid; gap: 12px; }
+.generation-files-filters, .generation-files-pagination { display: flex; gap: 8px; align-items: center; }
+.generation-files-filters > .ant-select { flex: 1; min-width: 0; }
+.generation-files-pagination { justify-content: center; }
+.generation-files-list { padding: 0; margin: 0; list-style: none; overflow-y: auto; min-height: 0; }
+.generation-files-list > li { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; }
+.generation-files-list > li > .ant-checkbox-wrapper { margin: 12px 0 0 4px; }
+.generation-files-export { display: grid; gap: 8px; margin-top: auto; }
+.generation-files-export-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.generation-file-usage { grid-column: 2; display: block; padding: 0 8px 8px; color: var(--wb-muted); }
+.generation-file-usage > summary { cursor: pointer; }
+.generation-file-usage > div { display: grid; justify-items: start; }
+.generation-files-list > li + li { border-top: 1px solid var(--wb-border); }
+.generation-files-row.wb-action.ant-btn { display: flex; width: 100%; height: auto; text-align: left; white-space: normal; padding: 8px; }
+.generation-files-thumbnail { flex: 0 0 56px; height: 44px; display: grid; place-items: center; overflow: hidden; border-radius: 6px; background: var(--wb-raised); }
+.generation-files-thumbnail img { width: 100%; height: 44px; object-fit: contain; }
+.generation-files-metadata { display: grid; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.generation-files-metadata small, .generation-files > small { color: var(--wb-muted); }
+.generation-files-preview h3 { margin: 0; overflow-wrap: anywhere; }
+.generation-files-preview :is(img, video, audio) { width: 100%; max-height: 65dvh; object-fit: contain; }

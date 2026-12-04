@@ -1,5 +1,5 @@
 import { createStoryboardCanvas, storyboardCanvasApi, storyboardCanvasPath } from './storyboard-canvas-fixture.mjs'
-import { closeCanvasDetails, closePrecheck, openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
+import { toggleRunHistory, closeCanvasDetails, closePrecheck, openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { openCardList, renameFreeCanvas } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { browserOutput, browserCleanup, captureBackend } from './browser-runtime.mjs'
 import assert from 'node:assert/strict'
@@ -52,7 +52,12 @@ try {
   assert.equal(await page.getByRole('button', { name: '前进', exact: true }).isDisabled(), true)
   const surface = await page.getByLabel('生成画布视口').boundingBox()
   assert.ok(surface.y <= 1 && surface.height >= 959, 'canvas fills viewport under floating toolbar')
-  await page.getByRole('button', { name: '运行历史', exact: true }).click()
+  assert.equal(await page.getByRole('button', { name: '运行历史', exact: true }).isVisible(), false)
+  await page.getByRole('button', { name: '更多操作', exact: true }).click()
+  const menu = page.getByRole('group', { name: '更多操作选项', exact: true })
+  assert.deepEqual(await menu.getByRole('button').allTextContents(), ['设置', '运行历史', '删除画布'])
+  await toggleRunHistory(page)
+  await menu.waitFor({ state: 'hidden' })
   await page.getByRole('complementary', { name: '运行历史', exact: true }).waitFor()
   assert.deepEqual(await page.getByLabel('生成画布视口').boundingBox(), surface)
   await page.getByRole('button', { name: '关闭详情', exact: true }).click()

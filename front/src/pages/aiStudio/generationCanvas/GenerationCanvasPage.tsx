@@ -38,9 +38,10 @@ function IndependentCanvasEditor({ canvasId }: { canvasId?: string }) {
     back={{ label: uiText("返回画布列表"), onClick: () => navigate(listLocation) }} hostError={error}
     targetRun={search.get('run')} targetNode={search.get('node')} targetCheck={null} targetReport={null}
     onCloseRunHistory={() => setSearch(withoutRunTarget, { replace: true, state: window.history.state?.usr ?? state })}
-    renderCanvasManagement={({ current, document, running, editable, saving, settingsBlocked, settingsPending, settingsDraft, clearSettingsDraft, settingsError, saveSettings, requestLeave, canEdit }, focusMenu) => <>
+    renderCanvasManagement={({ current, document, running, editable, saving, settingsBlocked, settingsPending, settingsDraft, clearSettingsDraft, settingsError, saveSettings, requestLeave, canEdit }, focusMenu, records) => <>
       <Button variant="quiet" icon={<SettingOutlined />} data-menu-close disabled={!document || !editable || saving || settingsBlocked || settingsPending}
         onClick={() => setSettingsOpen(true)}>{uiText("设置")}</Button>
+      {records}
       <Button variant="danger" icon={<DeleteOutlined />} data-menu-close
         disabled={!current || current.revision < 0 || running || !editable || saving || settingsBlocked || settingsPending} onClick={() => {
           void requestLeave().then(allowed => { if (allowed && canEdit()) setDeleting(true) })

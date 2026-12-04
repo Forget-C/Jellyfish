@@ -1,4 +1,4 @@
-import { openRunHistoryRecord } from './generationCanvasWorkbench.browser-helpers.mjs'
+import { toggleRunHistory, openRunHistoryRecord } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { closeCanvasDetails, openModelInspection } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { browserOutput, browserCleanup, captureBackend } from './browser-runtime.mjs'
 import assert from 'node:assert/strict'
@@ -123,7 +123,7 @@ try {
   assert.deepEqual(state.current_outputs.m, original)
   await preview.waitFor({ state: 'hidden' })
   await closeCanvasDetails(page)
-  await page.getByRole('button', { name: '运行历史', exact: true }).click()
+  await toggleRunHistory(page)
   const history = page.getByRole('region', { name: '画布运行历史', exact: true })
   const oldRecord = await openRunHistoryRecord(history, { cardId: 'm', runId: first.run_id })
   await oldRecord.getByText('当前正式输出', { exact: true }).waitFor()
@@ -150,7 +150,7 @@ try {
   const copy = saved.cards.find(item => item.type === 'content.image')
   assert.equal(copy.file_id, failedNode.outputs[1].file_id)
   assert.equal(copy.origin.incomplete, true)
-  await page.getByRole('button', { name: '运行历史', exact: true }).click()
+  await toggleRunHistory(page)
   await open('consumer')
   await consumer.getByRole('combobox', { name: '连接已有卡', exact: true }).locator('..').locator('..').click()
   await page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden)').getByText(new RegExp(`${copy.id.slice(0, 8)}$`)).click()

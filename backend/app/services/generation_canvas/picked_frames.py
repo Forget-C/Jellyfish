@@ -96,7 +96,7 @@ async def confirm_frame(store, canvas_id, card_id, command):
                         size_bytes=len(frame), tags=[], storage_key=media_key))
         await db.flush()
         await upsert_file_usage(db, file_id=file_id, project_id=canvas.project_id, chapter_id=None,
-                                usage_kind='generation_upload', source_ref=f'{canvas_id}:processor:{file_id}')
+                                usage_kind='generation_upload', source_ref=f'{canvas_id}:media:{card_id}')
         canvas.frame_selections = {**(canvas.frame_selections or {}), card_id: {
             'file_id': file_id, 'source_version': command.source_version, 'at_ms': command.at_ms}}
         await append_event(db, head, 'processor.updated', payload=target)

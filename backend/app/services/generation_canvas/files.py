@@ -1,0 +1,126 @@
+"""List persisted media from the scoped canvas, including historical outputs."""
+
+from collections import defaultdict
+from datetime import UTC
+
+from sqlalchemy import or_, select, union_all
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.storage import storage_backend
+from app.models.generation_canvas import CanvasResultSet, CanvasRunNode, GenerationCanvas
+from app.models.studio import FileItem
+from app.models.studio_file_usages import FileUsage
+from app.models.task import Task
+from app.models.types import FileType
+from app.schemas.canvas_files import CanvasFilePage, CanvasFileRead, CanvasFileSource, CanvasFileUsage, CanvasFileUsageFilter
+from app.schemas.common import Pagination
+from app.services.generation_canvas.catalog import CARD_TITLES
+from app.services.generation_canvas.file_usage import current_file_usage
+from app.services.generation_canvas.store import CanvasStore
+from app.services.task_service import CANVAS_MEDIA_PROCESSING
+
+
+async def _generation_sources(db: AsyncSession, canvas_id: str):
+    origins = defaultdict(set)
+    records = union_all(
+        select(CanvasRunNode.card_id, CanvasRunNode.outputs).where(CanvasRunNode.canvas_id == canvas_id),
+        select(CanvasResultSet.card_id, CanvasResultSet.outputs).where(CanvasResultSet.canvas_id == canvas_id),
+    )
+    for card_id, outputs in await db.execute(records):
+        for output in outputs:
+            if output.get('file_id') and output.get('modality') in ('image', 'video', 'audio'):
+                origins[output['file_id']].add(card_id)
+    return origins
+
+
+async def _processing_sources(db: AsyncSession, canvas: GenerationCanvas, origins) -> None:
+    canvas_id = canvas.id
+    prefix = f'{canvas_id}:'
+    # Legacy refs keep the file ID; current refs keep the card ID alongside the usage's file ID.
+    origin_prefixes = tuple(prefix + kind for kind in ('media:', 'processor:', 'frame:'))
+    usages = select(FileUsage.file_id, FileUsage.usage_kind, FileUsage.source_ref, Task.input_snapshot).outerjoin(
+        Task, (Task.id == FileUsage.file_id) & (Task.kind == CANVAS_MEDIA_PROCESSING),
+    ).where(FileUsage.project_id == canvas.project_id, FileUsage.usage_kind == 'generation_upload',
+            or_(*(FileUsage.source_ref.startswith(origin, autoescape=True) for origin in origin_prefixes)))
+    picked = {data['file_id']: card_id for card_id, data in (canvas.frame_selections or {}).items()}
+    prepared = {card['file_id']: card['frame_origin']['source_card_id']
+                for card in canvas.document.get('cards', []) if card.get('file_id') and card.get('frame_origin')}
+    for file_id, usage_kind, ref, processing in await db.execute(usages):
+        if usage_kind != 'generation_upload' or not ref.startswith(origin_prefixes):
+            continue
+        kind, source = ref.removeprefix(prefix).split(':', 1)
+        card_ids = origins[file_id]
+        if kind == 'media':
+            card_ids.add(source)
+        elif kind == 'processor' and processing and processing.get('canvas_id') == canvas_id:
+            card_ids.add(processing['card_id'])
+        elif kind == 'processor' and file_id in picked:
+            card_ids.add(picked[file_id])
+        elif kind == 'frame' and file_id in prepared:
+            card_ids.add(prepared[file_id])
+
+
+async def canvas_file_origins(db: AsyncSession, canvas: GenerationCanvas) -> dict[str, set[str]]:
+    """Identify canvas-produced media independently of current file availability."""
+    origins = await _generation_sources(db, canvas.id)
+    await _processing_sources(db, canvas, origins)
+    return origins
+
+
+def _source_view(canvas: GenerationCanvas, card_id: str, cards: dict) -> CanvasFileSource:
+    card = cards.get(card_id) or {}
+    name = canvas.document.get('display_titles', {}).get(f'card:{card_id}') or card.get('name') or CARD_TITLES.get(card.get('type'))
+    return CanvasFileSource(card_id=card_id, name=name or card_id, deleted=card_id not in cards)
+
+
+async def _matching_files(db: AsyncSession, canvas: GenerationCanvas, *, media_type: FileType | None,
+                          source_card_id: str | None, usage_status: CanvasFileUsageFilter | None):
+    origins = await canvas_file_origins(db, canvas)
+    file_ids = list(origins)
+    # Query metadata in chunks so long-running canvases stay within bound-parameter limits.
+    files = []
+    for offset in range(0, len(file_ids), 1000):
+        files.extend(await db.scalars(select(FileItem).where(
+            FileItem.id.in_(file_ids[offset:offset + 1000]),
+            FileItem.deleted_at.is_(None), FileItem.delete_requested_at.is_(None),
+        )))
+    candidates = [file for file in files if (media_type is None or file.type == media_type)
+                  and (source_card_id is None or source_card_id in origins[file.id])]
+    usage = await current_file_usage(db, canvas, {file.id for file in candidates})
+    filtered = [file for file in candidates if usage_status is None
+                or bool(usage.get(file.id)) == (usage_status == 'in_use')]
+    filtered.sort(key=lambda file: (file.created_at, file.id), reverse=True)
+    return files, origins, filtered, usage
+
+
+async def select_canvas_file_ids(db: AsyncSession, project_id: str, canvas_id: str, *,
+                                 media_type: FileType | None, source_card_id: str | None,
+                                 usage_status: CanvasFileUsageFilter | None) -> list[str]:
+    """Resolve all matching file identities in one request, independent of list pagination."""
+    canvas = await CanvasStore(db, project_id).get(canvas_id)
+    _, _, filtered, _ = await _matching_files(db, canvas, media_type=media_type, source_card_id=source_card_id,
+                                              usage_status=usage_status)
+    return [file.id for file in filtered]
+
+
+async def list_canvas_files(db: AsyncSession, project_id: str, canvas_id: str, *,
+                            media_type: FileType | None, source_card_id: str | None,
+                            page: int, page_size: int, usage_status: CanvasFileUsageFilter | None = None) -> CanvasFilePage:
+    canvas = await CanvasStore(db, project_id).get(canvas_id)
+    files, origins, filtered, usage = await _matching_files(
+        db, canvas, media_type=media_type, source_card_id=source_card_id, usage_status=usage_status)
+    cards = {card['id']: card for card in canvas.document.get('cards', [])}
+    sources = {card_id: _source_view(canvas, card_id, cards)
+               for file in files for card_id in origins[file.id]}
+    start = (page - 1) * page_size
+    items = [CanvasFileRead(
+        file_id=file.id, name=file.name, media_type=file.type,
+        created_at=file.created_at.replace(tzinfo=UTC) if file.created_at.tzinfo is None else file.created_at,
+        thumbnail=storage_backend.get_file_url(file.thumbnail_key) if file.thumbnail_key else None,
+        sources=[sources[card_id] for card_id in sorted(origins[file.id])],
+        used_by=[CanvasFileUsage(card_id=card_id, name=_source_view(canvas, card_id, cards).name, reasons=sorted(reasons))
+                 for card_id, reasons in usage.get(file.id, {}).items()],
+    ) for file in filtered[start:start + page_size]]
+    return CanvasFilePage(items=items, sources=sorted(sources.values(), key=lambda source: (source.name, source.card_id)),
+                          pagination=Pagination(page=page, page_size=page_size, total=len(filtered),
+                                                max_page=max(1, (len(filtered) + page_size - 1) // page_size)))

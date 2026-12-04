@@ -55,6 +55,14 @@ async def list_files_api(
     )
 
 
+def _reject_canvas_origin_ref(usage_kind: str | None, source_ref: str | None) -> None:
+    """Only saved canvas media producers may establish these provenance refs."""
+    parts = (source_ref or '').split(':', 2)
+    if ((usage_kind or '').strip().casefold() == 'generation_upload' and len(parts) == 3
+            and parts[1].casefold() in {'media', 'processor', 'frame'}):
+        raise HTTPException(status_code=422, detail='画布媒体来源由系统记录')
+
+
 @router.post(
     "/upload",
     response_model=ApiResponse[FileRead],
@@ -71,6 +79,7 @@ async def upload_file_api(
     usage_kind: str | None = Form(None, description="与 project_id 同时提供时写入 file_usages"),
     source_ref: str | None = Form(None),
 ) -> ApiResponse[FileRead]:
+    _reject_canvas_origin_ref(usage_kind, source_ref)
     try:
         view = await build_file_service(db).upload_file(FileUpload(
             filename=file.filename, data=file.file, content_type=file.content_type, size=file.size,
@@ -169,6 +178,8 @@ async def update_file_meta(
 ) -> ApiResponse[FileRead]:
     changes = cast(FilePatch, body.model_dump(exclude_unset=True, exclude={"usage"}))
     usage = FileUsageUpdate(**body.usage.model_dump()) if body.usage is not None else None
+    if usage:
+        _reject_canvas_origin_ref(usage.usage_kind, usage.source_ref)
     try:
         view = await build_file_service(db).update_file(file_id, changes, usage=usage)
     except FileNotFound as error:

@@ -1,11 +1,16 @@
 """独立生成画布 HTTP 适配，仅负责收参与响应。"""
 from typing import Annotated
+from urllib.parse import urlencode
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi.responses import FileResponse
+from starlette.background import BackgroundTask
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.dependencies import get_db
 from app.models.llm import ModelCategoryKey
+from app.models.types import FileType
+from app.schemas.canvas_files import CanvasFileExportReady, CanvasFileExportRequest, CanvasFilePage, CanvasFileSelection, CanvasFileUsageFilter
 from app.schemas.canvas_assistant import CanvasAssistantApprovalSetting, CanvasAssistantModelSelection
 from app.schemas.canvas_assistant_draft import CanvasDraftSave, CanvasDraftSaved
 from app.schemas.common import PaginatedData, paginated_response, ApiResponse, created_response, empty_response, success_response
@@ -14,6 +19,8 @@ from app.schemas.interaction import ConversationGenerationHeader
 from app.services.generation_canvas.lifecycle import canvas_lifecycle, free_canvas_lifecycle
 from app.services.generation_canvas.edits import canvas_edits, free_canvas_edits
 from app.services.generation_canvas.generation_inputs import canvas_generation_inputs
+from app.services.generation_canvas.files import list_canvas_files, select_canvas_file_ids
+from app.services.generation_canvas.file_export import claim_canvas_export, prepare_canvas_export, release_canvas_export
 from app.schemas.generation_canvas import CanvasModelOptionDetail, CanvasModelOptionPage, CanvasModelPurpose
 from app.services.generation_canvas.model_options import enable_subject_images, get_canvas_model_option, list_canvas_model_options
 from app.services.generation_canvas.assistant import CanvasAssistant
@@ -82,6 +89,54 @@ async def enable_model_subject_images(model_id: str, db: AsyncSession = Depends(
 async def get_canvas(canvas_id: str, project_id: str = '', db: AsyncSession = Depends(get_db, scope='function')):
     """读取当前文档。"""
     return success_response(await canvas_lifecycle(db, project_id).read(canvas_id))
+
+
+@router.get('/{canvas_id}/files', response_model=ApiResponse[CanvasFilePage], operation_id='canvas_files')
+async def get_canvas_files(canvas_id: str, project_id: str = '', media_type: FileType | None = None,
+                           source_card_id: str | None = Query(None, max_length=64),
+                           usage_status: CanvasFileUsageFilter | None = None,
+                           page: int = Query(1, ge=1), page_size: int = Query(24, ge=1, le=100),
+                           db: AsyncSession = Depends(get_db, scope='function')):
+    """分页读取本画布历次保存的媒体产物。"""
+    return success_response(await list_canvas_files(db, project_id, canvas_id, media_type=media_type,
+                                                    source_card_id=source_card_id, usage_status=usage_status,
+                                                    page=page, page_size=page_size))
+
+
+@router.get('/{canvas_id}/files/selection', response_model=ApiResponse[CanvasFileSelection],
+            operation_id='canvas_files_select')
+async def select_canvas_files(canvas_id: str, response: Response, project_id: str = '', media_type: FileType | None = None,
+                              source_card_id: str | None = Query(None, max_length=64),
+                              usage_status: CanvasFileUsageFilter | None = None,
+                              db: AsyncSession = Depends(get_db, scope='function')):
+    """读取本次筛选命中的完整文件 ID 集合。"""
+    file_ids = await select_canvas_file_ids(db, project_id, canvas_id, media_type=media_type,
+                                            source_card_id=source_card_id, usage_status=usage_status)
+    response.headers['Cache-Control'] = 'no-store'
+    return success_response(CanvasFileSelection(file_ids=file_ids))
+
+
+@router.post('/{canvas_id}/files/export', response_model=ApiResponse[CanvasFileExportReady],
+             responses={404: {'model': CanvasError}, 409: {'model': CanvasError}}, operation_id='canvas_files_export')
+async def export_canvas_files(canvas_id: str, body: CanvasFileExportRequest, request: Request, project_id: str = '',
+                              db: AsyncSession = Depends(get_db, scope='function')):
+    """Prepare complete originals for browser-native download."""
+    download_id = await prepare_canvas_export(db, project_id, canvas_id, body.file_ids)
+    path = request.url_for('download_canvas_files', canvas_id=canvas_id, download_id=download_id).path
+    if project_id:
+        path += '?' + urlencode({'project_id': project_id})
+    return success_response(CanvasFileExportReady(download_path=path))
+
+
+@router.get('/{canvas_id}/files/export/{download_id}', response_class=FileResponse, operation_id='canvas_files_download',
+            responses={200: {'content': {'application/octet-stream': {'schema': {'type': 'string', 'format': 'binary'}}}}})
+async def download_canvas_files(canvas_id: str, download_id: str, project_id: str = '',
+                                db: AsyncSession = Depends(get_db, scope='function')):
+    """Download the completed export in the same canvas scope and release the artifact."""
+    download = await claim_canvas_export(db, project_id, canvas_id, download_id)
+    return FileResponse(download.path, filename=download.name, media_type=download.media_type,
+                        headers={'Cache-Control': 'no-store'},
+                        background=BackgroundTask(release_canvas_export, download))
 
 
 @router.patch('/{canvas_id}/assistant/model', response_model=ApiResponse[CanvasAssistantModelSelection],

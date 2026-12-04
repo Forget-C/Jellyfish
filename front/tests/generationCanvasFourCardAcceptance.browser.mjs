@@ -2,7 +2,7 @@ import { createStoryboardCanvas, storyboardCanvasApi, storyboardCanvasPath } fro
 import { recordVisualState, writeVisualEvidence } from './visual-evidence-output.mjs'
 import { browserOutput, browserCleanup, captureBackend } from './browser-runtime.mjs'
 import assert from 'node:assert/strict'
-import { closeCanvasDetails, expandCanvasDetails, canvasDetailsToggle, selectReferenceName, selectCanvasReferenceImage, prepareCanvasCard, moveCanvasCard, clearCanvasNeighbors, pressCanvasControl, assertControlReachable, captureCanvasRegion, captureCanvasFailure } from './generationCanvasWorkbench.browser-helpers.mjs'
+import { toggleRunHistory, closeCanvasDetails, expandCanvasDetails, canvasDetailsToggle, selectReferenceName, selectCanvasReferenceImage, prepareCanvasCard, moveCanvasCard, clearCanvasNeighbors, pressCanvasControl, assertControlReachable, captureCanvasRegion, captureCanvasFailure } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { spawn, execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
@@ -143,7 +143,7 @@ try{
   await waitFor(async()=>(await runtime()).runs.every(r=>r.nodes.every(n=>['succeeded','failed','cancelled','abandoned'].includes(n.status))),'runs settled')
   // Saving a cycle is rejected at the same public seam, without mutating the document.
   const state=await read();const cyclic={...state.document,edges:[...state.document.edges,{id:'cycle-forward',source_card:'model-image',source_port:'image',target_card:'model-image-empty',target_port:'image'},{id:'cycle-back',source_card:'model-image-empty',source_port:'image',target_card:'model-image',target_port:'image'}]};const cycle=await fetch(storyboardCanvasApi(base, canvas.id),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({request_id:'cycle',expected_revision:state.revision,document:cyclic})});assert.ok(cycle.status>=400);assert.match(await cycle.text(),/GRAPH_CYCLE/);assert.equal((await read()).revision,state.revision)
-  await close();await page.getByRole('button',{name:'运行历史',exact:true}).click();await page.getByRole('region',{name:'画布运行历史',exact:true}).waitFor();await page.screenshot({path:join(output,'integrated-history.png'),fullPage:true});await page.getByRole('button',{name:'运行历史',exact:true}).click();await page.reload();await open('model-image');assert.equal((await read()).document.cards.find(c=>c.id==='model-image').input_bindings.length,3);assert.equal((await runtime()).current_outputs['model-text'][0].text,sample)
+  await close();await toggleRunHistory(page);await page.getByRole('region',{name:'画布运行历史',exact:true}).waitFor();await page.screenshot({path:join(output,'integrated-history.png'),fullPage:true});await toggleRunHistory(page);await page.reload();await open('model-image');assert.equal((await read()).document.cards.find(c=>c.id==='model-image').input_bindings.length,3);assert.equal((await runtime()).current_outputs['model-text'][0].text,sample)
   // The same four retained editors must remain usable near each persistent toolbar.
   const exercise=async(id,action)=>{if(id==='text'||id==='image'){const choosing=page.waitForEvent('filechooser');await action.click();await(await choosing).setFiles([])}else{await action.press('Enter');await editor.getByRole('region',{name:'已保存直接输入',exact:true}).waitFor();await action.press('Escape')}await pressCanvasControl(page,canvasDetailsToggle(editor),'Tab');assert.equal(await editor.isVisible(),true)}
   const edgesEvidence=[]

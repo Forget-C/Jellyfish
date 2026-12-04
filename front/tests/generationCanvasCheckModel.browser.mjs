@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createServer } from 'vite'
 import { browserOutput, browserCleanup, captureBackend } from './browser-runtime.mjs'
-import { openCanvasCard, closeCanvasDetails, prepareCanvasCard, assertControlReachable } from './generationCanvasWorkbench.browser-helpers.mjs'
+import { toggleRunHistory, openCanvasCard, closeCanvasDetails, prepareCanvasCard, assertControlReachable } from './generationCanvasWorkbench.browser-helpers.mjs'
 
 const { chromium } = createRequire(import.meta.url)('playwright')
 const root = fileURLToPath(new URL('..', import.meta.url))
@@ -191,12 +191,12 @@ try {
   const pageUrl = `http://127.0.0.1:4311${storyboardCanvasPath(canvas)}`
   await page.goto(`${pageUrl}&${new URLSearchParams({ run: runId, node: nodeId, context: 'kept' })}`)
   await page.getByRole('region', { name: '画布运行历史' }).locator(`[data-history-run="${runId}"] [data-history-node="${nodeId}"]`).waitFor()
-  await page.getByRole('button', { name: '运行历史', exact: true }).click()
+  await toggleRunHistory(page)
   await page.waitForURL(url => !url.searchParams.has('run') && !url.searchParams.has('node'))
   assert.equal(new URL(page.url()).searchParams.get('canvas'), canvas.id)
   assert.equal(new URL(page.url()).searchParams.get('context'), 'kept')
   await page.reload()
-  await page.getByRole('button', { name: '运行历史', exact: true }).waitFor()
+  await page.getByRole('button', { name: '更多操作', exact: true }).waitFor()
   assert.equal(await page.getByRole('region', { name: '画布运行历史' }).isVisible(), false)
   const taskList = (await (await fetch(`${api}/api/v1/film/tasks?project_id=canvas-project&target_id=${history.data[1].id}`)).json()).data
   assert.equal(taskList.items[0].source.check_report_id, history.data[1].id)

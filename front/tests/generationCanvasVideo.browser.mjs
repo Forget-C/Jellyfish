@@ -1,4 +1,4 @@
-import { openRunHistoryRecord, runHistoryPanel } from './generationCanvasWorkbench.browser-helpers.mjs'
+import { toggleRunHistory, openRunHistoryRecord, runHistoryPanel } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { openModelInspection } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { closeCanvasDetails, closePrecheck, openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { browserOutput, browserCleanup, captureBackend } from './browser-runtime.mjs'
@@ -143,7 +143,7 @@ try {
   const calls = (await (await fetch(`${api}/test/video-controls`)).json()).calls
   assert.equal(calls.filter(call => call.method === 'POST').length, 1)
   await closeCanvasDetails(page)
-  await page.getByRole('button', { name: '运行历史', exact: true }).click()
+  await toggleRunHistory(page)
   const history = page.getByRole('region', { name: '画布运行历史', exact: true })
   const record = await openRunHistoryRecord(history)
   assert.equal(await record.locator('video').count(), 0, 'history waits for playback to be requested')
@@ -163,7 +163,7 @@ try {
   }
   assert.ok(copy)
   assert.equal(copy.origin.incomplete,false)
-  await page.getByRole('button',{name:'运行历史',exact:true}).click()
+  await toggleRunHistory(page)
   const copyDetails=await openCanvasCard(page,copy.id)
   await copyDetails.getByText(/完整成果副本/).waitFor()
   await save()

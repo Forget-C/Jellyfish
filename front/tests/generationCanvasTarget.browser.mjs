@@ -1,4 +1,4 @@
-import { openCanvasCard, closeCanvasDetails, closePrecheck } from './generationCanvasWorkbench.browser-helpers.mjs'
+import { toggleRunHistory, openCanvasCard, closeCanvasDetails, closePrecheck } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { browserOutput, browserCleanup, captureBackend } from './browser-runtime.mjs'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -94,7 +94,7 @@ try {
     await closePrecheck(page)
   }
   await closeCanvasDetails(page)
-  await page.getByRole('button', { name: '运行历史', exact: true }).click()
+  await toggleRunHistory(page)
   const state = await request('/runtime', undefined, 'GET')
   assert.equal(state.runs.length, 5)
   assert.ok(state.runs.every(run => run.lifecycle === 'finished' && run.nodes.length === 1))

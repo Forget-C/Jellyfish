@@ -1,4 +1,4 @@
-import { openRunHistoryRecord } from './generationCanvasWorkbench.browser-helpers.mjs'
+import { toggleRunHistory, openRunHistoryRecord } from './generationCanvasWorkbench.browser-helpers.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { createRequire } from 'node:module'
@@ -392,7 +392,7 @@ try {
       await run('succeeded')
     }
     await closeCanvasDetails(page)
-    await page.getByRole('button', { name: '运行历史', exact: true }).click()
+    await toggleRunHistory(page)
     const history = page.getByRole('region', { name: '画布运行历史', exact: true })
     for (const [result, label] of [[success, '当前正式输出'], [failure, '部分成果']]) {
       const record = await openRunHistoryRecord(history, { cardId: result.nodes[0].card_id, runId: result.id })

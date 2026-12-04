@@ -13,6 +13,7 @@ import type { GenerationCanvasLayoutPolicy } from './generationLayout'
 import { useGenerationCanvasRuntime } from './useGenerationCanvasRuntime'
 import { RunPreview, RunPreviewActions } from './RunPreview'
 import { RunHistory } from './RunHistory'
+import { CanvasFiles } from './CanvasFiles'
 import { readAssistantHighlight, storeAssistantHighlight, type AssistantHighlight } from './assistantHighlight'
 import { CanvasAssistant } from './CanvasAssistant'
 import { CanvasAppearancePicker } from '../../../components/workbench/CanvasAppearancePicker'
@@ -75,7 +76,7 @@ interface GenerationCanvasWorkspaceProps {
   projectId: string
   canvasId: string | null
   back: { label: string; onClick: () => void }
-  renderCanvasManagement?: (context: CanvasManagementContext, focusMenu: () => void) => ReactNode
+  renderCanvasManagement?: (context: CanvasManagementContext, focusMenu: () => void, records: ReactNode) => ReactNode
   renderSceneActions?: (context: CanvasManagementContext & { document?: CanvasDocument;
     prepareReview: () => Promise<StoryboardReviewPreparation | undefined>;
     applyReview: (scope: StoryboardScope, choice: StoryboardApplication) => Promise<boolean>;
@@ -120,7 +121,7 @@ export function GenerationCanvasWorkspace({
   const assistantLayout = useRef<AssistantLayoutEditor>()
   const assistantGroupingBefore = useRef<{ sourceId: string, document: CanvasDocument }>()
   const [assistantMarks, setAssistantMarks] = useState<{ scope: string, value?: AssistantHighlight }>()
-  const [assistantTarget, setAssistantTarget] = useState<{ scope: string, cardId: string, serial: number }>()
+  const [cardLocation, setCardLocation] = useState<{ scope: string, cardId: string, serial: number }>()
   const [selectedCards, setSelectedCards] = useState<string[]>([])
   const activePromptDrafts = useRef(new Map<string, () => GenerationCard>())
   const reportPromptDraft = useCallback((sessionId: string, readDraft?: () => GenerationCard) => {
@@ -166,6 +167,12 @@ export function GenerationCanvasWorkspace({
   }, [canvasId, current?.id, checkCardId, checkReportId, liveCheck])
   const uncreated = current?.revision === -1
   const runtime = useGenerationCanvasRuntime(projectId, (!current || uncreated) ? null : canvasId, save, ownership.canEdit, current?.revision)
+  const publication = useMemo(() => JSON.stringify([
+    Object.entries(runtime.snapshot.current_outputs).flatMap(([cardId, outputs]) =>
+      outputs.filter(output => output.file_id).map(output => [cardId, output.file_id, output.available])),
+    runtime.snapshot.runs.flatMap(run => run.nodes.flatMap(node =>
+      node.outputs.filter(output => output.file_id).map(output => output.file_id))),
+  ]), [runtime.snapshot.current_outputs, runtime.snapshot.runs])
   const staleIssue = runtime.staleIssue
   const staleCard = document?.cards?.find(card => card.id === staleIssue?.target.card_id)
   const staleRunCard = document?.cards?.find(card => card.id === runtime.staleRunCardId)
@@ -262,17 +269,24 @@ export function GenerationCanvasWorkspace({
         {renderSceneActions?.({ ...management, document, prepareReview: editor.prepareReview,
           applyReview: editor.applyReviewedCandidate, reloadReview: editor.reload,
           editable: management.editable && !editor.recovery && !editor.conflict && !editor.initialApplying })}
-        {document && <RunHistory onClose={() => { setAssistantHistoryTarget(undefined); onCloseRunHistory?.() }}
-          key={document.id} canvas={document} catalog={catalog.current} runs={runtime.snapshot.runs}
-          currentOutputs={runtime.outputsVerified ? runtime.snapshot.current_outputs : undefined} targetRun={assistantRun ?? targetRun} targetNode={assistantRun ? undefined : targetNode}
-          disabled={!ownership.editable || !!editor.recovery || editor.conflict} onSave={saveOutput} onCancel={runtime.cancel} cancelling={runtime.cancelling} />}
         <CanvasAppearancePicker compact />
         <TaskCenter workbench />
         <CanvasToolbarMenu label={uiText("更多操作")} icon={<MoreOutlined />} compact={!!renderCanvasManagement}>
-          {focusMenu => <>
-            {renderCanvasManagement?.(management, focusMenu)}
-            {!uncreated && <span role="status" aria-label={uiText("运行连接")}>{runtime.connection === 'connected' ? uiText("运行事件已连接") : runtime.connection === 'connecting' ? uiText("正在连接运行事件") : uiText("运行连接恢复中，保留已接收内容")}</span>}
-          </>}
+          {(focusMenu, menuTrigger) => {
+            const records = document && <>
+              <RunHistory menuTrigger={menuTrigger} onClose={() => { setAssistantHistoryTarget(undefined); onCloseRunHistory?.() }}
+              key={'history:' + document.id} canvas={document} catalog={catalog.current} runs={runtime.snapshot.runs}
+              currentOutputs={runtime.outputsVerified ? runtime.snapshot.current_outputs : undefined} targetRun={assistantRun ?? targetRun} targetNode={assistantRun ? undefined : targetNode}
+              disabled={!ownership.editable || !!editor.recovery || editor.conflict} onSave={saveOutput} onCancel={runtime.cancel} cancelling={runtime.cancelling} />
+              {!uncreated && <CanvasFiles key={'files:' + document.id} canvasId={document.id} projectId={projectId} menuTrigger={menuTrigger}
+                savedRevision={current?.revision} publication={publication}
+                onLocate={cardId => setCardLocation({ scope, cardId, serial: Date.now() })} />}
+            </>
+            return <>
+              {renderCanvasManagement ? renderCanvasManagement(management, focusMenu, records) : records}
+              {!uncreated && <span role="status" aria-label={uiText("运行连接")}>{runtime.connection === 'connected' ? uiText("运行事件已连接") : runtime.connection === 'connecting' ? uiText("正在连接运行事件") : uiText("运行连接恢复中，保留已接收内容")}</span>}
+            </>
+          }}
         </CanvasToolbarMenu>
       </div>
     </header>
@@ -311,7 +325,7 @@ export function GenerationCanvasWorkspace({
     {!document || !current ? <Empty className="generation-empty" description={uiText("创建或选择一张画布")} /> : <div className="generation-stage">
       <PromptEditingContext.Provider value={reportPromptEditing}><PromptDraftContext.Provider value={reportPromptDraft}><PromptEditingActiveContext.Provider value={!!promptEditors.size}><GenerationCanvasGraph assistantLayout={assistantLayout}
         assistantHighlight={assistantHighlight?.hidden ? undefined : assistantHighlight}
-        assistantLocate={assistantTarget?.scope === scope ? assistantTarget : undefined} onAssistantSelection={setSelectedCards} layoutPolicy={layoutPolicy?.(document, beforeApplication)} onCatalogReady={configureCatalog} history={{ canUndo: editor.canUndo, canUndoArrangement: editor.canUndoArrangement, record: editor.recordAction, undo: () => { if (!promptEditors.size && editor.undo() === 'document') runtime.invalidate() }, redo: () => { if (!promptEditors.size && editor.redo() === 'document') runtime.invalidate() } }} contentHistory={<div className="canvas-history-controls" aria-label={uiText("画布操作历史")}>
+        cardLocation={cardLocation?.scope === scope ? cardLocation : undefined} onAssistantSelection={setSelectedCards} layoutPolicy={layoutPolicy?.(document, beforeApplication)} onCatalogReady={configureCatalog} history={{ canUndo: editor.canUndo, canUndoArrangement: editor.canUndoArrangement, record: editor.recordAction, undo: () => { if (!promptEditors.size && editor.undo() === 'document') runtime.invalidate() }, redo: () => { if (!promptEditors.size && editor.redo() === 'document') runtime.invalidate() } }} contentHistory={<div className="canvas-history-controls" aria-label={uiText("画布操作历史")}>
         <WorkbenchIconButton label={uiText("撤销操作")} variant="quiet" icon={<UndoOutlined />} disabled={!!promptEditors.size || !ownership.editable || !!editor.recovery || !editor.canUndo} onClick={() => { if (!promptEditors.size && editor.undo() === 'document') runtime.invalidate() }} />
         <WorkbenchIconButton label={uiText("重做操作")} variant="quiet" icon={<RedoOutlined />} disabled={!!promptEditors.size || !ownership.editable || !!editor.recovery || !editor.canRedo} onClick={() => { if (!promptEditors.size && editor.redo() === 'document') runtime.invalidate() }} />
       </div>} primaryHost={primaryHost} savedDocument={current.document} savedRevision={current.revision} key={document.id} document={document} onChange={change} inspectTarget={inspectTarget} diagnostics={[...(runtime.preview?.diagnostics || []), ...(staleIssue ? [staleIssue] : []), ...(editor.saveDiagnostic ? [editor.saveDiagnostic] : [])]} editingStatus={editor.error || (editor.conflict ? '修订冲突，请关闭详情处理' : saving ? '正在保存修改' : dirty ? '修改尚未保存' : undefined)} readonly={!ownership.editable || !!editor.recovery || editor.initialApplying}
@@ -331,7 +345,7 @@ export function GenerationCanvasWorkspace({
       {canvasId && current.id === canvasId &&
         <CanvasAssistant key={scope} assistantUndone={editor.assistantUndone} document={document} highlight={assistantHighlight}
           onHighlight={value => { storeAssistantHighlight(scope, value); setAssistantMarks({ scope, value }) }}
-          onLocate={cardId => setAssistantTarget({ scope, cardId, serial: Date.now() })}
+          onLocate={cardId => setCardLocation({ scope, cardId, serial: Date.now() })}
           canvasId={canvasId} projectId={projectId} storyboard={Boolean(projectId)} cards={document.cards ?? []} localDraft={uncreated} saveForAssistant={editor.saveForAssistant} draftPromoting={uncreated && saving}
           cardTitles={Object.fromEntries((catalog.current?.cards ?? []).map(card => [card.type, card.title]))}
           applyLayout={applyAssistantLayout}
@@ -349,7 +363,7 @@ export function GenerationCanvasWorkspace({
               const stored = readAssistantHighlight(scope)
               if (stored?.sourceId === assistantHighlight.sourceId) storeAssistantHighlight(scope)
               setAssistantMarks({ scope })
-              setAssistantTarget(undefined)
+              setCardLocation(undefined)
             }
           }}
           approve={async (sourceId, conversationGeneration, groupIds, automatic, approveLayout, reviewCard, confirmationText, confirmationChoices, versionChoices, confirmationId) => {
