@@ -25,6 +25,7 @@ export type StoryboardRetryBasis = {
     review_basis_changed?: boolean;
     review_diff?: (StoryboardDiff | null);
     structure_only?: boolean;
+    local_correction?: boolean;
     structure_issues?: Array<string>;
     user_issues?: Array<StoryboardUserIssue>;
     current_attempt?: (StoryboardAttemptRead | null);

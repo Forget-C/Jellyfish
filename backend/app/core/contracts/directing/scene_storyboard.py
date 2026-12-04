@@ -426,6 +426,7 @@ class StoryboardRetryBasis(Contract):
     review_basis_changed: bool = False
     review_diff: "StoryboardDiff | None" = None
     structure_only: bool = False
+    local_correction: bool = Field(default=False, exclude_if=lambda value: not value)
     structure_issues: list[str] = Field(default_factory=list)
     user_issues: list[StoryboardUserIssue] = Field(default_factory=list)
     current_attempt: StoryboardAttemptRead | None = None

@@ -433,6 +433,29 @@ try {
   await assistant.getByText(/拒绝建议/).waitFor()
   await question.waitFor({state: 'hidden'})
 
+  // In-scope correction text retries the saved draft exactly once and stays in conversation.
+  await control({ storyboard_local_subject_on: (await request(api + '/test/runtime-controls')).storyboard_calls + 1 })
+  await page.goto(location)
+  const localFailure = await launchAdditionalStoryboard('失败后补全参与关联')
+  await failureCard.getByText('从保留草案继续关联纠错。', { exact: true }).waitFor()
+  await failureCard.getByRole('button', { name: '输入其他意见', exact: true }).click()
+  const localNote = '补回前门阿同的参与关联，保留动作设计。'
+  await failureCard.getByRole('textbox', { name: '其他意见', exact: true }).fill(localNote)
+  const [localResponse] = await Promise.all([
+    page.waitForResponse(response => response.request().method() === 'POST' && response.url().endsWith('/answer')),
+    failureCard.getByRole('button', { name: '确认', exact: true }).click(),
+  ])
+  const receipt = (await localResponse.json()).data
+  assert.notEqual(receipt.turn_id, localFailure.task_id)
+  const replay = await data(localResponse.url(), 'POST', localResponse.request().postDataJSON())
+  assert.deepEqual(replay, receipt)
+  const localRetry = await data(storyboard(receipt.turn_id))
+  assert.equal(localRetry.retry_of_task_id, localFailure.task_id)
+  assert.equal(localRetry.canvas_id, localFailure.canvas_id)
+  await assistant.getByText('其他意见。 ' + localNote, { exact: true }).waitFor()
+  assert.equal(await assistant.getByText('其他意见。 ' + localNote, { exact: true }).count(), 1)
+  await assistant.getByRole('button', { name: '进入画布', exact: true }).waitFor()
+
   // Rejecting the failure suggestion leaves the original task terminal and closes the card on reopen.
   await control({ storyboard_invalid_name_on: (await request(api + '/test/runtime-controls')).storyboard_calls + 1 })
   await page.goto(location)

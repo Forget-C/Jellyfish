@@ -4,6 +4,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.core.contracts.directing.common import Identity
+
 class StoryboardQuestion(BaseModel):
     """One decision on a concrete draft revision and its affected scope."""
 
@@ -24,7 +26,7 @@ class StoryboardAnswer(BaseModel):
     draft_revision: str = Field(min_length=1, max_length=64)
     action: Literal['agree', 'reject', 'opinion']
     opinion: str | None = Field(default=None, min_length=1, max_length=16000)
-    feedback_id: str | None = Field(default=None, min_length=1, max_length=64)
+    feedback_id: Identity | None = None
 
     @model_validator(mode='after')
     def check_opinion(self):

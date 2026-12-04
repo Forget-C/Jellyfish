@@ -104,7 +104,7 @@ async def _feedback_card(db, task, scope, command, *, failed):
         if (identity, preview.basis.token) != (command.question_id, command.draft_revision):
             raise HTTPException(409, '处理建议已变化，请重新核对')
         return {'issues': [item.model_dump() for item in preview.user_issues], 'reason': task.error_message,
-                'local_repair': bool(preview.structure_only and len(preview.structure_options) == 1 and not current),
+                'local_repair': bool(preview.structure_only and (preview.local_correction or len(preview.structure_options) == 1) and not current),
                 'can_regenerate': not (preview.production_only or preview.review_only or preview.prompt_only)}
     card = state.get('pending')
     if (task.stage != AWAITING_STORYBOARD_ANSWER or task.cancel_requested_at or not card

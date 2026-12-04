@@ -158,7 +158,7 @@ export function WorkbenchStoryboardRetry({ projectId, chapterId, sequenceId, can
   const refresh = () => setRevision(value => value + 1)
   const basis = preview?.basis
   const assistantChoice = assistantMode && failedSuggestion !== 'regenerate' && preview?.structure_options?.length === 1 ? preview.structure_options[0] : undefined
-  const regenerateDraft = regenerate || failedSuggestion === 'regenerate' || !!(assistantMode && preview?.structure_only && !assistantChoice)
+  const regenerateDraft = regenerate || failedSuggestion === 'regenerate' || !!(assistantMode && preview?.structure_only && !assistantChoice && !preview.local_correction)
   const ready = (!preview?.review_only || !preview?.review_basis_changed || confirmedReviewBasis) && !loading && retryable && task?.task_id === target && !!basis && !basis.preparation_stale
     && (!basis.object_task_active || basis.preparation_revision > 0 && useSaved)
     && (regenerateDraft || !!assistantChoice || !preview?.structure_options?.length || (choice === null ? !!notes.trim() : !!choice))
@@ -213,7 +213,8 @@ export function WorkbenchStoryboardRetry({ projectId, chapterId, sequenceId, can
       : preview?.production_only ? uiText('按已保存的设计重试制作分段。')
       : preview?.prompt_only ? uiText('继续编写未完成的提示词。')
       : regenerateDraft ? (issues.find(issue => issue.decision.startsWith('重新生成整份分镜'))?.decision ?? uiText('重新生成整份分镜，将重做全部镜头。'))
-      : assistantChoice ? assistantChoice.title : uiText('在原画布重新生成整份分镜。')
+      : assistantChoice ? assistantChoice.title
+      : preview?.local_correction ? uiText('从保留草案继续关联纠错。') : uiText('在原画布重新生成整份分镜。')
     return <WorkbenchChatDecision title={title}
       actions={pending ? <Button type="primary" loading={submitting} onClick={confirm}>{verifyLabel}</Button>
         : preview && failedSuggestion !== undefined && (task?.status === 'failed'

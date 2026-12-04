@@ -193,6 +193,10 @@ class ControlledModel:
             if shared:
                 shared['fields']['position']['scope']['shot_ids'] = ['front']
                 return SimpleNamespace(content=json.dumps(draft, ensure_ascii=False))
+            if retained.get('correction_notes') == '补回前门阿同的参与关联，保留动作设计。':
+                first = draft['shots'][0]
+                first['object_ids'].insert(0, first['designs'][0]['object_id'])
+                return SimpleNamespace(content=json.dumps(draft, ensure_ascii=False))
         if args.get('mode') in ('complete', 'faithful'):
             if storyboard_recovery_fixture and len(messages) == 2:
                 from httpx import ConnectError
@@ -233,6 +237,8 @@ class ControlledModel:
                 result['designs'] = [{'id': 'shared-blocking', 'card_type': 'direction.blocking', 'object_id': front,
                     'fields': {'position': {'state': 'proposal', 'text': '靠门停留',
                         'scope': {'shot_ids': ['front', 'back']}}}}]
+            if self.params.get('interactive_fixture') and control.get('storyboard_local_subject_on') == control.get('storyboard_calls'):
+                result['shots'][0]['object_ids'].remove(front)
             revision = control.get('visual_continuity_revision') if storyboard_video_fixture else None
             if revision in ('source', 'target'):
                 result['shots'].pop(0 if revision == 'source' else 1)
@@ -352,7 +358,8 @@ async def set_control(body: dict = Body(...)):
         for key in ('storyboard_release', 'storyboard_fail_on', 'legacy_storyboard_disabled', 'storyboard_review_release',
                     'storyboard_review_fail_on', 'storyboard_review_conflict_on', 'storyboard_repair_on',
                     'storyboard_repair_release', 'storyboard_recheck_release', 'storyboard_structure_choices',
-                    'storyboard_invalid_name_on', 'storyboard_grounded_repair_on', 'storyboard_shared_subject_on'):
+                    'storyboard_invalid_name_on', 'storyboard_grounded_repair_on', 'storyboard_shared_subject_on',
+                    'storyboard_local_subject_on'):
             if key in body:
                 control[key] = body[key]
     return control
@@ -402,7 +409,8 @@ class HarnessProvider(BaseChatModel):
                                             'excerpts': ['兄弟走到桌边站定。', '两人面对面交谈。'], 'seconds': [5, 5]}}}])
                 else:
                     message = AIMessage(content='已保留当前设计。')
-            elif any('补漏对象名称必须来自原文' in issue.get('requirements', '') for issue in inputs.get('issues', [])):
+            elif any(any(marker in issue.get('requirements', '') for marker in (
+                    '补漏对象名称必须来自原文', '设计 shot:front:design:action')) for issue in inputs.get('issues', [])):
                 message = AIMessage(content='已保留草案。')
             elif not any(message.type == 'tool' for message in messages) and any(
                     '设计 scene:design:shared-blocking' in issue.get('requirements', '') for issue in inputs.get('issues', [])):

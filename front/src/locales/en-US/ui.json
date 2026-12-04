@@ -2824,6 +2824,7 @@
   "执行停止原因": "Why execution stopped",
   "已保留分镜草案，尚未写入画布。": "The storyboard draft was retained and has yet to be saved to the canvas.",
   "本次尝试未写入画布。": "This attempt wrote nothing to the canvas.",
+  "从保留草案继续关联纠错。": "Resume association correction from the retained draft.",
   "从分镜审查继续。": "Resume from storyboard review.",
   "按已保存的设计重试制作分段。": "Retry production segmentation using the saved design.",
   "继续编写未完成的提示词。": "Resume writing unfinished prompts.",

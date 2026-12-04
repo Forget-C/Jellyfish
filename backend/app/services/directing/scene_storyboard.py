@@ -261,8 +261,11 @@ class SceneStoryboardService(SceneObjectService):
                            or failed.input_snapshot['run_args'].get('structure_resume') or {})
         from app.services.directing.storyboard_structure import diagnose_retained_structure
         saved_structure = diagnose_retained_structure(saved_structure, failed.input_snapshot['run_args'])
+        presentation = await self._storyboard_retry_presentation(failed)
         return StoryboardRetryBasis(canvas_id=canvas.id, basis=basis,
-            **await self._storyboard_retry_presentation(failed),
+            **presentation, local_correction=bool(body.interactive and saved_structure.get('draft')
+                and len(saved_structure.get('issues', [])) == 1 and any(
+                    issue['title'].endswith(' · 对象关联') for issue in presentation['user_issues'])),
             source_kind='confirmed_scene' if body.adopt_current_source else 'fixed',
             previous_correction_notes=failed.input_snapshot.get('storyboard_request', {}).get('correction_notes', ''),
             structure_only=bool(((failed.result or {}).get('storyboard_structure') or failed.input_snapshot['run_args'].get('structure_resume') or {}).get('draft')),
