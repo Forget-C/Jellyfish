@@ -55,8 +55,8 @@ def diagnose_retained_structure(saved: dict, args: dict) -> dict:
 
 
 @dataclass(frozen=True)
-class SharedSubjectScope:
-    """One executable scope proposal for otherwise ambiguous character participation."""
+class StoryboardStructureChoice:
+    """One bounded choice to show and revalidate against a retained storyboard."""
 
     candidate: SceneStoryboard | None
     shot_ids: list[str]
@@ -87,7 +87,7 @@ def _narrow_shared_subject(design, shots, subjects):
     return affected, excluded, executable
 
 
-def shared_subject_scope_choice(saved: dict, args: dict) -> SharedSubjectScope | None:
+def shared_subject_scope_choice(saved: dict, args: dict) -> StoryboardStructureChoice | None:
     """Prevalidate narrowing a shared design where a different prepared character has the same name."""
     issues = saved['issues']
     if len(issues) != 1 or '设计主体未参与其声明的镜头' not in issues[0]:
@@ -109,7 +109,7 @@ def shared_subject_scope_choice(saved: dict, args: dict) -> SharedSubjectScope |
     label = CARD_TITLES.get(design['card_type'], '设计卡')
     name = subjects[design['object_id']]['name']
     excerpt = ' / '.join(shots[key]['excerpt'] for key in shots if key in excluded)[:320]
-    return SharedSubjectScope(candidate, [key for key in shots if key in affected],
+    return StoryboardStructureChoice(candidate, [key for key in shots if key in affected],
         f'「{label}」采用的角色「{name}」与部分镜头的参与对象同名，但当前采用的角色身份不同。'
         f'需要确认这项共享设计是否覆盖这些镜头。相关原文「{excerpt}」',
         f'{location}的共享设计适用范围。保留角色身份、镜头顺序和设计正文。',

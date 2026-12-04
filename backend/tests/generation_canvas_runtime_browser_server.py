@@ -104,6 +104,13 @@ class ControlledModel:
         if os.environ.get('CANVAS_BROWSER_SCENE_OBJECTS') != '1':
             raise AssertionError('Unexpected direct text request')
         args = json.loads(messages[1].content)
+        if 'identity_options' in args:
+            evidence = args['creator_evidence']
+            choice = 'undecided'
+            if evidence:
+                choice = 'independent' if '独立角色' in evidence[0] else 'effect'
+            return SimpleNamespace(content=json.dumps({'effect_possible': True, 'choice': choice,
+                'evidence': evidence[0] if evidence else ''}, ensure_ascii=False))
         if 'repair_targets' in args and storyboard_recovery_fixture:
             control['storyboard_repair_calls'] += 1
             deadline = monotonic() + 45
@@ -180,7 +187,10 @@ class ControlledModel:
                 shots[0]['designs'] = [{'id': 'gold', 'card_type': 'direction.lighting', 'object_id': hero,
                     'fields': {'light_direction': {'state': 'proposal', 'text': '金光照亮孙悟空的脸'}}}]
                 shots[8]['visible_result'] = {'state': 'undecided', 'text': '白芒之后谁胜谁负？'}
-                result = {'shots': shots, 'missed_objects': [{'id': 'clones', 'name': '孙悟空的分身',
+                if control.get('storyboard_identity_only'):
+                    del shots[0]['designs'], shots[8]['visible_result']
+                clone_name = '分身' if control.get('storyboard_identity_only') == 'source-name' else '孙悟空的分身'
+                result = {'shots': shots, 'missed_objects': [{'id': 'clones', 'name': clone_name,
                     'kind': 'character', 'excerpt': shots[4]['excerpt']}]}
             return SimpleNamespace(content=json.dumps(result, ensure_ascii=False))
         assert '前门的阿同' in args['script_text']
@@ -382,7 +392,7 @@ async def set_control(body: dict = Body(...)):
                     'storyboard_review_fail_on', 'storyboard_review_conflict_on', 'storyboard_repair_on',
                     'storyboard_repair_release', 'storyboard_recheck_release', 'storyboard_structure_choices',
                     'storyboard_invalid_name_on', 'storyboard_grounded_repair_on', 'storyboard_shared_subject_on',
-                    'storyboard_local_subject_on'):
+                    'storyboard_local_subject_on', 'storyboard_identity_only'):
             if key in body:
                 control[key] = body[key]
     return control
@@ -392,7 +402,12 @@ class ConfirmationFeedbackProvider:
     async def ainvoke(self, messages):
         submission = json.loads(messages[1].content)
         text = submission['input']
-        if text == '为什么建议固定机位？':
+        if text == '为什么要核对分身？':
+            result = {'intent': 'answer', 'reply': '两镜都引用了分身，它们应采用同一身份。'}
+        elif text == '把镜头四至六都改成固定机位':
+            result = {'intent': 'expand', 'change': {'kind': 'change_shooting', 'shot_ids': ['s4', 's5', 's6'],
+                                                     'direction': '镜头四至六使用固定机位'}}
+        elif text == '为什么建议固定机位？':
             result = {'intent': 'answer', 'reply': '固定机位保留已准备的前门角色依据。'}
         elif text == '为什么要重做全部镜头？':
             result = {'intent': 'answer', 'reply': '补漏对象名称超出当前草案的局部纠错能力。'}

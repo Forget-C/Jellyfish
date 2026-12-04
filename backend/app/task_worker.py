@@ -45,6 +45,7 @@ from app.services.directing.errors import DirectingOutputError
 from app.services.directing.review_revision import ReviewRevisionService
 from app.services.directing.storyboard_assembly import repair_unsupported_storyboard_subjects, validate_storyboard
 from app.services.directing.storyboard_harness import StoryboardDecision, StoryboardHarness, draft_storyboard
+from app.services.directing.storyboard_identity import identity_basis, resolve_identity
 from app.services.directing.storyboard_production import plan_storyboard_production
 from app.services.directing.storyboard_prompt import prompt_units
 from app.services.directing.storyboard_replan import (
@@ -817,11 +818,15 @@ class TaskWorker:
             saved = prior['storyboard_structure']
         else:
             try:
-                return await self._run_script(task, harness, args, stopped, execute=draft_storyboard)
+                generated = await self._run_script(task, harness, args, stopped, execute=draft_storyboard)
             except DirectingOutputError as error:
                 saved = error.storyboard_structure
                 if not saved or not saved.get('draft'):
                     raise
+            else:
+                return await self._check_source_named_identity(task, harness, stopped, generated)
+        if saved.get('source_named_identity'):
+            return await self._check_source_named_identity(task, harness, stopped, SceneStoryboard.model_validate(saved['draft']))
         retained = diagnose_retained_structure(saved, args)
         if not retained['issues']:
             failure = DirectingOutputError('分镜校验未完成，已保留草案。')
@@ -851,8 +856,35 @@ class TaskWorker:
         failure.storyboard_structure = {**saved, 'decision_reason': reason}
         raise failure
 
+    async def _identity_resolution(self, task, harness, stopped, draft, args):
+        if basis := identity_basis(draft, args):
+            inputs = {'draft': draft, 'args': args, 'basis': basis, 'state': task.storyboard_interaction or {}}
+            stopped.clear()
+            return await self._run_script(task, harness, inputs, stopped, execute=resolve_identity)
+        return None
+
+    async def _check_source_named_identity(self, task, harness, stopped, generated):
+        """Literal names still need a decision when one action can represent two character identities."""
+        draft = generated.model_dump(mode='json')
+        resolution = await self._identity_resolution(task, harness, stopped, draft, task.input_snapshot['run_args'])
+        if not resolution:
+            return generated
+        candidate, pending, reason = resolution
+        if candidate:
+            return candidate
+        saved = {'source_named_identity': True, 'draft': draft, 'output': generated.model_dump_json(),
+                 'issues': [], 'draft_issues': [], 'attempt_issues': []}
+        if pending:
+            await self._pause_storyboard_decision(task, harness, {'storyboard_structure': saved}, pending, phase='structure')
+            return None
+        failure = DirectingOutputError(reason)
+        failure.storyboard_structure = {**saved, 'decision_reason': reason}
+        raise failure
+
     async def _decide_storyboard_structure(self, task, harness, stopped, retained, args):
         """Process remaining structural choices through the shared decision loop."""
+        if resolution := await self._identity_resolution(task, harness, stopped, retained['draft'], args):
+            return resolution
         if resolution := self._resolve_shared_subject_scope(task, retained, args):
             return resolution
         repair = None

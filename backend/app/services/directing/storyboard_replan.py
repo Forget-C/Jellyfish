@@ -246,12 +246,17 @@ def approved_draft_revision(checkpoint):
 
 def shared_scope_for_replan(task, checkpoint, draft_revision):
     """Resolve the same validated pre-assembly correction when showing and executing a combined proposal."""
+    from app.services.directing.storyboard_identity import identity_scope_for_replan
     from app.services.directing.storyboard_structure import diagnose_retained_structure, shared_subject_scope_choice
 
     saved = checkpoint.get('storyboard_structure') or {}
     if not saved.get('draft') or approved_draft_revision({'review_draft': saved['draft']}) != draft_revision:
         return None
     args = storyboard_run_args(task, checkpoint)
+    state = task.storyboard_interaction or {}
+    scope = (state.get('resume') or {}).get('scope') or state.get('pending_scope') or ''
+    if scope.startswith('structure:identity:'):
+        return identity_scope_for_replan(saved['draft'], args, scope)
     return shared_subject_scope_choice(diagnose_retained_structure(saved, args), args)
 
 

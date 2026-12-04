@@ -543,6 +543,78 @@ try {
   await failureCard.getByText(/角色身份确认后/).waitFor()
   assert.equal(await failureCard.getByText(/孙悟空的分身.*未出现在原文/).count(), 1)
   assert.ok(!(await data(canvas(mixed.canvas_id))).document.storyboard)
+  await closeAssistant()
+  await control({ storyboard_identity_only: true })
+  const identityLocation = page.url()
+  async function submitIdentityOpinion(text) {
+    await question.getByRole('button', { name: '输入其他意见', exact: true }).click()
+    await question.getByRole('textbox', { name: '其他意见', exact: true }).fill(text)
+    await question.getByRole('button', { name: '确认', exact: true }).click()
+  }
+  async function verifyIdentityCanvas(task, independent) {
+    const enter = assistant.getByRole('button', { name: '进入画布', exact: true })
+    await enter.waitFor()
+    const document = (await data(canvas(task.canvas_id))).document
+    const shots = document.storyboard.shots
+    assert.equal(shots.length, 9)
+    const actor = document.cards.find(c => c.type === 'content.character' && c.name === '孙悟空')
+    const clones = document.cards.filter(c => c.type === 'content.character' && c.name.includes('分身'))
+    assert.equal(clones.length, independent ? 1 : 0)
+    for (const [i, shot] of shots.entries()) {
+      const active = independent && [4, 5].includes(i)
+      assert.deepEqual(new Set(shot.object_ids), new Set(active ? [actor.object_id, clones[0].object_id] : [actor.object_id]))
+    }
+    assert.ok(JSON.stringify(document.cards.find(c => c.id === shots[4].card_id)).includes('围攻'))
+    assert.ok(JSON.stringify(document.cards.find(c => c.id === shots[5].card_id)).includes('击破'))
+    await enter.click()
+    await page.waitForURL(url => url.searchParams.get('canvas') === task.canvas_id)
+    await page.goto(identityLocation)
+  }
+  const identity = await launchAdditionalStoryboard('同一分身的身份')
+  await question.getByText(/化作千只分身围攻/).first().waitFor({ timeout: 8000 })
+  const identitySession = studio + '/chat/sessions/storyboard/' + identity.task_id
+  const identityQuestion = (await data(identitySession + '/snapshot')).history.pending_question
+  assert.deepEqual(identityQuestion.shot_ids, ['s5', 's6'])
+  await closeAssistant()
+  await card('同一分身的身份').getByRole('button', { name: '查看提取进度', exact: true }).click()
+  await submitIdentityOpinion('为什么要核对分身？')
+  await assistant.getByText('两镜都引用了分身，它们应采用同一身份。').waitFor()
+  assert.equal((await data(identitySession + '/snapshot')).history.pending_question.id, identityQuestion.id)
+  const answer = page.waitForResponse(response => response.request().method() === 'POST' && response.url().endsWith('/answer'))
+  await question.getByRole('button', { name: '同意', exact: true }).click()
+  const acceptedIdentity = await answer
+  assert.ok(acceptedIdentity.ok())
+  await request(acceptedIdentity.url(), 'POST', acceptedIdentity.request().postDataJSON())
+  await verifyIdentityCanvas(identity, false)
+  const independent = await launchAdditionalStoryboard('分身独立管理')
+  await question.getByText(/没有可核实的角色参考图/).waitFor()
+  await submitIdentityOpinion('将分身作为独立角色管理')
+  await verifyIdentityCanvas(independent, true)
+  const expandedIdentity = await launchAdditionalStoryboard('扩大分身方案')
+  await submitIdentityOpinion('把镜头四至六都改成固定机位')
+  await question.getByText(/扩大后的|超出原建议范围/).first().waitFor()
+  assert.ok(!(await data(canvas(expandedIdentity.canvas_id))).document.storyboard)
+  await question.getByRole('button', { name: '拒绝', exact: true }).click()
+  await question.waitFor({state: 'hidden'})
+  await closeAssistant()
+  await control({ storyboard_identity_only: 'source-name' })
+  const namedIdentity = await launchAdditionalStoryboard('原文名也需要角色取舍')
+  await question.getByText(/化作千只分身围攻/).first().waitFor()
+  await question.getByRole('button', { name: '同意', exact: true }).click()
+  await verifyIdentityCanvas(namedIdentity, false)
+  await control({ storyboard_identity_only: true })
+  const basisVersion = (await data(battleApi)).source_version
+  for (const [choice, note] of [[false, '将分身作为孙悟空的动作效果'], [true, '将分身作为独立角色管理']]) {
+    const url = battleApi + '/shooting-explanations'
+    const before = await data(url + '?source_version=' + basisVersion)
+    await data(url, 'PUT', { request_id: 'identity-' + choice, source_version: basisVersion,
+      expected_version: before.version, preparation: {notes: [{id: 'role', text: note, choice: 'adopt'}]} })
+    await page.goto(identityLocation)
+    const decided = await launchAdditionalStoryboard('沿用角色决定' + choice)
+    await verifyIdentityCanvas(decided, choice)
+    assert.equal((await data(studio + '/chat/sessions/storyboard/' + decided.task_id + '/snapshot')).history.messages
+      .filter(message => message.question_id).length, 0)
+  }
   process.stdout.write(JSON.stringify({ output, passed: true }) + '\n')
 
 } finally {
