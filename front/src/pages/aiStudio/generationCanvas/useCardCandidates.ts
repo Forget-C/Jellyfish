@@ -12,6 +12,7 @@ export function useCardCandidates(projectId: string, canvasId: string, cardId: s
   const compiledFor = JSON.stringify([videoRefresh?.modelId, compileCapability])
   const scope = JSON.stringify([outputsScope, compile, compiledFor])
   const paused = videoRefresh?.paused === true
+  const retainCompilation = !!videoRefresh
   const outputsRead = useRef<{ scope: string; request: ReturnType<typeof Canvases.canvasCardOutputs> }>()
   const latest = useRef<string | undefined>(scope); latest.current = paused ? undefined : scope
   useEffect(() => {
@@ -38,7 +39,7 @@ export function useCardCandidates(projectId: string, canvasId: string, cardId: s
       }
       if (revision !== undefined && input && input.revision !== revision) return
       setValue(previous => ({ entity, scope, candidates: data.candidates, outputs: data.outputs, revision: data.revision, compiledFor,
-        compiled: input || (videoRefresh && previous?.entity === entity && previous.compiledFor === compiledFor ? previous.compiled : undefined),
+        compiled: input || (retainCompilation && previous?.entity === entity && previous.compiledFor === compiledFor ? previous.compiled : undefined),
         error: input || !compile ? '' : '已保存输入诊断读取失败，请保存或重开后重试' }))
     }).catch(() => {
       if (!active || latest.current !== scope) return
@@ -46,7 +47,7 @@ export function useCardCandidates(projectId: string, canvasId: string, cardId: s
         scope, error: '已保存输入读取失败，请保存或重开后重试' }))
     })
     return () => { active = false; compilation?.cancel() }
-  }, [projectId, canvasId, cardId, revision, outputsScope, scope, compile, entity, paused, compiledFor])
+  }, [projectId, canvasId, cardId, revision, outputsScope, scope, compile, entity, paused, compiledFor, retainCompilation, value?.scope])
   if (value?.entity === entity) return { ...value, compiled: videoRefresh && value.compiledFor !== compiledFor ? undefined : value.compiled, loading: value.scope !== scope }
   return { candidates: [], outputs: [], revision, compiled: undefined, error: '', loading: true }
 }

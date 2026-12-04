@@ -176,6 +176,7 @@ try {
   await modelEditor.and(page.locator('[data-narrow="false"][data-expanded="false"]')).waitFor()
   const layout = async () => ({
     prompt: await prompt.boundingBox(),
+    scroll: await prompt.evaluate(editor => editor.scrollTop),
     footer: await modelEditor.getByRole('button', { name: '预检运行', exact: true }).boundingBox(),
     ratio: await modelEditor.getByRole('combobox', { name: '视频画幅', exact: true }).boundingBox(),
   })
@@ -192,7 +193,11 @@ try {
   await characterTile.waitFor()
   assert.deepEqual(await layout(), initialBounds)
   assert.ok(await prompt.evaluate(editor => editor === document.activeElement && editor.contains(getSelection().anchorNode)))
+  const beforeBurst = compileReads
+  await editOpeningText('孙悟空双手挥动')
+  await editOpeningText('孙悟空双手挥棒，向右')
   await editOpeningText('双手挥棒')
+  assert.equal(compileReads, beforeBurst, 'consecutive text edits wait for a pause')
   await associations.getByRole('button', { name: /孙悟空.*候选/ }).waitFor()
   assert.deepEqual(await layout(), initialBounds)
   await editOpeningText('孙悟空挥棒')
@@ -447,7 +452,7 @@ try {
   const savedTail = (await (await fetch(audioUrl)).json()).data.document.cards.find(card => card.id === 'audio-model').input_bindings
   assert.deepEqual(savedTail.map(binding => binding.input_port), ['last_frame'])
   assert.deepEqual(tailIssue?.target.path, ['input_bindings', savedTail[0].id])
-  await audioDetails.getByLabel('输入区', { exact: true }).getByText('当前模型使用尾帧时需要先采用首帧', { exact: true }).waitFor()
+  await audioDetails.getByRole('listitem').filter({ hasText: /^当前模型使用尾帧时需要先采用首帧$/ }).waitFor()
   assert.equal((await providerSubmissions()).length, 0, 'a blocked tail-only preview sends no provider request')
   const videoModes = {
     text_to_video: { ratios: ['16:9'] },
@@ -536,7 +541,7 @@ try {
   const subject = modeUses.getByRole('button', { name: '采用 @图片2 为主体图片', exact: true })
   await subject.waitFor()
   assert.equal(await subject.isEnabled(), false, 'the candidate remains, but cannot be adopted together with the first frame')
-  await modeDetails.getByText('当前模式不支持已有视频画幅，配置已保留', { exact: true }).waitFor()
+  await modeDetails.getByRole('listitem').filter({ hasText: /^当前模式不支持已有视频画幅，配置已保留$/ }).waitFor()
   const resolution = modeDetails.getByRole('combobox', { name: '分辨率', exact: true })
   await resolution.click()
   const visibleOptions = page.locator('.ant-select-dropdown:visible .ant-select-item-option')
@@ -621,8 +626,7 @@ try {
   await modeDetails.getByRole('combobox', { name: '选择模型', exact: true }).click()
   await visibleOptions.getByText('viduq2-pro-effective', { exact: true }).click()
   await modeDetails.getByText(/^已保存输入(?:诊断)?读取失败，请保存或重开后重试$/).first().waitFor()
-  const fallbackWarning = modeDetails.getByLabel('输入区', { exact: true })
-    .getByText('实际提交参考素材数量超出当前模式范围', { exact: true })
+  const fallbackWarning = modeDetails.getByRole('listitem').filter({ hasText: /^实际提交参考素材数量超出当前模式范围$/ })
   assert.deepEqual({ warnings: await fallbackWarning.count(), requests: blockedReads.sort() },
     { warnings: 1, requests: ['compile'] }, 'capability-only refresh recompiles, with current local feedback on failure')
   await page.unroute(modeReads)
