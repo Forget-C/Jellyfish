@@ -37,7 +37,7 @@ function contentKey(document: PromptDocument) {
 export type PromptEditorHandle = { insertReference: (source: OutputIdentity) => void; readVisible: () => PromptDocument }
 
 /** DOM 仅作为输入表面；持久值是有稳定身份的片段，组合输入期间不重建 DOM。 */
-export function PromptEditor({ compact = false, onSubmit, submitDisabled, toolsHost, document, card, value, onChange, disabled, candidates: incomingCandidates = [], referenceActionsRef, fieldLabel, fieldDescriptionId, fieldPlaceholder, allReferences = false }: { fieldLabel?: string; fieldDescriptionId?: string; fieldPlaceholder?: string; allReferences?: boolean; referenceActionsRef?: Ref<PromptEditorHandle>; compact?: boolean; onSubmit?: () => void; submitDisabled?: boolean; toolsHost?: HTMLElement | null; document: CanvasDocument; card: GenerationCard; value: PromptDocument; onChange: (value: PromptDocument) => void; disabled?: boolean; candidates?: Candidate[] }) {
+export function PromptEditor({ compact = false, onSubmit, submitDisabled, toolsHost, document, card, value, onChange, onInputActivity, disabled, candidates: incomingCandidates = [], referenceActionsRef, fieldLabel, fieldDescriptionId, fieldPlaceholder, allReferences = false }: { fieldLabel?: string; fieldDescriptionId?: string; fieldPlaceholder?: string; allReferences?: boolean; referenceActionsRef?: Ref<PromptEditorHandle>; compact?: boolean; onSubmit?: () => void; submitDisabled?: boolean; toolsHost?: HTMLElement | null; document: CanvasDocument; card: GenerationCard; value: PromptDocument; onChange: (value: PromptDocument) => void; onInputActivity?: (composing: boolean) => void; disabled?: boolean; candidates?: Candidate[] }) {
   const uiText = useUiText()
   const root = useRef<HTMLDivElement>(null), composing = useRef(false), local = useRef(value), renderedContent = useRef('')
   const [category, setCategory] = useState('text'), [query, setQuery] = useState(''), [activeKey, setActiveKey] = useState<string | null>()
@@ -300,8 +300,9 @@ export function PromptEditor({ compact = false, onSubmit, submitDisabled, toolsH
       <span aria-hidden="true" style={{ position: 'fixed', pointerEvents: 'none', left: popupAnchor.left, top: popupAnchor.top, height: popupAnchor.height, width: 1 }} />
     </Popover>, window.document.body)}
     <div ref={root} data-diagnostic-control="prompt" role="textbox" aria-label={fieldLabel || uiText("模型正文")} aria-describedby={fieldDescriptionId} aria-multiline="true" aria-readonly={disabled} aria-disabled={disabled} aria-autocomplete="list" aria-controls={query ? listId : undefined} aria-activedescendant={query && active ? `${listId}-${matches.indexOf(active)}` : undefined} contentEditable={!disabled} suppressContentEditableWarning className="generation-prompt-editor" aria-placeholder={compact ? placeholder : undefined} data-placeholder={placeholder} data-empty={!(value.segments || []).some(segment => segment.kind !== 'text' || segment.text?.trim())}
-      onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false; publish(read()); refreshLabels(previous => previous + 1); updateQuery(); if (/[\s,;:()，。；：、（）!?！？]$/.test(textBeforeCaret())) confirm(false, incomingCandidates) }}
+      onCompositionStart={() => { composing.current = true; onInputActivity?.(true) }} onCompositionEnd={() => { composing.current = false; onInputActivity?.(false); publish(read()); refreshLabels(previous => previous + 1); updateQuery(); if (/[\s,;:()，。；：、（）!?！？]$/.test(textBeforeCaret())) confirm(false, incomingCandidates) }}
       onInput={() => {
+        onInputActivity?.(composing.current)
         root.current?.querySelectorAll('[data-prompt-caret]').forEach(node => node.remove())
         const next = read(); publish(next)
         if (composing.current) return

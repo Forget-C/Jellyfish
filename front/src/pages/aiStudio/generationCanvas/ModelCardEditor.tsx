@@ -79,19 +79,35 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
   useEffect(() => { setPromptDraft(undefined); setEditRisk(false); setConfirmedHere(false) }, [card.id])
 
   const videoCard = card.type === 'model.video' ? (card as VideoModelCard) : undefined
-  const resolved = useCardCandidates((document.project_id || ''), document.id, card.id, savedRevision, modelOutputs, true, videoCard && capability)
+  const incomingEdges = videoCard ? document.edges?.filter(edge => edge.target_card === card.id) || [] : []
+  const referenceSources = new Set(incomingEdges.map(edge => edge.source_card))
+  const referenceScope = videoCard && JSON.stringify([document.id, card.id, card.model_id, capability, incomingEdges,
+    document.input_order?.[card.id], document.cards?.filter(source => referenceSources.has(source.id) && source.type?.startsWith('reference.')),
+    videoCard.input_bindings, videoCard.design_media_uses, videoCard.excluded_subject_card_ids, videoCard.config])
+  const [pausedScope, setPausedScope] = useState<string>()
+  const refreshTimer = useRef<ReturnType<typeof setTimeout>>()
+  useEffect(() => () => clearTimeout(refreshTimer.current), [card.id])
+  const onPromptActivity = (composing: boolean) => {
+    clearTimeout(refreshTimer.current)
+    setPausedScope(referenceScope)
+    if (!composing) refreshTimer.current = setTimeout(() => setPausedScope(undefined), 400)
+  }
+  const savedModelId = savedCard?.type === 'model.video' && 'model_id' in savedCard ? savedCard.model_id : undefined
+  const refreshPaused = !!referenceScope && pausedScope === referenceScope
+  const resolved = useCardCandidates((document.project_id || ''), document.id, card.id, savedRevision, modelOutputs, true, videoCard && capability, videoCard && { paused: refreshPaused, modelId: savedModelId })
   const { isIndependentDesignEdge, cardTitles, cardDefinitions, candidatePorts } = useGraphRules()
   const adopted = card.input_bindings || []
   const formalOutputs = resolved.loading ? modelOutputs?.[card.id] || [] : resolved.outputs
   const videoOutputs = [...resolved.candidates, ...(resolved.compiled?.media || [])]
-  const savedVideo = videoCard && savedCard?.type === 'model.video' && 'model_id' in savedCard && savedCard.model_id === videoCard.model_id
-    && !documentPending && !resolved.loading && !resolved.error && savedRevision !== undefined && resolved.compiled?.revision === savedRevision
-    ? compiledVideoReferences(videoCard, resolved.compiled) : undefined
+  const videoCompilation = videoCard?.model_id === savedModelId ? resolved.compiled : undefined
+  const savedVideo = videoCard && videoCompilation ? compiledVideoReferences(videoCard, videoCompilation) : undefined
+  const refreshingVideo = !!videoCard && (documentPending || resolved.loading || refreshPaused)
   const videoUses = videoCard && !savedVideo ? videoReferenceUses(videoCard, videoOutputs) : []
   const videoMode = savedVideo?.mode ?? videoReferenceMode(videoUses)
   const [secondsDraft, setSecondsDraft] = useState<string>()
   const videoOutput = videoCard && videoOutputChoices(videoCard.config, capability, videoMode, secondsDraft)
-  const durationPending = !!(videoCard && editorOpen && !disabled && (secondsDraft !== undefined || videoOutput?.secondsIssue))
+  const savedDurationIssue = !refreshingVideo && videoOutput?.secondsIssue
+  const durationPending = !!(videoCard && editorOpen && !disabled && (secondsDraft !== undefined || savedDurationIssue))
   useLayoutEffect(() => {
     if (!durationPending || !onPendingVideoDuration) return
     onPendingVideoDuration(card.id)
@@ -161,7 +177,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
   if (videoCard && videoOutput) parameters = <VideoModelParameters card={videoCard} capability={capability} mode={videoMode}
     disabled={disabled} onChange={onChange} output={videoOutput} secondsDraft={secondsDraft}
     onSecondsDraftChange={setSecondsDraft} onSecondsCommit={commitSeconds} />
-  const hasSavedSoundDesign = !resolved.loading && resolved.compiled?.used?.some(item =>
+  const hasSavedSoundDesign = videoCompilation?.used?.some(item =>
     item.available !== false && !!item.text && item.payload && 'design_type' in item.payload &&
     ['direction.dialogue', 'direction.sound'].includes(item.payload.design_type))
   const bindings = card.input_bindings || []
@@ -229,10 +245,10 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
     if (promptDraft || missingPromptConnection(prompt)) setPromptDraft(prompt)
     else onChange(withEditorPrompt(card, prompt))
   }
-  const submitDisabled = !!(disabled || busy || checking || runDisabled || promptDraft || videoOutput?.secondsIssue || !hasInput)
+  const submitDisabled = !!(disabled || busy || checking || runDisabled || promptDraft || savedDurationIssue || secondsDraft !== undefined && videoOutput?.secondsIssue || !hasInput)
   const submit = () => { if (!submitDisabled && commitSeconds()) onPrecheck?.() }
   const [subjectActionError, setSubjectActionError] = useState('')
-  const subjectWarnings = videoCard ? resolved.compiled?.diagnostics?.filter(item => item.code.startsWith('SUBJECT_IMAGE_') || item.code === 'CREATIVE_REFERENCE_IMAGE_MISSING') || [] : []
+  const subjectWarnings = videoCard ? videoCompilation?.diagnostics?.filter(item => item.code.startsWith('SUBJECT_IMAGE_') || item.code === 'CREATIVE_REFERENCE_IMAGE_MISSING') || [] : []
   const enableImages = async () => {
     if (!card.model_id) return
     try {
@@ -268,7 +284,9 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
       </div>)}
     </section>
   }
-  const automatic = savedVideo ? resolved.compiled?.automatic_subject_images || {} : {}
+  const automatic = Object.fromEntries(Object.entries(videoCompilation?.automatic_subject_images || {}).filter(([id]) =>
+    hasSourceConnection({ canvas_id: document.id, card_id: id, port_id: 'image', position: 0 }) && !videoCard?.excluded_subject_card_ids?.includes(id)
+      && !adopted.some(binding => binding.source.card_id === id && binding.input_port === 'subject_image')))
   const directInput = (output: CanvasResolvedOutput, context?: AssociationDetailContext) => {
 
     const binding = bindings.find(value => sourceKey(value.source) === sourceKey(output.source))
@@ -303,7 +321,16 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
     const issue = empty ? empty.type?.startsWith('model.') ? '尚无生成结果' : '暂无可用内容' : [...new Set(entry.outputs.flatMap(output => associationIssues(output).map(issue => issue.message)))].join('；') || undefined
     return { ...entry, label: entry.kind === 'design' ? name : displayLabel(entry.outputs[0]), description: `${name} ${displayLabel(entry.outputs[0])} · ${selected ? '使用中' : '候选'}`, used: selected, issue }
   })
-  const status = <><details ref={management} className="generation-material-candidates"><summary aria-label={uiText("管理候选与采用")} title={uiText("管理候选与采用")}>{uiText("关联")} {entries.length} {uiText("· 已采用")} {adopted.length + Object.keys(automatic).length}{resolved.compiled?.media?.some(item => item.design_sources?.length) && uiText(" · 携带 {{length}}", { length: resolved.compiled.media.filter(item => item.design_sources?.length).length })}</summary>
+  const status = <><details ref={management} className="generation-material-candidates"><summary aria-label={uiText("管理候选与采用")} title={uiText(refreshingVideo ? "参考待更新" : "管理候选与采用")}>{uiText("关联")} {entries.length} {uiText("· 已采用")} {adopted.length + Object.keys(automatic).length}{resolved.compiled?.media?.some(item => item.design_sources?.length) && uiText(" · 携带 {{length}}", { length: resolved.compiled.media.filter(item => item.design_sources?.length).length })}</summary>
+    {refreshingVideo && <small role="status">{uiText("参考待更新")}</small>}
+    {videoCard && diagnostics.length > 0 && <Alert type="warning" message={<ul>{diagnostics.map(message => <li key={message}>{message}</li>)}</ul>} />}
+    {videoCard?.model_id && capability && (!audioSwitch || hasSavedSoundDesign) && <small aria-label={uiText("原生声音输出能力")}>
+      {hasSavedSoundDesign && uiText("已保存输入采用声音设计 · ")}
+      {audioSwitch ? uiText((videoCard.config?.audio ?? nativeAudio) ? "已开启" : "已关闭") : nativeAudio ? uiText("当前视频模式支持原生音轨，音轨由供应商决定") : <>
+        {uiText("原生声音输出：")}{capability.native_audio_output?.connected || someModeHasNativeAudio
+          ? uiText("当前模式不支持") : audioCapabilityStatus(capability.native_audio_output)}
+      </>}
+    </small>}
     <div ref={setReferenceTools} />
     <section aria-label={uiText("候选参考区")}>{references}</section>
     <section role="region" aria-label={uiText("已保存直接输入")}>
@@ -369,14 +396,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
   const associations = <CanvasAssociations entries={entries} sourceActions={sourceActions} sessionKey={`${card.id}:${editorOpen}`} loading={resolved.loading} error={resolved.error} renderDetails={renderDetails} onLocateSource={onLocateDesign} onInspect={() => { if (management.current) management.current.open = false }} />
   return <CardComposer associations={associations} parameters={modelParameters} parameterAction={resultDisplay} status={status}
     submit={<WorkbenchIconButton className="generation-material-submit" variant="primary" label={busy ? uiText("运行中") : uiText("预检运行")} icon={<ArrowUpOutlined />} loading={checking} disabled={submitDisabled} onClick={submit} />}>
-    {diagnostics.length > 0 && <Alert type="warning" message={<ul>{diagnostics.map(message => <li key={message}>{message}</li>)}</ul>} />}
-    {videoCard?.model_id && capability && (!audioSwitch || hasSavedSoundDesign) && <small aria-label={uiText("原生声音输出能力")}>
-      {hasSavedSoundDesign && uiText("已保存输入采用声音设计 · ")}
-      {audioSwitch ? uiText((videoCard.config?.audio ?? nativeAudio) ? "已开启" : "已关闭") : nativeAudio ? uiText("当前视频模式支持原生音轨，音轨由供应商决定") : <>
-        {uiText("原生声音输出：")}{capability.native_audio_output?.connected || someModeHasNativeAudio
-          ? uiText("当前模式不支持") : audioCapabilityStatus(capability.native_audio_output)}
-      </>}
-    </small>}
+    {!videoCard && diagnostics.length > 0 && <Alert type="warning" message={<ul>{diagnostics.map(message => <li key={message}>{message}</li>)}</ul>} />}
     {capabilityError && <Alert type="warning" message={uiText("{{reason}}，原配置和连线已保留", { reason: capabilityError })} />}
     {!card.model_id && defaultModelReason && <Alert type="warning" message={uiText("默认模型不可用，请手动选择模型")}
       description={defaultModelReason} />}
@@ -384,7 +404,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
 
 
     <div className="generation-material-prompt">
-      {resolved.error && <Alert type="warning" message={resolved.error} />}
+      {!videoCard && resolved.error && <Alert type="warning" message={resolved.error} />}
       {(generated || promptDraft) && <Space>
         {promptDraft ? <><WorkbenchButton disabled={disabled || missingPromptConnection(promptDraft)} onClick={() => {
           const next = withEditorPrompt(card, promptDraft) as VideoModelCard
@@ -400,7 +420,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
         setEditRisk(false)
         setPromptDraft(editorPrompt(card))
       }}><p>{uiText("修改主体提示词可能改变分镜表达，已采用的设计仍会参与生成。修改不会同步更新设计卡。")}</p></WorkbenchModal>
-      <PromptEditor referenceActionsRef={promptEditor} compact onSubmit={submit} submitDisabled={submitDisabled} toolsHost={referenceTools} document={document} card={card} value={promptDraft || editorPrompt(card)} candidates={sources.map(item => ({ source: item.source, token: item.token || '', displayLabel: displayLabel(item), available: item.available !== false || !!item.processing_status, inputPorts: supportedPorts(item), disabledReason: candidateIssue(item), ...(card.type === 'model.image' ? { name: labelFor(item), fileId: item.modality === 'image' ? item.file_id : undefined, adopted: adopted.some(binding => sourceKey(binding.source) === sourceKey(item.source)) } : {}) }))} disabled={disabled || !!generated && !promptDraft} onChange={changePrompt} />
+      <PromptEditor referenceActionsRef={promptEditor} onInputActivity={videoCard ? onPromptActivity : undefined} compact onSubmit={submit} submitDisabled={submitDisabled} toolsHost={referenceTools} document={document} card={card} value={promptDraft || editorPrompt(card)} candidates={sources.map(item => ({ source: item.source, token: item.token || '', displayLabel: displayLabel(item), available: item.available !== false || !!item.processing_status, inputPorts: supportedPorts(item), disabledReason: candidateIssue(item), ...(card.type === 'model.image' ? { name: labelFor(item), fileId: item.modality === 'image' ? item.file_id : undefined, adopted: adopted.some(binding => sourceKey(binding.source) === sourceKey(item.source)) } : {}) }))} disabled={disabled || !!generated && !promptDraft} onChange={changePrompt} />
     </div>
     {!busy && (disabled || runDisabled) && <small role="status">{uiText("当前不可提交，请核对保存与运行状态")}</small>}
   </CardComposer>
