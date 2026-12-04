@@ -51,8 +51,8 @@ def resolve_assistant_context(canvas: GenerationCanvas, request: CanvasAssistant
             targets = [card_id for card_id in cards if card_id in priority] if priority else selection
             scope = 'selection'
         else:
-            targets = list(cards)
             priority.update(selection)
+            targets = sorted(cards, key=lambda card_id: card_id not in priority)
 
     adopted = dict.fromkeys(sorted(targets, key=lambda card_id: card_id not in priority))
     pending = list(targets)

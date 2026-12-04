@@ -13,6 +13,45 @@ from tests.test_generation_canvas_api import canvas_client, canvas_file_store  #
 
 
 @pytest.mark.asyncio
+async def test_text_model_target_choice_survives_deleted_card(canvas_client, monkeypatch):
+    async with canvas_client.canvas_sessions.begin() as db:
+        provider = await db.get(Provider, 'canvas-provider')
+        provider.api_key = 'local-test-key'
+        db.add(ModelSettings(id=1, default_text_model_id='canvas-text'))
+    canvas = (await canvas_client.post('/canvases', json={'name': '选卡'})).json()['data']
+    url = f"/canvases/{canvas['id']}"
+    draft = {**canvas['document'], 'cards': [{'id': cid, 'type': 'model.video'} for cid in ('first', 'second')],
+             'display_titles': {'card:first': 'S05', 'card:second': 'S05'}}
+    original_send = httpx.AsyncClient.send
+
+    async def respond(client, request, **kwargs):
+        if request.url.host != 'example.test':
+            return await original_send(client, request, **kwargs)
+        messages = json.loads(request.content)['messages']
+        missing = any('请说明并重新请用户选择' in str(message['content']) for message in messages)
+        choices = ['second'] if missing else ['first', 'second']
+        content = json.dumps({'question': '请选择镜头', 'candidates': [{'card_id': cid} for cid in choices]})
+        return httpx.Response(200, request=request, json={'id': 'text', 'object': 'chat.completion', 'created': 1,
+            'model': 'canvas-text', 'choices': [{'index': 0, 'finish_reason': 'stop',
+            'message': {'role': 'assistant', 'content': content}}]})
+
+    monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
+    context = {'draft': draft, 'revision': canvas['revision'], 'scope': 'auto'}
+    result = await observe_canvas_turn(canvas_client, url, json={'request_id': 'choose', 'text': '改 S05', 'context': context})
+    question = result.detail['question']
+    assert question['card_selection'] and len(question['options']) == 2
+    draft['cards'].pop(0)
+    del draft['display_titles']['card:first']
+    session = canvas_chat_url(url)
+    answer = await canvas_client.post(session + '/turns/choose/answer', json={'question_id': question['id'],
+        'answer': question['options'][0], 'current_canvas': context})
+    assert answer.status_code == 202, answer.text
+    event = await wait_for_chat_event(canvas_client, session, 'choose', 'question.asked', after=answer.json()['data']['cursor'])
+    assert len(event['detail']['question']['options']) == 1
+    assert not event['detail'].get('proposal')
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize('scene_owned', [False, True])
 @pytest.mark.parametrize(('scope', 'prompt', 'clarify', 'targets'), [
     ('auto', '帮我修改所有视频卡的标题', False, ['s05', 's06']),
@@ -85,8 +124,8 @@ async def test_assistant_discovers_cards_from_conversation(canvas_client, monkey
     if clarify:
         assert {'s05', 's06', 'image'}.issubset(read_ids)
         assert result.event['type'] == 'question.asked' and not result.detail.get('proposal')
-        [choice, custom] = result.detail['question']['options']
-        assert '视频' in choice and '转身' in choice and custom == '都不是，补充描述'
+        [choice] = result.detail['question']['options']
+        assert '视频' in choice and '转身' in choice and result.detail['question']['card_selection']
         updated = {**current['document'], 'display_titles': {'card:s06': 'S06｜用户刚改名'}}
         saved = await canvas_client.put(url, json={'request_id': 'rename', 'expected_revision': current['revision'], 'document': updated})
         assert saved.is_success, saved.text

@@ -194,7 +194,8 @@ export type { CanvasAssistantProposalDecision } from './models/CanvasAssistantPr
 export type { CanvasAssistantProposalIssue } from './models/CanvasAssistantProposalIssue';
 export type { CanvasAssistantProposalResult } from './models/CanvasAssistantProposalResult';
 export type { CanvasAssistantQuestion } from './models/CanvasAssistantQuestion';
-export type { CanvasAssistantQuestionAnswer } from './models/CanvasAssistantQuestionAnswer';
+export type { CanvasAssistantQuestionAnswer_Input } from './models/CanvasAssistantQuestionAnswer_Input';
+export type { CanvasAssistantQuestionAnswer_Output } from './models/CanvasAssistantQuestionAnswer_Output';
 export type { CanvasAssistantQueuedText } from './models/CanvasAssistantQueuedText';
 export type { CanvasAssistantQueueItem } from './models/CanvasAssistantQueueItem';
 export type { CanvasAssistantReadCard } from './models/CanvasAssistantReadCard';

@@ -188,6 +188,7 @@ class CanvasAssistantQuestion(BaseModel):
 
     id: str
     text: str
+    card_selection: bool = Field(default=False, exclude_if=lambda value: not value)
     options: list[str]
     continuation: Literal['same_turn', 'new_turn'] | None = Field(default=None, exclude_if=lambda value: value is None)
     preview: CanvasAssistantReadOnlyPreview | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -198,6 +199,7 @@ class CanvasAssistantQuestionAnswer(BaseModel):
     """An answer belongs to exactly one creative question within a turn."""
 
     model_config = ConfigDict(extra='forbid')
+    current_canvas: CanvasAssistantDraftContext | None = Field(default=None, exclude_if=lambda value: value is None)
     question_id: Annotated[str, StringConstraints(min_length=1, max_length=128)]
     answer: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
     continuation: Literal['continue', 'defer'] | None = Field(default=None, exclude_if=lambda value: value is None)

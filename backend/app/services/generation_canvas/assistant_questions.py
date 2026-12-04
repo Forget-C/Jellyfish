@@ -3,8 +3,8 @@
 from typing import Annotated, Literal
 
 from langchain_core.tools import tool
-from langgraph.types import Command, interrupt
-from pydantic import BaseModel, Field, StringConstraints
+from langgraph.types import Command, Interrupt, interrupt
+from pydantic import BaseModel, Field, StringConstraints, ValidationError
 
 from app.schemas.canvas_assistant_layout import CardId
 from app.services.generation_canvas.assistant_context import visible_card_name
@@ -19,6 +19,24 @@ class CandidateCard(BaseModel):
 
     card_id: CardId
     summary: Annotated[str, StringConstraints(max_length=160)] = ''
+
+
+class CandidateQuestion(BaseModel):
+    """Text-model equivalent of the candidate question tool."""
+
+    question: QuestionText
+    candidates: Annotated[list[CandidateCard], Field(max_length=20)]
+
+
+def text_candidate_question(raw, question_id):
+    """Decode a question without consuming other structured responses."""
+    try:
+        question = CandidateQuestion.model_validate_json(raw)
+    except ValidationError:
+        return None
+    value = {'text': question.question, 'options': [],
+             'candidates': [candidate.model_dump() for candidate in question.candidates]}
+    return CreativeQuestionPending(Interrupt(value=value, id=question_id))
 
 
 def candidate_options(candidates, context):

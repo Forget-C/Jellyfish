@@ -10,6 +10,7 @@ import type { CanvasAssistantReadOnlyPreview } from './CanvasAssistantReadOnlyPr
 export type CanvasAssistantQuestion = {
     id: string;
     text: string;
+    card_selection?: boolean;
     options: Array<string>;
     continuation?: ('same_turn' | 'new_turn' | null);
     preview?: (CanvasAssistantReadOnlyPreview | null);

@@ -664,7 +664,7 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
       return
     }
     if (!resume && (pendingQuestion || referenceIsMissing)) return
-    const useCurrentSelection = /(?:当前选区|当前选择)/.test(text)
+    const useCurrentSelection = /当前(?:选区|选择|选中)|只(?:改|修改|处理)选中的?卡|\bcurrent selection\b/i.test(text)
     const explicitReferences = useCurrentSelection ? [] : referenceIds
     const crossCanvas = useCurrentSelection ? [] : Object.entries(externalReferences).filter(([, ids]) => ids.length)
       .map(([canvas_id, card_ids]) => ({
@@ -797,7 +797,8 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
       const result = await lifecycle.submit(canvasId, {
         turnId,
         questionId,
-        send: () => bound.answer({turnId, requestBody: {question_id: questionId, answer, continuation}},
+        send: () => bound.answer({turnId, requestBody: {question_id: questionId, answer, continuation,
+          ...(pendingQuestion.card_selection && { current_canvas: { ...readDraft(), scope: 'canvas' as const } })}},
           continuation === 'continue' && pendingQuestion.continuation === 'new_turn'),
       })
       if (!result || !panelOpen.current || !isCurrentConversation()) return
@@ -1224,7 +1225,8 @@ export function CanvasAssistant({ canvasId, projectId, storyboard, cards, cardTi
                       {uiText('暂缓')}
                     </WorkbenchChatChoice>
                   </> : pendingQuestion.options.map(option => <WorkbenchChatChoice key={option} disabled={sending}
-                    onChoose={() => option === '都不是，补充描述' ? customAnswerInput.current?.focus() : void answerQuestion(option)}>{option}</WorkbenchChatChoice>)}
+                    onChoose={() => void answerQuestion(option)}>{option}</WorkbenchChatChoice>)}
+                  {pendingQuestion.card_selection && <WorkbenchChatChoice disabled={sending} onChoose={() => customAnswerInput.current?.focus()}>{uiText('都不是，补充描述')}</WorkbenchChatChoice>}
                 </div>
               </WorkbenchChatDecision>
             </form>

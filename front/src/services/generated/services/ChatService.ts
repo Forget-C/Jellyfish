@@ -17,7 +17,7 @@ import type { CanvasAssistantGenerationApproval } from '../models/CanvasAssistan
 import type { CanvasAssistantLayoutDecision } from '../models/CanvasAssistantLayoutDecision';
 import type { CanvasAssistantMessage } from '../models/CanvasAssistantMessage';
 import type { CanvasAssistantProposalDecision } from '../models/CanvasAssistantProposalDecision';
-import type { CanvasAssistantQuestionAnswer } from '../models/CanvasAssistantQuestionAnswer';
+import type { CanvasAssistantQuestionAnswer_Input } from '../models/CanvasAssistantQuestionAnswer_Input';
 import type { GenerationSubmitRequest } from '../models/GenerationSubmitRequest';
 import type { LabChatCommand } from '../models/LabChatCommand';
 import type { LabModels } from '../models/LabModels';
@@ -197,7 +197,7 @@ export class ChatService {
         kind: 'canvas' | 'chat' | 'text' | 'image' | 'video' | 'storyboard',
         sessionId: string,
         turnId: string,
-        requestBody: (CanvasAssistantQuestionAnswer | ArtifactAnswer | StoryboardAnswer),
+        requestBody: (CanvasAssistantQuestionAnswer_Input | ArtifactAnswer | StoryboardAnswer),
         xConversationGeneration?: number,
     }): CancelablePromise<ApiResponse_ChatTurnReceipt_> {
         return __request(OpenAPI, {

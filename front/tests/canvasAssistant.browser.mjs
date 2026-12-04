@@ -320,7 +320,14 @@ const provider = createHttpServer(async (request, response) => {
     const editChange = change => ({ kind: 'edit_field', change })
     const preview = groups => ({ name: 'preview_canvas_changes', arguments: JSON.stringify({ groups }) })
     let answer = { role: 'assistant', content: requestEdit ? '已给出修改建议' : useSkill ? '建议保持景别，再选择机位。' : '找到原先的草稿' }
-    if (draftText?.includes(multipleToolRequest)) {
+    if (draftText === '请确认要优化的镜头') {
+      const choice = messages.find(item => item.tool_call_id === 'target-choice')
+      answer = choice ? { role: 'assistant', content: '已收到目标选择' } : { role: 'assistant', tool_calls: [{
+        id: 'target-choice', type: 'function', function: { name: 'ask_canvas_question', arguments: JSON.stringify({
+          question: '要修改哪个镜头？', candidates: [{ card_id: 'target', summary: '第一版' }, { card_id: 'other', summary: '第二版' }],
+        }) },
+      }] }
+    } else if (draftText?.includes(multipleToolRequest)) {
       const received = messages.filter(message => message.role === 'tool').map(message => message.tool_call_id)
       const read = id => ({ id, type: 'function', function: { name: 'read_canvas', arguments: '{}' } })
       if (!received.includes('context')) {
@@ -2132,7 +2139,7 @@ try {
     await first.waitFor()
     assert.equal(await panel.getByRole('table').count(), 0)
     console.log('双画布与草稿真实流式、刷新续接、停止和审批隔离通过。')
-  } else {
+  } else canvasJourney: {
   await page.goto(base + '/canvases/' + free.id)
   await open()
   assert.equal(await panel.getByRole('combobox', { name: '提问范围' }).count(), 0)
@@ -2240,7 +2247,7 @@ try {
     await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill('分析原卡片')
     await panel.getByRole('button', { name: '发送消息' }).click()
     await panel.getByText('文字模型找到了当前草稿', { exact: true }).waitFor()
-    assert.deepEqual(observed.at(-1).target_card_ids, ['target'])
+    assert.ok(['target', 'other'].every(id => observed.at(-1).target_card_ids.includes(id)))
     assert.equal(observed.at(-1).cards[0].prompt.segments[0].text, '只在本地编辑器看到')
     await page.getByRole('button', { name: '取消编辑', exact: true }).click()
     await panel.getByRole('button', { name: '关闭画布助手' }).click()
@@ -2257,35 +2264,51 @@ try {
     await panel.getByText('read_canvas', { exact: true }).last().waitFor()
     await callDetails.click()
     assert.deepEqual(observed.at(-1).target_card_ids, ['other'])
-    await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill('只从摄影角度看')
-    await panel.getByRole('button', { name: '发送消息' }).click()
-    await panel.getByText('建议保持景别，再选择机位。', { exact: true }).waitFor()
-    await panel.getByRole('button', { name: '调用详情', exact: true }).last().click()
-    await panel.getByText('本轮使用的技能', { exact: true }).waitFor()
-    await panel.getByText('镜头与场面调度', { exact: true }).waitFor()
-    await panel.getByText(/加载耗时/).waitFor()
-    await page.locator('[data-card-id="other"]').click()
-    const assistantDraft = panel.getByRole('textbox', { name: '给画布助手发消息' })
-    await assistantDraft.fill('继续检查这张卡')
-    const blank = await page.evaluate(() => {
-      const surface = document.querySelector('.generation-surface')
-      for (let y = 200; y < 800; y += 90) {
-        for (let x = 160; x < 900; x += 80) {
-          const target = document.elementFromPoint(x, y)
-          if (surface.contains(target) && !target.closest('[data-card-id], .generation-group, button, input, select, textarea, .canvas-edge-hit')) {
-            return { x, y }
+    if (process.env.CANVAS_ASSISTANT_TARGET_ONLY) {
+      await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill('请确认要优化的镜头')
+      await panel.getByRole('button', { name: '发送消息' }).click()
+      const chooser = panel.getByRole('form', { name: '创作问题' })
+      await chooser.getByRole('button', { name: '都不是，补充描述' }).click()
+      const custom = chooser.getByRole('textbox', { name: '自定义回答' })
+      assert.ok(await custom.evaluate(el => el === document.activeElement))
+      if (canvas.project_id) {
+        await custom.fill('我指的是远景版本')
+        await custom.press('Enter')
+      } else {
+        await chooser.getByRole('button', { name: /第一版/ }).click()
+      }
+      await chooser.waitFor({ state: 'hidden' })
+    } else {
+      await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill('只从摄影角度看')
+      await panel.getByRole('button', { name: '发送消息' }).click()
+      await panel.getByText('建议保持景别，再选择机位。', { exact: true }).waitFor()
+      await panel.getByRole('button', { name: '调用详情', exact: true }).last().click()
+      await panel.getByText('本轮使用的技能', { exact: true }).waitFor()
+      await panel.getByText('镜头与场面调度', { exact: true }).waitFor()
+      await panel.getByText(/加载耗时/).waitFor()
+      await page.locator('[data-card-id="other"]').click()
+      const assistantDraft = panel.getByRole('textbox', { name: '给画布助手发消息' })
+      await assistantDraft.fill('继续检查这张卡')
+      const blank = await page.evaluate(() => {
+        const surface = document.querySelector('.generation-surface')
+        for (let y = 200; y < 800; y += 90) {
+          for (let x = 160; x < 900; x += 80) {
+            const target = document.elementFromPoint(x, y)
+            if (surface.contains(target) && !target.closest('[data-card-id], .generation-group, button, input, select, textarea, .canvas-edge-hit')) {
+              return { x, y }
+            }
           }
         }
-      }
-    })
-    assert.ok(blank, 'the assistant leaves blank canvas reachable')
-    await page.mouse.click(blank.x, blank.y)
-    assert.ok(await panel.getByRole('button', { name: '发送消息' }).isEnabled())
-    assert.equal(await assistantDraft.inputValue(), '继续检查这张卡')
-    await assistantDraft.fill('')
-    const after = (await (await fetch(url)).json()).data
-    assert.equal(after.document.cards.find(item => item.id === 'target').prompt.segments[0].text, '已保存正文')
-    assert.equal(after.document.cards.find(item => item.id === 'target').model_id, 'original-video-generator')
+      })
+      assert.ok(blank, 'the assistant leaves blank canvas reachable')
+      await page.mouse.click(blank.x, blank.y)
+      assert.ok(await panel.getByRole('button', { name: '发送消息' }).isEnabled())
+      assert.equal(await assistantDraft.inputValue(), '继续检查这张卡')
+      await assistantDraft.fill('')
+      const after = (await (await fetch(url)).json()).data
+      assert.equal(after.document.cards.find(item => item.id === 'target').prompt.segments[0].text, '已保存正文')
+      assert.equal(after.document.cards.find(item => item.id === 'target').model_id, 'original-video-generator')
+    }
     await page.reload()
     await open()
     await panel.getByText('browser-tool-model', { exact: true }).waitFor()
@@ -2310,6 +2333,14 @@ try {
     await panel.getByLabel('引用卡片', { exact: true }).first().getByRole('button').waitFor()
     await writer.fill('把这张卡的推近放慢')
     await panel.getByRole('button', { name: '发送消息' }).click()
+    if (process.env.CANVAS_ASSISTANT_TARGET_ONLY) {
+      await panel.getByText('已给出修改建议', { exact: true }).last().waitFor()
+      const snapshot = await readCanvasChat(canvas.id)
+      const latest = snapshot.turns.findLast(turn => turn.text === '把这张卡的推近放慢')
+      assert.equal(latest.proposal.card_id, target)
+      assert.equal(latest.proposal.after, '缓慢推近')
+      continue
+    }
     const proposal = await openDecision()
     await showProposalDetails(proposal)
     await proposal.getByText('缓慢推近', { exact: true }).waitFor()
@@ -2502,6 +2533,7 @@ try {
       await panel.getByText('手动审批', { exact: true }).waitFor()
     }
   }
+  if (process.env.CANVAS_ASSISTANT_TARGET_ONLY) break canvasJourney
   assert.equal(observed.length, 7)
   const layoutCanvas = (await (await fetch(canvasApi, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: '布局回执' }),

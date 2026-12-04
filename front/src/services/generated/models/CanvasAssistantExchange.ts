@@ -16,7 +16,7 @@ import type { CanvasAssistantProgress } from './CanvasAssistantProgress';
 import type { CanvasAssistantProposal } from './CanvasAssistantProposal';
 import type { CanvasAssistantProposalIssue } from './CanvasAssistantProposalIssue';
 import type { CanvasAssistantQuestion } from './CanvasAssistantQuestion';
-import type { CanvasAssistantQuestionAnswer } from './CanvasAssistantQuestionAnswer';
+import type { CanvasAssistantQuestionAnswer_Output } from './CanvasAssistantQuestionAnswer_Output';
 import type { CanvasAssistantReadCard } from './CanvasAssistantReadCard';
 import type { CanvasAssistantReadContext } from './CanvasAssistantReadContext';
 import type { CanvasAssistantReadOnlyPreview } from './CanvasAssistantReadOnlyPreview';
@@ -67,6 +67,6 @@ export type CanvasAssistantExchange = {
     error_code?: (string | null);
     layout?: (CanvasAssistantLayout | null);
     question?: (CanvasAssistantQuestion | null);
-    question_answers?: (Array<CanvasAssistantQuestionAnswer> | null);
+    question_answers?: (Array<CanvasAssistantQuestionAnswer_Output> | null);
     instructions?: (Array<CanvasAssistantInstruction> | null);
 };
