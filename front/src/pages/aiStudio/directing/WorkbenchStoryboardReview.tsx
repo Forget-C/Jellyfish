@@ -82,7 +82,7 @@ export function WorkbenchStoryboardReview({ projectId, chapterId, sequenceId, ca
         {error && <Alert showIcon type="error" message={error} action={<Button onClick={() => setRefresh(value => value + 1)}>{uiText("重试读取任务")}</Button>} />}
         {taskId ? <StoryboardConversation key={taskId} taskId={taskId} active={!task || active}
           progress={task?.status === 'queued' ? uiText('分镜排队中') : storyboardTaskStage(task?.stage ?? displayedTask?.stage)}
-          applied={applied} onEnter={onEnter}
+          applied={applied} onEnter={onEnter} historicalFailure={historical || !displayedTask}
           resultDetails={applied && <StoryboardContinuitySummary projectId={projectId} canvasId={canvas.id} taskId={taskId} />} />
           : !error && <WorkbenchChatStatus title={uiText("分镜正在生成，关闭助手后会继续。")} />}
         {task?.frozen_basis && <details><summary>{uiText('本次分镜依据')}</summary>

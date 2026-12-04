@@ -592,6 +592,7 @@ export type { StoryboardDialogueMessage } from './models/StoryboardDialogueMessa
 export type { StoryboardDiff } from './models/StoryboardDiff';
 export type { StoryboardDiffCard } from './models/StoryboardDiffCard';
 export type { StoryboardDiffStack } from './models/StoryboardDiffStack';
+export type { StoryboardFailureEvidence } from './models/StoryboardFailureEvidence';
 export type { StoryboardFrozenBasis } from './models/StoryboardFrozenBasis';
 export type { StoryboardHistory } from './models/StoryboardHistory';
 export type { StoryboardPlanReview } from './models/StoryboardPlanReview';

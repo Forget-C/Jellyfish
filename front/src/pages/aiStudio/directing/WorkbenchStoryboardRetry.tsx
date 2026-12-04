@@ -5,14 +5,15 @@ import { Alert, Button, Checkbox, Descriptions, Modal as AntModal, Input, Radio,
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import { ApiError, StudioDirectingService as Directing } from '../../../services/generated'
-import type { SceneCanvasSummary, StoryboardRetry, StoryboardRetryBasis } from '../../../services/generated'
+import type { SceneCanvasSummary, StoryboardAnswer, StoryboardFailureEvidence, StoryboardRetry, StoryboardRetryBasis } from '../../../services/generated'
 import { workbenchManagementLocation } from './chapterNavigation'
 import { apiErrorMessage } from '../../../services/apiErrorMessage'
 import { StoryboardBasisPreview } from './StoryboardBasisPreview'
 import { WorkbenchChatDecision } from '../../../components/workbench/WorkbenchChatDecision'
 import { bindChatSession } from '../../../services/chatSession'
 import { WorkbenchConfirmationActions } from '../../../components/workbench/WorkbenchConfirmationActions'
-import { StoryboardIssueSections } from './StoryboardIssueSections'
+import { StoryboardFailureSections } from './StoryboardFailureSections'
+import { clearStoryboardFeedbackIntent, isRejectedStoryboardFeedback, readStoryboardFeedbackIntent, saveStoryboardFeedbackIntent } from './storyboardFeedbackIntent'
 
 type RetryIntent = { taskId: string; body: StoryboardRetry }
 
@@ -76,8 +77,10 @@ export function WorkbenchStoryboardRetry({ projectId, chapterId, sequenceId, can
   const [feedbackNote, setFeedbackNote] = useState<string>()
   const [feedbackBusy, setFeedbackBusy] = useState(false)
   const [failedSuggestion, setFailedSuggestion] = useState<'regenerate' | 'closed' | null>()
-  const feedbackRequest = useRef<{ text: string; id: string }>()
-  const resetFeedback = () => { feedbackRequest.current = undefined; setFeedbackNote(undefined) }
+  const [unverifiedFeedback, setUnverifiedFeedback] = useState<StoryboardAnswer>()
+  const [failure, setFailure] = useState<StoryboardFailureEvidence>()
+  const heading = useRef<HTMLHeadingElement>(null)
+  useEffect(() => { if (failedSuggestion !== undefined) heading.current?.focus({ preventScroll: true }) }, [failedSuggestion])
   useEffect(() => {
     if (inline) setTarget(retryable ? task?.task_id : undefined)
     setNotes(readDraftNotes(draftKey))
@@ -92,12 +95,16 @@ export function WorkbenchStoryboardRetry({ projectId, chapterId, sequenceId, can
     if (!target) return
     let active = true
     if (assistantMode && task?.status === 'failed') {
-      resetFeedback()
+      const intent = readStoryboardFeedbackIntent(target)
+      setUnverifiedFeedback(intent)
+      setFeedbackNote(intent?.opinion ?? undefined)
       setFailedSuggestion(undefined)
+      setFailure(undefined)
       const session = bindChatSession('storyboard', target)
       void session.snapshot().then(({ data }) => {
         if (active && data?.kind === 'storyboard' && 'pending_question' in data.history && 'messages' in data.history) {
           setFailedSuggestion(data.history.failed_suggestion ?? null)
+          setFailure(data.history.failure ?? undefined)
         }
       }).catch(cause => { if (active) setError(retryError(cause)) })
     } else {
@@ -158,7 +165,9 @@ export function WorkbenchStoryboardRetry({ projectId, chapterId, sequenceId, can
   const refresh = () => setRevision(value => value + 1)
   const basis = preview?.basis
   const assistantChoice = assistantMode && failedSuggestion !== 'regenerate' && preview?.structure_options?.length === 1 ? preview.structure_options[0] : undefined
-  const regenerateDraft = regenerate || failedSuggestion === 'regenerate' || !!(assistantMode && preview?.structure_only && !assistantChoice && !preview.local_correction)
+  const assistantRegeneration = assistantMode && preview && !preview.prompt_only && !preview.review_only && !preview.production_only
+    && (failedSuggestion === 'regenerate' || !!(preview.structure_only && !assistantChoice && !preview.local_correction))
+  const regenerateDraft = regenerate || !!assistantRegeneration
   const ready = (!preview?.review_only || !preview?.review_basis_changed || confirmedReviewBasis) && !loading && retryable && task?.task_id === target && !!basis && !basis.preparation_stale
     && (!basis.object_task_active || basis.preparation_revision > 0 && useSaved)
     && (regenerateDraft || !!assistantChoice || !preview?.structure_options?.length || (choice === null ? !!notes.trim() : !!choice))
@@ -171,74 +180,91 @@ export function WorkbenchStoryboardRetry({ projectId, chapterId, sequenceId, can
       use_saved_objects: basis.object_task_active && useSaved,
     } })
   }
-  async function submitFeedback(action: 'opinion' | 'reject') {
-    if (!basis || !target || feedbackBusy || sending.current || !mounted.current) return
-    const opinion = action === 'opinion' ? feedbackNote?.trim() : undefined
-    const key = opinion ?? action
-    if (feedbackRequest.current?.text !== key) feedbackRequest.current = { text: key, id: crypto.randomUUID() }
+  async function sendFeedback(candidate: StoryboardAnswer) {
+    if (!target || feedbackBusy || sending.current || !mounted.current) return
     const session = bindChatSession('storyboard', target)
+    let intent: StoryboardAnswer | undefined
     setFeedbackBusy(true)
     setError('')
     try {
-      const receipt = await session.answer({ turnId: target, requestBody: {
-        question_id: failedSuggestion === 'regenerate' ? target + ':regenerate' : target,
-        draft_revision: basis.token, action, opinion, feedback_id: feedbackRequest.current.id,
-      } }, true)
+      intent = saveStoryboardFeedbackIntent(target, candidate)
+      setUnverifiedFeedback(intent)
+      const receipt = await session.answer({ turnId: target, requestBody: intent }, true)
+      clearStoryboardFeedbackIntent(target, intent)
       if (!mounted.current) return
+      setUnverifiedFeedback(readStoryboardFeedbackIntent(target))
+      setFeedbackNote(undefined)
       if (receipt.turn_id !== target) {
         onAccepted(receipt.turn_id)
       } else {
         const { data } = await session.snapshot()
         if (mounted.current && data?.kind === 'storyboard' && 'pending_question' in data.history && 'messages' in data.history) {
           setFailedSuggestion(data.history.failed_suggestion ?? null)
+          setFailure(data.history.failure ?? undefined)
         }
       }
-      resetFeedback()
     } catch (cause) {
-      if (mounted.current) setError(retryError(cause))
+      if (intent && isRejectedStoryboardFeedback(cause)) clearStoryboardFeedbackIntent(target, intent)
+      if (mounted.current) {
+        setUnverifiedFeedback(readStoryboardFeedbackIntent(target))
+        setError(retryError(cause))
+      }
     } finally {
       if (mounted.current) setFeedbackBusy(false)
     }
   }
+  function submitFeedback(action: 'opinion' | 'reject') {
+    if (!basis || !target) return
+    const opinion = action === 'opinion' ? feedbackNote?.trim() : undefined
+    if (opinion && opinion.length > 2000) {
+      setError(uiText('纠错意见最多 2000 字。'))
+      return
+    }
+    void sendFeedback({ question_id: failedSuggestion === 'regenerate' ? target + ':regenerate' : target,
+      draft_revision: basis.token, action, opinion, feedback_id: crypto.randomUUID() })
+  }
   const verifyLabel = uiText("核实提交结果")
-  if (assistantMode && failedSuggestion === 'closed') return null
+  if (assistantMode && failedSuggestion === 'closed' && !unverifiedFeedback) return null
   if (assistantMode && (target || pending)) {
-    const issues = preview?.user_issues ?? []
-    const diagnostics = preview?.current_attempt?.diagnostics ?? []
-    const retained = !!(preview?.structure_only || preview?.review_only || preview?.prompt_only)
+    const issues = preview?.user_issues?.length ? preview.user_issues : failure?.issues ?? []
+    const diagnostics = preview?.current_attempt?.diagnostics ?? failure?.diagnostics ?? []
+    const retained = preview ? !!(failure?.draft_retained || preview.structure_only || preview.review_only || preview.prompt_only)
+      : failure?.draft_retained
+    const regeneratesAll = !!(preview && !preview.review_only && !preview.production_only && !preview.prompt_only
+      && (regenerateDraft || !assistantChoice && !preview.local_correction))
+    const fullImpact = failure?.shot_count
+      ? uiText('将重做全部 {{count}} 个镜头。', { count: failure.shot_count })
+      : uiText('将重做全部镜头。')
+    const operation = preview?.prompt_only ? uiText('继续编写未完成的提示词。')
+      : preview?.production_only ? uiText('按已保存的设计重试制作分段。')
+      : preview?.review_only ? uiText('从分镜审查继续。')
+      : regeneratesAll ? uiText('重新生成整份分镜，{{impact}}', { impact: fullImpact })
+      : assistantChoice?.title ?? uiText('从保留草案继续关联纠错。')
     const title = uiText('处理分镜生成失败')
+    const approveText = preview?.prompt_only ? uiText('继续编写提示词')
+      : preview?.production_only ? uiText('重试制作分段')
+      : preview?.review_only ? uiText('重新审查')
+      : regeneratesAll ? uiText('重新生成整份分镜') : uiText('按建议处理')
     const advice = basis?.preparation_stale ? uiText('请先刷新对象准备，再核对重试依据。')
       : basis?.object_task_active && !useSaved ? uiText('请等待对象提取完成，或在下方确认使用已保存对象。')
-      : preview?.review_only ? uiText('从分镜审查继续。')
-      : preview?.production_only ? uiText('按已保存的设计重试制作分段。')
-      : preview?.prompt_only ? uiText('继续编写未完成的提示词。')
-      : regenerateDraft ? (issues.find(issue => issue.decision.startsWith('重新生成整份分镜'))?.decision ?? uiText('重新生成整份分镜，将重做全部镜头。'))
-      : assistantChoice ? assistantChoice.title
-      : preview?.local_correction ? uiText('从保留草案继续关联纠错。') : uiText('在原画布重新生成整份分镜。')
-    return <WorkbenchChatDecision title={title}
+      : operation
+    return <WorkbenchChatDecision title={title} headingRef={heading}
       actions={pending ? <Button type="primary" loading={submitting} onClick={confirm}>{verifyLabel}</Button>
-        : preview && failedSuggestion !== undefined && (task?.status === 'failed'
-          ? <WorkbenchConfirmationActions approveText={uiText('按建议处理')} note={feedbackNote} busy={submitting || feedbackBusy}
-            disabled={false} approveDisabled={!ready} onNote={setFeedbackNote} onChoose={action => {
+        : preview && failedSuggestion !== undefined && failedSuggestion !== 'closed' && (task?.status === 'failed'
+          ? <WorkbenchConfirmationActions approveText={approveText} note={feedbackNote} busy={submitting || feedbackBusy}
+            disabled={false} maxNoteLength={2000} approveDisabled={!ready || !!unverifiedFeedback} onNote={setFeedbackNote} onChoose={action => {
               if (action === 'approve') confirm()
               else void submitFeedback('reject')
             }} onFeedback={() => void submitFeedback('opinion')} />
-          : <Button type="primary" loading={submitting} disabled={!ready} onClick={confirm}>{uiText('按建议处理')}</Button>)}>
-      <StoryboardIssueSections failed
-        reason={issues.length ? <>
-          <p>{uiText('分镜草案未通过结构校验。')}</p>
-          {issues.map((issue, index) => <div key={index}><p>{uiText(issue.explanation)}</p>{issue.context && <blockquote>{issue.context}</blockquote>}</div>)}
-          {task?.error && <p>{uiText('执行停止原因')} · {uiText(task.error)}</p>}
-        </> : uiText(task?.error || preview?.current_attempt?.reason || '分镜生成未完成。')}
-        impact={<>
-          {issues.map((issue, index) => <div key={index}>{uiText(issue.title)}</div>)}
-          {preview && <div>{uiText(retained ? '已保留分镜草案，尚未写入画布。' : '本次尝试未写入画布。')}</div>}
-          {assistantChoice && <div>{assistantChoice.impact}</div>}
-        </>}
-        suggestion={loading ? <Spin aria-label={uiText('正在读取重试依据')} /> : error ? <p role="alert">{error}</p> : preview ? advice : uiText('请先核对提交结果。')} />
+          : <Button type="primary" loading={submitting} disabled={!ready} onClick={confirm}>{approveText}</Button>)}>
+      <StoryboardFailureSections issues={issues} stopReason={failure?.stop_reason || task?.error || preview?.current_attempt?.reason}
+        retained={retained} diagnostics={diagnostics}
+        additionalImpact={regeneratesAll ? fullImpact : assistantChoice?.impact}
+        suggestion={loading ? <Spin aria-label={uiText('正在读取重试依据')} /> : error ? <p role="alert">{error}</p> : preview ? advice
+          : uiText('当前无法核实可执行的重试方式。')} />
+      {unverifiedFeedback && !feedbackBusy && <Button onClick={() => void sendFeedback(unverifiedFeedback)}>{uiText('核实卡片提交')}</Button>}
       {pending && !submitting && <Alert type="warning" showIcon message={uiText('重试结果待核实，将使用同一请求身份。')} />}
       {error && !pending && !loading && <Button size="small" onClick={refresh}>{uiText('重新读取依据')}</Button>}
-      {!!diagnostics.length && <details><summary>{uiText('本轮技术诊断')}</summary><ul>{diagnostics.map((issue, index) => <li key={index}>{issue}</li>)}</ul></details>}
       {preview?.review_only && preview.review_basis_changed && <Checkbox checked={confirmedReviewBasis} disabled={!!pending || submitting || !preview.review_diff}
         onChange={event => setConfirmedReviewBasis(event.target.checked)}>{uiText('已核对合并变化，确认审查本次方案')}</Checkbox>}
       {preview?.review_only && preview.review_basis_changed && preview.review_diff && <details open>

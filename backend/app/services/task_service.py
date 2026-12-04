@@ -385,7 +385,8 @@ class TaskService:
         text = f"「{question['question']}」：{label}。"
         if command.opinion:
             text = f"{text} {command.opinion}"
-        message = StoryboardDialogueMessage(id=uuid4().hex, role='user', text=text, question_id=command.question_id)
+        message = StoryboardDialogueMessage(id=uuid4().hex, role='user', text=text, question_id=command.question_id,
+                                            question_resolved=True)
         resume = {'answer': answer, 'question': question, 'scope': state['pending_scope'],
                   'phase': state.get('pending_phase', 'review'), 'cursor': cursor, 'proposal': state.get('pending_proposal'),
                   'capability': state.get('pending_capability')}
@@ -407,14 +408,17 @@ class TaskService:
         state = task.storyboard_interaction or {}
         cursor = len(state.get('events', []))
         self._storyboard_event(task, 'storyboard.message', StoryboardDialogueMessage(
-            id=uuid4().hex, role='user', text=command.get('opinion') or '拒绝建议').model_dump(mode='json'))
+            id=uuid4().hex, role='user', text=command.get('opinion') or '拒绝建议',
+            question_id=command['question_id'], question_resolved=bool(pending or failed_suggestion)).model_dump(mode='json'))
         self._storyboard_event(task, 'storyboard.message', StoryboardDialogueMessage(
-            id=uuid4().hex, role='assistant', text=reply).model_dump(mode='json'),
+            id=uuid4().hex, role='assistant', text=reply, question_id=command['question_id'],
+            question_resolved=False).model_dump(mode='json'),
             feedback_receipts={**state.get('feedback_receipts', {}), feedback_id: {'command': command, 'cursor': cursor}},
             failed_suggestion=failed_suggestion or state.get('failed_suggestion'))
         if pending:
             self._storyboard_event(task, 'storyboard.question', pending['question'], pending=pending['question'],
-                                   pending_proposal=pending['proposal'], pending_capability=pending.get('capability'))
+                                   pending_proposal=pending['proposal'], pending_capability=pending.get('capability'),
+                                   pending_phase=pending.get('phase') or state.get('pending_phase', 'review'))
         await self.db.flush()
         return cursor
 
@@ -430,7 +434,8 @@ class TaskService:
         state = task.storyboard_interaction or {}
         question = (state.get('resume') or {}).get('question') or state.get('pending')
         message = StoryboardDialogueMessage(id=uuid4().hex, role='assistant', text=text,
-                                           question_id=question['id'] if question else None, result_details=details or [])
+                                           question_id=question['id'] if question else None,
+                                           question_resolved=True if state.get('pending') else None, result_details=details or [])
         self._storyboard_event(task, 'storyboard.message', message.model_dump(mode='json'), pending=None)
         await self.db.flush()
 

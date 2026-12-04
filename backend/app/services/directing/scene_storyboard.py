@@ -265,7 +265,8 @@ class SceneStoryboardService(SceneObjectService):
         return StoryboardRetryBasis(canvas_id=canvas.id, basis=basis,
             **presentation, local_correction=bool(body.interactive and saved_structure.get('draft')
                 and len(saved_structure.get('issues', [])) == 1 and any(
-                    issue['title'].endswith(' · 对象关联') for issue in presentation['user_issues'])),
+                    '设计 shot:' in issue and '设计主体未参与其声明的镜头' in issue
+                    for issue in saved_structure['issues'])),
             source_kind='confirmed_scene' if body.adopt_current_source else 'fixed',
             previous_correction_notes=failed.input_snapshot.get('storyboard_request', {}).get('correction_notes', ''),
             structure_only=bool(((failed.result or {}).get('storyboard_structure') or failed.input_snapshot['run_args'].get('structure_resume') or {}).get('draft')),
@@ -609,8 +610,10 @@ class SceneStoryboardService(SceneObjectService):
             Task.input_snapshot['storyboard_request']['request_id'].as_string() == body.request_id))
         if existing:
             snapshot = existing.input_snapshot
+            legacy_unlinked = (existing.retry_of_task_id is None and failed and body.interactive
+                               and (regenerate or body.use_saved_objects))
             if (snapshot['storyboard_request'] != request or snapshot.get('reextract_canvas_id') != canvas_id
-                    or existing.retry_of_task_id != retry_parent_id):
+                    or existing.retry_of_task_id != retry_parent_id and not legacy_unlinked):
                 raise RevisionConflict('分镜请求身份已用于另一份内容')
             return await self._storyboard_read(existing)
         if not sequence.is_current:

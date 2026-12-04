@@ -9,13 +9,13 @@ from app.core.contracts.task import TERMINAL_TASK_STATUSES, TaskStatus
 from app.models.generation_canvas import GenerationCanvas
 from app.models.task import Task
 from app.schemas.interaction import ChatToolCall, InteractionEvent
-from app.schemas.storyboard_interaction import StoryboardDialogueMessage, StoryboardHistory
+from app.schemas.storyboard_interaction import StoryboardDialogueMessage, StoryboardFailureEvidence, StoryboardHistory
 from app.services.chapters.explanations import explanation_basis, source_version
 from app.services.directing.scene_canvas import SceneCanvasService
 from app.services.directing.shooting_explanations import scene_shooting_notes
 from app.services.directing.storyboard_confirmation_feedback import interpret_storyboard_feedback
-from app.services.directing.storyboard_replan import approved_draft_revision, storyboard_run_args
-from app.services.directing.storyboard_structure import user_structure_issues
+from app.services.directing.storyboard_replan import approved_draft_revision, shared_scope_for_replan, storyboard_run_args
+from app.services.directing.storyboard_structure import diagnose_retained_structure, user_structure_issues
 from app.services.directing.store import RevisionConflict
 from app.services.generation_canvas.model_options import get_canvas_model_option
 from app.services.task_service import AWAITING_STORYBOARD_ANSWER, TaskService
@@ -92,6 +92,8 @@ async def _feedback_card(db, task, scope, command, *, failed):
     if failed:
         if command.action not in ('opinion', 'reject'):
             raise HTTPException(422, '请使用所见建议的确认入口')
+        if command.opinion and len(command.opinion) > 2000:
+            raise HTTPException(422, '纠错意见最多 2000 字。')
         if task.status != TaskStatus.failed or state.get('failed_suggestion') == 'closed':
             raise HTTPException(409, '处理建议已变化，请重新核对')
         current = state.get('failed_suggestion')
@@ -126,7 +128,7 @@ async def _handle_failed_feedback(db, task, scope, command, card, result):
         else:
             reply = ('已拒绝建议。当前没有可执行的替代方案，已保留失败记录和草案，请核对原文或对象依据。'
                      if command.action == 'reject' else '当前只有卡片上已核实的处理方式，请核对该建议和影响范围。')
-    elif result.intent == 'revise' and card['local_repair'] and len(command.opinion) <= 2000:
+    elif result.intent == 'revise' and card['local_repair']:
         from app.services.directing.scene_storyboard import SceneStoryboardService
         try:
             task_read = await SceneStoryboardService(db, task.project_id).retry_storyboard(*scope, task.id, StoryboardRetry(
@@ -158,12 +160,24 @@ async def _handle_pending_feedback(db, task, command, result):
     return task.id, cursor
 
 
+def _expansion_basis(task, checkpoint, pending, kind):
+    if 'document' in checkpoint:
+        draft = (checkpoint.get('review_draft') or {}).get('shots', [])
+        return (draft, None) if draft and approved_draft_revision(checkpoint) == pending['draft_revision'] else None
+    if kind not in ('retime', 'change_model', 'change_shooting', 'change_reference'):
+        return None
+    structure = shared_scope_for_replan(task, checkpoint, pending['draft_revision'])
+    if not structure or not structure.candidate:
+        return None
+    return structure.candidate.model_dump(mode='json')['shots'], structure
+
+
 async def _expanded_card(db, task, change):
     pending = task.storyboard_interaction['pending']
     checkpoint = task.result or {}
-    draft = (checkpoint.get('review_draft') or {}).get('shots', [])
-    if not draft or 'document' not in checkpoint or approved_draft_revision(checkpoint) != pending['draft_revision']:
+    if not (basis := _expansion_basis(task, checkpoint, pending, change.kind)):
         return None
+    draft, structure = basis
     selected = set(change.shot_ids)
     if not selected <= {shot['id'] for shot in draft} or not selected.intersection(pending['shot_ids']):
         return None
@@ -184,10 +198,14 @@ async def _expanded_card(db, task, change):
     if state.get('pending_proposal') == effect or any(entry.get('proposal') == effect for entry in state.get('answers', {}).values()):
         return None
     impact = '、'.join(f'镜头 {index}' for index, shot in enumerate(draft, 1) if shot['id'] in selected)
+    if structure:
+        suggestion = structure.suggestion + suggestion
+        impact = structure.impact + '另有拍摄调整涉及' + impact + '。'
     return {'question': {**pending, 'id': uuid4().hex,
                          'question': '你提出了超出原建议范围的调整，请先核对新方案。' + pending['question'],
                          'impact': impact, 'suggestion': suggestion, 'shot_ids': change.shot_ids},
-            'proposal': effect, 'capability': capability}
+            'proposal': effect, 'capability': capability,
+            **({'phase': 'structure_replan'} if structure else {})}
 
 
 async def storyboard_source_matches(db, task, scene, chapter):
@@ -199,7 +217,24 @@ async def storyboard_source_matches(db, task, scene, chapter):
             and args['shooting_notes'] == await scene_shooting_notes(db, scene))
 
 
-def storyboard_snapshot(task):
+def _failure_evidence(task):
+    if task.status != TaskStatus.failed:
+        return None
+    result = task.result or {}
+    saved = result.get('storyboard_structure') or {}
+    args = task.input_snapshot['run_args']
+    issues = []
+    if saved.get('draft'):
+        current = diagnose_retained_structure(saved, args)
+        issues = [issue for issue in user_structure_issues(current, args['objects'], source_text=args['script_text'])
+                  if issue['title'] not in ('上次纠错未采用', '需要调整处理方式')]
+    draft = saved.get('draft') or result.get('review_draft')
+    return StoryboardFailureEvidence(stop_reason=task.error_message or result.get('application_error'), issues=issues,
+                                    draft_retained=bool(draft), shot_count=len(draft['shots']) if draft else None,
+                                    diagnostics=saved.get('attempt_issues', []))
+
+
+def storyboard_snapshot(task, *, include_failure=True):
     """Read history and its cursor from a single committed task row."""
     state = task.storyboard_interaction or {}
     events = state.get('events', [])
@@ -218,7 +253,8 @@ def storyboard_snapshot(task):
             text = '分镜已通过审查并保存。' if saved else '分镜尚未写入画布，请核对处理结果。'
         messages.insert(0, StoryboardDialogueMessage(id=task.id, role='assistant', text=text))
     return len(events), StoryboardHistory(pending_question=pending, tool_calls=list(calls.values()), messages=messages,
-                                          failed_suggestion=state.get('failed_suggestion'))
+                                          failed_suggestion=state.get('failed_suggestion'),
+                                          failure=_failure_evidence(task) if include_failure else None)
 
 
 async def storyboard_conversation_snapshot(db, task):
@@ -234,18 +270,14 @@ async def storyboard_conversation_snapshot(db, task):
                 or previous.input_snapshot['canvas_id'] != task.input_snapshot['canvas_id']):
             break
         seen.add(previous.id)
-        _, earlier = storyboard_snapshot(previous)
-        saved = (previous.result or {}).get('storyboard_structure') or {}
-        args = previous.input_snapshot['run_args']
-        if earlier.messages and previous.status == TaskStatus.failed and saved.get('draft'):
-            issues = user_structure_issues(saved, args['objects'], source_text=args['script_text'])
-            details = [issue['explanation'] for issue in issues if issue['title'] not in ('待定位的问题', '需要调整处理方式')]
-            if details:
-                index = next((index for index, message in enumerate(earlier.messages)
-                              if message.role == 'assistant' and message.text == previous.error_message), None)
-                if index is not None:
-                    outcome = earlier.messages[index]
-                    earlier.messages[index] = outcome.model_copy(update={'result_details': [*outcome.result_details, *details]})
+        _, earlier = storyboard_snapshot(previous, include_failure=False)
+        if failure := _failure_evidence(previous):
+            details = [issue.explanation for issue in failure.issues if issue.title != '待定位的问题']
+            index = next((index for index, message in enumerate(earlier.messages)
+                          if message.role == 'assistant' and message.text == failure.stop_reason), None)
+            if details and index is not None:
+                outcome = earlier.messages[index]
+                earlier.messages[index] = outcome.model_copy(update={'result_details': [*outcome.result_details, *details]})
         preceding.append(earlier.messages)
         retry_of = previous.retry_of_task_id
     history.messages = [message for attempt in reversed(preceding) for message in attempt] + history.messages
@@ -253,7 +285,8 @@ async def storyboard_conversation_snapshot(db, task):
 
 
 def _answered_message(payload, answers):
-    if payload['role'] == 'user' and (answer := answers.get(payload.get('question_id'))):
+    if (payload['role'] == 'user' and payload.get('question_resolved') is not False
+            and (answer := answers.get(payload.get('question_id')))):
         return {**payload, 'answered_question': answer['question']}
     return payload
 

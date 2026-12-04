@@ -187,6 +187,14 @@ class ControlledModel:
                 'id': 'only', 'excerpt': args['script_text'], 'object_ids': [subject] if selected else [],
                 'designs': [{'id': 'blocking', 'card_type': 'direction.blocking', 'object_id': subject,
                              'fields': {'position': {'state': 'proposal', 'text': '保持原地等待'}}}]}]}))
+        if args.get('approved_change', {}).get('direction') == '两个镜头都使用固定机位':
+            draft = args['prior_draft']
+            first = draft['shots'][0]
+            camera = next(design for design in first['designs'] if design['id'] == 'camera')
+            camera['fields']['viewpoint']['text'] = '固定机位'
+            draft['shots'][1]['designs'] = [{'id': 'fixed-camera-back', 'card_type': 'direction.camera',
+                'fields': {'viewpoint': {'state': 'proposal', 'text': '固定机位'}}}]
+            return SimpleNamespace(content=json.dumps(draft, ensure_ascii=False))
         if retained := args.get('structure_resume'):
             draft = retained['draft']
             shared = next((design for design in draft['designs'] if design['id'] == 'shared-blocking'), None)

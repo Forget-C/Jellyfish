@@ -11,6 +11,7 @@ export type StoryboardDialogueMessage = {
     role: 'user' | 'assistant';
     text: string;
     question_id?: (string | null);
+    question_resolved?: (boolean | null);
     answered_question?: (StoryboardQuestion | null);
     result_details?: Array<string>;
 };

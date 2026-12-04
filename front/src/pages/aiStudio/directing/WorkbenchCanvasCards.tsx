@@ -6,7 +6,7 @@ import { ArrowRightOutlined, MoreOutlined, PictureOutlined } from '@ant-design/i
 import { Alert, Button, Card, Descriptions, Dropdown, Empty, Input, Modal, Space, Spin, Tag, message } from 'antd'
 import type { InputRef } from 'antd'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { ApiError, StudioDirectingService, type SceneCanvasSummary, type StoryboardTaskSummary } from '../../../services/generated'
+import { ApiError, StudioDirectingService, type SceneCanvasSummary, type StoryboardTaskRead, type StoryboardTaskSummary } from '../../../services/generated'
 import { readChapterBrowse, sceneCanvasLocation, workbenchManagementLocation } from './chapterNavigation'
 import { apiErrorMessage } from '../../../services/apiErrorMessage'
 import { SceneCanvasDeletion } from './SceneCanvasDeletion'
@@ -18,6 +18,7 @@ import { canOpenStoryboardCanvas } from './storyboardCanvasAccess'
 import { storyboardTaskStage } from './storyboardTaskStage'
 import { managementBrowseKey, readManagementBrowse, saveManagementBrowse } from './managementBrowse'
 import { WorkbenchStoryboardReview } from './WorkbenchStoryboardReview'
+import { StoryboardConversation } from './StoryboardConversation'
 import { CardListPagination } from '../../../components/layout/CardListPagination'
 import { WorkspaceScrollPanel } from '../../../components/layout/PageLayout'
 import { useCardPageSize } from '../../../components/layout/useCardPageSize'
@@ -81,7 +82,7 @@ export function WorkbenchCanvasCards({ projectId, chapterId, sequenceId, histori
   const [detail, setDetail] = useState<string>()
   const [menuOpen, setMenuOpen] = useState<string>()
   const detailTrigger = useRef<HTMLElement>()
-  const [linkedTask, setLinkedTask] = useState<{ id: string; entry: string; task?: StoryboardTaskSummary; error?: string }>()
+  const [linkedTask, setLinkedTask] = useState<{ id: string; entry: string; task?: StoryboardTaskRead; error?: string }>()
   const [rename, setRename] = useState<Pick<SceneCanvasSummary, 'id' | 'name'>>()
   const menuButtons = useRef(new Map<string, HTMLElement>())
   const searchInput = useRef<InputRef>(null)
@@ -456,6 +457,10 @@ export function WorkbenchCanvasCards({ projectId, chapterId, sequenceId, histori
         {detailCard && <Button type="primary" onClick={() => navigate(workbenchManagementLocation(projectId, chapterId, sequenceId, 'storyboard', { canvas: detailCard.id, storyboardTask: detailCard.latest_storyboard?.task_id }), { state })}>{uiText("查看最新处理结果")}</Button>}
       </Space>}>
       {detailTask && detailCard?.latest_storyboard?.task_id !== detailTask.task_id && <Alert type="info" message={uiText("已有后续处理结果；此历史任务仅供查看。")} />}
+      {detailTask?.status === 'failed' && linked?.task?.interactive && linked.task.task_id === detailTask.task_id &&
+        detailCard?.latest_storyboard?.task_id !== detailTask.task_id &&
+        <StoryboardConversation key={detailTask.task_id} taskId={detailTask.task_id} active={false}
+          applied={false} historicalFailure />}
       {detailTask && detailCard && <Descriptions column={1} size="small" items={[
         { key: 'canvas', label: uiText("画布"), children: detailCard.name },
         { key: 'status', label: uiText("任务状态"), children: taskLabel(detailTask) },

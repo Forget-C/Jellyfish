@@ -244,6 +244,17 @@ def approved_draft_revision(checkpoint):
                             for key in ('review_draft', 'review_production', 'document', 'approved_production')})
 
 
+def shared_scope_for_replan(task, checkpoint, draft_revision):
+    """Resolve the same validated pre-assembly correction when showing and executing a combined proposal."""
+    from app.services.directing.storyboard_structure import diagnose_retained_structure, shared_subject_scope_choice
+
+    saved = checkpoint.get('storyboard_structure') or {}
+    if not saved.get('draft') or approved_draft_revision({'review_draft': saved['draft']}) != draft_revision:
+        return None
+    args = storyboard_run_args(task, checkpoint)
+    return shared_subject_scope_choice(diagnose_retained_structure(saved, args), args)
+
+
 def approved_production_args(current, resume):
     """Apply selection from the server-recorded card, after agreement only."""
     proposal = StoryboardChangeProposal.model_validate(resume['proposal'])

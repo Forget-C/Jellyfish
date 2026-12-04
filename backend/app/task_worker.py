@@ -49,7 +49,7 @@ from app.services.directing.storyboard_production import plan_storyboard_product
 from app.services.directing.storyboard_prompt import prompt_units
 from app.services.directing.storyboard_replan import (
     approved_draft_revision, approved_production_args, carry_approved_production_references,
-    replan_storyboard, storyboard_run_args,
+    replan_storyboard, shared_scope_for_replan, storyboard_run_args,
 )
 from app.services.directing.storyboard_repair import apply_repair, merge_recheck, repair_fields, repair_storyboard
 from app.services.directing.storyboard_review import review_storyboard
@@ -722,7 +722,13 @@ class TaskWorker:
         args = approved_production_args(storyboard_run_args(task, prior), resume)
         stopped.clear()
         try:
-            if approved_draft_revision(prior) != question['draft_revision']:
+            if resume.get('phase') == 'structure_replan':
+                structure = shared_scope_for_replan(task, prior, question['draft_revision'])
+                if not structure or not structure.candidate:
+                    raise DirectingOutputError('确认时所见的范围修正无法核实，已保留草案。')
+                prior = {**prior, **self._storyboard_draft_data(structure.candidate),
+                         'structure_history': prior['storyboard_structure']}
+            elif approved_draft_revision(prior) != question['draft_revision']:
                 raise DirectingOutputError('确认时所见的草案已更新，已保留草案。')
             async with self.sessions() as db:
                 await SceneStoryboardService(db, task.project_id).validate_replan_basis(task)
@@ -887,7 +893,7 @@ class TaskWorker:
         if choice.candidate is None:
             return None, None, f'{choice.reason}目前无法核实可执行的范围修正，请明确角色身份或适用镜头。已保留分镜草案。'
         revision = approved_draft_revision({'review_draft': retained['draft']})
-        if resume.get('scope') == scope:
+        if resume.get('scope') == scope and resume.get('phase') != 'structure_replan':
             if (resume['question']['draft_revision'], resume['question']['suggestion']) != (revision, choice.suggestion):
                 return None, None, '草案已变更，请重新核对共享设计的适用范围。'
             if resume['answer']['action'] == 'agree':

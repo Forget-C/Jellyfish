@@ -129,3 +129,44 @@ async def test_storyboard_retry_confirms_current_basis_and_recovers_same_canvas(
         archived = await client.post(retry, json={**command, 'request_id': 'new-on-history'})
         assert archived.status_code == 409 and '历史场次' in archived.text
         assert (await data(await client.post(retry, json=command)))['task_id'] == accepted['task_id']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('legacy_option', ['regenerate', 'use_saved_objects'])
+async def test_interactive_retry_replays_pre_lineage_receipt(tmp_path, legacy_option):
+    """An archived receipt without lineage still matches the exact admitted request and canvas."""
+    async with database(tmp_path) as sessions, client_for(sessions) as client:
+        async with sessions.begin() as db:
+            db.add(Provider(id='archive-provider', provider_key='openai', name='archive', base_url='https://story.test/v1', api_key='test'))
+            await db.flush()
+            db.add(Model(id='archive-model', name='重试文本模型', category='text', provider_id='archive-provider'))
+
+        def data(response):
+            assert response.is_success, response.text
+            return response.json()['data']
+
+        chapter = '/api/v1/studio/projects/p1/directing/chapters/ch1'
+        source = data(await client.get(chapter))
+        scene = data(await client.post(chapter + '/sequences', json={
+            'title': '分镜', 'position': 0, 'source_version': source['source_version'], 'span': {'start': 0, 'end': 3},
+        }))
+        scene_path = chapter + '/sequences/' + scene['id']
+        tasks = scene_path + '/storyboards'
+        basis = data(await client.get(tasks + '/basis'))
+        original = data(await client.post(tasks, json={
+            'request_id': 'archived-source', 'mode': 'complete', 'pending_modality': 'video', 'interactive': True,
+            'text_model_id': 'archive-model', 'name': '历史重试', 'basis_token': basis['token'],
+        }))
+        data(await client.post('/api/v1/film/tasks/' + original['task_id'] + '/cancel', json={}))
+        retry = tasks + '/' + original['task_id'] + '/retry'
+        preview = data(await client.get(retry + '/basis'))
+        command = {'request_id': 'archived-retry', legacy_option: True, 'basis_token': preview['basis']['token']}
+        accepted = data(await client.post(retry, json=command))
+        assert accepted['retry_of_task_id'] == original['task_id']
+        async with sessions.begin() as db:
+            # Preserve the request exactly as admitted by the previous contract.
+            (await db.get(Task, accepted['task_id'])).retry_of_task_id = None
+        replay = data(await client.post(retry, json=command))
+        assert replay['task_id'] == accepted['task_id']
+        assert replay['canvas_id'] == original['canvas_id']
+        assert (await client.post(retry, json={**command, legacy_option: False})).status_code == 409

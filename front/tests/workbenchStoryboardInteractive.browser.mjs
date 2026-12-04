@@ -107,7 +107,7 @@ try {
   page.on('request', request => { if (request.method() === 'POST' && request.url().endsWith('/apply')) applications.push(request.url()) })
   const enterSavedCanvas = async (accepted, before, screenshot, expectedViewpoint) => {
     assert.deepEqual(applications, [], 'the workbench did not apply the draft from the browser')
-    assert.equal(new URL(page.url()).searchParams.get('canvas'), null)
+    assert.ok(new URL(page.url()).pathname.endsWith('/workbench-management'))
     const persisted = await data(canvas(accepted.canvas_id))
     assert.equal(persisted.revision, before.revision + 1)
     assert.equal(persisted.document.storyboard.task_id, accepted.task_id)
@@ -124,7 +124,7 @@ try {
     const { result } = await data(`${api}/api/v1/film/tasks/${accepted.task_id}/result`)
     assert.ok(result.skills.some(skill => skill.id === 'storyboard-creation' && skill.version))
     await assistant.getByRole('button', { name: '进入画布', exact: true }).click()
-    await page.waitForURL(url => url.searchParams.get('canvas') === accepted.canvas_id)
+    await page.waitForURL(url => url.pathname.endsWith('/canvas-workbench') && url.searchParams.get('canvas') === accepted.canvas_id)
     const video = persisted.document.cards.find(card => card.type === 'model.video')
     await page.locator(`[data-card-id="${video.id}"]`).waitFor()
     await page.screenshot({ path: join(output, screenshot), animations: 'disabled' })
@@ -235,6 +235,10 @@ try {
   await question.getByRole('button', { name: '确认', exact: true }).click()
   await question.getByRole('alert').waitFor()
   assert.equal(await notes.inputValue(), '保持原地，固定机位切近')
+  await closeAssistant()
+  await waitingCard.getByRole('button', { name: '查看提取进度', exact: true }).click()
+  await notes.waitFor({ timeout: 4500 })
+  assert.equal(await notes.inputValue(), '保持原地，固定机位切近')
   const [answerResponse] = await Promise.all([
     page.waitForResponse(response => response.request().method() === 'POST' && response.url().endsWith('/answer')),
     question.getByRole('button', { name: '确认', exact: true }).click(),
@@ -259,8 +263,12 @@ try {
   await assistant.getByRole('button', { name: '进入画布', exact: true }).waitFor()
   const committed = await data(chat + '/snapshot')
   const { messages, tool_calls: calls } = committed.history
-  const answerMessage = messages.find(message => message.role === 'user' && message.question_id === pending.id)
+  const answerMessage = messages.find(message => message.role === 'user' && message.question_id === pending.id && message.question_resolved)
   assert.deepEqual(answerMessage.answered_question, pending)
+  const followupMessage = messages.find(message => message.role === 'user' && message.text === '为什么建议固定机位？')
+  assert.equal(followupMessage.question_id, pending.id)
+  assert.equal(followupMessage.question_resolved, false)
+  assert.equal(followupMessage.answered_question, undefined)
   assert.ok(messages.some(message => message.role === 'assistant' && message.question_id === pending.id && message.text.includes('写入画布') &&
     message.result_details.some(detail => detail.includes('及相邻承接'))))
   assert.ok(calls.some(call => call.name === 'ask_storyboard_question' && call.state === 'completed'))
@@ -331,24 +339,52 @@ try {
   ])
   const failed = (await failedResponse.json()).data
   const failureCard = assistant.getByRole('region', { name: '处理分镜生成失败' })
+  const unavailableRetryBasis = '**/storyboards/' + failed.task_id + '/retry/basis'
+  await page.route(unavailableRetryBasis, route => route.fulfill({ status: 503,
+    contentType: 'application/json', body: JSON.stringify({ detail: '测试暂不可读取重试依据' }) }), { times: 1 })
   await failureCard.getByText('失败原因', { exact: true }).waitFor()
   await failureCard.getByText(/阿同的前门.*未出现在原文/).waitFor()
   await failureCard.getByText(/镜头 01、镜头 02/).waitFor()
+  await failureCard.getByText('处理建议', { exact: true }).waitFor()
+  await failureCard.getByText('测试暂不可读取重试依据', { exact: true }).waitFor()
+  await failureCard.getByRole('button', { name: '重新读取依据', exact: true }).click()
   await failureCard.getByText(/重新生成整份分镜.*2 个镜头/).waitFor()
+  assert.equal(await failureCard.evaluate(element => element.scrollWidth <= element.clientWidth), true)
+  assert.equal(await failureCard.getByRole('heading').evaluate(element => document.activeElement === element), true)
   await failureCard.getByRole('button', { name: '输入其他意见', exact: true }).click()
   await failureCard.getByRole('textbox', { name: '其他意见', exact: true }).fill('为什么要重做全部镜头？')
+  const failedAnswerRoute = '**/storyboard/' + failed.task_id + '/turns/' + failed.task_id + '/answer'
+  let lostFeedback
+  await page.route(failedAnswerRoute, async route => {
+    lostFeedback = route.request().postDataJSON()
+    assert.equal((await route.fetch()).status(), 202)
+    await route.abort()
+  }, { times: 1 })
   await failureCard.getByRole('button', { name: '确认', exact: true }).click()
+  await failureCard.getByRole('alert').waitFor()
+  await closeAssistant()
+  await card('补漏对象命名失败').getByRole('button', { name: '处理提取问题', exact: true }).click()
+  const restoredOpinion = failureCard.getByRole('textbox', { name: '其他意见', exact: true })
+  await restoredOpinion.waitFor()
+  assert.equal(await restoredOpinion.inputValue(), '为什么要重做全部镜头？')
+  const [feedbackReplay] = await Promise.all([
+    page.waitForRequest(request => request.url().endsWith('/answer') && request.method() === 'POST'),
+    failureCard.getByRole('button', { name: '核实卡片提交', exact: true }).click(),
+  ])
+  assert.deepEqual(feedbackReplay.postDataJSON(), lostFeedback)
+  await restoredOpinion.waitFor({ state: 'hidden' })
   await assistant.getByText('为什么要重做全部镜头？', { exact: true }).waitFor()
+  assert.equal(await assistant.getByText('为什么要重做全部镜头？', { exact: true }).count(), 1)
   await assistant.getByText('补漏对象名称超出当前草案的局部纠错能力。', { exact: true }).waitFor()
   assert.equal((await data(storyboard(failed.task_id))).status, 'failed')
-  await failureCard.getByRole('button', { name: '按建议处理', exact: true }).waitFor()
+  await failureCard.getByRole('button', { name: '重新生成整份分镜', exact: true }).waitFor()
 
   await assistant.getByRole('button', { name: '关闭助手', exact: true }).click()
   await card('补漏对象命名失败').getByRole('button', { name: '处理提取问题', exact: true }).click()
   await failureCard.getByText('处理建议', { exact: true }).waitFor()
   const [retryResponse] = await Promise.all([
     page.waitForResponse(response => response.request().method() === 'POST' && response.url().endsWith('/retry')),
-    failureCard.getByRole('button', { name: '按建议处理', exact: true }).click(),
+    failureCard.getByRole('button', { name: '重新生成整份分镜', exact: true }).click(),
   ])
   const retried = (await retryResponse.json()).data
   assert.equal(retried.canvas_id, failed.canvas_id)
@@ -361,6 +397,13 @@ try {
   assert.equal(retryHistory.history.messages.filter(message => message.role === 'user').length, 2)
   await assistant.getByText(/阿同的前门.*未出现在原文/).waitFor()
   await assistant.getByRole('button', { name: '进入画布', exact: true }).waitFor()
+  await page.goto(location + '&canvas=' + failed.canvas_id + '&storyboardTask=' + failed.task_id)
+  const historicalDetail = page.getByRole('dialog', { name: '分镜任务详情', exact: true })
+  await historicalDetail.getByText('分镜生成失败记录', { exact: true }).waitFor()
+  await historicalDetail.getByText('失败原因', { exact: true }).waitFor()
+  await historicalDetail.getByText('影响范围', { exact: true }).waitFor()
+  await historicalDetail.getByText('处理建议', { exact: true }).waitFor()
+  assert.equal(await historicalDetail.getByRole('button', { name: '重新生成整份分镜', exact: true }).count(), 0)
   // The model's shared design names the front subject, but extends it to a
   // second shot featuring a separately prepared, identically named subject.
   const ambiguityCall = (await request(api + '/test/runtime-controls')).storyboard_calls + 1
@@ -392,6 +435,15 @@ try {
   await ambiguityButton.click()
   await question.getByText('待确认原因', { exact: true }).waitFor()
   assert.equal((await data(ambiguitySession + '/snapshot')).history.pending_question.id, ambiguityQuestion.id)
+  await question.getByRole('button', { name: '输入其他意见', exact: true }).click()
+  await question.getByRole('textbox', { name: '其他意见', exact: true }).fill('把前门和后门都改成固定机位。')
+  await question.getByRole('button', { name: '确认', exact: true }).click()
+  await question.getByText(/仅应用于镜头 1.*两个镜头都使用固定机位/).waitFor()
+  const combinedCard = (await data(ambiguitySession + '/snapshot')).history.pending_question
+  assert.notEqual(combinedCard.id, ambiguityQuestion.id)
+  assert.equal(combinedCard.draft_revision, ambiguityQuestion.draft_revision)
+  assert.equal((await data(storyboard(ambiguous.task_id))).stage, 'awaiting_storyboard_answer')
+  assert.ok(!(await data(canvas(ambiguous.canvas_id))).document.storyboard)
   await question.getByRole('button', { name: '同意', exact: true }).click()
   await assistant.getByText(/同意建议/).waitFor()
   await assistant.getByRole('button', { name: '进入画布', exact: true }).waitFor()
@@ -401,6 +453,7 @@ try {
   assert.deepEqual(savedStoryboard.shots.map(shot => shot.object_ids.length), [3, 1])
   const sharedDesign = ambiguitySaved.document.cards.find(item => item.type === 'direction.blocking')
   assert.equal(sharedDesign.position.text, '靠门停留')
+  assert.equal(ambiguitySaved.document.cards.filter(item => item.type === 'direction.camera' && item.fields.viewpoint.text === '固定机位').length, 2)
   assert.deepEqual(savedStoryboard.origins[sharedDesign.id].applicability.shot_ids, [savedStoryboard.shots[0].shot_id])
   assert.equal((await request(api + '/test/runtime-controls')).storyboard_calls, ambiguityCall)
   // A wider opinion replaces the visible card without making the Worker runnable.
@@ -469,7 +522,7 @@ try {
   await closeAssistant()
   await card('拒绝失败后的建议').getByRole('button', { name: '处理提取问题', exact: true }).click()
   await assistant.getByText(/当前没有可执行的替代方案/).waitFor()
-  assert.equal(await failureCard.getByRole('button', { name: '按建议处理', exact: true }).count(), 0)
+  assert.equal(await failureCard.getByRole('button', { name: '重新生成整份分镜', exact: true }).count(), 0)
   process.stdout.write(JSON.stringify({ output, passed: true }) + '\n')
 
 } finally {

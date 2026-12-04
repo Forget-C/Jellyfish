@@ -5,7 +5,7 @@ import { WorkbenchButton } from './WorkbenchButton'
 import './workbenchConfirmation.css'
 
 export function WorkbenchConfirmationActions({
-  note, disabled, approveDisabled, approveText, feedbackDisabled, submitDisabled, busy, onNote, onChoose, onFeedback,
+  note, disabled, approveDisabled, approveText, feedbackDisabled, submitDisabled, busy, maxNoteLength = 16000, onNote, onChoose, onFeedback,
 }: {
   note?: string
   disabled: boolean
@@ -14,6 +14,7 @@ export function WorkbenchConfirmationActions({
   feedbackDisabled?: boolean
   submitDisabled?: boolean
   busy: boolean
+  maxNoteLength?: number
   onNote: (note?: string) => void
   onChoose: (action: 'approve' | 'reject') => void
   onFeedback: () => void
@@ -39,7 +40,7 @@ export function WorkbenchConfirmationActions({
     event.preventDefault()
     if (!feedbackDisabled && !submitDisabled && !busy && note.trim()) onFeedback()
   }}>
-    <Input.TextArea autoFocus rows={2} maxLength={16000} aria-label={uiText('其他意见')}
+    <Input.TextArea autoFocus rows={2} maxLength={maxNoteLength} aria-label={uiText('其他意见')}
       value={note} disabled={busy} onChange={event => onNote(event.target.value)} />
     <div className="workbench-confirmation-controls">
       <WorkbenchButton variant="quiet" autoInsertSpace={false} disabled={busy} onClick={() => onNote()}>{uiText('取消')}</WorkbenchButton>

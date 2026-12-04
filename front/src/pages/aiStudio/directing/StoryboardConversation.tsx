@@ -11,14 +11,17 @@ import { observeChatRequest } from '../../../services/chatTurnLifecycle'
 import type { StoryboardAnswer, StoryboardDialogueMessage, StoryboardHistory, StoryboardQuestion } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
 import { StoryboardIssueSections } from './StoryboardIssueSections'
+import { StoryboardFailureSections } from './StoryboardFailureSections'
+import { clearStoryboardFeedbackIntent, isRejectedStoryboardFeedback, readStoryboardFeedbackIntent, saveStoryboardFeedbackIntent } from './storyboardFeedbackIntent'
 
-export function StoryboardConversation({ taskId, active, progress, applied, onEnter, resultDetails }: {
+export function StoryboardConversation({ taskId, active, progress, applied, onEnter, resultDetails, historicalFailure }: {
   taskId: string
   active: boolean
   progress?: string
   applied: boolean
-  onEnter: () => void
+  onEnter?: () => void
   resultDetails?: ReactNode
+  historicalFailure?: boolean
 }) {
   const uiText = useUiText()
   const session = useMemo(() => bindChatSession('storyboard', taskId), [taskId])
@@ -28,7 +31,7 @@ export function StoryboardConversation({ taskId, active, progress, applied, onEn
   const [note, setNote] = useState<string>()
   const [busy, setBusy] = useState(false)
   const submission = useRef<AbortController>()
-  const feedback = useRef<{ text: string; id: string }>()
+  const [unverified, setUnverified] = useState(() => readStoryboardFeedbackIntent(taskId))
   const heading = useRef<HTMLHeadingElement>(null)
 
   useEffect(() => {
@@ -59,7 +62,8 @@ export function StoryboardConversation({ taskId, active, progress, applied, onEn
           const message: StoryboardDialogueMessage = detail
           setHistory(value => ({
             tool_calls: value?.tool_calls ?? [],
-            pending_question: value?.pending_question?.id === message.question_id ? null : value?.pending_question ?? null,
+            pending_question: value?.pending_question?.id === message.question_id && (message.question_resolved ?? !!message.answered_question)
+              ? null : value?.pending_question ?? null,
             messages: value?.messages.some(item => item.id === message.id) ? value.messages : [...(value?.messages ?? []), message],
           }))
         }
@@ -72,36 +76,42 @@ export function StoryboardConversation({ taskId, active, progress, applied, onEn
 
   const question = history?.pending_question
   useEffect(() => {
-    setNote(undefined)
-    feedback.current = undefined
+    const intent = readStoryboardFeedbackIntent(taskId)
+    setUnverified(intent)
+    setNote(intent?.question_id === question?.id ? intent?.opinion ?? undefined : undefined)
     setAnswerError('')
     setBusy(false)
     heading.current?.focus({ preventScroll: true })
-  }, [question?.id])
-  async function answer(action: StoryboardAnswer['action'], opinion?: string) {
-    if (!question || busy || submission.current) return
+  }, [question?.id, taskId])
+  async function sendAnswer(candidate: StoryboardAnswer) {
+    if (busy || submission.current) return
     const controller = new AbortController()
+    let intent: StoryboardAnswer | undefined
     submission.current = controller
     setBusy(true)
     setAnswerError('')
-    if (opinion && feedback.current?.text !== opinion) feedback.current = { text: opinion, id: crypto.randomUUID() }
     try {
-      await observeChatRequest(session.answer({ turnId: taskId,
-        requestBody: { question_id: question.id, draft_revision: question.draft_revision, action, opinion,
-          feedback_id: opinion ? feedback.current?.id : undefined } }), controller.signal)
-      if (opinion) {
-        feedback.current = undefined
-        setNote(undefined)
-        setBusy(false)
-      }
+      intent = saveStoryboardFeedbackIntent(taskId, candidate)
+      setUnverified(intent)
+      await observeChatRequest(session.answer({ turnId: taskId, requestBody: intent }), controller.signal)
+      clearStoryboardFeedbackIntent(taskId, intent)
+      setUnverified(readStoryboardFeedbackIntent(taskId))
+      setNote(undefined)
     } catch (cause) {
       if (!controller.signal.aborted) {
+        if (intent && isRejectedStoryboardFeedback(cause)) clearStoryboardFeedbackIntent(taskId, intent)
+        setUnverified(readStoryboardFeedbackIntent(taskId))
         setAnswerError(apiErrorMessage(cause))
-        setBusy(false)
       }
     } finally {
+      if (!controller.signal.aborted) setBusy(false)
       submission.current = undefined
     }
+  }
+  function answer(action: StoryboardAnswer['action'], opinion?: string) {
+    if (!question) return
+    void sendAnswer({ question_id: question.id, draft_revision: question.draft_revision, action, opinion,
+      feedback_id: opinion ? crypto.randomUUID() : undefined })
   }
 
   const messages = history?.messages ?? []
@@ -130,7 +140,14 @@ export function StoryboardConversation({ taskId, active, progress, applied, onEn
       }
       return { key: message.id, role: isUser ? 'user' : 'ai', placement: isUser ? 'end' : 'start', content }
     })} />}
+    {historicalFailure && history?.failure && <WorkbenchChatDecision title={uiText('分镜生成失败记录')}>
+      <StoryboardFailureSections issues={history.failure.issues} stopReason={history.failure.stop_reason}
+        retained={history.failure.draft_retained} diagnostics={history.failure.diagnostics}
+        suggestion={uiText('请在当前分镜任务中核对可执行的处理方式。')} />
+    </WorkbenchChatDecision>}
     {(question || !running) && callDetails && <WorkbenchChatReplyFooter details={callDetails} />}
+    {unverified && !busy && <Button onClick={() => void sendAnswer(unverified)}>{uiText('核实卡片提交')}</Button>}
+    {!question && answerError && <Alert showIcon type="error" message={answerError} />}
     {question ? <WorkbenchChatDecision title={uiText('待确认的分镜问题')} ariaLabel={uiText('待确认的分镜问题')}
       headingRef={heading} actions={<WorkbenchConfirmationActions note={note} disabled={false} busy={busy} onNote={setNote}
         onChoose={action => void answer(action === 'approve' ? 'agree' : 'reject')}
