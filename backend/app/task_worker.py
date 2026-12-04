@@ -877,7 +877,8 @@ class TaskWorker:
                 stopped.clear()
                 saved, pending = await self._run_script(task, harness, {
                     'saved': saved, 'paths': paths, 'script_text': args['script_text'],
-                    'state': task.storyboard_interaction or {},
+                    'state': task.storyboard_interaction or {}, 'source_explanations': args.get('source_explanations', []),
+                    'shooting_notes': args.get('shooting_notes', []),
                 }, stopped, execute=prepare_pending_notes)
             except DirectingOutputError as error:
                 error.storyboard_structure = saved

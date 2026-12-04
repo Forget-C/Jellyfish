@@ -33,7 +33,7 @@ def _at(draft, path):
 
 def _fields(value, path=()):
     if isinstance(value, dict):
-        if 'state' in value and 'purpose' in value and value.get('text'):
+        if value.get('state') in ('fact', 'proposal', 'undecided', 'absent', 'not_applicable') and value.get('text'):
             yield path, value
         else:
             for key, child in value.items():
@@ -44,7 +44,7 @@ def _fields(value, path=()):
 
 
 def _migrate(note):
-    reason = '\n'.join(filter(None, (note['reason'], note['text'])))
+    reason = '\n'.join(filter(None, (note.get('reason'), note['text'])))
     if len(reason) > 1000:
         raise DirectingOutputError('待定说明超过字段容量，无法完整保留原文。')
     note.update(state='undecided', text='', reason=reason)
@@ -60,9 +60,10 @@ def inspect_pending_notes(harness, args):
     draft, paths = args['draft'], args['paths']
     fields = list(_fields(draft))
     inputs = {'pending_notes': [list(path) for path in paths], 'script_text': args['script_text'],
+              'source_explanations': args['source_explanations'], 'shooting_notes': args['shooting_notes'],
               'storyboard': draft, 'field_index': [list(path) for path, _ in fields]}
     instruction = (
-        '逐项核对 pending_notes，在 assessments 中每项返回其零基 index。纯疑问或原文留白说明用 open；'
+        '依据场次原文及已有拍摄解释和说明，逐项核对 pending_notes，在 assessments 中每项返回其零基 index。纯疑问或原文留白说明用 open；'
         '正文夹带任何缺乏依据的剧情断言、或其含义无法核实，用 assertion。逐镜核对后续设计是否依赖该待定事项，'
         'assertions 列出所有把答案写成无原文依据的剧情断言的字段，在 field_index 中的零基索引。'
         '即使断言标作拍摄提议也要检查。禁止改写设计或把不明断言当成疑问。')
@@ -140,7 +141,8 @@ def prepare_pending_notes(harness, inputs):
         conflicts = saved['pending_note_conflicts']
     else:
         draft, details, conflicts = inspect_pending_notes(harness, {
-            'draft': saved['draft'], 'paths': paths, 'script_text': inputs['script_text']})
+            'draft': saved['draft'], 'paths': paths, 'script_text': inputs['script_text'],
+            'source_explanations': inputs['source_explanations'], 'shooting_notes': inputs['shooting_notes']})
     saved = {**saved, 'draft': draft, 'grounded_repair_details': [*saved.get('grounded_repair_details', []), *details]}
     resume = state.get('resume') or {}
     for index, conflict in enumerate(conflicts):
@@ -148,9 +150,8 @@ def prepare_pending_notes(harness, inputs):
         scope = 'structure:pending-note:' + '/'.join(map(str, conflict['path']))
         card = _pending_card(draft, conflict, revision)
         # Build the proposed edit on a copy before offering it; a full reason field can block migration.
-        candidate = deepcopy(draft)
         for path in [conflict['path'], *conflict['dependencies']]:
-            _migrate(_at(candidate, path))
+            _migrate(_at(draft, path).copy())
         if resume.get('scope') != scope:
             saved.update(pending_note_revision=revision, pending_note_conflicts=conflicts[index:])
             return saved, {'question': card.model_dump(mode='json'), 'scope': scope}
