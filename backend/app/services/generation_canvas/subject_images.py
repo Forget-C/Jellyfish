@@ -65,13 +65,12 @@ def resolve_subject_images(context, card, capability, candidates):
         return card, [], {}
     outputs = {identity_key(item.source): item for item in candidates}
     warnings, skipped = [], {}
-    ordinary = capability.requires_first_frame_for_last_frame and any(
-        b.input_port == 'reference_image' for b in card.input_bindings)
+    ordinary = capability._vidu_q3_references and any(b.input_port == 'reference_image' for b in card.input_bindings)
     if ordinary and any(b.input_port.startswith('subject_') for b in card.input_bindings):
         warnings.append(CanvasDiagnostic(code='REFERENCE_MODE_CONFLICT', severity='error', blocks=['run'],
             message='普通参考图片与命名主体不能同时提交，请选择一种用途',
             target={'card_id': card.id, 'path': ['input_bindings']}))
-    if 'reference_image' in capability.input_ports:
+    if capability._vidu_q3_references and 'subject_image' in capability.input_ports:
         bindings = []
         for binding in card.input_bindings:
             source = context.cards.get(binding.source.card_id)

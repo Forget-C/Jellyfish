@@ -26,7 +26,7 @@ def test_video_purposes_preserve_frame_order_and_do_not_require_body_references(
     doc = document([instruction('首帧参考', ['a']), instruction('尾帧参考', ['b']), instruction('关键帧参考', ['a', 'b'])])
     compiled = compile_card(doc, 'v')
     media = video_media(doc, 'v', compiled)
-    assert media.model_dump() == {'reference_images': [], 'frames': {'first': {'file_id': 'a', 'media_kind': 'image', 'ordinal': 0},
+    assert media.model_dump() == {'frames': {'first': {'file_id': 'a', 'media_kind': 'image', 'ordinal': 0},
         'last': {'file_id': 'b', 'media_kind': 'image', 'ordinal': 0}, 'keys': [
             {'file_id': 'a', 'media_kind': 'image', 'ordinal': 0}, {'file_id': 'b', 'media_kind': 'image', 'ordinal': 1}]}, 'subjects': []}
     assert compiled.can_run
@@ -958,6 +958,12 @@ async def test_vidu_ordinary_reference_precheck(runtime, image_storage, subject_
                        'prompt': {'segments': [{'id': 'p', 'kind': 'text', 'text': '孙悟空挥棒'}]}, 'input_bindings': bindings}],
                edges=[{'id': 'edge', 'source_card': 'role', 'source_port': 'image', 'target_card': 'video', 'target_port': 'reference_image'}],
                input_order={'video': {'reference_image': ['edge']}})
+    second = {**doc['cards'][0], 'id': 'second-role', 'name': '光之巨人', 'object_id': 'giant', 'image_binding': {'file_id': file_id}}
+    doc['cards'].append(second)
+    doc['edges'].append({'id': 'giant-edge', 'source_card': second['id'], 'source_port': 'image',
+                         'target_card': 'video', 'target_port': 'subject_image'})
+    doc['input_order']['video']['subject_image'] = ['giant-edge']
+    doc['cards'][1]['prompt']['segments'][0]['text'] = '孙悟空挥棒，光之巨人入画'
     saved = await runtime.client.put(runtime.url, json={'expected_revision': 1, 'request_id': 'vidu-ordinary', 'document': reference_image_sources(doc)})
     assert saved.status_code == 200, saved.text
     preview = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'video'})).json()['data']
@@ -968,3 +974,15 @@ async def test_vidu_ordinary_reference_precheck(runtime, image_storage, subject_
         assert preview['can_run'], preview['diagnostics']
         assert not preview['input']['video_media']['subjects']
         assert [r['file_id'] for r in preview['input']['video_media']['reference_images']] == [file_id]
+
+
+def test_vidu_ordinary_image_numbers_follow_adoption_order():
+    doc = document([]).model_dump(mode='json')
+    card = doc['cards'][-1]
+    card['input_bindings'] = [{'id': name, 'input_port': 'reference_image', 'source': ref(name)['source']}
+                              for name in ('a', 'b')]
+    card['prompt']['segments'] = [{**ref(name), 'binding_id': name} for name in ('b', 'a')]
+    compiled = compile_card(CanvasDocument.model_validate(doc), 'v')
+    assert compiled.can_run
+    assert [ref.file_id for ref in compiled.video_media.reference_images] == ['a', 'b']
+    assert compiled.text == '[@2][@1]'

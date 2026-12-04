@@ -88,6 +88,7 @@ class VideoInputCompilation:
     """视频计算的内部结果；用途图片位置与 DTO 的混合媒体序号分别保留。"""
     video_media: VideoMediaInput
     body_subject_names: dict[tuple, str]
+    ordinary_positions: dict[str, int]
     mapping_locations: dict[str, tuple[str | None, int]]
 
 
@@ -143,6 +144,7 @@ def build_video_inputs(card: ModelCard, media: list[CanvasResolvedOutput]) -> Vi
     available = {identity_key(item.source): item for item in media}
     result = VideoMediaInput()
     groups, seen = {}, {}
+    ordinary_positions = {}
     def reference(ref, ordinal):
         item = available.get(identity_key(ref.source))
         return MediaReference(file_id=item.file_id, media_kind=item.modality, ordinal=ordinal) if item and item.modality in ('image', 'video') else None
@@ -166,6 +168,7 @@ def build_video_inputs(card: ModelCard, media: list[CanvasResolvedOutput]) -> Vi
                 setattr(result.frames, 'first' if binding.input_port == 'first_frame' else 'last', frame)
             elif binding.input_port == 'reference_image':
                 result.reference_images.append(frame.model_copy(update={'ordinal': len(result.reference_images)}))
+                ordinary_positions[binding.id] = len(result.reference_images)
             elif binding.input_port == 'key_frame':
                 result.frames.keys.append(frame)
     for item in media:
@@ -173,7 +176,7 @@ def build_video_inputs(card: ModelCard, media: list[CanvasResolvedOutput]) -> Vi
         if key in body_names:
             add_subject(body_names[key], [PromptReference(kind='reference', id='implicit', binding_id='implicit', source=item.source)])
     result.subjects = [VideoSubjectMediaReference(**group) for group in groups.values() if group['media']]
-    return VideoInputCompilation(result, body_names, locations)
+    return VideoInputCompilation(result, body_names, ordinary_positions, locations)
 
 
 

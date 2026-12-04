@@ -28,7 +28,7 @@ def official_modes(model: str) -> dict[str, VideoModeDeclaration]:
     ratios = ("16:9", "9:16", "auto") if drama else (*RATIOS, "auto")
     if model in REFERENCE_MODELS:
         add("reference_images", 2 if drama else 3, 16 if drama or model == "viduq3" else 15,
-            ratios, 7, audio=model in SUBJECT_MODELS)
+            ratios, 7, audio=model in {"viduq3", "viduq3-drama"})
     if model in SUBJECT_MODELS:
         add("subject_reference", 2 if drama else 3, 16, ratios, 21)
     return modes

@@ -94,11 +94,25 @@ async def test_vidu_q3_reference_protocol_preserves_image_order_and_named_prompt
     async with httpx.AsyncClient(transport=httpx.MockTransport(capture)) as client:
         provider = bind_media_provider(ProviderConfig(provider='vidu', api_key='test'), client=client)
         await provider.invoke(ProviderVideoInput(model='viduq3-mix', ratio='auto', prompt='孙悟空', reference_images=images))
-        await provider.invoke(ProviderVideoInput(model='viduq3-drama', ratio='16:9', prompt='孙悟空和[@荒芜山谷]',
+        await provider.invoke(ProviderVideoInput(model='viduq3-drama', ratio='16:9', prompt='孙悟空和[@荒芜山谷]，保留@孙悟空分身',
             subject_references=[ProviderVideoSubject(name='孙悟空', images=images[:1]),
                                 ProviderVideoSubject(name='荒芜山谷', images=images[1:])]))
     ordinary, named = requests
     assert ordinary == {'model': 'viduq3-mix', 'aspect_ratio': 'auto', 'prompt': '孙悟空', 'images': images}
-    assert named['prompt'] == '[@孙悟空]和[@荒芜山谷]'
+    assert named['prompt'] == '[@孙悟空]和[@荒芜山谷]，保留@孙悟空分身'
     assert named['subjects'] == [{'name': '孙悟空', 'images': images[:1]}, {'name': '荒芜山谷', 'images': images[1:]}]
     assert 'images' not in named
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('kwargs', [
+    {'model': 'viduq3-pro', 'frame_references': {'key_frames': ['image']}},
+    {'model': 'viduq3-mix'},
+    {'model': 'viduq3-drama', 'reference_images': ['https://example.test/1.png'], 'seconds': 1},
+    {'model': 'viduq3-turbo', 'reference_images': ['https://example.test/1.png'], 'seconds': 16},
+])
+async def test_vidu_rejects_undocumented_q3_requests_before_transport(kwargs):
+    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: pytest.fail('unexpected Vidu request'))) as client:
+        provider = bind_media_provider(ProviderConfig(provider='vidu', api_key='test'), client=client)
+        with pytest.raises(ValueError):
+            await provider.invoke(ProviderVideoInput(ratio='16:9', prompt='test', **kwargs))

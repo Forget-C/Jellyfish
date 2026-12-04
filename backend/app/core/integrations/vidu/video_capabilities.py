@@ -83,7 +83,6 @@ _BUILTIN_MODELS: dict[str, VideoModelCapability] = {
 }
 
 
-
 def _q3_capability(value: str) -> VideoModelCapability:
     modes = official_modes(value)
     named = value in SUBJECT_MODELS
@@ -127,3 +126,13 @@ def validate_vidu_video_options(input_: VideoGenerationInput) -> None:
     from app.core.integrations.video_capabilities import validate_video_options
 
     validate_video_options(provider="vidu", model=input_.model, input_=input_)
+    if input_.model in Q3_MODELS:
+        from app.core.integrations.video_capabilities import validate_video_declaration, video_reference_mode
+        frames = input_.frame_references
+        mode = "reference_images" if input_.reference_images else video_reference_mode(
+            first=bool(frames.first_frame), last=bool(frames.last_frame), keys=bool(frames.key_frames),
+            subjects=bool(input_.subject_references))
+        modes = official_modes(input_.model)
+        if mode not in modes or frames.last_frame and not frames.first_frame:
+            raise ValueError(f"{mode} is unsupported for {input_.model} with these inputs")
+        validate_video_declaration("vidu", input_, modes, canvas_submission=True)

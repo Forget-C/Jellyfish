@@ -88,7 +88,7 @@ class VideoMediaInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     frames: VideoFrameMediaReferences = Field(default_factory=VideoFrameMediaReferences)
-    reference_images: list[MediaReference] = Field(default_factory=list)
+    reference_images: list[MediaReference] = Field(default_factory=list, exclude_if=lambda values: not values)
     subjects: list[VideoSubjectMediaReference] = Field(default_factory=list)
 
     @model_validator(mode="after")

@@ -204,8 +204,14 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
             if item and item.available:
                 if item.modality == 'text':
                     result.text += design_text(item)
+                elif port == 'reference_image' and video:
+                    result.text += f'[@{video.ordinary_positions[binding.id]}]'
                 elif card.type == 'model.video':
-                    result.text += '@' + video.body_subject_names[identity_key(item.source)] if port in ('subject_image', 'subject_video') else f'[media:{result.media.index(item) + 1}]'
+                    if port in ('subject_image', 'subject_video'):
+                        name = video.body_subject_names[identity_key(item.source)]
+                        result.text += f'[@{name}]' if capability and capability._vidu_q3_references else '@' + name
+                    else:
+                        result.text += f'[media:{result.media.index(item) + 1}]'
                 else:
                     position = result.media.index(item) + 1
                     result.text += f'image {position}' if capability and capability.modality == 'image' else f'[media:{position}]'
@@ -268,6 +274,8 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
     if card.type in ('model.image', 'model.video'):
         def mapping_line(entry):
             label = f'image {entry.media_position}'
+            if entry.input_port == 'reference_image':
+                label = f'[@{entry.purpose_position}]'
             if entry.input_port == 'subject_image' and entry.subject_name:
                 label = f'@{entry.subject_name} 图片 {entry.purpose_position}'
             elif entry.input_port in ('first_frame', 'last_frame', 'key_frame'):

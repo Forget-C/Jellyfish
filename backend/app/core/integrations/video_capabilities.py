@@ -117,7 +117,7 @@ def describe_video_modes(
             "combine_subjects_and_frames": capability.supports_subject_reference_with_frame_reference
             and rule.combine_subjects_and_frames is not False,
             "audio_reference_input": capability.audio_reference_input.connected and rule.audio_reference_input is not False,
-            "native_audio_output": (capability.native_audio_output.connected or audio) and rule.native_audio_output is not False,
+            "native_audio_output": (documented.native_audio_output if documented else capability.native_audio_output.connected or audio) and rule.native_audio_output is not False,
             "audio_switch": (capability.audio_switch.connected or audio) and rule.audio_switch is not False,
         })
     return options
@@ -386,14 +386,15 @@ def validate_video_options(
         raise ValueError(f"watermark is not supported by provider={provider} model={model or '<default>'}")
     subjects = input_.subject_references
     if input_.reference_images:
-        from app.core.integrations.vidu.q3 import REFERENCE_MODELS
+        from app.core.integrations.vidu.q3 import REFERENCE_MODELS, official_modes
         if provider != "vidu" or model not in REFERENCE_MODELS:
             raise ValueError("ordinary reference images are unsupported for this model")
         frames = input_.frame_references
         if subjects or frames.first_frame or frames.last_frame or frames.key_frames:
             raise ValueError("ordinary references cannot be combined with subjects or frames")
-        if len(input_.reference_images) > 7:
-            raise ValueError("ordinary references support at most 7 images")
+        limit = official_modes(model)["reference_images"].max_references
+        if len(input_.reference_images) > limit:
+            raise ValueError(f"ordinary references support at most {limit} images")
     if not subjects:
         return
     has_frame_reference = any(

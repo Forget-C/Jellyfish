@@ -74,13 +74,13 @@ def build_create_video_request(input_: VideoGenerationInput) -> tuple[str, dict[
 
 def _subject_prompt(prompt: str, names: list[str]) -> str:
     """Compile adopted names once, preserving unrelated tokens and complete ASCII words."""
-    literal = "|".join(map(re.escape, names))
     words = "|".join(r"(?<![A-Za-z0-9_])" + re.escape(name) + r"(?![A-Za-z0-9_])"
                      if name.isascii() else re.escape(name) for name in names)
     known = set(names)
-    pattern = r"\[@([^\]]+)\]|@(" + literal + r")(?![A-Za-z0-9_])|(" + words + ")"
+    literal = "|".join(map(re.escape, names))
+    pattern = r"\[@([^\]]+)\]|@(" + literal + r")(?!\w)|(@\w+)|(" + words + ")"
     def render(match):
-        name = match[1] or match[2] or match[3]
+        name = match[1] or match[2] or match[4]
         return "[@" + name + "]" if name in known else match[0]
     return re.sub(pattern, render, prompt)
 

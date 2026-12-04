@@ -2,7 +2,7 @@
 from app.core.contracts.generation_canvas import CanvasStoryboardMode, StoryboardBoundaryState, ReferenceDesignField, StyleDesignFields, CameraDesignFields, LightingDesignFields, FocusDesignFields, MovementDesignFields, MovementPhase
 from datetime import datetime
 from typing import Annotated, Any, ClassVar, Literal
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import PrivateAttr, BaseModel, ConfigDict, Field, field_validator, model_validator
 from app.core.contracts.directing.storyboard_prompt import GeneratedVideoPrompt
 from app.schemas.common import ApiResponse
 from app.core.contracts.media import VideoMediaInput
@@ -322,6 +322,7 @@ class CanvasModelCapability(BaseModel):
     advisory_subject_image_limit: int | None = None
     can_enable_subject_images: bool = False
     requires_first_frame_for_last_frame: bool = False
+    _vidu_q3_references: bool = PrivateAttr(default=False)
     max_subjects: int | None = None
     max_images_per_subject: int | None = None
     max_videos_per_subject: int | None = None

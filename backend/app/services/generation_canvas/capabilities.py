@@ -77,6 +77,8 @@ async def model_capability(db: AsyncSession, model_id: str) -> CanvasModelCapabi
         for mode, rule in result.video_modes.items():
             rule.audio_switch = supports_video_audio_switch(key, model.name, mode)
         cap = resolve_video_capability(provider=key, model=model.name)
+        from app.core.integrations.vidu.q3 import Q3_MODELS
+        result._vidu_q3_references = key == 'vidu' and model.name in Q3_MODELS
         result.requires_first_frame_for_last_frame = key == 'vidu'
         result.video_default_outputs = {mode: CanvasVideoModeDefaultOutput(resolution=resolution, seconds=seconds)
                                         for mode, (resolution, seconds) in cap.default_output_by_mode.items()}
