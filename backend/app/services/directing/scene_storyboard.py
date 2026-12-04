@@ -256,17 +256,18 @@ class SceneStoryboardService(SceneObjectService):
         model, production, capability = await self._storyboard_models(body)
         settings = self._retry_settings(task_id, body, model, production, capability)
         basis = await self._storyboard_basis(sequence, chapter, objects, inputs, canvas=canvas, settings=settings)
-        from app.services.directing.storyboard_structure import readable_structure_options
+        from app.services.directing.storyboard_structure import readable_structure_options, retained_draft_checks_available
         saved_structure = ((failed.result or {}).get('storyboard_structure')
                            or failed.input_snapshot['run_args'].get('structure_resume') or {})
         from app.services.directing.storyboard_structure import diagnose_retained_structure
         saved_structure = diagnose_retained_structure(saved_structure, failed.input_snapshot['run_args'])
         presentation = await self._storyboard_retry_presentation(failed)
         return StoryboardRetryBasis(canvas_id=canvas.id, basis=basis,
-            **presentation, local_correction=bool(body.interactive and saved_structure.get('draft')
-                and len(saved_structure.get('issues', [])) == 1 and any(
+            **presentation, local_correction=bool(body.interactive and saved_structure.get('draft') and (
+                retained_draft_checks_available(saved_structure, failed.input_snapshot['run_args'])
+                or (len(saved_structure.get('issues', [])) == 1 and any(
                     '设计 shot:' in issue and '设计主体未参与其声明的镜头' in issue
-                    for issue in saved_structure['issues'])),
+                    for issue in saved_structure['issues'])))),
             source_kind='confirmed_scene' if body.adopt_current_source else 'fixed',
             previous_correction_notes=failed.input_snapshot.get('storyboard_request', {}).get('correction_notes', ''),
             structure_only=bool(((failed.result or {}).get('storyboard_structure') or failed.input_snapshot['run_args'].get('structure_resume') or {}).get('draft')),

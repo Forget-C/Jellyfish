@@ -57,7 +57,7 @@ from app.services.directing.storyboard_replan import (
 from app.services.directing.storyboard_repair import apply_repair, merge_recheck, repair_fields, repair_storyboard
 from app.services.directing.storyboard_review import review_storyboard
 from app.services.directing.storyboard_review_basis import affected_shots, canvas_review_evidence, canvas_review_fingerprint
-from app.services.directing.storyboard_structure import diagnose_retained_structure, shared_subject_scope_choice
+from app.services.directing.storyboard_structure import diagnose_retained_structure, retained_draft_checks_available, shared_subject_scope_choice
 from app.services.directing.existing_storyboard_check import (
     STORYBOARD_CHECK_KIND, patch_saved_design, saved_repair_fields, saved_review_inputs,
 )
@@ -818,6 +818,10 @@ class TaskWorker:
                 return SceneStoryboard.model_validate(source.result['review_draft'])
         if 'storyboard_structure' in prior:
             saved = prior['storyboard_structure']
+        elif (resume := args.get('structure_resume')) and (
+                not resume.get('correction_notes') and not resume.get('selected_option')
+                and retained_draft_checks_available(resume, args)):
+            saved = resume
         else:
             try:
                 generated = await self._run_script(task, harness, args, stopped, execute=draft_storyboard)

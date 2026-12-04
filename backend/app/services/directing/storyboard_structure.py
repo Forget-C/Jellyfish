@@ -38,6 +38,28 @@ def retained_structure(output: str, issues: list[str]) -> dict:
 
 
 
+def retained_draft_checks_available(saved, args):
+    """Can this interactive attempt resume supported checks against its frozen draft?"""
+    from app.services.directing.storyboard_design_subjects import repair_design_subjects
+    from app.services.directing.storyboard_identity import identity_basis
+    from app.services.directing.storyboard_pending_notes import pending_paths
+    draft = saved.get('draft')
+    if not draft or saved.get('options'):
+        return False
+    try:
+        draft = SceneStoryboard.model_validate(draft).model_dump(mode='json')
+    except ValueError:
+        return False
+    identity = identity_basis(draft, args)
+    invalid_names = [item['id'] for item in draft.get('missed_objects', []) if item['name'] not in item['excerpt']]
+    if invalid_names and (not identity or invalid_names != [identity[0]['id']]):
+        return False
+    subjects = repair_design_subjects(draft, args)
+    if subjects.blocker:
+        return False
+    return bool(subjects.details or subjects.choice or pending_paths({'draft': draft}, args) or identity)
+
+
 def diagnose_retained_structure(saved: dict, args: dict) -> dict:
     """Revalidate the frozen draft; execution history never grants repair permissions."""
     from app.services.directing.storyboard_assembly import validate_storyboard

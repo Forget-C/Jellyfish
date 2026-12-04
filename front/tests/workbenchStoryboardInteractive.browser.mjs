@@ -565,6 +565,41 @@ try {
   assert.equal(await question.getByText(/原文.*化作千只分身围攻/).count(), 1)
   assert.ok(!(await data(canvas(mixed.canvas_id))).document.storyboard)
   const battleLocation = location.replace(chapter, battleChapter).replace(sequence.id, battle.id)
+  // Import a historical terminal record, then perform every recovery action through the workbench.
+  await closeAssistant()
+  await request(api + '/test/history/storyboard/' + mixed.task_id, 'POST')
+  await page.goto(battleLocation)
+  await card('九镜草案问题').getByRole('button', { name: '处理提取问题', exact: true }).click()
+  await failureCard.getByText(/处理预算已用尽/).first().waitFor()
+  await failureCard.getByText(/镜头 05、镜头 06/).first().waitFor()
+  await failureCard.getByRole('button', { name: '按建议处理', exact: true }).waitFor({ timeout: 6000 })
+  const retryRequest = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/retry'))
+  await failureCard.getByRole('button', { name: '按建议处理', exact: true }).click({ timeout: 6000 })
+  const resumedHistory = (await (await retryRequest).json()).data
+  assert.equal(resumedHistory.retry_of_task_id, mixed.task_id)
+  assert.equal(resumedHistory.canvas_id, mixed.canvas_id)
+  await assistant.getByText('镜头 09 的原有疑问已完整移入待定说明。', { exact: true }).waitFor()
+  await assistant.getByText(/镜头 1.*光影与色彩.*已保留照明对象/).first().waitFor()
+  await question.getByText(/镜头 05、06/).waitFor()
+  assert.equal(await question.count(), 1)
+  assert.ok(!(await data(canvas(mixed.canvas_id))).document.storyboard)
+  await question.getByRole('button', { name: '同意', exact: true }).click()
+  await assistant.getByRole('button', { name: '进入画布', exact: true }).click()
+  await page.waitForURL(url => url.searchParams.get('canvas') === mixed.canvas_id)
+  const recovered = (await data(canvas(mixed.canvas_id))).document
+  assert.equal(recovered.storyboard.task_id, resumedHistory.task_id)
+  const recoveredShots = recovered.storyboard.shots.map(row => recovered.cards.find(c => c.id === row.card_id))
+  assert.equal(recoveredShots.length, 9)
+  assert.deepEqual(recoveredShots.slice(0, 8).map(c => c.visible_result.text), [
+    '孙悟空举棒。', '山谷响起雷声。', '奥特曼落地。', '双方对峙。',
+    '孙悟空施展七十二变，化作千只分身围攻。', '奥特曼击破分身。', '金光冲天。', '银光迎击。',
+  ])
+  assert.equal(recoveredShots[8].visible_result.extraction_reason, '白芒之后谁胜谁负？')
+  assert.ok(recovered.cards.find(c => c.type === 'direction.lighting').fields.light_direction.text.includes('一束窄金光照亮孙悟空的脸'))
+  assert.equal(recovered.cards.filter(c => c.type === 'content.character' && c.name.includes('分身')).length, 0)
+  const battleTasks = battleApi + '/sequences/' + battle.id + '/storyboards/'
+  assert.equal((await data(battleTasks + mixed.task_id)).status, 'failed')
+  assert.equal((await data(battleTasks + resumedHistory.task_id)).status, 'succeeded')
   await control({ storyboard_ending: 'open', storyboard_review_release: 100 })
   await page.goto(battleLocation)
   const ending = await launchAdditionalStoryboard('保留开放结局')

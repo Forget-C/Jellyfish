@@ -395,6 +395,27 @@ async def database():
             raise
 
 
+@app.post('/test/history/storyboard/{task_id}')
+async def import_failed_storyboard_fixture(task_id: str):
+    """Replay the pre-repair failure format in the isolated browser database."""
+    from app.models.task import Task
+    from app.services.directing.storyboard_structure import retained_structure
+    assert storyboard_recovery_fixture
+    async with sessions() as db:
+        task = await db.get(Task, task_id)
+        assert task.stage == 'awaiting_storyboard_answer'
+        original = json.loads(task.result['storyboard_structure']['output'])
+        assert len(original['shots']) == 9
+        original['shots'][0]['designs'][0]['fields']['light_direction']['text'] = '一束窄金光照亮孙悟空的脸'
+        task.result = {'storyboard_structure': retained_structure(json.dumps(original, ensure_ascii=False),
+                                                                 ['补漏对象名称必须来自原文'])}
+        task.status = task.stage = 'failed'
+        task.storyboard_interaction = {}
+        task.error_message = '本次分镜处理预算已用尽，已保留草案与复查结果。'
+        await db.commit()
+    return {'task_id': task_id}
+
+
 @app.get('/test/runtime-controls')
 async def read_control():
     return control
