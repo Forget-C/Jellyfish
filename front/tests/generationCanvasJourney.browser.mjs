@@ -1,3 +1,4 @@
+import { openRunHistoryRecord } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { createStoryboardCanvas, storyboardCanvasApi, storyboardCanvasPath } from './storyboard-canvas-fixture.mjs'
 import { openDesignAssociation, selectReferenceName, selectCanvasReferenceImage, openCardList, closeCardList, closePrecheck, openCanvasCard, closeCanvasDetails } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { browserOutput, browserCleanup, captureBackend } from './browser-runtime.mjs'
@@ -237,7 +238,7 @@ try {
   }
   await page.setViewportSize({width:1440,height:960});await stable()
   await page.getByRole('button',{name:/运行历史/}).click()
-  await page.locator('[data-history-run] > summary').first().click()
+  await openRunHistoryRecord(page.getByRole('region', { name: '画布运行历史', exact: true }))
   await page.getByRole('button',{name:'另存为图片内容卡',exact:true}).first().click()
   const copied=await poll(state=>state.document.cards.some(card=>card.type==='content.image'&&card.origin))
   const savedImage=copied.document.cards.find(card=>card.type==='content.image'&&card.origin)

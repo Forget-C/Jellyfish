@@ -1,3 +1,4 @@
+import { openRunHistoryRecord } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { closeCanvasDetails, openModelInspection } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { browserOutput, browserCleanup, captureBackend } from './browser-runtime.mjs'
 import assert from 'node:assert/strict'
@@ -124,13 +125,16 @@ try {
   await closeCanvasDetails(page)
   await page.getByRole('button', { name: '运行历史', exact: true }).click()
   const history = page.getByRole('region', { name: '画布运行历史', exact: true })
-  const oldRecord = history.locator(`[data-history-run="${first.run_id}"]`)
-  await oldRecord.locator('summary').first().click()
-  assert.equal(await oldRecord.getByRole('img', { name: '图片预览', exact: true }).count(), 3)
-  const record = history.locator(`[data-history-run="${failed.run_id}"]`)
-  await record.locator('summary').first().click()
-  assert.equal(await record.getByRole('img', { name: '图片预览', exact: true }).count(), 2)
-  await record.getByRole('button', { name: '另存为图片内容卡', exact: true }).nth(1).click()
+  const oldRecord = await openRunHistoryRecord(history, { cardId: 'm', runId: first.run_id })
+  await oldRecord.getByText('当前正式输出', { exact: true }).waitFor()
+  assert.equal(await oldRecord.getByRole('img', { name: '图片预览', exact: true }).count(), 1)
+  assert.equal(await oldRecord.getByRole('button', { name: /预览输出/ }).count(), 3)
+  const record = await openRunHistoryRecord(history, { cardId: 'm', runId: failed.run_id })
+  await record.getByText('未完成成果，未替换原正式输出', { exact: true }).waitFor()
+  assert.equal(await record.getByText('当前正式输出', { exact: true }).count(), 0)
+  assert.equal(await record.getByRole('img', { name: '图片预览', exact: true }).count(), 1)
+  await record.getByRole('button', { name: '预览输出 2', exact: true }).click()
+  await record.getByRole('button', { name: '另存为图片内容卡', exact: true }).click()
   await history.getByRole('status').filter({ hasText: '已另存为独立内容卡' }).waitFor()
   await page.screenshot({ path: join(output, 'complete-and-unfinished-history.png'), fullPage: true })
   const saved = (await (await fetch(`${base}/${canvas.id}`)).json()).data.document

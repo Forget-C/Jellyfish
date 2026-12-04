@@ -1,3 +1,4 @@
+import { openRunHistoryRecord } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { openCanvasCard, closeCanvasDetails, closePrecheck } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { browserOutput, browserCleanup, captureBackend } from './browser-runtime.mjs'
 import assert from 'node:assert/strict'
@@ -61,6 +62,7 @@ try {
     const accepted = await request('/runs', { request_id: card_id, preview_token: preview.preview_token })
     assert.equal((await waitRun(accepted.run_id)).nodes[0].status, 'succeeded')
   }
+  document.display_titles = { 'card:A': '同名文本卡', 'card:X': '同名文本卡' }
   document.edges = []
   document.input_order = {}
   for (const [source, target] of [['A', 'B'], ['B', 'C']]) {
@@ -106,7 +108,12 @@ try {
   const producer = await submit('A'), independent = await submit('X'), sibling = await submit('Y')
   await closeCanvasDetails(page)
   await page.getByRole('button', { name: '运行历史', exact: true }).click()
-  for (const id of [producer, independent, sibling]) await page.locator(`[data-history-run="${id}"] > summary`).click()
+  const history = page.getByRole('region', { name: '画布运行历史', exact: true })
+  const firstCard = history.locator('button[data-history-card="A"]')
+  const secondCard = history.locator('button[data-history-card="X"]')
+  await history.getByRole('button', { name: /同名文本卡/ }).nth(1).waitFor()
+  assert.match(await firstCard.textContent(), /同名文本卡.*2 次运行/)
+  assert.match(await secondCard.textContent(), /同名文本卡.*1 次运行/)
   await control({ release_for: { Y: 2 } })
   assert.equal((await waitRun(sibling)).nodes[0].status, 'succeeded')
   assert.equal((await request('/runtime', undefined, 'GET')).runs.find(run => run.id === producer).lifecycle, 'active')
@@ -117,7 +124,8 @@ try {
     const finished = await waitRun(id)
     assert.equal(finished.nodes.length, 1)
     assert.equal(finished.nodes[0].text, '第一段第二段第三段')
-    await page.locator(`[data-history-run="${id}"] > summary`).filter({ hasText: '已结束' }).waitFor()
+    const record = await openRunHistoryRecord(history, { cardId: finished.nodes[0].card_id, runId: id })
+    await record.getByRole('status').filter({ hasText: '已完成' }).waitFor()
     assert.equal(await page.locator(`[data-history-node="${finished.nodes[0].id}"] [aria-label="历史累计正文"] .canvas-text-preview > p`).textContent(), '第一段第二段第三段', 'reconnect does not duplicate visible text')
   }
   await page.screenshot({ path: join(output, 'selection-parallel-reconnected.png'), fullPage: true })

@@ -70,11 +70,11 @@ export function RunPreviewActions({ preview, canvas, submitting, pending, disabl
 }
 
 /** The published video slots determine the previews. Use a source label only when it can be resolved unambiguously. */
-function videoReferences(preview: CanvasPrecheck, labels: Map<string, string>) {
-  const video = preview.input.video_media
+function videoReferences(input: CanvasPrecheck['input'], labels: Map<string, string>) {
+  const video = input.video_media
   if (!video) return []
-  const media = preview.input.media || []
-  const named = (preview.input.mapping || []).filter((item): item is NamedImageMapping => !('source' in item))
+  const media = input.media || []
+  const named = (input.mapping || []).filter((item): item is NamedImageMapping => !('source' in item))
   const makeRow = (reference: MediaReference, port: string, position: number, group?: string) => {
     const matches = named.filter(item => item.input_port === port && item.purpose_position === position
       && (item.subject_name || undefined) === group && media[item.media_position - 1]?.file_id === reference.file_id)
@@ -82,7 +82,7 @@ function videoReferences(preview: CanvasPrecheck, labels: Map<string, string>) {
     const sameFile = media.filter(item => item.file_id === reference.file_id && item.modality === reference.media_kind)
     const output = bySlot.size === 1 ? [...bySlot][0] : sameFile.length === 1 ? sameFile[0] : undefined
     const label = output && (labels.get(sourceKey(output.source)) || output.token)
-    const automatic = output && group && preview.input.automatic_subject_images?.[output.source.card_id] === group
+    const automatic = output && group && input.automatic_subject_images?.[output.source.card_id] === group
     return { reference, position, label, automatic }
   }
   const frames = video.frames
@@ -106,6 +106,26 @@ function RuntimeMedia({ reference, label }: { reference: MediaReference; label: 
     </summary>
     {open && (reference.media_kind === 'image' ? <MediaPreview fileId={reference.file_id} type="image" /> : <PlaybackContent fileId={reference.file_id} type="video" />)}
   </details>
+}
+
+/** 同一份已编译的素材用途用于预检和历史阅读。 */
+export function RunInputReferences({ input, labels, regionLabel }: {
+  input: CanvasPrecheck['input']; labels?: Map<string, string>; regionLabel?: string
+}) {
+  const uiText = useUiText()
+  const sourceLabels = labels || new Map<string, string>()
+  const video = videoReferences(input, sourceLabels)
+  const images = input.video_media ? [] : (input.media || []).filter(output => output.modality === 'image' && output.file_id)
+  return (video.length > 0 || images.length > 0) ? <section aria-label={regionLabel || uiText("本次参考")} className="generation-run-preview-input">
+      <h3>{uiText("本次参考")}</h3>
+      {video.map(group => <div key={group.key}>
+        <h4>{group.label}</h4>
+        {group.rows.map(({ reference, position, label, automatic }) => <RuntimeMedia key={position} reference={reference}
+          label={[group.rows.length > 1 ? position + ' · ' + (label || uiText("参考素材")) : label || uiText("素材 {{position}}", { position }), automatic && uiText("按角色名匹配")].filter(Boolean).join(' · ')} />)}
+      </div>)}
+      {images.map((output, index) => <RuntimeMedia key={sourceKey(output.source)} reference={{ file_id: output.file_id!, media_kind: 'image' }}
+        label={`${index + 1} · ${sourceLabels.get(sourceKey(output.source)) || output.token || uiText("参考图片")}`} />)}
+    </section> : null
 }
 
 function PreviewIssues({ issues, preview, canvas, catalog, onLocate }: {
@@ -162,8 +182,6 @@ export function RunPreview({ preview, canvas, catalog, onLocate }: {
   const issues = issuesFor(preview)
   const labels = canvas ? referenceLabels(canvas, preview.input.used || [], preview.card_id) : new Map<string, string>()
   const mediaKinds = new Map((preview.input.used || []).map(output => [sourceKey(output.source), output.modality]))
-  const video = videoReferences(preview, labels)
-  const images = preview.input.video_media ? [] : (preview.input.media || []).filter(output => output.modality === 'image' && output.file_id)
   return <section aria-label={uiText("运行预检")} className="generation-run-preview">
     <header className="generation-run-preview-summary">
       <div><strong>{uiText(cardName(preview.card_id) || "当前生成卡")}</strong><span> · {preview.model?.name || uiText("未选择模型")}</span></div>
@@ -173,16 +191,7 @@ export function RunPreview({ preview, canvas, catalog, onLocate }: {
       {!!preview.reused_results?.length && <small>{uiText("复用 {{count}} 项结果", { count: preview.reused_results.length })}</small>}
     </header>
     <PreviewIssues issues={allowed ? issues.filter(issue => !impactsSubmission(issue)) : issues} preview={preview} canvas={canvas} catalog={catalog} onLocate={onLocate} />
-    {(video.length > 0 || images.length > 0) && <section aria-label={uiText("本次参考")} className="generation-run-preview-input">
-      <h3>{uiText("本次参考")}</h3>
-      {video.map(group => <div key={group.key}>
-        <h4>{group.label}</h4>
-        {group.rows.map(({ reference, position, label, automatic }) => <RuntimeMedia key={position} reference={reference}
-          label={[group.rows.length > 1 ? position + ' · ' + (label || uiText("参考素材")) : label || uiText("素材 {{position}}", { position }), automatic && uiText("按角色名匹配")].filter(Boolean).join(' · ')} />)}
-      </div>)}
-      {images.map((output, index) => <RuntimeMedia key={sourceKey(output.source)} reference={{ file_id: output.file_id!, media_kind: 'image' }}
-        label={`${index + 1} · ${labels.get(sourceKey(output.source)) || output.token || uiText("参考图片")}`} />)}
-    </section>}
+    <RunInputReferences input={preview.input} labels={labels} />
     {(preview.input.text || preview.input.mapping?.length) ? <section aria-label={uiText("提交明细")} className="generation-run-preview-input">
       <h3>{uiText("提交明细")}</h3>
       {!!preview.input.text && <h4>{uiText("实际提交文本")}</h4>}

@@ -1,3 +1,4 @@
+import { openRunHistoryRecord } from './generationCanvasWorkbench.browser-helpers.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { createRequire } from 'node:module'
@@ -393,11 +394,10 @@ try {
     await closeCanvasDetails(page)
     await page.getByRole('button', { name: '运行历史', exact: true }).click()
     const history = page.getByRole('region', { name: '画布运行历史', exact: true })
-    for (const [result, label] of [[success, '完整成果'], [failure, '未完成成果，未替换原正式输出']]) {
-      const record = history.locator(`[data-history-run="${result.id}"]`)
-      await record.locator(':scope > summary').click()
+    for (const [result, label] of [[success, '当前正式输出'], [failure, '未完成成果，未替换原正式输出']]) {
+      const record = await openRunHistoryRecord(history, { cardId: result.nodes[0].card_id, runId: result.id })
       await record.getByText(label, { exact: label.startsWith('未完成') }).waitFor()
-      await record.getByText('本次实际输入与模型参数', { exact: true }).click()
+      await record.getByText('本次输入', { exact: true }).click()
       assert.match(await record.getByRole('region', { name: '历史实际输入' }).textContent(), /后门的阿同等待/)
       if (result === failure) await record.getByRole('alert').waitFor()
     }

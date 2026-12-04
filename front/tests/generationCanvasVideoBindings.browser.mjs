@@ -1,3 +1,4 @@
+import { openRunHistoryRecord } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { createStoryboardCanvas, storyboardCanvasApi, storyboardCanvasPath, withFixedSource } from './storyboard-canvas-fixture.mjs'
 import { closeCanvasDetails, openModelInspection } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { browserOutput, browserCleanup, captureBackend } from './browser-runtime.mjs'
@@ -661,8 +662,8 @@ try {
   await closeCanvasDetails(page)
   await page.getByRole('button', { name: '运行历史', exact: true }).click()
   const history = page.getByRole('region', { name: '画布运行历史', exact: true })
-  await history.locator('summary').filter({ hasText: `运行 ${run.run_id}` }).click()
-  await history.locator('summary').filter({ hasText: '本次实际输入与模型参数' }).click()
+  await openRunHistoryRecord(history, { cardId: 'm', runId: run.run_id })
+  await history.locator('summary').filter({ hasText: '本次输入' }).click()
   await history.getByRole('region', { name: '历史视频用途' }).waitFor()
   await history.getByRole('button', { name: '另存为视频内容卡', exact: true }).click()
   await history.getByText('已另存为独立内容卡，保留原运行来源', { exact: true }).waitFor()

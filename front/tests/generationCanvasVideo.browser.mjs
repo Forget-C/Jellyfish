@@ -1,3 +1,4 @@
+import { openRunHistoryRecord } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { openModelInspection } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { closeCanvasDetails, closePrecheck, openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { browserOutput, browserCleanup, captureBackend } from './browser-runtime.mjs'
@@ -144,7 +145,14 @@ try {
   await closeCanvasDetails(page)
   await page.getByRole('button', { name: '运行历史', exact: true }).click()
   const history = page.getByRole('region', { name: '画布运行历史', exact: true })
-  await history.locator('summary').filter({ hasText: '运行 ' }).first().click()
+  const record = await openRunHistoryRecord(history)
+  assert.equal(await record.locator('video').count(), 0, 'history waits for playback to be requested')
+  await record.getByRole('button', { name: '播放视频', exact: true }).click()
+  const historicalVideo = await record.locator('video').elementHandle()
+  await historicalVideo.evaluate(video => { video.muted = true; return video.play() })
+  await history.getByRole('button', { name: '返回运行列表', exact: true }).click()
+  assert.equal(await historicalVideo.evaluate(video => video.paused), true, 'leaving detail stops history playback')
+  await openRunHistoryRecord(history)
   await history.getByRole('button', { name: '另存为视频内容卡', exact: true }).click()
   let copy
   for(let i=0;i<80;i++){

@@ -1,3 +1,4 @@
+import { openRunHistoryRecord } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { createStoryboardCanvas, storyboardCanvasPath } from './storyboard-canvas-fixture.mjs'
 import { openCardList, openSummaryMenu } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { openCanvasCard, closeCanvasDetails } from './generationCanvasWorkbench.browser-helpers.mjs'
@@ -83,7 +84,7 @@ try {
   await closeCanvasDetails(page)
   await page.getByRole('button', { name: '运行历史', exact: true }).click()
   const history = page.getByRole('region', { name: '画布运行历史', exact: true })
-  await history.locator('summary').first().click()
+  await openRunHistoryRecord(history)
   await history.getByRole('img', { name: '图片预览', exact: true }).first().waitFor()
   assert.equal(await history.getByRole('img', { name: '图片预览', exact: true }).first().evaluate(image => image.complete && image.naturalWidth === 240), true)
   await page.screenshot({ path: join(output, 'deleted-card-history-readable.png'), fullPage: true })

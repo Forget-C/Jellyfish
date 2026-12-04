@@ -405,3 +405,22 @@ export async function renameFreeCanvas(page, name) {
   await settings.getByRole('button', { name: '保存设置', exact: true }).click()
   await settings.waitFor({ state: 'hidden' })
 }
+
+export async function openRunHistoryRecord(history, { cardId, runId } = {}) {
+  await history.waitFor()
+  const detail = history.locator('div[data-history-run]')
+  if (await detail.count()) {
+    if (!runId || await detail.getAttribute('data-history-run') === runId) return detail
+    await history.getByRole('button', { name: '返回运行列表', exact: true }).click()
+  }
+  const backCards = history.getByRole('button', { name: '返回卡片汇总', exact: true })
+  const runRow = runId ? history.locator(`button[data-history-run="${runId}"]`) : history.locator('button[data-history-run]').first()
+  if (await backCards.isVisible() && !await runRow.count()) await backCards.click()
+  if (!await backCards.isVisible()) {
+    const cardRow = cardId ? history.locator(`button[data-history-card="${cardId}"]`) : history.locator('button[data-history-card]').first()
+    await cardRow.click()
+  }
+  await runRow.click()
+  await detail.waitFor()
+  return detail
+}

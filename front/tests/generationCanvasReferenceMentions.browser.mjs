@@ -1,3 +1,4 @@
+import { openRunHistoryRecord } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { browserOutput, browserCleanup, captureBackend } from './browser-runtime.mjs'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -191,8 +192,8 @@ try {
     await saved(async()=>(await f.read()).document.cards.find(c=>c.id==='ref').name==='王五')
     assert.deepEqual((await request(f.endpoint+'/runtime')).runs.find(run=>run.id===runId).nodes[0].basis,historic)
     await page.getByRole('button',{name:'运行历史',exact:true}).click()
-    const history=page.getByLabel('画布运行历史',{exact:true});await history.locator('summary').first().click()
-    await history.getByText('本次实际输入与模型参数',{exact:true}).click()
+    const history=page.getByLabel('画布运行历史',{exact:true});await openRunHistoryRecord(history, { cardId: 'model', runId })
+    await history.getByText('本次输入',{exact:true}).click()
     assert.match(await history.getByLabel('历史实际输入',{exact:true}).textContent(),/张三/)
     assert.doesNotMatch(await history.getByLabel('历史实际输入',{exact:true}).textContent(),/王五/)
 
