@@ -104,6 +104,13 @@ class ControlledModel:
         if os.environ.get('CANVAS_BROWSER_SCENE_OBJECTS') != '1':
             raise AssertionError('Unexpected direct text request')
         args = json.loads(messages[1].content)
+        if 'pending_notes' in args:
+            if control.get('storyboard_ending') == 'conflict':
+                target = args['field_index'].index(['shots', 8, 'visible_result'])
+                return SimpleNamespace(content=json.dumps({'assessments': [
+                    {'index': 0, 'kind': 'assertion', 'assertions': [target]}]}))
+            return SimpleNamespace(content=json.dumps({'assessments': [
+                {'index': i, 'kind': 'open', 'assertions': []} for i in range(len(args['pending_notes']))]}))
         if 'repair_targets' in args and storyboard_recovery_fixture:
             control['storyboard_repair_calls'] += 1
             deadline = monotonic() + 45
@@ -182,6 +189,16 @@ class ControlledModel:
                 shots[8]['visible_result'] = {'state': 'undecided', 'text': '白芒之后谁胜谁负？'}
                 result = {'shots': shots, 'missed_objects': [{'id': 'clones', 'name': '孙悟空的分身',
                     'kind': 'character', 'excerpt': shots[4]['excerpt']}]}
+                if control.get('storyboard_ending'):
+                    result.pop('missed_objects')
+                    for shot in shots:
+                        shot['object_ids'] = [hero]
+                        shot.pop('designs', None)
+                        shot['estimated_seconds'] = 5
+                    shots[-1]['visible_result']['reason'] = '保留悬念。'
+                    if control['storyboard_ending'] == 'conflict':
+                        shots[7]['visible_result'] = {'state': 'undecided', 'text': '谁赢了？奥特曼负伤。'}
+                        shots[8]['visible_result'] = {'state': 'proposal', 'text': '奥特曼拖着受伤的腿离场。'}
             return SimpleNamespace(content=json.dumps(result, ensure_ascii=False))
         assert '前门的阿同' in args['script_text']
         if os.environ.get('CANVAS_BROWSER_STORYBOARD_REEXTRACT') == '1' and '放下信封' in args['script_text']:
@@ -382,7 +399,7 @@ async def set_control(body: dict = Body(...)):
                     'storyboard_review_fail_on', 'storyboard_review_conflict_on', 'storyboard_repair_on',
                     'storyboard_repair_release', 'storyboard_recheck_release', 'storyboard_structure_choices',
                     'storyboard_invalid_name_on', 'storyboard_grounded_repair_on', 'storyboard_shared_subject_on',
-                    'storyboard_local_subject_on'):
+                    'storyboard_local_subject_on', 'storyboard_ending'):
             if key in body:
                 control[key] = body[key]
     return control
