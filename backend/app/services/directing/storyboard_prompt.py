@@ -53,9 +53,18 @@ def writing_inputs(document, card, args):
             'correction_notes': args.get('structure_resume', {}).get('correction_notes', args.get('correction_notes', ''))}
 
 
+def _writer_inputs(inputs):
+    offered = dict(inputs)
+    if shot := inputs.get('prompt_unit', {}).get('shot'):
+        # Reference planning also contains unavailable assets and bindings belonging to other units.
+        offered['prompt_unit'] = {**inputs['prompt_unit'], 'shot': {
+            key: value for key, value in shot.items() if key not in ('reference_uses', 'reference_overrides')}}
+    return offered
+
+
 def input_identity(inputs, generated=None):
     """Only changes to incorporated content invalidate fixed prose, not attachment edits."""
-    inputs = json.loads(json.dumps(inputs))
+    inputs = json.loads(json.dumps(_writer_inputs(inputs)))
     attached = {row['card_id'] for row in (generated or {}).get('designs', []) if row['placement'] in ('before', 'after')}
     for row in [*inputs['designs'], *inputs['references']]:
         row['card'].pop('sources', None)
@@ -67,7 +76,7 @@ def input_identity(inputs, generated=None):
 def write_video_prompt(llm, inputs, guidance=''):
     """One attempt per unit; the task owns persistence and phase-specific recovery."""
     # Locally scoped labels keep the writer from having to transcribe UUIDs.
-    offered = dict(inputs)
+    offered = _writer_inputs(inputs)
     binding_ids, card_ids = {}, {}
     for group in ('designs', 'references'):
         offered[group] = []
@@ -78,7 +87,7 @@ def write_video_prompt(llm, inputs, guidance=''):
     result = invoke_storyboard_json(llm, offered, StoryboardPromptOutput,
         f'{guidance}\n'
         '编写此视频单元的设计性提示词，原文仅为事实依据，结合设计编写可执行的动作、表演、对白与镜头描述，不能照抄原文或仅排列引用。'
-        'mode 为 faithful 时不新增原文之外的事实或动作，只组织已提供设计。仅编写 prompt_unit 所属单元，不将其他镜头动作带入。只使用提供的 binding_id；人物素材引用以 reference 片段插入句中，不自行编造素材或名称映射。'
+        'mode 为 faithful 时不新增原文之外的事实或动作，只组织已提供设计。仅编写 prompt_unit 所属单元，不将其他镜头动作带入。reference 片段只能选用本次 designs 或 references 行首的 input-N；references 为空时人物和道具只写名称。人物素材引用以 reference 片段插入句中，不自行编造素材或名称映射。'
         'shooting_notes 为全场创作者拍摄说明，仅采用属于本段的要求。写清本段的起始姿态、机位、取景范围和结束姿态。'
         '同镜分段按 segment_number / segment_count 定位。继承 previous_segment_text 的收尾姿态、机位与取景，'
         '仅叙述本段 excerpt 中发生的动作与声音，上一段已经结束的事件不可再演。'

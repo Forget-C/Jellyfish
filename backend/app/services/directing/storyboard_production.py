@@ -1,6 +1,7 @@
 """Plan storyboard production against the frozen common canvas capability."""
 
 import re
+from collections import Counter
 
 from app.core.contracts.directing.scene_storyboard import (
     StoryboardOrganization, StoryboardOrganizedShot, StoryboardProductionConflict, StoryboardProductionSegment,
@@ -173,9 +174,15 @@ class StoryboardProductionPlanner:
             return {}
         accepted = {}
         for shot, item in zip(proposed.shots, pending):
-            if item['fixed_occurrences']:
-                for segment, unit in zip(shot.segments, item['units']):
-                    if segment.excerpt == unit['excerpt'] and segment.id == f"{shot.id}.{unit['id']}":
+            if item['fixed_occurrences'] and len({s.id for s in shot.segments}) == len(shot.segments):
+                units = item['units']
+                ids = {unit['id'] for unit in units}
+                excerpts = Counter(unit['excerpt'] for unit in units)
+                for segment, unit in zip(shot.segments, units):
+                    label = segment.id if segment.id in ids else segment.id.removeprefix(shot.id + '.')
+                    # A unique exact excerpt at the frozen position also resolves a model-invented label.
+                    if segment.excerpt == unit['excerpt'] and (
+                            label == unit['id'] or label not in ids and excerpts[segment.excerpt] == 1):
                         segment.id = unit['id']
             reason = self._invalid(shot.segments, item)
             if reason:

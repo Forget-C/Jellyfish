@@ -101,8 +101,9 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
                                  'resolution': '720p', 'mode': 'first_frame', 'start_state': state,
                                  'cut_reason': '转身结束后开始关门'})
             if scenario == 'five_second':
-                for segment in segments:
-                    segment.update(id='conversation.' + segment['id'], seconds=5, mode='text_to_video')
+                for index, segment in enumerate(segments):
+                    label = 'segment-a' if index == 0 else 'conversation.' + segment['id']
+                    segment.update(id=label, seconds=5, mode='text_to_video')
                 for segment, reason in zip(segments[1:], ['手搭上门把后响起敲击', '停住后收回手']):
                     segment['cut_reason'] = reason
         elif 'approved_change' in inputs:
@@ -407,12 +408,15 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('kind', ['merge', 'reorder', 'reorder_restart'])
+@pytest.mark.parametrize('kind', ['merge', 'reorder', 'reorder_restart', 'change_shooting', 'unchanged_shooting'])
 async def test_storyboard_topology_requires_explicit_consent(tmp_path, monkeypatch, kind):
     """The public workbench answer is the only entry that can change shot topology."""
     def disabled(*_args, **_kwargs):
         pytest.fail('The old storyboard extraction Agent is disabled')
 
+    unchanged = kind == 'unchanged_shooting'
+    if unchanged:
+        kind = 'change_shooting'
     restart = kind == 'reorder_restart'
     if restart:
         kind = 'reorder'
@@ -427,6 +431,9 @@ async def test_storyboard_topology_requires_explicit_consent(tmp_path, monkeypat
     raw = first + second + outside
     draft = {'shots': [{'id': identity, 'excerpt': text, 'estimated_seconds': 5}
                        for identity, text in zip(('look', 'door', 'light'), (first, second, outside), strict=True)]}
+    if kind == 'change_shooting':
+        draft['shots'][0]['beat'] = {'state': 'proposal', 'text': '固定侧拍', 'purpose': 'constraint',
+                                     'excerpt': first, 'reason': '保持原始依据'}
     replan_inputs = []
 
     async def provider(request):
@@ -437,6 +444,8 @@ async def test_storyboard_topology_requires_explicit_consent(tmp_path, monkeypat
         call = None
         if payload.get('tools'):
             proposal = {'kind': kind, 'shot_ids': ['door', 'look'] if kind == 'reorder' else ['look', 'door']}
+            if kind == 'change_shooting':
+                proposal['direction'] = '两镜均采用固定中全景'
             if kind == 'merge':
                 proposal['excerpts'] = [first + second]
             call = {'id': 'confirmed-topology', 'type': 'function', 'index': 0, 'function': {
@@ -449,9 +458,13 @@ async def test_storyboard_topology_requires_explicit_consent(tmp_path, monkeypat
                 elapsed += 20
             prior = inputs['prior_draft']
             left, right, unaffected = prior['shots']
-            shots = [right, left, unaffected] if kind == 'reorder' else [
-                {'id': 'merged', 'excerpt': first + second, 'estimated_seconds': 10}, unaffected]
-            result = {**prior, 'shots': shots}
+            if kind == 'change_shooting':
+                edits = [{'shot_id': shot['id'], 'field_id': 'beat', 'text': '固定中全景'} for shot in (left, right)]
+                result = {'edits': [] if unchanged else edits}
+            else:
+                shots = [right, left, unaffected] if kind == 'reorder' else [
+                    {'id': 'merged', 'excerpt': first + second, 'estimated_seconds': 10}, unaffected]
+                result = {**prior, 'shots': shots}
         elif 'storyboard_draft' in inputs:
             result = {'issues': [] if replan_inputs else [{'kind': 'conflict', 'shot_ids': ['look', 'door'],
                 'requirements': '两个动作的呈现方式有歧义', 'suggestion': '核对镜头结构'}]}
@@ -499,7 +512,8 @@ async def test_storyboard_topology_requires_explicit_consent(tmp_path, monkeypat
             snapshot = data(await client.get(chat + '/snapshot'))
             question = snapshot['history']['pending_question']
             assert question['shot_ids'] == (['door', 'look'] if kind == 'reorder' else ['look', 'door'])
-            assert '镜头 2 → 镜头 1' in question['suggestion'] if kind == 'reorder' else '合并这 2 个故事镜头' in question['suggestion']
+            expected_change = {'reorder': '镜头 2 → 镜头 1', 'merge': '合并这 2 个故事镜头', 'change_shooting': '两镜均采用固定中全景'}
+            assert expected_change[kind] in question['suggestion']
             assert not data(await client.get(path))['document'].get('storyboard')
             assert not replan_inputs
             data(await client.post(chat + f'/turns/{task_id}/answer', json={
@@ -518,11 +532,22 @@ async def test_storyboard_topology_requires_explicit_consent(tmp_path, monkeypat
             await asyncio.gather(*worker.jobs.values())
         finally:
             worker.text_pool.shutdown(wait=False)
-        saved = data(await client.get(path))['document']
+        canvas = data(await client.get(path))
+        if unchanged:
+            assert canvas['revision'] == 0
+            assert data(await client.get(tasks + '/' + task_id))['review_state'] == 'incomplete'
+            return
+        saved = canvas['document']
         assert saved['storyboard']['task_id'] == task_id
         cards = {card['id']: card for card in saved['cards']}
-        assert [cards[shot['card_id']]['visible_result']['text'] for shot in saved['storyboard']['shots']] == (
-            [second, first, outside] if kind == 'reorder' else [first + second, outside])
+        expected = {'reorder': [second, first, outside], 'change_shooting': [first, second, outside], 'merge': [first + second, outside]}
+        assert [cards[shot['card_id']]['visible_result']['text'] for shot in saved['storyboard']['shots']] == expected[kind]
+        if kind == 'change_shooting':
+            assert [shot['estimated_seconds'] for shot in saved['storyboard']['shots']] == [5, 5, 5]
+            beats = [card['audience_must_see'] for card in cards.values() if card['type'] == 'direction.beat']
+            assert [beat['text'] for beat in beats] == ['固定中全景', '固定中全景']
+            assert beats[0]['purpose'] == 'constraint' and beats[0]['source_locator'] == first
+            assert beats[0]['extraction_reason'] == '保持原始依据'
         assert len(replan_inputs) == 1
         if restart:
             assert recovered_budgets and all('已用 20 秒' in budget for budget in recovered_budgets)

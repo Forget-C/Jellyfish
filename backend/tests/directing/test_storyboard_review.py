@@ -13,7 +13,7 @@ from app.models.llm import Model, Provider
 from app.models.studio import Chapter
 from app.models.task import Task
 from app.services.directing.errors import DirectingOutputError
-from app.services.directing.storyboard_prompt import write_video_prompt
+from app.services.directing.storyboard_prompt import input_identity, write_video_prompt
 from app.services.directing.storyboard_repair import repair_storyboard
 from app.services.directing.storyboard_review import review_storyboard
 from app.task_worker import TaskWorker
@@ -37,9 +37,13 @@ def test_invalid_model_output_identifies_its_stage(operation, label):
 
 def test_prompt_writer_resolves_short_identifiers_only_within_this_unit():
     row = {'binding_id': 'original-binding', 'card': {'id': 'original-design', 'type': 'direction.style'}}
-    inputs = {'designs': [row], 'references': [], 'script_text': '她停住。'}
+    inputs = {'designs': [row], 'references': [], 'script_text': '她停住。',
+              'prompt_unit': {'shot': {'reference_uses': [{'binding_id': 'unavailable-image', 'active': False}]}}}
+
+    assert input_identity(inputs) == input_identity({**inputs, 'prompt_unit': {'shot': {}}})
 
     def write(messages):
+        assert 'unavailable-image' not in messages[1].content
         [design] = json.loads(messages[1].content)['designs']
         assert design['binding_id'] != row['binding_id'] and design['card']['id'] != row['card']['id']
         return SimpleNamespace(content=json.dumps({'segments': [

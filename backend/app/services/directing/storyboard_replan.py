@@ -5,12 +5,15 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from app.core.contracts.directing.scene_storyboard import SceneStoryboard
+from app.core.contracts.directing.scene_storyboard import (
+    SceneStoryboard, StoryboardField, StoryboardRepairResult,
+)
 from app.services.directing.errors import DirectingOutputError
 from app.services.directing.storyboard_assembly import storyboard_design_inputs, validate_storyboard
+from app.services.directing.storyboard_repair import SHOT_FIELDS
 from app.services.directing.storyboard_review import invoke_storyboard_json
 from app.services.directing.storyboard_review_basis import evidence_digest
-from app.services.directing.storyboard_scope import source_span
+from app.services.directing.storyboard_scope import StoryboardDesignPlan, source_span
 
 
 class StoryboardChangeProposal(BaseModel):
@@ -120,6 +123,42 @@ def _shot_facts(value):
     return counter
 
 
+def _adjust_shooting(harness, inputs, targets):
+    """Write proposal text on the selected shots while retaining its scope and provenance."""
+    draft = SceneStoryboard.model_validate(inputs['prior_draft'])
+    shots = {shot.id: shot for shot in draft.shots if shot.id in targets}
+    fields: dict[tuple[str | None, str | None, str], StoryboardField | None] = {
+        (shot.id, None, key): getattr(shot, key) for shot in shots.values() for key in sorted(SHOT_FIELDS)}
+    for piece in StoryboardDesignPlan(draft).pieces:
+        if piece.owner in shots:
+            fields.update({(piece.owner, piece.design.id, key): note for key, note in piece.notes.items()})
+    allowed = {key: note for key, note in fields.items() if note is None or note.state == 'proposal'}
+    inputs = {**inputs, 'editable_fields': [dict(zip(('shot_id', 'design_id', 'field_id'), key)) for key in allowed]}
+    changes = invoke_storyboard_json(harness, inputs, StoryboardRepairResult,
+        '仅在 editable_fields 所列镜头字段中落实 approved_change 的具体拍法。'
+        '返回最少的 edits，每项 text 为该字段的完整新正文，已有动作及条件继续适用。'
+        '若没有合适的既有设计，使用所选镜头的 beat 表达新拍法。原文、范围、时长与关联由程序保留。',
+        '已确认的拍法调整格式无效，原草案已保留')
+    assert isinstance(changes, StoryboardRepairResult)
+    keys = [edit.key for edit in changes.edits]
+    if len(keys) != len(set(keys)) or not set(keys) <= allowed.keys():
+        raise DirectingOutputError('重新设计超出已确认的镜头或原文范围，已保留草案。')
+    changed = False
+    for edit in changes.edits:
+        note = allowed[edit.key]
+        if note is None:
+            assert edit.shot_id is not None
+            setattr(shots[edit.shot_id], edit.field_id, StoryboardField(state='proposal', text=edit.text))
+        elif note.text != edit.text:
+            note.text = edit.text
+        else:
+            continue
+        changed = True
+    if not changed:
+        raise DirectingOutputError('已确认的拍法没有实际调整，原草案已保留。')
+    return draft
+
+
 def replan_storyboard(harness, args):
     """Regenerate an approved shot range while holding other design and evidence fixed."""
     prior = args['prior_draft']
@@ -132,11 +171,15 @@ def replan_storyboard(harness, args):
     if change.kind in ('change_model', 'change_reference'):
         return SceneStoryboard.model_validate(prior)
     inputs = {**storyboard_design_inputs(args), 'prior_draft': prior, 'approved_change': change.model_dump(mode='json')}
-    result = invoke_storyboard_json(harness, inputs, SceneStoryboard,
-        f'{harness.design_instructions}\n只实现 approved_change 显示的原文范围、切镜、时长或具体拍法。'
-        '保留该范围的原文事实、参与对象、适用条件和出现项。范围外镜头和全场共享依据照原样保留。'
-        '仅拆镜、合镜采用新镜头身份。重排仅改输出顺序，镜头原样保留。只返回完整 JSON。',
-        '确认后的分镜方案格式无效，原草案已保留')
+    if change.kind == 'change_shooting':
+        result = _adjust_shooting(harness, inputs, targets)
+    else:
+        result = invoke_storyboard_json(harness, inputs, SceneStoryboard,
+            f'{harness.design_instructions}\n只实现 approved_change 显示的原文范围、切镜、时长或具体拍法。'
+            '保留该范围的原文事实、参与对象、适用条件和出现项。范围外镜头和全场共享依据照原样保留。'
+            '仅拆镜、合镜采用新镜头身份。重排仅改输出顺序，镜头原样保留。只返回完整 JSON。',
+            '确认后的分镜方案格式无效，原草案已保留')
+    assert isinstance(result, SceneStoryboard)
     updated = result.model_dump(mode='json')
     count = len(change.excerpts) if change.excerpts else len(before)
     after = updated['shots'][index:index + count]
