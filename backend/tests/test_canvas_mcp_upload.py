@@ -6,7 +6,7 @@ import httpx
 import pytest
 
 from app import dependencies
-from tests.test_canvas_mcp import create_mcp_app
+from tests.test_canvas_mcp import AUTHORIZATION, create_mcp_app
 from tests.test_canvas_mcp_generation_runs import invoke, mcp_connection
 from tests.test_generation_canvas_images import image_storage  # noqa: F401
 from tests.test_generation_canvas_runs import runtime  # noqa: F401
@@ -89,3 +89,36 @@ async def test_mcp_upload_rejects_project_canvas_before_issuing_transfer(runtime
         }):
             result = await mcp.call_tool('canvas_prepare_upload', {'canvas_ref': ref, 'upload': upload})
             assert result.isError
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('runtime', ['independent'], indirect=True)
+async def test_concurrent_changed_upload_preserves_original_file(runtime, image_storage, monkeypatch):
+    monkeypatch.setattr(dependencies, 'async_session_maker', runtime.sessions)
+    app = create_mcp_app()
+    async with app.router.lifespan_context(app), mcp_connection(app) as mcp, httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url='http://test',
+    ) as http:
+        free = await invoke(mcp, 'canvas_create_free', command={'name': 'Upload race'})
+
+        async def prepare(body):
+            return (await invoke(mcp, 'canvas_prepare_upload', canvas_ref=free['canvas_ref'], upload={
+                'request_id': 'one-request', 'filename': 'reference.png', 'media_type': 'image',
+                'size_bytes': len(body), 'sha256': sha256(body).hexdigest(),
+            }))['result']
+
+        contents = (b'first', b'other')
+        two_attempts = [await prepare(body) for body in contents]
+        responses = await asyncio.gather(*(http.post(
+            attempt['upload_path'], headers=attempt['headers'],
+            files={attempt['file_field']: ('reference.png', body)},
+        ) for attempt, body in zip(two_attempts, contents)))
+        assert sorted(response.status_code for response in responses) == [200, 409]
+        winner = next(index for index, response in enumerate(responses) if response.is_success)
+        result = await prepare(contents[winner])
+        assert result == {'kind': 'complete', 'file_id': responses[winner].json()['file_id']}
+        listing = await invoke(mcp, 'canvas_list_media')
+        only_file, = listing['items']
+        assert only_file['file_id'] == result['file_id']
+        original = await http.get(only_file['preview_path'], headers=AUTHORIZATION)
+        assert original.content == contents[winner]

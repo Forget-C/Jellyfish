@@ -2,6 +2,7 @@
 from hashlib import file_digest, sha256
 from pathlib import Path
 from typing import BinaryIO
+from uuid import uuid4
 
 from anyio import to_thread
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,8 +21,8 @@ from app.services.studio.files import detect_file_type, resolve_download_media_t
 def _identity(canvas_id: str, request: CanvasUploadRequest) -> tuple[str, str]:
     file_id = sha256(f'canvas-upload:{canvas_id}:{request.request_id}'.encode()).hexdigest()[:32]
     fingerprint = sha256(request.model_dump_json().encode()).hexdigest()
-    key = f'{CANVAS_MCP_UPLOAD_PREFIX}{canvas_id}/{file_id}/{fingerprint}{Path(request.filename).suffix.lower()}'
-    return file_id, key
+    directory = f'{CANVAS_MCP_UPLOAD_PREFIX}{canvas_id}/{file_id}/{fingerprint}'
+    return file_id, directory
 
 
 def validate_upload_type(request: CanvasUploadRequest) -> None:
@@ -36,11 +37,11 @@ def validate_upload_type(request: CanvasUploadRequest) -> None:
 
 async def lookup_upload(db: AsyncSession, canvas_id: str, request: CanvasUploadRequest) -> str | None:
     """Look up the exact completed request after the caller has verified canvas scope."""
-    file_id, key = _identity(canvas_id, request)
+    file_id, directory = _identity(canvas_id, request)
     file = await db.get(FileItem, file_id, populate_existing=True)
     if file is None:
         return None
-    if file.storage_key != key:
+    if Path(file.storage_key).parent.as_posix() != directory:
         raise diagnostic('UPLOAD_REQUEST_CONFLICT', '上传请求已用于其他文件', {}, status=409, blocks=[])
     if file.delete_requested_at or file.deleted_at:
         raise diagnostic('UPLOAD_FILE_UNAVAILABLE', '原上传文件已删除，请新建上传请求', {}, status=410, blocks=[])
@@ -63,10 +64,11 @@ async def save_upload(db: AsyncSession, canvas_id: str, request: CanvasUploadReq
     if result is not None:
         return result
 
-    # The key includes the full request fingerprint. Concurrent equal
-    # requests write identical bytes and different requests use different keys.
+    # Reserve a new object key for each transfer attempt. An orphan sweep of
+    # older attempts cannot remove this upload or race an overwrite.
     await db.rollback()
-    file_id, key = _identity(canvas_id, request)
+    file_id, directory = _identity(canvas_id, request)
+    key = f'{directory}/{uuid4().hex}{Path(request.filename).suffix.lower()}'
     content_type = resolve_download_media_type(request.filename)
     try:
         await storage.storage_backend.upload_file(key=key, data=data, content_type=content_type, sha256=request.sha256)

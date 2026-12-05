@@ -5,6 +5,8 @@ from hashlib import sha256
 import httpx
 import pytest
 
+from tests.test_canvas_mcp import AUTHORIZATION
+
 from app.models.studio import FileItem
 from tests.test_canvas_mcp_generation_runs import invoke, mcp_connection
 from tests.test_canvas_mcp_model_discovery import generated_mcp_video, image_storage, runtime  # noqa: F401
@@ -47,7 +49,7 @@ async def test_mcp_creates_and_reuses_shared_assets_from_free_canvas_images(gene
             assert [(row['file_id'], row['view_angle'], row['is_primary'], row['is_view_default']) for row in rows] == [
                 (uploaded, 'LEFT', True, True), (generated, 'FRONT', False, True), (generated, 'LEFT', False, False),
             ]
-            assert (await web.get(rows[2]['preview_path'])).content == b'boat-image'
+        assert (await web.get(rows[2]['preview_path'], headers=AUTHORIZATION)).content == b'boat-image'
 
         selected = rows[2]['file_id']
         target = await invoke(mcp, 'canvas_create_free', command={'name': 'Shared references'})
