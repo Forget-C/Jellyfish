@@ -12,6 +12,7 @@ from starlette.routing import Route
 from app.api.v1 import router as api_v1_router
 from app.bootstrap import bootstrap_all_registries
 from app.canvas_mcp.server import MCP_PATH, CanvasMcpEndpoint, run_transport
+from app.canvas_mcp.uploads import UPLOAD_PATH, UPLOAD_ROUTE_NAME, CanvasUploadEndpoint
 from app.config import Settings, settings
 from app.core.dev_runtime import process_identity
 from app.schemas.common import ApiResponse
@@ -64,14 +65,14 @@ async def validation_exception_handler(request: Request, exc: Exception) -> JSON
 def create_app(config: Settings = settings) -> FastAPI:
     """Configure the API and register MCP only when it has a usable key."""
     secret_key = config.mcp_secret_key.get_secret_value().strip()
-    mcp_active = config.mcp_enabled and bool(secret_key)
+    upload_endpoint = CanvasUploadEndpoint(secret_key) if config.mcp_enabled and secret_key else None
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         with process_identity('api'):
             bootstrap_all_registries()
-            if mcp_active:
-                async with run_transport() as transport:
+            if upload_endpoint is not None:
+                async with run_transport(upload_endpoint) as transport:
                     app.state.canvas_mcp_transport = transport
                     yield
             else:
@@ -102,8 +103,9 @@ def create_app(config: Settings = settings) -> FastAPI:
     )
 
     app.include_router(api_v1_router, prefix=config.api_v1_prefix)
-    if mcp_active:
+    if upload_endpoint is not None:
         app.router.routes.append(Route(MCP_PATH, CanvasMcpEndpoint(secret_key, config.cors_origins_list)))
+        app.router.routes.append(Route(UPLOAD_PATH, upload_endpoint.receive, methods=['POST'], name=UPLOAD_ROUTE_NAME))
     app.get("/health")(health)
     return app
 

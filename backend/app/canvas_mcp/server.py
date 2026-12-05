@@ -11,14 +11,14 @@ from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.canvas_mcp import (
-    files, generation_inputs, generation_runs, grouped_edits, layout, lifecycle, tools,
+    files, generation_inputs, generation_runs, grouped_edits, layout, lifecycle, tools, uploads,
 )
 
 
 MCP_PATH = '/mcp'
 
 
-def create_server() -> FastMCP:
+def create_server(upload_endpoint: uploads.CanvasUploadEndpoint) -> FastMCP:
     """A fresh SDK server is needed on each application startup."""
     server = FastMCP(
         'Jellyfish Canvas',
@@ -35,13 +35,14 @@ def create_server() -> FastMCP:
     generation_inputs.register(server)
     generation_runs.register(server)
     files.register(server)
+    uploads.register(server, upload_endpoint)
     return server
 
 
 @asynccontextmanager
-async def run_transport() -> AsyncIterator[ASGIApp]:
+async def run_transport(upload_endpoint: uploads.CanvasUploadEndpoint) -> AsyncIterator[ASGIApp]:
     """The task that enters the SDK's cancel scope must also exit it."""
-    server = create_server()
+    server = create_server(upload_endpoint)
     transport = server.streamable_http_app()
     started = asyncio.Event()
     stop = asyncio.Event()

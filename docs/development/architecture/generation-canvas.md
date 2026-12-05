@@ -165,6 +165,8 @@
 
 后端在 `MCP_ENABLED` 开启且配置了非空的 `MCP_SECRET_KEY` 时注册 `/mcp`，通过 Streamable HTTP 提供画布工具。具名工具直接调用统一画布协议，按真实归属核实 `canvas_ref` 对应自由画布。MCP 的文件操作与输入验证也核对项目文件的归属。结构化业务诊断返回给客户端。编辑提交引用服务端验证的预演，画布协议核对来源并生成回执。每次 MCP 请求校验部署配置中的 Bearer 密钥，有效密钥覆盖该部署的所有自由画布。已受理的运行由任务系统继续跟踪。接入决策见[MCP ADR](../adr/0019-unified-canvas-mcp.md)。
 
+MCP 的上传预备操作签发绑定自由画布、请求身份与文件描述的短期凭证。客户端通过 HTTP 提交 multipart 文件，后端校验实际字节数与 SHA-256，核实画布范围后串行登记完整文件及上传来源。重试可按相同请求找回已完成的文件，失败或中断的传输不登记可绑定文件。
+
 编辑协议使用用户可见文档和基准修订重放类型化改动，按组返回经过校验的差异。已保存画布仅核对受影响的卡片、连线和引用来源。未保存自由草稿在内存中预演，首次保存后要求重新读取。助手批量改动、特殊结构改动和待审批字段修订共用该入口。
 
 保存提交 `request_id`、`expected_revision` 和完整 `document`。事务先锁文档行，再核实持久回执，最后执行 revision CAS。文档更新和 `generation_canvas_save_receipts` 在同一事务提交。同请求重放原回执，不因后续 revision 改变；同身份不同正文返回 HTTP 409 `IDEMPOTENCY_CONFLICT`，过期修订返回 HTTP 409 `REVISION_CONFLICT`。结构、类型和身份错误返回带 `code`、`severity`、`message`、`target`、`blocks` 的文档诊断。画布领域异常使用标准 `{code,message,data,meta}` 封套，`data` 保留类型化诊断；不从 message 反解析字段。普通 HTTP 异常仍保持原有 `data=null`，命令封套基本校验沿用统一 422 处理。

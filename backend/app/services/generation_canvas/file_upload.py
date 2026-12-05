@@ -1,0 +1,79 @@
+"""Register complete originals uploaded by an external free canvas client."""
+from hashlib import file_digest, sha256
+from pathlib import Path
+from typing import BinaryIO
+
+from anyio import to_thread
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core import storage
+from app.core.contracts.file_service import FileUploadError
+from app.core.contracts.storage import StorageFailure
+from app.models.studio import FileItem, FileUsage
+from app.schemas.canvas_files import CanvasUploadRequest
+from app.services.generation_canvas.errors import diagnostic
+from app.services.generation_canvas.store import CanvasStore
+from app.services.studio.files import detect_file_type, resolve_download_media_type
+
+
+CANVAS_MCP_UPLOAD_USAGE = 'canvas_mcp_upload'
+CANVAS_MCP_UPLOAD_PREFIX = 'mcp-canvas-uploads/'
+
+
+def _identity(canvas_id: str, request: CanvasUploadRequest) -> tuple[str, str]:
+    file_id = sha256(f'canvas-upload:{canvas_id}:{request.request_id}'.encode()).hexdigest()[:32]
+    fingerprint = sha256(request.model_dump_json().encode()).hexdigest()
+    key = f'{CANVAS_MCP_UPLOAD_PREFIX}{canvas_id}/{file_id}/{fingerprint}{Path(request.filename).suffix.lower()}'
+    return file_id, key
+
+
+def validate_upload_type(request: CanvasUploadRequest) -> None:
+    """Check the media class against the same filename rules used by Studio."""
+    try:
+        kind = detect_file_type(request.filename)
+    except FileUploadError as error:
+        raise diagnostic('INVALID_UPLOAD_TYPE', str(error), {}, blocks=[]) from error
+    if request.media_type != kind:
+        raise diagnostic('INVALID_UPLOAD_TYPE', '文件后缀与声明的媒体类型不符', {}, blocks=[])
+
+
+async def lookup_upload(db: AsyncSession, canvas_id: str, request: CanvasUploadRequest) -> str | None:
+    """Look up the exact completed request after the caller has verified canvas scope."""
+    file_id, key = _identity(canvas_id, request)
+    file = await db.get(FileItem, file_id, populate_existing=True)
+    if file is None:
+        return None
+    if file.storage_key != key:
+        raise diagnostic('UPLOAD_REQUEST_CONFLICT', '上传请求已用于其他文件', {}, status=409, blocks=[])
+    if file.delete_requested_at or file.deleted_at:
+        raise diagnostic('UPLOAD_FILE_UNAVAILABLE', '原上传文件已删除，请新建上传请求', {}, status=410, blocks=[])
+    return file.id
+
+
+def _digest(data: BinaryIO) -> str:
+    return file_digest(data, 'sha256').hexdigest()
+
+
+async def save_upload(db: AsyncSession, canvas_id: str, request: CanvasUploadRequest, *,
+                      data: BinaryIO, size: int | None) -> str:
+    """Serialize uploads on their canvas and publish only verified complete bytes."""
+    if size != request.size_bytes or await to_thread.run_sync(_digest, data) != request.sha256:
+        raise diagnostic('UPLOAD_CONTENT_MISMATCH', '文件长度或 SHA-256 与上传声明不一致', {}, blocks=[])
+    await to_thread.run_sync(data.seek, 0)
+    await CanvasStore(db, None).get(canvas_id, lock=True)
+    result = await lookup_upload(db, canvas_id, request)
+    if result is not None:
+        return result
+    file_id, key = _identity(canvas_id, request)
+    content_type = resolve_download_media_type(request.filename)
+    db.add(FileItem(id=file_id, type=request.media_type, name=Path(request.filename).stem, storage_key=key,
+                    content_type=content_type, size_bytes=request.size_bytes, content_hash=request.sha256))
+    await db.flush()
+    db.add(FileUsage(file_id=file_id, usage_kind=CANVAS_MCP_UPLOAD_USAGE, source_ref=canvas_id))
+    await db.flush()
+    try:
+        await storage.storage_backend.upload_file(key=key, data=data, content_type=content_type, sha256=request.sha256)
+    except (OSError, StorageFailure) as error:
+        raise diagnostic('UPLOAD_STORAGE_FAILED', '文件上传失败，可使用原请求重试', {},
+                         status=503, blocks=[]) from error
+    return file_id

@@ -32,7 +32,7 @@ from app.services.task_service import utcnow
 
 logger = logging.getLogger(__name__)
 
-def _detect_file_type(filename: str) -> FileType:
+def detect_file_type(filename: str) -> FileType:
     _, ext = os.path.splitext(filename.lower())
     if ext in {".jpg", ".jpeg", ".png", ".webp", ".gif"}:
         return FileType.image
@@ -50,7 +50,7 @@ def _build_display_name(filename: str, name: str | None) -> str:
     return base or filename
 
 
-def _resolve_download_media_type(filename: str) -> str:
+def resolve_download_media_type(filename: str) -> str:
     ext = Path(filename).suffix.lower()
     media_types = {
         ".jpg": "image/jpeg",
@@ -143,14 +143,14 @@ class StudioFileService:
             raise FileUploadError("上传文件缺少文件名")
         if request.project_id and not await self._metadata.project_exists(request.project_id):
             raise FileNotFound("Project not found")
-        file_type = _detect_file_type(filename)
+        file_type = detect_file_type(filename)
         file_id = request.file_id or uuid.uuid4().hex
         key = f"files/{file_id}{Path(filename).suffix.lower()}"
         await self._storage.upload_file(key=key, data=request.data, content_type=request.content_type)
 
         record = FileRecord(
             id=file_id, type=file_type, name=_build_display_name(filename, request.name),
-            storage_key=key, content_type=request.content_type or _resolve_download_media_type(filename),
+            storage_key=key, content_type=request.content_type or resolve_download_media_type(filename),
             size_bytes=request.size,
         )
         await self._metadata.add(record)
@@ -239,7 +239,7 @@ class StudioFileService:
         filename = Path(record.storage_key).name or "download"
         media_type = record.content_type
         if media_type == "application/octet-stream":
-            media_type = _resolve_download_media_type(filename)
+            media_type = resolve_download_media_type(filename)
         if not byte_range:
             return FileDownload(content, filename, media_type)
 

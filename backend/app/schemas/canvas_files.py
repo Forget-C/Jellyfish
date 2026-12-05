@@ -55,3 +55,13 @@ class CanvasFileExportRequest(BaseModel):
 
 class CanvasFileExportReady(BaseModel):
     download_path: str
+
+
+class CanvasUploadRequest(BaseModel):
+    """Local media identity agreed before the client sends its bytes."""
+
+    request_id: Annotated[str, Field(min_length=1, max_length=64)]
+    filename: Annotated[str, Field(min_length=1, max_length=255, pattern=r'^[^/\\\x00-\x1f]+$')]
+    media_type: FileType
+    size_bytes: Annotated[int, Field(gt=0)]
+    sha256: Annotated[str, Field(pattern=r'^[a-f0-9]{64}$')]
