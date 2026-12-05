@@ -71,6 +71,7 @@ async def test_mcp_reuses_generated_first_frame_across_free_canvases(runtime, ge
         listing = await invoke(mcp, 'canvas_list_media', media_type='image')
         assert all(item['media_type'] == 'image' and item['file_id'] != private_id for item in listing['items'])
         image = next(item for item in listing['items'] if item['file_id'] == source_image['file_id'])
+        assert image['source_canvas_ref'] == source
         page = await invoke(mcp, 'canvas_list_media', media_type='image', page_size=1)
         assert page['pagination']['total'] == len(listing['items']) and len(page['items']) == 1
         next_page = await invoke(mcp, 'canvas_list_media', media_type='image', page_size=1, page=2)
@@ -98,6 +99,7 @@ async def test_mcp_reuses_generated_first_frame_across_free_canvases(runtime, ge
         ], edges=[{'id': 'edge', 'source_card': 'reference', 'source_port': 'image',
                    'target_card': 'video', 'target_port': 'first_frame'}],
            input_order={'video': {'first_frame': ['edge']}})
+        bind_document_prompts(target['document'])
         target['document']['cards'][0]['file_id'] = private_id
         private = await mcp.call_tool('canvas_save', {'canvas_ref': ref, 'command': {
             'request_id': 'private-origin', 'expected_revision': 0, 'document': target['document'],
@@ -105,7 +107,7 @@ async def test_mcp_reuses_generated_first_frame_across_free_canvases(runtime, ge
         assert private.isError and 'INVALID_MEDIA_FILE' in private.content[0].text
         target['document']['cards'][0]['file_id'] = image['file_id']
         await invoke(mcp, 'canvas_save', canvas_ref=ref, command={
-            'request_id': 'bind-across-canvases', 'expected_revision': 0, 'document': bind_document_prompts(target['document']),
+            'request_id': 'bind-across-canvases', 'expected_revision': 0, 'document': target['document'],
         })
         reopened = await invoke(mcp, 'canvas_read', canvas_ref=ref)
         cards = {card['id']: card for card in reopened['document']['cards']}

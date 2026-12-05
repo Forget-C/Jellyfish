@@ -29,6 +29,7 @@ class FreeCanvasMediaRead(BaseModel):
     file_id: str
     name: str
     media_type: FileType
+    source_canvas_ref: CanvasRef
     preview_path: str
 
 
@@ -66,9 +67,9 @@ def register(server: FastMCP) -> None:
             files, total = await list_free_canvas_media(db, media_type=media_type, page=page, page_size=page_size)
         request = ctx.request_context.request
         items = [FreeCanvasMediaRead(
-            file_id=file.id, name=file.name, media_type=file.type,
+            file_id=file.id, name=file.name, media_type=file.type, source_canvas_ref=CanvasRef(canvas_id=canvas_id),
             preview_path=request.url_for(MEDIA_PREVIEW_NAME, file_id=file.id).path,
-        ) for file in files]
+        ) for file, canvas_id in files]
         return paginated_response(items, page=page, page_size=page_size, total=total).data
 
     @server.tool()

@@ -19,27 +19,30 @@ def _selectable_media():
              or_(*(FileUsage.source_ref.startswith(GenerationCanvas.id + ':' + source + ':')
                    for source in ('media', 'processor', 'frame')))),
     )
-    has_origin = select(FileUsage.id).join(GenerationCanvas, origin).where(
-        FileUsage.file_id == FileItem.id, FileUsage.project_id.is_(None),
-        GenerationCanvas.kind == 'free', GenerationCanvas.project_id.is_(None),
-    ).exists()
+    origins = (
+        select(FileUsage.file_id, func.min(GenerationCanvas.id).label('canvas_id'))
+        .select_from(FileUsage).join(FileItem, FileUsage.file_id == FileItem.id)
+        .join(GenerationCanvas, origin)
+        .where(FileUsage.project_id.is_(None), GenerationCanvas.kind == 'free', GenerationCanvas.project_id.is_(None))
+        .group_by(FileUsage.file_id).subquery()
+    )
     private = project_private_file_query()
-    return select(FileItem).where(
+    return select(FileItem, origins.c.canvas_id).join(origins, origins.c.file_id == FileItem.id).where(
         FileItem.deleted_at.is_(None), FileItem.delete_requested_at.is_(None),
-        FileItem.id.not_in(select(private.c.file_id)), has_origin,
+        FileItem.id.not_in(select(private.c.file_id)),
     )
 
 
 async def list_free_canvas_media(db: AsyncSession, *, media_type: FileType | None,
-                                 page: int, page_size: int) -> tuple[list[FileItem], int]:
+                                 page: int, page_size: int) -> tuple[list[tuple[FileItem, str]], int]:
     """List available reusable files across all free canvases."""
     query = _selectable_media()
     if media_type is not None:
         query = query.where(FileItem.type == media_type)
     total = await db.scalar(query.with_only_columns(func.count()).select_from(FileItem))
-    rows = await db.scalars(query.order_by(FileItem.created_at.desc(), FileItem.id.desc())
+    rows = await db.execute(query.order_by(FileItem.created_at.desc(), FileItem.id.desc())
                             .offset((page - 1) * page_size).limit(page_size))
-    return list(rows), total or 0
+    return [(file, canvas_id) for file, canvas_id in rows], total or 0
 
 
 async def is_selectable_free_canvas_media(db: AsyncSession, file_id: str) -> bool:
