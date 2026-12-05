@@ -2,11 +2,12 @@ import { useUiText } from '../../../uiText'
 import { useRef, useState } from 'react'
 import { Navigate } from 'react-router-dom'
 import { Alert, Button, Form, Input, InputNumber, Select, Switch, message } from 'antd'
-import { StudioProjectsService, type ProjectCreate } from '../../../services/generated'
+import { StudioNovelsService, StudioProjectsService, type ProjectCreate } from '../../../services/generated'
 import { apiErrorMessage } from '../../../services/apiErrorMessage'
 import { DrawerDiscardDialog } from '../../../components/layout/DrawerDiscardDialog'
 import { ResourceEditorFrame } from '../assets/components/ResourceEditorFrame'
 import { ProjectVisualStyleAndStyleFields } from './ProjectVisualStyleAndStyleFields'
+import { NovelImportField, useNovelImport } from './NovelImportField'
 import type { useProjectStyleOptions } from './useProjectStyleOptions'
 import '../assets/components/resourceEditor.css'
 import './ProjectWorkbench/tabs/project-settings.css'
@@ -27,6 +28,7 @@ export function ProjectCreateDrawer({ styleOptions, onClose }: {
     unify_style: true,
     default_video_ratio: defaultVideoRatio,
   }))
+  const novel = useNovelImport()
   const [discardOpen, setDiscardOpen] = useState(false)
   const pending = useRef(false)
   const [saving, setSaving] = useState(false)
@@ -36,7 +38,7 @@ export function ProjectCreateDrawer({ styleOptions, onClose }: {
   function requestClose() {
     if (pending.current) return
     const baseline: Record<string, unknown> = defaults
-    const changed = Object.entries(form.getFieldsValue()).some(([key, value]) =>
+    const changed = Boolean(novel.source) || Object.entries(form.getFieldsValue()).some(([key, value]) =>
       (value ?? '') !== (baseline[key] ?? ''))
     if (!changed) onClose()
     else setDiscardOpen(true)
@@ -49,9 +51,24 @@ export function ProjectCreateDrawer({ styleOptions, onClose }: {
     setError('')
     try {
       const id = globalThis.crypto?.randomUUID?.() ?? `p_${Date.now()}_${Math.random().toString(16).slice(2)}`
-      const { data } = await StudioProjectsService.createProjectApiV1StudioProjectsPost({
-        requestBody: { ...values, id, description: values.description ?? '', default_video_ratio: values.default_video_ratio || null, progress: 0 },
-      })
+      const project: ProjectCreate = {
+        ...values, id, description: values.description ?? '',
+        default_video_ratio: values.default_video_ratio || null, progress: 0,
+      }
+
+      // 带小说时一次请求建好项目与全部章节，避免"建完立刻导入"踩到提交窗口。
+      if (novel.source) {
+        const { data } = await StudioNovelsService.importNovelApiV1StudioNovelsImportPost({
+          requestBody: { text: novel.source.text, project: project as ProjectCreate },
+        })
+        const projectId = data?.project_id
+        if (!projectId) throw new Error(uiText("导入失败"))
+        message.success(uiText("已导入 {{count}} 章", { count: data.imported }))
+        setCreatedId(projectId)
+        return
+      }
+
+      const { data } = await StudioProjectsService.createProjectApiV1StudioProjectsPost({ requestBody: project })
       if (!data?.id) throw new Error(uiText("创建项目失败"))
       message.success(uiText("项目创建成功"))
       setCreatedId(data.id)
@@ -99,6 +116,7 @@ export function ProjectCreateDrawer({ styleOptions, onClose }: {
             <Form.Item name="unify_style" valuePropName="checked" noStyle><Switch aria-label={uiText("风格统一")} /></Form.Item>
           </div>
         </section>
+        <NovelImportField novel={novel} />
       </Form>
     </ResourceEditorFrame>
   )

@@ -793,4 +793,12 @@ export { StudioGenerationTasksService } from './services/StudioGenerationTasksSe
 export { StudioHomeService } from './services/StudioHomeService';
 export { StudioProjectAssetsService } from './services/StudioProjectAssetsService';
 export { StudioProjectsService } from './services/StudioProjectsService';
+export { StudioNovelsService } from './services/StudioNovelsService';
 export { StudioPromptsService } from './services/StudioPromptsService';
+export type { ApiResponse_NovelImportRead_ } from './models/ApiResponse_NovelImportRead_';
+export type { ApiResponse_NovelPreviewRead_ } from './models/ApiResponse_NovelPreviewRead_';
+export type { NovelChapterPreview } from './models/NovelChapterPreview';
+export type { NovelImportRead } from './models/NovelImportRead';
+export type { NovelImportRequest } from './models/NovelImportRequest';
+export type { NovelPreviewRead } from './models/NovelPreviewRead';
+export type { NovelPreviewRequest } from './models/NovelPreviewRequest';
