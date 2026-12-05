@@ -13,11 +13,8 @@ from app.models.studio import FileItem, FileUsage
 from app.schemas.canvas_files import CanvasUploadRequest
 from app.services.generation_canvas.errors import diagnostic
 from app.services.generation_canvas.store import CanvasStore
+from app.services.studio.file_scope import CANVAS_MCP_UPLOAD_PREFIX, CANVAS_MCP_UPLOAD_USAGE
 from app.services.studio.files import detect_file_type, resolve_download_media_type
-
-
-CANVAS_MCP_UPLOAD_USAGE = 'canvas_mcp_upload'
-CANVAS_MCP_UPLOAD_PREFIX = 'mcp-canvas-uploads/'
 
 
 def _identity(canvas_id: str, request: CanvasUploadRequest) -> tuple[str, str]:
@@ -60,20 +57,32 @@ async def save_upload(db: AsyncSession, canvas_id: str, request: CanvasUploadReq
     if size != request.size_bytes or await to_thread.run_sync(_digest, data) != request.sha256:
         raise diagnostic('UPLOAD_CONTENT_MISMATCH', '文件长度或 SHA-256 与上传声明不一致', {}, blocks=[])
     await to_thread.run_sync(data.seek, 0)
-    await CanvasStore(db, None).get(canvas_id, lock=True)
+    store = CanvasStore(db, None)
+    await store.ensure_access(canvas_id)
     result = await lookup_upload(db, canvas_id, request)
     if result is not None:
         return result
+
+    # The key includes the full request fingerprint. Concurrent equal
+    # requests write identical bytes and different requests use different keys.
+    await db.rollback()
     file_id, key = _identity(canvas_id, request)
     content_type = resolve_download_media_type(request.filename)
-    db.add(FileItem(id=file_id, type=request.media_type, name=Path(request.filename).stem, storage_key=key,
-                    content_type=content_type, size_bytes=request.size_bytes, content_hash=request.sha256))
-    await db.flush()
-    db.add(FileUsage(file_id=file_id, usage_kind=CANVAS_MCP_UPLOAD_USAGE, source_ref=canvas_id))
-    await db.flush()
     try:
         await storage.storage_backend.upload_file(key=key, data=data, content_type=content_type, sha256=request.sha256)
     except (OSError, StorageFailure) as error:
         raise diagnostic('UPLOAD_STORAGE_FAILED', '文件上传失败，可使用原请求重试', {},
                          status=503, blocks=[]) from error
+
+    # Only the winner registers the file and its origin. An unregistered
+    # staged key can be removed by the existing orphan scan.
+    await store.get(canvas_id, lock=True)
+    result = await lookup_upload(db, canvas_id, request)
+    if result is not None:
+        return result
+    db.add(FileItem(id=file_id, type=request.media_type, name=Path(request.filename).stem, storage_key=key,
+                    content_type=content_type, size_bytes=request.size_bytes, content_hash=request.sha256))
+    await db.flush()
+    db.add(FileUsage(file_id=file_id, usage_kind=CANVAS_MCP_UPLOAD_USAGE, source_ref=canvas_id))
+    await db.flush()
     return file_id

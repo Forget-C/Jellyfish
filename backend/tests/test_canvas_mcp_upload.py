@@ -62,6 +62,16 @@ async def test_mcp_upload_recovers_same_file_and_binds_local_media(runtime, imag
                      command={'request_id': 'bind', 'expected_revision': 0, 'document': document})
         saved = await invoke(mcp, 'canvas_read', canvas_ref=ref)
         assert [card['file_id'] for card in saved['document']['cards']] == [card['file_id'] for card in cards]
+        path = '/jellyfish/api/v1/studio/files/' + cards[0]['file_id']
+        assert (await http.delete(path)).status_code == 409
+        await invoke(mcp, 'canvas_save', canvas_ref=ref, command={
+            'request_id': 'unbind', 'expected_revision': saved['revision'], 'document': {**document, 'cards': []},
+        })
+        deleted = await http.delete(path)
+        assert deleted.is_success, deleted.text
+        available = await invoke(mcp, 'canvas_list_media', media_type='image')
+        assert not available['items']
+
 
 
 @pytest.mark.asyncio

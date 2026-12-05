@@ -17,6 +17,9 @@ from app.services.generation_canvas.file_export import CANVAS_EXPORT_EXPIRY_SECO
 from app.schemas.common import PaginatedData, paginated_response
 from app.services.generation_canvas.files import list_canvas_files
 from app.services.generation_canvas.free_media import is_selectable_free_canvas_media, list_free_canvas_media
+from app.services.studio.file_scope import FREE_CANVAS_MCP
+from app.services.studio.files import require_available_file
+from app.services.studio.shared_assets import has_shared_image_membership
 
 
 MEDIA_PREVIEW_PATH = '/mcp/media/{file_id}'
@@ -38,7 +41,10 @@ async def preview_media(request: Request):
     file_id = request.path_params['file_id']
     async with asynccontextmanager(get_db)() as db:
         if not await is_selectable_free_canvas_media(db, file_id):
-            raise HTTPException(404, 'Free canvas media not found')
+            if not await has_shared_image_membership(db, file_id):
+                raise HTTPException(404, 'Canvas media not found')
+            db.info[FREE_CANVAS_MCP] = True
+            await require_available_file(db, file_id=file_id, expected_type='image', lock=False)
         response = await file_download_response(db, file_id, request.headers.get('range'), inline=True)
     response.headers['Cache-Control'] = 'private, no-store'
     return response

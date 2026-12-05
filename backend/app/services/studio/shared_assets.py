@@ -3,7 +3,7 @@ from typing import Literal
 
 from fastapi import HTTPException
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import select, union
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.studio import ProjectStyle, ProjectVisualStyle
@@ -56,3 +56,14 @@ async def shared_asset_images(db: AsyncSession, kind: SharedAssetKind, asset_id:
     for offset in range(0, len(images), 1000):
         private.update(await project_private_file_ids(db, [image.file_id for image in images[offset:offset + 1000]]))
     return [image for image in images if image.file_id not in private]
+
+
+async def has_shared_image_membership(db: AsyncSession, file_id: str) -> bool:
+    """Check current shared membership by file identity without loading asset settings."""
+    candidates = []
+    for kind in ('actor', 'scene', 'prop', 'costume'):
+        spec = entity_spec(kind)
+        image = spec.image_model
+        candidates.append(select(image.file_id).join(spec.model, spec.model.id == getattr(image, spec.id_field))
+                          .where(image.file_id == file_id, spec.model.project_id.is_(None)))
+    return await db.scalar(union(*candidates)) is not None

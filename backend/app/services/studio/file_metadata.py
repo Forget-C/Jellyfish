@@ -15,6 +15,7 @@ from app.core.contracts.file_service import (
 from app.models.studio import ActorImage, CharacterImage, CostumeImage, FileItem, FileUsage, Project, PropImage, SceneImage
 from app.models.task import Task, TaskInput, TaskOutput
 from app.services.common import entity_not_found, flush_and_refresh, patch_model
+from app.services.studio.file_scope import CANVAS_MCP_UPLOAD_PREFIX, mcp_upload_origin
 from app.services.studio.file_usages import list_files_by_scope_paginated, remove_upload_retention, upsert_file_usage
 from app.services.task_service import TaskService, utcnow
 
@@ -135,8 +136,14 @@ class SqlAlchemyFileMetadataRepository:
             raise FileConflict(error.detail) from error
         for model in (FileUsage, ActorImage, CharacterImage, SceneImage, PropImage, CostumeImage):
             conditions = [model.file_id == record.id]
-            if model is FileUsage and ignored_usage_ids:
-                conditions.append(FileUsage.id.not_in(ignored_usage_ids))
+            if model is FileUsage:
+                if ignored_usage_ids:
+                    conditions.append(FileUsage.id.not_in(ignored_usage_ids))
+                if record.storage_key.startswith(CANVAS_MCP_UPLOAD_PREFIX):
+                    upload_origin = select(FileItem.id).where(
+                        FileItem.id == FileUsage.file_id, mcp_upload_origin(FileUsage.source_ref),
+                    ).exists()
+                    conditions.append(~upload_origin)
             if await self._db.scalar(select(exists().where(*conditions))):
                 raise FileConflict("素材仍被业务使用")
         for relation in (TaskInput, TaskOutput):

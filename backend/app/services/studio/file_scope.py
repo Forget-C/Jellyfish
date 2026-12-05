@@ -1,7 +1,7 @@
 """Project ownership evidence for files presented to external canvas clients."""
 from collections.abc import Collection
 
-from sqlalchemy import select, union
+from sqlalchemy import and_, literal, select, union
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.studio import FileItem, FileUsage
@@ -10,6 +10,15 @@ from app.services.studio.entity_specs import entity_spec
 
 
 FREE_CANVAS_MCP = 'free_canvas_mcp'
+CANVAS_MCP_UPLOAD_USAGE = 'canvas_mcp_upload'
+CANVAS_MCP_UPLOAD_PREFIX = 'files/mcp-canvas-uploads/'
+
+
+def mcp_upload_origin(canvas_id):
+    """Require the trusted storage namespace and its matching free canvas usage."""
+    storage_prefix = literal(CANVAS_MCP_UPLOAD_PREFIX) + canvas_id + '/' + FileItem.id + '/'
+    return and_(FileUsage.project_id.is_(None), FileUsage.usage_kind == CANVAS_MCP_UPLOAD_USAGE,
+                FileUsage.source_ref == canvas_id, FileItem.storage_key.startswith(storage_prefix))
 
 
 def project_private_file_query(file_ids: Collection[str] | None = None):

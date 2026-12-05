@@ -352,7 +352,9 @@ async def require_available_file(
     """新增使用关系前锁定文件，与删除登记串行化，拒绝再次使用已删除内容。"""
     file = await db.get(FileItem, file_id, with_for_update=lock, populate_existing=True)
     from app.services.studio.file_scope import FREE_CANVAS_MCP, project_private_file_ids
-    if file is None or (db.info.get(FREE_CANVAS_MCP) and await project_private_file_ids(db, {file_id})):
+    if file is None:
+        raise HTTPException(status_code=404, detail=entity_not_found("File"))
+    if getattr(db, 'info', {}).get(FREE_CANVAS_MCP) and await project_private_file_ids(db, {file_id}):
         raise HTTPException(status_code=404, detail=entity_not_found("File"))
     if file.delete_requested_at is not None or file.deleted_at is not None:
         raise HTTPException(status_code=410, detail="File deleted")

@@ -5,6 +5,7 @@ import pytest
 from app import dependencies
 from app.models.llm import Model
 from tests.canvas_prompt_fixtures import bind_document_prompts
+from tests.test_canvas_mcp import AUTHORIZATION
 from tests.test_canvas_mcp_generation_runs import create_mcp_app, invoke, mcp_connection
 from tests.test_generation_canvas_images import image_storage  # noqa: F401
 from tests.test_generation_canvas_runs import runtime  # noqa: F401
@@ -85,7 +86,10 @@ async def test_mcp_can_select_published_copy_but_cannot_use_project_original(run
         selected = next(image for image in images if image['view_angle'] == 'LEFT')
         assert not selected['is_primary'] and selected['is_view_default']
         assert selected['file_id'] not in original_ids
-        preview = await web.get(selected['preview_path'])
+        assert (await web.get(selected['preview_path'])).status_code == 401
+        private_path = selected['preview_path'].replace(selected['file_id'], original_ids[0])
+        assert (await web.get(private_path, headers=AUTHORIZATION)).status_code == 404
+        preview = await web.get(selected['preview_path'], headers=AUTHORIZATION)
         assert preview.status_code == 200 and preview.content == b'captain profile'
 
         canvas = await invoke(mcp, 'canvas_create_free', command={'name': 'Select an asset image'})
@@ -121,3 +125,7 @@ async def test_mcp_can_select_published_copy_but_cannot_use_project_original(run
         }})
         assert denied.isError and 'INVALID_MEDIA_FILE' in denied.content[0].text
         assert (await invoke(mcp, 'shared_asset_list_images', kind='actor', asset_id=shared_id))['items'] == images
+        # Removing a shared member revokes its scoped preview while Studio handles the saved file normally.
+        removed = await web.delete(f'{entities}/actor/{shared_id}/images/{selected["id"]}')
+        assert removed.is_success, removed.text
+        assert (await web.get(selected['preview_path'], headers=AUTHORIZATION)).status_code == 404

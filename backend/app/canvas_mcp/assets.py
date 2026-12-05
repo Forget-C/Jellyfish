@@ -4,6 +4,7 @@ from typing import Annotated, Literal
 from mcp.server.fastmcp import Context, FastMCP
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.canvas_mcp.files import MEDIA_PREVIEW_NAME
 from app.canvas_mcp.tools import CanvasRef, Identity, canvas_session
 from app.models.studio import AssetViewAngle, ProjectStyle, ProjectVisualStyle
 from app.schemas.common import PaginatedData, paginated_response
@@ -122,7 +123,7 @@ def register(server: FastMCP) -> None:
         page: Annotated[int, Field(ge=1)] = 1,
         page_size: Annotated[int, Field(ge=1, le=100)] = 24,
     ) -> PaginatedData[SharedAssetImageRead]:
-        """List available member images. GET a preview path or save its file ID in a free canvas image card."""
+        """List available member images. Preview with the MCP bearer token or use the file in a free canvas."""
         async with canvas_session() as db:
             images = await shared_asset_images(db, kind, asset_id)
         request = ctx.request_context.request
@@ -131,7 +132,7 @@ def register(server: FastMCP) -> None:
             SharedAssetImageRead(
                 id=image.id, file_id=image.file_id, view_angle=image.view_angle,
                 is_primary=image.is_primary, is_view_default=image.is_view_default,
-                preview_path=request.url_for('download_file_api', file_id=image.file_id).path,
+                preview_path=request.url_for(MEDIA_PREVIEW_NAME, file_id=image.file_id).path,
             )
             for image in images[start:start + page_size]
         ]
