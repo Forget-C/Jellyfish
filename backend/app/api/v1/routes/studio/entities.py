@@ -6,7 +6,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, Field
 
 from app.dependencies import get_db
 from app.schemas.common import ApiResponse, PaginatedData, created_response, empty_response, paginated_response, success_response
@@ -15,6 +15,7 @@ from app.schemas.studio.entity_existence import (
     EntityNameExistenceCheckResponse,
 )
 from app.schemas.studio.cast import ActorCreate, ActorUpdate, CharacterCreate, CharacterUpdate
+from app.schemas.studio.image_sources import ImageSourceRequest
 from app.schemas.studio.assets import SceneCreate, SceneUpdate, PropCreate, PropUpdate, CostumeCreate, CostumeUpdate
 from app.schemas.task import TaskCreatedRead
 from app.services.one_shot_agents import AssetAnalysisRequest
@@ -37,35 +38,6 @@ async def create_asset_analysis_task(
     """分析编辑器中的资产描述并返回任务回执。"""
     receipt = await StudioEntitiesService(db).create_analysis_task(entity_type, entity_id, body)
     return created_response(receipt)
-
-
-class UploadedAssetImage(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    file_id: str = Field(min_length=1)
-    view_angle: str = Field(pattern="^(FRONT|LEFT|TOP|BACK)$")
-
-
-class ImageSourceRequest(BaseModel):
-    """客户端身份用于重试；来源和权限只能由服务端决定。"""
-    model_config = ConfigDict(extra="forbid")
-    id: str = Field(min_length=1, max_length=64)
-    name: str = Field(min_length=1, max_length=255)
-    project_id: str | None = Field(None, min_length=1, max_length=64)
-    source_id: str | None = Field(None, min_length=1, max_length=64)
-    images: list[UploadedAssetImage] = Field(default_factory=list)
-
-    @field_validator("name")
-    @classmethod
-    def trim_name(cls, value):
-        if not value.strip():
-            raise ValueError("名称不能为空")
-        return value.strip()
-
-    @model_validator(mode="after")
-    def require_one_source(self):
-        if bool(self.source_id) == bool(self.images):
-            raise ValueError("请选择来源或至少上传一张图片")
-        return self
 
 
 @router.post("/{entity_type}/image-source", response_model=ApiResponse[dict[str, Any]], status_code=201,
