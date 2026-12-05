@@ -17,6 +17,7 @@ from app.schemas.common import Pagination
 from app.services.generation_canvas.catalog import CARD_TITLES
 from app.services.generation_canvas.file_usage import current_file_usage
 from app.services.generation_canvas.store import CanvasStore
+from app.services.studio.file_scope import FREE_CANVAS_MCP, project_private_file_ids
 from app.services.task_service import CANVAS_MEDIA_PROCESSING
 
 
@@ -64,6 +65,11 @@ async def canvas_file_origins(db: AsyncSession, canvas: GenerationCanvas) -> dic
     """Identify canvas-produced media independently of current file availability."""
     origins = await _generation_sources(db, canvas.id)
     await _processing_sources(db, canvas, origins)
+    if db.info.get(FREE_CANVAS_MCP):
+        file_ids = list(origins)
+        for offset in range(0, len(file_ids), 1000):
+            for file_id in await project_private_file_ids(db, file_ids[offset:offset + 1000]):
+                origins.pop(file_id)
     return origins
 
 

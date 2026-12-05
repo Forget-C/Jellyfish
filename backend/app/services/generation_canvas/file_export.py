@@ -26,7 +26,7 @@ from app.services.generation_canvas.errors import diagnostic
 from app.services.generation_canvas.files import canvas_file_origins
 from app.services.generation_canvas.store import CanvasStore
 
-_EXPIRY_SECONDS = 15 * 60
+CANVAS_EXPORT_EXPIRY_SECONDS = 15 * 60
 _STALE_WORK_SECONDS = 24 * 60 * 60
 _ARCHIVE_NAME = '画布文件.zip'
 
@@ -65,7 +65,7 @@ def _remove_expired(root: Path) -> None:
     for folder in root.iterdir():
         try:
             # An independent request may still be building or streaming a large export.
-            expiry = _STALE_WORK_SECONDS if folder.suffix in {'.part', '.download'} else _EXPIRY_SECONDS
+            expiry = _STALE_WORK_SECONDS if folder.suffix in {'.part', '.download'} else CANVAS_EXPORT_EXPIRY_SECONDS
             if now - folder.stat().st_mtime > expiry:
                 rmtree(folder, ignore_errors=True)
         except FileNotFoundError:
@@ -165,7 +165,7 @@ async def claim_canvas_export(db: AsyncSession, project_id: str, canvas_id: str,
     ready = root / f'{_scope_key(project_id, canvas_id)}-{download_id}'
     claimed = ready.with_suffix('.download')
     try:
-        if time() - ready.stat().st_mtime >= _EXPIRY_SECONDS:
+        if time() - ready.stat().st_mtime >= CANVAS_EXPORT_EXPIRY_SECONDS:
             raise FileNotFoundError
         ready.rename(claimed)
         utime(claimed)

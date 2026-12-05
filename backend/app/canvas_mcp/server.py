@@ -11,7 +11,7 @@ from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.canvas_mcp import (
-    generation_inputs, generation_runs, grouped_edits, layout, lifecycle, tools,
+    files, generation_inputs, generation_runs, grouped_edits, layout, lifecycle, tools,
 )
 
 
@@ -34,6 +34,7 @@ def create_server() -> FastMCP:
     grouped_edits.register(server)
     generation_inputs.register(server)
     generation_runs.register(server)
+    files.register(server)
     return server
 
 

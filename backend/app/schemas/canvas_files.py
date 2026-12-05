@@ -46,8 +46,11 @@ class CanvasFileSelection(BaseModel):
     file_ids: list[str]
 
 
+CanvasFileId = Annotated[str, Field(min_length=1, max_length=64)]
+
+
 class CanvasFileExportRequest(BaseModel):
-    file_ids: list[Annotated[str, Field(min_length=1, max_length=64)]] = Field(min_length=1)
+    file_ids: list[CanvasFileId] = Field(min_length=1)
 
 
 class CanvasFileExportReady(BaseModel):
