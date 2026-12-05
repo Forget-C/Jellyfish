@@ -12,19 +12,26 @@ from app.services.studio.entity_specs import entity_spec
 FREE_CANVAS_MCP = 'free_canvas_mcp'
 
 
-async def project_private_file_ids(db: AsyncSession, file_ids: Collection[str]) -> set[str]:
-    """Find files with project ownership, including historical output and asset images."""
-    if not file_ids:
-        return set()
+def project_private_file_query(file_ids: Collection[str] | None = None):
+    """Return project file IDs for use by media queries before counting or paging."""
     queries = [
-        select(FileItem.id).where(FileItem.id.in_(file_ids), FileItem.is_project_cover.is_(True)),
-        select(FileUsage.file_id).where(FileUsage.file_id.in_(file_ids), FileUsage.project_id.is_not(None)),
-        select(TaskOutput.file_id).join(Task, Task.id == TaskOutput.task_id)
-        .where(TaskOutput.file_id.in_(file_ids), Task.project_id.is_not(None)),
+        select(FileItem.id.label('file_id')).where(FileItem.is_project_cover.is_(True)),
+        select(FileUsage.file_id).where(FileUsage.project_id.is_not(None)),
+        select(TaskOutput.file_id).join(Task, Task.id == TaskOutput.task_id).where(Task.project_id.is_not(None)),
     ]
     for kind in ('actor', 'character', 'scene', 'prop', 'costume'):
         spec = entity_spec(kind)
         images = spec.image_model
         queries.append(select(images.file_id).join(spec.model, spec.model.id == getattr(images, spec.id_field))
-                       .where(images.file_id.in_(file_ids), spec.model.project_id.is_not(None)))
-    return set(await db.scalars(union(*queries)))
+                       .where(spec.model.project_id.is_not(None), images.file_id.is_not(None)))
+    if file_ids is not None:
+        queries = [query.where(query.selected_columns[0].in_(file_ids)) for query in queries]
+    return union(*queries).subquery()
+
+
+async def project_private_file_ids(db: AsyncSession, file_ids: Collection[str]) -> set[str]:
+    """Find files with project ownership among the requested identities."""
+    if not file_ids:
+        return set()
+    private = project_private_file_query(file_ids)
+    return set(await db.scalars(select(private.c.file_id)))

@@ -70,9 +70,10 @@ async def run_transport(upload_endpoint: uploads.CanvasUploadEndpoint) -> AsyncI
 class CanvasMcpEndpoint:
     """Validate the browser origin and bearer credential for every MCP HTTP request."""
 
-    def __init__(self, secret_key: str, allowed_origins: list[str]):
+    def __init__(self, secret_key: str, allowed_origins: list[str], endpoint: ASGIApp | None = None):
         self._secret_key = secret_key.encode()
         self._allowed_origins = set(allowed_origins) - {'*'}
+        self._endpoint = endpoint
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         headers = Headers(scope=scope)
@@ -88,4 +89,5 @@ class CanvasMcpEndpoint:
                 headers={'WWW-Authenticate': 'Bearer', 'Cache-Control': 'no-store'},
             )(scope, receive, send)
             return
-        await scope['app'].state.canvas_mcp_transport(scope, receive, send)
+        endpoint = self._endpoint or scope['app'].state.canvas_mcp_transport
+        await endpoint(scope, receive, send)

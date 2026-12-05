@@ -7,10 +7,11 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from starlette.routing import Route
+from starlette.routing import Route, request_response
 
 from app.api.v1 import router as api_v1_router
 from app.bootstrap import bootstrap_all_registries
+from app.canvas_mcp.files import MEDIA_PREVIEW_NAME, MEDIA_PREVIEW_PATH, preview_media
 from app.canvas_mcp.server import MCP_PATH, CanvasMcpEndpoint, run_transport
 from app.canvas_mcp.uploads import UPLOAD_PATH, UPLOAD_ROUTE_NAME, CanvasUploadEndpoint
 from app.config import Settings, settings
@@ -106,6 +107,8 @@ def create_app(config: Settings = settings) -> FastAPI:
     if upload_endpoint is not None:
         app.router.routes.append(Route(MCP_PATH, CanvasMcpEndpoint(secret_key, config.cors_origins_list)))
         app.router.routes.append(Route(UPLOAD_PATH, upload_endpoint.receive, methods=['POST'], name=UPLOAD_ROUTE_NAME))
+        preview_endpoint = CanvasMcpEndpoint(secret_key, config.cors_origins_list, request_response(preview_media))
+        app.router.routes.append(Route(MEDIA_PREVIEW_PATH, preview_endpoint, methods=['GET'], name=MEDIA_PREVIEW_NAME))
     app.get("/health")(health)
     return app
 

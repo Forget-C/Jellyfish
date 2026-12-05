@@ -105,6 +105,12 @@ async def download_file_api(
     db: AsyncSession = Depends(get_db),
 ):
     """返回整文件或浏览器请求的单段字节。"""
+    return await file_download_response(db, file_id, range_header)
+
+
+async def file_download_response(db: AsyncSession, file_id: str, range_header: str | None,
+                                 *, inline: bool = False) -> StreamingResponse:
+    """Project the file service download with consistent HTTP and byte range semantics."""
     try:
         download = await build_file_service(db).download_file(file_id, range_header)
     except FileNotFound as error:
@@ -116,8 +122,9 @@ async def download_file_api(
             status_code=416, detail=str(error), headers={"Content-Range": f"bytes */{error.total_size}"},
         ) from error
 
+    disposition = "inline" if inline else "attachment"
     headers = {
-        "Content-Disposition": f"attachment; filename*=UTF-8''{quote(download.filename)}",
+        "Content-Disposition": f"{disposition}; filename*=UTF-8''{quote(download.filename)}",
         "Accept-Ranges": "bytes",
         "Content-Length": str(len(download.content)),
     }
