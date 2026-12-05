@@ -424,6 +424,11 @@ async def import_failed_storyboard_fixture(task_id: str):
         original = json.loads(task.result['storyboard_structure']['output'])
         assert len(original['shots']) == 9
         original['shots'][0]['designs'][0]['fields']['light_direction']['text'] = '一束窄金光照亮孙悟空的脸'
+        # Historical models also produced owner-prefixed names with a source-grounded count.
+        original['missed_objects'][0]['name'] = '孙悟空分身（千只）'
+        original['shots'][2]['designs'] = [{'id': 'track', 'card_type': 'direction.movement',
+            'object_id': original['shots'][0]['designs'][0]['object_id'],
+            'fields': {'movement_start': {'state': 'proposal', 'text': '镜头绕过双方，追随落下的兵器。'}}}]
         task.result = {'storyboard_structure': retained_structure(json.dumps(original, ensure_ascii=False),
                                                                  ['补漏对象名称必须来自原文'])}
         task.status = task.stage = 'failed'

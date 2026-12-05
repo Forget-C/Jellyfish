@@ -256,7 +256,7 @@ def shared_scope_for_replan(task, checkpoint, draft_revision):
     state = task.storyboard_interaction or {}
     scope = (state.get('resume') or {}).get('scope') or state.get('pending_scope') or ''
     if scope.startswith('structure:identity:'):
-        return identity_scope_for_replan(saved['draft'], args, scope)
+        return identity_scope_for_replan(saved['draft'], args, scope, remaining_checks=saved.get('remaining_checks', False))
     return shared_subject_scope_choice(diagnose_retained_structure(saved, args), args)
 
 

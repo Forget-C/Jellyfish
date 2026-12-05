@@ -597,12 +597,14 @@ try {
   const resumedHistory = (await (await retryRequest).json()).data
   assert.equal(resumedHistory.retry_of_task_id, mixed.task_id)
   assert.equal(resumedHistory.canvas_id, mixed.canvas_id)
-  await assistant.getByText('镜头 09 的原有疑问已完整移入待定说明。', { exact: true }).waitFor()
   await assistant.getByText(/镜头 1.*光影与色彩.*已保留照明对象/).first().waitFor()
   await question.getByText(/镜头 05、06/).waitFor()
   assert.equal(await question.count(), 1)
   assert.ok(!(await data(canvas(mixed.canvas_id))).document.storyboard)
   await question.getByRole('button', { name: '同意', exact: true }).click()
+  await question.getByText(/镜头 3的运动对象/).first().waitFor()
+  await question.getByRole('button', { name: '同意', exact: true }).click()
+  await assistant.getByText('镜头 09 的原有疑问已完整移入待定说明。', { exact: true }).waitFor()
   await assistant.getByRole('button', { name: '进入画布', exact: true }).click()
   await page.waitForURL(url => url.searchParams.get('canvas') === mixed.canvas_id)
   const recovered = (await data(canvas(mixed.canvas_id))).document

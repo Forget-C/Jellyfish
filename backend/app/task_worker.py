@@ -847,7 +847,13 @@ class TaskWorker:
                 *retained.get('grounded_repair_details', []), *subjects.details]}
             retained = diagnose_retained_structure(saved, args)
             saved = retained
-        saved, narrative_card = await self._process_pending_notes(task, harness, stopped, saved, args)
+        # Resolve an ungrounded shared role before asking about individual design subjects.
+        identity_first = subjects.choice and any(
+            basis[0]['name'] != basis[2] and basis[0]['id'] not in saved.get('resolved_identity_ids', [])
+            for basis in identity_bases(saved['draft'], args))
+        narrative_card = None
+        if not identity_first:
+            saved, narrative_card = await self._process_pending_notes(task, harness, stopped, saved, args)
         retained = diagnose_retained_structure(saved, args)
         if not retained['issues'] and not saved.get('grounded_repair_details'):
             failure = DirectingOutputError('分镜校验未完成，已保留草案。')
@@ -858,7 +864,9 @@ class TaskWorker:
                 if not await self._save_storyboard_checkpoint(db, task, {'storyboard_structure': saved}, 'repairing_structure'):
                     return None
         history = saved
-        if not retained['issues']:
+        if not retained['issues'] or identity_first:
+            if identity_first:
+                saved = {**saved, 'remaining_checks': True}
             return await self._check_source_named_identity(task, harness, stopped, SceneStoryboard.model_validate(saved['draft']), saved)
         elif narrative_card:
             repair, pending, reason = None, narrative_card, None
@@ -895,7 +903,8 @@ class TaskWorker:
             saved.setdefault('output', generated.model_dump_json())
             for key in ('issues', 'draft_issues', 'attempt_issues'):
                 saved.setdefault(key, [])
-            inputs = {'draft': draft, 'args': args, 'basis': basis, 'state': task.storyboard_interaction or {}}
+            inputs = {'draft': draft, 'args': args, 'basis': basis, 'state': task.storyboard_interaction or {},
+                      'remaining_checks': saved.get('remaining_checks', False)}
             stopped.clear()
             try:
                 resolution = await self._run_script(task, harness, inputs, stopped, execute=resolve_identity)
@@ -914,6 +923,10 @@ class TaskWorker:
                 generated = candidate
                 saved = identity_history(saved, basis, candidate)
             resolved.append(basis[0]['id'])
+        if saved.pop('remaining_checks', False):
+            saved.pop('source_named_identity', None)
+            saved.update(draft=generated.model_dump(mode='json'), resolved_identity_ids=resolved)
+            return await self._process_retained_draft(task, harness, stopped, args, saved)
         if saved:
             validate_storyboard(generated, args)
             return await self._save_repaired_draft(task, saved, generated)

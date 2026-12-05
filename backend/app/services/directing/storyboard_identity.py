@@ -1,5 +1,6 @@
 """Resolve an ungrounded character name without guessing how its action should be filmed."""
 
+import re
 from typing import Literal
 from uuid import uuid4
 
@@ -21,14 +22,14 @@ class IdentityReading(BaseModel):
     evidence: str = ''
 
 
-def _candidates(draft, args, item, owner, name):
+def _candidates(draft, args, item, owner, name, *, remaining_checks=False):
     independent = SceneStoryboard.model_validate(draft)
     next(obj for obj in independent.missed_objects if obj.id == item['id']).name = name
     possible = {'independent': independent}
     effect = _effect_candidate(independent, item, owner)
     if effect:
         possible['effect'] = effect
-    # Check this edit against the complete schema, deferring only other unresolved names.
+    # Resolve other known names on the validation copy without committing their identities.
     deferred = {other['id']: other_name for other, _, other_name, _ in identity_bases(draft, args)
                 if other['id'] != item['id']}
     candidates = {}
@@ -40,9 +41,23 @@ def _candidates(draft, args, item, owner, name):
         try:
             validate_storyboard(probe, args)
         except ValueError:
-            continue
+            if not remaining_checks or not _local_identity_edit(draft, args, item, choice):
+                continue
         candidates[choice] = candidate
     return candidates
+
+
+def _local_identity_edit(draft, args, item, choice):
+    """Permit a checkpoint edit only; the complete candidate still needs ordinary validation."""
+    objects = [*args['objects'], *draft['missed_objects']]
+    if (args['script_text'].count(item['excerpt']) != 1
+            or sum(obj['id'] == item['id'] for obj in objects) != 1
+            or sum((obj['kind'], obj['excerpt']) == (item['kind'], item['excerpt']) for obj in objects) != 1):
+        return False
+    if choice == 'independent':
+        return True  # Only the source-backed name changes.
+    designs = [*draft['designs'], *(design for shot in draft['shots'] for design in shot['designs'])]
+    return not any(design.get('object_id') == item['id'] for design in designs)
 
 
 def _effect_candidate(independent, item, owner):
@@ -87,27 +102,39 @@ def identity_bases(draft, args):
                and (basis := _character_basis(draft, args, item))]
 
 
-def _character_basis(draft, args, item):
-    prefix, separator, name = item['name'].partition('的')
-    if not separator:
-        name = item['name']
-    owners = [obj for obj in args['objects'] if obj['kind'] == 'character' and obj['name'] in item['excerpt']
-              and obj['name'] != name and (not separator or obj['name'] == prefix)]
-    if not name or name not in item['excerpt'] or len(owners) != 1:
+def _source_name(label, owner, excerpt):
+    if label == owner or owner not in excerpt:
         return None
+    if label in excerpt and '的' not in label:
+        return label
+    # Accept a historical owner-prefixed label only when the excerpt grounds its qualifier too.
+    match = re.fullmatch(re.escape(owner) + r'的?([^（）()]+?)(?:（([^（）]+)）|\(([^()]+)\))?', label)
+    if match:
+        name, wide, narrow = match.groups()
+        if (wide or narrow or '') + name in excerpt:
+            return name
+    return None
+
+
+def _character_basis(draft, args, item):
+    matches = [(obj, name) for obj in args['objects'] if obj['kind'] == 'character'
+               and (name := _source_name(item['name'], obj['name'], item['excerpt']))]
+    if len(matches) != 1:
+        return None
+    owner, name = matches[0]
     if any(obj['name'] == name and obj['id'] != item['id'] for obj in [*args['objects'], *draft['missed_objects']]):
         return None
     affected = [shot for shot in draft['shots'] if item['id'] in shot['object_ids']]
     if not affected or len(affected) > 30:
         return None
-    return item, owners[0], name, affected
+    return item, owner, name, affected
 
 
 def resolve_identity(harness, inputs):
     """Offer only validated alternatives and bind the creator's answer to this draft and scope."""
     draft, args, state = inputs['draft'], inputs['args'], inputs['state']
     item, owner, name, affected = inputs['basis']
-    candidates = _candidates(draft, args, item, owner, name)
+    candidates = _candidates(draft, args, item, owner, name, remaining_checks=inputs.get('remaining_checks', False))
     if not candidates:
         raise DirectingOutputError('角色处理方案尚未通过草案校验，请核对其关联。已保留草案。')
     scope = f"structure:identity:{item['id']}"
@@ -158,12 +185,12 @@ def _identity_card(draft, basis, candidates):
         suggestion=f"建议将“{name}”作为{owner['name']}的动作效果。{alternative}")
 
 
-def identity_scope_for_replan(draft, args, scope):
+def identity_scope_for_replan(draft, args, scope, *, remaining_checks=False):
     """Rebuild the exact local effect proposed on the identity card before expanding its scope."""
     basis = next((entry for entry in identity_bases(draft, args) if scope == f"structure:identity:{entry[0]['id']}"), None)
     if basis:
         item, owner, name, _ = basis
-        if candidates := _candidates(draft, args, item, owner, name):
+        if candidates := _candidates(draft, args, item, owner, name, remaining_checks=remaining_checks):
             return _identity_card(draft, basis, candidates)
     return None
 
