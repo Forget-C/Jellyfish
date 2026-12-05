@@ -11,6 +11,7 @@ import pytest
 from app.models.llm import Model, Provider
 from app.models.studio import FileItem, FileUsage
 from app.task_worker import TaskWorker
+from tests.storyboard_timing_fixture import ACTIONS, CONTINUOUS, CUTS
 from tests.canvas_urls import canvas_url
 from tests.directing.test_api import client_for
 from tests.directing.test_store import database
@@ -22,7 +23,7 @@ def data(response):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('scenario', ['split', 'mode_error', 'retained', 'retained_retry', 'changed_design', 'rejected_change', 'accepted_change', 'protected_facts', 'change_model', 'stale_replan', 'timed_mismatch', 'timed_fake_cut', 'timed_extra_boundary', 'frame_pair'])
+@pytest.mark.parametrize('scenario', ['long_take', 'five_second', 'quick_cut', 'split', 'mode_error', 'retained', 'retained_retry', 'changed_design', 'rejected_change', 'accepted_change', 'protected_facts', 'change_model', 'stale_replan', 'timed_mismatch', 'timed_fake_cut', 'timed_extra_boundary', 'frame_pair'])
 async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monkeypatch, scenario):
     """A global ten-second allowance cannot stand in for the intended video mode."""
     def disabled(*_args, **_kwargs):
@@ -36,6 +37,9 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
         first, second = '从零到第5秒，兄弟走到桌边站定。', '随后两人连续交谈五秒。'
     elif scenario == 'timed_extra_boundary':
         first, second, third = '从零到第四秒，他走到门边并停下。', '他往门内看了一会儿，随后转过身。', '最后合上门，回到座位。'
+    timing_cases = {'long_take': [15], 'five_second': [5, 5, 5], 'quick_cut': [6, 2, 7]}
+    if scenario in timing_cases:
+        first, second, third = ACTIONS
     source_text = first + second + third
     calls = []
     change_decision = scenario in ('rejected_change', 'accepted_change', 'protected_facts', 'change_model', 'stale_replan', 'timed_mismatch', 'timed_fake_cut')
@@ -43,6 +47,8 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
     mode_error = scenario == 'mode_error' or change_decision
     design_only = scenario in ('retained', 'retained_retry', 'changed_design')
     state = {'position': '桌边', 'facing': '彼此', 'held_objects': '无', 'motion': '停在原处', 'sound': '保留店内底噪'}
+    if scenario == 'five_second':
+        state = {'position': '门边', 'facing': '门', 'held_objects': '手搭在门把上', 'motion': '停住', 'sound': '门外敲击'}
     shared = {'state': 'proposal', 'excerpt': first, 'scope': {'shot_ids': ['conversation'], 'phase': 'image'}}
     shared_designs = [
         {'id': 'camera-movement', 'card_type': 'direction.movement', 'fields': {},
@@ -94,6 +100,11 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
                 segments.append({'id': 'finish', 'excerpt': third, 'seconds': 4, 'ratio': '16:9',
                                  'resolution': '720p', 'mode': 'first_frame', 'start_state': state,
                                  'cut_reason': '转身结束后开始关门'})
+            if scenario == 'five_second':
+                for segment in segments:
+                    segment.update(seconds=5, mode='text_to_video')
+                for segment, reason in zip(segments[1:], ['手搭上门把后响起敲击', '停住后收回手']):
+                    segment['cut_reason'] = reason
         elif 'approved_change' in inputs:
             assert inputs['approved_change']['excerpts'] == [first, second]
             result = {'designs': inputs['prior_draft']['designs'], 'shots': [
@@ -113,6 +124,18 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
                       'shots': [{'id': 'conversation', 'excerpt': source_text, 'estimated_seconds': 5 if scenario == 'frame_pair' else 12 if third else 10,
                              **({'planned_frame_mode': 'first_last_frames'} if scenario == 'frame_pair' else {}),
                              **({'visible_result': {'state': 'fact', 'text': first, 'excerpt': first}} if change_decision else {})}]}
+            if scenario in timing_cases:
+                timing = inputs['video_timing']['video_modes']['text_to_video']['duration_by_resolution']['720p']
+                quick = CUTS in str(inputs)
+                result = {'shots': [{'id': 'door', 'excerpt': source_text, 'estimated_seconds': 15}]}
+                if quick:
+                    assert timing == list(range(1, 16))
+                    result['shots'] = [{'id': f'cut-{i}', 'excerpt': excerpt, 'estimated_seconds': seconds}
+                                       for i, (excerpt, seconds) in enumerate(zip(ACTIONS, [6, 2, 7]))]
+                else:
+                    assert timing == ([5] if scenario == 'five_second' else [5, 10, 15])
+                if scenario == 'five_second':
+                    result['shots'][0]['id'] = 'conversation'
         content = json.dumps(result, ensure_ascii=False)
         if payload.get('stream'):
             chunk = {'id': 'fixture', 'object': 'chat.completion.chunk', 'created': 1, 'model': payload['model'],
@@ -132,11 +155,11 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
                         Provider(id='planning-video', provider_key='vidu', name='video', base_url='https://video.test', api_key='test')])
             await db.flush()
             db.add_all([Model(id='planning-llm', name='gpt-4.1', category='text', provider_id='planning-text'),
-                        Model(id='planning-vidu', name='viduq2-pro', category='video', provider_id='planning-video',
+                        Model(id='planning-vidu', name='viduq3-pro' if scenario in timing_cases else 'viduq2-pro', category='video', provider_id='planning-video',
                               capability_profile={'video_modes': {mode: {
                                   'ratios': ['16:9'],
                                   'supported': scenario != 'frame_pair' or mode == 'first_last_frames',
-                                  'duration_by_resolution': {'720p': [4] if third else [5]},
+                                  'duration_by_resolution': {'720p': {'long_take': [5, 10, 15], 'quick_cut': list(range(1, 16)), 'five_second': [5]}.get(scenario, [4] if third else [5])},
                               } for mode in ('text_to_video', 'first_frame', 'first_last_frames')}}),
                         Model(id='planning-alt', name='viduq2-alternate', category='video', provider_id='planning-video',
                               capability_profile={'video_modes': {'text_to_video': {
@@ -154,6 +177,11 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
         scene = data(await client.post(chapter + '/sequences', json={
             'title': '店内', 'position': 0, 'source_version': source['source_version'], 'span': {'start': 0, 'end': len(source_text)},
         }))
+        if scenario in timing_cases:
+            data(await client.put(chapter + '/shooting-explanations', json={
+                'request_id': 'camera', 'expected_version': 0, 'source_version': source['source_version'],
+                'preparation': {'notes': [{'id': 'timing', 'text': CUTS if scenario == 'quick_cut' else CONTINUOUS}]},
+            }))
         tasks = f"{chapter}/sequences/{scene['id']}/storyboards"
         basis = data(await client.get(tasks + '/basis'))
         accepted = data(await client.post(tasks, json={'request_id': 'plan-model', 'name': '分镜',
@@ -275,6 +303,19 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
             worker.text_pool.shutdown(wait=False)
         task = data(await client.get(tasks + '/' + accepted['task_id']))
         canvas = data(await client.get(canvas_path))
+        if scenario in timing_cases:
+            assert task['status'] == 'succeeded', task
+            document = canvas['document']
+            shots = document['storyboard']['shots']
+            assert len(shots) == (3 if scenario == 'quick_cut' else 1)
+            cards = {card['id']: card for card in document['cards']}
+            videos = [cards[key] for shot in shots for key in shot['model_card_ids']]
+            assert [video['config']['seconds'] for video in videos] == timing_cases[scenario]
+            assert all(action in ''.join(v['prompt']['segments'][0]['text'] for v in videos) for action in ACTIONS)
+            return
+        if scenario == 'split':
+            initial = next(row for row in calls if 'supported_design_fields' in row)
+            assert initial['video_timing']['video_modes']['text_to_video']['duration_by_resolution'] == {'720p': [5]}
         if scenario == 'frame_pair':
             assert task['status'] == 'succeeded' and task['review_state'] == 'passed', task
             assert task['frozen_basis']['production_capability']['video_modes']['first_last_frames']['duration_by_resolution'] == {'720p': [5]}

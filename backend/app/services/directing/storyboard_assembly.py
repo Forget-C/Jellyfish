@@ -6,7 +6,8 @@ from uuid import NAMESPACE_URL, uuid5
 from pydantic import ValidationError
 
 from app.core.contracts.directing.scene_storyboard import SceneStoryboard, StoryboardField
-from app.schemas.generation_canvas import CanvasDocument
+from app.schemas.generation_canvas import CanvasDocument, CanvasModelCapability
+from app.services.generation_canvas.capabilities import video_timing
 from app.services.directing.storyboard_scope import (
     RELATIONS, REQUIRED_SUBJECTS, SUBJECT_PORTS, StoryboardDesignPlan, source_span,
 )
@@ -49,7 +50,9 @@ def storyboard_design_fields() -> dict[str, list[str]]:
 
 def storyboard_design_inputs(args: dict) -> dict:
     """Expose only frozen evidence and the shared design vocabulary to the model."""
-    return {'mode': args['mode'], 'script_text': args['script_text'],
+    capability = args.get('production_capability') or {}
+    timing = video_timing(CanvasModelCapability.model_validate(capability)) if capability.get('modality') == 'video' else None
+    return {**({'video_timing': timing} if timing else {}), 'mode': args['mode'], 'script_text': args['script_text'],
             'objects': [{key: item[key] for key in ('id', 'kind', 'name', 'excerpt')} for item in args['objects']],
             'source_explanations': args.get('source_explanations', []), 'source_start': args.get('source_start'),
             'shooting_notes': args.get('shooting_notes', []), 'supported_design_fields': storyboard_design_fields(),

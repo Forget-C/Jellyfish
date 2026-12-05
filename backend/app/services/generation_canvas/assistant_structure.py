@@ -23,6 +23,7 @@ from app.services.generation_canvas.graph_edit import append_edge
 from app.services.generation_canvas.assistant_media import resolve_assistant_media
 from app.services.generation_canvas.assistant_movement import apply_shot_movement, preview_shot_movement
 from app.services.generation_canvas.allowed_cards import FREE_CARD_TYPES
+from app.services.generation_canvas.model_options import default_video_option
 from app.services.generation_canvas.capabilities import model_capability
 from app.services.generation_canvas.catalog import CARD_TITLES, canvas_card_models
 from app.services.generation_canvas.connection_policy import connection_policy
@@ -214,6 +215,9 @@ async def apply_structural_change(store, canvas, document: CanvasDocument, edit:
                 return False
             if basis != edit.impact_fingerprint:
                 return False
+        elif isinstance(card, VideoModelCard):
+            default = await default_video_option(store.db)
+            card.model_id = default.id if default else None
         document.cards.append(card)
         if change.display_title is not None:
             document.display_titles[f'card:{card.id}'] = change.display_title

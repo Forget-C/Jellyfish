@@ -25,7 +25,7 @@ from app.services.generation_canvas.assistant_edits import CanvasAssistantEditDr
 from app.services.generation_canvas.assistant_preview_budget import (
     PREVIEW_ATTEMPT_LIMIT, CanvasPreviewAttempts, auxiliary_preview_scope, preview_fingerprint,
 )
-from app.services.generation_canvas.capabilities import model_capability, parameter_diagnostics
+from app.services.generation_canvas.compiler import compile_card
 from app.services.generation_canvas.catalog import canvas_catalog
 from app.services.generation_canvas.edits import (
     CanvasEditGroupPreview, CanvasEditPreview, canvas_edits, project_canvas_edit_group,
@@ -133,15 +133,7 @@ class CanvasPlanningTools:
                 continue
             try:
                 candidate = project_canvas_edit_group(current.document, checked)
-                duration_ids = {edit.card_id for edit in summary.edits if isinstance(edit.target, VideoDurationEdit)}
-                for card in candidate.cards:
-                    if card.id not in duration_ids or not isinstance(card, VideoModelCard) or not card.model_id:
-                        continue
-                    capability = await model_capability(db, card.model_id)
-                    invalid = any(issue['target']['path'] == ['config', 'seconds']
-                                  for issue in parameter_diagnostics(card, capability))
-                    if invalid:
-                        raise diagnostic('INVALID_EDIT_VALUE', '所选模型的当前时长范围已变化，请重新核对。', {})
+                await self._validate_durations(db, candidate, summary)
             except HTTPException as exc:
                 if not isinstance(exc, CanvasDomainError) and exc.status_code != 404:
                     raise
@@ -252,10 +244,28 @@ class CanvasPlanningTools:
             CanvasEditIntent(edit.card_id, edit.target, edit.before, edit.after, edit.copy_of, edit.impact_fingerprint)
             for edit in group.edits
         ]
-        return await canvas_edits(db, self.project_id).preview_visible_group(
+        checked = await canvas_edits(db, self.project_id).preview_visible_group(
             self.planner.visible_document, group.id, intents,
             expected_revision=None if self.draft else current.revision,
         )
+
+        if any(isinstance(edit.target, VideoDurationEdit) for edit in group.edits):
+            await self._validate_durations(db, project_canvas_edit_group(current.document, checked), group)
+        return checked
+
+    async def _validate_durations(self, db, document, group):
+        """Validate the effective reference mode after all edits in the group are projected."""
+        ids = {edit.card_id for edit in group.edits if isinstance(edit.target, VideoDurationEdit)}
+        if not ids:
+            return
+        outputs, capabilities = await canvas_generation_inputs(db, self.project_id).video_reference_context(
+            document, ids, expected_revision=None)
+        for card in document.cards:
+            if card.id in ids and isinstance(card, VideoModelCard) and card.model_id in capabilities:
+                compiled = compile_card(document, card.id, model_outputs=outputs, capability=capabilities[card.model_id])
+                for issue in compiled.diagnostics:
+                    if issue.target.get('path') == ['config', 'seconds']:
+                        raise diagnostic('INVALID_EDIT_VALUE', issue.message, {'card_id': card.id})
 
     def get_preview(self, preview_id: str) -> CanvasPlanningPreview | None:
         """只能从同一会话工具的可信预演记录取得待送审计划。"""

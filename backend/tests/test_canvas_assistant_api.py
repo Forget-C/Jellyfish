@@ -658,7 +658,7 @@ async def test_explicit_plan_uses_named_skills_without_available_writes(canvas_c
     turn = response.detail
     assert turn['proposal'] is None and turn['generation'] is None
     assert [(skill['id'], skill['version']) for skill in turn['skills']] == [
-        ('script-planning', '1.0.0'), ('shot-staging', '1.0.0'),
+        ('script-planning', '1.1.0'), ('shot-staging', '1.0.0'),
     ]
     assert (await canvas_client.get(url)).json()['data']['revision'] == canvas['revision']
 

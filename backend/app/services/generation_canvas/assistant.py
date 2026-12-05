@@ -94,6 +94,7 @@ from app.services.generation_canvas.assistant_preview_budget import PREVIEW_ATTE
 from app.services.generation_canvas.assistant_preview_submission import claim_preview, retain_preview
 from app.services.generation_canvas.model_adapter import CanvasModelAdapter, CanvasModelApprovalScope, INVALID_COMMAND, PREVIEW_TOOL, public_canvas_reply
 from app.services.generation_canvas.planning_tools import CanvasPlanningPreview, CanvasPlanningTools
+from app.services.generation_canvas.model_options import video_planning_basis
 from app.services.generation_canvas.catalog import canvas_catalog
 from app.core.contracts.model_provider import UnsupportedModelInput
 from app.core.integrations.text_capabilities import supports_synchronized_video_audio
@@ -1520,6 +1521,12 @@ class CanvasAssistant:
                 used_skills[skill.id] = skill.receipt()
                 skill_prompt.append(f'\n[专业技能 {skill.id}]\n{body}\n')
         professional = ''.join(skill_prompt)
+        if model_adapter and context and explanation is None:
+            async with model_adapter.planning.sessions() as db:
+                basis = await video_planning_basis(db, cards)
+            professional += ('\n首轮拆镜使用目标模式、分辨率的有效时长，同一视点可连续表演时优先单镜。'
+                             '保留明确切点和精确时长。无可用模型时只给预计时长。'
+                             '\n视频时长规划依据：' + json.dumps(basis, ensure_ascii=False) + '\n')
         if edit_draft and edit_draft.applied_cards:
             professional += ('按历史审批回执定位原卡，补充字段或连线用真实 ID。只有用户明确要求另建副本时，'
                              '使用批量 add_card 并指定 copy_of 原卡 ID，在审批摘要显式说明复制。')

@@ -7,11 +7,11 @@ from fastapi import HTTPException
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.llm import Model, ModelCategoryKey, Provider, ProviderStatus
+from app.models.llm import Model, ModelCategoryKey, ModelSettings, Provider, ProviderStatus
 from app.schemas.generation_canvas import (
     CanvasModelOption, CanvasModelOptionDetail, CanvasModelOptionPage, CanvasModelPurpose, CanvasModelUnavailableReason,
 )
-from app.services.generation_canvas.capabilities import canvas_text_response_mode, canvas_video_modes, model_capability
+from app.services.generation_canvas.capabilities import canvas_text_response_mode, canvas_video_modes, model_capability, video_timing
 from app.services.llm.model_capabilities import model_operation_capabilities
 from app.services.llm.provider_bootstrap import bootstrap_builtin_providers
 from app.services.llm.provider_registry import list_registered_providers
@@ -123,3 +123,26 @@ async def get_canvas_model_option(db: AsyncSession, model_id: str) -> CanvasMode
     reason = _unavailable_reason(model, provider) if provider is not None else 'provider_unavailable'
     return CanvasModelOptionDetail(id=model.id, name=model.name, category=model.category, unavailable_reason=reason,
                                    capability=await model_capability(db, model_id) if reason is None else None)
+
+
+async def default_video_option(db: AsyncSession) -> CanvasModelOptionDetail | None:
+    """Return the available system default for a new video card."""
+    settings = await db.get(ModelSettings, 1)
+    if settings and settings.default_video_model_id:
+        option = await get_canvas_model_option(db, settings.default_video_model_id)
+        if option.category == ModelCategoryKey.video and option.capability:
+            return option
+    return None
+
+
+async def video_planning_basis(db: AsyncSession, cards: list[dict]) -> dict:
+    """Bind planning options to new cards and the current models of visible video cards."""
+    selected = {card['id']: card.get('model_id') for card in cards if card.get('type') == 'model.video'}
+    default = await default_video_option(db)
+    models = {default.id: video_timing(default.capability)} if default and default.capability else {}
+    for key in dict.fromkeys(selected.values()):
+        if key and key not in models:
+            option = await get_canvas_model_option(db, key)
+            if option.capability:
+                models[key] = video_timing(option.capability)
+    return {'new_card_model': default.id if default else None, 'existing_cards': selected, 'models': models}

@@ -132,5 +132,31 @@ try {
   await editor.getByText(defaultName, { exact: true }).waitFor()
   assert.equal(await editor.getByRole('textbox', { name: '模型正文', exact: true }).textContent(), '保留原文')
   assert.equal((await request(freeUrl)).document.cards.find(card => card.id === 'm').model_id, defaultId)
+  await request(`${llm}/providers`, 'POST', { id: 'timing-provider', name: 'timing', provider_key: 'vidu',
+    api_key: 'fixture', base_url: 'https://fixture.test' })
+  for (const name of ['viduq3-pro', 'viduq1']) {
+    await request(`${llm}/models`, 'POST', { id: name, name, category: 'video', provider_id: 'timing-provider' })
+  }
+  const videoCanvas = await request(base, 'POST', { name: '主动换模' })
+  const videoUrl = `${base}/${videoCanvas.id}`
+  await request(videoUrl, 'PUT', { request_id: 'seed-video', expected_revision: videoCanvas.revision,
+    document: { ...videoCanvas.document, cards: [{ id: 'shot', type: 'model.video', model_id: 'viduq3-pro',
+      config: { seconds: 15 } }] } })
+  const assistantWrites = []
+  page.on('request', req => {
+    if (req.method() === 'POST' && /assistant|chat\/sessions/.test(req.url())) assistantWrites.push(req.url())
+  })
+  await page.goto(`${ui}/canvases/${videoCanvas.id}`)
+  await openCanvasCard(page, 'shot')
+  await chooser.fill('viduq1')
+  const savedSwitch = page.waitForResponse(response => response.ok() && response.request().method() === 'PUT'
+    && new URL(response.url()).pathname.endsWith('/' + videoCanvas.id))
+  await popup.locator('.ant-select-item-option-content').filter({ hasText: /^viduq1$/ }).click()
+  await savedSwitch
+  await page.getByLabel('画布保存状态').getByText('已保存', { exact: true }).waitFor()
+  const switched = (await request(videoUrl)).document.cards[0]
+  assert.equal(switched.model_id, 'viduq1')
+  assert.equal(switched.config.seconds, 15)
+  assert.deepEqual(assistantWrites, [])
   console.log('free and scene canvas selection uses scoped pages and current model details')
 } finally { await cleanup() }
