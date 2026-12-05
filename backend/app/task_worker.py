@@ -1073,7 +1073,11 @@ class TaskWorker:
         args = task.input_snapshot['run_args']
         state = task.storyboard_interaction or {}
         accepted = state.get('answers', {}).get(checkpoint.get('approved_change_question'), {})
-        return {'script_text': args['script_text'], 'mode': args['mode'],
+        storyboard = checkpoint['document'].get('storyboard') or {}
+        origins = storyboard.get('origins', {})
+        canvas_shot_ids = {shot['shot_id']: origins[shot['card_id']]['semantic_key'].removeprefix('shot:')
+                           for shot in storyboard.get('shots', []) if shot['card_id'] in origins}
+        return {'canvas_shot_ids': canvas_shot_ids, 'script_text': args['script_text'], 'mode': args['mode'],
                 **({'shooting_notes': args['shooting_notes']} if args.get('shooting_notes') else {}),
                 'objects': [{key: item[key] for key in ('id', 'kind', 'name', 'excerpt')} for item in args['objects']],
                 **({'effective_canvas': checkpoint['effective_canvas']} if 'effective_canvas' in checkpoint else {}),

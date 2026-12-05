@@ -68,9 +68,14 @@ def review_storyboard(llm, inputs: dict) -> StoryboardReviewReport:
     report, output = invoke_storyboard_json(llm, inputs, StoryboardReviewReport, instruction,
                                            '分镜审查返回无效，请重试审查', include_output=True)
     known = {shot['id'] for shot in inputs['storyboard_draft']['shots']}
+    aliases = {key: value for key, value in inputs.get('canvas_shot_ids', {}).items() if key not in known and value in known}
     errors = []
     prompt_ids = {row['card_id'] for row in inputs.get('video_prompts', [])}
     for index, issue in enumerate(report.issues):
+        issue.shot_ids = [aliases.get(key, key) for key in issue.shot_ids]
+        for target in issue.repair_targets:
+            if target.shot_id in aliases:
+                target.shot_id = aliases[target.shot_id]
         if len(set(issue.prompt_unit_ids)) != len(issue.prompt_unit_ids) or not set(issue.prompt_unit_ids) <= prompt_ids:
             errors.append(f'issues.{index}.prompt_unit_ids 包含无效或重复的视频单元')
         unknown = sorted(set(issue.shot_ids) - known)

@@ -80,10 +80,11 @@ async def test_review_retry_uses_the_retained_draft_and_protects_application(tmp
                         return SimpleNamespace(content='unparseable review')
                     return SimpleNamespace(content=json.dumps({'issues': [{'kind': 'conflict', 'shot_ids': ['first', 'first'] if failure == 'duplicate_shot' else ['unknown'],
                         'requirements': '未知镜头', 'suggestion': '无效建议'}]}))
-                result = {'issues': [{'kind': kind, 'shot_ids': ['first', 'second'],
+                first = next((key for key, value in args.get('canvas_shot_ids', {}).items() if value == 'first'), 'canvas-first')
+                result = {'issues': [{'kind': kind, 'shot_ids': [first, 'second'],
                     'requirements': '静止与入场冲突，近景同时要求头、手和双脚；未交代从右手换到左手',
                     'suggestion': '保留原站位和右手，近景只拍手',
-                    'repair_targets': [{'shot_id': 'first', 'design_id': 'continuity', 'field_id': 'change'}] if kind == 'conflict' else []}]}
+                    'repair_targets': [{'shot_id': first, 'design_id': 'continuity', 'field_id': 'change'}] if kind == 'conflict' else []}]}
             else:
                 drafts.append(args)
                 result = {'shots': [{'id': 'first', 'excerpt': '张三站在车旁不动。', 'designs': [{'id': 'continuity',
