@@ -15,6 +15,7 @@ from app.schemas.canvas_assistant import CanvasAssistantReadContext
 from app.schemas.canvas_assistant_edit import (
     CanvasAssistantEditGroup, CanvasAssistantProposal, CanvasAssistantProposalIssue, ProposedCanvasBatchGroup,
 )
+from app.schemas.canvas_assistant_structure import AddCanvasCardTarget, AddModelCard
 from app.schemas.canvas_edit_intents import CanvasEditIntent, VideoDurationEdit
 from app.schemas.generation_canvas import CanvasCompiledInput, CanvasDocument, CanvasRead, VideoModelCard
 from app.services.chat.execution_budget import AttemptBudget, AttemptUsage
@@ -50,6 +51,14 @@ class CanvasPlanningPreview(BaseModel):
     def tool_result(self) -> dict:
         """模型只读所见差异摘要及预演身份，完整计划留在业务侧。"""
         return self.model_dump(mode='json', exclude={'plan', 'attempt_state'})
+
+    def video_creations(self) -> list[dict]:
+        """Project the titles, local references and effective seconds of proposed new video cards."""
+        edits = [edit for group in ((self.proposal.groups or []) if self.proposal else []) for edit in group.edits]
+        seconds = {edit.card_id: int(edit.after) for edit in edits if isinstance(edit.target, VideoDurationEdit) and edit.after.isdecimal()}
+        return [{'reference': edit.origin_reference, 'title': edit.card_name, 'seconds': seconds.get(edit.card_id)}
+                for edit in edits if isinstance(edit.target, AddCanvasCardTarget) and isinstance(edit.target.card, AddModelCard)
+                and edit.target.card.modality == 'video']
 
 
 @dataclass(frozen=True)

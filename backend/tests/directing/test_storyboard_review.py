@@ -35,6 +35,22 @@ def test_invalid_model_output_identifies_its_stage(operation, label):
     }
 
 
+def test_prompt_writer_resolves_short_identifiers_only_within_this_unit():
+    row = {'binding_id': 'original-binding', 'card': {'id': 'original-design', 'type': 'direction.style'}}
+    inputs = {'designs': [row], 'references': [], 'script_text': '她停住。'}
+
+    def write(messages):
+        [design] = json.loads(messages[1].content)['designs']
+        assert design['binding_id'] != row['binding_id'] and design['card']['id'] != row['card']['id']
+        return SimpleNamespace(content=json.dumps({'segments': [
+            {'kind': 'text', 'text': '固定机位。'}, {'kind': 'reference', 'binding_id': design['binding_id']}],
+            'designs': [{'card_id': design['card']['id'], 'placement': 'reference'}]}))
+
+    result = write_video_prompt(SimpleNamespace(invoke=write), inputs)
+    assert result.segments[1].binding_id == 'original-binding'
+    assert result.designs[0].card_id == 'original-design'
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(('failure', 'kind'), [
     ('timeout', 'conflict'), ('invalid', 'conflict'), ('unknown_shot', 'insufficient_basis'), ('duplicate_shot', 'conflict'),

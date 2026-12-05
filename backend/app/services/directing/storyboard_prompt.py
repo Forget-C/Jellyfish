@@ -33,13 +33,22 @@ def writing_inputs(document, card, args):
         (designs if source.type.startswith('direction.') else references).append(row)
     unit = next((shot.model_dump(mode='json') for shot in document.storyboard.shots if card.id in shot.model_card_ids), None) if document.storyboard else None
     segment = next((item for item in (unit or {}).get('segments', []) if item['model_card_id'] == card.id), None)
+    continuity = {}
     if segment and unit:
+        ordered = unit['model_card_ids']
+        index = ordered.index(card.id)
+        continuity = {'segment_number': index + 1, 'segment_count': len(ordered)}
+        if index and isinstance(previous := cards.get(ordered[index - 1]), VideoModelCard):
+            continuity['previous_segment_text'] = '\n'.join(part.text for part in previous.prompt.segments if part.kind == 'text')
         unit['segments'] = [segment]
         unit['model_card_ids'] = [card.id]
+        if 'reference_uses' in unit:
+            unit['reference_uses'] = [use for use in unit['reference_uses'] if use['model_card_id'] == card.id]
     excerpt = next((origin.excerpt for origin in document.storyboard.origins[card.id].sources), '') if (
-        segment and segment.get('mode') and card.id in document.storyboard.origins) else ''
-    return {'prompt_unit': {'card_id': card.id, 'shot': unit, 'segment': segment, **({'excerpt': excerpt} if excerpt else {})},
+        unit and card.id in document.storyboard.origins) else ''
+    return {'prompt_unit': {'card_id': card.id, 'shot': unit, 'segment': segment, **continuity, **({'excerpt': excerpt} if excerpt else {})},
             'script_text': excerpt or args['script_text'],
+            **({'shooting_notes': args['shooting_notes']} if args.get('shooting_notes') else {}),
             'designs': designs, 'references': references, 'config': card.config.model_dump(mode='json'), 'mode': args['mode'],
             'correction_notes': args.get('structure_resume', {}).get('correction_notes', args.get('correction_notes', ''))}
 
@@ -57,19 +66,32 @@ def input_identity(inputs, generated=None):
 
 def write_video_prompt(llm, inputs, guidance=''):
     """One attempt per unit; the task owns persistence and phase-specific recovery."""
-    result = invoke_storyboard_json(llm, inputs, StoryboardPromptOutput,
+    # Locally scoped labels keep the writer from having to transcribe UUIDs.
+    offered = dict(inputs)
+    binding_ids, card_ids = {}, {}
+    for group in ('designs', 'references'):
+        offered[group] = []
+        for row in inputs.get(group, []):
+            binding = binding_ids.setdefault(row['binding_id'], f'input-{len(binding_ids) + 1}')
+            card = card_ids.setdefault(row['card']['id'], f'card-{len(card_ids) + 1}')
+            offered[group].append({**row, 'binding_id': binding, 'card': {**row['card'], 'id': card}})
+    result = invoke_storyboard_json(llm, offered, StoryboardPromptOutput,
         f'{guidance}\n'
         '编写此视频单元的设计性提示词，原文仅为事实依据，结合设计编写可执行的动作、表演、对白与镜头描述，不能照抄原文或仅排列引用。'
         'mode 为 faithful 时不新增原文之外的事实或动作，只组织已提供设计。仅编写 prompt_unit 所属单元，不将其他镜头动作带入。只使用提供的 binding_id；人物素材引用以 reference 片段插入句中，不自行编造素材或名称映射。'
+        'shooting_notes 为全场创作者拍摄说明，仅采用属于本段的要求。写清本段的起始姿态、机位、取景范围和结束姿态。'
+        '同镜分段按 segment_number / segment_count 定位。继承 previous_segment_text 的收尾姿态、机位与取景，'
+        '仅叙述本段 excerpt 中发生的动作与声音，上一段已经结束的事件不可再演。'
         'designs 必须逐一列出输入 designs 的 card.id，不重不漏。body 表示已融合到文字，不再追加；reference 表示正文引用整卡且不重复转述；before/after 表示独立附加。'
         '动作、节拍、事件、表演、站位、活动、对白、运镜默认融入正文；整体风格、摄影机、灯光、情境、锚点、叙事、环境默认前置；规则、事实、创作控制、指导、验收默认后置。'
         '具体阶段、动作、目标画面优先于类型，焦点、构图、连续性、声音按实际作用判断；制作片段指导融入正文。保留未定和适用范围。'
         '局部修正时遵循 review_findings 的具体建议，参考 creator_opinion，排除 rejected_approaches。'
         '只返回 JSON。', '视频提示词生成结果无效，请重试提示词生成', response_label='提示词响应')
+    assert isinstance(result, StoryboardPromptOutput)
     if any(part.kind == 'text' and re.search(r'(?<!\\)@', part.text) for part in result.segments):
         raise DirectingOutputError('提示词中的 @ 引用尚未绑定，请重试提示词生成')
-    bindings = {row['binding_id']: row for row in [*inputs['designs'], *inputs['references']]}
-    expected = {row['card']['id'] for row in inputs['designs']}
+    bindings = {row['binding_id']: row for row in [*offered['designs'], *offered['references']]}
+    expected = {row['card']['id'] for row in offered['designs']}
     placements = {row.card_id: row.placement for row in result.designs}
     references = {part.binding_id for part in result.segments if part.kind == 'reference'}
     if (set(placements) != expected or len(placements) != len(result.designs)
@@ -83,6 +105,13 @@ def write_video_prompt(llm, inputs, guidance=''):
     for source_id, placement in placements.items():
         if placement == 'reference' and not any(bindings[key]['card']['id'] == source_id for key in references):
             raise DirectingOutputError('设计声明正文引用但没有引用片段，请重试提示词生成')
+    original_bindings = {label: key for key, label in binding_ids.items()}
+    original_cards = {label: key for key, label in card_ids.items()}
+    for part in result.segments:
+        if part.kind == 'reference':
+            part.binding_id = original_bindings[part.binding_id]
+    for design in result.designs:
+        design.card_id = original_cards[design.card_id]
     return result
 
 

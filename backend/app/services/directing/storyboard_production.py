@@ -173,6 +173,10 @@ class StoryboardProductionPlanner:
             return {}
         accepted = {}
         for shot, item in zip(proposed.shots, pending):
+            if item['fixed_occurrences']:
+                for segment, unit in zip(shot.segments, item['units']):
+                    if segment.excerpt == unit['excerpt'] and segment.id == f"{shot.id}.{unit['id']}":
+                        segment.id = unit['id']
             reason = self._invalid(shot.segments, item)
             if reason:
                 self._retain(draft, item, reason, shot.segments)

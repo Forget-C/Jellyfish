@@ -102,7 +102,7 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
                                  'cut_reason': '转身结束后开始关门'})
             if scenario == 'five_second':
                 for segment in segments:
-                    segment.update(seconds=5, mode='text_to_video')
+                    segment.update(id='conversation.' + segment['id'], seconds=5, mode='text_to_video')
                 for segment, reason in zip(segments[1:], ['手搭上门把后响起敲击', '停住后收回手']):
                     segment['cut_reason'] = reason
         elif 'approved_change' in inputs:
@@ -114,6 +114,14 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
                 {'id': 'planned-dialogue', 'excerpt': second, 'estimated_seconds': 5},
             ]}
         elif 'prompt_unit' in inputs:
+            if scenario == 'five_second':
+                index = ACTIONS.index(inputs['script_text'])
+                assert inputs['prompt_unit']['segment_number'] == index + 1
+                assert inputs['prompt_unit']['segment_count'] == len(ACTIONS)
+                if index:
+                    assert inputs['prompt_unit']['previous_segment_text'] == ACTIONS[index - 1]
+            if scenario == 'quick_cut':
+                assert inputs['script_text'] in ACTIONS and CUTS in str(inputs['shooting_notes'])
             result = {'segments': [{'kind': 'text', 'text': inputs['prompt_unit'].get('excerpt', inputs['script_text'])}],
                       'designs': [{'card_id': item['card']['id'], 'placement': 'before'} for item in inputs['designs']]}
         elif 'storyboard_draft' in inputs:
@@ -135,8 +143,11 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
                 else:
                     assert timing == ([5] if scenario == 'five_second' else [5, 10, 15])
                 if scenario == 'five_second':
-                    result['shots'][0]['id'] = 'conversation'
+                    result['shots'][0].update(id='conversation', occurrences=[{'id': identity, 'excerpt': action}
+                        for identity, action in zip(('arrival', 'dialogue', 'finish'), ACTIONS)])
         content = json.dumps(result, ensure_ascii=False)
+        if scenario == 'quick_cut' and 'supported_design_fields' in inputs and 'format_feedback' not in inputs:
+            content = content[:-1]
         if payload.get('stream'):
             chunk = {'id': 'fixture', 'object': 'chat.completion.chunk', 'created': 1, 'model': payload['model'],
                      'choices': [{'index': 0, 'delta': {'role': 'assistant', 'content': content}, 'finish_reason': 'stop'}]}

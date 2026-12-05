@@ -84,27 +84,45 @@ class StoryboardHarness:
 def draft_storyboard(harness: StoryboardHarness, args: dict) -> SceneStoryboard:
     """Draft against frozen evidence and verify every model-supplied reference."""
     instruction = (f'{harness.design_instructions}\n场次原文在 script_text，补漏对象放入 missed_objects。'
-                   '事实、提议、待定分别用 fact、proposal、undecided 表示。'
+                   '对象 name 必须逐字出现在其 excerpt 内。不同同类对象分别截取能标识自己的短摘录，不能共用一段出处。'
+                   '所有摘录必须能在原文中唯一定位，'
+                   '每镜只引用本镜头范围内的摘录。保留标点。fact.text 必须是其 excerpt 的连续原文。'
+                   '拍摄要求在 shooting_notes，作为镜头切点、视点和秒数的依据；创作安排在完整模式用 proposal。'
+                   '仅填实际需要的字段：简单场面用逐镜 beat、visible_result 等即可表达的设计直接写在镜头中。'
+                   '需要独立采用的设计才另列 designs；其字段名必须取自 supported_design_fields 对应该卡的列表。'
+                   '主体只在 subject_card_types 上填写，required_subject_card_types 需引用实际参与的人物或道具 ID。'
+                   '未决、缺失或不适用的字段省略；显式使用 undecided、absent、not_applicable 时 text 必须为空，'
+                   'absent 和 not_applicable 另填原文 excerpt 和 reason。不要展开默认值。'
+                   '例：{"shots":[{"id":"s1","excerpt":"逐字原文","estimated_seconds":12,'
+                   '"beat":{"state":"proposal","text":"可执行的镜内动作与节奏"}}]}。镜数、设计和时长按本场确定。'
                    '按动作、对白和所需停顿估算每镜 estimated_seconds。证据不足则保持待定。'
                    '如设计明确要求首帧或首尾帧参考，填写 planned_frame_mode，保留已采用的对象参考需求。'
                    '只返回符合以下结构的 JSON 对象。')
     inputs = storyboard_design_inputs(args)
     if inputs.get('video_timing'):
         instruction += ('首轮拆镜参考 video_timing。实际出镜对象可用的图片参考列在 prepared_reference_ids，'
-                        '按计划参考模式与分辨率匹配时长。一个连续故事镜头可由多个制作片段完成。')
+                        '同一视点连续的动作用一个故事镜头，把整镜时长写入 estimated_seconds；明确切镜则逐镜写指定秒数。'
+                        '单次时长不足由下一阶段按模型能力拆制作片段。普通表演节拍写入 beat，无独立制作要求时省略 occurrences。')
     if structure := args.get('structure_resume'):
         inputs['structure_resume'] = {key: value for key, value in structure.items() if key in (
             'draft', 'issues', 'selected_option', 'correction_notes', 'rejected_approaches')}
         instruction += ('仅修复保留草案中的、已经定位的关联。若证据不足或约束相互矛盾，保留原关联。'
                         '遵循 selected_option，参考 correction_notes，并排除 rejected_approaches。')
-    try:
-        result, output = invoke_storyboard_json(harness, inputs, SceneStoryboard, instruction,
-                                                '分镜草案格式无效，请核对后重试', include_output=True,
-                                                response_label='分镜草案')
-    except DirectingOutputError as error:
-        if error.diagnostics:
+    while True:
+        try:
+            result, output = invoke_storyboard_json(harness, inputs, SceneStoryboard, instruction,
+                                                    '分镜草案格式无效，请核对后重试', include_output=True,
+                                                    response_label='分镜草案')
+            break
+        except DirectingOutputError as error:
+            if not error.diagnostics:
+                raise
             error.storyboard_structure = retained_structure(error.diagnostics.output, error.diagnostics.issues)
-        raise
+            if structure or 'format_feedback' in inputs or not isinstance(error.__cause__, ValidationError):
+                raise
+            errors = error.__cause__.errors(include_input=False, include_context=False, include_url=False)
+            inputs['format_feedback'] = {'issues': errors[:8], 'response': error.diagnostics.output}
+            instruction += '按 format_feedback 修复上一份响应的 JSON 结构，完整返回合法草案，保留拍摄要求和已有设计。'
     try:
         if structure:
             validate_structure_repair(structure['draft'], result.model_dump(mode='json'), structure['issues'], args['objects'])
@@ -191,7 +209,10 @@ class StoryboardDecision:
             async with self.harness.budget.timeout():
                 state = await agent.ainvoke({'messages': [HumanMessage(content=json.dumps(evidence, ensure_ascii=False))]},
                     {'configurable': {'thread_id': self.task.id}, 'recursion_limit': 18})
-        except (TimeoutError, GraphRecursionError):
+        except GraphRecursionError:
+            self.reason = '分镜修正达到工具调用轮次上限，已保留草案与复查结果。'
+            return None
+        except TimeoutError:
             self.reason = '本次分镜处理预算已用尽，已保留草案与复查结果。'
             return None
         except (DirectingOutputError, UnsupportedModelInput, APIStatusError, APITimeoutError) as error:

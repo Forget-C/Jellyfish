@@ -3,13 +3,14 @@
 import json
 from collections.abc import Awaitable, Callable
 from typing import Annotated
+from uuid import uuid4
 
 from fastapi import HTTPException
 from langchain_core.tools import StructuredTool, ToolException
 from langchain_core.utils.json_schema import dereference_refs
-from pydantic import BaseModel, ConfigDict, JsonValue, StrictBool, ValidationError, WithJsonSchema, model_validator
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, StrictBool, ValidationError, WithJsonSchema, model_validator
 
-from app.schemas.canvas_assistant_edit import ProposedCanvasBatchGroup
+from app.schemas.canvas_assistant_edit import CanvasAssistantProposalIssue, ProposedCanvasBatchGroup
 from app.schemas.generation_canvas import CanvasCompiledInput
 from app.services.approval import ApprovalAccess, ApprovalError, ApprovalRequestView, ApprovalService, Key
 from app.services.generation_canvas.approval_tools import (
@@ -61,6 +62,17 @@ _PreviewGroup = Annotated[JsonValue, WithJsonSchema(_preview_group_schema)]
 
 class _PreviewCanvas(_ToolArguments):
     groups: list[_PreviewGroup]
+
+
+class _VideoSegment(_ToolArguments):
+    reference: str | None = None
+    title: str = Field(min_length=1, max_length=100)
+    prompt: str = Field(min_length=1, max_length=16000)
+    seconds: int = Field(gt=0, strict=True)
+
+
+class _PlannedVideos(_ToolArguments):
+    segments: list[_VideoSegment]
 
 
 class _InspectCanvasInputs(_ToolArguments):
@@ -137,6 +149,7 @@ class CanvasModelAdapter:
         if approval and (approval.access.scope.kind != 'canvas' or approval.access.scope.id != planning.canvas_id):
             raise ApprovalError('forbidden', '审批权限与当前画布不符')
         self.planning = planning
+        self._native_batch = []
         self.approval = approval
         self.submitted: ApprovalRequestView | None = None
         self._readable = set(approval.readable_request_ids) if approval else set()
@@ -157,8 +170,59 @@ class CanvasModelAdapter:
     async def _preview(self, groups: list[JsonValue]) -> str:
         async def preview_result():
             checked = await self.planning.preview(groups)
+            self._native_batch = groups
             return {**checked.tool_result(), 'version': self.approval.version if checked.plan and self.approval else None}
         return await _tool_result(preview_result())
+
+    async def preview_planned_videos(self, reply: str) -> CanvasPlanningPreview | None:
+        """Materialize independent new segments through the same revision and capability checks."""
+        current = self.latest_preview.video_creations()
+        try:
+            command = _PlannedVideos.model_validate_json(reply_envelope(reply))
+        except ValidationError:
+            command = None
+        if not command or not command.segments:
+            return self._hold_unverified_videos() if current else None
+        if len(current) == len(command.segments) and all(
+                card['seconds'] == part.seconds and (card['reference'] == part.reference if part.reference
+                                                     else card['title'] == part.title)
+                for card, part in zip(current, command.segments)):
+            return None
+        groups: list = [ProposedCanvasBatchGroup.model_validate(group).model_dump(exclude_none=True)
+                        for group in self._native_batch] if current else []
+        # Keep existing references and their dependent operations. Insert missing parts in story order.
+        slots = {op['reference']: (group, op) for group in groups for op in group['changes']
+                 if op['kind'] == 'add_card' and op['card'].get('modality') == 'video'}
+        matched = [part.reference for part in command.segments if part.reference]
+        if current and (len(slots) != len(current) or matched != list(slots)):
+            return self._hold_unverified_videos()
+        pending = []
+        last_group = None
+        for part in command.segments:
+            if part.reference and part.reference in slots:
+                group, op = slots[part.reference]
+                op['card']['seconds'] = part.seconds
+                position = group['changes'].index(op)
+                group['changes'][position:position] = pending
+                pending = []
+                last_group = group
+            else:
+                pending.append({'kind': 'add_card', 'reference': uuid4().hex, 'display_title': part.title,
+                                'card': {'kind': 'add_model_card', 'modality': 'video', 'seconds': part.seconds,
+                                         'prompt': part.prompt}})
+        if last_group:
+            last_group['changes'].extend(pending)
+        else:
+            groups.append({'title': '分镜制作片段', 'changes': pending})
+            if self.latest_preview.plan:
+                await self.planning.restore_question_preview()
+        return await self.planning.preview(groups)
+
+    def _hold_unverified_videos(self) -> CanvasPlanningPreview:
+        issue = CanvasAssistantProposalIssue(message='视频提案与分镜方案未能逐卡对应，请核对缺项及秒数后再送审。')
+        self.planning.latest = CanvasPlanningPreview(issues=(*self.latest_preview.issues, issue),
+                                                    attempt_state=self.latest_preview.attempt_state)
+        return self.latest_preview
 
     async def _inspect(self, card_id: str, group_id: str | None = None, preview_id: str | None = None) -> str:
         return await _tool_result(self.planning.inspect_inputs(card_id, group_id=group_id, preview_id=preview_id))

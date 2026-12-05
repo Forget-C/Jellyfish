@@ -926,7 +926,7 @@ class TaskWorker:
             if identities.get(card.id) == identity and previous.get('generated_prompt'):
                 card.prompt = VideoModelCard.model_validate(previous).prompt
                 card.generated_prompt = VideoModelCard.model_validate(previous).generated_prompt
-            elif not card.generated_prompt:
+            elif not card.generated_prompt or card.id in identities:
                 checkpoint['prompt_state'] = 'pending'
                 checkpoint['document'] = document.model_dump(mode='json')
                 async with self.sessions() as db:
@@ -1074,6 +1074,7 @@ class TaskWorker:
         state = task.storyboard_interaction or {}
         accepted = state.get('answers', {}).get(checkpoint.get('approved_change_question'), {})
         return {'script_text': args['script_text'], 'mode': args['mode'],
+                **({'shooting_notes': args['shooting_notes']} if args.get('shooting_notes') else {}),
                 'objects': [{key: item[key] for key in ('id', 'kind', 'name', 'excerpt')} for item in args['objects']],
                 **({'effective_canvas': checkpoint['effective_canvas']} if 'effective_canvas' in checkpoint else {}),
                 **({'reviewed_creative_decision': accepted['proposal']} if accepted.get('proposal') else {}),

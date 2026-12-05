@@ -1478,6 +1478,12 @@ async def test_saved_video_cards_follow_timing_plan(canvas_client, monkeypatch, 
         (await db.get(ModelSettings, 1)).default_video_model_id = 'timing-model' if options else None
     canvas = (await canvas_client.post('/canvases', json={'name': '连续表演'})).json()['data']
     url = f"/canvases/{canvas['id']}"
+    if options == [5]:
+        seeded = {**canvas['document'], 'cards': [{'id': 'script', 'type': 'content.text', 'text': SCRIPT}]}
+        saved = await canvas_client.put(url, json={'request_id': 'seed-script', 'expected_revision': canvas['revision'],
+                                                  'document': seeded})
+        assert saved.is_success
+        canvas = (await canvas_client.get(url)).json()['data']
     original = httpx.AsyncClient.send
 
     async def respond(client, request, **kwargs):
@@ -1499,6 +1505,9 @@ async def test_saved_video_cards_follow_timing_plan(canvas_client, monkeypatch, 
              'card': {'kind': 'add_model_card', 'modality': 'video',
              'seconds': value, 'prompt': SCRIPT if len(seconds) == 1 else ACTIONS[i]}}
             for i, value in enumerate(seconds)]}]
+        if not updating and seconds == [15]:
+            # Real model named the shot card but omitted the enclosing approval title.
+            groups[0].pop('title')
         receipts = {item.get('tool_call_id') for item in body['messages']}
         message = {'role': 'assistant', 'content': '按上述镜头建卡。'}
         if updating:
@@ -1508,8 +1517,17 @@ async def test_saved_video_cards_follow_timing_plan(canvas_client, monkeypatch, 
         planning = '先给出分镜方案' in str(users[-1])
         if planning:
             message['content'] = '分镜方案：' + '、'.join(f'{value} 秒' for value in seconds)
-        if not planning and 'preview' not in receipts:
-            key, name, args = ('preview', 'preview_canvas_changes', {'groups': groups}) if 'read' in receipts else (
+        if not updating and '逐卡核对' in str(users[-1]) and not body.get('tools'):
+            message['content'] = json.dumps({'segments': [
+                {'title': op['display_title'], 'prompt': op['card']['prompt'], 'seconds': op['card']['seconds'], **({'reference': 'part-0'} if cut_requested and op['reference'] == 'part-0' else {})}
+                for op in groups[0]['changes']]}, ensure_ascii=False)
+        elif not updating and allowed == [5] and 'read' in receipts:
+            message['content'] = '我将建立三张视频卡，每段 5 秒。'
+        elif not planning and 'preview' not in receipts:
+            if cut_requested and allowed and not updating:
+                groups[0]['changes'] = groups[0]['changes'][:1]
+                groups[0]['changes'][0]['card'].pop('seconds')
+            key, name, args = ('preview', 'preview_canvas_changes', {'groups': groups}) if 'read' in receipts or seconds == [15] else (
                 'read', 'read_canvas', {})
             message.update(tool_calls=[{'id': key, 'type': 'function', 'function': {
                 'name': name, 'arguments': json.dumps(args)}}])
@@ -1530,7 +1548,7 @@ async def test_saved_video_cards_follow_timing_plan(canvas_client, monkeypatch, 
     response = await approve_structure(canvas_client, url, canvas, exchange['proposal'])
     assert response.is_success, response.text
     document = (await canvas_client.get(url)).json()['data']['document']
-    cards = document['cards']
+    cards = [card for card in document['cards'] if card['type'] == 'model.video']
     assert [document['display_titles']['card:' + card['id']] for card in cards] == [
         f'S{i + 1 if cuts else 1:02d} · 第 {1 if cuts else i + 1} 段' for i in range(len(expected))]
     assert ''.join(card['prompt']['segments'][0]['text'] for card in cards) == SCRIPT
