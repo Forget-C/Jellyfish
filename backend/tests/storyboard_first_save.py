@@ -99,14 +99,19 @@ async def read_saved(client, location, database_path, result, action):
     state = data(await client.get(location))
     revision = state['revision']
     cards = video_cards(state['document'])
+    shots = (state['document'].get('storyboard') or {}).get('shots', [])
     with closing(sqlite3.connect(database_path.as_uri() + '?mode=ro', uri=True)) as conn:
         db_revision, document = conn.execute('SELECT revision, document FROM generation_canvases WHERE id = ?',
                                              (result['canvas_id'],)).fetchone()
         saves, = conn.execute('SELECT count(*) FROM generation_canvas_save_receipts WHERE canvas_id = ?',
                              (result['canvas_id'],)).fetchone()
-    if revision != db_revision or cards != video_cards(json.loads(document)):
+    stored = json.loads(document)
+    if (revision != db_revision or cards != video_cards(stored)
+            or shots != (stored.get('storyboard') or {}).get('shots', [])):
         raise AcceptanceError('Canvas API and SQLite readback differ')
-    result['readbacks'].append({'action': action, 'revision': revision, 'cards': cards})
+    result['readbacks'].append({'action': action, 'revision': revision, 'cards': cards,
+                                'story_shots': [{'id': shot['shot_id'], 'video_card_ids': shot['model_card_ids']}
+                                                for shot in shots]})
     result['save_receipts'] = saves
     result['saved_revision'] = revision
     for card in cards:
@@ -204,7 +209,11 @@ async def run_workbench(client, sessions, model, result, snapshot):
         result['pending_question'] = (row.storyboard_interaction or {}).get('pending')
         result['decision_reason'] = (row.result or {}).get('decision_reason')
     await snapshot('worker_finished')
-    return status['status'] == 'succeeded' and status['review_state'] == 'passed' and result['save_receipts'] == result['saved_revision'] == 1
+    shots = result['readbacks'][-1]['story_shots']
+    expected_counts = [1, 1, 1] if result['case'] == 'workbench-cuts' else [len(result['expected_seconds'])]
+    return (status['status'] == 'succeeded' and status['review_state'] == 'passed'
+            and result['save_receipts'] == result['saved_revision'] == 1
+            and [len(shot['video_card_ids']) for shot in shots] == expected_counts)
 
 
 def check_first_save(result):

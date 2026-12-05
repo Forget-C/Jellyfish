@@ -20,6 +20,8 @@ _TIMED_CUT = re.compile(
     r'|第\s*(?P<cue>\d+|[零一二两三四五六七八九十百]+)\s*秒[^。！？；\n]*(?:停下|停住|站定|结束|接点|切点)'
 )
 _SENTENCE_END = re.compile(r'[。！？；.!?;\n]')
+_BOUNDARY_STATE_FIELDS = {'start_state', 'end_state', 'cut_reason'}
+_BOUNDARY_ISSUE = '自然接点缺少一致的起止状态或由原文支持的切分理由。'
 
 
 def explicit_cut_points(excerpt: str) -> dict[int, int]:
@@ -160,6 +162,7 @@ class StoryboardProductionPlanner:
                 f'{guidance}\n在给定可执行选项内组织制作分段。每段选定 mode、resolution、ratio、seconds。'
                 '保留总时长和原文全覆盖；有固定出现项则逐项保留 id 和摘录，没有时按确有证据的自然动作接点分段。'
                 '每对相邻片段写出前段 end_state、后段同一 start_state 及有原文依据的 cut_reason。'
+                '两边的状态逐字段使用同一描述。sound 只写跨接点仍持续的声音，已结束或将在下一段发生的音效写在各段动作中。'
                 'explicit_cut_points 给出原文中的切分字符位置与绝对秒数，使用这些接点时保持实际秒数。'
                 '其他有依据的自然接点与已知接点的文本顺序和时序须一致。'
                 'continuation_options 仅可用于后一段，first_frame 表示前段成果的首帧承接计划。'
@@ -185,11 +188,37 @@ class StoryboardProductionPlanner:
                             label == unit['id'] or label not in ids and excerpts[segment.excerpt] == 1):
                         segment.id = unit['id']
             reason = self._invalid(shot.segments, item)
+            if reason == _BOUNDARY_ISSUE:
+                shot = self._repair_boundaries(harness, shot, item)
+                reason = self._invalid(shot.segments, item)
             if reason:
                 self._retain(draft, item, reason, shot.segments)
             else:
                 accepted[shot.id] = shot.segments
         return accepted
+
+    @staticmethod
+    def _repair_boundaries(harness, shot, item):
+        """Resolve shared state without changing the accepted segment layout or parameters."""
+        try:
+            corrected = invoke_storyboard_json(harness, {'boundary_feedback': {
+                'issue': _BOUNDARY_ISSUE, 'source': item['excerpt'], 'design': item['design'],
+                'proposal': {'shots': [shot.model_dump(mode='json')]},
+            }}, StoryboardOrganization,
+                '只修复同一个故事镜头内制作片段的 start_state、end_state、cut_reason。'
+                '保持每段原文摘录、身份、顺序、时长、画幅、分辨率和模式。'
+                '逐对核对前段 end_state 和后段 start_state；用原文决定同一接点状态，并在两处逐字段写相同描述。'
+                '后段开头发生的动作和声音属于该段，已结束或尚未发生的声音不写入接点状态。'
+                'cut_reason 说明接点对应的实际原文动作。不得拆分故事镜头、改写原文或增补剧情。仅返回 JSON。',
+                '制作片段接点修正无效')
+        except DirectingOutputError:
+            return shot
+        if len(corrected.shots) == 1:
+            [candidate] = corrected.shots
+            frozen = {'segments': {'__all__': _BOUNDARY_STATE_FIELDS}}
+            if candidate.model_dump(exclude=frozen) == shot.model_dump(exclude=frozen):
+                return candidate
+        return shot
 
     @staticmethod
     def _invalid(segments, item):
@@ -203,6 +232,7 @@ class StoryboardProductionPlanner:
         if any(segment.seconds is None for segment in segments) or sum(s.seconds for s in segments) != item['estimated_seconds']:
             return '分段未保留镜头预计总时长。'
         cursor, previous, elapsed = 0, None, 0
+        state_issue = None
         for index, segment in enumerate(segments):
             before = len(item['excerpt'][:cursor].rstrip())
             start = item['excerpt'].find(segment.excerpt, cursor)
@@ -211,7 +241,9 @@ class StoryboardProductionPlanner:
                 break
             cursor = start + len(segment.excerpt)
             if index and (reason := StoryboardProductionPlanner._invalid_boundary(segment, previous, item, before, start, elapsed)):
-                return reason
+                if reason != _BOUNDARY_ISSUE:
+                    return reason
+                state_issue = reason
             options = units[index]['options'] if item['fixed_occurrences'] else [
                 *units[0]['options'], *(item['continuation_options'] if index else [])]
             if not any((segment.mode, segment.resolution) == (choice['mode'], choice['resolution'])
@@ -219,7 +251,7 @@ class StoryboardProductionPlanner:
                 return f'片段 {segment.id} 的 {segment.mode}、{segment.resolution}、{segment.seconds} 秒或参考组合超出当前有效选项。'
             previous = segment
             elapsed += segment.seconds
-        return '分段没有按原序覆盖整段动作。' if cursor < 0 or item['excerpt'][cursor:].strip() else None
+        return '分段没有按原序覆盖整段动作。' if cursor < 0 or item['excerpt'][cursor:].strip() else state_issue
 
     @staticmethod
     def _invalid_boundary(segment, previous, item, offset, next_start, elapsed):
@@ -232,7 +264,7 @@ class StoryboardProductionPlanner:
         if points and offset not in points and not _SENTENCE_END.search(item['excerpt'][offset - 1:next_start]):
             return f'第 {elapsed} 秒的切分位于同一动作或语句内部，需要明确的原文接点。'
         if not segment.cut_reason or segment.start_state is None or segment.start_state != previous.end_state:
-            return '自然接点缺少一致的起止状态或由原文支持的切分理由。'
+            return _BOUNDARY_ISSUE
         return None
 
     def _retain(self, draft, item, reason, attempted=()):

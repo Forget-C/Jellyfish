@@ -23,10 +23,14 @@ def data(response):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('scenario', ['long_take', 'five_second', 'quick_cut', 'misfiled_cut', 'split', 'mode_error', 'retained', 'retained_retry', 'changed_design', 'rejected_change', 'accepted_change', 'protected_facts', 'change_model', 'stale_replan', 'timed_mismatch', 'timed_fake_cut', 'timed_extra_boundary', 'frame_pair'])
+@pytest.mark.parametrize('scenario', ['long_take', 'five_second', 'five_second_boundary', 'five_second_boundary_changes_mode', 'quick_cut', 'misfiled_cut', 'split', 'mode_error', 'retained', 'retained_retry', 'changed_design', 'rejected_change', 'accepted_change', 'protected_facts', 'change_model', 'stale_replan', 'timed_mismatch', 'timed_fake_cut', 'timed_extra_boundary', 'frame_pair'])
 async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monkeypatch, scenario):
     """A global ten-second allowance cannot stand in for the intended video mode."""
     misfiled = scenario == 'misfiled_cut'
+    changes_boundary_mode = scenario == 'five_second_boundary_changes_mode'
+    repair_boundary = scenario == 'five_second_boundary' or changes_boundary_mode
+    if repair_boundary:
+        scenario = 'five_second'
     if misfiled:
         scenario = 'quick_cut'
     def disabled(*_args, **_kwargs):
@@ -84,7 +88,14 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
                      'choices': [{'index': 0, 'delta': delta, 'finish_reason': 'tool_calls' if call else 'stop'}]}
             return httpx.Response(200, headers={'content-type': 'text/event-stream'},
                                   text='data: ' + json.dumps(chunk) + '\n\ndata: [DONE]\n\n')
-        if 'organization_inputs' in inputs:
+        if 'boundary_feedback' in inputs:
+            result = deepcopy(inputs['boundary_feedback']['proposal'])
+            segments = result['shots'][0]['segments']
+            assert [segment['seconds'] for segment in segments] == [5, 5, 5]
+            segments[1]['start_state'] = segments[0]['end_state']
+            if changes_boundary_mode:
+                segments[1]['mode'] = 'first_frame'
+        elif 'organization_inputs' in inputs:
             if scenario == 'retained_retry' and sum('organization_inputs' in row for row in calls) == 1:
                 return httpx.Response(400, json={'error': {'message': '生产规划暂不可用'}})
             result = {'shots': [{'id': 'conversation', 'segments': [
@@ -109,6 +120,8 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
                     segment.update(id=label, seconds=5, mode='text_to_video')
                 for segment, reason in zip(segments[1:], ['手搭上门把后响起敲击', '停住后收回手']):
                     segment['cut_reason'] = reason
+                if repair_boundary:
+                    segments[1]['start_state'] = {**state, 'sound': '门外响起第一声敲击'}
         elif 'approved_change' in inputs:
             assert inputs['approved_change']['excerpts'] == [first, second]
             result = {'designs': inputs['prior_draft']['designs'], 'shots': [
@@ -324,11 +337,19 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
             worker.text_pool.shutdown(wait=False)
         task = data(await client.get(tasks + '/' + accepted['task_id']))
         canvas = data(await client.get(canvas_path))
+        if changes_boundary_mode:
+            assert canvas['revision'] == 0
+            assert sum('boundary_feedback' in call for call in calls) == 1
+            assert '自然接点缺少一致' in task['production_conflicts'][0]['requirements']
+            return
         if scenario in timing_cases:
             assert task['status'] == 'succeeded', task
             document = canvas['document']
             shots = document['storyboard']['shots']
             assert len(shots) == (3 if scenario == 'quick_cut' else 1)
+            if repair_boundary:
+                assert canvas['revision'] == 1
+                assert sum('boundary_feedback' in call for call in calls) == 1
             cards = {card['id']: card for card in document['cards']}
             videos = [cards[key] for shot in shots for key in shot['model_card_ids']]
             assert [video['config']['seconds'] for video in videos] == timing_cases[scenario]
