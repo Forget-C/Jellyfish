@@ -1,17 +1,20 @@
 """Expose the scoped canvas catalog and generation inputs over MCP."""
 
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import HTTPException
 from mcp.server.fastmcp import FastMCP
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.canvas_mcp.tools import CanvasRef, Identity, canvas_session
 from app.core.contracts.canvas_catalog import CanvasCatalog
+from app.models.llm import ModelCategoryKey
 from app.schemas.generation_canvas import (
     CanvasCompiledInput,
     CanvasDocument,
     CanvasModelCapability,
+    CanvasModelOptionPage,
+    CanvasModelPurpose,
     CanvasPrecheck,
     CanvasPrecheckRequest,
     CanvasResolvedOutput,
@@ -20,6 +23,7 @@ from app.schemas.generation_canvas import (
 )
 from app.services.generation_canvas.generation_inputs import canvas_generation_inputs
 from app.services.generation_canvas.lifecycle import canvas_lifecycle
+from app.services.generation_canvas.model_options import list_canvas_model_options
 
 
 class CompiledInputWithBasis(CanvasCompiledInput):
@@ -42,6 +46,19 @@ def _check_document_reference(document: CanvasDocument, canvas_ref: CanvasRef) -
 
 def register(server: FastMCP) -> None:
     """Register tools for catalog, model capabilities and generation inputs."""
+
+    @server.tool()
+    async def canvas_list_models(
+        category: ModelCategoryKey,
+        purpose: CanvasModelPurpose | None = None,
+        q: Annotated[str, Field(max_length=255)] = '',
+        cursor: Annotated[str, Field(max_length=2048)] | None = None,
+        page_size: Annotated[int, Field(ge=1, le=100)] = 24,
+    ) -> CanvasModelOptionPage:
+        """List selectable models before creating a canvas. Use a returned ID with canvas_model_capability."""
+        async with canvas_session() as db:
+            return await list_canvas_model_options(db, category=category, purpose=purpose, q=q, cursor=cursor,
+                                                   page_size=page_size)
 
     @server.tool()
     async def canvas_catalog(canvas_ref: CanvasRef) -> CanvasCatalog:
