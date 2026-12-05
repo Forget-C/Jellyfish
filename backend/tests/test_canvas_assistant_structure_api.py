@@ -1172,15 +1172,15 @@ async def test_approved_video_inputs_compile_once(canvas_client, monkeypatch, su
 @pytest.mark.asyncio
 @pytest.mark.usefixtures('assistant_edit_model')
 @pytest.mark.parametrize(('answer', 'change_target'), [
-    ('改为 3 秒', False), ('暂缓这一项', False), ('改为 3 秒', True), ('暂缓这一项', 'capability'),
+    ('改为 3 秒', False), ('暂缓这一项', False), ('改为 3 秒', True), ('暂缓这一项', 'capability'), ('暂缓这一项', 'deleted'),
 ])
 async def test_parameter_question_preserves_design_and_independent_preview(canvas_client, monkeypatch, answer, change_target):
     from app.models.llm import Provider
     from tests.chat_events import canvas_chat_url, wait_for_chat_event
 
-    if change_target == 'capability':
+    if change_target in ('capability', 'deleted'):
         async with canvas_client.canvas_sessions.begin() as db:
-            db.add(Provider(id='choice-provider', provider_key='vidu', name='vidu', base_url='https://video.test'))
+            db.add(Provider(id='choice-provider', provider_key='vidu', name='vidu', api_key='test', base_url='https://video.test'))
             await db.flush()
             db.add(Model(id='choice-video', name='viduq2', category='video', provider_id='choice-provider'))
     created = (await canvas_client.post('/canvases', json={'name': '时长取舍'})).json()['data']
@@ -1189,7 +1189,7 @@ async def test_parameter_question_preserves_design_and_independent_preview(canva
         {'id': 'shot', 'type': 'model.video', 'config': {'seconds': 8}},
         {'id': 'notes', 'type': 'content.text', 'text': '初稿'},
     ]}
-    if change_target == 'capability':
+    if change_target in ('capability', 'deleted'):
         document['cards'].append(
             {'id': 'other', 'type': 'model.video', 'model_id': 'choice-video', 'config': {'ratio': '16:9', 'seconds': 5}})
     saved = await canvas_client.put(path, json={
@@ -1219,7 +1219,7 @@ async def test_parameter_question_preserves_design_and_independent_preview(canva
             call = ('original-preview', 'preview_canvas_changes', {'groups': [
                 edit_group('镜头时长', 'shot', 'video_duration', '2.5'),
                 edit_group('说明', 'notes', 'card_text', '确认构图'),
-                *([edit_group('另一镜', 'other', 'video_duration', '6')] if change_target == 'capability' else []),
+                *([edit_group('另一镜', 'other', 'video_duration', '6')] if change_target in ('capability', 'deleted') else []),
             ]})
             content = design
         elif 'parameter' not in received:
@@ -1251,12 +1251,16 @@ async def test_parameter_question_preserves_design_and_independent_preview(canva
     assert design in history['pending_progress']['reply']
     question = history['pending_question']
     assert question['options'] == options
-    expected_groups = ['说明', '另一镜'] if change_target == 'capability' else ['说明']
+    expected_groups = ['说明', '另一镜'] if change_target in ('capability', 'deleted') else ['说明']
     assert [group['title'] for group in question['preview']['proposal']['groups']] == expected_groups
     current_document = canvas['document']
-    if change_target == 'capability':
+    if change_target in ('capability', 'deleted'):
         async with canvas_client.canvas_sessions.begin() as db:
-            (await db.get(Model, 'choice-video')).name = 'vidu2.0'
+            model = await db.get(Model, 'choice-video')
+            if change_target == 'deleted':
+                await db.delete(model)
+            else:
+                model.name = 'vidu2.0'
     elif change_target:
         current_document = {**current_document, 'cards': [
             {**card, 'config': {**card['config'], 'seconds': 7}} if card['id'] == 'shot' else card
@@ -1459,7 +1463,7 @@ async def test_secondary_preview_reports_exhausted_attempts(canvas_client, monke
 @pytest.mark.asyncio
 @pytest.mark.usefixtures('assistant_edit_model')
 @pytest.mark.parametrize(('options', 'cuts', 'expected'), [
-    ([5, 10, 15], False, [15]), ([5], False, [5, 5, 5]), (list(range(1, 16)), True, [6, 2, 7]),
+    ([], False, []), ([5, 10, 15], False, [15]), ([5], False, [5, 5, 5]), (list(range(1, 16)), True, [6, 2, 7]),
 ])
 async def test_saved_video_cards_follow_timing_plan(canvas_client, monkeypatch, options, cuts, expected):
     from app.models.llm import ModelSettings, Provider
@@ -1471,7 +1475,7 @@ async def test_saved_video_cards_follow_timing_plan(canvas_client, monkeypatch, 
         db.add(Model(id='timing-model', name='viduq3-pro', provider_id='timing-provider', category='video',
                      capability_profile={'video_modes': {'text_to_video': {'duration_by_resolution': {'720p': options}}}}))
         await db.flush()
-        (await db.get(ModelSettings, 1)).default_video_model_id = 'timing-model'
+        (await db.get(ModelSettings, 1)).default_video_model_id = 'timing-model' if options else None
     canvas = (await canvas_client.post('/canvases', json={'name': '连续表演'})).json()['data']
     url = f"/canvases/{canvas['id']}"
     original = httpx.AsyncClient.send
@@ -1485,11 +1489,14 @@ async def test_saved_video_cards_follow_timing_plan(canvas_client, monkeypatch, 
         users = [message['content'] for message in body['messages'] if message['role'] == 'user']
         updating = '主动更新' in str(users[-1])
         model = next(iter(timing['existing_cards'].values())) if updating else timing['new_card_model']
-        allowed = timing['models'][model]['video_modes']['text_to_video']['duration_by_resolution']['720p']
+        allowed = timing['models'][model]['video_modes']['text_to_video']['duration_by_resolution']['720p'] if model else []
+        # Simulate a supplier proposing concrete timing even without an available model.
         cut_requested = any(CUTS in str(item['content']) for item in body['messages'])
         seconds = [6, 2, 7] if cut_requested else [15] if 15 in allowed else [5, 5, 5]
         groups = [{'title': '门边表演', 'changes': [
-            {'kind': 'add_card', 'reference': f'part-{i}', 'card': {'kind': 'add_model_card', 'modality': 'video',
+            {'kind': 'add_card', 'reference': f'part-{i}',
+             'display_title': f'S{i + 1 if cut_requested else 1:02d} · 第 {1 if cut_requested else i + 1} 段',
+             'card': {'kind': 'add_model_card', 'modality': 'video',
              'seconds': value, 'prompt': SCRIPT if len(seconds) == 1 else ACTIONS[i]}}
             for i, value in enumerate(seconds)]}]
         receipts = {item.get('tool_call_id') for item in body['messages']}
@@ -1514,9 +1521,18 @@ async def test_saved_video_cards_follow_timing_plan(canvas_client, monkeypatch, 
     plan = await send_structure(canvas_client, url, canvas, SCRIPT + (CUTS if cuts else CONTINUOUS) + '先给出分镜方案', request_id='plan')
     assert plan['proposal'] is None and all(f'{sec} 秒' in plan['reply'] for sec in expected)
     exchange = await send_structure(canvas_client, url, canvas, '按此方案继续')
+    if not options:
+        assert not exchange['proposal']
+        assert '视频模型不可用' in str(exchange['proposal_issues'])
+        assert not (await canvas_client.get(url)).json()['data']['document']['cards']
+        return
     response = await approve_structure(canvas_client, url, canvas, exchange['proposal'])
     assert response.is_success, response.text
-    cards = (await canvas_client.get(url)).json()['data']['document']['cards']
+    document = (await canvas_client.get(url)).json()['data']['document']
+    cards = document['cards']
+    assert [document['display_titles']['card:' + card['id']] for card in cards] == [
+        f'S{i + 1 if cuts else 1:02d} · 第 {1 if cuts else i + 1} 段' for i in range(len(expected))]
+    assert ''.join(card['prompt']['segments'][0]['text'] for card in cards) == SCRIPT
     assert [card['config']['seconds'] for card in cards] == expected
     assert all(card['model_id'] == 'timing-model' for card in cards)
 

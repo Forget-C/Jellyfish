@@ -50,13 +50,16 @@ def storyboard_design_fields() -> dict[str, list[str]]:
 
 def storyboard_design_inputs(args: dict) -> dict:
     """Expose only frozen evidence and the shared design vocabulary to the model."""
-    capability = args.get('production_capability') or {}
-    timing = video_timing(CanvasModelCapability.model_validate(capability)) if capability.get('modality') == 'video' else None
-    return {**({'video_timing': timing} if timing else {}), 'mode': args['mode'], 'script_text': args['script_text'],
+    inputs = {'mode': args['mode'], 'script_text': args['script_text'],
             'objects': [{key: item[key] for key in ('id', 'kind', 'name', 'excerpt')} for item in args['objects']],
             'source_explanations': args.get('source_explanations', []), 'source_start': args.get('source_start'),
             'shooting_notes': args.get('shooting_notes', []), 'supported_design_fields': storyboard_design_fields(),
             'subject_card_types': sorted(SUBJECT_PORTS), 'required_subject_card_types': sorted(REQUIRED_SUBJECTS)}
+    capability = args.get('production_capability') or {}
+    if capability.get('modality') == 'video':
+        inputs['video_timing'] = video_timing(CanvasModelCapability.model_validate(capability))
+        inputs['prepared_reference_ids'] = [item['id'] for item in args['objects'] if item.get('image_file_id')]
+    return inputs
 
 
 def validate_storyboard(result: SceneStoryboard, args: dict) -> None:

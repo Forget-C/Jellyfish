@@ -89,6 +89,9 @@ def draft_storyboard(harness: StoryboardHarness, args: dict) -> SceneStoryboard:
                    '如设计明确要求首帧或首尾帧参考，填写 planned_frame_mode，保留已采用的对象参考需求。'
                    '只返回符合以下结构的 JSON 对象。')
     inputs = storyboard_design_inputs(args)
+    if inputs.get('video_timing'):
+        instruction += ('首轮拆镜参考 video_timing。实际出镜对象可用的图片参考列在 prepared_reference_ids，'
+                        '按计划参考模式与分辨率匹配时长。一个连续故事镜头可由多个制作片段完成。')
     if structure := args.get('structure_resume'):
         inputs['structure_resume'] = {key: value for key, value in structure.items() if key in (
             'draft', 'issues', 'selected_option', 'correction_notes', 'rejected_approaches')}

@@ -1461,6 +1461,7 @@ class CanvasAssistant:
         _, tool_results, subtasks, _ = read_history.setdefault(turn_id, (context, {}, {}, None))
         historical_reads = any(results for _, results, _, _ in read_history.values())
         read_lock = asyncio.Lock()
+        timing_models = {}
 
         @tool(args_schema=_NativeCanvasReadOptions, description=(
             CANVAS_READ_DESCRIPTION + '可按 read_reference 回读历史依据原文，此时 offset 为字符偏移量。'
@@ -1484,6 +1485,18 @@ class CanvasAssistant:
                     page = _NO_CANVAS_READ_SCOPE
                 else:
                     candidates = filter_context_cards(cards, context.display_titles, **options.filters())
+                    if timing_request and model_adapter and options.view == 'detail':
+                        start, end = options.offset, options.offset + min(options.limit, page_size)
+                        visible = candidates[start:end]
+                        missing = [card for card in visible if card.get('type') == 'model.video'
+                                   and card.get('model_id') and card['model_id'] not in timing_models]
+                        if missing:
+                            async with model_adapter.planning.sessions() as db:
+                                extra = await video_planning_basis(db, missing)
+                            timing_models.update(extra['models'])
+                        candidates = [*candidates[:start], *[
+                            {**card, 'video_timing': timing_models.get(card.get('model_id'))}
+                            if card.get('type') == 'model.video' else card for card in visible], *candidates[end:]]
                     page = budgeted_tool_page(context, candidates, options=options, limit=min(options.limit, page_size),
                                              runtime=runtime, tools=tools, system=system, budget=max_input_tokens,
                                              messages=batch_messages)
@@ -1521,10 +1534,14 @@ class CanvasAssistant:
                 used_skills[skill.id] = skill.receipt()
                 skill_prompt.append(f'\n[专业技能 {skill.id}]\n{body}\n')
         professional = ''.join(skill_prompt)
-        if model_adapter and context and explanation is None:
+        timing_request = write_plan or continue_plan or any(
+            word in request_text.casefold() for word in ('分镜', '镜头', '剧本', '视频', '时长', '秒', 'storyboard', 'video', 'shot'))
+        if model_adapter and context and explanation is None and timing_request:
             async with model_adapter.planning.sessions() as db:
-                basis = await video_planning_basis(db, cards)
-            professional += ('\n首轮拆镜使用目标模式、分辨率的有效时长，同一视点可连续表演时优先单镜。'
+                basis = await video_planning_basis(db, cards[:page_size])
+                timing_models.update(basis['models'])
+            professional += ('\n制作片段标题保留镜号与段号，同一故事镜头的多张卡共用镜号。'
+                             '首轮拆镜使用目标模式、分辨率的有效时长，同一视点可连续表演时优先单镜。'
                              '保留明确切点和精确时长。无可用模型时只给预计时长。'
                              '\n视频时长规划依据：' + json.dumps(basis, ensure_ascii=False) + '\n')
         if edit_draft and edit_draft.applied_cards:

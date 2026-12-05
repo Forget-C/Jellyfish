@@ -25,7 +25,7 @@ from app.services.generation_canvas.assistant_edits import CanvasAssistantEditDr
 from app.services.generation_canvas.assistant_preview_budget import (
     PREVIEW_ATTEMPT_LIMIT, CanvasPreviewAttempts, auxiliary_preview_scope, preview_fingerprint,
 )
-from app.services.generation_canvas.compiler import compile_card
+from app.services.generation_canvas.model_options import default_video_option, get_canvas_model_option
 from app.services.generation_canvas.catalog import canvas_catalog
 from app.services.generation_canvas.edits import (
     CanvasEditGroupPreview, CanvasEditPreview, canvas_edits, project_canvas_edit_group,
@@ -133,7 +133,10 @@ class CanvasPlanningTools:
                 continue
             try:
                 candidate = project_canvas_edit_group(current.document, checked)
-                await self._validate_durations(db, candidate, summary)
+                try:
+                    await self._validate_durations(db, candidate, summary)
+                except CanvasDomainError as exc:
+                    raise diagnostic('INVALID_EDIT_VALUE', '原预演的模型或有效时长已变化，请重新核对。', {}) from exc
             except HTTPException as exc:
                 if not isinstance(exc, CanvasDomainError) and exc.status_code != 404:
                     raise
@@ -185,6 +188,10 @@ class CanvasPlanningTools:
                 draft.visible_document, draft.readable_card_ids | draft.cards.keys(),
                 expected_revision=None if self.draft else current.revision,
             )
+            default = await default_video_option(db)
+            if default and default.capability:
+                draft.default_video_model_id = default.id
+                draft.video_inputs[1][default.id] = default.capability
             exhausted = attempts.exhausted_issues(blocked)
             proposed = draft.preview_batch(groups, blocked=exhausted) if 0 not in blocked else None
             issues = exhausted if 0 in blocked else draft.proposal_issues
@@ -256,16 +263,19 @@ class CanvasPlanningTools:
     async def _validate_durations(self, db, document, group):
         """Validate the effective reference mode after all edits in the group are projected."""
         ids = {edit.card_id for edit in group.edits if isinstance(edit.target, VideoDurationEdit)}
-        if not ids:
-            return
-        outputs, capabilities = await canvas_generation_inputs(db, self.project_id).video_reference_context(
-            document, ids, expected_revision=None)
         for card in document.cards:
-            if card.id in ids and isinstance(card, VideoModelCard) and card.model_id in capabilities:
-                compiled = compile_card(document, card.id, model_outputs=outputs, capability=capabilities[card.model_id])
-                for issue in compiled.diagnostics:
-                    if issue.target.get('path') == ['config', 'seconds']:
-                        raise diagnostic('INVALID_EDIT_VALUE', issue.message, {'card_id': card.id})
+            if card.id not in ids or not isinstance(card, VideoModelCard):
+                continue
+            if not card.model_id and not self.planner.writing_shot_plan:
+                continue
+            option = await get_canvas_model_option(db, card.model_id) if card.model_id else None
+            if not option or not option.capability:
+                raise diagnostic('INVALID_EDIT_VALUE', '视频模型不可用，先保留分镜预计时长。', {'card_id': card.id})
+            compiled = await canvas_generation_inputs(db, self.project_id).compile_document(
+                document, card.id, draft=self.draft)
+            for issue in compiled.diagnostics:
+                if issue.target.get('path') == ['config', 'seconds']:
+                    raise diagnostic('INVALID_EDIT_VALUE', f'请核对所选模型的有效时长（{issue.message}）。', {'card_id': card.id})
 
     def get_preview(self, preview_id: str) -> CanvasPlanningPreview | None:
         """只能从同一会话工具的可信预演记录取得待送审计划。"""
