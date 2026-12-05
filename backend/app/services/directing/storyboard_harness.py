@@ -100,7 +100,8 @@ def draft_storyboard(harness: StoryboardHarness, args: dict) -> SceneStoryboard:
                    '只返回符合以下结构的 JSON 对象。')
     inputs = storyboard_design_inputs(args)
     if inputs.get('video_timing'):
-        instruction += ('首轮拆镜参考 video_timing。实际出镜对象可用的图片参考列在 prepared_reference_ids，'
+        instruction += ('首轮拆镜参考 video_timing。逐镜在 object_ids 列出该镜可见或直接参与动作的已知、补漏对象，'
+                        '包括跨切点仍在接触的道具；只有实际采用图片参考才受 prepared_reference_ids 限制。'
                         '同一视点连续的动作用一个故事镜头，把整镜时长写入 estimated_seconds；明确切镜则逐镜写指定秒数。'
                         '单次时长不足由下一阶段按模型能力拆制作片段。普通表演节拍写入 beat，无独立制作要求时省略 occurrences。')
     if structure := args.get('structure_resume'):
