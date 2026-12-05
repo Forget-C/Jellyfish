@@ -16,7 +16,7 @@ from tests.directing.test_storyboard_scope import read_data
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('failure', [None, 'prompt', 'review', 'unbound', 'invalid', 'semantic', 'partial', 'mixed'])
+@pytest.mark.parametrize('failure', [None, 'prompt', 'review', 'unbound', 'invalid', 'semantic', 'partial', 'mixed', 'sound_scope', 'missing_placements'])
 async def test_video_candidate_has_generated_prompt_before_review(tmp_path, monkeypatch, failure, mode='complete'):
     from app.services.llm.provider_bootstrap import bootstrap_builtin_providers
     bootstrap_builtin_providers()
@@ -28,7 +28,11 @@ async def test_video_candidate_has_generated_prompt_before_review(tmp_path, monk
 
         def invoke(self, messages):
             inputs = json.loads(messages[1].content)
-            if 'repair_targets' in inputs:
+            if 'missing_designs' in inputs:
+                assert inputs['segments'][0]['text'] == '固定机位捕捉人物停步，保留短暂沉默。'
+                result = {'designs': [{'card_id': row['card']['id'], 'placement': 'before'}
+                                      for row in inputs['missing_designs']]}
+            elif 'repair_targets' in inputs:
                 calls.append('repair')
                 result = {'edits': [{**inputs['repair_targets'][0], 'text': '修正后的冷蓝色画面'}]}
             elif 'prompt_unit' in inputs:
@@ -36,12 +40,20 @@ async def test_video_candidate_has_generated_prompt_before_review(tmp_path, monk
                 if failure == 'prompt' and calls.count('prompt') == 1 or failure == 'partial' and calls.count('prompt') == 2:
                     raise httpx.ReadTimeout('controlled prompt timeout')
                 result = {'segments': [{'kind': 'text', 'text': '固定机位捕捉人物停步，保留短暂沉默。'}], 'designs': [{'card_id': row['card']['id'], 'placement': 'before' if row['card']['type'] == 'direction.style' else 'body'} for row in inputs['designs']]}
+                if failure == 'missing_placements':
+                    result['designs'] = [row for row in result['designs'] if row['placement'] != 'before']
+                if failure == 'semantic' and 'review_findings' in inputs:
+                    assert inputs['current_prompt'] == [{'kind': 'text', 'text': '固定机位捕捉人物停步，保留短暂沉默。'}]
                 if failure == 'unbound' and calls.count('prompt') == 1:
                     result['segments'] = [{'kind': 'text', 'text': '@不存在的人物停步'}]
                 if failure == 'invalid' and calls.count('prompt') == 1:
                     result['segments'] = [{'kind': 'reference', 'binding_id': 'invented'}]
             elif 'storyboard_draft' in inputs:
                 calls.append('review')
+                if failure == 'sound_scope':
+                    keys = inputs['video_prompts'][0]['adopted_design_keys']
+                    assert any(key.startswith('shot:stop:design:knocks') for key in keys)
+                    assert 'shot:stop:design:foley' not in keys
                 if failure == 'review' and calls.count('review') == 1:
                     raise httpx.ReadTimeout('controlled review timeout')
                 assert inputs['video_prompts'][0]['prompt']['segments'][0]['text'].startswith('固定机位')
@@ -55,6 +67,12 @@ async def test_video_candidate_has_generated_prompt_before_review(tmp_path, monk
             else:
                 calls.append('extract')
                 result = {'shots': [{'id': 'stop', 'excerpt': '人物停步。', 'designs': [{'id': 'style', 'card_type': 'direction.style', 'fields': {'colors': {'state': 'proposal', 'text': '冷蓝色画面'}}}]}]}
+                if failure == 'sound_scope':
+                    result['shots'][0]['designs'].extend([
+                        {'id': 'foley', 'card_type': 'direction.sound', 'fields': {
+                            'action_sound': {'state': 'proposal', 'text': '另配门把摩擦声'}}},
+                        {'id': 'knocks', 'card_type': 'direction.sound', 'fields': {
+                            'action_sound': {'state': 'proposal', 'text': '门外两声敲击', 'scope': {'phase': 'video'}}}}])
                 if mode == 'faithful':
                     result['shots'][0].pop('designs', None)
                 if failure in ('partial', 'mixed'):
@@ -81,7 +99,7 @@ async def test_video_candidate_has_generated_prompt_before_review(tmp_path, monk
             await worker.tick()
             await asyncio.gather(*worker.jobs.values())
             done = await read_data(client, 'GET', path + '/' + task['task_id'])
-            if failure and failure not in ('semantic', 'mixed'):
+            if failure and failure not in ('semantic', 'mixed', 'sound_scope', 'missing_placements'):
                 assert done['status'] == 'failed', done
                 retry = await read_data(client, 'POST', path + '/' + task['task_id'] + '/retry', {'request_id': 'retry'})
                 await worker.tick()

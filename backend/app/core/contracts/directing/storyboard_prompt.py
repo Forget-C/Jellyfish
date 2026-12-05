@@ -18,10 +18,13 @@ class StoryboardPromptDesign(BaseModel):
     placement: Literal['body', 'reference', 'before', 'after']
 
 
-class StoryboardPromptOutput(BaseModel):
+class StoryboardPromptPlacements(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    segments: list[StoryboardPromptPart] = Field(min_length=1)
     designs: list[StoryboardPromptDesign]
+
+
+class StoryboardPromptOutput(StoryboardPromptPlacements):
+    segments: list[StoryboardPromptPart] = Field(min_length=1)
 
 
 class GeneratedVideoPrompt(BaseModel):

@@ -22,10 +22,10 @@ def structure_content(value):
     return value
 
 
-def retained_structure(output: str, issues: list[str]) -> dict:
+def retained_structure(output: str, issues: list[str], *, validated_shape: SceneStoryboard | None = None) -> dict:
     """Only a schema-readable draft can be safely resumed with stable identities."""
     try:
-        draft = SceneStoryboard.model_validate_json(output).model_dump(mode='json')
+        draft = (validated_shape or SceneStoryboard.model_validate_json(output)).model_dump(mode='json')
     except ValueError:
         draft = None
     if any(marker in issue for issue in issues for marker in (

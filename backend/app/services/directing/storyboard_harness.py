@@ -21,7 +21,7 @@ from app.core.contracts.directing.storyboard_interaction import StoryboardQuesti
 from app.services.chat.execution_budget import ExecutionBudget
 from app.services.chat.harness import build_chat_agent
 from app.services.directing.errors import DirectingOutputError
-from app.services.directing.storyboard_assembly import storyboard_design_inputs, validate_storyboard
+from app.services.directing.storyboard_assembly import organize_design_fields, storyboard_design_inputs, validate_storyboard
 from app.services.directing.storyboard_replan import StoryboardChangeProposal, approved_draft_revision, storyboard_run_args
 from app.services.directing.storyboard_review import invoke_storyboard_json
 from app.services.directing.storyboard_review_basis import evidence_digest
@@ -88,8 +88,8 @@ def draft_storyboard(harness: StoryboardHarness, args: dict) -> SceneStoryboard:
                    '所有摘录必须能在原文中唯一定位，'
                    '每镜只引用本镜头范围内的摘录。保留标点。fact.text 必须是其 excerpt 的连续原文。'
                    '拍摄要求在 shooting_notes，作为镜头切点、视点和秒数的依据；创作安排在完整模式用 proposal。'
-                   '仅填实际需要的字段：简单场面用逐镜 beat、visible_result 等即可表达的设计直接写在镜头中。'
-                   '需要独立采用的设计才另列 designs；其字段名必须取自 supported_design_fields 对应该卡的列表。'
+                   '镜头已能在 beat 和 visible_result 中写清的动作、拍法与声音只写一次。除非原文、创作者要求或制作依赖需要单独采用，不创建独立设计卡。'
+                   '独立设计卡按 supported_design_fields 选卡型和字段。例如景别与构图属于 direction.composition，机位与支撑属于 direction.camera。'
                    '主体只在 subject_card_types 上填写，required_subject_card_types 需引用实际参与的人物或道具 ID。'
                    '未决、缺失或不适用的字段省略；显式使用 undecided、absent、not_applicable 时 text 必须为空，'
                    'absent 和 not_applicable 另填原文 excerpt 和 reason。不要展开默认值。'
@@ -101,9 +101,13 @@ def draft_storyboard(harness: StoryboardHarness, args: dict) -> SceneStoryboard:
     inputs = storyboard_design_inputs(args)
     if inputs.get('video_timing'):
         instruction += ('首轮拆镜参考 video_timing。逐镜在 object_ids 列出该镜可见或直接参与动作的已知、补漏对象，'
-                        '包括跨切点仍在接触的道具；只有实际采用图片参考才受 prepared_reference_ids 限制。'
+                        '切点前后继承持物、触碰和姿态，直到原文出现改变它的动作。局部特写中出现手或身体一部分，也列入对应人物和仍在接触的道具。'
+                        '用 beat 写清接触何时保持、何时解除，不能在同一结束姿态同时要求二者；只有实际采用图片参考才受 prepared_reference_ids 限制。'
                         '同一视点连续的动作用一个故事镜头，把整镜时长写入 estimated_seconds；明确切镜则逐镜写指定秒数。'
-                        '单次时长不足由下一阶段按模型能力拆制作片段。普通表演节拍写入 beat，无独立制作要求时省略 occurrences。')
+                        '单次时长不足由下一阶段按模型能力拆制作片段。每镜先用 beat 写出可以直接拍摄的动作、视点、声音和衔接。'
+                        '当创作者只指定节奏、切点、拍法时，在 beat 中落实即可，场次和镜头的 designs 默认留空。'
+                        '只有另有独立交付要求、跨镜共用约束或后续卡片确实需要引用时才建对应的设计卡。'
+                        '不要为充实卡片推算焦距、机位距离或步数。普通表演节拍写入 beat，无独立制作要求时省略 occurrences。')
     if structure := args.get('structure_resume'):
         inputs['structure_resume'] = {key: value for key, value in structure.items() if key in (
             'draft', 'issues', 'selected_option', 'correction_notes', 'rejected_approaches')}
@@ -119,18 +123,21 @@ def draft_storyboard(harness: StoryboardHarness, args: dict) -> SceneStoryboard:
             if not error.diagnostics:
                 raise
             error.storyboard_structure = retained_structure(error.diagnostics.output, error.diagnostics.issues)
-            if structure or 'format_feedback' in inputs or not isinstance(error.__cause__, ValidationError):
+            cause = error.__cause__
+            if structure or 'format_feedback' in inputs or not isinstance(cause, ValidationError):
                 raise
-            errors = error.__cause__.errors(include_input=False, include_context=False, include_url=False)
+            errors = ValidationError.errors(cause, include_input=False, include_context=False, include_url=False)
             inputs['format_feedback'] = {'issues': errors[:8], 'response': error.diagnostics.output}
             instruction += '按 format_feedback 修复上一份响应的 JSON 结构，完整返回合法草案，保留拍摄要求和已有设计。'
     try:
+        if not structure:
+            organize_design_fields(result, inputs['supported_design_fields'])
         if structure:
             validate_structure_repair(structure['draft'], result.model_dump(mode='json'), structure['issues'], args['objects'])
         validate_storyboard(result, args)
     except (ValidationError, ValueError) as error:
         failure = DirectingOutputError('分镜草案未通过结构校验，请核对后重试')
-        failure.storyboard_structure = retained_structure(output, [str(error)])
+        failure.storyboard_structure = retained_structure(output, [str(error)], validated_shape=result)
         raise failure from error
     if not args.get('model_aware_production') and (shots := organization_inputs(result, args)):
         organization = {'organization_inputs': shots, 'production_capability': args['production_capability']}

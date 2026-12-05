@@ -933,7 +933,12 @@ class TaskWorker:
                     if not await self._save_storyboard_checkpoint(db, task, checkpoint, 'writing_video_prompts'):
                         raise DirectingOutputError('任务已取消')
                 stopped.clear()
-                result = await self._run_script(task, llm, inputs, stopped, execute=write_prompt)
+                writer_inputs = inputs
+                if findings:
+                    segments = previous.get('prompt', {}).get('segments', [])
+                    if segments:
+                        writer_inputs = {**inputs, 'current_prompt': segments}
+                result = await self._run_script(task, llm, writer_inputs, stopped, execute=write_prompt)
                 apply_video_prompt(card, result)
             checkpoint['prompt_inputs'][card.id] = input_identity(inputs, card.generated_prompt.model_dump(mode='json'))
             checkpoint['document'] = document.model_dump(mode='json')
@@ -1077,7 +1082,10 @@ class TaskWorker:
         origins = storyboard.get('origins', {})
         canvas_shot_ids = {shot['shot_id']: origins[shot['card_id']]['semantic_key'].removeprefix('shot:')
                            for shot in storyboard.get('shots', []) if shot['card_id'] in origins}
-        return {'canvas_shot_ids': canvas_shot_ids, 'script_text': args['script_text'], 'mode': args['mode'],
+        beats = {f"shot:{shot['id']}:beat": shot['id'] for shot in checkpoint['review_draft']['shots'] if shot.get('beat')}
+        canvas_beat_ids = {card['id']: beats[key] for card in checkpoint['document']['cards'] if card['type'] == 'direction.beat'
+                           and (key := origins.get(card['id'], {}).get('semantic_key')) in beats}
+        return {'canvas_shot_ids': canvas_shot_ids, 'canvas_beat_ids': canvas_beat_ids, 'script_text': args['script_text'], 'mode': args['mode'],
                 **({'shooting_notes': args['shooting_notes']} if args.get('shooting_notes') else {}),
                 'objects': [{key: item[key] for key in ('id', 'kind', 'name', 'excerpt')} for item in args['objects']],
                 **({'effective_canvas': checkpoint['effective_canvas']} if 'effective_canvas' in checkpoint else {}),

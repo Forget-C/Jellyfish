@@ -5,7 +5,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 from pydantic import ValidationError
 
-from app.core.contracts.directing.scene_storyboard import SceneStoryboard, StoryboardField
+from app.core.contracts.directing.scene_storyboard import MAX_SCENE_DESIGNS, MAX_SHOT_DESIGNS, SceneStoryboard, StoryboardField
 from app.schemas.generation_canvas import CanvasDocument, CanvasModelCapability
 from app.services.generation_canvas.capabilities import video_timing
 from app.services.directing.storyboard_scope import (
@@ -137,10 +137,58 @@ def _validate_occurrences(shot, conditions, occurrence_ids) -> None:
         raise ValueError('镜头出现项遗漏原镜头范围')
 
 
+def _catalog_field_groups(design, catalog):
+    groups = {}
+    for name, note in design.fields.items():
+        kind = design.card_type
+        if name not in catalog[kind]:
+            owners = [key for key, fields in catalog.items() if name in fields]
+            if len(owners) != 1 or owners[0] in REQUIRED_SUBJECTS:
+                return {}
+            kind = owners[0]
+        groups.setdefault(kind, {})[name] = note
+    return groups
+
+
+def organize_design_fields(draft: SceneStoryboard, catalog: dict[str, list[str]]) -> None:
+    """Split unreferenced draft cards only when the catalog uniquely identifies every misplaced field."""
+    groups = [(draft.designs, MAX_SCENE_DESIGNS), *((shot.designs, MAX_SHOT_DESIGNS) for shot in draft.shots)]
+    designs = [design for group, _ in groups for design in group]
+    references = {dep.design_id for design in designs
+                  for note in [*design.fields.values(), *(phase.frame for phase in design.phases)]
+                  for dep in note.dependencies}
+    references.update(target.design_id for shot in draft.shots for target in shot.frame_targets)
+    references.update(design.frame_target.design_id for design in designs if design.frame_target)
+    reserved = references | {design.id for design in designs}
+    for group, limit in groups:
+        for design in list(group):
+            if design.card_type not in catalog or set(design.fields) <= set(catalog[design.card_type]):
+                continue
+            if design.id in references or design.object_id or design.phases or design.frame_target:
+                continue
+            parts = _catalog_field_groups(design, catalog)
+            if not parts or len(group) + len(parts) - 1 > limit:
+                continue
+            primary = design.card_type if design.card_type in parts else next(iter(parts))
+            ids = {kind: f'{design.id}.{kind.removeprefix("direction.")}' for kind in parts if kind != primary}
+            if any(key in reserved or len(key) > 64 for key in ids.values()):
+                continue
+            reserved.update(ids.values())
+            for kind, key in ids.items():
+                group.append(design.model_copy(update={'id': key, 'card_type': kind, 'fields': parts[kind]}))
+            design.card_type, design.fields = primary, parts[primary]
+
+
 def _validate_design(design, catalog, source, span, *, complete) -> None:
-    if (design.card_type not in catalog or not set(design.fields) <= set(catalog[design.card_type])
-            or not (design.fields or design.phases)):
-        raise ValueError('镜头设计字段不属于实际设计卡')
+    if design.card_type not in catalog:
+        raise ValueError(f'设计 {design.id} 使用了未知卡型 {design.card_type}')
+    misplaced = sorted(set(design.fields) - set(catalog[design.card_type]))
+    if misplaced:
+        owners = [f"{key}（{', '.join(kind for kind, fields in catalog.items() if key in fields) or '目录无此字段'}）"
+                  for key in misplaced]
+        raise ValueError(f"设计 {design.id} 的 {design.card_type} 不能使用以下字段：{'、'.join(owners)}。")
+    if not (design.fields or design.phases):
+        raise ValueError(f'设计 {design.id} 的 {design.card_type} 缺少字段或阶段')
     phase_ids = {item.id for item in design.phases}
     if design.phases and (design.card_type != 'direction.movement' or len(phase_ids) != len(design.phases)):
         raise ValueError('运镜阶段必须具有唯一身份并属于运镜卡')

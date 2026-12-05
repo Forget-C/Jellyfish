@@ -23,9 +23,12 @@ def data(response):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('scenario', ['long_take', 'five_second', 'quick_cut', 'split', 'mode_error', 'retained', 'retained_retry', 'changed_design', 'rejected_change', 'accepted_change', 'protected_facts', 'change_model', 'stale_replan', 'timed_mismatch', 'timed_fake_cut', 'timed_extra_boundary', 'frame_pair'])
+@pytest.mark.parametrize('scenario', ['long_take', 'five_second', 'quick_cut', 'misfiled_cut', 'split', 'mode_error', 'retained', 'retained_retry', 'changed_design', 'rejected_change', 'accepted_change', 'protected_facts', 'change_model', 'stale_replan', 'timed_mismatch', 'timed_fake_cut', 'timed_extra_boundary', 'frame_pair'])
 async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monkeypatch, scenario):
     """A global ten-second allowance cannot stand in for the intended video mode."""
+    misfiled = scenario == 'misfiled_cut'
+    if misfiled:
+        scenario = 'quick_cut'
     def disabled(*_args, **_kwargs):
         pytest.fail('The old storyboard extraction Agent is disabled')
 
@@ -148,7 +151,13 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
                         for identity, action in zip(('arrival', 'dialogue', 'finish'), ACTIONS)])
         content = json.dumps(result, ensure_ascii=False)
         if scenario == 'quick_cut' and 'supported_design_fields' in inputs and 'format_feedback' not in inputs:
-            content = content[:-1]
+            if misfiled:
+                result['shots'][1]['designs'] = [{'id': 'camera2', 'card_type': 'direction.camera',
+                    'fields': {'shot_size': {'state': 'proposal', 'text': '门把特写'},
+                               'support': {'state': 'proposal', 'text': '固定支撑'}}}]
+                content = json.dumps(result, ensure_ascii=False)
+            else:
+                content = content[:-1]
         if payload.get('stream'):
             chunk = {'id': 'fixture', 'object': 'chat.completion.chunk', 'created': 1, 'model': payload['model'],
                      'choices': [{'index': 0, 'delta': {'role': 'assistant', 'content': content}, 'finish_reason': 'stop'}]}
@@ -323,6 +332,12 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
             cards = {card['id']: card for card in document['cards']}
             videos = [cards[key] for shot in shots for key in shot['model_card_ids']]
             assert [video['config']['seconds'] for video in videos] == timing_cases[scenario]
+            if misfiled:
+                assert sum('supported_design_fields' in call for call in calls) == 1
+                assert any(c['type'] == 'direction.composition' and c['fields']['shot_size']['text'] == '门把特写'
+                           for c in cards.values())
+                assert any(c['type'] == 'direction.camera' and c['fields']['support']['text'] == '固定支撑'
+                           for c in cards.values())
             assert all(action in ''.join(v['prompt']['segments'][0]['text'] for v in videos) for action in ACTIONS)
             return
         if scenario == 'split':
@@ -551,3 +566,39 @@ async def test_storyboard_topology_requires_explicit_consent(tmp_path, monkeypat
         assert len(replan_inputs) == 1
         if restart:
             assert recovered_budgets and all('已用 20 秒' in budget for budget in recovered_budgets)
+
+
+@pytest.mark.parametrize('scope,limit', [('shot', 30), ('scene', 160)])
+def test_misfiled_fields_cannot_expand_full_design_scope(scope, limit):
+    from app.core.contracts.directing.scene_storyboard import SceneStoryboard
+    from app.services.directing.storyboard_assembly import organize_design_fields, storyboard_design_fields
+    note = {'state': 'proposal', 'text': '固定机位'}
+    designs = [{'id': f'camera-{i}', 'card_type': 'direction.camera', 'fields': {'support': note}} for i in range(limit)]
+    designs[0]['fields']['shot_size'] = {'state': 'proposal', 'text': '特写'}
+    shot = {'id': 'door', 'excerpt': '她握住门把。'}
+    source = {'shots': [shot]}
+    (shot if scope == 'shot' else source)['designs'] = designs
+    draft = SceneStoryboard.model_validate(source)
+    original = draft.model_dump()
+    organize_design_fields(draft, storyboard_design_fields())
+    assert draft.model_dump() == original
+
+
+def test_association_repair_resumes_from_reclassified_designs():
+    from unittest.mock import Mock
+    from app.services.directing.errors import DirectingOutputError
+    from app.services.directing.storyboard_harness import draft_storyboard
+    note = {'state': 'proposal', 'text': '固定机位'}
+    excerpt = '她握住门把。'
+    camera = {'id': 'camera', 'card_type': 'direction.camera', 'fields': {'support': note, 'shot_size': note}}
+    subject = {'id': 'performance', 'card_type': 'direction.performance', 'fields': {'hands': note}}
+    raw = json.dumps({'shots': [{'id': 's', 'excerpt': excerpt, 'designs': [camera, subject]}]})
+    harness = Mock(design_instructions='')
+    harness.invoke.return_value.content = raw
+    with pytest.raises(DirectingOutputError) as error:
+        draft_storyboard(harness, {'mode': 'complete', 'objects': [], 'script_text': excerpt})
+    saved = error.value.storyboard_structure
+    assert saved['output'] == raw
+    assert 'object_id' in saved['issues'][0]
+    assert [(item['card_type'], list(item['fields'])) for item in saved['draft']['shots'][0]['designs']] == [
+        ('direction.camera', ['support']), ('direction.performance', ['hands']), ('direction.composition', ['shot_size'])]

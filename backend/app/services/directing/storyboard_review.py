@@ -53,6 +53,9 @@ def review_storyboard(llm, inputs: dict) -> StoryboardReviewReport:
         instruction += '复查重新设计是否实现已同意的 reviewed_creative_decision；改动范围越界或执行方式不符标为 conflict。'
     if inputs.get('video_prompts'):
         instruction += ('同时核对 video_prompts 的实际正文、真实引用与前后附加设计，正文遗漏、对象越界或与设计冲突须报告；'
+                        '按每个单元的 adopted_design_keys 确定实际采用的设计。direction.sound 未指定范围时属于声音制作阶段。'
+                        '仅供后期另配的拟音可以与视频阶段的收音描述并存，不要求视频正文复述它。'
+                        '原文或拍摄说明指定的声音、静默、成片禁声以及已采用的声音设计，仍须逐项核对。'
                         '提示词自身有误而设计正确时，使用 prompt_unit_ids 列出 video_prompts 的 card_id，不得伪造设计字段 repair_target。')
     if inputs.get('saved_canvas_check'):
         instruction += ('本次检查已保存画布，repair_targets.design_id 必须是 cards 中的实际卡片 ID，'
@@ -76,6 +79,9 @@ def review_storyboard(llm, inputs: dict) -> StoryboardReviewReport:
         for target in issue.repair_targets:
             if target.shot_id in aliases:
                 target.shot_id = aliases[target.shot_id]
+            if (target.shot_id and target.field_id == 'audience_must_see'
+                    and inputs.get('canvas_beat_ids', {}).get(target.design_id) == target.shot_id):
+                target.design_id, target.field_id = None, 'beat'
         if len(set(issue.prompt_unit_ids)) != len(issue.prompt_unit_ids) or not set(issue.prompt_unit_ids) <= prompt_ids:
             errors.append(f'issues.{index}.prompt_unit_ids 包含无效或重复的视频单元')
         unknown = sorted(set(issue.shot_ids) - known)

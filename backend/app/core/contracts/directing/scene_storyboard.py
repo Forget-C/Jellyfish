@@ -11,6 +11,10 @@ from app.core.contracts.model_capabilities import VideoOperationMode
 from app.schemas.generation_canvas import CanvasDocument, CanvasModelCapability
 
 
+MAX_SHOT_DESIGNS = 30
+MAX_SCENE_DESIGNS = 160
+
+
 class StoryboardRequest(Contract):
     """显式创建目标画布并提交一次文本分镜。"""
 
@@ -197,7 +201,7 @@ class StoryboardShot(Contract):
     occurrences: list[StoryboardOccurrence] = Field(default_factory=list, max_length=16)
     frame_targets: list[StoryboardFrameTarget] = Field(default_factory=list, max_length=20)
     planned_frame_mode: Literal['first_frame', 'first_last_frames'] | None = Field(default=None, exclude_if=lambda value: value is None)
-    designs: list[StoryboardDesign] = Field(default_factory=list, max_length=30)
+    designs: list[StoryboardDesign] = Field(default_factory=list, max_length=MAX_SHOT_DESIGNS)
 
 
 class SceneStoryboard(Contract):
@@ -205,7 +209,7 @@ class SceneStoryboard(Contract):
 
     missed_objects: list[StoryboardObject] = Field(default_factory=list, max_length=100)
     shots: list[StoryboardShot] = Field(min_length=1, max_length=30)
-    designs: list[StoryboardDesign] = Field(default_factory=list, max_length=160)
+    designs: list[StoryboardDesign] = Field(default_factory=list, max_length=MAX_SCENE_DESIGNS)
     conditions: dict[Identity, Text] = Field(default_factory=dict, max_length=40)
     _production: dict[str, list[StoryboardProductionSegment]] = PrivateAttr(default_factory=dict)
     _production_conflicts: list[StoryboardProductionConflict] = PrivateAttr(default_factory=list)

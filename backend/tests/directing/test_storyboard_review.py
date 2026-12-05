@@ -35,16 +35,37 @@ def test_invalid_model_output_identifies_its_stage(operation, label):
     }
 
 
+def test_draft_review_maps_only_the_owning_shots_beat(monkeypatch):
+    monkeypatch.setattr('app.task_worker.prompt_units', lambda _checkpoint: [])
+    task = SimpleNamespace(input_snapshot={'run_args': {'script_text': '她停住。', 'mode': 'complete', 'objects': []}},
+                           storyboard_interaction={})
+    inputs = TaskWorker._storyboard_review_inputs(task, {'document': {'cards': [{'id': 'beat-card', 'type': 'direction.beat'}], 'storyboard': {
+        'origins': {'beat-card': {'semantic_key': 'shot:s2:beat'}}}},
+        'review_draft': {'shots': [{'id': 's1'}, {'id': 's2', 'beat': {'state': 'proposal', 'text': '停住'}}]}})
+    targets = [{'shot_id': shot, 'design_id': 'beat-card', 'field_id': 'audience_must_see'} for shot in ('s2', 's1')]
+    reply = {'issues': [{'kind': 'conflict', 'shot_ids': ['s1', 's2'], 'requirements': '手部接触不连续',
+                         'suggestion': '继承手的状态', 'repair_targets': targets}]}
+    model = SimpleNamespace(invoke=lambda _: SimpleNamespace(content=json.dumps(reply)))
+    fixed, unrelated = review_storyboard(model, inputs).issues[0].repair_targets
+    assert fixed.key == ('s2', None, 'beat')
+    assert unrelated.key == ('s1', 'beat-card', 'audience_must_see')
+
+
 def test_prompt_writer_resolves_short_identifiers_only_within_this_unit():
     row = {'binding_id': 'original-binding', 'card': {'id': 'original-design', 'type': 'direction.style'}}
     inputs = {'designs': [row], 'references': [], 'script_text': '她停住。',
               'prompt_unit': {'shot': {'reference_uses': [{'binding_id': 'unavailable-image', 'active': False}]}}}
 
+    inputs['current_prompt'] = [{'kind': 'text', 'text': '先走向'}, {'kind': 'reference', 'binding_id': 'original-binding'},
+                                {'kind': 'text', 'text': '再停步'}]
     assert input_identity(inputs) == input_identity({**inputs, 'prompt_unit': {'shot': {}}})
 
     def write(messages):
         assert 'unavailable-image' not in messages[1].content
         [design] = json.loads(messages[1].content)['designs']
+        assert json.loads(messages[1].content)['current_prompt'] == [
+            {'kind': 'text', 'text': '先走向'}, {'kind': 'reference', 'binding_id': design['binding_id']},
+            {'kind': 'text', 'text': '再停步'}]
         assert design['binding_id'] != row['binding_id'] and design['card']['id'] != row['card']['id']
         return SimpleNamespace(content=json.dumps({'segments': [
             {'kind': 'text', 'text': '固定机位。'}, {'kind': 'reference', 'binding_id': design['binding_id']}],
