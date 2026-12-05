@@ -1452,7 +1452,9 @@ class CanvasAssistant:
         write_plan = explanation is None and opening_request == '写入画布'
         continue_plan = explanation is None and opening_request == '按此方案继续'
         if edit_draft:
-            edit_draft.writing_shot_plan = write_plan or continue_plan
+            edit_draft.writing_shot_plan = write_plan or continue_plan or (
+                not planning and any(word in request_text.casefold() for word in ('剧本', '分镜', '拆镜', 'storyboard', 'shot plan'))
+            )
         read_order = edit_draft.user_request if edit_draft is not None else request_text
         cards = prioritize_context_cards(context, read_order) if context else []
         page_size = CANVAS_PAGE_SIZE if max_input_tokens is None else max(1, min(CANVAS_PAGE_SIZE, max_input_tokens // 512))

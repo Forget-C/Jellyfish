@@ -1463,7 +1463,7 @@ async def test_secondary_preview_reports_exhausted_attempts(canvas_client, monke
 @pytest.mark.asyncio
 @pytest.mark.usefixtures('assistant_edit_model')
 @pytest.mark.parametrize(('options', 'cuts', 'expected'), [
-    ([], False, []), ([5, 10, 15], False, [15]), ([5], False, [5, 5, 5]), (list(range(1, 16)), True, [6, 2, 7]),
+    ([], False, []), ([], True, []), ([5, 10, 15], False, [15]), ([5], False, [5, 5, 5]), (list(range(1, 16)), True, [6, 2, 7]),
 ])
 async def test_saved_video_cards_follow_timing_plan(canvas_client, monkeypatch, options, cuts, expected):
     from app.models.llm import ModelSettings, Provider
@@ -1520,7 +1520,8 @@ async def test_saved_video_cards_follow_timing_plan(canvas_client, monkeypatch, 
     monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
     plan = await send_structure(canvas_client, url, canvas, SCRIPT + (CUTS if cuts else CONTINUOUS) + '先给出分镜方案', request_id='plan')
     assert plan['proposal'] is None and all(f'{sec} 秒' in plan['reply'] for sec in expected)
-    exchange = await send_structure(canvas_client, url, canvas, '按此方案继续')
+    command = SCRIPT + CUTS + '请直接拆分镜并创建视频卡' if cuts and not options else '按此方案继续'
+    exchange = await send_structure(canvas_client, url, canvas, command)
     if not options:
         assert not exchange['proposal']
         assert '视频模型不可用' in str(exchange['proposal_issues'])
