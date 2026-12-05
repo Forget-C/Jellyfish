@@ -183,8 +183,9 @@ async def prepare_document(db, project_id: str | None, canvas, raw_document: dic
     from app.services.generation_canvas.reference_adoptions import validate_image_adoptions, validate_video_adoptions
     await validate_image_adoptions(db, canvas, previous_document, context, moved_sources, restored_slots, capabilities)
     await validate_video_adoptions(db, canvas, previous_document, context, moved_sources, restored_slots, capabilities)
-    from app.services.generation_canvas.saved_media import collect_media_references, validate_media_file
+    from app.services.generation_canvas.saved_media import collect_media_references, require_external_canvas_media, validate_media_file
     media_references = collect_media_references(document)
+    await require_external_canvas_media(db, media_references)
     from app.services.generation_canvas.references import validate_references
     await validate_references(db, document, previous_document.model_dump(), project_id, media_references, context=context)
     if any(isinstance(card, (PerformanceDirectionCard, SoundDirectionCard)) for card in document.cards):

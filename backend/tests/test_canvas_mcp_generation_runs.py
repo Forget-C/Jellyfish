@@ -58,8 +58,8 @@ class DropAdmissionResponse(httpx.ASGITransport):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('runtime', ['independent', 'app-handler'], indirect=True)
-async def test_mcp_reads_empty_run_snapshot_for_both_canvas_kinds(runtime, monkeypatch):
+@pytest.mark.parametrize('runtime', ['independent'], indirect=True)
+async def test_mcp_reads_empty_run_snapshot_for_free_canvas(runtime, monkeypatch):
     monkeypatch.setattr(dependencies, 'async_session_maker', runtime.sessions)
     app = create_mcp_app()
     async with app.router.lifespan_context(app), mcp_connection(app) as client:
@@ -100,7 +100,7 @@ async def test_mcp_replays_run_after_admission_response_is_lost(runtime, monkeyp
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('runtime', ['app-handler'], indirect=True)
+@pytest.mark.parametrize('runtime', ['independent'], indirect=True)
 async def test_mcp_reconnect_reads_output_completed_while_connection_closed(runtime, monkeypatch):
     monkeypatch.setattr(dependencies, 'async_session_maker', runtime.sessions)
     ref = reference(runtime)
@@ -146,6 +146,7 @@ async def test_mcp_reconnect_reads_output_completed_while_connection_closed(runt
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('runtime', ['independent'], indirect=True)
 @pytest.mark.parametrize('cancel_node', [False, True], ids=['run', 'node'])
 async def test_mcp_explicitly_cancels_queued_run_or_node(runtime, monkeypatch, cancel_node):
     monkeypatch.setattr(dependencies, 'async_session_maker', runtime.sessions)
@@ -176,3 +177,30 @@ async def test_mcp_explicitly_cancels_queued_run_or_node(runtime, monkeypatch, c
         assert cancelled['nodes'][0]['status'] == 'cancelled'
         reread = (await invoke(client, 'canvas_read_task_run', canvas_ref=ref, task_id=task_id))['result']
         assert reread['nodes'][0]['status'] == 'cancelled'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('runtime', ['app-handler'], indirect=True)
+async def test_mcp_cannot_operate_existing_project_task(runtime, monkeypatch):
+    monkeypatch.setattr(dependencies, 'async_session_maker', runtime.sessions)
+    command = await run_command(runtime, 'project-run')
+    allowed = await runtime.client.post(runtime.url + '/runs', json=command)
+    assert allowed.is_success, allowed.text
+    receipt = allowed.json()['data']
+    app = create_mcp_app()
+    async with app.router.lifespan_context(app), mcp_connection(app) as client:
+        for ref in (reference(runtime), {'canvas_id': runtime.canvas_id}):
+            for name, args in (
+                ('canvas_read_run_receipt', {'request_id': command['request_id']}),
+                ('canvas_read_task_run', {'task_id': receipt['task_ids'][0]}),
+                ('canvas_runtime_snapshot', {}),
+                ('canvas_read_run_events', {}),
+                ('canvas_card_outputs', {'card_id': 'm'}),
+                ('canvas_submit_run', {'command': command}),
+                ('canvas_cancel_run', {'run_id': receipt['run_id']}),
+            ):
+                result = await client.call_tool(name, {'canvas_ref': ref, **args})
+                assert result.isError, name
+    runtime_state = (await runtime.client.get(runtime.url + '/runtime')).json()['data']
+    run, = runtime_state['runs']
+    assert run['id'] == receipt['run_id'] and run['nodes'][0]['status'] == 'queued'

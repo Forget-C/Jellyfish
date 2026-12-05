@@ -42,9 +42,11 @@ async def test_canvas_mcp_configured_key_survives_restart_and_supports_rotation(
             ) as (reader, writer, _), ClientSession(reader, writer) as client:
                 await client.initialize()
                 tools = await client.list_tools()
-                assert {'canvas_list_free', 'canvas_list_scene', 'canvas_read'} <= {
-                    tool.name for tool in tools.tools
-                }
+                names = {tool.name for tool in tools.tools}
+                assert {'canvas_list_free', 'canvas_read', 'canvas_submit_run'} <= names
+                assert not any(name.startswith(('scene_', 'canvas_check_', 'canvas_post_check_'))
+                               or 'assistant' in name for name in names)
+                assert {'canvas_list_scene', 'canvas_create_scene'}.isdisjoint(names)
 
 
 @pytest.mark.asyncio
@@ -59,7 +61,7 @@ async def test_canvas_mcp_is_unavailable_when_disabled_or_unconfigured(enabled, 
 
 
 @pytest.mark.asyncio
-async def test_canvas_mcp_lists_both_scopes_and_reads_references(monkeypatch):
+async def test_canvas_mcp_lists_free_canvases_and_rejects_project_documents(monkeypatch):
     from hashlib import sha256
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -101,7 +103,6 @@ async def test_canvas_mcp_lists_both_scopes_and_reads_references(monkeypatch):
                 return chapter_id, scene, storyboard
 
             chapter_id, scene, storyboard = await create_storyboard('p')
-            other_chapter_id, other_scene, other_storyboard = await create_storyboard('other')
             http.headers.update(AUTHORIZATION)
             async with streamable_http_client(
                 'http://test/mcp', http_client=http,
@@ -120,25 +121,15 @@ async def test_canvas_mcp_lists_both_scopes_and_reads_references(monkeypatch):
                     assert len(listing['items']) == 1
                     rows.extend(listing['items'])
                 assert {item['id'] for item in rows} == {first['id'], second['id']}
-                listing = await call('canvas_list_scene', {
-                    'project_id': 'p', 'chapter_id': chapter_id, 'sequence_id': scene['id'],
-                })
-                assert [item['id'] for item in listing['canvases']] == [storyboard['id']]
-                other_listing = await call('canvas_list_scene', {
-                    'project_id': 'other', 'chapter_id': other_chapter_id, 'sequence_id': other_scene['id'],
-                })
-                assert [item['id'] for item in other_listing['canvases']] == [other_storyboard['id']]
-                for item in [*rows, *listing['canvases'], *other_listing['canvases']]:
+                scope = {'project_id': 'p', 'chapter_id': chapter_id, 'sequence_id': scene['id']}
+                for name, args in [('canvas_list_scene', scope), ('canvas_create_scene', {**scope, 'command': {}}),
+                                   ('scene_storyboard_basis', scope)]:
+                    assert (await client.call_tool(name, args)).isError
+                for item in rows:
                     canvas = await call('canvas_read', {'canvas_ref': item['canvas_ref']})
                     assert canvas['document']['name'] == item['name']
                     assert canvas['revision'] == 0
-                for ref in (
-                    {'canvas_id': storyboard['id']},
-                    {'canvas_id': storyboard['id'], 'project_id': 'other'},
-                    {'canvas_id': first['id'], 'project_id': 'p'},
-                ):
-                    result = await client.call_tool('canvas_read', {'canvas_ref': ref})
-                    assert result.isError
-                    assert '"status": 404' in result.content[0].text
+                for ref in ({'canvas_id': storyboard['id']}, {'canvas_id': storyboard['id'], 'project_id': 'p'}):
+                    assert (await client.call_tool('canvas_read', {'canvas_ref': ref})).isError
     finally:
         await engine.dispose()

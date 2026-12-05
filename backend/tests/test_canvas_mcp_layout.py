@@ -70,7 +70,7 @@ async def layout_canvas(kind, monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('kind', ['free', 'scene'])
+@pytest.mark.parametrize('kind', ['free'])
 async def test_canvas_mcp_layout_preview_and_projection_preserve_host_state(kind, monkeypatch):
     async with layout_canvas(kind, monkeypatch) as (client, canvas_ref):
         tools = {tool.name for tool in (await client.list_tools()).tools}

@@ -58,7 +58,7 @@ async def enable_vidu(canvas_client):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('scene', [False, True])
+@pytest.mark.parametrize('scene', [False])
 async def test_canvas_mcp_discovers_catalog_and_model_capabilities(canvas_client, monkeypatch, scene):
     canvas = await create_canvas(canvas_client, scene)
     await enable_vidu(canvas_client)
@@ -78,7 +78,7 @@ async def test_canvas_mcp_discovers_catalog_and_model_capabilities(canvas_client
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('scene', [False, True])
+@pytest.mark.parametrize('scene', [False])
 async def test_canvas_mcp_compiles_saved_and_visible_video_inputs(canvas_client, monkeypatch, scene):
     canvas = await create_canvas(canvas_client, scene)
     await enable_vidu(canvas_client)
@@ -189,3 +189,27 @@ async def test_canvas_mcp_prepares_a_video_frame_without_editing_canvas(canvas_c
         assert first['frame_origin']['source_file_id'] == source_file
         assert first['frame_origin']['at_ms'] == 300
         assert await call(client, 'canvas_read', canvas_ref=canvas_ref) == before
+
+@pytest.mark.asyncio
+async def test_mcp_does_not_accept_project_files_in_free_canvas_documents(canvas_client, monkeypatch):
+    canvas = await create_canvas(canvas_client, scene=False)
+    upload = await canvas_client.post('/files/upload', data={'project_id': 'p', 'usage_kind': 'canvas_upload'},
+                                     files={'file': ('private.png', b'image', 'image/png')})
+    assert upload.is_success, upload.text
+    document = canvas['document']
+    document['cards'].extend([
+        {'id': 'private', 'type': 'content.image', 'file_id': upload.json()['data']['id']},
+        {'id': 'video', 'type': 'model.video'},
+    ])
+    ref = {'canvas_id': canvas['id']}
+    async with connect(monkeypatch, canvas_client) as client:
+        result = await client.call_tool('canvas_save', {'canvas_ref': ref, 'command': {
+            'request_id': 'private', 'expected_revision': 0, 'document': document,
+        }})
+        assert result.isError and 'INVALID_MEDIA_FILE' in result.content[0].text
+        unchanged = await call(client, 'canvas_read', canvas_ref=ref)
+        assert unchanged['document']['cards'] == [] and unchanged['revision'] == 0
+        document['id'] = '6e469a47-b30f-4ab1-bfae-6854350869d0'
+        draft = {'canvas_ref': {'canvas_id': document['id']}, 'document': document, 'card_id': 'video', 'draft': True}
+        result = await client.call_tool('canvas_compile_document', draft)
+        assert result.isError and 'INVALID_MEDIA_FILE' in result.content[0].text

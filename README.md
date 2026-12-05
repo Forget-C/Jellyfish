@@ -47,7 +47,7 @@ Jellyfish helps short-drama creators turn a script into shots. Split a chapter i
 3. **Storyboard canvas.** Connect a shot description and reference images to an image model, then generate and compare candidate frames.
 4. **Canvas assistant.** Describe a change to a shot in your own words and review the proposed edit before applying it.
 5. **Image-to-video chat.** Generate a still and use it as the first frame of a video in the same conversation.
-6. **MCP integration.** Read, edit and run a canvas from an external MCP client and retrieve the results.
+6. **MCP integration.** Read, edit and run a free canvas from an external MCP client and retrieve the results.
 
 ## Core Features
 
@@ -83,7 +83,7 @@ Organize chapters and scenes within a project and open the storyboard from its c
 
 ### Connect via Canvas MCP
 
-Read, edit and run a Jellyfish canvas from an external MCP client and retrieve the results. [Connection guide](site/content/docs/tools/generation-canvas.md#从-mcp-客户端连接画布)
+Read, edit and run a Jellyfish free canvas from an external MCP client and retrieve the results. [Connection guide](site/content/docs/tools/generation-canvas.md#从-mcp-客户端连接画布)
 
 ## Quick Start
 

@@ -13,7 +13,7 @@ from app.services.generation_canvas.edits import (
 
 
 def register(server: FastMCP) -> None:
-    """Expose the shared layout protocol on both canvas types."""
+    """Expose the shared layout protocol on free canvases."""
 
     @server.tool()
     async def canvas_preview_layout(

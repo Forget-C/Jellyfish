@@ -13,7 +13,7 @@ from app.services.generation_canvas.runs import canvas_runs
 
 
 def register(server: FastMCP) -> None:
-    """Register canvas run and output tools for both canvas kinds."""
+    """Register canvas run and output tools for free canvases."""
 
     @server.tool()
     async def canvas_submit_run(canvas_ref: CanvasRef, command: CanvasRunSubmit) -> CanvasRunAccepted:

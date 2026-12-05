@@ -1,22 +1,15 @@
-"""Create and manage free and scene canvas documents through MCP."""
+"""Create and manage free canvas documents through MCP."""
 from typing import Annotated
 from uuid import UUID
 
 from mcp.server.fastmcp import FastMCP
 from pydantic import ConfigDict, Field
 
-from app.canvas_mcp.tools import CanvasReadWithRef, CanvasRef, Identity, canvas_read_result, canvas_session
-from app.core.contracts.directing.scene_canvas import SceneCanvasCreate
+from app.canvas_mcp.tools import CanvasReadWithRef, CanvasRef, canvas_read_result, canvas_session
 from app.schemas.canvas_assistant_draft import CanvasDraftSave
 from app.schemas.generation_canvas import CanvasCreate, CanvasDocument, CanvasRename, CanvasSave, CanvasSaved
 from app.services.generation_canvas.edits import CanvasEditGroup, CanvasEditPreview, canvas_edits, free_canvas_edits
-from app.services.generation_canvas.lifecycle import canvas_lifecycle, free_canvas_lifecycle, scene_canvas_lifecycle
-
-
-class FreeCanvasRef(CanvasRef):
-    """Accept only references to the independent canvas workspace."""
-
-    project_id: None = None
+from app.services.generation_canvas.lifecycle import canvas_lifecycle, free_canvas_lifecycle
 
 
 class CanvasDraftDocumentSave(CanvasSave):
@@ -36,16 +29,7 @@ def register(server: FastMCP) -> None:
         return canvas_read_result(canvas)
 
     @server.tool()
-    async def canvas_create_scene(
-        project_id: Identity, chapter_id: Identity, sequence_id: Identity, command: SceneCanvasCreate,
-    ) -> CanvasReadWithRef:
-        """Create a storyboard canvas for a scene with confirmed source text."""
-        async with canvas_session() as db:
-            canvas = await scene_canvas_lifecycle(db, project_id).create_canvas(chapter_id, sequence_id, command)
-        return canvas_read_result(canvas)
-
-    @server.tool()
-    async def canvas_rename_free(canvas_ref: FreeCanvasRef, command: CanvasRename) -> CanvasReadWithRef:
+    async def canvas_rename_free(canvas_ref: CanvasRef, command: CanvasRename) -> CanvasReadWithRef:
         """Rename a free canvas at the expected saved revision."""
         async with canvas_session() as db:
             canvas = await free_canvas_lifecycle(db).rename(canvas_ref.canvas_id, command.name, command.expected_revision)

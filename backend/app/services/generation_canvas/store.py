@@ -9,6 +9,7 @@ from fastapi import HTTPException
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.services.studio.file_scope import FREE_CANVAS_MCP, project_private_file_ids
 from app.services.chapters.explanations import explanation_basis
 from app.core.contracts.canvas_catalog import CanvasCatalog
 from app.core.contracts.task import TERMINAL_TASK_STATUSES
@@ -69,6 +70,13 @@ class CanvasStore:
             GenerationCanvas.document['cover_file_id'].as_string().label('cover_file_id'))
             .where(GenerationCanvas.id.in_(ids)))).all()
         summaries = {row.id: CanvasSummary.model_validate(row._mapping) for row in rows}
+        if self.db.info.get(FREE_CANVAS_MCP):
+            private = await project_private_file_ids(
+                self.db, {summary.cover_file_id for summary in summaries.values() if summary.cover_file_id},
+            )
+            for summary in summaries.values():
+                if summary.cover_file_id in private:
+                    summary.cover_file_id = None
         return [summaries[canvas_id] for canvas_id in ids if canvas_id in summaries], total
 
     async def rename(self, canvas_id: str, name: str, expected_revision: int) -> CanvasRead:
@@ -111,6 +119,9 @@ class CanvasStore:
         if canvas is None:
             raise HTTPException(404, 'Canvas not found')
         self._check_canvas_kind(canvas.kind)
+        if self.db.info.get(FREE_CANVAS_MCP):
+            from app.services.generation_canvas.saved_media import collect_media_references, require_external_canvas_media
+            await require_external_canvas_media(self.db, collect_media_references(CanvasDocument.model_validate(canvas.document)))
         return canvas
 
     async def ensure_access(self, canvas_id: str) -> None:
@@ -344,6 +355,9 @@ class CanvasStore:
         """Resolve the authorized persistence basis for a caller's visible document."""
         if document.project_id != self.project_id:
             raise HTTPException(404, 'Canvas not found')
+        if self.db.info.get(FREE_CANVAS_MCP):
+            from app.services.generation_canvas.saved_media import collect_media_references, require_external_canvas_media
+            await require_external_canvas_media(self.db, collect_media_references(document))
         if draft:
             if self.project_id or (await self.read_free_draft(document.id)).revision >= 0:
                 raise diagnostic('REVISION_CONFLICT', '草稿已变化，请重新读取', {'canvas_id': document.id}, status=409)

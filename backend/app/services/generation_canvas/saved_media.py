@@ -5,6 +5,7 @@ from sqlalchemy import delete, select
 from app.models.studio import FileUsage
 from app.schemas.generation_canvas import CanvasDocument, MediaContentCard, NamedImageReferenceCard, PerformanceDirectionCard, SoundDirectionCard
 from app.services.generation_canvas.errors import diagnostic
+from app.services.studio.file_scope import FREE_CANVAS_MCP, project_private_file_ids
 from app.services.studio.file_usages import upsert_file_usage
 from app.services.studio.files import require_available_file
 
@@ -39,6 +40,17 @@ def collect_media_references(document: CanvasDocument) -> dict[str, list[SavedMe
         result[''] = [SavedMediaReference(document.cover_file_id, 'image', f'{document.id}:cover',
             {'path': ['cover_file_id']}, '封面文件不属于当前项目')]
     return result
+
+
+async def require_external_canvas_media(db, references: dict[str, list[SavedMediaReference]]) -> None:
+    """Reject project files for MCP even if a legacy canvas already references them."""
+    if not db.info.get(FREE_CANVAS_MCP):
+        return
+    slots = {reference.file_id: reference.target for refs in references.values() for reference in refs}
+    private = await project_private_file_ids(db, slots.keys())
+    if private:
+        target = next(target for file_id, target in slots.items() if file_id in private)
+        raise diagnostic('INVALID_MEDIA_FILE', '文件不在自由画布的可用范围内', target)
 
 
 async def validate_media_file(db, project_id: str | None, reference: SavedMediaReference) -> None:

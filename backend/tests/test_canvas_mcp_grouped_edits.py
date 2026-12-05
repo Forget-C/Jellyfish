@@ -55,7 +55,7 @@ async def _call(client, name, arguments):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('scene', [False, True])
+@pytest.mark.parametrize('scene', [False])
 async def test_selected_group_remains_the_only_application_after_replay(tmp_path, monkeypatch, scene):
     async with _workspace(tmp_path, monkeypatch, scene) as (client, _, ref):
         tools = await client.list_tools()
