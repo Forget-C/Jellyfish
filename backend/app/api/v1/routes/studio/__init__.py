@@ -13,6 +13,7 @@ from app.api.v1.routes.studio import (
     experiment_sessions,
     files,
     home,
+    novels,
     generation_tasks,
     lab_chat,
     generation_prompts,
@@ -31,6 +32,7 @@ router.include_router(chat_sessions.router, prefix="/chat/sessions", tags=["chat
 
 router.include_router(projects.router, prefix="/projects", tags=["studio/projects"])
 router.include_router(chapters.router, prefix="/chapters", tags=["studio/chapters"])
+router.include_router(novels.router, prefix="/novels", tags=["studio/novels"])
 
 router.include_router(project_assets.router, prefix="/project-assets", tags=["studio/project-assets"])
 

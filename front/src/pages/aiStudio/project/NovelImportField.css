@@ -1,0 +1,50 @@
+/* 小说导入：上传区与解析结果。沿用 project-settings-group 的分组外观，只补必要间距。 */
+.novel-import-hint {
+  margin: -8px 0 12px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--app-text-secondary, #8c8c8c);
+}
+
+.novel-import-result { display: grid; gap: 10px; }
+
+.novel-import-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.novel-import-summary > .ant-typography { margin-right: auto; word-break: break-all; }
+
+.novel-import-chapters {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--app-border, #f0f0f0);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+.novel-import-chapters li {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.novel-import-index { color: var(--app-text-secondary, #8c8c8c); font-variant-numeric: tabular-nums; }
+
+.novel-import-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.novel-import-chars { color: var(--app-text-secondary, #8c8c8c); font-size: 12px; font-variant-numeric: tabular-nums; }
+
+@media (max-width: 640px) {
+  .novel-import-summary > .ant-typography { flex-basis: 100%; }
+}
