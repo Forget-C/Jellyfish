@@ -828,6 +828,7 @@ async def test_kling_omni_worker_sends_bound_character_image(runtime, image_stor
         provider.provider_key = 'kling'
         provider.base_url = 'https://provider.test'
         if outcome == 'success':
+            provider.base_url = 'https://api-beijing.klingai.com/v1'
             provider.api_key, provider.api_secret = 'test-access-key', 'offline-test-signing-key-only-32-bytes'
     resolution = '2k' if outcome == 'rejected' else '720p'
     doc = runtime.document
@@ -923,7 +924,7 @@ async def test_kling_omni_worker_sends_bound_character_image(runtime, image_stor
         assert request.method == 'POST' and request.url.path.endswith('/text-to-video/kling-3.0')
         assert 'image_list' not in json.loads(request.content)
         return
-    assert request.method == 'POST' and request.url.path.endswith('/omni-video/kling-3.0-omni')
+    assert request.method == 'POST' and request.url.path == '/omni-video/kling-3.0-omni'
     if outcome == 'success':
         assert request.headers['Authorization'] == 'Bearer test-access-key'
     body = json.loads(request.content)

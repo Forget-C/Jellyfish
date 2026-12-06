@@ -51,10 +51,9 @@
 ## 可灵图片与视频模型
 
 - 可灵 AI 是当前内置的图片、视频供应商，稳定 key 为 `kling`，默认 Base URL 为 `https://api-beijing.klingai.com`，使用 `Authorization: Bearer <API Key>` 鉴权。
-- 模型目录由后端静态维护，不调用可灵模型列表接口：`kling-3.0-turbo`（文生视频）、`kling-3.0`（文生视频与首帧/首尾帧图生视频）以及 `kling-v3`（图片生成）。
-- 视频任务依模型和输入选择 `/text-to-video/kling-3.0-turbo`、`/text-to-video/kling-3.0` 或 `/image-to-video/kling-3.0` 创建，并使用 `GET /tasks?task_ids=...` 轮询；成功后的 `outputs[*].url` 进入既有视频资产归档流程。
-- 图片任务通过 `POST /v1/images/generations` 创建、`GET /v1/images/generations/{id}` 轮询；成功后的 `task_result.images[*].url` 进入既有图片资产归档流程。可灵产物链接会过期，Worker 必须及时归档。
-- 当前通用契约只开放可无损映射的参数；Omni 的主体库、多镜头、原生音频与图片参考类型等专属控制暂不在页面暴露。
+- 模型目录由后端静态维护。`kling-3.0-turbo` 支持文生与首帧图生视频，`kling-3.0` 支持文生、首帧、首尾帧与主体参考视频，`kling-v3` 对应普通 Kling Image 3.0。
+- 文生和帧参考视频分别使用 `POST /text-to-video/{model}` 和 `POST /image-to-video/{model}`。主体图片参考使用 `POST /omni-video/kling-3.0-omni`。图片任务使用 `POST /image-generation/kling-3.0`。
+- 视频和图片任务通过 `GET /tasks?task_ids=...` 轮询，收取 `outputs` 中对应媒体类型的主结果 URL。主体参考视频和图片生成会在返回列表中再次核对任务 ID。可灵产物链接会过期，Worker 必须及时归档。
 
 ## 供应商模型目录与导入
 

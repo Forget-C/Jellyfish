@@ -7,7 +7,7 @@ from typing import Any
 from app.core.integrations.video_adapter_usage import ordered_video_frames, resolve_video_adapter_usage
 from app.core.contracts.video_generation import VideoGenerationInput
 from app.core.integrations.kling.omni import OMNI_PATH
-from app.core.integrations.kling.video_capabilities import validate_kling_video_options
+from app.core.integrations.kling.video_capabilities import KLING_OMNI_SUBJECT_DEFAULT_OUTPUT, validate_kling_video_options
 
 
 def build_create_video_request(input_: VideoGenerationInput, *, connection_test: bool = False) -> tuple[str, dict[str, Any]]:
@@ -34,10 +34,11 @@ def build_create_video_request(input_: VideoGenerationInput, *, connection_test:
         prompt = "角色外观参考：" + "；".join(mapping) + "\n" + (input_.prompt or "")
         path = OMNI_PATH
         body = {"contents": [{"type": "prompt", "text": prompt}, *images]}
+        default_resolution, default_seconds = KLING_OMNI_SUBJECT_DEFAULT_OUTPUT
         settings: dict[str, Any] = {
             "aspect_ratio": input_.ratio or "16:9", "multi_shot": False,
-            "resolution": input_.resolution if input_.resolution is not None else "720p",
-            "duration": input_.seconds if input_.seconds is not None else 5,
+            "resolution": input_.resolution if input_.resolution is not None else default_resolution,
+            "duration": input_.seconds if input_.seconds is not None else default_seconds,
         }
     else:
         references = _frame_contents(input_, model)

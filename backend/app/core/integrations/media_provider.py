@@ -28,6 +28,7 @@ _DEFAULT_URLS = {
     "openai": "https://api.openai.com/v1", "volcengine": "https://ark.cn-beijing.volces.com/api/v3",
     "vidu": "https://api.vidu.cn", "kling": "https://api-beijing.klingai.com",
 }
+_KLING_OFFICIAL_HOSTS = {"api.klingai.com", "api-beijing.klingai.com", "api-singapore.klingai.com"}
 
 
 def supports_remote_cancel(provider: str, kind: str) -> bool:
@@ -62,6 +63,8 @@ class MediaProvider:
         scheme = "Token" if cfg.provider == "vidu" else "Bearer"
         base = httpx.URL(cfg.base_url or _DEFAULT_URLS[cfg.provider])
         root = str(base.copy_with(query=None, fragment=None)).rstrip("/")
+        if cfg.provider == "kling" and base.host in _KLING_OFFICIAL_HOSTS and base.path.rstrip("/") == "/v1":
+            root = root.removesuffix("/v1")
         endpoint = root + path
         if cfg.provider == "volcengine" and path == "/images/generations":
             endpoint = build_volcengine_image_generations_url(root)

@@ -380,7 +380,8 @@ async def test_kling_image_worker_uses_new_submit_and_task_query(runtime, image_
     await image_card(runtime, 2)
     async with runtime.sessions.begin() as db:
         provider = await db.get(Provider, runtime.provider_id)
-        provider.provider_key, provider.base_url = 'kling', 'https://frozen.test'
+        root = 'https://frozen.test/gateway/v1' if with_reference else 'https://api-beijing.klingai.com/v1/'
+        provider.provider_key, provider.base_url = 'kling', root
         model = await db.get(Model, runtime.model_id)
         model.name, model.capability_profile = 'kling-v3', None
         if with_reference:
@@ -427,7 +428,8 @@ async def test_kling_image_worker_uses_new_submit_and_task_query(runtime, image_
                 await asyncio.gather(*worker.jobs.values())
         finally:
             worker.text_pool.shutdown(wait=False)
-    assert calls[0].url.path == '/image-generation/kling-3.0'
+    prefix = '/gateway/v1' if with_reference else ''
+    assert calls[0].url.path == prefix + '/image-generation/kling-3.0'
     assert calls[0].headers['Authorization'] == 'Bearer private-secret'
     body = json.loads(calls[0].content)
     assert body['settings'] == {'n': 2, 'resolution': '2k', 'aspect_ratio': '16:9'}
@@ -439,7 +441,9 @@ async def test_kling_image_worker_uses_new_submit_and_task_query(runtime, image_
         assert node['stage'] == 'submission_unknown' and len(calls) == 1
     else:
         assert [(call.method, call.url.path, call.url.params.get('task_ids')) for call in calls[:3]] == [
-            ('POST', '/image-generation/kling-3.0', None), ('GET', '/tasks', 'image-3'), ('GET', '/tasks', 'image-3'),
+            ('POST', prefix + '/image-generation/kling-3.0', None),
+            ('GET', prefix + '/tasks', 'image-3'),
+            ('GET', prefix + '/tasks', 'image-3'),
         ]
         if outcome == 'success':
             assert node['status'] == 'succeeded', node['error_message']
