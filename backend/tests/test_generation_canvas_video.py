@@ -644,7 +644,7 @@ async def test_subject_binding_requires_explicit_group_and_preserves_video_usage
 
 
 @pytest.mark.asyncio
-async def test_duplicate_frame_bindings_and_subject_limits_locate_bindings(runtime, image_storage):
+async def test_duplicate_frames_only_block_when_the_selected_route_keeps_them(runtime, image_storage):
     await setup_video(runtime, 'vidu', [instruction('主体参考', ['a'], '演员')])
     doc = (await runtime.client.get(runtime.url)).json()['data']['document']
     video = doc['cards'][-1]
@@ -660,12 +660,21 @@ async def test_duplicate_frame_bindings_and_subject_limits_locate_bindings(runti
     selected = await runtime.client.put(runtime.url, json={'request_id': 'select-video', 'expected_revision': 3, 'document': doc})
     assert selected.status_code == 200, selected.text
     preview = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'v'})).json()['data']
-    assert not preview['can_run']
+    assert preview['can_run'], preview
+    assert [
+        item['target']['path'] for item in preview['diagnostics']
+        if item['code'] == 'VIDEO_REFERENCE_COMBINATION_OMITTED'
+    ] == [['input_bindings', 'first'], ['input_bindings', 'duplicate']]
+
+    video['input_bindings'].pop()
+    saved = await runtime.client.put(runtime.url, json={'request_id': 'keep-duplicate-frames', 'expected_revision': 4, 'document': doc})
+    assert saved.status_code == 200, saved.text
+    preview = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'v'})).json()['data']
+    assert not preview['can_run'], preview
     assert preview['diagnostics'] == [
-        {'code': code, 'message': message, 'severity': 'error',
-         'target': {'card_id': 'v', 'segment_id': binding, 'path': ['input_bindings', binding]}, 'blocks': ['run']}
-        for code, message, binding in [('FRAME_COUNT_EXCEEDED', '首尾帧各至多一项', 'duplicate'),
-                                       ('UNSUPPORTED_REFERENCE_COMBINATION', '当前模型不支持主体与帧参考组合', 'subject')]]
+        {'code': 'FRAME_COUNT_EXCEEDED', 'message': '首尾帧各至多一项', 'severity': 'error',
+         'target': {'card_id': 'v', 'segment_id': 'duplicate', 'path': ['input_bindings', 'duplicate']}, 'blocks': ['run']},
+    ]
 
 
 @pytest.mark.asyncio
