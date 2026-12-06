@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 from app.core.contracts.media import MediaReference
 from app.core.contracts.provider import ProviderKey
@@ -114,7 +114,7 @@ class VideoGenerationInput(BaseModel):
     )
 
     model: Optional[str] = Field(None, description="视频模型名称（可选，供应商透传）")
-    ratio: VideoRatio = Field(..., description="视频宽高比，业务层唯一主参数")
+    ratio: VideoRatio | None = Field(..., description="视频宽高比，空值表示本次请求省略该参数")
     seconds: Optional[int] = Field(None, description="时长（秒）（可选，供应商透传）")
     resolution: str | None = None
     audio: bool | None = None
@@ -125,6 +125,8 @@ class VideoGenerationInput(BaseModel):
         description="随机种子，-1 或 [0, 2^32-1]，供应商/模型可能有差异",
     )
     watermark: Optional[bool] = Field(None, description="是否包含水印，供应商/模型可能有差异")
+    # Internal policy selected by the task entry point, never by a request field.
+    _canvas_output_preferences: bool = PrivateAttr(default=False)
 
     @model_validator(mode="after")
     def require_prompt_or_any_reference(self) -> "VideoGenerationInput":  # pylint: disable=no-member

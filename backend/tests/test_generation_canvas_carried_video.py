@@ -165,8 +165,8 @@ async def test_direct_and_carried_video_purposes_share_identity_and_apply_merged
     compiled = (await client.get(url + '/cards/model/compile')).json()['data']
     issues = {item['code']: item for item in compiled['diagnostics']}
     assert issues['FRAME_COUNT_EXCEEDED']['target']['path'] == ['design_media_uses', 'conflict']
-    assert 'UNSUPPORTED_INPUT' in issues, preview
-    assert issues['UNSUPPORTED_INPUT']['target']['path'] == ['design_media_uses', 'unsupported']
+    assert 'VIDEO_REFERENCE_UNAVAILABLE' in issues, preview
+    assert issues['VIDEO_REFERENCE_UNAVAILABLE']['target']['path'] == ['design_media_uses', 'unsupported']
     model['design_media_uses'] = model['design_media_uses'][:1]
     doc['cards'][2]['fields']['notes']['state'] = 'empty'
     assert (await client.put(url, json={'request_id': 'reuse', 'expected_revision': 2, 'document': doc})).status_code == 200

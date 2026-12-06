@@ -103,7 +103,8 @@ def validate_kling_video_options(input_: VideoGenerationInput) -> None:
     mode = video_reference_mode(first=first, last=last, keys=False, subjects=bool(input_.subject_references))
     capability = resolve_kling_video_capability(input_.model)
     if input_.resolution is not None and (
-        mode not in capability.default_output_by_mode or input_.resolution not in capability.seconds_by_resolution
+        mode not in capability.default_output_by_mode
+        or (not input_._canvas_output_preferences and input_.resolution not in capability.seconds_by_resolution)
     ):
         raise ValueError("resolution is not supported in this Kling video mode")
     if input_.audio is not None and not supports_video_audio_switch("kling", input_.model, mode):

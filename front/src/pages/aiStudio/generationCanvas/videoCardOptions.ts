@@ -181,12 +181,9 @@ export function videoOutputChoices(config: VideoModelCard['config'], capability:
   const inModel = (value: number) => (globalMin === undefined || value >= globalMin) && (globalMax === undefined || value <= globalMax)
   const defaultSeconds = defaults && !needsResolution
     && inModel(defaults.seconds) && inMode(defaults.seconds) ? defaults.seconds : undefined
+  const invalidSeconds = seconds !== null && (!Number.isSafeInteger(seconds) || seconds < 1)
   let secondsIssue: string | undefined
-  if (seconds === null) {
-    if (duration && defaultSeconds === undefined) secondsIssue = '当前模式和分辨率需要填写时长'
-  } else if (!Number.isSafeInteger(seconds)) secondsIssue = '请输入整数秒数'
-  else if (needsResolution) secondsIssue = '请先选择有效分辨率'
-  else if (!inMode(seconds)) secondsIssue = '时长超出当前视频模式及分辨率允许范围'
-  else if (!inModel(seconds)) secondsIssue = '视频时长超出模型范围，配置已保留'
-  return { resolutions, resolution, duration, seconds, defaultSeconds, secondsIssue, needsResolution, min, max }
+  if (invalidSeconds) secondsIssue = '请输入整数秒数'
+  else if (seconds !== null && (needsResolution || !inMode(seconds) || !inModel(seconds))) secondsIssue = '当前模型未声明支持该时长，供应商可能拒绝本次请求'
+  return { resolutions, resolution, duration, seconds, defaultSeconds, secondsIssue, invalidSeconds, needsResolution, min, max }
 }
