@@ -2,6 +2,12 @@
 
 Status: ready-for-agent
 
+Completion: resolved
+
+Integration branch: codex-canvas-video-parameter-submission
+
+Validated revision: 28ff25db
+
 ## Problem Statement
 
 用户在自由画布和分镜画布中为视频卡设置画幅、分辨率、时长等参数，并采用首帧、主体图等参考素材。当前链路把模型能力声明与供应商适配器实际能发送的内容合并使用。声明有缺项或过期时，用户可能收到生成阻断或素材跳过提示，即使该值或素材已有请求映射。若只放宽画布提示，Worker 仍可能在发出请求前用同一声明拒绝任务。
@@ -70,4 +76,4 @@ Status: ready-for-agent
 
 ## Further Notes
 
-产品和架构取舍见 [ADR 0029 · 画布视频参数提交与参考素材省略](../../docs/development/adr/0029-canvas-video-parameter-submission.md)。该决策调整早期画布约定对规格和素材组合冲突的处理。模型能力声明、模型有效能力和任务输入快照沿用[领域术语](../../GLOSSARY.md)。本规格状态为待实现。
+产品和架构取舍见 [ADR 0029 · 画布视频参数提交与参考素材省略](../../docs/development/adr/0029-canvas-video-parameter-submission.md)。该决策调整早期画布约定对规格和素材组合冲突的处理。模型能力声明、模型有效能力和任务输入快照沿用[领域术语](../../GLOSSARY.md)。实现与验收记录见同目录的四张票据。
