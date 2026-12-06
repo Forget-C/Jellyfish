@@ -95,9 +95,11 @@ class MediaProvider:
         response.raise_for_status()
         return data
 
-    async def invoke(self, input_: ProviderImageInput | ProviderVideoInput) -> RemoteTaskReference | tuple[MediaResult, ...]:
+    async def invoke(
+        self, input_: ProviderImageInput | ProviderVideoInput, *, external_task_id: str | None = None,
+    ) -> RemoteTaskReference | tuple[MediaResult, ...]:
         """异步接口返回远端 ID，同步图片返回结果；任何失败都不重试提交。"""
-        response = await self.submit_once(input_)
+        response = await self.submit_once(input_, external_task_id=external_task_id)
         omni = isinstance(input_, ProviderVideoInput) and self.config.provider == "kling" and kling_omni.uses_omni(self.config.provider, input_.model, input_.subject_references)
         modern_kling = self.config.provider == "kling" and "/omni-video/kling-4." in response.request.url.path
         try:
@@ -116,7 +118,10 @@ class MediaProvider:
             return RemoteTaskReference("image_generation", self._task_id(data))
         return self._outputs(data.get("data"))
 
-    async def submit_once(self, input_: ProviderImageInput | ProviderVideoInput, *, connection_test=False) -> httpx.Response:
+    async def submit_once(
+        self, input_: ProviderImageInput | ProviderVideoInput, *, connection_test=False,
+        external_task_id: str | None = None,
+    ) -> httpx.Response:
         """连接测试与生成共享首次提交。连接测试允许输入目录以外的可灵型号。"""
         cfg = self.config
         if isinstance(input_, ProviderImageInput):
@@ -129,6 +134,8 @@ class MediaProvider:
             path, body = vidu_video_request(input_)
         elif cfg.provider == "kling":
             path, body = kling_video_request(input_, connection_test=connection_test)
+            if external_task_id and path.startswith("/omni-video/"):
+                body.setdefault("options", {})["external_task_id"] = external_task_id
         else:
             raise ModelProviderConfigurationError(f"Unsupported video provider: {cfg.provider!r}")
         return await self._send("POST", path, body=body)
@@ -161,6 +168,21 @@ class MediaProvider:
             if inp.images:
                 body["image"] = [ref.image_url for ref in inp.images]
         return path, body
+
+    async def lookup_submission(self, external_task_id: str) -> RemoteTaskReference | None:
+        """可灵 4.x 单次查询外部 ID；缺失或不匹配时不登记远端任务。"""
+        if self.config.provider != "kling":
+            raise ModelProviderConfigurationError("This provider cannot look up external task IDs")
+        data = await self._request("GET", "/tasks", params={"external_task_ids": external_task_id})
+        results = data.get("data")
+        if not isinstance(results, list):
+            raise ProviderDataError("可灵提交核对响应无效")
+        matches = [task for task in results if isinstance(task, dict) and task.get("external_id") == external_task_id]
+        if len(matches) > 1:
+            raise ProviderDataError("可灵提交核对返回了重复任务")
+        if matches:
+            return RemoteTaskReference("video_generation", self._task_id(matches[0]))
+        return None
 
     async def poll(self, reference: RemoteTaskReference) -> PollObservation:
         """仅查询已有 ID；成功但无结果、缺状态或未知状态均作为数据缺失处理。"""
@@ -204,7 +226,12 @@ class MediaProvider:
         if state in {"queued", "pending", "submitted", "processing", "running", "in_progress"}:
             return PollObservation("running")
         if state in {"failed", "failure", "cancelled", "canceled", "expired"}:
-            return PollObservation("cancelled" if state in {"cancelled", "canceled"} else "failed")
+            message = None
+            if cfg.provider == "kling" and not image:
+                detail = unwrap_video_task(data).get("message")
+                if isinstance(detail, str) and detail.strip():
+                    message = kling_omni.failure_reason(cfg, state, detail)
+            return PollObservation("cancelled" if state in {"cancelled", "canceled"} else "failed", failure_message=message)
         if state not in {"success", "succeed", "succeeded", "completed"}:
             raise ProviderDataError("provider task status is missing or unsupported")
         if cfg.provider == "openai":

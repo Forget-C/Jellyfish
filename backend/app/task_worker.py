@@ -32,6 +32,7 @@ from app.core.integrations.langchain_chat import build_langchain_chat
 from app.core.integrations.model_capabilities import describe_operation
 from app.core.contracts.model_provider import UnsupportedModelInput
 from app.core.integrations.kling.omni import uses_omni
+from app.core.integrations.kling.video_capabilities import KLING_4_MODELS
 from app.core.integrations.media_provider import bind_media_provider, ProviderDataError
 from app.core.contracts.directing.scene_storyboard import SceneStoryboard, StoryboardApplication, StoryboardOrganization, StoryboardReviewReport
 from app.core.contracts.directing.storyboard_interaction import StoryboardQuestion
@@ -65,7 +66,7 @@ from app.schemas.generation_canvas import CanvasDocument
 from app.schemas.interaction import ChatToolCall
 from app.services.directing.store import DirectingStore, ContinuityNotReady, RevisionConflict
 from app.services.generation.media_execution import (
-    MediaTrackingInterrupted, build_media_input, deliver_media, load_media_inputs, restore_media_config, store_media_output,
+    MediaPreparationFailed, MediaTrackingInterrupted, build_media_input, deliver_media, load_media_inputs, restore_media_config, store_media_output,
 )
 from app.services.generation_canvas.approved_edits import advance_approved_canvas_edits
 from app.services.generation_canvas.approved_generation import (
@@ -117,6 +118,12 @@ class WorkerLimits:
     request_seconds: int = 120
     execution_seconds: int = 1800
     tracking_seconds: int = 86400
+
+
+def _tracks_kling_external_id(task: Task) -> bool:
+    snapshot = task.input_snapshot
+    return (task.kind == "video_generation" and snapshot.get("provider_key") == "kling"
+            and (snapshot.get("model_name") or "").strip().lower() in KLING_4_MODELS)
 
 
 def _kling_omni(task: Task) -> bool:
@@ -257,12 +264,17 @@ class TaskWorker:
                         self._start(task.id, phase, self._execute(task.id))
             available = self.limits.poll - list(self.phases.values()).count("poll")
             due = list(await db.scalars(select(Task.id).where(
-                Task.status == "running", Task.execution_mode == "remote", Task.provider_task_id.is_not(None),
-                Task.id.not_in(list(self.jobs)),
-                or_(Task.next_poll_at <= utcnow(), Task.deadline_at <= utcnow(),
-                    Task.cancel_requested_at.is_not(None) & or_(
-                        Task.remote_status.is_(None), Task.remote_status.not_in(REMOTE_CANCEL_SENT),
-                    )),
+                Task.status == "running", Task.execution_mode == "remote", Task.id.not_in(list(self.jobs)),
+                or_(
+                    (Task.provider_task_id.is_(None) & (Task.stage == SUBMISSION_UNKNOWN)
+                     & (Task.next_poll_at <= utcnow())),
+                    Task.provider_task_id.is_not(None) & or_(
+                        Task.next_poll_at <= utcnow(), Task.deadline_at <= utcnow(),
+                        Task.cancel_requested_at.is_not(None) & or_(
+                            Task.remote_status.is_(None), Task.remote_status.not_in(REMOTE_CANCEL_SENT),
+                        ),
+                    ),
+                ),
             ).order_by(Task.next_poll_at, Task.id).limit(max(0, available))))
             await db.commit()
         for task_id in due:
@@ -330,15 +342,19 @@ class TaskWorker:
                 if task.target_type == "directing_unit":
                     async with self.sessions() as db:
                         await DirectingStore(db, task.project_id).validate_task_continuity(task)
-                if task.target_type == 'canvas_node' and not _kling_omni(task):
+                tracks_external_id = _tracks_kling_external_id(task)
+                if task.target_type == 'canvas_node' and not (_kling_omni(task) or tracks_external_id):
                     async with self.sessions.begin() as db:
                         if not await begin_approved_provider_submission(db, task_id, worker_id=self.worker_id):
                             return
                 elif task.execution_mode == "remote":
                     async with self.sessions.begin() as db:
-                        if not await TaskService(db).begin_provider_submission(task_id, worker_id=self.worker_id):
+                        if not await TaskService(db).begin_provider_submission(
+                            task_id, worker_id=self.worker_id, lookup_supported=tracks_external_id):
                             return
-                result = await bind_media_provider(cfg, client=self.client).invoke(inp)
+                provider = bind_media_provider(cfg, client=self.client)
+                result = (await provider.invoke(inp, external_task_id=task_id) if tracks_external_id
+                          else await provider.invoke(inp))
                 if isinstance(result, RemoteTaskReference):
                     async with self.sessions() as db:
                         if result.omni and task.target_type == "canvas_node":
@@ -378,6 +394,8 @@ class TaskWorker:
             await self._fail(task_id, 'directing_output_invalid', str(error),
                 result=({'storyboard_structure': error.storyboard_structure} if error.storyboard_structure else
                         {'design_diagnostics': error.diagnostics.model_dump(mode='json')} if error.diagnostics else None))
+        except MediaPreparationFailed as error:
+            await self._fail(task_id, "media_preparation_failed", str(error))
         except ProviderDataError as error:
             await self._fail(task_id, "submission_failed", self._error_message(error))
         except httpx.HTTPStatusError as error:
@@ -394,9 +412,27 @@ class TaskWorker:
             if await preserve_approved_provider_submission(db, task_id):
                 return True
             task = await db.get(Task, task_id, with_for_update=True, populate_existing=True)
-            if task is None or task.execution_mode != "remote" or (task.target_type == "canvas_node" and not _kling_omni(task)):
+            if task is None or task.execution_mode != "remote":
                 return False
             return bool(task.provider_task_id) or await TaskService(db).mark_provider_submission_unknown(task_id)
+
+    async def _lookup_submission(self, task: Task) -> None:
+        """Try to recover the original submission without issuing another create request."""
+        async with self.sessions.begin() as db:
+            if not await TaskService(db).defer_submission_lookup(task.id):
+                return
+        try:
+            cfg = await restore_media_config(self.sessions, task, tracking=True)
+            provider = bind_media_provider(cfg, client=self.client)
+            reference = await provider.lookup_submission(task.id)
+        except (httpx.HTTPError, ProviderDataError):
+            return  # Missing or temporarily unavailable receipt does not establish failure.
+        if reference is not None:
+            async with self.sessions.begin() as db:
+                await TaskService(db).record_submission(
+                    task.id, provider_task_id=reference.task_id, tracking_seconds=self.limits.tracking_seconds,
+                    expected_stage=SUBMISSION_UNKNOWN,
+                )
 
     async def _poll(self, task_id: str) -> None:
         """单次查询失败可延后再查；跟踪截止后最终查询仍未完成则结束本地任务。"""
@@ -407,6 +443,10 @@ class TaskWorker:
                 task = await self._load(task_id, handle_remote_cancel=True)
                 if task is None:
                     return
+                if task.provider_task_id is None:
+                    await self._lookup_submission(task)
+                    return
+                keep_tracking = _tracks_kling_external_id(task)
                 cfg = await restore_media_config(self.sessions, task, tracking=True)
                 provider = bind_media_provider(cfg, client=self.client)
                 reference = RemoteTaskReference(task.kind, task.provider_task_id, _kling_omni(task))
@@ -428,28 +468,44 @@ class TaskWorker:
                 except (httpx.TransportError, httpx.HTTPStatusError) as error:
                     if isinstance(error, httpx.HTTPStatusError) and error.response.status_code in REMOTE_TASK_ACCESS_STATUSES:
                         raise MediaTrackingInterrupted("当前供应商账号无法访问此远端任务") from error
-                    if task.deadline_at and task.deadline_at <= utcnow():
+                    if not keep_tracking and task.deadline_at and task.deadline_at <= utcnow():
                         await self._fail(task_id, "tracking_timeout", "供应商状态跟踪超时")
                     else:
                         async with self.sessions() as db:
-                            await TaskService(db).record_poll_result(task_id, error=self._error_message(error), next_poll_seconds=15)
+                            await TaskService(db).record_poll_result(task_id, error=self._error_message(error),
+                                next_poll_seconds=15, keep_tracking=keep_tracking)
                             await db.commit()
                     return
                 async with self.sessions() as db:
-                    await TaskService(db).record_poll_result(task_id, remote_status=observed.status)
+                    await TaskService(db).record_poll_result(
+                        task_id, remote_status=observed.status, failure_message=observed.failure_message,
+                        keep_tracking=keep_tracking,
+                    )
                     await db.commit()
                 if observed.status == "succeeded":
                     await self._save(task, observed.outputs)
-                elif observed.status == "running" and task.deadline_at and task.deadline_at <= utcnow():
+                elif observed.status == "running" and not keep_tracking and task.deadline_at and task.deadline_at <= utcnow():
                     await self._fail(task_id, "tracking_timeout", "供应商状态跟踪超时")
         except asyncio.CancelledError:
             # 已有远端 ID 的任务不因本地退出而失败，下次启动继续查询同一 ID。
             raise
+        except TimeoutError as error:
+            await self._handle_poll_timeout(task_id, error)
         except MediaTrackingInterrupted as error:
             await self._fail(task_id, TASK_TRACKING_INTERRUPTED, str(error))
         except Exception as error:
             await self._fail(task_id, "result_failed", self._error_message(error))
         # pylint: enable=try-except-raise
+
+    async def _handle_poll_timeout(self, task_id: str, error: TimeoutError) -> None:
+        async with self.sessions.begin() as db:
+            task = await db.get(Task, task_id)
+            if task and _tracks_kling_external_id(task):
+                if task.provider_task_id:
+                    await TaskService(db).record_poll_result(task_id, error=self._error_message(error),
+                                                            next_poll_seconds=15, keep_tracking=True)
+                return
+            await TaskService(db).finish(task_id, error_code="result_failed", error=self._error_message(error))
 
     async def _save(self, task: Task, outputs) -> None:
         """独立限制下载并发，逐个保存部分结果，全部完成后原子交付终态。"""

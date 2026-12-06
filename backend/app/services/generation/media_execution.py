@@ -20,6 +20,7 @@ from app.core.contracts.generation import FrozenGenerationConfig, GenerationTarg
 from app.core.contracts.media import ImageMediaInput, VideoMediaInput
 from app.core.contracts.model_capabilities import ModelCapabilityProfile
 from app.core.contracts.provider import ProviderConfig, ProviderKey
+from app.core.contracts.storage import StorageFailure
 from app.core.contracts.provider_media import CanvasProviderVideoInput, MediaResult, ProviderImageInput, ProviderImageReference, ProviderVideoFrames, ProviderVideoInput, ProviderVideoSubject
 from app.core.integrations.media_provider import ProviderDataError
 from app.core.integrations.model_capabilities import require_media_operation
@@ -32,6 +33,10 @@ from app.services.generation.task_snapshot import restore_snapshot
 from app.services.generation.publishers import AssetImagePublisher
 from app.services.llm.task_execution import frozen_model_basis, resolve_task_model_execution
 from app.services.studio.files import build_file_service
+
+
+class MediaPreparationFailed(ProviderDataError):
+    """已采用的素材未能准备完成；尚未提交供应商任务。"""
 
 
 class MediaTrackingInterrupted(ProviderDataError):
@@ -116,7 +121,10 @@ async def build_media_input(task: Task, snapshot: ResolvedGenerationSnapshot, fi
         _validate_reference_video_files(task.input_snapshot.get("model_name"), [files[ref.file_id] for ref in references])
     for file in files.values():
         if file.id in signed_ids:
-            urls[file.id] = await storage.prepare_provider_media_url(key=file.storage_key)
+            try:
+                urls[file.id] = await storage.prepare_provider_media_url(key=file.storage_key)
+            except StorageFailure as error:
+                raise MediaPreparationFailed(f"视频素材准备失败（{file.name}）：{error}") from None
             continue
         content = await storage.storage_backend.download_file(key=file.storage_key)
         if not content:
