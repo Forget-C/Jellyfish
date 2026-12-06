@@ -2,10 +2,12 @@
 
 import base64
 import os
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 import httpx
 import pytest
+import botocore.auth
 from botocore.exceptions import ClientError
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -23,6 +25,49 @@ from app.services.task_queries import TaskQueries
 from app.services.task_service import TaskService
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
+
+
+async def test_signed_provider_get_reads_original_and_expires(monkeypatch):
+    """Use real S3 to validate a signature, changing only the test transport destination."""
+    if os.environ.get("JELLYFISH_TEST_STORAGE") != "1":
+        pytest.skip("Set JELLYFISH_TEST_STORAGE=1 to test configured storage in an isolated prefix")
+    endpoint = httpx.URL(settings.s3_endpoint_url or "")
+    if endpoint.host not in {"localhost", "127.0.0.1", "::1"}:
+        pytest.skip("Signed GET integration requires local S3 and path addressing")
+    prefix = f"{settings.s3_base_path.strip('/')}/validation/{uuid4().hex}".strip("/")
+    monkeypatch.setattr(settings, "s3_base_path", prefix)
+    monkeypatch.setattr(settings, "s3_addressing_style", "path")
+    key = "files/signed clip.mp4"
+    original = b"real S3 original"
+    try:
+        await storage.upload_file(key=key, data=original, content_type="video/mp4")
+        monkeypatch.setattr(settings, "s3_endpoint_url", "https://s3.example.test")
+        with monkeypatch.context() as clock:
+            clock.setattr(botocore.auth, "get_current_datetime", lambda: (
+                datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=1, minutes=1)
+            ))
+            expired = await storage.prepare_provider_media_url(key=key)
+        active = await storage.prepare_provider_media_url(key=key)
+
+        async with httpx.AsyncClient() as http:
+            async def fetch(signed: str) -> httpx.Response:
+                url = httpx.URL(signed)
+                # Preserve the signed host and path while routing to the isolated local service.
+                addressed = url.copy_with(scheme=endpoint.scheme, host=endpoint.host, port=endpoint.port)
+                return await http.get(addressed, headers={"Host": url.host})
+
+            response = await fetch(active)
+            assert response.status_code == 200
+            assert response.content == original
+            assert response.headers["content-type"] == "video/mp4"
+            assert (await fetch(expired)).status_code == 403
+        monkeypatch.setattr(settings, "s3_endpoint_url", str(endpoint))
+        objects, cursor = await storage.list_files_page(prefix="files/")
+        assert [obj.key for obj in objects] == [key]
+        assert cursor is None
+    finally:
+        monkeypatch.setattr(settings, "s3_endpoint_url", str(endpoint))
+        await storage.delete_file(key=key)
 
 
 async def test_real_storage_output_history_and_deletion(monkeypatch):

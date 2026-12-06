@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from ipaddress import ip_address
 from shutil import copyfileobj
 from typing import Any, BinaryIO
 from urllib.parse import urlparse
@@ -23,6 +25,8 @@ from botocore.exceptions import BotoCoreError, ClientError
 from app.config import settings
 from app.core.contracts.storage import StorageBackend, StorageFailure, StorageFileInfo, StoredFileMissing
 
+
+PROVIDER_MEDIA_URL_TTL = 3600
 
 @dataclass
 class StoredFileInfo:
@@ -70,6 +74,65 @@ def _normalize_key(key: str) -> str:
     if base:
         return f"{base}/{key}"
     return key
+
+
+def _require_provider_endpoint(endpoint: str) -> None:
+    parsed = urlparse(endpoint)
+    hostname = (parsed.hostname or "").rstrip(".")
+    try:
+        is_public = ip_address(hostname).is_global
+    except ValueError:
+        is_public = "." in hostname and not hostname.endswith((".localhost", ".local", ".internal"))
+    if parsed.scheme != "https" or not is_public:
+        raise StorageFailure("供应商需要公网可达的 S3 HTTPS 端点，请配置公网内部端点或外部桶")
+
+
+def _presign_provider_get(
+    *, bucket: str, key: str, endpoint: str | None, region: str | None,
+    access_key: str | None, secret_key: str | None, addressing_style: str,
+) -> str:
+    if endpoint:
+        _require_provider_endpoint(endpoint)
+    session = boto3.Session(aws_access_key_id=access_key, aws_secret_access_key=secret_key)
+    credentials = session.get_credentials()
+    if credentials is None:
+        raise StorageFailure("S3 签名凭据未配置")
+    frozen = credentials.get_frozen_credentials()
+    if frozen.token:
+        # botocore does not expose the expiration alongside frozen credentials.
+        expiry = getattr(credentials, "_expiry_time", None)
+        if not expiry or expiry < datetime.now(timezone.utc) + timedelta(seconds=PROVIDER_MEDIA_URL_TTL):
+            raise StorageFailure("S3 临时签名凭据的剩余有效期须至少为一小时")
+    client = session.client(
+        "s3", endpoint_url=endpoint, region_name=region,
+        aws_access_key_id=frozen.access_key, aws_secret_access_key=frozen.secret_key,
+        aws_session_token=frozen.token,
+        config=BotoConfig(signature_version="s3v4", s3={"addressing_style": addressing_style}),
+    )
+    url = client.generate_presigned_url(
+        "get_object", Params={"Bucket": bucket, "Key": key}, ExpiresIn=PROVIDER_MEDIA_URL_TTL,
+    )
+    _require_provider_endpoint(url)
+    return url
+
+
+async def prepare_provider_media_url(*, key: str) -> str:
+    """Sign a GET for a logical object key after the caller verifies access to the file."""
+    bucket = settings.s3_bucket_name
+    if not bucket:
+        raise StorageFailure("内部 S3 桶未配置")
+
+    def _sign() -> str:
+        return _presign_provider_get(
+            bucket=bucket, key=_normalize_key(key), endpoint=settings.s3_endpoint_url or None,
+            region=settings.s3_region_name or None, access_key=settings.s3_access_key_id or None,
+            secret_key=settings.s3_secret_access_key or None, addressing_style=_resolve_s3_addressing_style(),
+        )
+
+    try:
+        return await to_thread.run_sync(_sign)
+    except (BotoCoreError, Boto3Error, ClientError, ValueError) as error:
+        raise StorageFailure(f"S3 下载链接签发失败（{type(error).__name__}）") from None
 
 
 def _build_public_url(key: str) -> str:
