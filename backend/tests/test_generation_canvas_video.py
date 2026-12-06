@@ -279,11 +279,9 @@ def test_expanded_source_text_never_creates_subjects_or_media_mapping():
     ([instruction('首帧参考', ['a']), instruction('首帧参考', ['b'], suffix='again')], 'volcengine', 'INSTRUCTION_COUNT_EXCEEDED', '首帧参考again'),
     ([instruction('首帧参考', [])], 'volcengine', 'INSTRUCTION_REFERENCE_REQUIRED', '首帧参考'),
     ([instruction('主体参考', ['a'], ' ')], 'vidu', 'INSTRUCTION_PARAMETER_REQUIRED', '主体参考'),
-    ([instruction('首帧参考', ['a']), instruction('主体参考', ['b'], '张三')], 'vidu', 'UNSUPPORTED_REFERENCE_COMBINATION', '主体参考'),
 ])
 async def test_invalid_video_instructions_save_but_precheck_blocks_with_stable_target(runtime, image_storage, segments, provider, code, target):
-    preview = await setup_video(runtime, provider, segments, can_run=False,
-                                select_after_save=code == 'UNSUPPORTED_REFERENCE_COMBINATION')
+    preview = await setup_video(runtime, provider, segments, can_run=False)
     issue = next(item for item in preview['diagnostics'] if item['code'] == code)
     assert issue['target']['card_id'] == 'v' and issue['target']['segment_id'] == target
     assert issue['blocks'] == ['run'] and not preview['preview_token']
@@ -494,7 +492,7 @@ async def test_declaration_does_not_block_an_encodable_reference_kind_or_count(r
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('change', ['new-card', 'model-switch', 'reuse-id', 'partial-instruction'])
-async def test_new_adoption_checks_the_whole_video_combination(runtime, image_storage, change):
+async def test_new_adoption_projected_to_selected_video_route(runtime, image_storage, change):
     await setup_video(runtime, 'vidu', [instruction('主体参考', ['a', 'b'], '演员')])
     doc = (await runtime.client.get(runtime.url)).json()['data']['document']
     video = doc['cards'][-1]
@@ -521,10 +519,14 @@ async def test_new_adoption_checks_the_whole_video_combination(runtime, image_st
         binding['id'] = 'new-first-frame'
 
     response = await runtime.client.put(runtime.url, json={'request_id': change, 'expected_revision': 2, 'document': doc})
-    assert response.status_code == 422, response.text
-    assert response.json()['detail']['code'] == 'UNSUPPORTED_REFERENCE_COMBINATION'
+    assert response.status_code == 200, response.text
     persisted = (await runtime.client.get(runtime.url)).json()['data']['document']
-    assert [binding['input_port'] for binding in persisted['cards'][-1]['input_bindings']] == ['subject_image', 'subject_image']
+    assert [binding['input_port'] for binding in persisted['cards'][-1]['input_bindings']] == ['subject_image', 'first_frame']
+    preview = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': video['id']})).json()['data']
+    assert preview['input']['video_media']['frames']['first'] is None
+    assert preview['input']['video_media']['subjects'][0]['name'] == '演员'
+    assert any(issue['code'] == 'VIDEO_REFERENCE_COMBINATION_OMITTED' for issue in preview['diagnostics'])
+    assert preview['can_run'] is (change != 'partial-instruction')
 
 
 @pytest.mark.asyncio
@@ -985,13 +987,10 @@ async def test_vidu_ordinary_reference_precheck(runtime, image_storage, subject_
     saved = await runtime.client.put(runtime.url, json={'expected_revision': 1, 'request_id': 'vidu-ordinary', 'document': reference_image_sources(doc)})
     assert saved.status_code == 200, saved.text
     preview = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'video'})).json()['data']
-    if explicit_subject:
-        assert not preview['can_run']
-        assert any(d['code'] == 'REFERENCE_MODE_CONFLICT' for d in preview['diagnostics'])
-    else:
-        assert preview['can_run'], preview['diagnostics']
-        assert not preview['input']['video_media']['subjects']
-        assert [r['file_id'] for r in preview['input']['video_media']['reference_images']] == [file_id]
+    assert preview['can_run'], preview['diagnostics']
+    assert not preview['input']['video_media']['subjects']
+    assert [r['file_id'] for r in preview['input']['video_media']['reference_images']] == [file_id]
+    assert any(d['code'] == 'VIDEO_REFERENCE_COMBINATION_OMITTED' for d in preview['diagnostics']) is explicit_subject
 
 
 def test_vidu_ordinary_image_numbers_follow_adoption_order():

@@ -22,6 +22,16 @@ def resolve_video_adapter_usage(*, provider: ProviderKey, model: str | None) -> 
                              bool((model or "").strip()) if provider == "vidu" else True)
 
 
+def preferred_video_reference_ports(ports: set[str], *, combine_subjects_and_frames: bool) -> set[str]:
+    """Apply request routing precedence to mapped reference ports for canvas projection."""
+    if 'reference_image' in ports:
+        return {'reference_image'}
+    subjects = ports & {'subject_image', 'subject_video'}
+    if subjects and not combine_subjects_and_frames:
+        return subjects
+    return ports
+
+
 def ordered_video_frames(frames: ProviderVideoFrames, *, roles: tuple[VideoFrameRole, ...]) -> tuple[tuple[VideoFrameRole, str], ...]:
     """按给定用途枚举非空地址，保留重复项；不截断或按能力丢弃输入。"""
     result = []

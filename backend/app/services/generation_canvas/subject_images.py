@@ -3,6 +3,7 @@ from collections import defaultdict
 import re
 
 from app.core.contracts.generation_canvas import InputBinding, OutputIdentity
+from app.core.integrations.video_adapter_usage import preferred_video_reference_ports
 from app.services.directing.storyboard_visual_continuity import suspended_subject_sources
 
 from app.schemas.generation_canvas import CanvasDiagnostic, NamedImageReferenceCard, PromptInstruction, PromptReference, PromptText
@@ -66,11 +67,10 @@ def resolve_subject_images(context, card, capability, candidates):
         return card, [], {}
     outputs = {identity_key(item.source): item for item in candidates}
     warnings, skipped = [], {}
-    ordinary = capability._vidu_q3_references and any(b.input_port == 'reference_image' for b in card.input_bindings)
-    if ordinary and any(b.input_port.startswith('subject_') for b in card.input_bindings):
-        warnings.append(CanvasDiagnostic(code='REFERENCE_MODE_CONFLICT', severity='error', blocks=['run'],
-            message='普通参考图片与命名主体不能同时提交，请选择一种用途',
-            target={'card_id': card.id, 'path': ['input_bindings']}))
+    ordinary = 'reference_image' in capability.input_ports and any(
+        b.input_port == 'reference_image' and (output := outputs.get(identity_key(b.source)))
+        and output.available and output.file_id for b in card.input_bindings
+    )
     if capability._vidu_q3_references and 'subject_image' in capability.input_ports:
         bindings = []
         for binding in card.input_bindings:
@@ -98,20 +98,27 @@ def resolve_subject_images(context, card, capability, candidates):
     return prune_video_references(card, skipped), warnings, adopted
 
 
-def unavailable_video_references(context, card, capability, media):
-    """Classify materialized reference bindings against the actual request mapping."""
+def classify_video_references(context, card, capability, media):
+    """Classify actual bindings against adapter ports and the selected request route."""
     if capability is None or capability._declared_video_modes is None:
         return {}, []
     declared_ports = set(video_reference_ports(capability._declared_video_modes))
     labels = {'first_frame': '首帧', 'last_frame': '尾帧', 'key_frame': '关键帧',
               'subject_image': '主体参考图', 'subject_video': '主体参考视频', 'reference_image': '普通参考图'}
     skipped, warnings = {}, []
+    actual = []
     for binding in card.input_bindings:
-        label = labels.get(binding.input_port)
         output = media.get(identity_key(binding.source))
         expected_kind = 'video' if binding.input_port == 'subject_video' else 'image'
-        if not label or not output or not output.available or not output.file_id or output.modality != expected_kind:
-            continue
+        if (binding.input_port in labels and output and output.available and output.file_id
+                and output.modality == expected_kind):
+            actual.append(binding)
+    route_ports = preferred_video_reference_ports(
+        {binding.input_port for binding in actual if binding.input_port in capability.input_ports},
+        combine_subjects_and_frames=capability.supports_subject_reference_with_frame_reference,
+    )
+    for binding in actual:
+        label = labels[binding.input_port]
         source = context.cards.get(binding.source.card_id)
         name = binding.subject_name or getattr(source, 'name', None) or context.document.display_titles.get('card:' + binding.source.card_id) or label
         path = ['design_media_uses', binding.id.removeprefix('design-use:')] if binding.id.startswith('design-use:') else ['input_bindings', binding.id]
@@ -120,6 +127,10 @@ def unavailable_video_references(context, card, capability, media):
             skipped[binding.id] = name
             warnings.append(CanvasDiagnostic(code='VIDEO_REFERENCE_UNAVAILABLE', severity='warning', blocks=[],
                 message=f'{name} · {label}本次跳过（当前接入无法发送此用途）', target=target))
+        elif binding.input_port not in route_ports:
+            skipped[binding.id] = name
+            warnings.append(CanvasDiagnostic(code='VIDEO_REFERENCE_COMBINATION_OMITTED', severity='warning', blocks=[],
+                message=f'{name} · {label}本次跳过（所选请求入口无法混用这些参考）', target=target))
         elif binding.input_port not in declared_ports:
             warnings.append(CanvasDiagnostic(code='VIDEO_REFERENCE_DECLARATION_MISMATCH', severity='warning', blocks=[],
                 message=f'{name} · {label}与模型能力声明不符，将按原用途尝试提交', target=target))

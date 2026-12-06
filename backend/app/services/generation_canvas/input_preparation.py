@@ -44,10 +44,10 @@ def _design_inputs(context, card, candidates, model_outputs, used_keys, selected
     omitted, warnings, omitted_names = set(), [], {}
     tokens = {key: f'image {position}' for position, key in enumerate(media, 1)}
     if card.type == 'model.video':
-        from app.services.generation_canvas.subject_images import prune_video_references, unavailable_video_references
+        from app.services.generation_canvas.subject_images import classify_video_references, prune_video_references
         bindings = _effective_video_bindings(card, media.values())
         card = card.model_copy(update={'input_bindings': bindings})
-        skipped, warnings = unavailable_video_references(context, card, capability, media)
+        skipped, warnings = classify_video_references(context, card, capability, media)
         if skipped:
             card = prune_video_references(card, skipped)
             omitted_names = {identity_key(binding.source): skipped[binding.id] for binding in bindings if binding.id in skipped}
