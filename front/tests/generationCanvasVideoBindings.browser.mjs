@@ -638,6 +638,7 @@ try {
   await combinationPreview.getByRole('button', { name: '返回画布', exact: true }).click()
   await combinationPreview.waitFor({ state: 'hidden' })
   await modeUses.getByRole('button', { name: '取消首帧 @图片1', exact: true }).click()
+  await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
   await subjectGroup.fill('STRASSE')
   assert.equal(await subject.isEnabled(), false, 'Unicode-equivalent spellings select the same adopted group')
   await subjectGroup.fill('\u0085STRASSE\u0085')
