@@ -212,7 +212,7 @@ def validate_video_declaration(
         return
     if rule.supported is False:
         raise ValueError(f"video mode is unsupported: {mode}")
-    if input_.ratio is not None and rule.ratios is not None and input_.ratio not in rule.ratios:
+    if not input_._canvas_output_preferences and input_.ratio is not None and rule.ratios is not None and input_.ratio not in rule.ratios:
         raise ValueError("ratio is outside the declared video options")
     if frames and frame_count and subjects and rule.combine_subjects_and_frames is False:
         raise ValueError("subject and frame references cannot be combined in this video mode")
@@ -229,7 +229,7 @@ def validate_video_declaration(
                 and mode == 'subject_reference' and set(reference_kinds) == {'image'})
     if not advisory and rule.max_references is not None and len(reference_kinds) > rule.max_references:
         raise ValueError("reference count exceeds the declared video limit")
-    if rule.duration_by_resolution:
+    if not input_._canvas_output_preferences and rule.duration_by_resolution:
         issue = video_output_issue(rule, input_.resolution, input_.seconds, defaults)
         if issue == "resolution":
             raise ValueError("resolution is outside the declared video options")
@@ -393,12 +393,12 @@ def validate_video_options(
 ) -> None:
     """校验业务引用或执行期地址的能力限制，两种输入遵守同一数量规则。"""
     cap = resolve_video_capability(provider=provider, model=model)
-    if input_.ratio and cap.allowed_ratios is not None and input_.ratio not in cap.allowed_ratios:
+    if not input_._canvas_output_preferences and input_.ratio and cap.allowed_ratios is not None and input_.ratio not in cap.allowed_ratios:
         raise ValueError(
             f"Unsupported ratio for provider={provider} model={model or '<default>'}: {input_.ratio}. "
             f"Allowed: {sorted(cap.allowed_ratios)}"
         )
-    if input_.seconds is not None:
+    if not input_._canvas_output_preferences and input_.seconds is not None:
         if cap.min_seconds is not None and input_.seconds < cap.min_seconds:
             raise ValueError(f"seconds must be >= {cap.min_seconds}")
         if cap.max_seconds is not None and input_.seconds > cap.max_seconds:

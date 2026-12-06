@@ -331,7 +331,7 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
                 issue(code, message, '', ['input_bindings'])
         result.diagnostics.extend(CanvasDiagnostic.model_validate(item) for item in parameter_diagnostics(
             card, capability, has_reference=bool(result.media),
-            video_mode=video_mode))
+            video_mode=video_mode, canvas_submission=True))
     from app.services.generation_canvas.composition import validate_composition_requirements
     validate_composition_requirements(card, result, issue)
     result.can_run = not any('run' in item.blocks for item in result.diagnostics)

@@ -33,7 +33,8 @@ def validate_media_parameters(
             purpose=image_purpose, images=[InputImageRef(file_id=ref.file_id) for ref in references],
         ), effective.image_modes)
     if isinstance(operation, VideoGenerationOperationInput):
-        effective = require_media_operation(provider, name, profile, "video_generation")
+        video_profile = ModelCapabilityProfile() if canvas_submission else profile
+        effective = require_media_operation(provider, name, video_profile, "video_generation")
         video_media = media if isinstance(media, VideoMediaInput) else VideoMediaInput()
         video = VideoGenerationInput(
             prompt=prompt, model=name, ratio=operation.ratio, seconds=operation.seconds, seed=operation.seed,
@@ -44,6 +45,7 @@ def validate_media_parameters(
             subject_references=[VideoSubjectReference(name=subject.name, media=subject.media)
                                 for subject in video_media.subjects],
         )
+        video._canvas_output_preferences = canvas_submission
         if provider == "kling":
             validate_kling_video_options(video)
         else:

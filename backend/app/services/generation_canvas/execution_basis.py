@@ -10,6 +10,8 @@ from app.core.contracts.model_capabilities import ModelCapabilityProfile
 from app.core.integrations.image_capabilities import resolve_image_mode
 from app.core.integrations.model_capabilities import describe_operation
 from app.core.integrations.media_validation import validate_media_parameters
+from app.core.integrations.video_capabilities import resolve_video_capability, supports_video_audio_switch
+from app.core.integrations.vidu.q3 import FRAME_MODELS
 from app.schemas.generation_canvas import (
     CanvasCompiledInput, CanvasDiagnostic, CanvasDocument, CanvasModelCapability,
     CanvasResolvedOutput, ModelCard,
@@ -114,7 +116,7 @@ class CanvasBasis:
 
     def video_parameters(self) -> dict:
         """Supply the same video parameters used by preflight to the admitted task."""
-        return _video_parameters(self.card.config.model_dump(), self.compiled, self.capability)
+        return _video_parameters(self.card.config.model_dump(), self.compiled, self.capability, self._model_context.execution_config)
 
     def adopted_design_bindings(self) -> dict[str, list[InputBinding]]:
         """Stable direct relations of available designs included in the compiled input."""
@@ -158,10 +160,27 @@ class CanvasBasis:
             'capability': context.capability.model_dump() if context.execution_config and context.capability else None}
 
 
-def _video_parameters(config: dict, compiled: CanvasCompiledInput, capability: CanvasModelCapability | None) -> dict:
-    if capability and compiled.video_media is not None:
-        return canvas_video_parameters(config, capability, compiled.video_media)
-    return config
+def _video_parameters(config: dict, compiled: CanvasCompiledInput, capability: CanvasModelCapability | None,
+                      execution_config: dict | None) -> dict:
+    if capability is None or compiled.video_media is None:
+        return config
+    mode = canvas_video_mode(compiled.video_media)
+    params = canvas_video_parameters(config, capability, compiled.video_media)
+    if execution_config:
+        provider, model = execution_config['provider_key'], execution_config['model_name']
+        adapter = resolve_video_capability(provider=provider, model=model)
+        if not config.get('ratio'):
+            params['ratio'] = adapter.default_ratio or params.get('ratio')
+        if ((provider == 'kling' or (provider == 'vidu' and model in FRAME_MODELS))
+                and mode in {'first_frame', 'first_last_frames'}):
+            params['ratio'] = None
+        if provider != 'vidu' and (provider != 'kling' or mode not in adapter.default_output_by_mode):
+            params['resolution'] = None
+        if not adapter.supports_seed:
+            params['seed'] = None
+        if config.get('audio') is not None and supports_video_audio_switch(provider, model, mode):
+            params['audio'] = config['audio']
+    return params
 
 
 def build_basis(document: CanvasDocument, card_id: str, outputs: dict[str, list[CanvasResolvedOutput]],
@@ -183,7 +202,32 @@ def build_basis(document: CanvasDocument, card_id: str, outputs: dict[str, list[
     config = model_context.execution_config
     parameters = card.config.model_dump()
     if card.type == 'model.video':
-        parameters = _video_parameters(parameters, compiled, model_context.capability)
+        preferences = parameters
+        parameters = _video_parameters(preferences, compiled, model_context.capability, config)
+        for name in ('ratio', 'resolution', 'seed'):
+            if preferences.get(name) is not None and parameters.get(name) is None:
+                path = ['config', name]
+                compiled.diagnostics = [
+                    item for item in compiled.diagnostics
+                    if not (item.code == 'VIDEO_PARAMETER_DECLARATION_MISMATCH' and item.target.get('path') == path)
+                ]
+                compiled.diagnostics.append(CanvasDiagnostic(
+                    code='VIDEO_PARAMETER_OMITTED', severity='warning', blocks=[],
+                    message={'ratio': '当前模式本次不发送画幅，已保留卡片偏好',
+                             'resolution': '当前模式本次不发送分辨率，已保留卡片偏好',
+                             'seed': '当前模式本次不发送随机种子，已保留卡片偏好'}[name],
+                    target={'card_id': card.id, 'path': path},
+                ))
+        if config and compiled.video_media is not None and preferences.get('audio') is not None and parameters.get('audio') is not None:
+            profile = config.get('capability_profile') or {}
+            mode = canvas_video_mode(compiled.video_media)
+            rule = profile.get('video_modes', {}).get(mode, {})
+            if rule.get('audio_switch') is False or (preferences['audio'] and rule.get('native_audio_output') is False):
+                compiled.diagnostics.append(CanvasDiagnostic(
+                    code='VIDEO_PARAMETER_DECLARATION_MISMATCH', severity='warning', blocks=[],
+                    message='当前模型未声明支持该音轨设置，供应商可能拒绝本次请求',
+                    target={'card_id': card.id, 'path': ['config', 'audio']},
+                ))
     if compiled.can_run and config and card.type in ('model.image', 'model.video') and (
         compiled.text.strip() or (card.type == 'model.video' and compiled.media)
     ):

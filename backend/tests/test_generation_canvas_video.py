@@ -340,9 +340,31 @@ async def test_video_output_options_apply_to_adopted_mode_and_provider_request(r
     response = await runtime.client.put(runtime.url, json={'request_id': 'wrong-output', 'expected_revision': 2, 'document': doc})
     assert response.status_code == 200, response.text
     preview = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'v'})).json()['data']
-    assert not preview['can_run']
-    assert {tuple(issue['target'].get('path', [])) for issue in preview['diagnostics']} >= {('config', 'ratio'), ('config', 'seconds')}
-    assert not preview['preview_token']
+    assert preview['can_run'], preview['diagnostics']
+    assert {tuple(issue['target'].get('path', [])) for issue in preview['diagnostics'] if issue['severity'] == 'warning'} >= {
+        ('config', 'ratio'), ('config', 'seconds'),
+    }
+    original = await runtime.client.post(runtime.url + '/runs', json={
+        'request_id': 'submit-original-output', 'preview_token': preview['preview_token'],
+    })
+    assert original.status_code == 200, original.text
+    requests = []
+    def provider(request):
+        requests.append((request.url.path, json.loads(request.content)))
+        return httpx.Response(400, json={'message': 'mock provider rejected the original ratio'})
+
+    from app.task_worker import TaskWorker
+    async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
+        worker = TaskWorker(runtime.sessions, client=client)
+        await worker.tick()
+        await asyncio.gather(*worker.jobs.values())
+        worker.text_pool.shutdown(wait=False)
+    (_, submitted), = requests
+    assert submitted['aspect_ratio'] == '16:9'
+    assert submitted['resolution'] == '1080p' and submitted['duration'] == 8
+    state = (await runtime.client.get(runtime.url + "/runtime")).json()["data"]
+    failed = next(run for run in state["runs"] if run["id"] == original.json()["data"]["run_id"])
+    assert failed["nodes"][0]["status"] == "failed"
 
     config.update(ratio=None, resolution='720p', seconds=8)
     response = await runtime.client.put(runtime.url, json={'request_id': 'range-end', 'expected_revision': 3, 'document': doc})
@@ -361,8 +383,8 @@ async def test_video_output_options_apply_to_adopted_mode_and_provider_request(r
     assert stale.status_code == 409, stale.text
     issue = stale.json()['data']
     assert issue['code'] == 'PREVIEW_STALE' and issue['target']['card_id'] == 'v'
-    assert issue['target']['capability'] == 'video_reference'
-    assert issue['target']['path'][0] in ('prompt', 'input_bindings')
+    assert issue['target']['capability'] == 'video_output'
+    assert issue['target']['path'] == ['config', 'ratio']
 
     requests = []
     def provider(request):
@@ -377,7 +399,7 @@ async def test_video_output_options_apply_to_adopted_mode_and_provider_request(r
     path, body = requests[0]
     assert path.endswith(f'/ent/v2/{endpoint}')
     assert body['resolution'] == '720p' and body['duration'] == 8
-    assert body['aspect_ratio'] == '9:16'
+    assert body['aspect_ratio'] == '16:9'
     assert body['images'] == ['data:image/png;base64,' + base64.b64encode(b'first-image').decode()]
 
 
@@ -405,7 +427,10 @@ async def test_canvas_video_audio_explicit_choice_overrides_declaration(runtime,
     preview = await save_video_audio(runtime, audio, declaration)
     assert preview['can_run'] and preview['preview_token']
     assert preview['model']['params']['audio'] is audio
-    assert preview['diagnostics'] == []
+    warning, = preview['diagnostics']
+    assert warning['severity'] == 'warning'
+    assert warning['target']['path'] == ['config', 'audio']
+    assert not warning['blocks']
     persisted = (await runtime.client.get(runtime.url)).json()['data']['document']['cards'][0]
     assert persisted['config']['audio'] is audio
 

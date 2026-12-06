@@ -85,7 +85,7 @@ class VideoGenerationOperationInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     kind: Literal["video_generation"] = "video_generation"
-    ratio: str
+    ratio: str | None
     seconds: int | None = Field(default=None, ge=1)
     resolution: str | None = Field(default=None, min_length=1, max_length=20)
     audio: bool | None = None

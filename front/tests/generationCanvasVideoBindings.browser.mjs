@@ -563,7 +563,7 @@ try {
   const subject = modeUses.getByRole('button', { name: '采用 @图片2 为主体图片', exact: true })
   await subject.waitFor()
   assert.equal(await subject.isEnabled(), false, 'the candidate remains, but cannot be adopted together with the first frame')
-  await modeDetails.getByRole('listitem').filter({ hasText: /^当前模式不支持已有视频画幅，配置已保留$/ }).waitFor()
+  await modeDetails.getByRole('listitem').filter({ hasText: /^当前模式未声明支持已有视频画幅，配置已保留$/ }).waitFor()
   const resolution = modeDetails.getByRole('combobox', { name: '分辨率', exact: true })
   await resolution.click()
   const visibleOptions = page.locator('.ant-select-dropdown:visible .ant-select-item-option')
@@ -580,7 +580,7 @@ try {
   await visibleOptions.filter({ hasText: /^1080p$/ }).click()
   assert.equal(await duration.getAttribute('placeholder'), '5 / 10 秒')
   await duration.hover()
-  await tooltip.getByText('时长超出当前视频模式及分辨率允许范围', { exact: true }).waitFor()
+  await tooltip.getByText('当前模型未声明支持该时长，供应商可能拒绝本次请求', { exact: true }).waitFor()
   assert.equal(await duration.inputValue(), '8', 'changing resolution preserves the previously saved duration')
   await tooltip.getByText('仅支持 5、10 秒', { exact: true }).waitFor()
   await duration.fill('5.5')
@@ -597,6 +597,33 @@ try {
   await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
   const modePersisted = (await (await fetch(modeUrl)).json()).data.document.cards.find(card => card.id === 'mode-model')
   assert.deepEqual([modePersisted.config.ratio, modePersisted.config.resolution, modePersisted.config.seconds], ['9:16', '1080p', 10])
+
+  const readModeCard = async () => (await (await fetch(modeUrl)).json()).data.document.cards.find(card => card.id === 'mode-model')
+  const chooseModel = async (name, id) => {
+    await modeDetails.getByRole('combobox', { name: '选择模型' }).click()
+    await visibleOptions.filter({ hasText: new RegExp('^' + name + '$') }).click()
+    await page.waitForFunction(async ({ url, id }) => {
+      const doc = (await (await fetch(url)).json()).data.document
+      return doc.cards.find(card => card.id === 'mode-model').model_id === id
+    }, { url: modeUrl, id })
+  }
+  await chooseModel('viduq2-pro', 'video-subjects')
+  assert.deepEqual((await readModeCard()).config, modePersisted.config)
+  await duration.fill('9')
+  await duration.press('Enter')
+  await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
+  await chooseModel('viduq2-pro-effective', 'video-effective-modes')
+  assert.equal((await readModeCard()).config.seconds, 9)
+  const switchedPreview = await precheckVideo(modes, 'mode-model')
+  assert.equal(switchedPreview.can_run, true)
+  assert.equal(switchedPreview.model.params.seconds, 9)
+  assert.ok(switchedPreview.diagnostics.some(item => item.severity === 'warning' && item.target.path?.[1] === 'seconds'))
+  await page.reload()
+  await page.locator('[data-card-id="mode-model"]').press('Enter')
+  await page.locator('.wb-details:visible .generation-material-composer').waitFor()
+  await openModelInspection(page)
+  assert.equal(await duration.inputValue(), '9')
+
   await modeUses.getByRole('button', { name: '取消首帧 @图片1', exact: true }).click()
   const subjectGroup = modeUses.getByRole('textbox', { name: '主体分组 @图片2', exact: true })
   await subjectGroup.fill('Straße')
