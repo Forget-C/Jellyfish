@@ -21,6 +21,7 @@
 - [场次工作台与共同画布设计](design/shared-canvas-workbench.md)
 - [对象参考卡片与资源选用设计](design/scene-object-resource-selection.md)
 - [生成画布首版检查项目录](design/generation-canvas-check-catalog.md)
+- [可灵音视频参考与双桶存储方案](design/kling-media-reference-storage.md)
 - [ComfyUI 多结果与局部执行调研](design/research/comfyui-canvas-research.md)
 
 ## 架构
