@@ -48,6 +48,14 @@ def extract_task_id(data: dict[str, Any]) -> str | None:
     return None
 
 
+def find_task(data: dict[str, Any], task_id: str) -> dict[str, Any]:
+    """Select the exact remote task returned by the current Kling query API."""
+    tasks = data.get("data")
+    if not isinstance(tasks, list):
+        return {}
+    return next((task for task in tasks if isinstance(task, dict) and str(task.get("id")) == task_id), {})
+
+
 def unwrap_video_task(data: dict[str, Any]) -> dict[str, Any]:
     """从视频列表或单对象响应中提取单一任务对象。"""
     for container in (data, data.get("data")):

@@ -80,7 +80,7 @@ async def test_kling_omni_submits_subject_without_the_saved_first_frame(runtime,
     requests = []
     def capture(request):
         requests.append(request)
-        return httpx.Response(200, json={'code': 0, 'data': {'task_id': 'combined-video'}})
+        return httpx.Response(200, json={'code': 0, 'data': {'id': 'combined-video'}})
     async with httpx.AsyncClient(transport=httpx.MockTransport(capture)) as client:
         worker = TaskWorker(runtime.sessions, client=client)
         try:
@@ -89,11 +89,14 @@ async def test_kling_omni_submits_subject_without_the_saved_first_frame(runtime,
         finally:
             worker.text_pool.shutdown(wait=False)
     request, = requests
-    assert request.url.path.endswith('/v1/videos/omni-video')
+    assert request.url.path.endswith('/omni-video/kling-3.0-omni')
     body = json.loads(request.content)
-    assert body['image_list'] == [{'image_url': base64.b64encode(b'subject').decode()}]
-    assert '@沈雁秋回头' in body['prompt'] and '<<<image_1>>>' in body['prompt']
-    assert '<<<image_2>>>' not in body['prompt']
+    prompt, image = body['contents']
+    assert image == {'type': 'refer_image', 'id': 'image_1',
+                     'url': 'data:image/png;base64,' + base64.b64encode(b'subject').decode()}
+    assert '@沈雁秋回头' in prompt['text'] and '@image_1' in prompt['text']
+    assert '@image_2' not in prompt['text']
+    assert body['settings']['resolution'] == '720p' and body['settings']['duration'] == 5
     reopened = (await runtime.client.get(runtime.url)).json()['data']['document']
     assert [item['id'] for item in reopened['cards'][-1]['input_bindings']] == ['opening', 'character']
     assert [item['id'] for item in reopened['cards'][-1]['prompt']['segments']] == ['first-ref', 'subject-ref', 'body']

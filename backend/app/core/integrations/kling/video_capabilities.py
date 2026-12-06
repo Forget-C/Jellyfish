@@ -39,6 +39,7 @@ _KLING_OMNI = replace(
     seconds_by_resolution={resolution: _KLING_SECONDS for resolution in ("720p", "1080p", "4k")},
     default_output_by_mode={
         "text_to_video": ("720p", 5), "first_frame": ("720p", 5), "first_last_frames": ("720p", 5),
+        "subject_reference": ("720p", 5),
     },
     default_audio=False,
 )

@@ -811,7 +811,7 @@ def subject_image_bytes():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(('image_count', 'outcome'), [(0, 'accepted'), (1, 'success'), (8, 'accepted'), (8, 'rejected'), (1, 'unknown')])
+@pytest.mark.parametrize(('image_count', 'outcome'), [(0, 'accepted'), (4, 'success'), (8, 'accepted'), (8, 'rejected'), (1, 'unknown')])
 async def test_kling_omni_worker_sends_bound_character_image(runtime, image_storage, subject_image_bytes, image_count, outcome):
     from hashlib import sha256
     from app.api.v1.routes.studio.files import router
@@ -826,13 +826,15 @@ async def test_kling_omni_worker_sends_bound_character_image(runtime, image_stor
         model.category, model.name, model.params = 'video', 'kling-3.0', {}
         provider = await db.get(Provider, runtime.provider_id)
         provider.provider_key = 'kling'
+        provider.base_url = 'https://provider.test'
         if outcome == 'success':
             provider.api_key, provider.api_secret = 'test-access-key', 'offline-test-signing-key-only-32-bytes'
+    resolution = '2k' if outcome == 'rejected' else '720p'
     doc = runtime.document
     source = {'canvas_id': runtime.canvas_id, 'card_id': 'wukong', 'port_id': 'image', 'position': 0}
     doc.update(cards=[{'id': 'wukong', 'type': 'reference.character', 'name': '孙悟空', 'object_id': 'wukong',
         'image_binding': {'file_id': file_id}}, {'id': 's02', 'type': 'model.video', 'model_id': runtime.model_id,
-        'config': {'ratio': '16:9', 'seconds': 5}, 'prompt': {'segments': [{'id': 'p', 'kind': 'text', 'text': '孙悟空挥棒。'}]},
+        'config': {'ratio': '16:9', 'seconds': 6, 'resolution': resolution}, 'prompt': {'segments': [{'id': 'p', 'kind': 'text', 'text': '孙悟空挥棒。'}]},
         'input_bindings': [{'id': 'character', 'input_port': 'subject_image', 'source': source, 'subject_name': '孙悟空'}]}],
         edges=[{'id': 'use', 'source_card': 'wukong', 'source_port': 'image', 'target_card': 's02', 'target_port': 'subject_image'}],
         input_order={'s02': {'subject_image': ['use']}})
@@ -880,12 +882,17 @@ async def test_kling_omni_worker_sends_bound_character_image(runtime, image_stor
     assert preview['can_run'], preview['diagnostics']
     if image_count:
         assert not any(d['code'] == 'SUBJECT_IMAGE_SKIPPED' for d in preview['diagnostics']), preview['diagnostics']
-        assert preview['model']['params']['audio'] is {'accepted': False, 'success': True}.get(outcome)
+        assert preview['model']['params']['audio'] is (outcome == 'success')
     if image_count == 0:
         assert any(d['code'] == 'SUBJECT_IMAGE_SKIPPED' and '图片不可用' in d['message'] for d in preview['diagnostics'])
     if image_count > 7:
         warning, = [d for d in preview['diagnostics'] if d['code'] == 'SUBJECT_IMAGE_COUNT_WARNING']
         assert '8' in warning['message'] and '7' in warning['message'] and not warning['blocks']
+    if image_count:
+        assert preview['model']['params']['resolution'] == resolution
+    if outcome == 'rejected':
+        assert any(d['code'] == 'VIDEO_PARAMETER_DECLARATION_MISMATCH' and not d['blocks']
+                   for d in preview['diagnostics'])
     accepted = await runtime.client.post(runtime.url + '/runs', json={'preview_token': preview['preview_token'], 'request_id': 's02-run'})
     assert accepted.status_code == 200, accepted.text
     if outcome == 'success':
@@ -895,15 +902,15 @@ async def test_kling_omni_worker_sends_bound_character_image(runtime, image_stor
         changed = await runtime.client.put(runtime.url, json={'expected_revision': 2, 'request_id': 'edit-after-submit', 'document': doc})
         assert changed.status_code == 200, changed.text
         current = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 's02'})).json()['data']
-        assert not current['input']['video_media']['subjects']
+        assert all(group['name'] != '孙悟空' for group in current['input']['video_media']['subjects'])
     calls = []
     def capture(request):
         calls.append(request)
         if outcome == 'rejected':
             return httpx.Response(400, json={'message': '最多接收 7 张参考图片'})
         if outcome == 'unknown':
-            return httpx.Response(200, json={'code': 0, 'data': {'task_id': ' '}})
-        return httpx.Response(200, json={'code': 0, 'data': {'task_id': 'mock-omni-id'}})
+            return httpx.Response(200, json={'code': 0, 'data': {'id': ' '}})
+        return httpx.Response(200, json={'code': 0, 'data': {'id': 'mock-omni-id'}})
     async with httpx.AsyncClient(transport=httpx.MockTransport(capture)) as client:
         worker = TaskWorker(runtime.sessions, client=client)
         try:
@@ -916,21 +923,23 @@ async def test_kling_omni_worker_sends_bound_character_image(runtime, image_stor
         assert request.method == 'POST' and request.url.path.endswith('/text-to-video/kling-3.0')
         assert 'image_list' not in json.loads(request.content)
         return
-    assert request.method == 'POST' and request.url.path.endswith('/v1/videos/omni-video')
+    assert request.method == 'POST' and request.url.path.endswith('/omni-video/kling-3.0-omni')
     if outcome == 'success':
-        import jwt
-        token = request.headers['Authorization'].removeprefix('Bearer ')
-        claims = jwt.decode(token, 'offline-test-signing-key-only-32-bytes', algorithms=['HS256'], issuer='test-access-key')
-        assert claims['exp'] > claims['nbf']
+        assert request.headers['Authorization'] == 'Bearer test-access-key'
     body = json.loads(request.content)
-    if outcome in {'accepted', 'success'}:
-        assert body['sound'] == ('off' if outcome == 'accepted' else 'on')
-    else:
-        assert 'sound' not in body
-    assert body['model_name'] == 'kling-v3-omni' and '<<<image_1>>>' in body['prompt'] and '孙悟空挥棒' in body['prompt']
-    assert len(body['image_list']) == image_count
-    item = body['image_list'][0]
-    assert sha256(base64.b64decode(item['image_url'], validate=True)).digest() == sha256(subject_image_bytes).digest()
+    assert body['settings']['resolution'] == resolution
+    assert body['settings']['duration'] == 6
+    assert body['settings']['aspect_ratio'] == '16:9'
+    assert body['settings']['multi_shot'] is False
+    assert body['settings'].get('audio') == ('native' if outcome == 'success' else 'off')
+    prompt, *images = body['contents']
+    assert prompt['type'] == 'prompt' and '孙悟空挥棒' in prompt['text']
+    assert len(images) == image_count
+    assert [item['id'] for item in images] == [f'image_{i}' for i in range(1, image_count + 1)]
+    for item in images:
+        assert item['type'] == 'refer_image'
+        assert f"@{item['id']}" in prompt['text']
+        assert sha256(base64.b64decode(item['url'].split(',', 1)[-1], validate=True)).digest() == sha256(subject_image_bytes).digest()
     history = (await runtime.client.get(runtime.url + '/runtime')).json()['data']
     node = history['runs'][-1]['nodes'][0]
     if outcome == 'rejected':
@@ -946,9 +955,9 @@ async def test_kling_omni_worker_sends_bound_character_image(runtime, image_stor
         if request.url.host == 'media.test':
             return httpx.Response(200, content=b'video-from-omni', headers={'Content-Type': 'video/mp4'})
         if outcome == 'success':
-            return httpx.Response(200, json={'code': 0, 'data': {'task_status': 'succeed', 'task_result': {'videos': [{'url': 'https://media.test/omni.mp4'}]}}})
+            return httpx.Response(200, json={'code': 0, 'data': [{'id': 'other', 'status': 'failed'}, {'id': 'mock-omni-id', 'status': 'succeeded', 'outputs': [{'type': 'video', 'url': 'https://media.test/omni.mp4'}]}]})
 
-        return httpx.Response(200, json={'code': 0, 'data': {'task_status': 'failed', 'task_status_msg': '参考素材数量超出限制'}})
+        return httpx.Response(200, json={'code': 0, 'data': [{'id': 'mock-omni-id', 'status': 'failed', 'message': '参考素材数量超出限制'}]})
     async with httpx.AsyncClient(transport=httpx.MockTransport(observe)) as client:
         worker = TaskWorker(runtime.sessions, client=client)
         try:
@@ -956,7 +965,7 @@ async def test_kling_omni_worker_sends_bound_character_image(runtime, image_stor
             await asyncio.gather(*worker.jobs.values())
         finally:
             worker.text_pool.shutdown(wait=False)
-    assert [(q.method, q.url.path.split('/v1/')[-1]) for q in queries if q.url.host != 'media.test'] == [('GET', 'videos/omni-video/mock-omni-id')]
+    assert [(q.method, q.url.path, q.url.params['task_ids']) for q in queries if q.url.host != 'media.test'] == [('GET', '/tasks', 'mock-omni-id')]
     node = (await runtime.client.get(runtime.url + '/runtime')).json()['data']['runs'][-1]['nodes'][0]
     if outcome == 'success':
         assert node['status'] == 'succeeded' and node['current_output_updated'] and len(node['outputs']) == 1

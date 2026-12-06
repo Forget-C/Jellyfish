@@ -435,7 +435,7 @@ async def test_assistant_video_authorizes_actual_reference_inputs(runtime, image
             requests.append((request.url.path, json.loads(request.content)))
             if scenario == 'unavailable':
                 return httpx.Response(400, request=request, json={'message': 'fixture rejected'})
-            return httpx.Response(200, request=request, json={'code': 0, 'data': {'task_id': 'video-fixture'}})
+            return httpx.Response(200, request=request, json={'code': 0, 'data': {'id': 'video-fixture'}})
         if request.url.host != 'frozen.test':
             return await original_send(client, request, **kwargs)
         body = json.loads(request.content)
@@ -517,8 +517,8 @@ async def test_assistant_video_authorizes_actual_reference_inputs(runtime, image
     else:
         (path, body), = requests
         if scenario == 'combination':
-            assert path.endswith('/v1/videos/omni-video')
-            assert len(body['image_list']) == 1 and 'contents' not in body
+            assert path.endswith('/omni-video/kling-3.0-omni')
+            assert [item['type'] for item in body['contents']] == ['prompt', 'refer_image']
         else:
             assert path.endswith('/text-to-video/kling-3.0') and body['settings']['aspect_ratio'] == '16:9'
             assert 'seed' not in body['settings']

@@ -77,7 +77,9 @@ async def test_kling_catalog_uses_static_model_map_without_network() -> None:
     assert standard["text_to_video"].audio_switch and standard["first_last_frames"].supported
     assert set(standard["text_to_video"].duration_by_resolution) == {"720p", "1080p", "4k"}
     assert not standard["key_frames"].supported
-    assert standard["subject_reference"].duration_by_resolution == {}
+    assert {resolution: bounds.model_dump() for resolution, bounds in standard["subject_reference"].duration_by_resolution.items()} == {
+        resolution: {"min_seconds": 3, "max_seconds": 15} for resolution in ("720p", "1080p", "4k")
+    }
 
 
 @pytest.mark.asyncio
