@@ -87,7 +87,7 @@ async def model_capability(db: AsyncSession, model_id: str) -> CanvasModelCapabi
             })
             for mode, declared in result._declared_video_modes.items()
         }
-        # On the canvas the sound declaration sets the initial choice. The adapter determines editability.
+        # Adapter mappings determine whether the canvas can send an audio setting.
         for mode, rule in result.video_modes.items():
             rule.audio_switch = supports_video_audio_switch(key, model.name, mode)
         cap = resolve_video_capability(provider=key, model=model.name)
@@ -181,14 +181,11 @@ def canvas_video_parameters(config: dict, capability: CanvasModelCapability, med
     return params
 
 
-def effective_video_audio(capability: CanvasModelCapability, mode: VideoOperationMode, preference: bool | None) -> bool:
+def effective_video_audio(capability: CanvasModelCapability, mode: VideoOperationMode, preference: bool | None) -> bool | None:
     if preference is not None:
         return preference
     defaults = capability.video_default_outputs.get(mode)
-    if defaults and defaults.audio is not None:
-        return defaults.audio
-    rule = capability.video_modes.get(mode)
-    return bool(rule and rule.native_audio_output)
+    return defaults.audio if defaults else None
 
 
 def video_reference_issues(capability: CanvasModelCapability, media: VideoMediaInput) -> list[tuple[str, str]]:

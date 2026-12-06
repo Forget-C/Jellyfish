@@ -17,4 +17,5 @@ export type CanvasAssistantGenerationRead = {
     review?: (CanvasAssistantGenerationReview | null);
     changed_input?: (CanvasAssistantGenerationDifference | null);
     omitted_references?: Array<string>;
+    omitted_parameters?: Array<string>;
 };

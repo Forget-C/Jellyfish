@@ -147,6 +147,13 @@ class VideoGenerationInput(BaseModel):
         return self
 
 
+class CanvasVideoGenerationInput(VideoGenerationInput):
+    """Preserve the ratio stored on a canvas card when the selected route can encode it."""
+
+    ratio: str | None
+    _canvas_output_preferences: bool = PrivateAttr(default=True)
+
+
 class VideoGenerationResult(BaseModel):
     """视频生成结果：返回视频 URL 和/或 file_id。"""
 

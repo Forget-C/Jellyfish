@@ -22,6 +22,14 @@ def resolve_video_adapter_usage(*, provider: ProviderKey, model: str | None) -> 
                              bool((model or "").strip()) if provider == "vidu" else True)
 
 
+def video_route_sends_ratio(provider: ProviderKey, model: str | None, mode: str) -> bool:
+    """The frame endpoints for Kling and Vidu Q3 infer the ratio from the supplied image."""
+    from app.core.integrations.vidu.q3 import FRAME_MODELS
+    return mode not in {'first_frame', 'first_last_frames'} or (
+        provider != 'kling' and (provider != 'vidu' or (model or '').strip() not in FRAME_MODELS)
+    )
+
+
 def preferred_video_reference_ports(ports: set[str], *, combine_subjects_and_frames: bool) -> set[str]:
     """Apply request routing precedence to mapped reference ports for canvas projection."""
     if 'reference_image' in ports:

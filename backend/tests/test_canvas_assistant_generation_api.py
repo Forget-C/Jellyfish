@@ -376,7 +376,7 @@ async def test_generation_waits_for_a_separately_approved_edit(runtime, monkeypa
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('runtime', ['independent'], indirect=True)
-@pytest.mark.parametrize('scenario', ['unavailable', 'combination', 'declaration'])
+@pytest.mark.parametrize('scenario', ['unavailable', 'combination', 'declaration', 'parameter'])
 async def test_assistant_video_authorizes_actual_reference_inputs(runtime, image_storage, monkeypatch, scenario):
     from app.api.v1.routes.studio.files import router
 
@@ -393,7 +393,7 @@ async def test_assistant_video_authorizes_actual_reference_inputs(runtime, image
         await db.flush()
         db.add_all([
             Model(id='omni', name='kling-3.0', category='video', provider_id='video-provider', capability_profile={
-                'video_modes': {'text_to_video': {'ratios': ['9:16']}},
+                'video_modes': {'text_to_video': {'ratios': ['9:16'], 'supported': False}},
             }),
             Model(id='turbo', name='kling-3.0-turbo', category='video', provider_id='video-provider'),
         ])
@@ -402,7 +402,9 @@ async def test_assistant_video_authorizes_actual_reference_inputs(runtime, image
             'prompt': {'segments': [{'id': 'body', 'kind': 'text', 'text': '沈雁秋转身'}]}}
     document = runtime.document
     document.update(cards=[card], edges=[], input_order={})
-    if scenario != 'declaration':
+    if scenario == 'parameter':
+        card['config']['seed'] = 123
+    if scenario in ('unavailable', 'combination'):
         upload = await runtime.client.post('/files/upload', files={'file': ('subject.png', b'first-image', 'image/png')},
             data={'project_id': runtime.project_id, 'usage_kind': 'canvas_upload', 'source_ref': runtime.canvas_id})
         assert upload.status_code == 201, upload.text
@@ -480,6 +482,19 @@ async def test_assistant_video_authorizes_actual_reference_inputs(runtime, image
                 accepted = await runtime.client.post(approval, json=consent)
                 assert accepted.status_code == 200 and accepted.json()['data']['state'] == 'queued', accepted.text
                 assert (await runtime.client.post(approval, json=consent)).json() == accepted.json()
+            elif scenario == 'parameter':
+                assert generation['state'] == 'reapproval_required', generation
+                assert not generation['omitted_references']
+                assert any('随机种子' in item for item in generation['omitted_parameters'])
+                assert generation['changed_input']['requires_parameter_confirmation']
+                await worker.tick()
+                assert not requests and (await runtime.client.get(runtime.url + '/runtime')).json()['data']['runs'] == []
+                difference = generation['changed_input']
+                approval = canvas_chat_action_url(runtime.url, '/generations/assistant-video/approval')
+                accepted = await runtime.client.post(approval, json={
+                    'revision': difference['revision'], 'basis_hash': difference['basis_hash'], 'decision_id': 'seed',
+                })
+                assert accepted.status_code == 200 and accepted.json()['data']['state'] == 'queued', accepted.text
             else:
                 assert generation['state'] == 'queued', generation
                 if scenario == 'combination':
@@ -506,3 +521,4 @@ async def test_assistant_video_authorizes_actual_reference_inputs(runtime, image
             assert len(body['image_list']) == 1 and 'contents' not in body
         else:
             assert path.endswith('/text-to-video/kling-3.0') and body['settings']['aspect_ratio'] == '16:9'
+            assert 'seed' not in body['settings']

@@ -111,7 +111,7 @@ async def test_disabling_business_check_does_not_bypass_invalid_generation_param
     canvas = (await seed_scene_canvas(client, '/canvases/p', json={'name': '独立技术预检'})).json()['data']
     url = canvas_url(f"/canvases/p/{canvas['id']}")
     document = duration_canvas(canvas['document'])
-    document['cards'][2].update(model_id='canvas-video', config={'seconds': 5, 'ratio': '9:9'})
+    document['cards'][2].update(model_id='canvas-video', config={'seconds': 5, 'ratio': '16:9', 'seed': 4294967296})
     document['cards'][3]['disabled_items'] = ['P06:shot:estimated_duration']
     connect_check(document)
     await save_canvas(client, url, document, 0)

@@ -94,8 +94,9 @@ export function VideoModelParameters({ card, capability, disabled, onChange, mod
     || Object.values(capability?.video_modes || {}).some(rule => rule.native_audio_output)
   const advancedSettings = <div id={advancedId} className="generation-video-advanced-panel">
     <label>{uiText("生成有声视频")} <Switch size="small" aria-label={uiText("生成有声视频")}
-      data-diagnostic-control="audio" disabled={disabled || !audioSwitch} checked={audioSwitch && (config.audio ?? defaultAudio)}
+      data-diagnostic-control="audio" disabled={disabled || !audioSwitch} checked={audioSwitch && (config.audio ?? defaultAudio ?? false)}
       onChange={audio => onChange({ ...card, config: { ...config, audio } })} /></label>
+    {audioSwitch && config.audio == null && defaultAudio == null && <small>{uiText("音轨由供应商决定")}</small>}
     {!audioSwitch && <small>{uiText(nativeAudio ? "当前视频模式支持原生音轨，音轨由供应商决定" : knownAudio ? "当前模式不支持有声视频" : "声音能力未确认")}</small>}
     <label>{uiText("随机种子")} <InputNumber size="small" aria-label={uiText("随机种子")} data-diagnostic-control="seed" value={config.seed} disabled={disabled || !capability?.supports_seed}
       onChange={value => onChange({ ...card, config: { ...config, seed: value } })} /></label>

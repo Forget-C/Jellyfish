@@ -6,7 +6,7 @@ import re
 from typing import Any
 from urllib.parse import urlparse
 
-from app.core.integrations.video_adapter_usage import ordered_video_frames, resolve_video_adapter_usage
+from app.core.integrations.video_adapter_usage import ordered_video_frames, resolve_video_adapter_usage, video_route_sends_ratio
 from app.core.integrations.video_capabilities import video_reference_mode
 from app.core.contracts.video_generation import VideoGenerationInput, _strip_optional_b64
 from app.core.integrations.openai.video_payload import to_image_data_url
@@ -63,8 +63,7 @@ def build_create_video_request(input_: VideoGenerationInput) -> tuple[str, dict[
                                 keys=any(_strip_optional_b64(value) for value in frames.key_frames), subjects=False)
     if mode == 'text_to_video':
         return "/ent/v2/text2video", body
-    from app.core.integrations.vidu.q3 import FRAME_MODELS
-    if model in FRAME_MODELS and mode in ("first_frame", "first_last_frames"):
+    if not video_route_sends_ratio("vidu", model, mode):
         body.pop("aspect_ratio", None)
     body["images"] = references
     paths = {

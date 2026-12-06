@@ -59,6 +59,7 @@ class CanvasAssistantGenerationDifference(BaseModel):
     revision: int
     basis_hash: str
     requires_reference_confirmation: bool = False
+    requires_parameter_confirmation: bool = False
 
 
 class CanvasAssistantGenerationApproval(BaseModel):
@@ -81,3 +82,4 @@ class CanvasAssistantGenerationRead(BaseModel):
     review: CanvasAssistantGenerationReview | None = None
     changed_input: CanvasAssistantGenerationDifference | None = None
     omitted_references: list[str] = Field(default_factory=list)
+    omitted_parameters: list[str] = Field(default_factory=list)

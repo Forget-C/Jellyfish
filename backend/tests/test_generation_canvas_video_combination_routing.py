@@ -38,12 +38,24 @@ async def test_kling_omni_submits_subject_without_the_saved_first_frame(runtime,
                 {'id': 'subject-ref', 'kind': 'reference', 'source': sources['subject'], 'binding_id': 'character'},
                 {'id': 'body', 'kind': 'text', 'text': '回头'},
             ]}}
+    first_image = {'canvas_id': runtime.canvas_id, 'card_id': 'first-image', 'port_id': 'image', 'position': 0}
+    subject_image = {'canvas_id': runtime.canvas_id, 'card_id': 'subject-image', 'port_id': 'image', 'position': 0}
     doc = runtime.document
-    doc.update(cards=[{'id': name, 'type': 'content.image', 'file_id': file_id}
-                      for name, file_id in zip(sources, file_ids)] + [card],
-        edges=[{'id': name, 'source_card': name, 'source_port': 'image', 'target_card': 'video', 'target_port': binding['input_port']}
-               for name, binding in zip(sources, card['input_bindings'])],
-        input_order={'video': {'first_frame': ['first'], 'subject_image': ['subject']}})
+    doc.update(cards=[
+        {'id': 'first-image', 'type': 'content.image', 'file_id': file_ids[0]},
+        {'id': 'subject-image', 'type': 'content.image', 'file_id': file_ids[1]},
+        {'id': 'first', 'type': 'reference.character', 'name': '沈雁秋',
+         'image_binding': {'source': first_image, 'file_id': file_ids[0]}},
+        {'id': 'subject', 'type': 'reference.character', 'name': '沈雁秋',
+         'image_binding': {'source': subject_image, 'file_id': file_ids[1]}},
+        card,
+    ], edges=[
+        {'id': 'first-image-edge', 'source_card': 'first-image', 'source_port': 'image', 'target_card': 'first', 'target_port': 'image_source'},
+        {'id': 'subject-image-edge', 'source_card': 'subject-image', 'source_port': 'image', 'target_card': 'subject', 'target_port': 'image_source'},
+        *[{'id': name, 'source_card': name, 'source_port': 'image', 'target_card': 'video', 'target_port': binding['input_port']}
+          for name, binding in zip(sources, card['input_bindings'])],
+    ], input_order={'first': {'image_source': ['first-image-edge']}, 'subject': {'image_source': ['subject-image-edge']},
+                    'video': {'first_frame': ['first'], 'subject_image': ['subject']}})
     response = await runtime.client.put(runtime.url, json={'expected_revision': 1, 'request_id': 'save-combination', 'document': doc})
     assert response.status_code == 200, response.text
 
@@ -61,7 +73,7 @@ async def test_kling_omni_submits_subject_without_the_saved_first_frame(runtime,
     assert not warning['blocks']
     assert preview['input']['video_media']['frames']['first'] is None
     assert preview['input']['video_media']['subjects'][0]['media'][0]['file_id'] == file_ids[1]
-    assert preview['input']['text'] == '@沈雁秋回头'
+    assert preview['input']['text'].splitlines()[0] == '@沈雁秋回头'
 
     accepted = await runtime.client.post(runtime.url + '/runs', json={'preview_token': preview['preview_token'], 'request_id': 'run-combination'})
     assert accepted.status_code == 200, accepted.text
@@ -92,3 +104,5 @@ async def test_kling_omni_submits_subject_without_the_saved_first_frame(runtime,
     assert current['input']['video_media']['frames']['first']['file_id'] == file_ids[0]
     assert current['input']['video_media']['subjects'] == []
     assert any(d['code'] == 'VIDEO_REFERENCE_UNAVAILABLE' for d in current['diagnostics'])
+    assert any(d['code'] == 'DUPLICATE_REFERENCE_NAME' and d['target']['card_id'] == 'first'
+               for d in current['diagnostics'])

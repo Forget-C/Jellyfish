@@ -328,13 +328,14 @@ async def test_video_output_options_apply_to_adopted_mode_and_provider_request(r
         model.capability_profile = {'video_modes': {
             'text_to_video': {'ratios': ['16:9']},
             mode: {
+                'supported': False,
                 'ratios': ['9:16'],
                 'duration_by_resolution': {'720p': {'min_seconds': 4, 'max_seconds': 8}, '1080p': [5, 10]},
             },
         }}
     doc = (await runtime.client.get(runtime.url)).json()['data']['document']
     config = doc['cards'][-1]['config']
-    config.update(ratio='16:9', resolution='1080p', seconds=8)
+    config.update(ratio='2:1', resolution='1080p', seconds=8)
     response = await runtime.client.put(runtime.url, json={'request_id': 'wrong-output', 'expected_revision': 2, 'document': doc})
     assert response.status_code == 200, response.text
     preview = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'v'})).json()['data']
@@ -342,6 +343,7 @@ async def test_video_output_options_apply_to_adopted_mode_and_provider_request(r
     assert {tuple(issue['target'].get('path', [])) for issue in preview['diagnostics'] if issue['severity'] == 'warning'} >= {
         ('config', 'ratio'), ('config', 'seconds'),
     }
+    assert any(issue['code'] == 'VIDEO_MODE_DECLARATION_MISMATCH' for issue in preview['diagnostics'])
     original = await runtime.client.post(runtime.url + '/runs', json={
         'request_id': 'submit-original-output', 'preview_token': preview['preview_token'],
     })
@@ -358,7 +360,8 @@ async def test_video_output_options_apply_to_adopted_mode_and_provider_request(r
         await asyncio.gather(*worker.jobs.values())
         worker.text_pool.shutdown(wait=False)
     (_, submitted), = requests
-    assert submitted['aspect_ratio'] == '16:9'
+    assert preview['model']['params']['ratio'] == '2:1'
+    assert submitted['aspect_ratio'] == '2:1'
     assert submitted['resolution'] == '1080p' and submitted['duration'] == 8
     state = (await runtime.client.get(runtime.url + "/runtime")).json()["data"]
     failed = next(run for run in state["runs"] if run["id"] == original.json()["data"]["run_id"])
@@ -486,7 +489,11 @@ async def test_video_audio_sends_default_or_explicit_choice_to_supplier(runtime,
     assert len(requests) == 1
     path, body = requests[0]
     assert path.endswith('/ent/v2/text2video')
-    assert body['audio'] is (declaration.get('native_audio_output', True) if audio is None else audio)
+    assert preview['model']['params']['audio'] is audio
+    if audio is None:
+        assert 'audio' not in body
+    else:
+        assert body['audio'] is audio
 
 
 @pytest.mark.asyncio
@@ -832,6 +839,7 @@ async def test_kling_omni_worker_sends_bound_character_image(runtime, image_stor
     if outcome == 'accepted' and image_count:
         doc['cards'][1]['config']['audio'] = False
     if outcome == 'success':
+        doc['cards'][1]['config']['audio'] = True
         doc['cards'][1]['input_bindings'] = []
         doc['cards'][1]['prompt']['segments'][0]['text'] = '孙悟空挥棒'
     for index in range(1, image_count):
@@ -872,7 +880,7 @@ async def test_kling_omni_worker_sends_bound_character_image(runtime, image_stor
     assert preview['can_run'], preview['diagnostics']
     if image_count:
         assert not any(d['code'] == 'SUBJECT_IMAGE_SKIPPED' for d in preview['diagnostics']), preview['diagnostics']
-        assert preview['model']['params']['audio'] is (outcome != 'accepted')
+        assert preview['model']['params']['audio'] is {'accepted': False, 'success': True}.get(outcome)
     if image_count == 0:
         assert any(d['code'] == 'SUBJECT_IMAGE_SKIPPED' and '图片不可用' in d['message'] for d in preview['diagnostics'])
     if image_count > 7:
@@ -915,7 +923,10 @@ async def test_kling_omni_worker_sends_bound_character_image(runtime, image_stor
         claims = jwt.decode(token, 'offline-test-signing-key-only-32-bytes', algorithms=['HS256'], issuer='test-access-key')
         assert claims['exp'] > claims['nbf']
     body = json.loads(request.content)
-    assert body['sound'] == ('off' if outcome == 'accepted' else 'on')
+    if outcome in {'accepted', 'success'}:
+        assert body['sound'] == ('off' if outcome == 'accepted' else 'on')
+    else:
+        assert 'sound' not in body
     assert body['model_name'] == 'kling-v3-omni' and '<<<image_1>>>' in body['prompt'] and '孙悟空挥棒' in body['prompt']
     assert len(body['image_list']) == image_count
     item = body['image_list'][0]

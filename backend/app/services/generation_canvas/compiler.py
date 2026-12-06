@@ -57,7 +57,7 @@ def compile_card(document: CanvasDocument, card_id: str, *,
     if card.type == 'model.video':
         for warning in storyboard_reference_warnings(context, context.cards[card_id], capability, model_outputs=model_outputs):
             result.diagnostics.append(warning)
-    for binding in card.input_bindings:
+    for binding in prepared.card.input_bindings:
         source = context.cards.get(binding.source.card_id)
         if isinstance(source, NamedImageReferenceCard) and (problem := reference_name_issue(document, source, distinguish_characters=card.type == 'model.video' and binding.input_port == 'subject_image')):
             result.diagnostics.append(CanvasDiagnostic(code=problem[0], message=problem[1], severity='error', target={'card_id': source.id, 'path': ['name']}, blocks=['run']))
@@ -118,7 +118,7 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
         native_audio = rule.supported and rule.native_audio_output if rule else audio.connected
         if rule and rule.supported and rule.audio_switch:
             native_audio = effective_video_audio(capability, video_mode, card.config.audio)
-        if not native_audio and any(isinstance(item.payload, DesignTextPayload)
+        if native_audio is False and any(isinstance(item.payload, DesignTextPayload)
                                        and item.payload.design_type in ('direction.dialogue', 'direction.sound')
                                        and item.available and item.text for item in result.used):
             detail = {
@@ -318,6 +318,9 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
             declared = capability._declared_video_modes.get(video_mode) if capability._declared_video_modes is not None else None
             kinds = [ref.media_kind for group in media.subjects for ref in group.media]
             reference_count = len(kinds) + len(media.reference_images) + len(media.frames.keys) + int(bool(media.frames.first)) + int(bool(media.frames.last))
+            if declared and not declared.supported and capability.video_modes[video_mode].supported:
+                issue('VIDEO_MODE_DECLARATION_MISMATCH', '当前模型未声明支持本次视频模式，将按原用途尝试提交',
+                      adopted.id if adopted else None, ['input_bindings', adopted.id] if adopted else ['model_id'], warning=True)
             if (declared and declared.max_references is not None and reference_count > declared.max_references
                     and capability.advisory_subject_image_limit is None):
                 issue('VIDEO_REFERENCE_DECLARATION_MISMATCH', '实际参考素材数量超出模型能力声明，将按原值尝试提交',

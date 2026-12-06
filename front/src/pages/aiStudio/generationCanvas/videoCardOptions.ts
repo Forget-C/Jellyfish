@@ -92,7 +92,7 @@ export function videoAudioCapabilities(capability: CanvasModelCapability | undef
   return {
     audioSwitch: rule?.supported === true && rule.audio_switch === true,
     nativeAudio,
-    defaultAudio: capability?.video_default_outputs?.[mode]?.audio ?? nativeAudio,
+    defaultAudio: capability?.video_default_outputs?.[mode]?.audio,
   }
 }
 

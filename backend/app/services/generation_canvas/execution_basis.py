@@ -11,12 +11,12 @@ from app.core.integrations.image_capabilities import resolve_image_mode
 from app.core.integrations.model_capabilities import describe_operation
 from app.core.integrations.media_validation import validate_media_parameters
 from app.core.integrations.video_capabilities import resolve_video_capability, supports_video_audio_switch
-from app.core.integrations.vidu.q3 import FRAME_MODELS
+from app.core.integrations.video_adapter_usage import video_route_sends_ratio
 from app.schemas.generation_canvas import (
     CanvasCompiledInput, CanvasDiagnostic, CanvasDocument, CanvasModelCapability,
     CanvasResolvedOutput, ModelCard,
 )
-from app.services.generation_canvas.capabilities import canvas_text_response_mode, canvas_video_mode, canvas_video_parameters, canvas_video_ratios
+from app.services.generation_canvas.capabilities import canvas_text_response_mode, canvas_video_mode, canvas_video_parameters, canvas_video_ratios, effective_video_audio
 from app.services.generation_canvas.compiler import compile_card, prompt_references
 from app.services.generation_canvas.output_resolution import CanvasOutputContext
 from app.services.llm.task_execution import without_model_credentials
@@ -28,6 +28,11 @@ def video_reference_omissions(diagnostics: list[CanvasDiagnostic], *, require_co
     if not require_confirmation:
         codes.add('VIDEO_REFERENCE_COMBINATION_OMITTED')
     return [issue for issue in diagnostics if issue.code in codes]
+
+
+def video_parameter_omissions(diagnostics: list[CanvasDiagnostic]) -> list[CanvasDiagnostic]:
+    """List saved values that the selected request cannot carry."""
+    return [issue for issue in diagnostics if issue.code == 'VIDEO_PARAMETER_OMITTED']
 
 
 def digest(value) -> str:
@@ -73,11 +78,12 @@ class CanvasBasis:
         route = ({name: value for name, value in execution.items()
                   if name not in {'capability_profile', 'text_response_mode'}} if execution is not None else None)
         actual = {**self._actual, 'config': self.card.config.model_dump()}
-        omissions = video_reference_omissions(self.compiled.diagnostics, require_confirmation=True)
-        if omissions:
-            actual['confirmed_reference_omissions'] = [
-                {'code': issue.code, 'message': issue.message, 'target': issue.target} for issue in omissions
-            ]
+        for name, omissions in (
+            ('confirmed_reference_omissions', video_reference_omissions(self.compiled.diagnostics, require_confirmation=True)),
+            ('confirmed_parameter_omissions', video_parameter_omissions(self.compiled.diagnostics)),
+        ):
+            if omissions:
+                actual[name] = [{'code': issue.code, 'message': issue.message, 'target': issue.target} for issue in omissions]
         return digest({'basis': actual, 'execution': route})
 
     def submission_capability_hashes(self) -> dict[str, str]:
@@ -184,15 +190,15 @@ def _video_parameters(config: dict, compiled: CanvasCompiledInput, capability: C
         adapter = resolve_video_capability(provider=provider, model=model)
         if not config.get('ratio'):
             params['ratio'] = adapter.default_ratio or params.get('ratio')
-        if ((provider == 'kling' or (provider == 'vidu' and model in FRAME_MODELS))
-                and mode in {'first_frame', 'first_last_frames'}):
+        if not video_route_sends_ratio(provider, model, mode):
             params['ratio'] = None
         if provider != 'vidu' and (provider != 'kling' or mode not in adapter.default_output_by_mode):
             params['resolution'] = None
         if not adapter.supports_seed:
             params['seed'] = None
-        if config.get('audio') is not None and supports_video_audio_switch(provider, model, mode):
-            params['audio'] = config['audio']
+        params['audio'] = None
+        if supports_video_audio_switch(provider, model, mode):
+            params['audio'] = effective_video_audio(capability, mode, config.get('audio'))
     return params
 
 
@@ -217,18 +223,19 @@ def build_basis(document: CanvasDocument, card_id: str, outputs: dict[str, list[
     if card.type == 'model.video':
         preferences = parameters
         parameters = _video_parameters(preferences, compiled, model_context.capability, config)
-        for name in ('ratio', 'resolution', 'seed'):
+        for name in ('ratio', 'resolution', 'seed', 'audio'):
             if preferences.get(name) is not None and parameters.get(name) is None:
                 path = ['config', name]
                 compiled.diagnostics = [
                     item for item in compiled.diagnostics
-                    if not (item.code == 'VIDEO_PARAMETER_DECLARATION_MISMATCH' and item.target.get('path') == path)
+                    if not (item.code in {'VIDEO_PARAMETER_DECLARATION_MISMATCH', 'VIDEO_AUDIO_PREFERENCE_INACTIVE'} and item.target.get('path') == path)
                 ]
                 compiled.diagnostics.append(CanvasDiagnostic(
                     code='VIDEO_PARAMETER_OMITTED', severity='warning', blocks=[],
                     message={'ratio': '当前模式本次不发送画幅，已保留卡片偏好',
                              'resolution': '当前模式本次不发送分辨率，已保留卡片偏好',
-                             'seed': '当前模式本次不发送随机种子，已保留卡片偏好'}[name],
+                             'seed': '当前模式本次不发送随机种子，已保留卡片偏好',
+                             'audio': '当前模式本次不发送音轨设置，已保留卡片偏好'}[name],
                     target={'card_id': card.id, 'path': path},
                 ))
         if config and compiled.video_media is not None and preferences.get('audio') is not None and parameters.get('audio') is not None:

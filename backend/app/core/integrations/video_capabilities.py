@@ -9,7 +9,7 @@ from app.core.contracts.model_capabilities import VideoDurationRange, VideoModeD
 from app.core.contracts.provider import ProviderKey
 from app.core.contracts.model_provider import ModelProviderConfigurationError
 from app.core.contracts.provider_media import ProviderVideoInput
-from app.core.contracts.video_generation import AudioCapability, VideoGenerationInput, VideoRatio
+from app.core.contracts.video_generation import AudioCapability, VideoGenerationInput
 
 ALLOWED_RATIOS = {"16:9", "4:3", "1:1", "3:4", "9:16", "21:9"}
 DEFAULT_RATIO_TO_SIZE_MAPPING: dict[str, str] = {
@@ -378,7 +378,7 @@ def derive_provider_size(
     *,
     provider: ProviderKey,
     model: str | None,
-    ratio: VideoRatio,
+    ratio: str,
 ) -> str | None:
     cap = resolve_video_capability(provider=provider, model=model)
     mapping = cap.ratio_to_size_mapping or DEFAULT_RATIO_TO_SIZE_MAPPING

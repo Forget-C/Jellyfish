@@ -158,7 +158,8 @@ async def read_generation(db: AsyncSession, canvas_id: str, source_id: str) -> C
     shown_input = pending['after'] if pending else approval.get('authorized') or {}
     return CanvasAssistantGenerationRead(card_id=entry.card_id, requested_count=entry.requested_count,
         state=state, error=error, versions=versions, review=review, changed_input=pending,
-        omitted_references=shown_input.get('omitted_references', []))
+        omitted_references=shown_input.get('omitted_references', []),
+        omitted_parameters=shown_input.get('omitted_parameters', []))
 
 
 async def publish_generation_changes(sessions):
