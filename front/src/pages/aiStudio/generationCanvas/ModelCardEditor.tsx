@@ -32,7 +32,6 @@ import { PromptDraftContext, PromptEditingContext } from './PromptEditingContext
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { CardComposer } from './CardComposer'
-import { defaultVideoRatio } from './modelCardDefaults'
 import { compiledVideoReferences, videoAudioCapabilities, videoOutputChoices, videoRatios, videoReferenceIssue, videoReferenceMode, videoReferenceUses } from './videoCardOptions'
 import { CanvasModelSelect } from './CanvasModelSelect'
 import './materialComposer.css'
@@ -107,8 +106,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
   const videoMode = savedVideo?.mode ?? videoReferenceMode(videoUses)
   const [secondsDraft, setSecondsDraft] = useState<string>()
   const videoOutput = videoCard && videoOutputChoices(videoCard.config, capability, videoMode, secondsDraft)
-  const savedDurationIssue = !refreshingVideo && !resolved.error && videoCompilation?.revision === savedRevision && videoOutput?.secondsIssue
-  const durationPending = !!(videoCard && editorOpen && !disabled && (secondsDraft !== undefined || savedDurationIssue))
+  const durationPending = !!(videoCard && editorOpen && !disabled && (secondsDraft !== undefined || videoOutput?.invalidSeconds))
   useLayoutEffect(() => {
     if (!durationPending || !onPendingVideoDuration) return
     onPendingVideoDuration(card.id)
@@ -117,8 +115,8 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
   const commitSeconds = () => {
     if (!videoCard || !videoOutput || secondsDraft === undefined) return true
     if (disabled || !capability) return false
-    const { seconds, secondsIssue } = videoOutput
-    if (seconds !== null && secondsIssue) return false
+    const { seconds, invalidSeconds } = videoOutput
+    if (invalidSeconds) return false
     if (seconds !== (videoCard.config?.seconds ?? null)
       && onChange({ ...videoCard, config: { ...videoCard.config, seconds } }) === false) return false
     setSecondsDraft(undefined)
@@ -143,11 +141,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
       onModelSelect?.(defaultModelId, 'system-default')
       return
     }
-    const ratio = defaultVideoRatio(capability, videoMode)
-    if (videoCard && !resolved.loading && !videoCard.config?.ratio && ratio) {
-      onChange({ ...videoCard, config: { ...videoCard.config, ratio } })
-    }
-  }, [capability, card, defaultModelId, disabled, onChange, onModelSelect, resolved.loading, suppressAutomaticDefaults, videoCard, videoMode])
+  }, [card, defaultModelId, disabled, onModelSelect, suppressAutomaticDefaults])
   const imageReferenceMode = capability?.image_modes?.edit || capability?.image_modes?.reference_image
   const adoptedImages = new Map<string, CanvasResolvedOutput>()
   if (card.type === 'model.image') {
@@ -208,8 +202,8 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
     const value = videoCard.config || {}
     const referenceIssue = savedVideo ? savedVideo.issue : videoReferenceIssue(capability, videoUses, videoCard.prompt, plannedFramePair)
     if (referenceIssue) diagnostics.push(uiText(referenceIssue))
-    if (value.ratio && !videoRatios(capability, videoMode).includes(value.ratio)) diagnostics.push(uiText("当前模式不支持已有视频画幅，配置已保留"))
-    if (value.resolution && !videoOutput?.resolutions.includes(value.resolution)) diagnostics.push(uiText("当前模式不支持已有视频分辨率，配置已保留"))
+    if (value.ratio && !videoRatios(capability, videoMode).includes(value.ratio)) diagnostics.push(uiText("当前模式未声明支持已有视频画幅，配置已保留"))
+    if (value.resolution && !videoOutput?.resolutions.includes(value.resolution)) diagnostics.push(uiText("当前模式未声明支持已有视频分辨率，配置已保留"))
     if (typeof value.audio === 'boolean' && !audioSwitch) diagnostics.push(uiText("当前视频模式无法切换音轨，已有设置已保留"))
     if (typeof value.seed === 'number' && !capability.supports_seed) diagnostics.push(uiText("当前模型不支持已有随机种子，配置已保留"))
   }
@@ -246,7 +240,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
     if (promptDraft || missingPromptConnection(prompt)) setPromptDraft(prompt)
     else onChange(withEditorPrompt(card, prompt))
   }
-  const submitDisabled = !!(disabled || busy || checking || runDisabled || promptDraft || savedDurationIssue || secondsDraft !== undefined && videoOutput?.secondsIssue || !hasInput)
+  const submitDisabled = !!(disabled || busy || checking || runDisabled || promptDraft || videoOutput?.invalidSeconds || !hasInput)
   const submit = () => { if (!submitDisabled && commitSeconds()) onPrecheck?.() }
   const [subjectActionError, setSubjectActionError] = useState('')
   const subjectWarnings = videoCard ? videoCompilation?.diagnostics?.filter(item => item.code.startsWith('SUBJECT_IMAGE_') || item.code === 'CREATIVE_REFERENCE_IMAGE_MISSING') || [] : []

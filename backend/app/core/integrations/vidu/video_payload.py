@@ -21,7 +21,9 @@ def build_create_video_request(input_: VideoGenerationInput) -> tuple[str, dict[
         raise ValueError("Vidu video generation requires model")
     validate_vidu_video_options(input_)
     references = _ordered_references(input_)
-    body: dict[str, Any] = {"model": model, "prompt": (input_.prompt or "").strip(), "aspect_ratio": input_.ratio}
+    body: dict[str, Any] = {"model": model, "prompt": (input_.prompt or "").strip()}
+    if input_.ratio is not None:
+        body["aspect_ratio"] = input_.ratio
     if input_.seconds is not None:
         body["duration"] = int(input_.seconds)
     if input_.seed is not None:
@@ -63,7 +65,7 @@ def build_create_video_request(input_: VideoGenerationInput) -> tuple[str, dict[
         return "/ent/v2/text2video", body
     from app.core.integrations.vidu.q3 import FRAME_MODELS
     if model in FRAME_MODELS and mode in ("first_frame", "first_last_frames"):
-        body.pop("aspect_ratio")
+        body.pop("aspect_ratio", None)
     body["images"] = references
     paths = {
         'first_frame': '/ent/v2/img2video',

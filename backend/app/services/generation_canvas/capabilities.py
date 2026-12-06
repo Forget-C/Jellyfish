@@ -229,7 +229,7 @@ def image_reference_issues(capability: CanvasModelCapability, media: list[Canvas
 
 
 def parameter_diagnostics(card: ModelCard, capability: CanvasModelCapability, *, has_reference: bool = False,
-                          video_mode: VideoOperationMode | None = None) -> list[dict]:
+                          video_mode: VideoOperationMode | None = None, canvas_submission: bool = False) -> list[dict]:
     """保存允许不完整配置；编译/预检和界面共享有效参数诊断。"""
     issues = []
     def issue(field, message):
@@ -246,14 +246,24 @@ def parameter_diagnostics(card: ModelCard, capability: CanvasModelCapability, *,
             issue('model_id', '当前模型不支持文生图')
         return issues
     ratios = profiles if image_mode else canvas_video_ratios(capability, video_mode)
+    def video_output_issue_at(field, message):
+        if canvas_submission:
+            issues.append({'code': 'VIDEO_PARAMETER_DECLARATION_MISMATCH', 'severity': 'warning',
+                           'message': message, 'target': {'card_id': card.id, 'path': ['config', field]}, 'blocks': []})
+        else:
+            issue(field, message)
+
     if ratio and ratio not in ratios:
-        issue('ratio' if card.type == 'model.video' else 'target_ratio', '当前模型不支持该画幅')
-    if card.type == 'model.video' and not ratio and not (video_mode and ratios):
+        if card.type == 'model.video':
+            video_output_issue_at('ratio', '当前模型未声明支持该画幅，供应商可能拒绝本次请求')
+        else:
+            issue('target_ratio', '当前模型不支持该画幅')
+    if card.type == 'model.video' and not canvas_submission and not ratio and not (video_mode and ratios):
         issue('ratio', '请选择视频画幅')
     seconds = config.get('seconds')
     if seconds is not None and ((capability.min_seconds is not None and seconds < capability.min_seconds)
                                 or (capability.max_seconds is not None and seconds > capability.max_seconds)):
-        issue('seconds', '时长超出模型允许范围')
+        video_output_issue_at('seconds', '当前模型未声明支持该时长，供应商可能拒绝本次请求')
     video_rule = capability.video_modes.get(video_mode) if video_mode else None
     if video_mode and config.get('audio') is not None and not (video_rule and video_rule.supported and video_rule.audio_switch):
         issues.append({'code': 'VIDEO_AUDIO_PREFERENCE_INACTIVE', 'severity': 'warning',
@@ -264,10 +274,10 @@ def parameter_diagnostics(card: ModelCard, capability: CanvasModelCapability, *,
         defaults = (declared_default.resolution, declared_default.seconds) if declared_default else None
         output_issue = video_output_issue(video_rule, config.get('resolution'), seconds, defaults)
         if output_issue == 'resolution':
-            issue('resolution', '当前视频模式不支持该分辨率，请选择有效分辨率')
+            video_output_issue_at('resolution', '当前视频模式未声明支持该分辨率，供应商可能拒绝本次请求')
         elif output_issue == 'seconds':
-            issue('seconds', '时长超出当前视频模式及分辨率允许范围')
-    if config.get('seed') is not None and not capability.supports_seed:
+            video_output_issue_at('seconds', '当前模式及分辨率未声明支持该时长，供应商可能拒绝本次请求')
+    if config.get('seed') is not None and not capability.supports_seed and not (canvas_submission and card.type == 'model.video'):
         issue('seed', '当前模型不支持随机种子')
     if card.type == 'model.video' and config.get('seed') is not None and not -1 <= config['seed'] <= 4294967295:
         issue('seed', '随机种子须为 -1 或 [0, 2^32-1]')

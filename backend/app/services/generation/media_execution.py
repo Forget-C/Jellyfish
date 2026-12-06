@@ -147,8 +147,11 @@ async def build_media_input(task: Task, snapshot: ResolvedGenerationSnapshot, fi
     config = snapshot.execution_config
     if config:
         profile = ModelCapabilityProfile.model_validate(config.capability_profile or {})
-        effective = require_media_operation(config.provider_key, model_name, profile, "video_generation")
-        validate_video_declaration(config.provider_key, video, effective.video_modes, canvas_submission=task.target_type == "canvas_node")
+        canvas_submission = task.target_type == "canvas_node"
+        video._canvas_output_preferences = canvas_submission
+        video_profile = ModelCapabilityProfile() if canvas_submission else profile
+        effective = require_media_operation(config.provider_key, model_name, video_profile, "video_generation")
+        validate_video_declaration(config.provider_key, video, effective.video_modes, canvas_submission=canvas_submission)
     return video
 
 
