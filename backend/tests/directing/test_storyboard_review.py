@@ -13,7 +13,7 @@ from app.models.llm import Model, Provider
 from app.models.studio import Chapter
 from app.models.task import Task
 from app.services.directing.errors import DirectingOutputError
-from app.services.directing.storyboard_prompt import write_video_prompt
+from app.services.directing.storyboard_prompt import input_identity, write_video_prompt
 from app.services.directing.storyboard_repair import repair_storyboard
 from app.services.directing.storyboard_review import review_storyboard
 from app.task_worker import TaskWorker
@@ -33,6 +33,47 @@ def test_invalid_model_output_identifies_its_stage(operation, label):
     assert failure.value.diagnostics.model_dump() == {
         'output': 'invalid model output', 'issues': [label + '格式无效：ValidationError'],
     }
+
+
+def test_draft_review_maps_only_the_owning_shots_beat(monkeypatch):
+    monkeypatch.setattr('app.task_worker.prompt_units', lambda _checkpoint: [])
+    task = SimpleNamespace(input_snapshot={'run_args': {'script_text': '她停住。', 'mode': 'complete', 'objects': []}},
+                           storyboard_interaction={})
+    inputs = TaskWorker._storyboard_review_inputs(task, {'document': {'cards': [{'id': 'beat-card', 'type': 'direction.beat'}], 'storyboard': {
+        'origins': {'beat-card': {'semantic_key': 'shot:s2:beat'}}}},
+        'review_draft': {'shots': [{'id': 's1'}, {'id': 's2', 'beat': {'state': 'proposal', 'text': '停住'}}]}})
+    targets = [{'shot_id': shot, 'design_id': 'beat-card', 'field_id': 'audience_must_see'} for shot in ('s2', 's1')]
+    reply = {'issues': [{'kind': 'conflict', 'shot_ids': ['s1', 's2'], 'requirements': '手部接触不连续',
+                         'suggestion': '继承手的状态', 'repair_targets': targets}]}
+    model = SimpleNamespace(invoke=lambda _: SimpleNamespace(content=json.dumps(reply)))
+    fixed, unrelated = review_storyboard(model, inputs).issues[0].repair_targets
+    assert fixed.key == ('s2', None, 'beat')
+    assert unrelated.key == ('s1', 'beat-card', 'audience_must_see')
+
+
+def test_prompt_writer_resolves_short_identifiers_only_within_this_unit():
+    row = {'binding_id': 'original-binding', 'card': {'id': 'original-design', 'type': 'direction.style'}}
+    inputs = {'designs': [row], 'references': [], 'script_text': '她停住。',
+              'prompt_unit': {'shot': {'reference_uses': [{'binding_id': 'unavailable-image', 'active': False}]}}}
+
+    inputs['current_prompt'] = [{'kind': 'text', 'text': '先走向'}, {'kind': 'reference', 'binding_id': 'original-binding'},
+                                {'kind': 'text', 'text': '再停步'}]
+    assert input_identity(inputs) == input_identity({**inputs, 'prompt_unit': {'shot': {}}})
+
+    def write(messages):
+        assert 'unavailable-image' not in messages[1].content
+        [design] = json.loads(messages[1].content)['designs']
+        assert json.loads(messages[1].content)['current_prompt'] == [
+            {'kind': 'text', 'text': '先走向'}, {'kind': 'reference', 'binding_id': design['binding_id']},
+            {'kind': 'text', 'text': '再停步'}]
+        assert design['binding_id'] != row['binding_id'] and design['card']['id'] != row['card']['id']
+        return SimpleNamespace(content=json.dumps({'segments': [
+            {'kind': 'text', 'text': '固定机位。'}, {'kind': 'reference', 'binding_id': design['binding_id']}],
+            'designs': [{'card_id': design['card']['id'], 'placement': 'reference'}]}))
+
+    result = write_video_prompt(SimpleNamespace(invoke=write), inputs)
+    assert result.segments[1].binding_id == 'original-binding'
+    assert result.designs[0].card_id == 'original-design'
 
 
 @pytest.mark.asyncio
@@ -60,10 +101,11 @@ async def test_review_retry_uses_the_retained_draft_and_protects_application(tmp
                         return SimpleNamespace(content='unparseable review')
                     return SimpleNamespace(content=json.dumps({'issues': [{'kind': 'conflict', 'shot_ids': ['first', 'first'] if failure == 'duplicate_shot' else ['unknown'],
                         'requirements': '未知镜头', 'suggestion': '无效建议'}]}))
-                result = {'issues': [{'kind': kind, 'shot_ids': ['first', 'second'],
+                first = next((key for key, value in args.get('canvas_shot_ids', {}).items() if value == 'first'), 'canvas-first')
+                result = {'issues': [{'kind': kind, 'shot_ids': [first, 'second'],
                     'requirements': '静止与入场冲突，近景同时要求头、手和双脚；未交代从右手换到左手',
                     'suggestion': '保留原站位和右手，近景只拍手',
-                    'repair_targets': [{'shot_id': 'first', 'design_id': 'continuity', 'field_id': 'change'}] if kind == 'conflict' else []}]}
+                    'repair_targets': [{'shot_id': first, 'design_id': 'continuity', 'field_id': 'change'}] if kind == 'conflict' else []}]}
             else:
                 drafts.append(args)
                 result = {'shots': [{'id': 'first', 'excerpt': '张三站在车旁不动。', 'designs': [{'id': 'continuity',

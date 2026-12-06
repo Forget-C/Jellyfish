@@ -301,6 +301,15 @@ class ProposedCanvasBatchGroup(BaseModel):
         ProposedBatchField | ProposedBatchCard | ProposedBatchRemoval | ProposedBatchConnection | VideoTextUse | VideoCharacterUse, Field(discriminator='kind'),
     ]] = Field(min_length=1)
 
+    @model_validator(mode='before')
+    @classmethod
+    def use_single_card_title(cls, value):
+        """A single named new card also identifies its approval group."""
+        match value:
+            case {'changes': [{'kind': 'add_card', 'display_title': str() as title}]} if 'title' not in value:
+                return {**value, 'title': title[:100]}
+        return value
+
 
 ProposedCanvasBatch = Annotated[list[ProposedCanvasBatchGroup], Field(min_length=1, max_length=8)]
 

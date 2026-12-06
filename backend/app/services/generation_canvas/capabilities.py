@@ -126,6 +126,14 @@ def canvas_video_modes(
     }) for mode, rule in modes.items()}
 
 
+def video_timing(capability: CanvasModelCapability) -> dict:
+    """Project the frozen duration limits and mode-specific options for shot planning."""
+    return capability.model_dump(mode='json', include={
+        'model_id': True, 'min_seconds': True, 'max_seconds': True, 'video_default_outputs': True,
+        'video_modes': {'__all__': {'supported', 'duration_by_resolution', 'reference_kinds', 'max_references'}},
+    }, exclude_none=True)
+
+
 def canvas_video_mode(media: VideoMediaInput) -> VideoOperationMode:
     """Classify the media actually included in canvas input compilation."""
     if media.reference_images:

@@ -92,6 +92,7 @@ class CanvasAssistantEditDraft:
         self.unavailable_origins: dict[tuple[str | None, str, str | None], bool] = {}
         self.visible_ids = {card.id for card in self.visible_document.cards}
         self.video_inputs = ({}, {})
+        self.default_video_model_id: str | None = None
         self.applied_cards: dict[str, CanvasAssistantChange] = {}
         self.reused_cards: set[str] = set()
         self.repair_exclusions: set[tuple[str, str, str]] = set()
@@ -447,6 +448,8 @@ class CanvasAssistantEditDraft:
                 card, text = assistant_card_configuration(operation.card, uuid4().hex)
             except ValueError as exc:
                 raise ToolException('Choose a card available in the catalog') from exc
+            if isinstance(card, VideoModelCard):
+                card.model_id = self.default_video_model_id
             copy_of = operation.copy_of
             if not copy_of:
                 existing = self.existing_creation(operation.card, operation.reference, operation.display_title)

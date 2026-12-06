@@ -38,7 +38,7 @@ from app.schemas.canvas_assistant import (CanvasAssistantApprovalSetting, Canvas
                                           CanvasAssistantEventPayload)
 from app.schemas.canvas_assistant_edit import CanvasAssistantProposal, CanvasAssistantProposalIssue
 from app.schemas.canvas_assistant_layout import CanvasAssistantLayout
-from app.schemas.generation_canvas import CanvasDocument
+from app.schemas.generation_canvas import CanvasDocument, VideoModelCard
 from app.services.generation_canvas.assistant_budget import CanvasContextLimit, CONTEXT_LIMIT_ERROR, messages_within_budget, revision_subject
 from app.services.generation_canvas.assistant_checkpoint import (
     CanvasCheckpointer, CheckpointMediaUnavailable, assistant_lease_heartbeat, assistant_lease_now,
@@ -94,6 +94,7 @@ from app.services.generation_canvas.assistant_preview_budget import PREVIEW_ATTE
 from app.services.generation_canvas.assistant_preview_submission import claim_preview, retain_preview
 from app.services.generation_canvas.model_adapter import CanvasModelAdapter, CanvasModelApprovalScope, INVALID_COMMAND, PREVIEW_TOOL, public_canvas_reply
 from app.services.generation_canvas.planning_tools import CanvasPlanningPreview, CanvasPlanningTools
+from app.services.generation_canvas.model_options import video_planning_basis
 from app.services.generation_canvas.catalog import canvas_catalog
 from app.core.contracts.model_provider import UnsupportedModelInput
 from app.core.integrations.text_capabilities import supports_synchronized_video_audio
@@ -1451,7 +1452,9 @@ class CanvasAssistant:
         write_plan = explanation is None and opening_request == '写入画布'
         continue_plan = explanation is None and opening_request == '按此方案继续'
         if edit_draft:
-            edit_draft.writing_shot_plan = write_plan or continue_plan
+            edit_draft.writing_shot_plan = write_plan or continue_plan or (
+                not planning and any(word in request_text.casefold() for word in ('剧本', '分镜', '拆镜', 'storyboard', 'shot plan'))
+            )
         read_order = edit_draft.user_request if edit_draft is not None else request_text
         cards = prioritize_context_cards(context, read_order) if context else []
         page_size = CANVAS_PAGE_SIZE if max_input_tokens is None else max(1, min(CANVAS_PAGE_SIZE, max_input_tokens // 512))
@@ -1460,6 +1463,7 @@ class CanvasAssistant:
         _, tool_results, subtasks, _ = read_history.setdefault(turn_id, (context, {}, {}, None))
         historical_reads = any(results for _, results, _, _ in read_history.values())
         read_lock = asyncio.Lock()
+        timing_models = {}
 
         @tool(args_schema=_NativeCanvasReadOptions, description=(
             CANVAS_READ_DESCRIPTION + '可按 read_reference 回读历史依据原文，此时 offset 为字符偏移量。'
@@ -1483,6 +1487,18 @@ class CanvasAssistant:
                     page = _NO_CANVAS_READ_SCOPE
                 else:
                     candidates = filter_context_cards(cards, context.display_titles, **options.filters())
+                    if timing_request and model_adapter and options.view == 'detail':
+                        start, end = options.offset, options.offset + min(options.limit, page_size)
+                        visible = candidates[start:end]
+                        missing = [card for card in visible if card.get('type') == 'model.video'
+                                   and card.get('model_id') and card['model_id'] not in timing_models]
+                        if missing:
+                            async with model_adapter.planning.sessions() as db:
+                                extra = await video_planning_basis(db, missing)
+                            timing_models.update(extra['models'])
+                        candidates = [*candidates[:start], *[
+                            {**card, 'video_timing': timing_models.get(card.get('model_id'))}
+                            if card.get('type') == 'model.video' else card for card in visible], *candidates[end:]]
                     page = budgeted_tool_page(context, candidates, options=options, limit=min(options.limit, page_size),
                                              runtime=runtime, tools=tools, system=system, budget=max_input_tokens,
                                              messages=batch_messages)
@@ -1506,6 +1522,13 @@ class CanvasAssistant:
                 guidance += '发送时的选区可帮助理解指代，当前描述优先。选中卡片 ID：' + json.dumps(selection_hint, ensure_ascii=False)
         if write_plan and context is None:
             return '这轮没有收到画布范围，未发起写入。请选择当前画布或目标卡片，再生成待审批的修改提案。', [], None
+        initial_pages = []
+        if (supports_tools and model_adapter and edit_draft and (write_plan or continue_plan) and context
+                and context.scope == 'canvas' and not context.cards and not edit_draft.visible_document.cards):
+            empty_page = await model_adapter.planning.read(CanvasReadOptions(view='detail'))
+            empty_page.pop('catalog', None)
+            initial_pages.append(empty_page)
+            guidance += '\n当前整张空画布已读取：' + json.dumps(empty_page, ensure_ascii=False)
         used_skills: dict[str, CanvasAssistantSkillUse] = {}
         tools = [read_canvas] if (context or historical_reads) and supports_tools else []
         assigned = () if explanation is not None else (
@@ -1520,6 +1543,17 @@ class CanvasAssistant:
                 used_skills[skill.id] = skill.receipt()
                 skill_prompt.append(f'\n[专业技能 {skill.id}]\n{body}\n')
         professional = ''.join(skill_prompt)
+        timing_request = write_plan or continue_plan or any(
+            word in request_text.casefold() for word in ('分镜', '镜头', '剧本', '视频', '时长', '秒', 'storyboard', 'video', 'shot'))
+        basis = None
+        if model_adapter and context and explanation is None and timing_request:
+            async with model_adapter.planning.sessions() as db:
+                basis = await video_planning_basis(db, cards[:page_size])
+                timing_models.update(basis['models'])
+            professional += ('\n制作片段标题保留镜号与段号，同一故事镜头的多张卡共用镜号。'
+                             '首轮拆镜使用目标模式、分辨率的有效时长，同一视点可连续表演时优先单镜。'
+                             '保留明确切点和精确时长。无可用模型时只给预计时长。'
+                             '\n视频时长规划依据：' + json.dumps(basis, ensure_ascii=False) + '\n')
         if edit_draft and edit_draft.applied_cards:
             professional += ('按历史审批回执定位原卡，补充字段或连线用真实 ID。只有用户明确要求另建副本时，'
                              '使用批量 add_card 并指定 copy_of 原卡 ID，在审批摘要显式说明复制。')
@@ -1537,6 +1571,11 @@ class CanvasAssistant:
                              '基于实际读取的资料，明确缺失依据。等待用户要求按此方案继续。')
         if write_plan or continue_plan:
             professional += ('将当前对话中最近一份创作方案转换为可审批的修改提案。'
+                             '每次预演是完整提案快照，新的预演取代前一次。把所有制作片段的视频卡放进同一次预演。'
+                             '先落实有依据的视频卡及秒数；可选素材缺失时另列待补，避免只提交参考卡。'
+                             '建卡参数示例：{"groups":[{"title":"镜号与段号","changes":[{"kind":"add_card",'
+                             '"reference":"segment-a","display_title":"镜号与段号","card":{"kind":"add_model_card",'
+                             '"modality":"video","prompt":"本段动作、机位与节奏","seconds":8}}]}]}。示例秒数替换成方案值。'
                              '逐项核对方案与现有卡，优先复用，并按当前画布目录选择专用卡、填写有效字段。'
                              '明确交代原方案镜头数、可独立编辑的镜头数、复用或新增内容、已表达的依赖和未能表达的差异。'
                              '逐镜制作时用镜号开头命名审批组，例如 S04 · 金箍棒落点。'
@@ -1631,7 +1670,7 @@ class CanvasAssistant:
                 name = request.tool_call['name']
                 if context is not None and name in CANVAS_PREVIEW_TOOLS:
                     history = request.state['messages']
-                    pages = read_canvas_pages(history)
+                    pages = initial_pages + read_canvas_pages(history)
                     latest = history[-1]
                     reading_summary = isinstance(latest, AIMessage) and any(
                         call['name'] == 'read_canvas' and call['args'].get('view') == 'summary' for call in latest.tool_calls)
@@ -1743,7 +1782,7 @@ class CanvasAssistant:
                 raise HTTPException(502, MODEL_FAILED)
             return raw_reply, [], None
         earlier_design = earlier_canvas_prose(history[:-1]) if supports_tools else ''
-        pages = read_canvas_pages(history) if supports_tools and context is not None else []
+        pages = initial_pages + read_canvas_pages(history) if supports_tools and context is not None else []
         attempted_preview = any(message.type == 'tool' and message.name in CANVAS_PREVIEW_TOOLS for message in history)
         needs_detail = attempted_preview or write_plan or continue_plan or (edit_draft and edit_draft.proposal) or (
             layout_draft and layout_draft.proposal)
@@ -1889,6 +1928,35 @@ class CanvasAssistant:
                 except Exception as error:
                     logger.info('Canvas assistant repair ended: %s', type(error).__name__)
                     break
+        if (supports_tools and (continue_plan or write_plan) and model_adapter and edit_draft and context
+                and context.scope == 'canvas' and not any(isinstance(card, VideoModelCard) for card in edit_draft.visible_document.cards)
+                and not edit_draft.proposal_issues
+                and basis and basis['new_card_model']
+                and any(isinstance(msg, AIMessage) and any(term in msg.text for term in ('分镜', '视频卡', '制作片段'))
+                        for msg in messages[-3:-1])):
+            # Native models sometimes finish with prose or only a reference-card preview.
+            recovery = HumanMessage(content=(
+                '逐卡核对最近获准分镜方案的完整制作片段清单。以创作者确认的方案为准。'
+                '若仍待用户选择、只需素材、依赖必需参考才可定时长或没有明确可实施的方案，返回 {"segments":[]}。'
+                '已有对应视频卡时在该段补写其原 reference，新段省略 reference。已有视频预演：'
+                + json.dumps(model_adapter.latest_preview.video_creations(), ensure_ascii=False) + '\n'
+                '按方案的顺序逐卡返回 {"segments":[{"title":"镜号和段号加卡名","prompt":"本段完整的拍摄描述",'
+                '"seconds":整数秒数}]}。只输出 JSON。'
+            ))
+            writer = build_chat_agent(client, tools=[], middleware=[middleware[0]], budget=budget,
+                                      system_prompt='按已确认的方案整理字段。\n视频时长规划依据：' + json.dumps(basis, ensure_ascii=False))
+            try:
+                async with budget.timeout():
+                    written = await writer.ainvoke({'messages': [*messages, AIMessage(content=reply), recovery]})
+            except Exception as error:
+                logger.info('Canvas segment preview recovery ended: %s', type(error).__name__)
+                written = None
+            if preview := await model_adapter.preview_planned_videos(written['messages'][-1].text if written else ''):
+                _use_validated_preview(edit_draft, preview)
+                if checkpoint:
+                    await checkpoint.save_canvas_preview(preview)
+                if preview.video_creations() and not preview.issues:
+                    reply += '\n\n已补充视频卡及逐卡秒数，等待审批。素材和连线以确认卡列出的改动为准。'
         if prefix and not reply.startswith(prefix):
             reply = '\n\n'.join(filter(None, [prefix, reply]))
         if edit_draft and edit_draft.proposal_issues:

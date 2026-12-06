@@ -15,6 +15,7 @@ from app.schemas.canvas_assistant import CanvasAssistantReadContext
 from app.schemas.canvas_assistant_edit import (
     CanvasAssistantEditGroup, CanvasAssistantProposal, CanvasAssistantProposalIssue, ProposedCanvasBatchGroup,
 )
+from app.schemas.canvas_assistant_structure import AddCanvasCardTarget, AddModelCard
 from app.schemas.canvas_edit_intents import CanvasEditIntent, VideoDurationEdit
 from app.schemas.generation_canvas import CanvasCompiledInput, CanvasDocument, CanvasRead, VideoModelCard
 from app.services.chat.execution_budget import AttemptBudget, AttemptUsage
@@ -25,7 +26,7 @@ from app.services.generation_canvas.assistant_edits import CanvasAssistantEditDr
 from app.services.generation_canvas.assistant_preview_budget import (
     PREVIEW_ATTEMPT_LIMIT, CanvasPreviewAttempts, auxiliary_preview_scope, preview_fingerprint,
 )
-from app.services.generation_canvas.capabilities import model_capability, parameter_diagnostics
+from app.services.generation_canvas.model_options import default_video_option, get_canvas_model_option
 from app.services.generation_canvas.catalog import canvas_catalog
 from app.services.generation_canvas.edits import (
     CanvasEditGroupPreview, CanvasEditPreview, canvas_edits, project_canvas_edit_group,
@@ -50,6 +51,14 @@ class CanvasPlanningPreview(BaseModel):
     def tool_result(self) -> dict:
         """模型只读所见差异摘要及预演身份，完整计划留在业务侧。"""
         return self.model_dump(mode='json', exclude={'plan', 'attempt_state'})
+
+    def video_creations(self) -> list[dict]:
+        """Project the titles, local references and effective seconds of proposed new video cards."""
+        edits = [edit for group in ((self.proposal.groups or []) if self.proposal else []) for edit in group.edits]
+        seconds = {edit.card_id: int(edit.after) for edit in edits if isinstance(edit.target, VideoDurationEdit) and edit.after.isdecimal()}
+        return [{'reference': edit.origin_reference, 'title': edit.card_name, 'seconds': seconds.get(edit.card_id)}
+                for edit in edits if isinstance(edit.target, AddCanvasCardTarget) and isinstance(edit.target.card, AddModelCard)
+                and edit.target.card.modality == 'video']
 
 
 @dataclass(frozen=True)
@@ -133,15 +142,10 @@ class CanvasPlanningTools:
                 continue
             try:
                 candidate = project_canvas_edit_group(current.document, checked)
-                duration_ids = {edit.card_id for edit in summary.edits if isinstance(edit.target, VideoDurationEdit)}
-                for card in candidate.cards:
-                    if card.id not in duration_ids or not isinstance(card, VideoModelCard) or not card.model_id:
-                        continue
-                    capability = await model_capability(db, card.model_id)
-                    invalid = any(issue['target']['path'] == ['config', 'seconds']
-                                  for issue in parameter_diagnostics(card, capability))
-                    if invalid:
-                        raise diagnostic('INVALID_EDIT_VALUE', '所选模型的当前时长范围已变化，请重新核对。', {})
+                try:
+                    await self._validate_durations(db, candidate, summary)
+                except CanvasDomainError as exc:
+                    raise diagnostic('INVALID_EDIT_VALUE', '原预演的模型或有效时长已变化，请重新核对。', {}) from exc
             except HTTPException as exc:
                 if not isinstance(exc, CanvasDomainError) and exc.status_code != 404:
                     raise
@@ -193,6 +197,10 @@ class CanvasPlanningTools:
                 draft.visible_document, draft.readable_card_ids | draft.cards.keys(),
                 expected_revision=None if self.draft else current.revision,
             )
+            default = await default_video_option(db)
+            if default and default.capability:
+                draft.default_video_model_id = default.id
+                draft.video_inputs[1][default.id] = default.capability
             exhausted = attempts.exhausted_issues(blocked)
             proposed = draft.preview_batch(groups, blocked=exhausted) if 0 not in blocked else None
             issues = exhausted if 0 in blocked else draft.proposal_issues
@@ -252,10 +260,31 @@ class CanvasPlanningTools:
             CanvasEditIntent(edit.card_id, edit.target, edit.before, edit.after, edit.copy_of, edit.impact_fingerprint)
             for edit in group.edits
         ]
-        return await canvas_edits(db, self.project_id).preview_visible_group(
+        checked = await canvas_edits(db, self.project_id).preview_visible_group(
             self.planner.visible_document, group.id, intents,
             expected_revision=None if self.draft else current.revision,
         )
+
+        if any(isinstance(edit.target, VideoDurationEdit) for edit in group.edits):
+            await self._validate_durations(db, project_canvas_edit_group(current.document, checked), group)
+        return checked
+
+    async def _validate_durations(self, db, document, group):
+        """Validate the effective reference mode after all edits in the group are projected."""
+        ids = {edit.card_id for edit in group.edits if isinstance(edit.target, VideoDurationEdit)}
+        for card in document.cards:
+            if card.id not in ids or not isinstance(card, VideoModelCard):
+                continue
+            if not card.model_id and not self.planner.writing_shot_plan:
+                continue
+            option = await get_canvas_model_option(db, card.model_id) if card.model_id else None
+            if not option or not option.capability:
+                raise diagnostic('INVALID_EDIT_VALUE', '视频模型不可用，先保留分镜预计时长。', {'card_id': card.id})
+            compiled = await canvas_generation_inputs(db, self.project_id).compile_document(
+                document, card.id, draft=self.draft)
+            for issue in compiled.diagnostics:
+                if issue.target.get('path') == ['config', 'seconds']:
+                    raise diagnostic('INVALID_EDIT_VALUE', f'请核对所选模型的有效时长（{issue.message}）。', {'card_id': card.id})
 
     def get_preview(self, preview_id: str) -> CanvasPlanningPreview | None:
         """只能从同一会话工具的可信预演记录取得待送审计划。"""

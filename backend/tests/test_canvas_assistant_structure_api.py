@@ -45,12 +45,12 @@ def mock_structure_reply(monkeypatch, change):
     monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
 
 
-async def send_structure(client, url, canvas, text, *, target=None, files=None):
+async def send_structure(client, url, canvas, text, *, target=None, files=None, request_id='structure'):
     context = {'draft': canvas['document'], 'revision': canvas['revision'], 'scope': 'canvas'}
     if target:
         context.update(scope='selection', card_ids=[target])
     result = await observe_canvas_turn(client, append_canvas_path(url, '/assistant'), json={
-        'request_id': 'structure', 'text': text, 'context': context, 'attachment_file_ids': files or [],
+        'request_id': request_id, 'text': text, 'context': context, 'attachment_file_ids': files or [],
     })
     assert result.receipt.status_code == 202, result.receipt.text
     return result.detail
@@ -1172,15 +1172,15 @@ async def test_approved_video_inputs_compile_once(canvas_client, monkeypatch, su
 @pytest.mark.asyncio
 @pytest.mark.usefixtures('assistant_edit_model')
 @pytest.mark.parametrize(('answer', 'change_target'), [
-    ('改为 3 秒', False), ('暂缓这一项', False), ('改为 3 秒', True), ('暂缓这一项', 'capability'),
+    ('改为 3 秒', False), ('暂缓这一项', False), ('改为 3 秒', True), ('暂缓这一项', 'capability'), ('暂缓这一项', 'deleted'),
 ])
 async def test_parameter_question_preserves_design_and_independent_preview(canvas_client, monkeypatch, answer, change_target):
     from app.models.llm import Provider
     from tests.chat_events import canvas_chat_url, wait_for_chat_event
 
-    if change_target == 'capability':
+    if change_target in ('capability', 'deleted'):
         async with canvas_client.canvas_sessions.begin() as db:
-            db.add(Provider(id='choice-provider', provider_key='vidu', name='vidu', base_url='https://video.test'))
+            db.add(Provider(id='choice-provider', provider_key='vidu', name='vidu', api_key='test', base_url='https://video.test'))
             await db.flush()
             db.add(Model(id='choice-video', name='viduq2', category='video', provider_id='choice-provider'))
     created = (await canvas_client.post('/canvases', json={'name': '时长取舍'})).json()['data']
@@ -1189,7 +1189,7 @@ async def test_parameter_question_preserves_design_and_independent_preview(canva
         {'id': 'shot', 'type': 'model.video', 'config': {'seconds': 8}},
         {'id': 'notes', 'type': 'content.text', 'text': '初稿'},
     ]}
-    if change_target == 'capability':
+    if change_target in ('capability', 'deleted'):
         document['cards'].append(
             {'id': 'other', 'type': 'model.video', 'model_id': 'choice-video', 'config': {'ratio': '16:9', 'seconds': 5}})
     saved = await canvas_client.put(path, json={
@@ -1219,7 +1219,7 @@ async def test_parameter_question_preserves_design_and_independent_preview(canva
             call = ('original-preview', 'preview_canvas_changes', {'groups': [
                 edit_group('镜头时长', 'shot', 'video_duration', '2.5'),
                 edit_group('说明', 'notes', 'card_text', '确认构图'),
-                *([edit_group('另一镜', 'other', 'video_duration', '6')] if change_target == 'capability' else []),
+                *([edit_group('另一镜', 'other', 'video_duration', '6')] if change_target in ('capability', 'deleted') else []),
             ]})
             content = design
         elif 'parameter' not in received:
@@ -1251,12 +1251,16 @@ async def test_parameter_question_preserves_design_and_independent_preview(canva
     assert design in history['pending_progress']['reply']
     question = history['pending_question']
     assert question['options'] == options
-    expected_groups = ['说明', '另一镜'] if change_target == 'capability' else ['说明']
+    expected_groups = ['说明', '另一镜'] if change_target in ('capability', 'deleted') else ['说明']
     assert [group['title'] for group in question['preview']['proposal']['groups']] == expected_groups
     current_document = canvas['document']
-    if change_target == 'capability':
+    if change_target in ('capability', 'deleted'):
         async with canvas_client.canvas_sessions.begin() as db:
-            (await db.get(Model, 'choice-video')).name = 'vidu2.0'
+            model = await db.get(Model, 'choice-video')
+            if change_target == 'deleted':
+                await db.delete(model)
+            else:
+                model.name = 'vidu2.0'
     elif change_target:
         current_document = {**current_document, 'cards': [
             {**card, 'config': {**card['config'], 'seconds': 7}} if card['id'] == 'shot' else card
@@ -1454,3 +1458,118 @@ async def test_secondary_preview_reports_exhausted_attempts(canvas_client, monke
     })
     assert result.detail['reply'].startswith('设计正文已经交付。')
     assert [receipts[f'invalid-{index}']['preview_attempts'][0]['remaining'] for index in range(3)] == [2, 0, 0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures('assistant_edit_model')
+@pytest.mark.parametrize(('options', 'cuts', 'expected'), [
+    ([], False, []), ([], True, []), ([5, 10, 15], False, [15]), ([5], False, [5, 5, 5]), (list(range(1, 16)), True, [6, 2, 7]),
+])
+async def test_saved_video_cards_follow_timing_plan(canvas_client, monkeypatch, options, cuts, expected):
+    from app.models.llm import ModelSettings, Provider
+    from tests.storyboard_timing_fixture import ACTIONS, CONTINUOUS, CUTS, SCRIPT
+
+    async with canvas_client.canvas_sessions.begin() as db:
+        db.add(Provider(id='timing-provider', provider_key='vidu', name='timing', api_key='key', base_url='https://video.test'))
+        await db.flush()
+        db.add(Model(id='timing-model', name='viduq3-pro', provider_id='timing-provider', category='video',
+                     capability_profile={'video_modes': {'text_to_video': {'duration_by_resolution': {'720p': options}}}}))
+        await db.flush()
+        (await db.get(ModelSettings, 1)).default_video_model_id = 'timing-model' if options else None
+    canvas = (await canvas_client.post('/canvases', json={'name': '连续表演'})).json()['data']
+    url = f"/canvases/{canvas['id']}"
+    if options == [5]:
+        seeded = {**canvas['document'], 'cards': [{'id': 'script', 'type': 'content.text', 'text': SCRIPT}]}
+        saved = await canvas_client.put(url, json={'request_id': 'seed-script', 'expected_revision': canvas['revision'],
+                                                  'document': seeded})
+        assert saved.is_success
+        canvas = (await canvas_client.get(url)).json()['data']
+    original = httpx.AsyncClient.send
+
+    async def respond(client, request, **kwargs):
+        if request.url.host != 'example.test':
+            return await original(client, request, **kwargs)
+        body = json.loads(request.content)
+        system = body['messages'][0]['content']
+        timing = json.loads(system.split('视频时长规划依据：', 1)[1].splitlines()[0])
+        users = [message['content'] for message in body['messages'] if message['role'] == 'user']
+        updating = '主动更新' in str(users[-1])
+        model = next(iter(timing['existing_cards'].values())) if updating else timing['new_card_model']
+        allowed = timing['models'][model]['video_modes']['text_to_video']['duration_by_resolution']['720p'] if model else []
+        # Simulate a supplier proposing concrete timing even without an available model.
+        cut_requested = any(CUTS in str(item['content']) for item in body['messages'])
+        seconds = [6, 2, 7] if cut_requested else [15] if 15 in allowed else [5, 5, 5]
+        groups = [{'title': '门边表演', 'changes': [
+            {'kind': 'add_card', 'reference': f'part-{i}',
+             'display_title': f'S{i + 1 if cut_requested else 1:02d} · 第 {1 if cut_requested else i + 1} 段',
+             'card': {'kind': 'add_model_card', 'modality': 'video',
+             'seconds': value, 'prompt': SCRIPT if len(seconds) == 1 else ACTIONS[i]}}
+            for i, value in enumerate(seconds)]}]
+        if not updating and seconds == [15]:
+            # Real model named the shot card but omitted the enclosing approval title.
+            groups[0].pop('title')
+        receipts = {item.get('tool_call_id') for item in body['messages']}
+        message = {'role': 'assistant', 'content': '按上述镜头建卡。'}
+        if updating:
+            groups = [{'title': '调整本卡时长', 'changes': [{'kind': 'edit_field', 'change': {
+                'card_id': next(iter(timing['existing_cards'])), 'target': {'kind': 'video_duration'}, 'text': str(max(allowed)),
+            }}]}]
+        planning = '先给出分镜方案' in str(users[-1])
+        if planning:
+            message['content'] = '分镜方案：' + '、'.join(f'{value} 秒' for value in seconds)
+        if not updating and '逐卡核对' in str(users[-1]) and not body.get('tools'):
+            message['content'] = json.dumps({'segments': [
+                {'title': op['display_title'], 'prompt': op['card']['prompt'], 'seconds': op['card']['seconds'], **({'reference': 'part-0'} if cut_requested and op['reference'] == 'part-0' else {})}
+                for op in groups[0]['changes']]}, ensure_ascii=False)
+        elif not updating and allowed == [5] and 'read' in receipts:
+            message['content'] = '我将建立三张视频卡，每段 5 秒。'
+        elif not planning and 'preview' not in receipts:
+            if cut_requested and allowed and not updating:
+                groups[0]['changes'] = groups[0]['changes'][:1]
+                groups[0]['changes'][0]['card'].pop('seconds')
+            key, name, args = ('preview', 'preview_canvas_changes', {'groups': groups}) if 'read' in receipts or seconds == [15] else (
+                'read', 'read_canvas', {})
+            message.update(tool_calls=[{'id': key, 'type': 'function', 'function': {
+                'name': name, 'arguments': json.dumps(args)}}])
+        return httpx.Response(200, request=request, json={'id': 'response', 'object': 'chat.completion',
+            'model': body['model'], 'choices': [{'index': 0, 'message': message,
+            'finish_reason': 'tool_calls' if 'tool_calls' in message else 'stop'}]})
+
+    monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
+    plan = await send_structure(canvas_client, url, canvas, SCRIPT + (CUTS if cuts else CONTINUOUS) + '先给出分镜方案', request_id='plan')
+    assert plan['proposal'] is None and all(f'{sec} 秒' in plan['reply'] for sec in expected)
+    command = SCRIPT + CUTS + '请直接拆分镜并创建视频卡' if cuts and not options else '按此方案继续'
+    exchange = await send_structure(canvas_client, url, canvas, command)
+    if not options:
+        assert not exchange['proposal']
+        assert '视频模型不可用' in str(exchange['proposal_issues'])
+        assert not (await canvas_client.get(url)).json()['data']['document']['cards']
+        return
+    response = await approve_structure(canvas_client, url, canvas, exchange['proposal'])
+    assert response.is_success, response.text
+    document = (await canvas_client.get(url)).json()['data']['document']
+    cards = [card for card in document['cards'] if card['type'] == 'model.video']
+    assert [document['display_titles']['card:' + card['id']] for card in cards] == [
+        f'S{i + 1 if cuts else 1:02d} · 第 {1 if cuts else i + 1} 段' for i in range(len(expected))]
+    assert ''.join(card['prompt']['segments'][0]['text'] for card in cards) == SCRIPT
+    assert [card['config']['seconds'] for card in cards] == expected
+    assert all(card['model_id'] == 'timing-model' for card in cards)
+
+    if expected == [15]:
+        async with canvas_client.canvas_sessions.begin() as db:
+            db.add(Model(id='five-only', name='viduq3-pro-fast-test', provider_id='timing-provider', category='video',
+                         capability_profile={'video_modes': {'text_to_video': {'duration_by_resolution': {'720p': [5]}}}}))
+        saved = (await canvas_client.get(url)).json()['data']
+        saved['document']['cards'][0]['model_id'] = 'five-only'
+        change = await canvas_client.put(url, json={'request_id': 'switch', 'expected_revision': saved['revision'],
+                                                     'document': saved['document']})
+        assert change.is_success, change.text
+        switched = (await canvas_client.get(url)).json()['data']
+        assert switched['document']['cards'][0]['config']['seconds'] == 15
+        update = await send_structure(canvas_client, url, switched, '主动更新这张视频卡的时长', request_id='update')
+        accepted = await canvas_client.post(canvas_chat_action_url(url, '/proposals/update'), json={
+            'action': 'approve', 'expected_revision': switched['revision'], 'group_ids': [update['proposal']['groups'][0]['id']],
+        })
+        assert accepted.is_success, accepted.text
+        revised = (await canvas_client.get(url)).json()['data']['document']['cards'][0]
+        assert revised['model_id'] == 'five-only' and revised['config']['seconds'] == 5

@@ -88,3 +88,18 @@ pnpm dev
 ```bash
 pnpm --dir front run typecheck
 ```
+
+### 分镜首次保存验收
+
+在目标代码版本上运行[六组验收脚本](../../../backend/tests/storyboard_first_save.py)。后端已完成 `uv sync`，配置数据库中需有可调用的默认文本模型。脚本通过 `DATABASE_URL` 读取模型与供应商配置，环境变量优先于 `.env`。在独立 worktree 中可用 `--env-file` 指向已有配置。
+
+```bash
+cd backend
+uv run python -m tests.storyboard_first_save
+```
+
+脚本通过应用接口和任务 Worker 同批运行六组，共用同一段剧本和真实文本模型。画布助手与工作台各验证长镜头 **15 秒**、5 秒分段 **5 / 5 / 5 秒**、快切 **6 / 2 / 7 秒**。各组从空画布开始，全程沿用该组的画布 ID。写入经过临时 SQLite 数据库，视频时长能力由验收配置提供，脚本只生成分镜和卡片。
+
+画布助手的方案确认和提案审批由脚本执行，分别记录在 `normal_confirmations` 和 `proposal_approvals`。仍需创作决定的提问保存在 `pending_question`。额外人工操作单独记录在 `extra_manual_actions`，脚本不会自动补答创作问题、改卡、手动应用工作台草案或重试。每笔审批后通过画布接口和只读 SQLite 连接交叉核对，`first_observed` 记录每张视频卡首次落库的秒数和修订。工作台同时核对首次保存修订和保存回执。
+
+结束后会打印本批的报告路径，默认写入 `.dev-runtime/storyboard-first-save-*/report.json`，可用 `--output-dir` 指定目录。六组均通过时退出码为 `0`，组内失败为 `1`，启动错误为 `2`。失败组保留同一批的读回和可用诊断。
