@@ -264,8 +264,7 @@ async def test_expanding_retained_result_scope_rechecks_model_capability(runtime
     async with runtime.sessions.begin() as db:
         db.add(Provider(id='kling-provider', provider_key='kling', name='kling', api_key='test', base_url='https://test.invalid'))
         await db.flush()
-        db.add(Model(id='text-only-video', name='kling-3.0-turbo', category='video', provider_id='kling-provider',
-                     params={}, capability_profile={'video_modes': {'first_frame': {'supported': False}}}))
+        db.add(Model(id='unmapped-video', name='kling-unmapped', category='video', provider_id='kling-provider'))
 
     async def save(request_id, revision, document):
         return await runtime.client.put(runtime.url, json={
@@ -285,7 +284,7 @@ async def test_expanding_retained_result_scope_rechecks_model_capability(runtime
     assert response.status_code == 200, response.text
 
     document = (await read())['document']
-    document['cards'][-1]['model_id'] = 'text-only-video'
+    document['cards'][-1]['model_id'] = 'unmapped-video'
     response = await save('retain-scoped-connection', 3, document)
     assert response.status_code == 200, response.text
     for edge in document['edges']:
@@ -333,7 +332,7 @@ async def test_expanding_retained_result_scope_rechecks_model_capability(runtime
 
     # Prior eligibility of the migrated route grants no exception for another consumer.
     document = (await read())['document']
-    document['cards'].append({'id': 'new-video', 'type': 'model.video', 'model_id': 'text-only-video'})
+    document['cards'].append({'id': 'new-video', 'type': 'model.video', 'model_id': 'unmapped-video'})
     document['edges'].append({'id': 'new-fixed-edge', 'source_card': fixed['id'], 'source_port': 'image',
                               'target_card': 'new-video', 'target_port': 'first_frame'})
     document['input_order']['new-video'] = {'first_frame': ['new-fixed-edge']}
