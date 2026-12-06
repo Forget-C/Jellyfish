@@ -9,13 +9,21 @@
 | 画布 MCP | `MCP_ENABLED`、`MCP_SECRET_KEY` | 开关默认开启。配置非空密钥后注册 `/mcp`，客户端以 Bearer 密钥访问该部署的全部自由画布。 |
 | 对象存储 | `S3_ENDPOINT_URL`、`S3_REGION_NAME`、`S3_BUCKET_NAME`、`S3_BASE_PATH` | S3 兼容服务地址、区域、桶和对象前缀 |
 | 孤儿对象扫描 | `S3_ORPHAN_CLEANUP_SCOPE` | 默认为空。仅当授权值与当前 Worker 的数据库和存储命名空间一致时才扫描。 |
-| 对象存储 | `S3_ACCESS_KEY_ID`、`S3_SECRET_ACCESS_KEY` | 存储认证；本地与 Compose 配置保持一致 |
+| 对象存储 | `S3_ACCESS_KEY_ID`、`S3_SECRET_ACCESS_KEY` | 后端连接内部桶所用的凭据 |
 | 前端 | `VITE_BACKEND_URL` | 浏览器访问的后端地址 |
 | 前端 | `VITE_USE_MOCK` | 本地真实联调使用 false |
 
 供应商模型通过模型管理配置，已受理媒体任务使用冻结配置；修改密钥不回写旧任务。其他运行参数以配置定义和对应 `.env.example` 为准，不把样例默认凭据用于公开部署。
 
 启动步骤见[本地开发](../guides/local-development.md)和 [Docker 部署](../../../site/content/docs/getting-started/docker.md)。
+
+## 内部对象存储
+
+直接运行后端时，在 `backend/.env` 中配置内部桶及后端可访问的 S3 端点。本机样例使用自带 RustFS 映射到宿主机的地址。
+
+Compose 从部署用的 `.env` 读取 `S3_*`。默认部署将 `S3_ACCESS_KEY_ID` 和 `S3_SECRET_ACCESS_KEY` 同时映射给后端和自带 RustFS，后端通过容器网络访问 `http://rustfs:9000`。这两项未设置时，默认部署兼容已有的 `RUSTFS_ACCESS_KEY` 和 `RUSTFS_SECRET_KEY`。本地容器端口由 `RUSTFS_PORT` 和 `RUSTFS_CONSOLE_PORT` 设置。
+
+采用已有 S3 服务时，按 Docker 部署说明加载外部 S3 覆盖文件。该模式要求显式设置端点、桶名及两项凭据。[使用已有的 S3 服务](../../../site/content/docs/getting-started/docker.md#使用已有的-s3-服务)
 
 ## 可灵素材交付桶
 

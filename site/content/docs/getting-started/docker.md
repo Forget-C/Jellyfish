@@ -19,13 +19,25 @@ docker compose --env-file deploy/compose/.env -f deploy/compose/docker-compose.y
 docker compose --env-file deploy/compose/.env -f deploy/compose/docker-compose.yml ps -a
 ```
 
-Compose 启动前端、后端、任务 Worker、MySQL 和 RustFS。数据库迁移与系统提示词模板初始化任务成功退出后，后端和 Worker 才会启动。
+默认部署启动前端、后端、任务 Worker、MySQL 和 RustFS。`S3_ACCESS_KEY_ID` 和 `S3_SECRET_ACCESS_KEY` 同时用于自带 RustFS 和后端。存储初始化、数据库迁移及系统数据初始化成功退出后，后端和 Worker 才会启动。
+
+## 使用已有的 S3 服务
+
+在 `deploy/compose/.env` 中填写已有服务的 `S3_ENDPOINT_URL`、`S3_BUCKET_NAME` 和 `S3_ACCESS_KEY_ID`、`S3_SECRET_ACCESS_KEY`，并按服务要求设置区域和寻址方式。使用下面两个文件启动，存储初始化会直接连接所配置的服务，Compose 不启动自带的 RustFS。
+
+```bash
+docker compose --env-file deploy/compose/.env \
+  -f deploy/compose/docker-compose.yml \
+  -f deploy/compose/docker-compose.external-s3.yml up --build -d
+```
+
+后续运行 `ps` 或 `logs` 也使用相同的文件组合。已有部署切换内部桶前，先迁移已有对象并保留逻辑键，确保历史文件可读。
 
 ## 检查是否可用
 
 - 打开 [Jellyfish](http://localhost:7788)，从顶部进入「项目」，确认列表正常加载。
 - 访问[后端健康检查](http://localhost:8000/health)，确认响应包含 `"data":{"status":"ok"}`。
-- 需要检查对象存储时，打开 [RustFS 控制台](http://localhost:9001)。
+- 使用自带 RustFS 时，可打开 [RustFS 控制台](http://localhost:9001) 检查存储。使用已有 S3 时，通过该服务的管理入口检查。
 - 若迁移或初始化任务失败，用同一 Compose 配置执行 `logs backend-migrate backend-seed-system-data` 查看原因，修正配置后再启动。数据库与媒体保存在持久卷中，请保留这些卷。
 
 [![刚启动的工作台：项目列表显示新建项目按钮及空列表](../../../images/docs/setup/first-project-list.webp)](../../../images/docs/setup/first-project-list.webp)
