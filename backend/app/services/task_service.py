@@ -170,10 +170,13 @@ class TaskService:
 
     async def record_submission(
         self, task_id: str, *, provider_task_id: str | None, tracking_seconds: int = 86400,
+        expected_stage: str | None = None,
     ) -> Task | None:
         """受理 ID 必须非空且只登记一次；缺失直接失败，不重新 create。"""
         row = await self._lock(task_id)
         if row is None or row.status != TaskStatus.running:
+            return row
+        if expected_stage is not None and row.stage != expected_stage:
             return row
         if row.execution_mode != TaskExecutionMode.remote:
             raise ValueError("direct task cannot record a remote submission")
@@ -201,7 +204,7 @@ class TaskService:
             self._publish_status(row)
         return row
 
-    async def begin_provider_submission(self, task_id: str, *, worker_id: str) -> bool:
+    async def begin_provider_submission(self, task_id: str, *, worker_id: str, lookup_supported: bool = False) -> bool:
         """对已获批媒体调用，在网络 I/O 之前记录不可自动重提的边界。"""
         row = await self._lock(task_id)
         if (row is None or row.status != TaskStatus.running or row.stage != 'submitting'
@@ -211,6 +214,8 @@ class TaskService:
             await self.finish(task_id, cancelled=True)
             return False
         row.stage = SUBMISSION_IN_FLIGHT
+        if lookup_supported:
+            row.next_poll_at = utcnow()
         await self.db.flush()
         await self._sync_target(row)
         return True
@@ -225,16 +230,26 @@ class TaskService:
             await self.finish(task_id, cancelled=True)
         elif row.stage != SUBMISSION_UNKNOWN:
             row.stage = SUBMISSION_UNKNOWN
-            row.deadline_at = row.next_poll_at = None
+            row.deadline_at = None
             row.error_code = SUBMISSION_UNKNOWN
             row.error_message = '供应商受理结果未确定，系统会保留原任务等待核对'
             await self.db.flush()
             await self._sync_target(row)
         return True
 
+    async def defer_submission_lookup(self, task_id: str) -> bool:
+        """保留不确定任务，限制临时故障或未找到受理记录时的查询频率。"""
+        row = await self._lock(task_id)
+        now = utcnow()
+        if (row is None or (row.status, row.stage, row.provider_task_id) != (TaskStatus.running, SUBMISSION_UNKNOWN, None)
+                or row.next_poll_at is None or row.next_poll_at > now):
+            return False
+        row.next_poll_at = now + timedelta(seconds=30)
+        return True
+
     async def record_poll_result(
         self, task_id: str, *, remote_status: str | None = None, error: str | None = None,
-        next_poll_seconds: int = 5,
+        next_poll_seconds: int = 5, failure_message: str | None = None, keep_tracking: bool = False,
     ) -> Task | None:
         """保存一次观察；远端成功仅进入收取阶段，不能直接完成本地任务。"""
         row = await self._lock(task_id)
@@ -245,13 +260,15 @@ class TaskService:
         row.last_polled_at = utcnow()
         row.last_poll_error = error[:2048] if error else None
         row.next_poll_at = utcnow() + timedelta(seconds=max(1, next_poll_seconds))
+        if keep_tracking and row.deadline_at and row.deadline_at <= row.last_polled_at:
+            row.deadline_at = None
         if error:
             await self.db.flush()
             return row
         if remote_status != "running" or row.remote_status not in REMOTE_CANCEL_SENT:
             row.remote_status = remote_status
         if remote_status == "failed":
-            return await self.finish(task_id, error_code="provider_failed", error="供应商生成失败")
+            return await self.finish(task_id, error_code="provider_failed", error=failure_message or "供应商生成失败")
         if remote_status == "cancelled":
             return await self.finish(task_id, cancelled=True)
         next_stage = "saving" if remote_status == "succeeded" else "polling"

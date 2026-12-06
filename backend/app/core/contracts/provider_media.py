@@ -83,6 +83,7 @@ class PollObservation:
 
     status: str
     outputs: tuple[MediaResult, ...] = ()
+    failure_message: str | None = None
 
 
 REMOTE_TASK_ACCESS_STATUSES = frozenset({401, 403, 404, 410})
@@ -95,9 +96,12 @@ class MediaModelProvider(Protocol):
     """已绑定供应商配置的媒体操作。"""
 
     async def invoke(
-        self, input_: ProviderImageInput | ProviderVideoInput,
+        self, input_: ProviderImageInput | ProviderVideoInput, *, external_task_id: str | None = None,
     ) -> RemoteTaskReference | tuple[MediaResult, ...]:
         """执行一次直接生成或提交，返回已受理的远端任务引用或直接结果。"""
+
+    async def lookup_submission(self, external_task_id: str) -> RemoteTaskReference | None:
+        """按本地提交身份查询供应商受理事实，每次只作一次远端查询。"""
 
     async def poll(self, reference: RemoteTaskReference) -> PollObservation:
         """执行一次远端查询。"""
