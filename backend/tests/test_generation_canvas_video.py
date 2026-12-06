@@ -1224,3 +1224,130 @@ async def test_kling_canvas_reference_video_reaches_provider(runtime, image_stor
     assert json.loads(requests[0].content)["contents"] == contents
     assert image_storage["generated/" + accepted.json()["data"]["task_ids"][0] + "/0"][0] == b"generated video"
     assert any(value[0] == b"original video" for value in image_storage.values())
+
+
+@pytest.mark.asyncio
+async def test_kling_canvas_adopts_upstream_video_results_only_on_user_choice(runtime, image_storage, monkeypatch):
+    from app.task_worker import TaskWorker
+
+    async with runtime.sessions.begin() as db:
+        model = await db.get(Model, runtime.model_id)
+        model.category, model.name, model.params = "video", "kling-4.0", {}
+        provider = await db.get(Provider, runtime.provider_id)
+        provider.provider_key = "kling"
+
+    doc = runtime.document
+    doc["cards"] = [
+        {"id": card_id, "type": card_type, "model_id": runtime.model_id,
+         "config": {"ratio": "16:9", "seconds": 5, "resolution": "720p"},
+         "prompt": {"segments": [{"kind": "text", "id": f"{card_id}-prompt", "text": "暮色中的海岸"}]}}
+        for card_id, card_type in (
+            ("generate", "model.video"), ("edit", "model.video_edit"),
+            ("edit-again", "model.video_edit"), ("generate-again", "model.video"),
+        )
+    ]
+    doc["edges"] = []
+    doc["input_order"] = {}
+    for source, target, port in (
+        ("generate", "edit", "base_video"), ("generate", "edit-again", "base_video"),
+        ("edit", "edit-again", "base_video"), ("edit", "generate-again", "reference_video"),
+    ):
+        edge_id = f"{source}-to-{target}"
+        doc["edges"].append({"id": edge_id, "source_card": source, "source_port": "video",
+                             "target_card": target, "target_port": port})
+        doc["input_order"].setdefault(target, {}).setdefault(port, []).append(edge_id)
+
+    async def save(document, revision, name):
+        response = await runtime.client.put(runtime.url, json={
+            "request_id": name, "expected_revision": revision, "document": document,
+        })
+        assert response.status_code == 200, response.text
+
+    async def data(method, path, **kwargs):
+        response = await runtime.client.request(method, runtime.url + path, **kwargs)
+        assert response.status_code == 200, response.text
+        return response.json()["data"]
+
+    async def preview(card_id):
+        return await data("POST", "/precheck", json={"card_id": card_id})
+
+    async def candidates(card_id):
+        return (await data("GET", f"/cards/{card_id}/outputs"))["candidates"]
+
+    async def sign(*, key):
+        content = image_storage[key][0]
+        return f"https://storage.test/{content.decode()}.mp4?X-Amz-Expires=3600"
+
+    monkeypatch.setattr("app.core.storage.prepare_provider_media_url", sign)
+    posts = []
+
+    def remote(request):
+        if request.method == "POST":
+            posts.append(json.loads(request.content))
+            return httpx.Response(200, json={"code": 0, "data": {"id": f"result-{len(posts)}"}})
+        if request.url.host == "media.test":
+            return httpx.Response(200, content=request.url.path.removeprefix("/").encode(),
+                                  headers={"Content-Type": "video/mp4"})
+        task_id = request.url.params["task_ids"]
+        return httpx.Response(200, json={"code": 0, "data": [{"id": task_id, "status": "succeeded",
+            "outputs": [{"type": "video", "url": f"https://media.test/{task_id}"}]}]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(remote)) as client:
+        worker = TaskWorker(runtime.sessions, client=client)
+
+        async def run(card_id):
+            checked = await preview(card_id)
+            assert checked["can_run"], checked
+            await data("POST", "/runs", json={"request_id": f"run-{card_id}", "preview_token": checked["preview_token"]})
+            for _ in range(2):
+                await worker.tick()
+                await asyncio.gather(*worker.jobs.values())
+                await asyncio.sleep(0)
+
+        try:
+            await save(doc, 1, "wire-while-empty")
+            reopened = (await data("GET", ""))["document"]
+            assert {link["id"] for link in reopened["edges"]} >= {link["id"] for link in doc["edges"]}
+            blocked = await preview("edit")
+            assert not blocked["can_run"] and blocked["preview_token"] is None
+            assert any(issue["code"] == "BASE_VIDEO_REQUIRED" for issue in blocked["diagnostics"])
+            await worker.tick()
+            await asyncio.gather(*worker.jobs.values())
+            assert not posts
+
+            await run("generate")
+            assert len(posts) == 1
+            generated, = await candidates("edit")
+            assert generated["available"] and generated["source"]["card_id"] == "generate"
+            assert not (await preview("edit"))["can_run"]
+
+            current = (await data("GET", ""))["document"]
+            for card in current["cards"]:
+                if card["id"] in {"edit", "edit-again"}:
+                    card["input_bindings"] = [{"id": "adopt-generated", "input_port": "base_video",
+                                               "source": generated["source"]}]
+            await save(current, 2, "adopt-upstream-generation")
+            await run("edit")
+
+            current = (await data("GET", ""))["document"]
+            for card_id, port in (("edit-again", "base_video"), ("generate-again", "reference_video")):
+                available = await candidates(card_id)
+                edited = next((item for item in available if item["source"]["card_id"] == "edit"), None)
+                assert edited is not None, (card_id, available)
+                assert edited["available"] and edited["file_id"] != generated["file_id"]
+                card = next(item for item in current["cards"] if item["id"] == card_id)
+                adopted_sources = [binding["source"] for binding in card["input_bindings"]]
+                assert adopted_sources == ([generated["source"]] if card_id == "edit-again" else [])
+                card["input_bindings"] = [{"id": f"adopt-{card_id}", "input_port": port, "source": edited["source"]}]
+            await save(current, 3, "adopt-upstream-edit")
+            await run("edit-again")
+            await run("generate-again")
+        finally:
+            worker.text_pool.shutdown(wait=False)
+
+    assert [[(part["type"], part["url"].split("?")[0]) for part in body["contents"] if "url" in part]
+            for body in posts] == [
+        [], [("base_video", "https://storage.test/result-1.mp4")],
+        [("base_video", "https://storage.test/result-2.mp4")],
+        [("feature_video", "https://storage.test/result-2.mp4")],
+    ]
