@@ -23,11 +23,11 @@ def receipt(response, task_id: str, request_id) -> RemoteTaskReference:
     return RemoteTaskReference("video_generation", task_id, True, hashes, safe_id)
 
 
-def failure_reason(config: ProviderConfig, code, message) -> str:
+def failure_reason(config: ProviderConfig, code, message, *, operation: str = "Omni") -> str:
     detail = str(message or "供应商未提供详情")
     for secret in (config.api_key, config.api_secret):
         if secret:
             detail = detail.replace(secret, "[已隐藏]")
     detail = re.sub(r"https?://\S+|[A-Za-z0-9+/=_-]{32,}", "[已隐藏]", detail)
     label = str(code) if str(code).isdigit() else "failed"
-    return f"可灵 Omni ({label}) {detail[:240]}"
+    return f"可灵 {operation} ({label}) {detail[:240]}"

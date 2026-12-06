@@ -150,3 +150,64 @@ async def test_kling_omni_migration_updates_saved_model_capabilities(tmp_path) -
                 assert subject["ratios"] == ["9:16"]
     finally:
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_kling_migration_updates_only_known_saved_model_descriptions(tmp_path) -> None:
+    from pathlib import Path
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from alembic.script import ScriptDirectory
+
+    from app.bootstrap import bootstrap_all_registries
+    from app.models.llm import Model, Provider
+
+    migration = ScriptDirectory(str(Path(__file__).resolve().parent.parent / "alembic")).get_revision("47b2e5fc132a").module
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'kling-descriptions.db'}")
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    image_old = "Kling Image 3.0 Omni 图片生成"
+    turbo_old = "Kling 3.0 Turbo 文生视频"
+    models = (
+        ("image", "kling-v3", "image", "kling", image_old, "Kling Image 3.0 图片生成"),
+        ("turbo", "kling-3.0-turbo", "video", "kling", turbo_old, "Kling 3.0 Turbo 文生和首帧图生视频"),
+        ("custom", "kling-v3", "image", "kling", "自定义说明", "自定义说明"),
+        ("other", "kling-v3", "image", "vidu", image_old, image_old),
+        ("video", "kling-v3", "video", "kling", image_old, image_old),
+    )
+    turbo_capability = {"video_modes": {"first_frame": {"supported": True, "ratios": ["9:16"]}}}
+
+    async def db_session():
+        async with sessions.begin() as session:
+            yield session
+
+    def upgrade(connection):
+        with Operations.context(MigrationContext.configure(connection)):
+            migration.upgrade()
+
+    app = build_llm_only_app()
+    app.dependency_overrides[get_db] = db_session
+    bootstrap_all_registries()
+    try:
+        async with engine.begin() as connection:
+            await connection.run_sync(Base.metadata.create_all)
+        async with sessions.begin() as session:
+            for key, name, category, provider_key, old, _ in models:
+                session.add(Provider(id=key, name=key, provider_key=provider_key, status="active",
+                                     api_key="test-key", base_url="https://provider.test"))
+                session.add(Model(id=key, name=name, category=category, provider_id=key, description=old,
+                                  capability_profile=turbo_capability if key == "turbo" else None))
+        async with engine.begin() as connection:
+            await connection.run_sync(upgrade)
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
+            for key, name, _, _, _, expected in models:
+                response = await http.get(f"/api/v1/llm/models/{key}")
+                assert response.status_code == 200, response.text
+                model = response.json()["data"]
+                assert (model["id"], model["provider_id"], model["name"], model["description"]) == (key, key, name, expected)
+                if key == "turbo":
+                    assert model["capability_profile"]["video_modes"]["first_frame"]["ratios"] == ["9:16"]
+                if key == "image":
+                    assert model["effective_image_modes"]["reference_image"]["max_reference_images"] == 1
+    finally:
+        await engine.dispose()

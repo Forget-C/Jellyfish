@@ -215,6 +215,6 @@ KLING_MODELS = [
     ProviderModelCandidate(
         name="kling-v3",
         category="image",
-        description="Kling Image 3.0 Omni 图片生成",
+        description="Kling Image 3.0 图片生成",
     ),
 ]

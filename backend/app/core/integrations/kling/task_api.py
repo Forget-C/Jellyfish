@@ -8,7 +8,6 @@ from app.core.contracts.provider import ProviderConfig
 from app.core.integrations.kling.client import KlingClient
 
 KlingVideoState = Literal["submitted", "processing", "succeeded", "failed", "unknown"]
-KlingImageState = Literal["submitted", "processing", "succeeded", "failed", "unknown"]
 
 
 async def create_async_task(
@@ -26,13 +25,6 @@ async def get_video_task(*, cfg: ProviderConfig, task_id: str, timeout_s: float)
     """查询视频任务；可灵视频 API 通过 task_ids 查询单个任务。"""
     return await KlingClient(cfg=cfg, timeout_s=timeout_s).get(
         path="/tasks", params={"task_ids": task_id}, operation="get video task"
-    )
-
-
-async def get_image_task(*, cfg: ProviderConfig, task_id: str, timeout_s: float) -> dict[str, Any]:
-    """查询图片任务；图片 API 使用资源式单任务路径。"""
-    return await KlingClient(cfg=cfg, timeout_s=timeout_s).get(
-        path=f"/v1/images/generations/{task_id}", params=None, operation="get image task"
     )
 
 
@@ -77,17 +69,4 @@ def normalize_video_state(data: dict[str, Any]) -> KlingVideoState:
     state = str(unwrap_video_task(data).get("status") or "").lower()
     if state in {"submitted", "processing", "succeeded", "failed"}:
         return state  # type: ignore[return-value]
-    return "unknown"
-
-
-def normalize_image_state(data: dict[str, Any]) -> KlingImageState:
-    """将图片接口的 succeed/succeeded 等状态收敛为统一状态。"""
-    task = data.get("data") if isinstance(data.get("data"), dict) else data
-    state = str(task.get("task_status") or task.get("status") or task.get("state") or "").lower()
-    if state in {"succeed", "succeeded", "success"}:
-        return "succeeded"
-    if state in {"failed", "fail"}:
-        return "failed"
-    if state in {"submitted", "processing", "pending", "running"}:
-        return "submitted" if state == "submitted" else "processing"
     return "unknown"

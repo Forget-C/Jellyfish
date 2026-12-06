@@ -66,6 +66,7 @@ async def test_kling_catalog_uses_static_model_map_without_network() -> None:
         ("kling-3.0", "video"),
         ("kling-v3", "image"),
     }
+    assert next(item.description for item in result.models if item.name == "kling-v3") == "Kling Image 3.0 图片生成"
     profiles = {item.name: item.capability_profile for item in result.models if item.category == "video"}
     turbo = profiles["kling-3.0-turbo"].video_modes
     assert turbo["first_frame"].supported and turbo["first_frame"].native_audio_output

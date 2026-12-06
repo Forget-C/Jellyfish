@@ -7,25 +7,32 @@ from app.core.contracts.image_generation import ImageGenerationInput
 _IMAGE_MODEL = "kling-v3"
 
 
-def build_create_image_body(inp: ImageGenerationInput, *, connection_test: bool = False) -> dict[str, Any]:
-    """将项目通用图片输入映射为可灵 Image 3.0 Omni 请求体。"""
+def build_create_image_request(
+    inp: ImageGenerationInput, *, connection_test: bool = False
+) -> tuple[str, dict[str, Any]]:
+    """选择 Image 3.0 入口并将提示词、单张参考图和输出选项编码为新版请求。"""
     model = (inp.model or "").strip()
-    if not connection_test:
-        model = model.lower()
-    if not connection_test and model != _IMAGE_MODEL:
+    if model.lower() == _IMAGE_MODEL:
+        endpoint_model = "kling-3.0"
+    elif connection_test and model and model not in {".", ".."} and not any(char in model for char in "/\\?#%"):
+        endpoint_model = model
+    else:
         raise ValueError("Kling image model must be kling-v3")
-    body: dict[str, Any] = {"model_name": model, "prompt": inp.prompt, "n": inp.n}
-    if inp.target_ratio:
-        body["aspect_ratio"] = inp.target_ratio
-    if inp.size:
-        body["resolution"] = inp.size
-    elif inp.resolution_profile:
-        body["resolution"] = "2k" if inp.resolution_profile == "high" else "1k"
-    if inp.watermark is not None:
-        body["watermark_info"] = {"enabled": inp.watermark}
+
+    contents = [{"type": "prompt", "text": inp.prompt}]
     if inp.images:
-        body["image"] = _reference_image(inp)
-    return body
+        contents.append({"type": "refer_image", "url": _reference_image(inp)})
+    settings: dict[str, Any] = {"n": inp.n}
+    if inp.target_ratio:
+        settings["aspect_ratio"] = inp.target_ratio
+    if inp.size:
+        settings["resolution"] = inp.size
+    elif inp.resolution_profile:
+        settings["resolution"] = "2k" if inp.resolution_profile == "high" else "1k"
+    body: dict[str, Any] = {"contents": contents, "settings": settings}
+    if inp.watermark is not None:
+        body["options"] = {"watermark_info": {"enabled": inp.watermark}}
+    return f"/image-generation/{endpoint_model}", body
 
 
 def _reference_image(inp: ImageGenerationInput) -> str:
