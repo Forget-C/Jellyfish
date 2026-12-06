@@ -6,11 +6,12 @@ import json
 import httpx
 import pytest
 
-from app.models.llm import Model, ModelSettings
+from app.models.llm import Model, ModelSettings, Provider
 from app.models.task import Task
 from app.services.approval import ApprovalAccess, ApprovalScope, ApprovalService
 from app.services.generation_canvas.approved_generation import CanvasGenerationApprovals
 from app.task_worker import TaskWorker, WorkerLimits
+from tests.test_generation_canvas_images import image_storage  # noqa: F401
 from tests.test_generation_canvas_runs import runtime  # pylint: disable=unused-import
 from tests.canvas_urls import canvas_params
 from tests.chat_events import (canvas_chat_action_url, canvas_chat_url, observe_canvas_turn,
@@ -371,3 +372,137 @@ async def test_generation_waits_for_a_separately_approved_edit(runtime, monkeypa
                 await runtime.client.post(endpoint + f"/runs/{published[0]['id']}/cancel" + suffix)
         finally:
             worker.text_pool.shutdown(wait=False)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('runtime', ['independent'], indirect=True)
+@pytest.mark.parametrize('scenario', ['unavailable', 'combination', 'declaration'])
+async def test_assistant_video_authorizes_actual_reference_inputs(runtime, image_storage, monkeypatch, scenario):
+    from app.api.v1.routes.studio.files import router
+
+    runtime.app.include_router(router, prefix='/files')
+    async with runtime.sessions.begin() as db:
+        (await db.get(Model, runtime.model_id)).capability_profile = {'tool_calling': {'declaration': 'supported'}}
+        settings = await db.get(ModelSettings, 1)
+        if settings is None:
+            settings = ModelSettings(id=1)
+            db.add(settings)
+        settings.default_text_model_id = runtime.model_id
+        db.add(Provider(id='video-provider', provider_key='kling', name='Kling fixture',
+                        api_key='video-private-key', base_url='https://video.test'))
+        await db.flush()
+        db.add_all([
+            Model(id='omni', name='kling-3.0', category='video', provider_id='video-provider', capability_profile={
+                'video_modes': {'text_to_video': {'ratios': ['9:16']}},
+            }),
+            Model(id='turbo', name='kling-3.0-turbo', category='video', provider_id='video-provider'),
+        ])
+
+    card = {'id': 'video', 'type': 'model.video', 'model_id': 'omni', 'config': {'ratio': '16:9', 'seconds': 5},
+            'prompt': {'segments': [{'id': 'body', 'kind': 'text', 'text': '沈雁秋转身'}]}}
+    document = runtime.document
+    document.update(cards=[card], edges=[], input_order={})
+    if scenario != 'declaration':
+        upload = await runtime.client.post('/files/upload', files={'file': ('subject.png', b'first-image', 'image/png')},
+            data={'project_id': runtime.project_id, 'usage_kind': 'canvas_upload', 'source_ref': runtime.canvas_id})
+        assert upload.status_code == 201, upload.text
+        file_id = upload.json()['data']['id']
+        source = {'canvas_id': runtime.canvas_id, 'card_id': 'actor', 'port_id': 'image', 'position': 0}
+        card['input_bindings'] = [{'id': 'subject', 'input_port': 'subject_image', 'subject_name': '沈雁秋', 'source': source}]
+        document['cards'].append({'id': 'actor', 'type': 'content.image', 'file_id': file_id})
+        document['edges'].append({'id': 'subject-edge', 'source_card': 'actor', 'source_port': 'image',
+                                  'target_card': 'video', 'target_port': 'subject_image'})
+        document['input_order'] = {'video': {'subject_image': ['subject-edge']}}
+        if scenario == 'combination':
+            card['input_bindings'].append({'id': 'first', 'input_port': 'first_frame', 'source': source})
+            document['edges'].append({'id': 'first-edge', 'source_card': 'actor', 'source_port': 'image',
+                                      'target_card': 'video', 'target_port': 'first_frame'})
+            document['input_order']['video']['first_frame'] = ['first-edge']
+    save = await runtime.client.put(runtime.url, json={'request_id': 'save-video', 'expected_revision': 1, 'document': document})
+    assert save.status_code == 200, save.text
+    if scenario == 'unavailable':
+        card['model_id'] = 'turbo'
+        save = await runtime.client.put(runtime.url, json={'request_id': 'switch-video', 'expected_revision': 2, 'document': document})
+        assert save.status_code == 200, save.text
+
+    requests = []
+    original_send = httpx.AsyncClient.send
+
+    async def respond(client, request, **kwargs):
+        if request.url.host == 'video.test':
+            requests.append((request.url.path, json.loads(request.content)))
+            if scenario == 'unavailable':
+                return httpx.Response(400, request=request, json={'message': 'fixture rejected'})
+            return httpx.Response(200, request=request, json={'code': 0, 'data': {'task_id': 'video-fixture'}})
+        if request.url.host != 'frozen.test':
+            return await original_send(client, request, **kwargs)
+        body = json.loads(request.content)
+        return httpx.Response(200, request=request, json={
+            'id': 'answer', 'object': 'chat.completion', 'created': 1, 'model': body['model'],
+            'choices': [{'index': 0, 'finish_reason': 'stop', 'message': {'role': 'assistant', 'content': '已收到'}}],
+        })
+
+    monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
+    current = (await runtime.client.get(runtime.url)).json()['data']
+    sent = await observe_canvas_turn(runtime.client, runtime.url + '/assistant', json={
+        'request_id': 'assistant-video', 'text': '生成两版' if scenario == 'unavailable' else '生成一版', 'context': {
+            'draft': current['document'], 'revision': current['revision'], 'scope': 'selection', 'card_ids': ['video'],
+        },
+    })
+    assert sent.receipt.status_code == 202, sent.receipt.text
+    generation = sent.detail['generation']
+    async with httpx.AsyncClient() as transport:
+        worker = TaskWorker(runtime.sessions, client=transport)
+        try:
+            if scenario == 'unavailable':
+                assert generation['state'] == 'reapproval_required', generation
+                assert any('沈雁秋' in item for item in generation['omitted_references'])
+                assert 'video-private-key' not in json.dumps(generation)
+                await worker.tick()
+                assert not requests and (await runtime.client.get(runtime.url + '/runtime')).json()['data']['runs'] == []
+                difference = generation['changed_input']
+                approval = canvas_chat_action_url(runtime.url, '/generations/assistant-video/approval')
+                consent = {'revision': difference['revision'], 'basis_hash': difference['basis_hash'], 'decision_id': 'first'}
+                original = await runtime.client.post(approval, json=consent)
+                assert original.status_code == 200 and original.json()['data']['state'] == 'queued', original.text
+                current['document']['cards'][0]['config']['seconds'] = 7
+                saved = await runtime.client.put(runtime.url, json={'request_id': 'change-preview',
+                    'expected_revision': current['revision'], 'document': current['document']})
+                assert saved.status_code == 200, saved.text
+                await worker.tick()
+                await asyncio.gather(*worker.jobs.values())
+                refreshed = (await read_canvas_chat_snapshot(runtime.client, runtime.url + '/assistant')).json()
+                generation = refreshed['data']['history']['turns'][-1]['generation']
+                assert generation['state'] == 'reapproval_required', generation
+                assert not requests
+                difference = generation['changed_input']
+                consent = {'revision': difference['revision'], 'basis_hash': difference['basis_hash'], 'decision_id': 'refreshed'}
+                accepted = await runtime.client.post(approval, json=consent)
+                assert accepted.status_code == 200 and accepted.json()['data']['state'] == 'queued', accepted.text
+                assert (await runtime.client.post(approval, json=consent)).json() == accepted.json()
+            else:
+                assert generation['state'] == 'queued', generation
+                if scenario == 'combination':
+                    assert any('首帧' in item for item in generation['omitted_references'])
+            await worker.tick()
+            await asyncio.gather(*worker.jobs.values())
+            if scenario == 'unavailable':
+                for _ in range(4):
+                    await worker.tick()
+                    await asyncio.gather(*worker.jobs.values())
+                    if len(requests) == 2:
+                        break
+        finally:
+            worker.text_pool.shutdown(wait=False)
+    if scenario == 'unavailable':
+        assert len(requests) == 2
+        for path, body in requests:
+            assert path.endswith('/text-to-video/kling-3.0-turbo')
+            assert body['prompt'] == '沈雁秋转身' and body['settings']['duration'] == 7
+    else:
+        (path, body), = requests
+        if scenario == 'combination':
+            assert path.endswith('/v1/videos/omni-video')
+            assert len(body['image_list']) == 1 and 'contents' not in body
+        else:
+            assert path.endswith('/text-to-video/kling-3.0') and body['settings']['aspect_ratio'] == '16:9'

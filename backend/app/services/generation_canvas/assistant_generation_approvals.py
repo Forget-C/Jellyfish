@@ -7,6 +7,7 @@ from app.models.canvas_assistant import CanvasAssistantGeneration, CanvasAssista
 from app.models.generation_canvas import CanvasRun
 from app.schemas.canvas_assistant_generation import CanvasAssistantGenerationApproval, CanvasAssistantGenerationVersion
 from app.schemas.generation_canvas import CanvasPrecheck
+from app.services.generation_canvas.execution_basis import video_reference_omissions
 from app.services.approval import ApprovalAccess, ApprovalError, ApprovalScope, ApprovalService
 from app.services.generation_canvas.approved_generation import (
     CanvasGenerationApprovalPreview, CanvasGenerationApprovals, CanvasGenerationExecutionReceipt,
@@ -25,16 +26,21 @@ def _input_details(preview: CanvasPrecheck) -> dict:
     return {
         'text': preview.input.text,
         'model': preview.model or {},
+        'omitted_references': [issue.message for issue in video_reference_omissions(preview.diagnostics)],
         'media': [item.model_dump(mode='json', exclude={'token', 'payload'}) for item in preview.input.media],
     }
 
 
 def _hold_changed_input(entry: CanvasAssistantGeneration, staged: CanvasGenerationApprovalPreview) -> None:
     approval = entry.input_approval or {}
-    entry.state, entry.error = 'reapproval_required', '生成依据已改变，请核对后重新授权剩余版本'
+    reference_confirmation = bool(video_reference_omissions(staged.precheck.diagnostics, require_confirmation=True))
+    entry.state = 'reapproval_required'
+    entry.error = ('当前接入无法发送部分参考素材，请确认本次省略项后生成' if reference_confirmation
+                   else '生成依据已改变，请核对后重新授权剩余版本')
     entry.input_approval = {**approval, 'pending': {
         'before': approval.get('authorized'), 'after': _input_details(staged.precheck),
         'revision': staged.precheck.revision, 'basis_hash': staged.basis_hash,
+        'requires_reference_confirmation': reference_confirmation,
     }}
 
 
@@ -57,6 +63,9 @@ async def stage_generation(db: AsyncSession, project_id: str | None, entry: Canv
                 return
             elif entry.basis_hash is None and staged.precheck.revision != entry.expected_revision:
                 entry.state, entry.error = 'failed', '画布已在授权后修改，请核对输入后重新授权生成'
+                return
+            elif entry.basis_hash is None and video_reference_omissions(staged.precheck.diagnostics, require_confirmation=True):
+                _hold_changed_input(entry, staged)
                 return
             version = f'reapproval:{reapproval.decision_id}' if reapproval else 'original'
             request = await service.submit(

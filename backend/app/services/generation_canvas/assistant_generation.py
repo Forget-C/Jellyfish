@@ -153,9 +153,12 @@ async def read_generation(db: AsyncSession, canvas_id: str, source_id: str) -> C
     review = CanvasAssistantGenerationReview(
         state=entry.review_state, results=entry.review_results or [],
     ) if entry.review_state else None
+    approval = entry.input_approval or {}
+    pending = approval.get('pending') if state == 'reapproval_required' else None
+    shown_input = pending['after'] if pending else approval.get('authorized') or {}
     return CanvasAssistantGenerationRead(card_id=entry.card_id, requested_count=entry.requested_count,
-        state=state, error=error, versions=versions, review=review,
-        changed_input=(entry.input_approval or {}).get('pending') if state == 'reapproval_required' else None)
+        state=state, error=error, versions=versions, review=review, changed_input=pending,
+        omitted_references=shown_input.get('omitted_references', []))
 
 
 async def publish_generation_changes(sessions):
@@ -217,7 +220,7 @@ async def reapprove_generation(db, project_id, canvas_id, source_id, command: Ca
             raise HTTPException(409, 'Generation approval identity already belongs to different input')
         return await read_generation(db, canvas_id, source_id)
     pending = approval.get('pending')
-    if entry.state != 'reapproval_required' or not pending or not approval.get('versioned'):
+    if entry.state != 'reapproval_required' or not pending:
         raise HTTPException(409, 'This generation is not waiting for new approval')
     if any(pending[key] != value for key, value in body.items()):
         raise HTTPException(409, 'Generation input preview has been replaced')

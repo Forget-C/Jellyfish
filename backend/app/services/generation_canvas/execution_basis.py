@@ -22,6 +22,14 @@ from app.services.generation_canvas.output_resolution import CanvasOutputContext
 from app.services.llm.task_execution import without_model_credentials
 
 
+def video_reference_omissions(diagnostics: list[CanvasDiagnostic], *, require_confirmation: bool = False) -> list[CanvasDiagnostic]:
+    """Return the omissions shown to the user, distinguishing those requiring new permission."""
+    codes = {'VIDEO_REFERENCE_UNAVAILABLE'}
+    if not require_confirmation:
+        codes.add('VIDEO_REFERENCE_COMBINATION_OMITTED')
+    return [issue for issue in diagnostics if issue.code in codes]
+
+
 def digest(value) -> str:
     """规范化 JSON 摘要用于依据比较及原请求核实。"""
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()).hexdigest()
@@ -65,6 +73,11 @@ class CanvasBasis:
         route = ({name: value for name, value in execution.items()
                   if name not in {'capability_profile', 'text_response_mode'}} if execution is not None else None)
         actual = {**self._actual, 'config': self.card.config.model_dump()}
+        omissions = video_reference_omissions(self.compiled.diagnostics, require_confirmation=True)
+        if omissions:
+            actual['confirmed_reference_omissions'] = [
+                {'code': issue.code, 'message': issue.message, 'target': issue.target} for issue in omissions
+            ]
         return digest({'basis': actual, 'execution': route})
 
     def submission_capability_hashes(self) -> dict[str, str]:
