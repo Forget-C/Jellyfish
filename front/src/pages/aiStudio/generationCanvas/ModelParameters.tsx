@@ -89,12 +89,12 @@ export function VideoModelParameters({ card, capability, disabled, onChange, mod
         : min !== undefined || max !== undefined ? secondsHint : defaultHint
   const hint = <>{secondsIssue && <div>{uiText(secondsIssue)}</div>}<div>{secondsHint}</div><div>{defaultHint}</div></>
   const ratios = videoRatios(capability, mode)
-  const { audioSwitch, nativeAudio } = videoAudioCapabilities(capability, mode)
+  const { audioSwitch, nativeAudio, defaultAudio } = videoAudioCapabilities(capability, mode)
   const knownAudio = capability?.native_audio_output?.declaration === 'unsupported'
     || Object.values(capability?.video_modes || {}).some(rule => rule.native_audio_output)
   const advancedSettings = <div id={advancedId} className="generation-video-advanced-panel">
     <label>{uiText("生成有声视频")} <Switch size="small" aria-label={uiText("生成有声视频")}
-      data-diagnostic-control="audio" disabled={disabled || !audioSwitch} checked={audioSwitch && (config.audio ?? nativeAudio)}
+      data-diagnostic-control="audio" disabled={disabled || !audioSwitch} checked={audioSwitch && (config.audio ?? defaultAudio)}
       onChange={audio => onChange({ ...card, config: { ...config, audio } })} /></label>
     {!audioSwitch && <small>{uiText(nativeAudio ? "当前视频模式支持原生音轨，音轨由供应商决定" : knownAudio ? "当前模式不支持有声视频" : "声音能力未确认")}</small>}
     <label>{uiText("随机种子")} <InputNumber size="small" aria-label={uiText("随机种子")} data-diagnostic-control="seed" value={config.seed} disabled={disabled || !capability?.supports_seed}

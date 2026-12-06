@@ -88,9 +88,11 @@ export function compiledVideoReferences(card: VideoModelCard, compiled: CanvasCo
 
 export function videoAudioCapabilities(capability: CanvasModelCapability | undefined, mode: CanvasVideoMode) {
   const rule = capability?.video_modes?.[mode]
+  const nativeAudio = rule?.supported === true && rule.native_audio_output === true
   return {
     audioSwitch: rule?.supported === true && rule.audio_switch === true,
-    nativeAudio: rule?.supported === true && rule.native_audio_output === true,
+    nativeAudio,
+    defaultAudio: capability?.video_default_outputs?.[mode]?.audio ?? nativeAudio,
   }
 }
 

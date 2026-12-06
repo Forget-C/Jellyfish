@@ -4,9 +4,9 @@
 /* eslint-disable */
 import type { AudioCapability } from './AudioCapability';
 import type { CanvasImageModeCapability } from './CanvasImageModeCapability';
-import type { CanvasVideoModeDefaultOutput } from './CanvasVideoModeDefaultOutput';
 import type { EffectiveModelCapabilities } from './EffectiveModelCapabilities';
 import type { VideoModeDeclaration } from './VideoModeDeclaration';
+import type { VideoModeDefaultOutput } from './VideoModeDefaultOutput';
 /**
  * 当前适配器真正接入的模态、用途、组合、数量及参数范围。
  */
@@ -28,7 +28,7 @@ export type CanvasModelCapability = {
     min_seconds?: (number | null);
     max_seconds?: (number | null);
     video_modes?: Record<string, VideoModeDeclaration>;
-    video_default_outputs?: Record<string, CanvasVideoModeDefaultOutput>;
+    video_default_outputs?: Record<string, VideoModeDefaultOutput>;
     supports_seed?: boolean;
     supports_subject_reference_with_frame_reference?: boolean;
     advisory_subject_image_limit?: (number | null);

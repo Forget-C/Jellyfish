@@ -3,9 +3,10 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * Supplier default output used when resolution or duration is omitted.
+ * Supplier default resolution, duration and optional audio preference.
  */
-export type CanvasVideoModeDefaultOutput = {
+export type VideoModeDefaultOutput = {
     resolution: string;
     seconds: number;
+    audio?: (boolean | null);
 };

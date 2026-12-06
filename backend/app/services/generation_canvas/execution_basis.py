@@ -105,7 +105,10 @@ class CanvasBasis:
                     capability.max_seconds, capability.supports_seed,
                     rule.model_dump(include={'duration_by_resolution'}) if rule else None,
                     output_default.model_dump() if output_default else None]),
-                video_audio=digest([rule.native_audio_output, rule.audio_switch] if rule else None),
+                video_audio=digest([
+                    rule.native_audio_output, rule.audio_switch,
+                    *([output_default.audio] if output_default and output_default.audio is not None else []),
+                ] if rule else None),
             )
         return hashes
 

@@ -10,7 +10,7 @@ from app.core.integrations.kling.omni import OMNI_IMAGE_LIMIT
 from app.core.integrations.image_capabilities import resolve_image_capability, resolve_image_mode, DEFAULT_VIDEO_REFERENCE_RATIO_SIZE_MAP
 from app.core.integrations.video_capabilities import resolve_video_capability, supports_video_audio_switch, video_output_issue, video_reference_mode
 from app.models.llm import Model, Provider
-from app.schemas.generation_canvas import CanvasImageModeCapability, CanvasModelCapability, CanvasResolvedOutput, CanvasVideoModeDefaultOutput, ModelCard
+from app.schemas.generation_canvas import CanvasImageModeCapability, CanvasModelCapability, CanvasResolvedOutput, ModelCard
 from app.services.common import get_or_404
 
 
@@ -79,9 +79,8 @@ async def model_capability(db: AsyncSession, model_id: str) -> CanvasModelCapabi
         cap = resolve_video_capability(provider=key, model=model.name)
         from app.core.integrations.vidu.q3 import Q3_MODELS
         result._vidu_q3_references = key == 'vidu' and model.name in Q3_MODELS
-        result.requires_first_frame_for_last_frame = key == 'vidu'
-        result.video_default_outputs = {mode: CanvasVideoModeDefaultOutput(resolution=resolution, seconds=seconds)
-                                        for mode, (resolution, seconds) in cap.default_output_by_mode.items()}
+        result.requires_first_frame_for_last_frame = key == 'vidu' or (key == 'kling' and model.name.strip().lower() == 'kling-3.0')
+        result.video_default_outputs = cap.default_outputs()
         result.native_audio_output = cap.native_audio_output
         result.audio_switch = cap.audio_switch
         result.audio_reference_input = cap.audio_reference_input
@@ -159,10 +158,20 @@ def canvas_video_parameters(config: dict, capability: CanvasModelCapability, med
         if ratios and (rule is None or rule.supported):
             params['ratio'] = '16:9' if '16:9' in ratios else ratios[0]
     if rule and rule.supported and rule.audio_switch:
-        params['audio'] = bool(rule.native_audio_output) if config.get('audio') is None else config['audio']
+        params['audio'] = effective_video_audio(capability, mode, config.get('audio'))
     else:
         params['audio'] = None
     return params
+
+
+def effective_video_audio(capability: CanvasModelCapability, mode: VideoOperationMode, preference: bool | None) -> bool:
+    if preference is not None:
+        return preference
+    defaults = capability.video_default_outputs.get(mode)
+    if defaults and defaults.audio is not None:
+        return defaults.audio
+    rule = capability.video_modes.get(mode)
+    return bool(rule and rule.native_audio_output)
 
 
 def video_reference_issues(capability: CanvasModelCapability, media: VideoMediaInput) -> list[tuple[str, str]]:

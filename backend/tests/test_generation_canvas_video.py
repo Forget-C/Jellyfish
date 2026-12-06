@@ -815,9 +815,19 @@ async def test_kling_omni_worker_sends_bound_character_image(runtime, image_stor
     assert len([d for d in missing['diagnostics'] if d['code'] == 'SUBJECT_IMAGE_SKIPPED']) == max(1, image_count)
     enabled = await runtime.client.post('/canvases/models/' + runtime.model_id + '/subject-images')
     assert enabled.status_code == 200, enabled.text
+    if outcome == 'success':
+        async with runtime.sessions.begin() as db:
+            model = await db.get(Model, runtime.model_id)
+            model.capability_profile = {'video_modes': {'subject_reference': {
+                'supported': True, 'reference_kinds': ['image'], 'duration_by_resolution': {
+                    '720p': {'min_seconds': 5, 'max_seconds': 15},
+                    '1080p': {'min_seconds': 5, 'max_seconds': 15},
+                },
+            }}}
     preview = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 's02'})).json()['data']
     assert preview['can_run'], preview['diagnostics']
     if image_count:
+        assert not any(d['code'] == 'SUBJECT_IMAGE_SKIPPED' for d in preview['diagnostics']), preview['diagnostics']
         assert preview['model']['params']['audio'] is (outcome != 'accepted')
     if image_count == 0:
         assert any(d['code'] == 'SUBJECT_IMAGE_SKIPPED' and '图片不可用' in d['message'] for d in preview['diagnostics'])

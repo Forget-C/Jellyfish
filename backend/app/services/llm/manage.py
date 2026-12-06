@@ -461,6 +461,7 @@ async def get_video_generation_options(
         allowed_ratios=allowed_ratios,
         default_ratio=default_ratio,
         video_modes=model_operation_capabilities(model, provider, "video_generation").video_modes,
+        video_default_outputs=capability.default_outputs(),
         supports_subject_image_reference=capability.supports_subject_image_reference,
         supports_subject_video_reference=capability.supports_subject_video_reference,
         supports_subject_reference_with_frame_reference=capability.supports_subject_reference_with_frame_reference,

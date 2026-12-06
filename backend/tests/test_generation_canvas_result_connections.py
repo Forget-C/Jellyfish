@@ -264,7 +264,8 @@ async def test_expanding_retained_result_scope_rechecks_model_capability(runtime
     async with runtime.sessions.begin() as db:
         db.add(Provider(id='kling-provider', provider_key='kling', name='kling', api_key='test', base_url='https://test.invalid'))
         await db.flush()
-        db.add(Model(id='text-only-video', name='kling-3.0-turbo', category='video', provider_id='kling-provider', params={}))
+        db.add(Model(id='text-only-video', name='kling-3.0-turbo', category='video', provider_id='kling-provider',
+                     params={}, capability_profile={'video_modes': {'first_frame': {'supported': False}}}))
 
     async def save(request_id, revision, document):
         return await runtime.client.put(runtime.url, json={

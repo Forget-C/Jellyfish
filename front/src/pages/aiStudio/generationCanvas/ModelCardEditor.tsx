@@ -126,7 +126,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
   }
   const plannedFramePair = document.storyboard?.shots.some(shot => shot.segments?.some(segment =>
     segment.model_card_id === card.id && segment.mode === 'first_last_frames'))
-  const { audioSwitch, nativeAudio } = videoAudioCapabilities(capability, videoMode)
+  const { audioSwitch, nativeAudio, defaultAudio } = videoAudioCapabilities(capability, videoMode)
   const someModeHasNativeAudio = Object.values(capability?.video_modes || {}).some(rule => rule.supported && rule.native_audio_output)
   const videoAdoptionIssue = (next: VideoModelCard) => {
     const issue = capability && videoReferenceIssue(capability, videoReferenceUses(next, videoOutputs, true), next.prompt, plannedFramePair)
@@ -327,7 +327,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
     {videoCard && diagnostics.length > 0 && <Alert type="warning" message={<ul>{diagnostics.map(message => <li key={message}>{message}</li>)}</ul>} />}
     {videoCard?.model_id && capability && (!audioSwitch || hasSavedSoundDesign) && <small aria-label={uiText("原生声音输出能力")}>
       {hasSavedSoundDesign && uiText("已保存输入采用声音设计 · ")}
-      {audioSwitch ? uiText((videoCard.config?.audio ?? nativeAudio) ? "已开启" : "已关闭") : nativeAudio ? uiText("当前视频模式支持原生音轨，音轨由供应商决定") : <>
+      {audioSwitch ? uiText((videoCard.config?.audio ?? defaultAudio) ? "已开启" : "已关闭") : nativeAudio ? uiText("当前视频模式支持原生音轨，音轨由供应商决定") : <>
         {uiText("原生声音输出：")}{capability.native_audio_output?.connected || someModeHasNativeAudio
           ? uiText("当前模式不支持") : audioCapabilityStatus(capability.native_audio_output)}
       </>}

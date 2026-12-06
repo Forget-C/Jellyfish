@@ -11,7 +11,7 @@ from pydantic.json_schema import SkipJsonSchema
 
 from app.core.contracts.model_capabilities import (
     EffectiveModelCapabilities, ImageModeDeclaration, ImageOperationMode, ModelCapabilityProfile,
-    ModelOperationCapabilities, VideoModeDeclaration, VideoOperationMode,
+    ModelOperationCapabilities, VideoModeDeclaration, VideoModeDefaultOutput, VideoOperationMode,
 )
 from app.core.contracts.model_catalog import ModelCatalogSource, ProviderModelCandidate
 from app.models.llm import LogLevel, ModelCategoryKey, ProviderStatus
@@ -165,6 +165,7 @@ class VideoGenerationOptionsRead(BaseModel):
     allowed_ratios: list[str] = Field(default_factory=list, description="当前模型允许的比例选项")
     default_ratio: str = Field(..., description="当前模型默认比例")
     video_modes: dict[VideoOperationMode, VideoModeDeclaration] = Field(default_factory=dict)
+    video_default_outputs: dict[VideoOperationMode, VideoModeDefaultOutput] = Field(default_factory=dict)
     supports_subject_image_reference: bool = Field(False, description="是否支持参考主体图片")
     supports_subject_video_reference: bool = Field(False, description="是否支持参考主体视频")
     supports_subject_reference_with_frame_reference: bool = Field(

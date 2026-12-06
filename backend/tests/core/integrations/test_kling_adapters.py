@@ -13,6 +13,7 @@ from app.core.contracts.provider import ProviderConfig
 from app.core.contracts.provider_media import RemoteTaskReference
 from app.core.contracts.provider_media import ProviderVideoInput as VideoGenerationInput, ProviderVideoFrames, ProviderVideoSubject
 from app.core.integrations.image_capabilities import validate_image_options
+from app.core.integrations.kling.video_payload import build_create_video_request
 from app.core.integrations.video_capabilities import validate_video_options
 
 
@@ -190,6 +191,37 @@ def test_kling_capabilities_reject_unmapped_common_options() -> None:
         model="kling-v3",
         input_=ImageGenerationInput(prompt="猫", n=9, size="2k"),
     )
+
+
+@pytest.mark.parametrize(("model", "first", "resolution", "audio", "path", "settings"), [
+    ("kling-3.0", None, "4k", True, "/text-to-video/kling-3.0",
+     {"aspect_ratio": "16:9", "duration": 15, "resolution": "4k", "audio": "native"}),
+    ("kling-3.0", "frame", "1080p", False, "/image-to-video/kling-3.0",
+     {"duration": 15, "resolution": "1080p", "audio": "off"}),
+    ("kling-3.0-turbo", "frame", "1080p", None, "/image-to-video/kling-3.0-turbo",
+     {"duration": 15, "resolution": "1080p"}),
+])
+def test_kling_video_output_settings(model, first, resolution, audio, path, settings):
+    endpoint, body = build_create_video_request(VideoGenerationInput(
+        model=model, prompt="test", ratio="16:9", seconds=15, resolution=resolution, audio=audio,
+        frame_references=ProviderVideoFrames(first_frame=first),
+    ))
+    assert endpoint == path
+    assert body["settings"] == settings
+    if first:
+        assert body["contents"][-1] == {"type": "first_frame", "url": "data:image/png;base64,frame"}
+
+
+@pytest.mark.parametrize(("resolution", "audio", "error"), [
+    ("4k", None, "resolution"),
+    ("1080p", False, "audio"),
+])
+def test_kling_turbo_rejects_unmapped_output_settings(resolution, audio, error):
+    with pytest.raises(ValueError, match=error):
+        build_create_video_request(VideoGenerationInput(
+            model="kling-3.0-turbo", prompt="test", ratio="16:9", resolution=resolution, audio=audio,
+        ))
+
 
 async def _submit(*, cfg, input_):
     """通过新供应商入口验证单次提交协议。"""

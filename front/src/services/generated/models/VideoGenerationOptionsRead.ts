@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { VideoModeDeclaration } from './VideoModeDeclaration';
+import type { VideoModeDefaultOutput } from './VideoModeDefaultOutput';
 /**
  * 当前默认视频模型对应的生成参数选项。
  */
@@ -28,6 +29,7 @@ export type VideoGenerationOptionsRead = {
      */
     default_ratio: string;
     video_modes?: Record<string, VideoModeDeclaration>;
+    video_default_outputs?: Record<string, VideoModeDefaultOutput>;
     /**
      * 是否支持参考主体图片
      */

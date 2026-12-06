@@ -153,10 +153,13 @@ export function VideoExperimentMode({ sessionId, ensureSession, clearSessionMess
   const videoMode = capability?.video_modes?.[mode]
   const durationOptions = videoMode?.duration_by_resolution
   const resolutions = Object.keys(durationOptions ?? {})
-  const duration = resolution ? durationOptions?.[resolution] : undefined
+  const defaultOutput = capability?.provider === 'kling' ? capability.video_default_outputs?.[mode] : undefined
+  const selectedResolution = resolution ?? defaultOutput?.resolution
+  const selectedSeconds = seconds ?? defaultOutput?.seconds
+  const duration = selectedResolution ? durationOptions?.[selectedResolution] : undefined
   const durationConflict = resolutions.length > 0 && (
-    !duration || seconds === null || seconds === undefined || (Array.isArray(duration) ? !duration.includes(seconds)
-      : seconds < duration.min_seconds || seconds > duration.max_seconds)
+    !duration || selectedSeconds === undefined || (Array.isArray(duration) ? !duration.includes(selectedSeconds)
+      : selectedSeconds < duration.min_seconds || selectedSeconds > duration.max_seconds)
   )
   const modeConflict = videoMode?.supported === false
   const allowedRatios = capability?.allowed_ratios?.filter(value => videoMode?.ratios?.includes(value) ?? true)
@@ -226,7 +229,9 @@ export function VideoExperimentMode({ sessionId, ensureSession, clearSessionMess
                 media: subject.media.map(({ id, kind }, ordinal) => ({ file_id: id, media_kind: kind, ordinal })),
               })),
             },
-            operation_input: { kind: 'video_generation', ratio, ...(resolutions.length ? { resolution, seconds } : {}) },
+            operation_input: { kind: 'video_generation', ratio, ...(resolutions.length ? {
+              resolution: selectedResolution, seconds: selectedSeconds,
+            } : {}) },
           },
         })
       },
@@ -317,19 +322,19 @@ export function VideoExperimentMode({ sessionId, ensureSession, clearSessionMess
       }))}
       aria-label={uiText("视频比例")}
     />
-    {!!resolutions.length && <Select value={resolution} disabled={disabled} placeholder={uiText('分辨率')}
+    {!!resolutions.length && <Select value={selectedResolution} disabled={disabled} placeholder={uiText('分辨率')}
       aria-label={uiText('分辨率')} options={resolutions.map(value => ({ value, label: value }))}
       onChange={value => { setResolution(value); setSeconds(undefined) }} />}
     {duration && (Array.isArray(duration)
-      ? <Select value={seconds} disabled={disabled} placeholder={uiText('时长（秒）')} aria-label={uiText('时长（秒）')}
+      ? <Select value={selectedSeconds} disabled={disabled} placeholder={uiText('时长（秒）')} aria-label={uiText('时长（秒）')}
         options={duration.map(value => ({ value, label: value }))} onChange={setSeconds} />
-      : <InputNumber value={seconds} precision={0} disabled={disabled} placeholder={uiText('时长（秒）')}
+      : <InputNumber value={selectedSeconds} precision={0} disabled={disabled} placeholder={uiText('时长（秒）')}
         aria-label={uiText('时长（秒）')} min={duration.min_seconds} max={duration.max_seconds}
         onChange={value => setSeconds(value ?? undefined)} />)}
     </div>}>
       <Button ref={settingsTrigger} type="text" aria-label={uiText('生成参数')} aria-expanded={settingsOpen}
         onKeyDown={settingsOpen ? closeSettings : undefined} disabled={disabled} danger={ratioConflict || durationConflict}>
-        {seconds === undefined ? ratio : uiText('{{ratio}} · {{seconds}} 秒', { ratio, seconds })}
+        {selectedSeconds === undefined ? ratio : uiText('{{ratio}} · {{seconds}} 秒', { ratio, seconds: selectedSeconds })}
       </Button>
     </Popover></>} feedback={<>     {capabilityState === 'loading' && <span role="status" className="experiment-video-reference-summary">{uiText("正在读取视频模型能力")}</span>}
     {capabilityState === 'failed' && <span role="alert" className="experiment-video-reference-issue">{uiText("视频模型能力读取失败")} <Button type="link" onClick={() => void loadCapability(modelId)}>{uiText("重试读取能力")}</Button></span>}

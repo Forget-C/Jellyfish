@@ -66,6 +66,18 @@ async def test_kling_catalog_uses_static_model_map_without_network() -> None:
         ("kling-3.0", "video"),
         ("kling-v3", "image"),
     }
+    profiles = {item.name: item.capability_profile for item in result.models if item.category == "video"}
+    turbo = profiles["kling-3.0-turbo"].video_modes
+    assert turbo["first_frame"].supported and turbo["first_frame"].native_audio_output
+    assert not turbo["first_frame"].audio_switch and not turbo["first_last_frames"].supported
+    assert {resolution: bounds.model_dump() for resolution, bounds in turbo["first_frame"].duration_by_resolution.items()} == {
+        resolution: {"min_seconds": 3, "max_seconds": 15} for resolution in ("720p", "1080p")
+    }
+    standard = profiles["kling-3.0"].video_modes
+    assert standard["text_to_video"].audio_switch and standard["first_last_frames"].supported
+    assert set(standard["text_to_video"].duration_by_resolution) == {"720p", "1080p", "4k"}
+    assert not standard["key_frames"].supported
+    assert standard["subject_reference"].duration_by_resolution == {}
 
 
 @pytest.mark.asyncio

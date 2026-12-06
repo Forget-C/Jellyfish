@@ -7,7 +7,7 @@ from app.schemas.generation_canvas import (
     DesignTextPayload, ModelCard, SoundDirectionCard, PerformanceDirectionCard, NamedImageReferenceCard, NamedImagePayload, CanvasSourceMapping, NamedImageMapping, PromptReference, PromptInstruction,
     CanvasModelCapability,
 )
-from app.services.generation_canvas.capabilities import canvas_video_mode, image_reference_issues, parameter_diagnostics, video_reference_issues
+from app.services.generation_canvas.capabilities import canvas_video_mode, effective_video_audio, image_reference_issues, parameter_diagnostics, video_reference_issues
 from app.services.generation_canvas.output_resolution import CanvasOutputContext, identity_key, prompt_references
 from app.services.generation_canvas.reference_rules import reference_name_issue, storyboard_reference_warnings
 
@@ -115,8 +115,8 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
         rule = capability.video_modes.get(video_mode)
         audio = capability.native_audio_output
         native_audio = rule.supported and rule.native_audio_output if rule else audio.connected
-        if rule and rule.supported and rule.audio_switch and card.config.audio is not None:
-            native_audio = card.config.audio
+        if rule and rule.supported and rule.audio_switch:
+            native_audio = effective_video_audio(capability, video_mode, card.config.audio)
         if not native_audio and any(isinstance(item.payload, DesignTextPayload)
                                        and item.payload.design_type in ('direction.dialogue', 'direction.sound')
                                        and item.available and item.text for item in result.used):
