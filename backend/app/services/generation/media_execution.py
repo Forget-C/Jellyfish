@@ -5,11 +5,13 @@ from __future__ import annotations
 import base64
 import hashlib
 import mimetypes
+import subprocess
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from tempfile import SpooledTemporaryFile
+from tempfile import NamedTemporaryFile, SpooledTemporaryFile
 from typing import cast, get_args
 
+import anyio
 import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -29,6 +31,7 @@ from app.core.integrations.video_capabilities import validate_video_declaration
 from app.models.llm import ModelCategoryKey
 from app.models.task import Task, TaskInput, TaskOutput
 from app.models.studio_prompts_files_timeline import FileItem
+from app.services.directing.media import probe_duration
 from app.services.generation.task_snapshot import restore_snapshot
 from app.services.generation.publishers import AssetImagePublisher
 from app.services.llm.task_execution import frozen_model_basis, resolve_task_model_execution
@@ -92,21 +95,51 @@ async def load_media_inputs(db: AsyncSession, task: Task) -> tuple[ResolvedGener
     return snapshot, by_id
 
 
-def _validate_reference_video_files(model: str | None, files: list[FileItem]) -> None:
-    """Check local format and known metadata before issuing a signed address."""
+_REFERENCE_VIDEO_MAX_BYTES = 300 * 1024 * 1024
+
+
+async def _reference_video_duration(file: FileItem) -> int:
+    """Use trusted recorded duration or probe the seekable local copy."""
+    if file.duration_ms is not None:
+        return file.duration_ms
+    with NamedTemporaryFile() as target:
+        await storage.storage_backend.copy_file_to(key=file.storage_key, target=target)
+        if not 0 < target.tell() <= _REFERENCE_VIDEO_MAX_BYTES:
+            raise ValueError("参考视频单段大小必须在 300 MB 以内")
+        target.flush()
+        return await anyio.to_thread.run_sync(lambda: probe_duration(target, mov_path=target.name))
+
+
+async def _validate_reference_video_files(model: str | None, files: list[FileItem]) -> dict[str, str]:
+    """Check local format, size and single/combined duration before signing."""
     limit = 20_000 if model == "kling-4.0-flash" else 30_000
+    total_duration = 0
+    types = {}
     for file in files:
-        mime = file.content_type
-        if not mime or mime == "application/octet-stream":
-            mime = mimetypes.guess_type(file.storage_key)[0]
-        if mime not in {"video/mp4", "video/quicktime"}:
-            raise ProviderDataError("参考视频需要 MP4 或 MOV 格式")
-        if file.size_bytes is not None and not 0 < file.size_bytes <= 300 * 1024 * 1024:
-            raise ProviderDataError("参考视频单段大小必须在 300 MB 以内")
-        if file.duration_ms is not None and not 3000 <= file.duration_ms <= limit:
-            raise ProviderDataError(f"参考视频单段时长须在 3 至 {limit // 1000} 秒之间")
-    if sum(file.duration_ms or 0 for file in files) > limit:
-        raise ProviderDataError(f"参考视频总时长不能超过 {limit // 1000} 秒")
+        try:
+            mime = file.content_type
+            if not mime or mime == "application/octet-stream":
+                mime = mimetypes.guess_type(file.storage_key)[0]
+            if mime not in {"video/mp4", "video/quicktime"}:
+                raise ValueError("参考视频需要 MP4 或 MOV 格式")
+            size = file.size_bytes
+            if size is None:
+                size = (await storage.storage_backend.get_file_info(key=file.storage_key)).size
+            if size is None or not 0 < size <= _REFERENCE_VIDEO_MAX_BYTES:
+                raise ValueError("参考视频单段大小必须在 300 MB 以内")
+            try:
+                duration = await _reference_video_duration(file)
+            except (subprocess.SubprocessError, OSError, KeyError, TypeError) as error:
+                raise ValueError("无法读取参考视频时长") from error
+            if not 3000 <= duration <= limit:
+                raise ValueError(f"参考视频单段时长须在 3 至 {limit // 1000} 秒之间")
+            total_duration += duration
+            types[file.id] = mime
+        except (StorageFailure, ValueError) as error:
+            raise MediaPreparationFailed(f"视频素材准备失败（{file.name}）：{error}") from None
+    if total_duration > limit:
+        raise MediaPreparationFailed(f"参考视频总时长不能超过 {limit // 1000} 秒")
+    return types
 
 
 async def build_media_input(task: Task, snapshot: ResolvedGenerationSnapshot, files: dict[str, FileItem]) -> ProviderImageInput | ProviderVideoInput:
@@ -116,13 +149,13 @@ async def build_media_input(task: Task, snapshot: ResolvedGenerationSnapshot, fi
     references = list(media.reference_videos) if isinstance(media, VideoMediaInput) else []
     if isinstance(media, VideoMediaInput) and media.base_video:
         references.append(media.base_video)
-    signed_ids = {ref.file_id for ref in references}
-    if references:
-        _validate_reference_video_files(task.input_snapshot.get("model_name"), [files[ref.file_id] for ref in references])
+    signed_types = await _validate_reference_video_files(
+        task.input_snapshot.get("model_name"), [files[ref.file_id] for ref in references],
+    )
     for file in files.values():
-        if file.id in signed_ids:
+        if file.id in signed_types:
             try:
-                urls[file.id] = await storage.prepare_provider_media_url(key=file.storage_key)
+                urls[file.id] = await storage.prepare_provider_media_url(key=file.storage_key, content_type=signed_types[file.id])
             except StorageFailure as error:
                 raise MediaPreparationFailed(f"视频素材准备失败（{file.name}）：{error}") from None
             continue

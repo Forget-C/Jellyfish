@@ -113,7 +113,7 @@ class MediaProvider:
         if omni:
             return kling_omni.receipt(response, self._task_id(data), data.get("request_id"))
         if isinstance(input_, ProviderVideoInput):
-            return RemoteTaskReference("video_generation", self._task_id(data))
+            return RemoteTaskReference("video_generation", self._task_id(data), strict_task_id=modern_kling)
         if self.config.provider in {"vidu", "kling"}:
             return RemoteTaskReference("image_generation", self._task_id(data))
         return self._outputs(data.get("data"))
@@ -181,7 +181,7 @@ class MediaProvider:
         if len(matches) > 1:
             raise ProviderDataError("可灵提交核对返回了重复任务")
         if matches:
-            return RemoteTaskReference("video_generation", self._task_id(matches[0]))
+            return RemoteTaskReference("video_generation", self._task_id(matches[0]), strict_task_id=True)
         return None
 
     async def poll(self, reference: RemoteTaskReference) -> PollObservation:
@@ -216,8 +216,10 @@ class MediaProvider:
                 match = next((entry for entry in data["data"] if isinstance(entry, dict) and str(entry.get("id")) == task_id), None)
                 if match is not None:
                     data = {"data": [match]}
-                elif any(isinstance(entry, dict) and entry.get("id") for entry in data["data"]):
+                elif reference.strict_task_id or any(isinstance(entry, dict) and entry.get("id") for entry in data["data"]):
                     raise ProviderDataError("可灵任务查询未返回匹配的任务 ID")
+            elif reference.strict_task_id:
+                raise ProviderDataError("可灵任务查询未返回有效任务列表")
             state = normalize_image_state(data) if image else normalize_video_state(data)
         else:
             state = str(data.get("state") or data.get("status") or "").lower()

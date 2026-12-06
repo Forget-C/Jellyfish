@@ -1131,11 +1131,12 @@ async def test_unmapped_subject_is_confirmed_and_restored_on_compatible_model(ru
 @pytest.mark.asyncio
 @pytest.mark.parametrize("model_name", ["kling-4.0", "kling-4.0-flash"])
 @pytest.mark.parametrize("edit", [False, True])
-async def test_kling_canvas_reference_video_reaches_provider(runtime, image_storage, monkeypatch, model_name, edit):
+async def test_kling_canvas_reference_video_reaches_provider(runtime, image_storage, monkeypatch, model_name, edit, tmp_path):
     from app.api.v1.routes.studio.files import router
     from app.task_worker import TaskWorker
     runtime.app.include_router(router, prefix="/files")
-    uploaded = await runtime.client.post("/files/upload", files={"file": ("ref.mp4", b"original video", "video/mp4")},
+    original = _kling_test_clip(tmp_path / "original.mp4", "blue")
+    uploaded = await runtime.client.post("/files/upload", files={"file": ("ref.mp4", original, "video/mp4")},
         data={"project_id": runtime.project_id, "usage_kind": "canvas_upload", "source_ref": runtime.canvas_id})
     assert uploaded.status_code == 201, uploaded.text
     file_id = uploaded.json()["data"]["id"]
@@ -1197,8 +1198,8 @@ async def test_kling_canvas_reference_video_reaches_provider(runtime, image_stor
     accepted = await runtime.client.post(runtime.url + "/runs", json={"request_id": "clip-run", "preview_token": preview["preview_token"]})
     assert accepted.status_code == 200, accepted.text
     signed_url = "https://storage.test/ref.mp4?X-Amz-Expires=3600"
-    async def sign(*, key):
-        assert image_storage[key][0] == b"original video"
+    async def sign(*, key, content_type):
+        assert image_storage[key][0] == original and content_type == "video/mp4"
         return signed_url
     monkeypatch.setattr("app.core.storage.prepare_provider_media_url", sign)
     requests = []
@@ -1223,11 +1224,11 @@ async def test_kling_canvas_reference_video_reaches_provider(runtime, image_stor
     contents.append({"type": "base_video" if edit else "feature_video", "id": "video_1", "url": signed_url})
     assert json.loads(requests[0].content)["contents"] == contents
     assert image_storage["generated/" + accepted.json()["data"]["task_ids"][0] + "/0"][0] == b"generated video"
-    assert any(value[0] == b"original video" for value in image_storage.values())
+    assert any(value[0] == original for value in image_storage.values())
 
 
 @pytest.mark.asyncio
-async def test_kling_canvas_adopts_upstream_video_results_only_on_user_choice(runtime, image_storage, monkeypatch):
+async def test_kling_canvas_adopts_upstream_video_results_only_on_user_choice(runtime, image_storage, monkeypatch, tmp_path):
     from app.task_worker import TaskWorker
 
     async with runtime.sessions.begin() as db:
@@ -1274,9 +1275,13 @@ async def test_kling_canvas_adopts_upstream_video_results_only_on_user_choice(ru
     async def candidates(card_id):
         return (await data("GET", f"/cards/{card_id}/outputs"))["candidates"]
 
-    async def sign(*, key):
-        content = image_storage[key][0]
-        return f"https://storage.test/{content.decode()}.mp4?X-Amz-Expires=3600"
+    clips = {f"result-{index}": _kling_test_clip(tmp_path / f"{index}.mp4", color)
+             for index, color in enumerate(("blue", "red", "green", "yellow"), 1)}
+
+    async def sign(*, key, content_type):
+        assert content_type == "video/mp4"
+        name, = [name for name, content in clips.items() if content == image_storage[key][0]]
+        return f"https://storage.test/{name}.mp4?X-Amz-Expires=3600"
 
     monkeypatch.setattr("app.core.storage.prepare_provider_media_url", sign)
     posts = []
@@ -1286,7 +1291,7 @@ async def test_kling_canvas_adopts_upstream_video_results_only_on_user_choice(ru
             posts.append(json.loads(request.content))
             return httpx.Response(200, json={"code": 0, "data": {"id": f"result-{len(posts)}"}})
         if request.url.host == "media.test":
-            return httpx.Response(200, content=request.url.path.removeprefix("/").encode(),
+            return httpx.Response(200, content=clips[request.url.path.removeprefix("/")],
                                   headers={"Content-Type": "video/mp4"})
         task_id = request.url.params["task_ids"]
         return httpx.Response(200, json={"code": 0, "data": [{"id": task_id, "status": "succeeded",
@@ -1351,3 +1356,14 @@ async def test_kling_canvas_adopts_upstream_video_results_only_on_user_choice(ru
         [("base_video", "https://storage.test/result-2.mp4")],
         [("feature_video", "https://storage.test/result-2.mp4")],
     ]
+
+
+
+def _kling_test_clip(path, color):
+    import subprocess
+
+    subprocess.run([
+        "ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color=c={color}:s=32x24:r=10:d=5",
+        str(path),
+    ], check=True)
+    return path.read_bytes()

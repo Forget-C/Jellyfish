@@ -42,7 +42,8 @@ def signed_bucket(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_provider_media_signs_original_get_for_one_hour(signed_bucket):
+async def test_provider_media_signs_original_get_for_one_hour(signed_bucket, monkeypatch):
+    _stub_internal_head(monkeypatch, "files/clip 十.mp4")
     url = await storage.prepare_provider_media_url(key="files/clip 十.mp4")
     parsed = urlsplit(url)
     assert parsed.scheme == "https"
@@ -118,3 +119,28 @@ async def test_external_access_denied_never_falls_back_or_uploads(signed_bucket,
     assert "raw secret response" not in str(error.value)
     for stub in sources:
         stub.assert_no_pending_responses()
+
+
+
+def _stub_internal_head(monkeypatch, key, *, exists=True):
+    client_factory = boto3.Session.client
+
+    def client(session, service_name, **options):
+        adapter = client_factory(session, service_name, **options)
+        stub = Stubber(adapter)
+        params = {"Bucket": "originals", "Key": f"project/{key}"}
+        if exists:
+            stub.add_response("head_object", {"ContentLength": 3, "ContentType": "video/mp4"}, params)
+        else:
+            stub.add_client_error("head_object", "404", "Not Found", http_status_code=404, expected_params=params)
+        stub.activate()
+        return adapter
+
+    monkeypatch.setattr(boto3.Session, "client", client)
+
+
+@pytest.mark.asyncio
+async def test_provider_media_refuses_missing_internal_original(signed_bucket, monkeypatch):
+    _stub_internal_head(monkeypatch, "files/clip.mp4", exists=False)
+    with pytest.raises(StorageFailure, match="HeadObject，HTTP 404"):
+        await storage.prepare_provider_media_url(key="files/clip.mp4")

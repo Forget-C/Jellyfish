@@ -148,6 +148,9 @@ def _validate_kling_4_options(input_: VideoGenerationInput, capability: VideoMod
         raise ValueError("最多采用 5 段参考视频")
     if len(input_.reference_images) > 10:
         raise ValueError("最多采用 10 张参考图")
+    frame_count = int(bool(frames.first_frame)) + int(bool(frames.last_frame)) + len(frames.key_frames)
+    if frame_count + len(input_.reference_images) + len(input_.reference_videos) + int(bool(input_.base_video)) > 15:
+        raise ValueError("最多采用 15 项参考素材")
     if not input_._canvas_output_preferences and input_.resolution is not None and input_.resolution not in capability.seconds_by_resolution:
         raise ValueError("resolution is not supported by this Kling model")
     if "key_frames" not in capability.default_output_by_mode and (frames.last_frame or frames.key_frames):

@@ -234,3 +234,26 @@ async def _poll(*, cfg, task_id, kind="video_generation"):
     """通过新供应商入口验证一次状态观察及结果归一化。"""
     async with httpx.AsyncClient() as client:
         return await bind_media_provider(cfg, client=client).poll(RemoteTaskReference(kind, task_id))
+
+
+
+def test_kling_4_omni_distinguishes_edit_base_and_feature_reference_ids():
+    input_ = VideoGenerationInput(
+        model="kling-4.0", prompt="参考 @video_1 编辑 @video_2", ratio="16:9",
+        reference_videos=["https://storage.test/source.mp4"], base_video="https://storage.test/original.mp4",
+    )
+    _, request = build_create_video_request(input_)
+    assert [(item["type"], item["id"]) for item in request["contents"] if "id" in item] == [
+        ("feature_video", "video_1"), ("base_video", "video_2"),
+    ]
+
+
+def test_kling_4_limits_combined_reference_materials():
+    input_ = VideoGenerationInput(
+        model="kling-4.0", prompt="采用多种参考", ratio="16:9",
+        frame_references=ProviderVideoFrames(first_frame="image"),
+        reference_images=[f"image-{i}" for i in range(10)],
+        reference_videos=[f"https://storage.test/{i}.mp4" for i in range(5)],
+    )
+    with pytest.raises(ValueError, match="15 项参考素材"):
+        build_create_video_request(input_)

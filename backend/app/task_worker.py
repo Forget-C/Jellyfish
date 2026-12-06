@@ -449,7 +449,7 @@ class TaskWorker:
                 keep_tracking = _tracks_kling_external_id(task)
                 cfg = await restore_media_config(self.sessions, task, tracking=True)
                 provider = bind_media_provider(cfg, client=self.client)
-                reference = RemoteTaskReference(task.kind, task.provider_task_id, _kling_omni(task))
+                reference = RemoteTaskReference(task.kind, task.provider_task_id, _kling_omni(task), strict_task_id=keep_tracking)
                 try:
                     if task.cancel_requested_at and task.remote_status not in REMOTE_CANCEL_SENT:
                         async with self.sessions.begin() as db:
@@ -465,7 +465,9 @@ class TaskWorker:
                             await TaskService(db).record_remote_cancel(task_id, outcome)
                         return
                     observed = await provider.poll(reference)
-                except (httpx.TransportError, httpx.HTTPStatusError) as error:
+                except (httpx.TransportError, httpx.HTTPStatusError, ProviderDataError) as error:
+                    if isinstance(error, ProviderDataError) and not keep_tracking:
+                        raise
                     if isinstance(error, httpx.HTTPStatusError) and error.response.status_code in REMOTE_TASK_ACCESS_STATUSES:
                         raise MediaTrackingInterrupted("当前供应商账号无法访问此远端任务") from error
                     if not keep_tracking and task.deadline_at and task.deadline_at <= utcnow():

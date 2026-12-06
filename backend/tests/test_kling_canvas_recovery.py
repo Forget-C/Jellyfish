@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import subprocess
 from datetime import datetime, timedelta
 
 import httpx
@@ -17,9 +18,18 @@ from tests.test_generation_canvas_images import image_storage
 
 
 @pytest_asyncio.fixture
-async def reference_preview(runtime, image_storage):
+async def reference_preview(runtime, image_storage, request, tmp_path):
+    video = tmp_path / "input.mp4"
+    seconds = getattr(request, "param", 5)
+    two_clips = seconds == "combined"
+    seconds = 11 if two_clips else seconds
+    subprocess.run([
+        "ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color=c=blue:s=32x24:r=10:d={seconds}",
+        "-movflags", "+faststart", str(video),
+    ], check=True)
+
     runtime.app.include_router(router, prefix="/files")
-    uploaded = await runtime.client.post("/files/upload", files={"file": ("ref.mp4", b"original video", "video/mp4")},
+    uploaded = await runtime.client.post("/files/upload", files={"file": ("ref.mp4", video.read_bytes(), "video/mp4")},
         data={"project_id": runtime.project_id, "usage_kind": "canvas_upload", "source_ref": runtime.canvas_id})
     assert uploaded.status_code == 201, uploaded.text
     file_id = uploaded.json()["data"]["id"]
@@ -41,6 +51,15 @@ async def reference_preview(runtime, image_storage):
     doc["edges"] = [{"id": "clip", "source_card": "clip", "source_port": "video",
                      "target_card": "v", "target_port": "reference_video"}]
     doc["input_order"] = {"v": {"reference_video": ["clip"]}}
+    if two_clips:
+        another = await runtime.client.post("/files/upload", files={"file": ("ref-2.mp4", video.read_bytes(), "video/mp4")},
+            data={"project_id": runtime.project_id, "usage_kind": "canvas_upload", "source_ref": runtime.canvas_id})
+        assert another.status_code == 201, another.text
+        doc["cards"].append({"id": "clip-2", "type": "content.video", "file_id": another.json()["data"]["id"]})
+        doc["cards"][1]["input_bindings"].append({"id": "ref-2", "source": {**source, "card_id": "clip-2"},
+                                                  "input_port": "reference_video"})
+        doc["edges"].append({**doc["edges"][0], "id": "clip-2", "source_card": "clip-2"})
+        doc["input_order"]["v"]["reference_video"].append("clip-2")
     saved = await runtime.client.put(runtime.url, json={"request_id": "clip-run", "expected_revision": 1, "document": doc})
     assert saved.status_code == 200, saved.text
     preview = (await runtime.client.post(runtime.url + "/precheck", json={"card_id": "v"})).json()["data"]
@@ -71,7 +90,7 @@ async def result(runtime, task_id):
 async def test_recovers_kling_submission_after_invalid_receipt_and_worker_restart(runtime, reference_preview, monkeypatch):
     signed_url = "https://private.test/ref.mp4?X-Amz-Signature=do-not-leak"
 
-    async def sign(*, key):
+    async def sign(*, key, content_type):
         return signed_url
 
     monkeypatch.setattr("app.core.storage.prepare_provider_media_url", sign)
@@ -115,7 +134,7 @@ async def test_recovers_kling_submission_after_invalid_receipt_and_worker_restar
 
 @pytest.mark.asyncio
 async def test_kling_reference_preparation_failure_preserves_input_without_submission(runtime, reference_preview, monkeypatch):
-    async def sign(*, key):
+    async def sign(*, key, content_type):
         raise StorageFailure("外部 S3 素材交付失败（PutObject，HTTP 403）")
 
     def unexpected(request):
@@ -143,7 +162,7 @@ async def test_kling_query_timeout_never_resubmits_and_read_failure_allows_activ
     monkeypatch.setattr("app.services.task_service.utcnow", lambda: now)
     issued = []
 
-    async def sign(*, key):
+    async def sign(*, key, content_type):
         url = f"https://private.test/{key}?X-Amz-Signature=hidden-{len(issued)}"
         issued.append(url)
         return url
@@ -159,6 +178,8 @@ async def test_kling_query_timeout_never_resubmits_and_read_failure_allows_activ
             return httpx.Response(200, json={"code": 0, "data": {"id": f"remote-{len(bodies)}"}})
         if len(calls) == 2:
             raise httpx.ReadTimeout("timeout", request=request)
+        if len(calls) == 3:
+            return httpx.Response(200, json={"code": 0, "data": [{"id": "other-task", "status": "failed"}]})
         return httpx.Response(200, json={"code": 0, "data": [{
             "id": "remote-1", "status": "failed",
             "message": f"下载参考视频失败：{issued[0]} private-secret",
@@ -176,12 +197,16 @@ async def test_kling_query_timeout_never_resubmits_and_read_failure_allows_activ
 
             now += timedelta(seconds=16)
             await tick(worker)
+            assert (await result(runtime, task_id))["status"] == "running"
+
+            now += timedelta(seconds=16)
+            await tick(worker)
             failed = await result(runtime, task_id)
             assert failed["status"] == "failed"
             assert "下载参考视频失败" in failed["error"]
             assert "private-secret" not in failed["error"] and "X-Amz-" not in failed["error"]
             await tick(worker)
-            assert [request.method for request in calls] == ["POST", "GET", "GET"]
+            assert [request.method for request in calls] == ["POST", "GET", "GET", "GET"]
             assert all(dict(call.url.params) == {"task_ids": "remote-1"} for call in calls[1:])
 
             response = await runtime.client.post(runtime.url + "/precheck", json={"card_id": "v"})
@@ -194,3 +219,28 @@ async def test_kling_query_timeout_never_resubmits_and_read_failure_allows_activ
     assert [body["options"]["external_task_id"] for body in bodies] == [task_id, retry_id]
     assert [body["contents"][-1]["url"] for body in bodies] == issued
     assert issued[0].split("?")[0] == issued[1].split("?")[0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("reference_preview", "reason"), [
+    (1, "单段时长"), (25, "单段时长"), ("combined", "总时长"),
+], indirect=["reference_preview"])
+async def test_kling_probes_unmeasured_upload_before_signing(runtime, reference_preview, monkeypatch, reason):
+    async def sign(*, key, content_type):
+        pytest.fail("超出时长限制的视频不可签名")
+
+    def unexpected(request):
+        pytest.fail(f"时长无效时不得提交 {request.method} {request.url.path}")
+
+    monkeypatch.setattr("app.core.storage.prepare_provider_media_url", sign)
+    task_id = await submit(runtime, reference_preview)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(unexpected)) as client:
+        worker = TaskWorker(runtime.sessions, client=client)
+        try:
+            await tick(worker)
+        finally:
+            worker.text_pool.shutdown(wait=False)
+    observed = await result(runtime, task_id)
+    assert observed["status"] == "failed"
+    assert observed["error_code"] == "media_preparation_failed"
+    assert reason in observed["error"]

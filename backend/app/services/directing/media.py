@@ -6,12 +6,15 @@ from decimal import Decimal, InvalidOperation
 from math import ceil
 
 
-def probe_duration(file, *, exclusive_end: bool = False) -> int:
+def probe_duration(file, *, exclusive_end: bool = False, mov_path: str | None = None) -> int:
     """测量本地视频时长，选帧使用向上取整的毫秒排他上界。"""
     file.seek(0)
+    # A seekable path also supports MP4/MOV files with metadata at the end.
+    source = ["-f", "mov", mov_path] if mov_path else ["pipe:0"]
     result = subprocess.run(["ffprobe", "-v", "error", "-protocol_whitelist", "pipe,file",
-                             "-show_entries", "format=duration", "-of", "json", "pipe:0"],
-                            stdin=file, capture_output=True, timeout=30, check=True)
+                             "-show_entries", "format=duration", "-of", "json", *source],
+                            stdin=file if mov_path is None else subprocess.DEVNULL,
+                            capture_output=True, timeout=30, check=True)
     try:
         duration = Decimal(json.loads(result.stdout)["format"]["duration"])
     except InvalidOperation as error:

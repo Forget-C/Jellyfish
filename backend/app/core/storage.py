@@ -167,10 +167,12 @@ def _write_external_object(client, bucket: str, key: str, *, digest: str, mime: 
     raise StorageFailure("外部 S3 对象写入冲突，请重试素材准备")
 
 
-def _deliver_external_media(client, bucket: str, source_bucket: str, source_key: str) -> str:
+def _deliver_external_media(client, bucket: str, source_bucket: str, source_key: str, content_type: str | None) -> str:
     source = _build_s3_client()
     info = source.head_object(Bucket=source_bucket, Key=source_key)
     source_type = info.get("ContentType", "").partition(";")[0].strip().lower()
+    if source_type in {"", "application/octet-stream"} and content_type:
+        source_type = content_type
     if source_type not in _PROVIDER_MEDIA_FORMATS:
         raise StorageFailure("原文件缺少支持的媒体类型，无法交付到外部 S3")
     mime, extension = _PROVIDER_MEDIA_FORMATS[source_type]
@@ -198,7 +200,7 @@ def _deliver_external_media(client, bucket: str, source_bucket: str, source_key:
         return key
 
 
-def _sign_provider_media(key: str, internal_bucket: str) -> str:
+def _sign_provider_media(key: str, internal_bucket: str, content_type: str | None) -> str:
     external_bucket = settings.s3_external_bucket_name.strip()
     external_secret = settings.s3_external_secret_access_key.get_secret_value()
     external_options = (
@@ -214,6 +216,7 @@ def _sign_provider_media(key: str, internal_bucket: str) -> str:
             access_key=settings.s3_access_key_id or None, secret_key=settings.s3_secret_access_key or None,
             addressing_style=_resolve_s3_addressing_style(),
         )
+        client.head_object(Bucket=internal_bucket, Key=key)
         return _presign_provider_get(client, bucket=internal_bucket, key=key)
 
     if bool(settings.s3_external_access_key_id) != bool(external_secret):
@@ -223,18 +226,18 @@ def _sign_provider_media(key: str, internal_bucket: str) -> str:
         access_key=settings.s3_external_access_key_id or None, secret_key=external_secret or None,
         addressing_style=settings.s3_external_addressing_style or "auto",
     )
-    external_key = _deliver_external_media(client, external_bucket, internal_bucket, key)
+    external_key = _deliver_external_media(client, external_bucket, internal_bucket, key, content_type)
     return _presign_provider_get(client, bucket=external_bucket, key=external_key)
 
 
-async def prepare_provider_media_url(*, key: str) -> str:
+async def prepare_provider_media_url(*, key: str, content_type: str | None = None) -> str:
     """Prepare a signed URL after the caller verifies access to the source file."""
     bucket = settings.s3_bucket_name
     if not bucket:
         raise StorageFailure("内部 S3 桶未配置")
 
     try:
-        return await to_thread.run_sync(_sign_provider_media, _normalize_key(key), bucket)
+        return await to_thread.run_sync(_sign_provider_media, _normalize_key(key), bucket, content_type)
     except ClientError as error:
         status = error.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
         operation = error.operation_name

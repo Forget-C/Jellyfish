@@ -74,7 +74,7 @@ def _kling_4_body(input_: VideoGenerationInput, model: str) -> dict[str, Any]:
     contents.extend({"type": "feature_video", "id": f"video_{i}", "url": url}
                     for i, url in enumerate(input_.reference_videos, 1))
     if input_.base_video:
-        contents.append({"type": "base_video", "id": "video_1", "url": input_.base_video})
+        contents.append({"type": "base_video", "id": f"video_{len(input_.reference_videos) + 1}", "url": input_.base_video})
     settings = {key: value for key, value in (
         ("aspect_ratio", "adaptive" if input_.ratio == "auto" else input_.ratio),
         ("duration", input_.seconds), ("resolution", input_.resolution),
