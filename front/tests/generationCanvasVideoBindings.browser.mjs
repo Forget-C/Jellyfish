@@ -580,10 +580,11 @@ try {
   const chooseModel = async (name, id) => {
     await modeDetails.getByRole('combobox', { name: '选择模型' }).click()
     await visibleOptions.filter({ hasText: new RegExp('^' + name + '$') }).click()
-    await page.waitForFunction(async ({ url, id }) => {
-      const doc = (await (await fetch(url)).json()).data.document
-      return doc.cards.find(card => card.id === 'mode-model').model_id === id
-    }, { url: modeUrl, id })
+    for (let attempt = 0; attempt < 30; attempt++) {
+      if ((await readModeCard()).model_id === id) return
+      await delay(150)
+    }
+    assert.fail(`Model selection was not saved for ${id}`)
   }
   await chooseModel('viduq2-pro', 'video-subjects')
   assert.deepEqual((await readModeCard()).config, modePersisted.config)
