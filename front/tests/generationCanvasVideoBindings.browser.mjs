@@ -653,9 +653,6 @@ try {
   const repeated = await fetch(modeUrl, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ request_id: 'repeated-keyframes', expected_revision: modeCurrent.revision, document: modeCurrent.document }) })
   assert.ok(repeated.ok, await repeated.clone().text())
-  const modeCompilePath = '/cards/mode-model/compile'
-  const savedCompilation = page.waitForResponse(response => new URL(response.url()).pathname.endsWith(modeCompilePath))
-    .then(response => response.json())
   await page.reload()
   await page.locator('[data-card-id="mode-model"]').press('Enter')
   await page.locator('.wb-details:visible .generation-material-composer').waitFor()
@@ -664,7 +661,9 @@ try {
   await modeUses.locator('[data-input-binding-id="second-key"]').waitFor()
   const nextKeyframe = modeUses.getByRole('button', { name: '采用 @图片2 为关键帧', exact: true })
   assert.equal(await nextKeyframe.isEnabled(), true, 'declared reference slots do not prevent an adoption')
-  const previousCompilation = (await savedCompilation).data
+  const compiledModes = await fetch(storyboardCanvasApi(base, modes.id, '/cards/mode-model/compile'))
+  assert.ok(compiledModes.ok, await compiledModes.clone().text())
+  const previousCompilation = (await compiledModes.json()).data
   assert.equal(previousCompilation.video_media.frames.keys.length, 2)
   assert.ok(!previousCompilation.diagnostics.some(issue => issue.code === 'VIDEO_REFERENCE_LIMIT_EXCEEDED'))
   const changeKeyframeLimit = async maxReferences => {
