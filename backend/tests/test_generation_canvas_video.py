@@ -467,7 +467,7 @@ async def test_video_audio_sends_default_or_explicit_choice_to_supplier(runtime,
 
 
 @pytest.mark.asyncio
-async def test_existing_video_candidate_cannot_add_actual_media_outside_current_mode(runtime, image_storage):
+async def test_declaration_does_not_block_an_encodable_reference_kind_or_count(runtime, image_storage):
     await setup_video(runtime, 'vidu', [instruction('主体参考', ['a'], '演员')])
     async with runtime.sessions.begin() as db:
         model = await db.get(Model, runtime.model_id)
@@ -480,13 +480,16 @@ async def test_existing_video_candidate_cannot_add_actual_media_outside_current_
         'source': {'canvas_id': runtime.canvas_id, 'card_id': 'clip', 'port_id': 'video', 'position': 0},
     })
     response = await runtime.client.put(runtime.url, json={'request_id': 'image-only', 'expected_revision': 2, 'document': doc})
-    assert response.status_code == 422, response.text
-    detail = response.json()['detail']
-    assert detail['code'] == 'UNSUPPORTED_INPUT'
-    assert detail['target']['path'] == ['input_bindings', 'unsupported-video']
+    assert response.status_code == 200, response.text
     persisted = (await runtime.client.get(runtime.url)).json()['data']['document']
     assert any(edge['source_card'] == 'clip' for edge in persisted['edges'])
-    assert [binding['input_port'] for binding in persisted['cards'][-1]['input_bindings']] == ['subject_image']
+    assert [binding['input_port'] for binding in persisted['cards'][-1]['input_bindings']] == ['subject_image', 'subject_video']
+    preview = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'v'})).json()['data']
+    assert preview['can_run'], preview['diagnostics']
+    assert [ref['media_kind'] for ref in preview['input']['video_media']['subjects'][0]['media']] == ['image', 'video']
+    warnings = [issue for issue in preview['diagnostics'] if issue['code'] == 'VIDEO_REFERENCE_DECLARATION_MISMATCH']
+    assert any('参考素材数量' in issue['message'] for issue in warnings)
+    assert any('主体参考视频' in issue['message'] for issue in warnings)
 
 
 @pytest.mark.asyncio
@@ -811,8 +814,13 @@ async def test_kling_omni_worker_sends_bound_character_image(runtime, image_stor
         model = await db.get(Model, runtime.model_id)
         model.capability_profile = {'video_modes': {'subject_reference': {'supported': True, 'reference_kinds': []}}}
     missing = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 's02'})).json()['data']
-    assert missing['can_run'] and not missing['input']['video_media']['subjects']
-    assert len([d for d in missing['diagnostics'] if d['code'] == 'SUBJECT_IMAGE_SKIPPED']) == max(1, image_count)
+    assert missing['can_run'], missing['diagnostics']
+    if image_count:
+        assert len(missing['input']['video_media']['subjects']) == image_count
+        assert len([d for d in missing['diagnostics'] if d['code'] == 'VIDEO_REFERENCE_DECLARATION_MISMATCH']) == image_count
+    else:
+        assert not missing['input']['video_media']['subjects']
+        assert len([d for d in missing['diagnostics'] if d['code'] == 'SUBJECT_IMAGE_SKIPPED']) == 1
     enabled = await runtime.client.post('/canvases/models/' + runtime.model_id + '/subject-images')
     assert enabled.status_code == 200, enabled.text
     if outcome == 'success':
@@ -996,3 +1004,81 @@ def test_vidu_ordinary_image_numbers_follow_adoption_order():
     assert compiled.can_run
     assert [ref.file_id for ref in compiled.video_media.reference_images] == ['a', 'b']
     assert compiled.text == '[@2][@1]'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('only_instruction', [False, True])
+async def test_unmapped_subject_is_confirmed_and_restored_on_compatible_model(runtime, image_storage, subject_image_bytes, only_instruction):
+    from app.api.v1.routes.studio.files import router
+    from app.task_worker import TaskWorker
+
+    runtime.app.include_router(router, prefix='/files')
+    uploaded = await runtime.client.post('/files/upload', files={'file': ('reference.png', subject_image_bytes, 'image/png')},
+        data={'project_id': runtime.project_id, 'usage_kind': 'canvas_upload', 'source_ref': runtime.canvas_id})
+    assert uploaded.status_code == 201, uploaded.text
+    image = uploaded.json()['data']['id']
+    async with runtime.sessions.begin() as db:
+        omni = await db.get(Model, runtime.model_id)
+        omni.category, omni.name = 'video', 'kling-3.0'
+        (await db.get(Provider, runtime.provider_id)).provider_key = 'kling'
+        db.add(Model(id='turbo', name='kling-3.0-turbo', category='video', provider_id=runtime.provider_id))
+    doc = runtime.document
+    source = {'canvas_id': runtime.canvas_id, 'card_id': 'reference', 'port_id': 'image', 'position': 0}
+    doc.update(cards=[{'id': 'reference', 'type': 'content.image', 'file_id': image},
+                      {'id': 'video', 'type': 'model.video', 'model_id': runtime.model_id,
+                       'config': {'ratio': '16:9', 'seconds': 5},
+                       'prompt': {'segments': [
+                           {'id': 'name', 'kind': 'reference', 'source': source, 'binding_id': 'person'},
+                           {'id': 'action', 'kind': 'text', 'text': '回头'},
+                           {'id': 'instruction', 'kind': 'instruction', 'command': '主体参考', 'parameters': {'name': '沈雁秋'},
+                            'references': [{'id': 'subject-ref', 'source': source, 'binding_id': 'person', 'kind': 'reference'}]},
+                       ]},
+                       'input_bindings': [{'id': 'person', 'source': source, 'input_port': 'subject_image', 'subject_name': '沈雁秋'}]}],
+               edges=[{'id': 'e', 'source_card': 'reference', 'source_port': 'image', 'target_card': 'video', 'target_port': 'subject_image'}],
+               input_order={'video': {'subject_image': ['e']}})
+    if only_instruction:
+        doc['cards'][-1]['prompt']['segments'] = doc['cards'][-1]['prompt']['segments'][-1:]
+    for revision, model_id in enumerate((runtime.model_id, 'turbo'), 1):
+        doc['cards'][-1]['model_id'] = model_id
+        saved = await runtime.client.put(runtime.url, json={'expected_revision': revision, 'request_id': f'save-{revision}', 'document': doc})
+        assert saved.status_code == 200, saved.text
+    preview = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'video'})).json()['data']
+    if only_instruction:
+        assert not preview['can_run'] and not preview['preview_token']
+        assert any('run' in issue['blocks'] for issue in preview['diagnostics'])
+        assert any(issue['code'] == 'VIDEO_REFERENCE_UNAVAILABLE' for issue in preview['diagnostics'])
+        return
+    assert preview['can_run'], preview['diagnostics']
+    warning, = [issue for issue in preview['diagnostics'] if issue['code'] == 'VIDEO_REFERENCE_UNAVAILABLE']
+    assert '沈雁秋' in warning['message'] and '主体' in warning['message']
+    assert preview['input']['text'] == '沈雁秋回头' and not preview['input']['video_media']['subjects']
+    reopened = (await runtime.client.get(runtime.url)).json()['data']['document']
+    assert [segment['id'] for segment in reopened['cards'][-1]['prompt']['segments']] == ['name', 'action', 'instruction']
+    assert reopened['cards'][-1]['input_bindings'][0]['id'] == 'person'
+
+    requests = []
+    def capture(request):
+        requests.append(request)
+        return httpx.Response(200, json={'code': 0, 'data': {'task_id': 'test-id'}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(capture)) as client:
+        worker = TaskWorker(runtime.sessions, client=client)
+        try:
+            await worker.tick()
+            assert not requests
+            accepted = await runtime.client.post(runtime.url + '/runs', json={'preview_token': preview['preview_token'], 'request_id': 'run-turbo'})
+            assert accepted.status_code == 200, accepted.text
+            await worker.tick()
+            await asyncio.gather(*worker.jobs.values())
+        finally:
+            worker.text_pool.shutdown(wait=False)
+    request, = requests
+    assert request.url.path.endswith('/text-to-video/kling-3.0-turbo')
+    assert json.loads(request.content)['prompt'] == '沈雁秋回头'
+    reopened['cards'][-1]['model_id'] = runtime.model_id
+    saved = await runtime.client.put(runtime.url, json={'expected_revision': 3, 'request_id': 'restore-omni', 'document': reopened})
+    assert saved.status_code == 200, saved.text
+    restored = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'video'})).json()['data']
+    assert restored['can_run'], restored['diagnostics']
+    assert restored['input']['video_media']['subjects'][0]['media'][0]['file_id'] == image
+    assert '@沈雁秋' in restored['input']['text']

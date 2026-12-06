@@ -192,3 +192,28 @@ async def test_carried_keyframe_order_rebuilds_field_reference_positions(canvas_
     assert (await client.put(url, json={'request_id': 'ordered', 'expected_revision': 0, 'document': doc})).status_code == 200
     compiled = (await client.get(url + '/cards/model/compile')).json()['data']
     assert '人物参考：关键帧 2' in compiled['text'] and '结尾：关键帧 1' in compiled['text']
+
+
+@pytest.mark.asyncio
+async def test_unavailable_carried_subject_is_omitted_from_the_precheck(canvas_client):
+    from app.dependencies import get_db
+    from app.models.llm import Model, Provider
+
+    client = canvas_client
+    async for db in client._transport.app.dependency_overrides[get_db]():
+        provider = await db.get(Provider, 'canvas-provider')
+        provider.provider_key, provider.api_key = 'kling', 'offline-test-key'
+        (await db.get(Model, 'canvas-video')).name = 'kling-3.0-turbo'
+        await db.commit()
+    url, doc, _ = await carried_document(client)
+    source = {'canvas_id': doc['id'], 'card_id': 'image', 'port_id': 'image', 'position': 0}
+    doc['cards'][-1].update(type='model.video', model_id='canvas-video', config={'ratio': '16:9'},
+        design_media_uses=[{'id': 'portrait', 'source': source, 'input_port': 'subject_image', 'subject_name': '沈雁秋'}])
+    saved = await client.put(url, json={'request_id': 'adopt', 'expected_revision': 0, 'document': doc})
+    assert saved.status_code == 200, saved.text
+    preview = (await client.post(url + '/precheck', json={'card_id': 'model'})).json()['data']
+    assert preview['can_run'], preview['diagnostics']
+    assert not preview['input']['media']
+    assert '人物参考：沈雁秋' in preview['input']['text']
+    warning, = [entry for entry in preview['diagnostics'] if entry['code'] == 'VIDEO_REFERENCE_UNAVAILABLE']
+    assert warning['target']['path'] == ['design_media_uses', 'portrait']

@@ -249,7 +249,8 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
   const submitDisabled = !!(disabled || busy || checking || runDisabled || promptDraft || savedDurationIssue || secondsDraft !== undefined && videoOutput?.secondsIssue || !hasInput)
   const submit = () => { if (!submitDisabled && commitSeconds()) onPrecheck?.() }
   const [subjectActionError, setSubjectActionError] = useState('')
-  const subjectWarnings = videoCard ? videoCompilation?.diagnostics?.filter(item => item.code.startsWith('SUBJECT_IMAGE_') || item.code === 'CREATIVE_REFERENCE_IMAGE_MISSING') || [] : []
+  const subjectWarnings = videoCard ? videoCompilation?.diagnostics?.filter(item => item.code.startsWith('SUBJECT_IMAGE_') || item.code === 'CREATIVE_REFERENCE_IMAGE_MISSING'
+      || capability?.can_enable_subject_images && item.code === 'VIDEO_REFERENCE_DECLARATION_MISMATCH') || [] : []
   const enableImages = async () => {
     if (!card.model_id) return
     try {
@@ -260,7 +261,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
   }
   const subjectWarning = videoCard && !!subjectWarnings.length && <Popover trigger={['hover', 'focus', 'click']} content={<section>
     {subjectWarnings.map((warning, index) => <div key={index}>{warning.message}</div>)}
-    {capability?.can_enable_subject_images && <WorkbenchButton disabled={disabled} size="small" title={uiText("更新当前模型的主体参考能力")} onClick={() => void enableImages()}>{uiText("启用图片类型")}</WorkbenchButton>}
+    {capability?.can_enable_subject_images && <WorkbenchButton disabled={disabled} size="small" title={uiText("更新当前模型的主体参考能力声明")} onClick={() => void enableImages()}>{uiText("声明支持主体图片")}</WorkbenchButton>}
     {subjectActionError && <p role="alert">{subjectActionError}</p>}
   </section>}><span><WorkbenchIconButton variant="quiet" size="small" label={uiText("主体参考警告")} tooltipOpen={false} icon={<ExclamationCircleTwoTone twoToneColor={token.colorWarning} />} /></span></Popover>
   const modelParameters = <><CanvasModelSelect className="generation-material-model" modelName={modelName} category={category}

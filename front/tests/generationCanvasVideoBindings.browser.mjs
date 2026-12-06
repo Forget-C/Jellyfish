@@ -114,7 +114,7 @@ try {
   await page.locator('[data-card-id="s02"]').press('Enter')
   const warning = page.getByRole('button', { name: '主体参考警告', exact: true })
   await warning.hover()
-  await page.getByRole('button', { name: '启用图片类型' }).click()
+  await page.getByRole('button', { name: '声明支持主体图片' }).click()
   const associations = page.getByRole('region', { name: '关联来源', exact: true })
   const characterTile = associations.getByRole('button', { name: /孙悟空.*使用中/ })
   await characterTile.waitFor()
@@ -132,6 +132,28 @@ try {
   assert.deepEqual(subjectFiles(selected), [file.id, valley.id].sort())
   await omniPreview.getByRole('button', { name: '返回画布', exact: true }).click()
   await omniPreview.waitFor({ state: 'hidden' })
+
+  const selectVideoModel = async name => {
+    await page.getByRole('combobox', { name: '选择模型', exact: true }).click()
+    await page.locator('.ant-select-dropdown:visible').getByText(name, { exact: true }).click()
+    await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
+  }
+  await selectVideoModel('kling-3.0-turbo')
+  await page.getByRole('button', { name: '预检运行', exact: true }).click()
+  await omniPreview.getByRole('alert').filter({ hasText: /孙悟空.*本次跳过/ }).waitFor()
+  await omniPreview.getByRole('alert').filter({ hasText: /荒芜山谷.*本次跳过/ }).waitFor()
+  assert.equal(await omniPreview.getByRole('region', { name: '本次参考', exact: true }).count(), 0)
+  await omniPreview.getByRole('button', { name: '仍然生成视频', exact: true }).click({ trial: true })
+  assert.equal((await providerSubmissions()).length, 0)
+  await omniPreview.getByRole('button', { name: '返回画布', exact: true }).click()
+  await omniPreview.waitFor({ state: 'hidden' })
+  await selectVideoModel('kling-3.0')
+  await page.getByRole('button', { name: '预检运行', exact: true }).click()
+  await omniPreview.getByRole('region', { name: '本次参考', exact: true }).getByText('主体参考 · 孙悟空', { exact: true }).waitFor()
+  assert.deepEqual(subjectFiles(await precheckVideo(omni, 's02')), [file.id, valley.id].sort())
+  await omniPreview.getByRole('button', { name: '返回画布', exact: true }).click()
+  await omniPreview.waitFor({ state: 'hidden' })
+
   await page.route(`**/generation-canvases/${omni.id}/precheck?*`, async route => {
     const response = await route.fetch()
     const payload = await response.json()
@@ -596,6 +618,7 @@ try {
   assert.ok(repeated.ok, await repeated.clone().text())
   const modeCompilePath = '/cards/mode-model/compile'
   const savedCompilation = page.waitForResponse(response => new URL(response.url()).pathname.endsWith(modeCompilePath))
+    .then(response => response.json())
   await page.reload()
   await page.locator('[data-card-id="mode-model"]').press('Enter')
   await page.locator('.wb-details:visible .generation-material-composer').waitFor()
@@ -603,9 +626,8 @@ try {
   await modeUses.locator('[data-input-binding-id="first-key"]').waitFor()
   await modeUses.locator('[data-input-binding-id="second-key"]').waitFor()
   const nextKeyframe = modeUses.getByRole('button', { name: '采用 @图片2 为关键帧', exact: true })
-  await modeUses.getByText('实际提交参考素材数量超出当前模式范围', { exact: true }).first().waitFor()
-  assert.equal(await nextKeyframe.isEnabled(), false, 'repeated direct keyframes still consume two reference slots')
-  const previousCompilation = (await (await savedCompilation).json()).data
+  assert.equal(await nextKeyframe.isEnabled(), true, 'declared reference slots do not prevent an adoption')
+  const previousCompilation = (await savedCompilation).data
   assert.equal(previousCompilation.video_media.frames.keys.length, 2)
   assert.ok(!previousCompilation.diagnostics.some(issue => issue.code === 'VIDEO_REFERENCE_LIMIT_EXCEEDED'))
   const changeKeyframeLimit = async maxReferences => {
@@ -628,7 +650,7 @@ try {
   await modeDetails.getByText(/^已保存输入(?:诊断)?读取失败，请保存或重开后重试$/).first().waitFor()
   const fallbackWarning = modeDetails.getByRole('listitem').filter({ hasText: /^实际提交参考素材数量超出当前模式范围$/ })
   assert.deepEqual({ warnings: await fallbackWarning.count(), requests: blockedReads.sort() },
-    { warnings: 1, requests: ['compile'] }, 'capability-only refresh recompiles, with current local feedback on failure')
+    { warnings: 0, requests: ['compile'] }, 'compile failure is surfaced without inventing a hard declared limit')
   await page.unroute(modeReads)
   await changeKeyframeLimit(2)
   await page.reload()
@@ -657,15 +679,20 @@ try {
   await modeUses.locator('[data-input-binding-id="second-subject"]').waitFor()
   await subjectGroup.fill('北')
   await subject.waitFor()
-  assert.equal(await subject.isEnabled(), false, 'the body reference adds a third group and uses the last reference slot')
+  assert.equal(await subject.isEnabled(), true, 'a declared count does not block a supported subject adoption')
 
   subjectState.revision += 1
   subjectCard.input_bindings.push({
     id: 'third-image', source: { ...keyframeSource, card_id: 'mode-source-1' }, input_port: 'subject_image', subject_name: '北',
   })
-  const rejected = await putSubjects('above-implicit-limit')
-  assert.equal(rejected.status, 422, await rejected.clone().text())
-  assert.equal((await rejected.json()).data.code, 'VIDEO_REFERENCE_LIMIT_EXCEEDED')
+  const aboveLimit = await putSubjects('above-implicit-limit')
+  assert.ok(aboveLimit.ok, await aboveLimit.clone().text())
+  const abovePreview = await precheckVideo(modes, 'mode-model')
+  assert.ok(abovePreview.can_run && abovePreview.diagnostics.some(issue => issue.code === 'VIDEO_REFERENCE_DECLARATION_MISMATCH'))
+  subjectCard.input_bindings.pop()
+  subjectState.revision += 1
+  const restoredSubjects = await putSubjects('restore-implicit-subjects')
+  assert.ok(restoredSubjects.ok, await restoredSubjects.clone().text())
   const implicitRun = await submitVideo(modes, 'mode-model', 'run-implicit-subject')
   assert.deepEqual(implicitRun.preview.input.video_media.subjects, compiledSubjects)
   assert.deepEqual(implicitRun.call.body.subjects,

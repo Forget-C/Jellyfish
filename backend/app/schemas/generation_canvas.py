@@ -317,6 +317,7 @@ class CanvasModelCapability(BaseModel):
     can_enable_subject_images: bool = False
     requires_first_frame_for_last_frame: bool = False
     _vidu_q3_references: bool = PrivateAttr(default=False)
+    _declared_video_modes: dict[VideoOperationMode, VideoModeDeclaration] | None = PrivateAttr(default=None)
     max_subjects: int | None = None
     max_images_per_subject: int | None = None
     max_videos_per_subject: int | None = None

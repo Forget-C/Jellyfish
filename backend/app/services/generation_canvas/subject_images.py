@@ -6,6 +6,7 @@ from app.core.contracts.generation_canvas import InputBinding, OutputIdentity
 from app.services.directing.storyboard_visual_continuity import suspended_subject_sources
 
 from app.schemas.generation_canvas import CanvasDiagnostic, NamedImageReferenceCard, PromptInstruction, PromptReference, PromptText
+from app.services.generation_canvas.capabilities import video_reference_ports
 from app.services.generation_canvas.output_resolution import identity_key
 from app.services.generation_canvas.reference_rules import reference_object_id
 
@@ -81,24 +82,54 @@ def resolve_subject_images(context, card, capability, candidates):
     automatic = [] if ordinary else _automatic_bindings(context, card, warnings)
     card = card.model_copy(update={'input_bindings': [*card.input_bindings, *automatic]})
     for binding in card.input_bindings:
-        if (binding.input_port != 'subject_image' or binding.source.port_id != 'image'
-                or not (capability.advisory_subject_image_limit is not None or isinstance(context.cards.get(binding.source.card_id), NamedImageReferenceCard))):
+        if binding.input_port != 'subject_image' or binding.source.port_id != 'image':
+            continue
+        source = context.cards.get(binding.source.card_id)
+        if capability.advisory_subject_image_limit is None and not isinstance(source, NamedImageReferenceCard):
             continue
         output = outputs.get(identity_key(binding.source))
-        if not output or not output.available or not output.file_id:
-            reason = '图片不可用'
-        elif binding.input_port not in capability.input_ports:
-            reason = '模型未启用主体图片'
-        else:
+        if output and output.available and output.file_id:
             continue
-        name = binding.subject_name or '主体'
+        name = binding.subject_name or getattr(source, 'name', None) or '主体'
         skipped[binding.id] = name
         warnings.append(CanvasDiagnostic(code='SUBJECT_IMAGE_SKIPPED', severity='warning', blocks=[],
-            message=f'{name}参考图本次跳过（{reason}）', target={'card_id': card.id, 'path': ['input_bindings', binding.id]}))
-
+            message=f'{name}参考图本次跳过（图片不可用）', target={'card_id': card.id, 'path': ['input_bindings', binding.id]}))
     adopted = {b.source.card_id: b.subject_name for b in automatic if b.id not in skipped}
+    return prune_video_references(card, skipped), warnings, adopted
+
+
+def unavailable_video_references(context, card, capability, media):
+    """Classify materialized reference bindings against the actual request mapping."""
+    if capability is None or capability._declared_video_modes is None:
+        return {}, []
+    declared_ports = set(video_reference_ports(capability._declared_video_modes))
+    labels = {'first_frame': '首帧', 'last_frame': '尾帧', 'key_frame': '关键帧',
+              'subject_image': '主体参考图', 'subject_video': '主体参考视频', 'reference_image': '普通参考图'}
+    skipped, warnings = {}, []
+    for binding in card.input_bindings:
+        label = labels.get(binding.input_port)
+        output = media.get(identity_key(binding.source))
+        expected_kind = 'video' if binding.input_port == 'subject_video' else 'image'
+        if not label or not output or not output.available or not output.file_id or output.modality != expected_kind:
+            continue
+        source = context.cards.get(binding.source.card_id)
+        name = binding.subject_name or getattr(source, 'name', None) or context.document.display_titles.get('card:' + binding.source.card_id) or label
+        path = ['design_media_uses', binding.id.removeprefix('design-use:')] if binding.id.startswith('design-use:') else ['input_bindings', binding.id]
+        target = {'card_id': card.id, 'path': path, 'source_card_id': binding.source.card_id}
+        if binding.input_port not in capability.input_ports:
+            skipped[binding.id] = name
+            warnings.append(CanvasDiagnostic(code='VIDEO_REFERENCE_UNAVAILABLE', severity='warning', blocks=[],
+                message=f'{name} · {label}本次跳过（当前接入无法发送此用途）', target=target))
+        elif binding.input_port not in declared_ports:
+            warnings.append(CanvasDiagnostic(code='VIDEO_REFERENCE_DECLARATION_MISMATCH', severity='warning', blocks=[],
+                message=f'{name} · {label}与模型能力声明不符，将按原用途尝试提交', target=target))
+    return skipped, warnings
+
+
+def prune_video_references(card, skipped: dict[str, str]):
+    """Project omitted bindings out of the request and preserve any plain-text names."""
     if not skipped:
-        return card, warnings, adopted
+        return card
     segments = []
     for segment in card.prompt.segments:
         if isinstance(segment, PromptReference) and segment.binding_id in skipped:
@@ -110,4 +141,4 @@ def resolve_subject_images(context, card, capability, candidates):
         else:
             segments.append(segment)
     return card.model_copy(update={'input_bindings': [b for b in card.input_bindings if b.id not in skipped],
-                                   'prompt': card.prompt.model_copy(update={'segments': segments})}), warnings, adopted
+                                   'prompt': card.prompt.model_copy(update={'segments': segments})})

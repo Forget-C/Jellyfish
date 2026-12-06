@@ -730,7 +730,7 @@ async def test_unavailable_saved_media_has_no_usable_output_and_locates_adopted_
 
 
 @pytest.mark.asyncio
-async def test_video_candidate_ports_respect_effective_modes(canvas_client):
+async def test_video_candidate_ports_remain_available_when_only_declarations_are_restrictive(canvas_client):
     from app.dependencies import get_db
     from app.models.llm import Model, Provider
 
@@ -746,7 +746,7 @@ async def test_video_candidate_ports_respect_effective_modes(canvas_client):
     canvas = (await seed_scene_canvas(canvas_client, '/canvases/p', json={})).json()['data']
     response = await canvas_client.get(canvas_url(f"/canvases/p/{canvas['id']}/models/canvas-video/capability"))
     assert response.status_code == 200
-    assert response.json()['data']['input_ports'] == ['text', 'first_frame', 'key_frame', 'subject_image']
+    assert response.json()['data']['input_ports'] == ['text', 'first_frame', 'last_frame', 'key_frame', 'subject_image', 'subject_video']
 
 
 @pytest.mark.asyncio

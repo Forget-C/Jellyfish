@@ -7,6 +7,7 @@ from app.core.contracts.media import VideoMediaInput
 from app.core.contracts.video_generation import AudioCapability
 from app.services.llm.model_capabilities import model_operation_capabilities
 from app.core.integrations.kling.omni import OMNI_IMAGE_LIMIT
+from app.core.integrations.model_capabilities import describe_media_adapter, model_profile
 from app.core.integrations.image_capabilities import resolve_image_capability, resolve_image_mode, DEFAULT_VIDEO_REFERENCE_RATIO_SIZE_MAP
 from app.core.integrations.video_capabilities import resolve_video_capability, supports_video_audio_switch, video_output_issue, video_reference_mode
 from app.models.llm import Model, Provider
@@ -72,7 +73,20 @@ async def model_capability(db: AsyncSession, model_id: str) -> CanvasModelCapabi
         result.supports_duplicate_reference_images = cap.supports_duplicate_reference_images
     if model.category == 'video':
         operation = model_operation_capabilities(model, provider, "video_generation")
-        result.video_modes = canvas_video_modes(key, operation.video_modes)
+        result._declared_video_modes = canvas_video_modes(key, operation.video_modes)
+        baseline = model_profile(key, model.name, 'video')
+        adapter_modes = canvas_video_modes(key, {
+            mode: rule.model_copy(update={'supported': rule.supported and baseline.video_modes[mode].supported})
+            for mode, rule in describe_media_adapter(key, model.name, 'video').video_modes.items()
+        })
+        result.video_modes = {
+            mode: declared.model_copy(update={
+                'supported': adapter_modes[mode].supported,
+                'reference_kinds': adapter_modes[mode].reference_kinds,
+                'max_references': adapter_modes[mode].max_references,
+            })
+            for mode, declared in result._declared_video_modes.items()
+        }
         # On the canvas the sound declaration sets the initial choice. The adapter determines editability.
         for mode, rule in result.video_modes.items():
             rule.audio_switch = supports_video_audio_switch(key, model.name, mode)
@@ -84,24 +98,12 @@ async def model_capability(db: AsyncSession, model_id: str) -> CanvasModelCapabi
         result.native_audio_output = cap.native_audio_output
         result.audio_switch = cap.audio_switch
         result.audio_reference_input = cap.audio_reference_input
-        modes = {name for name, rule in result.video_modes.items() if rule.supported}
-        for port, viable_modes in (
-            ('first_frame', {'first_frame', 'first_last_frames'}),
-            ('last_frame', {'first_last_frames'}),
-            ('key_frame', {'key_frames'}),
-            ('reference_image', {'reference_images'}),
-        ):
-            if viable_modes & modes:
-                result.input_ports.append(port)
+        result.input_ports.extend(port for port in video_reference_ports(adapter_modes))
         subject_mode = result.video_modes.get('subject_reference')
         if key == 'kling' and model.name.strip().lower() == 'kling-3.0':
             declared = ((model.capability_profile or {}).get('video_modes') or {}).get('subject_reference') or {}
             result.can_enable_subject_images = declared.get('supported') is True and declared.get('reference_kinds') == []
             result.advisory_subject_image_limit = min(OMNI_IMAGE_LIMIT, subject_mode.max_references) if subject_mode and subject_mode.max_references is not None else OMNI_IMAGE_LIMIT
-        if subject_mode and subject_mode.supported:
-            for kind in ('image', 'video'):
-                if kind in (subject_mode.reference_kinds or []):
-                    result.input_ports.append('subject_' + kind)
         result.ratios = sorted(cap.allowed_ratios or {'16:9'})
         result.min_seconds, result.max_seconds = cap.min_seconds, cap.max_seconds
         result.supports_seed = cap.supports_seed
@@ -109,6 +111,21 @@ async def model_capability(db: AsyncSession, model_id: str) -> CanvasModelCapabi
         for name in ('max_subjects', 'max_images_per_subject', 'max_videos_per_subject', 'max_media_per_subject', 'max_total_subject_videos'):
             setattr(result, name, getattr(cap, name))
     return result
+
+
+def video_reference_ports(modes: dict[VideoOperationMode, VideoModeDeclaration]) -> list[str]:
+    """Project usable video modes to their individual input ports."""
+    supported = {name for name, rule in modes.items() if rule.supported}
+    ports = [port for port, candidates in (
+        ('first_frame', {'first_frame', 'first_last_frames'}),
+        ('last_frame', {'first_last_frames'}),
+        ('key_frame', {'key_frames'}),
+        ('reference_image', {'reference_images'}),
+    ) if candidates & supported]
+    if 'subject_reference' in supported:
+        ports.extend('subject_' + kind for kind in ('image', 'video')
+                     if kind in (modes['subject_reference'].reference_kinds or ()))
+    return ports
 
 
 def canvas_video_modes(
