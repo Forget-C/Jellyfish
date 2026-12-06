@@ -14,7 +14,7 @@ import { CanvasTextPreview } from '../../../components/workbench/CanvasTextPrevi
 const methods = { text: '文字模型检查', image: '图片模型检查', video_frame: '视频静帧检查',
   video_sequence: '视频序列检查', video_mixed: '视频序列与静帧检查' }
 const impactCodes = new Set(['SUBJECT_IMAGE_UNSUPPORTED', 'SUBJECT_IMAGE_AMBIGUOUS', 'SUBJECT_IMAGE_SKIPPED',
-  'SUBJECT_IMAGE_COUNT_WARNING', 'CREATIVE_REFERENCE_IMAGE_MISSING', 'NATIVE_AUDIO_OUTPUT_UNAVAILABLE'])
+  'VIDEO_REFERENCE_UNAVAILABLE', 'SUBJECT_IMAGE_COUNT_WARNING', 'CREATIVE_REFERENCE_IMAGE_MISSING', 'NATIVE_AUDIO_OUTPUT_UNAVAILABLE'])
 
 function impactsSubmission(issue: CanvasDiagnostic) {
   return !issue.blocks.includes('run') && impactCodes.has(issue.code)

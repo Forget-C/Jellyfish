@@ -88,9 +88,11 @@ export function compiledVideoReferences(card: VideoModelCard, compiled: CanvasCo
 
 export function videoAudioCapabilities(capability: CanvasModelCapability | undefined, mode: CanvasVideoMode) {
   const rule = capability?.video_modes?.[mode]
+  const nativeAudio = rule?.supported === true && rule.native_audio_output === true
   return {
     audioSwitch: rule?.supported === true && rule.audio_switch === true,
-    nativeAudio: rule?.supported === true && rule.native_audio_output === true,
+    nativeAudio,
+    defaultAudio: capability?.video_default_outputs?.[mode]?.audio,
   }
 }
 
@@ -100,18 +102,24 @@ export function videoRatios(capability: CanvasModelCapability | undefined, mode:
 
 /** Check the prospective combination after adding or replacing a reference from a candidate. */
 export function videoReferenceIssue(capability: CanvasModelCapability, uses: VideoReferenceUse[], prompt: VideoModelCard['prompt'], plannedFramePair = false) {
-  const frames = uses.filter(use => use.input_port !== 'reference_image' && !use.input_port.startsWith('subject_'))
-  const subjects = uses.filter(use => use.input_port.startsWith('subject_'))
+  if (uses.some(use => !capability.input_ports.includes(use.input_port))) {
+    return '当前模型不支持已采用素材对应的视频模式'
+  }
+  const mode = videoReferenceMode(uses)
+  const actual = mode === 'reference_images' ? uses.filter(use => use.input_port === 'reference_image')
+    : mode === 'subject_reference' && !capability.supports_subject_reference_with_frame_reference
+      ? uses.filter(use => use.input_port.startsWith('subject_')) : uses
+  const frames = actual.filter(use => use.input_port !== 'reference_image' && !use.input_port.startsWith('subject_'))
+  const subjects = actual.filter(use => use.input_port.startsWith('subject_'))
   if (['first_frame', 'last_frame'].some(port => frames.filter(use => use.input_port === port).length > 1)) {
     return '首尾帧各至多一项'
   }
-  if (frames.length && subjects.length) return '当前模型不支持主体与帧参考组合'
   if (capability.requires_first_frame_for_last_frame && frames.some(use => use.input_port === 'last_frame')
     && !frames.some(use => use.input_port === 'first_frame')) return '当前模型使用尾帧时需要先采用首帧'
   const pair = capability.video_modes?.first_last_frames
   const firstOfPair = plannedFramePair && pair?.supported && frames.length === 1 && frames[0].input_port === 'first_frame'
-  const rule = firstOfPair ? pair : capability.video_modes?.[videoReferenceMode(uses)]
-  if (rule?.supported === false || uses.some(use => !capability.input_ports.includes(use.input_port))) {
+  const rule = firstOfPair ? pair : capability.video_modes?.[mode]
+  if (rule?.supported === false) {
     return '当前模型不支持已采用素材对应的视频模式'
   }
   const groups = new Map<string, Map<string, string>>()
@@ -149,7 +157,7 @@ export function videoReferenceIssue(capability: CanvasModelCapability, uses: Vid
       || exceeds(videos, capability.max_videos_per_subject) || exceeds(total, capability.max_media_per_subject))) {
     return '主体参考数量超出模型限制'
   }
-  if (!(subjects.length && typeof capability.advisory_subject_image_limit === 'number') && exceeds(uses.filter(use => use.input_port === 'reference_image').length + frames.length + counts.reduce((count, group) => count + group.total, 0), rule?.max_references)) {
+  if (!(subjects.length && typeof capability.advisory_subject_image_limit === 'number') && exceeds(actual.filter(use => use.input_port === 'reference_image').length + frames.length + counts.reduce((count, group) => count + group.total, 0), rule?.max_references)) {
     return '实际提交参考素材数量超出当前模式范围'
   }
 }
@@ -173,12 +181,9 @@ export function videoOutputChoices(config: VideoModelCard['config'], capability:
   const inModel = (value: number) => (globalMin === undefined || value >= globalMin) && (globalMax === undefined || value <= globalMax)
   const defaultSeconds = defaults && !needsResolution
     && inModel(defaults.seconds) && inMode(defaults.seconds) ? defaults.seconds : undefined
+  const invalidSeconds = seconds !== null && (!Number.isSafeInteger(seconds) || seconds < 1)
   let secondsIssue: string | undefined
-  if (seconds === null) {
-    if (duration && defaultSeconds === undefined) secondsIssue = '当前模式和分辨率需要填写时长'
-  } else if (!Number.isSafeInteger(seconds)) secondsIssue = '请输入整数秒数'
-  else if (needsResolution) secondsIssue = '请先选择有效分辨率'
-  else if (!inMode(seconds)) secondsIssue = '时长超出当前视频模式及分辨率允许范围'
-  else if (!inModel(seconds)) secondsIssue = '视频时长超出模型范围，配置已保留'
-  return { resolutions, resolution, duration, seconds, defaultSeconds, secondsIssue, needsResolution, min, max }
+  if (invalidSeconds) secondsIssue = '请输入整数秒数'
+  else if (seconds !== null && (needsResolution || !inMode(seconds) || !inModel(seconds))) secondsIssue = '当前模型未声明支持该时长，供应商可能拒绝本次请求'
+  return { resolutions, resolution, duration, seconds, defaultSeconds, secondsIssue, invalidSeconds, needsResolution, min, max }
 }

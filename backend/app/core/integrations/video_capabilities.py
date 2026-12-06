@@ -5,11 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Literal
 
-from app.core.contracts.model_capabilities import VideoDurationRange, VideoModeDeclaration, VideoOperationMode
+from app.core.contracts.model_capabilities import VideoDurationRange, VideoModeDeclaration, VideoModeDefaultOutput, VideoOperationMode
 from app.core.contracts.provider import ProviderKey
 from app.core.contracts.model_provider import ModelProviderConfigurationError
 from app.core.contracts.provider_media import ProviderVideoInput
-from app.core.contracts.video_generation import AudioCapability, VideoGenerationInput, VideoRatio
+from app.core.contracts.video_generation import AudioCapability, VideoGenerationInput
 
 ALLOWED_RATIOS = {"16:9", "4:3", "1:1", "3:4", "9:16", "21:9"}
 DEFAULT_RATIO_TO_SIZE_MAPPING: dict[str, str] = {
@@ -29,7 +29,8 @@ def supports_video_audio_switch(provider: ProviderKey, model: str | None, mode: 
         rule = official_modes(model).get(mode)
         return bool(rule and rule.audio_switch)
     return (provider == "vidu" and (model or "").startswith("viduq3")) or (
-        provider == "kling" and (model or "").strip().lower() == "kling-3.0" and mode == "subject_reference")
+        provider == "kling" and (model or "").strip().lower() == "kling-3.0"
+        and mode in {"text_to_video", "first_frame", "first_last_frames", "subject_reference"})
 
 
 def describe_video_modes(
@@ -93,6 +94,20 @@ def describe_video_modes(
                     values = sorted({value for value in duration if value >= low and (high is None or value <= high)})
                     if values:
                         duration_options[resolution] = values
+        kling_resolution = provider == "kling" and mode in capability.default_output_by_mode
+        if kling_resolution:
+            declared = rule.duration_by_resolution
+            for resolution, seconds in capability.seconds_by_resolution.items():
+                if not declared and seconds:
+                    duration_options[resolution] = VideoDurationRange(min_seconds=seconds[0], max_seconds=seconds[-1])
+                elif isinstance(duration := declared.get(resolution), VideoDurationRange):
+                    allowed = [value for value in seconds if duration.min_seconds <= value <= duration.max_seconds]
+                    if allowed:
+                        duration_options[resolution] = VideoDurationRange(min_seconds=allowed[0], max_seconds=allowed[-1])
+                elif duration:
+                    allowed = sorted(set(seconds).intersection(duration))
+                    if allowed:
+                        duration_options[resolution] = allowed
         ratios = capability.allowed_ratios
         if rule.ratios is not None:
             ratios = set(rule.ratios) if ratios is None else ratios.intersection(rule.ratios)
@@ -110,7 +125,8 @@ def describe_video_modes(
             exposed_kinds.clear()
         options[mode] = rule.model_copy(update={
             "supported": (rule.supported is not False and usage.model_supported and mode in supported_modes
-                          and (provider != "vidu" or not rule.duration_by_resolution or bool(duration_options))),
+                          and (not (provider == "vidu" or kling_resolution)
+                               or not rule.duration_by_resolution or bool(duration_options))),
             "ratios": sorted(ratios) if ratios is not None else None,
             "duration_by_resolution": duration_options,
             "reference_kinds": sorted(exposed_kinds),
@@ -172,8 +188,6 @@ def validate_video_declaration(
     *, canvas_submission: bool = False,
 ) -> None:
     """校验配置声明中的模式、参考组合与分辨率时长约束。"""
-    if input_.resolution is not None and provider != "vidu":
-        raise ValueError("resolution is not supported by this video adapter")
     frames = input_.frame_references
     frame_count = int(bool(frames.first_frame)) + int(bool(frames.last_frame)) + len(frames.key_frames)
     subjects = input_.subject_references
@@ -181,6 +195,11 @@ def validate_video_declaration(
                                 keys=bool(frames.key_frames), subjects=bool(subjects))
     if input_.reference_images:
         mode = "reference_images"
+    if provider == "kling" and frames.last_frame and not frames.first_frame:
+        raise ValueError("Kling image-to-video requires first_frame")
+    defaults = resolve_video_capability(provider=provider, model=input_.model).default_output_by_mode.get(mode)
+    if input_.resolution is not None and provider != "vidu" and not (provider == "kling" and defaults):
+        raise ValueError("resolution is not supported by this video adapter")
     if input_.audio is not None and not supports_video_audio_switch(provider, input_.model, mode):
         raise ValueError("audio is not supported by this video adapter")
     rule = modes.get(mode)
@@ -193,7 +212,7 @@ def validate_video_declaration(
         return
     if rule.supported is False:
         raise ValueError(f"video mode is unsupported: {mode}")
-    if input_.ratio is not None and rule.ratios is not None and input_.ratio not in rule.ratios:
+    if not input_._canvas_output_preferences and input_.ratio is not None and rule.ratios is not None and input_.ratio not in rule.ratios:
         raise ValueError("ratio is outside the declared video options")
     if frames and frame_count and subjects and rule.combine_subjects_and_frames is False:
         raise ValueError("subject and frame references cannot be combined in this video mode")
@@ -210,8 +229,7 @@ def validate_video_declaration(
                 and mode == 'subject_reference' and set(reference_kinds) == {'image'})
     if not advisory and rule.max_references is not None and len(reference_kinds) > rule.max_references:
         raise ValueError("reference count exceeds the declared video limit")
-    if rule.duration_by_resolution:
-        defaults = resolve_video_capability(provider=provider, model=input_.model).default_output_by_mode.get(mode)
+    if not input_._canvas_output_preferences and rule.duration_by_resolution:
         issue = video_output_issue(rule, input_.resolution, input_.seconds, defaults)
         if issue == "resolution":
             raise ValueError("resolution is outside the declared video options")
@@ -262,7 +280,12 @@ class VideoModelCapability:
     audio_reference_input: AudioCapability = field(default_factory=AudioCapability)
     seconds_by_resolution: dict[str, tuple[int, ...]] = field(default_factory=dict)
     default_output_by_mode: dict[VideoOperationMode, tuple[str, int]] = field(default_factory=dict)
+    default_audio: bool | None = None
 
+    def default_outputs(self) -> dict[VideoOperationMode, VideoModeDefaultOutput]:
+        """Project supplier defaults for editors that share the mode constraints."""
+        return {mode: VideoModeDefaultOutput(resolution=resolution, seconds=seconds, audio=self.default_audio)
+                for mode, (resolution, seconds) in self.default_output_by_mode.items()}
 
 def register_video_model_capability(
     *,
@@ -355,7 +378,7 @@ def derive_provider_size(
     *,
     provider: ProviderKey,
     model: str | None,
-    ratio: VideoRatio,
+    ratio: str,
 ) -> str | None:
     cap = resolve_video_capability(provider=provider, model=model)
     mapping = cap.ratio_to_size_mapping or DEFAULT_RATIO_TO_SIZE_MAPPING
@@ -370,12 +393,12 @@ def validate_video_options(
 ) -> None:
     """校验业务引用或执行期地址的能力限制，两种输入遵守同一数量规则。"""
     cap = resolve_video_capability(provider=provider, model=model)
-    if input_.ratio and cap.allowed_ratios is not None and input_.ratio not in cap.allowed_ratios:
+    if not input_._canvas_output_preferences and input_.ratio and cap.allowed_ratios is not None and input_.ratio not in cap.allowed_ratios:
         raise ValueError(
             f"Unsupported ratio for provider={provider} model={model or '<default>'}: {input_.ratio}. "
             f"Allowed: {sorted(cap.allowed_ratios)}"
         )
-    if input_.seconds is not None:
+    if not input_._canvas_output_preferences and input_.seconds is not None:
         if cap.min_seconds is not None and input_.seconds < cap.min_seconds:
             raise ValueError(f"seconds must be >= {cap.min_seconds}")
         if cap.max_seconds is not None and input_.seconds > cap.max_seconds:

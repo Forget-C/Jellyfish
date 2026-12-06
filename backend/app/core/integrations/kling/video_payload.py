@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.core.integrations.video_adapter_usage import KLING_FRAME_ROLES, ordered_video_frames
+from app.core.integrations.video_adapter_usage import ordered_video_frames, resolve_video_adapter_usage
 from app.core.contracts.video_generation import VideoGenerationInput
 from app.core.integrations.kling.omni import OMNI_PATH
 from app.core.integrations.kling.video_capabilities import validate_kling_video_options
@@ -39,16 +39,22 @@ def build_create_video_request(input_: VideoGenerationInput, *, connection_test:
         if input_.seconds is not None:
             body["duration"] = str(input_.seconds)
         return OMNI_PATH, body
-    references = _frame_contents(input_)
+    references = _frame_contents(input_, model)
+    settings: dict[str, Any] = {}
     if references:
-        path = "/image-to-video/kling-3.0"
+        path = f"/image-to-video/{model}"
         body: dict[str, Any] = {"contents": _text_content(input_) + references}
     else:
         path = f"/text-to-video/{model}"
         body = {"prompt": (input_.prompt or "").strip()}
-    settings: dict[str, Any] = {"aspect_ratio": input_.ratio}
+        if input_.ratio is not None:
+            settings["aspect_ratio"] = input_.ratio
     if input_.seconds is not None:
         settings["duration"] = int(input_.seconds)
+    if input_.resolution is not None:
+        settings["resolution"] = input_.resolution
+    if input_.audio is not None:
+        settings["audio"] = "native" if input_.audio else "off"
     body["settings"] = settings
     if input_.watermark is not None:
         body["options"] = {"watermark_info": {"enabled": input_.watermark}}
@@ -61,10 +67,11 @@ def _text_content(input_: VideoGenerationInput) -> list[dict[str, str]]:
     return [{"type": "prompt", "text": prompt}] if prompt else []
 
 
-def _frame_contents(input_: VideoGenerationInput) -> list[dict[str, Any]]:
+def _frame_contents(input_: VideoGenerationInput, model: str) -> list[dict[str, Any]]:
     """按首帧、尾帧顺序生成可灵内容项。"""
     contents: list[dict[str, Any]] = []
-    for name, value in ordered_video_frames(input_.frame_references, roles=KLING_FRAME_ROLES):
+    usage = resolve_video_adapter_usage(provider="kling", model=model)
+    for name, value in ordered_video_frames(input_.frame_references, roles=usage.frame_roles):
         contents.append({"type": name, "url": _to_image_data_url(value)})
     return contents
 

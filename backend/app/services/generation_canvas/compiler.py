@@ -7,7 +7,7 @@ from app.schemas.generation_canvas import (
     DesignTextPayload, ModelCard, SoundDirectionCard, PerformanceDirectionCard, NamedImageReferenceCard, NamedImagePayload, CanvasSourceMapping, NamedImageMapping, PromptReference, PromptInstruction,
     CanvasModelCapability,
 )
-from app.services.generation_canvas.capabilities import canvas_video_mode, image_reference_issues, parameter_diagnostics, video_reference_issues
+from app.services.generation_canvas.capabilities import canvas_video_mode, effective_video_audio, image_reference_issues, parameter_diagnostics, video_reference_issues
 from app.services.generation_canvas.output_resolution import CanvasOutputContext, identity_key, prompt_references
 from app.services.generation_canvas.reference_rules import reference_name_issue, storyboard_reference_warnings
 
@@ -48,15 +48,16 @@ def compile_card(document: CanvasDocument, card_id: str, *,
         card, candidates = acceptance_inputs(context, card, candidates, model_outputs)
     from app.services.generation_canvas.subject_images import resolve_subject_images
     card, warnings, automatic = resolve_subject_images(context, card, capability, candidates)
-    prepared = prepare_inputs(context, card, candidates, model_outputs)
+    prepared = prepare_inputs(context, card, candidates, model_outputs, capability=capability)
     result = compile_inputs(document.id, prepared, capability, label_sources=include_dependencies)
-    result.automatic_subject_images = automatic
-    result.diagnostics.extend(item for item in warnings if item.code != "REFERENCE_MODE_CONFLICT" or
+    result.automatic_subject_images = {card_id: name for card_id, name in automatic.items()
+                                       if any(b.id == f'auto-subject:{card_id}' for b in prepared.card.input_bindings)}
+    result.diagnostics.extend(item for item in [*warnings, *prepared.warnings] if item.code != "REFERENCE_MODE_CONFLICT" or
                               not any(d.code == item.code for d in result.diagnostics))
     if card.type == 'model.video':
         for warning in storyboard_reference_warnings(context, context.cards[card_id], capability, model_outputs=model_outputs):
             result.diagnostics.append(warning)
-    for binding in card.input_bindings:
+    for binding in prepared.card.input_bindings:
         source = context.cards.get(binding.source.card_id)
         if isinstance(source, NamedImageReferenceCard) and (problem := reference_name_issue(document, source, distinguish_characters=card.type == 'model.video' and binding.input_port == 'subject_image')):
             result.diagnostics.append(CanvasDiagnostic(code=problem[0], message=problem[1], severity='error', target={'card_id': source.id, 'path': ['name']}, blocks=['run']))
@@ -115,9 +116,9 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
         rule = capability.video_modes.get(video_mode)
         audio = capability.native_audio_output
         native_audio = rule.supported and rule.native_audio_output if rule else audio.connected
-        if rule and rule.supported and rule.audio_switch and card.config.audio is not None:
-            native_audio = card.config.audio
-        if not native_audio and any(isinstance(item.payload, DesignTextPayload)
+        if rule and rule.supported and rule.audio_switch:
+            native_audio = effective_video_audio(capability, video_mode, card.config.audio)
+        if native_audio is False and any(isinstance(item.payload, DesignTextPayload)
                                        and item.payload.design_type in ('direction.dialogue', 'direction.sound')
                                        and item.available and item.text for item in result.used):
             detail = {
@@ -314,6 +315,16 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
                 'subject_reference': ('subject_image', 'subject_video'), 'reference_images': ('reference_image',),
             }.get(video_mode, ())
             adopted = next((binding for binding in reversed(card.input_bindings) if binding.input_port in mode_port), None)
+            declared = capability._declared_video_modes.get(video_mode) if capability._declared_video_modes is not None else None
+            kinds = [ref.media_kind for group in media.subjects for ref in group.media]
+            reference_count = len(kinds) + len(media.reference_images) + len(media.frames.keys) + int(bool(media.frames.first)) + int(bool(media.frames.last))
+            if declared and not declared.supported and capability.video_modes[video_mode].supported:
+                issue('VIDEO_MODE_DECLARATION_MISMATCH', '当前模型未声明支持本次视频模式，将按原用途尝试提交',
+                      adopted.id if adopted else None, ['input_bindings', adopted.id] if adopted else ['model_id'], warning=True)
+            if (declared and declared.max_references is not None and reference_count > declared.max_references
+                    and capability.advisory_subject_image_limit is None):
+                issue('VIDEO_REFERENCE_DECLARATION_MISMATCH', '实际参考素材数量超出模型能力声明，将按原值尝试提交',
+                      adopted.id if adopted else None, ['input_bindings', adopted.id] if adopted else ['model_id'], warning=True)
             for code, message in video_reference_issues(capability, media):
                 path = ['input_bindings', adopted.id] if adopted else ['model_id']
                 issue(code, message, adopted.id if adopted else None, path, warning=code == "SUBJECT_IMAGE_COUNT_WARNING")
@@ -323,7 +334,7 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
                 issue(code, message, '', ['input_bindings'])
         result.diagnostics.extend(CanvasDiagnostic.model_validate(item) for item in parameter_diagnostics(
             card, capability, has_reference=bool(result.media),
-            video_mode=video_mode))
+            video_mode=video_mode, canvas_submission=True))
     from app.services.generation_canvas.composition import validate_composition_requirements
     validate_composition_requirements(card, result, issue)
     result.can_run = not any('run' in item.blocks for item in result.diagnostics)

@@ -87,11 +87,17 @@ async def test_compile_video_with_inline_or_adopted_text_and_selected_subject(ca
     async with canvas_client.canvas_sessions.begin() as db:
         model = await db.get(Model, 'canvas-video')
         model.name, model.provider_id = 'sora-2', 'canvas-provider'
+        (await db.get(Provider, 'canvas-provider')).api_key = 'fixture'
     async with canvas_client.canvas_sessions() as db:
-        blocked = await canvas_generation_inputs(db, project).compile_input(canvas_id, 'direct')
-        assert not blocked.can_run
-        unsupported = next(item for item in blocked.diagnostics if item.code == 'UNSUPPORTED_INPUT')
-        assert unsupported.target['path'] == ['input_bindings', 'direct-face']
+        inputs = canvas_generation_inputs(db, project)
+        for card_id, text in [('direct', '雨夜推镜'), ('referenced', '晨光拉远')]:
+            preview = await inputs.precheck(canvas_id, CanvasPrecheckRequest(card_id=card_id))
+            assert preview.can_run and preview.preview_token, preview.diagnostics
+            assert preview.input.text == text
+            assert preview.input.video_media.subjects == []
+            omitted, = [item for item in preview.diagnostics if item.code == 'VIDEO_REFERENCE_UNAVAILABLE']
+            assert omitted.target['path'] == ['input_bindings', f'{card_id}-face']
+
 
     snapshot = await canvas_client.get(path + '/runtime', params=params)
     assert snapshot.status_code == 200, snapshot.text

@@ -275,7 +275,7 @@ export function VideoCapabilityFields({ model, providerKey, defaults, adapter, s
             options={VIDEO_RATIOS.map(value => ({ value }))} />
         </Form.Item>
         <VideoDurationFields mode={mode} fallback={declaration(mode).duration_by_resolution} />
-        {providerKey !== 'vidu' && providerKey && <p className="model-cap-note">
+        {providerKey && providerKey !== 'vidu' && !Object.keys(adapter?.video_modes?.[mode]?.duration_by_resolution ?? {}).length && <p className="model-cap-note">
           {uiText('当前接入无法按分辨率应用时长规则')}
         </p>}
       </div>)}

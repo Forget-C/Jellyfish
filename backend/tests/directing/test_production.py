@@ -380,5 +380,7 @@ async def test_frame_inputs_are_rejected_before_adapter_can_drop_them(tmp_path):
             (await db.get(Provider, "provider1")).provider_key = "kling"
             (await db.get(Model, "model1")).name = "kling-3.0-turbo"
             await db.flush()
+            data["units"][0]["references"] = [{**first, "input_role": "last_frame"}]
+            plan = await frozen(service, sequence, "plan", data)
             with pytest.raises(ValueError, match="不支持所选帧位置"):
                 await service.validate_unit(sequence, plan.id, "u1")

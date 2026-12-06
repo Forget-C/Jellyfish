@@ -20,7 +20,7 @@ from app.core.contracts.generation import FrozenGenerationConfig, GenerationTarg
 from app.core.contracts.media import ImageMediaInput, VideoMediaInput
 from app.core.contracts.model_capabilities import ModelCapabilityProfile
 from app.core.contracts.provider import ProviderConfig, ProviderKey
-from app.core.contracts.provider_media import MediaResult, ProviderImageInput, ProviderImageReference, ProviderVideoFrames, ProviderVideoInput, ProviderVideoSubject
+from app.core.contracts.provider_media import CanvasProviderVideoInput, MediaResult, ProviderImageInput, ProviderImageReference, ProviderVideoFrames, ProviderVideoInput, ProviderVideoSubject
 from app.core.integrations.media_provider import ProviderDataError
 from app.core.integrations.model_capabilities import require_media_operation
 from app.core.integrations.image_capabilities import prepare_image_options
@@ -140,15 +140,18 @@ async def build_media_input(task: Task, snapshot: ResolvedGenerationSnapshot, fi
                 images=[urls[ref.file_id] for ref in refs if ref.media_kind == "image"],
                 videos=[urls[ref.file_id] for ref in refs if ref.media_kind == "video"],
             ))
-    video = ProviderVideoInput(prompt=snapshot.execution_prompt, model=model_name, ratio=operation.ratio,
+    canvas_submission = task.target_type == "canvas_node"
+    video_input = CanvasProviderVideoInput if canvas_submission else ProviderVideoInput
+    video = video_input(prompt=snapshot.execution_prompt, model=model_name, ratio=operation.ratio,
                                seconds=operation.seconds, seed=operation.seed, resolution=operation.resolution,
                                reference_images=[urls[r.file_id] for r in sorted(media.reference_images, key=lambda r: r.ordinal)] if media else [],
                                audio=operation.audio, frame_references=frames, subject_references=subjects)
     config = snapshot.execution_config
     if config:
         profile = ModelCapabilityProfile.model_validate(config.capability_profile or {})
-        effective = require_media_operation(config.provider_key, model_name, profile, "video_generation")
-        validate_video_declaration(config.provider_key, video, effective.video_modes, canvas_submission=task.target_type == "canvas_node")
+        video_profile = ModelCapabilityProfile() if canvas_submission else profile
+        effective = require_media_operation(config.provider_key, model_name, video_profile, "video_generation")
+        validate_video_declaration(config.provider_key, video, effective.video_modes, canvas_submission=canvas_submission)
     return video
 
 

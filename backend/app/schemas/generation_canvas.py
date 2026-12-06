@@ -7,7 +7,7 @@ from app.core.contracts.directing.storyboard_prompt import GeneratedVideoPrompt
 from app.schemas.common import ApiResponse
 from app.core.contracts.media import VideoMediaInput
 from app.core.contracts.model_capabilities import (
-    EffectiveModelCapabilities, ImageOperationMode, VideoModeDeclaration, VideoOperationMode,
+    EffectiveModelCapabilities, ImageOperationMode, VideoModeDeclaration, VideoModeDefaultOutput, VideoOperationMode,
 )
 from app.core.contracts.video_generation import AudioCapability
 from app.models.llm import ModelCategoryKey
@@ -291,12 +291,6 @@ class CanvasImageModeCapability(BaseModel):
     max_reference_images: int | None = None
 
 
-class CanvasVideoModeDefaultOutput(BaseModel):
-    """Supplier default output used when resolution or duration is omitted."""
-    resolution: str
-    seconds: int
-
-
 class CanvasModelCapability(BaseModel):
     """当前适配器真正接入的模态、用途、组合、数量及参数范围。"""
     model_id: str
@@ -316,13 +310,14 @@ class CanvasModelCapability(BaseModel):
     min_seconds: int | None = None
     max_seconds: int | None = None
     video_modes: dict[VideoOperationMode, VideoModeDeclaration] = Field(default_factory=dict)
-    video_default_outputs: dict[VideoOperationMode, CanvasVideoModeDefaultOutput] = Field(default_factory=dict)
+    video_default_outputs: dict[VideoOperationMode, VideoModeDefaultOutput] = Field(default_factory=dict)
     supports_seed: bool = False
     supports_subject_reference_with_frame_reference: bool = False
     advisory_subject_image_limit: int | None = None
     can_enable_subject_images: bool = False
     requires_first_frame_for_last_frame: bool = False
     _vidu_q3_references: bool = PrivateAttr(default=False)
+    _declared_video_modes: dict[VideoOperationMode, VideoModeDeclaration] | None = PrivateAttr(default=None)
     max_subjects: int | None = None
     max_images_per_subject: int | None = None
     max_videos_per_subject: int | None = None

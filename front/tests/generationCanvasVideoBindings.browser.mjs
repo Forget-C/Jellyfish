@@ -114,7 +114,7 @@ try {
   await page.locator('[data-card-id="s02"]').press('Enter')
   const warning = page.getByRole('button', { name: '主体参考警告', exact: true })
   await warning.hover()
-  await page.getByRole('button', { name: '启用图片类型' }).click()
+  await page.getByRole('button', { name: '声明支持主体图片' }).click()
   const associations = page.getByRole('region', { name: '关联来源', exact: true })
   const characterTile = associations.getByRole('button', { name: /孙悟空.*使用中/ })
   await characterTile.waitFor()
@@ -126,12 +126,34 @@ try {
   assert.equal(await omniPreview.getByText('有效模型参数', { exact: true }).isVisible(), false)
   await omniPreview.getByText(/@孙悟空 · 按角色名匹配/).waitFor()
   await omniPreview.getByRole('img').first().waitFor()
-  await omniPreview.getByText(/音轨关闭/).waitFor()
+  await omniPreview.getByText(/音轨未指定/).waitFor()
   let selected = await precheckVideo(omni, 's02')
   const subjectFiles = preview => preview.input.video_media.subjects.flatMap(group => group.media.map(item => item.file_id)).sort()
   assert.deepEqual(subjectFiles(selected), [file.id, valley.id].sort())
   await omniPreview.getByRole('button', { name: '返回画布', exact: true }).click()
   await omniPreview.waitFor({ state: 'hidden' })
+
+  const selectVideoModel = async name => {
+    await page.getByRole('combobox', { name: '选择模型', exact: true }).click()
+    await page.locator('.ant-select-dropdown:visible').getByText(name, { exact: true }).click()
+    await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
+  }
+  await selectVideoModel('kling-3.0-turbo')
+  await page.getByRole('button', { name: '预检运行', exact: true }).click()
+  await omniPreview.getByRole('alert').filter({ hasText: /孙悟空.*本次跳过/ }).waitFor()
+  await omniPreview.getByRole('alert').filter({ hasText: /荒芜山谷.*本次跳过/ }).waitFor()
+  assert.equal(await omniPreview.getByRole('region', { name: '本次参考', exact: true }).count(), 0)
+  await omniPreview.getByRole('button', { name: '仍然生成视频', exact: true }).click({ trial: true })
+  assert.equal((await providerSubmissions()).length, 0)
+  await omniPreview.getByRole('button', { name: '返回画布', exact: true }).click()
+  await omniPreview.waitFor({ state: 'hidden' })
+  await selectVideoModel('kling-3.0')
+  await page.getByRole('button', { name: '预检运行', exact: true }).click()
+  await omniPreview.getByRole('region', { name: '本次参考', exact: true }).getByText('主体参考 · 孙悟空', { exact: true }).waitFor()
+  assert.deepEqual(subjectFiles(await precheckVideo(omni, 's02')), [file.id, valley.id].sort())
+  await omniPreview.getByRole('button', { name: '返回画布', exact: true }).click()
+  await omniPreview.waitFor({ state: 'hidden' })
+
   await page.route(`**/generation-canvases/${omni.id}/precheck?*`, async route => {
     const response = await route.fetch()
     const payload = await response.json()
@@ -269,7 +291,8 @@ try {
   await associations.getByRole('button', { name: /荒芜山谷/ }).click()
   const subjectGroupDraft = characterDetail.getByRole('combobox', { name: '主体分组', exact: true })
   assert.equal(await subjectGroupDraft.count(), 0)
-  await characterDetail.getByRole('button', { name: '添加主体参考', exact: true }).click()
+  await characterDetail.getByRole('button', { name: '添加用途', exact: true }).click()
+  await page.getByRole('option', { name: '主体图片', exact: true }).click()
   await subjectGroupDraft.fill('孙')
   await page.getByRole('option', { name: '孙悟空', exact: true }).click()
   assert.equal(await subjectGroupDraft.inputValue(), '孙悟空')
@@ -391,7 +414,11 @@ try {
     assert.equal(card.config.audio, expected)
   }
   await advanced.click()
-  assert.equal(await sound.isChecked(), true)
+  assert.equal(await sound.isChecked(), false)
+  await audioDetails.getByText('音轨由供应商决定', { exact: true }).waitFor()
+  assert.equal((await precheckVideo(audioCanvas, 'audio-model')).model.params.audio, null)
+  await sound.click()
+  await persistedAudio(true)
   await sound.click()
   await persistedAudio(false)
   await sound.click()
@@ -540,8 +567,8 @@ try {
   await modeUses.getByRole('textbox', { name: '主体分组 @图片2', exact: true }).fill('演员')
   const subject = modeUses.getByRole('button', { name: '采用 @图片2 为主体图片', exact: true })
   await subject.waitFor()
-  assert.equal(await subject.isEnabled(), false, 'the candidate remains, but cannot be adopted together with the first frame')
-  await modeDetails.getByRole('listitem').filter({ hasText: /^当前模式不支持已有视频画幅，配置已保留$/ }).waitFor()
+  assert.equal(await subject.isEnabled(), true, 'both reference purposes can remain adopted')
+  await modeDetails.getByRole('listitem').filter({ hasText: /^当前模式未声明支持已有视频画幅，配置已保留$/ }).waitFor()
   const resolution = modeDetails.getByRole('combobox', { name: '分辨率', exact: true })
   await resolution.click()
   const visibleOptions = page.locator('.ant-select-dropdown:visible .ant-select-item-option')
@@ -558,7 +585,7 @@ try {
   await visibleOptions.filter({ hasText: /^1080p$/ }).click()
   assert.equal(await duration.getAttribute('placeholder'), '5 / 10 秒')
   await duration.hover()
-  await tooltip.getByText('时长超出当前视频模式及分辨率允许范围', { exact: true }).waitFor()
+  await tooltip.getByText('当前模型未声明支持该时长，供应商可能拒绝本次请求', { exact: true }).waitFor()
   assert.equal(await duration.inputValue(), '8', 'changing resolution preserves the previously saved duration')
   await tooltip.getByText('仅支持 5、10 秒', { exact: true }).waitFor()
   await duration.fill('5.5')
@@ -575,10 +602,46 @@ try {
   await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
   const modePersisted = (await (await fetch(modeUrl)).json()).data.document.cards.find(card => card.id === 'mode-model')
   assert.deepEqual([modePersisted.config.ratio, modePersisted.config.resolution, modePersisted.config.seconds], ['9:16', '1080p', 10])
-  await modeUses.getByRole('button', { name: '取消首帧 @图片1', exact: true }).click()
+
+  const readModeCard = async () => (await (await fetch(modeUrl)).json()).data.document.cards.find(card => card.id === 'mode-model')
+  const chooseModel = async (name, id) => {
+    await modeDetails.getByRole('combobox', { name: '选择模型' }).click()
+    await visibleOptions.filter({ hasText: new RegExp('^' + name + '$') }).click()
+    for (let attempt = 0; attempt < 30; attempt++) {
+      if ((await readModeCard()).model_id === id) return
+      await delay(150)
+    }
+    assert.fail(`Model selection was not saved for ${id}`)
+  }
+  await chooseModel('viduq2-pro', 'video-subjects')
+  assert.deepEqual((await readModeCard()).config, modePersisted.config)
+  await duration.fill('9')
+  await duration.press('Enter')
+  await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
+  await chooseModel('viduq2-pro-effective', 'video-effective-modes')
+  assert.equal((await readModeCard()).config.seconds, 9)
+  const switchedPreview = await precheckVideo(modes, 'mode-model')
+  assert.equal(switchedPreview.can_run, true)
+  assert.equal(switchedPreview.model.params.seconds, 9)
+  assert.ok(switchedPreview.diagnostics.some(item => item.severity === 'warning' && item.target.path?.[1] === 'seconds'))
+  await page.reload()
+  await page.locator('[data-card-id="mode-model"]').press('Enter')
+  await page.locator('.wb-details:visible .generation-material-composer').waitFor()
+  await openModelInspection(page)
+  assert.equal(await duration.inputValue(), '9')
+
   const subjectGroup = modeUses.getByRole('textbox', { name: '主体分组 @图片2', exact: true })
   await subjectGroup.fill('Straße')
   await subject.click()
+  await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
+  await modeDetails.getByRole('button', { name: '预检运行', exact: true }).click()
+  const combinationPreview = page.getByRole('dialog', { name: '运行预检', exact: true })
+  await combinationPreview.getByRole('alert').filter({ hasText: /首帧本次跳过/ }).waitFor()
+  await combinationPreview.getByRole('region', { name: '本次参考', exact: true }).getByText('主体参考 · Straße', { exact: true }).waitFor()
+  await combinationPreview.getByRole('button', { name: '生成视频', exact: true }).click({ trial: true })
+  await combinationPreview.getByRole('button', { name: '返回画布', exact: true }).click()
+  await combinationPreview.waitFor({ state: 'hidden' })
+  await modeUses.getByRole('button', { name: '取消首帧 @图片1', exact: true }).click()
   await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
   await subjectGroup.fill('STRASSE')
   assert.equal(await subject.isEnabled(), false, 'Unicode-equivalent spellings select the same adopted group')
@@ -594,8 +657,6 @@ try {
   const repeated = await fetch(modeUrl, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ request_id: 'repeated-keyframes', expected_revision: modeCurrent.revision, document: modeCurrent.document }) })
   assert.ok(repeated.ok, await repeated.clone().text())
-  const modeCompilePath = '/cards/mode-model/compile'
-  const savedCompilation = page.waitForResponse(response => new URL(response.url()).pathname.endsWith(modeCompilePath))
   await page.reload()
   await page.locator('[data-card-id="mode-model"]').press('Enter')
   await page.locator('.wb-details:visible .generation-material-composer').waitFor()
@@ -603,9 +664,10 @@ try {
   await modeUses.locator('[data-input-binding-id="first-key"]').waitFor()
   await modeUses.locator('[data-input-binding-id="second-key"]').waitFor()
   const nextKeyframe = modeUses.getByRole('button', { name: '采用 @图片2 为关键帧', exact: true })
-  await modeUses.getByText('实际提交参考素材数量超出当前模式范围', { exact: true }).first().waitFor()
-  assert.equal(await nextKeyframe.isEnabled(), false, 'repeated direct keyframes still consume two reference slots')
-  const previousCompilation = (await (await savedCompilation).json()).data
+  assert.equal(await nextKeyframe.isEnabled(), true, 'declared reference slots do not prevent an adoption')
+  const compiledModes = await fetch(storyboardCanvasApi(base, modes.id, '/cards/mode-model/compile'))
+  assert.ok(compiledModes.ok, await compiledModes.clone().text())
+  const previousCompilation = (await compiledModes.json()).data
   assert.equal(previousCompilation.video_media.frames.keys.length, 2)
   assert.ok(!previousCompilation.diagnostics.some(issue => issue.code === 'VIDEO_REFERENCE_LIMIT_EXCEEDED'))
   const changeKeyframeLimit = async maxReferences => {
@@ -617,18 +679,19 @@ try {
     assert.ok(response.ok, await response.clone().text())
   }
   const blockedReads = []
-  const modeReads = /\/cards\/mode-model\/(?:compile|outputs)\?/
+  const modeReads = /\/cards\/mode-model\/compile\?/
   await page.route(modeReads, route => {
     blockedReads.push(new URL(route.request().url()).pathname.split('/').at(-1))
     return route.fulfill({ status: 503, json: { detail: 'isolated refresh failure' } })
   })
   await changeKeyframeLimit(1)
-  await modeDetails.getByRole('combobox', { name: '选择模型', exact: true }).click()
-  await visibleOptions.getByText('viduq2-pro-effective', { exact: true }).click()
+  await page.reload()
+  await page.locator('[data-card-id="mode-model"]').press('Enter')
+  await openModelInspection(page)
   await modeDetails.getByText(/^已保存输入(?:诊断)?读取失败，请保存或重开后重试$/).first().waitFor()
   const fallbackWarning = modeDetails.getByRole('listitem').filter({ hasText: /^实际提交参考素材数量超出当前模式范围$/ })
-  assert.deepEqual({ warnings: await fallbackWarning.count(), requests: blockedReads.sort() },
-    { warnings: 1, requests: ['compile'] }, 'capability-only refresh recompiles, with current local feedback on failure')
+  assert.equal(await fallbackWarning.count(), 0, 'compile failure does not invent a hard declared limit')
+  assert.ok(blockedReads.length > 0, 'the saved compilation request failed')
   await page.unroute(modeReads)
   await changeKeyframeLimit(2)
   await page.reload()
@@ -657,15 +720,20 @@ try {
   await modeUses.locator('[data-input-binding-id="second-subject"]').waitFor()
   await subjectGroup.fill('北')
   await subject.waitFor()
-  assert.equal(await subject.isEnabled(), false, 'the body reference adds a third group and uses the last reference slot')
+  assert.equal(await subject.isEnabled(), true, 'a declared count does not block a supported subject adoption')
 
   subjectState.revision += 1
   subjectCard.input_bindings.push({
     id: 'third-image', source: { ...keyframeSource, card_id: 'mode-source-1' }, input_port: 'subject_image', subject_name: '北',
   })
-  const rejected = await putSubjects('above-implicit-limit')
-  assert.equal(rejected.status, 422, await rejected.clone().text())
-  assert.equal((await rejected.json()).data.code, 'VIDEO_REFERENCE_LIMIT_EXCEEDED')
+  const aboveLimit = await putSubjects('above-implicit-limit')
+  assert.ok(aboveLimit.ok, await aboveLimit.clone().text())
+  const abovePreview = await precheckVideo(modes, 'mode-model')
+  assert.ok(abovePreview.can_run && abovePreview.diagnostics.some(issue => issue.code === 'VIDEO_REFERENCE_DECLARATION_MISMATCH'))
+  subjectCard.input_bindings.pop()
+  subjectState.revision += 1
+  const restoredSubjects = await putSubjects('restore-implicit-subjects')
+  assert.ok(restoredSubjects.ok, await restoredSubjects.clone().text())
   const implicitRun = await submitVideo(modes, 'mode-model', 'run-implicit-subject')
   assert.deepEqual(implicitRun.preview.input.video_media.subjects, compiledSubjects)
   assert.deepEqual(implicitRun.call.body.subjects,

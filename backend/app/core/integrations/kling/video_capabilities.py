@@ -2,18 +2,23 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from app.core.integrations.video_capabilities import VideoModelCapability
+from app.core.contracts.video_generation import AudioCapability
+from app.core.integrations.video_capabilities import (
+    VideoModelCapability, supports_video_audio_switch, validate_video_options, video_reference_mode,
+)
 
 if TYPE_CHECKING:
     from app.core.contracts.video_generation import VideoGenerationInput
 
 _KLING_VIDEO_RATIOS = {"16:9", "9:16", "1:1"}
 
-# 文档将时长限定为 3 至 15 秒。
-# 通用输入尚未承载 Omni 的原生音频和多镜头参数。
-_KLING_TURBO = VideoModelCapability(
+_KLING_SECONDS = tuple(range(3, 16))
+_NATIVE_AUDIO = AudioCapability(declaration="supported", connected=True)
+
+_KLING_DEFAULT = VideoModelCapability(
     supports_seed=False,
     supports_watermark=True,
     allowed_ratios=_KLING_VIDEO_RATIOS,
@@ -21,14 +26,21 @@ _KLING_TURBO = VideoModelCapability(
     min_seconds=3,
     max_seconds=15,
 )
-_KLING_OMNI = VideoModelCapability(
+_KLING_TURBO = replace(
+    _KLING_DEFAULT,
+    native_audio_output=_NATIVE_AUDIO,
+    seconds_by_resolution={resolution: _KLING_SECONDS for resolution in ("720p", "1080p")},
+    default_output_by_mode={"text_to_video": ("720p", 5), "first_frame": ("720p", 5)},
+)
+_KLING_OMNI = replace(
+    _KLING_DEFAULT,
     supports_subject_image_reference=True,
-    supports_seed=False,
-    supports_watermark=True,
-    allowed_ratios=_KLING_VIDEO_RATIOS,
-    default_ratio="16:9",
-    min_seconds=3,
-    max_seconds=15,
+    native_audio_output=_NATIVE_AUDIO,
+    seconds_by_resolution={resolution: _KLING_SECONDS for resolution in ("720p", "1080p", "4k")},
+    default_output_by_mode={
+        "text_to_video": ("720p", 5), "first_frame": ("720p", 5), "first_last_frames": ("720p", 5),
+    },
+    default_audio=False,
 )
 
 _KLING_MODEL_OVERRIDES: dict[str, VideoModelCapability] = {
@@ -67,13 +79,12 @@ def resolve_kling_video_capability(model: str | None) -> VideoModelCapability:
     for prefix, capability in overrides:
         if value.startswith(prefix):
             return capability
-    return _KLING_TURBO
+    return _KLING_DEFAULT
 
 
 def validate_kling_video_options(input_: VideoGenerationInput) -> None:
     """在请求可灵前校验项目通用视频参数是否可映射。"""
     from app.core.integrations.video_adapter_usage import resolve_video_adapter_usage
-    from app.core.integrations.video_capabilities import validate_video_options
 
     validate_video_options(provider="kling", model=input_.model, input_=input_)
     usage = resolve_video_adapter_usage(provider="kling", model=input_.model)
@@ -83,5 +94,18 @@ def validate_kling_video_options(input_: VideoGenerationInput) -> None:
     if frames.key_frames:
         raise ValueError("Kling 3.0 Omni image-to-video does not support key_frame")
     references = (frames.first_frame, frames.last_frame)
-    if not usage.frame_roles and any(ref.strip() if isinstance(ref, str) else ref for ref in references):
-        raise ValueError("Kling 3.0 Turbo only supports text-to-video")
+    first, last = (bool(ref.strip()) if isinstance(ref, str) else bool(ref) for ref in references)
+    if last and "last_frame" not in usage.frame_roles:
+        raise ValueError("Kling 3.0 Turbo does not support last_frame")
+    if last and not first:
+        raise ValueError("Kling image-to-video requires first_frame")
+
+    mode = video_reference_mode(first=first, last=last, keys=False, subjects=bool(input_.subject_references))
+    capability = resolve_kling_video_capability(input_.model)
+    if input_.resolution is not None and (
+        mode not in capability.default_output_by_mode
+        or (not input_._canvas_output_preferences and input_.resolution not in capability.seconds_by_resolution)
+    ):
+        raise ValueError("resolution is not supported in this Kling video mode")
+    if input_.audio is not None and not supports_video_audio_switch("kling", input_.model, mode):
+        raise ValueError("audio is not supported in this Kling video mode")

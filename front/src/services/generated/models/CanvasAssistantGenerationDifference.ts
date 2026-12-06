@@ -11,4 +11,6 @@ export type CanvasAssistantGenerationDifference = {
     after: CanvasAssistantGenerationInput;
     revision: number;
     basis_hash: string;
+    requires_reference_confirmation?: boolean;
+    requires_parameter_confirmation?: boolean;
 };

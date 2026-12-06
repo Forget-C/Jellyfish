@@ -2,15 +2,15 @@
 from dataclasses import dataclass
 from app.core.contracts.media import MediaReference, VideoMediaInput, VideoSubjectMediaReference
 from app.core.contracts.generation_canvas import DesignMediaOrigin, DesignTextPayload
-from app.schemas.generation_canvas import CanvasResolvedOutput, ModelCard, NamedImagePayload, PromptReference
+from app.schemas.generation_canvas import CanvasDiagnostic, CanvasResolvedOutput, ModelCard, NamedImagePayload, PromptReference
 from app.services.generation_canvas.design_references import REFERENCE_DESIGN_TYPES
 from app.services.generation_canvas.output_resolution import identity_key, prompt_references
 
 
-def _design_inputs(context, card, candidates, model_outputs, used_keys, selected):
+def _design_inputs(context, card, candidates, model_outputs, used_keys, selected, capability=None):
     """Keep direct candidates separate; merge actual media by stable identity and re-render typed references."""
     if card.type not in ('model.image', 'model.video'):
-        return candidates, [], card
+        return candidates, [], card, set(), []
     paused = set()
     storyboard = context.document.storyboard
     if card.type == 'model.video' and storyboard and storyboard.visual_continuity.get(card.id):
@@ -41,15 +41,25 @@ def _design_inputs(context, card, candidates, model_outputs, used_keys, selected
             origin = DesignMediaOrigin(source=design.source, field_id=ref.field_id)
             origins = item.design_sources if origin in item.design_sources else [*item.design_sources, origin]
             media[key] = item.model_copy(update={'design_sources': origins, 'basis_current': item.basis_current and ref.basis_current})
+    omitted, warnings, omitted_names = set(), [], {}
     tokens = {key: f'image {position}' for position, key in enumerate(media, 1)}
     if card.type == 'model.video':
+        from app.services.generation_canvas.subject_images import classify_video_references, prune_video_references
         bindings = _effective_video_bindings(card, media.values())
         card = card.model_copy(update={'input_bindings': bindings})
+        skipped, warnings = classify_video_references(context, card, capability, media)
+        if skipped:
+            card = prune_video_references(card, skipped)
+            omitted_names = {identity_key(binding.source): skipped[binding.id] for binding in bindings if binding.id in skipped}
+            bindings = card.input_bindings
+            omitted = omitted_names.keys() - {identity_key(binding.source) for binding in bindings}
+            media = {key: item for key, item in media.items() if key not in omitted}
         keyframes = list(dict.fromkeys(identity_key(binding.source) for binding in bindings if binding.input_port == 'key_frame'))
         tokens = {key: ' / '.join(dict.fromkeys(
             ('@' + binding.subject_name.strip() if binding.input_port.startswith('subject_') and (binding.subject_name or '').strip()
              else {'first_frame': '首帧', 'last_frame': '尾帧', 'key_frame': f'关键帧 {keyframes.index(key) + 1}' if key in keyframes else '关键帧'}.get(binding.input_port, '主体分组待配置'))
             for binding in bindings if identity_key(binding.source) == key)) or '素材用途待配置' for key in media}
+    tokens.update({key: omitted_names[key] for key in omitted})
     if context.whole_designs:
         tokens.update({identity_key(item.source): '[来源引用：' + item.source.card_id + ']' for item in selected if item.modality == 'text' and not isinstance(item.payload, DesignTextPayload)})
     rendered = []
@@ -63,7 +73,7 @@ def _design_inputs(context, card, candidates, model_outputs, used_keys, selected
         elif key in media:
             candidate = media[key].model_copy(update={'token': candidate.token})
         rendered.append(candidate)
-    return rendered, [item for key, item in media.items() if key not in direct_media], card
+    return rendered, [item for key, item in media.items() if key not in direct_media], card, omitted, warnings
 
 
 def _effective_video_bindings(card, media):
@@ -189,9 +199,10 @@ class PreparedInputs:
     used: list[CanvasResolvedOutput]
     media: list[CanvasResolvedOutput]
     video: VideoInputCompilation | None
+    warnings: list[CanvasDiagnostic]
 
 
-def prepare_inputs(context, card, candidates, model_outputs) -> PreparedInputs:
+def prepare_inputs(context, card, candidates, model_outputs, *, capability=None) -> PreparedInputs:
     """依赖展开后准备输入；保留视频候选顺序及图片采用顺序。
 
     原始引用在激活携带用途前固定，携带素材不扩大直接引用资格。
@@ -199,13 +210,16 @@ def prepare_inputs(context, card, candidates, model_outputs) -> PreparedInputs:
     refs = list(prompt_references(card))
     used_keys = {identity_key(ref.source) for ref, _ in refs}
     selected = [item for item in candidates if identity_key(item.source) in used_keys and item.available]
-    candidates, carried, effective_card = _design_inputs(context, card, candidates, model_outputs, used_keys, selected)
+    candidates, carried, effective_card, omitted, warnings = _design_inputs(
+        context, card, candidates, model_outputs, used_keys, selected, capability)
+    if omitted:
+        refs = list(prompt_references(effective_card))
     by_source = {identity_key(item.source): item for item in candidates}
-    used = [by_source[identity_key(item.source)] for item in selected]
+    used = [by_source[identity_key(item.source)] for item in selected if identity_key(item.source) not in omitted]
     if card.type == 'model.image':
         order = list(dict.fromkeys(identity_key(binding.source) for binding in card.input_bindings))
         used.sort(key=lambda item: order.index(identity_key(item.source)))
     used.extend(carried)
     media = [item for item in used if item.modality != 'text']
     video = build_video_inputs(effective_card, [item for item in media if item.available and item.file_id]) if card.type == 'model.video' else None
-    return PreparedInputs(effective_card, by_source, refs, used, media, video)
+    return PreparedInputs(effective_card, by_source, refs, used, media, video, warnings)

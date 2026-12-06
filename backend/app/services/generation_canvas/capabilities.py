@@ -7,10 +7,11 @@ from app.core.contracts.media import VideoMediaInput
 from app.core.contracts.video_generation import AudioCapability
 from app.services.llm.model_capabilities import model_operation_capabilities
 from app.core.integrations.kling.omni import OMNI_IMAGE_LIMIT
+from app.core.integrations.model_capabilities import describe_media_adapter, model_profile
 from app.core.integrations.image_capabilities import resolve_image_capability, resolve_image_mode, DEFAULT_VIDEO_REFERENCE_RATIO_SIZE_MAP
 from app.core.integrations.video_capabilities import resolve_video_capability, supports_video_audio_switch, video_output_issue, video_reference_mode
 from app.models.llm import Model, Provider
-from app.schemas.generation_canvas import CanvasImageModeCapability, CanvasModelCapability, CanvasResolvedOutput, CanvasVideoModeDefaultOutput, ModelCard
+from app.schemas.generation_canvas import CanvasImageModeCapability, CanvasModelCapability, CanvasResolvedOutput, ModelCard
 from app.services.common import get_or_404
 
 
@@ -72,37 +73,37 @@ async def model_capability(db: AsyncSession, model_id: str) -> CanvasModelCapabi
         result.supports_duplicate_reference_images = cap.supports_duplicate_reference_images
     if model.category == 'video':
         operation = model_operation_capabilities(model, provider, "video_generation")
-        result.video_modes = canvas_video_modes(key, operation.video_modes)
-        # On the canvas the sound declaration sets the initial choice. The adapter determines editability.
+        result._declared_video_modes = canvas_video_modes(key, operation.video_modes)
+        baseline = model_profile(key, model.name, 'video')
+        adapter_modes = canvas_video_modes(key, {
+            mode: rule.model_copy(update={'supported': rule.supported and baseline.video_modes[mode].supported})
+            for mode, rule in describe_media_adapter(key, model.name, 'video').video_modes.items()
+        })
+        result.video_modes = {
+            mode: declared.model_copy(update={
+                'supported': adapter_modes[mode].supported,
+                'reference_kinds': adapter_modes[mode].reference_kinds,
+                'max_references': adapter_modes[mode].max_references,
+            })
+            for mode, declared in result._declared_video_modes.items()
+        }
+        # Adapter mappings determine whether the canvas can send an audio setting.
         for mode, rule in result.video_modes.items():
             rule.audio_switch = supports_video_audio_switch(key, model.name, mode)
         cap = resolve_video_capability(provider=key, model=model.name)
         from app.core.integrations.vidu.q3 import Q3_MODELS
         result._vidu_q3_references = key == 'vidu' and model.name in Q3_MODELS
-        result.requires_first_frame_for_last_frame = key == 'vidu'
-        result.video_default_outputs = {mode: CanvasVideoModeDefaultOutput(resolution=resolution, seconds=seconds)
-                                        for mode, (resolution, seconds) in cap.default_output_by_mode.items()}
+        result.requires_first_frame_for_last_frame = key == 'vidu' or (key == 'kling' and model.name.strip().lower() == 'kling-3.0')
+        result.video_default_outputs = cap.default_outputs()
         result.native_audio_output = cap.native_audio_output
         result.audio_switch = cap.audio_switch
         result.audio_reference_input = cap.audio_reference_input
-        modes = {name for name, rule in result.video_modes.items() if rule.supported}
-        for port, viable_modes in (
-            ('first_frame', {'first_frame', 'first_last_frames'}),
-            ('last_frame', {'first_last_frames'}),
-            ('key_frame', {'key_frames'}),
-            ('reference_image', {'reference_images'}),
-        ):
-            if viable_modes & modes:
-                result.input_ports.append(port)
+        result.input_ports.extend(port for port in video_reference_ports(adapter_modes))
         subject_mode = result.video_modes.get('subject_reference')
         if key == 'kling' and model.name.strip().lower() == 'kling-3.0':
             declared = ((model.capability_profile or {}).get('video_modes') or {}).get('subject_reference') or {}
             result.can_enable_subject_images = declared.get('supported') is True and declared.get('reference_kinds') == []
             result.advisory_subject_image_limit = min(OMNI_IMAGE_LIMIT, subject_mode.max_references) if subject_mode and subject_mode.max_references is not None else OMNI_IMAGE_LIMIT
-        if subject_mode and subject_mode.supported:
-            for kind in ('image', 'video'):
-                if kind in (subject_mode.reference_kinds or []):
-                    result.input_ports.append('subject_' + kind)
         result.ratios = sorted(cap.allowed_ratios or {'16:9'})
         result.min_seconds, result.max_seconds = cap.min_seconds, cap.max_seconds
         result.supports_seed = cap.supports_seed
@@ -110,6 +111,21 @@ async def model_capability(db: AsyncSession, model_id: str) -> CanvasModelCapabi
         for name in ('max_subjects', 'max_images_per_subject', 'max_videos_per_subject', 'max_media_per_subject', 'max_total_subject_videos'):
             setattr(result, name, getattr(cap, name))
     return result
+
+
+def video_reference_ports(modes: dict[VideoOperationMode, VideoModeDeclaration]) -> list[str]:
+    """Project usable video modes to their individual input ports."""
+    supported = {name for name, rule in modes.items() if rule.supported}
+    ports = [port for port, candidates in (
+        ('first_frame', {'first_frame', 'first_last_frames'}),
+        ('last_frame', {'first_last_frames'}),
+        ('key_frame', {'key_frames'}),
+        ('reference_image', {'reference_images'}),
+    ) if candidates & supported]
+    if 'subject_reference' in supported:
+        ports.extend('subject_' + kind for kind in ('image', 'video')
+                     if kind in (modes['subject_reference'].reference_kinds or ()))
+    return ports
 
 
 def canvas_video_modes(
@@ -159,10 +175,17 @@ def canvas_video_parameters(config: dict, capability: CanvasModelCapability, med
         if ratios and (rule is None or rule.supported):
             params['ratio'] = '16:9' if '16:9' in ratios else ratios[0]
     if rule and rule.supported and rule.audio_switch:
-        params['audio'] = bool(rule.native_audio_output) if config.get('audio') is None else config['audio']
+        params['audio'] = effective_video_audio(capability, mode, config.get('audio'))
     else:
         params['audio'] = None
     return params
+
+
+def effective_video_audio(capability: CanvasModelCapability, mode: VideoOperationMode, preference: bool | None) -> bool | None:
+    if preference is not None:
+        return preference
+    defaults = capability.video_default_outputs.get(mode)
+    return defaults.audio if defaults else None
 
 
 def video_reference_issues(capability: CanvasModelCapability, media: VideoMediaInput) -> list[tuple[str, str]]:
@@ -220,7 +243,7 @@ def image_reference_issues(capability: CanvasModelCapability, media: list[Canvas
 
 
 def parameter_diagnostics(card: ModelCard, capability: CanvasModelCapability, *, has_reference: bool = False,
-                          video_mode: VideoOperationMode | None = None) -> list[dict]:
+                          video_mode: VideoOperationMode | None = None, canvas_submission: bool = False) -> list[dict]:
     """保存允许不完整配置；编译/预检和界面共享有效参数诊断。"""
     issues = []
     def issue(field, message):
@@ -237,14 +260,24 @@ def parameter_diagnostics(card: ModelCard, capability: CanvasModelCapability, *,
             issue('model_id', '当前模型不支持文生图')
         return issues
     ratios = profiles if image_mode else canvas_video_ratios(capability, video_mode)
+    def video_output_issue_at(field, message):
+        if canvas_submission:
+            issues.append({'code': 'VIDEO_PARAMETER_DECLARATION_MISMATCH', 'severity': 'warning',
+                           'message': message, 'target': {'card_id': card.id, 'path': ['config', field]}, 'blocks': []})
+        else:
+            issue(field, message)
+
     if ratio and ratio not in ratios:
-        issue('ratio' if card.type == 'model.video' else 'target_ratio', '当前模型不支持该画幅')
-    if card.type == 'model.video' and not ratio and not (video_mode and ratios):
+        if card.type == 'model.video':
+            video_output_issue_at('ratio', '当前模型未声明支持该画幅，供应商可能拒绝本次请求')
+        else:
+            issue('target_ratio', '当前模型不支持该画幅')
+    if card.type == 'model.video' and not canvas_submission and not ratio and not (video_mode and ratios):
         issue('ratio', '请选择视频画幅')
     seconds = config.get('seconds')
     if seconds is not None and ((capability.min_seconds is not None and seconds < capability.min_seconds)
                                 or (capability.max_seconds is not None and seconds > capability.max_seconds)):
-        issue('seconds', '时长超出模型允许范围')
+        video_output_issue_at('seconds', '当前模型未声明支持该时长，供应商可能拒绝本次请求')
     video_rule = capability.video_modes.get(video_mode) if video_mode else None
     if video_mode and config.get('audio') is not None and not (video_rule and video_rule.supported and video_rule.audio_switch):
         issues.append({'code': 'VIDEO_AUDIO_PREFERENCE_INACTIVE', 'severity': 'warning',
@@ -255,10 +288,10 @@ def parameter_diagnostics(card: ModelCard, capability: CanvasModelCapability, *,
         defaults = (declared_default.resolution, declared_default.seconds) if declared_default else None
         output_issue = video_output_issue(video_rule, config.get('resolution'), seconds, defaults)
         if output_issue == 'resolution':
-            issue('resolution', '当前视频模式不支持该分辨率，请选择有效分辨率')
+            video_output_issue_at('resolution', '当前视频模式未声明支持该分辨率，供应商可能拒绝本次请求')
         elif output_issue == 'seconds':
-            issue('seconds', '时长超出当前视频模式及分辨率允许范围')
-    if config.get('seed') is not None and not capability.supports_seed:
+            video_output_issue_at('seconds', '当前模式及分辨率未声明支持该时长，供应商可能拒绝本次请求')
+    if config.get('seed') is not None and not capability.supports_seed and not (canvas_submission and card.type == 'model.video'):
         issue('seed', '当前模型不支持随机种子')
     if card.type == 'model.video' and config.get('seed') is not None and not -1 <= config['seed'] <= 4294967295:
         issue('seed', '随机种子须为 -1 或 [0, 2^32-1]')

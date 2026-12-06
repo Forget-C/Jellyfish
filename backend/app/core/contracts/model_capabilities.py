@@ -53,6 +53,14 @@ class VideoModeDeclaration(BaseModel):
     audio_switch: bool | None = None
 
 
+class VideoModeDefaultOutput(BaseModel):
+    """Supplier default resolution, duration and optional audio preference."""
+
+    resolution: str
+    seconds: int
+    audio: bool | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
 class ModelCapabilityProfile(BaseModel):
     """Model declarations stored apart from the parameters sent to providers."""
 

@@ -279,11 +279,9 @@ def test_expanded_source_text_never_creates_subjects_or_media_mapping():
     ([instruction('首帧参考', ['a']), instruction('首帧参考', ['b'], suffix='again')], 'volcengine', 'INSTRUCTION_COUNT_EXCEEDED', '首帧参考again'),
     ([instruction('首帧参考', [])], 'volcengine', 'INSTRUCTION_REFERENCE_REQUIRED', '首帧参考'),
     ([instruction('主体参考', ['a'], ' ')], 'vidu', 'INSTRUCTION_PARAMETER_REQUIRED', '主体参考'),
-    ([instruction('首帧参考', ['a']), instruction('主体参考', ['b'], '张三')], 'vidu', 'UNSUPPORTED_REFERENCE_COMBINATION', '主体参考'),
 ])
 async def test_invalid_video_instructions_save_but_precheck_blocks_with_stable_target(runtime, image_storage, segments, provider, code, target):
-    preview = await setup_video(runtime, provider, segments, can_run=False,
-                                select_after_save=code == 'UNSUPPORTED_REFERENCE_COMBINATION')
+    preview = await setup_video(runtime, provider, segments, can_run=False)
     issue = next(item for item in preview['diagnostics'] if item['code'] == code)
     assert issue['target']['card_id'] == 'v' and issue['target']['segment_id'] == target
     assert issue['blocks'] == ['run'] and not preview['preview_token']
@@ -330,19 +328,44 @@ async def test_video_output_options_apply_to_adopted_mode_and_provider_request(r
         model.capability_profile = {'video_modes': {
             'text_to_video': {'ratios': ['16:9']},
             mode: {
+                'supported': False,
                 'ratios': ['9:16'],
                 'duration_by_resolution': {'720p': {'min_seconds': 4, 'max_seconds': 8}, '1080p': [5, 10]},
             },
         }}
     doc = (await runtime.client.get(runtime.url)).json()['data']['document']
     config = doc['cards'][-1]['config']
-    config.update(ratio='16:9', resolution='1080p', seconds=8)
+    config.update(ratio='2:1', resolution='1080p', seconds=8)
     response = await runtime.client.put(runtime.url, json={'request_id': 'wrong-output', 'expected_revision': 2, 'document': doc})
     assert response.status_code == 200, response.text
     preview = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'v'})).json()['data']
-    assert not preview['can_run']
-    assert {tuple(issue['target'].get('path', [])) for issue in preview['diagnostics']} >= {('config', 'ratio'), ('config', 'seconds')}
-    assert not preview['preview_token']
+    assert preview['can_run'], preview['diagnostics']
+    assert {tuple(issue['target'].get('path', [])) for issue in preview['diagnostics'] if issue['severity'] == 'warning'} >= {
+        ('config', 'ratio'), ('config', 'seconds'),
+    }
+    assert any(issue['code'] == 'VIDEO_MODE_DECLARATION_MISMATCH' for issue in preview['diagnostics'])
+    original = await runtime.client.post(runtime.url + '/runs', json={
+        'request_id': 'submit-original-output', 'preview_token': preview['preview_token'],
+    })
+    assert original.status_code == 200, original.text
+    requests = []
+    def provider(request):
+        requests.append((request.url.path, json.loads(request.content)))
+        return httpx.Response(400, json={'message': 'mock provider rejected the original ratio'})
+
+    from app.task_worker import TaskWorker
+    async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
+        worker = TaskWorker(runtime.sessions, client=client)
+        await worker.tick()
+        await asyncio.gather(*worker.jobs.values())
+        worker.text_pool.shutdown(wait=False)
+    (_, submitted), = requests
+    assert preview['model']['params']['ratio'] == '2:1'
+    assert submitted['aspect_ratio'] == '2:1'
+    assert submitted['resolution'] == '1080p' and submitted['duration'] == 8
+    state = (await runtime.client.get(runtime.url + "/runtime")).json()["data"]
+    failed = next(run for run in state["runs"] if run["id"] == original.json()["data"]["run_id"])
+    assert failed["nodes"][0]["status"] == "failed"
 
     config.update(ratio=None, resolution='720p', seconds=8)
     response = await runtime.client.put(runtime.url, json={'request_id': 'range-end', 'expected_revision': 3, 'document': doc})
@@ -361,8 +384,8 @@ async def test_video_output_options_apply_to_adopted_mode_and_provider_request(r
     assert stale.status_code == 409, stale.text
     issue = stale.json()['data']
     assert issue['code'] == 'PREVIEW_STALE' and issue['target']['card_id'] == 'v'
-    assert issue['target']['capability'] == 'video_reference'
-    assert issue['target']['path'][0] in ('prompt', 'input_bindings')
+    assert issue['target']['capability'] == 'video_output'
+    assert issue['target']['path'] == ['config', 'ratio']
 
     requests = []
     def provider(request):
@@ -377,7 +400,7 @@ async def test_video_output_options_apply_to_adopted_mode_and_provider_request(r
     path, body = requests[0]
     assert path.endswith(f'/ent/v2/{endpoint}')
     assert body['resolution'] == '720p' and body['duration'] == 8
-    assert body['aspect_ratio'] == '9:16'
+    assert body['aspect_ratio'] == '16:9'
     assert body['images'] == ['data:image/png;base64,' + base64.b64encode(b'first-image').decode()]
 
 
@@ -405,7 +428,10 @@ async def test_canvas_video_audio_explicit_choice_overrides_declaration(runtime,
     preview = await save_video_audio(runtime, audio, declaration)
     assert preview['can_run'] and preview['preview_token']
     assert preview['model']['params']['audio'] is audio
-    assert preview['diagnostics'] == []
+    warning, = preview['diagnostics']
+    assert warning['severity'] == 'warning'
+    assert warning['target']['path'] == ['config', 'audio']
+    assert not warning['blocks']
     persisted = (await runtime.client.get(runtime.url)).json()['data']['document']['cards'][0]
     assert persisted['config']['audio'] is audio
 
@@ -463,11 +489,15 @@ async def test_video_audio_sends_default_or_explicit_choice_to_supplier(runtime,
     assert len(requests) == 1
     path, body = requests[0]
     assert path.endswith('/ent/v2/text2video')
-    assert body['audio'] is (declaration.get('native_audio_output', True) if audio is None else audio)
+    assert preview['model']['params']['audio'] is audio
+    if audio is None:
+        assert 'audio' not in body
+    else:
+        assert body['audio'] is audio
 
 
 @pytest.mark.asyncio
-async def test_existing_video_candidate_cannot_add_actual_media_outside_current_mode(runtime, image_storage):
+async def test_declaration_does_not_block_an_encodable_reference_kind_or_count(runtime, image_storage):
     await setup_video(runtime, 'vidu', [instruction('主体参考', ['a'], '演员')])
     async with runtime.sessions.begin() as db:
         model = await db.get(Model, runtime.model_id)
@@ -480,18 +510,21 @@ async def test_existing_video_candidate_cannot_add_actual_media_outside_current_
         'source': {'canvas_id': runtime.canvas_id, 'card_id': 'clip', 'port_id': 'video', 'position': 0},
     })
     response = await runtime.client.put(runtime.url, json={'request_id': 'image-only', 'expected_revision': 2, 'document': doc})
-    assert response.status_code == 422, response.text
-    detail = response.json()['detail']
-    assert detail['code'] == 'UNSUPPORTED_INPUT'
-    assert detail['target']['path'] == ['input_bindings', 'unsupported-video']
+    assert response.status_code == 200, response.text
     persisted = (await runtime.client.get(runtime.url)).json()['data']['document']
     assert any(edge['source_card'] == 'clip' for edge in persisted['edges'])
-    assert [binding['input_port'] for binding in persisted['cards'][-1]['input_bindings']] == ['subject_image']
+    assert [binding['input_port'] for binding in persisted['cards'][-1]['input_bindings']] == ['subject_image', 'subject_video']
+    preview = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'v'})).json()['data']
+    assert preview['can_run'], preview['diagnostics']
+    assert [ref['media_kind'] for ref in preview['input']['video_media']['subjects'][0]['media']] == ['image', 'video']
+    warnings = [issue for issue in preview['diagnostics'] if issue['code'] == 'VIDEO_REFERENCE_DECLARATION_MISMATCH']
+    assert any('参考素材数量' in issue['message'] for issue in warnings)
+    assert any('主体参考视频' in issue['message'] for issue in warnings)
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('change', ['new-card', 'model-switch', 'reuse-id', 'partial-instruction'])
-async def test_new_adoption_checks_the_whole_video_combination(runtime, image_storage, change):
+async def test_new_adoption_projected_to_selected_video_route(runtime, image_storage, change):
     await setup_video(runtime, 'vidu', [instruction('主体参考', ['a', 'b'], '演员')])
     doc = (await runtime.client.get(runtime.url)).json()['data']['document']
     video = doc['cards'][-1]
@@ -518,10 +551,14 @@ async def test_new_adoption_checks_the_whole_video_combination(runtime, image_st
         binding['id'] = 'new-first-frame'
 
     response = await runtime.client.put(runtime.url, json={'request_id': change, 'expected_revision': 2, 'document': doc})
-    assert response.status_code == 422, response.text
-    assert response.json()['detail']['code'] == 'UNSUPPORTED_REFERENCE_COMBINATION'
+    assert response.status_code == 200, response.text
     persisted = (await runtime.client.get(runtime.url)).json()['data']['document']
-    assert [binding['input_port'] for binding in persisted['cards'][-1]['input_bindings']] == ['subject_image', 'subject_image']
+    assert [binding['input_port'] for binding in persisted['cards'][-1]['input_bindings']] == ['subject_image', 'first_frame']
+    preview = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': video['id']})).json()['data']
+    assert preview['input']['video_media']['frames']['first'] is None
+    assert preview['input']['video_media']['subjects'][0]['name'] == '演员'
+    assert any(issue['code'] == 'VIDEO_REFERENCE_COMBINATION_OMITTED' for issue in preview['diagnostics'])
+    assert preview['can_run'] is (change != 'partial-instruction')
 
 
 @pytest.mark.asyncio
@@ -614,7 +651,7 @@ async def test_subject_binding_requires_explicit_group_and_preserves_video_usage
 
 
 @pytest.mark.asyncio
-async def test_duplicate_frame_bindings_and_subject_limits_locate_bindings(runtime, image_storage):
+async def test_duplicate_frames_only_block_when_the_selected_route_keeps_them(runtime, image_storage):
     await setup_video(runtime, 'vidu', [instruction('主体参考', ['a'], '演员')])
     doc = (await runtime.client.get(runtime.url)).json()['data']['document']
     video = doc['cards'][-1]
@@ -630,12 +667,21 @@ async def test_duplicate_frame_bindings_and_subject_limits_locate_bindings(runti
     selected = await runtime.client.put(runtime.url, json={'request_id': 'select-video', 'expected_revision': 3, 'document': doc})
     assert selected.status_code == 200, selected.text
     preview = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'v'})).json()['data']
-    assert not preview['can_run']
+    assert preview['can_run'], preview
+    assert [
+        item['target']['path'] for item in preview['diagnostics']
+        if item['code'] == 'VIDEO_REFERENCE_COMBINATION_OMITTED'
+    ] == [['input_bindings', 'first'], ['input_bindings', 'duplicate']]
+
+    video['input_bindings'].pop()
+    saved = await runtime.client.put(runtime.url, json={'request_id': 'keep-duplicate-frames', 'expected_revision': 4, 'document': doc})
+    assert saved.status_code == 200, saved.text
+    preview = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'v'})).json()['data']
+    assert not preview['can_run'], preview
     assert preview['diagnostics'] == [
-        {'code': code, 'message': message, 'severity': 'error',
-         'target': {'card_id': 'v', 'segment_id': binding, 'path': ['input_bindings', binding]}, 'blocks': ['run']}
-        for code, message, binding in [('FRAME_COUNT_EXCEEDED', '首尾帧各至多一项', 'duplicate'),
-                                       ('UNSUPPORTED_REFERENCE_COMBINATION', '当前模型不支持主体与帧参考组合', 'subject')]]
+        {'code': 'FRAME_COUNT_EXCEEDED', 'message': '首尾帧各至多一项', 'severity': 'error',
+         'target': {'card_id': 'v', 'segment_id': 'duplicate', 'path': ['input_bindings', 'duplicate']}, 'blocks': ['run']},
+    ]
 
 
 @pytest.mark.asyncio
@@ -793,6 +839,7 @@ async def test_kling_omni_worker_sends_bound_character_image(runtime, image_stor
     if outcome == 'accepted' and image_count:
         doc['cards'][1]['config']['audio'] = False
     if outcome == 'success':
+        doc['cards'][1]['config']['audio'] = True
         doc['cards'][1]['input_bindings'] = []
         doc['cards'][1]['prompt']['segments'][0]['text'] = '孙悟空挥棒'
     for index in range(1, image_count):
@@ -811,14 +858,29 @@ async def test_kling_omni_worker_sends_bound_character_image(runtime, image_stor
         model = await db.get(Model, runtime.model_id)
         model.capability_profile = {'video_modes': {'subject_reference': {'supported': True, 'reference_kinds': []}}}
     missing = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 's02'})).json()['data']
-    assert missing['can_run'] and not missing['input']['video_media']['subjects']
-    assert len([d for d in missing['diagnostics'] if d['code'] == 'SUBJECT_IMAGE_SKIPPED']) == max(1, image_count)
+    assert missing['can_run'], missing['diagnostics']
+    if image_count:
+        assert len(missing['input']['video_media']['subjects']) == image_count
+        assert len([d for d in missing['diagnostics'] if d['code'] == 'VIDEO_REFERENCE_DECLARATION_MISMATCH']) == image_count
+    else:
+        assert not missing['input']['video_media']['subjects']
+        assert len([d for d in missing['diagnostics'] if d['code'] == 'SUBJECT_IMAGE_SKIPPED']) == 1
     enabled = await runtime.client.post('/canvases/models/' + runtime.model_id + '/subject-images')
     assert enabled.status_code == 200, enabled.text
+    if outcome == 'success':
+        async with runtime.sessions.begin() as db:
+            model = await db.get(Model, runtime.model_id)
+            model.capability_profile = {'video_modes': {'subject_reference': {
+                'supported': True, 'reference_kinds': ['image'], 'duration_by_resolution': {
+                    '720p': {'min_seconds': 5, 'max_seconds': 15},
+                    '1080p': {'min_seconds': 5, 'max_seconds': 15},
+                },
+            }}}
     preview = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 's02'})).json()['data']
     assert preview['can_run'], preview['diagnostics']
     if image_count:
-        assert preview['model']['params']['audio'] is (outcome != 'accepted')
+        assert not any(d['code'] == 'SUBJECT_IMAGE_SKIPPED' for d in preview['diagnostics']), preview['diagnostics']
+        assert preview['model']['params']['audio'] is {'accepted': False, 'success': True}.get(outcome)
     if image_count == 0:
         assert any(d['code'] == 'SUBJECT_IMAGE_SKIPPED' and '图片不可用' in d['message'] for d in preview['diagnostics'])
     if image_count > 7:
@@ -861,7 +923,10 @@ async def test_kling_omni_worker_sends_bound_character_image(runtime, image_stor
         claims = jwt.decode(token, 'offline-test-signing-key-only-32-bytes', algorithms=['HS256'], issuer='test-access-key')
         assert claims['exp'] > claims['nbf']
     body = json.loads(request.content)
-    assert body['sound'] == ('off' if outcome == 'accepted' else 'on')
+    if outcome in {'accepted', 'success'}:
+        assert body['sound'] == ('off' if outcome == 'accepted' else 'on')
+    else:
+        assert 'sound' not in body
     assert body['model_name'] == 'kling-v3-omni' and '<<<image_1>>>' in body['prompt'] and '孙悟空挥棒' in body['prompt']
     assert len(body['image_list']) == image_count
     item = body['image_list'][0]
@@ -967,13 +1032,10 @@ async def test_vidu_ordinary_reference_precheck(runtime, image_storage, subject_
     saved = await runtime.client.put(runtime.url, json={'expected_revision': 1, 'request_id': 'vidu-ordinary', 'document': reference_image_sources(doc)})
     assert saved.status_code == 200, saved.text
     preview = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'video'})).json()['data']
-    if explicit_subject:
-        assert not preview['can_run']
-        assert any(d['code'] == 'REFERENCE_MODE_CONFLICT' for d in preview['diagnostics'])
-    else:
-        assert preview['can_run'], preview['diagnostics']
-        assert not preview['input']['video_media']['subjects']
-        assert [r['file_id'] for r in preview['input']['video_media']['reference_images']] == [file_id]
+    assert preview['can_run'], preview['diagnostics']
+    assert not preview['input']['video_media']['subjects']
+    assert [r['file_id'] for r in preview['input']['video_media']['reference_images']] == [file_id]
+    assert any(d['code'] == 'VIDEO_REFERENCE_COMBINATION_OMITTED' for d in preview['diagnostics']) is explicit_subject
 
 
 def test_vidu_ordinary_image_numbers_follow_adoption_order():
@@ -986,3 +1048,81 @@ def test_vidu_ordinary_image_numbers_follow_adoption_order():
     assert compiled.can_run
     assert [ref.file_id for ref in compiled.video_media.reference_images] == ['a', 'b']
     assert compiled.text == '[@2][@1]'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('only_instruction', [False, True])
+async def test_unmapped_subject_is_confirmed_and_restored_on_compatible_model(runtime, image_storage, subject_image_bytes, only_instruction):
+    from app.api.v1.routes.studio.files import router
+    from app.task_worker import TaskWorker
+
+    runtime.app.include_router(router, prefix='/files')
+    uploaded = await runtime.client.post('/files/upload', files={'file': ('reference.png', subject_image_bytes, 'image/png')},
+        data={'project_id': runtime.project_id, 'usage_kind': 'canvas_upload', 'source_ref': runtime.canvas_id})
+    assert uploaded.status_code == 201, uploaded.text
+    image = uploaded.json()['data']['id']
+    async with runtime.sessions.begin() as db:
+        omni = await db.get(Model, runtime.model_id)
+        omni.category, omni.name = 'video', 'kling-3.0'
+        (await db.get(Provider, runtime.provider_id)).provider_key = 'kling'
+        db.add(Model(id='turbo', name='kling-3.0-turbo', category='video', provider_id=runtime.provider_id))
+    doc = runtime.document
+    source = {'canvas_id': runtime.canvas_id, 'card_id': 'reference', 'port_id': 'image', 'position': 0}
+    doc.update(cards=[{'id': 'reference', 'type': 'content.image', 'file_id': image},
+                      {'id': 'video', 'type': 'model.video', 'model_id': runtime.model_id,
+                       'config': {'ratio': '16:9', 'seconds': 5},
+                       'prompt': {'segments': [
+                           {'id': 'name', 'kind': 'reference', 'source': source, 'binding_id': 'person'},
+                           {'id': 'action', 'kind': 'text', 'text': '回头'},
+                           {'id': 'instruction', 'kind': 'instruction', 'command': '主体参考', 'parameters': {'name': '沈雁秋'},
+                            'references': [{'id': 'subject-ref', 'source': source, 'binding_id': 'person', 'kind': 'reference'}]},
+                       ]},
+                       'input_bindings': [{'id': 'person', 'source': source, 'input_port': 'subject_image', 'subject_name': '沈雁秋'}]}],
+               edges=[{'id': 'e', 'source_card': 'reference', 'source_port': 'image', 'target_card': 'video', 'target_port': 'subject_image'}],
+               input_order={'video': {'subject_image': ['e']}})
+    if only_instruction:
+        doc['cards'][-1]['prompt']['segments'] = doc['cards'][-1]['prompt']['segments'][-1:]
+    for revision, model_id in enumerate((runtime.model_id, 'turbo'), 1):
+        doc['cards'][-1]['model_id'] = model_id
+        saved = await runtime.client.put(runtime.url, json={'expected_revision': revision, 'request_id': f'save-{revision}', 'document': doc})
+        assert saved.status_code == 200, saved.text
+    preview = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'video'})).json()['data']
+    if only_instruction:
+        assert not preview['can_run'] and not preview['preview_token']
+        assert any('run' in issue['blocks'] for issue in preview['diagnostics'])
+        assert any(issue['code'] == 'VIDEO_REFERENCE_UNAVAILABLE' for issue in preview['diagnostics'])
+        return
+    assert preview['can_run'], preview['diagnostics']
+    warning, = [issue for issue in preview['diagnostics'] if issue['code'] == 'VIDEO_REFERENCE_UNAVAILABLE']
+    assert '沈雁秋' in warning['message'] and '主体' in warning['message']
+    assert preview['input']['text'] == '沈雁秋回头' and not preview['input']['video_media']['subjects']
+    reopened = (await runtime.client.get(runtime.url)).json()['data']['document']
+    assert [segment['id'] for segment in reopened['cards'][-1]['prompt']['segments']] == ['name', 'action', 'instruction']
+    assert reopened['cards'][-1]['input_bindings'][0]['id'] == 'person'
+
+    requests = []
+    def capture(request):
+        requests.append(request)
+        return httpx.Response(200, json={'code': 0, 'data': {'task_id': 'test-id'}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(capture)) as client:
+        worker = TaskWorker(runtime.sessions, client=client)
+        try:
+            await worker.tick()
+            assert not requests
+            accepted = await runtime.client.post(runtime.url + '/runs', json={'preview_token': preview['preview_token'], 'request_id': 'run-turbo'})
+            assert accepted.status_code == 200, accepted.text
+            await worker.tick()
+            await asyncio.gather(*worker.jobs.values())
+        finally:
+            worker.text_pool.shutdown(wait=False)
+    request, = requests
+    assert request.url.path.endswith('/text-to-video/kling-3.0-turbo')
+    assert json.loads(request.content)['prompt'] == '沈雁秋回头'
+    reopened['cards'][-1]['model_id'] = runtime.model_id
+    saved = await runtime.client.put(runtime.url, json={'expected_revision': 3, 'request_id': 'restore-omni', 'document': reopened})
+    assert saved.status_code == 200, saved.text
+    restored = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'video'})).json()['data']
+    assert restored['can_run'], restored['diagnostics']
+    assert restored['input']['video_media']['subjects'][0]['media'][0]['file_id'] == image
+    assert '@沈雁秋' in restored['input']['text']

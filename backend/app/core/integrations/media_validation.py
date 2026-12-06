@@ -4,7 +4,7 @@ from app.core.contracts.generation import FrozenGenerationConfig, ImageGeneratio
 from app.core.contracts.image_generation import ImageGenerationInput, ImagePurpose, InputImageRef
 from app.core.contracts.media import ImageMediaInput, VideoMediaInput
 from app.core.contracts.model_capabilities import ModelCapabilityProfile
-from app.core.contracts.video_generation import VideoFrameReferences, VideoGenerationInput, VideoSubjectReference
+from app.core.contracts.video_generation import CanvasVideoGenerationInput, VideoFrameReferences, VideoGenerationInput, VideoSubjectReference
 from app.core.integrations.image_capabilities import prepare_image_options
 from app.core.integrations.model_capabilities import require_media_operation
 from app.core.integrations.kling.video_capabilities import validate_kling_video_options
@@ -33,9 +33,11 @@ def validate_media_parameters(
             purpose=image_purpose, images=[InputImageRef(file_id=ref.file_id) for ref in references],
         ), effective.image_modes)
     if isinstance(operation, VideoGenerationOperationInput):
-        effective = require_media_operation(provider, name, profile, "video_generation")
+        video_profile = ModelCapabilityProfile() if canvas_submission else profile
+        effective = require_media_operation(provider, name, video_profile, "video_generation")
         video_media = media if isinstance(media, VideoMediaInput) else VideoMediaInput()
-        video = VideoGenerationInput(
+        video_input = CanvasVideoGenerationInput if canvas_submission else VideoGenerationInput
+        video = video_input(
             prompt=prompt, model=name, ratio=operation.ratio, seconds=operation.seconds, seed=operation.seed,
             resolution=operation.resolution, audio=operation.audio,
             frame_references=VideoFrameReferences(first_frame=video_media.frames.first,

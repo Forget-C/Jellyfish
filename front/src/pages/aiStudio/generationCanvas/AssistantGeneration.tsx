@@ -53,7 +53,8 @@ export function AssistantGeneration({ generation, openRun, cancelRun, reapprove,
     failed: uiText("生成未完成"),
     rejected: uiText("修改未获批准，未生成"),
     stopped: uiText("尚未提交的生成已停止"),
-    reapproval_required: uiText("生成输入已变化，待重新批准"),
+    reapproval_required: difference?.requires_parameter_confirmation ? uiText('待确认本次省略的输入')
+      : difference?.requires_reference_confirmation ? uiText('待确认本次省略的参考素材') : uiText('生成输入已变化，待重新批准'),
   }
   const versionStates: Record<string, string> = {
     succeeded: uiText("已生成"),
@@ -72,9 +73,17 @@ export function AssistantGeneration({ generation, openRun, cancelRun, reapprove,
         onClick={() => { void cancel(version.run_id) }}>{uiText("取消生成")}</WorkbenchButton>}
       {version.error && <small>{version.error}</small>}
     </div>)}
-    {difference && <WorkbenchChatDecision title={uiText('核对新的生成输入')}
+    {!!generation.omitted_references?.length && <ul aria-label={uiText('本次省略的参考素材')}>
+      {generation.omitted_references.map((item, index) => <li key={index}>{item}</li>)}
+    </ul>}
+    {!!generation.omitted_parameters?.length && <ul aria-label={uiText('本次省略的参数')}>
+      {generation.omitted_parameters.map((item, index) => <li key={index}>{uiText(item)}</li>)}
+    </ul>}
+    {difference && <WorkbenchChatDecision title={difference.requires_parameter_confirmation ? uiText('核对本次输入及省略项')
+      : difference.requires_reference_confirmation ? uiText('核对本次输入与省略的参考素材') : uiText('核对新的生成输入')}
       actions={<WorkbenchButton variant="primary" loading={approving} disabled={approvalDisabled}
-        onClick={() => { void acceptInput() }}>{uiText('批准按新输入生成')}</WorkbenchButton>}>
+        onClick={() => { void acceptInput() }}>{(difference.requires_reference_confirmation || difference.requires_parameter_confirmation)
+          ? uiText('确认省略并生成') : uiText('批准按新输入生成')}</WorkbenchButton>}>
       <details open>
         <summary>{uiText('查看差异')}</summary>
         <dl>

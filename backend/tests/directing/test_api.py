@@ -284,7 +284,7 @@ async def test_reference_capabilities_use_model_and_adapter_rules(tmp_path):
             openai = await service.reference_capabilities("o1")
             assert not openai.subject_images and openai.max_frames == 0
             assert openai.frame_roles == [] and openai.max_subjects is None
-            assert (await service.reference_capabilities("k1")).frame_roles == []
+            assert (await service.reference_capabilities("k1")).frame_roles == ["first_frame"]
             assert (await service.reference_capabilities("k2")).frame_roles == ["first_frame", "last_frame"]
             with pytest.raises(ValueError, match="请选择有效的视频模型"):
                 await service.reference_capabilities("text")

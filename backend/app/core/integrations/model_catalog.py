@@ -205,7 +205,7 @@ KLING_MODELS = [
     ProviderModelCandidate(
         name="kling-3.0-turbo",
         category="video",
-        description="Kling 3.0 Turbo 文生视频",
+        description="Kling 3.0 Turbo 文生和首帧图生视频",
     ),
     ProviderModelCandidate(
         name="kling-3.0",

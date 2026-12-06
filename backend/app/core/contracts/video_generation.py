@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 from app.core.contracts.media import MediaReference
 from app.core.contracts.provider import ProviderKey
@@ -125,6 +125,8 @@ class VideoGenerationInput(BaseModel):
         description="随机种子，-1 或 [0, 2^32-1]，供应商/模型可能有差异",
     )
     watermark: Optional[bool] = Field(None, description="是否包含水印，供应商/模型可能有差异")
+    # Internal policy selected by the task entry point, never by a request field.
+    _canvas_output_preferences: bool = PrivateAttr(default=False)
 
     @model_validator(mode="after")
     def require_prompt_or_any_reference(self) -> "VideoGenerationInput":  # pylint: disable=no-member
@@ -143,6 +145,13 @@ class VideoGenerationInput(BaseModel):
         if not has_prompt and not has_ref:
             raise ValueError("Require prompt or at least one reference frame (base64)")
         return self
+
+
+class CanvasVideoGenerationInput(VideoGenerationInput):
+    """Preserve the ratio stored on a canvas card when the selected route can encode it."""
+
+    ratio: str | None
+    _canvas_output_preferences: bool = PrivateAttr(default=True)
 
 
 class VideoGenerationResult(BaseModel):

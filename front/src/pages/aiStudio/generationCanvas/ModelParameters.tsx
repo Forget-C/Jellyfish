@@ -54,7 +54,7 @@ export function VideoModelParameters({ card, capability, disabled, onChange, mod
   const secondsId = useId()
   const { token } = theme.useToken()
   const config = card.config || {}
-  const { resolutions, resolution, duration, defaultSeconds, secondsIssue, needsResolution, min, max } = output
+  const { resolutions, resolution, duration, defaultSeconds, secondsIssue, invalidSeconds, needsResolution, min, max } = output
   const seconds = secondsDraft ?? String(config.seconds ?? '')
   const secondsHint = needsResolution ? uiText("视频时长（秒）") : Array.isArray(duration) ? uiText("仅支持 {{values}} 秒", { values: duration.join(uiText("、")) })
     : min !== undefined && max !== undefined ? (min === max ? uiText("仅支持 {{values}} 秒", { values: min })
@@ -89,28 +89,29 @@ export function VideoModelParameters({ card, capability, disabled, onChange, mod
         : min !== undefined || max !== undefined ? secondsHint : defaultHint
   const hint = <>{secondsIssue && <div>{uiText(secondsIssue)}</div>}<div>{secondsHint}</div><div>{defaultHint}</div></>
   const ratios = videoRatios(capability, mode)
-  const { audioSwitch, nativeAudio } = videoAudioCapabilities(capability, mode)
+  const { audioSwitch, nativeAudio, defaultAudio } = videoAudioCapabilities(capability, mode)
   const knownAudio = capability?.native_audio_output?.declaration === 'unsupported'
     || Object.values(capability?.video_modes || {}).some(rule => rule.native_audio_output)
   const advancedSettings = <div id={advancedId} className="generation-video-advanced-panel">
     <label>{uiText("生成有声视频")} <Switch size="small" aria-label={uiText("生成有声视频")}
-      data-diagnostic-control="audio" disabled={disabled || !audioSwitch} checked={audioSwitch && (config.audio ?? nativeAudio)}
+      data-diagnostic-control="audio" disabled={disabled || !audioSwitch} checked={audioSwitch && (config.audio ?? defaultAudio ?? false)}
       onChange={audio => onChange({ ...card, config: { ...config, audio } })} /></label>
+    {audioSwitch && config.audio == null && defaultAudio == null && <small>{uiText("音轨由供应商决定")}</small>}
     {!audioSwitch && <small>{uiText(nativeAudio ? "当前视频模式支持原生音轨，音轨由供应商决定" : knownAudio ? "当前模式不支持有声视频" : "声音能力未确认")}</small>}
     <label>{uiText("随机种子")} <InputNumber size="small" aria-label={uiText("随机种子")} data-diagnostic-control="seed" value={config.seed} disabled={disabled || !capability?.supports_seed}
       onChange={value => onChange({ ...card, config: { ...config, seed: value } })} /></label>
     {config.seed !== undefined && config.seed !== null && !capability?.supports_seed && <span role="alert">{uiText("当前模型不支持已有随机种子，配置已保留")}</span>}
   </div>
   return <>
-    <Select size="small" bordered={false} disabled={disabled || !ratios.length} aria-label={uiText("视频画幅")} data-diagnostic-control="ratio" placeholder={uiText("读取默认画幅")} value={config.ratio || undefined} options={options(ratios)}
+    <Select size="small" bordered={false} disabled={disabled || !ratios.length} aria-label={uiText("视频画幅")} data-diagnostic-control="ratio" placeholder={uiText("读取默认画幅")} value={config.ratio || undefined} allowClear options={options([...new Set([...(config.ratio ? [config.ratio] : []), ...ratios])])}
       onChange={value => onChange({ ...card, config: { ...config, ratio: value ?? null } })} />
     {(resolutions.length > 0 || config.resolution) && <Select size="small" bordered={false} disabled={disabled} aria-label={uiText('分辨率')}
       data-diagnostic-control="resolution" placeholder={uiText('分辨率')} allowClear value={resolution}
-      options={options(resolutions)} onChange={value => onChange({ ...card, config: { ...config, resolution: value ?? null } })} />}
+      options={options([...new Set([...(config.resolution ? [config.resolution] : []), ...resolutions])])} onChange={value => onChange({ ...card, config: { ...config, resolution: value ?? null } })} />}
     <Tooltip trigger={['hover', 'focus']} title={hint}>
-      <div className="generation-video-duration" data-invalid={!!secondsIssue}>
-        <Input ref={inputRef} size="small" variant="borderless" style={secondsIssue ? { borderColor: token.colorError } : undefined} disabled={disabled || !capability} inputMode="numeric"
-          aria-label={uiText("视频时长（秒）")} aria-invalid={!!secondsIssue} status={secondsIssue ? 'error' : undefined}
+      <div className="generation-video-duration" data-invalid={invalidSeconds}>
+        <Input ref={inputRef} size="small" variant="borderless" style={invalidSeconds ? { borderColor: token.colorError } : undefined} disabled={disabled || !capability} inputMode="numeric"
+          aria-label={uiText("视频时长（秒）")} aria-invalid={invalidSeconds} status={invalidSeconds ? 'error' : secondsIssue ? 'warning' : undefined}
           aria-describedby={secondsId}
           data-diagnostic-control="seconds" value={seconds} placeholder={placeholder} suffix={<span>{seconds && uiText("{{seconds}} 秒", { seconds: "" }).trim()}</span>}
           onChange={event => onSecondsDraftChange(event.target.value)} onBlur={onSecondsCommit} onPressEnter={event => {

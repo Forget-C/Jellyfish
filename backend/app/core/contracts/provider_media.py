@@ -3,7 +3,7 @@
 from dataclasses import dataclass, field
 from typing import Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
 from app.core.contracts.image_generation import ImageGenerationInput
 from app.core.contracts.video_generation import VideoGenerationInput
@@ -47,6 +47,13 @@ class ProviderVideoInput(VideoGenerationInput):
     frame_references: ProviderVideoFrames = Field(default_factory=ProviderVideoFrames)
     reference_images: list[str] = Field(default_factory=list)
     subject_references: list[ProviderVideoSubject] = Field(default_factory=list)
+
+
+class CanvasProviderVideoInput(ProviderVideoInput):
+    """Use the canvas preferences with execution-time reference addresses."""
+
+    ratio: str | None
+    _canvas_output_preferences: bool = PrivateAttr(default=True)
 
 
 @dataclass(frozen=True)

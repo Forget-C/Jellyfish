@@ -18,7 +18,7 @@ from app.core.integrations.video_capabilities import (
     ('openai', 'sora-2', {'first_frame': 'first', 'last_frame': 'last', 'key_frames': [' ', ' key ', 'next']}, '/videos', 'input_reference', {'image_url': 'data:image/png;base64,key'}),
     ('openai', 'sora-2', {'first_frame': ' ', 'last_frame': ' last ', 'key_frames': [' ']}, '/videos', 'input_reference', {'image_url': 'data:image/png;base64,last'}),
     ('openai', 'sora-2', {'first_frame': 'first', 'last_frame': 'last'}, '/videos', 'input_reference', {'image_url': 'data:image/png;base64,first'}),
-    ('kling', ' Kling-3.0 ', {'last_frame': 'data:custom,last'}, '/image-to-video/kling-3.0', 'contents', [{'type': 'prompt', 'text': 'test'}, {'type': 'last_frame', 'url': 'data:custom,last'}]),
+    ('kling', ' Kling-3.0 ', {'first_frame': 'data:custom,first'}, '/image-to-video/kling-3.0', 'contents', [{'type': 'prompt', 'text': 'test'}, {'type': 'first_frame', 'url': 'data:custom,first'}]),
     ('kling', 'kling-3.0', {'first_frame': 'first', 'last_frame': 'last'}, '/image-to-video/kling-3.0', 'contents', [{'type': 'prompt', 'text': 'test'}, {'type': 'first_frame', 'url': 'data:image/png;base64,first'}, {'type': 'last_frame', 'url': 'data:image/png;base64,last'}]),
     ('vidu', 'viduq2', {'last_frame': 'last'}, '/ent/v2/img2video', 'images', ['data:image/png;base64,last']),
     ('vidu', 'viduq2', {'key_frames': ['same', ' ', 'same']}, '/ent/v2/reference2video', 'images', ['data:image/png;base64,same', 'data:image/png;base64,same']),
@@ -41,7 +41,8 @@ async def test_final_reference_request(provider, model, frames, path, field, exp
     ('kling', 'unknown', 1, {'key_frames': ['key']}, 'seed is not supported by provider=kling model=unknown'),
     ('kling', 'unknown', None, {'key_frames': ['key']}, 'Kling video model must be kling-3.0 or kling-3.0-turbo'),
     ('kling', 'kling-3.0-turbo', None, {'first_frame': 'first', 'key_frames': ['key']}, 'Kling 3.0 Omni image-to-video does not support key_frame'),
-    ('kling', 'kling-3.0-turbo', None, {'last_frame': 'last'}, 'Kling 3.0 Turbo only supports text-to-video'),
+    ('kling', 'kling-3.0-turbo', None, {'last_frame': 'last'}, 'Kling 3.0 Turbo does not support last_frame'),
+    ('kling', 'kling-3.0', None, {'last_frame': 'last'}, 'Kling image-to-video requires first_frame'),
     ('vidu', ' ', None, {}, 'Vidu video generation requires model'),
 ])
 async def test_invalid_request_preserves_error_priority(provider, model, seed, frames, message):
