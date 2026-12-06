@@ -36,6 +36,8 @@ def split_snapshot(snapshot: ResolvedGenerationSnapshot) -> tuple[dict, str, str
             if ref is not None:
                 inputs.append((role, ref.ordinal, ref.file_id))
         inputs.extend(("frames.keys", ref.ordinal, ref.file_id) for ref in media.frames.keys)
+        if media.base_video:
+            inputs.append(("base_video", 0, media.base_video.file_id))
         inputs.extend(("reference_videos", ref.ordinal, ref.file_id) for ref in media.reference_videos)
         inputs.extend(("reference_images", ref.ordinal, ref.file_id) for ref in media.reference_images)
         for index, subject in enumerate(media.subjects):
@@ -72,7 +74,7 @@ def restore_snapshot(task: Task, inputs: Sequence[tuple[TaskInput, FileItem]]) -
             "first": next(iter(groups.get("frames.first", [])), None),
             "last": next(iter(groups.get("frames.last", [])), None),
             "keys": groups.get("frames.keys", []),
-        }, "reference_videos": groups.get("reference_videos", []), "reference_images": groups.get("reference_images", []), "subjects": [{"name": name, "media": groups.get(f"subjects.{index}", [])}
+        }, "base_video": next(iter(groups.get("base_video", ())), None), "reference_videos": groups.get("reference_videos", []), "reference_images": groups.get("reference_images", []), "subjects": [{"name": name, "media": groups.get(f"subjects.{index}", [])}
                          for index, name in enumerate(layout["subjects"])]}
     return ResolvedGenerationSnapshot.model_validate({
         **data, "canonical_target": target, "expected_version_id": task.expected_target_version, "media": media,

@@ -1,9 +1,10 @@
+import type { VideoCard } from './videoCardOptions'
 import { useUiText } from '../../../uiText'
 import { Select } from 'antd'
-import type { CanvasResolvedOutput, DesignTextPayload, InputBinding, ImageModelCard, TextModelCard, VideoModelCard } from '../../../services/generated'
+import type { CanvasResolvedOutput, DesignTextPayload, InputBinding, ImageModelCard, TextModelCard } from '../../../services/generated'
 
 /** 图片目标仅定位时刻，不改变整卡采用。 */
-export function PhotographyInputScope({card, output, binding, onChange, disabled}: {card:ImageModelCard|TextModelCard|VideoModelCard;output:CanvasResolvedOutput;binding?:InputBinding;onChange:(card:ImageModelCard|TextModelCard|VideoModelCard)=>void;disabled?:boolean}) {
+export function PhotographyInputScope({card, output, binding, onChange, disabled}: {card:ImageModelCard|TextModelCard|VideoCard;output:CanvasResolvedOutput;binding?:InputBinding;onChange:(card:ImageModelCard|TextModelCard|VideoCard)=>void;disabled?:boolean}) {
   const uiText = useUiText()
   if (!binding) return null
   const payload = output.payload as DesignTextPayload | undefined

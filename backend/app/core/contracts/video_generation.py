@@ -107,6 +107,7 @@ class VideoGenerationInput(BaseModel):
     prompt: Optional[str] = Field(None, description="文本提示词；可与参考图二选一或同时存在")
 
     frame_references: VideoFrameReferences = Field(default_factory=VideoFrameReferences)
+    base_video: MediaReference | None = Field(default=None, exclude_if=lambda value: value is None)
     reference_videos: list[MediaReference] = Field(default_factory=list, exclude_if=lambda values: not values)
     reference_images: list[MediaReference] = Field(default_factory=list)
     subject_references: list[VideoSubjectReference] = Field(
@@ -142,6 +143,7 @@ class VideoGenerationInput(BaseModel):
                 self.subject_references,
                 self.reference_images,
                 self.reference_videos,
+                self.base_video,
             ]
         )
         if not has_prompt and not has_ref:

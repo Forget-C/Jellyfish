@@ -213,14 +213,14 @@ def build_basis(document: CanvasDocument, card_id: str, outputs: dict[str, list[
     compiled = compile_card(document, card_id, model_outputs=outputs, capability=model_context.capability, context=context, include_acceptance=include_acceptance, include_dependencies=include_dependencies)
     compiled.revision = revision
     issues = list(model_context.diagnostics)
-    if not compiled.text.strip() and not (card.type == 'model.video' and compiled.media):
+    if not compiled.text.strip() and not (card.type in ('model.video', 'model.video_edit') and compiled.media):
         issues.append(CanvasDiagnostic(code='TEXT_REQUIRED', message='请提供非空文本输入', target={'card_id': card_id, 'path': ['prompt']}, blocks=['run']))
     if any(not item.basis_current for item in compiled.used):
         issues.append(CanvasDiagnostic(code="INPUT_STALE", message="实际引用的模型输出依据已变，请先执行来源",
             target={"card_id": card_id}, blocks=["run"]))
     config = model_context.execution_config
     parameters = card.config.model_dump()
-    if card.type == 'model.video':
+    if card.type in ('model.video', 'model.video_edit'):
         preferences = parameters
         parameters = _video_parameters(preferences, compiled, model_context.capability, config)
         for name in ('ratio', 'resolution', 'seed', 'audio'):
@@ -248,11 +248,11 @@ def build_basis(document: CanvasDocument, card_id: str, outputs: dict[str, list[
                     message='当前模型未声明支持该音轨设置，供应商可能拒绝本次请求',
                     target={'card_id': card.id, 'path': ['config', 'audio']},
                 ))
-    if compiled.can_run and config and card.type in ('model.image', 'model.video') and (
-        compiled.text.strip() or (card.type == 'model.video' and compiled.media)
+    if compiled.can_run and config and card.type in ('model.image', 'model.video', 'model.video_edit') and (
+        compiled.text.strip() or (card.type in ('model.video', 'model.video_edit') and compiled.media)
     ):
         try:
-            if card.type == 'model.video':
+            if card.type in ('model.video', 'model.video_edit'):
                 operation = VideoGenerationOperationInput(**parameters)
                 media = compiled.video_media
             else:
@@ -280,7 +280,7 @@ def build_basis(document: CanvasDocument, card_id: str, outputs: dict[str, list[
                for item in compiled.used if getattr(item.payload, 'frame_target_state', None)]
     if targets:
         actual['design_frame_targets'] = targets
-    if card.type == 'model.video':
+    if card.type in ('model.video', 'model.video_edit'):
         actual['video_media'] = compiled.video_media.model_dump()
     return CanvasBasis(card, compiled, public, digest({'basis': actual, 'execution': model_context.execution_config}),
                        document, outputs, model_context, actual, include_acceptance, include_dependencies)

@@ -51,7 +51,7 @@ def describe_video_modes(
     if usage.subject_media_kinds and (capability.supports_subject_image_reference or capability.supports_subject_video_reference):
         supported_modes.add("subject_reference")
     if provider == "kling":
-        supported_modes.update(capability.default_output_by_mode.keys() & {"reference_images", "reference_videos"})
+        supported_modes.update(capability.default_output_by_mode.keys() & {"reference_images", "reference_videos", "edit_video"})
     declarations = dict(declarations)
     if capability.seconds_by_resolution:
         for mode in supported_modes:
@@ -119,7 +119,7 @@ def describe_video_modes(
                 exposed_kinds.discard("image")
             if not capability.supports_subject_video_reference:
                 exposed_kinds.discard("video")
-        elif mode == "reference_videos":
+        elif mode in {"reference_videos", "edit_video"}:
             exposed_kinds = {"image", "video"}
             if rule.max_references is None:
                 rule = rule.model_copy(update={"max_references": 15})
@@ -199,7 +199,9 @@ def validate_video_declaration(
     subjects = input_.subject_references
     mode = video_reference_mode(first=bool(frames.first_frame), last=bool(frames.last_frame),
                                 keys=bool(frames.key_frames), subjects=bool(subjects))
-    if input_.reference_videos:
+    if input_.base_video:
+        mode = "edit_video"
+    elif input_.reference_videos:
         mode = "reference_videos"
     elif input_.reference_images:
         mode = "reference_images"
@@ -225,7 +227,7 @@ def validate_video_declaration(
     if frames and frame_count and subjects and rule.combine_subjects_and_frames is False:
         raise ValueError("subject and frame references cannot be combined in this video mode")
     reference_kinds = ["image"] * (frame_count + len(input_.reference_images))
-    reference_kinds.extend(["video"] * len(input_.reference_videos))
+    reference_kinds.extend(["video"] * (len(input_.reference_videos) + int(bool(input_.base_video))))
     for subject in subjects:
         if isinstance(input_, ProviderVideoInput):
             reference_kinds.extend(["image"] * len(subject.images) + ["video"] * len(subject.videos))

@@ -4,7 +4,7 @@ import { videoRatios, type CanvasVideoMode } from '../generationCanvas/videoCard
 
 const modeLabels: Record<CanvasVideoMode, string> = {
   text_to_video: '文生视频', first_frame: '首帧', first_last_frames: '首尾帧',
-  reference_images: '普通参考图片', reference_videos: '参考视频生成', key_frames: '关键帧', subject_reference: '主体参考',
+  reference_images: '普通参考图片', reference_videos: '参考视频生成', edit_video: '编辑视频', key_frames: '关键帧', subject_reference: '主体参考',
 }
 
 /** Show effective per-mode limits from the same contract used by production planning. */

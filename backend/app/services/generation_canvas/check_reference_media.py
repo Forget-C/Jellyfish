@@ -137,7 +137,7 @@ def _adjacent_clause(segments, index, step):
 
 
 def _prompt_references(basis: CanvasBasis):
-    if basis.card.type not in ('model.image', 'model.video'):
+    if basis.card.type not in ('model.image', 'model.video', 'model.video_edit'):
         return
     actual = {identity_key(item.source): (position, item) for position, item in enumerate(basis.compiled.media, 1)}
     segments = basis.card.prompt.segments

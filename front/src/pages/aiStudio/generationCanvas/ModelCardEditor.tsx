@@ -1,3 +1,4 @@
+import type { VideoCard } from './videoCardOptions'
 import { useUiText } from '../../../uiText'
 import { CanvasAssociations, type AssociationEntry, type AssociationDetailContext } from './CanvasAssociations'
 import { associationSources, includeConnectedSources, pendingOutputLabel, associationIssues } from './associationSources'
@@ -6,7 +7,7 @@ import { DesignVideoMediaUses } from './DesignVideoMediaUses'
 import { Alert, Popover, Space, Switch, theme } from 'antd'
 import { ArrowUpOutlined, ExclamationCircleTwoTone } from '@ant-design/icons'
 import { StudioGenerationCanvasesService as Canvases } from '../../../services/generated'
-import type { AudioCapability, CanvasResolvedOutput, ImageModelCard, ModelCategoryKey, TextModelCard, VideoModelCard } from '../../../services/generated'
+import type { AudioCapability, CanvasResolvedOutput, ImageModelCard, ModelCategoryKey, TextModelCard } from '../../../services/generated'
 import type { CardRendererProps } from './rendererRegistry'
 import { useGraphRules } from './CanvasCatalogContext'
 import { PhotographyInputScope } from './PhotographyInputScope'
@@ -49,8 +50,8 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
   const management = useRef<HTMLDetailsElement>(null)
   const attemptedDefault = useRef<string | undefined>(undefined)
   const [referenceTools, setReferenceTools] = useState<HTMLDivElement | null>(null)
-  const card = raw as TextModelCard | ImageModelCard | VideoModelCard
-  const generated = card.type === 'model.video' ? (card as VideoModelCard).generated_prompt : undefined
+  const card = raw as TextModelCard | ImageModelCard | VideoCard
+  const generated = card.type === 'model.video' ? (card as VideoCard).generated_prompt : undefined
   const [promptDraft, setPromptDraft] = useState<EditorPromptDocument>()
   const promptSession = useId()
   const editingKey = card.id + ':' + promptSession
@@ -77,7 +78,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
   }
   useEffect(() => { setPromptDraft(undefined); setEditRisk(false); setConfirmedHere(false) }, [card.id])
 
-  const videoCard = card.type === 'model.video' ? (card as VideoModelCard) : undefined
+  const videoCard = card.type === 'model.video' || card.type === 'model.video_edit' ? card as VideoCard : undefined
   const incomingEdges = videoCard ? document.edges?.filter(edge => edge.target_card === card.id) || [] : []
   const referenceSources = new Set(incomingEdges.map(edge => edge.source_card))
   const referenceScope = videoCard && JSON.stringify([document.id, card.id, card.model_id, capability, incomingEdges,
@@ -92,7 +93,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
     setPausedScope(referenceScope)
     if (!composing) refreshTimer.current = setTimeout(() => setPausedScope(undefined), 400)
   }
-  const savedModelId = savedCard?.type === 'model.video' && 'model_id' in savedCard ? savedCard.model_id : undefined
+  const savedModelId = (savedCard?.type === 'model.video' || savedCard?.type === 'model.video_edit') && 'model_id' in savedCard ? savedCard.model_id : undefined
   const refreshPaused = !!referenceScope && pausedScope === referenceScope
   const resolved = useCardCandidates((document.project_id || ''), document.id, card.id, savedRevision, modelOutputs, true, videoCard && capability, videoCard && { paused: refreshPaused, modelId: savedModelId })
   const { isIndependentDesignEdge, cardTitles, cardDefinitions, candidatePorts } = useGraphRules()
@@ -126,11 +127,21 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
     segment.model_card_id === card.id && segment.mode === 'first_last_frames'))
   const { audioSwitch, nativeAudio, defaultAudio } = videoAudioCapabilities(capability, videoMode)
   const someModeHasNativeAudio = Object.values(capability?.video_modes || {}).some(rule => rule.supported && rule.native_audio_output)
-  const videoAdoptionIssue = (next: VideoModelCard) => {
+  const videoAdoptionIssue = (next: VideoCard) => {
     const issue = capability && videoReferenceIssue(capability, videoReferenceUses(next, videoOutputs, true), next.prompt, plannedFramePair)
     return issue ? uiText(issue) : undefined
   }
-  const category = card.type?.split('.')[1] as ModelCategoryKey
+  const editVideo = card.type === 'model.video_edit'
+  const category = (editVideo ? 'video' : card.type?.split('.')[1]) as ModelCategoryKey
+  useEffect(() => {
+    if (!editVideo || disabled || suppressAutomaticDefaults || card.model_id) return
+    const request = Canvases.canvasModelOptions({ category: 'video', purpose: 'edit_video', pageSize: 1 })
+    let active = true
+    void request.then(({ data }) => {
+      if (active && data?.items[0]) onModelSelect?.(data.items[0].id, 'system-default')
+    }).catch(() => {})
+    return () => { active = false; request.cancel() }
+  }, [editVideo, disabled, suppressAutomaticDefaults, card.model_id, onModelSelect])
   useEffect(() => {
     if (disabled || suppressAutomaticDefaults) {
       attemptedDefault.current = undefined
@@ -258,7 +269,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
     {capability?.can_enable_subject_images && <WorkbenchButton disabled={disabled} size="small" title={uiText("更新当前模型的主体参考能力声明")} onClick={() => void enableImages()}>{uiText("声明支持主体图片")}</WorkbenchButton>}
     {subjectActionError && <p role="alert">{subjectActionError}</p>}
   </section>}><span><WorkbenchIconButton variant="quiet" size="small" label={uiText("主体参考警告")} tooltipOpen={false} icon={<ExclamationCircleTwoTone twoToneColor={token.colorWarning} />} /></span></Popover>
-  const modelParameters = <><CanvasModelSelect className="generation-material-model" modelName={modelName} category={category}
+  const modelParameters = <><CanvasModelSelect className="generation-material-model" modelName={modelName} category={category} purpose={editVideo ? 'edit_video' : undefined}
     size="small" variant="borderless" aria-label={uiText("选择模型")} data-diagnostic-control="model_id" placeholder={uiText("选择模型")}
     disabled={disabled} value={card.model_id || undefined} onChange={id => { if (id) onModelSelect?.(id) }} />{videoCard && <span className="generation-video-subject-warning">{subjectWarning}</span>}{parameters}</>
   const resultDisplay = <label className="generation-result-display"><Switch size="small" aria-label={uiText("显示结果卡")} checked={!!card.show_result_cards} disabled={disabled}
@@ -274,7 +285,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
           const field = cardDefinitions[design?.type || '']?.fields?.find(value => value.id === origin.field_id)?.label || phase?.name || '设计参数'
           return <WorkbenchButton variant="quiet" key={origin.source.card_id + ':' + origin.field_id} onClick={() => { close(false); onLocateDesign?.(origin.source.card_id, origin.field_id) }}>{uiText("查看")} {cardTitles[design?.type || ''] || uiText("设计卡")} · {field}</WorkbenchButton>
         })}
-        {card.type === 'model.video' && <DesignVideoMediaUses adoptionIssue={videoAdoptionIssue} card={card as VideoModelCard} output={item} label={labelFor(item)} capability={capability} disabled={disabled} onChange={onChange} />}
+        {card.type === 'model.video' && <DesignVideoMediaUses adoptionIssue={videoAdoptionIssue} card={card as VideoCard} output={item} label={labelFor(item)} capability={capability} disabled={disabled} onChange={onChange} />}
         {sources.some(output => sourceKey(output.source) === sourceKey(item.source) && bindings.some(binding => sourceKey(binding.source) === sourceKey(item.source))) && <small>{uiText("此素材也由本卡直接采用")}</small>}
         {item.available === false && <small>{uiText("来源已失效，请返回设计卡处理引用")}</small>}{item.basis_current === false && <small>{uiText("来源依据已变，需重新生成")}</small>}
       </div>)}
@@ -298,7 +309,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
       <PhotographyInputScope card={card} output={output} binding={binding} onChange={onChange} disabled={disabled} />
       {output.basis_current === false && <small>{uiText("依据已变，需重新生成来源")}</small>}
       {context && output.modality !== 'text' && output.available !== false && output.file_id ? <MediaPreview fileId={output.file_id} type={output.modality} /> : card.type === 'model.image' && output.modality === 'image' && output.available !== false && output.file_id && <details><summary>{uiText("预览")} {displayLabel(output)}</summary><MediaPreview fileId={output.file_id} type="image" /></details>}
-      {card.type !== 'model.video' && ['text', 'image'].includes(output.modality) && <Space wrap>
+      {!videoCard && ['text', 'image'].includes(output.modality) && <Space wrap>
         <WorkbenchButton title={protectedReference ? uiText("请先清理正文引用再解除关联") : adoptionIssue} disabled={disabled || !!protectedReference || !!adoptionIssue || !binding && (resolved.loading || (output.available === false && !output.processing_status) || !capability?.input_ports?.includes(output.modality))}
           onClick={() => onChange(binding ? withoutInputBinding(card, binding.id) : { ...card, input_bindings: [...bindings, { id: crypto.randomUUID(), prompt_owned: false, input_port: output.modality, source: output.source }] })}>
           {`${binding ? independent ? '解除关联' : '取消采用' : '采用'} ${displayLabel(output)}`}
@@ -338,7 +349,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
         message={`${diagnostic.code}: ${diagnostic.message}`} />)}
     </section>
     {card.type !== 'model.image' && resolved.candidates.map(output => <PhotographyInputScope key={sourceKey(output.source)} card={card} output={output} binding={bindings.find(value => sourceKey(value.source) === sourceKey(output.source))} onChange={onChange} disabled={disabled} />)}
-    {card.type === 'model.video' && <VideoInputBindings automatic={automatic} adoptionIssue={videoAdoptionIssue} document={document} labels={labels} card={card as VideoModelCard} candidates={resolved.candidates} loading={resolved.loading} capability={capability} disabled={disabled} onChange={onChange} />}
+    {videoCard && <VideoInputBindings automatic={automatic} adoptionIssue={videoAdoptionIssue} document={document} labels={labels} card={card as VideoCard} candidates={resolved.candidates} loading={resolved.loading} capability={capability} disabled={disabled} onChange={onChange} />}
     <details className="generation-material-results"><summary>{uiText("运行状态与正式输出")}</summary>
 
     {node && <section aria-label={uiText("本次运行")} data-run-id={node.run_id}>
@@ -381,8 +392,8 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
     const keys = new Set(entry.outputs.map(output => sourceKey(output.source)))
     return <>
       {entry.outputs.map(output => directInput(output, context))}
-      {card.type === 'model.video' && <VideoInputBindings automatic={automatic} adoptionIssue={videoAdoptionIssue} document={document} labels={labels} card={card as VideoModelCard} candidates={entry.outputs} sourceOnly={keys} onLocate={() => context.close(false)} loading={resolved.loading} capability={capability} disabled={disabled} onChange={onChange} />}
-      {card.type !== 'model.video' && entry.outputs.map(output => <WorkbenchButton key={sourceKey(output.source)} disabled={disabled || resolved.loading || !!candidateIssue(output)} onClick={() => {
+      {videoCard && <VideoInputBindings automatic={automatic} adoptionIssue={videoAdoptionIssue} document={document} labels={labels} card={card as VideoCard} candidates={entry.outputs} sourceOnly={keys} onLocate={() => context.close(false)} loading={resolved.loading} capability={capability} disabled={disabled} onChange={onChange} />}
+      {!videoCard && entry.outputs.map(output => <WorkbenchButton key={sourceKey(output.source)} disabled={disabled || resolved.loading || !!candidateIssue(output)} onClick={() => {
         context.close(false)
         promptEditor.current?.insertReference(output.source)
       }}>{uiText("引用到正文")} {displayLabel(output)}</WorkbenchButton>)}
@@ -404,7 +415,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
       {!videoCard && resolved.error && <Alert type="warning" message={resolved.error} />}
       {(generated || promptDraft) && <Space>
         {promptDraft ? <><WorkbenchButton disabled={disabled || missingPromptConnection(promptDraft)} onClick={() => {
-          const next = withEditorPrompt(card, promptDraft) as VideoModelCard
+          const next = withEditorPrompt(card, promptDraft) as VideoCard
           if (onChange(generated ? { ...next, generated_prompt: { ...generated, edit_confirmed: true } } : next) !== false) setPromptDraft(undefined)
         }}>{uiText("保存修改")}</WorkbenchButton><WorkbenchButton onClick={() => setPromptDraft(undefined)}>{uiText("取消编辑")}</WorkbenchButton></>
           : <WorkbenchButton disabled={disabled || busy} onClick={startPromptEdit}>{uiText("编辑提示词")}</WorkbenchButton>}
@@ -413,7 +424,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
       <WorkbenchModal title={uiText("编辑提示词")} open={editRisk} okText={uiText("继续编辑")} cancelText={uiText("取消")} onCancel={() => setEditRisk(false)} onOk={() => {
         setConfirmedHere(true)
         try { localStorage.setItem(confirmationKey, '1') } catch { /* Confirmation is also saved with the card. */ }
-        onChange({ ...card, generated_prompt: { ...generated!, edit_confirmed: true } } as VideoModelCard)
+        onChange({ ...card, generated_prompt: { ...generated!, edit_confirmed: true } } as VideoCard)
         setEditRisk(false)
         setPromptDraft(editorPrompt(card))
       }}><p>{uiText("修改主体提示词可能改变分镜表达，已采用的设计仍会参与生成。修改不会同步更新设计卡。")}</p></WorkbenchModal>

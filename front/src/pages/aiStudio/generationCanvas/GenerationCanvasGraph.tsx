@@ -286,7 +286,8 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
     if (option?.unavailable_reason === 'provider_disabled') return uiText("所选模型的供应商已停用")
     if (option?.unavailable_reason === 'provider_unavailable') return uiText("所选模型的供应商配置不可用")
     if (option?.unavailable_reason === 'operation_unavailable') return uiText("所选模型没有可用的画布生成能力")
-    if (option?.category && card.type !== 'model.' + option.category) return uiText("所选模型的类别与卡片不匹配")
+    if (option?.category && (card.type === 'model.video_edit' ? 'model.video' : card.type) !== 'model.' + option.category) return uiText("所选模型的类别与卡片不匹配")
+    if (card.type === 'model.video_edit' && option?.capability && !option.capability.video_modes?.edit_video?.supported) return uiText("所选模型不支持编辑视频")
     return undefined
   }
   const filterActive = !!(displayFilter.group || displayFilter.modality || displayFilter.problems)
@@ -754,10 +755,11 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
       const card = latest.current.cards?.find(item => item.id === cardId)
       if (!card || !('model_id' in card) || (source === 'system-default' && card.model_id)) return
       const resolved = selected?.capability
-      if (!resolved || card.type !== 'model.' + resolved.modality) {
+      if (!resolved || (card.type === 'model.video_edit' ? 'model.video' : card.type) !== 'model.' + resolved.modality) {
         if (source !== 'system-default') setReason(uiText("所选模型当前不可用，请重新选择模型"))
         return
       }
+      if (card.type === 'model.video_edit' && !resolved.video_modes?.edit_video?.supported) return
       if (card.model_id !== modelId) updateCard({ ...card, model_id: modelId }, resolved)
     } finally { if (choices.get(cardId) === token) choices.delete(cardId) }
   }
@@ -1063,7 +1065,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
   useEffect(()=>{const handler=(event:KeyboardEvent)=>clipboardKey.current?.(event);window.addEventListener('keydown',handler,true);return()=>window.removeEventListener('keydown',handler,true)},[])
   const capability = (card: GenerationCard) => {
     const option = 'model_id' in card && card.model_id ? modelDetails.get(card.model_id)?.option : undefined
-    return option?.category && card.type === 'model.' + option.category ? option.capability ?? undefined : undefined
+    return option?.category && (card.type === 'model.video_edit' ? 'model.video' : card.type) === 'model.' + option.category ? option.capability ?? undefined : undefined
   }
   const check = (edge: GenerationEdge, position?: number) => {
     const target = latest.current.cards?.find(card => card.id === edge.target_card)
@@ -1306,7 +1308,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
       options={inputPorts(card).filter(port => port !== 'text').map(port => ({ value: port, label: uiText("新建{{value1}}内容卡", { value1: inputLabel(card, port) }) }))}
       onChange={targetPort => {
         if (!targetPort) return
-        const sourcePort = ['first_frame', 'last_frame', 'key_frame', 'reference_image', 'subject_image'].includes(targetPort) ? 'image' : ['subject_video', 'reference_video'].includes(targetPort) ? 'video' : targetPort
+        const sourcePort = ['first_frame', 'last_frame', 'key_frame', 'reference_image', 'subject_image'].includes(targetPort) ? 'image' : ['subject_video', 'reference_video', 'base_video'].includes(targetPort) ? 'video' : targetPort
         const source = { id: crypto.randomUUID(), type: `content.${sourcePort}`, type_version: 1, file_id: null, uploading: false }
         connectDocument({ ...latest.current, cards: [...(latest.current.cards || []), source] }, { id: crypto.randomUUID(), source_card: source.id, source_port: sourcePort, target_card: card.id, target_port: targetPort })
       }} />
@@ -1470,7 +1472,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
       return
     }
     setUploadLibrary(mode === 'library')
-    const sourcePort = ['first_frame', 'last_frame', 'key_frame', 'reference_image', 'subject_image'].includes(key) ? 'image' : ['subject_video', 'reference_video'].includes(key) ? 'video' : key.replace(/_example$/, '')
+    const sourcePort = ['first_frame', 'last_frame', 'key_frame', 'reference_image', 'subject_image'].includes(key) ? 'image' : ['subject_video', 'reference_video', 'base_video'].includes(key) ? 'video' : key.replace(/_example$/, '')
     const source = { id: crypto.randomUUID(), type: `content.${sourcePort}`, type_version: 1, file_id: null, uploading: false } as MediaCard
     const next = { ...latest.current, cards: [...(latest.current.cards || []), source] }
     const edge = { id: crypto.randomUUID(), source_card: source.id, source_port: sourcePort, target_card: card.id, target_port: key }

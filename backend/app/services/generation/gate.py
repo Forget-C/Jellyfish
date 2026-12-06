@@ -32,6 +32,8 @@ def _iter_media(media: ImageMediaInput | VideoMediaInput | None) -> list[MediaRe
     items = [reference for reference in [media.frames.first, media.frames.last] if reference]
     items.extend(media.frames.keys)
     items.extend(media.reference_images)
+    if media.base_video:
+        items.append(media.base_video)
     items.extend(media.reference_videos)
     for subject in media.subjects:
         items.extend(subject.media)

@@ -17,7 +17,7 @@ export function ModelGenerationCard({ card, node, outputs, readonly, action, pos
 }) {
   const uiText = useUiText()
   const [imageActionHost, setImageActionHost] = useState<HTMLSpanElement | null>(null)
-  const video = card.type === 'model.video'
+  const video = card.type === 'model.video' || card.type === 'model.video_edit'
   const temporary = node?.status !== 'succeeded' ? node?.text : undefined
   const media = modelPreviewMedia(card, outputs)
   const text = outputs.filter(output => output.text)

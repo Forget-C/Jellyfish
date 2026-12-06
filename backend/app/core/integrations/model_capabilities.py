@@ -100,7 +100,7 @@ def model_profile(provider: str, model: str, category: str,
     if for_creation and category == "video":
         # 默认勾选生成模式和视频带音轨；执行时再与适配器能力求交。
         for name, mode in modes.items():
-            if name in {"reference_images", "reference_videos"} or provider == "kling" or (provider == "vidu" and model.startswith("viduq3")):
+            if name in {"reference_images", "reference_videos", "edit_video"} or provider == "kling" or (provider == "vidu" and model.startswith("viduq3")):
                 continue
             mode.supported = True
             mode.native_audio_output = True

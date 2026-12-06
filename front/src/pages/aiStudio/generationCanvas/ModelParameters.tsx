@@ -1,9 +1,10 @@
+import type { VideoCard } from './videoCardOptions'
 import { useUiText } from '../../../uiText'
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { CanvasEditorTitle } from './CanvasCardEditor'
 import { CaretDownOutlined, CaretRightOutlined } from '@ant-design/icons'
 import { Input, InputNumber, Popover, Select, Switch, Tooltip, theme, type GetRef, type InputRef } from 'antd'
-import type { CanvasImageModeCapability, CanvasModelCapability, ImageModelCard, VideoModelCard } from '../../../services/generated'
+import type { CanvasImageModeCapability, CanvasModelCapability, ImageModelCard } from '../../../services/generated'
 import { videoAudioCapabilities, videoRatios, type CanvasVideoMode, type videoOutputChoices } from './videoCardOptions'
 
 type Props<T> = { card: T; capability?: CanvasModelCapability; disabled?: boolean; onChange: (next: T) => void }
@@ -30,7 +31,7 @@ export function ImageModelParameters({ card, capability, disabled, onChange, mod
   </>
 }
 
-export function VideoModelParameters({ card, capability, disabled, onChange, mode, output, secondsDraft, onSecondsDraftChange, onSecondsCommit }: Props<VideoModelCard> & {
+export function VideoModelParameters({ card, capability, disabled, onChange, mode, output, secondsDraft, onSecondsDraftChange, onSecondsCommit }: Props<VideoCard> & {
   mode: CanvasVideoMode; output: ReturnType<typeof videoOutputChoices>; secondsDraft?: string
   onSecondsDraftChange: (value: string) => void; onSecondsCommit: () => void
 }) {

@@ -49,7 +49,7 @@ KLING_4_MODELS = frozenset({"kling-4.0", "kling-4.0-flash"})
 def _kling_4_capability(*, flash: bool) -> VideoModelCapability:
     resolutions = ("720p",) if flash else ("720p", "1080p", "4k")
     seconds = tuple(range(3, 21 if flash else 31))
-    modes = ("text_to_video", "first_frame", "reference_images", "reference_videos")
+    modes = ("text_to_video", "first_frame", "reference_images", "reference_videos", "edit_video")
     if not flash:
         modes += ("first_last_frames", "key_frames")
     output = ("720p" if flash else "1080p", 10)
@@ -144,7 +144,7 @@ def _validate_kling_4_options(input_: VideoGenerationInput, capability: VideoMod
         raise ValueError("命名主体参考需要独立的可灵主体接入")
     if input_.seed is not None:
         raise ValueError("可灵 4.0 不支持 seed")
-    if len(input_.reference_videos) > 5:
+    if len(input_.reference_videos) + int(bool(input_.base_video)) > 5:
         raise ValueError("最多采用 5 段参考视频")
     if len(input_.reference_images) > 10:
         raise ValueError("最多采用 10 张参考图")

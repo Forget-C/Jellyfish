@@ -78,7 +78,7 @@ async def sync_task_fact(db: AsyncSession, task, *, delta: str | None = None):
             context = CanvasOutputContext(CanvasDocument.model_validate(canvas.document))
             if task.kind == 'video_generation':
                 card = context.cards.get(node.card_id)
-                can_publish = card is not None and card.type == 'model.video' and await available_video_result(db, result)
+                can_publish = card is not None and card.type in ('model.video', 'model.video_edit') and await available_video_result(db, result)
             else:
                 try:
                     basis = await current_state.current_basis(canvas, node.card_id,

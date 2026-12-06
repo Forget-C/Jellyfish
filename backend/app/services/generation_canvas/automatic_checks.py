@@ -26,7 +26,7 @@ async def automatic_check_plan(db, canvas, nodes):
         card = cards[edge.target_card]
         node = nodes[edge.source_card]
         generation = node['basis']['card']
-        modality = generation['type'].removeprefix('model.')
+        modality = 'video' if generation['type'] == 'model.video_edit' else generation['type'].removeprefix('model.')
         count = generation['config']['count'] if modality == 'image' else 1
         model, unavailable = await checks.check_model(card)
         method, calls, reason = estimate_product_calls(node['compiled'], modality, card, model, unavailable,

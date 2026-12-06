@@ -12,6 +12,7 @@ const commandPorts: Record<string, string> = { 首帧参考: 'first_frame', 尾�
 /** Default body input and explicit commands resolve the same receiving purpose. */
 export function promptInputPort(card: GenerationCard, source: OutputIdentity, command?: string) {
   const port = command ? commandPorts[command] || source.port_id : source.port_id
+  if (card.type === 'model.video_edit') return port === 'video' ? 'base_video' : port === 'image' ? 'reference_image' : port
   if (card.type !== 'model.video') return port
   if (port === 'image') return 'subject_image'
   if (port === 'video' || port === 'subject_image' && source.port_id === 'video') return 'subject_video'

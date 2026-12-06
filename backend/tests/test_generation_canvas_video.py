@@ -1130,7 +1130,8 @@ async def test_unmapped_subject_is_confirmed_and_restored_on_compatible_model(ru
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("model_name", ["kling-4.0", "kling-4.0-flash"])
-async def test_kling_canvas_reference_video_reaches_provider(runtime, image_storage, monkeypatch, model_name):
+@pytest.mark.parametrize("edit", [False, True])
+async def test_kling_canvas_reference_video_reaches_provider(runtime, image_storage, monkeypatch, model_name, edit):
     from app.api.v1.routes.studio.files import router
     from app.task_worker import TaskWorker
     runtime.app.include_router(router, prefix="/files")
@@ -1144,19 +1145,52 @@ async def test_kling_canvas_reference_video_reaches_provider(runtime, image_stor
         selected = await db.get(Provider, runtime.provider_id)
         selected.provider_key = "kling"
     source = {"canvas_id": runtime.canvas_id, "card_id": "clip", "port_id": "video", "position": 0}
+    card_type = "model.video_edit" if edit else "model.video"
+    port = "base_video" if edit else "reference_video"
     doc = runtime.document
     doc["cards"] = [
         {"id": "clip", "type": "content.video", "file_id": file_id},
-        {"id": "v", "type": "model.video", "model_id": runtime.model_id,
+        {"id": "v", "type": card_type, "model_id": runtime.model_id,
          "config": {"ratio": "16:9", "seconds": 5, "resolution": "720p"},
          "prompt": {"segments": [{"kind": "text", "id": "prompt", "text": "参考 "},
                                  {"kind": "reference", "id": "mention", "binding_id": "ref", "source": source}]},
-         "input_bindings": [{"id": "ref", "source": source, "input_port": "reference_video"}]},
+         "input_bindings": [{"id": "ref", "source": source, "input_port": port}]},
     ]
     doc["edges"] = [{"id": "clip", "source_card": "clip", "source_port": "video",
-                     "target_card": "v", "target_port": "reference_video"}]
-    doc["input_order"] = {"v": {"reference_video": ["clip"]}}
-    saved = await runtime.client.put(runtime.url, json={"request_id": "clip-run", "expected_revision": 1, "document": doc})
+                     "target_card": "v", "target_port": port}]
+    doc["input_order"] = {"v": {port: ["clip"]}}
+    revision = 1
+    if edit:
+        options = await runtime.client.get("/canvases/model-options", params={"category": "video", "purpose": "edit_video"})
+        assert options.status_code == 200, options.text
+        assert [entry["id"] for entry in options.json()["data"]["items"]] == [runtime.model_id]
+        unbound = {**doc, "cards": list(doc["cards"])}
+        unbound["cards"][1] = {**unbound["cards"][1], "prompt": {"segments": [{"kind": "text", "id": "prompt", "text": "编辑视频"}]}, "input_bindings": []}
+        saved = await runtime.client.put(runtime.url, json={"request_id": "clip-unbound", "expected_revision": 1, "document": unbound})
+        assert saved.status_code == 200, saved.text
+        revision += 1
+        blocked = (await runtime.client.post(runtime.url + "/precheck", json={"card_id": "v"})).json()["data"]
+        assert not blocked["can_run"], blocked
+        assert any(entry["code"] == "BASE_VIDEO_REQUIRED" for entry in blocked["diagnostics"]), blocked
+        second = await runtime.client.post("/files/upload", files={"file": ("other.mp4", b"other video", "video/mp4")},
+            data={"project_id": runtime.project_id, "usage_kind": "canvas_upload", "source_ref": runtime.canvas_id})
+        assert second.status_code == 201, second.text
+        doc["cards"].append({"id": "other", "type": "content.video", "file_id": second.json()["data"]["id"]})
+        doc["edges"].append({"id": "other", "source_card": "other", "source_port": "video",
+                             "target_card": "v", "target_port": port})
+        doc["input_order"]["v"][port].append("other")
+        image = await runtime.client.post("/files/upload", files={"file": ("guide.png", b"reference image", "image/png")},
+            data={"project_id": runtime.project_id, "usage_kind": "canvas_upload", "source_ref": runtime.canvas_id})
+        assert image.status_code == 201, image.text
+        image_source = {**source, "card_id": "guide", "port_id": "image"}
+        doc["cards"].append({"id": "guide", "type": "content.image", "file_id": image.json()["data"]["id"]})
+        doc["edges"].append({"id": "guide", "source_card": "guide", "source_port": "image",
+                             "target_card": "v", "target_port": "reference_image"})
+        doc["input_order"]["v"]["reference_image"] = ["guide"]
+        doc["cards"][1]["input_bindings"].append({"id": "guide", "source": image_source, "input_port": "reference_image"})
+        doc["cards"][1]["prompt"]["segments"][0]["text"] = "编辑 "
+
+    saved = await runtime.client.put(runtime.url, json={"request_id": "clip-run", "expected_revision": revision, "document": doc})
     assert saved.status_code == 200, saved.text
     preview = (await runtime.client.post(runtime.url + "/precheck", json={"card_id": "v"})).json()["data"]
     assert preview["can_run"], preview
@@ -1183,8 +1217,10 @@ async def test_kling_canvas_reference_video_reaches_provider(runtime, image_stor
         await asyncio.gather(*worker.jobs.values())
         worker.text_pool.shutdown(wait=False)
     assert requests[0].url.path.endswith("/omni-video/" + model_name)
-    assert json.loads(requests[0].content)["contents"] == [
-        {"type": "prompt", "text": "参考 @video_1"},
-        {"type": "feature_video", "id": "video_1", "url": signed_url},
-    ]
+    contents = [{"type": "prompt", "text": "编辑 @video_1" if edit else "参考 @video_1"}]
+    if edit:
+        contents.append({"type": "refer_image", "id": "image_1", "url": "data:image/png;base64,cmVmZXJlbmNlIGltYWdl"})
+    contents.append({"type": "base_video" if edit else "feature_video", "id": "video_1", "url": signed_url})
+    assert json.loads(requests[0].content)["contents"] == contents
     assert image_storage["generated/" + accepted.json()["data"]["task_ids"][0] + "/0"][0] == b"generated video"
+    assert any(value[0] == b"original video" for value in image_storage.values())

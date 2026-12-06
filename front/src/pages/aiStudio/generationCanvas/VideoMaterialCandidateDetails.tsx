@@ -1,7 +1,8 @@
+import type { VideoCard } from './videoCardOptions'
 import { useRef, useState } from 'react'
 import { ArrowDownOutlined, ArrowUpOutlined, PlusOutlined } from '@ant-design/icons'
 import { AutoComplete, Input, Select } from 'antd'
-import type { CanvasDocument, CanvasModelCapability, CanvasResolvedOutput, VideoModelCard } from '../../../services/generated'
+import type { CanvasDocument, CanvasModelCapability, CanvasResolvedOutput } from '../../../services/generated'
 import { WorkbenchButton, WorkbenchIconButton } from '../../../components/workbench/WorkbenchButton'
 import { useUiText } from '../../../uiText'
 import type { AssociationEntry } from './CanvasAssociations'
@@ -17,14 +18,14 @@ import { trimVideoSubjectName, videoSubjectKey } from './videoCardOptions'
 export function VideoMaterialCandidateDetails({ entry, document, card, automatic, compiledGroups, capability, disabled, loading, onChange, adoptionIssue, getLabel, onLocateSource, onLocateReference }: {
   entry: AssociationEntry
   document: CanvasDocument
-  card: VideoModelCard
+  card: VideoCard
   automatic: Record<string, string>
   compiledGroups?: string[]
   capability?: CanvasModelCapability
   disabled?: boolean
   loading?: boolean
-  onChange: (card: VideoModelCard) => void | boolean
-  adoptionIssue: (next: VideoModelCard) => string | undefined
+  onChange: (card: VideoCard) => void | boolean
+  adoptionIssue: (next: VideoCard) => string | undefined
   getLabel: (source: CanvasResolvedOutput['source']) => string
   onLocateSource?: () => void
   onLocateReference: () => void
@@ -55,7 +56,7 @@ export function VideoMaterialCandidateDetails({ entry, document, card, automatic
   while (groupNames.has(videoSubjectKey(unusedGroup))) unusedGroup += '·'
   const choices = entry.outputs.flatMap(output => candidatePorts(document, output.source, card.id, capability).map(port => {
     const id = JSON.stringify([sourceKey(output.source), port])
-    const single = !!cardDefinitions[card.type || '']?.inputs.some(input => input.id === port && input.max_sources === 1)
+    const single = port === 'base_video' || !!cardDefinitions[card.type || '']?.inputs.some(input => input.id === port && input.max_sources === 1)
     const subject = port.startsWith('subject_')
     const choice = videoBindingChoice(card, output, port, single, choiceId === id ? group : undefined, adoptionIssue)
     let blocked = choice.reason

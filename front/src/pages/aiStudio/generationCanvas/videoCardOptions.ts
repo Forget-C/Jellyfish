@@ -1,8 +1,10 @@
-import type { CanvasCompiledInput, CanvasModelCapability, CanvasResolvedOutput, InputBinding, VideoModelCard } from '../../../services/generated'
+import type { CanvasCompiledInput, CanvasModelCapability, CanvasResolvedOutput, InputBinding, VideoModelCard, VideoEditCard } from '../../../services/generated'
 import { sourceKey } from './promptRules'
 
 type VideoReferenceUse = Pick<InputBinding, 'id' | 'source' | 'input_port' | 'subject_name'>
-export type CanvasVideoMode = 'text_to_video' | 'first_frame' | 'first_last_frames' | 'key_frames' | 'reference_images' | 'subject_reference' | 'reference_videos'
+export type VideoCard = VideoModelCard | VideoEditCard
+
+export type CanvasVideoMode = 'text_to_video' | 'first_frame' | 'first_last_frames' | 'key_frames' | 'reference_images' | 'subject_reference' | 'reference_videos' | 'edit_video'
 
 // Python str.strip includes four additional ASCII separators and preserves U+FEFF.
 const subjectWhitespace = `[\\p{White_Space}${String.fromCharCode(0x1c)}-${String.fromCharCode(0x1f)}]`
@@ -28,7 +30,7 @@ function videoUseKey(use: VideoReferenceUse) {
 }
 
 /** Only actual media affects output controls. Adopted placeholders still count in prospective combinations. */
-export function videoReferenceUses(card: VideoModelCard, outputs: CanvasResolvedOutput[], includePending = false): VideoReferenceUse[] {
+export function videoReferenceUses(card: VideoCard, outputs: CanvasResolvedOutput[], includePending = false): VideoReferenceUse[] {
   const available = outputs.filter(output => output.available !== false && output.file_id)
   const direct = new Set(available.map(output => sourceKey(output.source)))
   const carried = new Set(available.filter(output => output.design_sources?.length).map(output => sourceKey(output.source)))
@@ -41,7 +43,7 @@ export function videoReferenceUses(card: VideoModelCard, outputs: CanvasResolved
     bindings.push({ ...use, id: 'design-use:' + use.id })
     purposes.add(key)
   }
-  return bindings.filter(use => use.input_port !== 'text' && (['subject_video', 'reference_video'].includes(use.input_port) ? 'video' : 'image') === use.source.port_id)
+  return bindings.filter(use => use.input_port !== 'text' && (['subject_video', 'reference_video', 'base_video'].includes(use.input_port) ? 'video' : 'image') === use.source.port_id)
 }
 
 function referenceMode({ first, last, keys, subjects }: { first: boolean; last: boolean; keys: boolean; subjects: boolean }): CanvasVideoMode {
@@ -52,6 +54,7 @@ function referenceMode({ first, last, keys, subjects }: { first: boolean; last: 
 }
 
 export function videoReferenceMode(uses: VideoReferenceUse[]): CanvasVideoMode {
+  if (uses.some(use => use.input_port === 'base_video')) return 'edit_video'
   if (uses.some(use => use.input_port === 'reference_video')) return 'reference_videos'
   if (uses.some(use => use.input_port === 'reference_image')) return 'reference_images'
   return referenceMode({
@@ -68,10 +71,10 @@ const videoCombinationDiagnostics = new Set([
 ])
 
 /** The saved editor displays the effective media and combination diagnostics from compilation. */
-export function compiledVideoReferences(card: VideoModelCard, compiled: CanvasCompiledInput) {
+export function compiledVideoReferences(card: VideoCard, compiled: CanvasCompiledInput) {
   const media = compiled.video_media
   if (!media) return undefined
-  const mode = media.reference_videos?.length ? 'reference_videos' : media.reference_images?.length ? 'reference_images' : referenceMode({
+  const mode = media.base_video ? 'edit_video' : media.reference_videos?.length ? 'reference_videos' : media.reference_images?.length ? 'reference_images' : referenceMode({
     first: !!media.frames?.first, last: !!media.frames?.last,
     keys: !!media.frames?.keys?.length, subjects: !!media.subjects?.length,
   })
@@ -102,7 +105,7 @@ export function videoRatios(capability: CanvasModelCapability | undefined, mode:
 }
 
 /** Check the prospective combination after adding or replacing a reference from a candidate. */
-export function videoReferenceIssue(capability: CanvasModelCapability, uses: VideoReferenceUse[], prompt: VideoModelCard['prompt'], plannedFramePair = false) {
+export function videoReferenceIssue(capability: CanvasModelCapability, uses: VideoReferenceUse[], prompt: VideoCard['prompt'], plannedFramePair = false) {
   if (uses.some(use => !capability.input_ports.includes(use.input_port))) {
     return '当前模型不支持已采用素材对应的视频模式'
   }
@@ -110,9 +113,9 @@ export function videoReferenceIssue(capability: CanvasModelCapability, uses: Vid
   const actual = mode === 'reference_images' ? uses.filter(use => use.input_port === 'reference_image')
     : mode === 'subject_reference' && !capability.supports_subject_reference_with_frame_reference
       ? uses.filter(use => use.input_port.startsWith('subject_')) : uses
-  const videoCount = actual.filter(use => use.input_port === 'reference_video').length
+  const videoCount = actual.filter(use => ['reference_video', 'base_video'].includes(use.input_port)).length
   if (videoCount > 5) return '最多采用 5 段参考视频'
-  const frames = actual.filter(use => !['reference_image', 'reference_video'].includes(use.input_port) && !use.input_port.startsWith('subject_'))
+  const frames = actual.filter(use => !['reference_image', 'reference_video', 'base_video'].includes(use.input_port) && !use.input_port.startsWith('subject_'))
   const subjects = actual.filter(use => use.input_port.startsWith('subject_'))
   if (['first_frame', 'last_frame'].some(port => frames.filter(use => use.input_port === port).length > 1)) {
     return '首尾帧各至多一项'
@@ -166,7 +169,7 @@ export function videoReferenceIssue(capability: CanvasModelCapability, uses: Vid
 }
 
 /** 空时长沿用适配器默认值，已声明的默认值须适用于当前模式与分辨率。 */
-export function videoOutputChoices(config: VideoModelCard['config'], capability: CanvasModelCapability | undefined, mode: CanvasVideoMode, secondsDraft?: string) {
+export function videoOutputChoices(config: VideoCard['config'], capability: CanvasModelCapability | undefined, mode: CanvasVideoMode, secondsDraft?: string) {
   const rules = capability?.video_modes?.[mode]?.duration_by_resolution || {}
   const resolutions = Object.keys(rules)
   const defaults = capability?.video_default_outputs?.[mode]

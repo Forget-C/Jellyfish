@@ -1,17 +1,18 @@
+import type { VideoCard } from './videoCardOptions'
 import { useUiText } from '../../../uiText'
 import { pendingOutputLabel } from './associationSources'
 import { InputBindingReferences } from './InputBindingReferences'
 import { NamedImageSummary } from './NamedImageSummary'
 import { useState } from 'react'
 import { Input, Space } from 'antd'
-import type { CanvasDocument, CanvasModelCapability, CanvasResolvedOutput, InputBinding, VideoModelCard } from '../../../services/generated'
+import type { CanvasDocument, CanvasModelCapability, CanvasResolvedOutput, InputBinding } from '../../../services/generated'
 import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
 import { bindingReferences, withoutInputBinding } from './inputBindings'
 import { sourceKey } from './promptRules'
 import { useGraphRules } from './CanvasCatalogContext'
 import { trimVideoSubjectName, videoSubjectKey } from './videoCardOptions'
 
-export function videoAutomaticSubject(document: CanvasDocument, card: VideoModelCard, output: CanvasResolvedOutput, automatic: Record<string, string>) {
+export function videoAutomaticSubject(document: CanvasDocument, card: VideoCard, output: CanvasResolvedOutput, automatic: Record<string, string>) {
   const id = output.source.card_id
   if (output.source.port_id !== 'image' || output.source.position !== 0 || !document.cards?.some(source => source.id === id && source.type === 'reference.character')) return undefined
   const excluded = card.excluded_subject_card_ids || []
@@ -20,8 +21,8 @@ export function videoAutomaticSubject(document: CanvasDocument, card: VideoModel
   return { omitted, name: automatic[id], next: { ...card, excluded_subject_card_ids: omitted ? excluded.filter(value => value !== id) : [...excluded, id] } }
 }
 
-export function removeVideoInputBinding(document: CanvasDocument, card: VideoModelCard, binding: InputBinding) {
-  const next = withoutInputBinding(card, binding.id) as VideoModelCard
+export function removeVideoInputBinding(document: CanvasDocument, card: VideoCard, binding: InputBinding) {
+  const next = withoutInputBinding(card, binding.id) as VideoCard
   if (next !== card && binding.input_port === 'subject_image' && document.cards?.some(source => source.id === binding.source.card_id && source.type === 'reference.character')) {
     return { ...next, excluded_subject_card_ids: [...new Set([...(next.excluded_subject_card_ids || []), binding.source.card_id])] }
   }
@@ -29,13 +30,13 @@ export function removeVideoInputBinding(document: CanvasDocument, card: VideoMod
 }
 
 /** The overview and the source detail use the same prospective binding and reference protection. */
-export function videoBindingChoice(card: VideoModelCard, output: CanvasResolvedOutput, port: string, single: boolean, name: string | undefined, adoptionIssue: (next: VideoModelCard) => string | undefined) {
+export function videoBindingChoice(card: VideoCard, output: CanvasResolvedOutput, port: string, single: boolean, name: string | undefined, adoptionIssue: (next: VideoCard) => string | undefined) {
   const bindings = card.input_bindings || []
   const subject_name = port.startsWith('subject_') ? trimVideoSubjectName(name) : undefined
   const selected = bindings.some(binding => sourceKey(binding.source) === sourceKey(output.source) && binding.input_port === port && videoSubjectKey(binding.subject_name || '') === videoSubjectKey(subject_name))
   const prior = single ? bindings.filter(binding => binding.input_port === port) : []
   const protectedBinding = prior.find(binding => bindingReferences(card, binding.id).length)
-  const next = (id: string): VideoModelCard => ({ ...card,
+  const next = (id: string): VideoCard => ({ ...card,
     ...(port === 'subject_image' && card.excluded_subject_card_ids?.includes(output.source.card_id)
       ? { excluded_subject_card_ids: card.excluded_subject_card_ids.filter(value => value !== output.source.card_id) } : {}),
     input_bindings: [...bindings.filter(binding => !prior.includes(binding)), { id, prompt_owned: false, source: output.source, input_port: port, subject_name }],
@@ -47,7 +48,7 @@ export function videoBindingChoice(card: VideoModelCard, output: CanvasResolvedO
 
 /** 管理显式用途与主体分组，同名角色的自动采用由编译结果展示。 */
 export function VideoInputBindings({ document, card, candidates, labels, automatic, capability, loading, disabled, onChange, sourceOnly, onLocate, adoptionIssue }: {
-  automatic: Record<string, string>; document: CanvasDocument; sourceOnly?: Set<string>; onLocate?: () => void; card: VideoModelCard; candidates: CanvasResolvedOutput[]; labels: Map<string, string>; capability?: CanvasModelCapability; loading?: boolean; disabled?: boolean; onChange: (card: VideoModelCard) => void; adoptionIssue: (next: VideoModelCard) => string | undefined
+  automatic: Record<string, string>; document: CanvasDocument; sourceOnly?: Set<string>; onLocate?: () => void; card: VideoCard; candidates: CanvasResolvedOutput[]; labels: Map<string, string>; capability?: CanvasModelCapability; loading?: boolean; disabled?: boolean; onChange: (card: VideoCard) => void; adoptionIssue: (next: VideoCard) => string | undefined
 }) {
   const uiText = useUiText()
   const { portLabels, cardDefinitions, candidatePorts } = useGraphRules()
@@ -55,7 +56,7 @@ export function VideoInputBindings({ document, card, candidates, labels, automat
   const bindings = card.input_bindings || []
   const change = (input_bindings: InputBinding[]) => onChange({ ...card, input_bindings })
   return <section role="region" aria-label={uiText("视频实际输入")}>
-    <small>{uiText("同名角色图可自动采用。其他素材请指定用途，关键帧与同组媒体按所选顺序提交。视频保留原音轨。")}</small>
+    <small>{card.type === 'model.video_edit' ? uiText("请选择一段待编辑原片。") : uiText("同名角色图可自动采用。其他素材请指定用途，关键帧与同组媒体按所选顺序提交。视频保留原音轨。")}</small>
     {loading && <p role="status">{uiText("正在读取直接候选，实际绑定已保留")}</p>}
     {!capability && <p>{uiText("选择模型并加载能力后可采用输入")}</p>}
     {candidates.map(output => {
@@ -72,7 +73,7 @@ export function VideoInputBindings({ document, card, candidates, labels, automat
         {supported.some(port => port.startsWith('subject_')) && <Input aria-label={uiText("主体分组 {{label}}", { label })} placeholder={uiText("明确填写主体分组名称")} value={names[key] || ''}
           disabled={disabled} onChange={event => setNames({ ...names, [key]: event.target.value })} />}
         <Space wrap>{supported.map(port => {
-          const single = !!cardDefinitions[card.type || '']?.inputs.some(input => input.id === port && input.max_sources === 1)
+          const single = port === 'base_video' || !!cardDefinitions[card.type || '']?.inputs.some(input => input.id === port && input.max_sources === 1)
           const { selected, prior, protectedBinding, next, reason, requiresGroup } = videoBindingChoice(card, output, port, single, names[key], adoptionIssue)
           return <div key={port}><WorkbenchButton size="small" title={reason} disabled={disabled || loading || (!output.available && !output.processing_status) || selected || !!protectedBinding || !!reason || requiresGroup}
             onClick={() => onChange(next(crypto.randomUUID()))}>{prior.length && !selected ? uiText("替换{{value1}}为 {{label}}", { value1: uiText(portLabels[port]), label }) : uiText("采用 {{label}} 为{{value2}}", { label, value2: uiText(portLabels[port]) })}</WorkbenchButton>

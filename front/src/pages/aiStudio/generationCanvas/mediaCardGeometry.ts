@@ -12,7 +12,7 @@ export function referencePreviewFile(card: NamedImageReferenceCard, outputs?: Ca
 }
 
 export function modelPreviewMedia(card: GenerationCard, outputs: CanvasResolvedOutput[]) {
-  return outputs.filter(output => output.file_id && (card.type !== 'model.video' || output.available !== false))
+  return outputs.filter(output => output.file_id && (!['model.video', 'model.video_edit'].includes(card.type || '') || output.available !== false))
 }
 
 export function mediaOutputFile(output?: CanvasResolvedOutput) {
@@ -21,7 +21,7 @@ export function mediaOutputFile(output?: CanvasResolvedOutput) {
 
 export function cardPreviewFile(card: GenerationCard, outputs: CanvasResolvedOutput[], position: number) {
   if ((card.type === 'content.image' || card.type === 'content.video') && 'file_id' in card) return card.file_id
-  if (card.type === 'model.image' || card.type === 'model.video') {
+  if (card.type === 'model.image' || card.type === 'model.video' || card.type === 'model.video_edit') {
     const media = modelPreviewMedia(card, outputs)
     return mediaOutputFile(media[Math.min(position, media.length - 1)])
   }
@@ -30,7 +30,7 @@ export function cardPreviewFile(card: GenerationCard, outputs: CanvasResolvedOut
 }
 
 export function modelPlaceholderRatio(card: GenerationCard, node?: CanvasNodeRead) {
-  if ((card.type !== 'model.image' && card.type !== 'model.video') || !('config' in card)) return undefined
+  if ((card.type !== 'model.image' && card.type !== 'model.video' && card.type !== 'model.video_edit') || !('config' in card)) return undefined
   const key = card.type === 'model.image' ? 'target_ratio' : 'ratio'
   const config = node ? node.basis.model?.params || node.basis.card?.config : card.config
   const value = config?.[key]
@@ -41,7 +41,7 @@ export function modelPlaceholderRatio(card: GenerationCard, node?: CanvasNodeRea
 
 /** Keep one outer rectangle for painting and every layout consumer. */
 export function mediaCardSize(type: string | undefined, ratio: number | undefined, reservePending = false): GraphSize | undefined {
-  const model = type === 'model.image' || type === 'model.video'
+  const model = type === 'model.image' || type === 'model.video' || type === 'model.video_edit'
   if (!model && !['content.image', 'content.video', 'result.image', 'result.video'].includes(type || '') && !type?.startsWith('reference.')) return undefined
   const maxWidth = model ? 360 : 300
   const maxPreviewHeight = model ? 358 : 260

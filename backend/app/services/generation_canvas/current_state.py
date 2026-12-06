@@ -30,7 +30,7 @@ class CanvasCurrentState:
         cap = None
         model, frozen = None, None
         issues = []
-        category = ModelCategoryKey(card.type.removeprefix('model.'))
+        category = ModelCategoryKey(card.model_modality)
         if card.model_id:
             try:
                 model = await self.db.get(Model, card.model_id, with_for_update=lock_config, populate_existing=True)
@@ -130,7 +130,7 @@ class CanvasCurrentState:
             stored_result = stored[card_id]
             # 已发布视频按结果集消费，卡片参数只用于下一次生成。
             is_current = True
-            if cards[card_id].type != 'model.video':
+            if cards[card_id].type not in ('model.video', 'model.video_edit'):
                 basis = await self.current_basis(canvas, card_id, result, context=context)
                 is_current = basis.compiled.can_run and basis.basis_hash == stored_result.basis_hash
             result[card_id] = [CanvasResolvedOutput.model_validate(item).model_copy(update={

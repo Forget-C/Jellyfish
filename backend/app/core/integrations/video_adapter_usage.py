@@ -35,7 +35,7 @@ def video_route_sends_ratio(provider: ProviderKey, model: str | None, mode: str)
 
 def preferred_video_reference_ports(ports: set[str], *, combine_subjects_and_frames: bool) -> set[str]:
     """Apply request routing precedence to mapped reference ports for canvas projection."""
-    if 'reference_video' in ports:
+    if ports & {'reference_video', 'base_video'}:
         return ports
     if 'reference_image' in ports:
         return {'reference_image'}

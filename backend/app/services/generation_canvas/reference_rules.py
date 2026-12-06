@@ -31,7 +31,7 @@ def storyboard_reference_warnings(context, card, capability, *, model_outputs):
     if not storyboard or not isinstance(card, ModelCard) or not capability:
         return []
     port = {'model.image': 'image', 'model.video': 'subject_image'}.get(card.type)
-    if capability.modality != card.type.removeprefix('model.') or (port not in capability.input_ports and card.type != 'model.video'):
+    if capability.modality != card.model_modality or (port not in capability.input_ports and card.type != 'model.video'):
         return []
     bindings = {binding.id for binding in card.input_bindings}
     adopted = {

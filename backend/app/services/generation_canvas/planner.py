@@ -39,7 +39,7 @@ async def start_node(db, node, basis):
     from app.services.generation.submission.submitter import GenerationSubmitter
     compiled = basis.compiled
     card = basis.card
-    modality = card.type.removeprefix('model.')
+    modality = card.model_modality
     if modality == 'text':
         request = GenerationSubmitRequest(model_id=basis.card.model_id, operation_input=TextChatInput(
             messages=[TextChatMessage(role='user', content=compiled.text, sequence=1)]))

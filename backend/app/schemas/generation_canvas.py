@@ -173,6 +173,12 @@ class ModelCard(CardDefinition):
         return self
 
 
+    @property
+    def model_modality(self) -> str:
+        """Video generation and editing share the video model category."""
+        return 'video' if self.type == 'model.video_edit' else self.type.removeprefix('model.')
+
+
 class TextModelConfig(BaseModel):
     """文本请求使用模型管理中的有效参数；当前 DTO 没有逐卡覆盖参数。"""
     model_config = ConfigDict(extra='forbid')
@@ -230,6 +236,12 @@ class VideoModelCard(ModelCard):
         if len(ids) != len(set(ids)):
             raise ValueError('设计素材用途 id 不得重复')
         return self
+
+
+class VideoEditCard(VideoModelCard):
+    """Edit one adopted original using text and optional reference images."""
+    type: Literal['model.video_edit'] = 'model.video_edit'
+    input_ports: ClassVar[tuple[str, ...]] = ('text', 'base_video', 'reference_image')
 
 
 class CanvasResultScope(BaseModel):
@@ -1015,6 +1027,7 @@ CanvasCard = (
     | TextModelCard
     | ImageModelCard
     | VideoModelCard
+    | VideoEditCard
     | CheckCard
 )
 

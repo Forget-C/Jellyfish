@@ -81,7 +81,7 @@ async def model_capability(db: AsyncSession, model_id: str) -> CanvasModelCapabi
         })
         result.video_modes = {
             mode: declared.model_copy(update={
-                'supported': adapter_modes[mode].supported,
+                'supported': adapter_modes[mode].supported and (mode != 'edit_video' or declared.supported),
                 'reference_kinds': adapter_modes[mode].reference_kinds,
                 'max_references': adapter_modes[mode].max_references,
             })
@@ -100,7 +100,7 @@ async def model_capability(db: AsyncSession, model_id: str) -> CanvasModelCapabi
         result.native_audio_output = cap.native_audio_output
         result.audio_switch = cap.audio_switch
         result.audio_reference_input = cap.audio_reference_input
-        result.input_ports.extend(port for port in video_reference_ports(adapter_modes))
+        result.input_ports.extend(port for port in video_reference_ports(result.video_modes))
         subject_mode = result.video_modes.get('subject_reference')
         if key == 'kling' and model.name.strip().lower() == 'kling-3.0':
             declared = ((model.capability_profile or {}).get('video_modes') or {}).get('subject_reference') or {}
@@ -122,7 +122,8 @@ def video_reference_ports(modes: dict[VideoOperationMode, VideoModeDeclaration])
         ('first_frame', {'first_frame', 'first_last_frames'}),
         ('last_frame', {'first_last_frames'}),
         ('key_frame', {'key_frames'}),
-        ('reference_image', {'reference_images', 'reference_videos'}),
+        ('reference_image', {'reference_images', 'reference_videos', 'edit_video'}),
+        ('base_video', {'edit_video'}),
         ('reference_video', {'reference_videos'}),
     ) if candidates & supported]
     if 'subject_reference' in supported:
@@ -155,6 +156,8 @@ def video_timing(capability: CanvasModelCapability) -> dict:
 
 def canvas_video_mode(media: VideoMediaInput) -> VideoOperationMode:
     """Classify the media actually included in canvas input compilation."""
+    if media.base_video:
+        return 'edit_video'
     if media.reference_videos:
         return 'reference_videos'
     if media.reference_images:
@@ -196,7 +199,7 @@ def effective_video_audio(capability: CanvasModelCapability, mode: VideoOperatio
 def video_reference_issues(capability: CanvasModelCapability, media: VideoMediaInput) -> list[tuple[str, str]]:
     """Checks that require the complete set of actual canvas references."""
     frames = media.frames
-    if not media.reference_videos and media.reference_images and (media.subjects or frames.keys or frames.first or frames.last):
+    if not media.base_video and not media.reference_videos and media.reference_images and (media.subjects or frames.keys or frames.first or frames.last):
         return [("REFERENCE_MODE_CONFLICT", "普通参考图片与命名主体或帧参考不能同时提交，请选择一种用途")]
     if len(media.reference_videos) > 5 and capability._kling_4_references:
         return [("VIDEO_REFERENCE_LIMIT_EXCEEDED", "最多采用 5 段参考视频")]
@@ -256,7 +259,7 @@ def parameter_diagnostics(card: ModelCard, capability: CanvasModelCapability, *,
     def issue(field, message):
         issues.append({'code': 'INVALID_PARAMETER', 'severity': 'error', 'message': message,
                        'target': {'card_id': card.id, 'path': ['config', field]}, 'blocks': ['run']})
-    if card.type != 'model.' + capability.modality:
+    if card.model_modality != capability.modality:
         issue('model_id', '模型类别与卡片不匹配')
     config = card.config.model_dump()
     ratio = config.get('ratio', config.get('target_ratio'))
@@ -275,11 +278,11 @@ def parameter_diagnostics(card: ModelCard, capability: CanvasModelCapability, *,
             issue(field, message)
 
     if ratio and ratio not in ratios:
-        if card.type == 'model.video':
+        if card.type in ('model.video', 'model.video_edit'):
             video_output_issue_at('ratio', '当前模型未声明支持该画幅，供应商可能拒绝本次请求')
         else:
             issue('target_ratio', '当前模型不支持该画幅')
-    if card.type == 'model.video' and not canvas_submission and not ratio and not (video_mode and ratios):
+    if card.type in ('model.video', 'model.video_edit') and not canvas_submission and not ratio and not (video_mode and ratios):
         issue('ratio', '请选择视频画幅')
     seconds = config.get('seconds')
     if seconds is not None and ((capability.min_seconds is not None and seconds < capability.min_seconds)
@@ -298,9 +301,9 @@ def parameter_diagnostics(card: ModelCard, capability: CanvasModelCapability, *,
             video_output_issue_at('resolution', '当前视频模式未声明支持该分辨率，供应商可能拒绝本次请求')
         elif output_issue == 'seconds':
             video_output_issue_at('seconds', '当前模式及分辨率未声明支持该时长，供应商可能拒绝本次请求')
-    if config.get('seed') is not None and not capability.supports_seed and not (canvas_submission and card.type == 'model.video'):
+    if config.get('seed') is not None and not capability.supports_seed and not (canvas_submission and card.type in ('model.video', 'model.video_edit')):
         issue('seed', '当前模型不支持随机种子')
-    if card.type == 'model.video' and config.get('seed') is not None and not -1 <= config['seed'] <= 4294967295:
+    if card.type in ('model.video', 'model.video_edit') and config.get('seed') is not None and not -1 <= config['seed'] <= 4294967295:
         issue('seed', '随机种子须为 -1 或 [0, 2^32-1]')
     count = config.get('count')
     maximum = image_mode.max_count if image_mode else capability.max_count

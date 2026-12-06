@@ -107,7 +107,10 @@ def _validate_reference_video_files(model: str | None, files: list[FileItem]) ->
 async def build_media_input(task: Task, snapshot: ResolvedGenerationSnapshot, files: dict[str, FileItem]) -> ProviderImageInput | ProviderVideoInput:
     """下载输入文件并构造执行期契约，调用方必须已退出数据库会话。"""
     urls = {}
-    references = snapshot.media.reference_videos if isinstance(snapshot.media, VideoMediaInput) else []
+    media = snapshot.media
+    references = list(media.reference_videos) if isinstance(media, VideoMediaInput) else []
+    if isinstance(media, VideoMediaInput) and media.base_video:
+        references.append(media.base_video)
     signed_ids = {ref.file_id for ref in references}
     if references:
         _validate_reference_video_files(task.input_snapshot.get("model_name"), [files[ref.file_id] for ref in references])
@@ -168,6 +171,7 @@ async def build_media_input(task: Task, snapshot: ResolvedGenerationSnapshot, fi
     video_input = CanvasProviderVideoInput if canvas_submission else ProviderVideoInput
     video = video_input(prompt=snapshot.execution_prompt, model=model_name, ratio=operation.ratio,
                                seconds=operation.seconds, seed=operation.seed, resolution=operation.resolution,
+                               base_video=urls[media.base_video.file_id] if media and media.base_video else None,
                                reference_videos=[urls[r.file_id] for r in sorted(media.reference_videos, key=lambda r: r.ordinal)] if media else [],
                                reference_images=[urls[r.file_id] for r in sorted(media.reference_images, key=lambda r: r.ordinal)] if media else [],
                                audio=operation.audio, frame_references=frames, subject_references=subjects)

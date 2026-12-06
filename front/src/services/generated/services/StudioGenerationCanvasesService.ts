@@ -191,7 +191,7 @@ export class StudioGenerationCanvasesService {
         pageSize = 24,
     }: {
         category: ModelCategoryKey,
-        purpose?: ('text_to_image' | 'reference_image' | 'edit' | 'text_to_video' | 'first_frame' | 'first_last_frames' | 'key_frames' | 'reference_images' | 'subject_reference' | 'reference_videos' | null),
+        purpose?: ('text_to_image' | 'reference_image' | 'edit' | 'text_to_video' | 'first_frame' | 'first_last_frames' | 'key_frames' | 'reference_images' | 'subject_reference' | 'reference_videos' | 'edit_video' | null),
         q?: string,
         cursor?: (string | null),
         pageSize?: number,

@@ -37,7 +37,7 @@ def processing_sources(document, published):
         version = {}
         if source and source.type == 'content.video' and not source.uploading:
             file_id = source.file_id
-        elif source and source.type == 'model.video' and source.id in published:
+        elif source and source.type in ('model.video', 'model.video_edit') and source.id in published:
             result = published[source.id]
             position = edge.result_scope.positions[0] if edge.result_scope else 0
             file_id = next((item.get('file_id') for item in result.outputs

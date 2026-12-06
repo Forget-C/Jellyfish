@@ -17,6 +17,7 @@ export const VIDEO_MODES = [
   ['first_last_frames', '首尾帧'],
   ['reference_images', '普通参考图片'],
   ['reference_videos', '参考视频生成'],
+  ['edit_video', '编辑视频'],
   ['key_frames', '关键帧'],
   ['subject_reference', '主体参考'],
 ] as const

@@ -35,7 +35,7 @@ export function RunPreviewActions({ preview, canvas, submitting, pending, disabl
   const type = canvas?.cards?.find(card => card.id === preview.card_id)?.type
   const allowed = preview.can_run && !!preview.preview_token
   const impacts = allowed ? issuesFor(preview).filter(impactsSubmission) : []
-  const generate = type === 'model.video' ? (impacts.length ? '仍然生成视频' : '生成视频')
+  const generate = type === 'model.video_edit' ? '编辑视频' : type === 'model.video' ? (impacts.length ? '仍然生成视频' : '生成视频')
     : type === 'model.image' ? (impacts.length ? '仍然生成图片' : '生成图片') : (impacts.length ? '仍然生成文本' : '生成文本')
   const impactArea = useRef<HTMLDivElement>(null)
   const [impactsReviewed, setImpactsReviewed] = useState(false)
@@ -90,6 +90,7 @@ function videoReferences(input: CanvasPrecheck['input'], labels: Map<string, str
     ...(frames?.first ? [{ key: 'first', label: translate('首帧'), rows: [makeRow(frames.first, 'first_frame', 1)] }] : []),
     ...(frames?.last ? [{ key: 'last', label: translate('尾帧'), rows: [makeRow(frames.last, 'last_frame', 1)] }] : []),
     ...(frames?.keys?.length ? [{ key: 'keys', label: translate('关键帧'), rows: frames.keys.map((ref, index) => makeRow(ref, 'key_frame', index + 1)) }] : []),
+    ...(video.base_video ? [{ key: 'base_video', label: translate('待编辑原片'), rows: [makeRow(video.base_video, 'base_video', 1)] }] : []),
     ...(video.reference_videos?.length ? [{ key: 'reference_videos', label: translate('特征参考视频'), rows: video.reference_videos.map((ref, index) => makeRow(ref, 'reference_video', index + 1)) }] : []),
     ...(video.reference_images?.length ? [{ key: 'reference_images', label: translate('普通参考图片'), rows: video.reference_images.map((ref, index) => makeRow(ref, 'reference_image', index + 1)) }] : []),
     ...(video.subjects || []).map(subject => ({ key: 'subject:' + subject.name, label: translate("主体参考") + " · " + subject.name,
@@ -172,7 +173,7 @@ export function RunPreview({ preview, canvas, catalog, onLocate }: {
   const type = cards.get(preview.card_id)?.type
   const params = preview.model?.params || {}
   const specs = [params.ratio ?? params.target_ratio, params.resolution ?? params.resolution_profile].filter(value => typeof value === 'string' && value)
-  if (type === 'model.video') {
+  if (type === 'model.video' || type === 'model.video_edit') {
     if (typeof params.seconds === 'number') specs.push(uiText("{{value}} 秒", { value: params.seconds }))
     specs.push(uiText(params.audio === true ? "音轨开启" : params.audio === false ? "音轨关闭" : "音轨未指定"))
   }

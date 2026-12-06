@@ -166,7 +166,7 @@ async def prepare_document(db, project_id: str | None, canvas, raw_document: dic
         if model_id not in capabilities:
             capabilities[model_id] = await model_capability(db, model_id)
         cap = capabilities[model_id]
-        return card.type == 'model.' + cap.modality and any(edge.target_port in cap.input_ports for edge in edges)
+        return card.model_modality == cap.modality and any(edge.target_port in cap.input_ports for edge in edges)
 
     for (_, target_id), edges in new_pairs.items():
         card = by_id[target_id]

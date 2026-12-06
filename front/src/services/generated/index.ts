@@ -655,6 +655,7 @@ export type { VideoCharacterUse } from './models/VideoCharacterUse';
 export type { VideoContentCard } from './models/VideoContentCard';
 export type { VideoDurationEdit } from './models/VideoDurationEdit';
 export type { VideoDurationRange } from './models/VideoDurationRange';
+export type { VideoEditCard } from './models/VideoEditCard';
 export type { VideoFrameMediaReferences } from './models/VideoFrameMediaReferences';
 export type { VideoGenerationOperationInput } from './models/VideoGenerationOperationInput';
 export type { VideoGenerationOptionsRead } from './models/VideoGenerationOptionsRead';

@@ -17,7 +17,7 @@ def _adopted_input_reasons(compiled):
             ('last_frame', [video.frames.last]),
             ('key_frame', video.frames.keys),
             ('subject_reference', [item for subject in video.subjects for item in subject.media]),
-            ('ordinary_reference', [*video.reference_images, *video.reference_videos]),
+            ('ordinary_reference', [*video.reference_images, *video.reference_videos, *([video.base_video] if video.base_video else [])]),
         ):
             for media in refs:
                 if media is not None:

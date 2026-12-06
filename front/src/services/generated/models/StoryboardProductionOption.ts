@@ -6,7 +6,7 @@
  * Known legal outputs for one reference mode and resolution.
  */
 export type StoryboardProductionOption = {
-    mode: 'text_to_video' | 'first_frame' | 'first_last_frames' | 'key_frames' | 'reference_images' | 'subject_reference';
+    mode: 'text_to_video' | 'first_frame' | 'first_last_frames' | 'key_frames' | 'reference_images' | 'subject_reference' | 'reference_videos' | 'edit_video';
     resolution?: (string | null);
     ratios: Array<string>;
     seconds: Array<number>;

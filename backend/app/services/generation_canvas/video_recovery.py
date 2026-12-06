@@ -12,7 +12,7 @@ async def restore_video_outputs(db, canvas_id, project_id):
     """与保存及新视频发布使用同一画布锁；仅填空位，重复执行返回零。"""
     canvas = await CanvasStore(db, project_id).get(canvas_id, lock=True)
     document = CanvasDocument.model_validate(canvas.document)
-    missing = {card.id for card in document.cards if card.type == 'model.video'}
+    missing = {card.id for card in document.cards if card.type in ('model.video', 'model.video_edit')}
     missing.difference_update(await db.scalars(select(CanvasCurrentOutput.card_id).where(
         CanvasCurrentOutput.canvas_id == canvas_id)))
     if not missing:
