@@ -43,7 +43,28 @@ _KLING_OMNI = replace(
     default_audio=False,
 )
 
+KLING_4_MODELS = frozenset({"kling-4.0", "kling-4.0-flash"})
+
+
+def _kling_4_capability(*, flash: bool) -> VideoModelCapability:
+    resolutions = ("720p",) if flash else ("720p", "1080p", "4k")
+    seconds = tuple(range(3, 21 if flash else 31))
+    modes = ("text_to_video", "first_frame", "reference_images", "reference_videos")
+    if not flash:
+        modes += ("first_last_frames", "key_frames")
+    output = ("720p" if flash else "1080p", 10)
+    return replace(
+        _KLING_DEFAULT, allowed_ratios={"21:9", "16:9", "9:16", "1:1", "4:3", "3:4", "auto"},
+        max_seconds=seconds[-1], native_audio_output=_NATIVE_AUDIO,
+        seconds_by_resolution={size: seconds for size in resolutions},
+        default_output_by_mode=dict.fromkeys(modes, output),
+    )
+
+
+_KLING_4 = {name: _kling_4_capability(flash=name.endswith("-flash")) for name in KLING_4_MODELS}
+
 _KLING_MODEL_OVERRIDES: dict[str, VideoModelCapability] = {
+    **_KLING_4,
     "kling-3.0-turbo": _KLING_TURBO,
     "kling-3.0": _KLING_OMNI,
 }
@@ -62,6 +83,7 @@ def clear_kling_video_capability_overrides() -> None:
     _KLING_MODEL_OVERRIDES.clear()
     _KLING_MODEL_OVERRIDES.update(
         {
+            **_KLING_4,
             "kling-3.0-turbo": _KLING_TURBO,
             "kling-3.0": _KLING_OMNI,
         }
@@ -86,6 +108,10 @@ def validate_kling_video_options(input_: VideoGenerationInput) -> None:
     """在请求可灵前校验项目通用视频参数是否可映射。"""
     from app.core.integrations.video_adapter_usage import resolve_video_adapter_usage
 
+    name = (input_.model or "").strip().lower()
+    if name in KLING_4_MODELS:
+        _validate_kling_4_options(input_, _KLING_4[name])
+        return
     validate_video_options(provider="kling", model=input_.model, input_=input_)
     usage = resolve_video_adapter_usage(provider="kling", model=input_.model)
     if not usage.model_supported:
@@ -109,3 +135,22 @@ def validate_kling_video_options(input_: VideoGenerationInput) -> None:
         raise ValueError("resolution is not supported in this Kling video mode")
     if input_.audio is not None and not supports_video_audio_switch("kling", input_.model, mode):
         raise ValueError("audio is not supported in this Kling video mode")
+
+
+def _validate_kling_4_options(input_: VideoGenerationInput, capability: VideoModelCapability) -> None:
+    """Verify the roles and hard limits of the modern video endpoint."""
+    frames = input_.frame_references
+    if input_.subject_references:
+        raise ValueError("命名主体参考需要独立的可灵主体接入")
+    if input_.seed is not None:
+        raise ValueError("可灵 4.0 不支持 seed")
+    if len(input_.reference_videos) > 5:
+        raise ValueError("最多采用 5 段参考视频")
+    if len(input_.reference_images) > 10:
+        raise ValueError("最多采用 10 张参考图")
+    if not input_._canvas_output_preferences and input_.resolution is not None and input_.resolution not in capability.seconds_by_resolution:
+        raise ValueError("resolution is not supported by this Kling model")
+    if "key_frames" not in capability.default_output_by_mode and (frames.last_frame or frames.key_frames):
+        raise ValueError("可灵 4.0 Flash 只支持首帧参考")
+    if not (input_.prompt or "").strip():
+        raise ValueError("可灵 4.0 需要提示词")

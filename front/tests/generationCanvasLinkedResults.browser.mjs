@@ -534,7 +534,7 @@ try {
   const publishedSummary = page.locator('[data-card-id="published-summary"]')
   try {
     await page.reload()
-    await publishedSummary.getByText(/@图片模型卡/).waitFor({ state: 'attached' })
+    await publishedSummary.getByText(/@图片生成卡/).waitFor({ state: 'attached' })
     assert.equal(await publishedSummary.getByText(/失效来源/).count(), 0, 'pending runtime does not imply missing output')
     await page.locator('[data-card-id="draft-summary"]').getByText(/失效来源/).waitFor({ state: 'attached' })
   } finally {

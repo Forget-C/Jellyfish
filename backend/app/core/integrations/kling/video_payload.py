@@ -7,7 +7,7 @@ from typing import Any
 from app.core.integrations.video_adapter_usage import ordered_video_frames, resolve_video_adapter_usage
 from app.core.contracts.video_generation import VideoGenerationInput
 from app.core.integrations.kling.omni import OMNI_PATH
-from app.core.integrations.kling.video_capabilities import validate_kling_video_options
+from app.core.integrations.kling.video_capabilities import KLING_4_MODELS, validate_kling_video_options
 
 
 def build_create_video_request(input_: VideoGenerationInput, *, connection_test: bool = False) -> tuple[str, dict[str, Any]]:
@@ -19,6 +19,8 @@ def build_create_video_request(input_: VideoGenerationInput, *, connection_test:
     else:
         validate_kling_video_options(input_)
         model = model.lower()
+    if model in KLING_4_MODELS:
+        return f"/omni-video/{model}", _kling_4_body(input_, model)
     if input_.subject_references:
         if model != "kling-3.0":
             raise ValueError("主体图片参考需要可灵 3.0 Omni")
@@ -59,6 +61,26 @@ def build_create_video_request(input_: VideoGenerationInput, *, connection_test:
     if input_.watermark is not None:
         body["options"] = {"watermark_info": {"enabled": input_.watermark}}
     return path, body
+
+
+def _kling_4_body(input_: VideoGenerationInput, model: str) -> dict[str, Any]:
+    contents = _text_content(input_)
+    contents.extend({
+        "type": "middle_frame" if item["type"] == "key_frame" else item["type"],
+        "url": item["url"],
+    } for item in _frame_contents(input_, model))
+    contents.extend({"type": "refer_image", "id": f"image_{i}", "url": _to_image_data_url(url)}
+                    for i, url in enumerate(input_.reference_images, 1))
+    contents.extend({"type": "feature_video", "id": f"video_{i}", "url": url}
+                    for i, url in enumerate(input_.reference_videos, 1))
+    settings = {key: value for key, value in (
+        ("aspect_ratio", "adaptive" if input_.ratio == "auto" else input_.ratio),
+        ("duration", input_.seconds), ("resolution", input_.resolution),
+    ) if value is not None}
+    body = {"contents": contents, "settings": settings}
+    if input_.watermark is not None:
+        body["options"] = {"watermark_info": {"enabled": input_.watermark}}
+    return body
 
 
 def _text_content(input_: VideoGenerationInput) -> list[dict[str, str]]:

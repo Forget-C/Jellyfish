@@ -76,7 +76,7 @@ try {
   const members = group.getByRole('combobox', { name: '分组成员 新编组', exact: true })
   await page.screenshot({ path: join(output, 'group-member-editor.png'), fullPage: true })
   await members.press('ArrowDown')
-  await page.locator('.ant-select-item-option').filter({ hasText: '文本模型卡 m' }).click()
+  await page.locator('.ant-select-item-option').filter({ hasText: '文本生成卡 m' }).click()
   await page.keyboard.press('Escape')
   await page.getByRole('button', { name: '保存画布', exact: true }).click()
   await page.getByRole('status').filter({ hasText: '已保存' }).first().waitFor()

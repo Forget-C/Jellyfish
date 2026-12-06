@@ -212,6 +212,8 @@ KLING_MODELS = [
         category="video",
         description="Kling 3.0 Omni 文生、首帧和首尾帧图生视频",
     ),
+    ProviderModelCandidate(name="kling-4.0", category="video", description="Kling 4.0 全能参考生视频"),
+    ProviderModelCandidate(name="kling-4.0-flash", category="video", description="Kling 4.0 Flash 全能参考生视频"),
     ProviderModelCandidate(
         name="kling-v3",
         category="image",

@@ -47,7 +47,7 @@ try {
   await source.getByRole('button',{name:'卡片操作',exact:true}).click()
   await source.getByRole('button',{name:'连接到…',exact:true}).click()
   await page.getByRole('dialog',{name:'选择连接目标',exact:true}).waitFor()
-  await page.getByRole('button',{name:'连接到文本模型卡 · 卡片 2',exact:true}).first().click()
+  await page.getByRole('button',{name:'连接到文本生成卡 · 卡片 2',exact:true}).first().click()
   await page.getByRole('status').filter({hasText:'连接提供候选'}).waitFor()
   await delay(1400)
   const saved=(await(await fetch(storyboardCanvasApi(base, canvas.id))).json()).data

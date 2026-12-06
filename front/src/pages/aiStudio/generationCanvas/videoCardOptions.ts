@@ -2,7 +2,7 @@ import type { CanvasCompiledInput, CanvasModelCapability, CanvasResolvedOutput, 
 import { sourceKey } from './promptRules'
 
 type VideoReferenceUse = Pick<InputBinding, 'id' | 'source' | 'input_port' | 'subject_name'>
-export type CanvasVideoMode = 'text_to_video' | 'first_frame' | 'first_last_frames' | 'key_frames' | 'reference_images' | 'subject_reference'
+export type CanvasVideoMode = 'text_to_video' | 'first_frame' | 'first_last_frames' | 'key_frames' | 'reference_images' | 'subject_reference' | 'reference_videos'
 
 // Python str.strip includes four additional ASCII separators and preserves U+FEFF.
 const subjectWhitespace = `[\\p{White_Space}${String.fromCharCode(0x1c)}-${String.fromCharCode(0x1f)}]`
@@ -41,7 +41,7 @@ export function videoReferenceUses(card: VideoModelCard, outputs: CanvasResolved
     bindings.push({ ...use, id: 'design-use:' + use.id })
     purposes.add(key)
   }
-  return bindings.filter(use => use.input_port !== 'text' && (use.input_port === 'subject_video' ? 'video' : 'image') === use.source.port_id)
+  return bindings.filter(use => use.input_port !== 'text' && (['subject_video', 'reference_video'].includes(use.input_port) ? 'video' : 'image') === use.source.port_id)
 }
 
 function referenceMode({ first, last, keys, subjects }: { first: boolean; last: boolean; keys: boolean; subjects: boolean }): CanvasVideoMode {
@@ -52,6 +52,7 @@ function referenceMode({ first, last, keys, subjects }: { first: boolean; last: 
 }
 
 export function videoReferenceMode(uses: VideoReferenceUse[]): CanvasVideoMode {
+  if (uses.some(use => use.input_port === 'reference_video')) return 'reference_videos'
   if (uses.some(use => use.input_port === 'reference_image')) return 'reference_images'
   return referenceMode({
     first: uses.some(use => use.input_port === 'first_frame'),
@@ -70,7 +71,7 @@ const videoCombinationDiagnostics = new Set([
 export function compiledVideoReferences(card: VideoModelCard, compiled: CanvasCompiledInput) {
   const media = compiled.video_media
   if (!media) return undefined
-  const mode = media.reference_images?.length ? 'reference_images' : referenceMode({
+  const mode = media.reference_videos?.length ? 'reference_videos' : media.reference_images?.length ? 'reference_images' : referenceMode({
     first: !!media.frames?.first, last: !!media.frames?.last,
     keys: !!media.frames?.keys?.length, subjects: !!media.subjects?.length,
   })
@@ -109,7 +110,9 @@ export function videoReferenceIssue(capability: CanvasModelCapability, uses: Vid
   const actual = mode === 'reference_images' ? uses.filter(use => use.input_port === 'reference_image')
     : mode === 'subject_reference' && !capability.supports_subject_reference_with_frame_reference
       ? uses.filter(use => use.input_port.startsWith('subject_')) : uses
-  const frames = actual.filter(use => use.input_port !== 'reference_image' && !use.input_port.startsWith('subject_'))
+  const videoCount = actual.filter(use => use.input_port === 'reference_video').length
+  if (videoCount > 5) return '最多采用 5 段参考视频'
+  const frames = actual.filter(use => !['reference_image', 'reference_video'].includes(use.input_port) && !use.input_port.startsWith('subject_'))
   const subjects = actual.filter(use => use.input_port.startsWith('subject_'))
   if (['first_frame', 'last_frame'].some(port => frames.filter(use => use.input_port === port).length > 1)) {
     return '首尾帧各至多一项'
@@ -157,7 +160,7 @@ export function videoReferenceIssue(capability: CanvasModelCapability, uses: Vid
       || exceeds(videos, capability.max_videos_per_subject) || exceeds(total, capability.max_media_per_subject))) {
     return '主体参考数量超出模型限制'
   }
-  if (!(subjects.length && typeof capability.advisory_subject_image_limit === 'number') && exceeds(actual.filter(use => use.input_port === 'reference_image').length + frames.length + counts.reduce((count, group) => count + group.total, 0), rule?.max_references)) {
+  if (!(subjects.length && typeof capability.advisory_subject_image_limit === 'number') && exceeds(actual.filter(use => use.input_port === 'reference_image').length + videoCount + frames.length + counts.reduce((count, group) => count + group.total, 0), rule?.max_references)) {
     return '实际提交参考素材数量超出当前模式范围'
   }
 }

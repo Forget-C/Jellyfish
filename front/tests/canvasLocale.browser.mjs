@@ -70,7 +70,7 @@ try {
     await Promise.all([
       page.waitForResponse(response => response.url().includes('/models/canvas-runtime-text/capability') && response.ok()),
       (async () => {
-        await page.getByRole('menuitem', { name: t('文本模型卡', 'Text model card'), exact: true }).click()
+        await page.getByRole('menuitem', { name: t('文本生成卡', 'Text generation card'), exact: true }).click()
         await page.locator('article[data-card-type="model.text"]').press('Enter')
       })(),
     ])
@@ -83,7 +83,7 @@ try {
       return request.method() === 'PUT' && request.postDataJSON()?.document?.edges?.length === 1 && response.ok()
     })
     await page.getByRole('dialog', { name: t('选择连接目标', 'Select connection target') })
-      .getByRole('button', { name: t('连接到文本模型卡 · 卡片 2', 'Connect to Text model card · Card 2'), exact: true }).click()
+      .getByRole('button', { name: t('连接到文本生成卡 · 卡片 2', 'Connect to Text generation card · Card 2'), exact: true }).click()
     await connected
     const saved = page.getByRole('status', { name: t('画布保存状态', 'Canvas save status'), exact: true })
     await saved.filter({ hasText: t('已保存', 'Saved') }).waitFor()

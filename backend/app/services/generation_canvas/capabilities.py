@@ -91,7 +91,9 @@ async def model_capability(db: AsyncSession, model_id: str) -> CanvasModelCapabi
         for mode, rule in result.video_modes.items():
             rule.audio_switch = supports_video_audio_switch(key, model.name, mode)
         cap = resolve_video_capability(provider=key, model=model.name)
+        from app.core.integrations.kling.video_capabilities import KLING_4_MODELS
         from app.core.integrations.vidu.q3 import Q3_MODELS
+        result._kling_4_references = key == "kling" and model.name in KLING_4_MODELS
         result._vidu_q3_references = key == 'vidu' and model.name in Q3_MODELS
         result.requires_first_frame_for_last_frame = key == 'vidu' or (key == 'kling' and model.name.strip().lower() == 'kling-3.0')
         result.video_default_outputs = cap.default_outputs()
@@ -120,7 +122,8 @@ def video_reference_ports(modes: dict[VideoOperationMode, VideoModeDeclaration])
         ('first_frame', {'first_frame', 'first_last_frames'}),
         ('last_frame', {'first_last_frames'}),
         ('key_frame', {'key_frames'}),
-        ('reference_image', {'reference_images'}),
+        ('reference_image', {'reference_images', 'reference_videos'}),
+        ('reference_video', {'reference_videos'}),
     ) if candidates & supported]
     if 'subject_reference' in supported:
         ports.extend('subject_' + kind for kind in ('image', 'video')
@@ -152,6 +155,8 @@ def video_timing(capability: CanvasModelCapability) -> dict:
 
 def canvas_video_mode(media: VideoMediaInput) -> VideoOperationMode:
     """Classify the media actually included in canvas input compilation."""
+    if media.reference_videos:
+        return 'reference_videos'
     if media.reference_images:
         return "reference_images"
     frames = media.frames
@@ -191,12 +196,14 @@ def effective_video_audio(capability: CanvasModelCapability, mode: VideoOperatio
 def video_reference_issues(capability: CanvasModelCapability, media: VideoMediaInput) -> list[tuple[str, str]]:
     """Checks that require the complete set of actual canvas references."""
     frames = media.frames
-    if media.reference_images and (media.subjects or frames.keys or frames.first or frames.last):
+    if not media.reference_videos and media.reference_images and (media.subjects or frames.keys or frames.first or frames.last):
         return [("REFERENCE_MODE_CONFLICT", "普通参考图片与命名主体或帧参考不能同时提交，请选择一种用途")]
+    if len(media.reference_videos) > 5 and capability._kling_4_references:
+        return [("VIDEO_REFERENCE_LIMIT_EXCEEDED", "最多采用 5 段参考视频")]
     if frames.last and not frames.first and capability.requires_first_frame_for_last_frame:
         return [('FIRST_FRAME_REQUIRED', '当前模型使用尾帧时需要先采用首帧')]
     kinds = ['image'] * (int(bool(frames.first)) + int(bool(frames.last)) + len(frames.keys))
-    kinds += ["image"] * len(media.reference_images)
+    kinds += ["image"] * len(media.reference_images) + ["video"] * len(media.reference_videos)
     kinds += [reference.media_kind for group in media.subjects for reference in group.media]
     return video_mode_reference_issues(capability, canvas_video_mode(media), kinds)
 

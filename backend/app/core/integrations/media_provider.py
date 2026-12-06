@@ -98,16 +98,17 @@ class MediaProvider:
     async def invoke(self, input_: ProviderImageInput | ProviderVideoInput) -> RemoteTaskReference | tuple[MediaResult, ...]:
         """异步接口返回远端 ID，同步图片返回结果；任何失败都不重试提交。"""
         response = await self.submit_once(input_)
-        omni = isinstance(input_, ProviderVideoInput) and self.config.provider == "kling" and bool(input_.subject_references)
+        omni = isinstance(input_, ProviderVideoInput) and self.config.provider == "kling" and kling_omni.uses_omni(self.config.provider, input_.model, input_.subject_references)
+        modern_kling = self.config.provider == "kling" and "/omni-video/kling-4." in response.request.url.path
         try:
             data = self._decode(response)
         except ProviderDataError as error:
-            if omni and response.is_success and str(error) in {"provider response is not JSON", "provider response is not an object"}:
+            if (omni or modern_kling) and response.is_success and str(error) in {"provider response is not JSON", "provider response is not an object"}:
                 raise SubmissionUnconfirmed("可灵受理回执无效") from error
             raise
+        if (omni or modern_kling) and not (extract_task_id(data) or "").strip():
+            raise SubmissionUnconfirmed("可灵受理回执缺少任务 ID")
         if omni:
-            if not (extract_task_id(data) or "").strip():
-                raise SubmissionUnconfirmed("可灵受理回执缺少任务 ID")
             return kling_omni.receipt(response, self._task_id(data), data.get("request_id"))
         if isinstance(input_, ProviderVideoInput):
             return RemoteTaskReference("video_generation", self._task_id(data))
@@ -189,6 +190,12 @@ class MediaProvider:
             if state == "failed":
                 raise ProviderDataError(kling_omni.failure_reason(self.config, state, task.get("task_status_msg")))
         elif cfg.provider == "kling":
+            if not image and isinstance(data.get("data"), list):
+                match = next((entry for entry in data["data"] if isinstance(entry, dict) and str(entry.get("id")) == task_id), None)
+                if match is not None:
+                    data = {"data": [match]}
+                elif any(isinstance(entry, dict) and entry.get("id") for entry in data["data"]):
+                    raise ProviderDataError("可灵任务查询未返回匹配的任务 ID")
             state = normalize_image_state(data) if image else normalize_video_state(data)
         else:
             state = str(data.get("state") or data.get("status") or "").lower()

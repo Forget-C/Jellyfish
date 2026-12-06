@@ -64,6 +64,8 @@ async def test_kling_catalog_uses_static_model_map_without_network() -> None:
     assert {(item.name, item.category.value) for item in result.models} == {
         ("kling-3.0-turbo", "video"),
         ("kling-3.0", "video"),
+        ("kling-4.0", "video"),
+        ("kling-4.0-flash", "video"),
         ("kling-v3", "image"),
     }
     profiles = {item.name: item.capability_profile for item in result.models if item.category == "video"}

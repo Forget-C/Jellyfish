@@ -86,7 +86,7 @@ async def test_mcp_shows_historical_media_but_refuses_foreign_originals(runtime,
     async with mcp_connection(app) as client:
         history = await invoke(client, 'canvas_list_files', canvas_ref=ref, media_type='video', source_card_id='video')
         assert {item['file_id']: item['used_by'] for item in history['items']} == {
-            video_id: [{'card_id': 'video', 'name': '视频模型卡', 'reasons': ['current_output']}],
+            video_id: [{'card_id': 'video', 'name': '视频生成卡', 'reasons': ['current_output']}],
             'historical-video': [],
         }
         for foreign in ('outside-video', 'project-original'):

@@ -43,6 +43,7 @@ def validate_media_parameters(
             frame_references=VideoFrameReferences(first_frame=video_media.frames.first,
                                                   last_frame=video_media.frames.last, key_frames=video_media.frames.keys),
             reference_images=video_media.reference_images,
+            reference_videos=video_media.reference_videos,
             subject_references=[VideoSubjectReference(name=subject.name, media=subject.media)
                                 for subject in video_media.subjects],
         )

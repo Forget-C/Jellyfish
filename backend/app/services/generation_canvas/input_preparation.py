@@ -173,6 +173,9 @@ def build_video_inputs(card: ModelCard, media: list[CanvasResolvedOutput]) -> Vi
         frame = reference(ref, len(result.frames.keys) if binding.input_port == 'key_frame' else 0)
         if binding.input_port in ('subject_image', 'subject_video') and binding.source.port_id == binding.input_port.removeprefix('subject_') and (binding.subject_name or '').strip():
             add_subject(binding.subject_name.strip(), [ref])
+        if frame and frame.media_kind == 'video' and binding.input_port == 'reference_video':
+            result.reference_videos.append(frame.model_copy(update={'ordinal': len(result.reference_videos)}))
+            ordinary_positions[binding.id] = len(result.reference_videos)
         if frame and frame.media_kind == 'image':
             if binding.input_port in ('first_frame', 'last_frame'):
                 setattr(result.frames, 'first' if binding.input_port == 'first_frame' else 'last', frame)

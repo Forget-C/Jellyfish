@@ -205,8 +205,11 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
             if item and item.available:
                 if item.modality == 'text':
                     result.text += design_text(item)
+                elif port == 'reference_video' and video:
+                    result.text += f'@video_{video.ordinary_positions[binding.id]}'
                 elif port == 'reference_image' and video:
-                    result.text += f'[@{video.ordinary_positions[binding.id]}]'
+                    position = video.ordinary_positions[binding.id]
+                    result.text += f'@image_{position}' if capability and capability._kling_4_references else f'[@{position}]'
                 elif card.type == 'model.video':
                     if port in ('subject_image', 'subject_video'):
                         name = video.body_subject_names[identity_key(item.source)]
@@ -248,7 +251,7 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
         if capability and binding.input_port not in capability.input_ports:
             issue('UNSUPPORTED_INPUT', '当前模型不支持实际使用的输入', binding.id, ['input_bindings', binding.id])
         item = by_source.get(identity_key(binding.source))
-        expected = {'text': 'text', 'first_frame': 'image', 'last_frame': 'image', 'reference_image': 'image', 'key_frame': 'image', 'subject_image': 'image', 'subject_video': 'video'}
+        expected = {'text': 'text', 'first_frame': 'image', 'last_frame': 'image', 'reference_image': 'image', 'key_frame': 'image', 'subject_image': 'image', 'subject_video': 'video', 'reference_video': 'video'}
         if card.type == 'model.video' and expected.get(binding.input_port) != binding.source.port_id:
             issue('INPUT_BINDING_TYPE', '输入用途与来源类型不匹配，不提供隐式转换', binding.id, ['input_bindings', binding.id])
         if (card.type == 'model.video' and (binding.id not in mentioned or binding.subject_name is not None)
@@ -312,12 +315,12 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
             mode_port = {
                 'first_frame': ('first_frame', 'last_frame'),
                 'first_last_frames': ('last_frame',), 'key_frames': ('key_frame',),
-                'subject_reference': ('subject_image', 'subject_video'), 'reference_images': ('reference_image',),
+                'subject_reference': ('subject_image', 'subject_video'), 'reference_images': ('reference_image',), 'reference_videos': ('reference_video',),
             }.get(video_mode, ())
             adopted = next((binding for binding in reversed(card.input_bindings) if binding.input_port in mode_port), None)
             declared = capability._declared_video_modes.get(video_mode) if capability._declared_video_modes is not None else None
             kinds = [ref.media_kind for group in media.subjects for ref in group.media]
-            reference_count = len(kinds) + len(media.reference_images) + len(media.frames.keys) + int(bool(media.frames.first)) + int(bool(media.frames.last))
+            reference_count = len(kinds) + len(media.reference_videos) + len(media.reference_images) + len(media.frames.keys) + int(bool(media.frames.first)) + int(bool(media.frames.last))
             if declared and not declared.supported and capability.video_modes[video_mode].supported:
                 issue('VIDEO_MODE_DECLARATION_MISMATCH', '当前模型未声明支持本次视频模式，将按原用途尝试提交',
                       adopted.id if adopted else None, ['input_bindings', adopted.id] if adopted else ['model_id'], warning=True)

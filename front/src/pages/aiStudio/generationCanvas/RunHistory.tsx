@@ -103,7 +103,7 @@ export function RunHistory({ menuTrigger, runs, canvas, catalog, currentOutputs,
   const cardName = (id: string, node: CanvasNodeRead) => {
     const card = actualCards.get(id)
     const type = card?.type || node.basis?.card?.type
-    const titles: Record<string, string> = { 'model.text': '文本模型卡', 'model.image': '图片模型卡', 'model.video': '视频模型卡' }
+    const titles: Record<string, string> = { 'model.text': '文本生成卡', 'model.image': '图片生成卡', 'model.video': '视频生成卡' }
     return canvas.display_titles?.['card:' + id] || (card && 'name' in card && card.name?.trim())
       || uiText(catalog?.cards.find(definition => definition.type === type)?.title || titles[type] || "生成卡")
   }

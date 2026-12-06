@@ -1306,7 +1306,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
       options={inputPorts(card).filter(port => port !== 'text').map(port => ({ value: port, label: uiText("新建{{value1}}内容卡", { value1: inputLabel(card, port) }) }))}
       onChange={targetPort => {
         if (!targetPort) return
-        const sourcePort = ['first_frame', 'last_frame', 'key_frame', 'reference_image', 'subject_image'].includes(targetPort) ? 'image' : targetPort === 'subject_video' ? 'video' : targetPort
+        const sourcePort = ['first_frame', 'last_frame', 'key_frame', 'reference_image', 'subject_image'].includes(targetPort) ? 'image' : ['subject_video', 'reference_video'].includes(targetPort) ? 'video' : targetPort
         const source = { id: crypto.randomUUID(), type: `content.${sourcePort}`, type_version: 1, file_id: null, uploading: false }
         connectDocument({ ...latest.current, cards: [...(latest.current.cards || []), source] }, { id: crypto.randomUUID(), source_card: source.id, source_port: sourcePort, target_card: card.id, target_port: targetPort })
       }} />
@@ -1470,7 +1470,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
       return
     }
     setUploadLibrary(mode === 'library')
-    const sourcePort = ['first_frame', 'last_frame', 'key_frame', 'reference_image', 'subject_image'].includes(key) ? 'image' : key === 'subject_video' ? 'video' : key.replace(/_example$/, '')
+    const sourcePort = ['first_frame', 'last_frame', 'key_frame', 'reference_image', 'subject_image'].includes(key) ? 'image' : ['subject_video', 'reference_video'].includes(key) ? 'video' : key.replace(/_example$/, '')
     const source = { id: crypto.randomUUID(), type: `content.${sourcePort}`, type_version: 1, file_id: null, uploading: false } as MediaCard
     const next = { ...latest.current, cards: [...(latest.current.cards || []), source] }
     const edge = { id: crypto.randomUUID(), source_card: source.id, source_port: sourcePort, target_card: card.id, target_port: key }

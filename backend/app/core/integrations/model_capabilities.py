@@ -87,7 +87,7 @@ def model_profile(provider: str, model: str, category: str,
         "openai": ("gpt-image-", "dall-e-", "sora-"),
         "volcengine": ("doubao-seedream-", "doubao-seedance-"),
         "vidu": ("viduq1", "viduq2", "viduq3", "vidu2.0"),
-        "kling": ("kling-v3", "kling-3.0"),
+        "kling": ("kling-v3", "kling-3.0", "kling-4.0"),
     }
     families = known_families.get(provider, ())
     name = model.strip().lower()
@@ -100,7 +100,7 @@ def model_profile(provider: str, model: str, category: str,
     if for_creation and category == "video":
         # 默认勾选生成模式和视频带音轨；执行时再与适配器能力求交。
         for name, mode in modes.items():
-            if name == "reference_images" or provider == "kling" or (provider == "vidu" and model.startswith("viduq3")):
+            if name in {"reference_images", "reference_videos"} or provider == "kling" or (provider == "vidu" and model.startswith("viduq3")):
                 continue
             mode.supported = True
             mode.native_audio_output = True

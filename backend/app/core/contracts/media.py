@@ -88,12 +88,17 @@ class VideoMediaInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     frames: VideoFrameMediaReferences = Field(default_factory=VideoFrameMediaReferences)
+    reference_videos: list[MediaReference] = Field(default_factory=list, exclude_if=lambda values: not values)
     reference_images: list[MediaReference] = Field(default_factory=list, exclude_if=lambda values: not values)
     subjects: list[VideoSubjectMediaReference] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def require_unique_subject_names(self) -> "VideoMediaInput":
         """按规范化名称去重，避免 Provider 的 @name 语义发生歧义。"""
+        if any(ref.media_kind != "video" for ref in self.reference_videos):
+            raise ValueError("video references must be videos")
+        if len({ref.ordinal for ref in self.reference_videos}) != len(self.reference_videos):
+            raise ValueError("video reference ordinals must be unique")
         if any(ref.media_kind != "image" for ref in self.reference_images):
             raise ValueError("ordinary references must be images")
         if len({ref.ordinal for ref in self.reference_images}) != len(self.reference_images):

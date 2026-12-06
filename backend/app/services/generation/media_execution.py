@@ -87,10 +87,34 @@ async def load_media_inputs(db: AsyncSession, task: Task) -> tuple[ResolvedGener
     return snapshot, by_id
 
 
+def _validate_reference_video_files(model: str | None, files: list[FileItem]) -> None:
+    """Check local format and known metadata before issuing a signed address."""
+    limit = 20_000 if model == "kling-4.0-flash" else 30_000
+    for file in files:
+        mime = file.content_type
+        if not mime or mime == "application/octet-stream":
+            mime = mimetypes.guess_type(file.storage_key)[0]
+        if mime not in {"video/mp4", "video/quicktime"}:
+            raise ProviderDataError("参考视频需要 MP4 或 MOV 格式")
+        if file.size_bytes is not None and not 0 < file.size_bytes <= 300 * 1024 * 1024:
+            raise ProviderDataError("参考视频单段大小必须在 300 MB 以内")
+        if file.duration_ms is not None and not 3000 <= file.duration_ms <= limit:
+            raise ProviderDataError(f"参考视频单段时长须在 3 至 {limit // 1000} 秒之间")
+    if sum(file.duration_ms or 0 for file in files) > limit:
+        raise ProviderDataError(f"参考视频总时长不能超过 {limit // 1000} 秒")
+
+
 async def build_media_input(task: Task, snapshot: ResolvedGenerationSnapshot, files: dict[str, FileItem]) -> ProviderImageInput | ProviderVideoInput:
     """下载输入文件并构造执行期契约，调用方必须已退出数据库会话。"""
     urls = {}
+    references = snapshot.media.reference_videos if isinstance(snapshot.media, VideoMediaInput) else []
+    signed_ids = {ref.file_id for ref in references}
+    if references:
+        _validate_reference_video_files(task.input_snapshot.get("model_name"), [files[ref.file_id] for ref in references])
     for file in files.values():
+        if file.id in signed_ids:
+            urls[file.id] = await storage.prepare_provider_media_url(key=file.storage_key)
+            continue
         content = await storage.storage_backend.download_file(key=file.storage_key)
         if not content:
             raise ProviderDataError("input_file_empty")
@@ -144,6 +168,7 @@ async def build_media_input(task: Task, snapshot: ResolvedGenerationSnapshot, fi
     video_input = CanvasProviderVideoInput if canvas_submission else ProviderVideoInput
     video = video_input(prompt=snapshot.execution_prompt, model=model_name, ratio=operation.ratio,
                                seconds=operation.seconds, seed=operation.seed, resolution=operation.resolution,
+                               reference_videos=[urls[r.file_id] for r in sorted(media.reference_videos, key=lambda r: r.ordinal)] if media else [],
                                reference_images=[urls[r.file_id] for r in sorted(media.reference_images, key=lambda r: r.ordinal)] if media else [],
                                audio=operation.audio, frame_references=frames, subject_references=subjects)
     config = snapshot.execution_config

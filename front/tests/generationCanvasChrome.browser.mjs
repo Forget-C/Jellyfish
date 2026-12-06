@@ -62,7 +62,7 @@ try {
   assert.deepEqual(await page.getByLabel('生成画布视口').boundingBox(), surface)
   await page.getByRole('button', { name: '关闭详情', exact: true }).click()
   await openCardList(page, '模型生成')
-  await page.getByRole('button', { name: '文本模型卡', exact: true }).click()
+  await page.getByRole('button', { name: '文本生成卡', exact: true }).click()
   assert.equal(await page.getByRole('button',{name:'预检运行',exact:true}).isDisabled(),true,'empty model input cannot submit')
   await page.getByRole('textbox',{name:'模型正文',exact:true}).fill('画布外壳预检验证')
   await page.getByRole('button', { name: '预检运行', exact: true }).click()

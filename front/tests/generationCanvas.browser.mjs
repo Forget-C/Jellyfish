@@ -190,13 +190,13 @@ try {
   await page.getByRole('button', { name: '返回画布列表', exact: true }).waitFor()
   await page.setViewportSize({ width: 1440, height: 960 })
   await openCardList(page, '模型生成')
-  await page.getByRole('button', { name: '文本模型卡', exact: true }).click()
+  await page.getByRole('button', { name: '文本生成卡', exact: true }).click()
   await page.getByRole('textbox', { name: '模型正文', exact: true }).fill('验证未选择模型的预检定位')
   await page.getByRole('button', { name: '预检运行', exact: true }).click()
   await page.getByRole('dialog', { name: '运行预检', exact: true }).waitFor()
   await page.getByRole('button', { name: '定位问题', exact: true }).first().click()
   await page.getByRole('dialog', { name: '运行预检', exact: true }).waitFor({ state: 'hidden' })
-  await page.getByRole('complementary', { name: '文本模型卡', exact: true }).waitFor()
+  await page.getByRole('complementary', { name: '文本生成卡', exact: true }).waitFor()
   const recoverable = (await (await fetch(base, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: '设置恢复基线' }),
   })).json()).data

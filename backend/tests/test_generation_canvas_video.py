@@ -1126,3 +1126,65 @@ async def test_unmapped_subject_is_confirmed_and_restored_on_compatible_model(ru
     assert restored['can_run'], restored['diagnostics']
     assert restored['input']['video_media']['subjects'][0]['media'][0]['file_id'] == image
     assert '@沈雁秋' in restored['input']['text']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("model_name", ["kling-4.0", "kling-4.0-flash"])
+async def test_kling_canvas_reference_video_reaches_provider(runtime, image_storage, monkeypatch, model_name):
+    from app.api.v1.routes.studio.files import router
+    from app.task_worker import TaskWorker
+    runtime.app.include_router(router, prefix="/files")
+    uploaded = await runtime.client.post("/files/upload", files={"file": ("ref.mp4", b"original video", "video/mp4")},
+        data={"project_id": runtime.project_id, "usage_kind": "canvas_upload", "source_ref": runtime.canvas_id})
+    assert uploaded.status_code == 201, uploaded.text
+    file_id = uploaded.json()["data"]["id"]
+    async with runtime.sessions.begin() as db:
+        model = await db.get(Model, runtime.model_id)
+        model.category, model.name, model.params = "video", model_name, {}
+        selected = await db.get(Provider, runtime.provider_id)
+        selected.provider_key = "kling"
+    source = {"canvas_id": runtime.canvas_id, "card_id": "clip", "port_id": "video", "position": 0}
+    doc = runtime.document
+    doc["cards"] = [
+        {"id": "clip", "type": "content.video", "file_id": file_id},
+        {"id": "v", "type": "model.video", "model_id": runtime.model_id,
+         "config": {"ratio": "16:9", "seconds": 5, "resolution": "720p"},
+         "prompt": {"segments": [{"kind": "text", "id": "prompt", "text": "参考 "},
+                                 {"kind": "reference", "id": "mention", "binding_id": "ref", "source": source}]},
+         "input_bindings": [{"id": "ref", "source": source, "input_port": "reference_video"}]},
+    ]
+    doc["edges"] = [{"id": "clip", "source_card": "clip", "source_port": "video",
+                     "target_card": "v", "target_port": "reference_video"}]
+    doc["input_order"] = {"v": {"reference_video": ["clip"]}}
+    saved = await runtime.client.put(runtime.url, json={"request_id": "clip-run", "expected_revision": 1, "document": doc})
+    assert saved.status_code == 200, saved.text
+    preview = (await runtime.client.post(runtime.url + "/precheck", json={"card_id": "v"})).json()["data"]
+    assert preview["can_run"], preview
+    accepted = await runtime.client.post(runtime.url + "/runs", json={"request_id": "clip-run", "preview_token": preview["preview_token"]})
+    assert accepted.status_code == 200, accepted.text
+    signed_url = "https://storage.test/ref.mp4?X-Amz-Expires=3600"
+    async def sign(*, key):
+        assert image_storage[key][0] == b"original video"
+        return signed_url
+    monkeypatch.setattr("app.core.storage.prepare_provider_media_url", sign)
+    requests = []
+    def remote(request):
+        requests.append(request)
+        if request.method == "POST":
+            return httpx.Response(200, json={"code": 0, "data": {"id": "task"}})
+        return httpx.Response(200, json={"code": 0, "data": [{"id": "task", "status": "succeeded",
+            "outputs": [{"type": "video", "url": "https://media.test/out.mp4"}]}]}) if request.url.host != "media.test" else httpx.Response(200, content=b"generated video", headers={"Content-Type": "video/mp4"})
+    async with httpx.AsyncClient(transport=httpx.MockTransport(remote)) as client:
+        worker = TaskWorker(runtime.sessions, client=client)
+        await worker.tick()
+        await asyncio.gather(*worker.jobs.values())
+        await asyncio.sleep(0)
+        await worker.tick()
+        await asyncio.gather(*worker.jobs.values())
+        worker.text_pool.shutdown(wait=False)
+    assert requests[0].url.path.endswith("/omni-video/" + model_name)
+    assert json.loads(requests[0].content)["contents"] == [
+        {"type": "prompt", "text": "参考 @video_1"},
+        {"type": "feature_video", "id": "video_1", "url": signed_url},
+    ]
+    assert image_storage["generated/" + accepted.json()["data"]["task_ids"][0] + "/0"][0] == b"generated video"

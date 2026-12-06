@@ -12,6 +12,9 @@ def resolve_video_adapter_usage(*, provider: ProviderKey, model: str | None) -> 
         return VideoAdapterUsage(("key_frame", "first_frame", "last_frame"), (), True)
     if provider == "kling":
         name = (model or "").strip().lower()
+        if name in {"kling-4.0", "kling-4.0-flash"}:
+            roles = ("first_frame", "key_frame", "last_frame") if name == "kling-4.0" else ("first_frame",)
+            return VideoAdapterUsage(roles, (), True)
         if name == "kling-3.0":
             return VideoAdapterUsage(KLING_FRAME_ROLES, ("image",), True)
         if name == "kling-3.0-turbo":
@@ -32,6 +35,8 @@ def video_route_sends_ratio(provider: ProviderKey, model: str | None, mode: str)
 
 def preferred_video_reference_ports(ports: set[str], *, combine_subjects_and_frames: bool) -> set[str]:
     """Apply request routing precedence to mapped reference ports for canvas projection."""
+    if 'reference_video' in ports:
+        return ports
     if 'reference_image' in ports:
         return {'reference_image'}
     subjects = ports & {'subject_image', 'subject_video'}

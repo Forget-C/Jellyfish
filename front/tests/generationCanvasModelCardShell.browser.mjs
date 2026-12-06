@@ -200,7 +200,7 @@ try {
   await page.screenshot({path:join(output,'model-cards-mobile.png')})
   await page.setViewportSize({width:1440,height:1200})
   const header=page.locator('[data-card-id="short"] > header')
-  const moveHandle = header.getByRole('button', { name: '移动布局：文本模型卡', exact: true })
+  const moveHandle = header.getByRole('button', { name: '移动布局：文本生成卡', exact: true })
   await moveHandle.hover()
   const box = await moveHandle.boundingBox()
   const start = { x: box.x + box.width / 2, y: box.y + box.height / 2 }

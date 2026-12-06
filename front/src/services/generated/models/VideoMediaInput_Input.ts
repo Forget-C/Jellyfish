@@ -10,6 +10,7 @@ import type { VideoSubjectMediaReference } from './VideoSubjectMediaReference';
  */
 export type VideoMediaInput_Input = {
     frames?: VideoFrameMediaReferences;
+    reference_videos?: Array<MediaReference>;
     reference_images?: Array<MediaReference>;
     subjects?: Array<VideoSubjectMediaReference>;
 };

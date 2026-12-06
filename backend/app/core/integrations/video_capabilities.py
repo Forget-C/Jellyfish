@@ -50,6 +50,8 @@ def describe_video_modes(
         supported_modes.add("key_frames")
     if usage.subject_media_kinds and (capability.supports_subject_image_reference or capability.supports_subject_video_reference):
         supported_modes.add("subject_reference")
+    if provider == "kling":
+        supported_modes.update(capability.default_output_by_mode.keys() & {"reference_images", "reference_videos"})
     declarations = dict(declarations)
     if capability.seconds_by_resolution:
         for mode in supported_modes:
@@ -117,6 +119,10 @@ def describe_video_modes(
                 exposed_kinds.discard("image")
             if not capability.supports_subject_video_reference:
                 exposed_kinds.discard("video")
+        elif mode == "reference_videos":
+            exposed_kinds = {"image", "video"}
+            if rule.max_references is None:
+                rule = rule.model_copy(update={"max_references": 15})
         else:
             exposed_kinds = set() if mode == "text_to_video" else {"image"}
         if rule.reference_kinds is not None:
@@ -193,9 +199,11 @@ def validate_video_declaration(
     subjects = input_.subject_references
     mode = video_reference_mode(first=bool(frames.first_frame), last=bool(frames.last_frame),
                                 keys=bool(frames.key_frames), subjects=bool(subjects))
-    if input_.reference_images:
+    if input_.reference_videos:
+        mode = "reference_videos"
+    elif input_.reference_images:
         mode = "reference_images"
-    if provider == "kling" and frames.last_frame and not frames.first_frame:
+    if provider == "kling" and (input_.model or "").startswith("kling-3.") and frames.last_frame and not frames.first_frame:
         raise ValueError("Kling image-to-video requires first_frame")
     defaults = resolve_video_capability(provider=provider, model=input_.model).default_output_by_mode.get(mode)
     if input_.resolution is not None and provider != "vidu" and not (provider == "kling" and defaults):
@@ -217,6 +225,7 @@ def validate_video_declaration(
     if frames and frame_count and subjects and rule.combine_subjects_and_frames is False:
         raise ValueError("subject and frame references cannot be combined in this video mode")
     reference_kinds = ["image"] * (frame_count + len(input_.reference_images))
+    reference_kinds.extend(["video"] * len(input_.reference_videos))
     for subject in subjects:
         if isinstance(input_, ProviderVideoInput):
             reference_kinds.extend(["image"] * len(subject.images) + ["video"] * len(subject.videos))

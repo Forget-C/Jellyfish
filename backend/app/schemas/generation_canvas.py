@@ -200,7 +200,7 @@ class TextModelCard(ModelCard):
     """纯文本模型，不虚报多模态理解能力。"""
     type: Literal['model.text'] = 'model.text'
     config: TextModelConfig = Field(default_factory=TextModelConfig)
-    input_ports: ClassVar[tuple[str, ...]] = ('text',)
+    input_ports: ClassVar[tuple[str, ...]] = ('text', 'reference_video')
     output_ports: ClassVar[tuple[str, ...]] = ('text', 'check_basis')
 
 
@@ -209,7 +209,7 @@ class ImageModelCard(ModelCard):
     type: Literal['model.image'] = 'model.image'
     config: ImageModelConfig = Field(default_factory=ImageModelConfig)
     frame_targets: list[ImageFrameTarget] = Field(default_factory=list)
-    input_ports: ClassVar[tuple[str, ...]] = ('text', 'image')
+    input_ports: ClassVar[tuple[str, ...]] = ('text', 'image', 'reference_video')
     output_ports: ClassVar[tuple[str, ...]] = ('image', 'check_basis')
 
 
@@ -220,7 +220,7 @@ class VideoModelCard(ModelCard):
     generated_prompt: GeneratedVideoPrompt | None = Field(default=None, exclude_if=lambda value: value is None)
     config: VideoModelConfig = Field(default_factory=VideoModelConfig)
     design_media_uses: list[DesignMediaUse] = Field(default_factory=list)
-    input_ports: ClassVar[tuple[str, ...]] = ('text', 'first_frame', 'last_frame', 'key_frame', 'reference_image', 'subject_image', 'subject_video')
+    input_ports: ClassVar[tuple[str, ...]] = ('text', 'first_frame', 'last_frame', 'key_frame', 'reference_image', 'reference_video', 'subject_image', 'subject_video')
     output_ports: ClassVar[tuple[str, ...]] = ('video', 'check_basis')
 
     @model_validator(mode='after')
@@ -316,6 +316,7 @@ class CanvasModelCapability(BaseModel):
     advisory_subject_image_limit: int | None = None
     can_enable_subject_images: bool = False
     requires_first_frame_for_last_frame: bool = False
+    _kling_4_references: bool = PrivateAttr(default=False)
     _vidu_q3_references: bool = PrivateAttr(default=False)
     _declared_video_modes: dict[VideoOperationMode, VideoModeDeclaration] | None = PrivateAttr(default=None)
     max_subjects: int | None = None

@@ -91,7 +91,7 @@ try {
   const reading=page.getByRole('dialog',{name:'堆叠内容（只读）',exact:true})
   await reading.waitFor()
   assert.equal(await reading.getByRole('article').count(),2,'readonly view keeps every member')
-  assert.equal(await reading.getByRole('article',{name:/只读成员 文本模型卡 · model/}).getAttribute('data-filter-match'),'true')
+  assert.equal(await reading.getByRole('article',{name:/只读成员 文本生成卡 · model/}).getAttribute('data-filter-match'),'true')
   assert.equal(await reading.getByRole('article',{name:/只读成员 文本内容卡 · stacktex/}).getAttribute('data-filter-match'),'false')
   await page.waitForFunction(()=>{const dialog=[...document.querySelectorAll('[role="dialog"]')].find(item=>item.textContent.includes('堆叠内容')&&item.getClientRects().length);return dialog && getComputedStyle(dialog.closest('.ant-modal')).opacity==='1'})
   await page.screenshot({path:join(output,'filter-stack-reading.png'),animations:'disabled'})

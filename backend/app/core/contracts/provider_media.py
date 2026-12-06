@@ -45,6 +45,7 @@ class ProviderVideoInput(VideoGenerationInput):
     """保留视频参数校验，帧和主体地址只在执行期间存在。"""
 
     frame_references: ProviderVideoFrames = Field(default_factory=ProviderVideoFrames)
+    reference_videos: list[str] = Field(default_factory=list)
     reference_images: list[str] = Field(default_factory=list)
     subject_references: list[ProviderVideoSubject] = Field(default_factory=list)
 
