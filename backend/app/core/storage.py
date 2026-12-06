@@ -11,8 +11,11 @@ from __future__ import annotations
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
 from ipaddress import ip_address
+from re import fullmatch
 from shutil import copyfileobj
+from tempfile import TemporaryFile
 from typing import Any, BinaryIO
 from urllib.parse import urlparse
 
@@ -27,6 +30,13 @@ from app.core.contracts.storage import StorageBackend, StorageFailure, StorageFi
 
 
 PROVIDER_MEDIA_URL_TTL = 3600
+_PROVIDER_MEDIA_FORMATS = {
+    "video/mp4": ("video/mp4", "mp4"),
+    "video/quicktime": ("video/quicktime", "mov"),
+    "audio/mpeg": ("audio/mpeg", "mp3"),
+    "audio/wav": ("audio/wav", "wav"),
+    "audio/x-wav": ("audio/wav", "wav"),
+}
 
 @dataclass
 class StoredFileInfo:
@@ -87,10 +97,10 @@ def _require_provider_endpoint(endpoint: str) -> None:
         raise StorageFailure("供应商需要公网可达的 S3 HTTPS 端点，请配置公网内部端点或外部桶")
 
 
-def _presign_provider_get(
-    *, bucket: str, key: str, endpoint: str | None, region: str | None,
+def _provider_signing_client(
+    *, endpoint: str | None, region: str | None,
     access_key: str | None, secret_key: str | None, addressing_style: str,
-) -> str:
+):
     if endpoint:
         _require_provider_endpoint(endpoint)
     session = boto3.Session(aws_access_key_id=access_key, aws_secret_access_key=secret_key)
@@ -103,12 +113,15 @@ def _presign_provider_get(
         expiry = getattr(credentials, "_expiry_time", None)
         if not expiry or expiry < datetime.now(timezone.utc) + timedelta(seconds=PROVIDER_MEDIA_URL_TTL):
             raise StorageFailure("S3 临时签名凭据的剩余有效期须至少为一小时")
-    client = session.client(
+    return session.client(
         "s3", endpoint_url=endpoint, region_name=region,
         aws_access_key_id=frozen.access_key, aws_secret_access_key=frozen.secret_key,
         aws_session_token=frozen.token,
         config=BotoConfig(signature_version="s3v4", s3={"addressing_style": addressing_style}),
     )
+
+
+def _presign_provider_get(client, *, bucket: str, key: str) -> str:
     url = client.generate_presigned_url(
         "get_object", Params={"Bucket": bucket, "Key": key}, ExpiresIn=PROVIDER_MEDIA_URL_TTL,
     )
@@ -116,23 +129,118 @@ def _presign_provider_get(
     return url
 
 
+def _external_object_exists(client, bucket: str, key: str, *, digest: str, mime: str, size: int) -> bool:
+    try:
+        info = client.head_object(Bucket=bucket, Key=key)
+    except ClientError as error:
+        if error.response.get("Error", {}).get("Code") in {"404", "NoSuchKey", "NotFound"}:
+            return False
+        raise
+    if (info.get("Metadata", {}).get("sha256"), info.get("ContentType"), info.get("ContentLength")) != (
+        digest, mime, size,
+    ):
+        raise StorageFailure("外部 S3 副本的摘要、媒体类型或大小与原文件不一致")
+    return True
+
+
+def _external_object_key(digest: str, extension: str) -> str:
+    basename = f"provider-references/v1/sha256/{digest[:2]}/{digest}.{extension}"
+    prefix = settings.s3_external_base_path.strip().strip("/")
+    return f"{prefix}/{basename}" if prefix else basename
+
+
+def _write_external_object(client, bucket: str, key: str, *, digest: str, mime: str, size: int, data) -> None:
+    for _ in range(3):
+        data.seek(0)
+        try:
+            client.put_object(
+                Bucket=bucket, Key=key, IfNoneMatch="*", Body=data, ContentLength=size,
+                ContentType=mime, Metadata={"sha256": digest},
+            )
+            return
+        except ClientError as error:
+            code = error.response.get("Error", {}).get("Code")
+            if code not in {"412", "PreconditionFailed", "ConditionalRequestConflict"}:
+                raise
+            if _external_object_exists(client, bucket, key, digest=digest, mime=mime, size=size):
+                return
+    raise StorageFailure("外部 S3 对象写入冲突，请重试素材准备")
+
+
+def _deliver_external_media(client, bucket: str, source_bucket: str, source_key: str) -> str:
+    source = _build_s3_client()
+    info = source.head_object(Bucket=source_bucket, Key=source_key)
+    source_type = info.get("ContentType", "").partition(";")[0].strip().lower()
+    if source_type not in _PROVIDER_MEDIA_FORMATS:
+        raise StorageFailure("原文件缺少支持的媒体类型，无法交付到外部 S3")
+    mime, extension = _PROVIDER_MEDIA_FORMATS[source_type]
+    size = info["ContentLength"]
+    known_hash = info.get("Metadata", {}).get("sha256", "")
+    matches = fullmatch(r"[a-fA-F0-9]{64}", known_hash)
+    if matches:
+        known_hash = known_hash.lower()
+        key = _external_object_key(known_hash, extension)
+        if _external_object_exists(client, bucket, key, digest=known_hash, mime=mime, size=size):
+            return key
+
+    original = source.get_object(Bucket=source_bucket, Key=source_key, IfMatch=info["ETag"])
+    with closing(original["Body"]) as body, TemporaryFile() as data:
+        sha = sha256()
+        for chunk in body.iter_chunks(1024 * 1024):
+            sha.update(chunk)
+            data.write(chunk)
+        digest = sha.hexdigest()
+        if data.tell() != size or (matches and digest != known_hash):
+            raise StorageFailure("原文件字节与存储元数据不一致")
+        key = _external_object_key(digest, extension)
+        if matches or not _external_object_exists(client, bucket, key, digest=digest, mime=mime, size=size):
+            _write_external_object(client, bucket, key, digest=digest, mime=mime, size=size, data=data)
+        return key
+
+
+def _sign_provider_media(key: str, internal_bucket: str) -> str:
+    external_bucket = settings.s3_external_bucket_name.strip()
+    external_secret = settings.s3_external_secret_access_key.get_secret_value()
+    external_options = (
+        settings.s3_external_endpoint_url, settings.s3_external_region_name,
+        settings.s3_external_access_key_id, external_secret,
+        settings.s3_external_addressing_style, settings.s3_external_base_path,
+    )
+    if not external_bucket:
+        if any(external_options):
+            raise StorageFailure("外部 S3 配置缺少 S3_EXTERNAL_BUCKET_NAME")
+        client = _provider_signing_client(
+            endpoint=settings.s3_endpoint_url or None, region=settings.s3_region_name or None,
+            access_key=settings.s3_access_key_id or None, secret_key=settings.s3_secret_access_key or None,
+            addressing_style=_resolve_s3_addressing_style(),
+        )
+        return _presign_provider_get(client, bucket=internal_bucket, key=key)
+
+    if bool(settings.s3_external_access_key_id) != bool(external_secret):
+        raise StorageFailure("外部 S3 访问密钥和私钥须成对配置")
+    client = _provider_signing_client(
+        endpoint=settings.s3_external_endpoint_url or None, region=settings.s3_external_region_name or None,
+        access_key=settings.s3_external_access_key_id or None, secret_key=external_secret or None,
+        addressing_style=settings.s3_external_addressing_style or "auto",
+    )
+    external_key = _deliver_external_media(client, external_bucket, internal_bucket, key)
+    return _presign_provider_get(client, bucket=external_bucket, key=external_key)
+
+
 async def prepare_provider_media_url(*, key: str) -> str:
-    """Sign a GET for a logical object key after the caller verifies access to the file."""
+    """Prepare a signed URL after the caller verifies access to the source file."""
     bucket = settings.s3_bucket_name
     if not bucket:
         raise StorageFailure("内部 S3 桶未配置")
 
-    def _sign() -> str:
-        return _presign_provider_get(
-            bucket=bucket, key=_normalize_key(key), endpoint=settings.s3_endpoint_url or None,
-            region=settings.s3_region_name or None, access_key=settings.s3_access_key_id or None,
-            secret_key=settings.s3_secret_access_key or None, addressing_style=_resolve_s3_addressing_style(),
-        )
-
     try:
-        return await to_thread.run_sync(_sign)
-    except (BotoCoreError, Boto3Error, ClientError, ValueError) as error:
-        raise StorageFailure(f"S3 下载链接签发失败（{type(error).__name__}）") from None
+        return await to_thread.run_sync(_sign_provider_media, _normalize_key(key), bucket)
+    except ClientError as error:
+        status = error.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+        operation = error.operation_name
+        raise StorageFailure(f"S3 素材交付失败（{operation}，HTTP {status}）") from None
+    except (BotoCoreError, Boto3Error, OSError, ValueError) as error:
+        raise StorageFailure(f"S3 素材交付或签名失败（{type(error).__name__}）") from None
 
 
 def _build_public_url(key: str) -> str:

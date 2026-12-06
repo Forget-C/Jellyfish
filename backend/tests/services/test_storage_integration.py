@@ -1,5 +1,6 @@
 """真实对象存储联调：仅操作独立随机前缀，不调用生成供应商。"""
 
+import asyncio
 import base64
 import os
 from datetime import datetime, timedelta, timezone
@@ -10,6 +11,7 @@ import pytest
 import botocore.auth
 from botocore.exceptions import ClientError
 from fastapi import HTTPException
+from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.config import settings
@@ -128,3 +130,61 @@ async def test_real_storage_output_history_and_deletion(monkeypatch):
                 await storage.delete_file(key=key)
         finally:
             await engine.dispose()
+
+
+async def test_external_provider_copy_is_shared_and_independently_deleted(monkeypatch):
+    """同一份内容的并发交付在版本桶中也只产生一次写入。"""
+    if os.environ.get("JELLYFISH_TEST_STORAGE") != "1":
+        pytest.skip("Set JELLYFISH_TEST_STORAGE=1 to test configured storage in an isolated bucket")
+    endpoint = httpx.URL(settings.s3_endpoint_url or "")
+    if endpoint.host not in {"localhost", "127.0.0.1", "::1"}:
+        pytest.skip("External-copy integration requires isolated local S3")
+    prefix = f"validation/{uuid4().hex}"
+    target_bucket = f"kling-validation-{uuid4().hex}"
+    monkeypatch.setattr(settings, "s3_base_path", prefix)
+    monkeypatch.setattr(settings, "s3_addressing_style", "path")
+    for name, value in {
+        "bucket_name": target_bucket, "endpoint_url": str(endpoint), "region_name": settings.s3_region_name,
+        "access_key_id": settings.s3_access_key_id, "secret_access_key": settings.s3_secret_access_key,
+        "addressing_style": "path", "base_path": prefix,
+    }.items():
+        configured = SecretStr(value or "") if name == "secret_access_key" else value or ""
+        monkeypatch.setattr(settings, f"s3_external_{name}", configured)
+    monkeypatch.setattr(storage, "_require_provider_endpoint", lambda _: None)
+    client = storage._build_s3_client()
+    client.create_bucket(Bucket=target_bucket)
+    first, renamed = "files/clip.mp4", "files/renamed.mp4"
+    payload = b"abc"
+    changed = b"abcd"
+    expected = f"{prefix}/provider-references/v1/sha256/ba/ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad.mp4"
+    try:
+        client.put_bucket_versioning(Bucket=target_bucket, VersioningConfiguration={"Status": "Enabled"})
+        await storage.upload_file(key=first, data=payload, content_type="video/mp4")
+        await storage.upload_file(key=renamed, data=payload, content_type="video/mp4")
+        left, right = await asyncio.gather(*(storage.prepare_provider_media_url(key=k) for k in (first, renamed)))
+        assert httpx.URL(left).path == httpx.URL(right).path == f"/{target_bucket}/{expected}"
+        versions = client.list_object_versions(Bucket=target_bucket).get("Versions", [])
+        assert [v["Key"] for v in versions] == [expected]
+        assert httpx.URL(left).params["X-Amz-Expires"] == "3600"
+        async with httpx.AsyncClient() as http:
+            response = await http.get(left)
+            assert response.status_code == 200
+            assert response.content == payload
+            assert response.headers["content-type"] == "video/mp4"
+            await storage.delete_file(key=first)
+            assert (await http.get(left)).content == payload
+            client.delete_object(Bucket=target_bucket, Key=expected)
+            assert await storage.download_file(key=renamed) == payload
+            assert (await http.get(await storage.prepare_provider_media_url(key=renamed))).content == payload
+            await storage.upload_file(key=renamed, data=changed, content_type="video/mp4")
+            changed_url = await storage.prepare_provider_media_url(key=renamed)
+            assert httpx.URL(changed_url).path != httpx.URL(left).path
+            assert (await http.get(changed_url)).content == changed
+            assert (await http.get(left)).content == payload
+    finally:
+        for key in (first, renamed):
+            await storage.delete_file(key=key)
+        versions = client.list_object_versions(Bucket=target_bucket)
+        for item in versions.get("Versions", []) + versions.get("DeleteMarkers", []):
+            client.delete_object(Bucket=target_bucket, Key=item["Key"], VersionId=item["VersionId"])
+        client.delete_bucket(Bucket=target_bucket)

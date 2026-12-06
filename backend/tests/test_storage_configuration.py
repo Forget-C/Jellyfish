@@ -2,7 +2,10 @@
 
 from urllib.parse import parse_qs, urlsplit
 
+import boto3
 import pytest
+from botocore.stub import Stubber
+from pydantic import SecretStr
 
 from app.config import settings
 from app.core import storage
@@ -69,3 +72,49 @@ async def test_provider_rejects_session_credentials_with_unknown_lifetime(signed
     with pytest.raises(StorageFailure, match="有效期须至少为一小时") as failure:
         await storage.prepare_provider_media_url(key="files/clip.mp4")
     assert "temporary-" not in str(failure.value)
+
+
+@pytest.mark.asyncio
+async def test_partial_external_settings_do_not_fall_back_to_internal_signed_url(signed_bucket, monkeypatch):
+    monkeypatch.setattr(settings, "s3_external_endpoint_url", "https://external.example.test")
+    with pytest.raises(StorageFailure, match="S3_EXTERNAL_BUCKET_NAME"):
+        await storage.prepare_provider_media_url(key="files/clip.mp4")
+
+
+@pytest.mark.asyncio
+async def test_external_access_denied_never_falls_back_or_uploads(signed_bucket, monkeypatch):
+    monkeypatch.setattr(settings, "s3_external_bucket_name", "delivery")
+    monkeypatch.setattr(settings, "s3_external_endpoint_url", "https://external.example.test")
+    monkeypatch.setattr(settings, "s3_external_access_key_id", "external-test-key")
+    monkeypatch.setattr(settings, "s3_external_secret_access_key", SecretStr("external-test-secret"))
+    monkeypatch.setattr(settings, "s3_external_base_path", "deploy")
+    client_factory = boto3.Session.client
+    sources = []
+
+    def client(session, service_name, **options):
+        adapter = client_factory(session, service_name, **options)
+        stub = Stubber(adapter)
+        if options["endpoint_url"] == settings.s3_external_endpoint_url:
+            assert options["aws_access_key_id"] == "external-test-key"
+            stub.add_client_error(
+                "head_object", "AccessDenied", "raw secret response", http_status_code=403,
+                expected_params={
+                    "Bucket": "delivery",
+                    "Key": "deploy/provider-references/v1/sha256/ba/ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad.mp4",
+                },
+            )
+        else:
+            stub.add_response("head_object", {
+                "ContentLength": 3, "ContentType": "video/mp4",
+                "Metadata": {"sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"},
+            }, {"Bucket": "originals", "Key": "project/files/clip.mp4"})
+        stub.activate()
+        sources.append(stub)
+        return adapter
+
+    monkeypatch.setattr(boto3.Session, "client", client)
+    with pytest.raises(StorageFailure, match="HeadObject，HTTP 403") as error:
+        await storage.prepare_provider_media_url(key="files/clip.mp4")
+    assert "raw secret response" not in str(error.value)
+    for stub in sources:
+        stub.assert_no_pending_responses()

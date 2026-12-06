@@ -17,6 +17,12 @@
 
 启动步骤见[本地开发](../guides/local-development.md)和 [Docker 部署](../../../site/content/docs/getting-started/docker.md)。
 
+## 可灵素材交付桶
+
+默认使用内部桶签发下载链接。内部 RustFS 只在内网可达时，可用独立的私有桶交付素材。设置 `S3_EXTERNAL_BUCKET_NAME`，并按存储服务指定 `S3_EXTERNAL_ENDPOINT_URL`、`S3_EXTERNAL_REGION_NAME`、`S3_EXTERNAL_ADDRESSING_STYLE` 和 `S3_EXTERNAL_BASE_PATH`。外部签名使用公网可达的 S3 HTTPS 端点。使用显式凭据时，同时设置 `S3_EXTERNAL_ACCESS_KEY_ID` 和 `S3_EXTERNAL_SECRET_ACCESS_KEY`。整组留空会复用内部桶。
+
+外部桶须允许查询对象、以 `If-None-Match: *` 条件上传并签发 GET。Jellyfish 在独立部署前缀下按内容摘要复用对象。外部桶的删除由部署者管理，应用不会连带删除内部原件。
+
 ## 启用孤儿对象扫描
 
 扫描需要显式配置 `S3_ENDPOINT_URL`，数据库连接 URL 不带查询参数。先确认数据库独占配置的桶或前缀，再使用与目标 Worker 相同的环境生成授权值。宿主机在 `backend` 目录运行 `uv run python -m app.services.file_cleanup`。Compose 在原有命令参数后运行 `run --rm --no-deps backend .venv/bin/python -m app.services.file_cleanup`。
