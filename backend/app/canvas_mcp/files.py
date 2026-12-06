@@ -51,8 +51,9 @@ async def preview_media(request: Request):
 
 
 class CanvasMcpExportReady(CanvasFileExportReady):
-    """A one-use HTTP download path relative to the Jellyfish server origin."""
+    """One-use HTTP download URL and its path for existing clients."""
 
+    download_url: str = Field(description='Complete HTTP URL. GET it directly to download the original or ZIP.')
     expires_in_seconds: int = CANVAS_EXPORT_EXPIRY_SECONDS
 
 
@@ -99,11 +100,11 @@ def register(server: FastMCP) -> None:
         canvas_ref: CanvasRef, file_ids: Annotated[list[CanvasFileId], Field(min_length=1)],
         ctx: Context,
     ) -> CanvasMcpExportReady:
-        """Prepare a single original or a ZIP. GET the returned path once before it expires.
+        """Prepare a single original or a ZIP. GET download_url directly once before it expires.
         Prepare the export again if the download was interrupted or expired.
         """
         async with canvas_session() as db:
             download_id = await prepare_canvas_export(db, '', canvas_ref.canvas_id, file_ids)
         request = ctx.request_context.request
-        path = request.url_for('download_canvas_files', canvas_id=canvas_ref.canvas_id, download_id=download_id).path
-        return CanvasMcpExportReady(download_path=path)
+        url = request.url_for('download_canvas_files', canvas_id=canvas_ref.canvas_id, download_id=download_id)
+        return CanvasMcpExportReady(download_path=url.path, download_url=str(url))

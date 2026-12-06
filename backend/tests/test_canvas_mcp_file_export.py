@@ -29,15 +29,17 @@ async def test_mcp_exports_decodable_video_and_multiple_originals(generated_mcp_
         prepared = await invoke(mcp, 'canvas_export_files', canvas_ref=ref, file_ids=[video_id])
         path = prepared['download_path']
         assert path.startswith('/jellyfish/')
+        url = prepared['download_url']
+        assert url == f'http://test{path}'
         assert prepared['expires_in_seconds'] == 900
-        download = await http.get(path)
+        download = await http.get(url)
         assert download.status_code == 200, download.text
         assert download.headers['content-disposition'].startswith('attachment;')
         assert download.content == mp4_bytes
         clip = tmp_path / 'download.mp4'
         clip.write_bytes(download.content)
         subprocess.run(['ffmpeg', '-v', 'error', '-xerror', '-i', str(clip), '-f', 'null', '-'], check=True)
-        assert (await http.get(path)).status_code == 404
+        assert (await http.get(url)).status_code == 404
 
         originals = await invoke(mcp, 'canvas_list_files', canvas_ref=ref, page_size=1)
         next_page = await invoke(mcp, 'canvas_list_files', canvas_ref=ref, page=2, page_size=1)
@@ -47,9 +49,9 @@ async def test_mcp_exports_decodable_video_and_multiple_originals(generated_mcp_
         real_time = file_export.time
         with monkeypatch.context() as now:
             now.setattr(file_export, 'time', lambda: real_time() + 901)
-            assert (await http.get(expired['download_path'])).status_code == 404
+            assert (await http.get(expired['download_url'])).status_code == 404
         retry = await invoke(mcp, 'canvas_export_files', canvas_ref=ref, file_ids=ids)
-        archive = await http.get(retry['download_path'])
+        archive = await http.get(retry['download_url'])
         assert archive.headers['content-type'] == 'application/zip'
         with ZipFile(BytesIO(archive.content)) as zip_file:
             assert {zip_file.read(name) for name in zip_file.namelist()} == {mp4_bytes, b'boat-image'}

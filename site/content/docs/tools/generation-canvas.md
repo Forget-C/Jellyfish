@@ -94,7 +94,7 @@ $rng.Dispose()
 
 同一密钥可访问该部署的所有自由画布，包括在 Jellyfish 网页中创建的画布。连接后可读取、编辑和执行模型卡，并查询结果。项目内的分镜画布在项目工作台使用。
 
-要从提示词生成视频，先用 `canvas_list_models` 按类别和用途查找可用模型，再用 `canvas_model_capability` 核对画幅、时长和参考输入。保存模型卡后，通过 `canvas_precheck`、`canvas_submit_run` 和 `canvas_read_task_run` 逐卡运行。可用 `canvas_card_outputs` 查看卡片当前结果，或用 `canvas_list_files` 查找这张画布的历史产物。将选中的文件 ID 传给 `canvas_export_files`，然后对返回的下载路径发起 HTTP GET。单选下载原件，多选下载 ZIP。下载地址失效后可重新导出同一产物。
+要从提示词生成视频，先用 `canvas_list_models` 按类别和用途查找可用模型，再用 `canvas_model_capability` 核对画幅、时长和参考输入。保存模型卡后，通过 `canvas_precheck`、`canvas_submit_run` 和 `canvas_read_task_run` 逐卡运行。可用 `canvas_card_outputs` 查看卡片当前结果，或用 `canvas_list_files` 查找这张画布的历史产物。将选中的文件 ID 传给 `canvas_export_files`，然后直接对返回的完整 `download_url` 发起 HTTP GET。单选下载原件，多选下载 ZIP。下载地址失效后可重新导出同一产物。
 
 要把本地图片、视频或音频加入自由画布，调用 `canvas_prepare_upload` 提供画布引用、文件名、媒体类型、字节数、SHA-256 和请求 ID。按工具返回的地址、请求头和表单字段，通过 HTTP POST 发送原文件。上传凭证有效期为 15 分钟。返回的 `file_id` 可保存到对应的内容卡。传输中断或响应丢失后，使用相同请求重新调用该工具，已完成时返回原文件 ID，未完成时返回新的传输凭证。
 
