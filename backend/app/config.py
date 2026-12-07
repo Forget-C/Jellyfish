@@ -65,6 +65,7 @@ class Settings(BaseSettings):
     s3_public_base_url: str | None = None
 
     # Optional, independent bucket for provider reads.
+    s3_external_driver: Literal["", "s3", "oss"] = ""
     s3_external_bucket_name: str = ""
     s3_external_endpoint_url: str = ""
     s3_external_region_name: str = ""

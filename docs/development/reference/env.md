@@ -29,7 +29,9 @@ Compose 从部署用的 `.env` 读取共享凭据 `INTERNAL_STORAGE_ACCESS_KEY_I
 
 默认使用内部桶签发下载链接。内部 RustFS 只在内网可达时，可用独立的私有桶交付素材。设置 `S3_EXTERNAL_BUCKET_NAME`，并按存储服务指定 `S3_EXTERNAL_ENDPOINT_URL`、`S3_EXTERNAL_REGION_NAME`、`S3_EXTERNAL_ADDRESSING_STYLE` 和 `S3_EXTERNAL_BASE_PATH`。外部签名使用公网可达的 S3 HTTPS 端点。使用显式凭据时，同时设置 `S3_EXTERNAL_ACCESS_KEY_ID` 和 `S3_EXTERNAL_SECRET_ACCESS_KEY`。整组留空会复用内部桶。
 
-外部桶须允许查询对象、以 `If-None-Match: *` 条件上传并签发 GET。Jellyfish 在独立部署前缀下按内容摘要复用对象。外部桶的删除由部署者管理，应用不会连带删除内部原件。
+交付桶驱动 `S3_EXTERNAL_DRIVER` 默认为 `s3`，使用 `If-None-Match: *` 条件上传。阿里云原生 OSS 设为 `oss`，配置与桶区域匹配的公网 HTTPS 区域端点和 `virtual` 寻址。北京区示例为 `https://oss-cn-beijing.aliyuncs.com`、`cn-beijing`。OSS 使用显式凭据，须能查询和读写交付对象，并授予 `oss:GetBucketVersioning`。仅创建副本前查询桶状态，确认 `Disabled` 才允许防覆盖写入。
+
+Jellyfish 在独立部署前缀下按内容摘要复用对象。外部桶的删除由部署者管理，应用不会连带删除内部原件。
 
 ## 启用孤儿对象扫描
 

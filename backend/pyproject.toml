@@ -23,6 +23,7 @@ dependencies = [
     "pydantic-settings>=2.0.0",
     "python-dotenv>=1.0.0",
     "boto3",
+    "alibabacloud-oss-v2>=1.4.2,<2",
     "python-multipart>=0.0.5",
     "jinja2",
     "pillow>=12",

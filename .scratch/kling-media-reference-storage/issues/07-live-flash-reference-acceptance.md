@@ -13,3 +13,11 @@ Blocked by: 02, 03
 ## Comments
 
 用户确认本次保留待真实联调。执行前需配置公网私有 S3 测试桶及可灵测试账号，并另行取得本次付费调用授权。
+
+2026-12-07 预检。Backend 的独立交付桶已配置，本地 RustFS 内桶确认可访问。从隔离前缀向交付桶准备一段 3 秒合成 MP4 时，阿里云 OSS 在 `PutObject` 拒绝 `If-None-Match: *`，返回 HTTP 400、`NotImplemented`、错误码 `0017-00000245`。改用区域端点及虚拟主机寻址仍返回同样的错误。该条件用于确保并发首次上传只创建一个对象版本。[阿里云 OSS 错误码说明](https://www.alibabacloud.com/help/en/oss/user-guide/0017-00000245)
+
+验收停在外部素材准备，未向可灵提交任务，暂无远端任务 ID 或费用。待使用支持 S3 条件写入的交付桶，或另行接入 OSS 的防覆盖能力后，继续验证公网签名读取、Flash 受理与结果回存。
+
+OSS 兼容方案确认期间补充只读检查。现有凭据使用区域端点与虚拟主机寻址调用 `GetBucketVersioning` 返回 HTTP 200，响应中无 `Status`，当前桶的版本控制为 `Disabled`。原配置的桶域名加路径式寻址在该查询上返回 404。07 继续待真实联调。[OSS 版本控制查询](https://www.alibabacloud.com/help/en/oss/developer-reference/getbucketversioning)
+
+OSS 驱动的独立存储验收已通过。两次并发交付同一段合成视频，共执行两次版本控制查询；一次防覆盖写入成功，另一次收到 `FileAlreadyExists` 后复用。第三次交付命中副本，跳过版本查询和上传。通过普通 HTTPS GET 读取签名链接，字节与内部原件一致。应用请求 3600 秒签名，OSS SDK 的整秒截断可使链接显示 3599 秒。验收使用临时进程参数与隔离前缀，真实 Flash 公网联调仍待执行。

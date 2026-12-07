@@ -27,6 +27,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 from app.config import settings
 from app.core.contracts.storage import StorageBackend, StorageFailure, StorageFileInfo, StoredFileMissing
+from app.core.oss_delivery import OssDeliveryClient
 
 
 PROVIDER_MEDIA_URL_TTL = 3600
@@ -207,6 +208,7 @@ def _sign_provider_media(key: str, internal_bucket: str, content_type: str | Non
         settings.s3_external_endpoint_url, settings.s3_external_region_name,
         settings.s3_external_access_key_id, external_secret,
         settings.s3_external_addressing_style, settings.s3_external_base_path,
+        settings.s3_external_driver,
     )
     if not external_bucket:
         if any(external_options):
@@ -221,11 +223,18 @@ def _sign_provider_media(key: str, internal_bucket: str, content_type: str | Non
 
     if bool(settings.s3_external_access_key_id) != bool(external_secret):
         raise StorageFailure("外部 S3 访问密钥和私钥须成对配置")
-    client = _provider_signing_client(
-        endpoint=settings.s3_external_endpoint_url or None, region=settings.s3_external_region_name or None,
-        access_key=settings.s3_external_access_key_id or None, secret_key=external_secret or None,
-        addressing_style=settings.s3_external_addressing_style or "auto",
-    )
+    if settings.s3_external_driver == "oss":
+        client = OssDeliveryClient(
+            endpoint=settings.s3_external_endpoint_url, region=settings.s3_external_region_name,
+            access_key=settings.s3_external_access_key_id, secret_key=external_secret,
+            addressing_style=settings.s3_external_addressing_style,
+        )
+    else:
+        client = _provider_signing_client(
+            endpoint=settings.s3_external_endpoint_url or None, region=settings.s3_external_region_name or None,
+            access_key=settings.s3_external_access_key_id or None, secret_key=external_secret or None,
+            addressing_style=settings.s3_external_addressing_style or "auto",
+        )
     external_key = _deliver_external_media(client, external_bucket, internal_bucket, key, content_type)
     return _presign_provider_get(client, bucket=external_bucket, key=external_key)
 

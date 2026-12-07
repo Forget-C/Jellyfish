@@ -41,6 +41,16 @@
 
 独立配置的两个桶各自管理删除。删除内部项目文件只走现有内部删除流程，外部副本继续按外部桶规则管理；删除外部副本只影响该对象，内部文件可在下次有权提交时作为补传来源。单桶回退直接签发内部原件，沿用项目既有的删除与占用保护规则。
 
+### 阿里云 OSS 交付桶兼容方案（已实现，待 Flash 联调）
+
+07 联调预检中，阿里云 OSS 对 S3 条件上传返回 `NotImplemented`。已确认由部署者通过 `S3_EXTERNAL_DRIVER` 显式选择交付桶驱动。默认 `s3` 继续使用 S3 的 `If-None-Match: *`。选择 `oss` 时由阿里云 OSS 原生接口查询对象、以 `x-oss-forbid-overwrite: true` 上传，并签发一小时的 GET 链接。OSS 交付桶须使用未开启过版本控制的状态，`Enabled` 和 `Suspended` 时防覆盖请求头无效。[OSS PutObject](https://www.alibabacloud.com/help/en/oss/developer-reference/putobject)
+
+两种驱动共用固定对象键、SHA-256 校验、媒体类型与字节数校验。找到交付副本时直接复用。并发首次上传时，OSS 返回 `409 FileAlreadyExists` 的调用方重新查询胜出的对象，三项校验通过后复用。该规则保证同一对象键只成功创建一次，多个 Worker 可能各自发起上传尝试。准备失败时保留错误原因并停止提交供应商任务。驱动的影响范围限于[供应商交付桶](../../../GLOSSARY.md)，内部存储和单桶回退沿用现有机制。
+
+**新建前检查版本控制。** 命中且校验通过的交付副本直接签名。每次确认副本缺失、准备发出 OSS 上传请求时，先用 `GetBucketVersioning` 查询目标桶。HTTP 200 且响应无 `Status` 表示 `Disabled`，满足写入条件。`Enabled`、`Suspended`、权限不足、网络超时和无法识别的响应均在素材准备阶段报错。应用需要 `oss:GetBucketVersioning` 只读权限，桶的版本策略由部署者管理。[OSS 版本控制查询](https://www.alibabacloud.com/help/en/oss/developer-reference/getbucketversioning)
+
+**显式配置公网区域端点。** 选择 `oss` 时，填写与桶所在区域匹配的公网 HTTPS 区域端点和区域，并使用 `virtual` 寻址。北京区填写 `S3_EXTERNAL_ENDPOINT_URL=https://oss-cn-beijing.aliyuncs.com`、`S3_EXTERNAL_REGION_NAME=cn-beijing`、`S3_EXTERNAL_ADDRESSING_STYLE=virtual`。桶名由 `S3_EXTERNAL_BUCKET_NAME` 提供，沿用原有交付凭据和前缀。端点包含桶名或配置为 `path` 时，配置校验提示如何修正。
+
 ## 三、画布、任务和供应商的分工
 
 当前媒体契约已支持帧、参考图和命名主体，Worker 会把输入文件转成 Data URL。方案沿用画布选择项目文件的交互及现有图片处理方式。音视频增加明确用途，画布和任务快照记录文件 ID、输入用途及提示词引用关系。已有命名主体继续按原语义解释，普通参考视频和音色样本通过各自的入口提交。供应商主体库的创建、编辑、删除和查询独立于这条路径。[现有媒体输入契约](../../../backend/app/core/contracts/media.py) · [现有 Worker 媒体输入准备](../../../backend/app/services/generation/media_execution.py)
@@ -112,6 +122,8 @@
 | 本地 RustFS + 独立公网私有桶 | Jellyfish 仅需出站访问。原文件留在内部桶；外部桶中只有本次需要交付的音视频 |
 | 公网内部桶回退 / 纯内网回退 | 前者签发原键，无副本；后者对已知内网端点在付费前提示。普通图片引用仍走原路径 |
 | 内容复用与并发 | 相同内容重复提交、改名、跨卡片或并发首次使用，只产生一个有效副本；修改内容产生新键；人工移除副本后可按原键补传 |
+| OSS 配置与版本控制 | 区域端点与 `virtual` 寻址通过校验，桶域名与 `path` 拒绝。命中副本时无版本控制查询。副本缺失时，只有确认是 `Disabled` 才发起上传，其余状态及查询失败时上传请求数为零 |
+| OSS 独立验收 | 用隔离前缀验证并发首次上传同一键仅一次成功，冲突方通过元数据校验后复用；请求 3600 秒的签名 GET 可取回原始字节。OSS SDK 在生成链接时按整秒向下取整，链接可能显示 3599 秒 |
 | 签名与保留 | 每次提交的 GET 签名时长为 3600 秒。新提交可继续读取，旧链接按期失效，对象继续存在；没有 Worker 定时删除行为 |
 | Flash 视频参考 | 使用本地文件得到的 S3 签名 URL，实际生成成功且结果回存。记录受理时间和结果，验证供应商读取窗口 |
 | 切换 Flash 后仍绑定音色 | 保留绑定；用户确认且剩余输入有效才省略音色提交。取消后卡片仍保留原输入 |
