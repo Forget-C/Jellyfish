@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from app.core.contracts.video_generation import VideoGenerationInput
 
 _KLING_VIDEO_RATIOS = {"16:9", "9:16", "1:1"}
+KLING_OMNI_SUBJECT_DEFAULT_OUTPUT = ("720p", 5)
 
 _KLING_SECONDS = tuple(range(3, 16))
 _NATIVE_AUDIO = AudioCapability(declaration="supported", connected=True)
@@ -39,6 +40,7 @@ _KLING_OMNI = replace(
     seconds_by_resolution={resolution: _KLING_SECONDS for resolution in ("720p", "1080p", "4k")},
     default_output_by_mode={
         "text_to_video": ("720p", 5), "first_frame": ("720p", 5), "first_last_frames": ("720p", 5),
+        "subject_reference": KLING_OMNI_SUBJECT_DEFAULT_OUTPUT,
     },
     default_audio=False,
 )

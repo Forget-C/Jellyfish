@@ -370,6 +370,94 @@ async def test_third_download_failure_retains_two_unfinished_images_and_previous
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('with_reference,outcome', [(False, 'success'), (True, 'success'), (False, 'failed'), (False, 'unknown')])
+async def test_kling_image_worker_uses_new_submit_and_task_query(runtime, image_storage, monkeypatch, with_reference, outcome):
+    from datetime import timedelta
+
+    from app.models.llm import Provider
+    from app.models.studio_prompts_files_timeline import FileItem
+    from app.services.studio.file_usages import upsert_file_usage
+    from app.services.task_service import utcnow
+    from app.task_worker import TaskWorker
+
+    await image_card(runtime, 2)
+    async with runtime.sessions.begin() as db:
+        provider = await db.get(Provider, runtime.provider_id)
+        root = 'https://frozen.test/gateway/v1' if with_reference else 'https://api-beijing.klingai.com/v1/'
+        provider.provider_key, provider.base_url = 'kling', root
+        model = await db.get(Model, runtime.model_id)
+        model.name, model.capability_profile = 'kling-v3', None
+        if with_reference:
+            image_storage['references/one'] = (b'reference', 'image/png', {})
+            db.add(FileItem(id='one', name='one', type='image', storage_key='references/one', content_type='image/png'))
+            await db.flush()
+            await upsert_file_usage(db, file_id='one', project_id=runtime.project_id, chapter_id=None, usage_kind='upload')
+    card = runtime.document['cards'][0]
+    card['config'].update(target_ratio='16:9', resolution_profile='high')
+    if with_reference:
+        runtime.document['cards'].append({'id': 'one', 'type': 'content.image', 'file_id': 'one'})
+        runtime.document['edges'] = [{'id': 'one', 'source_card': 'one', 'source_port': 'image',
+                                     'target_card': 'image', 'target_port': 'image'}]
+        runtime.document['input_order'] = {'image': {'image': ['one']}}
+        card['input_bindings'] = [{'id': 'one', 'input_port': 'image',
+                                   'source': {'canvas_id': runtime.canvas_id, 'card_id': 'one', 'port_id': 'image', 'position': 0}}]
+    saved = await runtime.client.put(runtime.url, json={'request_id': 'kling-image', 'expected_revision': 2, 'document': runtime.document})
+    assert saved.status_code == 200, saved.text
+    accepted, preview = await accept(runtime)
+    calls = []
+    def provider(request):
+        calls.append(request)
+        if request.method == 'POST':
+            return httpx.Response(200, json={'code': 0, 'data': {} if outcome == 'unknown' else {'id': 'image-3'}})
+        if request.url.host == 'results.test':
+            return httpx.Response(200, content=b'image-result', headers={'content-type': 'image/png'})
+        task = {'id': 'image-3', 'status': 'processing'}
+        if len(calls) > 2 and outcome == 'success':
+            task.update(status='succeeded', outputs=[
+                {'type': 'video', 'url': 'https://results.test/wrong.mp4'},
+                {'type': 'image', 'url': 'https://results.test/main.png', 'watermark_url': 'https://results.test/marked.png'},
+                {'type': 'image', 'url': 'https://results.test/second.png'},
+            ])
+        elif len(calls) > 2:
+            task.update(status='failed', message='图像生成失败')
+        return httpx.Response(200, json={'data': [{'id': 'other', 'status': 'failed'}, task]})
+    async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
+        worker = TaskWorker(runtime.sessions, client=client)
+        try:
+            for seconds in (0, 10, 20):
+                timestamp = utcnow() + timedelta(seconds=seconds)
+                monkeypatch.setattr('app.task_worker.utcnow', lambda: timestamp)
+                await worker.tick()
+                await asyncio.gather(*worker.jobs.values())
+        finally:
+            worker.text_pool.shutdown(wait=False)
+    prefix = '/gateway/v1' if with_reference else ''
+    assert calls[0].url.path == prefix + '/image-generation/kling-3.0'
+    assert calls[0].headers['Authorization'] == 'Bearer private-secret'
+    body = json.loads(calls[0].content)
+    assert body['settings'] == {'n': 2, 'resolution': '2k', 'aspect_ratio': '16:9'}
+    assert body['contents'][0] == {'type': 'prompt', 'text': preview['input']['text']}
+    assert body['contents'][1:] == ([{'type': 'refer_image', 'url': 'cmVmZXJlbmNl'}] if with_reference else [])
+    state = (await runtime.client.get(runtime.url + '/runtime')).json()['data']
+    node = state['runs'][0]['nodes'][0]
+    if outcome == 'unknown':
+        assert node['stage'] == 'submission_unknown' and len(calls) == 1
+    else:
+        assert [(call.method, call.url.path, call.url.params.get('task_ids')) for call in calls[:3]] == [
+            ('POST', prefix + '/image-generation/kling-3.0', None),
+            ('GET', prefix + '/tasks', 'image-3'),
+            ('GET', prefix + '/tasks', 'image-3'),
+        ]
+        if outcome == 'success':
+            assert node['status'] == 'succeeded', node['error_message']
+            assert sorted(call.url.path for call in calls[3:]) == ['/main.png', '/second.png']
+            assert image_storage['generated/' + accepted['task_ids'][0] + '/0'][0] == b'image-result'
+        else:
+            assert node['status'] == 'failed', node
+            assert '图像生成失败' in node['error_message']
+
+
+@pytest.mark.asyncio
 async def test_remote_image_submission_and_every_poll_use_current_credentials(runtime, image_storage, monkeypatch):
     from app.models.llm import Provider
     from app.task_worker import TaskWorker

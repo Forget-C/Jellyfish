@@ -40,7 +40,8 @@ async def test_create_error_is_not_retried_and_missing_id_is_failure():
     ("vidu", "video_generation", {"state": "success", "creations": [{"url": "https://media.invalid/a.mp4"}]}),
     ("vidu", "image_generation", {"state": "success", "creations": [{"url": "https://media.invalid/a.png"}]}),
     ("kling", "video_generation", {"tasks": [{"status": "succeeded", "outputs": [{"type": "video", "url": "https://media.invalid/a.mp4"}]}]}),
-    ("kling", "image_generation", {"data": {"task_status": "succeed", "task_result": {"images": [{"url": "https://media.invalid/a.png"}]}}}),
+    ("kling", "image_generation", {"data": [{"id": "remote-123", "status": "succeeded",
+                                           "outputs": [{"type": "image", "url": "https://media.invalid/a.png"}]}]}),
 ])
 async def test_each_poll_uses_one_request_and_preserves_remote_id(provider_key, kind, payload):
     """各供应商成功结果只返回执行期位置，轮询不会调用创建接口。"""

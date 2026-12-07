@@ -131,6 +131,13 @@ def _kling_omni(task: Task) -> bool:
     return uses_omni(snapshot.get("provider_key"), snapshot.get("model_name"), (snapshot.get("media_layout") or {}).get("subjects"))
 
 
+def _tracks_kling_submission(task: Task) -> bool:
+    """两处新版可灵入口留下待核对的受理状态。"""
+    return _kling_omni(task) or (
+        task.kind == "image_generation" and (task.input_snapshot or {}).get("provider_key") == "kling"
+    )
+
+
 class TaskWorker:
     """部署一个 Worker 调度进程；进程内部按资源类型并发执行，不恢复本地步骤。"""
 
@@ -343,7 +350,7 @@ class TaskWorker:
                     async with self.sessions() as db:
                         await DirectingStore(db, task.project_id).validate_task_continuity(task)
                 tracks_external_id = _tracks_kling_external_id(task)
-                if task.target_type == 'canvas_node' and not (_kling_omni(task) or tracks_external_id):
+                if task.target_type == 'canvas_node' and not (_tracks_kling_submission(task) or tracks_external_id):
                     async with self.sessions.begin() as db:
                         if not await begin_approved_provider_submission(db, task_id, worker_id=self.worker_id):
                             return

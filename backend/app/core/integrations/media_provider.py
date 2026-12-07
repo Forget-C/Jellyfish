@@ -15,8 +15,8 @@ from app.core.contracts.provider_media import (
 )
 from app.core.integrations.image_capabilities import prepare_image_options
 from app.core.integrations.kling import omni as kling_omni
-from app.core.integrations.kling.task_api import extract_task_id, normalize_image_state, normalize_video_state, unwrap_video_task
-from app.core.integrations.kling.images import build_create_image_body as kling_image_body
+from app.core.integrations.kling.task_api import extract_task_id, find_task, normalize_video_state, unwrap_video_task
+from app.core.integrations.kling.images import build_create_image_request as kling_image_request
 from app.core.integrations.kling.video_payload import build_create_video_request as kling_video_request
 from app.core.integrations.openai.video_payload import build_create_video_body as openai_video_body
 from app.core.integrations.vidu.images import build_create_image_body as vidu_image_body
@@ -28,6 +28,7 @@ _DEFAULT_URLS = {
     "openai": "https://api.openai.com/v1", "volcengine": "https://ark.cn-beijing.volces.com/api/v3",
     "vidu": "https://api.vidu.cn", "kling": "https://api-beijing.klingai.com",
 }
+_KLING_OFFICIAL_HOSTS = {"api.klingai.com", "api-beijing.klingai.com", "api-singapore.klingai.com"}
 
 
 def supports_remote_cancel(provider: str, kind: str) -> bool:
@@ -62,23 +63,21 @@ class MediaProvider:
         scheme = "Token" if cfg.provider == "vidu" else "Bearer"
         base = httpx.URL(cfg.base_url or _DEFAULT_URLS[cfg.provider])
         root = str(base.copy_with(query=None, fragment=None)).rstrip("/")
-        omni = cfg.provider == "kling" and path.startswith(kling_omni.OMNI_PATH)
-        if omni and root.endswith("/v1"):
-            root = root[:-3]
+        if cfg.provider == "kling" and base.host in _KLING_OFFICIAL_HOSTS and base.path.rstrip("/") == "/v1":
+            root = root.removesuffix("/v1")
         endpoint = root + path
         if cfg.provider == "volcengine" and path == "/images/generations":
             endpoint = build_volcengine_image_generations_url(root)
         url = httpx.URL(endpoint).copy_with(query=base.query or None)
-        token = kling_omni.bearer_token(cfg) if omni else cfg.api_key
         return await self.client.request(method, url.copy_merge_params(params or {}), json=body,
-                                         headers={"Authorization": f"{scheme} {token}"})
+                                         headers={"Authorization": f"{scheme} {cfg.api_key}"})
 
     async def _request(self, method: str, path: str, *, body=None, params=None) -> dict:
         return self._decode(await self._send(method, path, body=body, params=params))
 
     def _decode(self, response: httpx.Response) -> dict:
-        omni = self.config.provider == "kling" and kling_omni.OMNI_PATH in response.request.url.path
-        if not omni or response.status_code >= 500 or response.status_code == 408 or (response.request.method == "GET" and response.status_code in REMOTE_TASK_ACCESS_STATUSES | {429}):
+        omni = self.config.provider == "kling" and response.request.url.path.endswith(kling_omni.OMNI_PATH)
+        if not omni or response.status_code >= 500 or response.status_code == 408:
             response.raise_for_status()
         try:
             data = response.json()
@@ -100,21 +99,33 @@ class MediaProvider:
     ) -> RemoteTaskReference | tuple[MediaResult, ...]:
         """异步接口返回远端 ID，同步图片返回结果；任何失败都不重试提交。"""
         response = await self.submit_once(input_, external_task_id=external_task_id)
-        omni = isinstance(input_, ProviderVideoInput) and self.config.provider == "kling" and kling_omni.uses_omni(self.config.provider, input_.model, input_.subject_references)
-        modern_kling = self.config.provider == "kling" and "/omni-video/kling-4." in response.request.url.path
+        kling = self.config.provider == "kling"
+        omni = isinstance(input_, ProviderVideoInput) and kling_omni.uses_omni(
+            self.config.provider, input_.model, input_.subject_references,
+        )
+        kling_image = kling and isinstance(input_, ProviderImageInput)
+        modern_kling = kling and "/omni-video/kling-4." in response.request.url.path
         try:
             data = self._decode(response)
         except ProviderDataError as error:
-            if (omni or modern_kling) and response.is_success and str(error) in {"provider response is not JSON", "provider response is not an object"}:
+            if (omni or kling_image or modern_kling) and response.is_success and str(error) in {
+                "provider response is not JSON", "provider response is not an object",
+            }:
                 raise SubmissionUnconfirmed("可灵受理回执无效") from error
             raise
-        if (omni or modern_kling) and not (extract_task_id(data) or "").strip():
+        if omni or kling_image:
+            receipt = data.get("data")
+            task_id = receipt.get("id") if isinstance(receipt, dict) else None
+            if not isinstance(task_id, str) or not task_id.strip():
+                raise SubmissionUnconfirmed("可灵受理回执缺少任务 ID")
+            if omni:
+                return kling_omni.receipt(response, task_id.strip(), data.get("request_id"))
+            return RemoteTaskReference("image_generation", task_id.strip())
+        if modern_kling and not (extract_task_id(data) or "").strip():
             raise SubmissionUnconfirmed("可灵受理回执缺少任务 ID")
-        if omni:
-            return kling_omni.receipt(response, self._task_id(data), data.get("request_id"))
         if isinstance(input_, ProviderVideoInput):
             return RemoteTaskReference("video_generation", self._task_id(data), strict_task_id=modern_kling)
-        if self.config.provider in {"vidu", "kling"}:
+        if self.config.provider == "vidu":
             return RemoteTaskReference("image_generation", self._task_id(data))
         return self._outputs(data.get("data"))
 
@@ -145,7 +156,7 @@ class MediaProvider:
         if cfg.provider == "vidu":
             return "/ent/v2/reference2image", vidu_image_body(inp)
         if cfg.provider == "kling":
-            return "/v1/images/generations", kling_image_body(inp, connection_test=connection_test)
+            return kling_image_request(inp, connection_test=connection_test)
         inp = prepare_image_options(cfg.provider, inp)
         body: dict[str, Any] = {"prompt": inp.prompt, "model": inp.model}
         if inp.size:
@@ -199,28 +210,26 @@ class MediaProvider:
             path = f"/contents/generations/tasks/{task_id}"
         elif cfg.provider == "vidu":
             path = f"/ent/v2/tasks/{task_id}/creations"
-        elif reference.omni:
-            path = f"{kling_omni.OMNI_PATH}/{quote(task_id, safe='')}"
-        elif image:
-            path = f"/v1/images/generations/{task_id}"
         else:
             path, params = "/tasks", {"task_ids": task_id}
         data = await self._request("GET", path, params=params)
-        if reference.omni and cfg.provider == "kling":
-            task = data.get("data") or {}
-            state = task.get("task_status")
+        if cfg.provider == "kling" and (reference.omni or image):
+            task = find_task(data, task_id)
+            state = task.get("status")
             if state == "failed":
-                raise ProviderDataError(kling_omni.failure_reason(self.config, state, task.get("task_status_msg")))
+                operation = "Image 3.0" if image else "Omni"
+                raise ProviderDataError(kling_omni.failure_reason(self.config, state, task.get("message"), operation=operation))
         elif cfg.provider == "kling":
-            if not image and isinstance(data.get("data"), list):
-                match = next((entry for entry in data["data"] if isinstance(entry, dict) and str(entry.get("id")) == task_id), None)
-                if match is not None:
+            rows = data.get("data")
+            if isinstance(rows, list):
+                match = find_task(data, task_id)
+                if match:
                     data = {"data": [match]}
-                elif reference.strict_task_id or any(isinstance(entry, dict) and entry.get("id") for entry in data["data"]):
+                elif reference.strict_task_id or any(isinstance(entry, dict) and entry.get("id") for entry in rows):
                     raise ProviderDataError("可灵任务查询未返回匹配的任务 ID")
             elif reference.strict_task_id:
                 raise ProviderDataError("可灵任务查询未返回有效任务列表")
-            state = normalize_image_state(data) if image else normalize_video_state(data)
+            state = normalize_video_state(data)
         else:
             state = str(data.get("state") or data.get("status") or "").lower()
         if cfg.provider == "vidu" and state in {"created", "queueing"}:
@@ -243,12 +252,9 @@ class MediaProvider:
             outputs = self._outputs([{"url": (data.get("content") or {}).get("video_url")}])
         elif cfg.provider == "vidu":
             outputs = self._outputs(data.get("creations"))
-        elif reference.omni:
-            outputs = self._outputs((task.get("task_result") or {}).get("videos"))
-        elif image:
-            task = data.get("data") if isinstance(data.get("data"), dict) else data
-            result = task.get("task_result") if isinstance(task.get("task_result"), dict) else task
-            outputs = self._outputs(result.get("images"))
+        elif reference.omni or image:
+            output_type = "image" if image else "video"
+            outputs = self._outputs([item for item in task.get("outputs", []) if isinstance(item, dict) and item.get("type") == output_type])
         else:
             outputs = self._outputs([item for item in unwrap_video_task(data).get("outputs", []) if item.get("type") == "video"])
         return PollObservation("succeeded", outputs)

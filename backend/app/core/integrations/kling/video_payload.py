@@ -7,7 +7,9 @@ from typing import Any
 from app.core.integrations.video_adapter_usage import ordered_video_frames, resolve_video_adapter_usage
 from app.core.contracts.video_generation import VideoGenerationInput
 from app.core.integrations.kling.omni import OMNI_PATH
-from app.core.integrations.kling.video_capabilities import KLING_4_MODELS, validate_kling_video_options
+from app.core.integrations.kling.video_capabilities import (
+    KLING_4_MODELS, KLING_OMNI_SUBJECT_DEFAULT_OUTPUT, validate_kling_video_options,
+)
 
 
 def build_create_video_request(input_: VideoGenerationInput, *, connection_test: bool = False) -> tuple[str, dict[str, Any]]:
@@ -29,32 +31,34 @@ def build_create_video_request(input_: VideoGenerationInput, *, connection_test:
         for subject in input_.subject_references:
             markers = []
             for image in subject.images:
-                encoded = image.partition(",")[2] if image.startswith("data:") else image
-                images.append({"image_url": encoded})
-                markers.append(f"<<<image_{len(images)}>>>")
+                image_id = f"image_{len(images) + 1}"
+                images.append({"type": "refer_image", "url": _to_image_data_url(image), "id": image_id})
+                markers.append(f"@{image_id}")
             mapping.append(f"{subject.name}：{'、'.join(markers)}")
-        body = {"model_name": "kling-v3-omni", "image_list": images,
-                "prompt": "角色外观参考：" + "；".join(mapping) + "\n" + (input_.prompt or ""),
-                "aspect_ratio": input_.ratio}
-        if input_.audio is not None:
-            body["sound"] = "on" if input_.audio else "off"
-        if input_.seconds is not None:
-            body["duration"] = str(input_.seconds)
-        return OMNI_PATH, body
-    references = _frame_contents(input_, model)
-    settings: dict[str, Any] = {}
-    if references:
-        path = f"/image-to-video/{model}"
-        body: dict[str, Any] = {"contents": _text_content(input_) + references}
+        prompt = "角色外观参考：" + "；".join(mapping) + "\n" + (input_.prompt or "")
+        path = OMNI_PATH
+        body = {"contents": [{"type": "prompt", "text": prompt}, *images]}
+        default_resolution, default_seconds = KLING_OMNI_SUBJECT_DEFAULT_OUTPUT
+        settings: dict[str, Any] = {
+            "aspect_ratio": input_.ratio or "16:9", "multi_shot": False,
+            "resolution": input_.resolution if input_.resolution is not None else default_resolution,
+            "duration": input_.seconds if input_.seconds is not None else default_seconds,
+        }
     else:
-        path = f"/text-to-video/{model}"
-        body = {"prompt": (input_.prompt or "").strip()}
-        if input_.ratio is not None:
-            settings["aspect_ratio"] = input_.ratio
-    if input_.seconds is not None:
-        settings["duration"] = int(input_.seconds)
-    if input_.resolution is not None:
-        settings["resolution"] = input_.resolution
+        references = _frame_contents(input_, model)
+        settings = {}
+        if references:
+            path = f"/image-to-video/{model}"
+            body = {"contents": _text_content(input_) + references}
+        else:
+            path = f"/text-to-video/{model}"
+            body = {"prompt": (input_.prompt or "").strip()}
+            if input_.ratio is not None:
+                settings["aspect_ratio"] = input_.ratio
+        if input_.seconds is not None:
+            settings["duration"] = int(input_.seconds)
+        if input_.resolution is not None:
+            settings["resolution"] = input_.resolution
     if input_.audio is not None:
         settings["audio"] = "native" if input_.audio else "off"
     body["settings"] = settings

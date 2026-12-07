@@ -117,18 +117,19 @@ async def test_kling_omni_image_to_video_uses_contents(monkeypatch: pytest.Monke
 
 @pytest.mark.asyncio
 async def test_kling_image_create_and_query(monkeypatch: pytest.MonkeyPatch) -> None:
-    """图片生成应使用 model_name、单图 image 与图片专用查询接口。"""
+    """图片生成应使用新版素材、输出设置和统一任务查询。"""
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.method == "POST":
-            assert request.url.path == "/v1/images/generations"
-            body = json.loads(request.content.decode())
-            assert body["model_name"] == "kling-v3"
-            assert body["image"] == "raw-image"
-            assert body["resolution"] == "2k"
-            return httpx.Response(200, json={"code": 0, "data": {"task_id": "image-1"}})
-        assert request.url.path == "/v1/images/generations/image-1"
-        return httpx.Response(200, json={"code": 0, "data": {"task_status": "succeed", "task_result": {"images": [{"url": "https://example/image.png"}]}}})
+            assert request.url.path == "/image-generation/kling-3.0"
+            body = json.loads(request.content)
+            assert body["contents"] == [{"type": "prompt", "text": "一只猫"}, {"type": "refer_image", "url": "raw-image"}]
+            assert body["settings"] == {"n": 1, "resolution": "2k"}
+            assert body["options"] == {"watermark_info": {"enabled": True}}
+            return httpx.Response(200, json={"code": 0, "data": {"id": "image-1"}})
+        assert request.url.path == "/tasks" and request.url.params["task_ids"] == "image-1"
+        return httpx.Response(200, json={"data": [{"id": "image-1", "status": "succeeded",
+            "outputs": [{"type": "image", "url": "https://example/image.png"}]}]})
 
     _patch_httpx_client(monkeypatch, httpx.MockTransport(handler))
     cfg = ProviderConfig(provider="kling", api_key="kling-key")
@@ -136,6 +137,7 @@ async def test_kling_image_create_and_query(monkeypatch: pytest.MonkeyPatch) -> 
         prompt="一只猫",
         model="kling-v3",
         resolution_profile="high",
+        watermark=True,
     )
     inp = _with_projected_images(inp, [_projected_image_reference("data:image/png;base64,raw-image")])
     task_id = await _submit(cfg=cfg, input_=inp)
@@ -164,7 +166,8 @@ async def test_kling_image_poll_normalizes_successful_output(monkeypatch) -> Non
     def handler(request):
         """返回可灵的嵌套结果结构。"""
         assert request.method == "GET"
-        return httpx.Response(200, json={"data": {"task_status": "succeed", "task_result": {"images": [{"url": "https://example/image.png"}]}}})
+        return httpx.Response(200, json={"data": [{"id": "result-1", "status": "succeeded",
+            "outputs": [{"type": "image", "url": "https://example/image.png"}]}]})
     _patch_httpx_client(monkeypatch, httpx.MockTransport(handler))
     result = await _poll(cfg=ProviderConfig(provider="kling", api_key="key"), task_id="result-1", kind="image_generation")
     assert result.status == "succeeded"

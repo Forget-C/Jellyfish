@@ -95,3 +95,119 @@ async def test_model_capabilities_follow_each_provider_config(tmp_path) -> None:
             assert not disabled["storyboard_inspection_capabilities"]["image_inputs"]
     finally:
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_kling_omni_migration_updates_saved_model_capabilities(tmp_path) -> None:
+    from pathlib import Path
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from alembic.script import ScriptDirectory
+
+    from app.bootstrap import bootstrap_all_registries
+    from app.models.llm import Model, Provider
+
+    migration = ScriptDirectory(str(Path(__file__).resolve().parent.parent / "alembic")).get_revision("3b04c72da819").module
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'kling-capabilities.db'}")
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    legacy = {key: {"min_seconds": 5, "max_seconds": 15} for key in ("720p", "1080p")}
+    custom = {"720p": {"min_seconds": 6, "max_seconds": 10}}
+    updated = {key: {"min_seconds": 3, "max_seconds": 15} for key in ("720p", "1080p", "4k")}
+
+    async def db_session():
+        async with sessions.begin() as session:
+            yield session
+
+    def upgrade(connection):
+        with Operations.context(MigrationContext.configure(connection)):
+            migration.upgrade()
+
+    app = build_llm_only_app()
+    app.dependency_overrides[get_db] = db_session
+    bootstrap_all_registries()
+
+    try:
+        async with engine.begin() as connection:
+            await connection.run_sync(Base.metadata.create_all)
+        async with sessions.begin() as session:
+            for name, durations, provider_key in (("legacy", legacy, "kling"), ("custom", custom, "kling"),
+                                                  ("other", legacy, "vidu")):
+                session.add(Provider(id=name, name=name, provider_key=provider_key, base_url="https://provider.test"))
+                session.add(Model(id=name, name="kling-3.0", category="video", provider_id=name, capability_profile={
+                    "video_modes": {"subject_reference": {"duration_by_resolution": durations, "ratios": ["9:16"]}}
+                }))
+        async with engine.begin() as connection:
+            await connection.run_sync(upgrade)
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
+            for model_id, expected in (("legacy", updated), ("custom", custom), ("other", legacy)):
+                response = await http.get(f"/api/v1/llm/models/{model_id}")
+                assert response.status_code == 200, response.text
+                model = response.json()["data"]
+                assert model["id"] == model_id and model["provider_id"] == model_id
+                subject = model["capability_profile"]["video_modes"]["subject_reference"]
+                assert subject["duration_by_resolution"] == expected
+                assert subject["ratios"] == ["9:16"]
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_kling_migration_updates_only_known_saved_model_descriptions(tmp_path) -> None:
+    from pathlib import Path
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from alembic.script import ScriptDirectory
+
+    from app.bootstrap import bootstrap_all_registries
+    from app.models.llm import Model, Provider
+
+    migration = ScriptDirectory(str(Path(__file__).resolve().parent.parent / "alembic")).get_revision("47b2e5fc132a").module
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'kling-descriptions.db'}")
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    image_old = "Kling Image 3.0 Omni 图片生成"
+    turbo_old = "Kling 3.0 Turbo 文生视频"
+    models = (
+        ("image", "kling-v3", "image", "kling", image_old, "Kling Image 3.0 图片生成"),
+        ("turbo", "kling-3.0-turbo", "video", "kling", turbo_old, "Kling 3.0 Turbo 文生和首帧图生视频"),
+        ("custom", "kling-v3", "image", "kling", "自定义说明", "自定义说明"),
+        ("other", "kling-v3", "image", "vidu", image_old, image_old),
+        ("video", "kling-v3", "video", "kling", image_old, image_old),
+    )
+    turbo_capability = {"video_modes": {"first_frame": {"supported": True, "ratios": ["9:16"]}}}
+
+    async def db_session():
+        async with sessions.begin() as session:
+            yield session
+
+    def upgrade(connection):
+        with Operations.context(MigrationContext.configure(connection)):
+            migration.upgrade()
+
+    app = build_llm_only_app()
+    app.dependency_overrides[get_db] = db_session
+    bootstrap_all_registries()
+    try:
+        async with engine.begin() as connection:
+            await connection.run_sync(Base.metadata.create_all)
+        async with sessions.begin() as session:
+            for key, name, category, provider_key, old, _ in models:
+                session.add(Provider(id=key, name=key, provider_key=provider_key, status="active",
+                                     api_key="test-key", base_url="https://provider.test"))
+                session.add(Model(id=key, name=name, category=category, provider_id=key, description=old,
+                                  capability_profile=turbo_capability if key == "turbo" else None))
+        async with engine.begin() as connection:
+            await connection.run_sync(upgrade)
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
+            for key, name, _, _, _, expected in models:
+                response = await http.get(f"/api/v1/llm/models/{key}")
+                assert response.status_code == 200, response.text
+                model = response.json()["data"]
+                assert (model["id"], model["provider_id"], model["name"], model["description"]) == (key, key, name, expected)
+                if key == "turbo":
+                    assert model["capability_profile"]["video_modes"]["first_frame"]["ratios"] == ["9:16"]
+                if key == "image":
+                    assert model["effective_image_modes"]["reference_image"]["max_reference_images"] == 1
+    finally:
+        await engine.dispose()

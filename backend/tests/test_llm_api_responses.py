@@ -465,7 +465,7 @@ def test_provider_call_once(client, monkeypatch, status, payload, outcome):
     ("volcengine", "video", "/contents/generations/tasks", {"task_id": "job"}, "accepted"),
     ("vidu", "image", "/ent/v2/reference2image", {"task_id": "job"}, "accepted"),
     ("vidu", "video", "/ent/v2/text2video", {"task_id": "job", "state": "failed"}, "rejected"),
-    ("kling", "image", "/v1/images/generations", {"data": {"task_id": "job"}}, "accepted"),
+    ("kling", "image", "/image-generation/custom", {"data": {"id": "job"}}, "accepted"),
     ("kling", "video", "/text-to-video/custom", {"code": 400, "data": {"task_id": "job"}}, "rejected"),
     ("kling", "video", "/text-to-video/custom", {"id": "outer", "data": {"task_status": "FAIL"}}, "rejected"),
     ("vidu", "video", "/ent/v2/text2video", {"task_id": "job", "state": "failure"}, "rejected"),
