@@ -11,8 +11,10 @@ OMNI_PATH = "/omni-video/kling-3.0-omni"
 OMNI_IMAGE_LIMIT = 7
 
 
-def uses_omni(provider: str, model: str | None, subjects) -> bool:
-    return provider == "kling" and (model or "").strip().lower() == "kling-3.0" and bool(subjects)
+def uses_omni(provider: str, model: str | None, subjects, *, has_reference_images: bool = False) -> bool:
+    """The 3.0 Omni route accepts named subjects or ordinary reference images."""
+    return (provider == "kling" and (model or "").strip().lower() == "kling-3.0"
+            and (bool(subjects) or has_reference_images))
 
 
 def receipt(response, task_id: str, request_id) -> RemoteTaskReference:

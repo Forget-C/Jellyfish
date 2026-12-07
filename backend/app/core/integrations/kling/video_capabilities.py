@@ -41,6 +41,7 @@ _KLING_OMNI = replace(
     default_output_by_mode={
         "text_to_video": ("720p", 5), "first_frame": ("720p", 5), "first_last_frames": ("720p", 5),
         "subject_reference": KLING_OMNI_SUBJECT_DEFAULT_OUTPUT,
+        "reference_images": KLING_OMNI_SUBJECT_DEFAULT_OUTPUT,
     },
     default_audio=False,
 )
@@ -128,7 +129,9 @@ def validate_kling_video_options(input_: VideoGenerationInput) -> None:
     if last and not first:
         raise ValueError("Kling image-to-video requires first_frame")
 
-    mode = video_reference_mode(first=first, last=last, keys=False, subjects=bool(input_.subject_references))
+    mode = "reference_images" if input_.reference_images else video_reference_mode(
+        first=first, last=last, keys=False, subjects=bool(input_.subject_references),
+    )
     capability = resolve_kling_video_capability(input_.model)
     if input_.resolution is not None and (
         mode not in capability.default_output_by_mode

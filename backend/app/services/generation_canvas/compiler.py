@@ -209,7 +209,8 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
                     result.text += f'@video_{video.ordinary_positions[binding.id]}'
                 elif port == 'reference_image' and video:
                     position = video.ordinary_positions[binding.id]
-                    result.text += f'@image_{position}' if capability and capability._kling_4_references else f'[@{position}]'
+                    kling_ids = capability and (capability._kling_4_references or capability._kling_3_ordinary_image_ids)
+                    result.text += f'@image_{position}' if kling_ids else f'[@{position}]'
                 elif card.type in ('model.video', 'model.video_edit'):
                     if port in ('subject_image', 'subject_video'):
                         name = video.body_subject_names[identity_key(item.source)]
@@ -279,7 +280,8 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
         def mapping_line(entry):
             label = f'image {entry.media_position}'
             if entry.input_port == 'reference_image':
-                label = f'[@{entry.purpose_position}]'
+                position = entry.purpose_position
+                label = f'@image_{position}' if capability and capability._kling_3_ordinary_image_ids else f'[@{position}]'
             if entry.input_port == 'subject_image' and entry.subject_name:
                 label = f'@{entry.subject_name} 图片 {entry.purpose_position}'
             elif entry.input_port in ('first_frame', 'last_frame', 'key_frame'):
@@ -331,8 +333,9 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
             if declared and not declared.supported and capability.video_modes[video_mode].supported:
                 issue('VIDEO_MODE_DECLARATION_MISMATCH', '当前模型未声明支持本次视频模式，将按原用途尝试提交',
                       adopted.id if adopted else None, ['input_bindings', adopted.id] if adopted else ['model_id'], warning=True)
+            uses_subject_limit = video_mode == "subject_reference" and capability.advisory_subject_image_limit is not None
             if (declared and declared.max_references is not None and reference_count > declared.max_references
-                    and capability.advisory_subject_image_limit is None):
+                    and not uses_subject_limit):
                 issue('VIDEO_REFERENCE_DECLARATION_MISMATCH', '实际参考素材数量超出模型能力声明，将按原值尝试提交',
                       adopted.id if adopted else None, ['input_bindings', adopted.id] if adopted else ['model_id'], warning=True)
             for code, message in video_reference_issues(capability, media):

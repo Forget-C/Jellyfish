@@ -1377,3 +1377,94 @@ def _kling_test_clip(path, color):
         str(path),
     ], check=True)
     return path.read_bytes()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("declared_limit", [None, 3])
+async def test_kling_3_ordinary_references_precheck_submit_and_poll(runtime, image_storage, subject_image_bytes, declared_limit):
+    from app.api.v1.routes.studio.files import router
+    from app.task_worker import TaskWorker
+
+    runtime.app.include_router(router, prefix='/files')
+    async with runtime.sessions.begin() as db:
+        model = await db.get(Model, runtime.model_id)
+        model.category, model.name = 'video', 'kling-3.0'
+        model.capability_profile = {'video_modes': {'reference_images': {
+            'supported': True, 'reference_kinds': ['image'], 'max_references': declared_limit,
+        }}}
+        (await db.get(Provider, runtime.provider_id)).provider_key = 'kling'
+
+    cards, bindings, edges, file_ids = [], [], [], []
+    for i in range(1, 8):
+        card_id = f'image-{i}'
+        uploaded = await runtime.client.post('/files/upload', files={
+            'file': (f'{card_id}.png', subject_image_bytes + bytes([i]), 'image/png'),
+        }, data={'project_id': runtime.project_id, 'usage_kind': 'canvas_upload', 'source_ref': runtime.canvas_id})
+        assert uploaded.status_code == 201, uploaded.text
+        file_id = uploaded.json()['data']['id']
+        file_ids.append(file_id)
+        cards.append({'id': card_id, 'type': 'content.image', 'file_id': file_id})
+        source = {'canvas_id': runtime.canvas_id, 'card_id': card_id, 'port_id': 'image', 'position': 0}
+        bindings.append({'id': card_id, 'source': source, 'input_port': 'reference_image'})
+        edges.append({'id': card_id, 'source_card': card_id, 'source_port': 'image',
+                      'target_card': 'video', 'target_port': 'reference_image'})
+    cards.append({'id': 'video', 'type': 'model.video', 'model_id': runtime.model_id,
+                  'config': {'ratio': '16:9', 'seconds': 13, 'resolution': '1080p'},
+                  'input_bindings': bindings, 'prompt': {'segments': [
+                      {'kind': 'text', 'id': 'prompt', 'text': '参考 '},
+                      {'kind': 'reference', 'id': 'mention', 'binding_id': 'image-7', 'source': bindings[-1]['source']},
+                  ]}})
+    doc = runtime.document
+    doc.update(cards=cards, edges=edges, input_order={'video': {'reference_image': [e['id'] for e in edges]}})
+    saved = await runtime.client.put(runtime.url, json={'request_id': 'kling-ordinary', 'expected_revision': 1, 'document': doc})
+    assert saved.status_code == 200, saved.text
+    result = await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'video'})
+    preview = result.json()['data']
+    assert preview['can_run'], preview['diagnostics']
+    assert [d['code'] for d in preview['diagnostics']] == (
+        ['VIDEO_REFERENCE_DECLARATION_MISMATCH'] if declared_limit else []
+    )
+    assert [r['file_id'] for r in preview['input']['video_media']['reference_images']] == file_ids
+    assert preview['model']['params']['resolution'] == '1080p'
+    accepted = await runtime.client.post(runtime.url + '/runs', json={
+        'request_id': 'kling-ordinary', 'preview_token': preview['preview_token'],
+    })
+    assert accepted.status_code == 200, accepted.text
+
+    requests = []
+    def remote(request):
+        requests.append(request)
+        if request.method == 'POST':
+            assert request.url.path.endswith('/omni-video/kling-3.0-omni')
+            body = json.loads(request.content)
+            assert body['settings'] == {'aspect_ratio': '16:9', 'duration': 13, 'resolution': '1080p',
+                                        'audio': 'off', 'multi_shot': False}
+            assert body['contents'][0] == {'type': 'prompt', 'text': '参考 @image_7'}
+            assert [(item['type'], item['id'], base64.b64decode(item['url'].split(',', 1)[1]))
+                    for item in body['contents'][1:]] == [
+                        ('refer_image', f'image_{i}', subject_image_bytes + bytes([i])) for i in range(1, 8)
+                    ]
+            return httpx.Response(200, json={'data': {'id': 'ordinary-task'}})
+        if request.url.host == 'media.test':
+            return httpx.Response(200, content=b'generated video', headers={'Content-Type': 'video/mp4'})
+        assert request.url.path.endswith('/tasks')
+        assert request.url.params['task_ids'] == 'ordinary-task'
+        return httpx.Response(200, json={'data': [
+            {'id': 'unrelated', 'status': 'failed'},
+            {'id': 'ordinary-task', 'status': 'succeeded', 'outputs': [{'type': 'video', 'url': 'https://media.test/out.mp4'}]},
+        ]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(remote)) as client:
+        worker = TaskWorker(runtime.sessions, client=client)
+        try:
+            for _ in range(2):
+                await worker.tick()
+                await asyncio.gather(*worker.jobs.values())
+                await asyncio.sleep(0)
+        finally:
+            worker.text_pool.shutdown(wait=False)
+    node = (await runtime.client.get(runtime.url + '/runtime')).json()['data']['runs'][-1]['nodes'][0]
+    assert node['status'] == 'succeeded', (node.get('stage'), node.get('error_message'),
+                                           [(r.method, str(r.url)) for r in requests])
+    assert [r['file_id'] for r in node['provider_receipt']['images']] == file_ids
+    assert image_storage['generated/' + accepted.json()['data']['task_ids'][0] + '/0'][0] == b'generated video'

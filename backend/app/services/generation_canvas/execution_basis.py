@@ -194,7 +194,9 @@ def _video_parameters(config: dict, compiled: CanvasCompiledInput, capability: C
             params['ratio'] = None
         if provider != 'vidu' and (provider != 'kling' or mode not in adapter.default_output_by_mode):
             params['resolution'] = None
-        if provider == 'kling' and mode == 'subject_reference' and (defaults := adapter.default_output_by_mode.get(mode)):
+        if (provider == 'kling' and model.strip().lower() == 'kling-3.0'
+                and mode in {'subject_reference', 'reference_images'}
+                and (defaults := adapter.default_output_by_mode.get(mode))):
             default_resolution, default_seconds = defaults
             if params.get('resolution') is None:
                 params['resolution'] = default_resolution

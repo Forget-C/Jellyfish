@@ -30,7 +30,7 @@ def supports_video_audio_switch(provider: ProviderKey, model: str | None, mode: 
         return bool(rule and rule.audio_switch)
     return (provider == "vidu" and (model or "").startswith("viduq3")) or (
         provider == "kling" and (model or "").strip().lower() == "kling-3.0"
-        and mode in {"text_to_video", "first_frame", "first_last_frames", "subject_reference"})
+        and mode in {"text_to_video", "first_frame", "first_last_frames", "subject_reference", "reference_images"})
 
 
 def describe_video_modes(
@@ -421,13 +421,14 @@ def validate_video_options(
     subjects = input_.subject_references
     if input_.reference_images:
         from app.core.integrations.vidu.q3 import REFERENCE_MODELS, official_modes
-        if provider != "vidu" or model not in REFERENCE_MODELS:
+        kling_omni = provider == "kling" and (model or "").strip().lower() == "kling-3.0"
+        if not kling_omni and (provider != "vidu" or model not in REFERENCE_MODELS):
             raise ValueError("ordinary reference images are unsupported for this model")
         frames = input_.frame_references
         if subjects or frames.first_frame or frames.last_frame or frames.key_frames:
             raise ValueError("ordinary references cannot be combined with subjects or frames")
-        limit = official_modes(model)["reference_images"].max_references
-        if len(input_.reference_images) > limit:
+        limit = None if kling_omni else official_modes(model or "")["reference_images"].max_references
+        if limit is not None and len(input_.reference_images) > limit:
             raise ValueError(f"ordinary references support at most {limit} images")
     if not subjects:
         return

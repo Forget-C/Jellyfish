@@ -98,7 +98,10 @@ async def test_model_capabilities_follow_each_provider_config(tmp_path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_kling_omni_migration_updates_saved_model_capabilities(tmp_path) -> None:
+@pytest.mark.parametrize(('revision', 'mode'), [
+    ('3b04c72da819', 'subject_reference'), ('54af873a1f02', 'reference_images'),
+])
+async def test_kling_omni_migration_updates_saved_model_capabilities(tmp_path, revision, mode) -> None:
     from pathlib import Path
 
     from alembic.migration import MigrationContext
@@ -108,7 +111,7 @@ async def test_kling_omni_migration_updates_saved_model_capabilities(tmp_path) -
     from app.bootstrap import bootstrap_all_registries
     from app.models.llm import Model, Provider
 
-    migration = ScriptDirectory(str(Path(__file__).resolve().parent.parent / "alembic")).get_revision("3b04c72da819").module
+    migration = ScriptDirectory(str(Path(__file__).resolve().parent.parent / "alembic")).get_revision(revision).module
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'kling-capabilities.db'}")
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     legacy = {key: {"min_seconds": 5, "max_seconds": 15} for key in ("720p", "1080p")}
@@ -135,7 +138,7 @@ async def test_kling_omni_migration_updates_saved_model_capabilities(tmp_path) -
                                                   ("other", legacy, "vidu")):
                 session.add(Provider(id=name, name=name, provider_key=provider_key, base_url="https://provider.test"))
                 session.add(Model(id=name, name="kling-3.0", category="video", provider_id=name, capability_profile={
-                    "video_modes": {"subject_reference": {"duration_by_resolution": durations, "ratios": ["9:16"]}}
+                    "video_modes": {mode: {"duration_by_resolution": durations, "ratios": ["9:16"], "audio_switch": False}}
                 }))
         async with engine.begin() as connection:
             await connection.run_sync(upgrade)
@@ -145,9 +148,10 @@ async def test_kling_omni_migration_updates_saved_model_capabilities(tmp_path) -
                 assert response.status_code == 200, response.text
                 model = response.json()["data"]
                 assert model["id"] == model_id and model["provider_id"] == model_id
-                subject = model["capability_profile"]["video_modes"]["subject_reference"]
+                subject = model["capability_profile"]["video_modes"][mode]
                 assert subject["duration_by_resolution"] == expected
                 assert subject["ratios"] == ["9:16"]
+                assert subject["audio_switch"] is False
     finally:
         await engine.dispose()
 

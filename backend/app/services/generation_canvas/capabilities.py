@@ -94,6 +94,7 @@ async def model_capability(db: AsyncSession, model_id: str) -> CanvasModelCapabi
         from app.core.integrations.kling.video_capabilities import KLING_4_MODELS
         from app.core.integrations.vidu.q3 import Q3_MODELS
         result._kling_4_references = key == "kling" and model.name in KLING_4_MODELS
+        result._kling_3_ordinary_image_ids = key == "kling" and model.name.strip().lower() == "kling-3.0"
         result._vidu_q3_references = key == 'vidu' and model.name in Q3_MODELS
         result.requires_first_frame_for_last_frame = key == 'vidu' or (key == 'kling' and model.name.strip().lower() == 'kling-3.0')
         result.video_default_outputs = cap.default_outputs()

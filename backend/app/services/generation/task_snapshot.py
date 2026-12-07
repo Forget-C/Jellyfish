@@ -31,7 +31,10 @@ def split_snapshot(snapshot: ResolvedGenerationSnapshot) -> tuple[dict, str, str
         data["media_layout"] = {"kind": "image"}
         inputs.extend(("references", ref.ordinal, ref.file_id) for ref in media.references)
     elif isinstance(media, VideoMediaInput):
-        data["media_layout"] = {"kind": "video", "subjects": [subject.name for subject in media.subjects]}
+        layout: dict[str, object] = {"kind": "video", "subjects": [subject.name for subject in media.subjects]}
+        if media.reference_images:
+            layout["has_reference_images"] = True
+        data["media_layout"] = layout
         for role, ref in (("frames.first", media.frames.first), ("frames.last", media.frames.last)):
             if ref is not None:
                 inputs.append((role, ref.ordinal, ref.file_id))

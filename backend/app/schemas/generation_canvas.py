@@ -328,6 +328,7 @@ class CanvasModelCapability(BaseModel):
     advisory_subject_image_limit: int | None = None
     can_enable_subject_images: bool = False
     requires_first_frame_for_last_frame: bool = False
+    _kling_3_ordinary_image_ids: bool = PrivateAttr(default=False)
     _kling_4_references: bool = PrivateAttr(default=False)
     _vidu_q3_references: bool = PrivateAttr(default=False)
     _declared_video_modes: dict[VideoOperationMode, VideoModeDeclaration] | None = PrivateAttr(default=None)

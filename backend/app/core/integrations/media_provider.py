@@ -102,6 +102,7 @@ class MediaProvider:
         kling = self.config.provider == "kling"
         omni = isinstance(input_, ProviderVideoInput) and kling_omni.uses_omni(
             self.config.provider, input_.model, input_.subject_references,
+            has_reference_images=bool(input_.reference_images),
         )
         kling_image = kling and isinstance(input_, ProviderImageInput)
         modern_kling = kling and "/omni-video/kling-4." in response.request.url.path

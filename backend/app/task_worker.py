@@ -31,6 +31,7 @@ from app.core.contracts.model_execution import ModelExecutionBasis
 from app.core.integrations.langchain_chat import build_langchain_chat
 from app.core.integrations.model_capabilities import describe_operation
 from app.core.contracts.model_provider import UnsupportedModelInput
+from app.core.contracts.media import VideoMediaInput
 from app.core.integrations.kling.omni import uses_omni
 from app.core.integrations.kling.video_capabilities import KLING_4_MODELS
 from app.core.integrations.media_provider import bind_media_provider, ProviderDataError
@@ -128,7 +129,9 @@ def _tracks_kling_external_id(task: Task) -> bool:
 
 def _kling_omni(task: Task) -> bool:
     snapshot = task.input_snapshot or {}
-    return uses_omni(snapshot.get("provider_key"), snapshot.get("model_name"), (snapshot.get("media_layout") or {}).get("subjects"))
+    layout = snapshot.get("media_layout") or {}
+    return uses_omni(snapshot.get("provider_key"), snapshot.get("model_name"), layout.get("subjects"),
+                     has_reference_images=bool(layout.get("has_reference_images")))
 
 
 def _tracks_kling_submission(task: Task) -> bool:
@@ -367,8 +370,10 @@ class TaskWorker:
                         if result.omni and task.target_type == "canvas_node":
                             await db.get(Task, task_id, with_for_update=True)
                             node = await db.get(CanvasRunNode, task.target_id, with_for_update=True)
-                            if node:
-                                references = [ref for group in snapshot.media.subjects for ref in sorted(group.media, key=lambda ref: ref.ordinal)]
+                            if node and isinstance(snapshot.media, VideoMediaInput):
+                                references = sorted(snapshot.media.reference_images, key=lambda ref: ref.ordinal)
+                                references.extend(ref for group in snapshot.media.subjects
+                                                  for ref in sorted(group.media, key=lambda ref: ref.ordinal))
                                 receipt = {"model_name": "kling-v3-omni", "task_id": result.task_id, "request_id": result.request_id,
                                            "images": [{"ordinal": index, "file_id": ref.file_id, "sha256": digest}
                                                       for index, (ref, digest) in enumerate(zip(references, result.image_sha256, strict=True), 1)]}
