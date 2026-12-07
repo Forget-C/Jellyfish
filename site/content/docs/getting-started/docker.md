@@ -19,11 +19,11 @@ docker compose --env-file deploy/compose/.env -f deploy/compose/docker-compose.y
 docker compose --env-file deploy/compose/.env -f deploy/compose/docker-compose.yml ps -a
 ```
 
-默认部署启动前端、后端、任务 Worker、MySQL 和 RustFS。`S3_ACCESS_KEY_ID` 和 `S3_SECRET_ACCESS_KEY` 同时用于自带 RustFS 和后端。存储初始化、数据库迁移及系统数据初始化成功退出后，后端和 Worker 才会启动。
+默认部署启动前端、后端、任务 Worker、MySQL 和 RustFS。Compose 将 `INTERNAL_STORAGE_ACCESS_KEY_ID` 和 `INTERNAL_STORAGE_SECRET_ACCESS_KEY` 同时映射给自带 RustFS 和后端。存储初始化、数据库迁移及系统数据初始化成功退出后，后端和 Worker 才会启动。
 
 ## 使用已有的 S3 服务
 
-在 `deploy/compose/.env` 中填写已有服务的 `S3_ENDPOINT_URL`、`S3_BUCKET_NAME` 和 `S3_ACCESS_KEY_ID`、`S3_SECRET_ACCESS_KEY`，并按服务要求设置区域和寻址方式。使用下面两个文件启动，存储初始化会直接连接所配置的服务，Compose 不启动自带的 RustFS。
+在 `deploy/compose/.env` 中填写已有服务的 `S3_ENDPOINT_URL`、`S3_BUCKET_NAME`、`INTERNAL_STORAGE_ACCESS_KEY_ID` 和 `INTERNAL_STORAGE_SECRET_ACCESS_KEY`，并按服务要求设置区域和寻址方式。使用下面两个文件启动，存储初始化会直接连接所配置的服务，Compose 不启动自带的 RustFS。
 
 ```bash
 docker compose --env-file deploy/compose/.env \
