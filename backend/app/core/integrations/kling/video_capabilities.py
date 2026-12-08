@@ -43,7 +43,7 @@ _KLING_OMNI = replace(
         "subject_reference": KLING_OMNI_SUBJECT_DEFAULT_OUTPUT,
         "reference_images": KLING_OMNI_SUBJECT_DEFAULT_OUTPUT,
     },
-    default_audio=False,
+    default_audio=True,
 )
 
 KLING_4_MODELS = frozenset({"kling-4.0", "kling-4.0-flash"})

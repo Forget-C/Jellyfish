@@ -883,7 +883,7 @@ async def test_kling_omni_worker_sends_bound_character_image(runtime, image_stor
     assert preview['can_run'], preview['diagnostics']
     if image_count:
         assert not any(d['code'] == 'SUBJECT_IMAGE_SKIPPED' for d in preview['diagnostics']), preview['diagnostics']
-        assert preview['model']['params']['audio'] is (outcome == 'success')
+        assert preview['model']['params']['audio'] is (outcome != 'accepted')
     if image_count == 0:
         assert any(d['code'] == 'SUBJECT_IMAGE_SKIPPED' and '图片不可用' in d['message'] for d in preview['diagnostics'])
     if image_count > 7:
@@ -932,7 +932,7 @@ async def test_kling_omni_worker_sends_bound_character_image(runtime, image_stor
     assert body['settings']['duration'] == 6
     assert body['settings']['aspect_ratio'] == '16:9'
     assert body['settings']['multi_shot'] is False
-    assert body['settings'].get('audio') == ('native' if outcome == 'success' else 'off')
+    assert body['settings'].get('audio') == ('off' if outcome == 'accepted' else 'native')
     prompt, *images = body['contents']
     assert prompt['type'] == 'prompt' and '孙悟空挥棒' in prompt['text']
     assert len(images) == image_count
@@ -1380,8 +1380,8 @@ def _kling_test_clip(path, color):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("declared_limit", [None, 3])
-async def test_kling_3_ordinary_references_precheck_submit_and_poll(runtime, image_storage, subject_image_bytes, declared_limit):
+@pytest.mark.parametrize(("declared_limit", "audio_preference"), [(None, None), (3, False)])
+async def test_kling_3_ordinary_references_precheck_submit_and_poll(runtime, image_storage, subject_image_bytes, declared_limit, audio_preference):
     from app.api.v1.routes.studio.files import router
     from app.task_worker import TaskWorker
 
@@ -1408,8 +1408,11 @@ async def test_kling_3_ordinary_references_precheck_submit_and_poll(runtime, ima
         bindings.append({'id': card_id, 'source': source, 'input_port': 'reference_image'})
         edges.append({'id': card_id, 'source_card': card_id, 'source_port': 'image',
                       'target_card': 'video', 'target_port': 'reference_image'})
+    config = {'ratio': '16:9', 'seconds': 13, 'resolution': '1080p'}
+    if audio_preference is not None:
+        config['audio'] = audio_preference
     cards.append({'id': 'video', 'type': 'model.video', 'model_id': runtime.model_id,
-                  'config': {'ratio': '16:9', 'seconds': 13, 'resolution': '1080p'},
+                  'config': config,
                   'input_bindings': bindings, 'prompt': {'segments': [
                       {'kind': 'text', 'id': 'prompt', 'text': '参考 '},
                       {'kind': 'reference', 'id': 'mention', 'binding_id': 'image-7', 'source': bindings[-1]['source']},
@@ -1426,6 +1429,7 @@ async def test_kling_3_ordinary_references_precheck_submit_and_poll(runtime, ima
     )
     assert [r['file_id'] for r in preview['input']['video_media']['reference_images']] == file_ids
     assert preview['model']['params']['resolution'] == '1080p'
+    assert preview['model']['params']['audio'] is (audio_preference is not False)
     accepted = await runtime.client.post(runtime.url + '/runs', json={
         'request_id': 'kling-ordinary', 'preview_token': preview['preview_token'],
     })
@@ -1438,7 +1442,7 @@ async def test_kling_3_ordinary_references_precheck_submit_and_poll(runtime, ima
             assert request.url.path.endswith('/omni-video/kling-3.0-omni')
             body = json.loads(request.content)
             assert body['settings'] == {'aspect_ratio': '16:9', 'duration': 13, 'resolution': '1080p',
-                                        'audio': 'off', 'multi_shot': False}
+                                        'audio': 'off' if audio_preference is False else 'native', 'multi_shot': False}
             assert body['contents'][0] == {'type': 'prompt', 'text': '参考 @image_7'}
             assert [(item['type'], item['id'], base64.b64decode(item['url'].split(',', 1)[1]))
                     for item in body['contents'][1:]] == [
