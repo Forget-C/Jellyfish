@@ -34,8 +34,11 @@ async def test_restore_only_latest_available_video_on_existing_empty_cards(runti
         await db.flush()
         db.add(CanvasCurrentOutput(canvas_id=runtime.canvas_id, card_id='existing', result_set_id='result3'))
     def upgrade(connection):
-        revision = ScriptDirectory.from_config(Config('alembic.ini')).get_revision('3a991ce487f4')
+        revision = ScriptDirectory.from_config(Config('alembic.ini')).get_revision('54af873a1f02')
         with Operations.context(MigrationContext.configure(connection)):
+            # The runtime fixture starts at the final schema. Exercise both
+            # directions around the data fixture to run the full upgrade.
+            revision.module.downgrade()
             revision.module.upgrade()
 
     for _ in range(2):

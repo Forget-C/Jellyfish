@@ -10,13 +10,13 @@ MySQL 就绪后，Compose 先运行 `backend-migrate`，随后运行 `backend-se
 
 供应商配置版本 `174afba8895d` 要求升级前的 `providers` 表为空。已有配置时迁移会中止并保留数据；初始版本请使用新的空库部署。
 
-`backend/alembic/versions/68e14fd0c209_initial_schema.py` 是初始 revision，显式定义 56 张业务表与约束。v1.0.0 的末次 revision 为 `174afba8895d`；v1.1.0 的增量由 `a9d237cc18e1` 一步完成。选帧卡的 revision `b26f91d815aa` 在画布表增加可空的 `frame_selections` 字段，保存已确认图片及其视频版本和时间点。`d14fca0538c2` 为短期画布预检增加可空的操作能力摘要，存量预检沿用原校验和有效期。迁移不调用 ORM 建表，`backend/init_db.py` 也使用正式迁移入口。Alembic `env.py` 通过 SQLAlchemy 异步桥接连接数据库，导入当前模型供后续 autogenerate 比较。应用运行连接在 MySQL 使用 READ COMMITTED，避免文件删除检查沿用旧快照。
+`backend/alembic/versions/68e14fd0c209_initial_schema.py` 是初始 revision，显式定义 56 张业务表与约束。v1.0.0 的末次 revision 为 `174afba8895d`；v1.1.0 的增量由 `a9d237cc18e1` 一步完成。迁移不调用 ORM 建表，`backend/init_db.py` 也使用正式迁移入口。Alembic `env.py` 通过 SQLAlchemy 异步桥接连接数据库，导入当前模型供后续 autogenerate 比较。应用运行连接在 MySQL 使用 READ COMMITTED，避免文件删除检查沿用旧快照。
 
 退役跨场衔接接口后，空库初始化省略 `directing_chapter_transitions`。此前已到达 `68e14fd0c209` 的库沿用原版本号，保留该表、记录及外键。同一 revision 下的这处结构差异是预期行为。若将来通过 Alembic autogenerate 比较已初始化的库，需从生成结果中排除这张历史表的删除操作，除非另行确认存量退役。
 
-`3bc0c3d84c51` 将画布工具结果绑定到所属轮次。`b92a71e4c6df` 和 `c4e87a193b5d` 分别增加画布与实验室的手动压缩状态。`1c83ea5279bd` 和 `e7c29af64d0b` 为两类会话新增初始值为 0 的对话代次。重置推进代次并继续使用同一个会话资源地址。[会话数据生命周期](../adr/0027-chat-context-and-session-lifecycle.md)
+`54af873a1f02` 直接基于 v1.1.0。它一次增加选帧、预检能力摘要、分镜交互、任务事件与公开正文、画布工具结果，以及画布和实验室的压缩与会话代次字段。任务事件表按任务和游标保存可回放事件。[会话数据生命周期](../adr/0027-chat-context-and-session-lifecycle.md)
 
-合并修订 `4d2bd722ece0` 连接会话代次修订 `e7c29af64d0b` 与任务公开文本修订 `d3c8a2d4f90e`。从任一版本升级到 head 时，Alembic 会先执行另一条分支上尚未执行的迁移。
+结构更新完成后，同一迁移为缺少当前输出的视频卡恢复仍可用的历史结果，并合并更新已有可灵模型的能力声明和说明。恢复保留既有当前指针和原运行结算记录。该版本沿用合并前的唯一 head，已在此版本的数据库无需再次执行。原中间开发版本从迁移链移除。
 
 ## 系统种子
 

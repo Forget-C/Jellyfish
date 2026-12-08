@@ -98,10 +98,8 @@ async def test_model_capabilities_follow_each_provider_config(tmp_path) -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(('revision', 'mode'), [
-    ('3b04c72da819', 'subject_reference'), ('54af873a1f02', 'reference_images'),
-])
-async def test_kling_omni_migration_updates_saved_model_capabilities(tmp_path, revision, mode) -> None:
+@pytest.mark.parametrize('mode', ['subject_reference', 'reference_images'])
+async def test_kling_omni_migration_updates_saved_model_capabilities(tmp_path, mode) -> None:
     from pathlib import Path
 
     from alembic.migration import MigrationContext
@@ -111,7 +109,7 @@ async def test_kling_omni_migration_updates_saved_model_capabilities(tmp_path, r
     from app.bootstrap import bootstrap_all_registries
     from app.models.llm import Model, Provider
 
-    migration = ScriptDirectory(str(Path(__file__).resolve().parent.parent / "alembic")).get_revision(revision).module
+    migration = ScriptDirectory(str(Path(__file__).resolve().parent.parent / "alembic")).get_revision("54af873a1f02").module
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'kling-capabilities.db'}")
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     legacy = {key: {"min_seconds": 5, "max_seconds": 15} for key in ("720p", "1080p")}
@@ -124,6 +122,7 @@ async def test_kling_omni_migration_updates_saved_model_capabilities(tmp_path, r
 
     def upgrade(connection):
         with Operations.context(MigrationContext.configure(connection)):
+            migration.downgrade()
             migration.upgrade()
 
     app = build_llm_only_app()
@@ -167,7 +166,7 @@ async def test_kling_migration_updates_only_known_saved_model_descriptions(tmp_p
     from app.bootstrap import bootstrap_all_registries
     from app.models.llm import Model, Provider
 
-    migration = ScriptDirectory(str(Path(__file__).resolve().parent.parent / "alembic")).get_revision("47b2e5fc132a").module
+    migration = ScriptDirectory(str(Path(__file__).resolve().parent.parent / "alembic")).get_revision("54af873a1f02").module
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'kling-descriptions.db'}")
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     image_old = "Kling Image 3.0 Omni 图片生成"
@@ -187,6 +186,7 @@ async def test_kling_migration_updates_only_known_saved_model_descriptions(tmp_p
 
     def upgrade(connection):
         with Operations.context(MigrationContext.configure(connection)):
+            migration.downgrade()
             migration.upgrade()
 
     app = build_llm_only_app()

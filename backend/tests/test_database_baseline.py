@@ -18,6 +18,53 @@ def test_initial_revision_is_a_frozen_root():
     assert scripts.get_bases() == ["68e14fd0c209"]
     assert len(scripts.get_heads()) == 1
     assert scripts.get_revision("a9d237cc18e1").down_revision == "174afba8895d"
+    assert [step.revision for step in scripts.iterate_revisions("54af873a1f02", "a9d237cc18e1")] == ["54af873a1f02"]
+
+
+def test_v110_database_upgrades_to_final_schema(tmp_path):
+    path = tmp_path / "v110.sqlite"
+    env = {**os.environ, "DATABASE_URL": f"sqlite+aiosqlite:///{path}"}
+
+    def run(*args):
+        result = subprocess.run(
+            [sys.executable, "-m", *args], cwd=BACKEND, env=env, check=False, capture_output=True, text=True,
+        )
+        assert result.returncode == 0, result.stderr
+
+    head = ScriptDirectory.from_config(Config(str(BACKEND / "alembic.ini"))).get_current_head()
+    run("alembic", "upgrade", "a9d237cc18e1")
+    engine = sa.create_engine(f"sqlite:///{path}")
+    try:
+        with engine.begin() as db:
+            db.exec_driver_sql(
+                "INSERT INTO tasks (id, created_at, updated_at, kind, title, status, stage, execution_mode, input_snapshot) "
+                "VALUES ('existing', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 'test', 'Old task', 'queued', 'queued', 'direct', '{}')"
+            )
+        run("app.scripts.migrate_database")
+        with engine.connect() as db:
+            assert db.exec_driver_sql("SELECT version_num FROM alembic_version").scalars().all() == [head]
+            assert db.exec_driver_sql(
+                "SELECT title, event_cursor, public_text_field, storyboard_interaction FROM tasks WHERE id='existing'"
+            ).one() == ("Old task", 0, None, None)
+            schema = sa.inspect(db)
+            for table, fields in {
+                "generation_canvases": {"frame_selections"},
+                "generation_canvas_previews": {"capability_hashes"},
+                "canvas_assistant_turns": {"tool_results"},
+                "canvas_assistant_sessions": {"compaction"},
+                "experiment_sessions": {"compaction"},
+            }.items():
+                columns = {col["name"]: col for col in schema.get_columns(table)}
+                assert all(columns[field]["nullable"] and isinstance(columns[field]["type"], sa.JSON) for field in fields)
+            for table in ("canvas_assistant_sessions", "experiment_sessions"):
+                generation = next(col for col in schema.get_columns(table) if col["name"] == "conversation_generation")
+                assert not generation["nullable"] and generation["default"].strip("'") == "0"
+            assert schema.get_pk_constraint("task_events")["constrained_columns"] == ["task_id", "cursor"]
+            foreign_key, = schema.get_foreign_keys("task_events")
+            assert (foreign_key["referred_table"], foreign_key["referred_columns"]) == ("tasks", ["id"])
+            assert foreign_key["options"]["ondelete"] == "CASCADE"
+    finally:
+        engine.dispose()
 
 
 def test_empty_database_is_migrated_and_seeded_without_replacing_user_data(tmp_path):
