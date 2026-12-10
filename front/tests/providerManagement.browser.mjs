@@ -189,6 +189,7 @@ try {
   const testButton = page.getByRole('button', { name: '测试调用', exact: true })
   await testButton.click()
   const probe = page.getByRole('dialog', { name: '测试调用' })
+  const closeProbe = probe.getByRole('button').filter({ hasText: /^关\s*闭$/ })
   const model = probe.getByRole('combobox', { name: '远端模型' })
   const startTest = probe.getByRole('button', { name: /^测\s*试$/ })
   const feeNotice = '本次测试会向供应商发起真实调用，可能产生费用。'
@@ -237,7 +238,7 @@ try {
   await startTest.click()
   await feeConfirm.getByRole('button', { name: '确认测试' }).click()
   await submitting
-  assert.equal(await probe.getByRole('button', { name: /关\s*闭/ }).isDisabled(), true)
+  assert.equal(await closeProbe.isDisabled(), true)
   await page.getByRole('columnheader', { name: '凭据配置状态' }).click()
   assert.equal(await probe.isVisible(), true)
   await page.keyboard.press('Escape')
@@ -248,14 +249,14 @@ try {
   await successIcon.focus()
   await page.getByRole('tooltip').filter({ hasText: 'HTTP 200' }).last().waitFor()
   assert.equal(paidCalls, 1)
-  await probe.getByRole('button', { name: /关\s*闭/ }).click()
+  await closeProbe.click()
   await page.setViewportSize({ width: 390, height: 844 })
   await testButton.click()
   assert.equal(await model.inputValue(), 'manual')
   await startTest.click()
   await feeConfirm.getByRole('button', { name: '确认测试' }).click()
   await probe.getByText('请先为此配置填写 API Key').waitFor()
-  await probe.getByRole('button', { name: /关\s*闭/ }).click()
+  await closeProbe.click()
 
   await page.setViewportSize({ width: 1440, height: 900 })
   catalogFails = true
@@ -280,7 +281,7 @@ try {
   assert.equal(hintLayout.panelWidth, 280)
   assert.equal(hintLayout.lines, 1)
   assert.ok(hintLayout.width > 0 && hintLayout.width < hintLayout.space)
-  await probe.getByRole('button', { name: /关\s*闭/ }).click()
+  await closeProbe.click()
 
   catalogFails = false
   testPrompts = { text: '回复 OK', image: '一个蓝色圆点' }
@@ -295,7 +296,7 @@ try {
   await page.reload()
   await testButton.click()
   assert.equal(await model.inputValue(), 'remote-model')
-  await probe.locator('.ant-select-content-value').filter({ hasText: /^图片$/ }).waitFor()
+  await probe.getByText('图片', { exact: true }).waitFor()
   listedId = 'other-config'
   await page.reload()
   await testButton.click()
@@ -308,7 +309,7 @@ try {
   await testButton.click()
   assert.equal(await model.inputValue(), 'remote-model')
   assert.equal(await startTest.isEnabled(), true)
-  await probe.getByRole('button', { name: /关\s*闭/ }).click()
+  await closeProbe.click()
 
   await page.setViewportSize({ width: 1440, height: 900 })
   const description = edit.getByRole('textbox', { name: '描述', exact: true })
