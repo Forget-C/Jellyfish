@@ -90,6 +90,49 @@ try {
   const file = await uploadReference('character.png')
   const valley = await uploadReference('valley.png')
   assert.notEqual(file.id, valley.id)
+
+  const drama = await fetch(`${api}/api/v1/llm/models`, { method: 'POST', headers: jsonHeaders,
+    body: JSON.stringify({ id: 'video-switch-drama', name: 'viduq3-drama', category: 'video', provider_id: 'subjects-provider' }) })
+  assert.ok(drama.ok, await drama.clone().text())
+  const switchingCanvas = await createStoryboardCanvas(base, '切换模型后预检')
+  const switchSource = { canvas_id: switchingCanvas.id, card_id: 'frame', port_id: 'image', position: 0 }
+  const switchDoc = withFixedSource(switchingCanvas, { ...switchingCanvas.document, cards: [
+    { id: 'frame', type: 'content.image', file_id: file.id },
+    { id: 'switch-model', type: 'model.video', model_id: 'video-omni', config: { ratio: '9:16', seconds: 5 },
+      prompt: { segments: [{ id: 'prompt', kind: 'text', text: '镜头推进' }] },
+      input_bindings: [{ id: 'first', source: switchSource, input_port: 'first_frame' }] },
+  ], edges: [{ id: 'first-edge', source_card: 'frame', source_port: 'image', target_card: 'switch-model', target_port: 'first_frame' }],
+  input_order: { 'switch-model': { first_frame: ['first-edge'] } } })
+  const switchSeed = await fetch(storyboardCanvasApi(base, switchingCanvas.id), { method: 'PUT', headers: jsonHeaders,
+    body: JSON.stringify({ request_id: 'switch-seed', expected_revision: 0, document: switchDoc }) })
+  assert.ok(switchSeed.ok, await switchSeed.text())
+  await page.goto('http://127.0.0.1:4279' + storyboardCanvasPath(switchingCanvas))
+  await page.locator('[data-card-id="switch-model"]').press('Enter')
+  const switchPrecheck = page.getByRole('button', { name: '预检运行', exact: true })
+  const dramaCapability = '**/models/video-switch-drama/capability'
+  let releaseCapability
+  const waitForCapability = new Promise(resolve => { releaseCapability = resolve })
+  await page.route(dramaCapability, async route => {
+    await waitForCapability
+    await route.continue()
+  }, { times: 1 })
+  const capabilityRequested = page.waitForRequest(dramaCapability)
+  const selectedModel = page.getByRole('combobox', { name: '选择模型', exact: true })
+  try {
+    await selectedModel.click()
+    await page.locator('.ant-select-dropdown:visible').getByText('viduq3-drama', { exact: true }).click()
+    await capabilityRequested
+    assert.equal(await switchPrecheck.isDisabled(), true, 'precheck waits for the selected model')
+  } finally { releaseCapability() }
+  await page.waitForFunction(() => document.querySelector('[aria-label="选择模型"]')
+    ?.closest('.ant-select')?.textContent?.includes('viduq3-drama'))
+  await switchPrecheck.click()
+  const switchPreview = page.getByRole('dialog', { name: '运行预检', exact: true })
+  await switchPreview.locator('.generation-run-preview-summary').getByText(/viduq3-drama/).waitFor()
+  assert.equal(await switchPreview.getByText('当前模式本次不发送画幅，已保留卡片偏好', { exact: true }).count(), 0)
+  await switchPreview.getByRole('button', { name: '返回画布', exact: true }).click()
+  console.log('PASS Kling 3.0 to Vidu Q3 Drama precheck')
+
   const source = { canvas_id: omni.id, card_id: 'picture', port_id: 'image', position: 0 }
   const omniDoc = withFixedSource(omni, { ...omni.document, cards: [
     { id: 's02', type: 'model.video', model_id: 'video-omni',

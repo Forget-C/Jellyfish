@@ -315,6 +315,60 @@ def test_seed_outside_standard_video_dto_range_blocks_before_acceptance():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('kling_model, expected_ratio', [
+    ('kling-3.0', None), ('kling-4.0', '16:9'), ('kling-4.0-flash', '16:9'),
+])
+async def test_switching_video_model_rechecks_first_frame_ratio(runtime, image_storage, kling_model, expected_ratio):
+    accepted, original = await setup_video(runtime, 'vidu', [
+        {'id': 'prompt', 'kind': 'text', 'text': '镜头缓慢推进'}, instruction('首帧参考', ['a']),
+    ])
+    assert original['model']['params']['ratio'] == '16:9'
+    await runtime.client.post(runtime.url + f"/runs/{accepted['run_id']}/cancel")
+    async with runtime.sessions.begin() as db:
+        db.add(Provider(id='kling', provider_key='kling', name='Kling', base_url='https://video.test', api_key='fixture'))
+        await db.flush()
+        db.add(Model(id='replacement', name=kling_model, category='video', provider_id='kling'))
+
+    current = (await runtime.client.get(runtime.url)).json()['data']
+    current['document']['cards'][-1]['model_id'] = 'replacement'
+    saved = await runtime.client.put(runtime.url, json={'request_id': 'switch-video-model',
+        'expected_revision': current['revision'], 'document': current['document']})
+    assert saved.status_code == 200, saved.text
+    preview = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'v'})).json()['data']
+    assert preview['can_run'], preview['diagnostics']
+    assert preview['input']['video_media']['frames']['first'] == original['input']['video_media']['frames']['first']
+    stored = (await runtime.client.get(runtime.url)).json()['data']['document']['cards'][-1]
+    assert (stored['model_id'], stored['config']['ratio']) == ('replacement', '16:9')
+    omitted = [issue for issue in preview['diagnostics'] if issue['code'] == 'VIDEO_PARAMETER_OMITTED'
+               and issue['target']['path'] == ['config', 'ratio']]
+    assert [issue['message'] for issue in omitted] == (
+        ['当前模式本次不发送画幅，已保留卡片偏好'] if expected_ratio is None else []
+    )
+    assert preview['model']['params']['ratio'] == expected_ratio
+
+    accepted = await runtime.client.post(runtime.url + '/runs', json={
+        'request_id': 'run-replacement', 'preview_token': preview['preview_token'],
+    })
+    assert accepted.status_code == 200, accepted.text
+    requests = []
+
+    def capture(request):
+        requests.append(json.loads(request.content))
+        return httpx.Response(200, json={'code': 0, 'data': {'task_id': 'test-id'}})
+
+    from app.task_worker import TaskWorker
+    async with httpx.AsyncClient(transport=httpx.MockTransport(capture)) as client:
+        worker = TaskWorker(runtime.sessions, client=client)
+        try:
+            await worker.tick()
+            await asyncio.gather(*worker.jobs.values())
+        finally:
+            worker.text_pool.shutdown(wait=False)
+    body, = requests
+    assert body['settings'].get('aspect_ratio') == expected_ratio
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(('command', 'mode', 'endpoint'), [
     ('首帧参考', 'first_frame', 'img2video'),
     ('关键帧参考', 'key_frames', 'reference2video'),

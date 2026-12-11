@@ -278,6 +278,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
   const [preparingModel, setPreparingModel] = useState<string>()
   const { details: modelDetails, read: readModelOption } = useCanvasModelDetails()
   const pendingModelAssignments = useRef(new Map<string, symbol>())
+  const [, renderModelAssignments] = useState(0)
   const modelIssue = (card: GenerationCard, modelId: string) => {
     const detail = modelDetails.get(modelId)
     if (detail?.failed) return uiText("模型能力读取失败")
@@ -749,6 +750,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
     if (source === 'system-default' && choices.has(cardId)) return
     const token = Symbol(cardId)
     choices.set(cardId, token)
+    renderModelAssignments(version => version + 1)
     try {
       const selected = await readModelOption(modelId)
       if (choices.get(cardId) !== token || currentReadonly.current) return
@@ -761,14 +763,19 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
       }
       if (card.type === 'model.video_edit' && !resolved.video_modes?.edit_video?.supported) return
       if (card.model_id !== modelId) updateCard({ ...card, model_id: modelId }, resolved)
-    } finally { if (choices.get(cardId) === token) choices.delete(cardId) }
+    } finally {
+      if (choices.get(cardId) === token) {
+        choices.delete(cardId)
+        renderModelAssignments(version => version + 1)
+      }
+    }
   }
   const openCardEditor = (id: string, trigger?: HTMLElement) => {
     if (promptEditing) return
     setSourceFocus(undefined); setMultiSelectMode(false); setSelected([id]); setSelectedEdgeId(undefined); setDetailTrigger(trigger); setDetailId(id)
   }
   const precheckFromCard = async (id: string, trigger?: HTMLElement) => {
-    if (currentReadonly.current || !runtime || runtime.disabled || runtime.busyCards.has(id) || preparingModelCard.current || pendingVideoDurationCard === id) return
+    if (currentReadonly.current || !runtime || runtime.disabled || runtime.busyCards.has(id) || preparingModelCard.current || pendingModelAssignments.current.has(id) || pendingVideoDurationCard === id) return
     const findCard = () => latest.current.cards?.find(card => card.id === id)
     const liveVideo = () => {
       const card = findCard()
@@ -1526,7 +1533,10 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
           onPendingVideoDuration={setPendingVideoDurationCard}
           defaultModelReason={defaultModelId ? modelIssue(detailCard, defaultModelId) : undefined}
           modelName={selectedModelId ? modelDetails.get(selectedModelId)?.option?.name : undefined} capability={capability(detailCard)}
-          automaticCheckRunId={automaticCheckRunId} capabilityError={selectedModelId ? modelIssue(detailCard, selectedModelId) : undefined} references={sourceStack ? undefined : references(detailCard)} disabled={detailReadonly} modelOutputs={runtime?.outputs} node={runtime?.nodes[detailCard.id]} busy={runtime?.busyCards.has(detailCard.id)} checking={runtime?.checking === detailCard.id} runDisabled={sourceStack || runtime?.disabled} onPrecheck={sourceStack ? undefined : () => runtime?.precheck(detailCard.id)} sourceActions={sourceStack ? undefined : modelSources(detailCard)} /></DesignReferenceBoundary></fieldset></ConfigProvider>}
+          automaticCheckRunId={automaticCheckRunId} capabilityError={selectedModelId ? modelIssue(detailCard, selectedModelId) : undefined} references={sourceStack ? undefined : references(detailCard)} disabled={detailReadonly} modelOutputs={runtime?.outputs} node={runtime?.nodes[detailCard.id]} busy={runtime?.busyCards.has(detailCard.id)} checking={runtime?.checking === detailCard.id}
+          runDisabled={sourceStack || runtime?.disabled || pendingModelAssignments.current.has(detailCard.id)}
+          onPrecheck={sourceStack ? undefined : () => { if (!pendingModelAssignments.current.has(detailCard.id)) runtime?.precheck(detailCard.id) }}
+          sourceActions={sourceStack ? undefined : modelSources(detailCard)} /></DesignReferenceBoundary></fieldset></ConfigProvider>}
       </EditorContainer></AssociationInspectionContext.Provider>
   }
   return <div className="generation-graph" ref={container} onContextMenu={event => {
@@ -1899,7 +1909,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
           const outputs = runtime?.outputs[card.id] || []
           const node = runtime?.nodes[card.id]
           const isModel = card.type?.startsWith('model.')
-          const precheckDisabled = readonly || !runtime || runtime.disabled || runtime.busyCards.has(card.id) || !!preparingModel || pendingVideoDurationCard === card.id
+          const precheckDisabled = readonly || !runtime || runtime.disabled || runtime.busyCards.has(card.id) || !!preparingModel || pendingModelAssignments.current.has(card.id) || pendingVideoDurationCard === card.id
           const visualDesign = isReferenceDesign(card)
           const issues = (diagnostics || []).filter(issue => issue.target.card_id === card.id)
           const sources = [...(sourceItems[card.id] || []), ...(modelCardSources?.(card, document) || [])]

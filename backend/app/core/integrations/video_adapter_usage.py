@@ -26,11 +26,17 @@ def resolve_video_adapter_usage(*, provider: ProviderKey, model: str | None) -> 
 
 
 def video_route_sends_ratio(provider: ProviderKey, model: str | None, mode: str) -> bool:
-    """The frame endpoints for Kling and Vidu Q3 infer the ratio from the supplied image."""
-    from app.core.integrations.vidu.q3 import FRAME_MODELS
-    return mode not in {'first_frame', 'first_last_frames'} or (
-        provider != 'kling' and (provider != 'vidu' or (model or '').strip() not in FRAME_MODELS)
-    )
+    """Whether the selected request route can send an explicit aspect ratio."""
+    if mode not in {'first_frame', 'first_last_frames'}:
+        return True
+    name = (model or '').strip()
+    if provider == 'kling':
+        from app.core.integrations.kling.video_capabilities import KLING_4_MODELS
+        return name.lower() in KLING_4_MODELS
+    if provider == 'vidu':
+        from app.core.integrations.vidu.q3 import FRAME_MODELS
+        return name not in FRAME_MODELS
+    return True
 
 
 def preferred_video_reference_ports(ports: set[str], *, combine_subjects_and_frames: bool) -> set[str]:
