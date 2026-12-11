@@ -1,6 +1,8 @@
 {
   "灰色模型不支持编辑视频": "Unavailable models do not support video editing.",
   "编辑视频": "Edit video",
+  "可编辑": "Ready to edit",
+  "更换模型": "Change model",
   "配置视频编辑": "Configure video editing",
   "卡片已变更，请重新切换模式": "The card changed. Choose the mode again.",
   "切换为编辑模式": "Switch to editing",

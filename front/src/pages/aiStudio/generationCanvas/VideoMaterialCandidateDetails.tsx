@@ -1,5 +1,5 @@
 import type { VideoCard } from './videoCardOptions'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ArrowDownOutlined, ArrowUpOutlined, PlusOutlined } from '@ant-design/icons'
 import { AutoComplete, Input, Select } from 'antd'
 import type { CanvasDocument, CanvasModelCapability, CanvasResolvedOutput } from '../../../services/generated'
@@ -13,7 +13,7 @@ import { materialCandidateSourceIssue } from './associationSources'
 import { bindingReferences } from './inputBindings'
 import { sourceKey } from './promptRules'
 import { removeVideoInputBinding, videoAutomaticSubject, videoBindingChoice } from './VideoInputBindings'
-import { trimVideoSubjectName, videoCandidatePorts, videoSubjectKey } from './videoCardOptions'
+import { trimVideoSubjectName, videoSubjectKey } from './videoCardOptions'
 
 export function VideoMaterialCandidateDetails({ entry, document, card, automatic, compiledGroups, capability, disabled, loading, onChange, adoptionIssue, getLabel, onLocateSource, onLocateReference }: {
   entry: AssociationEntry
@@ -40,8 +40,11 @@ export function VideoMaterialCandidateDetails({ entry, document, card, automatic
   const bindings = card.input_bindings || []
   const outputsByKey = new Map(entry.outputs.map(output => [sourceKey(output.source), output]))
   const adopted = bindings.filter(binding => outputsByKey.has(sourceKey(binding.source)))
-  const automaticSubject = entry.outputs.map(output => videoAutomaticSubject(document, card, output, automatic)).find(Boolean)
-  const isUsed = adopted.length > 0 || !!automaticSubject && !automaticSubject.omitted
+  const preview = (previewKey && outputsByKey.get(previewKey)) || entry.outputs.find(output => output.file_id && output.available !== false)
+    || entry.outputs.find(output => output.available) || entry.outputs[0]
+  const previewSourceKey = sourceKey(preview.source)
+  const automaticSubject = videoAutomaticSubject(document, card, preview, automatic)
+  const isUsed = adopted.some(binding => sourceKey(binding.source) === previewSourceKey) || !!automaticSubject && !automaticSubject.omitted
   const labeledOutputs = entry.outputs.filter(output => output.available !== false || !!output.processing_status || adopted.some(binding => sourceKey(binding.source) === sourceKey(output.source)))
   const outputLabel = (output: CanvasResolvedOutput) => uiText(materialCandidateOutputLabel(output, getLabel(output.source)))
   const portName = (port: string) => uiText(portLabels[port] || port)
@@ -54,25 +57,29 @@ export function VideoMaterialCandidateDetails({ entry, document, card, automatic
   }
   let unusedGroup = entry.label
   while (groupNames.has(videoSubjectKey(unusedGroup))) unusedGroup += '·'
-  const choices = entry.outputs.flatMap(output => videoCandidatePorts(card, candidatePorts(document, output.source, card.id, capability)).map(port => {
-    const id = JSON.stringify([sourceKey(output.source), port])
+  useEffect(() => {
+    setChoosing(false)
+    setChoiceId(undefined)
+    setGroup('')
+  }, [previewSourceKey, card.video_intent])
+  const hasUsablePreview = preview.available === true || !!preview.processing_status && preview.processing_status !== 'failed'
+  const choices = (hasUsablePreview ? candidatePorts(document, preview.source, card.id, capability) : []).map(port => {
+    const id = JSON.stringify([previewSourceKey, port])
     const single = port === 'base_video' || !!cardDefinitions[card.type || '']?.inputs.some(input => input.id === port && input.max_sources === 1)
     const subject = port.startsWith('subject_')
-    const choice = videoBindingChoice(card, output, port, single, choiceId === id ? group : undefined, adoptionIssue)
+    const choice = videoBindingChoice(card, preview, port, single, choiceId === id ? group : undefined, adoptionIssue)
     let blocked = choice.reason
     if (subject) {
       // An existing group may still accept this source when the model disallows creating another group.
-      const groupChoices = [...groupNames.values(), unusedGroup].map(name => videoBindingChoice(card, output, port, single, name, adoptionIssue))
+      const groupChoices = [...groupNames.values(), unusedGroup].map(name => videoBindingChoice(card, preview, port, single, name, adoptionIssue))
       blocked = groupChoices.some(candidate => !candidate.selected && !candidate.reason) ? undefined : groupChoices.find(candidate => candidate.reason)?.reason
     }
-    return { id, output, port, subject, ...choice, blocked }
-  })).filter(choice => choice.output.available === true || !!choice.output.processing_status && choice.output.processing_status !== 'failed')
+    return { id, port, subject, ...choice, blocked }
+  })
   const options = choices.filter(choice => choice.subject || !choice.selected)
   const available = options.filter(choice => !choice.protectedBinding && !choice.blocked)
   const selected = choices.find(choice => choice.id === choiceId)
   const choiceIssue = selected?.selected ? uiText("该素材已在此主体分组") : selected?.reason || selected?.blocked
-  const preview = (previewKey && outputsByKey.get(previewKey)) || entry.outputs.find(output => output.file_id && output.available !== false)
-    || entry.outputs.find(output => output.available) || entry.outputs[0]
   const issue = sourceIssue(preview)
   const warning = issue || (!loading && !isUsed && !choices.length && (capability
     ? uiText("当前模型不支持此候选用途") : uiText("选择模型并加载能力后可采用输入")))
@@ -93,11 +100,9 @@ export function VideoMaterialCandidateDetails({ entry, document, card, automatic
   const choose = (id: string) => {
     setChoiceId(id)
     setGroup('')
-    const output = choices.find(choice => choice.id === id)?.output
-    if (output) setPreviewKey(sourceKey(output.source))
   }
   const only = available.length === 1 ? available[0] : undefined
-  const direct = only && !only.subject
+  const direct = only && !only.subject && preview.modality !== 'video'
   const replacement = choosing ? selected : direct ? only : undefined
   const actions = !disabled && (automaticSubject || available.length > 0 || choosing) ? <>
       {replacement?.prior.filter(binding => binding.input_port === replacement.port).map(binding => <small key={binding.id} className="material-candidate-context">
@@ -118,7 +123,7 @@ export function VideoMaterialCandidateDetails({ entry, document, card, automatic
             if (only) choose(only.id)
             setChoosing(true)
           }
-        }}>{direct ? actionLabel(only) : uiText(only?.subject ? "添加主体参考" : "添加用途")}</WorkbenchButton>}
+        }}>{direct ? actionLabel(only) : uiText(only?.subject && preview.modality !== 'video' ? "添加主体参考" : "添加用途")}</WorkbenchButton>}
     </> : undefined
   return <MaterialCandidateDetails label={entry.label} preview={preview} titleRef={title}
     status={uiText(warning ? "不可用" : isUsed ? "已采用" : automaticSubject?.omitted ? "已排除" : loading ? "正在读取" : "待选用途")}
@@ -131,7 +136,7 @@ export function VideoMaterialCandidateDetails({ entry, document, card, automatic
         const usageLabel = [name, binding.subject_name].filter(Boolean).join(' ')
         const groupUse = binding.input_port.startsWith('subject_')
         const protectedUse = bindingReferences(card, binding.id).length > 0
-        const useIssue = capability && !capability.input_ports.includes(binding.input_port) ? uiText("当前模型不支持此用途，已保留采用")
+        const useIssue = binding.input_port !== 'base_video' && capability && !capability.input_ports.includes(binding.input_port) ? uiText("当前模型不支持此用途，已保留采用")
           : output === preview ? undefined : sourceIssue(output)
         const ordered = ['key_frame', 'reference_image'].includes(binding.input_port) ? bindings.filter(use => use.input_port === binding.input_port) : []
         const order = ordered.indexOf(binding)
@@ -167,7 +172,7 @@ export function VideoMaterialCandidateDetails({ entry, document, card, automatic
       </div>)}
       {!disabled && choosing && <>
         {!only && <Select aria-label={uiText("选择用途")} placeholder={uiText("选择用途")} autoFocus defaultOpen virtual={false} value={selected?.id} onChange={choose}
-          options={available.map(choice => ({ value: choice.id, label: labeledOutputs.length > 1 ? `${portName(choice.port)} · ${outputLabel(choice.output)}` : portName(choice.port) }))} />}
+          options={available.map(choice => ({ value: choice.id, label: portName(choice.port) }))} />}
         {selected?.subject && <label className="material-candidate-group">
           <span>{uiText("主体分组")}</span>
           <AutoComplete aria-label={uiText("主体分组")} autoFocus virtual={false} value={group} onChange={setGroup}

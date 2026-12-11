@@ -94,19 +94,14 @@ async def validate_video_adoptions(db, canvas, previous_document, context, moved
         if published is None:
             published = await CanvasCurrentState(db, context.document.project_id).current_outputs(canvas, context=previous)
         capability = capabilities[card.model_id]
-        editing = card.video_intent == 'edit'
-        if editing and 'base_video' not in capability.input_ports:
-            # Still check other uses in the same save, even when the original cannot run yet.
-            capability = capability.model_copy(update={'input_ports': [*capability.input_ports, 'base_video']})
         compiled = compile_card(context.document, card.id, model_outputs=published, context=context, capability=capability)
         media = compiled.video_media
         pair = capability.video_modes.get('first_last_frames')
         partial_pair = (planned.get(card.id) == 'first_last_frames' and pair and pair.supported and media
                         and media.frames.first and not (media.frames.last or media.frames.keys or media.subjects))
         for issue in compiled.diagnostics:
-            edit_mode = editing and (issue.target.get('path') == ['model_id'] or media and media.base_video)
-            if issue.code == 'VIDEO_MODE_UNSUPPORTED' and (partial_pair or edit_mode):
-                # An incomplete frame pair or unsupported edit stays editable until precheck.
+            if issue.code == 'VIDEO_MODE_UNSUPPORTED' and partial_pair:
+                # An incomplete frame pair stays editable until precheck.
                 continue
             if issue.code in _VIDEO_COMBINATION_ERRORS:
                 raise diagnostic(issue.code, issue.message, issue.target)

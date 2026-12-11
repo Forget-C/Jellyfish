@@ -1244,7 +1244,11 @@ async def test_video_edit_draft_can_save_before_selecting_an_edit_model(runtime,
     blocked = await precheck()
     assert not blocked["can_run"] and blocked["preview_token"] is None, blocked
     if draft_model:
-        assert any(issue["code"] == "VIDEO_MODE_UNSUPPORTED" for issue in blocked["diagnostics"]), blocked
+        capability_issues = [issue for issue in blocked["diagnostics"]
+                             if issue["code"] in {"VIDEO_EDIT_UNSUPPORTED", "VIDEO_MODE_UNSUPPORTED", "UNSUPPORTED_INPUT"}]
+        assert [(issue["code"], issue["target"]["path"]) for issue in capability_issues] == [
+            ("VIDEO_EDIT_UNSUPPORTED", ["model_id"]),
+        ], blocked
 
     duplicate_card = {**card, "input_bindings": [*card["input_bindings"], {**binding, "id": "another"}]}
     duplicate = {**doc, "cards": [duplicate_card if item["id"] == "v" else item for item in doc["cards"]]}
@@ -1273,6 +1277,21 @@ async def test_video_edit_draft_can_save_before_selecting_an_edit_model(runtime,
     accepted = await runtime.client.post(runtime.url + "/runs",
         json={"request_id": "edit-video", "preview_token": ready["preview_token"]})
     assert accepted.status_code == 200, accepted.text
+
+    doc["cards"][0]["file_id"] = None
+    await save(4, "original-unavailable")
+    unavailable = await precheck()
+    assert not unavailable["can_run"] and not unavailable["preview_token"], unavailable
+    assert any(issue["code"] == "BASE_VIDEO_REQUIRED" for issue in unavailable["diagnostics"]), unavailable
+
+    card["input_bindings"].remove(binding)
+    await save(5, "remove-original")
+    reopened = (await runtime.client.get(runtime.url)).json()["data"]["document"]
+    assert next(item for item in reopened["cards"] if item["id"] == "v").get("video_intent", "generate") == "generate"
+    assert any(edge["id"] == "candidate" for edge in reopened["edges"])
+    generation = await precheck()
+    assert generation["can_run"], generation["diagnostics"]
+    assert not generation["input"]["video_media"].get("base_video")
 
 
 @pytest.mark.asyncio
@@ -1322,8 +1341,7 @@ async def test_kling_canvas_reference_video_reaches_provider(runtime, image_stor
         assert saved.status_code == 200, saved.text
         revision += 1
         blocked = (await runtime.client.post(runtime.url + "/precheck", json={"card_id": "v"})).json()["data"]
-        assert not blocked["can_run"], blocked
-        assert any(entry["code"] == "BASE_VIDEO_REQUIRED" for entry in blocked["diagnostics"]), blocked
+        assert blocked["can_run"] and not blocked["input"]["video_media"].get("base_video"), blocked
         second = await runtime.client.post("/files/upload", files={"file": ("other.mp4", b"other video", "video/mp4")},
             data={"project_id": runtime.project_id, "usage_kind": "canvas_upload", "source_ref": runtime.canvas_id})
         assert second.status_code == 201, second.text
@@ -1356,6 +1374,8 @@ async def test_kling_canvas_reference_video_reaches_provider(runtime, image_stor
     assert saved.status_code == 200, saved.text
     preview = (await runtime.client.post(runtime.url + "/precheck", json={"card_id": "v"})).json()["data"]
     assert preview["can_run"], preview
+    if edit:
+        assert all(issue["code"] != "VIDEO_MODE_DECLARATION_MISMATCH" for issue in preview["diagnostics"]), preview
     accepted = await runtime.client.post(runtime.url + "/runs", json={"request_id": "clip-run", "preview_token": preview["preview_token"]})
     assert accepted.status_code == 200, accepted.text
     signed_url = "https://storage.test/ref.mp4?X-Amz-Expires=3600"
@@ -1475,8 +1495,7 @@ async def test_kling_canvas_adopts_upstream_video_results_only_on_user_choice(ru
             reopened = (await data("GET", ""))["document"]
             assert {link["id"] for link in reopened["edges"]} >= {link["id"] for link in doc["edges"]}
             blocked = await preview("edit")
-            assert not blocked["can_run"] and blocked["preview_token"] is None
-            assert any(issue["code"] == "BASE_VIDEO_REQUIRED" for issue in blocked["diagnostics"])
+            assert blocked["can_run"] and not blocked["input"]["video_media"].get("base_video"), blocked
             await worker.tick()
             await asyncio.gather(*worker.jobs.values())
             assert not posts
@@ -1485,7 +1504,7 @@ async def test_kling_canvas_adopts_upstream_video_results_only_on_user_choice(ru
             assert len(posts) == 1
             generated, = await candidates("edit")
             assert generated["available"] and generated["source"]["card_id"] == "generate"
-            assert not (await preview("edit"))["can_run"]
+            assert not (await preview("edit"))["input"]["video_media"].get("base_video")
 
             current = (await data("GET", ""))["document"]
             for card in current["cards"]:

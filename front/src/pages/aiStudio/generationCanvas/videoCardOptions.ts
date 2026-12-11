@@ -1,4 +1,4 @@
-import type { CanvasCompiledInput, CanvasModelCapability, CanvasResolvedOutput, InputBinding, VideoModelCard } from '../../../services/generated'
+import type { CanvasCompiledInput, CanvasDiagnostic, CanvasModelCapability, CanvasResolvedOutput, InputBinding, VideoModelCard } from '../../../services/generated'
 import { sourceKey } from './promptRules'
 
 type VideoReferenceUse = Pick<InputBinding, 'id' | 'source' | 'input_port' | 'subject_name'>
@@ -6,8 +6,12 @@ export type VideoCard = VideoModelCard
 
 const videoEditPorts = new Set(['text', 'base_video', 'reference_image'])
 
-export function videoCandidatePorts(card: VideoCard, ports: string[]) {
-  return card.video_intent === 'edit' ? ports.filter(port => port === 'reference_video' || videoEditPorts.has(port)) : ports
+export function isVideoEditPort(port: string) {
+  return videoEditPorts.has(port)
+}
+
+export function isEditCapabilityIssue(issue: CanvasDiagnostic) {
+  return issue.code === 'VIDEO_EDIT_UNSUPPORTED'
 }
 /** Apply an intent and its active inputs as one document edit. */
 export function changeVideoIntent(card: VideoCard, intent: 'generate' | 'edit'): VideoCard {
@@ -95,6 +99,7 @@ export function compiledVideoReferences(card: VideoCard, compiled: CanvasCompile
     keys: !!media.frames?.keys?.length, subjects: !!media.subjects?.length,
   })
   const issue = compiled.diagnostics?.find(diagnostic => {
+    if (isEditCapabilityIssue(diagnostic)) return false
     if (videoCombinationDiagnostics.has(diagnostic.code)) return true
     if (diagnostic.code !== 'UNSUPPORTED_INPUT' || diagnostic.target.path?.[0] !== 'input_bindings') return false
     const id = diagnostic.target.path[1]

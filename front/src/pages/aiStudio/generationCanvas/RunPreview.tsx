@@ -10,6 +10,7 @@ import { diagnosticCardAction } from './canvasDiagnosticNavigation'
 import { diagnosticRelatedCards } from './canvasRelationNavigation'
 import { MediaPreview, PlaybackContent } from './MediaContentEditor'
 import { CanvasTextPreview } from '../../../components/workbench/CanvasTextPreview'
+import { isEditCapabilityIssue } from './videoCardOptions'
 
 const methods = { text: '文字模型检查', image: '图片模型检查', video_frame: '视频静帧检查',
   video_sequence: '视频序列检查', video_mixed: '视频序列与静帧检查' }
@@ -53,7 +54,8 @@ export function RunPreviewActions({ preview, canvas, submitting, pending, disabl
     observer.observe(area)
     return () => observer.disconnect()
   }, [preview, pending, submitting])
-  const action = pending && !submitting ? '核实运行请求' : allowed ? generate : '返回修改'
+  const editIssue = !allowed && preview.diagnostics?.find(isEditCapabilityIssue)
+  const action = pending && !submitting ? '核实运行请求' : allowed ? generate : editIssue ? '更换模型' : '返回修改'
   return <div className="generation-run-preview-footer">
     {pending && !submitting ? <p role="status">{uiText("运行请求结果待核实；将使用原请求身份取得回执")}</p>
       : impacts.length > 0 && <div className="generation-run-preview-impact" ref={impactArea} onScroll={event => {
@@ -65,7 +67,7 @@ export function RunPreviewActions({ preview, canvas, submitting, pending, disabl
     {!pending && impacts.length > 0 && !impactsReviewed && <p role="status">{uiText("请查看全部提交影响")}</p>}
     <WorkbenchDialogActions secondary={<Button variant="quiet" onClick={onBack}>{uiText("返回画布")}</Button>}>
       <Button variant="primary" loading={submitting} disabled={((allowed || pending) && !!disabledReason) || (!pending && impacts.length > 0 && !impactsReviewed)}
-        onClick={allowed || pending ? onSubmit : onCorrect}>{uiText(action)}</Button>
+        onClick={allowed || pending ? onSubmit : editIssue ? () => onLocate(editIssue.target) : onCorrect}>{uiText(action)}</Button>
     </WorkbenchDialogActions>
   </div>
 }
@@ -146,7 +148,7 @@ function PreviewIssues({ issues, preview, canvas, catalog, onLocate }: {
         const cardId = typeof target.card_id === 'string' ? target.card_id : typeof segment === 'string' ? preview.card_id : undefined
         const card = cardId ? cards.get(cardId) : undefined
         const fields = catalog?.cards.find(definition => definition.type === card?.type)?.fields || []
-        const explicitLocation = card && diagnosticCardAction(card, target, fields)
+        const explicitLocation = card && !isEditCapabilityIssue(diagnostic) && diagnosticCardAction(card, target, fields)
         return <Alert key={index} showIcon type={diagnostic.blocks.includes('run') ? 'error' : 'warning'}
           message={uiText(diagnostic.message)} description={cardId && !card ? uiText("问题所指的卡片已不可用") : undefined}
           action={(explicitLocation || related.length > 0) && <Space wrap>
@@ -171,7 +173,9 @@ export function RunPreview({ preview, canvas, catalog, onLocate }: {
     const card = cards.get(id)
     return canvas?.display_titles?.['card:' + id] || (card && 'name' in card && card.name?.trim()) || catalog?.cards.find(definition => definition.type === card?.type)?.title
   }
-  const type = cards.get(preview.card_id)?.type
+  const card = cards.get(preview.card_id)
+  const type = card?.type
+  const editing = type === 'model.video' && card && 'video_intent' in card && card.video_intent === 'edit'
   const params = preview.model?.params || {}
   const specs = [params.ratio ?? params.target_ratio, params.resolution ?? params.resolution_profile].filter(value => typeof value === 'string' && value)
   if (type === 'model.video') {
@@ -189,7 +193,7 @@ export function RunPreview({ preview, canvas, catalog, onLocate }: {
   return <section aria-label={uiText("运行预检")} className="generation-run-preview">
     <header className="generation-run-preview-summary">
       <div><strong>{uiText(cardName(preview.card_id) || "当前生成卡")}</strong><span> · {preview.model?.name || uiText("未选择模型")}</span></div>
-      <span className="generation-run-preview-status" data-allowed={allowed}>{uiText(!allowed ? "需要修改" : issues.some(impactsSubmission) ? "有提交警告" : "可生成")}</span>
+      <span className="generation-run-preview-status" data-allowed={allowed}>{uiText(!allowed ? "需要修改" : issues.some(impactsSubmission) ? "有提交警告" : editing ? "可编辑" : "可生成")}</span>
       {specs.length > 0 && <small>{specs.join(' · ')}</small>}
       {checks.length > 0 && <small>{uiText("生成后检查 {{count}} 项 · 预计调用 {{calls}} 次", { count: checks.length, calls: checks.reduce((total, plan) => total + plan.estimated_calls, 0) })}</small>}
       {!!preview.reused_results?.length && <small>{uiText("复用 {{count}} 项结果", { count: preview.reused_results.length })}</small>}

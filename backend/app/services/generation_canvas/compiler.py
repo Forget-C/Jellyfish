@@ -98,6 +98,11 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
     result.used, result.media = prepared.used, prepared.media
     by_source, refs, video = prepared.by_source, prepared.references, prepared.video
     video_mode = ('edit_video' if card.video_intent == 'edit' else canvas_video_mode(video.video_media)) if video else None
+    edit_mode = capability.video_modes.get('edit_video') if capability else None
+    reference_mode = capability.video_modes.get('reference_videos') if capability else None
+    edit_unavailable = bool(capability and video_mode == 'edit_video'
+                            and not (edit_mode and edit_mode.supported and reference_mode and reference_mode.supported))
+
     def issue(code, message, segment_id, path=None, warning=False):
         if path and path[0] == 'input_bindings' and len(path) > 1 and path[1].startswith('design-use:'):
             segment_id = path[1].removeprefix('design-use:')
@@ -208,7 +213,7 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
         elif isinstance(segment, PromptReference):
             binding = next((binding for binding in card.input_bindings if binding.id == segment.binding_id), None)
             port = binding.input_port if binding else segment.source.port_id
-            if capability and port not in capability.input_ports:
+            if capability and port not in capability.input_ports and not (edit_unavailable and port == 'base_video'):
                 issue('UNSUPPORTED_INPUT', '当前模型不支持实际使用的输入', segment.id)
             item = by_source.get(identity_key(segment.source))
             if item and item.available:
@@ -258,7 +263,8 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
             frame_counts[binding.input_port] = frame_counts.get(binding.input_port, 0) + 1
             if frame_counts[binding.input_port] > 1:
                 issue('FRAME_COUNT_EXCEEDED', '首尾帧各至多一项', binding.id, ['input_bindings', binding.id])
-        if capability and binding.input_port not in capability.input_ports:
+        if (capability and binding.input_port not in capability.input_ports
+                and not (edit_unavailable and binding.input_port == 'base_video')):
             issue('UNSUPPORTED_INPUT', '当前模型不支持实际使用的输入', binding.id, ['input_bindings', binding.id])
         item = by_source.get(identity_key(binding.source))
         expected = {'text': 'text', 'first_frame': 'image', 'last_frame': 'image', 'reference_image': 'image', 'key_frame': 'image', 'subject_image': 'image', 'subject_video': 'video', 'reference_video': 'video', 'base_video': 'video'}
@@ -309,10 +315,8 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
         if card.video_intent == 'edit' and sum(binding.input_port == 'base_video' for binding in card.input_bindings) > 1:
             issue('BASE_VIDEO_LIMIT', '每次编辑只能采用一段原片', '', ['input_bindings'])
         if capability:
-            edit_mode = capability.video_modes.get('edit_video')
-            reference_mode = capability.video_modes.get('reference_videos')
-            if card.video_intent == 'edit' and not (edit_mode and edit_mode.supported and reference_mode and reference_mode.supported):
-                issue('VIDEO_MODE_UNSUPPORTED', '所选模型不支持编辑视频', '', ['model_id'])
+            if edit_unavailable:
+                issue('VIDEO_EDIT_UNSUPPORTED', '所选模型不支持编辑视频', '', ['model_id'])
             media = result.video_media
             total_videos = sum(ref.media_kind == 'video' for group in media.subjects for ref in group.media)
             for group in media.subjects:
@@ -340,7 +344,7 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
             declared = capability._declared_video_modes.get(video_mode) if capability._declared_video_modes is not None else None
             kinds = [ref.media_kind for group in media.subjects for ref in group.media]
             reference_count = len(kinds) + int(bool(media.base_video)) + len(media.reference_videos) + len(media.reference_images) + len(media.frames.keys) + int(bool(media.frames.first)) + int(bool(media.frames.last))
-            if declared and not declared.supported and capability.video_modes[video_mode].supported:
+            if video_mode != 'edit_video' and declared and not declared.supported and capability.video_modes[video_mode].supported:
                 issue('VIDEO_MODE_DECLARATION_MISMATCH', '当前模型未声明支持本次视频模式，将按原用途尝试提交',
                       adopted.id if adopted else None, ['input_bindings', adopted.id] if adopted else ['model_id'], warning=True)
             uses_subject_limit = video_mode == "subject_reference" and capability.advisory_subject_image_limit is not None
@@ -349,6 +353,8 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
                 issue('VIDEO_REFERENCE_DECLARATION_MISMATCH', '实际参考素材数量超出模型能力声明，将按原值尝试提交',
                       adopted.id if adopted else None, ['input_bindings', adopted.id] if adopted else ['model_id'], warning=True)
             for code, message in video_reference_issues(capability, media):
+                if edit_unavailable and media.base_video and code == 'VIDEO_MODE_UNSUPPORTED':
+                    continue
                 path = ['input_bindings', adopted.id] if adopted else ['model_id']
                 issue(code, message, adopted.id if adopted else None, path, warning=code == "SUBJECT_IMAGE_COUNT_WARNING")
     if capability:

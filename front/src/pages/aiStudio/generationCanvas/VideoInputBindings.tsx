@@ -10,7 +10,7 @@ import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
 import { bindingReferences, withoutInputBinding } from './inputBindings'
 import { sourceKey } from './promptRules'
 import { useGraphRules } from './CanvasCatalogContext'
-import { changeVideoIntent, trimVideoSubjectName, videoCandidatePorts, videoSubjectKey } from './videoCardOptions'
+import { changeVideoIntent, isVideoEditPort, trimVideoSubjectName, videoSubjectKey } from './videoCardOptions'
 
 export function videoAutomaticSubject(document: CanvasDocument, card: VideoCard, output: CanvasResolvedOutput, automatic: Record<string, string>) {
   const id = output.source.card_id
@@ -34,7 +34,7 @@ export function videoBindingChoice(card: VideoCard, output: CanvasResolvedOutput
   const bindings = card.input_bindings || []
   const subject_name = port.startsWith('subject_') ? trimVideoSubjectName(name) : undefined
   const selected = bindings.some(binding => sourceKey(binding.source) === sourceKey(output.source) && binding.input_port === port && videoSubjectKey(binding.subject_name || '') === videoSubjectKey(subject_name))
-  const intent = port === 'base_video' ? 'edit' : port === 'reference_video' ? 'generate' : card.video_intent || 'generate'
+  const intent = port === 'base_video' ? 'edit' : isVideoEditPort(port) ? card.video_intent || 'generate' : 'generate'
   const switched = changeVideoIntent(card, intent)
   const active = switched.input_bindings || []
   const prior = bindings.filter(binding => !active.includes(binding) || single && binding.input_port === port)
@@ -64,7 +64,7 @@ export function VideoInputBindings({ document, card, candidates, labels, automat
     {candidates.map(output => {
       const key = sourceKey(output.source)
       const label = labels.get(key) || output.token
-      const supported = videoCandidatePorts(card, candidatePorts(document, output.source, card.id, capability))
+      const supported = candidatePorts(document, output.source, card.id, capability)
       const subject = videoAutomaticSubject(document, card, output, automatic)
       const character = subject?.omitted && document.cards?.find(source => source.id === output.source.card_id)
       const automaticName = character && 'name' in character ? character.name || label : subject?.name
@@ -96,7 +96,7 @@ export function VideoInputBindings({ document, card, candidates, labels, automat
         <strong>{uiText(portLabels[binding.input_port])} · {label}</strong>
         {binding.input_port.startsWith('subject_') && <Input aria-label={uiText("已采用主体分组 {{label}}", { label })} value={binding.subject_name || ''} disabled={disabled}
           onChange={event => change(bindings.map(value => value.id === binding.id ? { ...value, subject_name: event.target.value } : value))} />}
-        {capability && !capability.input_ports.includes(binding.input_port) && <small role="alert">{uiText("当前模型不支持此用途，已保留采用")}</small>}
+        {binding.input_port !== 'base_video' && capability && !capability.input_ports.includes(binding.input_port) && <small role="alert">{uiText("当前模型不支持此用途，已保留采用")}</small>}
         {!loading && !output?.available && <small role="alert">{output?.processing_status ? pendingOutputLabel(output) : uiText("来源输出缺失，请替换或取消采用")}</small>}
         <Space wrap>
           <WorkbenchButton size="small" disabled={disabled || index === 0} onClick={() => move(-1)}>{uiText("前移")}{uiText(portLabels[binding.input_port])} {label}</WorkbenchButton>

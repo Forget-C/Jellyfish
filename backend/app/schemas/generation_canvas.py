@@ -231,11 +231,12 @@ class VideoModelCard(ModelCard):
     output_ports: ClassVar[tuple[str, ...]] = ('video', 'check_basis')
 
     @model_validator(mode='after')
-    def unique_design_uses(self):
-        """用途身份唯一；空分组和不支持的用途留给可定位的编译诊断。"""
+    def validate_video_uses(self):
+        """用途身份唯一，视频执行意图随原片采用关系确定。"""
         ids = [use.id for use in self.design_media_uses]
         if len(ids) != len(set(ids)):
             raise ValueError('设计素材用途 id 不得重复')
+        self.video_intent = 'edit' if any(binding.input_port == 'base_video' for binding in self.input_bindings) else 'generate'
         return self
 
 

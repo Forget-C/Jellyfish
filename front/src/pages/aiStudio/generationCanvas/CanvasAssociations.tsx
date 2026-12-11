@@ -26,12 +26,13 @@ export const AssociationInspectionContext = createContext<{
 } | undefined>(undefined)
 
 /** 共用来源导航和浮层会话，采用与解除仍由接收卡提供的操作处理。 */
-export function CanvasAssociations({ entries, sourceActions, loading, error, sessionKey, renderDetails, onInspect, expanded, onLocateSource }: {
+export function CanvasAssociations({ entries, sourceActions, loading, error, sessionKey, renderDetails, onInspect, expanded, onLocateSource, confirmingUse }: {
   entries: AssociationEntry[]
   sourceActions?: ReactNode
   loading?: boolean
   error?: string
   expanded?: boolean
+  confirmingUse?: boolean
   sessionKey: string
   renderDetails: (entry: AssociationEntry, context: AssociationDetailContext) => ReactNode
   onLocateSource?: (cardId: string, fieldId: string) => void
@@ -135,7 +136,7 @@ export function CanvasAssociations({ entries, sourceActions, loading, error, ses
   const popover = (id: string, button: ReactNode, content: ReactNode) => <Popover key={id} ref={surface === id ? activePopover : undefined} placement="bottomLeft" trigger="click" destroyOnHidden open={surface === id}
     classNames={{ root: `canvas-workbench-dialog design-source-inspect canvas-association-inspect${expanded ? ' design-source-expanded' : ''}` }} content={<div id={popupId}>{content}</div>}
     onOpenChange={open => {
-      if (!open) { if (surface === id) close(false); return }
+      if (!open) { if (surface === id && !confirmingUse) close(false); return }
       setDetail(entries.some(entry => entry.id === id) ? id : undefined)
       setSurface(id)
       onInspect?.()

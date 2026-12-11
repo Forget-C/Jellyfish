@@ -288,7 +288,6 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
     if (option?.unavailable_reason === 'provider_unavailable') return uiText("所选模型的供应商配置不可用")
     if (option?.unavailable_reason === 'operation_unavailable') return uiText("所选模型没有可用的画布生成能力")
     if (option?.category && card.type !== 'model.' + option.category) return uiText("所选模型的类别与卡片不匹配")
-    if ((card.type === 'model.video' && 'video_intent' in card && card.video_intent === 'edit') && option?.capability && (!option.capability.video_modes?.edit_video?.supported || !option.capability.video_modes?.reference_videos?.supported)) return uiText("所选模型不支持编辑视频")
     return undefined
   }
   const filterActive = !!(displayFilter.group || displayFilter.modality || displayFilter.problems)
@@ -1334,7 +1333,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
     return <div key={name}><strong>{inputLabel(card, name)}</strong><ol>{order.map((id, index) => {
       const edge = edges.find(item => item.id === id)
       if (!edge) return null
-      const unsupported = capability(card) && !capability(card)?.input_ports.includes(name)
+      const unsupported = name !== 'base_video' && capability(card) && !capability(card)?.input_ports.includes(name)
       return <li key={id} data-edge-id={id}>
         <span title={edge.source_card}>{cardLabel(edge.source_card)}</span> {unsupported && <span>{uiText("当前模型不支持，候选保留")}</span>}
         <Button size="small" disabled={readonly || index === 0} aria-label={uiText("前移输入 {{id}}", { id })} onClick={() => {

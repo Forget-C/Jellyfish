@@ -13,6 +13,13 @@ type Protection = NonNullable<ReturnType<typeof referenceProtection>>
 export type CanvasOperationResult = { document: CanvasDocument; reason?: never; protection?: never } | { reason: string; protection?: Protection; confirmFrame?: boolean; document?: never }
 
 
+function normalizeVideoIntent(card: GenerationCard): GenerationCard {
+  if (card.type !== 'model.video') return card
+  const intent = 'input_bindings' in card && card.input_bindings?.some(binding => binding.input_port === 'base_video') ? 'edit' : undefined
+  const current = 'video_intent' in card && card.video_intent === 'edit' ? 'edit' : undefined
+  return intent === current ? card : { ...card, video_intent: intent }
+}
+
 /** Stateless document operations. Callers commit successful results once and retain
  * ownership, confirmation, geometry and history; server validation remains authoritative. */
 export function createCanvasOperations({ connectionReason, sourceOptions, connectionPolicy, cardDefinitions, connect, disconnect, cleanDirectDesignCandidates }: ReturnType<typeof createGraphRules>) {
@@ -34,7 +41,11 @@ export function createCanvasOperations({ connectionReason, sourceOptions, connec
     return (document.edges || []).filter(member => sameResultConnection(member, edge)).reduce((next, member) => disconnect(next, member.id), document)
   }
   return {
-    clean: (document: CanvasDocument) => cleanConnectionDocument(cleanObjectSources(document), { connectionPolicy, cardDefinitions, cleanDirectDesignCandidates, sourceOptions }),
+    clean(document: CanvasDocument) {
+      const cleaned = cleanConnectionDocument(cleanObjectSources(document), { connectionPolicy, cardDefinitions, cleanDirectDesignCandidates, sourceOptions })
+      const cards = cleaned.cards?.map(normalizeVideoIntent)
+      return cards?.some((card, index) => card !== cleaned.cards?.[index]) ? { ...cleaned, cards } : cleaned
+    },
     connect: addConnection,
     connectResult(document: CanvasDocument, edge: GenerationEdge, position: number, capability?: CanvasModelCapability): CanvasOperationResult {
       const existing = findConnection(document, edge)
@@ -100,10 +111,11 @@ export function createCanvasOperations({ connectionReason, sourceOptions, connec
       if (target && 'model_id' in target && !capability && !isVideoCandidate(edge, target)) return '模型能力尚未核实，暂不能新建连接'
       return connectionReason(document, edge, capability, position !== undefined)
     },
-    update(document: CanvasDocument, next: GenerationCard, capability?: CanvasModelCapability): CanvasOperationResult {
-      if (fixedCanvasSource(document, next.id)) return { reason: '固定原文不可修改' }
-      if (stackFor(document, next.id)) return { reason: '请先解除堆叠后编辑' }
-      const previous = document.cards?.find(card => card.id === next.id)
+    update(document: CanvasDocument, updated: GenerationCard, capability?: CanvasModelCapability): CanvasOperationResult {
+      if (fixedCanvasSource(document, updated.id)) return { reason: '固定原文不可修改' }
+      if (stackFor(document, updated.id)) return { reason: '请先解除堆叠后编辑' }
+      const previous = document.cards?.find(card => card.id === updated.id)
+      const next = normalizeVideoIntent(updated)
       if ('prompt' in next && previous && 'prompt' in previous && previous.model_id === next.model_id) {
         const bindings = next.input_bindings || []
         const added = bindings.filter(binding => !previous.input_bindings?.some(prior => prior.id === binding.id

@@ -1,4 +1,4 @@
-import { changeVideoIntent, type VideoCard } from './videoCardOptions'
+import type { VideoCard } from './videoCardOptions'
 import { useUiText } from '../../../uiText'
 import { CanvasAssociations, type AssociationEntry, type AssociationDetailContext } from './CanvasAssociations'
 import { associationSources, includeConnectedSources, pendingOutputLabel, associationIssues } from './associationSources'
@@ -33,7 +33,7 @@ import { PromptDraftContext, PromptEditingContext } from './PromptEditingContext
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { CardComposer } from './CardComposer'
-import { compiledVideoReferences, videoAudioCapabilities, videoOutputChoices, videoRatios, videoReferenceIssue, videoReferenceMode, videoReferenceUses } from './videoCardOptions'
+import { compiledVideoReferences, isEditCapabilityIssue, videoAudioCapabilities, videoOutputChoices, videoRatios, videoReferenceIssue, videoReferenceMode, videoReferenceUses } from './videoCardOptions'
 import { CanvasModelSelect } from './CanvasModelSelect'
 import './materialComposer.css'
 
@@ -115,7 +115,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
   }, [card.id, durationPending, onPendingVideoDuration])
   const commitSeconds = () => {
     if (!videoCard || !videoOutput || secondsDraft === undefined) return true
-    if (disabled || !capability) return false
+    if (disabled || (!capability && videoCard.video_intent !== 'edit')) return false
     const { seconds, invalidSeconds } = videoOutput
     if (invalidSeconds) return false
     if (seconds !== (videoCard.config?.seconds ?? null)
@@ -123,12 +123,12 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
     setSecondsDraft(undefined)
     return true
   }
-  const plannedFramePair = videoCard?.video_intent !== 'edit' && document.storyboard?.shots.some(shot => shot.segments?.some(segment =>
+  const plannedFramePair = document.storyboard?.shots.some(shot => shot.segments?.some(segment =>
     segment.model_card_id === card.id && segment.mode === 'first_last_frames'))
   const { audioSwitch, nativeAudio, defaultAudio } = videoAudioCapabilities(capability, videoMode)
   const someModeHasNativeAudio = Object.values(capability?.video_modes || {}).some(rule => rule.supported && rule.native_audio_output)
   const videoAdoptionIssue = (next: VideoCard) => {
-    const issue = capability && videoReferenceIssue(capability, videoReferenceUses(next, videoOutputs, true), next.prompt, plannedFramePair)
+    const issue = capability && videoReferenceIssue(capability, videoReferenceUses(next, videoOutputs, true), next.prompt, next.video_intent !== 'edit' && plannedFramePair)
     return issue ? uiText(issue) : undefined
   }
   const editVideo = videoCard?.video_intent === 'edit'
@@ -143,7 +143,6 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
     }
     return onChange(next)
   }
-  const switchVideo = () => videoCard && changeVideo(changeVideoIntent(videoCard, editVideo ? 'generate' : 'edit'))
   useEffect(() => {
     if (disabled || suppressAutomaticDefaults) {
       attemptedDefault.current = undefined
@@ -213,7 +212,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
   }
   if (capability && videoCard) {
     const value = videoCard.config || {}
-    const referenceIssue = savedVideo ? savedVideo.issue : videoReferenceIssue(capability, videoUses, videoCard.prompt, plannedFramePair)
+    const referenceIssue = savedVideo ? savedVideo.issue : !editVideo && videoReferenceIssue(capability, videoUses, videoCard.prompt, plannedFramePair)
     if (referenceIssue) diagnostics.push(uiText(referenceIssue))
     if (value.ratio && !videoRatios(capability, videoMode).includes(value.ratio)) diagnostics.push(uiText("当前模式未声明支持已有视频画幅，配置已保留"))
     if (value.resolution && !videoOutput?.resolutions.includes(value.resolution)) diagnostics.push(uiText("当前模式未声明支持已有视频分辨率，配置已保留"))
@@ -260,10 +259,8 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
   let editSubmitIssue: string | undefined
   if (editVideo) {
     if (!card.model_id) editSubmitIssue = uiText("请选择视频模型")
-    else if (capabilityError) editSubmitIssue = capabilityError
-    else if (!capability) editSubmitIssue = uiText("模型能力尚未核实")
     else if (!baseBinding) editSubmitIssue = uiText("请选择一段待编辑原片。")
-    else if (resolved.loading) editSubmitIssue = uiText("正在读取候选输出")
+    else if (resolved.loading && !baseOutput) editSubmitIssue = uiText("正在读取候选输出")
     else if (resolved.error && !baseOutput) editSubmitIssue = uiText(resolved.error)
     else if (!baseOutput?.available || !baseOutput.file_id) editSubmitIssue = baseOutput?.processing_status
       ? pendingOutputLabel(baseOutput) : uiText("来源输出缺失，请替换或取消采用")
@@ -287,7 +284,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
     {capability?.can_enable_subject_images && <WorkbenchButton disabled={disabled} size="small" title={uiText("更新当前模型的主体参考能力声明")} onClick={() => void enableImages()}>{uiText("声明支持主体图片")}</WorkbenchButton>}
     {subjectActionError && <p role="alert">{subjectActionError}</p>}
   </section>}><span><WorkbenchIconButton variant="quiet" size="small" label={uiText("主体参考警告")} tooltipOpen={false} icon={<ExclamationCircleTwoTone twoToneColor={token.colorWarning} />} /></span></Popover>
-  const modelParameters = <><CanvasModelSelect className="generation-material-model" modelName={modelName} category={category} purpose={editVideo ? 'edit_video' : undefined}
+  const modelParameters = <><CanvasModelSelect className="generation-material-model" modelName={modelName} category={category}
     size="small" variant="borderless" aria-label={uiText("选择模型")} data-diagnostic-control="model_id" placeholder={uiText("选择模型")}
     disabled={disabled} value={card.model_id || undefined} onChange={id => { if (id) onModelSelect?.(id) }} />{videoCard && <span className="generation-video-subject-warning">{subjectWarning}</span>}{parameters}</>
   const resultDisplay = <label className="generation-result-display"><Switch size="small" aria-label={uiText("显示结果卡")} checked={!!card.show_result_cards} disabled={disabled}
@@ -363,7 +360,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
       <small>{uiText("已保存 revision")} {videoCompilation?.revision ?? resolved.revision ?? savedRevision} {uiText("· 本地修改保存后更新")}</small>
       {card.type === 'model.image' && capability && <small>{uiText("参考图片上限：")}{maxImageReferences ?? uiText("未声明")} · {capability.supports_duplicate_reference_images ? uiText("允许重复图片文件") : uiText("不允许重复图片文件")}</small>}
       {sources.map(output => directInput(output))}
-      {(resolved.compiled?.diagnostics || []).map((diagnostic, index) => <Alert key={`${diagnostic.code}:${index}`} type={diagnostic.severity === 'warning' ? 'warning' : 'error'}
+      {(resolved.compiled?.diagnostics || []).filter(issue => !isEditCapabilityIssue(issue)).map((diagnostic, index) => <Alert key={`${diagnostic.code}:${index}`} type={diagnostic.severity === 'warning' ? 'warning' : 'error'}
         message={`${diagnostic.code}: ${diagnostic.message}`} />)}
     </section>
     {card.type !== 'model.image' && resolved.candidates.map(output => <PhotographyInputScope key={sourceKey(output.source)} card={card} output={output} binding={bindings.find(value => sourceKey(value.source) === sourceKey(output.source))} onChange={onChange} disabled={disabled} />)}
@@ -381,9 +378,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
       ? formalOutputs.map(output => <div key={output.source.position}><CanvasTextPreview text={output.text || ''} label={uiText("正式输出")} />{output.basis_current === false && <small>{uiText("依据已变，旧正式输出仍保留")}</small>}</div>)
       : <MediaResultsPreview outputs={formalOutputs} />}</section>}
     </details>
-    </details>{videoCard && <WorkbenchButton variant="quiet" size="small" disabled={disabled || busy || !!promptDraft} onClick={switchVideo}>
-    {editVideo ? uiText("切换为生成模式") : uiText("切换为编辑模式")}
-  </WorkbenchButton>}{node && <span className="generation-material-runtime" role="status">{uiText(canvasNodeStatusLabels[node.status] || node.status)}{typeof node.progress === 'number' ? ` ${node.progress}%` : ''}</span>}</>
+    </details>{node && <span className="generation-material-runtime" role="status">{uiText(canvasNodeStatusLabels[node.status] || node.status)}{typeof node.progress === 'number' ? ` ${node.progress}%` : ''}</span>}</>
   const renderDetails = (entry: AssociationEntry, context: AssociationDetailContext) => {
     const sourceId = entry.outputs[0].source.card_id
     const design = document.cards?.find(source => source.id === sourceId)
@@ -421,7 +416,8 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
       {!!criteria.length && <section aria-label={uiText("随设计采用的验收要求")}><strong>{uiText("随设计采用的验收要求")}</strong>{criteria.map(item => <div key={sourceKey(item.source)}><CanvasTextPreview text={item.text || ''} label={uiText("验收要求")} />{adopted.some(binding => binding.source.card_id === item.source.card_id) && <small>{uiText("此验收要求也由本卡直接采用")}</small>}<WorkbenchButton variant="quiet" onClick={() => { context.close(false); onLocateDesign?.(item.source.card_id, 'standard') }}>{uiText("查看验收要求")}</WorkbenchButton></div>)}</section>}
     </>
   }
-  const associations = <CanvasAssociations entries={entries} sourceActions={sourceActions} sessionKey={`${card.id}:${editorOpen}`} loading={resolved.loading} error={resolved.error} renderDetails={renderDetails} onLocateSource={onLocateDesign} onInspect={() => { if (management.current) management.current.open = false }} />
+  const associations = <CanvasAssociations entries={entries} sourceActions={sourceActions} sessionKey={`${card.id}:${editorOpen}`} loading={resolved.loading} error={resolved.error} renderDetails={renderDetails} onLocateSource={onLocateDesign}
+    confirmingUse={!!intentChange && intentChange.after.id === card.id} onInspect={() => { if (management.current) management.current.open = false }} />
   return <CardComposer associations={associations} parameters={modelParameters} parameterAction={resultDisplay} status={status}
     submit={<WorkbenchIconButton className="generation-material-submit" variant="primary" label={busy ? uiText("运行中") : editVideo ? uiText("编辑视频") : uiText("预检运行")} tooltip={editSubmitIssue} icon={<ArrowUpOutlined />} loading={checking} disabled={submitDisabled} onClick={submit} />}>
     {intentChange && intentChange.after.id === card.id && <WorkbenchModal title={uiText("切换视频模式")} open onCancel={() => setIntentChange(undefined)}
@@ -437,7 +433,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
         {videoCard?.design_media_uses?.filter(use => !intentChange.after.design_media_uses?.some(next => next.id === use.id)).map(use =>
           <li key={use.id}><span>{uiText(portLabels[use.input_port] || use.input_port)}</span>{' · '}{labels.get(sourceKey(use.source)) ?? use.source.card_id}</li>)}</ul>
     </WorkbenchModal>}
-    {editSubmitIssue && editSubmitIssue !== capabilityError && <small role="status">{editSubmitIssue}</small>}
+    {editSubmitIssue && <small role="status">{editSubmitIssue}</small>}
     {!videoCard && diagnostics.length > 0 && <Alert type="warning" message={<ul>{diagnostics.map(message => <li key={message}>{message}</li>)}</ul>} />}
     {capabilityError && <Alert type="warning" message={uiText("{{reason}}，原配置和连线已保留", { reason: capabilityError })} />}
     {!card.model_id && defaultModelReason && <Alert type="warning" message={uiText("默认模型不可用，请手动选择模型")}
