@@ -394,14 +394,20 @@ async def test_capability_declarations_match_real_dtos_and_video_adapter(canvas_
                'edges': [{'id': 'e', 'source_card': 'a', 'source_port': 'video', 'target_card': 'm', 'target_port': 'subject_video'}],
                'input_order': {'m': {'subject_video': ['e']}}}
         assert (await canvas_client.put(base, json={'request_id': 'video', 'expected_revision': 0, 'document': doc})).status_code == 200
-        # 去掉支持后，已有候选仍能保存；相同结构的新连接须拒绝。
+        # 去掉支持后，新旧视频连线仍可作为候选保存。
         register_video_model_capability(provider='vidu', model_prefix='viduq2-pro-canvas-test', capability=VideoModelCapability())
         assert (await canvas_client.put(base, json={'request_id': 'switch', 'expected_revision': 1, 'document': doc})).status_code == 200
         doc['cards'].append({'id': 'b', 'type': 'model.video'})
         doc['edges'].append({'id': 'f', 'source_card': 'b', 'source_port': 'video', 'target_card': 'm', 'target_port': 'subject_video'})
         doc['input_order']['m']['subject_video'].append('f')
-        response = await canvas_client.put(base, json={'request_id': 'unsupported', 'expected_revision': 2, 'document': doc})
-        assert response.status_code == 422
+        response = await canvas_client.put(base, json={'request_id': 'new-candidate', 'expected_revision': 2, 'document': doc})
+        assert response.status_code == 200, response.text
+        reopened = (await canvas_client.get(base)).json()['data']['document']
+        assert reopened['input_order']['m']['subject_video'] == ['e', 'f']
+        doc['cards'][1]['input_bindings'] = [{'id': 'subject', 'input_port': 'subject_video', 'subject_name': '角色',
+            'source': {'canvas_id': canvas['id'], 'card_id': 'b', 'port_id': 'video', 'position': 0}}]
+        response = await canvas_client.put(base, json={'request_id': 'adopt-subject', 'expected_revision': 3, 'document': doc})
+        assert response.status_code == 422, response.text
         assert response.json()['detail']['code'] == 'UNSUPPORTED_INPUT'
     finally:
         clear_video_model_capability_overrides(provider='vidu')
@@ -493,19 +499,27 @@ async def test_upload_rejects_missing_project_before_retaining_file(canvas_clien
     assert response.status_code == 404
 
 @pytest.mark.asyncio
-async def test_new_source_during_model_switch_requires_supported_purpose(canvas_client):
+@pytest.mark.parametrize(('source_type', 'source_port', 'target_port', 'model_id', 'status'), [
+    ('model.video', 'video', 'subject_video', 'canvas-video', 200),
+    ('content.image', 'image', 'subject_image', 'canvas-text', 422),
+])
+async def test_new_candidate_during_video_model_switch(canvas_client, source_type, source_port, target_port, model_id, status):
     canvas = (await seed_scene_canvas(canvas_client, '/canvases/p', json={})).json()['data']
     base = canvas_url(f"/canvases/p/{canvas['id']}")
-    doc = {**canvas['document'], 'cards': [{'id': 'a', 'type': 'model.video'},
+    doc = {**canvas['document'], 'cards': [{'id': 'a', 'type': source_type},
                                         {'id': 'm', 'type': 'model.video', 'model_id': None}]}
     assert (await canvas_client.put(base, json={'request_id': 'before', 'expected_revision': 0, 'document': doc})).status_code == 200
-    doc['cards'][1]['model_id'] = 'canvas-video'
-    doc['edges'] = [{'id': 'e', 'source_card': 'a', 'source_port': 'video', 'target_card': 'm', 'target_port': 'subject_video'}]
-    doc['input_order'] = {'m': {'subject_video': ['e']}}
+    doc['cards'][1]['model_id'] = model_id
+    doc['edges'] = [{'id': 'e', 'source_card': 'a', 'source_port': source_port, 'target_card': 'm', 'target_port': target_port}]
+    doc['input_order'] = {'m': {target_port: ['e']}}
     response = await canvas_client.put(base, json={'request_id': 'switch', 'expected_revision': 1, 'document': doc})
-    assert response.status_code == 422
-    assert response.json()['detail']['code'] == 'UNSUPPORTED_INPUT'
-    assert (await canvas_client.get(base)).json()['data']['document']['edges'] == []
+    assert response.status_code == status, response.text
+    reopened = (await canvas_client.get(base)).json()['data']['document']
+    if status == 422:
+        assert response.json()['detail']['code'] == 'UNSUPPORTED_INPUT'
+        assert reopened['edges'] == []
+    else:
+        assert reopened['input_order']['m'][target_port] == ['e']
 
 
 @pytest.mark.asyncio
