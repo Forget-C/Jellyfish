@@ -7,6 +7,7 @@
 | `/health` | 健康检查 |
 | `/api/v1/studio` | 项目、章节、场次、资产、文件、实验室与生成画布 |
 | `/api/v1/film` | 通用任务查询、状态、结果和取消 |
+| `/api/v1/text` | 原文检查、修复与精简任务 |
 | `/api/v1/llm` | 模型与供应商配置 |
 
 画布 MCP 在开关开启且配置了密钥时通过 `/mcp` 提供 Streamable HTTP。客户端连接后通过 `tools/list` 发现自由画布工具。接入和密钥轮换见[画布 MCP 使用指南](../../../site/content/docs/tools/generation-canvas.md#从-mcp-客户端连接画布)。
@@ -15,11 +16,11 @@
 
 人物画像、场景、道具和服装分析通过 `POST /api/v1/studio/entities/{entity_type}/{entity_id}/analysis/tasks` 创建任务。路径指定已存在的资产，提交内容可包含编辑器尚未保存的描述。任务结果返回已校验的候选及证据。演员图片生成参数使用 `/api/v1/film/tasks/asset-images/{entity_type}/{entity_id}/{image_id}/parameters`。
 
-章节编辑器通过 `POST /api/v1/studio/chapters/{chapter_id}/simplification/tasks` 提交原文精简。以同一请求标识和原文重发可取回原任务。精简正文、摘要和公开的章节元数据可通过通用任务结果接口读取。
+原文精简通过 `POST /api/v1/text/simplification/tasks` 提交 `script_text` 和 `request_id`。可选的 `chapter_id` 用于关联已保存章节及查询活跃任务。以同一请求标识和原文重发可取回原任务。精简正文、摘要和原文版本 `source_version` 可通过通用任务结果接口读取。
 
-对已终结且保有执行依据的原文精简，可调用 `POST …/simplification/tasks/{task_id}/retry` 创建关联任务。请求仅携带 `request_id`，重复请求返回同一个子任务。任务状态和结果中的 `retry_of_task_id` 指向原任务。
+对已终结且保有执行依据的章节精简任务，可调用 `POST /api/v1/studio/chapters/{chapter_id}/simplification/tasks/{task_id}/retry` 创建关联任务。请求仅携带 `request_id`，重复请求返回同一个子任务。任务状态和结果中的 `retry_of_task_id` 指向原任务。
 
-原文一致性检查和优化分别通过章节下的 `POST …/consistency-check/tasks` 和 `POST …/optimization/tasks` 创建。检查结果包含本次原文版本。优化以该版本的检查和用户选择的修复范围为依据，完整修复稿通过校验后可从通用任务结果接口读取。
+原文一致性检查和修复分别通过 `POST /api/v1/text/consistency-check/tasks` 和 `POST /api/v1/text/optimization/tasks` 创建。可选的 `chapter_id` 用于关联已保存章节。检查结果包含本次原文版本，修复以匹配的检查依据和用户选择的范围为准。检查结果与修复稿通过通用任务结果接口读取。
 
 工作台的创建入口相对于 `/api/v1/studio/projects/{project_id}/directing/chapters/{chapter_id}`。
 

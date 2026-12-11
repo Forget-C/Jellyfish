@@ -1,17 +1,16 @@
 import { currentLanguage } from '../../../../i18n'
 import { useUiText } from '../../../../uiText'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentRef } from 'react'
-import { Alert, Button, Card, Collapse, Empty, Input, List, Modal, Popconfirm, Space, Spin, Tag, Select, Tooltip, message } from 'antd'
+import { Alert, Button, Collapse, Empty, Input, List, Modal, Popconfirm, Space, Spin, Tag, Select, Tooltip, message } from 'antd'
 import { flushSync } from 'react-dom'
 import {
-  CloseCircleOutlined,
   CommentOutlined,
   HistoryOutlined,
   ReloadOutlined,
   SaveOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons'
-import { FilmService, StudioChaptersService } from '../../../../services/generated'
+import { ApiError, FilmService, StudioChaptersService, TextService } from '../../../../services/generated'
 import type { ChapterCreate, SourceExplanation, SourceSpan } from '../../../../services/generated'
 import { SourceExplanationsEditor, sourceVersion, SOURCE_POLICY_VERSION } from './SourceExplanationsEditor'
 import type { ScriptConsistencyCheckResult } from './scriptConsistencyResult'
@@ -36,7 +35,19 @@ import './chapter-editor.css'
 
 export type ChapterDraft = Pick<ChapterCreate, 'title' | 'raw_text' | 'condensed_text' | 'source_explanations'>
 
-type EditorMode = 'raw' | 'condensed' | 'compare'
+type EditorPane = 'body' | 'explanations'
+type SimplificationSubmission = { source: string; requestId: string }
+
+function readUnverifiedSimplification(key: string | undefined): SimplificationSubmission | undefined {
+  if (!key) return undefined
+  try {
+    const pending = JSON.parse(sessionStorage.getItem(key) ?? 'null')
+    if (typeof pending?.source === 'string' && typeof pending?.requestId === 'string') return pending
+  } catch {
+    // 浏览器禁用存储时，仍可在当前抽屉内核实。
+  }
+  return undefined
+}
 
 const checkTime = () => new Intl.DateTimeFormat(currentLanguage(), {
   timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
@@ -83,13 +94,20 @@ export function ChapterRawTextEditorDrawer({
   const [historyOpen, setHistoryOpen] = useState(false)
   const [simplifyOpen, setSimplifyOpen] = useState(false)
   const [readingSimplify, setReadingSimplify] = useState(false)
-  const [simplifyResult, setSimplifyResult] = useState<{ source?: string; resumed?: boolean }>()
+  const [simplifyResult, setSimplifyResult] = useState<{ source?: string; sourceVersion?: string; resumed?: boolean }>()
   const simplifyTrigger = useRef<HTMLButtonElement>(null)
   const simplifyInput = useRef<{ taskId: string; source: string }>()
-  const simplifyRequest = useRef<{ chapterId: string; source: string; requestId: string }>()
-  const simplifyRetryRequest = useRef<{ sourceTaskId: string; requestId: string }>()
+  const simplifySessionKey = chapterId ? `jellyfish:simplification:${projectId}:${chapterId}` : undefined
+  const [unverifiedSimplify, setUnverifiedSimplify] = useState(() => readUnverifiedSimplification(simplifySessionKey))
+  const appliedSimplify = useRef(false)
+  const simplifySubmitting = useRef(false)
   const pendingSourceRequests = useRef<Partial<Record<'check' | 'repair', { input: string; id: string }>>>({})
-  const checkResults = useRef<HTMLDivElement>(null)
+  const [checkOpen, setCheckOpen] = useState(false)
+  const [sourceTaskError, setSourceTaskError] = useState('')
+  const [showRepairPreview, setShowRepairPreview] = useState(false)
+  const checkTrigger = useRef<HTMLButtonElement>(null)
+  const checkContent = useRef<HTMLDivElement>(null)
+  const focusSourceAfterCheck = useRef(false)
   const [chapterTitle, setChapterTitle] = useState('')
   const [savedTitle, setSavedTitle] = useState('')
   const [sequenceCount, setSequenceCount] = useState<number>()
@@ -99,9 +117,7 @@ export function ChapterRawTextEditorDrawer({
   const [confirmRaw, setConfirmRaw] = useState<string>()
   const [needsReview, setNeedsReview] = useState(false)
 
-  const [mode, setMode] = useState<EditorMode>('raw')
-  const compareReturn = useRef<'raw' | 'condensed'>('raw')
-  const [pane, setPane] = useState<'body' | 'explanations'>('body')
+  const [pane, setPane] = useState<EditorPane>('body')
   const layout = useRef<HTMLDivElement>(null)
   const [drawerBody, setDrawerBody] = useState<HTMLElement | null>(null)
   const [textFields, setTextFields] = useState<HTMLDivElement | null>(null)
@@ -148,20 +164,15 @@ export function ChapterRawTextEditorDrawer({
       cancelAnimationFrame(nextFrame)
       observer.disconnect()
     }
-  }, [drawerBody, textFields, mode, pane])
-  const readingPositions = useRef<Partial<Record<EditorMode | 'explanations', number>>>({})
+  }, [drawerBody, textFields, pane])
+  const readingPositions = useRef<Partial<Record<EditorPane, number>>>({})
   const pendingScroll = useRef<number>()
-  const switchView = (nextMode: EditorMode, nextPane = pane) => {
+  const switchPane = (nextPane: EditorPane) => {
     const compact = layout.current && getComputedStyle(layout.current).getPropertyValue('--chapter-editor-compact').trim() === '1'
-    const readingView = (view: EditorMode, panel: typeof pane) =>
-      compact && view !== 'compare' && panel === 'explanations' ? 'explanations' : view
-    const previous = readingView(mode, pane)
-    const next = readingView(nextMode, nextPane)
-    if (drawerBody && previous !== next) {
-      readingPositions.current[previous] = drawerBody.scrollTop
-      pendingScroll.current = readingPositions.current[next] ?? 0
+    if (drawerBody && compact && pane !== nextPane) {
+      readingPositions.current[pane] = drawerBody.scrollTop
+      pendingScroll.current = readingPositions.current[nextPane] ?? 0
     }
-    setMode(nextMode)
     setPane(nextPane)
   }
   useLayoutEffect(() => {
@@ -169,7 +180,7 @@ export function ChapterRawTextEditorDrawer({
       drawerBody.scrollTop = pendingScroll.current
       pendingScroll.current = undefined
     }
-  }, [drawerBody, mode, pane])
+  }, [drawerBody, pane])
   const [expandedExplanation, setExpandedExplanation] = useState<string>()
   const [editingExplanation, setEditingExplanation] = useState<string>()
   const focusExplanation = useRef(false)
@@ -212,7 +223,7 @@ export function ChapterRawTextEditorDrawer({
   }, [captureRawSelection, creating, textFields])
   const selectInRaw = (span?: SourceSpan, fromStart = false) => {
     setRawSelection(undefined)
-    switchView('raw', 'body')
+    switchPane('body')
     setSelectionTarget({ span, fromStart })
   }
   useLayoutEffect(() => {
@@ -240,18 +251,14 @@ export function ChapterRawTextEditorDrawer({
       input.parentElement?.appendChild(mirror)
       input.scrollTop = marker.offsetTop - input.clientHeight / 2
       mirror.remove()
-      if (!creating) captureRawSelection(input)
+      captureRawSelection(input)
     } else if (selectionTarget.fromStart) {
       input.setSelectionRange(0, 0)
       input.scrollTop = 0
     }
     setSelectionTarget(undefined)
-  }, [captureRawSelection, creating, rawText, selectionTarget])
+  }, [captureRawSelection, rawText, selectionTarget])
 
-  const readRawSelection = () => {
-    const input = rawInput.current?.resizableTextArea?.textArea
-    return mode === 'raw' && input ? textareaSpan(rawText, input.selectionStart, input.selectionEnd) : undefined
-  }
   const explanationBinding = (span?: SourceSpan) => ({
     start: span?.start, end: span?.end, excerpt: span ? sourceSlice(rawText, span) : '',
     source_version: span ? rawVersion : '',
@@ -263,27 +270,23 @@ export function ChapterRawTextEditorDrawer({
     focusExplanation.current = true
     setExpandedExplanation(id)
     setEditingExplanation(id)
-    switchView(mode, 'explanations')
+    switchPane('explanations')
   }
 
   const finishReselect = (apply: boolean) => {
     if (!selectingFor) return
-    const span = creating ? readRawSelection() : selectedRaw?.span
+    const span = selectedRaw?.span
     if (apply && !span) { message.warning(uiText("请先选中一段原文")); return }
     if (apply) {
-      const binding = explanationBinding(!creating && selectedRaw?.whole ? undefined : span)
+      const binding = explanationBinding(selectedRaw?.whole ? undefined : span)
       setExplanations(items => items.map(item => item.id === selectingFor
         ? { ...item, ...binding, policy_version: undefined } : item))
     }
     setSelectingFor(undefined)
-    if (creating && !apply) return
-    if (creating) focusExplanation.current = true
-    else {
-      setExpandedExplanation(selectingFor)
-      reselectReturn.current = selectingFor
-      setRawSelection(undefined)
-    }
-    switchView(mode, 'explanations')
+    setRawSelection(undefined)
+    setExpandedExplanation(selectingFor)
+    reselectReturn.current = selectingFor
+    switchPane('explanations')
   }
 
   const [savedRawText, setSavedRawText] = useState('')
@@ -321,27 +324,38 @@ export function ChapterRawTextEditorDrawer({
   }, [rawText, explanations])
   const [consistencyResult, setConsistencyResult] = useState<ScriptConsistencyCheckResult | null>(null)
 
+  const [readingConsistency, setReadingConsistency] = useState(false)
   const applyConsistencyTaskResult = useCallback(async (taskId: string) => {
+    setReadingConsistency(true)
     await handleTaskResultSafely(taskId, {
       readErrorMessage: uiText("读取一致性检查结果失败"),
       failedFallbackMessage: uiText("一致性检查失败"),
       onSucceeded: (resultValue) => {
-        setConsistencyResult(resultValue as ScriptConsistencyCheckResult)
+        const result = resultValue as ScriptConsistencyCheckResult | null
+        if (!result || typeof result.has_issues !== 'boolean') {
+          setSourceTaskError(uiText("读取一致性检查结果失败"))
+          message.error(uiText("读取一致性检查结果失败"))
+          return
+        }
+        setConsistencyResult(result)
+        setRepairPreview(undefined)
+        setShowRepairPreview(false)
         setDecisions({}); setIntent({})
-        const result = resultValue as Record<string, any>
-        if (result?.has_issues) {
+        if (result.has_issues) {
           message.warning(uiText("发现 {{value1}} 个原文一致性问题", { value1: Array.isArray(result.issues) ? result.issues.length : 0 }))
         } else {
           message.success(uiText("未发现原文一致性问题"))
         }
       },
       onFailed: (errorMessage) => {
+        setSourceTaskError(errorMessage)
         message.error(errorMessage)
       },
       onReadError: () => {
+        setSourceTaskError(uiText("读取一致性检查结果失败"))
         message.error(uiText("读取一致性检查结果失败"))
       },
-    })
+    }).finally(() => setReadingConsistency(false))
   }, [uiText])
 
   const applySimplifyResult = useCallback(async (taskId: string) => {
@@ -351,15 +365,18 @@ export function ChapterRawTextEditorDrawer({
     await handleTaskResultSafely(taskId, {
       readErrorMessage: uiText("读取智能精简结果失败"),
       failedFallbackMessage: uiText("智能精简失败"),
-      onSucceeded: (resultValue) => {
+      onSucceeded: (resultValue, data) => {
         const result = resultValue as { simplified_script_text?: unknown } | null
         const simplified = typeof result?.simplified_script_text === 'string' ? result.simplified_script_text.trim() : ''
         if (!simplified) {
           message.error(uiText("智能精简失败：未返回有效内容"))
           return
         }
+        appliedSimplify.current = true
         setCondensedText(simplified)
-        setSimplifyResult(source === null ? { resumed: true } : { source })
+        const version = data.metadata?.source_version
+        setSimplifyResult(source !== null ? { source } : typeof version === 'string'
+          ? { sourceVersion: version } : { resumed: true })
         message.success(uiText("智能精简完成"))
       },
       onFailed: (errorMessage) => {
@@ -372,7 +389,9 @@ export function ChapterRawTextEditorDrawer({
     setReadingSimplify(false)
   }, [uiText])
 
+  const [readingOptimize, setReadingOptimize] = useState(false)
   const applyOptimizeResult = useCallback(async (taskId: string) => {
+    setReadingOptimize(true)
     await handleTaskResultSafely(taskId, {
       readErrorMessage: uiText("读取一键优化结果失败"),
       failedFallbackMessage: uiText("一键优化失败"),
@@ -380,22 +399,26 @@ export function ChapterRawTextEditorDrawer({
         const result = resultValue as Record<string, any>
         const optimized = String(result?.optimized_script_text ?? '')
         if (!optimized.trim()) {
+          setSourceTaskError(uiText("一键优化失败：未返回有效内容"))
           message.error(uiText("一键优化失败：未返回有效内容"))
           return
         }
+        setShowRepairPreview(true)
         setRepairPreview({ text: optimized, source: String(result?.source_text ?? ''), explanationVersion: result?.explanation_version, policyVersion: result?.policy_version, reviewVersion: result?.review_version })
       },
       onFailed: (errorMessage) => {
+        setSourceTaskError(errorMessage)
         message.error(errorMessage)
       },
       onReadError: () => {
+        setSourceTaskError(uiText("读取一键优化结果失败"))
         message.error(uiText("读取一键优化结果失败"))
       },
-    })
+    }).finally(() => setReadingOptimize(false))
   }, [uiText])
 
   const { task: consistencyTask, settledTask: consistencySettledTask, trackTaskData: trackConsistencyTaskData, applyCancelData: applyConsistencyCancelData } = useCancelableRelationTask({
-    enabled: open && !!chapterId,
+    enabled: open,
     relationType: CONSISTENCY_CHECK_RELATION_TYPE,
     relationEntityId: chapterId,
     onTaskSettled: applyConsistencyTaskResult,
@@ -422,7 +445,7 @@ export function ChapterRawTextEditorDrawer({
   }, [consistencySettledTask])
 
   const { task: simplifyTask, settledTask: simplifySettledTask, trackTaskData: trackSimplifyTaskData, applyCancelData: applySimplifyCancelData } = useCancelableRelationTask({
-    enabled: open && !!chapterId,
+    enabled: open,
     relationType: SCRIPT_SIMPLIFICATION_RELATION_TYPE,
     streamEvents: true,
     relationEntityId: chapterId,
@@ -430,7 +453,7 @@ export function ChapterRawTextEditorDrawer({
   })
 
   const { task: optimizeTask, settledTask: optimizeSettledTask, trackTaskData: trackOptimizeTaskData, applyCancelData: applyOptimizeCancelData } = useCancelableRelationTask({
-    enabled: open && !!chapterId,
+    enabled: open,
     relationType: SCRIPT_OPTIMIZATION_RELATION_TYPE,
     relationEntityId: chapterId,
     onTaskSettled: applyOptimizeResult,
@@ -454,18 +477,45 @@ export function ChapterRawTextEditorDrawer({
       : [],
   )
 
-  const editorText = mode === 'condensed' ? condensedText : rawText
-  const plainWordCount = useMemo(() => editorText.trim().length, [editorText])
-  const paragraphCount = useMemo(() => editorText.split(/\n\s*\n/).filter((p) => p.trim()).length, [editorText])
-  const rawLocked = loading || !!loadError || saving || checkingConsistency || optimizingScript || !!optimizeTask || !!consistencyTask
+  const plainWordCount = useMemo(() => rawText.trim().length, [rawText])
+  const paragraphCount = useMemo(() => rawText.split(/\n\s*\n/).filter((p) => p.trim()).length, [rawText])
+  const consistencyBusy = checkingConsistency || !!consistencyTask || readingConsistency
+  const repairBusy = optimizingScript || !!optimizeTask || readingOptimize
+  const rawLocked = loading || !!loadError || saving || consistencyBusy || repairBusy
   const simplifyBusy = extracting || !!simplifyTask || readingSimplify
+  const simplifyCanRunAgain = simplifySettledTask?.status === 'failed' || simplifySettledTask?.status === 'cancelled'
   const actionsLoading = rawLocked || simplifyBusy
-  const sourceChangedSinceSimplify = simplifyResult?.source !== undefined && simplifyResult.source !== rawText
-  const confirmSimplifyReplace = sourceChangedSinceSimplify || !!simplifyResult?.resumed
+  const sourceChangedSinceSimplify = simplifyResult?.source !== undefined ? simplifyResult.source !== rawText
+    : !!(simplifyResult?.sourceVersion && rawVersion && simplifyResult.sourceVersion !== rawVersion)
+  const confirmSimplifyReplace = sourceChangedSinceSimplify || !!simplifyResult?.resumed || !!(simplifyResult?.sourceVersion && !rawVersion)
   const consistencyIssues = useMemo(() => {
     const list = consistencyResult?.issues ?? []
     return Array.isArray(list) ? list : []
   }, [consistencyResult])
+
+  const reportOutdated = !!consistencyResult && (consistencyResult.check_scope !== 'source_consistency'
+    || consistencyResult.review_version !== reviewVersion || consistencyResult.policy_version !== SOURCE_POLICY_VERSION
+    || consistencyResult.source_version !== rawVersion || consistencyResult.explanation_version !== explanationVersion)
+  const repairOutdated = !!repairPreview && (reportOutdated || repairPreview.reviewVersion !== reviewVersion
+    || repairPreview.policyVersion !== SOURCE_POLICY_VERSION || repairPreview.source !== rawText
+    || repairPreview.explanationVersion !== explanationVersion)
+  const confirmRecheck = !!repairPreview || Object.keys(decisions).length > 0 || Object.values(intent).some(value => value.trim())
+  const displayedRepair = showRepairPreview || !consistencyResult ? repairPreview : undefined
+  const showingRepair = !!displayedRepair
+  const hasCheckResult = !!consistencyResult || !!repairPreview
+
+  useLayoutEffect(() => {
+    if (open && checkOpen) checkContent.current?.focus({ preventScroll: true })
+  }, [open, checkOpen, showingRepair])
+
+  useLayoutEffect(() => {
+    if (!open || !checkOpen || !actionsLoading) return
+    const content = checkContent.current
+    const active = document.activeElement
+    if (!content?.closest('[role="dialog"]')?.contains(active) || active?.matches(':disabled')) {
+      content?.focus({ preventScroll: true })
+    }
+  }, [open, checkOpen, actionsLoading])
 
   useEffect(() => {
     let active = true
@@ -483,15 +533,15 @@ export function ChapterRawTextEditorDrawer({
         const nextRaw = data?.raw_text ?? ''
         const nextCondensed = data?.condensed_text ?? ''
         setRawText(nextRaw)
-        setCondensedText(nextCondensed)
-        setSimplifyResult(nextCondensed ? {} : undefined)
+        if (!appliedSimplify.current) {
+          setCondensedText(nextCondensed)
+          setSimplifyResult(nextCondensed ? {} : undefined)
+        }
         setBasisVersion(data.basis_version)
         setExplanations(data.source_explanations ?? []); setSavedExplanations(data.source_explanations ?? [])
-        setRepairPreview(undefined)
         setSavedRawText(nextRaw)
         setSavedCondensedText(nextCondensed)
-        setMode('raw')
-        setConsistencyResult(null)
+        setPane('body')
       })
       .catch(cause => {
         if (active) setLoadError(apiErrorMessage(cause))
@@ -500,70 +550,43 @@ export function ChapterRawTextEditorDrawer({
     return () => { active = false }
   }, [uiText, open, chapterId, projectId, retry])
 
-  const handleSmartSimplify = async () => {
-    if (!chapterId) return
-    if (!rawText.trim()) {
-      message.warning(uiText("请先输入原文"))
-      return
-    }
-    if (notifyExistingTask(simplifyTask, {
-      cancellingMessage: uiText(simplifyTaskCopy.cancellingMessage),
-      runningMessage: uiText(simplifyTaskCopy.runningMessage),
-    })) {
-      return
-    }
-    setExtracting(true)
-    const previous = simplifyRequest.current
-    const request = previous?.chapterId === chapterId && previous.source === rawText
-      ? previous : { chapterId, source: rawText, requestId: crypto.randomUUID() }
-    simplifyRequest.current = request
+  const rememberSimplification = (request?: SimplificationSubmission) => {
+    setUnverifiedSimplify(request)
+    if (!simplifySessionKey) return
     try {
-      await executeAsyncTaskCreate({
-        request: async () => {
-          const response = await StudioChaptersService.createChapterSimplificationTask({
-            chapterId,
-            requestBody: {
-              request_id: request.requestId,
-              script_text: request.source,
-            },
-          })
-          if (response.data) {
-            simplifyInput.current = { taskId: response.data.task_id, source: request.source }
-            if (simplifyRequest.current === request) simplifyRequest.current = undefined
-          }
-          return response
-        },
-        trackTaskData: trackSimplifyTaskData,
-        startedMessage: uiText(simplifyTaskCopy.startedMessage),
-        reusedMessage: uiText(simplifyTaskCopy.reusedMessage),
-        fallbackErrorMessage: uiText("智能精简失败"),
-      })
+      if (request) sessionStorage.setItem(simplifySessionKey, JSON.stringify(request))
+      else sessionStorage.removeItem(simplifySessionKey)
     } catch {
-      // executeAsyncTaskCreate 已统一处理错误提示
-    } finally {
-      setExtracting(false)
+      // 缓存不可写时继续使用抽屉内的请求快照。
     }
   }
 
-  const handleRetrySimplification = async () => {
-    if (!chapterId || !simplifySettledTask || simplifyBusy) return
-    const sourceTaskId = simplifySettledTask.taskId
-    const knownSource = simplifySettledTask.status === 'succeeded' ? simplifyResult?.source : undefined
-    const previous = simplifyRetryRequest.current
-    const request = previous?.sourceTaskId === sourceTaskId ? previous : { sourceTaskId, requestId: crypto.randomUUID() }
-    simplifyRetryRequest.current = request
+  const submitSimplification = async (previous?: SimplificationSubmission) => {
+    if (simplifySubmitting.current || (!previous && (!rawText.trim() || unverifiedSimplify))) return
+    if (notifyExistingTask(simplifyTask, {
+      cancellingMessage: uiText(simplifyTaskCopy.cancellingMessage),
+      runningMessage: uiText(simplifyTaskCopy.runningMessage),
+    })) return
+
+    const request = previous ?? { source: rawText, requestId: crypto.randomUUID() }
+    simplifySubmitting.current = true
     setExtracting(true)
     try {
       await executeAsyncTaskCreate({
         request: async () => {
-          const response = await StudioChaptersService.retryChapterSimplificationTask({
-            chapterId, taskId: sourceTaskId, requestBody: { request_id: request.requestId },
-          })
-          if (response.data) {
-            if (knownSource !== undefined) simplifyInput.current = { taskId: response.data.task_id, source: knownSource }
-            if (simplifyRetryRequest.current === request) simplifyRetryRequest.current = undefined
+          try {
+            const response = await TextService.createTextSimplificationTask({
+              requestBody: { chapter_id: chapterId, request_id: request.requestId, script_text: request.source },
+            })
+            if (response.data) {
+              simplifyInput.current = { taskId: response.data.task_id, source: request.source }
+              rememberSimplification()
+            } else rememberSimplification(request)
+            return response
+          } catch (error) {
+            rememberSimplification(error instanceof ApiError && error.status < 500 && error.status !== 408 ? undefined : request)
+            throw error
           }
-          return response
         },
         trackTaskData: trackSimplifyTaskData,
         startedMessage: uiText(simplifyTaskCopy.startedMessage),
@@ -571,6 +594,7 @@ export function ChapterRawTextEditorDrawer({
         fallbackErrorMessage: uiText("智能精简失败"),
       })
     } finally {
+      simplifySubmitting.current = false
       setExtracting(false)
     }
   }
@@ -578,12 +602,12 @@ export function ChapterRawTextEditorDrawer({
   const replaceSourceWithSimplified = () => {
     if (actionsLoading || !condensedText.trim()) return
     setRawText(condensedText)
-    switchView('raw', 'body')
+    switchPane('body')
     setSimplifyOpen(false)
   }
 
-  const sourceTaskRequest = (kind: 'check' | 'repair', target: string, input: object) => {
-    const contents = JSON.stringify([target, input])
+  const sourceTaskRequest = (kind: 'check' | 'repair', input: object) => {
+    const contents = JSON.stringify(input)
     const previous = pendingSourceRequests.current[kind]
     if (previous?.input === contents) return previous
     const request = { input: contents, id: crypto.randomUUID() }
@@ -592,7 +616,6 @@ export function ChapterRawTextEditorDrawer({
   }
 
   const handleCheckConsistency = async () => {
-    if (!chapterId) return
     const scriptText = rawText.trim()
     if (!scriptText) {
       message.warning(uiText("请先输入原文"))
@@ -604,14 +627,15 @@ export function ChapterRawTextEditorDrawer({
     })) {
       return
     }
+    setSourceTaskError('')
     setCheckingConsistency(true)
     try {
       const input = { script_text: rawText, source_explanations: explanations }
-      const request = sourceTaskRequest('check', chapterId, input)
+      const request = sourceTaskRequest('check', input)
       await executeAsyncTaskCreate({
         request: async () => {
-          const response = await StudioChaptersService.createChapterConsistencyCheckTask({
-            chapterId, requestBody: { ...input, request_id: request.id },
+          const response = await TextService.createTextConsistencyCheckTask({
+            requestBody: { ...input, chapter_id: chapterId, request_id: request.id },
           })
           if (response.data && pendingSourceRequests.current.check === request) delete pendingSourceRequests.current.check
           return response
@@ -621,8 +645,8 @@ export function ChapterRawTextEditorDrawer({
         reusedMessage: uiText(consistencyTaskCopy.reusedMessage),
         fallbackErrorMessage: uiText("一致性检查失败"),
       })
-    } catch {
-      // executeAsyncTaskCreate 已统一处理错误提示
+    } catch (cause) {
+      setSourceTaskError(apiErrorMessage(cause))
     } finally {
       setCheckingConsistency(false)
     }
@@ -645,7 +669,6 @@ export function ChapterRawTextEditorDrawer({
   }
 
   const handleOneClickOptimize = async () => {
-    if (!chapterId) return
     const scriptText = rawText.trim()
     if (!scriptText) {
       message.warning(uiText("请先输入原文"))
@@ -661,7 +684,7 @@ export function ChapterRawTextEditorDrawer({
     })) {
       return
     }
-    if (consistencyResult.check_scope !== 'source_consistency' || consistencyResult.review_version !== reviewVersion || consistencyResult.policy_version !== SOURCE_POLICY_VERSION || consistencyResult.source_version !== rawVersion || consistencyResult.explanation_version !== explanationVersion) {
+    if (reportOutdated) {
       message.warning(uiText("检查依据已变化或为旧版检查，请重新检查")); return
     }
     if ((consistencyResult.issues ?? []).some((item, index) => decisions[index] === 'repair' && item.classification === 'ambiguity' && !intent[index]?.trim())) {
@@ -669,14 +692,15 @@ export function ChapterRawTextEditorDrawer({
     }
     const selected = (consistencyResult.issues ?? []).flatMap((item, index) => decisions[index] === 'repair' && item.target !== 'explanation' ? [{ ...item, resolution: 'repair' as const, instruction: intent[index] ?? '' }] : [])
     if (!selected.length) { message.info(uiText("请先选择已确认的原文异常")); return }
+    setSourceTaskError('')
     setOptimizingScript(true)
     try {
       const input = { script_text: rawText, consistency: { ...consistencyResult, issues: selected }, source_explanations: explanations }
-      const request = sourceTaskRequest('repair', chapterId, input)
+      const request = sourceTaskRequest('repair', input)
       await executeAsyncTaskCreate({
         request: async () => {
-          const response = await StudioChaptersService.createChapterOptimizationTask({
-            chapterId, requestBody: { ...input, request_id: request.id },
+          const response = await TextService.createTextOptimizationTask({
+            requestBody: { ...input, chapter_id: chapterId, request_id: request.id },
           })
           if (response.data && pendingSourceRequests.current.repair === request) delete pendingSourceRequests.current.repair
           return response
@@ -686,8 +710,8 @@ export function ChapterRawTextEditorDrawer({
         reusedMessage: uiText(optimizeTaskCopy.reusedMessage),
         fallbackErrorMessage: uiText("一键优化失败"),
       })
-    } catch {
-      // executeAsyncTaskCreate 已统一处理错误提示
+    } catch (cause) {
+      setSourceTaskError(apiErrorMessage(cause))
     } finally {
       setOptimizingScript(false)
     }
@@ -858,14 +882,20 @@ export function ChapterRawTextEditorDrawer({
     [],
   )
 
+  const restoreResultFocus = (trigger: HTMLButtonElement | null) => {
+    const target = trigger?.disabled ? drawerBody?.closest('[role="dialog"]')?.querySelector<HTMLButtonElement>(`button[aria-label="${uiText("返回")}"]`) : trigger
+    target?.focus({ preventScroll: true })
+  }
+
   return (
     <>
-      <ResourceEditorFrame id={drawerId} open={open} drawer className={creating ? 'chapter-editor-drawer' : 'chapter-editor-drawer chapter-editor-existing'} onBodyReady={setDrawerBody}
+      <ResourceEditorFrame id={drawerId} open={open} drawer className="chapter-editor-drawer" onBodyReady={setDrawerBody}
         title={creating ? uiText("新建章节") : savedTitle ? uiText("编辑章节 · {{savedTitle}}", { savedTitle }) : uiText("编辑章节")}
         titleExtra={!!sequenceCount && <span className="chapter-editor-title-note">{uiText("修改原文不会同步已有场次")}</span>}
-        backLabel={uiText("返回")} onClose={simplifyOpen ? () => setSimplifyOpen(false) : historyOpen ? () => setHistoryOpen(false) : handleRequestClose}
+        backLabel={uiText("返回")} onClose={checkOpen ? () => setCheckOpen(false) : simplifyOpen ? () => setSimplifyOpen(false) : historyOpen ? () => setHistoryOpen(false) : handleRequestClose}
         actions={creating
-          ? <Button type="primary" loading={saving} onClick={() => void createChapter(true)}>{uiText("创建并继续")}</Button>
+          ? <Button aria-label={uiText("创建并继续")} type="primary" loading={saving} disabled={actionsLoading}
+            onClick={() => void createChapter(true)}>{uiText("创建并继续")}</Button>
           : <Space wrap>
           <Button ref={historyTrigger} icon={<HistoryOutlined aria-hidden />} disabled={actionsLoading}
             onClick={() => setHistoryOpen(true)}>{uiText("版本历史")}</Button>
@@ -876,86 +906,67 @@ export function ChapterRawTextEditorDrawer({
         {loadError && <Alert type="error" showIcon message={loadError} action={<Button onClick={() => setRetry(value => value + 1)}>{uiText("重试")}</Button>} />}
         {!loading && !loadError && <div className="chapter-editor-name-row">
           <label className="chapter-editor-field">{uiText("章节名称")}<Input aria-label={uiText("章节名称")} value={chapterTitle} disabled={actionsLoading} onChange={event => setChapterTitle(event.target.value)} /></label>
-          {!creating && <Space wrap className="chapter-editor-tasks" aria-label={uiText("原文工具")} role="group">
+          <Space wrap className="chapter-editor-tasks" aria-label={uiText("原文工具")} role="group">
             <Space wrap>
               {lastCheckAt !== undefined && <span className="chapter-editor-check-time">
                 {uiText("上次检查")} <time dateTime={new Date(lastCheckAt * 1000).toISOString()}>{checkTime().format(lastCheckAt * 1000)}</time>
               </span>}
-              <Button icon={<ReloadOutlined aria-hidden />} loading={checkingConsistency || !!consistencyTask}
-                disabled={actionsLoading || !rawText.trim()} onClick={() => void handleCheckConsistency()}>
-                {checkingConsistency || consistencyTask ? uiText("检查中") : uiText("原文一致性检查")}
+              <Button ref={checkTrigger} icon={<ReloadOutlined aria-hidden />} loading={consistencyBusy}
+                disabled={consistencyBusy || (!hasCheckResult && (actionsLoading || !rawText.trim()))}
+                onClick={() => {
+                  if (!hasCheckResult) { void handleCheckConsistency(); return }
+                  setShowRepairPreview(!!repairPreview)
+                  setCheckOpen(true)
+                }}>
+                {consistencyBusy ? uiText("检查中") : hasCheckResult ? uiText("检查结果") : uiText("原文一致性检查")}
               </Button>
             </Space>
-            {consistencyTask && <Button danger disabled={consistencyTask.cancelRequested} onClick={() => void handleCancelConsistencyTask()}>
+            {!checkOpen && consistencyTask && <Button danger disabled={consistencyTask.cancelRequested} onClick={() => void handleCancelConsistencyTask()}>
               {consistencyTask.cancelRequested ? uiText("正在取消") : uiText("取消检查")}
             </Button>}
-            {consistencyResult && <Button onClick={() => {
-              flushSync(() => switchView('raw', 'body'))
-              checkResults.current?.focus({ preventScroll: true })
-              checkResults.current?.scrollIntoView({ block: 'start' })
-            }}>{uiText("查看检查结果")}</Button>}
             <Button ref={simplifyTrigger} icon={<ThunderboltOutlined aria-hidden />} loading={simplifyBusy}
-              disabled={actionsLoading || !chapterId || (!simplifyResult && !rawText.trim())}
-              onClick={() => simplifyResult ? setSimplifyOpen(true) : void handleSmartSimplify()}>
-              {simplifyBusy ? uiText("精简中") : simplifyResult ? uiText("精简结果") : uiText("智能精简")}
+              disabled={actionsLoading || !!unverifiedSimplify || (!simplifyResult && !rawText.trim())}
+              onClick={() => simplifyResult ? setSimplifyOpen(true) : void submitSimplification()}>
+              {simplifyBusy ? uiText("精简中") : simplifyResult ? uiText("精简结果") : simplifyCanRunAgain ? uiText("再次发起") : uiText("智能精简")}
             </Button>
             {!simplifyOpen && simplifyTask && <Button danger disabled={simplifyTask.cancelRequested} onClick={() => void handleCancelSimplifyTask()}>
               {simplifyTask.cancelRequested ? uiText("正在取消") : uiText("取消精简")}
             </Button>}
-            {!simplifyOpen && (simplifySettledTask?.status === 'failed' || simplifySettledTask?.status === 'cancelled') &&
-              <Button disabled={actionsLoading} onClick={() => void handleRetrySimplification()}>{uiText("按原输入重试")}</Button>}
-          </Space>}
+            {!simplifyOpen && unverifiedSimplify && <Button disabled={actionsLoading}
+              onClick={() => void submitSimplification(unverifiedSimplify)}>{uiText("核实提交")}</Button>}
+          </Space>
         </div>}
         <div className="chapter-editor-feedback" ref={saveFeedback}>
           {saveError && <Alert type="error" showIcon message={saveError} />}
           {showRawConfirmation && <Alert type="warning" showIcon message={impact} action={<Space wrap>
             <Button disabled={saving} onClick={() => setConfirmRaw(undefined)}>{uiText("继续编辑")}</Button>
-            <Button type="primary" loading={saving} onClick={() => void handleSave(true)}>{uiText("确认保存原文")}</Button>
+            <Button aria-label={uiText("确认保存原文")} type="primary" loading={saving}
+              onClick={() => void handleSave(true)}>{uiText("确认保存原文")}</Button>
           </Space>} style={{ marginBottom: 12 }} />}
           {needsReview && <Alert type="warning" message={uiText("原文已保存，请逐场核对原文范围及设计与计划依据。")} action={<Button onClick={() => onReviewSequences && guard(onReviewSequences)}>{uiText("查看本章场次并核对")}</Button>} style={{ marginBottom: 12 }} />}
         </div>
         {loading ? (
           <div className="flex justify-center items-center py-10"><Spin /></div>
         ) : !loadError && (
-          <div ref={layout} className="chapter-editor-layout" data-pane={pane} data-compare={mode === 'compare'}>
-            <div className="chapter-editor-pane-switch" role="group" aria-label={uiText("章节内容")}>
-              <Button aria-pressed={pane === 'body'} onClick={() => switchView(mode, 'body')}>{uiText("正文")}</Button>
-              <Button aria-pressed={pane === 'explanations'} onClick={() => switchView(mode, 'explanations')}>{uiText("解释（{{count}}）", { count: explanations.length })}</Button>
-            </div>
-            <section className={creating ? 'chapter-editor-body-pane' : 'chapter-editor-body-pane chapter-source-card'}
+          <div ref={layout} className="chapter-editor-layout" data-pane={creating ? undefined : pane}>
+            {!creating && <div className="chapter-editor-pane-switch" role="group" aria-label={uiText("章节内容")}>
+              <Button aria-pressed={pane === 'body'} onClick={() => switchPane('body')}>{uiText("正文")}</Button>
+              <Button aria-pressed={pane === 'explanations'} onClick={() => switchPane('explanations')}>{uiText("解释（{{count}}）", { count: explanations.length })}</Button>
+            </div>}
+            <section className="chapter-editor-body-pane chapter-source-card"
               aria-label={uiText("正文编辑")} onBlur={event => {
                 if (!event.currentTarget.contains(event.relatedTarget)) setRawSelection(undefined)
               }}>
-              {!creating && <div ref={tools} className="chapter-source-tools chapter-source-heading">
+              <div ref={tools} className="chapter-source-tools chapter-source-heading">
                 <h2 className="chapter-editor-label">{uiText("原文")}</h2>
-                <span className="chapter-editor-meta">
+                {!creating && <span className="chapter-editor-meta">
                   {selectingFor ? uiText("请选择新的原文范围") : selectedRaw?.whole ? uiText("已选中全文，可添加全章解释") : uiText("选中文本后可添加解释")}
-                </span>
-              </div>}
-              {creating && <div ref={tools} className="chapter-editor-tools">
-                <Space wrap role="group" aria-label={uiText("正文视图")}>
-                  <Button aria-label={uiText("原文")} aria-pressed={mode === 'raw'} disabled={actionsLoading} onClick={() => switchView('raw')}>{uiText("原文")}</Button>
-                  <Button aria-pressed={mode === 'condensed'} disabled={actionsLoading} onClick={() => switchView('condensed')}>{uiText("精简内容")}</Button>
-                  <Button aria-label={mode === 'compare' ? uiText("退出对比") : uiText("对比")} aria-pressed={mode === 'compare'} disabled={actionsLoading} onClick={() => {
-                    if (mode === 'compare') switchView(compareReturn.current)
-                    else { compareReturn.current = mode; switchView('compare') }
-                  }}>{mode === 'compare' ? uiText("退出对比") : uiText("对比")}</Button>
-                </Space>
-                {mode === 'raw' && !selectingFor && <Button disabled={actionsLoading || !rawVersion || !rawText.trim()} onClick={() => {
-                  const span = readRawSelection()
-                  if (span) addExplanation(span)
-                  else message.warning(uiText("请先选中一段原文"))
-                }}>{uiText("选段添加解释")}</Button>}
-                {selectingFor && mode === 'raw' && <Space wrap>
-                  <Button disabled={actionsLoading || !rawVersion} onClick={() => finishReselect(true)}>{uiText("使用所选原文")}</Button>
-                  <Button type="text" onClick={() => finishReselect(false)}>{uiText("取消选段")}</Button>
-                </Space>}
-              </div>}
+                </span>}
+              </div>
               <div ref={setTextFields} className="chapter-editor-texts">
-                <label hidden={mode === 'condensed'}>
-                  {mode === 'compare' && <span className="chapter-editor-label">{uiText("原文")}</span>}
+                <label>
                   <span className="chapter-editor-input" data-text={rawText}>
-                    <Input.TextArea ref={rawInput} aria-label={mode === 'compare' ? uiText("对比原文") : uiText("章节原文")}
+                    <Input.TextArea ref={rawInput} aria-label={uiText("章节原文")}
                       value={rawText} onChange={event => {
                         setRawSelection(undefined)
                         setRawText(event.target.value)
@@ -963,14 +974,6 @@ export function ChapterRawTextEditorDrawer({
                       placeholder={uiText("编辑章节原文…")} className="chapter-editor-text" />
                   </span>
                 </label>
-                {creating && <label hidden={mode === 'raw'}>
-                  {mode === 'compare' && <span className="chapter-editor-label">{uiText("精简内容")}</span>}
-                  <span className="chapter-editor-input" data-text={condensedText}>
-                    <Input.TextArea aria-label={mode === 'compare' ? uiText("对比精简内容") : uiText("精简内容")}
-                      value={condensedText} onChange={event => setCondensedText(event.target.value)} disabled={actionsLoading}
-                      placeholder={uiText("编辑精简内容…")} className="chapter-editor-text" />
-                  </span>
-                </label>}
               </div>
               {!creating && <div className="chapter-source-actions">
                 {selectingFor ? <Space wrap>
@@ -985,8 +988,8 @@ export function ChapterRawTextEditorDrawer({
               </div>}
               <div ref={textStats} className="chapter-editor-meta chapter-editor-stats">{plainWordCount} {uiText("字 ·")} {paragraphCount} {uiText("段")}</div>
             </section>
-            <aside className="chapter-editor-explanations" aria-label={uiText("原文补充解释")}>
-              <SourceExplanationsEditor flat={!creating} editing={editingExplanation} onEdit={setEditingExplanation} items={explanations} savedItems={savedExplanations} version={rawVersion} rawText={rawText} disabled={actionsLoading}
+            {!creating && <aside className="chapter-editor-explanations" aria-label={uiText("原文补充解释")}>
+              <SourceExplanationsEditor editing={editingExplanation} onEdit={setEditingExplanation} items={explanations} savedItems={savedExplanations} version={rawVersion} rawText={rawText} disabled={actionsLoading}
                 onChange={setExplanations} expanded={expandedExplanation} onExpand={(id, focus) => {
                   if (selectingFor && id !== selectingFor) {
                     setSelectingFor(undefined)
@@ -999,129 +1002,155 @@ export function ChapterRawTextEditorDrawer({
                   }
                   setExpandedExplanation(id)
                 }}
-                onAdd={creating ? () => addExplanation() : undefined} onLocate={span => {
-                  if (!creating) setSelectingFor(undefined)
-                  selectInRaw(span, !creating)
+                onLocate={span => {
+                  setSelectingFor(undefined)
+                  selectInRaw(span, true)
                 }}
-                onReselect={(id, span) => { setSelectingFor(id); selectInRaw(span, !creating) }} />
-            </aside>
+                onReselect={(id, span) => { setSelectingFor(id); selectInRaw(span, true) }} />
+            </aside>}
           </div>
         )}
-        {!loading && !loadError && mode !== 'compare' && <div ref={checkResults} tabIndex={-1} className="chapter-editor-checks space-y-3" data-pane={pane}>
-            {consistencyResult && (consistencyResult.review_version !== reviewVersion || consistencyResult.policy_version !== SOURCE_POLICY_VERSION || consistencyResult.source_version !== rawVersion || consistencyResult.explanation_version !== explanationVersion) && <Alert type="warning" message={uiText("检查结果已过期或为旧版检查，请重新检查后修复")} />}
-            {repairPreview && <Card title={uiText("原文异常修复预览")}>
-              <p>{uiText("修改前")}</p><pre className="chapter-editor-text" style={{ whiteSpace: 'pre-wrap' }}>{repairPreview.source}</pre>
-              <p>{uiText("修改后")}</p><pre className="chapter-editor-text" style={{ whiteSpace: 'pre-wrap' }}>{repairPreview.text}</pre>
-              <Space><Button disabled={repairPreview.reviewVersion !== reviewVersion || repairPreview.policyVersion !== SOURCE_POLICY_VERSION || repairPreview.source !== rawText || repairPreview.explanationVersion !== explanationVersion} onClick={() => { setRawText(repairPreview.text); setRepairPreview(undefined) }}>{uiText("应用修复稿")}</Button>
-              <Button type="text" onClick={() => setRepairPreview(undefined)}>{uiText("放弃建议")}</Button></Space>
-            </Card>}
-            {consistencyResult ? (
-              <Card
-                size="small"
-                title={consistencyResult.check_scope === 'source_consistency' ? uiText("原文一致性检查结果") : uiText("角色混淆检查结果（旧版）")}
-                extra={
-                  <Space wrap>
-                    <Tag color={consistencyResult.has_issues ? 'red' : 'green'}>
-                      {consistencyResult.has_issues ? uiText("发现问题") : uiText("无问题")}
-                    </Tag>
-                    <Tag>{uiText("问题：")}{consistencyIssues.length}</Tag>
-                    <Button
-                      size="small"
-                      icon={<ThunderboltOutlined aria-hidden />}
-                      loading={optimizingScript || !!optimizeTask}
-                      disabled={actionsLoading || !!optimizeTask}
-                      onClick={() => void handleOneClickOptimize()}
-                    >
-                      {optimizeTask ? uiText("生成中") : uiText("生成修复建议")}
-                    </Button>
-                    {optimizeTask ? (
-                      <Button
-                        size="small"
-                        danger
-                        icon={<CloseCircleOutlined aria-hidden />}
-                        disabled={optimizeTask.cancelRequested}
-                        onClick={() => void handleCancelOptimizeTask()}
-                      >
-                        {optimizeTask.cancelRequested ? uiText("正在取消") : uiText("取消优化")}
-                      </Button>
-                    ) : null}
-                  </Space>
-                }
-              >
-                {consistencyIssues.length === 0 ? (
-                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={uiText("未发现原文一致性问题")} />
-                ) : (
-                  <List
-                    size="small"
-                    dataSource={consistencyIssues}
-                    renderItem={(it, idx) => it.target === 'explanation' ? (
-                      <List.Item><Space direction="vertical">
-                        <Tag>{uiText("补充解释问题")}</Tag>
-                        <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{explanations.find(item => item.id === it.explanation_id)?.text ?? uiText("条目已移除")}</div>
-                        <div>{it.description}</div><div>{uiText("建议：")}{it.suggestion}</div>
-                        <Button disabled={actionsLoading || consistencyResult.review_version !== reviewVersion || consistencyResult.policy_version !== SOURCE_POLICY_VERSION || consistencyResult.source_version !== rawVersion} onClick={() => {
-                          setExplanations(previous => previous.map(item => item.id === it.explanation_id ? { ...item, policy_version: undefined } : item))
-                          message.info(uiText("已退出采用，解释内容保留待调整"))
-                        }}>{uiText("确认越界，退出采用")}</Button>
-                        <div>{uiText("若判断不成立，可保留解释；AI 疑点不会自动作废解释。需要修改时请在上方解释条目中编辑。")}</div>
-                      </Space></List.Item>
-                    ) : (
-                      <List.Item>
-                        <div className="min-w-0">
-                          <div className="font-medium">
-                            {uiText(({ language: '语言表达', semantics: '语义表达', character_confusion: '身份指代', spatial: '文字空间关系', action_time: '文字时序', prop_state: '道具描述', fact: '文本事实' } as Record<string, string>)[it.issue_type ?? ''] ?? "文字问题")} {uiText("· 问题")} {idx + 1}
-                          </div>
-                          <div className="text-sm">{it?.description}</div>
-                          <Tag>{uiText(({ contradiction: '明确矛盾', ambiguity: '待确认歧义', optional: '可选补充' } as Record<string, string>)[it.classification ?? ''] ?? "待确认")}</Tag>
-                          {it.excerpt && <blockquote>{it.excerpt}</blockquote>}
-                          <Select aria-label={uiText("问题{{value1}}性质", { value1: idx + 1 })} placeholder={uiText("确认问题性质")} value={decisions[idx]} style={{ width: 210 }} onChange={value => {
-                              setDecisions(previous => ({ ...previous, [idx]: value }))
-                              setExplanations(previous => previous.filter(item => !(item.kind === 'normal' && item.excerpt === it.excerpt && item.source_version === rawVersion)))
-                              const excerpt = it.excerpt
-                              if (value === 'normal' && excerpt && rawVersion) setExplanations(previous => [...previous, { id: crypto.randomUUID(), policy_version: SOURCE_POLICY_VERSION, kind: 'normal', excerpt, text: '用户确认此处表述正常，无需处理。', source_version: rawText.split(excerpt).length === 2 ? rawVersion : '' }])
-                            }}
-                            options={[{ value: 'repair', label: uiText("原文异常，需要修复") }, { value: 'explain', label: uiText("正常表述，需要解释") }, { value: 'normal', label: uiText("正常，无需处理") }, { value: 'unknown', label: uiText("暂不确定") }]} />
-                          {(decisions[idx] === 'repair' || decisions[idx] === 'explain') && <>
-                            {!!it.candidates?.length && <Select aria-label={uiText("问题{{value1}}候选解释", { value1: idx + 1 })} placeholder={uiText("选择解释或填写处理意见")} style={{ width: '100%' }} options={it.candidates.map((text: string) => ({ value: text, label: text }))} onChange={value => setIntent(previous => ({ ...previous, [idx]: value }))} />}
-                            <Input.TextArea aria-label={uiText("问题{{value1}}处理意见", { value1: idx + 1 })} placeholder={uiText("处理意见或原意解释；有多种解释时请明确意图")} value={intent[idx] ?? ''} onChange={event => setIntent(previous => ({ ...previous, [idx]: event.target.value }))} />
-                          </>}
-                          {decisions[idx] === 'explain' && <Button disabled={!intent[idx]?.trim() || consistencyResult.source_version !== rawVersion} onClick={() => {
-                            setExplanations(previous => [...previous, { id: crypto.randomUUID(), policy_version: SOURCE_POLICY_VERSION, excerpt: it.excerpt ?? '', text: intent[idx], source_version: !it.excerpt || rawText.split(it.excerpt).length === 2 ? rawVersion : '' }])
-                            setDecisions(previous => ({ ...previous, [idx]: 'normal' }))
-                          }}>{uiText("确认并添加解释")}</Button>}
-
-                          {it?.character_candidates?.length ? (
-                            <div className="text-xs text-gray-500 mt-1">{uiText("候选角色：")}{it.character_candidates.join('、')}</div>
-                          ) : null}
-                          {it?.suggestion ? (
-                            <div className="text-xs text-gray-500 mt-1">{uiText("建议：")}{it.suggestion}</div>
-                          ) : null}
-                          {it?.affected_lines ? (
-                            <div className="text-xs text-gray-400 mt-1">
-                              {uiText("影响范围：")}{it.affected_lines.start_line ?? '-'}–{it.affected_lines.end_line ?? '-'}
-                            </div>
-                          ) : null}
-                        </div>
-                      </List.Item>
-                    )}
-                  />
-                )}
-                {consistencyResult.summary ? (
-                  <div className="text-xs text-gray-500 mt-2">{String(consistencyResult.summary)}</div>
-                ) : null}
-              </Card>
-            ) : null}
-        </div>}
       </ResourceEditorFrame>
 
-      <Modal className="chapter-editor-simplify" title={uiText("精简结果")} open={simplifyOpen}
-        width={960} onCancel={() => setSimplifyOpen(false)} maskClosable={false}
-        focusTriggerAfterClose={false} afterClose={() => {
-          const trigger = simplifyTrigger.current
-          const target = trigger?.disabled ? drawerBody?.closest('[role="dialog"]')?.querySelector<HTMLButtonElement>(`button[aria-label="${uiText("返回")}"]`) : trigger
-          target?.focus({ preventScroll: true })
+      <Modal className="chapter-editor-result" title={consistencyResult && consistencyResult.check_scope !== 'source_consistency'
+        ? uiText("角色混淆检查结果（旧版）") : uiText("原文一致性检查结果")}
+        open={open && checkOpen} width={960} zIndex={2100} maskClosable={false}
+        onCancel={() => setCheckOpen(false)} focusTriggerAfterClose={false}
+        modalRender={node => <div className="chapter-check-dialog-content" onKeyDown={event => {
+          // Task notifications can sit above the dialog in Ant Design's Escape stack.
+          if (!actionsLoading || event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return
+          event.stopPropagation()
+          setCheckOpen(false)
+        }}>{node}</div>}
+        afterClose={() => {
+          if (focusSourceAfterCheck.current) {
+            focusSourceAfterCheck.current = false
+            rawInput.current?.focus()
+            return
+          }
+          restoreResultFocus(checkTrigger.current)
         }}
-        footer={<div className="chapter-simplify-actions">
+        footer={<div className="chapter-result-actions">
+          {consistencyTask ? <Button danger disabled={consistencyTask.cancelRequested} onClick={() => void handleCancelConsistencyTask()}>
+            {consistencyTask.cancelRequested ? uiText("正在取消") : uiText("取消检查")}
+          </Button> : <Popconfirm title={uiText("新报告将替换本次处理意见和未应用的修复稿")} okText={uiText("重新检查")} cancelText={uiText("取消")}
+            disabled={!confirmRecheck} onConfirm={() => void handleCheckConsistency()}>
+            <Button loading={consistencyBusy} disabled={actionsLoading || !rawText.trim()}
+              onClick={() => { if (!confirmRecheck) void handleCheckConsistency() }}>
+              {consistencyBusy ? uiText("检查中") : uiText("重新检查")}
+            </Button>
+          </Popconfirm>}
+          {displayedRepair && consistencyResult && <Button onClick={() => setShowRepairPreview(false)}>{uiText("返回报告")}</Button>}
+          {displayedRepair && <Button disabled={actionsLoading} onClick={() => {
+            setRepairPreview(undefined)
+            if (!consistencyResult) setCheckOpen(false)
+          }}>{uiText("放弃建议")}</Button>}
+          {!displayedRepair && repairPreview && <Button onClick={() => setShowRepairPreview(true)}>{uiText("查看修复预览")}</Button>}
+          {optimizeTask && <Button danger disabled={optimizeTask.cancelRequested} onClick={() => void handleCancelOptimizeTask()}>
+            {optimizeTask.cancelRequested ? uiText("正在取消") : uiText("取消优化")}
+          </Button>}
+          <Button onClick={() => setCheckOpen(false)}>{uiText("关闭")}</Button>
+          {displayedRepair ? <Button type="primary" disabled={actionsLoading || repairOutdated} onClick={() => {
+            focusSourceAfterCheck.current = true
+            setRawText(displayedRepair.text)
+            setRepairPreview(undefined)
+            switchPane('body')
+            setCheckOpen(false)
+          }}>{uiText("应用修复稿")}</Button> : consistencyIssues.some(item => item.target !== 'explanation') && (
+            <Button type="primary" icon={<ThunderboltOutlined aria-hidden />} loading={repairBusy}
+              disabled={actionsLoading || reportOutdated || !consistencyIssues.some((item, index) => item.target !== 'explanation' && decisions[index] === 'repair')}
+              onClick={() => void handleOneClickOptimize()}>
+              {repairBusy ? uiText("生成中") : uiText("生成修复建议")}
+            </Button>
+          )}
+        </div>}
+      >
+        {sourceTaskError && <Alert type="error" showIcon message={sourceTaskError} />}
+        {(reportOutdated || (displayedRepair && repairOutdated)) && <Alert type="warning" showIcon message={uiText("检查结果已过期或为旧版检查，请重新检查后修复")} />}
+        {displayedRepair ? <div ref={checkContent} tabIndex={-1}>
+          <h3>{uiText("原文异常修复预览")}</h3>
+          <div className="chapter-result-compare">
+            <label><span className="chapter-editor-label">{uiText("修改前")}</span>
+              <Input.TextArea className="chapter-editor-text" readOnly value={displayedRepair.source} />
+            </label>
+            <label><span className="chapter-editor-label">{uiText("修改后")}</span>
+              <Input.TextArea className="chapter-editor-text" readOnly value={displayedRepair.text} />
+            </label>
+          </div>
+        </div> : consistencyResult && <div ref={checkContent} tabIndex={-1} className="space-y-3">
+          <Space wrap>
+            <Tag color={consistencyIssues.length ? 'red' : 'green'}>
+              {consistencyIssues.length ? uiText("发现问题") : uiText("无问题")}
+            </Tag>
+            <span>{uiText("问题：")}{consistencyIssues.length}</span>
+          </Space>
+          {consistencyResult.summary && <p>{consistencyResult.summary}</p>}
+          {consistencyIssues.length === 0 ? (
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={uiText("未发现原文一致性问题")} />
+          ) : (
+            <List
+              size="small"
+              dataSource={consistencyIssues}
+              renderItem={(it, idx) => it.target === 'explanation' ? (
+                <List.Item><Space direction="vertical">
+                  <Tag>{uiText("补充解释问题")}</Tag>
+                  <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{explanations.find(item => item.id === it.explanation_id)?.text ?? uiText("条目已移除")}</div>
+                  <div>{it.description}</div><div>{uiText("建议：")}{it.suggestion}</div>
+                  <Button disabled={actionsLoading || consistencyResult.review_version !== reviewVersion || consistencyResult.policy_version !== SOURCE_POLICY_VERSION || consistencyResult.source_version !== rawVersion} onClick={() => {
+                    setExplanations(previous => previous.map(item => item.id === it.explanation_id ? { ...item, policy_version: undefined } : item))
+                    message.info(uiText("已退出采用，解释内容保留待调整"))
+                  }}>{uiText("确认越界，退出采用")}</Button>
+                  <div>{uiText("若判断不成立，可保留解释；AI 疑点不会自动作废解释。需要修改时请在解释条目中编辑。")}</div>
+                </Space></List.Item>
+              ) : (
+                <List.Item>
+                  <div className="min-w-0">
+                    <div className="font-medium">
+                      {uiText(({ language: '语言表达', semantics: '语义表达', character_confusion: '身份指代', spatial: '文字空间关系', action_time: '文字时序', prop_state: '道具描述', fact: '文本事实' } as Record<string, string>)[it.issue_type ?? ''] ?? "文字问题")} {uiText("· 问题")} {idx + 1}
+                    </div>
+                    <div className="text-sm">{it?.description}</div>
+                    <Tag>{uiText(({ contradiction: '明确矛盾', ambiguity: '待确认歧义', optional: '可选补充' } as Record<string, string>)[it.classification ?? ''] ?? "待确认")}</Tag>
+                    {it.excerpt && <blockquote>{it.excerpt}</blockquote>}
+                    <Select aria-label={uiText("问题{{value1}}性质", { value1: idx + 1 })} placeholder={uiText("确认问题性质")} disabled={actionsLoading || consistencyResult.source_version !== rawVersion} value={decisions[idx]} style={{ width: 210, maxWidth: '100%' }} onChange={value => {
+                        setDecisions(previous => ({ ...previous, [idx]: value }))
+                        if (creating) return
+                        setExplanations(previous => previous.filter(item => !(item.kind === 'normal' && item.excerpt === it.excerpt && item.source_version === rawVersion)))
+                        const excerpt = it.excerpt
+                        if (value === 'normal' && excerpt && rawVersion) setExplanations(previous => [...previous, { id: crypto.randomUUID(), policy_version: SOURCE_POLICY_VERSION, kind: 'normal', excerpt, text: '用户确认此处表述正常，无需处理。', source_version: rawText.split(excerpt).length === 2 ? rawVersion : '' }])
+                      }}
+                      options={[{ value: 'repair', label: uiText("原文异常，需要修复") }, ...(creating ? [] : [{ value: 'explain', label: uiText("正常表述，需要解释") }]), { value: 'normal', label: uiText("正常，无需处理") }, { value: 'unknown', label: uiText("暂不确定") }]} />
+                    {(decisions[idx] === 'repair' || decisions[idx] === 'explain') && <>
+                      {!!it.candidates?.length && <Select aria-label={uiText("问题{{value1}}候选解释", { value1: idx + 1 })} placeholder={uiText("选择解释或填写处理意见")} disabled={actionsLoading} style={{ width: '100%' }} options={it.candidates.map((text: string) => ({ value: text, label: text }))} onChange={value => setIntent(previous => ({ ...previous, [idx]: value }))} />}
+                      <Input.TextArea aria-label={uiText("问题{{value1}}处理意见", { value1: idx + 1 })} placeholder={uiText("处理意见或原意解释；有多种解释时请明确意图")} disabled={actionsLoading} value={intent[idx] ?? ''} onChange={event => setIntent(previous => ({ ...previous, [idx]: event.target.value }))} />
+                    </>}
+                    {decisions[idx] === 'explain' && <Button disabled={actionsLoading || !intent[idx]?.trim() || consistencyResult.source_version !== rawVersion} onClick={() => {
+                      setExplanations(previous => [...previous, { id: crypto.randomUUID(), policy_version: SOURCE_POLICY_VERSION, excerpt: it.excerpt ?? '', text: intent[idx], source_version: !it.excerpt || rawText.split(it.excerpt).length === 2 ? rawVersion : '' }])
+                      setDecisions(previous => ({ ...previous, [idx]: 'normal' }))
+                    }}>{uiText("确认并添加解释")}</Button>}
+
+                    {it?.character_candidates?.length ? (
+                      <div className="text-xs text-gray-500 mt-1">{uiText("候选角色：")}{it.character_candidates.join('、')}</div>
+                    ) : null}
+                    {it?.suggestion ? (
+                      <div className="text-xs text-gray-500 mt-1">{uiText("建议：")}{it.suggestion}</div>
+                    ) : null}
+                    {it?.affected_lines ? (
+                      <div className="text-xs text-gray-400 mt-1">
+                        {uiText("影响范围：")}{it.affected_lines.start_line ?? '-'}–{it.affected_lines.end_line ?? '-'}
+                      </div>
+                    ) : null}
+                  </div>
+                </List.Item>
+              )}
+            />
+          )}
+        </div>}
+      </Modal>
+
+      <Modal className="chapter-editor-result" title={uiText("精简结果")} open={simplifyOpen}
+        width={960} onCancel={() => setSimplifyOpen(false)} maskClosable={false}
+        focusTriggerAfterClose={false} afterClose={() => restoreResultFocus(simplifyTrigger.current)}
+        footer={<div className="chapter-result-actions">
           <Button danger disabled={simplifyBusy} onClick={() => {
             setCondensedText('')
             setSimplifyResult(undefined)
@@ -1129,14 +1158,13 @@ export function ChapterRawTextEditorDrawer({
           }}>{uiText("放弃精简结果")}</Button>
           {simplifyTask ? <Button danger disabled={simplifyTask.cancelRequested} onClick={() => void handleCancelSimplifyTask()}>
             {simplifyTask.cancelRequested ? uiText("正在取消") : uiText("取消精简")}
-          </Button> : <Popconfirm title={uiText("重新精简将替换右侧精简内容")} okText={uiText("重新精简")} cancelText={uiText("取消")}
-            disabled={!condensedText.trim()} onConfirm={() => void handleSmartSimplify()}>
-            <Button loading={simplifyBusy} disabled={actionsLoading || !rawText.trim()}
-              onClick={() => { if (!condensedText.trim()) void handleSmartSimplify() }}>{uiText("重新精简")}</Button>
+          </Button> : <Popconfirm title={uiText("重新精简将替换右侧精简内容")} okText={uiText("再次发起")} cancelText={uiText("取消")}
+            disabled={!condensedText.trim()} onConfirm={() => void submitSimplification()}>
+            <Button loading={simplifyBusy} disabled={actionsLoading || !!unverifiedSimplify || !rawText.trim()}
+              onClick={() => { if (!condensedText.trim()) void submitSimplification() }}>{uiText("再次发起")}</Button>
           </Popconfirm>}
-          {!simplifyTask && simplifySettledTask && <Button disabled={actionsLoading} onClick={() => void handleRetrySimplification()}>
-            {uiText("按原输入重试")}
-          </Button>}
+          {unverifiedSimplify && <Button disabled={actionsLoading}
+            onClick={() => void submitSimplification(unverifiedSimplify)}>{uiText("核实提交")}</Button>}
           <Button aria-label={uiText("关闭")} onClick={() => setSimplifyOpen(false)}>{uiText("关闭")}</Button>
           <Popconfirm title={uiText("确认用精简稿替换当前原文？")} okText={uiText("确认替换")} cancelText={uiText("取消")}
             disabled={!confirmSimplifyReplace} onConfirm={replaceSourceWithSimplified}>
@@ -1144,9 +1172,9 @@ export function ChapterRawTextEditorDrawer({
           </Popconfirm>
         </div>}
       >
-        {sourceChangedSinceSimplify && <Alert type="warning" showIcon message={uiText("原文在精简后有修改，可重新精简。")} />}
+        {sourceChangedSinceSimplify && <Alert type="warning" showIcon message={uiText("原文已变更")} />}
         {simplifyResult?.resumed && <Alert type="info" showIcon message={uiText("无法核对本次任务使用的原文，请对照当前原文后再采用。")} />}
-        <div className="chapter-simplify-compare">
+        <div className="chapter-result-compare">
           <label><span className="chapter-editor-label">{uiText("当前原文")}</span>
             <Input.TextArea aria-label={uiText("当前原文")} className="chapter-editor-text" value={rawText} readOnly />
           </label>

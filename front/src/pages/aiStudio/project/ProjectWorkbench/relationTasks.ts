@@ -160,7 +160,7 @@ export function useRelationTaskPolling({
   }, [scope])
 
   useEffect(() => {
-    scope.open = !!(scope.enabled && scope.relationEntityId)
+    scope.open = scope.enabled
     taskRef.current = null
     setTask(null)
     setSettledTask(null)

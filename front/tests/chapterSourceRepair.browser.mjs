@@ -24,10 +24,11 @@ const basis = { policy_version: 2, review_version: version('[]'), explanation_ve
 try {
   await server.listen()
   browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL || undefined })
-  const page = await browser.newPage()
+  const page = await browser.newPage({ viewport: { width: 1440, height: 812 } })
+  page.setDefaultTimeout(10000)
   await page.addInitScript(() => { window.__ENV = { BACKEND_URL: location.origin } })
   const operationRequests = []
-  let usedOldRoute = false, finishRepair = false
+  let usedOldRoute = false, finishRepair = false, failRecheck = false
   const taskReturn = (task_id, status, result) => ({ task_id, status, result })
   await page.route('**/api/**', async route => {
     const req = route.request()
@@ -37,10 +38,15 @@ try {
       usedOldRoute = true
       return route.fulfill({ status: 404 })
     }
-    const creation = path.match(/^\/api\/v1\/studio\/chapters\/ch1\/(consistency-check|optimization)\/tasks$/)
+    const creation = path.match(/^\/api\/v1\/text\/(consistency-check|optimization)\/tasks$/)
     if (creation && req.method() === 'POST') {
+      if (creation[1] === 'consistency-check' && failRecheck) return respond(taskReturn('recheck', 'queued'))
+      assert.equal(req.postDataJSON().chapter_id, chapter.id)
       operationRequests.push([creation[1], req.postDataJSON()])
       return respond(taskReturn(creation[1], 'queued'))
+    }
+    if (/\/film\/tasks\/recheck\/(?:status|result)$/.test(path)) {
+      return respond(taskReturn('recheck', 'failed'))
     }
     if (/\/film\/tasks\/consistency-check\/(?:status|result)$/.test(path)) {
       return respond(taskReturn('consistency-check', 'succeeded', {
@@ -65,15 +71,48 @@ try {
   const editor = page.getByRole('dialog', { name: /^编辑章节/ })
   const originalText = editor.getByRole('textbox', { name: '章节原文', exact: true })
   await editor.getByRole('button', { name: '原文一致性检查', exact: true }).click()
-  await editor.getByText('灯的状态矛盾', { exact: true }).waitFor()
-  await editor.getByRole('combobox', { name: '问题1性质' }).click()
+  const trigger = editor.getByRole('button', { name: '检查结果', exact: true })
+  const report = page.getByRole('dialog', { name: '原文一致性检查结果', exact: true })
+  await trigger.waitFor({ timeout: 7000 })
+  assert.equal(await report.isVisible(), false)
+  await trigger.click()
+  await report.getByText('灯的状态矛盾', { exact: true }).waitFor()
+  await report.getByRole('combobox', { name: '问题1性质' }).click()
   await page.getByText('原文异常，需要修复', { exact: true }).click()
-  await editor.getByRole('button', { name: '生成修复建议', exact: true }).click()
-  await editor.getByRole('button', { name: '取消优化', exact: true }).waitFor()
+  await report.getByRole('button', { name: '生成修复建议', exact: true }).click()
+  await report.getByRole('button', { name: '取消优化', exact: true }).waitFor()
   assert.ok(await originalText.isDisabled())
+  const close = report.getByRole('button', { name: '关闭', exact: true }).last()
+  await close.press('Escape')
+  await report.waitFor({ state: 'hidden' })
+  await page.waitForFunction(() => document.activeElement?.textContent === '检查结果')
+  await trigger.click()
+  await report.getByRole('button', { name: '取消优化', exact: true }).waitFor()
+  await close.press('Enter')
+  await report.waitFor({ state: 'hidden' })
   finishRepair = true
-  await editor.getByText('原文异常修复预览', { exact: true }).waitFor()
-  assert.equal(await editor.getByText(repaired, { exact: true }).count(), 1)
+  await page.waitForFunction(() => document.querySelector('textarea[aria-label="章节原文"]')?.matches(':enabled'))
+  await trigger.click()
+  await report.getByText('原文异常修复预览', { exact: true }).waitFor()
+  const before = report.getByRole('textbox', { name: '修改前', exact: true })
+  const after = report.getByRole('textbox', { name: '修改后', exact: true })
+  assert.equal(await after.inputValue(), repaired)
+  for (const width of [1440, 375]) {
+    await page.setViewportSize({ width, height: 812 })
+    const [left, right] = await Promise.all([before.boundingBox(), after.boundingBox()])
+    assert.equal(right.y > left.y + 20, width === 375)
+    const applyRepair = report.getByRole('button', { name: '应用修复稿', exact: true })
+    await applyRepair.waitFor()
+    assert.ok(await applyRepair.isEnabled())
+  }
+  failRecheck = true
+  await report.getByRole('button', { name: '重新检查', exact: true }).click()
+  await page.getByText('新报告将替换本次处理意见和未应用的修复稿', { exact: true }).waitFor()
+  await page.getByRole('button', { name: '重新检查', exact: true }).last().click()
+  await report.getByText('一致性检查失败', { exact: true }).waitFor()
+  assert.equal(await after.inputValue(), repaired)
+  await report.getByRole('button', { name: '返回报告', exact: true }).click()
+  assert.equal(await report.getByRole('textbox', { name: '问题1处理意见' }).count(), 1)
   assert.equal(await originalText.isDisabled(), false)
   assert.equal(await originalText.inputValue(), source)
   assert.equal(usedOldRoute, false)

@@ -66,10 +66,10 @@ class OneShotAgent(Generic[Input, Output]):
 
 
 class SimplificationInput(BaseModel):
-    """精简使用提交时的章节原文，包括尚未保存的编辑。"""
+    """精简使用提交时的原文，包括尚未保存的编辑。"""
 
     model_config = ConfigDict(extra="forbid")
-    script_text: str = Field(description="完整章节原文", min_length=1)
+    script_text: str = Field(description="待精简的完整原文", min_length=1)
 
     @field_validator("script_text")
     @classmethod
@@ -80,10 +80,11 @@ class SimplificationInput(BaseModel):
         return value
 
 
-class ChapterSimplificationRequest(SimplificationInput):
-    """从章节编辑器提交或重放一次精简请求。"""
+class TextSimplificationRequest(SimplificationInput):
+    """提交或重放一次文本精简，章节身份仅用于任务归属。"""
 
     request_id: str = Field(description="业务操作的请求标识", min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    chapter_id: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 class ChapterConsistencyInput(SimplificationInput):
@@ -96,6 +97,7 @@ class ChapterConsistencyRequest(ChapterConsistencyInput):
     """原文一致性检查的提交回执标识和输入。"""
 
     request_id: str = Field(description="业务操作的请求标识", min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    chapter_id: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 class SelectedRepairIssue(ScriptConsistencyIssue):
@@ -121,6 +123,7 @@ class ChapterRepairRequest(ChapterRepairInput):
     """原文优化的提交回执标识和输入。"""
 
     request_id: str = Field(description="业务操作的请求标识", min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    chapter_id: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 class AssetAnalysisInput(BaseModel):

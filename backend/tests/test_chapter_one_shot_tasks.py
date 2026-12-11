@@ -82,15 +82,36 @@ async def execute_chapter_tasks(sessions, monkeypatch, generated, *, model_facto
 
 
 @pytest.mark.asyncio
+async def test_unsaved_text_simplification_replays_one_task(chapter_task_client, monkeypatch):
+    client, sessions = chapter_task_client
+    path = "/api/v1/text/simplification/tasks"
+    body = {"request_id": "draft-submit", "script_text": "未保存的原文。"}
+    first, second = await asyncio.gather(client.post(path, json=body), client.post(path, json=body))
+    assert first.status_code == second.status_code == 201
+    task_id = first.json()["data"]["task_id"]
+    assert second.json()["data"]["task_id"] == task_id
+    assert (await client.post(path, json={**body, "script_text": "修改过的原文"})).status_code == 409
+    await execute_chapter_tasks(sessions, monkeypatch, {"simplified_script_text": "原文。", "simplification_summary": "精简"})
+    result = (await client.get(f"/api/v1/film/tasks/{task_id}/result")).json()["data"]
+    assert result["result"]["simplified_script_text"] == "原文。"
+
+
+@pytest.mark.asyncio
 async def test_chapter_simplification_runs_without_old_route_or_dispatch(chapter_task_client, monkeypatch):
     client, sessions = chapter_task_client
-    path = "/api/v1/studio/chapters/chapter/simplification/tasks"
-    body = {"request_id": "simplify-once", "script_text": "下了一整晚的雨，终于停了。"}
+    path = "/api/v1/text/simplification/tasks"
+    body = {"chapter_id": "chapter", "request_id": "simplify-once", "script_text": "下了一整晚的雨，终于停了。"}
     assert (await client.post("/api/v1/script-processing/simplify-script-async", json=body)).status_code == 404
+    assert (await client.post(f"{client.chapter_path}/simplification/tasks", json=body)).status_code == 404
     assert (await client.post(path, json={**body, "script_text": "   "})).status_code == 422
     accepted = await client.post(path, json=body)
     assert accepted.status_code == 201, accepted.text
     task_id = accepted.json()["data"]["task_id"]
+    active = await client.get("/api/v1/film/tasks", params=[
+        ("target_type", "script_simplification"), ("target_id", "chapter"),
+        ("statuses", "queued"), ("statuses", "running"),
+    ])
+    assert [task["task_id"] for task in active.json()["data"]["items"]] == [task_id]
     replay = await client.post(path, json=body)
     assert replay.json()["data"]["task_id"] == task_id
     assert (await client.post(path, json={**body, "script_text": "改文"})).status_code == 409
@@ -121,7 +142,7 @@ async def test_chapter_simplification_runs_without_old_route_or_dispatch(chapter
     assert data["result"] == {"simplified_script_text": "雨停了。", "simplification_summary": "保留天气转折。"}
     assert data["operation_key"] == "script_simplify"
     assert data["output_version"] == 1
-    assert data["metadata"] == {"chapter_id": "chapter"}
+    assert data["metadata"] == {"chapter_id": "chapter", "source_version": sha256(body["script_text"].encode()).hexdigest()}
     assert "test-secret" not in response.text and body["script_text"] not in response.text
     next_request = await client.post(path, json={**body, "request_id": "new-input", "script_text": "改文"})
     assert next_request.status_code == 201 and next_request.json()["data"]["task_id"] != task_id
@@ -154,17 +175,32 @@ async def test_chapter_simplification_runs_without_old_route_or_dispatch(chapter
 
 
 @pytest.mark.asyncio
-async def test_chapter_consistency_and_optimization_run_without_legacy_dispatch(chapter_task_client, monkeypatch):
+@pytest.mark.parametrize("chapter_id", [None, "chapter"])
+async def test_chapter_consistency_and_optimization_run_without_legacy_dispatch(chapter_task_client, monkeypatch, chapter_id):
     client, sessions = chapter_task_client
-    check_path = "/api/v1/studio/chapters/chapter/consistency-check/tasks"
-    repair_path = "/api/v1/studio/chapters/chapter/optimization/tasks"
+    check_path = "/api/v1/text/consistency-check/tasks"
+    repair_path = "/api/v1/text/optimization/tasks"
     text = "灯已坏却发着光。雨停了。"
     check_body = {"request_id": "check-source", "script_text": text, "source_explanations": []}
+    if chapter_id:
+        check_body["chapter_id"] = chapter_id
     assert (await client.post("/api/v1/script-processing/check-consistency-async", json=check_body)).status_code == 404
     assert (await client.post("/api/v1/script-processing/optimize-script-async", json=check_body)).status_code == 404
+    for legacy_path in ("consistency-check", "optimization"):
+        assert (await client.post(f"{client.chapter_path}/{legacy_path}/tasks", json=check_body)).status_code == 404
+    notes = [{"id": "note", "text": "这是说明。", "source_version": ""}]
+    if chapter_id is None:
+        rejected = await client.post(check_path, json={**check_body, "source_explanations": notes})
+        assert rejected.status_code == 422 and rejected.json()["detail"] == "draft_source_explanations_unavailable"
     accepted = await client.post(check_path, json=check_body)
     assert accepted.status_code == 201, accepted.text
     check_id = accepted.json()["data"]["task_id"]
+    replay = await client.post(check_path, json=check_body)
+    assert replay.json()["data"]["task_id"] == check_id
+    active = await client.get("/api/v1/film/tasks", params={
+        "target_type": "consistency_check", "target_id": "chapter", "statuses": "queued",
+    })
+    assert [item["task_id"] for item in active.json()["data"]["items"]] == ([check_id] if chapter_id else [])
     await execute_chapter_tasks(sessions, monkeypatch, {
         "has_issues": True, "issues": [{
             "issue_type": "fact", "classification": "contradiction", "excerpt": "灯已坏却发着光。",
@@ -181,6 +217,9 @@ async def test_chapter_consistency_and_optimization_run_without_legacy_dispatch(
         **check_body, "request_id": "repair-source",
         "consistency": {**check["result"], "issues": [{**issue, "resolution": "repair", "instruction": ""}]},
     }
+    if chapter_id is None:
+        rejected = await client.post(repair_path, json={**repair, "source_explanations": notes})
+        assert rejected.status_code == 422 and rejected.json()["detail"] == "draft_source_explanations_unavailable"
     assert (await client.post(repair_path, json={**repair, "script_text": "已经改文。"})).status_code == 409
     wrong_scope = {**repair, "consistency": {**repair["consistency"], "check_scope": "character_confusion"}}
     assert (await client.post(repair_path, json=wrong_scope)).status_code == 409
@@ -214,8 +253,8 @@ async def test_chapter_consistency_and_optimization_run_without_legacy_dispatch(
 @pytest.mark.parametrize("chapter_task_client", ["sqlite", pytest.param("mysql", marks=pytest.mark.integration)], indirect=True)
 async def test_retry_preserves_accepted_inputs_and_deduplicates_requests(chapter_task_client, monkeypatch):
     client, sessions = chapter_task_client
-    route = f"{client.chapter_path}/simplification/tasks"
-    body = {"request_id": "first-run", "script_text": "灯已坏却发着光。雨停了。"}
+    route = "/api/v1/text/simplification/tasks"
+    body = {"chapter_id": client.chapter_path.rsplit("/", 1)[-1], "request_id": "first-run", "script_text": "灯已坏却发着光。雨停了。"}
 
     async with sessions.begin() as db:
         model = await db.get(Model, client.model_id)
@@ -223,7 +262,7 @@ async def test_retry_preserves_accepted_inputs_and_deduplicates_requests(chapter
     accepted = await client.post(route, json=body)
     assert accepted.status_code == 201, accepted.text
     origin = accepted.json()["data"]["task_id"]
-    retry_route = f"{route}/{origin}/retry"
+    retry_route = f"{client.chapter_path}/simplification/tasks/{origin}/retry"
     replay = {"request_id": "same-retry"}
     assert (await client.post(retry_route, json=replay)).status_code == 409
     assert (await client.post(retry_route, json={**replay, "script_text": "替换输入"})).status_code == 422
@@ -377,8 +416,8 @@ async def test_mysql_task_subscribers_resume_while_worker_is_running(monkeypatch
 
         async with (cutover_client(sessions, monkeypatch, include_app=True) as (client, app),
                     httpx.AsyncClient() as model_client):
-            accepted = await client.post(f"/api/v1/studio/chapters/{chapter_id}/simplification/tasks", json={
-                "request_id": suffix, "script_text": "下了一整晚的雨，终于停了。",
+            accepted = await client.post("/api/v1/text/simplification/tasks", json={
+                "chapter_id": chapter_id, "request_id": suffix, "script_text": "下了一整晚的雨，终于停了。",
             })
             assert accepted.status_code == 201, accepted.text
             task_path = "/api/v1/film/tasks/" + accepted.json()["data"]["task_id"]
@@ -448,8 +487,8 @@ async def test_registered_one_shot_streams_only_explicit_public_text(chapter_tas
     monkeypatch.setattr(tasks, "SCRIPT_SIMPLIFICATION", registered)
     monkeypatch.setitem(ONE_SHOT_AGENTS, (registered.key, registered.version), registered)
     monkeypatch.setattr("app.task_worker.build_langchain_chat", lambda **_: _MockChatModel("{}"))
-    accepted = await client.post(f"{client.chapter_path}/simplification/tasks",
-                                 json={"request_id": "public-text", "script_text": "雨终于停了。"})
+    accepted = await client.post("/api/v1/text/simplification/tasks",
+                                 json={"chapter_id": client.chapter_path.rsplit("/", 1)[-1], "request_id": "public-text", "script_text": "雨终于停了。"})
     assert accepted.status_code == 201, accepted.text
     path = f"/api/v1/film/tasks/{accepted.json()['data']['task_id']}"
     status = (await client.get(path + "/status")).json()["data"]

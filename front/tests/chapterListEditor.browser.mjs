@@ -17,11 +17,14 @@ chapters[2].raw_text = ''
 chapters[3].condensed_text = ''
 const writes = [], requests = [], errors = []
 const taskResults = { simplify: { simplified_script_text: '智能精简内容。' }, check: { has_issues: false, issues: [], summary: "无混淆" }, optimize: { optimized_script_text: " 她推开门。优化后的原文。\n" } }
+const simplificationRequests = [], checks = [], repairs = []
 let checkCount = 0, simplifyCount = 0
 const previousCheckStartedAt = Date.parse('2026-11-18T06:44:00Z') / 1000
 const newCheckStartedAt = Date.parse('2026-11-19T02:30:00Z') / 1000
 let lastChapterOneCheck = previousCheckStartedAt
-let holdSimplify = false
+let holdSimplify = false, holdCheck = false
+let holdCheckResult, releaseCheckResult
+let failCreate = false
 let sourceChanged = false, failSave = false, failRead = false, holdSave = false, releaseSave
 let browser, page
 const cleanup = browserCleanup(() => ({ browser, server }))
@@ -35,6 +38,8 @@ try {
     requests.push({ path, query: url.search, method: req.method() })
     const respond = data => route.fulfill({ json: { success: true, data } })
     if (path.endsWith('/consistency-check/tasks')) {
+      assert.equal(path, '/api/v1/text/consistency-check/tasks')
+      checks.push(req.postDataJSON())
       const source = req.postDataJSON().script_text
       const notes = (req.postDataJSON().source_explanations ?? []).map(item => ({ kind: 'explanation', excerpt: '', ...item }))
       const noteHash = items => createHash('sha256').update(JSON.stringify(items.map(item => Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b)))))).digest('hex')
@@ -47,12 +52,18 @@ try {
       taskResults.optimize.explanation_version = createHash('sha256').update('[]').digest('hex')
       return respond({ task_id: `check${++checkCount}`, status: 'queued' })
     }
-    if (path.endsWith('/optimization/tasks')) return respond({ task_id: 'optimize', status: 'queued' })
+    if (path.endsWith('/optimization/tasks')) {
+      assert.equal(path, '/api/v1/text/optimization/tasks')
+      repairs.push(req.postDataJSON())
+      if (!req.postDataJSON().chapter_id) taskResults.optimize.optimized_script_text = '她推开门。'
+      return respond({ task_id: 'optimize', status: 'queued' })
+    }
     if (path.endsWith('/simplification/tasks')) {
-      assert.match(path, /^\/api\/v1\/studio\/chapters\/ch\d+\/simplification\/tasks$/)
+      assert.equal(path, '/api/v1/text/simplification/tasks')
       assert.equal(req.method(), 'POST')
       assert.ok(req.postDataJSON().request_id)
       assert.ok(req.postDataJSON().script_text)
+      simplificationRequests.push(req.postDataJSON())
       return respond({ task_id: `simplify${++simplifyCount}`, status: 'queued' })
     }
     const events = path.match(/\/film\/tasks\/(simplify\d+)\/events$/)
@@ -72,7 +83,14 @@ try {
     }
     const taskPath = path.match(/\/film\/tasks\/(check\d+|optimize|simplify\d+)\/(status|result)$/)
     if (taskPath) {
+      if (taskPath[1] === 'check90') return respond({
+        task_id: 'check90', status: 'succeeded', result: {
+          check_scope: 'source_consistency', has_issues: false, issues: [],
+        },
+      })
       const key = taskPath[1].replace(/\d+$/, '')
+      if (key === 'check' && holdCheck) return respond({ task_id: taskPath[1], status: 'running', progress: 30 })
+      if (key === 'check' && holdCheckResult && taskPath[2] === 'result') await holdCheckResult
       if (key === 'simplify' && holdSimplify) return respond({ task_id: taskPath[1], status: 'running', progress: 30 })
       if (taskPath[1] === 'check1') lastChapterOneCheck = newCheckStartedAt
       return respond({ task_id: taskPath[1], status: 'succeeded', progress: 100, started_at_ts: newCheckStartedAt, result: taskResults[key] })
@@ -80,6 +98,7 @@ try {
     if (path.endsWith('/projects/p1')) return respond({ id: 'p1', name: '章节管理测试', stats: {} })
     if (path.endsWith('/chapters')) {
       if (req.method() === 'POST') {
+        if (failCreate) return route.fulfill({ status: 503, json: { detail: '章节创建失败' } })
         const body = req.postDataJSON(); writes.push(body); chapters.push({ ...body, sequence_count: 0 }); return respond(body)
       }
       const q = url.searchParams.get('q') || ''
@@ -142,6 +161,17 @@ try {
   }
   await page.goto(base)
   await page.getByRole('cell', { name: '2 场', exact: true }).waitFor()
+  await page.getByRole('button', { name: /新建章节/ }).click()
+  const create = page.getByRole('dialog', { name: '新建章节', exact: true })
+  await create.getByRole('heading', { name: '原文', exact: true }).waitFor({ timeout: 3000 })
+  assert.equal(await create.getByRole('complementary', { name: '原文补充解释' }).count(), 0)
+  const draftCheck = create.getByRole('button', { name: '原文一致性检查', exact: true })
+  assert.equal(await draftCheck.isDisabled(), true)
+  const draftSimplify = create.getByRole('button', { name: '智能精简', exact: true })
+  await draftSimplify.waitFor({ timeout: 2000 })
+  assert.equal(await draftSimplify.isDisabled(), true)
+  await page.keyboard.press('Escape')
+  await create.waitFor({ state: 'hidden' })
   assert.deepEqual(await page.getByRole('columnheader').allTextContents(), ['章节名称', '原文预览', '原文字数', '场次数量', '操作'])
   assert.equal(requests.some(row => /overview|assembly|sequences/.test(row.path)), false)
   const row = title => page.locator('.ant-table-row').filter({ has: page.getByRole('button', { name: title, exact: true }) })
@@ -162,6 +192,12 @@ try {
   }), { times: 1 })
   await englishEditor.getByRole('button', { name: 'Source consistency check' }).click()
   await page.getByText('Consistency check started', { exact: true }).waitFor()
+  await englishEditor.getByRole('button', { name: 'Check results', exact: true }).click()
+  const englishReport = page.getByRole('dialog', { name: 'Source consistency results', exact: true })
+  await englishReport.getByText('No source consistency issues found', { exact: true }).waitFor()
+  assert.equal(await englishReport.evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth + 1), true)
+  await englishReport.getByRole('button', { name: 'Close', exact: true }).last().click()
+  await englishReport.waitFor({ state: 'hidden' })
   await englishEditor.getByRole('button', { name: 'Back', exact: true }).waitFor()
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto(base)
@@ -181,13 +217,13 @@ try {
   assert.equal(await unknownCount.getByRole('cell', { name: '0 场', exact: true }).count(), 0)
   await page.reload()
   await page.getByRole('button', { name: '105. 章节 105 · 编辑章节', exact: true }).waitFor()
-  await page.getByRole('textbox', { name: '搜索章节', exact: true }).fill('章节 104')
+  await page.getByRole('searchbox', { name: '搜索章节', exact: true }).fill('章节 104')
   await page.getByRole('button', { name: '104. 章节 104 · 编辑章节', exact: true }).waitFor()
   assert.equal(await page.locator('.ant-table-tbody .ant-table-row').count(), 1)
-  await page.getByRole('textbox', { name: '搜索章节', exact: true }).fill('读取失败')
+  await page.getByRole('searchbox', { name: '搜索章节', exact: true }).fill('读取失败')
   await page.getByText('章节列表读取失败，请重试', { exact: true }).waitFor()
   assert.equal(await page.getByText('添加第一章，开始划分场次', { exact: true }).count(), 0)
-  await page.getByRole('textbox', { name: '搜索章节', exact: true }).fill('章节 1')
+  await page.getByRole('searchbox', { name: '搜索章节', exact: true }).fill('章节 1')
   await page.getByRole('button', { name: '1. 章节 1 · 编辑章节', exact: true }).click()
   await editor.getByRole('textbox', { name: '章节名称', exact: true }).waitFor()
   assert.equal(await editor.getByRole('button', { name: /^保\s*存$/ }).isDisabled(), true)
@@ -209,7 +245,7 @@ try {
   const result = page.getByRole('dialog', { name: '精简结果', exact: true })
   const openResult = () => editor.getByRole('button', { name: '精简结果', exact: true }).click()
   const closeResult = async () => {
-    await result.getByRole('button', { name: '关闭', exact: true }).click()
+    await result.getByRole('button', { name: '关闭', exact: true }).last().click()
     await result.waitFor({ state: 'hidden' })
   }
   const resultText = result.getByRole('textbox', { name: '精简内容', exact: true })
@@ -232,8 +268,8 @@ try {
   assert.equal(await resultText.inputValue(), '')
   await resultText.fill('开门。')
   holdSimplify = true
-  await result.getByRole('button', { name: '重新精简', exact: true }).click()
-  await page.getByRole('button', { name: '重新精简', exact: true }).last().click()
+  await result.getByRole('button', { name: '再次发起', exact: true }).click()
+  await page.getByRole('button', { name: '再次发起', exact: true }).last().click()
   await result.getByRole('button', { name: '取消精简', exact: true }).click()
   await result.getByRole('button', { name: '取消精简', exact: true }).waitFor({ state: 'hidden' })
   assert.equal(await resultText.inputValue(), '开门。')
@@ -264,10 +300,18 @@ try {
   await editor.getByText('上次检查 2026/11/18 14:44', { exact: true }).waitFor()
   await editor.getByRole('button', { name: '原文一致性检查', exact: true }).click()
   await editor.getByText('上次检查 2026/11/19 10:30', { exact: true }).waitFor()
-  await editor.getByRole('combobox', { name: '问题1性质' }).click()
+  const report = page.getByRole('dialog', { name: '原文一致性检查结果', exact: true })
+  const openCheckReport = drawer => drawer.getByRole('button', { name: '检查结果', exact: true }).click()
+  const closeCheckReport = async () => {
+    await report.getByRole('button', { name: '关闭', exact: true }).last().click()
+    await report.waitFor({ state: 'hidden' })
+  }
+  await openCheckReport(editor)
+  await report.getByRole('combobox', { name: '问题1性质' }).click()
   await page.getByText('原文异常，需要修复', { exact: true }).click()
-  await editor.getByRole('button', { name: '生成修复建议', exact: true }).click()
-  await editor.getByRole('button', { name: '应用修复稿', exact: true }).waitFor()
+  await report.getByRole('button', { name: '生成修复建议', exact: true }).click()
+  await report.getByRole('button', { name: '应用修复稿', exact: true }).waitFor()
+  await closeCheckReport()
   const addExplanation = editor.getByRole('button', { name: '选段添加解释', exact: true })
   const selectSource = async () => {
     const input = editor.getByRole('textbox', { name: '章节原文', exact: true })
@@ -278,7 +322,10 @@ try {
   await selectSource()
   await addExplanation.click()
   await editor.getByRole('textbox', { name: '解释1内容', exact: true }).fill('尚未复核的背景说明')
-  await page.waitForFunction(() => Array.from(document.querySelectorAll('.chapter-editor-drawer button')).find(button => button.textContent === '应用修复稿')?.disabled === true)
+  await openCheckReport(editor)
+  await report.getByText('检查结果已过期或为旧版检查，请重新检查后修复', { exact: true }).waitFor()
+  assert.ok(await report.getByRole('button', { name: '应用修复稿', exact: true }).isDisabled())
+  await closeCheckReport()
   await editor.getByRole('button', { name: '重新选段 1', exact: true }).click()
   await editor.getByRole('button', { name: '取消选段', exact: true }).waitFor()
   const beforeRemoveExplanation = writes.length
@@ -288,8 +335,9 @@ try {
   await editor.getByRole('heading', { name: '原文补充解释（0）', exact: true }).waitFor()
 
   assert.equal(await editor.getByRole('textbox', { name: '章节原文', exact: true }).inputValue(), '她推开门？')
+  await openCheckReport(editor)
   await page.screenshot({ path: join(evidence, 'source-repair-preview.png'), animations: 'disabled' })
-  await editor.getByRole('button', { name: '应用修复稿', exact: true }).click()
+  await report.getByRole('button', { name: '应用修复稿', exact: true }).click()
   await page.waitForFunction(() => document.querySelector('textarea[aria-label="章节原文"]')?.value === ' 她推开门。优化后的原文。\n')
   const beforeAI = writes.length
   await save()
@@ -316,7 +364,7 @@ try {
   await guard.getByRole('button', { name: '保存后继续', exact: true }).click()
   await editor.waitFor({ state: 'hidden' })
   assert.deepEqual(writes.at(-1), { raw_text: '她推开门。新的一天！' })
-  await page.getByRole('textbox', { name: '搜索章节', exact: true }).fill('')
+  await page.getByRole('searchbox', { name: '搜索章节', exact: true }).fill('')
   await page.getByRole('button', { name: '1. 第一章重命名 · 编辑章节', exact: true }).click()
   await editor.getByText('上次检查 2026/11/19 10:30', { exact: true }).waitFor()
   await currentRaw.fill('待放弃原文')
@@ -337,7 +385,7 @@ try {
   assert.equal(await editor.getByRole('button', { name: /^保\s*存$/ }).isDisabled(), true)
   await editor.getByRole('button', { name: '返回', exact: true }).click()
   // A patch response without sequence_count must not overwrite the reliable count with zero.
-  await page.getByRole('textbox', { name: '搜索章节', exact: true }).fill('')
+  await page.getByRole('searchbox', { name: '搜索章节', exact: true }).fill('')
   const firstChapter = row('1. 第一章重命名 · 编辑章节')
   await firstChapter.getByRole('cell', { name: '2 场', exact: true }).waitFor()
   await firstChapter.getByRole('button', { name: '工作台管理', exact: true }).click()
@@ -405,7 +453,6 @@ try {
   }
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.getByRole('button', { name: /新建章节/ }).click()
-  const create = page.getByRole('dialog', { name: '新建章节', exact: true })
   assert.ok(await create.evaluate(element => element.closest('.resource-editor-drawer') !== null))
   assert.ok(await create.getByRole('button', { name: '创建并继续', exact: true }).evaluate(button => button.closest('.app-page-toolbar') !== null))
   await create.getByRole('textbox', { name: '章节名称', exact: true }).fill('新建第106章')
@@ -461,12 +508,15 @@ try {
   assert.equal(writes.at(-1).source_explanations[0].start, 7)
   assert.equal(writes.at(-1).source_explanations[0].end, 9)
   await editor.getByRole('button', { name: '原文一致性检查', exact: true }).click()
-  await editor.getByRole('button', { name: '确认越界，退出采用', exact: true }).waitFor()
+  await openCheckReport(editor)
+  const rejectExplanation = report.getByRole('button', { name: '确认越界，退出采用', exact: true })
+  await rejectExplanation.waitFor()
   assert.equal(await editor.getByText('已确认', { exact: true }).count(), 1)
-  await editor.getByRole('button', { name: '确认越界，退出采用', exact: true }).scrollIntoViewIfNeeded()
+  await rejectExplanation.scrollIntoViewIfNeeded()
   await page.screenshot({ path: join(evidence, 'explanation-review.png'), animations: 'disabled' })
   assert.equal(await editor.getByRole('textbox', { name: '章节原文', exact: true }).inputValue(), '李哥来到门口，李哥挥手。')
-  await editor.getByRole('button', { name: '确认越界，退出采用', exact: true }).click()
+  await rejectExplanation.click()
+  await closeCheckReport()
   await editor.getByText('待复核', { exact: true }).waitFor()
   await editor.getByRole('button', { name: /^保\s*存$/ }).click()
   await page.waitForFunction(() => !document.querySelector('.chapter-editor-drawer .ant-btn-loading'))
@@ -491,38 +541,73 @@ try {
   assert.match(new URL(page.url()).pathname, /\/chapters\/foreign\/workbench-management$/)
   await page.goto(base)
   await page.getByRole('button', { name: /新建章节/ }).click()
-  await create.getByRole('textbox', { name: '章节名称', exact: true }).fill('带解释的新章节')
+  await create.getByRole('textbox', { name: '章节名称', exact: true }).fill('核对后的新章节')
   const source = create.getByRole('textbox', { name: '章节原文', exact: true })
-  await source.fill('🌙她推门。\n她推门。')
-  await source.press('End')
-  for (let i = 0; i < 4; i++) await source.press('Shift+ArrowLeft')
-  await create.getByRole('button', { name: '选段添加解释', exact: true }).click()
-  await create.getByRole('textbox', { name: '解释1内容', exact: true }).fill('此处指姐姐。')
-  await create.getByRole('button', { name: '确认此解释', exact: true }).click()
-  const explanationPanel = create.getByRole('complementary', { name: '原文补充解释' })
-  const [sourceBox, explanationBox] = await Promise.all([source.boundingBox(), explanationPanel.boundingBox()])
-  assert.ok(explanationBox.x >= sourceBox.x + sourceBox.width)
-  await page.setViewportSize({ width: 375, height: 812 })
-  await create.getByRole('button', { name: '解释（1）', exact: true }).waitFor()
-  assert.equal(await source.isVisible(), false)
-  await create.getByRole('button', { name: '定位原文', exact: true }).click()
-  assert.equal(await source.evaluate(input => input.value.slice(input.selectionStart, input.selectionEnd)), '她推门。')
-  assert.equal(await source.evaluate(input => input.selectionStart), 7)
+  await source.fill('她推门。')
+  await source.press('ControlOrMeta+A')
+  assert.equal(await create.getByRole('button', { name: '选段添加解释', exact: true }).count(), 0)
+  assert.equal(await create.getByRole('button', { name: '添加全章解释', exact: true }).count(), 0)
+  const createButton = create.getByRole('button', { name: '创建并继续', exact: true })
+  for (const width of [1440, 1024, 375]) {
+    await page.setViewportSize({ width, height: 812 })
+    assert.ok(await source.isVisible())
+    assert.ok(await createButton.isVisible())
+    const [drawerBox, sourceBox] = await Promise.all([create.boundingBox(), source.boundingBox()])
+    assert.ok(drawerBox.width - sourceBox.width < 80, `新建正文应占满抽屉（${width}px）`)
+    assert.equal(await create.getByRole('group', { name: '章节内容', exact: true }).count(), 0)
+    assert.equal(await create.evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth + 1), true)
+  }
+  await narrowEditorSpacing(create, '章节名称')
   await page.setViewportSize({ width: 1440, height: 900 })
-  await create.getByRole('button', { name: '对比', exact: true }).click()
-  assert.equal(await create.getByRole('textbox', { name: '解释1内容', exact: true }).isVisible(), false)
-  await create.getByRole('textbox', { name: '对比精简内容', exact: true }).fill('她第二次推门。')
-  await create.getByRole('button', { name: '退出对比', exact: true }).click()
-  assert.equal(await create.getByRole('textbox', { name: '解释1内容', exact: true }).inputValue(), '此处指姐姐。')
-  assert.equal(await source.evaluate(input => input.selectionStart), 7)
+
+  holdCheck = true
+  await draftCheck.click()
+  await create.getByRole('button', { name: '取消检查', exact: true }).waitFor()
+  assert.equal(await createButton.isDisabled(), true)
+  assert.equal(checks.at(-1).chapter_id, undefined)
+  assert.equal(checks.at(-1).script_text, '她推门。')
+  assert.deepEqual(checks.at(-1).source_explanations, [])
+  holdCheckResult = new Promise(resolve => { releaseCheckResult = resolve })
+  const resultRequested = page.waitForRequest(request => /\/film\/tasks\/check\d+\/result$/.test(request.url()))
+  holdCheck = false
+  await resultRequested
+  assert.equal(await createButton.isDisabled(), true)
+  releaseCheckResult()
+  await openCheckReport(create)
+  const nature = report.getByRole('combobox', { name: '问题1性质' })
+  await nature.click()
+  assert.equal(await page.getByText('正常表述，需要解释', { exact: true }).count(), 0)
+  await page.getByText('正常，无需处理', { exact: true }).click()
+  assert.equal(await createButton.isEnabled(), true)
+  await nature.click()
+  await page.getByText('原文异常，需要修复', { exact: true }).click()
+  await report.getByRole('button', { name: '生成修复建议', exact: true }).click()
+  const applyDraftRepair = report.getByRole('button', { name: '应用修复稿', exact: true })
+  await applyDraftRepair.click()
+  assert.equal(repairs.at(-1).chapter_id, undefined)
+  assert.deepEqual(repairs.at(-1).source_explanations, [])
+  assert.equal(await source.inputValue(), '她推开门。')
+
+  await draftSimplify.click()
+  await create.getByRole('button', { name: '精简结果', exact: true }).click()
+  assert.equal(simplificationRequests.at(-1).chapter_id, undefined)
+  assert.equal(simplificationRequests.at(-1).script_text, '她推开门。')
+  assert.equal(await result.getByRole('textbox', { name: '当前原文' }).evaluate(input => input.readOnly), true)
+  await resultText.fill('她开门。')
+  await closeResult()
   const beforeCreate = writes.length
+  failCreate = true
+  await create.getByRole('button', { name: '创建并继续', exact: true }).click()
+  await create.getByRole('alert').getByText('章节创建失败').waitFor()
+  assert.equal(await create.getByRole('textbox', { name: '章节名称', exact: true }).inputValue(), '核对后的新章节')
+  assert.equal(await source.inputValue(), '她推开门。')
+  failCreate = false
   await create.getByRole('button', { name: '创建并继续', exact: true }).click()
   await page.waitForURL(/workbench-management/)
   assert.equal(writes.length, beforeCreate + 1)
-  assert.equal(writes.at(-1).condensed_text, '她第二次推门。')
-  assert.equal(writes.at(-1).source_explanations[0].start, 6)
-  assert.equal(writes.at(-1).source_explanations[0].excerpt, '她推门。')
-  assert.equal(writes.at(-1).source_explanations[0].source_version, createHash('sha256').update('🌙她推门。\n她推门。').digest('hex'))
+  assert.equal(writes.at(-1).condensed_text, '她开门。')
+  assert.equal(writes.at(-1).raw_text, '她推开门。')
+  assert.deepEqual(writes.at(-1).source_explanations, [])
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.setViewportSize({ width: 1920, height: 900 })
   chapters[3].raw_text = '雨'.repeat(161) + '。'
@@ -556,6 +641,7 @@ try {
   await openResult()
   assert.equal(await result.getByRole('textbox', { name: '当前原文', exact: true }).inputValue(), '精简期间更新了原文。')
   assert.equal(await resultText.inputValue(), '智能精简内容。')
+  await result.getByText('原文已变更', { exact: true }).waitFor()
   await result.getByRole('button', { name: '用精简稿替换原文', exact: true }).click()
   await page.getByRole('button', { name: '确认替换', exact: true }).click()
   await result.waitFor({ state: 'hidden' })

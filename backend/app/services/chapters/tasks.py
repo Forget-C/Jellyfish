@@ -1,19 +1,25 @@
 """Synchronize submission and retry of chapter-owned one-shot tasks."""
 
+from hashlib import sha256
+
 from fastapi import HTTPException
+from pydantic import BaseModel
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.task import TaskStatus
+from app.models.llm import ModelSettings
 from app.models.studio import Chapter
 from app.models.task import Task
+from app.schemas.source_explanations import SourceExplanation
 from app.schemas.task import TaskCreatedRead, TaskRetryRequest
 from app.services.chapters.explanations import validate_explanations
 from app.services.chapters.script_operations import validate_repair_input
 from app.services.common import entity_not_found
 from app.services.one_shot_tasks import submit_one_shot_task
 from app.services.one_shot_agents import (
-    ChapterConsistencyInput, ChapterConsistencyRequest, ChapterRepairInput, ChapterRepairRequest,
-    ChapterSimplificationRequest, SCRIPT_CONSISTENCY, SCRIPT_REPAIR, SCRIPT_SIMPLIFICATION,
+    ChapterConsistencyInput, ChapterConsistencyRequest, ChapterRepairInput, ChapterRepairRequest, OneShotAgent,
+    TextSimplificationRequest, SCRIPT_CONSISTENCY, SCRIPT_REPAIR, SCRIPT_SIMPLIFICATION,
     SimplificationInput,
 )
 from app.services.task_service import TaskService
@@ -31,19 +37,39 @@ async def _lock_task_chapter(db: AsyncSession, chapter_id: str) -> Chapter:
     return chapter
 
 
-async def create_chapter_simplification_task(
-    db: AsyncSession, chapter_id: str, body: ChapterSimplificationRequest,
+async def _submit_editor_task(
+    db: AsyncSession, *, operation: OneShotAgent, inputs: BaseModel, request_id: str, chapter_id: str | None,
+    relation_type: str, draft_type: str, metadata: dict | None = None,
 ) -> TaskCreatedRead:
-    """提交章节原文或当前草稿的精简任务。"""
-    chapter = await _lock_task_chapter(db, chapter_id)
-    receipt = await submit_one_shot_task(
-        db, operation=SCRIPT_SIMPLIFICATION, request_id=body.request_id,
-        inputs=SimplificationInput(script_text=body.script_text),
-        target_type=SCRIPT_SIMPLIFICATION_RELATION_TYPE, target_id=chapter.id,
-        project_id=chapter.project_id, metadata={"chapter_id": chapter.id}, reject_active=True,
-    )
-    return receipt
+    """Serialize submission by chapter, or replay a draft task by its request ID."""
+    metadata = metadata or {}
+    if chapter_id is not None:
+        chapter = await _lock_task_chapter(db, chapter_id)
+        return await submit_one_shot_task(
+            db, operation=operation, request_id=request_id, inputs=inputs,
+            target_type=relation_type, target_id=chapter.id, project_id=chapter.project_id,
+            metadata={**metadata, "chapter_id": chapter.id}, reject_active=True,
+        )
 
+    # 草稿没有章节行。按默认模型设置行串行化草稿受理，复用原有请求重放校验。
+    if db.bind.dialect.name == "sqlite":
+        await db.execute(update(ModelSettings).where(ModelSettings.id == 1).values(id=ModelSettings.id))
+    if await db.get(ModelSettings, 1, with_for_update=True) is None:
+        raise HTTPException(400, detail="model_unavailable")
+    return await submit_one_shot_task(
+        db, operation=operation, request_id=request_id, inputs=inputs, target_type=draft_type,
+        target_id=request_id, project_id=None, metadata=metadata, reject_active=False,
+    )
+
+
+async def create_text_simplification_task(db: AsyncSession, body: TextSimplificationRequest) -> TaskCreatedRead:
+    """Use the supplied text and keep chapter association optional."""
+    script_text = str(body.script_text)
+    return await _submit_editor_task(
+        db, operation=SCRIPT_SIMPLIFICATION, inputs=SimplificationInput(script_text=script_text),
+        request_id=body.request_id, chapter_id=body.chapter_id, relation_type=SCRIPT_SIMPLIFICATION_RELATION_TYPE,
+        draft_type="text_simplification", metadata={"source_version": sha256(script_text.encode()).hexdigest()},
+    )
 
 
 async def retry_chapter_simplification_task(
@@ -62,34 +88,30 @@ async def retry_chapter_simplification_task(
 
 
 
-async def create_chapter_consistency_check_task(
-    db: AsyncSession, chapter_id: str, body: ChapterConsistencyRequest,
-) -> TaskCreatedRead:
-    """提交章节原文和当前补充解释的一致性检查。"""
-    chapter = await _lock_task_chapter(db, chapter_id)
-    validate_explanations([note.model_dump(mode="json") for note in body.source_explanations], body.script_text)
-    receipt = await submit_one_shot_task(
-        db, operation=SCRIPT_CONSISTENCY, request_id=body.request_id,
+def _source_explanations(chapter_id: str | None, notes: list[SourceExplanation]) -> list[dict]:
+    """新建章节任务只处理原文。"""
+    if chapter_id is None and notes:
+        raise HTTPException(422, detail="draft_source_explanations_unavailable")
+    return [note.model_dump(mode="json") for note in notes]
+
+
+async def create_text_consistency_check_task(db: AsyncSession, body: ChapterConsistencyRequest) -> TaskCreatedRead:
+    """检查当前原文和补充解释，章节身份可选。"""
+    validate_explanations(_source_explanations(body.chapter_id, body.source_explanations), body.script_text)
+    return await _submit_editor_task(
+        db, operation=SCRIPT_CONSISTENCY, request_id=body.request_id, chapter_id=body.chapter_id,
         inputs=ChapterConsistencyInput(script_text=body.script_text, source_explanations=body.source_explanations),
-        target_type=CONSISTENCY_CHECK_RELATION_TYPE, target_id=chapter.id,
-        project_id=chapter.project_id, metadata={"chapter_id": chapter.id}, reject_active=True,
+        relation_type=CONSISTENCY_CHECK_RELATION_TYPE, draft_type="text_consistency_check",
     )
-    return receipt
 
 
-
-async def create_chapter_optimization_task(
-    db: AsyncSession, chapter_id: str, body: ChapterRepairRequest,
-) -> TaskCreatedRead:
-    """提交基于已确认异常的限域原文修复。"""
-    chapter = await _lock_task_chapter(db, chapter_id)
+async def create_text_optimization_task(db: AsyncSession, body: ChapterRepairRequest) -> TaskCreatedRead:
+    """受理针对已确认问题的限域原文修复。"""
     validate_repair_input(body.script_text, body.consistency.model_dump(mode="json"),
-                          [note.model_dump(mode="json") for note in body.source_explanations])
-    receipt = await submit_one_shot_task(
-        db, operation=SCRIPT_REPAIR, request_id=body.request_id,
+                          _source_explanations(body.chapter_id, body.source_explanations))
+    return await _submit_editor_task(
+        db, operation=SCRIPT_REPAIR, request_id=body.request_id, chapter_id=body.chapter_id,
         inputs=ChapterRepairInput(script_text=body.script_text, source_explanations=body.source_explanations,
                                  consistency=body.consistency),
-        target_type=SCRIPT_OPTIMIZATION_RELATION_TYPE, target_id=chapter.id,
-        project_id=chapter.project_id, metadata={"chapter_id": chapter.id}, reject_active=True,
+        relation_type=SCRIPT_OPTIMIZATION_RELATION_TYPE, draft_type="text_optimization",
     )
-    return receipt

@@ -3,6 +3,7 @@ import { FilmService } from '../../../services/generated'
 type TaskResultRead = {
   status?: string | null
   result?: unknown
+  metadata?: Record<string, unknown> | null
   error?: string | null
 }
 
