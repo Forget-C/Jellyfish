@@ -1,6 +1,7 @@
 {
   "灰色模型不支持编辑视频": "Unavailable models do not support video editing.",
   "编辑视频": "Edit video",
+  "配置视频编辑": "Configure video editing",
   "卡片已变更，请重新切换模式": "The card changed. Choose the mode again.",
   "切换为编辑模式": "Switch to editing",
   "切换为生成模式": "Switch to generation",
@@ -2939,6 +2940,7 @@
   "模型生成": "Generation models",
   "模型管理": "Model management",
   "模型能力尚未核实，暂不能新建连接": "Model capabilities have not been verified. Connections are unavailable.",
+  "模型能力尚未核实": "Model capabilities have not been verified.",
   "正在读取模型": "Loading models",
   "模型列表读取失败": "Could not load models",
   "没有符合条件的模型": "No matching models",

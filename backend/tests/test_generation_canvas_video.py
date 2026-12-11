@@ -1193,6 +1193,89 @@ async def test_unmapped_subject_is_confirmed_and_restored_on_compatible_model(ru
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("draft_model", "with_image"), [(None, False), ("kling-3.0", False), ("kling-3.0", True), ("kling-4.0", True)])
+async def test_video_edit_draft_can_save_before_selecting_an_edit_model(runtime, image_storage, tmp_path, draft_model, with_image):
+    from app.api.v1.routes.studio.files import router
+    runtime.app.include_router(router, prefix="/files")
+    clip = _kling_test_clip(tmp_path / "clip.mp4", "blue")
+    uploaded = await runtime.client.post("/files/upload", files={"file": ("clip.mp4", clip, "video/mp4")},
+        data={"project_id": runtime.project_id, "usage_kind": "canvas_upload", "source_ref": runtime.canvas_id})
+    assert uploaded.status_code == 201, uploaded.text
+    file_id = uploaded.json()["data"]["id"]
+    async with runtime.sessions.begin() as db:
+        model = await db.get(Model, runtime.model_id)
+        model.category, model.name, model.params = "video", draft_model or "kling-3.0", {}
+        if draft_model == "kling-4.0":
+            model.capability_profile = {"video_modes": {"reference_videos": {"supported": False}}}
+        provider = await db.get(Provider, runtime.provider_id)
+        provider.provider_key = "kling"
+        db.add(Model(id="edit-model", name="kling-4.0", category="video", provider_id=provider.id))
+
+    card = {"id": "v", "type": "model.video", "model_id": runtime.model_id if draft_model else None,
+            "prompt": {"segments": [{"id": "p", "kind": "text", "text": "保留镜头运动"}]}}
+    doc = {**runtime.document, "cards": [{"id": "clip", "type": "content.video", "file_id": file_id}, card],
+           "edges": [{"id": "candidate", "source_card": "clip", "source_port": "video", "target_card": "v", "target_port": "base_video"}],
+           "input_order": {"v": {"base_video": ["candidate"]}}}
+
+    async def save(revision, request_id):
+        result = await runtime.client.put(runtime.url, json={"request_id": request_id, "expected_revision": revision, "document": doc})
+        assert result.status_code == 200, result.text
+
+    async def precheck():
+        result = await runtime.client.post(runtime.url + "/precheck", json={"card_id": "v"})
+        assert result.status_code == 200, result.text
+        return result.json()["data"]
+
+    await save(1, "connect-video")
+    source = {"canvas_id": runtime.canvas_id, "card_id": "clip", "port_id": "video", "position": 0}
+    binding = {"id": "original", "source": source, "input_port": "base_video"}
+    card.update(video_intent="edit", input_bindings=[binding])
+    if with_image:
+        image = await runtime.client.post("/files/upload", files={"file": ("guide.png", b"reference image", "image/png")},
+            data={"project_id": runtime.project_id, "usage_kind": "canvas_upload", "source_ref": runtime.canvas_id})
+        assert image.status_code == 201, image.text
+        doc["cards"].append({"id": "guide", "type": "content.image", "file_id": image.json()["data"]["id"]})
+        doc["edges"].append({"id": "guide", "source_card": "guide", "source_port": "image",
+                             "target_card": "v", "target_port": "reference_image"})
+        doc["input_order"]["v"]["reference_image"] = ["guide"]
+        card["input_bindings"].append({"id": "image", "input_port": "reference_image",
+            "source": {**source, "card_id": "guide", "port_id": "image"}})
+    await save(2, "adopt-original")
+    blocked = await precheck()
+    assert not blocked["can_run"] and blocked["preview_token"] is None, blocked
+    if draft_model:
+        assert any(issue["code"] == "VIDEO_MODE_UNSUPPORTED" for issue in blocked["diagnostics"]), blocked
+
+    duplicate_card = {**card, "input_bindings": [*card["input_bindings"], {**binding, "id": "another"}]}
+    duplicate = {**doc, "cards": [duplicate_card if item["id"] == "v" else item for item in doc["cards"]]}
+    rejected = await runtime.client.put(runtime.url, json={"request_id": "two-originals",
+        "expected_revision": 3, "document": duplicate})
+    assert rejected.status_code == 422 and rejected.json()["detail"]["code"] == "BASE_VIDEO_LIMIT", rejected.text
+
+    card["model_id"] = "edit-model"
+    await save(3, "select-edit-model")
+    ready = await precheck()
+    assert ready["can_run"], ready["diagnostics"]
+    assert ready["input"]["video_media"]["base_video"]["file_id"] == file_id
+    async with runtime.sessions.begin() as db:
+        edit_model = await db.get(Model, "edit-model")
+        edit_model.capability_profile = {"video_modes": {"reference_videos": {"supported": False}}}
+    stale = await runtime.client.post(runtime.url + "/runs",
+        json={"request_id": "edit-after-capability-change", "preview_token": ready["preview_token"]})
+    assert stale.status_code == 409, stale.text
+    assert stale.json()["detail"]["code"] == "PREVIEW_STALE", stale.text
+
+    async with runtime.sessions.begin() as db:
+        edit_model = await db.get(Model, "edit-model")
+        edit_model.capability_profile = {}
+    ready = await precheck()
+    assert ready["can_run"], ready["diagnostics"]
+    accepted = await runtime.client.post(runtime.url + "/runs",
+        json={"request_id": "edit-video", "preview_token": ready["preview_token"]})
+    assert accepted.status_code == 200, accepted.text
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("model_name", ["kling-4.0", "kling-4.0-flash"])
 @pytest.mark.parametrize("edit", [False, True])
 async def test_kling_canvas_reference_video_reaches_provider(runtime, image_storage, monkeypatch, model_name, edit, tmp_path):

@@ -255,7 +255,21 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
     if (promptDraft || missingPromptConnection(prompt)) setPromptDraft(prompt)
     else onChange(withEditorPrompt(card, prompt))
   }
-  const submitDisabled = !!(disabled || busy || checking || runDisabled || promptDraft || videoOutput?.invalidSeconds || !hasInput)
+  const baseBinding = editVideo ? bindings.find(binding => binding.input_port === 'base_video') : undefined
+  const baseOutput = baseBinding && resolved.candidates.find(output => sourceKey(output.source) === sourceKey(baseBinding.source))
+  let editSubmitIssue: string | undefined
+  if (editVideo) {
+    if (!card.model_id) editSubmitIssue = uiText("请选择视频模型")
+    else if (capabilityError) editSubmitIssue = capabilityError
+    else if (!capability) editSubmitIssue = uiText("模型能力尚未核实")
+    else if (!baseBinding) editSubmitIssue = uiText("请选择一段待编辑原片。")
+    else if (resolved.loading) editSubmitIssue = uiText("正在读取候选输出")
+    else if (resolved.error && !baseOutput) editSubmitIssue = uiText(resolved.error)
+    else if (!baseOutput?.available || !baseOutput.file_id) editSubmitIssue = baseOutput?.processing_status
+      ? pendingOutputLabel(baseOutput) : uiText("来源输出缺失，请替换或取消采用")
+    else editSubmitIssue = candidateSourceIssue(baseOutput)
+  }
+  const submitDisabled = !!(disabled || busy || checking || runDisabled || promptDraft || videoOutput?.invalidSeconds || !hasInput || editSubmitIssue)
   const submit = () => { if (!submitDisabled && commitSeconds()) onPrecheck?.() }
   const [subjectActionError, setSubjectActionError] = useState('')
   const subjectWarnings = videoCard ? videoCompilation?.diagnostics?.filter(item => item.code.startsWith('SUBJECT_IMAGE_') || item.code === 'CREATIVE_REFERENCE_IMAGE_MISSING'
@@ -409,7 +423,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
   }
   const associations = <CanvasAssociations entries={entries} sourceActions={sourceActions} sessionKey={`${card.id}:${editorOpen}`} loading={resolved.loading} error={resolved.error} renderDetails={renderDetails} onLocateSource={onLocateDesign} onInspect={() => { if (management.current) management.current.open = false }} />
   return <CardComposer associations={associations} parameters={modelParameters} parameterAction={resultDisplay} status={status}
-    submit={<WorkbenchIconButton className="generation-material-submit" variant="primary" label={busy ? uiText("运行中") : editVideo ? uiText("编辑视频") : uiText("预检运行")} icon={<ArrowUpOutlined />} loading={checking} disabled={submitDisabled} onClick={submit} />}>
+    submit={<WorkbenchIconButton className="generation-material-submit" variant="primary" label={busy ? uiText("运行中") : editVideo ? uiText("编辑视频") : uiText("预检运行")} tooltip={editSubmitIssue} icon={<ArrowUpOutlined />} loading={checking} disabled={submitDisabled} onClick={submit} />}>
     {intentChange && intentChange.after.id === card.id && <WorkbenchModal title={uiText("切换视频模式")} open onCancel={() => setIntentChange(undefined)}
       footer={<Space><WorkbenchButton onClick={() => setIntentChange(undefined)}>{uiText("取消")}</WorkbenchButton>
         <WorkbenchButton variant="primary" disabled={disabled || busy || intentChange.before !== videoCard || leavingBindings(intentChange.after).some(binding => bindingReferences(card, binding.id).length > 0)}
@@ -423,7 +437,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
         {videoCard?.design_media_uses?.filter(use => !intentChange.after.design_media_uses?.some(next => next.id === use.id)).map(use =>
           <li key={use.id}><span>{uiText(portLabels[use.input_port] || use.input_port)}</span>{' · '}{labels.get(sourceKey(use.source)) ?? use.source.card_id}</li>)}</ul>
     </WorkbenchModal>}
-    {editVideo && !videoCard?.input_bindings?.some(binding => binding.input_port === 'base_video') && <small>{uiText("请选择一段待编辑原片。")}</small>}
+    {editSubmitIssue && editSubmitIssue !== capabilityError && <small role="status">{editSubmitIssue}</small>}
     {!videoCard && diagnostics.length > 0 && <Alert type="warning" message={<ul>{diagnostics.map(message => <li key={message}>{message}</li>)}</ul>} />}
     {capabilityError && <Alert type="warning" message={uiText("{{reason}}，原配置和连线已保留", { reason: capabilityError })} />}
     {!card.model_id && defaultModelReason && <Alert type="warning" message={uiText("默认模型不可用，请手动选择模型")}

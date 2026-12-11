@@ -162,24 +162,42 @@ try {
   const roleUrl = storyboardCanvasApi(base, roleCanvas.id)
   const roleDocument = withFixedSource(roleCanvas, { ...roleCanvas.document, cards: [
     { id: 'original', type: 'content.video', file_id: clipId },
-    { id: 'video', type: 'model.video', model_id: 'video-kling4',
+    { id: 'video', type: 'model.video', model_id: 'video-switch-drama',
       prompt: { segments: [{ id: 'instruction', kind: 'text', text: '请保留镜头运动' }] } },
-  ], edges: [{ id: 'candidate', source_card: 'original', source_port: 'video', target_card: 'video', target_port: 'reference_video' }],
-  input_order: { video: { reference_video: ['candidate'] } } })
+  ], edges: [], input_order: {} })
   const roleSaved = await fetch(roleUrl, { method: 'PUT', headers: jsonHeaders,
     body: JSON.stringify({ request_id: 'roles', expected_revision: 0, document: roleDocument }) })
   assert.ok(roleSaved.ok, await roleSaved.text())
   await page.goto('http://127.0.0.1:4279' + storyboardCanvasPath(roleCanvas))
   await page.locator('[data-card-id="video"]').press('Enter')
   await page.locator('.generation-material-composer').waitFor()
+  await page.getByRole('button', { name: '添加模型来源', exact: true }).click()
+  await page.locator('.ant-dropdown-menu-submenu-title').filter({ hasText: '上传参考素材' }).hover()
+  await page.getByRole('menuitem', { name: '上传视频素材', exact: true }).waitFor()
+  await page.locator('.ant-dropdown-menu-submenu-title').filter({ hasText: '从素材库添加' }).hover()
+  await page.getByRole('menuitem', { name: '选择视频素材', exact: true }).waitFor()
+  await page.getByRole('menuitem', { name: '从当前画布选择', exact: true }).click()
+  await page.getByRole('dialog', { name: '选择画布来源', exact: true }).getByRole('button', { name: /视频内容/ }).click({ timeout: 8000 })
+  const persistedRoles = async () => (await (await fetch(roleUrl)).json()).data.document
+  const savedStatus = page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' })
+  await savedStatus.waitFor()
+  assert.ok((await persistedRoles()).edges.some(edge => edge.source_card === 'original' && edge.target_card === 'video'))
   await openModelInspection(page)
   const roleInputs = page.getByRole('region', { name: '视频实际输入', exact: true })
-  const savedVideo = async () => (await (await fetch(roleUrl)).json()).data.document.cards.find(card => card.id === 'video')
+  const savedVideo = async () => (await persistedRoles()).cards.find(card => card.id === 'video')
   await roleInputs.getByRole('button', { name: /采用 .*为待编辑原片/ }).click()
-  await page.getByRole('button', { name: '编辑视频', exact: true }).waitFor()
-  await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
+  const editSubmit = page.getByRole('button', { name: '编辑视频', exact: true })
+  await editSubmit.waitFor()
+  await savedStatus.waitFor()
   assert.equal((await savedVideo()).video_intent, 'edit')
+  assert.equal((await savedVideo()).model_id, 'video-switch-drama')
   assert.deepEqual((await savedVideo()).input_bindings.map(input => input.input_port), ['base_video'])
+  await page.getByText('所选模型不支持编辑视频，原配置和连线已保留', { exact: true }).waitFor()
+  assert.equal(await editSubmit.isDisabled(), true)
+  await page.getByRole('combobox', { name: '选择模型', exact: true }).click()
+  await page.locator('.ant-select-dropdown:visible').getByText('kling-4.0', { exact: true }).click()
+  await page.waitForFunction(() => document.querySelector('button[aria-label="编辑视频"]:enabled'))
+  await savedStatus.waitFor()
   await roleInputs.getByRole('button', { name: /采用 .*为特征参考视频/ }).click()
   await modeConfirmation.getByRole('button', { name: '确认切换', exact: true }).click()
   await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()

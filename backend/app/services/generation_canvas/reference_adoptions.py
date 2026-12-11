@@ -80,23 +80,33 @@ async def validate_video_adoptions(db, canvas, previous_document, context, moved
     planned = planned_frame_modes(context.document.storyboard)
     published = None
     for card in context.cards.values():
-        if not isinstance(card, VideoModelCard) or not card.model_id:
+        if not isinstance(card, VideoModelCard):
             continue
-        if not any(_added_video_uses(card, previous.cards.get(card.id), moved_sources, restored_slots)):
+        added = list(_added_video_uses(card, previous.cards.get(card.id), moved_sources, restored_slots))
+        if any(use.input_port == 'base_video' for use in added) and sum(
+            binding.input_port == 'base_video' for binding in card.input_bindings
+        ) > 1:
+            raise diagnostic('BASE_VIDEO_LIMIT', '每次编辑只能采用一段原片', {'card_id': card.id, 'path': ['input_bindings']})
+        if not card.model_id or not any(use.input_port != 'base_video' for use in added):
             continue
         if card.model_id not in capabilities:
             capabilities[card.model_id] = await model_capability(db, card.model_id)
         if published is None:
             published = await CanvasCurrentState(db, context.document.project_id).current_outputs(canvas, context=previous)
         capability = capabilities[card.model_id]
+        editing = card.video_intent == 'edit'
+        if editing and 'base_video' not in capability.input_ports:
+            # Still check other uses in the same save, even when the original cannot run yet.
+            capability = capability.model_copy(update={'input_ports': [*capability.input_ports, 'base_video']})
         compiled = compile_card(context.document, card.id, model_outputs=published, context=context, capability=capability)
         media = compiled.video_media
         pair = capability.video_modes.get('first_last_frames')
         partial_pair = (planned.get(card.id) == 'first_last_frames' and pair and pair.supported and media
                         and media.frames.first and not (media.frames.last or media.frames.keys or media.subjects))
         for issue in compiled.diagnostics:
-            if issue.code == 'VIDEO_MODE_UNSUPPORTED' and partial_pair:
-                # The paired mode is valid after the tail is adopted. Precheck separately rejects an incomplete pair.
+            edit_mode = editing and (issue.target.get('path') == ['model_id'] or media and media.base_video)
+            if issue.code == 'VIDEO_MODE_UNSUPPORTED' and (partial_pair or edit_mode):
+                # An incomplete frame pair or unsupported edit stays editable until precheck.
                 continue
             if issue.code in _VIDEO_COMBINATION_ERRORS:
                 raise diagnostic(issue.code, issue.message, issue.target)

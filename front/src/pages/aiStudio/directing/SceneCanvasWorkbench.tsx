@@ -93,13 +93,16 @@ function SceneCanvasHost({ projectId, chapterId, sequenceId, canvasId }: Scope &
         const adopted = activeVisualContinuity(document, card.id)
         const updated = adopted && newContinuityResult(continuityResults(document, card.id, runs), adopted.origin, runs)
         const tail = plannedTailStatus(document, card.id, runs)
+        const edit = 'video_intent' in card && card.video_intent === 'edit'
+        const actionLabel = edit && runStatus !== 'queued' && runStatus !== 'running'
+          ? '配置视频编辑' : videoActionLabels[runStatus ?? ''] || '生成视频'
         return <><span title={label}>{label}</span>
           {tail && <span>{tail.label}</span>}
           {updated ? <span role="status" title={uiText("来源镜头有新结果。当前仍使用原选帧。")}>{uiText("来源镜头有新结果")}</span>
             : !tail && (adopted ? <span>{uiText("已采用前镜画面")}</span> : laterShot &&
               <span title={uiText("未采用前镜画面，直接生成可能出现画面不连续")}>{uiText("未采用前镜画面")}</span>)}
           <Button size="small" variant="primary" disabled={disabled} loading={checking} onClick={event => precheck(event.currentTarget)}>
-            {videoActionLabels[runStatus ?? ''] || uiText("生成视频")}
+            {uiText(actionLabel)}
           </Button></>
       }}
       renderSceneActions={({ current, document, editable, requestLeave, saving, prepareReview, applyReview, reloadReview }) => {

@@ -45,7 +45,7 @@ export function videoBindingChoice(card: VideoCard, output: CanvasResolvedOutput
     input_bindings: [...active.filter(binding => !prior.includes(binding)), { id, prompt_owned: false, source: output.source, input_port: port, subject_name }],
   })
   const requiresGroup = port.startsWith('subject_') && !subject_name
-  const reason = port === 'text' || selected || requiresGroup ? undefined : adoptionIssue(next(''))
+  const reason = port === 'text' || port === 'base_video' || selected || requiresGroup ? undefined : adoptionIssue(next(''))
   return { selected, prior, protectedBinding, next, reason, requiresGroup }
 }
 
@@ -61,7 +61,6 @@ export function VideoInputBindings({ document, card, candidates, labels, automat
   return <section role="region" aria-label={uiText("视频实际输入")}>
     <small>{(card.type === 'model.video' && card.video_intent === 'edit') ? uiText("请选择一段待编辑原片。") : uiText("同名角色图可自动采用。其他素材请指定用途，关键帧与同组媒体按所选顺序提交。视频保留原音轨。")}</small>
     {loading && <p role="status">{uiText("正在读取直接候选，实际绑定已保留")}</p>}
-    {!capability && <p>{uiText("选择模型并加载能力后可采用输入")}</p>}
     {candidates.map(output => {
       const key = sourceKey(output.source)
       const label = labels.get(key) || output.token
@@ -84,7 +83,7 @@ export function VideoInputBindings({ document, card, candidates, labels, automat
             {protectedBinding && !selected && <InputBindingReferences card={card} bindingId={protectedBinding.id} onLocate={onLocate} />}
           </div>
         })}</Space>
-        {!supported.length && <small>{uiText("当前模型不支持此候选用途")}</small>}
+        {!supported.length && <small>{uiText(capability ? "当前模型不支持此候选用途" : "选择模型并加载能力后可采用输入")}</small>}
       </div>
     })}
     {bindings.map((binding, index) => {

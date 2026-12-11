@@ -4,7 +4,7 @@ from typing import Any
 from pydantic import ValidationError
 from sqlalchemy import select
 from app.core.contracts.task import TaskStatus
-from app.schemas.generation_canvas import CanvasDocument, CanvasResultScope, CheckCard, ModelCard, SoundDirectionCard, PerformanceDirectionCard, MediaContentCard
+from app.schemas.generation_canvas import CanvasDocument, CanvasResultScope, CheckCard, ModelCard, SoundDirectionCard, PerformanceDirectionCard, MediaContentCard, VideoModelCard
 from app.services.generation_canvas.errors import diagnostic
 from app.services.generation_canvas.graph import validate_graph
 from app.services.generation_canvas.capabilities import model_capability
@@ -158,6 +158,9 @@ async def prepare_document(db, project_id: str | None, canvas, raw_document: dic
         if key in restored_slots and _restores_only_moved_slots(previous_edges.get(key), edge.result_scope, restored_slots[key]):
             continue
         previous_scope = previous_scopes.get((edge.source_card, edge.source_port, edge.target_card))
+        # 视频来源只建立候选，端点及用途相容性已由 validate_graph 校验。
+        if edge.source_port == 'video' and isinstance(by_id[edge.target_card], VideoModelCard):
+            continue
         if pair not in previous_pairs or (previous_scope and _expands_result_scope(previous_scope, edge.result_scope)):
             new_pairs.setdefault(pair, []).append(edge)
     capabilities = {}

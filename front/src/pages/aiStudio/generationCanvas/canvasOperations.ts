@@ -2,7 +2,7 @@ import { uiText } from '../../../uiText'
 import { fixedCanvasSource } from './fixedCanvasSource'
 import { cleanConnectionDocument } from './connectionCleanup'
 import type { CanvasDocument, CanvasModelCapability, CanvasResolvedOutput, NamedImageReferenceCard } from '../../../services/generated'
-import { findConnection, sourceConnectionEdges } from './graphRules'
+import { findConnection, isVideoCandidate, sourceConnectionEdges } from './graphRules'
 import { resultScopeIncludes, resultScopeWithPosition, sameResultConnection } from './resultConnections'
 import type { GenerationCard, GenerationEdge, createGraphRules } from './graphRules'
 import { referenceProtection, sourceKey } from './promptRules'
@@ -22,7 +22,7 @@ export function createCanvasOperations({ connectionReason, sourceOptions, connec
     const reason = connectionReason(document, edge, capability)
     if (reason) return { reason }
     let changed = connect(document, edge)
-    // 静态用途随来源开放；模型能力只限制新连接能否建立及实际采用。
+    // 同一来源的静态用途随连接一并开放。
     for (const option of sourceOptions(document, edge.source_card, edge.target_card)) {
       if (!findConnection(changed, option)) changed = connect(changed, { ...option, id: crypto.randomUUID(), result_scope: sameResultConnection(edge, option) ? edge.result_scope : undefined }, false)
     }
@@ -97,7 +97,7 @@ export function createCanvasOperations({ connectionReason, sourceOptions, connec
       const existing = findConnection(document, edge)
       if (existing && (position === undefined || resultScopeIncludes(existing.result_scope, position))) return undefined
       const target = document.cards?.find(card => card.id === edge.target_card)
-      if (target && 'model_id' in target && !capability) return '模型能力尚未核实，暂不能新建连接'
+      if (target && 'model_id' in target && !capability && !isVideoCandidate(edge, target)) return '模型能力尚未核实，暂不能新建连接'
       return connectionReason(document, edge, capability, position !== undefined)
     },
     update(document: CanvasDocument, next: GenerationCard, capability?: CanvasModelCapability): CanvasOperationResult {
@@ -108,7 +108,7 @@ export function createCanvasOperations({ connectionReason, sourceOptions, connec
         const bindings = next.input_bindings || []
         const added = bindings.filter(binding => !previous.input_bindings?.some(prior => prior.id === binding.id
           && prior.input_port === binding.input_port && sourceKey(prior.source) === sourceKey(binding.source)))
-        if (capability && added.some(binding => !capability.input_ports.includes(binding.input_port))) return { reason: '当前模型不支持新增采用的用途' }
+        if (capability && added.some(binding => binding.input_port !== 'base_video' && !capability.input_ports.includes(binding.input_port))) return { reason: '当前模型不支持新增采用的用途' }
         const singles = cardDefinitions[next.type || '']?.inputs.filter(input => input.max_sources === 1) || []
         const conflict = singles.find(input => added.some(binding => binding.input_port === input.id) && bindings.filter(binding => binding.input_port === input.id).length > 1)
         if (conflict) return { reason: `${conflict.label}只能采用一项，请在来源浮层明确替换` }

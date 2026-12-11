@@ -783,6 +783,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
     const initial = findCard()
     if (!initial) return
     const video = liveVideo()
+    if (video?.video_intent === 'edit') { openCardEditor(id, trigger); return }
     if (!video || video.model_id) { runtime.precheck(id); return }
     const live = () => mounted.current && !currentReadonly.current && latest.current.id === document.id
     const configure = () => { if (live() && liveVideo()) openCardEditor(id, trigger) }
@@ -1460,7 +1461,8 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
   }
   const [uploadText, setUploadText] = useState<string>()
   const [uploadLibrary, setUploadLibrary] = useState(false)
-  const sourcePorts = (card: GenerationCard) => isReferenceDesign(card) ? inputPorts(card).filter(port => ['text', 'image', 'video', 'audio', ...(isFlatDesign(card) ? ['anchor', 'participant', 'effect_object', 'space', 'position_anchor', 'area_anchor', 'beat', 'received_event', 'change_event', 'trigger_event', 'dialogue_basis', 'acceptance_basis', 'covered_beat', 'related_event', 'blocking_basis', 'speaker', 'audio_example', 'video_example', 'image_example'] : [])].includes(port)) : capability(card)?.input_ports || []
+  const sourcePorts = (card: GenerationCard) => isReferenceDesign(card) ? inputPorts(card).filter(port => ['text', 'image', 'video', 'audio', ...(isFlatDesign(card) ? ['anchor', 'participant', 'effect_object', 'space', 'position_anchor', 'area_anchor', 'beat', 'received_event', 'change_event', 'trigger_event', 'dialogue_basis', 'acceptance_basis', 'covered_beat', 'related_event', 'blocking_basis', 'speaker', 'audio_example', 'video_example', 'image_example'] : [])].includes(port))
+    : [...(capability(card)?.input_ports || []), ...(card.type === 'model.video' ? ['video'] : [])]
   const modelSources = (card: GenerationCard) => <Dropdown trigger={['click']} placement="topRight" overlayStyle={{ minWidth: 200 }} disabled={readonly} menu={{ items: [
     { key: 'upload', label: uiText("上传参考素材"), children: [
       { key: 'upload:text', label: uiText("上传文本参考"), disabled: !sourcePorts(card).includes('text') },
@@ -1481,7 +1483,8 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
     const sourcePort = ['first_frame', 'last_frame', 'key_frame', 'reference_image', 'subject_image'].includes(key) ? 'image' : ['subject_video', 'reference_video', 'base_video'].includes(key) ? 'video' : key.replace(/_example$/, '')
     const source = { id: crypto.randomUUID(), type: `content.${sourcePort}`, type_version: 1, file_id: null, uploading: false } as MediaCard
     const next = { ...latest.current, cards: [...(latest.current.cards || []), source] }
-    const edge = { id: crypto.randomUUID(), source_card: source.id, source_port: sourcePort, target_card: card.id, target_port: key }
+    const targetPort = key === 'video' && card.type === 'model.video' ? 'base_video' : key
+    const edge = { id: crypto.randomUUID(), source_card: source.id, source_port: sourcePort, target_card: card.id, target_port: targetPort }
     if (connectDocument(next, edge, capability(card))) setUploadSource(source.id)
   } }}><WorkbenchIconButton label={isReferenceDesign(card) ? uiText("添加设计来源") : uiText("添加模型来源")} icon={<PlusOutlined />} disabled={readonly} /></Dropdown>
   const resultSource = openedResult && cards.find(card => card.id === openedResult.output.source.card_id)

@@ -5,6 +5,9 @@ import type { CanvasCatalog, CanvasDocument, CanvasModelCapability, OutputIdenti
 
 export type GenerationCard = NonNullable<CanvasDocument['cards']>[number]
 export type GenerationEdge = NonNullable<CanvasDocument['edges']>[number]
+export function isVideoCandidate(edge: GenerationEdge, target?: GenerationCard) {
+  return edge.source_port === 'video' && target?.type === 'model.video'
+}
 /** 候选四元组身份与几何侧边无关，用于校验去重和定位已有关系。 */
 export function findConnection(document: CanvasDocument, edge: GenerationEdge) {
   return document.edges?.find(item => item.source_card === edge.source_card && item.source_port === edge.source_port && item.target_card === edge.target_card && item.target_port === edge.target_port)
@@ -29,7 +32,7 @@ function connectionReason(document: CanvasDocument, edge: GenerationEdge, capabi
     return uiText("端口值种类不匹配，不提供隐式转换")
   }
   if (source.type === 'direction.criterion' && edge.source_port === 'criterion' && edge.target_port === 'acceptance_basis' && (!('name' in source) || !source.name?.trim())) return '请先填写验收要求名称'
-  if (capability && (!capability.input_ports.includes(edge.target_port) || target.type !== `model.${capability.modality}`)) return uiText("所选模型未接入该输入用途")
+  if (!isVideoCandidate(edge, target) && capability && (!capability.input_ports.includes(edge.target_port) || target.type !== `model.${capability.modality}`)) return uiText("所选模型未接入该输入用途")
   const edges = document.edges || []
   if (!expanding && findConnection(document, edge)) return uiText("同一端口连接已存在")
   if (edge.target_port === 'check_basis' && edges.some(item => item.target_card === edge.target_card && item.target_port === 'check_basis')) return uiText("每张检查卡只连接一张模型生成卡")
@@ -50,11 +53,13 @@ function connectionReason(document: CanvasDocument, edge: GenerationEdge, capabi
     const source = document.cards?.find(card => card.id === edge.source_card), target = document.cards?.find(card => card.id === edge.target_card)
     return catalog.connection_policies.find(policy => policy.source_type === source?.type && policy.target_type === target?.type && policy.source_port === edge.source_port && policy.target_port === edge.target_port)
   }
-  /** Supported purposes come from the established source connection and current capability. */
+  /** An original can be adopted before choosing a model. Other purposes use its current capability. */
   const candidatePorts = (document: CanvasDocument, source: OutputIdentity, targetId: string, capability: CanvasModelCapability | undefined) =>
-    source.canvas_id === document.id && capability ? (document.edges || []).filter(edge =>
+    source.canvas_id === document.id ? (document.edges || []).filter(edge =>
       edge.source_card === source.card_id && edge.source_port === source.port_id && edge.target_card === targetId
-      && resultScopeIncludes(edge.result_scope, source.position) && capability.input_ports.includes(edge.target_port) && connectionPolicy(document, edge)?.adoption_allowed).map(edge => edge.target_port) : []
+      && resultScopeIncludes(edge.result_scope, source.position)
+      && (edge.target_port === 'base_video' || capability?.input_ports.includes(edge.target_port))
+      && connectionPolicy(document, edge)?.adoption_allowed).map(edge => edge.target_port) : []
   const isIndependentDesignEdge = (document: CanvasDocument, edge: GenerationEdge) => connectionPolicy(document, edge)?.connect === 'adopt_design'
 
 /** 每个接收端口独立排序；位置、分组和模型身份均不参与排序。 */
