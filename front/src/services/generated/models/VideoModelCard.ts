@@ -23,6 +23,7 @@ export type VideoModelCard = {
     prompt?: PromptDocument;
     input_bindings?: Array<InputBinding>;
     type?: string;
+    video_intent?: 'generate' | 'edit';
     excluded_subject_card_ids?: Array<string>;
     generated_prompt?: (GeneratedVideoPrompt | null);
     config?: VideoModelConfig;

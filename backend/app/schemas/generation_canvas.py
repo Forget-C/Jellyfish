@@ -176,7 +176,7 @@ class ModelCard(CardDefinition):
     @property
     def model_modality(self) -> str:
         """Video generation and editing share the video model category."""
-        return 'video' if self.type == 'model.video_edit' else self.type.removeprefix('model.')
+        return self.type.removeprefix('model.')
 
 
 class TextModelConfig(BaseModel):
@@ -222,11 +222,12 @@ class ImageModelCard(ModelCard):
 class VideoModelCard(ModelCard):
     """视频处理卡；目标端口固定帧与主体用途。"""
     type: Literal['model.video'] = 'model.video'
+    video_intent: Literal['generate', 'edit'] = Field(default='generate', exclude_if=lambda intent: intent == 'generate')
     excluded_subject_card_ids: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
     generated_prompt: GeneratedVideoPrompt | None = Field(default=None, exclude_if=lambda value: value is None)
     config: VideoModelConfig = Field(default_factory=VideoModelConfig)
     design_media_uses: list[DesignMediaUse] = Field(default_factory=list)
-    input_ports: ClassVar[tuple[str, ...]] = ('text', 'first_frame', 'last_frame', 'key_frame', 'reference_image', 'reference_video', 'subject_image', 'subject_video')
+    input_ports: ClassVar[tuple[str, ...]] = ('text', 'first_frame', 'last_frame', 'key_frame', 'reference_image', 'reference_video', 'base_video', 'subject_image', 'subject_video')
     output_ports: ClassVar[tuple[str, ...]] = ('video', 'check_basis')
 
     @model_validator(mode='after')
@@ -236,12 +237,6 @@ class VideoModelCard(ModelCard):
         if len(ids) != len(set(ids)):
             raise ValueError('设计素材用途 id 不得重复')
         return self
-
-
-class VideoEditCard(VideoModelCard):
-    """Edit one adopted original using text and optional reference images."""
-    type: Literal['model.video_edit'] = 'model.video_edit'
-    input_ports: ClassVar[tuple[str, ...]] = ('text', 'base_video', 'reference_image')
 
 
 class CanvasResultScope(BaseModel):
@@ -345,9 +340,10 @@ CanvasModelUnavailableReason = Literal['model_not_found', 'provider_disabled', '
 
 
 class CanvasModelOption(BaseModel):
-    """Summary returned for a selectable model only."""
+    """Model summary with selection availability for the requested purpose."""
     id: str
     name: str
+    disabled: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
 class CanvasModelOptionPage(BaseModel):
@@ -1028,7 +1024,6 @@ CanvasCard = (
     | TextModelCard
     | ImageModelCard
     | VideoModelCard
-    | VideoEditCard
     | CheckCard
 )
 

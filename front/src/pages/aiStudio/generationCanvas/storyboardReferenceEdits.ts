@@ -40,6 +40,7 @@ function synchronizeUses(document: CanvasDocument, changes: ReferenceChange[], o
       if (modelId && use.model_card_id !== modelId) continue
       const model = next.cards?.find(card => card.id === use.model_card_id)
       if (!model || model.type !== 'model.image' && model.type !== 'model.video' || !('prompt' in model)) continue
+      if ('video_intent' in model && model.video_intent === 'edit') continue
       const port = model.type === 'model.image' ? 'image' : 'subject_image'
       const bindings = model.input_bindings ?? []
       const existing = bindings.find(binding => binding.id === use.binding_id)

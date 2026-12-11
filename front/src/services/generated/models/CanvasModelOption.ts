@@ -3,9 +3,10 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * Summary returned for a selectable model only.
+ * Model summary with selection availability for the requested purpose.
  */
 export type CanvasModelOption = {
     id: string;
     name: string;
+    disabled?: boolean;
 };

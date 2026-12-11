@@ -63,7 +63,7 @@ def _automatic_bindings(context, card, warnings):
 
 
 def resolve_subject_images(context, card, capability, candidates):
-    if card.type != 'model.video' or not capability:
+    if card.type != 'model.video' or card.video_intent == 'edit' or not capability:
         return card, [], {}
     outputs = {identity_key(item.source): item for item in candidates}
     warnings, skipped = [], {}

@@ -1,8 +1,24 @@
-import type { CanvasCompiledInput, CanvasModelCapability, CanvasResolvedOutput, InputBinding, VideoModelCard, VideoEditCard } from '../../../services/generated'
+import type { CanvasCompiledInput, CanvasModelCapability, CanvasResolvedOutput, InputBinding, VideoModelCard } from '../../../services/generated'
 import { sourceKey } from './promptRules'
 
 type VideoReferenceUse = Pick<InputBinding, 'id' | 'source' | 'input_port' | 'subject_name'>
-export type VideoCard = VideoModelCard | VideoEditCard
+export type VideoCard = VideoModelCard
+
+const videoEditPorts = new Set(['text', 'base_video', 'reference_image'])
+
+export function videoCandidatePorts(card: VideoCard, ports: string[]) {
+  return card.video_intent === 'edit' ? ports.filter(port => port === 'reference_video' || videoEditPorts.has(port)) : ports
+}
+/** Apply an intent and its active inputs as one document edit. */
+export function changeVideoIntent(card: VideoCard, intent: 'generate' | 'edit'): VideoCard {
+  const keeps = (port: string) => intent === 'edit'
+    ? videoEditPorts.has(port) : port !== 'base_video'
+  return { ...card, video_intent: intent === 'edit' ? intent : undefined,
+    input_bindings: card.input_bindings?.filter(binding => keeps(binding.input_port)),
+    design_media_uses: card.design_media_uses?.filter(use => keeps(use.input_port)) }
+}
+
+
 
 export type CanvasVideoMode = 'text_to_video' | 'first_frame' | 'first_last_frames' | 'key_frames' | 'reference_images' | 'subject_reference' | 'reference_videos' | 'edit_video'
 

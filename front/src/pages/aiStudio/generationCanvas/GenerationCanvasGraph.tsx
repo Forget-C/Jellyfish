@@ -287,8 +287,8 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
     if (option?.unavailable_reason === 'provider_disabled') return uiText("所选模型的供应商已停用")
     if (option?.unavailable_reason === 'provider_unavailable') return uiText("所选模型的供应商配置不可用")
     if (option?.unavailable_reason === 'operation_unavailable') return uiText("所选模型没有可用的画布生成能力")
-    if (option?.category && (card.type === 'model.video_edit' ? 'model.video' : card.type) !== 'model.' + option.category) return uiText("所选模型的类别与卡片不匹配")
-    if (card.type === 'model.video_edit' && option?.capability && !option.capability.video_modes?.edit_video?.supported) return uiText("所选模型不支持编辑视频")
+    if (option?.category && card.type !== 'model.' + option.category) return uiText("所选模型的类别与卡片不匹配")
+    if ((card.type === 'model.video' && 'video_intent' in card && card.video_intent === 'edit') && option?.capability && (!option.capability.video_modes?.edit_video?.supported || !option.capability.video_modes?.reference_videos?.supported)) return uiText("所选模型不支持编辑视频")
     return undefined
   }
   const filterActive = !!(displayFilter.group || displayFilter.modality || displayFilter.problems)
@@ -757,11 +757,10 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
       const card = latest.current.cards?.find(item => item.id === cardId)
       if (!card || !('model_id' in card) || (source === 'system-default' && card.model_id)) return
       const resolved = selected?.capability
-      if (!resolved || (card.type === 'model.video_edit' ? 'model.video' : card.type) !== 'model.' + resolved.modality) {
+      if (!resolved || card.type !== 'model.' + resolved.modality) {
         if (source !== 'system-default') setReason(uiText("所选模型当前不可用，请重新选择模型"))
         return
       }
-      if (card.type === 'model.video_edit' && !resolved.video_modes?.edit_video?.supported) return
       if (card.model_id !== modelId) updateCard({ ...card, model_id: modelId }, resolved)
     } finally {
       if (choices.get(cardId) === token) {
@@ -1072,7 +1071,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
   useEffect(()=>{const handler=(event:KeyboardEvent)=>clipboardKey.current?.(event);window.addEventListener('keydown',handler,true);return()=>window.removeEventListener('keydown',handler,true)},[])
   const capability = (card: GenerationCard) => {
     const option = 'model_id' in card && card.model_id ? modelDetails.get(card.model_id)?.option : undefined
-    return option?.category && (card.type === 'model.video_edit' ? 'model.video' : card.type) === 'model.' + option.category ? option.capability ?? undefined : undefined
+    return option?.category && card.type === 'model.' + option.category ? option.capability ?? undefined : undefined
   }
   const check = (edge: GenerationEdge, position?: number) => {
     const target = latest.current.cards?.find(card => card.id === edge.target_card)

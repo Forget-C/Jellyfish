@@ -32,10 +32,11 @@ export function RunPreviewActions({ preview, canvas, submitting, pending, disabl
   onSubmit: () => void; onBack: () => void; onCorrect: () => void
 }) {
   const uiText = useUiText()
-  const type = canvas?.cards?.find(card => card.id === preview.card_id)?.type
+  const card = canvas?.cards?.find(item => item.id === preview.card_id)
+  const type = card?.type
   const allowed = preview.can_run && !!preview.preview_token
   const impacts = allowed ? issuesFor(preview).filter(impactsSubmission) : []
-  const generate = type === 'model.video_edit' ? '编辑视频' : type === 'model.video' ? (impacts.length ? '仍然生成视频' : '生成视频')
+  const generate = card?.type === 'model.video' && 'video_intent' in card && card.video_intent === 'edit' ? '编辑视频' : type === 'model.video' ? (impacts.length ? '仍然生成视频' : '生成视频')
     : type === 'model.image' ? (impacts.length ? '仍然生成图片' : '生成图片') : (impacts.length ? '仍然生成文本' : '生成文本')
   const impactArea = useRef<HTMLDivElement>(null)
   const [impactsReviewed, setImpactsReviewed] = useState(false)
@@ -173,7 +174,7 @@ export function RunPreview({ preview, canvas, catalog, onLocate }: {
   const type = cards.get(preview.card_id)?.type
   const params = preview.model?.params || {}
   const specs = [params.ratio ?? params.target_ratio, params.resolution ?? params.resolution_profile].filter(value => typeof value === 'string' && value)
-  if (type === 'model.video' || type === 'model.video_edit') {
+  if (type === 'model.video') {
     if (typeof params.seconds === 'number') specs.push(uiText("{{value}} 秒", { value: params.seconds }))
     specs.push(uiText(params.audio === true ? "音轨开启" : params.audio === false ? "音轨关闭" : "音轨未指定"))
   }

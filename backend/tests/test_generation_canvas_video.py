@@ -1196,6 +1196,7 @@ async def test_unmapped_subject_is_confirmed_and_restored_on_compatible_model(ru
 @pytest.mark.parametrize("model_name", ["kling-4.0", "kling-4.0-flash"])
 @pytest.mark.parametrize("edit", [False, True])
 async def test_kling_canvas_reference_video_reaches_provider(runtime, image_storage, monkeypatch, model_name, edit, tmp_path):
+    from copy import deepcopy
     from app.api.v1.routes.studio.files import router
     from app.task_worker import TaskWorker
     runtime.app.include_router(router, prefix="/files")
@@ -1207,15 +1208,15 @@ async def test_kling_canvas_reference_video_reaches_provider(runtime, image_stor
     async with runtime.sessions.begin() as db:
         model = await db.get(Model, runtime.model_id)
         model.category, model.name, model.params = "video", model_name, {}
+        model.capability_profile = {"video_modes": {"edit_video": {"supported": False}}}
         selected = await db.get(Provider, runtime.provider_id)
         selected.provider_key = "kling"
     source = {"canvas_id": runtime.canvas_id, "card_id": "clip", "port_id": "video", "position": 0}
-    card_type = "model.video_edit" if edit else "model.video"
     port = "base_video" if edit else "reference_video"
     doc = runtime.document
     doc["cards"] = [
         {"id": "clip", "type": "content.video", "file_id": file_id},
-        {"id": "v", "type": card_type, "model_id": runtime.model_id,
+        {"id": "v", "type": "model.video", "video_intent": "edit" if edit else "generate", "model_id": runtime.model_id,
          "config": {"ratio": "16:9", "seconds": 5, "resolution": "720p"},
          "prompt": {"segments": [{"kind": "text", "id": "prompt", "text": "参考 "},
                                  {"kind": "reference", "id": "mention", "binding_id": "ref", "source": source}]},
@@ -1231,6 +1232,9 @@ async def test_kling_canvas_reference_video_reaches_provider(runtime, image_stor
         assert [entry["id"] for entry in options.json()["data"]["items"]] == [runtime.model_id]
         unbound = {**doc, "cards": list(doc["cards"])}
         unbound["cards"][1] = {**unbound["cards"][1], "prompt": {"segments": [{"kind": "text", "id": "prompt", "text": "编辑视频"}]}, "input_bindings": []}
+        retired = {**unbound, "cards": [unbound["cards"][0], {**unbound["cards"][1], "type": "model.video_edit"}]}
+        rejected = await runtime.client.put(runtime.url, json={"request_id": "retired-type", "expected_revision": revision, "document": retired})
+        assert rejected.status_code == 422, rejected.text
         saved = await runtime.client.put(runtime.url, json={"request_id": "clip-unbound", "expected_revision": 1, "document": unbound})
         assert saved.status_code == 200, saved.text
         revision += 1
@@ -1254,6 +1258,16 @@ async def test_kling_canvas_reference_video_reaches_provider(runtime, image_stor
         doc["input_order"]["v"]["reference_image"] = ["guide"]
         doc["cards"][1]["input_bindings"].append({"id": "guide", "source": image_source, "input_port": "reference_image"})
         doc["cards"][1]["prompt"]["segments"][0]["text"] = "编辑 "
+        mixed = deepcopy(doc)
+        mixed["edges"].append({**doc["edges"][1], "id": "other-reference", "target_port": "reference_video"})
+        mixed["input_order"]["v"]["reference_video"] = ["other-reference"]
+        mixed["cards"][1]["input_bindings"].append({"id": "mixed", "source": {**source, "card_id": "other"}, "input_port": "reference_video"})
+        saved = await runtime.client.put(runtime.url, json={"request_id": "mixed-roles", "expected_revision": revision, "document": mixed})
+        assert saved.status_code == 200, saved.text
+        revision += 1
+        blocked = (await runtime.client.post(runtime.url + "/precheck", json={"card_id": "v"})).json()["data"]
+        assert not blocked["can_run"]
+        assert any(issue["code"] == "VIDEO_INTENT_INPUT_CONFLICT" for issue in blocked["diagnostics"])
 
     saved = await runtime.client.put(runtime.url, json={"request_id": "clip-run", "expected_revision": revision, "document": doc})
     assert saved.status_code == 200, saved.text
@@ -1303,12 +1317,12 @@ async def test_kling_canvas_adopts_upstream_video_results_only_on_user_choice(ru
 
     doc = runtime.document
     doc["cards"] = [
-        {"id": card_id, "type": card_type, "model_id": runtime.model_id,
+        {"id": card_id, "type": "model.video", "video_intent": intent, "model_id": runtime.model_id,
          "config": {"ratio": "16:9", "seconds": 5, "resolution": "720p"},
          "prompt": {"segments": [{"kind": "text", "id": f"{card_id}-prompt", "text": "暮色中的海岸"}]}}
-        for card_id, card_type in (
-            ("generate", "model.video"), ("edit", "model.video_edit"),
-            ("edit-again", "model.video_edit"), ("generate-again", "model.video"),
+        for card_id, intent in (
+            ("generate", "generate"), ("edit", "edit"),
+            ("edit-again", "edit"), ("generate-again", "generate"),
         )
     ]
     doc["edges"] = []

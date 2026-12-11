@@ -79,9 +79,11 @@ async def model_capability(db: AsyncSession, model_id: str) -> CanvasModelCapabi
             mode: rule.model_copy(update={'supported': rule.supported and baseline.video_modes[mode].supported})
             for mode, rule in describe_media_adapter(key, model.name, 'video').video_modes.items()
         })
+        ordinary_video = result._declared_video_modes['reference_videos']
+        allows_edit = ordinary_video.supported and 'video' in (ordinary_video.reference_kinds or ())
         result.video_modes = {
             mode: declared.model_copy(update={
-                'supported': adapter_modes[mode].supported and (mode != 'edit_video' or declared.supported),
+                'supported': adapter_modes[mode].supported and (mode != 'edit_video' or allows_edit),
                 'reference_kinds': adapter_modes[mode].reference_kinds,
                 'max_references': adapter_modes[mode].max_references,
             })
@@ -279,11 +281,11 @@ def parameter_diagnostics(card: ModelCard, capability: CanvasModelCapability, *,
             issue(field, message)
 
     if ratio and ratio not in ratios:
-        if card.type in ('model.video', 'model.video_edit'):
+        if card.type == 'model.video':
             video_output_issue_at('ratio', '当前模型未声明支持该画幅，供应商可能拒绝本次请求')
         else:
             issue('target_ratio', '当前模型不支持该画幅')
-    if card.type in ('model.video', 'model.video_edit') and not canvas_submission and not ratio and not (video_mode and ratios):
+    if card.type == 'model.video' and not canvas_submission and not ratio and not (video_mode and ratios):
         issue('ratio', '请选择视频画幅')
     seconds = config.get('seconds')
     if seconds is not None and ((capability.min_seconds is not None and seconds < capability.min_seconds)
@@ -302,9 +304,9 @@ def parameter_diagnostics(card: ModelCard, capability: CanvasModelCapability, *,
             video_output_issue_at('resolution', '当前视频模式未声明支持该分辨率，供应商可能拒绝本次请求')
         elif output_issue == 'seconds':
             video_output_issue_at('seconds', '当前模式及分辨率未声明支持该时长，供应商可能拒绝本次请求')
-    if config.get('seed') is not None and not capability.supports_seed and not (canvas_submission and card.type in ('model.video', 'model.video_edit')):
+    if config.get('seed') is not None and not capability.supports_seed and not (canvas_submission and card.type == 'model.video'):
         issue('seed', '当前模型不支持随机种子')
-    if card.type in ('model.video', 'model.video_edit') and config.get('seed') is not None and not -1 <= config['seed'] <= 4294967295:
+    if card.type == 'model.video' and config.get('seed') is not None and not -1 <= config['seed'] <= 4294967295:
         issue('seed', '随机种子须为 -1 或 [0, 2^32-1]')
     count = config.get('count')
     maximum = image_mode.max_count if image_mode else capability.max_count

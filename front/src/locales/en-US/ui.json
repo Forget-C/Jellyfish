@@ -1,4 +1,13 @@
 {
+  "灰色模型不支持编辑视频": "Unavailable models do not support video editing.",
+  "编辑视频": "Edit video",
+  "卡片已变更，请重新切换模式": "The card changed. Choose the mode again.",
+  "切换为编辑模式": "Switch to editing",
+  "切换为生成模式": "Switch to generation",
+  "切换视频模式": "Switch video mode",
+  "确认切换": "Confirm switch",
+  "以下素材将退出采用，候选连线保留。": "These inputs will no longer be used. Their connections remain available.",
+  "素材用途与当前视频模式不一致": "This input does not match the current video mode.",
   "使用状态": "Usage status",
   "在用": "In use",
   "未在用": "Unused",

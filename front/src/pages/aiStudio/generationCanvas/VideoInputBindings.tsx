@@ -10,7 +10,7 @@ import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
 import { bindingReferences, withoutInputBinding } from './inputBindings'
 import { sourceKey } from './promptRules'
 import { useGraphRules } from './CanvasCatalogContext'
-import { trimVideoSubjectName, videoSubjectKey } from './videoCardOptions'
+import { changeVideoIntent, trimVideoSubjectName, videoCandidatePorts, videoSubjectKey } from './videoCardOptions'
 
 export function videoAutomaticSubject(document: CanvasDocument, card: VideoCard, output: CanvasResolvedOutput, automatic: Record<string, string>) {
   const id = output.source.card_id
@@ -34,12 +34,15 @@ export function videoBindingChoice(card: VideoCard, output: CanvasResolvedOutput
   const bindings = card.input_bindings || []
   const subject_name = port.startsWith('subject_') ? trimVideoSubjectName(name) : undefined
   const selected = bindings.some(binding => sourceKey(binding.source) === sourceKey(output.source) && binding.input_port === port && videoSubjectKey(binding.subject_name || '') === videoSubjectKey(subject_name))
-  const prior = single ? bindings.filter(binding => binding.input_port === port) : []
+  const intent = port === 'base_video' ? 'edit' : port === 'reference_video' ? 'generate' : card.video_intent || 'generate'
+  const switched = changeVideoIntent(card, intent)
+  const active = switched.input_bindings || []
+  const prior = bindings.filter(binding => !active.includes(binding) || single && binding.input_port === port)
   const protectedBinding = prior.find(binding => bindingReferences(card, binding.id).length)
-  const next = (id: string): VideoCard => ({ ...card,
+  const next = (id: string): VideoCard => ({ ...switched,
     ...(port === 'subject_image' && card.excluded_subject_card_ids?.includes(output.source.card_id)
       ? { excluded_subject_card_ids: card.excluded_subject_card_ids.filter(value => value !== output.source.card_id) } : {}),
-    input_bindings: [...bindings.filter(binding => !prior.includes(binding)), { id, prompt_owned: false, source: output.source, input_port: port, subject_name }],
+    input_bindings: [...active.filter(binding => !prior.includes(binding)), { id, prompt_owned: false, source: output.source, input_port: port, subject_name }],
   })
   const requiresGroup = port.startsWith('subject_') && !subject_name
   const reason = port === 'text' || selected || requiresGroup ? undefined : adoptionIssue(next(''))
@@ -56,13 +59,13 @@ export function VideoInputBindings({ document, card, candidates, labels, automat
   const bindings = card.input_bindings || []
   const change = (input_bindings: InputBinding[]) => onChange({ ...card, input_bindings })
   return <section role="region" aria-label={uiText("视频实际输入")}>
-    <small>{card.type === 'model.video_edit' ? uiText("请选择一段待编辑原片。") : uiText("同名角色图可自动采用。其他素材请指定用途，关键帧与同组媒体按所选顺序提交。视频保留原音轨。")}</small>
+    <small>{(card.type === 'model.video' && card.video_intent === 'edit') ? uiText("请选择一段待编辑原片。") : uiText("同名角色图可自动采用。其他素材请指定用途，关键帧与同组媒体按所选顺序提交。视频保留原音轨。")}</small>
     {loading && <p role="status">{uiText("正在读取直接候选，实际绑定已保留")}</p>}
     {!capability && <p>{uiText("选择模型并加载能力后可采用输入")}</p>}
     {candidates.map(output => {
       const key = sourceKey(output.source)
       const label = labels.get(key) || output.token
-      const supported = candidatePorts(document, output.source, card.id, capability)
+      const supported = videoCandidatePorts(card, candidatePorts(document, output.source, card.id, capability))
       const subject = videoAutomaticSubject(document, card, output, automatic)
       const character = subject?.omitted && document.cards?.find(source => source.id === output.source.card_id)
       const automaticName = character && 'name' in character ? character.name || label : subject?.name
@@ -76,7 +79,7 @@ export function VideoInputBindings({ document, card, candidates, labels, automat
           const single = port === 'base_video' || !!cardDefinitions[card.type || '']?.inputs.some(input => input.id === port && input.max_sources === 1)
           const { selected, prior, protectedBinding, next, reason, requiresGroup } = videoBindingChoice(card, output, port, single, names[key], adoptionIssue)
           return <div key={port}><WorkbenchButton size="small" title={reason} disabled={disabled || loading || (!output.available && !output.processing_status) || selected || !!protectedBinding || !!reason || requiresGroup}
-            onClick={() => onChange(next(crypto.randomUUID()))}>{prior.length && !selected ? uiText("替换{{value1}}为 {{label}}", { value1: uiText(portLabels[port]), label }) : uiText("采用 {{label}} 为{{value2}}", { label, value2: uiText(portLabels[port]) })}</WorkbenchButton>
+            onClick={() => onChange(next(crypto.randomUUID()))}>{prior.some(binding => binding.input_port === port) && !selected ? uiText("替换{{value1}}为 {{label}}", { value1: uiText(portLabels[port]), label }) : uiText("采用 {{label}} 为{{value2}}", { label, value2: uiText(portLabels[port]) })}</WorkbenchButton>
             {reason && <small>{reason}</small>}
             {protectedBinding && !selected && <InputBindingReferences card={card} bindingId={protectedBinding.id} onLocate={onLocate} />}
           </div>

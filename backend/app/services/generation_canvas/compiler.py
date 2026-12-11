@@ -50,16 +50,25 @@ def compile_card(document: CanvasDocument, card_id: str, *,
     card, warnings, automatic = resolve_subject_images(context, card, capability, candidates)
     prepared = prepare_inputs(context, card, candidates, model_outputs, capability=capability)
     result = compile_inputs(document.id, prepared, capability, label_sources=include_dependencies)
+    if card.type == 'model.video':
+        edit_ports = {'text', 'base_video', 'reference_image'}
+        for binding in card.input_bindings:
+            incompatible = (binding.input_port not in edit_ports if card.video_intent == 'edit'
+                            else binding.input_port == 'base_video')
+            if incompatible:
+                result.diagnostics.append(CanvasDiagnostic(
+                    code='VIDEO_INTENT_INPUT_CONFLICT', message='素材用途与当前视频模式不一致',
+                    target={'card_id': card.id, 'path': ['input_bindings', binding.id]}, blocks=['run']))
     result.automatic_subject_images = {card_id: name for card_id, name in automatic.items()
                                        if any(b.id == f'auto-subject:{card_id}' for b in prepared.card.input_bindings)}
     result.diagnostics.extend(item for item in [*warnings, *prepared.warnings] if item.code != "REFERENCE_MODE_CONFLICT" or
                               not any(d.code == item.code for d in result.diagnostics))
-    if card.type in ('model.video', 'model.video_edit'):
+    if card.type == 'model.video' and card.video_intent != 'edit':
         for warning in storyboard_reference_warnings(context, context.cards[card_id], capability, model_outputs=model_outputs):
             result.diagnostics.append(warning)
     for binding in prepared.card.input_bindings:
         source = context.cards.get(binding.source.card_id)
-        if isinstance(source, NamedImageReferenceCard) and (problem := reference_name_issue(document, source, distinguish_characters=card.type in ('model.video', 'model.video_edit') and binding.input_port == 'subject_image')):
+        if isinstance(source, NamedImageReferenceCard) and (problem := reference_name_issue(document, source, distinguish_characters=card.type == 'model.video' and binding.input_port == 'subject_image')):
             result.diagnostics.append(CanvasDiagnostic(code=problem[0], message=problem[1], severity='error', target={'card_id': source.id, 'path': ['name']}, blocks=['run']))
     if capability:
         incoming = context.incoming.get(card_id, ())
@@ -71,7 +80,7 @@ def compile_card(document: CanvasDocument, card_id: str, *,
                 result.diagnostics.append(CanvasDiagnostic(code='UNUSED_INCOMPATIBLE_INPUT',
                     message='当前模型不支持此来源的候选用途', severity='warning',
                     target={'card_id': card_id, 'path': ['edges', edge.id]}, blocks=[]))
-    if document.storyboard and result.video_media is not None:
+    if document.storyboard and card.type == 'model.video' and card.video_intent != 'edit':
         from app.services.directing.storyboard_continuity_choices import planned_frame_issue
         if frame_issue := planned_frame_issue(document, card, context.cards, result.video_media):
             result.diagnostics.append(frame_issue)
@@ -88,7 +97,7 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
     # 已解析视图不能再次校验，否则 payload 会覆盖本次动态输出字段。
     result.used, result.media = prepared.used, prepared.media
     by_source, refs, video = prepared.by_source, prepared.references, prepared.video
-    video_mode = canvas_video_mode(video.video_media) if video else None
+    video_mode = ('edit_video' if card.video_intent == 'edit' else canvas_video_mode(video.video_media)) if video else None
     def issue(code, message, segment_id, path=None, warning=False):
         if path and path[0] == 'input_bindings' and len(path) > 1 and path[1].startswith('design-use:'):
             segment_id = path[1].removeprefix('design-use:')
@@ -147,30 +156,30 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
             identity = '，'.join(value for value in (description.object_id, description.category) if value)
             return f'对象：{description.name}（{identity}）\n{description.text}'
         if isinstance(item.payload, DesignTextPayload) and item.payload.design_type in ('direction.dialogue', 'direction.sound'):
-            note = '仅表达可见声源或说话状态；图片不包含声音。' if card.type == 'model.image' else '声音要求按模型实际能力执行，不代表已生成声音。' if card.type in ('model.video', 'model.video_edit') else ''
+            note = '仅表达可见声源或说话状态；图片不包含声音。' if card.type == 'model.image' else '声音要求按模型实际能力执行，不代表已生成声音。' if card.type == 'model.video' else ''
             return item.text + ('\n' + note if note else '')
         return ('来源卡：' + item.source.card_id + '\n' if label_sources and primary_designs else '') + (item.text or '') if item.text else ''
     for item in result.used:
         if isinstance(item.payload, DesignTextPayload):
             for problem in item.payload.reference_issues:
                 result.diagnostics.append(CanvasDiagnostic(code=problem.code, message=problem.message, target={'card_id': item.source.card_id, 'segment_id': problem.reference_id, 'path': (['phases', problem.field_id[6:], 'frame', 'document'] if problem.field_id.startswith('phase:') else ([problem.field_id, 'document'] if item.payload.design_type in FLAT_DESIGN_TYPES else ['fields', problem.field_id, 'document']))}, blocks=['run']))
-            if item.payload.material_references and card.type not in ('model.image', 'model.video', 'model.video_edit'):
+            if item.payload.material_references and card.type not in ('model.image', 'model.video'):
                 issue('DESIGN_MEDIA_CARRY_NOT_READY', '该设计引用了媒体，接收模型尚未配置素材携带，请处理设计引用后再生成', item.source.card_id)
         target = getattr(item.payload, 'frame_target_state', None)
         if target and not target.available:
             result.diagnostics.append(CanvasDiagnostic(code='DESIGN_FRAME_TARGET_MISSING', message='构图定位的运镜画面已失效，请替换或取消定位', target={'card_id': item.source.card_id, 'path': ['frame_target']}, blocks=['run']))
     for item in result.used:
-        if card.type in ('model.image', 'model.video', 'model.video_edit') and item.design_sources:
+        if card.type in ('model.image', 'model.video') and item.design_sources:
             if card.type == 'model.image' and (item.modality != 'image' or capability and 'image' not in capability.input_ports):
                 issue('UNSUPPORTED_DESIGN_MEDIA', '当前图片模型不支持设计携带的素材类型', item.source.card_id, ['input_bindings'])
             if not item.available or not item.file_id:
                 issue('OUTPUT_MISSING', '设计引用的素材不可用，请处理来源', item.source.card_id, ['input_bindings'])
-        if card.type in ('model.video', 'model.video_edit') and item.design_sources:
+        if card.type == 'model.video' and item.design_sources:
             if item.modality not in ('image', 'video'):
                 issue('UNSUPPORTED_DESIGN_MEDIA', '视频用途不支持此设计素材类型，不提供隐式转换', item.source.card_id, ['design_media_uses'])
             elif not any(identity_key(binding.source) == identity_key(item.source) for binding in card.input_bindings):
                 issue('DESIGN_MEDIA_PURPOSE_REQUIRED', '请为设计携带的素材选择视频用途', item.source.card_id, ['design_media_uses'])
-        if card.type in ('model.image', 'model.video', 'model.video_edit') and isinstance(item.payload, DesignTextPayload):
+        if card.type in ('model.image', 'model.video') and isinstance(item.payload, DesignTextPayload):
             design = item.payload
             # 明确没有对白无需虚构说话对象；文本分析允许不完整设计。
             requires_subject = design.design_type in ('direction.situation', 'direction.performance', 'direction.blocking', 'direction.activity') or (design.design_type == 'direction.dialogue' and isinstance(design.fields, SoundDesignFields) and design.fields.content and design.fields.content.state != 'absent')
@@ -180,11 +189,11 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
                       ['input_bindings', binding_id])
         media_position = result.media.index(item) + 1 if item in result.media else None
         result.mapping.append(CanvasSourceMapping(token=item.token, source=item.source, media_position=media_position))
-    if card.type in ('model.image', 'model.video', 'model.video_edit'):
+    if card.type in ('model.image', 'model.video'):
         for position, item in enumerate(result.media, 1):
             if isinstance(item.payload, NamedImagePayload) and item.available and item.file_id:
                 for obj in item.payload.objects:
-                    purposes = [binding for binding in card.input_bindings if identity_key(binding.source) == identity_key(item.source)] if card.type in ('model.video', 'model.video_edit') else [None]
+                    purposes = [binding for binding in card.input_bindings if identity_key(binding.source) == identity_key(item.source)] if card.type == 'model.video' else [None]
                     for binding in purposes:
                         group, ordinal = video.mapping_locations[binding.id] if binding else (None, None)
                         result.mapping.append(NamedImageMapping(**obj.model_dump(), media_position=position, angle=item.payload.angle,
@@ -211,7 +220,7 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
                     position = video.ordinary_positions[binding.id]
                     kling_ids = capability and (capability._kling_4_references or capability._kling_3_ordinary_image_ids)
                     result.text += f'@image_{position}' if kling_ids else f'[@{position}]'
-                elif card.type in ('model.video', 'model.video_edit'):
+                elif card.type == 'model.video':
                     if port in ('subject_image', 'subject_video'):
                         name = video.body_subject_names[identity_key(item.source)]
                         result.text += f'[@{name}]' if capability and capability._vidu_q3_references else '@' + name
@@ -253,9 +262,9 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
             issue('UNSUPPORTED_INPUT', '当前模型不支持实际使用的输入', binding.id, ['input_bindings', binding.id])
         item = by_source.get(identity_key(binding.source))
         expected = {'text': 'text', 'first_frame': 'image', 'last_frame': 'image', 'reference_image': 'image', 'key_frame': 'image', 'subject_image': 'image', 'subject_video': 'video', 'reference_video': 'video', 'base_video': 'video'}
-        if card.type in ('model.video', 'model.video_edit') and expected.get(binding.input_port) != binding.source.port_id:
+        if card.type == 'model.video' and expected.get(binding.input_port) != binding.source.port_id:
             issue('INPUT_BINDING_TYPE', '输入用途与来源类型不匹配，不提供隐式转换', binding.id, ['input_bindings', binding.id])
-        if (card.type in ('model.video', 'model.video_edit') and (binding.id not in mentioned or binding.subject_name is not None)
+        if (card.type == 'model.video' and (binding.id not in mentioned or binding.subject_name is not None)
                 and binding.input_port in ('subject_image', 'subject_video') and not (binding.subject_name or '').strip()):
             issue('SUBJECT_NAME_REQUIRED', '请选择主体分组名称，不自动归组', binding.id, ['input_bindings', binding.id])
         if binding.id not in mentioned and item and item.available and item.modality == 'text':
@@ -271,12 +280,12 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
         result.text = '\n\n'.join([*before, result.text, *after])
     elif primary_designs:
         supplementary = result.text.strip()
-        sound_note = '仅表达可见声源或说话状态；图片不包含声音。' if card.type == 'model.image' else '声音要求按模型实际能力执行，不代表已生成声音。' if card.type in ('model.video', 'model.video_edit') else ''
+        sound_note = '仅表达可见声源或说话状态；图片不包含声音。' if card.type == 'model.image' else '声音要求按模型实际能力执行，不代表已生成声音。' if card.type == 'model.video' else ''
         result.text = '导演设计 · 主要依据\n' + '\n'.join(('设计卡：' + item.source.card_id + '\n' if label_sources else '') + item.text + ('\n' + sound_note if sound_note and item.payload.design_type in ('direction.dialogue', 'direction.sound') else '') for item in primary_designs)
         if supplementary:
             result.text += '\n\n模型正文 · 补充说明\n' + supplementary
 
-    if card.type in ('model.image', 'model.video', 'model.video_edit'):
+    if card.type in ('model.image', 'model.video'):
         def mapping_line(entry):
             label = f'image {entry.media_position}'
             if entry.input_port == 'reference_image':
@@ -293,15 +302,16 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
             result.text += ('\n' if result.text else '') + '\n'.join(lines)
     if card.type == 'model.image':
         validate_frame_targets(card, result, issue)
-    if card.type in ('model.video', 'model.video_edit'):
+    if card.type == 'model.video':
         result.video_media = video.video_media
-        if card.type == 'model.video_edit' and not result.video_media.base_video:
+        if card.video_intent == 'edit' and not result.video_media.base_video:
             issue('BASE_VIDEO_REQUIRED', '请先采用一段待编辑原片', '', ['input_bindings'])
-        if card.type == 'model.video_edit' and sum(binding.input_port == 'base_video' for binding in card.input_bindings) > 1:
+        if card.video_intent == 'edit' and sum(binding.input_port == 'base_video' for binding in card.input_bindings) > 1:
             issue('BASE_VIDEO_LIMIT', '每次编辑只能采用一段原片', '', ['input_bindings'])
         if capability:
             edit_mode = capability.video_modes.get('edit_video')
-            if card.type == 'model.video_edit' and not (edit_mode and edit_mode.supported):
+            reference_mode = capability.video_modes.get('reference_videos')
+            if card.video_intent == 'edit' and not (edit_mode and edit_mode.supported and reference_mode and reference_mode.supported):
                 issue('VIDEO_MODE_UNSUPPORTED', '所选模型不支持编辑视频', '', ['model_id'])
             media = result.video_media
             total_videos = sum(ref.media_kind == 'video' for group in media.subjects for ref in group.media)

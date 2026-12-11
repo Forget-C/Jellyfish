@@ -66,5 +66,4 @@ export const rendererRegistry: Record<string, ComponentType<CardRendererProps>> 
   'model.text': ModelRenderer,
   'model.image': ModelRenderer,
   'model.video': ModelRenderer,
-  'model.video_edit': ModelRenderer,
 }

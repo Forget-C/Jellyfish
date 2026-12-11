@@ -69,6 +69,7 @@
 - [共享聊天 harness 的上下文与会话生命周期](adr/0027-chat-context-and-session-lifecycle.md)
 - [一次性 Agent 的调用与后台任务协议（已实施）](adr/0028-one-shot-agent-task-protocol.md)
 - [画布视频参数提交与参考素材省略（已实施）](adr/0029-canvas-video-parameter-submission.md)
+- [画布视频生成与编辑共用卡片（已实施）](adr/0030-unify-canvas-video-card.md)
 
 ## 开发与维护指南
 

@@ -9,11 +9,11 @@ from app.services.generation_canvas.output_resolution import identity_key, promp
 
 def _design_inputs(context, card, candidates, model_outputs, used_keys, selected, capability=None):
     """Keep direct candidates separate; merge actual media by stable identity and re-render typed references."""
-    if card.type not in ('model.image', 'model.video', 'model.video_edit'):
+    if card.type not in ('model.image', 'model.video'):
         return candidates, [], card, set(), []
     paused = set()
     storyboard = context.document.storyboard
-    if card.type in ('model.video', 'model.video_edit') and storyboard and storyboard.visual_continuity.get(card.id):
+    if card.type == 'model.video' and storyboard and storyboard.visual_continuity.get(card.id):
         from app.services.directing.storyboard_visual_continuity import suspended_subject_sources
         paused = suspended_subject_sources(storyboard, card)
     selected = list(selected)
@@ -43,7 +43,7 @@ def _design_inputs(context, card, candidates, model_outputs, used_keys, selected
             media[key] = item.model_copy(update={'design_sources': origins, 'basis_current': item.basis_current and ref.basis_current})
     omitted, warnings, omitted_names = set(), [], {}
     tokens = {key: f'image {position}' for position, key in enumerate(media, 1)}
-    if card.type in ('model.video', 'model.video_edit'):
+    if card.type == 'model.video':
         from app.services.generation_canvas.subject_images import classify_video_references, prune_video_references
         bindings = _effective_video_bindings(card, media.values())
         card = card.model_copy(update={'input_bindings': bindings})
@@ -85,7 +85,7 @@ def _effective_video_bindings(card, media):
         return identity_key(binding.source), binding.input_port, (binding.subject_name or '').strip().casefold()
     seen = {key(binding) for binding in bindings}
     for use in card.design_media_uses:
-        if identity_key(use.source) not in active or key(use) in seen:
+        if identity_key(use.source) not in active or key(use) in seen or card.video_intent == 'edit':
             continue
         seen.add(key(use))
         bindings.append(InputBinding(id='design-use:' + use.id, source=use.source,
@@ -227,5 +227,5 @@ def prepare_inputs(context, card, candidates, model_outputs, *, capability=None)
         used.sort(key=lambda item: order.index(identity_key(item.source)))
     used.extend(carried)
     media = [item for item in used if item.modality != 'text']
-    video = build_video_inputs(effective_card, [item for item in media if item.available and item.file_id]) if card.type in ('model.video', 'model.video_edit') else None
+    video = build_video_inputs(effective_card, [item for item in media if item.available and item.file_id]) if card.type == 'model.video' else None
     return PreparedInputs(effective_card, by_source, refs, used, media, video, warnings)

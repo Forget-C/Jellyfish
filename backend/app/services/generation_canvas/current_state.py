@@ -130,7 +130,7 @@ class CanvasCurrentState:
             stored_result = stored[card_id]
             # 已发布视频按结果集消费，卡片参数只用于下一次生成。
             is_current = True
-            if cards[card_id].type not in ('model.video', 'model.video_edit'):
+            if cards[card_id].type not in ('model.video',):
                 basis = await self.current_basis(canvas, card_id, result, context=context)
                 is_current = basis.compiled.can_run and basis.basis_hash == stored_result.basis_hash
             result[card_id] = [CanvasResolvedOutput.model_validate(item).model_copy(update={

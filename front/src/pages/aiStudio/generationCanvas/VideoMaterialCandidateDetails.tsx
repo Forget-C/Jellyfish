@@ -13,7 +13,7 @@ import { materialCandidateSourceIssue } from './associationSources'
 import { bindingReferences } from './inputBindings'
 import { sourceKey } from './promptRules'
 import { removeVideoInputBinding, videoAutomaticSubject, videoBindingChoice } from './VideoInputBindings'
-import { trimVideoSubjectName, videoSubjectKey } from './videoCardOptions'
+import { trimVideoSubjectName, videoCandidatePorts, videoSubjectKey } from './videoCardOptions'
 
 export function VideoMaterialCandidateDetails({ entry, document, card, automatic, compiledGroups, capability, disabled, loading, onChange, adoptionIssue, getLabel, onLocateSource, onLocateReference }: {
   entry: AssociationEntry
@@ -54,7 +54,7 @@ export function VideoMaterialCandidateDetails({ entry, document, card, automatic
   }
   let unusedGroup = entry.label
   while (groupNames.has(videoSubjectKey(unusedGroup))) unusedGroup += '·'
-  const choices = entry.outputs.flatMap(output => candidatePorts(document, output.source, card.id, capability).map(port => {
+  const choices = entry.outputs.flatMap(output => videoCandidatePorts(card, candidatePorts(document, output.source, card.id, capability)).map(port => {
     const id = JSON.stringify([sourceKey(output.source), port])
     const single = port === 'base_video' || !!cardDefinitions[card.type || '']?.inputs.some(input => input.id === port && input.max_sources === 1)
     const subject = port.startsWith('subject_')
@@ -78,7 +78,7 @@ export function VideoMaterialCandidateDetails({ entry, document, card, automatic
     ? uiText("当前模型不支持此候选用途") : uiText("选择模型并加载能力后可采用输入")))
   const blockedChoices = disabled ? [] : options.filter(choice => choice.protectedBinding || !available.length && choice.blocked)
   const displayPort = (port: string) => port.startsWith('subject_') ? uiText("主体参考") : portName(port)
-  const actionLabel = (choice: NonNullable<typeof selected>) => choice.prior.length
+  const actionLabel = (choice: NonNullable<typeof selected>) => choice.prior.some(binding => binding.input_port === choice.port)
     ? uiText("替换{{use}}", { use: displayPort(choice.port) })
     : uiText("采用为{{use}}", { use: displayPort(choice.port) })
   const clearDraft = () => {
@@ -100,7 +100,7 @@ export function VideoMaterialCandidateDetails({ entry, document, card, automatic
   const direct = only && !only.subject
   const replacement = choosing ? selected : direct ? only : undefined
   const actions = !disabled && (automaticSubject || available.length > 0 || choosing) ? <>
-      {replacement?.prior.map(binding => <small key={binding.id} className="material-candidate-context">
+      {replacement?.prior.filter(binding => binding.input_port === replacement.port).map(binding => <small key={binding.id} className="material-candidate-context">
         {uiText("当前{{use}}：{{source}}", { use: portName(binding.input_port), source: getLabel(binding.source) })}
       </small>)}
       {selected?.protectedBinding && <div className="material-candidate-problem material-candidate-context">

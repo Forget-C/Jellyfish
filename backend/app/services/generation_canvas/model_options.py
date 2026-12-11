@@ -45,7 +45,10 @@ def _supports_canvas_operation(model: Model, provider: Provider, purpose: Canvas
     else:
         operation = model_operation_capabilities(model, provider, 'video_generation')
         modes = {name for name, rule in canvas_video_modes(
-            provider.provider_key, operation.video_modes).items() if rule.supported}
+            provider.provider_key, operation.video_modes).items()
+            if rule.supported and (name != 'reference_videos' or 'video' in (rule.reference_kinds or ()))}
+    if purpose == 'edit_video':
+        purpose = 'reference_videos'
     return (operation.features.remote_task or operation.features.direct_result) and (
         purpose in modes if purpose is not None else bool(modes))
 
@@ -101,13 +104,16 @@ async def list_canvas_model_options(
             batch = batch.where(or_(Model.name > name, and_(Model.name == name, Model.id > model_id)))
         rows = (await db.execute(batch.limit(batch_size))).all()
         for model, provider in rows:
-            if _unavailable_reason(model, provider, purpose) is not None:
+            if _unavailable_reason(model, provider) is not None:
+                continue
+            unavailable = purpose is not None and not _supports_canvas_operation(model, provider, purpose)
+            if unavailable and purpose != 'edit_video':
                 continue
             if len(items) == page_size:
                 last = items[-1]
                 next_cursor = urlsafe_b64encode(json.dumps([last.name, last.id]).encode()).decode()
                 return CanvasModelOptionPage(items=items, next_cursor=next_cursor)
-            items.append(CanvasModelOption(id=model.id, name=model.name))
+            items.append(CanvasModelOption(id=model.id, name=model.name, disabled=unavailable))
         if len(rows) < batch_size:
             return CanvasModelOptionPage(items=items)
         last_model = rows[-1][0]

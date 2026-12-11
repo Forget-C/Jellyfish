@@ -108,6 +108,21 @@ try {
   assert.ok(switchSeed.ok, await switchSeed.text())
   await page.goto('http://127.0.0.1:4279' + storyboardCanvasPath(switchingCanvas))
   await page.locator('[data-card-id="switch-model"]').press('Enter')
+  const editMode = page.getByRole('button', { name: '切换为编辑模式', exact: true })
+  await editMode.click({ timeout: 8000 })
+  const modeConfirmation = page.getByRole('dialog', { name: '切换视频模式', exact: true })
+  await modeConfirmation.getByText('首帧', { exact: true }).waitFor()
+  await modeConfirmation.getByRole('button', { name: '确认切换', exact: true }).click()
+  const editModelList = page.getByRole('combobox', { name: '选择模型', exact: true })
+  await editModelList.click()
+  const unsupported = page.locator('.ant-select-dropdown:visible .ant-select-item-option-disabled').filter({ hasText: 'viduq3-drama' })
+  await unsupported.waitFor()
+  await unsupported.hover()
+  await page.getByRole('tooltip').getByText('所选模型不支持编辑视频', { exact: true }).waitFor()
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: '撤销操作', exact: true }).click()
+  await editMode.waitFor()
+  await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
   const switchPrecheck = page.getByRole('button', { name: '预检运行', exact: true })
   const dramaCapability = '**/models/video-switch-drama/capability'
   let releaseCapability
@@ -132,6 +147,44 @@ try {
   assert.equal(await switchPreview.getByText('当前模式本次不发送画幅，已保留卡片偏好', { exact: true }).count(), 0)
   await switchPreview.getByRole('button', { name: '返回画布', exact: true }).click()
   console.log('PASS Kling 3.0 to Vidu Q3 Drama precheck')
+
+  const editModel = await fetch(`${api}/api/v1/llm/models`, { method: 'POST', headers: jsonHeaders,
+    body: JSON.stringify({ id: 'video-kling4', name: 'kling-4.0', category: 'video', provider_id: 'omni-provider' }) })
+  assert.ok(editModel.ok, await editModel.text())
+  const videoUpload = new FormData()
+  videoUpload.append('file', new Blob([await readFile(fixture)], { type: 'video/mp4' }), 'original.mp4')
+  videoUpload.append('project_id', 'canvas-project')
+  videoUpload.append('usage_kind', 'generation_upload')
+  const clip = await fetch(`${api}/api/v1/studio/files/upload`, { method: 'POST', body: videoUpload })
+  assert.ok(clip.ok, await clip.clone().text())
+  const clipId = (await clip.json()).data.id
+  const roleCanvas = await createStoryboardCanvas(base, '视频用途切换')
+  const roleUrl = storyboardCanvasApi(base, roleCanvas.id)
+  const roleDocument = withFixedSource(roleCanvas, { ...roleCanvas.document, cards: [
+    { id: 'original', type: 'content.video', file_id: clipId },
+    { id: 'video', type: 'model.video', model_id: 'video-kling4',
+      prompt: { segments: [{ id: 'instruction', kind: 'text', text: '请保留镜头运动' }] } },
+  ], edges: [{ id: 'candidate', source_card: 'original', source_port: 'video', target_card: 'video', target_port: 'reference_video' }],
+  input_order: { video: { reference_video: ['candidate'] } } })
+  const roleSaved = await fetch(roleUrl, { method: 'PUT', headers: jsonHeaders,
+    body: JSON.stringify({ request_id: 'roles', expected_revision: 0, document: roleDocument }) })
+  assert.ok(roleSaved.ok, await roleSaved.text())
+  await page.goto('http://127.0.0.1:4279' + storyboardCanvasPath(roleCanvas))
+  await page.locator('[data-card-id="video"]').press('Enter')
+  await page.locator('.generation-material-composer').waitFor()
+  await openModelInspection(page)
+  const roleInputs = page.getByRole('region', { name: '视频实际输入', exact: true })
+  const savedVideo = async () => (await (await fetch(roleUrl)).json()).data.document.cards.find(card => card.id === 'video')
+  await roleInputs.getByRole('button', { name: /采用 .*为待编辑原片/ }).click()
+  await page.getByRole('button', { name: '编辑视频', exact: true }).waitFor()
+  await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
+  assert.equal((await savedVideo()).video_intent, 'edit')
+  assert.deepEqual((await savedVideo()).input_bindings.map(input => input.input_port), ['base_video'])
+  await roleInputs.getByRole('button', { name: /采用 .*为特征参考视频/ }).click()
+  await modeConfirmation.getByRole('button', { name: '确认切换', exact: true }).click()
+  await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
+  assert.deepEqual((await savedVideo()).input_bindings.map(input => input.input_port), ['reference_video'])
+  console.log('PASS ADR 0030 explicit video roles, model availability and undo')
 
   const source = { canvas_id: omni.id, card_id: 'picture', port_id: 'image', position: 0 }
   const omniDoc = withFixedSource(omni, { ...omni.document, cards: [
@@ -169,7 +222,7 @@ try {
   assert.equal(await omniPreview.getByText('有效模型参数', { exact: true }).isVisible(), false)
   await omniPreview.getByText(/@孙悟空 · 按角色名匹配/).waitFor()
   await omniPreview.getByRole('img').first().waitFor()
-  await omniPreview.getByText(/音轨未指定/).waitFor()
+  await omniPreview.getByText(/音轨开启/).waitFor()
   let selected = await precheckVideo(omni, 's02')
   const subjectFiles = preview => preview.input.video_media.subjects.flatMap(group => group.media.map(item => item.file_id)).sort()
   assert.deepEqual(subjectFiles(selected), [file.id, valley.id].sort())
@@ -274,9 +327,12 @@ try {
   const advanced = page.locator('.wb-details:visible').getByRole('button', { name: '高级设置', exact: true })
   const sound = page.getByRole('switch', { name: '生成有声视频', exact: true })
   await advanced.click()
-  assert.equal(await sound.isChecked(), false)
+  assert.equal(await sound.isChecked(), true)
   await sound.click({ trial: true })
   await page.screenshot({ path: join(output, 's02-sound-desktop.png'), animations: 'disabled' })
+  await sound.click()
+  await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
+  assert.equal((await precheckVideo(omni, 's02')).model.params.audio, false)
   await sound.click()
   await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
   assert.equal((await precheckVideo(omni, 's02')).model.params.audio, true)
