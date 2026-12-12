@@ -69,6 +69,7 @@ class ShootingIssue(Contract):
     category: Literal['position', 'path', 'visibility', 'continuity', 'source']
     kind: Literal['conflict', 'insufficient_basis', 'optional', 'supported']
     excerpt: str = ''
+    scope: Literal['chapter', 'excerpt'] | None = None
     note_id: Identity | None = None
     problem: Text
     suggestion: str = ''

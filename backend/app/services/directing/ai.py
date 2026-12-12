@@ -92,7 +92,7 @@ def generate_directing_result(kind: str, llm, args: dict):
             "不要为这些留白输出任何条目，也不要转成可选建议。只有原文明示的动作或关系无法成立，或与已有拍摄解释冲突，才指出具体依据。"
             "原文支持的推断不得超出证据覆盖的时间。比如“摘下墨镜”只支持摘下前戴着墨镜，"
             "不能据此推断下车或打招呼时就戴着。单纯复述已明确的动作无需补充解释。没有值得报告的内容时返回空 issues。"
-            "有原文依据时 excerpt 逐字引用原文，无法定位时留空，由用户确认适用范围。针对已有解释填写真实 note_id。对可采用的新增解释填写 proposed_change=add，"
+            "有原文依据时 excerpt 逐字引用原文，无法定位时留空。仅明确适用于整章时填 scope=chapter；只适用于可唯一定位的摘录时填 scope=excerpt。范围不明时 scope 留空，交由用户确认。针对已有解释填写真实 note_id。对可采用的新增解释填写 proposed_change=add，"
             "对明确修改的已有解释填写 proposed_change=update 及目标 note_id，两者的 suggestion 都填写完整解释。"
             "纯疑点不填 proposed_change；语义问题归 source，仅提示。每个目标最多提出一个修改。"
         ),
