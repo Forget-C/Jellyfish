@@ -6,11 +6,10 @@ import { findConnection, isVideoCandidate, sourceConnectionEdges } from './graph
 import { resultScopeIncludes, resultScopeWithPosition, sameResultConnection } from './resultConnections'
 import type { GenerationCard, GenerationEdge, createGraphRules } from './graphRules'
 import { referenceProtection, sourceKey } from './promptRules'
-import { cleanObjectSources } from './objectSourceCleanup'
 import { retargetResultReferences } from './detachedResults'
 
 type Protection = NonNullable<ReturnType<typeof referenceProtection>>
-export type CanvasOperationResult = { document: CanvasDocument; reason?: never; protection?: never } | { reason: string; protection?: Protection; confirmFrame?: boolean; document?: never }
+export type CanvasOperationResult = { document: CanvasDocument; reason?: never; protection?: never } | { reason: string; protection?: Protection; document?: never }
 
 
 function normalizeVideoIntent(card: GenerationCard): GenerationCard {
@@ -22,7 +21,7 @@ function normalizeVideoIntent(card: GenerationCard): GenerationCard {
 
 /** Stateless document operations. Callers commit successful results once and retain
  * ownership, confirmation, geometry and history; server validation remains authoritative. */
-export function createCanvasOperations({ connectionReason, sourceOptions, connectionPolicy, cardDefinitions, connect, disconnect, cleanDirectDesignCandidates }: ReturnType<typeof createGraphRules>) {
+export function createCanvasOperations({ connectionReason, sourceOptions, connectionPolicy, cardDefinitions, connect, disconnect }: ReturnType<typeof createGraphRules>) {
   const stackFor = (document: CanvasDocument, id: string) => document.groups?.find(group => group.kind === 'stack' && group.card_ids?.includes(id))
   const addConnection = (document: CanvasDocument, edge: GenerationEdge, capability?: CanvasModelCapability): CanvasOperationResult => {
     if (findConnection(document, edge)) return { document }
@@ -42,7 +41,7 @@ export function createCanvasOperations({ connectionReason, sourceOptions, connec
   }
   return {
     clean(document: CanvasDocument) {
-      const cleaned = cleanConnectionDocument(cleanObjectSources(document), { connectionPolicy, cardDefinitions, cleanDirectDesignCandidates, sourceOptions })
+      const cleaned = cleanConnectionDocument(document, { connectionPolicy, cardDefinitions, sourceOptions })
       const cards = cleaned.cards?.map(normalizeVideoIntent)
       return cards?.some((card, index) => card !== cleaned.cards?.[index]) ? { ...cleaned, cards } : cleaned
     },
@@ -204,16 +203,13 @@ export function createCanvasOperations({ connectionReason, sourceOptions, connec
       return { document: { ...next, cards, input_order: order,
         groups: next.groups?.map(group => ({ ...group, card_ids: group.card_ids?.filter(card => !ids.includes(card)) })) } }
     },
-    disconnect(document: CanvasDocument, edge: GenerationEdge, confirmed = false): CanvasOperationResult {
+    disconnect(document: CanvasDocument, edge: GenerationEdge): CanvasOperationResult {
       if (stackFor(document, edge.target_card)) return { reason: '请先解除堆叠后删除输入连线' }
       const members = sourceConnectionEdges(document, edge)
       const protection = referenceProtection(document, connectionPolicy, edge.source_card, edge.target_card)
-      const target = document.cards?.find(card => card.id === edge.target_card)
-      const frame = members.some(member => connectionPolicy(document, member)?.disconnect === 'confirm_frame') && target && 'frame_target' in target && target.frame_target?.card_id === edge.source_card
-      const blockers = protection?.blockers.filter(item => !frame || item.referenceId !== 'frame_target') || []
+      const blockers = protection?.blockers || []
       if (blockers.length) return { reason: '此连线仍有输入被引用，请先解除全部引用：' + blockers.map(item => item.message).join('；'), protection: { ...blockers[0], blockers } }
-      if (frame && !confirmed) return { reason: '解除定位并断开？', confirmFrame: true }
-      let changed = frame ? { ...document, cards: document.cards?.map(card => card.id === edge.target_card && 'frame_target' in card ? { ...card, frame_target: null } : card) } : document
+      let changed = document
       for (const member of members) changed = disconnect(changed, member.id)
       return { document: changed }
     },

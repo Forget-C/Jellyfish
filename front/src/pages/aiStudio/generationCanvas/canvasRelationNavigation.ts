@@ -13,11 +13,8 @@ export type AssociationInspection = { serial: number; source?: OutputIdentity | 
 export function diagnosticAssociation(card: GenerationCard | undefined, target: CanvasDiagnostic['target']): { source?: AssociationInspection['source']; unavailable?: boolean } | undefined {
   const path = target.path
   if (!card || !Array.isArray(path) || !(card.type?.startsWith('direction.') || card.type?.startsWith('model.'))) return undefined
-  if (path.length === 1 && path[0] === 'frame_target' && card.type === 'direction.composition') {
-    return 'frame_target' in card && card.frame_target ? { source: card.frame_target.card_id } : { unavailable: true }
-  }
   if (path.length === 1 && path[0] === 'input_bindings') return {}
-  if (path.length === 2 && (path[0] === 'input_bindings' || path[0] === 'frame_targets' && card.type === 'model.image') && typeof path[1] === 'string') {
+  if (path.length === 2 && path[0] === 'input_bindings' && typeof path[1] === 'string') {
     const binding = 'input_bindings' in card && card.input_bindings?.find(item => item.id === path[1])
     return binding ? { source: binding.source } : { unavailable: true }
   }

@@ -10,9 +10,7 @@ const definition = (type, outputs = [], inputs = []) => ({ type, title: type, ou
 const connection_policies = [
   ...[['content.character', 'text', 'name'], ['content.image', 'image', 'image_source']].map(([source_type, source_port, target_port]) => ({ source_type, source_port, target_type: 'reference.character', target_port, adoption_allowed: true, connect: 'candidate' })),
   ...['image', 'first_frame'].map(target_port => ({ source_type: 'content.image', source_port: 'image', target_type: 'model.image', target_port, adoption_allowed: true, connect: 'candidate', cancel: 'keep_connection', disconnect: 'protect' })),
-  ...['direction.guidance', 'direction.criterion'].flatMap(source_type => ['model.text', 'model.image', 'model.video'].map(target_type => ({ source_type, source_port: 'text', target_type, target_port: 'text', adoption_allowed: true, connect: 'adopt_design', cancel: 'remove_connection', disconnect: 'release' }))),
   { source_type: 'direction.criterion', source_port: 'criterion', target_type: 'direction.shot', target_port: 'acceptance_basis', adoption_allowed: true, connect: 'associate_acceptance', cancel: 'remove_connection', disconnect: 'release' },
-  { source_type: 'direction.movement', source_port: 'text', target_type: 'direction.composition', target_port: 'text', adoption_allowed: true, connect: 'candidate', cancel: 'keep_connection', disconnect: 'confirm_frame' },
 ]
 const rules = createGraphRules({ connection_policies, cards: [
   definition('direction.criterion', [port('criterion', 'criterion')]),
@@ -148,7 +146,7 @@ test('copying incoming connections preserves explicit input order rather than ed
 })
 
 
-test('acceptance connections immediately associate, disconnect atomically and allow independent model design removal', () => {
+test('acceptance connections immediately associate, disconnect atomically and protect explicit model inputs', () => {
   const criterion = { id: 'criterion', type: 'direction.criterion', criterion_id: 'hand', name: '手部可见' }
   const shot = { id: 'shot', type: 'direction.shot', input_bindings: [] }
   const relation = { id: 'acceptance', source_card: 'criterion', source_port: 'criterion', target_card: 'shot', target_port: 'acceptance_basis' }
@@ -162,56 +160,10 @@ test('acceptance connections immediately associate, disconnect atomically and al
   const removed = operations.remove(connected, ['criterion'], new Set(), id => id).document
   assert.deepEqual(removed.cards[0].input_bindings, [])
   const direct = { ...model, input_bindings: [{ id: 'direct', input_port: 'text', source: { ...source, card_id: 'criterion', port_id: 'text' } }] }
-  assert.ok(operations.remove({ ...connected, cards: [...connected.cards, direct] }, ['criterion'], new Set(), id => id).document)
+  assert.equal(operations.remove({ ...connected, cards: [...connected.cards, direct] }, ['criterion'], new Set(), id => id).document, undefined)
   const legacy = { ...original, edges: [relation], input_order: { shot: { acceptance_basis: ['acceptance'] } } }
   assert.deepEqual(operations.clean(legacy).edges, [])
   assert.deepEqual(original.cards[1].input_bindings, [])
-})
-
-test('independent design connections adopt immediately and protect explicit whole-card references', async () => {
-  const { connect } = rules
-  const design = { id: 'design', type: 'direction.guidance' }
-  const receiver = { ...model, input_bindings: [] }
-  const link = { ...edge, source_card: 'design', source_port: 'text', target_port: 'text' }
-  const original = document({ cards: [design, receiver], edges: [], input_order: {} })
-  const connected = connect(original, link)
-  assert.equal(connected.cards[1].input_bindings.length, 1)
-  assert.equal(operations.disconnect(connected, link).document.cards[1].input_bindings.length, 0)
-  const binding = connected.cards[1].input_bindings[0]
-  connected.cards[1].prompt.segments = [{ id: 'reference', kind: 'reference', binding_id: binding.id, source: binding.source }]
-  assert.match(operations.disconnect(connected, link).reason, /仍有输入被引用/)
-  const restored = connect({ ...connected, edges: [], input_order: {} }, { ...link, id: 'copied-edge' })
-  assert.equal(restored.cards[1].input_bindings[0].id, binding.id, 'recreating an incoming edge preserves copied prompt references')
-})
-
-test('whole movement target protects deletion until composition releases its reference', () => {
-  const movement = { id: 'movement', type: 'direction.movement' }
-  const composition = { id: 'composition', type: 'direction.composition', frame_target: { card_id: 'movement', state_id: 'phase:end' }, input_bindings: [] }
-  const original = document({ cards: [movement, composition], edges: [], input_order: {} })
-  assert.equal(operations.remove(original, ['movement'], new Set(), id => id).protection.referenceId, 'frame_target')
-  assert.ok(operations.remove({ ...original, cards: [movement, { ...composition, frame_target: null }] }, ['movement'], new Set(), id => id).document)
-})
-
-test('a newly created model draft adopts independent design before its first save', async () => {
-  const { connect } = rules
-  const draft = { id: 'model', type: 'model.text', prompt: { segments: [] }, config: {} }
-  const original = document({ cards: [{ id: 'design', type: 'direction.guidance' }, draft], edges: [], input_order: {} })
-  const connected = connect(original, { ...edge, source_card: 'design', source_port: 'text', target_port: 'text' })
-  assert.equal(connected.cards[1].input_bindings.length, 1)
-  assert.equal(operations.clean(connected).edges.length, 1)
-})
-
-test('clearing a prompt reference keeps the independent design association until explicitly disconnected', async () => {
-  const { connect } = rules
-  const { withEditorPrompt } = await loadFrontendModule('pages/aiStudio/generationCanvas/inputBindings')
-  const receiver = { id: 'model', type: 'model.video', prompt: { segments: [] }, input_bindings: [] }
-  const connected = connect(document({ cards: [{ id: 'design', type: 'direction.guidance' }, receiver], edges: [], input_order: {} }), { ...edge, source_card: 'design', source_port: 'text', target_port: 'text' })
-  const source = connected.cards[1].input_bindings[0].source
-  const referenced = withEditorPrompt(connected.cards[1], { segments: [{ id: 'explicit', kind: 'reference', source }] })
-  const cleared = withEditorPrompt(referenced, { segments: [] })
-  const updated = operations.update({ ...connected, cards: [connected.cards[0], referenced] }, cleared).document
-  assert.equal(updated.edges.length, 1)
-  assert.equal(updated.cards[1].input_bindings.length, 1)
 })
 
 test('acceptance source has a single directly adopted use and disconnect removes it', async () => {
@@ -242,28 +194,6 @@ test('empty acceptance names reject connection before changing the document', ()
 })
 
 
-test('composition disconnect protects all other uses before asking to clear its frame', () => {
-  const movement = { id: 'movement', type: 'direction.movement' }
-  const edge = { id: 'frame', source_card: 'movement', source_port: 'text', target_card: 'composition', target_port: 'text' }
-  const composition = { id: 'composition', type: 'direction.composition', frame_target: { card_id: 'movement', state_id: 'field:end_frame' }, input_bindings: [] }
-  const doc = document({ cards: [movement, composition], edges: [edge], input_order: {} })
-  assert.equal(operations.disconnect(doc, edge).confirmFrame, true)
-  const removed = operations.disconnect(doc, edge, true).document
-  assert.equal(removed.cards[1].frame_target, null)
-  assert.equal(removed.edges.length, 0)
-  const protectedDoc = structuredClone(doc)
-  protectedDoc.cards[1].input_bindings = [
-    { id: 'one', input_port: 'text', source: { canvas_id: 'canvas', card_id: 'movement', port_id: 'text', position: 0 } },
-    { id: 'two', input_port: 'text', source: { canvas_id: 'canvas', card_id: 'movement', port_id: 'text', position: 1 } },
-  ]
-  const blocked = operations.disconnect(protectedDoc, edge)
-  assert.equal(blocked.confirmFrame, undefined)
-  assert.equal(blocked.protection.blockers.length, 2)
-  assert.match(blocked.reason, /one/)
-  assert.match(blocked.reason, /two/)
-  assert.equal(protectedDoc.edges.length, 1)
-})
-
 test('direct acceptance cancellation removes the connection in the same update', () => {
   const source = { id: 'criterion', type: 'direction.criterion', criterion_id: 'rule', name: '清晰' }
   const target = { id: 'shot', type: 'direction.shot', input_bindings: [] }
@@ -276,18 +206,21 @@ test('direct acceptance cancellation removes the connection in the same update',
 
 
 test('restoring equal multi-use source documents produces equal stable edge identities', () => {
-  const connection_policies = ['text', 'beat'].map(port => ({ source_type: 'direction.beat', source_port: port, target_type: 'direction.performance', target_port: port, connect: 'candidate', cancel: 'keep_connection', disconnect: 'protect', adoption_allowed: true }))
-  const localRules = createGraphRules({ connection_policies, cards: [definition('direction.beat', [port('text', 'text'), port('beat', 'beat')]), definition('direction.performance', [], [input('text', 'text'), input('beat', 'beat')])] })
+  const connection_policies = [['text', 'text'], ['object', 'participant']].map(([source_port, target_port]) => ({
+    source_type: 'content.character', source_port, target_type: 'direction.shot', target_port,
+    connect: 'candidate', cancel: 'keep_connection', disconnect: 'protect', adoption_allowed: true,
+  }))
+  const localRules = createGraphRules({ connection_policies, cards: [definition('content.character', [port('text', 'text'), port('object', 'object')]), definition('direction.shot', [], [input('text', 'text'), input('participant', 'object')])] })
   const localOperations = createCanvasOperations(localRules)
-  const original = document({ cards: [{ id: 'beat', type: 'direction.beat' }, { id: 'performance', type: 'direction.performance', input_bindings: [] }], edges: [{ id: 'old', source_card: 'beat', source_port: 'text', target_card: 'performance', target_port: 'text' }], input_order: {} })
+  const original = document({ cards: [{ id: 'person', type: 'content.character' }, { id: 'shot', type: 'direction.shot', input_bindings: [] }], edges: [{ id: 'old', source_card: 'person', source_port: 'text', target_card: 'shot', target_port: 'text' }], input_order: {} })
   const first = localOperations.clean(structuredClone(original)), second = localOperations.clean(structuredClone(original))
   assert.deepEqual(first, second)
   assert.equal(first.edges.length, 2)
   assert.equal(localOperations.clean(first), first)
   const adoptedOnly = structuredClone(original)
   adoptedOnly.edges = []
-  adoptedOnly.cards[0].beat_id = 'beat-id'
-  adoptedOnly.cards[1].input_bindings = [{ id: 'adopted', input_port: 'beat', source: { canvas_id: 'canvas', card_id: 'beat', port_id: 'beat', object_id: 'beat-id', position: 0 } }]
+  adoptedOnly.cards[0].object_id = 'person-id'
+  adoptedOnly.cards[1].input_bindings = [{ id: 'adopted', input_port: 'participant', source: { canvas_id: 'canvas', card_id: 'person', port_id: 'object', object_id: 'person-id', position: 0 } }]
   const restored = localOperations.clean(adoptedOnly)
   assert.equal(restored.edges.length, 2)
   assert.equal(localOperations.clean(restored), restored)

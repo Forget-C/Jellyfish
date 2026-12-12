@@ -2,30 +2,13 @@ import { useUiText } from '../../../uiText'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { CanvasCard } from '../../../components/canvas/Canvas'
-import { MoreOutlined, FileTextOutlined, PictureOutlined, VideoCameraOutlined, AudioOutlined, CameraOutlined, CheckSquareOutlined, CommentOutlined, LockOutlined, ProfileOutlined, ThunderboltOutlined, ControlOutlined, CompassOutlined, ReadOutlined, FlagOutlined, TeamOutlined, UserOutlined, AimOutlined, ScheduleOutlined, EnvironmentOutlined, SoundOutlined, BorderOuterOutlined, BranchesOutlined } from '@ant-design/icons'
+import { MoreOutlined, FileTextOutlined, PictureOutlined, VideoCameraOutlined, AudioOutlined, CameraOutlined, CheckSquareOutlined } from '@ant-design/icons'
 import { WorkbenchButton, WorkbenchIconButton } from '../../../components/workbench/WorkbenchButton'
 import type { CanvasPoint } from '../../../components/canvas/geometry'
 
 const designIcons = {
   'direction.criterion': CheckSquareOutlined,
-  'direction.fact': LockOutlined,
-  'direction.dialogue': CommentOutlined,
-  'direction.event': ThunderboltOutlined,
-  'direction.performance_rule': ProfileOutlined,
-  'direction.creative_control': ControlOutlined,
-  'direction.guidance': CompassOutlined,
-  'direction.narrative': ReadOutlined,
-  'direction.beat': FlagOutlined,
   'direction.shot': VideoCameraOutlined,
-  'direction.situation': TeamOutlined,
-  'direction.performance': UserOutlined,
-  'direction.blocking': AimOutlined,
-  'direction.activity': ScheduleOutlined,
-  'direction.environment': EnvironmentOutlined,
-  'direction.anchor': EnvironmentOutlined,
-  'direction.sound': SoundOutlined,
-  'direction.space_rule': BorderOuterOutlined,
-  'direction.continuity': BranchesOutlined,
 }
 
 /** 卡片外壳管理标题改名、阅读、布局和选择。业务内容与采用由详情编辑。 */

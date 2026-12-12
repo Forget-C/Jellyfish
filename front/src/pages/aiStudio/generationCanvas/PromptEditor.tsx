@@ -11,19 +11,7 @@ import type { GenerationCard } from './graphRules'
 import type { EditorPromptDocument as PromptDocument, EditorPromptReference as PromptReference, EditorPromptInstruction as PromptInstruction } from './inputBindings'
 import { referenceIssue, sourceKey, referencesIn } from './promptRules'
 import type { Candidate } from './promptRules'
-import { photographyPresets, stylePresets } from './visualPresets'
-import { performancePresets } from './performancePresets'
-import { narrativePresets } from './narrativePresets'
-import { soundPresetGroup } from './soundConstraintPresets'
-
-const promptPresets = [
-  ...stylePresets, ...Object.values(photographyPresets).flat(), ...Object.values(performancePresets).flat(),
-  ...Object.values(narrativePresets).flat(),
-  ...['sound', 'space_rule', 'continuity', 'creative_control', 'guidance'].flatMap(kind => soundPresetGroup('direction.' + kind)),
-].map(preset => ({
-  label: preset.name, value: preset.id,
-  text: Object.values(preset.fields).map(field => field?.text?.trim()).filter(Boolean).join('，') + '。',
-}))
+import { promptPresets } from './promptPresets'
 
 const MIME = 'application/x-jellyfish-prompt+json'
 function validClipboardSegment(segment: unknown): boolean {

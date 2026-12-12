@@ -28,12 +28,7 @@ export function confirmationGroupScope({ group, context }: { group: Pick<CanvasA
       affected.set(target.reference_card_id, '图片内容卡')
       addLink(target.edge_id, { source_card: target.reference_card_id, source_port: 'image', target_card: card_id, target_port: 'first_frame' })
     } else if ('use' in target) addLink(target.identity, target.use)
-    else if ('movement_card_id' in target) {
-      affected.set(target.movement_card_id, cardName(target.movement_card_id))
-      if (target.copy_card_id) affected.set(target.copy_card_id, '运镜卡')
-      const edge = edges.get(target.connection_id)
-      if (edge) addLink(edge.id, edge)
-    } else if ('edge_id' in target) {
+    else if ('edge_id' in target) {
       const edge = edges.get(target.edge_id)
       if (edge) addLink(edge.id, edge)
       else links.set(target.edge_id, { from: before || '断开连线' })

@@ -60,13 +60,11 @@ function connectionReason(document: CanvasDocument, edge: GenerationEdge, capabi
       && resultScopeIncludes(edge.result_scope, source.position)
       && (edge.target_port === 'base_video' || capability?.input_ports.includes(edge.target_port))
       && connectionPolicy(document, edge)?.adoption_allowed).map(edge => edge.target_port) : []
-  const isIndependentDesignEdge = (document: CanvasDocument, edge: GenerationEdge) => connectionPolicy(document, edge)?.connect === 'adopt_design'
 
 /** 每个接收端口独立排序；位置、分组和模型身份均不参与排序。 */
 function connect(document: CanvasDocument, edge: GenerationEdge, automatic = true): CanvasDocument {
   const source = document.cards?.find(card => card.id === edge.source_card)
-  const independent = isIndependentDesignEdge(document, edge)
-  const cards = !automatic ? document.cards : independent ? document.cards?.map(card => card.id === edge.target_card && 'prompt' in card && !card.input_bindings?.some(binding => binding.input_port === 'text' && binding.source.card_id === edge.source_card && binding.source.port_id === 'text') ? { ...card, input_bindings: [...(card.input_bindings || []), { id: 'design:' + edge.id, input_port: 'text', prompt_owned: false, source: { canvas_id: document.id, card_id: edge.source_card, port_id: 'text', position: 0 } }] } : card) : connectionPolicy(document, edge)?.connect === 'associate_acceptance' && source && 'criterion_id' in source && !document.cards?.find(card => card.id === edge.target_card)?.type?.startsWith('model.')
+  const cards = !automatic ? document.cards : connectionPolicy(document, edge)?.connect === 'associate_acceptance' && source && 'criterion_id' in source && !document.cards?.find(card => card.id === edge.target_card)?.type?.startsWith('model.')
     ? document.cards?.map(card => card.id === edge.target_card && 'input_bindings' in card ? { ...card, input_bindings: [...(card.input_bindings || []).filter(binding => !(binding.input_port === 'acceptance_basis' && binding.source.card_id === source.id)), { id: 'acceptance:' + edge.id, input_port: 'acceptance_basis', source: { canvas_id: document.id, card_id: source.id, port_id: 'criterion', position: 0, object_id: source.criterion_id } }] } : card) : document.cards
   return { ...document, cards, edges: [...(document.edges || []), edge], input_order: { ...document.input_order,
     [edge.target_card]: { ...document.input_order?.[edge.target_card], [edge.target_port]: [...(document.input_order?.[edge.target_card]?.[edge.target_port] || []), edge.id] } } }
@@ -75,27 +73,14 @@ function disconnect(document: CanvasDocument, id: string): CanvasDocument {
   const order = Object.fromEntries(Object.entries(document.input_order || {}).map(([card, ports]) => [card,
     Object.fromEntries(Object.entries(ports).map(([port, ids]) => [port, ids.filter(edge => edge !== id)]))]))
   const edge = document.edges?.find(item => item.id === id)
-  const cards = edge && isIndependentDesignEdge(document, edge) ? document.cards?.map(card => card.id === edge.target_card && 'input_bindings' in card ? { ...card, input_bindings: card.input_bindings?.filter(binding => !(binding.input_port === 'text' && binding.source.card_id === edge.source_card && binding.source.port_id === 'text')) } : card) : edge && connectionPolicy(document, edge)?.connect === 'associate_acceptance'
+  const cards = edge && connectionPolicy(document, edge)?.connect === 'associate_acceptance'
     ? document.cards?.map(card => card.id === edge.target_card && 'input_bindings' in card ? { ...card, input_bindings: card.input_bindings?.filter(binding => !(binding.input_port === edge.target_port && binding.source.card_id === edge.source_card && binding.source.port_id === edge.source_port)) } : card) : document.cards
   const edges = document.edges?.filter(edge => edge.id !== id)
     .map(edge => edge.order_anchor?.edge_id === id ? { ...edge, order_anchor: undefined } : edge)
   return { ...document, cards, edges, input_order: order }
 }
 
-/** 清理旧的未采用独立设计及验收候选，避免升级时增加生成输入。 */
-function cleanDirectDesignCandidates(document: CanvasDocument): CanvasDocument {
-  let next = document
-  for (const edge of document.edges || []) {
-    if (!isIndependentDesignEdge(document, edge) && connectionPolicy(document, edge)?.connect !== 'associate_acceptance') continue
-    const card = document.cards?.find(item => item.id === edge.target_card)
-    if (edge.target_port === 'acceptance_basis' && card?.type?.startsWith('model.')) continue
-    if (!card || !('input_bindings' in card) || !card.input_bindings?.some(binding => binding.input_port === edge.target_port && binding.source.card_id === edge.source_card && binding.source.port_id === edge.source_port)) next = disconnect(next, edge.id)
-    else if (isIndependentDesignEdge(document, edge) && card.input_bindings?.some(binding => binding.source.card_id === edge.source_card && binding.source.port_id === edge.source_port && binding.input_port === edge.target_port && binding.prompt_owned !== false)) next = { ...next, cards: next.cards?.map(item => item.id === card.id && 'input_bindings' in item ? { ...item, input_bindings: item.input_bindings?.map(binding => binding.source.card_id === edge.source_card && binding.source.port_id === edge.source_port && binding.input_port === edge.target_port ? { ...binding, prompt_owned: false } : binding) } : item) }
-  }
-  return next
-}
-
-  return { catalog, cardDefinitions, cardTitles, portLabels, inputPorts, outputPorts, connectionReason, sourceOptions, connectionPolicy, candidatePorts, isIndependentDesignEdge, connect, disconnect, cleanDirectDesignCandidates }
+  return { catalog, cardDefinitions, cardTitles, portLabels, inputPorts, outputPorts, connectionReason, sourceOptions, connectionPolicy, candidatePorts, connect, disconnect }
 }
 
 /** 卡片之间共享一条来源连接，内部用途边保留原身份和独立顺序。 */
