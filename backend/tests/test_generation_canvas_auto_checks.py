@@ -50,13 +50,20 @@ async def test_complete_result_sets_use_frozen_automatic_checks_once_per_product
     checks = url + '/checks/image'
     document = runtime.document
     document['cards'][0].update(id='image', type='model.image', config={'count': 3},
-        acceptance_requirements=[{'id': 'color', 'content': '红色背景'}, {'id': 'style', 'content': '暖色风格'}])
+        acceptance_requirements=[{'id': 'style', 'content': '暖色风格'}])
     for key in ('check', 'other'):
         document['cards'].append({'id': key, 'type': 'review.check', 'check_model_id': 'vision',
                                   'post_check_categories': ['R01', 'R03']})
         document['edges'].append({'id': key, 'source_card': 'image', 'source_port': 'check_basis',
                                   'target_card': key, 'target_port': 'check_basis'})
         document['input_order'][key] = {'check_basis': [key]}
+    document['cards'].append({'id': 'shared', 'type': 'direction.criterion', 'name': '背景', 'criterion_id': 'colors',
+                              'acceptance_requirements': [{'id': 'color', 'content': '红色背景', 'stage': 'post'},
+                                                          {'id': 'pre', 'content': '仅检查输入', 'stage': 'pre'},
+                                                          {'id': 'off', 'content': '已关闭', 'enabled': False}]})
+    document['edges'].append({'id': 'shared', 'source_card': 'shared', 'source_port': 'criterion',
+                              'target_card': 'image', 'target_port': 'acceptance_basis'})
+    document['input_order']['image'] = {'acceptance_basis': ['shared']}
     await save_canvas(client, url, document, 1)
 
     calls = []
@@ -137,7 +144,8 @@ async def test_complete_result_sets_use_frozen_automatic_checks_once_per_product
             def change_after_accept(doc):
                 doc['cards'][0]['automatic_check'] = {'enabled': False, 'post_check_categories': ['R03']}
                 doc['cards'][1].update(post_check_categories=['R03'], check_model_id=None)
-                doc['cards'][0]['acceptance_requirements'][0]['content'] = '蓝色背景'
+                shared = next(card for card in doc['cards'] if card['id'] == 'shared')
+                shared['acceptance_requirements'][0]['content'] = '蓝色背景'
             await save(change_after_accept)
             async with runtime.sessions.begin() as db:
                 (await db.get(Provider, 'vision-provider')).api_key = 'new-key'

@@ -47,7 +47,16 @@ export function AcceptanceRequirementsEditor({ card, document, disabled, onChang
       return [{ id: segment.requirement_id, location, replace }]
     })
   }) ?? []
+  const linked = new Set(document.edges?.filter(edge => edge.source_card === card.id && edge.target_port === 'acceptance_basis')
+    .map(edge => edge.target_card))
+  const targets = document.cards?.filter(target => target.type?.startsWith('model.') && linked.has(target.id)) ?? []
   const editor = <Flex vertical gap="middle" data-design-field="acceptance_requirements">
+    {card.type === 'direction.criterion' && <details>
+      <summary>{uiText('关联生成卡 {{count}} 张', { count: targets.length })}</summary>
+      <ul aria-label={uiText('关联生成卡')}>{targets.map(target => <li key={target.id}>
+        {document.display_titles?.[`card:${target.id}`] || target.id}
+      </li>)}</ul>
+    </details>}
     <span>{uiText('关联验收要求不会修改提示词或自动发起检查。')}</span>
     {onAcceptanceToggle && groups.map(group => <div key={group.id}>
       <Checkbox checked={document.edges?.some(edge => edge.target_card === card.id && edge.target_port === 'acceptance_basis' && edge.source_card === group.id) || false}

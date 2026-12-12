@@ -45,16 +45,22 @@ try {
   const document = { ...canvas.document, cards: [
     { id: 'm', type: 'model.image', model_id: 'canvas-image-model', config: { count: 3 }, prompt: { segments: [
       { id: 'description', kind: 'text', text: '保持红色背景' },
-    ] }, acceptance_requirements: [{ id: 'color', content: '保持红色背景' }] },
+    ] } },
+    { id: 'group', type: 'direction.criterion', criterion_id: 'color', name: '背景颜色', acceptance_requirements: [{ id: 'color', content: '保持红色背景' }] },
     { id: 'check', type: 'review.check', check_model_id: 'auto-vision' },
     { id: 'other', type: 'review.check', check_model_id: 'auto-vision' },
   ], edges: [
+    { id: 'shared', source_card: 'group', source_port: 'criterion', target_card: 'm', target_port: 'acceptance_basis' },
     { id: 'observe', source_card: 'm', source_port: 'check_basis', target_card: 'check', target_port: 'check_basis' },
     { id: 'second', source_card: 'm', source_port: 'check_basis', target_card: 'other', target_port: 'check_basis' },
-  ], input_order: { other: { check_basis: ['second'] }, check: { check_basis: ['observe'] } } }
+  ], input_order: { m: { acceptance_basis: ['shared'] }, other: { check_basis: ['second'] }, check: { check_basis: ['observe'] } } }
   await request(canvasUrl, 'PUT', { request_id: 'seed', expected_revision: 0, document: withFixedSource(canvas, document) })
   await request(`${api}/test/image-controls`, 'POST', { response_delay: 3 })
   await page.goto(`http://127.0.0.1:4324${storyboardCanvasPath(canvas)}`)
+  const group = await openCanvasCard(page, 'group')
+  await group.getByText('关联生成卡 1 张', { exact: true }).click()
+  await group.getByRole('list', { name: '关联生成卡' }).getByText('m', { exact: true }).waitFor()
+  await closeCanvasDetails(page)
   await openCanvasCard(page, 'check')
   await page.getByRole('tab', { name: '生成后检查', exact: true }).click()
   const editor = page.getByRole('region', { name: '生成后检查', exact: true })
@@ -117,7 +123,7 @@ try {
     const payload = await response.json()
     payload.data = payload.data.map(row => row.product?.position === 0 || row.id === observedReport.id
       ? { ...row, results: row.results.map(result => ({ ...result, outcome: 'indeterminate' })) } : row)
-    await route.fulfill({ response, json: payload })
+    if (!route.request().failure()) await route.fulfill({ response, json: payload })
   }
   const reportUrl = url => url.pathname.endsWith(`/${canvas.id}/checks/check/reports`)
   const fixedDownload = `**/files/${observedReport.product.file_id}/download`
@@ -155,9 +161,8 @@ try {
   await page.unroute(reportUrl, observeIssues)
 
   const saved = await request(canvasUrl)
-  const updated = saved.document.cards.find(card => card.id === 'm')
+  const updated = saved.document.cards.find(card => card.id === 'group')
   updated.acceptance_requirements[0].content = '确认蓝色背景'
-  updated.prompt.segments[0].text = '蓝色背景'
   await request(canvasUrl, 'PUT', { request_id: 'change-standard', expected_revision: saved.revision, document: saved.document })
   await page.reload()
   await openCanvasCard(page, 'm')
@@ -169,7 +174,7 @@ try {
   await editor.getByText('确认蓝色背景', { exact: true }).first().waitFor()
   await dialog.getByRole('combobox', { name: '本次验收模型' }).click()
   await page.locator('.ant-select-dropdown:visible').getByText('qwen3-vl-plus', { exact: true }).click()
-  await editor.getByText(/产物 1 份.*预计调用 1 次/).first().waitFor()
+  await dialog.locator('footer').getByText(/产物 1 份.*预计调用 1 次/).first().waitFor()
   const targetReports = storyboardCanvasApi(base, canvas.id, '/checks/m/reports')
   const before = await request(targetReports)
   assert.equal(before.length, 4, 'reviewing new scope is free')
