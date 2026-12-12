@@ -96,7 +96,7 @@ class CanvasJointChecks(CanvasPostChecks):
         preview, *_ = await self._plan(canvas_id, card_id, body, lock=False)
         return preview
 
-    async def run_joint(self, canvas_id, card_id, body, *, report_id=None):
+    async def run_joint(self, canvas_id, card_id, body, *, report_id=None, repair_id=None):
         preview, model, basis, revision = await self._plan(canvas_id, card_id, body, lock=True)
         if body.basis_hash != preview.basis_hash or body.expected_calls != preview.estimated_calls or preview.reason:
             raise diagnostic('CHECK_BASIS_CHANGED', '接缝、顺序、模型或预计次数变化，请重新确认', {'card_id': card_id},
@@ -104,7 +104,7 @@ class CanvasJointChecks(CanvasPostChecks):
         products = preview.products
         anchor = next(row for row in products if row.source.card_id == basis.target_card_id)
         report = CanvasCheckReportRead(id=report_id or uuid4().hex, check_card_id=card_id, created_at=datetime.now(UTC),
-            scope='all', basis=basis, product=anchor, joint_products=products, items=[], results=[],
+            scope='all', basis=basis, repair_id=repair_id, product=anchor, joint_products=products, items=[], results=[],
             check_model_id=preview.check_model_id)
         tasks = {}
         for index, pair in enumerate(pairwise(products)):

@@ -1268,6 +1268,46 @@ export class StudioGenerationCanvasesService {
         });
     }
     /**
+     * Canvas Repair Review
+     * 将新产物独立复验关联到原问题和已写入的建议。
+     * @returns ApiResponse_CanvasCheckReportRead_ Successful Response
+     * @throws ApiError
+     */
+    public static canvasRepairReview({
+        canvasId,
+        cardId,
+        reportId,
+        repairId,
+        requestBody,
+        projectId = '',
+    }: {
+        canvasId: string,
+        cardId: string,
+        reportId: string,
+        repairId: string,
+        requestBody: CanvasRepairReview,
+        projectId?: string,
+    }): CancelablePromise<ApiResponse_CanvasCheckReportRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/generation-canvases/{canvas_id}/checks/{card_id}/reports/{report_id}/repairs/{repair_id}/review',
+            path: {
+                'canvas_id': canvasId,
+                'card_id': cardId,
+                'report_id': reportId,
+                'repair_id': repairId,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
      * Recheck Canvas Report
      * Run one completed finding against the evidence of its original report.
      * @returns ApiResponse_CanvasCheckReportRead_ Successful Response

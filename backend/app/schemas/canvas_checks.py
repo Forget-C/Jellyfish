@@ -221,6 +221,30 @@ class CanvasCheckConfiguration(BaseModel):
     auto_post_check: bool | None = None
 
 
+class CanvasRepairReview(CanvasJointProduct):
+    check_model_id: str = Field(min_length=1, max_length=64)
+    expected_calls: int = Field(ge=1, le=1, strict=True)
+    joint_side: Literal['left', 'right'] | None = None
+
+
+class CanvasCheckIssue(BaseModel):
+    report_id: str = Field(min_length=1, max_length=64)
+    item_id: str = Field(min_length=1, max_length=256)
+
+
+class CanvasCheckRepair(BaseModel):
+    id: str
+    item_id: str
+    turn_id: str
+    group_id: str
+    target_id: str
+    suggestion: str
+    changes: list[str]
+    state: Literal['pending', 'applied', 'rejected', 'conflict', 'failed', 'no_change', 'superseded'] = 'pending'
+    applied_revision: int | None = None
+    review_ids: list[str] = Field(default_factory=list)
+
+
 class CanvasCheckReportRead(BaseModel):
     """固定本轮目标、依据、所选项目与结果；重查形成新身份。"""
     id: str
@@ -237,6 +261,8 @@ class CanvasCheckReportRead(BaseModel):
     executions: list[CanvasCheckExecution] = Field(default_factory=list)
     enabled_item_ids: list[str] | None = Field(default=None, description='执行时启用的项目；可与本轮实际执行范围不同。')
     product: CanvasCheckProduct | None = None
+    repair_id: str | None = Field(None, exclude_if=lambda value: value is None)
+    repairs: list[CanvasCheckRepair] = Field(default_factory=list, exclude_if=lambda value: not value)
     joint_products: list[CanvasCheckProduct] = Field(default_factory=list, exclude_if=lambda value: not value)
     recheck: CanvasCheckRecheck | None = None
     automatic: bool = False
