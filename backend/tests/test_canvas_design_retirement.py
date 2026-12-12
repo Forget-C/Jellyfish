@@ -221,3 +221,15 @@ async def test_video_subject_preserves_real_media_when_design_use_expires(runtim
     assert calls[0]['prompt'] == '让 @张三 转身。'
     assert [(subject['name'], [base64.b64decode(image.split(',')[1]) for image in subject['images']])
             for subject in calls[0]['subjects']] == [('张三', [b'first-image', b'last-image'])]
+
+
+def test_current_openapi_excludes_retired_designs():
+    from app.main import app
+
+    schema = app.openapi()
+    public = json.dumps(schema, ensure_ascii=False)
+    assert set(RETIRED_TYPES).isdisjoint(name for name in RETIRED_TYPES if name in public)
+    assert 'add_movement_card' not in public
+    assert 'movement_field' not in public
+    assert 'frame_targets' not in public
+    assert {'ShotDesignCard', 'AcceptanceCriterionCard', 'CheckCard'} <= schema['components']['schemas'].keys()
