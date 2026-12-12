@@ -9,7 +9,7 @@ import type { DraftScene } from './DraftScene';
 export type DivisionEdit = {
     revision: number;
     source_version: string;
-    name: string;
+    name?: (string | null);
     scenes: Array<DraftScene>;
     stage: 'division' | 'configure';
 };

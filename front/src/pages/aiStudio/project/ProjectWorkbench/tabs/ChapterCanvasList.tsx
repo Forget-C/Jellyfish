@@ -1,3 +1,4 @@
+import { ChapterCanvasActions } from './ChapterCanvasActions'
 import { Alert, Button, Empty, Grid, Pagination, Spin } from 'antd'
 import { useEffect, useRef, useState } from 'react'
 import { ChapterCanvasRow } from './ChapterCanvasRow'
@@ -7,7 +8,7 @@ import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../../uiText'
 
 /** 首次返回按画布身份定位，主动翻页后只按页码读取。 */
-export function ChapterCanvasList({ projectId, chapterId }: { projectId: string; chapterId: string }) {
+export function ChapterCanvasList({ projectId, chapterId, onDeleted }: { projectId: string; chapterId: string; onDeleted: () => void }) {
   const uiText = useUiText()
   const [params] = useSearchParams()
   const [query, setQuery] = useState<{ page: number; focus?: string }>({ page: 1, focus: params.get('focusCanvas') || undefined })
@@ -39,6 +40,11 @@ export function ChapterCanvasList({ projectId, chapterId }: { projectId: string;
           {data.items.map(item => <li key={item.id}>
             <ChapterCanvasRow name={item.name} cover={item.cover_file_id} linkRef={query.focus === item.id ? target : undefined}
               to={`/projects/${encodeURIComponent(projectId)}/chapters/${encodeURIComponent(chapterId)}/canvases/${encodeURIComponent(item.id)}`}
+              actions={<ChapterCanvasActions projectId={projectId} chapterId={chapterId} item={item}
+                onChanged={deleted => {
+                  if (deleted) onDeleted()
+                  setQuery({ page, focus: deleted ? undefined : item.id })
+                }} />}
               detail={<><time dateTime={item.updated_at}>{new Date(item.updated_at).toLocaleString()}</time>{item.scene_summary && ' · ' + item.scene_summary}</>} />
           </li>)}
         </ul>}

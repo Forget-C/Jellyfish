@@ -1,6 +1,7 @@
 import { StoryboardGeneration } from './StoryboardGeneration'
 import { ChapterCanvasRow } from './ChapterCanvasRow'
 import { ChapterCanvasList } from './ChapterCanvasList'
+import { ChapterCanvasActions } from './ChapterCanvasActions'
 import { Alert, Button, Dropdown, Modal } from 'antd'
 import { useRef, useState, useEffect } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
@@ -17,10 +18,11 @@ type Props = {
   resumeMode: string | null
   onEdit: (mode: string) => void
   onClose: () => void
+  onDeleted: () => void
 }
 
 /** 创建身份先于请求保存，响应未知时只能核实同一次创建。 */
-export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, onClose }: Props) {
+export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, onClose, onDeleted }: Props) {
   const uiText = useUiText()
   const navigate = useNavigate()
   const storageKey = 'chapter-canvas-create:' + JSON.stringify([projectId, chapter.id])
@@ -39,13 +41,14 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
     Modal.confirm({ zIndex: 2000, title: uiText("放弃未保存的修改？"), okText: uiText("放弃修改"),
       cancelText: uiText("继续编辑"), onOk: () => { setDirty(false); exit() } })
   }
+  const [refresh, setRefresh] = useState(0)
   const [drafts, setDrafts] = useState<StoryboardDraftSummary[]>([])
   useEffect(() => {
     if (draftId) return
     const request = StudioChaptersService.listStoryboardDrafts({ projectId, chapterId: chapter.id })
     void request.then(({ data }) => setDrafts(data ?? [])).catch(cause => { if (!request.isCancelled) setError(apiErrorMessage(cause)) })
     return () => request.cancel()
-  }, [projectId, chapter.id, draftId])
+  }, [projectId, chapter.id, draftId, refresh])
   const [draft, setDraft] = useState<DraftRead>()
   const storyboard = () => {
     setMode('storyboard')
@@ -115,6 +118,8 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
       {!!drafts.length && <section style={{ maxHeight: '30vh', overflowY: 'auto' }}>
         <strong>{uiText("创建中")}</strong>
         {drafts.map(item => <ChapterCanvasRow key={item.id} id={"resume-" + item.id} name={item.name}
+          actions={<ChapterCanvasActions projectId={projectId} chapterId={chapter.id} item={item} draft
+            onChanged={() => setRefresh(value => value + 1)} />}
           detail={item.progress || (item.analysis_status === 'succeeded' ? uiText("待确认划分")
             : item.analysis_status === 'queued' || item.analysis_status === 'running' ? uiText("正在智能划分")
               : item.stage === 'division' ? uiText("划分场次") : uiText("配置分镜"))}
@@ -127,7 +132,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
             }
           }} />)}
       </section>}
-      <ChapterCanvasList projectId={projectId} chapterId={chapter.id} />
+      <ChapterCanvasList onDeleted={onDeleted} projectId={projectId} chapterId={chapter.id} />
     </div>
   </ResourceEditorFrame>
 }

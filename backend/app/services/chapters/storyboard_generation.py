@@ -52,6 +52,19 @@ async def lock_draft(db: AsyncSession, project_id: str, chapter_id: str, draft_i
     return row
 
 
+async def rename_draft(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUID,
+                       name: str, expected_revision: int) -> None:
+    """仅改变草稿显示名，保留已受理的分析和逐场结果。"""
+    row = await lock_draft(db, project_id, chapter_id, draft_id)
+    if row.stage == 'delivered' or row.revision != expected_revision:
+        raise HTTPException(409, '草稿已更新，请刷新后继续')
+    # 分析任务按受理时的草稿修订定位。连续改名也必须保留同一个任务。
+    if row.stage == 'division':
+        row.analysis_revision = row.analysis_revision or row.revision
+    row.name = name
+    row.revision += 1
+
+
 async def get_progress(db, project_id, chapter_id, draft_id):
     """返回当前草稿和任务状态。"""
     row = await storyboards.load_draft(db, project_id, chapter_id, draft_id)

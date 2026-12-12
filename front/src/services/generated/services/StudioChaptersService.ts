@@ -15,6 +15,7 @@ import type { ApiResponse_PaginatedData_ChapterRead__ } from '../models/ApiRespo
 import type { ApiResponse_TaskCreatedRead_ } from '../models/ApiResponse_TaskCreatedRead_';
 import type { ApiResponse_Union_DivisionAnalysis__NoneType__ } from '../models/ApiResponse_Union_DivisionAnalysis__NoneType__';
 import type { CandidateRevision } from '../models/CandidateRevision';
+import type { CanvasRename } from '../models/CanvasRename';
 import type { ChapterCreate } from '../models/ChapterCreate';
 import type { ChapterUpdate } from '../models/ChapterUpdate';
 import type { DeliveryRequest } from '../models/DeliveryRequest';
@@ -249,6 +250,107 @@ export class StudioChaptersService {
                 'page': page,
                 'focus': focus,
             },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Rename Chapter Canvas
+     * 按列表中所见修订重命名已交付画布。
+     * @returns ApiResponse_NoneType_ Successful Response
+     * @throws ApiError
+     */
+    public static chapterCanvasRename({
+        chapterId,
+        canvasId,
+        projectId,
+        requestBody,
+    }: {
+        chapterId: string,
+        canvasId: string,
+        projectId: string,
+        requestBody: CanvasRename,
+    }): CancelablePromise<ApiResponse_NoneType_> {
+        return __request(OpenAPI, {
+            method: 'PATCH',
+            url: '/api/v1/studio/chapters/{chapter_id}/canvases/{canvas_id}/name',
+            path: {
+                'chapter_id': chapterId,
+                'canvas_id': canvasId,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Delete Chapter Canvas
+     * 删除当前章节的正式画布，复用修订和占用保护。
+     * @returns ApiResponse_NoneType_ Successful Response
+     * @throws ApiError
+     */
+    public static chapterCanvasDelete({
+        chapterId,
+        canvasId,
+        projectId,
+        expectedRevision,
+    }: {
+        chapterId: string,
+        canvasId: string,
+        projectId: string,
+        expectedRevision: number,
+    }): CancelablePromise<ApiResponse_NoneType_> {
+        return __request(OpenAPI, {
+            method: 'DELETE',
+            url: '/api/v1/studio/chapters/{chapter_id}/canvases/{canvas_id}',
+            path: {
+                'chapter_id': chapterId,
+                'canvas_id': canvasId,
+            },
+            query: {
+                'project_id': projectId,
+                'expected_revision': expectedRevision,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Rename Storyboard Draft
+     * 在列表重命名本次未交付方案。
+     * @returns ApiResponse_NoneType_ Successful Response
+     * @throws ApiError
+     */
+    public static storyboardDraftRename({
+        chapterId,
+        draftId,
+        projectId,
+        requestBody,
+    }: {
+        chapterId: string,
+        draftId: string,
+        projectId: string,
+        requestBody: CanvasRename,
+    }): CancelablePromise<ApiResponse_NoneType_> {
+        return __request(OpenAPI, {
+            method: 'PATCH',
+            url: '/api/v1/studio/chapters/{chapter_id}/storyboard-drafts/{draft_id}/name',
+            path: {
+                'chapter_id': chapterId,
+                'draft_id': draftId,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
             errors: {
                 422: `Validation Error`,
             },

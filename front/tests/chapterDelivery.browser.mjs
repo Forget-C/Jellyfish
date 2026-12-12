@@ -48,6 +48,7 @@ try {
   await button('画布').click()
   await button('新建画布').click()
   await page.getByRole('menuitem', { name: '生成分镜' }).click()
+  assert.equal(await page.getByLabel('画布名称').inputValue(), '清晨 · 画布 01')
   await page.getByLabel('画布名称').fill('清晨分镜')
   await page.getByLabel('键盘／触屏选择').locator('xpath=ancestor::label').click()
   const input = page.getByLabel('键盘或触屏选择原文')
@@ -108,7 +109,11 @@ try {
   await drawer.getByText('前门的镜头使用固定机位吗？').waitFor()
   await button('返回').click()
   await page.reload()
-  await drawer.getByRole('button', { name: /清晨分镜.*待答复/ }).click()
+  await button('更多 · 清晨分镜').click()
+  await page.getByRole('menuitem', { name: '重命名' }).click()
+  await page.getByLabel('新名称').fill('雨夜分镜')
+  await button('保存名称').click()
+  await drawer.getByRole('button', { name: /雨夜分镜.*待答复/ }).click()
   await drawer.getByText('前门的镜头使用固定机位吗？').waitFor()
   await button('拒绝建议').click()
   await drawer.getByText('待核对', { exact: true }).waitFor()
@@ -116,9 +121,11 @@ try {
   await drawer.getByText('静止与入场要求冲突').waitFor()
   assert.equal((await request(address + query)).runs[0].task_id, draft.runs[0].task_id)
   const delivery = address + '/deliver' + query
-  const body = { revision: draft.revision, task_ids: [draft.runs[0].task_id], accept_issues: true }
+  const renamed = await request(address + query)
+  assert.equal(renamed.name, '雨夜分镜')
+  const body = { revision: renamed.revision, task_ids: [draft.runs[0].task_id], accept_issues: true }
   const rejected = await fetch(delivery, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...body, revision: draft.revision + 1 }) })
+    body: JSON.stringify({ ...body, revision: renamed.revision + 1 }) })
   assert.equal(rejected.status, 409)
   assert.equal((await request(list)).pagination.total, 0)
   await page.route('**/storyboard-drafts/*/deliver?*', route => route.abort(), { times: 1 })
@@ -133,6 +140,7 @@ try {
   assert.equal(receipt.canvas_id, draft.canvas_id)
   assert.equal(receipt.revision, 1)
   const { document } = await request(canvas)
+  assert.equal(document.name, '雨夜分镜')
   assert.equal(document.cards.filter(c => c.type === 'content.basis' && c.text === raw).length, 1)
   const [scene] = document.storyboard.scenes
   assert.equal(scene.title, '雨夜')

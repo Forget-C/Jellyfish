@@ -318,6 +318,7 @@ class StoryboardDraft(Base, TimestampMixin):
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     chapter_id: Mapped[str] = mapped_column(ForeignKey('chapters.id', ondelete='CASCADE'), index=True)
     revision: Mapped[int] = mapped_column(Integer)
+    analysis_revision: Mapped[int | None] = mapped_column(Integer)
     stage: Mapped[str] = mapped_column(String(32))
     name: Mapped[str] = mapped_column(String(255))
     raw_text: Mapped[str] = mapped_column(Text().with_variant(MEDIUMTEXT(), 'mysql'))

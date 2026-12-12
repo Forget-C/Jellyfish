@@ -36,7 +36,7 @@ class DivisionEdit(Contract):
 
     revision: int = Field(ge=0)
     source_version: str
-    name: Text = Field(max_length=255)
+    name: Text | None = Field(default=None, max_length=255)
     scenes: list[DraftScene]
     stage: Literal['division', 'configure']
 
@@ -60,6 +60,7 @@ class DraftRead(DivisionEdit):
     """本次流程采用的整章正文与场次范围。"""
 
     id: str
+    name: Text = Field(max_length=255)
     raw_text: str
     canvas_id: str | None = None
     delivered: bool = False
@@ -133,7 +134,7 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
     content = [item.model_dump(mode='json') for item in scenes]
     if row.revision != edit.revision:
         if (row.revision == edit.revision + 1 and row.scenes == content
-                and row.name == edit.name and row.stage == edit.stage):
+                and (edit.name is None or row.name == edit.name) and row.stage == edit.stage):
             return read_draft(row)
         raise HTTPException(409, '草稿已更新，请刷新后继续')
     previous = {scene['id']: scene['span'] for scene in row.scenes or []}
@@ -149,8 +150,11 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
                         or (item.predecessor_id not in chosen and item.continuity_text != old[item.id].continuity_text)))}
         row.task_ids = {item.id: row.task_ids[item.id] for item in scenes if item.id in row.task_ids}
         invalidate_runs(row, scenes, affected)
+    if not row.revision:
+        row.name = chapter.allocate_canvas_name()
     row.revision += 1
-    row.name, row.scenes, row.stage = edit.name, content, edit.stage
+    row.analysis_revision = None
+    row.name, row.scenes, row.stage = edit.name or row.name, content, edit.stage
     row.record_action()
     db.add(row)
     await db.flush()
@@ -162,6 +166,7 @@ class StoryboardDraftSummary(Contract):
 
     id: str
     name: str
+    revision: int
     stage: Literal['division', 'configure']
     progress: str | None = None
 
@@ -171,12 +176,13 @@ class StoryboardDraftSummary(Contract):
 async def list_drafts(db: AsyncSession, project_id: str, chapter_id: str) -> list[StoryboardDraftSummary]:
     """只列本章的可恢复流程，独立于正式画布分页。"""
     rows = await db.execute(select(StoryboardDraft.id, StoryboardDraft.name, StoryboardDraft.stage,
-                                   StoryboardDraft.revision, StoryboardDraft.scenes, StoryboardDraft.task_ids).join(Chapter)
+                                   StoryboardDraft.revision, StoryboardDraft.analysis_revision,
+                                   StoryboardDraft.scenes, StoryboardDraft.task_ids).join(Chapter)
                             .where(Chapter.id == chapter_id, Chapter.project_id == project_id,
                                    StoryboardDraft.stage != 'delivered')
                             .order_by(StoryboardDraft.last_action_at.desc(), StoryboardDraft.id))
     drafts = rows.all()
-    targets = [f'{row.id}:{row.revision}' for row in drafts if row.stage == 'division']
+    targets = [f'{row.id}:{row.analysis_revision or row.revision}' for row in drafts if row.stage == 'division']
     statuses = dict((await db.execute(select(Task.target_id, Task.status).where(
         Task.project_id == project_id, Task.target_type == 'storyboard_division',
         Task.target_id.in_(targets)))).all()) if targets else {}
@@ -185,8 +191,8 @@ async def list_drafts(db: AsyncSession, project_id: str, chapter_id: str) -> lis
                                                           .where(Task.id.in_(ids)))).all()} if ids else {}
     summaries = []
     for row in drafts:
-        item = StoryboardDraftSummary(id=row.id, name=row.name, stage=row.stage,
-                                      analysis_status=statuses.get(f'{row.id}:{row.revision}'))
+        item = StoryboardDraftSummary(id=row.id, name=row.name, stage=row.stage, revision=row.revision,
+                                      analysis_status=statuses.get(f'{row.id}:{row.analysis_revision or row.revision}'))
         selected = [scene['id'] for scene in row.scenes if scene.get('selected', True)]
         tasks = [states[row.task_ids[key]] for key in selected if key in (row.task_ids or {})]
         if tasks:
