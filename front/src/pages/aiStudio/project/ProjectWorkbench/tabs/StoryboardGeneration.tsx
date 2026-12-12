@@ -5,7 +5,8 @@ import { useStoryboardSubmission } from './useStoryboardSubmission'
 import { ObjectBatchButton, StoryboardRange } from './StoryboardRange'
 import { BatchVideoModelDialog } from '../../../directing/StoryboardVideoModel'
 import { xStoryboardWindow } from '../../../directing/storyboardWindow'
-import { Alert, Button, Input, InputNumber, Select, Space } from 'antd'
+import { buildFileDownloadUrl } from '../../../assets/utils'
+import { Alert, Button, Image, Input, InputNumber, Select, Space } from 'antd'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
@@ -371,10 +372,20 @@ function ObjectReview({ conflicts, scenes, choices, setChoices, busy }: {
     </Space>
   </section>
   const { current, previous } = item
-  const evidence = (item: typeof current) => <p>
-    {scenes.find(scene => scene.id === item.scene_id)?.title} · {item.name} · {item.excerpt}
-    {' · '}{uiText("镜头")} {item.shot_numbers.join('、')} {item.file_id}
-  </p>
+  const evidence = (item: typeof current) => {
+    const scene = scenes.find(scene => scene.id === item.scene_id)?.title
+    const title = scene + ' · ' + item.name
+    return <Space align="start">
+      {item.file_id && <Image width={72} height={72} style={{ objectFit: 'cover' }}
+        alt={uiText("{{title}}参考图", { title })} src={buildFileDownloadUrl(item.file_id)} />}
+      <div>
+        <strong>{title}</strong>
+        {item.description && <div>{uiText("描述")} · {item.description}</div>}
+        <div>{uiText("原文")} · {item.excerpt}</div>
+        <div>{uiText("引用镜头")} · {item.shot_numbers.join('、') || uiText("无")}</div>
+      </div>
+    </Space>
+  }
   const decide = (action: ObjectChoice['action'], target?: string) =>
     setChoices({ ...choices, [current.card_id]: { action, target } })
   const choice = choices[current.card_id]
