@@ -247,7 +247,7 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
                 {legacy.scope?.condition && <p>{uiText("适用条件：")}{legacy.scope.condition}</p>}
                 {legacy.source_locator && <p>{uiText("卡片原始来源")} · {legacy.source_locator}</p>}
               </details>}
-              <AcceptanceCandidates>{candidates => <AcceptanceRequirementsEditor candidates={candidates} footer={tab === 'requirements' && visible ? footer : null}
+              <AcceptanceCandidates>{candidates => <AcceptanceRequirementsEditor inspect={state.reportTarget} candidates={candidates} footer={tab === 'requirements' && visible ? footer : null}
                 onUndoDesign={state.onUndoDesign} card={card} document={state.document} disabled={disabled} onChange={onChange} />}</AcceptanceCandidates>
             </section> }],
           ...contentTarget ? [{ key: 'post', label: uiText("产物验收"), children:

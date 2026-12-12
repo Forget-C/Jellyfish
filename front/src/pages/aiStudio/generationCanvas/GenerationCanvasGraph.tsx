@@ -815,6 +815,12 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
     finally { preparingModelCard.current = undefined; if (mounted.current) setPreparingModel(undefined) }
   }
   const showProtection = (protection: NonNullable<ReturnType<typeof referenceProtection>>) => {
+    const blocker = protection.blockers.find(item => item.requirementId)
+    if (blocker) {
+      navigateInspection.current(blocker.cardId, { cardId: blocker.cardId, serial: Date.now(),
+        diagnostic: { requirement_id: blocker.requirementId, reference_id: blocker.referenceId } })
+      return
+    }
     setReason(protection.message); setDetailId(protection.cardId)
     const card = window.document.querySelector<HTMLElement>(`[data-card-id="${CSS.escape(protection.cardId)}"]`)
     const segment = card?.querySelector<HTMLElement>(`[data-segment-id="${CSS.escape(protection.segmentId)}"]`)
@@ -1265,7 +1271,8 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
     const members = sourceConnectionEdges(latest.current, edge)
     const result = resultPosition === undefined ? operations.disconnect(latest.current, edge) : operations.disconnectResult(latest.current, edge, resultPosition)
     if (!result.document) {
-      setReason(result.reason)
+      if (result.protection?.requirementId) showProtection(result.protection)
+      else setReason(result.reason)
       return
     }
     edit(result.document)

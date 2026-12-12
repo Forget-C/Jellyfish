@@ -98,6 +98,7 @@ function useCheckSession(props: CheckSessionProps) {
     const reportId = reportTarget?.reportId || (typeof target?.report_id === 'string' ? target.report_id : undefined)
     const itemId = typeof target?.item_id === 'string' && target.item_id ? target.item_id : undefined
     if (reportId) { setReportSelection({ id: reportId, itemId }); setReportFilter('all'); setTab('history') }
+    else if (target?.requirement_id) setTab('requirements')
     else if (itemId && reportTarget) { setTab('pre'); setItemTarget({ id: itemId, serial: reportTarget.serial }) }
   }, [reportTarget])
   const mergeReports = (history: CanvasCheckReportRead[]) => setReports(previous => orderedReports([

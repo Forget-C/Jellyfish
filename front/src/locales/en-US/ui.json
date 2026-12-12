@@ -4205,6 +4205,8 @@
   "请输入视频提示词": "Enter a video prompt",
   "请输入非负整数": "Enter a non-negative integer",
   "请输入项目名称": "Enter a project name",
+  "请先替换或移除验收要求中的引用": "Replace or remove this reference in the review requirement first",
+  "已移除最后一处引用，此要求将适用于全部关联目标。": "The last reference was removed. This requirement now applies to all linked targets.",
   "空分类": "Empty categories",
   "定位检查项": "Locate check item",
   "全部关闭": "All disabled",
