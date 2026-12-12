@@ -38,6 +38,14 @@ class ControlledTextModel:
                 payload['issues'].append({'id': 'revise', 'category': 'position', 'kind': 'supported',
                     'excerpt': '前厅点灯。', 'note_id': notes[0]['id'], 'problem': '明确点灯位置',
                     'suggestion': '人物在前厅的灯旁点灯', 'proposed_change': 'update'})
+        elif arguments.get('script_text', '').startswith('🌧雨。晴。街巷灯火。'):
+            time.sleep(float(os.environ.get('DIVISION_FIXTURE_DELAY', '0')))
+            payload = {'scenes': [
+                {'title': '晴雨', 'excerpt': '🌧雨。晴。', 'purpose': '天气变化'},
+                *[{'title': f'街巷{index}', 'excerpt': ('街巷灯火。\n' * 10).rstrip(), 'purpose': '街景'}
+                  for index in range(13)],
+                {'title': '落日', 'excerpt': '落日。', 'purpose': '时间变化'},
+            ]}
         elif arguments.get('script_text') == '雨停。':
             if not ControlledTextModel.failed_once:
                 from httpx import ReadTimeout
