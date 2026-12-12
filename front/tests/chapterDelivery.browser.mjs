@@ -138,7 +138,7 @@ try {
     await drawer.getByText('雨景使用低机位').waitFor()
     await page.reload()
     assert.equal(await drawer.getByLabel('画布名称').inputValue(), '清晨分镜')
-    await drawer.getByText('viduq2').waitFor()
+    await drawer.getByRole('definition').filter({ hasText: 'viduq2' }).waitFor()
     await button('核对生成依据').click()
 
     await button('提取对象').click()
@@ -406,7 +406,7 @@ try {
     await modal.getByLabel('视频模型', { exact: true }).click()
     await page.getByText('viduq2', { exact: true }).first().click()
     await modal.getByText(/支持比例/).waitFor()
-    assert.ok(await modal.getByRole('radio', { name: /仅未单独配置（1 场）/ }).isChecked())
+    assert.ok(await modal.getByRole('radio', { name: /仅未单独设置（1 场）/ }).isChecked())
     await modal.getByRole('radio', { name: /覆盖全部所选（2 场）/ }).waitFor()
     await modal.getByRole('button', { name: '确认应用' }).click()
     await modal.waitFor({ state: 'hidden' })

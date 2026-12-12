@@ -381,7 +381,7 @@ async def save_storyboard_context(chapter_id: str, project_id: str, draft_id: UU
 async def apply_storyboard_video_model(chapter_id: str, project_id: str, draft_id: UUID,
         body: storyboard_context.BatchVideoModel,
         db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboards.DraftRead]:
-    """将视频模型应用到当前所选场次。"""
+    """设置指定场次的目标视频模型，或批量应用到勾选场次。"""
     return success_response(await storyboard_generation.apply_video_model(db, project_id, chapter_id, draft_id, body))
 
 

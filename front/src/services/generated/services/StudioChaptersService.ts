@@ -1011,7 +1011,7 @@ export class StudioChaptersService {
     }
     /**
      * Apply Storyboard Video Model
-     * 将视频模型应用到当前所选场次。
+     * 设置指定场次的目标视频模型，或批量应用到勾选场次。
      * @returns ApiResponse_DraftRead_ Successful Response
      * @throws ApiError
      */
