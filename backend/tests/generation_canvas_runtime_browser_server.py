@@ -187,7 +187,7 @@ class ControlledModel:
                 result['designs'] = result['designs'][:6]
                 result['missed_objects'].append({'id': 'box', 'kind': 'prop', 'name': '铜匣', 'excerpt': '打开铜匣'})
                 result['shots'][0]['object_ids'].append('box')
-                result['designs'].append({'id': 'box-continuity', 'card_type': 'direction.continuity', 'object_id': 'box',
+                result['designs'].append({'id': 'box-continuity', 'topic': 'continuity', 'object_id': 'box',
                     'fields': {'before': {'state': 'fact', 'text': '打开铜匣', 'excerpt': '打开铜匣',
                                           'scope': {'shot_ids': ['rear'], 'occurrence_ids': ['lift'], 'phase': 'video'}},
                                'following_constraints': {'state': 'proposal', 'text': '铜匣出画后仍保持打开',
@@ -210,7 +210,7 @@ class ControlledModel:
                         shot['estimated_seconds'] = 5
                 for shot in shots[4:6]:
                     shot['object_ids'].append('clones')
-                shots[0]['designs'] = [{'id': 'gold', 'card_type': 'direction.lighting', 'object_id': hero,
+                shots[0]['designs'] = [{'id': 'gold', 'topic': 'lighting', 'object_id': hero,
                     'fields': {'light_direction': {'state': 'proposal', 'text': '金光照亮孙悟空的脸'}}}]
                 shots[8]['visible_result'] = {'state': 'undecided', 'text': '白芒之后谁胜谁负？'}
                 if control.get('storyboard_identity_only'):
@@ -218,7 +218,7 @@ class ControlledModel:
                     if control['storyboard_identity_only'] != 'source-name-with-light':
                         del shots[0]['designs']
                     shots[5]['object_ids'].remove(hero)
-                    shots[4]['designs'] = [{'id': 'encircle', 'card_type': 'direction.performance', 'object_id': 'clones',
+                    shots[4]['designs'] = [{'id': 'encircle', 'topic': 'performance', 'object_id': 'clones',
                         'fields': {'physical_action': {'state': 'proposal', 'text': '分身从四面围攻'}}}]
                 clone_name = '分身' if control.get('storyboard_identity_only') in ('source-name', 'source-name-with-light', 'two-identities') else '孙悟空的分身'
                 result = {'shots': shots, 'missed_objects': [{'id': 'clones', 'name': clone_name,
@@ -283,7 +283,7 @@ class ControlledModel:
                     'instruction': '将设计主体加入镜头 only 的 object_ids'}]}))
             return SimpleNamespace(content=json.dumps({'shots': [{
                 'id': 'only', 'excerpt': args['script_text'], 'estimated_seconds': 5, 'object_ids': [subject] if selected else [],
-                'designs': [{'id': 'blocking', 'card_type': 'direction.blocking', 'object_id': subject,
+                'designs': [{'id': 'blocking', 'topic': 'blocking', 'object_id': subject,
                              'fields': {'position': {'state': 'proposal', 'text': '保持原地等待'}}}]}]}))
         if args.get('approved_change', {}).get('direction') == '两个镜头都使用固定机位':
             edits = [{'shot_id': 'front', 'design_id': 'camera', 'field_id': 'viewpoint'},
@@ -313,26 +313,26 @@ class ControlledModel:
             objects = {item['excerpt']: item['id'] for item in args['objects']}
             front = objects['前门的阿同']
             extra = [{'id': 'return', 'excerpt': '他绕过门廊。', 'object_ids': [front]}] if os.environ.get('CANVAS_BROWSER_STORYBOARD_REFERENCES') == '1' else []
-            designs = [{'id': 'action', 'card_type': 'direction.performance', 'object_id': front,
+            designs = [{'id': 'action', 'topic': 'performance', 'object_id': front,
                         'fields': {'physical_action': {'state': 'fact', 'text': '拿着信封', 'excerpt': '拿着信封'}}}]
             if os.environ.get('CANVAS_BROWSER_STORYBOARD_REEXTRACT') == '1':
-                designs.append({'id': 'movement', 'card_type': 'direction.movement', 'fields': {'movement_start': {
+                designs.append({'id': 'movement', 'topic': 'movement', 'fields': {'movement_start': {
                     'state': 'fact', 'text': '前门的阿同拿着信封。', 'excerpt': '前门的阿同拿着信封。',
                 }}})
             if args['mode'] == 'complete':
-                designs.append({'id': 'camera', 'card_type': 'direction.camera', 'fields': {'viewpoint': {
+                designs.append({'id': 'camera', 'topic': 'camera', 'fields': {'viewpoint': {
                     'state': 'proposal', 'text': '低机位跟拍', 'excerpt': '前门的阿同拿着信封。', 'reason': '突出手部动作',
                 }}})
             if control.get('storyboard_grounded_repair_on', 0) == control.get('storyboard_calls') and args['mode'] == 'complete':
                 designs[-1]['object_id'] = front
                 designs.extend([
-                    {'id': 'side-light', 'card_type': 'direction.lighting', 'object_id': front,
+                    {'id': 'side-light', 'topic': 'lighting', 'object_id': front,
                      'fields': {'light_direction': {'state': 'proposal', 'text': '侧光从左方照入'}}},
-                    {'id': 'follow', 'card_type': 'direction.movement', 'object_id': front,
+                    {'id': 'follow', 'topic': 'movement', 'object_id': front,
                      'fields': {'movement_path': {'state': 'proposal', 'text': '镜头跟随前门的阿同'}}},
                 ])
             if example := control.get('design_subject_case'):
-                light = {'id': 'unresolved-light', 'card_type': 'direction.lighting',
+                light = {'id': 'unresolved-light', 'topic': 'lighting',
                          'object_id': front if example == 'blocked' else 'unknown',
                          'fields': {'light_direction': {'state': 'proposal', 'text': '侧光从左方照入'}}}
                 if example == 'blocked':
@@ -365,7 +365,7 @@ class ControlledModel:
                 missed['name'] = '阿同的前门'
                 result['shots'][1]['object_ids'].append(missed['id'])
             if self.params.get('interactive_fixture') and control.get('storyboard_shared_subject_on') == control.get('storyboard_calls'):
-                result['designs'] = [{'id': 'shared-blocking', 'card_type': 'direction.blocking', 'object_id': front,
+                result['designs'] = [{'id': 'shared-blocking', 'topic': 'blocking', 'object_id': front,
                     'fields': {'position': {'state': 'proposal', 'text': '靠门停留',
                         'scope': {'shot_ids': ['front', 'back']}}}}]
             if self.params.get('interactive_fixture') and control.get('storyboard_local_subject_on') == control.get('storyboard_calls'):
@@ -374,19 +374,19 @@ class ControlledModel:
             if revision in ('source', 'target'):
                 result['shots'].pop(0 if revision == 'source' else 1)
             if revision == 'design':
-                result['shots'][1]['designs'] = [{'id': 'wait', 'card_type': 'direction.performance',
+                result['shots'][1]['designs'] = [{'id': 'wait', 'topic': 'performance',
                     'object_id': objects['后门的阿同'], 'fields': {
                         'physical_action': {'state': 'fact', 'text': '等待', 'excerpt': '等待'},
                     }}]
             if storyboard_design_stacks:
-                result['designs'] = [{'id': 'light', 'card_type': 'direction.lighting', 'fields': {
+                result['designs'] = [{'id': 'light', 'topic': 'lighting', 'fields': {
                     'light_direction': {'state': 'proposal', 'text': '保持柔和侧光', 'excerpt': '前门的阿同拿着信封。',
                                         'reason': '保持镜头衔接', 'scope': {'shot_ids': ['front', 'back']}},
                 }}]
             if storyboard_design_stacks and control.get('add_storyboard_content'):
                 for shot, excerpt in zip(result['shots'][:2], ('前门的阿同拿着信封。', '后门的阿同等待。'), strict=True):
                     shot.setdefault('designs', []).append({
-                        'id': 'new-focus', 'card_type': 'direction.focus', 'adoption': 'dependency',
+                        'id': 'new-focus', 'topic': 'focus', 'adoption': 'dependency',
                         'fields': {'depth_focus': {'state': 'proposal', 'text': '保持主体清晰', 'excerpt': excerpt, 'reason': '方便核对动作'}},
                     })
                 result['shots'].append({'id': 'look-back', 'excerpt': '阿同回头。', 'object_ids': [front]})
@@ -477,7 +477,7 @@ async def import_failed_storyboard_fixture(task_id: str):
         original['shots'][0]['designs'][0]['fields']['light_direction']['text'] = '一束窄金光照亮孙悟空的脸'
         # Historical models also produced owner-prefixed names with a source-grounded count.
         original['missed_objects'][0]['name'] = '孙悟空分身（千只）'
-        original['shots'][2]['designs'] = [{'id': 'track', 'card_type': 'direction.movement',
+        original['shots'][2]['designs'] = [{'id': 'track', 'topic': 'movement',
             'object_id': original['shots'][0]['designs'][0]['object_id'],
             'fields': {'movement_start': {'state': 'proposal', 'text': '镜头绕过双方，追随落下的兵器。'}}}]
         task.result = {'storyboard_structure': retained_structure(json.dumps(original, ensure_ascii=False),

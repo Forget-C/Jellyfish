@@ -35,14 +35,13 @@ def test_invalid_model_output_identifies_its_stage(operation, label):
     }
 
 
-def test_draft_review_maps_only_the_owning_shots_beat(monkeypatch):
+def test_draft_review_preserves_beat_without_converting_card_ids(monkeypatch):
     monkeypatch.setattr('app.task_worker.prompt_units', lambda _checkpoint: [])
     task = SimpleNamespace(input_snapshot={'run_args': {'script_text': '她停住。', 'mode': 'complete', 'objects': []}},
                            storyboard_interaction={})
-    inputs = TaskWorker._storyboard_review_inputs(task, {'document': {'cards': [{'id': 'beat-card', 'type': 'direction.beat'}], 'storyboard': {
-        'origins': {'beat-card': {'semantic_key': 'shot:s2:beat'}}}},
+    inputs = TaskWorker._storyboard_review_inputs(task, {'document': {'cards': [], 'storyboard': {}},
         'review_draft': {'shots': [{'id': 's1'}, {'id': 's2', 'beat': {'state': 'proposal', 'text': '停住'}}]}})
-    targets = [{'shot_id': shot, 'design_id': 'beat-card', 'field_id': 'audience_must_see'} for shot in ('s2', 's1')]
+    targets = [{'shot_id': 's2', 'field_id': 'beat'}, {'shot_id': 's1', 'design_id': 'beat-card', 'field_id': 'audience_must_see'}]
     reply = {'issues': [{'kind': 'conflict', 'shot_ids': ['s1', 's2'], 'requirements': '手部接触不连续',
                          'suggestion': '继承手的状态', 'repair_targets': targets}]}
     model = SimpleNamespace(invoke=lambda _: SimpleNamespace(content=json.dumps(reply)))
@@ -52,7 +51,7 @@ def test_draft_review_maps_only_the_owning_shots_beat(monkeypatch):
 
 
 def test_prompt_writer_resolves_short_identifiers_only_within_this_unit():
-    row = {'binding_id': 'original-binding', 'card': {'id': 'original-design', 'type': 'direction.style'}}
+    row = {'binding_id': 'original-binding', 'card': {'id': 'original-design', 'type': 'style'}}
     inputs = {'designs': [row], 'references': [], 'script_text': '她停住。',
               'prompt_unit': {'shot': {'reference_uses': [{'binding_id': 'unavailable-image', 'active': False}]}}}
 
@@ -109,7 +108,7 @@ async def test_review_retry_uses_the_retained_draft_and_protects_application(tmp
             else:
                 drafts.append(args)
                 result = {'shots': [{'id': 'first', 'excerpt': '张三站在车旁不动。', 'designs': [{'id': 'continuity',
-                    'card_type': 'direction.continuity', 'fields': {'change': {'state': 'proposal', 'text': '保持原地'}}}]},
+                    'topic': 'continuity', 'fields': {'change': {'state': 'proposal', 'text': '保持原地'}}}]},
                                     {'id': 'second', 'excerpt': '镜头切到张三右手。'}]}
             return SimpleNamespace(content=json.dumps(result, ensure_ascii=False))
 
@@ -210,11 +209,11 @@ async def test_targeted_repair_preserves_evidence_and_never_repeats(tmp_path, mo
     corrected = '张三留在车旁，镜头切近'
     manual = '按人工设计保持车旁站位'
     draft = {'shots': [
-        {'id': 'first', 'excerpt': first, 'designs': [{'id': 'continuity', 'card_type': 'direction.continuity', 'fields': {
+        {'id': 'first', 'excerpt': first, 'designs': [{'id': 'continuity', 'topic': 'continuity', 'fields': {
             'before': {'state': 'fact', 'text': '站在车旁', 'excerpt': first},
             'change': {'state': 'proposal', 'text': proposed, 'excerpt': first}}}]},
         {'id': 'second', 'excerpt': second},
-        {'id': 'third', 'excerpt': third, 'designs': [{'id': 'light', 'card_type': 'direction.lighting', 'fields': {
+        {'id': 'third', 'excerpt': third, 'designs': [{'id': 'light', 'topic': 'lighting', 'fields': {
             'light_direction': {'state': 'proposal', 'text': '保留街角原有侧光'}}}]},
     ]}
     if outcome == 'manual_protected':
@@ -514,7 +513,7 @@ async def test_structural_retry_retains_draft_and_does_not_regenerate(tmp_path, 
             if 'storyboard_draft' in args:
                 return SimpleNamespace(content='{"issues": []}')
             result = {'shots': [{'id': 'only', 'excerpt': '张三等待。', 'designs': [{
-                'id': 'blocking', 'card_type': 'direction.blocking', 'object_id': 'zs',
+                'id': 'blocking', 'topic': 'blocking', 'object_id': 'zs',
                 'fields': {'position': {'state': 'proposal', 'text': '保持原地'}}}]}],
                 'missed_objects': [{'id': 'zs', 'name': '张三', 'kind': 'character', 'excerpt': '张三等待。'}]}
             if outcome.startswith('shared'):
@@ -526,7 +525,7 @@ async def test_structural_retry_retains_draft_and_does_not_regenerate(tmp_path, 
                 result['designs'] *= 4
                 result['designs'] = [{**design, 'id': f'blocking_{index}'} for index, design in enumerate(result['designs'])]
             if outcome in ('unsafe_association', 'shared_unsafe'):
-                result.setdefault('designs', []).append({'id': 'unrelated', 'card_type': 'direction.camera', 'fields': {
+                result.setdefault('designs', []).append({'id': 'unrelated', 'topic': 'camera', 'fields': {
                     'position': {'state': 'proposal', 'text': '保持机位', 'scope': {'shot_ids': ['only']}}}})
             if len(calls) == 2 and outcome.startswith('choice'):
                 return SimpleNamespace(content=json.dumps({'structure_choices': [{'id': 'include',

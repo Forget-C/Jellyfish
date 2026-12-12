@@ -1,4 +1,4 @@
-"""工作台将结构化设计范围落实到分卡及真实生产采用。"""
+"""工作台将分镜设计落实到实际制作单元。"""
 
 from dataclasses import dataclass, field
 
@@ -10,11 +10,9 @@ from app.services.directing.storyboard_fields import DESIGN_FIELDS
 from app.schemas.generation_canvas import CanvasModelCapability, VideoModelCard
 
 
-SUBJECT_PORTS = {'direction.performance': 'participant', 'direction.situation': 'participant',
-                 'direction.activity': 'participant', 'direction.blocking': 'participant',
-                 'direction.continuity': 'participant', 'direction.dialogue': 'speaker'}
-REQUIRED_SUBJECTS = frozenset(SUBJECT_PORTS) - {'direction.continuity'}
-UNIQUE_STORY_CARDS = frozenset(('direction.beat', 'direction.event', 'direction.dialogue', 'direction.criterion'))
+SUBJECT_TOPICS = frozenset(('performance', 'situation', 'activity', 'blocking', 'continuity', 'dialogue'))
+REQUIRED_SUBJECTS = SUBJECT_TOPICS - {'continuity'}
+UNIQUE_STORY_TOPICS = frozenset(('beat', 'event', 'dialogue', 'criterion'))
 
 
 def source_span(text: str, excerpt: str) -> tuple[int, int]:
@@ -50,7 +48,7 @@ class Applicability:
 
 @dataclass
 class DesignPiece:
-    """一个可独立采用的已有卡片，保留其逻辑字段和出处。"""
+    """一个可独立采用的设计片段，保留其逻辑字段和出处。"""
 
     key: str
     owner: str | None
@@ -61,7 +59,7 @@ class DesignPiece:
     @property
     def carries_subject(self) -> bool:
         """明确范围内的可执行连续性约束可采用镜外主体。"""
-        return bool(self.design.object_id and self.design.card_type == 'direction.continuity'
+        return bool(self.design.object_id and self.design.topic == 'continuity'
                     and self.design.adoption == 'model' and (self.owner or self.scope.declared_shots or self.scope.occurrences)
                     and any(note.state in ('fact', 'proposal') and note.purpose != 'background'
                             for note in self.notes.values()))
@@ -70,7 +68,7 @@ class DesignPiece:
 def _applicability(note, owner, design, shots, occurrences, conditions):
     explicit = note.scope
     shot_ids = explicit.shot_ids if explicit and explicit.shot_ids else [owner] if owner else list(shots)
-    phase = explicit.phase if explicit else 'sound' if design.card_type == 'direction.sound' else 'all'
+    phase = explicit.phase if explicit else 'sound' if design.topic == 'sound' else 'all'
     condition = explicit.condition_id if explicit else None
     occurrence_ids = explicit.occurrence_ids if explicit else []
     if not set(shot_ids) <= set(shots) or len(set(shot_ids)) != len(shot_ids) or owner and shot_ids != [owner]:
@@ -102,15 +100,14 @@ class StoryboardDesignPlan:
             if prefix in seen:
                 raise ValueError('逻辑设计身份重复')
             seen.add(prefix)
-            notes = {**design.fields, **{'phase:' + phase.id: phase.frame for phase in design.phases}}
             by_scope = {}
-            for name, note in notes.items():
+            for name, note in design.fields.items():
                 try:
                     scope = _applicability(note, owner, design, shots, occurrences, result.conditions)
                 except ValueError as error:
                     raise ValueError(f'{error}：设计 {prefix}，字段 {name}') from error
                 by_scope.setdefault(scope, {})[name] = note
-            if design.card_type in UNIQUE_STORY_CARDS and len(by_scope) > 1:
+            if design.topic in UNIQUE_STORY_TOPICS and len(by_scope) > 1:
                 raise ValueError('同一节拍、事件、对白或验收身份的范围不可冲突，请拆分适用设计')
             for scope, scoped_notes in by_scope.items():
                 # Range suffix depends on the scope itself so inserting another piece cannot move its identity.
@@ -148,11 +145,11 @@ class StoryboardDesignPlan:
         if source is None and owner:
             source = self.fields.get((self.design_key(None, design_id), name))
         if source is None:
-            raise ValueError('设计依赖或画面目标找不到声明的字段')
+            raise ValueError('设计依赖找不到声明的字段')
         return source
 
     def relations(self, piece):
-        """同卡多个字段可以共享一个有明确用途的关系。"""
+        """同一设计的多个字段可以共享一个有明确用途的关系。"""
         used = set()
         for name, note in piece.notes.items():
             for relation in note.dependencies:
@@ -161,47 +158,34 @@ class StoryboardDesignPlan:
                 except ValueError as error:
                     identity = self.design_key(piece.owner, piece.design.id)
                     raise ValueError(f'{error}：设计 {identity}，字段 {name}，引用 {relation.design_id}.{relation.field_id}') from error
-                inline = not relation.candidate and relation.relation in ('context', 'anchor')
+                inline = not relation.candidate and relation.relation == 'context'
                 marker = (name if inline else None, source.key, relation.relation, relation.candidate)
                 if marker not in used:
                     used.add(marker)
                     yield name, source, relation
 
-    def frame(self, owner, target):
-        """已验证的运镜分片和逻辑画面。"""
-        source = self.locate(owner, target.design_id, 'phase:' + target.phase_id)
-        if source.design.card_type != 'direction.movement' or not source.notes['phase:' + target.phase_id].text.strip():
-            raise ValueError('画面目标须指向有内容的运镜阶段')
-        return source
-
     def production_notes(self, shot, phase, objects, conditions, occurrence, prepared_objects):
-        """只展开当前制作范围的字段、明确依赖和指定画面，候选与验收条目不进入正文。"""
-        frames = {self.frame(shot.id, target).key: target.phase_id for target in shot.frame_targets} if phase == 'image' else {}
+        """只展开当前制作范围的字段和明确依赖，候选与验收条目不进入正文。"""
         selected = {}
         subjects = []
 
         def include(piece, field=None):
-            if piece.design.card_type == 'direction.criterion':
+            if piece.design.topic == 'criterion':
                 return
-            if phase == 'image' and piece.design.card_type in ('direction.sound', 'direction.dialogue'):
+            if phase == 'image' and piece.design.topic in ('sound', 'dialogue'):
                 return
             notes = selected.setdefault(piece.key, {})
             for name, note in piece.notes.items():
                 if field and field != name or name in notes or note.purpose == 'background':
-                    continue
-                if piece.key in frames and name != 'phase:' + frames[piece.key]:
                     continue
                 if note.state in ('fact', 'proposal', 'absent'):
                     notes[name] = note
                     for dep in note.dependencies:
                         if not dep.candidate:
                             include(self.locate(piece.owner, dep.design_id, dep.field_id), dep.field_id)
-            if notes and piece.design.frame_target and phase == 'image':
-                target = piece.design.frame_target
-                include(self.frame(piece.owner, target), 'phase:' + target.phase_id)
 
         for piece in self.pieces:
-            if piece.design.adoption != 'model' and piece.key not in frames:
+            if piece.design.adoption != 'model':
                 continue
             if not piece.scope.applies(shot.id, phase, conditions, occurrence.id if occurrence else None):
                 continue
@@ -215,11 +199,11 @@ class StoryboardDesignPlan:
             design = piece.design
             if piece.carries_subject:
                 subjects.append(design.object_id)
-            labels = {**DESIGN_FIELDS[design.card_type], **{'phase:' + stage.id: stage.name for stage in design.phases}}
+            labels = DESIGN_FIELDS[design.topic]
             lines = [f"{labels[name]}：{note.text or '明确没有'}" for name, note in notes.items()]
             subject = prepared_objects[design.object_id][0]['name'] if design.object_id else ''
             rows.append({'binding_id': piece.key, 'input_port': 'text', 'card': {
-                'id': piece.key, 'type': design.card_type, 'text': (subject + ' · ' if subject else '') + '，'.join(lines),
+                'id': piece.key, 'type': design.topic, 'text': (subject + ' · ' if subject else '') + '，'.join(lines),
                 'fields': {name: note.model_dump(mode='json', exclude_defaults=True) for name, note in notes.items()}}})
         return rows, subjects
 
@@ -229,12 +213,10 @@ class StoryboardDesignPlan:
         for piece in self.pieces:
             dependencies = set()
             for name, source, relation in self.relations(piece):
-                kind, target = source.design.card_type, piece.design.card_type
+                kind, target = source.design.topic, piece.design.topic
                 compatible = {
-                    'context': kind != 'direction.criterion',
-                    'anchor': kind == 'direction.anchor',
-                    'position': kind == 'direction.anchor' and target == 'direction.blocking',
-                    'event': kind == 'direction.event' and target in ('direction.beat', 'direction.continuity'),
+                    'context': kind != 'criterion',
+                    'event': kind == 'event' and target in ('beat', 'continuity'),
                 }
                 if source.key == piece.key or not compatible[relation.relation]:
                     raise ValueError(f'设计依赖类型不匹配：设计 {self.design_key(piece.owner, piece.design.id)}，字段 {name}')
@@ -242,27 +224,12 @@ class StoryboardDesignPlan:
                         or not self._allows_subject(result, source, piece)):
                     raise ValueError(f'设计依赖不能将其他镜头、阶段、条件或参与对象的字段带入制作：设计 {self.design_key(piece.owner, piece.design.id)}，字段 {name}')
                 dependencies.add(source.key)
-            if piece.design.frame_target:
-                try:
-                    source = self.frame(piece.owner, piece.design.frame_target)
-                except ValueError as error:
-                    raise ValueError(f'{error}：设计 {self.design_key(piece.owner, piece.design.id)}，字段 frame_target') from error
-                if not source.scope.includes(piece.scope):
-                    raise ValueError(f'构图画面目标超出适用范围：设计 {self.design_key(piece.owner, piece.design.id)}，字段 frame_target')
-                dependencies.add(source.key)
             dependency_graph[piece.key] = dependencies
         while dependency_graph:
             ready = {key for key, dependencies in dependency_graph.items() if not dependencies}
             if not ready:
                 raise ValueError('分镜设计依赖不能形成循环')
             dependency_graph = {key: dependencies - ready for key, dependencies in dependency_graph.items() if key not in ready}
-        for shot in result.shots:
-            used = set()
-            for target in shot.frame_targets:
-                piece = self.frame(shot.id, target)
-                if piece.key in used or not piece.scope.applies(shot.id, 'image', set(shot.condition_ids)):
-                    raise ValueError('图片画面目标重复或不适用当前镜头')
-                used.add(piece.key)
 
     @staticmethod
     def _allows_subject(result, source, piece):

@@ -9,7 +9,7 @@ from app.core.contracts.directing.scene_storyboard import MAX_SCENE_DESIGNS, MAX
 from app.schemas.generation_canvas import CanvasDocument, CanvasModelCapability
 from app.services.generation_canvas.capabilities import video_timing
 from app.services.directing.storyboard_scope import (
-    REQUIRED_SUBJECTS, SUBJECT_PORTS, StoryboardDesignPlan, source_span,
+    REQUIRED_SUBJECTS, SUBJECT_TOPICS, StoryboardDesignPlan, source_span,
 )
 from app.services.directing.storyboard_fields import DESIGN_FIELDS
 from app.services.generation_canvas.prompt_basis import capture_basis, production_scope
@@ -47,7 +47,7 @@ def storyboard_design_inputs(args: dict) -> dict:
             'objects': [{key: item[key] for key in ('id', 'kind', 'name', 'excerpt')} for item in args['objects']],
             'source_explanations': args.get('source_explanations', []), 'source_start': args.get('source_start'),
             'shooting_notes': args.get('shooting_notes', []), 'supported_design_fields': storyboard_design_fields(),
-            'subject_card_types': sorted(SUBJECT_PORTS), 'required_subject_card_types': sorted(REQUIRED_SUBJECTS)}
+            'subject_topics': sorted(SUBJECT_TOPICS), 'required_subject_topics': sorted(REQUIRED_SUBJECTS)}
     if args.get('continuity'):
         inputs['continuity'] = args['continuity']
     capability = args.get('production_capability') or {}
@@ -135,7 +135,7 @@ def _validate_occurrences(shot, conditions, occurrence_ids) -> None:
 def _catalog_field_groups(design, catalog):
     groups = {}
     for name, note in design.fields.items():
-        kind = design.card_type
+        kind = design.topic
         if name not in catalog[kind]:
             owners = [key for key, fields in catalog.items() if name in fields]
             if len(owners) != 1 or owners[0] in REQUIRED_SUBJECTS:
@@ -150,59 +150,52 @@ def organize_design_fields(draft: SceneStoryboard, catalog: dict[str, list[str]]
     groups = [(draft.designs, MAX_SCENE_DESIGNS), *((shot.designs, MAX_SHOT_DESIGNS) for shot in draft.shots)]
     designs = [design for group, _ in groups for design in group]
     references = {dep.design_id for design in designs
-                  for note in [*design.fields.values(), *(phase.frame for phase in design.phases)]
+                  for note in design.fields.values()
                   for dep in note.dependencies}
-    references.update(target.design_id for shot in draft.shots for target in shot.frame_targets)
-    references.update(design.frame_target.design_id for design in designs if design.frame_target)
     reserved = references | {design.id for design in designs}
     for group, limit in groups:
         for design in list(group):
-            if design.card_type not in catalog or set(design.fields) <= set(catalog[design.card_type]):
+            if design.topic not in catalog or set(design.fields) <= set(catalog[design.topic]):
                 continue
-            if design.id in references or design.object_id or design.phases or design.frame_target:
+            if design.id in references or design.object_id:
                 continue
             parts = _catalog_field_groups(design, catalog)
             if not parts or len(group) + len(parts) - 1 > limit:
                 continue
-            primary = design.card_type if design.card_type in parts else next(iter(parts))
-            ids = {kind: f'{design.id}.{kind.removeprefix("direction.")}' for kind in parts if kind != primary}
+            primary = design.topic if design.topic in parts else next(iter(parts))
+            ids = {kind: f'{design.id}.{kind}' for kind in parts if kind != primary}
             if any(key in reserved or len(key) > 64 for key in ids.values()):
                 continue
             reserved.update(ids.values())
             for kind, key in ids.items():
-                group.append(design.model_copy(update={'id': key, 'card_type': kind, 'fields': parts[kind]}))
-            design.card_type, design.fields = primary, parts[primary]
+                group.append(design.model_copy(update={'id': key, 'topic': kind, 'fields': parts[kind]}))
+            design.topic, design.fields = primary, parts[primary]
 
 
 def _validate_design(design, catalog, source, span, *, complete) -> None:
-    if design.card_type not in catalog:
-        raise ValueError(f'设计 {design.id} 使用了未知卡型 {design.card_type}')
-    misplaced = sorted(set(design.fields) - set(catalog[design.card_type]))
+    if design.topic not in catalog:
+        raise ValueError(f'设计 {design.id} 使用了未知分镜主题 {design.topic}')
+    misplaced = sorted(set(design.fields) - set(catalog[design.topic]))
     if misplaced:
         owners = [f"{key}（{', '.join(kind for kind, fields in catalog.items() if key in fields) or '目录无此字段'}）"
                   for key in misplaced]
-        raise ValueError(f"设计 {design.id} 的 {design.card_type} 不能使用以下字段：{'、'.join(owners)}。")
-    if not (design.fields or design.phases):
-        raise ValueError(f'设计 {design.id} 的 {design.card_type} 缺少字段或阶段')
-    phase_ids = {item.id for item in design.phases}
-    if design.phases and (design.card_type != 'direction.movement' or len(phase_ids) != len(design.phases)):
-        raise ValueError('运镜阶段必须具有唯一身份并属于运镜卡')
-    if design.frame_target and design.card_type != 'direction.composition':
-        raise ValueError('构图定位必须声明在实际构图卡')
-    for note in [*design.fields.values(), *(phase.frame for phase in design.phases)]:
+        raise ValueError(f"设计 {design.id} 的 {design.topic} 不能使用以下字段：{'、'.join(owners)}。")
+    if not design.fields:
+        raise ValueError(f'设计 {design.id} 的 {design.topic} 缺少字段')
+    for note in design.fields.values():
         _validate_field(note, source, span, complete=complete)
 
 
 def _design_subject_issue(design, objects) -> str | None:
-    """区分卡片主体与镜头参与对象，为一次模型纠错提供可执行的原因。"""
+    """区分设计主体与镜头参与对象，为一次模型纠错提供可执行的原因。"""
     if design.object_id:
-        if design.card_type not in SUBJECT_PORTS:
-            return f'{design.card_type} 不接受设计主体。省略 object_id，保留设计正文和真实镜头参与对象。'
+        if design.topic not in SUBJECT_TOPICS:
+            return f'{design.topic} 不接受设计主体。省略 object_id，保留设计正文和真实镜头参与对象。'
         if design.object_id not in objects:
             return '设计主体未登记。引用真实参与对象的已准备 ID 或有原文证据的补漏 ID。'
         if objects[design.object_id] == 'scene':
-            return '场所可以是镜头参与对象，但不能作为此卡的设计主体。使用实际参与的人物或道具 ID。'
-    elif design.card_type in REQUIRED_SUBJECTS and any(
+            return '场所可以是镜头参与对象，但不能作为此主题的设计主体。使用实际参与的人物或道具 ID。'
+    elif design.topic in REQUIRED_SUBJECTS and any(
             note.state in ('fact', 'proposal') for note in design.fields.values()):
         return '有内容的此类设计需明确主体。使用实际参与的人物或道具 ID。'
     return None

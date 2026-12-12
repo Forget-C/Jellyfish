@@ -201,7 +201,7 @@ def _remap_shared_designs(result, before, after, source):
     """Keep shared content and remap only scopes whose original coverage can be preserved."""
     original_spans = {shot['id']: source_span(source, shot['excerpt']) for shot in before}
     for design in result.designs:
-        for note in [*design.fields.values(), *(phase.frame for phase in design.phases)]:
+        for note in design.fields.values():
             scope = note.scope
             if not scope or not set(scope.shot_ids) & original_spans.keys():
                 continue

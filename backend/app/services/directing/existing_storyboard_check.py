@@ -39,12 +39,7 @@ def saved_repair_fields(document: CanvasDocument, report: StoryboardReviewReport
                          or origin.semantic_key.startswith(f'shot:{key}:')}
             if not scope or not scope <= set(issue.shot_ids) or (target.shot_id and target.shot_id not in scope):
                 continue
-            if target.field_id.startswith('phase:'):
-                phase_id = target.field_id.removeprefix('phase:')
-                phase = next((item for item in getattr(card, 'phases', ()) if item.id == phase_id), None)
-                note = phase.frame if phase else None
-            else:
-                note = getattr(getattr(card, 'fields', card), target.field_id, None)
+            note = getattr(getattr(card, 'fields', card), target.field_id, None)
             if (isinstance(note, DesignField) and note.authorship == 'model' and note.state == 'proposal'
                     and not getattr(note, 'document', None)):
                 fields[target.key] = (target, note, scope)

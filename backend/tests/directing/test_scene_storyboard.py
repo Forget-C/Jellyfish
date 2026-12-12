@@ -25,7 +25,7 @@ async def test_faithful_storyboard_builds_real_canvas_candidate_with_verified_so
         'missed_objects': [{'id': 'rain', 'kind': 'character', 'name': '小雨', 'excerpt': '小雨推门'}],
         'shots': [
             {'id': 'open', 'excerpt': '小雨推门。', 'object_ids': ['rain'], 'designs': [
-                {'id': 'action', 'card_type': 'direction.performance', 'object_id': 'rain',
+                {'id': 'action', 'topic': 'performance', 'object_id': 'rain',
                  'fields': {'physical_action': {'state': 'fact', 'text': '推门', 'excerpt': '小雨推门'}}}]},
             {'id': 'close', 'excerpt': '小雨关灯。', 'object_ids': ['rain']},
         ],
@@ -207,12 +207,12 @@ async def test_faithful_storyboard_builds_real_canvas_candidate_with_verified_so
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(('card_type', 'field', 'subject', 'reason'), [
-    ('direction.blocking', 'position', 'warehouse', '场所'),
-    ('direction.camera', 'viewpoint', 'rain', '不接受'),
-    ('direction.blocking', 'position', 'unknown', '未登记'),
+@pytest.mark.parametrize(('topic', 'field', 'subject', 'reason'), [
+    ('blocking', 'position', 'warehouse', '场所'),
+    ('camera', 'viewpoint', 'rain', '不接受'),
+    ('blocking', 'position', 'unknown', '未登记'),
 ])
-async def test_storyboard_repairs_the_invalid_design_subject(tmp_path, monkeypatch, card_type, field, subject, reason):
+async def test_storyboard_repairs_the_invalid_design_subject(tmp_path, monkeypatch, topic, field, subject, reason):
     """A repair can identify the bad subject without dropping the design or the location."""
     original = '小雨走进仓库。'
     proposal = '用仓库门框交代小雨的位置'
@@ -228,14 +228,14 @@ async def test_storyboard_repairs_the_invalid_design_subject(tmp_path, monkeypat
             if 'storyboard_draft' in json.loads(messages[1].content):
                 return SimpleNamespace(content='{"issues": []}')
             calls.append(messages[-1].content)
-            design = {'id': 'door', 'card_type': card_type, 'object_id': subject,
+            design = {'id': 'door', 'topic': topic, 'object_id': subject,
                       'fields': {field: {'state': 'proposal', 'text': proposal}}}
-            lighting = {'id': 'light', 'card_type': 'direction.lighting', 'object_id': 'rain',
+            lighting = {'id': 'light', 'topic': 'lighting', 'object_id': 'rain',
                         'fields': {'light_direction': {'state': 'proposal', 'text': '用侧光表现门框'}}}
             feedback = json.loads(calls[-1].split('\n', 1)[1]) if len(calls) == 2 else []
             issues = {tuple(issue['loc']): issue['msg'] for issue in feedback}
             if reason in issues.get(('shots', 0, 'designs', 0, 'object_id'), ''):
-                if card_type == 'direction.camera':
+                if topic == 'camera':
                     design.pop('object_id')
                 else:
                     design['object_id'] = 'rain'
@@ -280,7 +280,7 @@ async def test_storyboard_repairs_the_invalid_design_subject(tmp_path, monkeypat
         card = next(card for card in document['cards'] if card['type'] == 'model.image')
         text = ''.join(part['text'] for part in card['prompt']['segments'])
         assert '用侧光表现门框' in text and proposal in text
-        if card_type == 'direction.blocking':
+        if topic == 'blocking':
             assert '小雨' in text
 
 
@@ -292,8 +292,8 @@ async def test_default_complete_storyboard_keeps_proposals_distinct_from_source_
     proposal = {'state': 'proposal', 'text': '以低机位表现起身动作', 'excerpt': original, 'reason': '突出动作变化'}
     shot = {'id': 'action', 'excerpt': original, 'narrative_role': fact}
     complete = {'shots': [{**shot, 'visible_result': proposal, 'designs': [
-        {'id': 'camera', 'card_type': 'direction.camera', 'fields': {'viewpoint': proposal}},
-        {'id': 'light', 'card_type': 'direction.lighting', 'fields': {'light_direction': {
+        {'id': 'camera', 'topic': 'camera', 'fields': {'viewpoint': proposal}},
+        {'id': 'light', 'topic': 'lighting', 'fields': {'light_direction': {
             'state': 'undecided', 'reason': '待确认场地光线'}}},
     ]}]}
     calls = []
@@ -398,7 +398,7 @@ async def test_reextract_requires_confirmed_revised_scene_and_undo_restores_sour
             excerpt = '小雨关门。' if '小雨关门。' in str(messages) else old
             verb = '关门' if excerpt != old else '推门'
             output = {'shots': [{'id': 'door', 'excerpt': excerpt, 'designs': [{
-                'id': 'light', 'card_type': 'direction.lighting',
+                'id': 'light', 'topic': 'lighting',
                 'fields': {'light_direction': {'state': 'fact', 'text': verb, 'excerpt': excerpt}}}]}]}
             if excerpt == old:
                 output['missed_objects'] = [{'id': 'handle', 'name': '门把', 'kind': 'prop', 'excerpt': old}]

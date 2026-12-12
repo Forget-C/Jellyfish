@@ -5,11 +5,11 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 from app.core.contracts.directing.scene_storyboard import SceneStoryboard
-from app.services.directing.storyboard_scope import SUBJECT_PORTS
-from app.services.generation_canvas.catalog import CARD_TITLES
+from app.services.directing.storyboard_scope import SUBJECT_TOPICS
+from app.services.directing.storyboard_fields import TOPIC_TITLES
 
 
-SUBJECT_LABELS = {'direction.lighting': '照明对象', 'direction.movement': '运动对象'}
+SUBJECT_LABELS = {'lighting': '照明对象', 'movement': '运动对象'}
 
 
 @dataclass
@@ -59,13 +59,13 @@ def _annotate(note, role, label):
 
 
 def _subject_conflict(design, label, role):
-    fields = [*design.fields.values(), *(phase.frame for phase in design.phases)]
+    fields = design.fields.values()
     return any(note.text and not _neutral_setting(note.text) and not _expresses_subject(note.text, label, role)
                for note in fields)
 
 
 def _preserve_subject(design, label, role):
-    fields = [*design.fields.values(), *(phase.frame for phase in design.phases)]
+    fields = design.fields.values()
     active = [note for note in fields if note.state in ('fact', 'proposal') and note.text.strip()]
     other = [note for note in active if not _expresses_subject(note.text, label, role)]
     if any(not _neutral_setting(note.text) for note in other):
@@ -90,10 +90,10 @@ def repair_design_subjects(draft, args, selected=None):
     groups.extend((f'镜头 {number}', shot, shot.designs) for number, shot in enumerate(candidate.shots, 1))
     for location, shot, designs in groups:
         for design in designs:
-            if not design.object_id or design.card_type in SUBJECT_PORTS:
+            if not design.object_id or design.topic in SUBJECT_TOPICS:
                 continue
-            title = CARD_TITLES.get(design.card_type, '设计卡')
-            role = SUBJECT_LABELS.get(design.card_type)
+            title = TOPIC_TITLES.get(design.topic, '设计')
+            role = SUBJECT_LABELS.get(design.topic)
             if role:
                 identity = f"design-subject:{shot.id if shot else 'scene'}:{design.id}"
                 label = labels.get(design.object_id)

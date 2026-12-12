@@ -28,7 +28,7 @@ class StoryboardPromptOutput(StoryboardPromptPlacements):
 
 
 class GeneratedVideoPrompt(BaseModel):
-    """Prompt placements written by storyboard generation for a video model card."""
+    """Marker for directly editable storyboard prose."""
+    model_config = ConfigDict(extra='forbid')
     version: Literal[1] = 1
-    designs: list[StoryboardPromptDesign] = Field(default_factory=list)
     edit_confirmed: bool = False

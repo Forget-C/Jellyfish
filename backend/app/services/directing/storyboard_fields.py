@@ -1,7 +1,34 @@
 """分镜提取、审查和制作共享的字段词表，独立于画布可创建的卡片类型。"""
 
+TOPIC_TITLES = {
+    'movement': '运镜',
+    'composition': '景别与构图',
+    'camera': '机位与视角',
+    'lighting': '光影与色彩',
+    'focus': '焦点与成像',
+    'style': '画面风格',
+    'space_rule': '空间规则',
+    'continuity': '连续性设计',
+    'fact': '不可改事实',
+    'creative_control': '创作控制',
+    'guidance': '生成指导',
+    'criterion': '验收要求',
+    'dialogue': '对白',
+    'sound': '声音安排',
+    'narrative': '叙事概览',
+    'beat': '叙事节拍',
+    'event': '事件与刺激',
+    'blocking': '站位与走位',
+    'activity': '镜内活动',
+    'environment': '环境活动与留白',
+    'situation': '角色情境',
+    'performance': '人物表演',
+    'performance_rule': '表演规则',
+    'space': '空间关系',
+}
+
 DESIGN_FIELDS = {
-    'direction.movement': {
+    'movement': {
         'movement_type': '运动方式',
         'movement_start': '起始画面',
         'movement_trigger': '触发条件',
@@ -9,7 +36,7 @@ DESIGN_FIELDS = {
         'movement_speed': '运动速度',
         'end_frame': '结束画面',
     },
-    'direction.composition': {
+    'composition': {
         'shot_size': '景别',
         'composition': '构图重心',
         'frame_position': '画面位置',
@@ -17,21 +44,21 @@ DESIGN_FIELDS = {
         'negative_space': '留白',
         'composition_requirements': '构图要求',
     },
-    'direction.camera': {
+    'camera': {
         'viewpoint': '观察视点',
         'position': '机位位置',
         'height_angle': '高度与角度',
         'lens_effect': '焦段与透视意图',
         'support': '支撑方式',
     },
-    'direction.lighting': {
+    'lighting': {
         'light_sources': '光源',
         'light_direction': '光线方向',
         'light_regions': '明暗区域',
         'exposure_color': '曝光与色温',
         'color_relationship': '色彩关系',
     },
-    'direction.focus': {
+    'focus': {
         'depth_focus': '景深与焦点',
         'focus_change': '焦点变化',
         'optical_effects': '光学效果',
@@ -40,86 +67,86 @@ DESIGN_FIELDS = {
         'adjacent_requirements': '相邻镜头衔接',
         'prohibitions': '禁止项',
     },
-    'direction.style': {
+    'style': {
         'direction': '风格方向',
         'visual_features': '视觉特征',
         'materials': '材质倾向',
         'colors': '色彩倾向',
         'notes': '自定义说明',
     },
-    'direction.space_rule': {
+    'space_rule': {
         'spatial_basis': '空间依据',
         'shootable_area': '可拍区域',
         'axis': '轴线',
         'scale': '空间尺度',
     },
-    'direction.continuity': {
+    'continuity': {
         'before': '前态',
         'change': '变化',
         'after': '后态',
         'following_constraints': '后续约束',
     },
-    'direction.fact': {
+    'fact': {
         'fact': '不可改事实',
         'source_basis': '来源依据',
     },
-    'direction.creative_control': {
+    'creative_control': {
         'freedom': '创作控制程度',
         'allowed_range': '允许发挥范围',
         'keep': '需要保持',
         'undecided': '待确定事项',
     },
-    'direction.guidance': {
+    'guidance': {
         'priority': '编译优先级',
         'reference_requirements': '参考绑定要求',
         'sound_strategy': '声音策略',
         'prohibitions': '禁止项',
     },
-    'direction.criterion': {
+    'criterion': {
         'standard': '可观察判断标准',
     },
-    'direction.dialogue': {
+    'dialogue': {
         'content': '对白正文',
         'language_pronunciation': '语言／发音要求',
         'audiovisual_relation': '声画关系说明',
     },
-    'direction.sound': {
+    'sound': {
         'source_description': '声源说明',
         'environment': '环境声',
         'action_sound': '动作声',
         'music': '音乐约束',
         'hierarchy': '声音层次／主次关系',
     },
-    'direction.narrative': {
+    'narrative': {
         'viewpoint': '观察视点',
         'information_change': '信息变化',
         'relationship_change': '人物关系变化',
         'turning_point': '关键转折',
         'open_questions': '待确定问题',
     },
-    'direction.beat': {
+    'beat': {
         'objective': '行动目标',
         'obstacle': '阻碍',
         'expected_change': '预期变化',
         'audience_must_see': '必须让观众看到',
     },
-    'direction.event': {
+    'event': {
         'action_change': '动作或变化说明',
     },
-    'direction.anchor': {
+    'space': {
         'position': '位置',
         'orientation': '方位与朝向',
         'spatial_relation': '空间关系',
         'scale': '尺度依据',
     },
-    'direction.blocking': {
+    'blocking': {
         'position': '位置',
         'orientation': '方位与朝向',
         'initiative': '主动权',
         'path': '路径',
         'transition_reason': '状态切换原因',
     },
-    'direction.activity': {
+    'activity': {
         'task': '持续任务',
         'attention': '注意对象说明',
         'main_action_effect': '对主戏的作用',
@@ -130,16 +157,16 @@ DESIGN_FIELDS = {
         'depth': '景深层次',
         'intensity': '活动强度',
     },
-    'direction.environment': {
+    'environment': {
         'activity': '环境活动',
         'empty_space': '刻意留白',
         'reason': '留白理由',
     },
-    'direction.situation': {
+    'situation': {
         'situation': '当前处境',
         'relationship': '人物关系',
     },
-    'direction.performance': {
+    'performance': {
         'objective': '人物目标',
         'obstacle': '阻碍',
         'subtext': '潜台词',
@@ -156,7 +183,7 @@ DESIGN_FIELDS = {
         'exit_state': '结束状态',
         'avoid': '避免的表现',
     },
-    'direction.performance_rule': {
+    'performance_rule': {
         'applicability': '表演适用说明',
     },
 }

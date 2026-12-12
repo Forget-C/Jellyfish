@@ -230,7 +230,7 @@ async def test_parked_van_still_informs_the_offscreen_detail_shot(tmp_path, monk
                           'shots': [{'id': 'alley', 'excerpt': alley, 'object_ids': [van]},
                                     {'id': 'wait', 'excerpt': wait, 'object_ids': ['person', van]},
                                     {'id': 'detail', 'excerpt': detail, 'object_ids': ['person']}],
-                          'designs': [{'id': 'parked-van', 'card_type': 'direction.continuity', 'object_id': van,
+                          'designs': [{'id': 'parked-van', 'topic': 'continuity', 'object_id': van,
                                        'fields': {'before': {'state': 'fact', 'text': '白色面包车停在胡同里',
                                                              'excerpt': alley, 'scope': {'shot_ids': ['detail']}},
                                                   'following_constraints': {'state': 'proposal', 'text': state,

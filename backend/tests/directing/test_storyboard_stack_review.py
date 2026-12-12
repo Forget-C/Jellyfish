@@ -22,7 +22,7 @@ async def test_storyboard_stack_changes_require_exact_review_and_restore_as_one_
     original = '小雨在侧光和顶光之间推门。小雨关灯。小雨离开。'
     shots = [{'id': key, 'excerpt': excerpt} for key, excerpt in (
         ('door', '小雨在侧光和顶光之间推门。'), ('light', '小雨关灯。'), ('leave', '小雨离开。'))]
-    design = {'id': 'direction', 'card_type': 'direction.lighting',
+    design = {'id': 'direction', 'topic': 'lighting',
               'fields': {'light_direction': {'state': 'fact', 'text': '侧光', 'excerpt': '小雨在侧光和顶光之间推门'}}}
     shots[0]['designs'] = [design]
 

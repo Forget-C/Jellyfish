@@ -8,11 +8,11 @@ from dataclasses import dataclass
 from pydantic import ValidationError
 
 from app.services.directing.storyboard_draft_findings import draft_findings
-from app.services.generation_canvas.catalog import CARD_TITLES
+from app.services.directing.storyboard_fields import TOPIC_TITLES
 from app.core.contracts.directing.scene_storyboard import SceneStoryboard, StoryboardStructureOption
 
 
-ASSOCIATIONS = frozenset(('object_ids', 'object_id', 'scope', 'dependencies', 'frame_target', 'frame_targets'))
+ASSOCIATIONS = frozenset(('object_ids', 'object_id', 'scope', 'dependencies'))
 
 
 def structure_content(value):
@@ -128,7 +128,7 @@ def shared_subject_scope_choice(saved: dict, args: dict) -> StoryboardStructureC
     numbers = {key: f'镜头 {index}' for index, key in enumerate(shots, 1)}
     location = '、'.join(numbers[key] for key in shots if key in affected)
     covered = '、'.join(numbers[key] for key in shots if key in affected - excluded)
-    label = CARD_TITLES.get(design['card_type'], '设计卡')
+    label = TOPIC_TITLES.get(design['topic'], '设计')
     name = subjects[design['object_id']]['name']
     excerpt = ' / '.join(shots[key]['excerpt'] for key in shots if key in excluded)[:320]
     return StoryboardStructureChoice(candidate, [key for key in shots if key in affected],
@@ -209,7 +209,7 @@ def validate_structure_repair(original: dict, updated: dict, issues: list[str], 
         identified = any(issue.startswith((location + '.', location + '：')) or f'设计 {identity}，' in issue for issue in issues)
         if not identified:
             continue
-        allowed.update((*path, key) for key in ('object_id', 'frame_target'))
+        allowed.add((*path, 'object_id'))
         for name, note in design.get('fields', {}).items():
             allowed.update((*path, 'fields', name, key) for key in ('scope', 'dependencies'))
             scope = note.get('scope') or {}
@@ -280,7 +280,7 @@ def user_structure_issues(saved: dict, objects: list[dict], *, source_text: str 
             targets = [(index, shot) for index, shot in enumerate(shots) if shot['id'] in missing]
             if targets and len(targets) == len(set(missing)):
                 location = '、'.join(f'镜头 {index + 1:02d}' for index, _shot in targets)
-                label = CARD_TITLES.get(shared.get('card_type'), '设计卡').removesuffix('卡')
+                label = TOPIC_TITLES.get(shared.get('topic'), '设计')
                 name = names.get(shared.get('object_id'))
                 row.update(title=f'{location} · 共享{label}',
                     explanation=f'“{name}”的共享{label}适用于{location}，但这些镜头未将该对象列为参与对象。' if name else f'共享{label}涉及的对象未被列入{location}的参与对象，相关对象无法识别。',
