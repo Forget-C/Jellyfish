@@ -2,13 +2,14 @@ import { useRef, useState } from 'react'
 import { Flex, Select } from 'antd'
 import { ArrowDownOutlined, ArrowUpOutlined, DisconnectOutlined, PlusOutlined } from '@ant-design/icons'
 import { WorkbenchButton, WorkbenchIconButton } from '../../../components/workbench/WorkbenchButton'
+import { WorkbenchDialogActions, WorkbenchModal } from '../../../components/workbench/WorkbenchModal'
 import { useUiText } from '../../../uiText'
 import type { CanvasDocument, ShotDesignCard, ShotProduction } from '../../../services/generated'
 import { useGraphRules } from './CanvasCatalogContext'
 
 type Role = ShotProduction['role']
 
-const roles: Record<string, Role[]> = {
+export const productionRoles: Record<string, Role[]> = {
   'model.image': ['image', 'start_frame', 'end_frame', 'alternative'],
   'model.video': ['segment', 'alternative'],
   'model.text': ['text'],
@@ -19,9 +20,52 @@ export const productionLabels = {
   segment: '制作片段', alternative: '备选拍法', text: '文本制作',
 }
 
+function RoleSelector({ choices, label, role, disabled, onChange }: {
+  choices: Role[]; label: string; role?: Role; disabled?: boolean; onChange: (value: Role) => void
+}) {
+  const t = useUiText()
+  if (role && (disabled || choices.length < 2)) return <small>{t(productionLabels[role])}</small>
+  return <Select<Role> aria-label={label} placeholder={t('制作用途')} virtual={false} value={role} onChange={onChange}
+    options={choices.map(value => ({ value, label: t(productionLabels[value]) }))} />
+}
+
+/** 拖线与点线编辑同一制作项。取消或未选择图片用途时不提交。 */
+export function ProductionDialog({ shot, model, modelName, shotName, previous, document, onCancel, onChange }: {
+  shot: ShotDesignCard; document: CanvasDocument; previous?: { name: string; role: Role }; model: NonNullable<CanvasDocument['cards']>[number]; modelName: string; shotName: string;
+  onCancel: () => void; onChange: (items: ShotProduction[]) => void
+}) {
+  const t = useUiText()
+  const items = shot.productions || []
+  const existing = items.find(item => item.model_card_id === model.id)
+  const choices = productionRoles[model.type || '']
+  const [role, setRole] = useState<Role | undefined>(existing?.role || previous?.role || (model.type === 'model.image' ? undefined : choices[0]))
+  const links = document.edges?.filter(edge => edge.target_card === model.id && edge.target_port === 'acceptance_basis') || []
+  const local = 'acceptance_requirements' in model ? model.acceptance_requirements?.length || 0 : 0
+  const automatic = 'automatic_check' in model && model.automatic_check?.enabled
+  const save = () => {
+    if (!role || !choices.includes(role)) return
+    const item = { model_card_id: model.id, role }
+    onChange(existing ? items.map(value => value === existing ? item : value) : [...items, item])
+  }
+  return <WorkbenchModal open width={480} title={t(previous ? '转移制作归属' : existing ? '编辑制作归属' : '关联制作')} onCancel={onCancel}
+    footer={<WorkbenchDialogActions secondary={existing && <WorkbenchButton variant="danger" onClick={() => onChange(items.filter(item => item !== existing))}>{t('解除制作归属')}</WorkbenchButton>}>
+      <WorkbenchButton onClick={onCancel}>{t('取消')}</WorkbenchButton>
+      <WorkbenchButton variant="primary" disabled={!role || existing?.role === role} onClick={save}>{t(previous ? '确认转移' : existing ? '保存用途' : '确认关联')}</WorkbenchButton>
+    </WorkbenchDialogActions>}>
+    <Flex vertical gap="small">
+      {previous ? <>
+        <strong>{previous.name} → {shotName}</strong>
+        <span>{modelName} · {t(productionLabels[previous.role])}</span>
+        <span>{t('保留局部要求 {{count}} 条、直接验收关联 {{links}} 项', { count: local, links: links.length })} · {t(automatic ? '自动验收开启' : '自动验收关闭')}</span>
+      </> : <strong>{shotName} → {modelName}</strong>}
+      <RoleSelector choices={choices} label={t('制作用途')} role={role} onChange={setRole} />
+    </Flex>
+  </WorkbenchModal>
+}
+
 /** 归属在镜头一侧维护。片段调序只交换连续片段，不移动其他制作项。 */
-export function ShotProductions({ shot, document, disabled, onChange }: {
-  shot: ShotDesignCard; document: CanvasDocument; disabled?: boolean; onChange: (items: ShotProduction[]) => void
+export function ShotProductions({ shot, document, disabled, onTransfer, onChange }: {
+  shot: ShotDesignCard; document: CanvasDocument; disabled?: boolean; onTransfer?: (id: string) => void; onChange: (items: ShotProduction[]) => void
 }) {
   const t = useUiText()
   const { cardTitles } = useGraphRules()
@@ -36,16 +80,21 @@ export function ShotProductions({ shot, document, disabled, onChange }: {
   const items = shot.productions || []
   const cards = document.cards || []
   const assigned = new Set(cards.flatMap(card => 'productions' in card ? card.productions?.map(item => item.model_card_id) || [] : []))
-  const models = cards.filter(card => roles[card.type || ''])
+  const models = cards.filter(card => productionRoles[card.type || ''])
   const title = (id: string) => document.display_titles?.['card:' + id]
   const names = new Map(models.map(card => {
     const name = title(card.id)
     const duplicate = name && models.some(other => other.id !== card.id && title(other.id) === name)
     return [card.id, name && !duplicate ? name : (name || cardTitles[card.type || '']) + ' · ' + card.id.slice(0, 8)]
   }))
-  const options = models.filter(card => !assigned.has(card.id)).map(card => ({ value: card.id, label: names.get(card.id) }))
-  const available = (id: string) => roles[models.find(card => card.id === id)?.type || ''] || []
+  const options = models.filter(card => !items.some(item => item.model_card_id === card.id)).map(card => ({ value: card.id, label: names.get(card.id) }))
+  const available = (id: string) => productionRoles[models.find(card => card.id === id)?.type || ''] || []
   const choose = (id: string) => {
+    if (assigned.has(id)) {
+      close()
+      onTransfer?.(id)
+      return
+    }
     const choices = available(id)
     const item = { model_card_id: id, role: choices[0] }
     if (choices.length > 1) setDraft(item)
@@ -54,12 +103,8 @@ export function ShotProductions({ shot, document, disabled, onChange }: {
       close()
     }
   }
-  const usage = (item: ShotProduction, label: string, change: (role: Role) => void) => {
-    const choices = available(item.model_card_id)
-    if (disabled || choices.length < 2) return <small>{t(productionLabels[item.role])}</small>
-    return <Select<Role> aria-label={label} virtual={false} value={item.role} onChange={change}
-      options={choices.map(role => ({ value: role, label: t(productionLabels[role]) }))} />
-  }
+  const usage = (item: ShotProduction, label: string, change: (role: Role) => void) =>
+    <RoleSelector choices={available(item.model_card_id)} label={label} role={item.role} disabled={disabled} onChange={change} />
   const segments = items.flatMap((item, index) => item.role === 'segment' ? [index] : [])
   const move = (from: number, to: number) => {
     const next = [...items]

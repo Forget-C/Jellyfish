@@ -31,11 +31,11 @@ import type { CSSProperties, PointerEvent, ReactNode, SetStateAction } from 'rea
 import { AimOutlined, MinusOutlined, PlusOutlined, CloseOutlined, ScissorOutlined, GroupOutlined, MoreOutlined, AppstoreOutlined } from '@ant-design/icons'
 import { WorkbenchModal, WorkbenchDialogActions } from '../../../components/workbench/WorkbenchModal'
 import { WorkbenchIconButton } from '../../../components/workbench/WorkbenchButton'
-import { productionLabels } from './ShotProductions'
+import { ProductionDialog, productionLabels, productionRoles } from './ShotProductions'
 import { CanvasToolbarMenu } from './CanvasToolbarMenu'
 import { ConfigProvider, Dropdown, Modal, Input, Select, Space, Tooltip, Image } from 'antd'
 import { StudioGenerationCanvasesService as Canvases, StudioFilesService, LlmService } from '../../../services/generated'
-import type { CanvasCatalog, CanvasDocument, NamedImageReferenceCard, CanvasModelCapability, CanvasNodeRead, CanvasRunRead, CanvasResolvedOutput, ModelRead, ModelSettingsRead, OutputIdentity, TextContentCard, VideoModelCard } from '../../../services/generated'
+import type { CanvasCatalog, CanvasDocument, ShotDesignCard, NamedImageReferenceCard, CanvasModelCapability, CanvasNodeRead, CanvasRunRead, CanvasResolvedOutput, ModelRead, ModelSettingsRead, OutputIdentity, TextContentCard, VideoModelCard } from '../../../services/generated'
 import { CanvasDragHandle, CanvasEdge, useCanvasViewport } from '../../../components/canvas/Canvas'
 import type { CanvasPoint } from '../../../components/canvas/geometry'
 import { createSurfaceGesture } from './surfaceGesture'
@@ -220,6 +220,11 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
   const connectionTrigger = useRef<HTMLElement>()
   const connectionMenu = useRef<HTMLDivElement>(null)
   const [detailTrigger, setDetailTrigger] = useState<HTMLElement>()
+  const [production, setProduction] = useState<{ source: string; target: string }>()
+  const productionShot = production && cards.find(card => card.id === production.source && card.type === 'direction.shot') as ShotDesignCard | undefined
+  const productionModel = production && cards.find(card => card.id === production.target && productionRoles[card.type || ''])
+  const previousShot = production && cards.find((card): card is ShotDesignCard => 'productions' in card && card.id !== production.source && !!card.productions?.some(item => item.model_card_id === production.target))
+  const previousRole = previousShot?.productions?.find(item => item.model_card_id === production?.target)?.role
   const [showAllProductions, setShowAllProductions] = useState(false)
   const [minimapOpen, setMinimapOpen] = useState(false)
   const [reason, setReason] = useState('')
@@ -1174,14 +1179,31 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
     if (!added.document) { setReason(added.reason); return }
     edit(added.document)
   }
+  // 只有从镜头端口发起的手势表示归属。生成卡的来源选择器仍然独立采用素材。
+  const productionPair = (source: string, target: string) =>
+    cards.some(card => card.id === source && card.type === 'direction.shot') &&
+    cards.some(card => card.id === target && productionRoles[card.type || ''])
+  const chooseConnection = (source: string, target: string, side: ConnectionSide) => {
+    if (!productionPair(source, target)) { connection.choose(target, side); return }
+    cancelConnection()
+    if (readonly) return
+    const shot = cards.find(card => card.id === source) as ShotDesignCard
+    const owner = cards.find(card => 'productions' in card && card.productions?.some(item => item.model_card_id === target))
+    setSelected([source])
+    setSelectedEdgeId(undefined)
+    setReason('')
+    if (!owner && cards.some(card => card.id === target && card.type === 'model.text')) {
+      updateCard({ ...shot, productions: [...(shot.productions || []), { model_card_id: target, role: 'text' }] })
+    } else setProduction({ source, target })
+  }
   const finishDrag = (event: PointerEvent) => {
     if (!drag) return
     const target = connectionPointAt(event.clientX, event.clientY)
     if (!target) { setReason(uiText("连接已取消，请拖到目标连接点")); cancelConnection(); return }
-    connection.choose(target.dataset.card!, target.dataset.connectionSide as ConnectionSide)
+    chooseConnection(drag.card, target.dataset.card!, target.dataset.connectionSide as ConnectionSide)
   }
   const chooseAccessibleTarget = (targetId: string, side: ConnectionSide = 'left') => {
-    if (accessibleConnection) connection.choose(targetId, side)
+    if (accessibleConnection) chooseConnection(accessibleConnection.card, targetId, side)
   }
   connectionActions.current = {
     options: compatibleOptions,
@@ -1207,11 +1229,12 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
     const id = result?.id || card.id
     const definition = cardDefinitions[card.type || '']
     const sourceConnection = drag || accessibleConnection
-    const options = !result && sourceConnection && id !== sourceConnection.card ? compatibleOptions(sourceConnection.card, id) : []
+    const canProduce = !result && sourceConnection && productionPair(sourceConnection.card, id)
+    const options = !canProduce && !result && sourceConnection && id !== sourceConnection.card ? compatibleOptions(sourceConnection.card, id) : []
     const outputName = ({ text: '文本', image: '图片', video: '视频', audio: '音频' })[definition?.modality || 'text']
     const hoveredPoint = drag ? connectionPointAt(drag.x, drag.y) : undefined
     const summary = result ? (result.output.available === false ? uiText("当前输出缺失") : linkedResultTitle(result.output))
-      : sourceConnection && id !== sourceConnection.card
+      : canProduce ? uiText("关联制作") : sourceConnection && id !== sourceConnection.card
         ? existingSource(sourceConnection.card, id) ? uiText("已连接，选择可定位连线")
           : options[0] ? uiText(connectionPolicy(document, options[0])?.message || "") : uiText(connectionFailure(sourceConnection.card, id))
         : (runtime?.outputs[card.id]?.length || 0) > 1 ? uiText("{{name}} · {{count}} 项", { name: uiText(outputName), count: runtime?.outputs[card.id]?.length }) : uiText(outputName)
@@ -1222,7 +1245,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
         return edge.source_card === card.id && sides.source === side || edge.target_card === card.id && sides.target === side
       })
       return <Tooltip key={side} title={summary} trigger={['hover', 'focus']} open={drag ? !!hoveredPoint && hoveredPoint.dataset.card === id && hoveredPoint.dataset.connectionSide === side : undefined}>
-        <button type="button" disabled={readonly || result?.output.available === false} className="generation-connection-point" data-card={id} data-connection-side={side} data-connected={connected} data-connecting={!!drag || !!accessibleConnection} data-compatible={sourceConnection ? options.length > 0 : undefined} aria-label={uiText("{{value1}}侧连接点", { value1: uiText(sideLabels[side]) })} onKeyDown={event => {
+        <button type="button" disabled={readonly || result?.output.available === false} className="generation-connection-point" data-card={id} data-connection-side={side} data-connected={connected} data-connecting={!!drag || !!accessibleConnection} data-compatible={sourceConnection ? canProduce || options.length > 0 : undefined} aria-label={uiText("{{value1}}侧连接点", { value1: uiText(sideLabels[side]) })} onKeyDown={event => {
           if (event.defaultPrevented || event.nativeEvent.isComposing || event.key !== 'Enter' && event.key !== ' ') return
           event.preventDefault(); event.stopPropagation()
           if (accessibleConnection) chooseAccessibleTarget(id, side)
@@ -1445,6 +1468,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
       const horizontal = Math.abs(to.x - from.x) >= Math.abs(to.y - from.y)
       const text = uiText(productionLabels[role]) + (role === 'segment' ? ' ' + segment : '')
       return <CanvasEdge key={JSON.stringify([source, target])} className="generation-production-edge"
+        onInspect={readonly ? undefined : () => setProduction({ source, target })}
         d={connectionPath(from, to, sides.source, sides.target, lane)}
         label={`${cardLabel(source)} → ${cardLabel(target)} · ${text}`}
         caption={{ x: (from.x + to.x) / 2 + (horizontal ? 0 : lane * .75),
@@ -1545,7 +1569,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
         {control?.action === '查看卡片' && <div role="status">{uiText("无法定位原位置。问题所指的正文片段已不可用。")}</div>}
         {designDestination?.action === '查看卡片' && <div role="status">{uiText("无法定位原位置。问题所指的设计字段或引用已不可用。")}</div>}
         {/* 只读文本仍可聚焦选取；写入由正文readOnly和导入禁用保护。 */}
-        {DetailRenderer && <ConfigProvider componentDisabled={detailReadonly}><fieldset disabled={detailReadonly && !(detailCard.type === 'review.check' || detailCard.type === 'content.text' || !!source && detailCard.type === 'content.basis' || detailCard.type?.startsWith('model.') || isReferenceDesign(detailCard))} className="generation-card-body" data-canvas-details={document.id} data-card-details={detailCard.id}><DesignReferenceBoundary onChange={updateCard} onDisconnect={id => { const edge = latest.current.edges?.find(item => item.id === id); if (edge) removeEdge(edge) }} onLocateDesign={(cardId, fieldId) => { setDesignFieldTarget({ cardId, fieldId, serial: Date.now() }); navigateInspection.current(cardId) }} targetField={targetField} card={detailCard} document={document} savedRevision={savedRevision} modelOutputs={runtime?.outputs} sourceActions={sourceStack ? undefined : modelSources(detailCard)} disabled={detailReadonly} editorOpen={detailId === detailCard.id}><DetailRenderer suppressAutomaticDefaults={!!diagnostic || !!source || detailCard.id !== detailId} requirementNameValidationRequested={invalidRequirementNames.has(detailCard.id)} onLocateDesign={(cardId, fieldId) => { setDesignFieldTarget({ cardId, fieldId, serial: Date.now() }); navigateInspection.current(cardId) }} onUndoDesign={history?.canUndo && !detailReadonly ? history.undo : undefined} editorOpen={detailId === detailCard.id} savedCard={savedDocument?.cards?.find(card => card.id === detailCard.id)} savedRevision={savedRevision} documentPending={!!editingStatus} key={detailCard.id} card={detailCard} document={document} projectId={(document.project_id || '')} onChange={updateCard}
+        {DetailRenderer && <ConfigProvider componentDisabled={detailReadonly}><fieldset disabled={detailReadonly && !(detailCard.type === 'review.check' || detailCard.type === 'content.text' || !!source && detailCard.type === 'content.basis' || detailCard.type?.startsWith('model.') || isReferenceDesign(detailCard))} className="generation-card-body" data-canvas-details={document.id} data-card-details={detailCard.id}><DesignReferenceBoundary onChange={updateCard} onDisconnect={id => { const edge = latest.current.edges?.find(item => item.id === id); if (edge) removeEdge(edge) }} onLocateDesign={(cardId, fieldId) => { setDesignFieldTarget({ cardId, fieldId, serial: Date.now() }); navigateInspection.current(cardId) }} targetField={targetField} card={detailCard} document={document} savedRevision={savedRevision} modelOutputs={runtime?.outputs} sourceActions={sourceStack ? undefined : modelSources(detailCard)} disabled={detailReadonly} editorOpen={detailId === detailCard.id}><DetailRenderer onTransferProduction={target => setProduction({ source: detailCard.id, target })} suppressAutomaticDefaults={!!diagnostic || !!source || detailCard.id !== detailId} requirementNameValidationRequested={invalidRequirementNames.has(detailCard.id)} onLocateDesign={(cardId, fieldId) => { setDesignFieldTarget({ cardId, fieldId, serial: Date.now() }); navigateInspection.current(cardId) }} onUndoDesign={history?.canUndo && !detailReadonly ? history.undo : undefined} editorOpen={detailId === detailCard.id} savedCard={savedDocument?.cards?.find(card => card.id === detailCard.id)} savedRevision={savedRevision} documentPending={!!editingStatus} key={detailCard.id} card={detailCard} document={document} projectId={(document.project_id || '')} onChange={updateCard}
           onAcceptanceToggle={(sourceId, enabled) => {
             const current = latest.current
             const edge = current.edges?.find(item => item.target_card === detailCard.id && item.source_card === sourceId && item.target_port === 'acceptance_basis')
@@ -1605,6 +1629,19 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
       add(type,{x:(contextMenu.x-box.left-transform.x)/transform.scale,y:(contextMenu.y-box.top-transform.y)/transform.scale},entry,true)
       setContextMenu(undefined)
     }} />}
+    {!readonly && productionShot && productionModel && <ProductionDialog
+      document={document} previous={previousShot && previousRole ? { name: stackMemberTitle(previousShot.id), role: previousRole } : undefined}
+      shot={productionShot} model={productionModel} shotName={stackMemberTitle(productionShot.id)} modelName={stackMemberTitle(productionModel.id)}
+      onCancel={() => setProduction(undefined)} onChange={productions => {
+        if (previousShot) {
+          const removed = updateStoryboardReference(latest.current, { ...previousShot, productions: previousShot.productions?.filter(item => item.model_card_id !== productionModel.id) }, operations, capability)
+          if (!removed.document) { setReason(removed.reason); return }
+          const added = updateStoryboardReference(removed.document, { ...productionShot, productions }, operations, capability)
+          if (!added.document) { setReason(added.reason); return }
+          edit(added.document)
+        } else if (!updateCard({ ...productionShot, productions })) return
+        setProduction(undefined)
+      }} />}
     <WorkbenchModal title={uiText("替换视频来源？")} open={!!processorReplacement} onCancel={() => setProcessorReplacement(undefined)}
       footer={<WorkbenchDialogActions secondary={<Button onClick={() => setProcessorReplacement(undefined)}>{uiText("取消")}</Button>}>
         <Button onClick={replaceProcessorSource}>{uiText("替换来源")}</Button></WorkbenchDialogActions>}>
@@ -2005,7 +2042,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
         const from = { x: origin.x * transform.scale + transform.x, y: origin.y * transform.scale + transform.y }
         const target = connectionPointAt(drag.x, drag.y)
         const targetCard = target?.dataset.card, side = target?.dataset.connectionSide as ConnectionSide | undefined
-        const snapped = targetCard && side && compatibleOptions(drag.card, targetCard).length ? anchor(targetCard, side) : undefined
+        const snapped = targetCard && side && (productionPair(drag.card, targetCard) || compatibleOptions(drag.card, targetCard).length) ? anchor(targetCard, side) : undefined
         const to = snapped ? { x: snapped.x * transform.scale + transform.x, y: snapped.y * transform.scale + transform.y } : { x: drag.x - (rect?.left || 0), y: drag.y - (rect?.top || 0) }
         return connectionPath(from, to, drag.side, side)
       })()} fill="none" stroke="var(--wb-focus)" strokeWidth="2" markerEnd="url(#generation-preview-arrow)" /><defs><marker id="generation-preview-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L10 5 L0 10 Z" fill="var(--wb-focus)" /></marker></defs></svg>}

@@ -252,7 +252,7 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
             automaticWaitExpired={state.automaticWaitExpired} targetReportId={state.postTarget?.reportId} targetSerial={state.postTarget?.serial} onOpenReport={state.openReport} onCancel={cancel} cancelling={cancelling}
             onRefreshReports={state.refresh} /> },
           { key: 'joint', label: uiText("联合验收"), children: editorOpen &&
-            <JointCheckPanel key={`${state.targetId}:${savedRevision}:${state.checkModelId}`} /> },
+            <JointCheckPanel key={state.targetId} /> },
           { key: 'history', label: uiText("检查记录"), forceRender: true, children: history },
         ]} />
       </CanvasEditorFooter.Provider>

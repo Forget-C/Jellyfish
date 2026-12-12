@@ -19,7 +19,7 @@ import './designPresetEditor.css'
 
 const shotFields = ['visible_result', 'narrative_role', 'estimated_duration']
 
-export function DesignCardEditor({ card: raw, document, onChange, disabled, editorOpen, onUndoDesign, requirementNameValidationRequested }: CardRendererProps) {
+export function DesignCardEditor({ card: raw, document, onChange, disabled, editorOpen, onUndoDesign, onTransferProduction, requirementNameValidationRequested }: CardRendererProps) {
   const uiText = useUiText()
   const { cardDefinitions } = useGraphRules()
   const card = raw as AcceptanceCriterionCard | ShotDesignCard
@@ -75,7 +75,7 @@ export function DesignCardEditor({ card: raw, document, onChange, disabled, edit
           {shotFields.flatMap(id => definitions.filter(field => field.id === id)).map(({ id, label }) => <ReferencedDesignFieldEditor compact key={id} label={uiText(label)}
             purpose="design" value={fields[id]} onChange={value => onChange({ ...card, [id]: value })} />)}
         </div>
-        <ShotProductions key={String(editorOpen)} shot={card} document={document} disabled={disabled} onChange={productions => onChange({ ...card, productions })} />
+        <ShotProductions onTransfer={onTransferProduction} key={String(editorOpen)} shot={card} document={document} disabled={disabled} onChange={productions => onChange({ ...card, productions })} />
       </> : <AcceptanceRequirementsEditor card={card as AcceptanceCriterionCard} document={document} disabled={disabled} onChange={onChange} />}
     </section>
     {references && <div className="design-preset-candidates">{references.renderCandidates()}</div>}
