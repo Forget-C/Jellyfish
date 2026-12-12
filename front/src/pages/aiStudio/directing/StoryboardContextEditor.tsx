@@ -193,7 +193,7 @@ export function StoryboardContextEditor({ projectId, chapterId, draft, scene, on
             onStoryIds={value => { setChangedObjects(true); setStoryIds(value); setAction(editingSaved ? 'refresh' : 'adopt') }}
             reloadAssets={reloadAssets} />
         </>}
-        <h3>{uiText("视频模型")}</h3>
+        <h3>{uiText("目标视频模型")}</h3>
         <VideoModelPicker model={model} onChange={value => { setModelChanged(true); setModel(value) }} />
       </div>
     </WorkspaceScrollPanel>

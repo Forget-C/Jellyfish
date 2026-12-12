@@ -292,6 +292,9 @@ class ControlledModel:
             text = args['script_text']
             return SimpleNamespace(content=json.dumps({'shots': [{'id': 'entry', 'excerpt': text,
                 'visible_result': {'state': 'fact', 'text': text, 'excerpt': text}}]}))
+        if args.get('script_text') == '静候五秒。' and 'mode' in args:
+            return SimpleNamespace(content=json.dumps({'shots': [
+                {'id': 'pause', 'excerpt': '静候五秒。', 'estimated_seconds': 5}]}))
         if args.get('script_text') in ('窗外大雨。', '序。', '窗外', '大雨。') and 'mode' in args:
             shot = {'id': 'rain', 'excerpt': args['script_text']}
             if 'video_timing' in args:

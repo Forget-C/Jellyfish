@@ -4,7 +4,7 @@ import { useStoryboardImpact } from '../../../directing/useStoryboardImpact'
 import { intersects } from '../../../directing/StoryboardNotes'
 import { useStoryboardSubmission } from './useStoryboardSubmission'
 import { ObjectBatchButton, StoryboardRange } from './StoryboardRange'
-import { BatchVideoModelDialog } from '../../../directing/StoryboardVideoModel'
+import { BatchVideoModelDialog, VideoModelInfo } from '../../../directing/StoryboardVideoModel'
 import { xStoryboardWindow } from '../../../directing/storyboardWindow'
 import { buildFileDownloadUrl } from '../../../assets/utils'
 import { Alert, Button, Image, Input, InputNumber, Modal, Select, Space } from 'antd'
@@ -248,7 +248,8 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
             <dt>{uiText("对象参考")}</dt>
             {!context?.objects?.length && <dd>{uiText("未指定")}</dd>}
             {context?.objects?.map(item => <dd key={item.id}>{item.name} · {item.excerpt}</dd>)}
-            <dt>{uiText("视频模型")}</dt><dd>{context?.model_name || uiText("仅生成分镜设计")}</dd>
+            <dt>{uiText("目标视频模型")}</dt><dd>{context?.model_name || uiText("仅生成分镜设计")}</dd>
+            <dd><VideoModelInfo model={context?.model_id} /></dd>
             {context?.individual_model && <dd>{uiText("已单独配置")}</dd>}
           </dl>
           </>}

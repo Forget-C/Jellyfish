@@ -22,6 +22,7 @@ from app.models.task import Task
 from app.schemas.storyboard_interaction import StoryboardHistory
 from app.services.task_service import AWAITING_STORYBOARD_ANSWER
 from app.models.studio import Chapter
+from app.services.generation_canvas.model_options import default_video_option
 
 
 class EditorCommand(Contract):
@@ -273,8 +274,17 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
         retained = {item.id for item in scenes if previous.get(item.id) == item.span.model_dump()}
         row.shooting_notes = [dict(note, excluded=[key for key in note['excluded'] if key in retained])
                               for note in row.shooting_notes]
-    row.contexts = {scene.id: row.contexts[scene.id] for scene in scenes if scene.id in (row.contexts or {})
-                    and previous.get(scene.id) == scene.span.model_dump()}
+    contexts = {scene.id: row.contexts[scene.id] for scene in scenes if scene.id in (row.contexts or {})
+                and previous.get(scene.id) == scene.span.model_dump()}
+    if stage == 'configure' and not analyzing:
+        # 空字典固定纯设计，只有未确认的草稿才读取系统默认。旧版已确认草稿沿用纯设计。
+        if row.initial_video_model is None:
+            option = await default_video_option(db) if row.stage != 'configure' else None
+            row.initial_video_model = {'model_id': option.id, 'model_name': option.name} if option else {}
+        if row.initial_video_model:
+            for scene in scenes:
+                contexts.setdefault(scene.id, dict(row.initial_video_model))
+    row.contexts = contexts
     if row.task_ids or row.waiting_authorizations:
         old = {item['id']: DraftScene.model_validate(item) for item in row.scenes}
         chosen = {item.id for item in scenes if item.selected}

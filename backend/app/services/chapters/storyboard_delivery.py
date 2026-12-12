@@ -225,6 +225,7 @@ async def deliver(db: AsyncSession, project_id: str, chapter_id: str, draft_id: 
     row.authorization_receipts = None
     row.task_ids = active
     row.shooting_notes = None
+    row.initial_video_model = None
     row.contexts = None
     row.temporary_edits = None
     row.stage, row.raw_text, row.scenes = 'delivered', '', []
