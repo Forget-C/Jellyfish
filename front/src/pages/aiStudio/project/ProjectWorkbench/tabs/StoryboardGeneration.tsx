@@ -1,14 +1,14 @@
 import { Alert, Button, Checkbox, Input, InputNumber, Select, Space } from 'antd'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
-import { StudioChaptersService, type CandidateRevision, type DraftRead, type ObjectChoice, type SceneRun, type StoryboardAnswer } from '../../../../../services/generated'
+import { StudioChaptersService, type CandidateRevision, type DraftRead, type ObjectChoice, type ObjectConflict, type DraftScene, type SceneRun, type StoryboardAnswer } from '../../../../../services/generated'
 import { useUiText } from '../../../../../uiText'
 import { divisionLocation } from '../../../directing/StoryboardDivisionPage'
 
-type Props = { projectId: string; chapterId: string; initial: DraftRead }
+type Props = { projectId: string; chapterId: string; initial: DraftRead; onDirty: (dirty: boolean) => void; leave: (exit: () => void) => void }
 
-export function StoryboardGeneration({ projectId, chapterId, initial }: Props) {
+export function StoryboardGeneration({ projectId, chapterId, initial, onDirty, leave }: Props) {
   const uiText = useUiText()
   const navigate = useNavigate()
   const [draft, setDraft] = useState(initial)
@@ -18,6 +18,16 @@ export function StoryboardGeneration({ projectId, chapterId, initial }: Props) {
   const [notes, setNotes] = useState<Record<string, string>>({})
   const [accepted, setAccepted] = useState(false)
   const [choices, setChoices] = useState<Record<string, ObjectChoice>>({})
+  const [edits, setEdits] = useState<Record<string, Record<number, string>>>({})
+  const unsavedShots = draft.runs?.some(run => run.shots?.some((shot, i) => {
+    const value = edits[run.task_id]?.[i]
+    return value !== undefined && value !== (run.descriptions?.[i] ?? shot)
+  }))
+  const dirty = !!unsavedShots || accepted || Object.keys(choices).length > 0 ||
+    draft.runs?.some(run => run.question && opinions[run.question.id]) ||
+    draft.scenes.some(scene => scene.selected !== false && scene.predecessor_id && !scene.continuity_text &&
+      notes[scene.id] && !draft.runs?.some(run => run.scene_id === scene.id))
+  useEffect(() => { onDirty(dirty) }, [dirty, onDirty])
   const [retrySave, setRetrySave] = useState(false)
   const draftId = initial.id
   const canvasPath = (id: string) => `/projects/${encodeURIComponent(projectId)}/chapters/${encodeURIComponent(chapterId)}/canvases/${encodeURIComponent(id)}`
@@ -47,7 +57,7 @@ export function StoryboardGeneration({ projectId, chapterId, initial }: Props) {
   }
   const location = { projectId, chapterId, draftId }
   const selected = draft.scenes.filter(scene => scene.selected !== false)
-  const missingContinuity = selected.some(item => item.predecessor_id && !item.continuity_text &&
+  const missingContinuity = (item: DraftRead['scenes'][number]) => Boolean(item.predecessor_id && !item.continuity_text &&
     !selected.some(candidate => candidate.id === item.predecessor_id))
   const pending = selected.filter(scene => !draft.runs?.some(run => run.scene_id === scene.id)
     && !selected.some(previous => previous.id === scene.predecessor_id))
@@ -88,7 +98,7 @@ export function StoryboardGeneration({ projectId, chapterId, initial }: Props) {
   return <>
     <h3>{draft.name}</h3>
     {error && <Alert type="error" message={error} action={<Button onClick={() => void update(() => StudioChaptersService.storyboardDraft(location))}>{uiText("刷新")}</Button>} />}
-    <Button disabled={busy} onClick={() => navigate(divisionLocation(projectId, chapterId, draft.id))}>{uiText("调整划分")}</Button>
+    <Button disabled={busy} onClick={() => leave(() => navigate(divisionLocation(projectId, chapterId, draft.id)))}>{uiText("调整划分")}</Button>
     {draft.scenes.length > 1 && <Checkbox disabled={busy}
       checked={selected.length === draft.scenes.length} indeterminate={!!selected.length && selected.length < draft.scenes.length}
       onChange={event => select(event.target.checked)}>{uiText("全选")}</Checkbox>}
@@ -96,15 +106,15 @@ export function StoryboardGeneration({ projectId, chapterId, initial }: Props) {
       const previous = draft.scenes.find(item => item.id === scene.predecessor_id)
       const prior = draft.runs?.find(run => run.scene_id === previous?.id)
       return <section key={scene.id}>
-      {draft.canvas_id && draft.scenes.length === 1 ? <strong>{scene.title}</strong> : <Checkbox disabled={busy} checked={scene.selected !== false}
-        onChange={event => select(event.target.checked, scene.id)}>{scene.title}</Checkbox>}
+      <Checkbox disabled={busy} checked={scene.selected !== false}
+        onChange={event => select(event.target.checked, scene.id)}>{scene.title}</Checkbox>
       {draft.expired_reference_ids?.includes(scene.id) && <Alert type="error" message={uiText("项目参考已失效，请更新对象参考")} />}
       {draft.stale_scene_ids?.includes(scene.id) && <Alert type="warning" message={uiText("依据已变化，请重新生成")} />}
       <p>{draft.contexts?.[scene.id]?.note}</p>
       <p>{draft.contexts?.[scene.id]?.model_name}</p>
       {draft.contexts?.[scene.id]?.objects?.map(item => <p key={item.id}>{item.name} · {item.excerpt}</p>)}
-      <Button disabled={busy} onClick={() => navigate(divisionLocation(projectId, chapterId, draft.id)
-        + '?context=' + encodeURIComponent(scene.id))}>{uiText("核对生成依据")}</Button>
+      <Button disabled={busy} onClick={() => leave(() => navigate(divisionLocation(projectId, chapterId, draft.id)
+        + '?context=' + encodeURIComponent(scene.id)))}>{uiText("核对生成依据")}</Button>
       <p>{Array.from(draft.raw_text).slice(scene.span.start, scene.span.end).join('')}</p>
       {index > 0 && <Select disabled={busy} allowClear
         aria-label={uiText("{{scene}}承接场次", { scene: scene.title })} placeholder={uiText("独立生成")}
@@ -113,35 +123,23 @@ export function StoryboardGeneration({ projectId, chapterId, initial }: Props) {
         onChange={value => saveScenes(draft.scenes.map(item => item.id === scene.id
           ? { ...item, predecessor_id: value ?? null, continuity_text: null } : item))} />}
       {previous && scene.selected !== false && !draft.runs?.some(item => item.scene_id === scene.id) &&
-        (previous.selected === false ? <Space wrap>
-          <Button disabled={busy} onClick={() => select(true, previous.id)}>
-            {uiText("补选「{{scene}}」", { scene: previous.title })}
-          </Button>
-          {scene.continuity_text ? <span>{scene.continuity_text}</span> : <>
-            <Input aria-label={uiText("{{scene}}承接说明", { scene: scene.title })} maxLength={2000}
-              placeholder={uiText("填写「{{scene}}」的结束状态", { scene: previous.title })}
-              value={notes[scene.id]} onChange={event => setNotes({ ...notes, [scene.id]: event.target.value })} />
-            <Button disabled={busy || !notes[scene.id]?.trim()} onClick={() => saveScenes(draft.scenes.map(item =>
-              item.id === scene.id ? { ...item, continuity_text: notes[scene.id].trim() } : item))}>
-              {uiText("确认承接说明")}
-            </Button>
-          </>}
-        </Space> : prior?.status === 'succeeded' ? <Space wrap>
-          <Input aria-label={uiText("{{scene}}承接说明", { scene: scene.title })} maxLength={2000}
-            placeholder={uiText("填写「{{scene}}」的结束状态", { scene: previous.title })}
-            value={notes[scene.id]} onChange={event => setNotes({ ...notes, [scene.id]: event.target.value })} />
-          <Button disabled={busy || !notes[scene.id]?.trim()} onClick={() => void update(() =>
-            StudioChaptersService.generateChapterStoryboard({ ...location, requestBody: {
-              revision: draft.revision, scene_id: scene.id,
-              continuity: { scene_id: previous.id, task_id: prior.task_id, text: notes[scene.id].trim() },
-            } }))}>{uiText("确认承接并生成")}</Button>
-        </Space> : <p>{uiText("等待「{{scene}}」确认承接", { scene: previous.title })}</p>)}
+        <ContinuityEditor scene={scene} previous={previous} prior={prior} busy={busy}
+          note={notes[scene.id] ?? ''} onChange={text => setNotes({ ...notes, [scene.id]: text })}
+          onInclude={() => select(true, previous.id)} onConfirm={text => {
+            if (previous.selected === false) {
+              saveScenes(draft.scenes.map(item => item.id === scene.id ? { ...item, continuity_text: text } : item))
+            } else if (prior) {
+              void update(() => StudioChaptersService.generateChapterStoryboard({ ...location, requestBody: {
+                revision: draft.revision, scene_id: scene.id, continuity: { scene_id: previous.id, task_id: prior.task_id, text },
+              } }))
+            }
+          }} />}
       {draft.scenes.length > 1 && pending.includes(scene) && <Space>
         {draft.canvas_id && <span>{uiText("待生成")}</span>}
-        <Button disabled={missingContinuity || busy} onClick={() => generate(scene.id)}>{uiText("生成本场")}</Button>
+        <Button disabled={missingContinuity(scene) || busy} onClick={() => generate(scene.id)}>{uiText("生成本场")}</Button>
       </Space>}
     </section>})}
-    {(!draft.canvas_id || pending.length > 0) && <Button disabled={missingContinuity || !pending.length} type="primary" loading={busy} onClick={() => generate()}>
+    {(!draft.canvas_id || pending.length > 0) && <Button disabled={pending.some(missingContinuity) || !pending.length} type="primary" loading={busy} onClick={() => generate()}>
       {draft.scenes.length === 1 ? uiText("开始生成") : uiText("开始生成（{{count}} 场）", { count: pending.length })}
     </Button>}
     {draft.canvas_id && <p>{draft.runs?.filter(run => run.status === 'succeeded').length}/{selected.length}</p>}
@@ -167,57 +165,36 @@ export function StoryboardGeneration({ projectId, chapterId, initial }: Props) {
       </>}
       {run.status === 'succeeded' && <>
         <h4>{uiText("待核对")}</h4>
-        <CandidateShots run={run} busy={busy} title={draft.scenes.find(item => item.id === run.scene_id)!.title}
+        <CandidateShots edited={edits[run.task_id] ?? {}} setEdited={value => setEdits({ ...edits, [run.task_id]: value })}
+          run={run} busy={busy} title={draft.scenes.find(item => item.id === run.scene_id)!.title}
           onRevise={change => void update(() => StudioChaptersService.reviseChapterStoryboard({
             ...location, requestBody: { ...change, task_id: run.task_id, revision: draft.revision },
           }))} />
         {run.issues?.map((issue, i) => <Alert key={i} type="warning" message={issue.requirements} description={issue.suggestion} />)}
       </>}
     </section>)}
-    {!!draft.conflicts?.length && <section>
-      <h4>{uiText("待整合确认")}</h4>
-      {draft.conflicts.map(({ current, previous }) => {
-        const evidence = (item: typeof current) => <p>
-          {draft.scenes.find(scene => scene.id === item.scene_id)?.title} · {item.name} · {item.excerpt}
-          {' · '}{uiText("镜头")} {item.shot_numbers.join('、')} {item.file_id}
-        </p>
-        const decide = (action: ObjectChoice['action'], target?: string) =>
-          setChoices({ ...choices, [current.card_id]: { action, target } })
-        const choice = choices[current.card_id]
-        return <section key={current.card_id}>
-          {evidence(current)}
-          <Button aria-pressed={choice?.action === 'separate'} onClick={() => decide('separate')}>{uiText("分别保留")}</Button>
-          {previous.map(item => <div key={item.card_id}>
-            {evidence(item)}
-            <Space wrap>
-              <Button type={choice?.target === item.card_id && choice.action === 'merge' ? 'primary' : 'default'}
-                onClick={() => decide('merge', item.card_id)}>{uiText("确认合并")}</Button>
-              <Button type={choice?.target === item.card_id && choice.action === 'local' ? 'primary' : 'default'}
-                onClick={() => decide('local', item.card_id)}>{uiText("限定本场")}</Button>
-            </Space>
-          </div>)}
-        </section>
-      })}
-    </section>}
+    {!!draft.conflicts?.length && <ObjectReview conflicts={draft.conflicts} scenes={draft.scenes}
+      choices={choices} setChoices={setChoices} busy={busy} />}
     {!!draft.runs?.length && draft.runs.length === selected.length && draft.runs.every(run => run.status === 'succeeded') && <Space wrap>
       {draft.runs.some(run => run.issues?.length) && <Checkbox checked={accepted} onChange={event => setAccepted(event.target.checked)}>
         {uiText("已核对以上问题，仍采用本次分镜")}
       </Checkbox>}
-      <Button type="primary" loading={busy} disabled={!!draft.expired_reference_ids?.length || draft.conflicts?.some(item => !choices[item.current.card_id]) || (!accepted && draft.runs.some(run => run.issues?.length))}
+      <Button type="primary" loading={busy} disabled={unsavedShots || !!draft.expired_reference_ids?.length || draft.conflicts?.some(item => !choices[item.current.card_id]) || (!accepted && draft.runs.some(run => run.issues?.length))}
         onClick={() => void deliver()}>{retrySave ? uiText("重试保存") : uiText("确认并生成画布")}</Button>
     </Space>}
   </>
 }
 
 
-function CandidateShots({ run, title, busy, onRevise }: {
+function CandidateShots({ run, title, busy, onRevise, edited, setEdited }: {
+  edited: Record<number, string>
+  setEdited: (value: Record<number, string>) => void
   run: SceneRun
   title: string
   busy: boolean
   onRevise: (change: Omit<CandidateRevision, 'revision' | 'task_id'>) => void
 }) {
   const uiText = useUiText()
-  const [edited, setEdited] = useState<Record<number, string>>({})
   const [operation, setOperation] = useState<{ index: number; action: 'split' | 'merge' | 'reorder' }>()
   const [cut, setCut] = useState(2)
   const [redo, setRedo] = useState(false)
@@ -261,4 +238,94 @@ function CandidateShots({ run, title, busy, onRevise }: {
       <Button disabled={busy} onClick={() => onRevise({ action: 'scene' })}>{uiText("确认重做本场")}</Button>
     </Space>} /> : <Button disabled={busy || !!operation} onClick={() => setRedo(true)}>{uiText("重做本场")}</Button>}
   </>
+}
+
+
+/** 多项按当前冲突逐项核对，最终随交付一次提交。 */
+function ObjectReview({ conflicts, scenes, choices, setChoices, busy }: {
+  conflicts: ObjectConflict[]
+  scenes: DraftScene[]
+  choices: Record<string, ObjectChoice>
+  setChoices: (choices: Record<string, ObjectChoice>) => void
+  busy: boolean
+}) {
+  const uiText = useUiText()
+  const [index, setIndex] = useState(conflicts.length === 1 ? 0 : -1)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const open = useRef<HTMLButtonElement>(null)
+  const entered = useRef(false)
+  useEffect(() => {
+    if (entered.current) (index < 0 ? open.current : heading.current)?.focus()
+  }, [index])
+  const count = conflicts.filter(item => choices[item.current.card_id]).length
+  const item = conflicts[index]
+  if (!item) return <section>
+    <h4>{uiText("待整合确认")}</h4>
+    <Space wrap>
+      <span>{uiText("已选择 {{count}}/{{total}} 项", { count, total: conflicts.length })}</span>
+      <Button ref={open} onClick={() => {
+        entered.current = true
+        setIndex(Math.max(0, conflicts.findIndex(entry => !choices[entry.current.card_id])))
+      }}>{uiText("逐项确认")}</Button>
+    </Space>
+  </section>
+  const { current, previous } = item
+  const evidence = (item: typeof current) => <p>
+    {scenes.find(scene => scene.id === item.scene_id)?.title} · {item.name} · {item.excerpt}
+    {' · '}{uiText("镜头")} {item.shot_numbers.join('、')} {item.file_id}
+  </p>
+  const decide = (action: ObjectChoice['action'], target?: string) =>
+    setChoices({ ...choices, [current.card_id]: { action, target } })
+  const choice = choices[current.card_id]
+  return <section>
+    <h4 ref={heading} tabIndex={-1}>{uiText("待整合确认")} · {current.name} · {index + 1}/{conflicts.length}</h4>
+    {conflicts.length > 1 && <Space wrap>
+      <Button onClick={() => setIndex(-1)}>{uiText("返回总览")}</Button>
+      <Button disabled={!index} onClick={() => setIndex(index - 1)}>{uiText("上一项")}</Button>
+      <Button disabled={index === conflicts.length - 1} onClick={() => setIndex(index + 1)}>{uiText("下一项")}</Button>
+    </Space>}
+    {evidence(current)}
+    <Button disabled={busy} aria-pressed={choice?.action === 'separate'} onClick={() => decide('separate')}>{uiText("分别保留")}</Button>
+    {previous.map(item => <div key={item.card_id}>
+      {evidence(item)}
+      <Space wrap>
+        <Button disabled={busy} type={choice?.target === item.card_id && choice.action === 'merge' ? 'primary' : 'default'}
+          onClick={() => decide('merge', item.card_id)}>{uiText("确认合并")}</Button>
+        <Button disabled={busy} type={choice?.target === item.card_id && choice.action === 'local' ? 'primary' : 'default'}
+          onClick={() => decide('local', item.card_id)}>{uiText("限定本场")}</Button>
+      </Space>
+    </div>)}
+  </section>
+}
+
+
+/** 未勾选前场时允许手填依据，勾选后须等前场结果通过。 */
+function ContinuityEditor({ scene, previous, prior, busy, note, onChange, onInclude, onConfirm }: {
+  scene: DraftScene
+  previous: DraftScene
+  prior?: SceneRun
+  busy: boolean
+  note: string
+  onChange: (value: string) => void
+  onInclude: () => void
+  onConfirm: (value: string) => void
+}) {
+  const uiText = useUiText()
+  const manual = previous.selected === false
+  if (!manual && prior?.status !== 'succeeded') {
+    return <p>{uiText("等待「{{scene}}」确认承接", { scene: previous.title })}</p>
+  }
+  return <Space wrap>
+    {manual && <Button disabled={busy} onClick={onInclude}>
+      {uiText("补选「{{scene}}」", { scene: previous.title })}
+    </Button>}
+    {manual && scene.continuity_text ? <span>{scene.continuity_text}</span> : <>
+      <Input aria-label={uiText("{{scene}}承接说明", { scene: scene.title })} maxLength={2000}
+        placeholder={uiText("填写「{{scene}}」的结束状态", { scene: previous.title })}
+        value={note} onChange={event => onChange(event.target.value)} />
+      <Button disabled={busy || !note.trim()} onClick={() => onConfirm(note.trim())}>
+        {manual ? uiText("确认承接说明") : uiText("确认承接并生成")}
+      </Button>
+    </>}
+  </Space>
 }

@@ -160,13 +160,13 @@ async def deliver(db: AsyncSession, project_id: str, chapter_id: str, draft_id: 
         raise HTTPException(409, '项目参考已失效，请更新对象参考')
     candidates = {scene.id: scene_document(draft, scene, tasks[row.task_ids[scene.id]], body.accept_issues)
                   for scene in selected}
-    resolve_objects([tasks[row.task_ids[scene.id]] for scene in selected], body.choices)
+    choices = resolve_objects([tasks[row.task_ids[scene.id]] for scene in selected], body.choices)
     links = {scene.id: tasks[row.task_ids[scene.id]].input_snapshot['run_args'].get('continuity')
              for scene in selected}
     document = assemble_scenes(draft, candidates, links)
     document.name = draft.name
     if len(selected) > 1:
-        consolidate(document, body.choices)
+        consolidate(document, choices)
     canvas = await db.get(GenerationCanvas, row.canvas_id, with_for_update=True)
     if not canvas or canvas.project_id != project_id or canvas.kind != 'creating':
         raise HTTPException(409, '目标画布已变化')

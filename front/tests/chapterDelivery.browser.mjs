@@ -122,7 +122,7 @@ try {
   assert.equal(rejected.status, 409)
   assert.equal((await request(list)).pagination.total, 0)
   await page.route('**/storyboard-drafts/*/deliver?*', route => route.abort(), { times: 1 })
-  await drawer.getByRole('checkbox').check()
+  await drawer.getByRole('checkbox', { name: '已核对以上问题，仍采用本次分镜' }).check()
   await button('确认并生成画布').click()
   await button('重试保存').waitFor()
   assert.equal((await request(address + query)).runs[0].task_id, draft.runs[0].task_id)
@@ -352,12 +352,37 @@ try {
   const solo = chapters + '/chapter-a/storyboard-drafts/' + soloId
   const isolated = scenes.map(scene => ({ ...scene, selected: scene.id === 'a',
     predecessor_id: scene.id === 'a' ? 'z' : null }))
-  const saved = await request(solo + query, 'PUT', { ...division, scenes: isolated })
+  const saved = await request(solo + query, 'PUT', { ...division, name: '独立承接', scenes: isolated })
   await page.goto('http://127.0.0.1:4595/projects/canvas-project?tab=chapters&canvases=chapter-a&draft=' + soloId)
   await button('补选「开场」').waitFor()
   assert.ok(await button('开始生成（1 场）').isDisabled())
   await assert.rejects(request(solo + '/generate' + query, 'POST', { revision: saved.revision }), /422/)
   assert.equal((await request(solo + query)).canvas_id, null)
+  await check('转场').click()
+  const independent = drawer.locator('section').filter({ hasText: '转场' }).getByRole('button', { name: '生成本场' })
+  await button('开始生成（2 场）').waitFor()
+  assert.ok(await independent.isEnabled())
+  await independent.click()
+  await drawer.getByText('1/2', { exact: true }).waitFor()
+  assert.deepEqual((await request(solo + query)).runs.map(run => run.scene_id), ['m'])
+  const unsaved = drawer.getByLabel('雨景承接说明')
+  await unsaved.fill('未保存的承接')
+  for (const exit of [() => page.keyboard.press('Escape'), () => button('返回').click(),
+    () => page.mouse.click(25, 300)]) {
+    await exit()
+    await button('继续编辑').click()
+    await page.getByRole('dialog').filter({ hasText: '放弃修改' }).waitFor({ state: 'hidden' })
+    assert.equal(await unsaved.inputValue(), '未保存的承接')
+  }
+  await button('返回').click()
+  await button('放弃修改').click()
+  const resumed = drawer.getByRole('button', { name: /独立承接.*1\/2/ })
+  await resumed.waitFor()
+  await page.waitForFunction(el => el === document.activeElement, await resumed.elementHandle())
+  await resumed.click()
+  await unsaved.waitFor()
+  assert.equal(await unsaved.inputValue(), '')
+  await check('转场').click()
   await button('补选「开场」').click()
   await drawer.getByText('等待「开场」确认承接').waitFor()
   await check('开场').click()
@@ -443,6 +468,17 @@ try {
   const renumbered = await request(api + '/api/v1/studio/generation-canvases/' + keep.canvas_id + query)
   assert.deepEqual(renumbered.document.cards.filter(card => card.type === 'direction.shot').map(card => card.name),
     ['第1场 · 镜头 01', '第2场 · 镜头 01'])
+  const remainingId = crypto.randomUUID()
+  const remaining = chapters + '/chapter-a/storyboard-drafts/' + remainingId
+  const only = { ...scenes[1], selected: false }
+  const original = await request(remaining + query, 'PUT', { ...division, scenes: [scenes[0], only] })
+  await request(remaining + '/generate' + query, 'POST', { revision: original.revision })
+  await request(remaining + query, 'PUT', { ...division, revision: original.revision, scenes: [only] })
+  await page.goto('http://127.0.0.1:4595/projects/canvas-project?tab=chapters&canvases=chapter-a&draft=' + remainingId)
+  await button('调整划分').waitFor()
+  assert.ok(await check('转场').isVisible())
+  await check('转场').click()
+  await button('开始生成').waitFor()
   const updatedText = '窗外大雨。'
   await request(chapters + '/chapter-a', 'PATCH', { raw_text: updatedText })
   await page.goto('http://127.0.0.1:4595/projects/canvas-project?tab=chapters&canvases=chapter-a&draft=' + soloId)
@@ -468,12 +504,40 @@ try {
   const fresh = await request(api + '/api/v1/studio/generation-canvases/' + revised.canvas_id + query)
   assert.equal(fresh.document.cards.find(card => card.type === 'content.basis').text, updatedText)
   assert.equal(fresh.document.fixed_source.chapter_version, revised.source_version)
-  const beforeMerge = (await request(list)).pagination.total
   const script = '阿青进门。阿青换装。阿青离场。'
   await request(chapters + '/chapter-a', 'PATCH', { raw_text: script })
   const id = crypto.randomUUID()
   const flow = chapters + '/chapter-a/storyboard-drafts/' + id
   const source_version = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(script))).toString('hex')
+  if (context) {
+    const knownId = crypto.randomUUID()
+    const known = chapters + '/chapter-a/storyboard-drafts/' + knownId
+    await request(known + query, 'PUT', { ...division, name: '沿用身份', source_version,
+      scenes: scenes.slice(0, 2).map((scene, i) => ({ ...scene, span: { start: i * 5, end: i * 5 + 5 } })) })
+    await page.goto('http://127.0.0.1:4595/projects/canvas-project?tab=chapters&canvases=chapter-a&draft=' + knownId)
+    for (const n of [0, 1]) {
+      await button('核对生成依据').nth(n).click()
+      await button('提取对象').click()
+      await button('采用本次对象').waitFor()
+      if (n) {
+        await page.getByLabel('阿青的故事身份').click()
+        await page.locator('.ant-select-item-option').filter({ hasText: '开场 · 阿青' }).click()
+      }
+      await button('采用本次对象').click()
+      await button('保存生成依据').click()
+      await button('开始生成（2 场）').waitFor()
+    }
+    await button('开始生成（2 场）').click()
+    await button('确认并生成画布').waitFor()
+    const current = await request(known + query)
+    assert.deepEqual(current.conflicts, [])
+    assert.equal(current.runs[1].context.objects[0].story_id, current.runs[0].context.objects[0].id)
+    await button('确认并生成画布').click()
+    await page.waitForURL('**/canvases/' + current.canvas_id)
+    const delivered = await request(api + '/api/v1/studio/generation-canvases/' + current.canvas_id + query)
+    assert.equal(delivered.document.storyboard.objects.length, 1)
+  }
+  const beforeMerge = (await request(list)).pagination.total
   await request(flow + query, 'PUT', { ...division, name: '阿青的故事', source_version,
     scenes: scenes.map((scene, i) => ({ ...scene, span: { start: i * 5, end: i * 5 + 5 } })) })
   await page.goto('http://127.0.0.1:4595/projects/canvas-project?tab=chapters&canvases=chapter-a&draft=' + id)
@@ -510,7 +574,14 @@ try {
     await page.reload()
     await drawer.getByText('待整合确认', { exact: true }).waitFor()
   }
-  await button('限定本场').first().click()
+  assert.equal(await button('限定本场').count(), 0)
+  await button('逐项确认').click()
+  assert.equal(await page.evaluate(() => document.activeElement.textContent.includes('1/2')), true)
+  await button('限定本场').click()
+  await button('下一项').click()
+  await button('返回总览').click()
+  await drawer.getByText('已选择 1/2 项', { exact: true }).waitFor()
+  await button('逐项确认').click()
   await button('确认合并').last().click()
   await button('确认并生成画布').click()
   await page.waitForURL('**/canvases/' + pending.canvas_id)
@@ -525,6 +596,11 @@ try {
     const card = unified.cards.find(item => item.id === shot.card_id)
     assert.equal(card.input_bindings.find(b => b.input_port === 'participant').source.card_id, shared.description_card_id)
   }
+  const local = unified.cards.find(card => card.type === 'content.text' &&
+    unified.display_titles['card:' + card.id] === '转场 · 阿青')
+  assert.equal(local?.text, '阿青换装。')
+  assert.equal(unified.storyboard.origins[local.id].sources[0].start, 5)
+  assert.deepEqual(unified.storyboard.origins[local.id].applicability.shot_ids, unified.storyboard.scenes[1].shot_ids)
   assert.ok(unified.storyboard.shots[1].reference_overrides[shared.object_id])
   if (context) {
     assert.equal(unified.cards.filter(card => card.type === 'reference.character').length, 2)

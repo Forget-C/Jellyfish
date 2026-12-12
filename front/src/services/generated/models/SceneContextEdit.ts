@@ -13,4 +13,5 @@ export type SceneContextEdit = {
     object_task?: (string | null);
     object_action?: 'saved' | 'skip' | 'adopt';
     choices?: Record<string, (string | null)>;
+    story_ids?: Record<string, string>;
 };

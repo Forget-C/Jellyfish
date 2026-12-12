@@ -1,10 +1,13 @@
 """跨场身份核对只读候选。只有首次交付才重建卡片和实际采用关系。"""
 from typing import Literal
+from uuid import uuid4
 
 from fastapi import HTTPException
 
 from app.core.contracts.directing.common import Contract
-from app.schemas.generation_canvas import CanvasDocument
+from app.schemas.generation_canvas import (
+    CanvasDocument, CanvasStoryboardApplicability, CanvasStoryboardOrigin, TextContentCard,
+)
 
 
 class ObjectEvidence(Contract):
@@ -29,14 +32,21 @@ class ObjectChoice(Contract):
 
 
 def conflicts(tasks) -> list[ObjectConflict]:
+    """展示需要创作者决定的对象。"""
+    return _match_objects(tasks)[0]
+
+
+def _match_objects(tasks):
     """名称与素材只是提示。相同故事身份且采用一致时才无需人工核对。"""
     previous = []
+    automatic = {}
     result = []
     for task in tasks:
         document = task.result['document']
         cards = {card['id']: card for card in document['cards']}
         index = document['storyboard']
         snapshot = task.input_snapshot
+        confirmed = {obj['id']: obj.get('story_id') for obj in (snapshot.get('scene_context') or {}).get('objects', [])}
         assets = {item['id']: item.get('asset_id') for item in snapshot['run_args']['objects']}
         for item in index['objects']:
             identity = item['object_id']
@@ -47,25 +57,30 @@ def conflicts(tasks) -> list[ObjectConflict]:
                 file_id=(reference.get('image_binding') or {}).get('file_id'),
                 shot_numbers=[i for i, shot in enumerate(index['shots'], 1) if identity in shot['object_ids']])
             asset = assets.get(identity)
-            matches = [other for category, key, resource, other in previous
+            story = confirmed.get(identity) or identity
+            related = [(key, other) for category, key, resource, other in previous
                        if category == description['type'] and other.scene_id != evidence.scene_id
-                       and (key == identity or other.name == evidence.name or (asset and asset == resource))
-                       and (key != identity or (other.name, other.file_id) != (evidence.name, evidence.file_id))]
-            if matches:
+                       and (key == story or other.name == evidence.name or (asset and asset == resource))]
+            same = [other for key, other in related if key == story]
+            matches = same or [other for _, other in related]
+            if same and all((other.name, other.file_id) == (evidence.name, evidence.file_id) for other in same):
+                automatic[evidence.card_id] = ObjectChoice(action='merge', target=same[0].card_id)
+            elif matches:
                 result.append(ObjectConflict(current=evidence, previous=matches))
-            previous.append((description['type'], identity, asset, evidence))
-    return result
+            previous.append((description['type'], story, asset, evidence))
+    return result, automatic
 
 
 def resolve_objects(tasks, choices: dict[str, ObjectChoice]):
     """只接受当前场次任务中实际展示的来源与去向。"""
-    pending = conflicts(tasks)
+    pending, automatic = _match_objects(tasks)
     if set(choices) != {item.current.card_id for item in pending}:
         raise HTTPException(409, '请核对待整合对象')
     for item in pending:
         choice = choices[item.current.card_id]
         if choice.action != 'separate' and choice.target not in {other.card_id for other in item.previous}:
             raise HTTPException(409, '请核对合并对象的来源')
+    return {**automatic, **choices}
 
 
 def _rebind(document, cards, identities):
@@ -84,6 +99,19 @@ def _rebind(document, cards, identities):
             participant.object_ids = [identities.get(key, key) for key in participant.object_ids]
         for use in shot.reference_uses:
             use.object_id = identities.get(use.object_id, use.object_id)
+
+
+def _local_description(document, scene, description, shared_id):
+    """保留限定本场的状态及其镜头范围，不新建第二张共享人物卡。"""
+    index = document.storyboard
+    note = TextContentCard(id=uuid4().hex, text=description.text)
+    document.cards.append(note)
+    document.display_titles[f'card:{note.id}'] = f'{scene.title} · {description.name}'
+    shots = [shot.shot_id for shot in index.shots if shot.shot_id in scene.shot_ids
+             and description.object_id in shot.object_ids]
+    index.origins[note.id] = CanvasStoryboardOrigin(
+        semantic_key=f'scene-object:{scene.scene_id}:{shared_id}', sources=index.origins[description.id].sources,
+        applicability=CanvasStoryboardApplicability(fields=['text'], shot_ids=shots, phase='all', occurrence_ids=[]))
 
 
 def consolidate(document: CanvasDocument, choices: dict[str, ObjectChoice]):
@@ -116,6 +144,8 @@ def consolidate(document: CanvasDocument, choices: dict[str, ObjectChoice]):
         if (choice and choice.action == 'local') or (file and file.file_id) != (other and other.file_id):
             for number, scene in enumerate(index.scenes, 1):
                 if index.origins[key].sources[0].start in range(scene.start, scene.end):
+                    if choice and choice.action == 'local':
+                        _local_description(document, scene, cards[key], root.object_id)
                     reference.angle = f'第{number}场 · {reference.angle}'
                     for shot in index.shots:
                         if shot.shot_id in scene.shot_ids and item.object_id in shot.object_ids:

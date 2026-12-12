@@ -1,6 +1,6 @@
 import { StoryboardGeneration } from './StoryboardGeneration'
 import { ChapterCanvasList } from './ChapterCanvasList'
-import { Alert, Button, Dropdown } from 'antd'
+import { Alert, Button, Dropdown, Modal } from 'antd'
 import { useRef, useState, useEffect } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { ResourceEditorFrame } from '../../../assets/components/ResourceEditorFrame'
@@ -31,6 +31,13 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
   const [mode, setMode] = useState(resumeMode)
   const [params, setParams] = useSearchParams()
   const draftId = params.get('draft')
+  const [dirty, setDirty] = useState(false)
+  const restore = useRef<string>()
+  const leave = (exit: () => void) => {
+    if (!dirty) { exit(); return }
+    Modal.confirm({ zIndex: 2000, title: uiText("放弃未保存的修改？"), okText: uiText("放弃修改"),
+      cancelText: uiText("继续编辑"), onOk: () => { setDirty(false); exit() } })
+  }
   const [drafts, setDrafts] = useState<StoryboardDraftSummary[]>([])
   useEffect(() => {
     if (draftId) return
@@ -75,14 +82,22 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
     void request.then(({ data }) => setDraft(data ?? undefined)).catch(cause => { if (!request.isCancelled) setError(apiErrorMessage(cause)) })
     return () => request.cancel()
   }, [projectId, chapter.id, draftId])
+  useEffect(() => {
+    if (!draftId && restore.current) {
+      const target = document.getElementById('resume-' + restore.current)
+      if (target) { target.focus(); restore.current = undefined }
+    }
+  }, [draftId, drafts])
   if (draftId) return <ResourceEditorFrame id="storyboard-config" actions={null} open drawer drawerWidth={720}
-    title={uiText("生成分镜")} backLabel={uiText("返回")} onClose={() => {
+    title={uiText("生成分镜")} backLabel={uiText("返回")} onClose={() => leave(() => {
+      restore.current = draftId.replace(/-/g, '')
+      setDrafts([])
       const next = new URLSearchParams(params)
       next.delete('draft')
       setParams(next, { replace: true })
-    }}>
+    })}>
     {error && <Alert type="error" message={error} />}
-    {draft && <StoryboardGeneration key={draft.id} initial={draft} projectId={projectId} chapterId={chapter.id} />}
+    {draft && <StoryboardGeneration onDirty={setDirty} leave={leave} key={draft.id} initial={draft} projectId={projectId} chapterId={chapter.id} />}
   </ResourceEditorFrame>
   return <ResourceEditorFrame id="chapter-canvases" open drawer drawerWidth={720}
     title={uiText("画布 · {{title}}", { title: chapter.title })} backLabel={uiText("返回")} onClose={onClose}
@@ -98,7 +113,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
             : <Button onClick={() => onEdit(mode)}>{uiText("编辑原文")}</Button>} />}
       {!!drafts.length && <section style={{ maxHeight: '30vh', overflowY: 'auto' }}>
         <strong>{uiText("创建中")}</strong>
-        {drafts.map(item => <Button block type="text" key={item.id} onClick={() => {
+        {drafts.map(item => <Button block type="text" id={"resume-" + item.id} key={item.id} onClick={() => {
           if (item.stage === 'division') navigate(divisionLocation(projectId, chapter.id, item.id))
           else {
             const next = new URLSearchParams(params)

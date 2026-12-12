@@ -7,6 +7,7 @@ from pydantic import Field
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.chapters import storyboard_context, storyboard_objects, storyboards
 from app.services.chapters.storyboard_consolidation import conflicts
 from app.core.contracts.directing.common import Contract, Identity, Text
 from app.core.contracts.directing.storyboard_interaction import SceneContinuity, StoryboardAnswer
@@ -49,6 +50,44 @@ async def lock_draft(db: AsyncSession, project_id: str, chapter_id: str, draft_i
     if not row:
         raise HTTPException(404, '未找到该分镜草稿')
     return row
+
+
+async def get_progress(db, project_id, chapter_id, draft_id):
+    """返回当前草稿和任务状态。"""
+    row = await storyboards.load_draft(db, project_id, chapter_id, draft_id)
+    return await progress(db, row, project_id)
+
+
+async def save_division(db, project_id, chapter_id, draft_id, body):
+    """确认范围后重新计算有效任务。"""
+    await storyboards.save_division(db, project_id, chapter_id, draft_id, body)
+    return await get_progress(db, project_id, chapter_id, draft_id)
+
+
+async def save_context(db, project_id, chapter_id, draft_id, body):
+    """在同一草稿锁内保存依据并读取受影响的场次。"""
+    row = await lock_draft(db, project_id, chapter_id, draft_id)
+    await storyboard_context.prepare_context(db, project_id, row, read_draft(row), body)
+    return await progress(db, row, project_id)
+
+
+async def scene_notes(db, project_id, chapter_id, draft_id, scene_id):
+    """消失的场次不提供拍摄解释。"""
+    draft = read_draft(await storyboards.load_draft(db, project_id, chapter_id, draft_id))
+    scene = next((item for item in draft.scenes if item.id == scene_id), None)
+    return await storyboard_context.available_notes(db, chapter_id, draft.source_version, scene) if scene else []
+
+
+async def object_options(db, project_id, chapter_id, draft_id, scene_id):
+    """按当前场次范围定位候选。"""
+    draft = read_draft(await storyboards.load_draft(db, project_id, chapter_id, draft_id))
+    return await storyboard_objects.object_options(db, project_id, draft, scene_id)
+
+
+async def extract_objects(db, project_id, chapter_id, draft_id, scene_id, request_id):
+    """提交时锁定本次划分，避免混用不同版本的范围。"""
+    row = await lock_draft(db, project_id, chapter_id, draft_id)
+    return await storyboard_objects.extract_objects(db, project_id, read_draft(row), scene_id, request_id)
 
 
 async def progress(db: AsyncSession, row: StoryboardDraft, project_id: str) -> DraftRead:
@@ -174,8 +213,8 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
     else:
         pending = [scene for scene in pending if scene.predecessor_id not in selected_ids]
     if pending:
-        for scene in draft.scenes:
-            if scene.selected and scene.predecessor_id and scene.predecessor_id not in selected_ids and not scene.continuity_text:
+        for scene in pending:
+            if scene.predecessor_id and scene.predecessor_id not in selected_ids and not scene.continuity_text:
                 raise HTTPException(422, f'请补充「{scene.title}」的承接说明或补选前场')
         target = await generation_target(db, project_id, chapter_id, row, draft)
         for scene in pending:

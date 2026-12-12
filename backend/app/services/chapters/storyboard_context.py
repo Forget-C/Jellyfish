@@ -22,6 +22,7 @@ class SceneContextEdit(Contract):
     object_task: str | None = None
     object_action: Literal['saved', 'skip', 'adopt'] = 'skip'
     choices: dict[str, str | None] = Field(default_factory=dict)
+    story_ids: dict[str, Identity] = Field(default_factory=dict)
 
 
 class SceneContext(Contract):

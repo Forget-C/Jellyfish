@@ -18,6 +18,7 @@ class AdoptedObject(SceneObjectCandidate):
     """经用户确认的项目主图身份。"""
 
     image_file_id: str | None = None
+    story_id: str | None = None
 
 
 class ObjectOptions(Contract):
@@ -95,10 +96,20 @@ async def adopt_objects(db, project_id, draft, edit, context):
     if edit.object_task != options.task_id or options.status != 'succeeded':
         raise HTTPException(409, '请刷新并核对最新对象候选')
     candidates = {item.id: item for item in options.candidates}
+    # 故事身份只能来自同一草稿此前已采用的对象，不将项目资产当作身份。
+    earlier = draft.scenes[:next(i for i, scene in enumerate(draft.scenes) if scene.id == edit.scene_id)]
+    available = {(obj.story_id or obj.id, obj.kind) for scene in earlier if scene.id in draft.contexts
+                 for obj in draft.contexts[scene.id].objects}
+    used = set()
     for identity, asset_id in edit.choices.items():
         if identity not in candidates:
             raise HTTPException(422, '该对象不属于本场候选')
         item = AdoptedObject(**candidates[identity].model_dump())
+        if story_id := edit.story_ids.get(identity):
+            if (story_id, item.kind) not in available or story_id in used:
+                raise HTTPException(422, '请重新核对本场对象的故事身份')
+            used.add(story_id)
+            item.story_id = story_id
         if asset_id:
             asset = next((a for a in options.assets if a.id == asset_id and a.kind == item.kind), None)
             if not asset or not asset.main_image_file_id:

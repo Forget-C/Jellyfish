@@ -24,6 +24,11 @@ export function StoryboardContextEditor({ projectId, chapterId, draft, scene }: 
   const [loading, setLoading] = useState(false)
   const [action, setAction] = useState<SceneContextEdit['object_action']>(initial?.objects?.length ? 'saved' : 'skip')
   const [choices, setChoices] = useState<Record<string, string | null>>({})
+  const [storyIds, setStoryIds] = useState<Record<string, string>>({})
+  const earlier = draft.scenes.slice(0, draft.scenes.findIndex(item => item.id === scene.id))
+    .flatMap(item => (draft.contexts?.[item.id]?.objects ?? []).map(obj => ({
+      kind: obj.kind, label: [item.title, obj.name, obj.excerpt].join(' · '), value: obj.story_id || obj.id,
+    }))).filter((item, index, all) => all.findIndex(other => other.value === item.value) === index)
   const [reload, setReload] = useState(0)
   const extracting = references?.status === 'queued' || references?.status === 'running'
   const pending = references?.task_id && references.task_id !== initial?.reviewed_task
@@ -40,6 +45,8 @@ export function StoryboardContextEditor({ projectId, chapterId, draft, scene }: 
         setReferences(data)
         if (data.status === 'queued' || data.status === 'running') timer = setTimeout(poll, 1000)
         else if (data.status === 'succeeded') {
+          setStoryIds(Object.fromEntries((initial?.objects ?? []).flatMap(item =>
+            item.story_id ? [[item.id, item.story_id]] : [])))
           setChoices(Object.fromEntries((data.candidates || []).map(item =>
             [item.id, initial?.objects?.find(saved => saved.id === item.id)?.asset_id || null])))
         }
@@ -86,7 +93,8 @@ export function StoryboardContextEditor({ projectId, chapterId, draft, scene }: 
     try {
       await StudioChaptersService.saveStoryboardContext({ projectId, chapterId, draftId: draft.id,
         requestBody: { revision: draft.revision, scene_id: scene.id, note, model_id: model ?? null,
-          object_action: action, object_task: references?.task_id, choices } })
+          object_action: action, object_task: references?.task_id, choices,
+          story_ids: Object.fromEntries(Object.entries(storyIds).filter(([id, value]) => id in choices && value)) } })
       back()
     } catch (cause) { setError(apiErrorMessage(cause)); setSaving(false) }
   }
@@ -129,6 +137,12 @@ export function StoryboardContextEditor({ projectId, chapterId, draft, scene }: 
                 setAction(undefined)
               }}>{item.name}</Checkbox>
               <span>{item.excerpt}</span>
+              {earlier.some(option => option.kind === item.kind) &&
+                <Select style={{ width: 230 }} allowClear disabled={!(item.id in choices)}
+                  aria-label={uiText("{{name}}的故事身份", { name: item.name })}
+                  placeholder={uiText("沿用已确认的故事身份")} value={storyIds[item.id] || undefined}
+                  options={earlier.filter(option => option.kind === item.kind)}
+                  onChange={value => { setStoryIds({ ...storyIds, [item.id]: value ?? '' }); setAction(undefined) }} />}
               <Select style={{ width: 210 }} allowClear disabled={!(item.id in choices)}
                 aria-label={uiText("{{name}}的项目参考", { name: item.name })} value={choices[item.id] || undefined}
                 placeholder={uiText("不关联项目图片")}
