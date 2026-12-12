@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { DraftScene } from './DraftScene';
+import type { ObjectConflict } from './ObjectConflict';
 import type { SceneContext } from './SceneContext';
 import type { SceneRun } from './SceneRun';
 /**
@@ -19,5 +20,6 @@ export type DraftRead = {
     canvas_id?: (string | null);
     delivered?: boolean;
     contexts?: Record<string, SceneContext>;
+    conflicts?: Array<ObjectConflict>;
     runs?: Array<SceneRun>;
 };

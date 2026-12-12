@@ -222,6 +222,11 @@ class ControlledModel:
                         shots[7]['visible_result'] = {'state': 'undecided', 'text': '谁赢了？奥特曼负伤。'}
                         shots[8]['visible_result'] = {'state': 'proposal', 'text': '奥特曼拖着受伤的腿离场。'}
             return SimpleNamespace(content=json.dumps(result, ensure_ascii=False))
+        if args.get('script_text') in ('阿青进门。', '阿青换装。', '阿青离场。'):
+            text = args['script_text']
+            return SimpleNamespace(content=json.dumps({
+                'missed_objects': [{'id': 'qing', 'kind': 'character', 'name': '阿青', 'excerpt': text}],
+                'shots': [{'id': 'enter', 'excerpt': text, 'object_ids': ['qing']}]}))
         if args.get('script_text') == '窗外大雨。' and 'mode' not in args:
             return SimpleNamespace(content=json.dumps({'objects': [{'name': '小雨', 'kind': 'character', 'excerpt': '窗外'}]}))
         if args.get('script_text') == '窗外大雨。' and args.get('objects'):

@@ -2,7 +2,7 @@ import { Alert, Button, Checkbox, Input, Space } from 'antd'
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
-import { StudioChaptersService, type DraftRead, type SceneRun, type StoryboardAnswer } from '../../../../../services/generated'
+import { StudioChaptersService, type DraftRead, type ObjectChoice, type SceneRun, type StoryboardAnswer } from '../../../../../services/generated'
 import { useUiText } from '../../../../../uiText'
 import { divisionLocation } from '../../../directing/StoryboardDivisionPage'
 
@@ -16,6 +16,7 @@ export function StoryboardGeneration({ projectId, chapterId, initial }: Props) {
   const [error, setError] = useState('')
   const [opinions, setOpinions] = useState<Record<string, string>>({})
   const [accepted, setAccepted] = useState(false)
+  const [choices, setChoices] = useState<Record<string, ObjectChoice>>({})
   const [retrySave, setRetrySave] = useState(false)
   const draftId = initial.id
   const canvasPath = (id: string) => `/projects/${encodeURIComponent(projectId)}/chapters/${encodeURIComponent(chapterId)}/canvases/${encodeURIComponent(id)}`
@@ -57,7 +58,7 @@ export function StoryboardGeneration({ projectId, chapterId, initial }: Props) {
     setError('')
     try {
       const { data } = await StudioChaptersService.deliverChapterStoryboard({
-        ...location, requestBody: { revision: draft.revision, task_ids: draft.runs.map(run => run.task_id), accept_issues: accepted },
+        ...location, requestBody: { revision: draft.revision, task_ids: draft.runs.map(run => run.task_id), accept_issues: accepted, choices },
       })
       if (!data) throw new Error(uiText("保存结果未知"))
       navigate(canvasPath(data.canvas_id), { replace: true })
@@ -120,11 +121,36 @@ export function StoryboardGeneration({ projectId, chapterId, initial }: Props) {
         {run.issues?.map((issue, i) => <Alert key={i} type="warning" message={issue.requirements} description={issue.suggestion} />)}
       </>}
     </section>)}
+    {!!draft.conflicts?.length && <section>
+      <h4>{uiText("待整合确认")}</h4>
+      {draft.conflicts.map(({ current, previous }) => {
+        const evidence = (item: typeof current) => <p>
+          {draft.scenes.find(scene => scene.id === item.scene_id)?.title} · {item.name} · {item.excerpt}
+          {' · '}{uiText("镜头")} {item.shot_numbers.join('、')} {item.file_id}
+        </p>
+        const decide = (action: ObjectChoice['action'], target?: string) =>
+          setChoices({ ...choices, [current.card_id]: { action, target } })
+        const choice = choices[current.card_id]
+        return <section key={current.card_id}>
+          {evidence(current)}
+          <Button aria-pressed={choice?.action === 'separate'} onClick={() => decide('separate')}>{uiText("分别保留")}</Button>
+          {previous.map(item => <div key={item.card_id}>
+            {evidence(item)}
+            <Space wrap>
+              <Button type={choice?.target === item.card_id && choice.action === 'merge' ? 'primary' : 'default'}
+                onClick={() => decide('merge', item.card_id)}>{uiText("确认合并")}</Button>
+              <Button type={choice?.target === item.card_id && choice.action === 'local' ? 'primary' : 'default'}
+                onClick={() => decide('local', item.card_id)}>{uiText("限定本场")}</Button>
+            </Space>
+          </div>)}
+        </section>
+      })}
+    </section>}
     {!!draft.runs?.length && draft.runs.length === selected.length && draft.runs.every(run => run.status === 'succeeded') && <Space wrap>
       {draft.runs.some(run => run.issues?.length) && <Checkbox checked={accepted} onChange={event => setAccepted(event.target.checked)}>
         {uiText("已核对以上问题，仍采用本次分镜")}
       </Checkbox>}
-      <Button type="primary" loading={busy} disabled={!accepted && draft.runs.some(run => run.issues?.length)}
+      <Button type="primary" loading={busy} disabled={draft.conflicts?.some(item => !choices[item.current.card_id]) || (!accepted && draft.runs.some(run => run.issues?.length))}
         onClick={() => void deliver()}>{retrySave ? uiText("重试保存") : uiText("确认并生成画布")}</Button>
     </Space>}
   </>

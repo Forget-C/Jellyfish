@@ -2,9 +2,11 @@
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
+from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.chapters.storyboard_consolidation import ObjectChoice, consolidate, resolve_objects
 from app.core.contracts.directing.common import Contract
 from app.models.generation_canvas import GenerationCanvas
 from app.models.task import Task
@@ -24,6 +26,7 @@ class DeliveryRequest(Contract):
     revision: int
     task_ids: list[str]
     accept_issues: bool = False
+    choices: dict[str, ObjectChoice] = Field(default_factory=dict)
 
 
 def scene_document(draft: DraftRead, scene: DraftScene, task: Task, accept_issues: bool) -> CanvasDocument:
@@ -124,7 +127,10 @@ async def deliver(db: AsyncSession, project_id: str, chapter_id: str, draft_id: 
         raise HTTPException(409, '场次任务已变化')
     candidates = {scene.id: scene_document(draft, scene, tasks[row.task_ids[scene.id]], body.accept_issues)
                   for scene in selected}
+    resolve_objects([tasks[row.task_ids[scene.id]] for scene in selected], body.choices)
     document = assemble_scenes(draft, candidates)
+    if len(selected) > 1:
+        consolidate(document, body.choices)
     canvas = await db.get(GenerationCanvas, row.canvas_id, with_for_update=True)
     if not canvas or canvas.project_id != project_id or canvas.kind != 'creating':
         raise HTTPException(409, '目标画布已变化')

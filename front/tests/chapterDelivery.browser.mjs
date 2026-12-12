@@ -234,6 +234,61 @@ try {
   const sources = index.shots.map(shot => index.origins[shot.card_id].sources[0])
   assert.deepEqual(sources.map(source => [source.start, source.end]), [[0, 2], [4, 7]])
   for (const source of sources) assert.equal(source.card_id, combined.fixed_source.card_id)
+  const script = '阿青进门。阿青换装。阿青离场。'
+  await request(chapters + '/chapter-a', 'PATCH', { raw_text: script })
+  const id = crypto.randomUUID()
+  const flow = chapters + '/chapter-a/storyboard-drafts/' + id
+  const source_version = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(script))).toString('hex')
+  await request(flow + query, 'PUT', { ...division, name: '阿青的故事', source_version,
+    scenes: scenes.map((scene, i) => ({ ...scene, span: { start: i * 5, end: i * 5 + 5 } })) })
+  await page.goto('http://127.0.0.1:4595/projects/canvas-project?tab=chapters&canvases=chapter-a&draft=' + id)
+  await button('开始生成（3 场）').click()
+  await drawer.getByText('待整合确认', { exact: true }).waitFor()
+  await button('返回').click()
+  await page.reload()
+  await drawer.getByRole('button', { name: /阿青的故事.*待整合确认/ }).click()
+  const pending = await request(flow + query)
+  assert.equal(pending.conflicts.length, 2)
+  const payload = { revision: pending.revision, task_ids: pending.runs.map(run => run.task_id) }
+  await assert.rejects(request(flow + '/deliver' + query, 'POST', payload), /409/)
+  assert.equal((await request(list)).pagination.total, 2)
+  await button('限定本场').first().click()
+  await button('确认合并').last().click()
+  await button('确认并生成画布').click()
+  await page.waitForURL('**/canvases/' + pending.canvas_id)
+  await page.getByText('章节原文', { exact: true }).first().waitFor()
+  const { document: unified } = await request(api + '/api/v1/studio/generation-canvases/' + pending.canvas_id + query)
+  assert.equal(unified.storyboard.objects.length, 1)
+  const [shared] = unified.storyboard.objects
+  assert.equal(unified.cards.filter(c => c.type === 'content.character').length, 1)
+  assert.equal(unified.storyboard.origins[shared.description_card_id].sources.length, 3)
+  for (const shot of unified.storyboard.shots) {
+    assert.deepEqual(shot.object_ids, [shared.object_id])
+    const card = unified.cards.find(item => item.id === shot.card_id)
+    assert.equal(card.input_bindings.find(b => b.input_port === 'participant').source.card_id, shared.description_card_id)
+  }
+  assert.ok(unified.storyboard.shots[1].reference_overrides[shared.object_id])
+  assert.equal((await request(list)).pagination.total, 3)
+  const splitId = crypto.randomUUID()
+  const splitFlow = chapters + '/chapter-a/storyboard-drafts/' + splitId
+  await request(splitFlow + query, 'PUT', { ...division, name: '同名角色', source_version,
+    scenes: scenes.slice(0, 2).map((scene, i) => ({ ...scene, span: { start: i * 5, end: i * 5 + 5 } })) })
+  await page.goto('http://127.0.0.1:4595/projects/canvas-project?tab=chapters&canvases=chapter-a&draft=' + splitId)
+  await button('开始生成（2 场）').click()
+  await button('分别保留').click()
+  assert.equal(await button('分别保留').getAttribute('aria-pressed'), 'true')
+  const split = await request(splitFlow + query)
+  await button('确认并生成画布').click()
+  await page.waitForURL('**/canvases/' + split.canvas_id)
+  const canvases = api + '/api/v1/studio/generation-canvases/'
+  const separate = await request(canvases + split.canvas_id + query)
+  const distinct = separate.document.storyboard
+  assert.equal(distinct.objects.length, 2)
+  assert.notEqual(distinct.shots[0].object_ids[0], distinct.shots[1].object_ids[0])
+  assert.equal(new Set(separate.document.cards.filter(c => c.type === 'content.character').map(c => c.name)).size, 2)
+  await request(canvases + split.canvas_id + query + '&expected_revision=' + separate.revision, 'DELETE')
+  assert.deepEqual((await request(canvases + pending.canvas_id + query)).document, unified)
+  assert.equal((await request(chapters + '/chapter-a')).raw_text, script)
   assert.deepEqual(errors, [])
   console.log('Chapter storyboard delivery passed')
 } catch (error) {
