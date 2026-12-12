@@ -5,7 +5,7 @@ import { StoryboardObjectCards } from './StoryboardObjectCards'
 import { VideoModelPicker } from './StoryboardVideoModel'
 import { xStoryboardWindow } from './storyboardWindow'
 import { Alert, Button, Checkbox, Input, Modal, Space } from 'antd'
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import { useWorkspaceDraft } from './WorkspaceDrafts'
 import { WorkspaceLayout, WorkspaceScrollPanel } from '../../../components/layout/PageLayout'
@@ -41,12 +41,10 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
     discard: () => setLeaving(true),
   })
   const [review, setReview] = useState<CrossSceneItem[]>([])
-  const [choices, setChoices] = useState<Record<string, string | null>>({})
-  const [storyIds, setStoryIds] = useState<Record<string, string>>({})
-  const loadSaved = useCallback(() => {
-    setChoices(Object.fromEntries((initial?.objects ?? []).map(item => [item.id, item.asset_id ?? null])))
-    setStoryIds(Object.fromEntries((initial?.objects ?? []).map(item => [item.id, item.story_id ?? ''])))
-  }, [initial])
+  const savedChoices = () => Object.fromEntries((initial?.objects ?? []).map(item => [item.id, item.asset_id ?? null]))
+  const savedStoryIds = () => Object.fromEntries((initial?.objects ?? []).map(item => [item.id, item.story_id ?? '']))
+  const [choices, setChoices] = useState<Record<string, string | null>>(() => editingSaved ? savedChoices() : {})
+  const [storyIds, setStoryIds] = useState<Record<string, string>>(() => editingSaved ? savedStoryIds() : {})
   const identities = draft.scenes.filter(item => item.id !== scene.id)
     .flatMap(item => (draft.contexts?.[item.id]?.objects ?? []).map(obj => ({
       kind: obj.kind, label: [item.title, obj.name, obj.excerpt].join(' · '), value: obj.story_id || obj.id,
@@ -67,7 +65,6 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
   }
   const [cancelling, setCancelling] = useState(false)
   useEffect(() => {
-    if (editingSaved) loadSaved()
     let active = true
     let timer: ReturnType<typeof setTimeout>
     const poll = async () => {
@@ -103,7 +100,7 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
     }
     void poll()
     return () => { active = false; clearTimeout(timer) }
-  }, [projectId, chapterId, draft.id, draft.object_task_ids, draft.object_task_statuses, scene.id, initial, reload, editingSaved, loadSaved, onStaged])
+  }, [projectId, chapterId, draft.id, draft.object_task_ids, draft.object_task_statuses, scene.id, initial, reload, editingSaved, onStaged])
   const reloadAssets = async () => {
     try {
       const { data } = await StudioChaptersService.storyboardObjectOptions({
@@ -115,6 +112,8 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
     } catch (cause) { setError(apiErrorMessage(cause)); return [] }
   }
   const editSaved = () => {
+    setChoices(savedChoices())
+    setStoryIds(savedStoryIds())
     setEditingSaved(true)
     setAction('refresh')
     setChangedObjects(true)
