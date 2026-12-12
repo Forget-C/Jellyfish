@@ -54,7 +54,7 @@ try {
     }
   }
   await categories.waitFor()
-  assert.equal(await categories.getByRole('button').count(), 10)
+  assert.equal(await categories.getByRole('button').count(), 7)
   assert.equal(await list.isVisible(), false)
   const before = await page.locator('.generation-world').evaluate(node => node.style.transform)
   await categories.getByRole('button', { name: '基础卡', exact: true }).click()
@@ -64,7 +64,7 @@ try {
   const catalog = (await (await fetch(storyboardCanvasApi(base, id, `/catalog`))).json()).data
   const represented = new Set()
   const menuWidths = []
-  for (const name of ['基础卡', '参考卡', '媒体处理', '模型生成', '画面设计', '表演与调度', '叙事与镜头', '声音设计', '连续性与约束', '检查']) {
+  for (const name of ['基础卡', '参考卡', '媒体处理', '模型生成', '叙事与镜头', '连续性与约束', '检查']) {
     if (name !== '基础卡') await categories.getByRole('button', { name, exact: true }).click()
     menuWidths.push((await list.boundingBox()).width)
     assert.ok(await list.locator('button[draggable]').evaluateAll(buttons => buttons.every(button => button.scrollWidth <= button.clientWidth)), 'menu fits complete option labels')
@@ -93,20 +93,20 @@ try {
   let doc = (await (await fetch(storyboardCanvasApi(base, id))).json()).data.document
   assert.equal(doc.cards.find(card => card.type === 'content.text').text, '点击添加的正文')
   assert.equal((doc.edges || []).length, 0)
-  await categories.getByRole('button', { name: '画面设计', exact: true }).click()
+  await categories.getByRole('button', { name: '叙事与镜头', exact: true }).click()
   await page.screenshot({ path: join(output, 'two-level-desktop.png') })
-  await list.getByRole('button', { name: '运镜卡', exact: true }).click()
+  await list.getByRole('button', { name: '镜头设计卡', exact: true }).click()
   await page.locator('[data-card-id][data-selected="true"]').press('Enter')
   await page.locator('.wb-details:visible').getByRole('button', { name: '高级设置', exact: true }).waitFor()
   await page.getByRole('button', { name: '关闭详情', exact: true }).click()
-  await categories.getByRole('button', { name: '画面设计', exact: true }).click()
-  await list.getByRole('button', { name: '景别与构图卡', exact: true }).click()
+  await categories.getByRole('button', { name: '连续性与约束', exact: true }).click()
+  await list.getByRole('button', { name: '验收要求卡', exact: true }).click()
   await page.locator('[data-card-id][data-selected="true"]').press('Enter')
   await page.getByRole('button', { name: '关闭详情', exact: true }).click()
   await delay(1600)
   doc = (await (await fetch(storyboardCanvasApi(base, id))).json()).data.document
-  assert.ok(doc.cards.some(card => card.type === 'direction.movement'))
-  assert.ok(doc.cards.some(card => card.type === 'direction.composition'))
+  assert.ok(doc.cards.some(card => card.type === 'direction.shot'))
+  assert.ok(doc.cards.some(card => card.type === 'direction.criterion'))
   assert.equal(new Set(doc.cards.map(card => card.id)).size, 4)
   await categories.getByRole('button', { name: '基础卡', exact: true }).click()
   await page.getByRole('searchbox', { name: '搜索卡片' }).fill('图片')
@@ -144,6 +144,8 @@ try {
     assert.ok(desktopPreview.x + desktopPreview.width <= (await info.boundingBox()).x)
     if (type === 'processor.audio_track') {
       await page.setViewportSize({ width: 390, height: 844 })
+      await page.waitForFunction(() => window.innerWidth === 390)
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
       const mobilePreview = await preview.boundingBox()
       assert.ok(mobilePreview.y + mobilePreview.height <= (await info.boundingBox()).y)
       await page.setViewportSize({ width: 1440, height: 960 })

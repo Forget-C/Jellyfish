@@ -55,7 +55,7 @@ try {
   assert.equal(await page.getByRole('button', { name: '运行历史', exact: true }).isVisible(), false)
   await page.getByRole('button', { name: '更多操作', exact: true }).click()
   const menu = page.getByRole('group', { name: '更多操作选项', exact: true })
-  assert.deepEqual(await menu.getByRole('button').allTextContents(), ['设置', '运行历史', '删除画布'])
+  assert.deepEqual(await menu.getByRole('button').allTextContents(), ['设置', '运行历史', '画布文件', '删除画布'])
   await toggleRunHistory(page)
   await menu.waitFor({ state: 'hidden' })
   await page.getByRole('complementary', { name: '运行历史', exact: true }).waitFor()
@@ -93,18 +93,16 @@ try {
   const groupedCard = { id: 'grouped', type: 'direction.criterion', name: '编组内验收' }
   const collapsed = { id: 'collapsed', name: '折叠编组', card_ids: [groupedCard.id], collapsed: true }
   const criterion = { id: 'criterion', type: 'direction.criterion', name: '手部可见' }
-  const performance = { id: 'performance', type: 'direction.performance' }
+  const planning = { id: 'planning', type: 'direction.shot' }
   const source = { id: 'phase-source', type: 'content.text', text: '长廊中的手部动作' }
-  const movement = { id: 'movement', type: 'direction.movement', phases: [
-    { id: 'second', name: '推近', frame: { text: '向前推进', state: 'fact' } },
-    { id: 'first', name: '停留', frame: { state: 'fact', document: { segments: [
+  const framing = { id: 'framing', type: 'direction.shot',
+    visible_result: { state: 'fact', document: { segments: [
       { kind: 'reference', id: 'phase-ref', source: { canvas_id: id, card_id: source.id, port_id: 'text', position: 0 } },
-    ] } } },
-  ] }
-  const edge = { id: 'phase-source-edge', source_card: source.id, source_port: 'text', target_card: movement.id, target_port: 'text' }
+    ] } } }
+  const edge = { id: 'phase-source-edge', source_card: source.id, source_port: 'text', target_card: framing.id, target_port: 'text' }
   const seeded = await fetch(storyboardCanvasApi(base, id), {
     method: 'PUT', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ request_id: 'diagnostic-targets', expected_revision: saved.revision, document: { ...saved.document, cards: [...saved.document.cards, model, criterion, performance, source, movement, groupedCard], groups: [...(saved.document.groups || []), collapsed], edges: [...saved.document.edges, edge], input_order: { ...saved.document.input_order, [movement.id]: { text: [edge.id] } } } }),
+    body: JSON.stringify({ request_id: 'diagnostic-targets', expected_revision: saved.revision, document: { ...saved.document, cards: [...saved.document.cards, model, criterion, planning, source, framing, groupedCard], groups: [...(saved.document.groups || []), collapsed], edges: [...saved.document.edges, edge], input_order: { ...saved.document.input_order, [framing.id]: { text: [edge.id] } } } }),
   })
   assert.ok(seeded.ok, await seeded.text())
   await page.goto(`http://127.0.0.1:4420${storyboardCanvasPath(saved)}`)
@@ -113,9 +111,9 @@ try {
     payload.data.diagnostics = [
       { code: 'TITLE_REVIEW', message: '需要核对验收要求名称', severity: 'error', blocks: ['run'], target: { card_id: criterion.id, path: ['name'] } },
       { code: 'TITLE_NOTE', message: '同时核对验收要求来源', severity: 'warning', blocks: [], target: { card_id: criterion.id } },
-      { code: 'FIELD_REVIEW', message: '需要核对表演设计', severity: 'error', blocks: ['run'], target: { card_id: performance.id, path: ['hands', 'document'] } },
-      { code: 'PHASE_REVIEW', message: '需要核对阶段引用', severity: 'error', blocks: ['run'], target: { card_id: movement.id, path: ['phases', 'first', 'frame', 'document'], segment_id: 'phase-ref' } },
-      { code: 'PHASE_GONE', message: '原阶段已删除', severity: 'warning', blocks: [], target: { card_id: movement.id, path: ['phases', 'deleted', 'frame', 'document'] } },
+      { code: 'FIELD_REVIEW', message: '需要核对镜头设计', severity: 'error', blocks: ['run'], target: { card_id: planning.id, path: ['narrative_role', 'document'] } },
+      { code: 'FIELD_REVIEW', message: '需要核对结果引用', severity: 'error', blocks: ['run'], target: { card_id: framing.id, path: ['visible_result', 'document'], segment_id: 'phase-ref' } },
+      { code: 'FIELD_GONE', message: '原字段已删除', severity: 'warning', blocks: [], target: { card_id: framing.id, path: ['deleted', 'document'] } },
       { code: 'CARD_GONE', message: '原设计卡已删除', severity: 'warning', blocks: [], target: { card_id: 'deleted-design', path: ['fields', 'direction', 'document'] } },
       { code: 'TEXT_REQUIRED', message: '请填写模型正文', severity: 'error', blocks: ['run'], target: { card_id: modelId, path: ['prompt'] } },
       { code: 'PROMPT_SEGMENT', message: '请核对正文片段', severity: 'error', blocks: ['run'], target: { card_id: modelId, path: ['prompt', 'segments', promptSegmentId], segment_id: promptSegmentId } },
@@ -158,23 +156,21 @@ try {
   await page.waitForFunction(() => document.activeElement?.closest('[data-diagnostic-name]') !== null && document.activeElement?.tagName === 'BUTTON')
   assert.equal(await page.getByRole('button', { name: '高级设置', exact: true }).isVisible(), true, 'name location leaves the preset page open')
   await closeCanvasDetails(page)
-  const performanceCard = page.locator('[data-card-id="performance"]')
-  await performanceCard.getByRole('button', { name: '查看卡片问题', exact: true }).press('Enter')
+  const planningCard = page.locator('[data-card-id="planning"]')
+  await planningCard.getByRole('button', { name: '查看卡片问题', exact: true }).press('Enter')
   await issueList.getByRole('button', { name: '定位设计字段', exact: true }).click()
-  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '手部内容')
-  assert.equal(await page.getByRole('tab', { name: /表现细节/ }).getAttribute('aria-selected'), 'true')
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '叙事作用内容')
   await closeCanvasDetails(page)
-  await performanceCard.press('Enter')
+  await planningCard.press('Enter')
   await page.getByRole('button', { name: '高级设置', exact: true }).waitFor()
   await closeCanvasDetails(page)
-  const movementCard = page.locator('[data-card-id="movement"]')
-  await movementCard.waitFor({ state: 'attached' })
+  const framingCard = page.locator('[data-card-id="framing"]')
+  await framingCard.waitFor({ state: 'attached' })
   assert.equal((await (await fetch(storyboardCanvasApi(base, id))).json()).data.revision, saved.revision + 1, 'field navigation does not write the canvas')
-  const movementIssues = movementCard.getByRole('button', { name: '查看卡片问题', exact: true })
-  await movementIssues.press('Enter')
+  const framingIssues = framingCard.getByRole('button', { name: '查看卡片问题', exact: true })
+  await framingIssues.press('Enter')
   await issueList.getByRole('button', { name: '查看卡片', exact: true }).click()
   await page.getByRole('status').filter({ hasText: '无法定位原位置' }).waitFor()
-  assert.equal(await page.getByRole('tab', { name: '起始', exact: true }).getAttribute('aria-selected'), 'true')
   await closeCanvasDetails(page)
   await page.getByRole('button',{name:'适应全部',exact:true}).click()
   await (await openCanvasCard(page, modelId)).getByRole('button', { name: '预检运行', exact: true }).click()
@@ -190,12 +186,12 @@ try {
   await observer.getByRole('button', { name: '取得编辑权', exact: true }).click()
   await page.getByText('此画布当前只读', { exact: true }).waitFor()
   await page.setViewportSize({ width: 390, height: 844 })
-  await movementIssues.press('Enter')
-  await issueList.getByRole('button', { name: '定位运镜阶段', exact: true }).click()
+  await framingIssues.press('Enter')
+  await issueList.getByRole('button', { name: '定位设计字段', exact: true }).click()
   const focusedReference = () => document.activeElement?.getAttribute('data-segment-id') === 'phase-ref'
   await page.waitForFunction(focusedReference)
-  const phase = page.getByRole('tabpanel', { name: '停留', exact: true })
-  assert.equal(await phase.getByRole('textbox', { name: '此时的画面内容', exact: true }).getAttribute('aria-readonly'), 'true')
+  const phase = page.locator('.wb-details:visible')
+  assert.equal(await phase.getByRole('textbox', { name: '可见结果内容', exact: true }).getAttribute('aria-readonly'), 'true')
   assert.equal(await phase.locator('[data-segment-id="phase-ref"]').evaluate(node => {
     const bounds = node.getBoundingClientRect(), viewport = node.closest('.design-preset-advanced').getBoundingClientRect()
     return bounds.top >= viewport.top + 2 && bounds.bottom <= viewport.bottom - 2 && getComputedStyle(node).outlineStyle !== 'none'
