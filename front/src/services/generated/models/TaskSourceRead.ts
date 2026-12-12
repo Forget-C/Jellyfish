@@ -12,6 +12,8 @@ export type TaskSourceRead = {
     project_id?: (string | null);
     chapter_id?: (string | null);
     sequence_id?: (string | null);
+    scene_id?: (string | null);
+    question_id?: (string | null);
     canvas_id?: (string | null);
     run_id?: (string | null);
     node_id?: (string | null);

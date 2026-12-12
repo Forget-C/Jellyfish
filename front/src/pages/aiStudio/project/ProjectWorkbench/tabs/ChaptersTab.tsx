@@ -31,6 +31,7 @@ function ChaptersContent() {
   const { chapters, loading, total, totalKnown, error, refresh } = useChapters(projectId, { page, pageSize: 10, query })
   const [creating, setCreating] = useState(false)
   const canvasChapterId = params.get('canvases')
+  const [unavailable, setUnavailable] = useState<string>()
   const listedChapter = chapters.find(chapter => chapter.id === canvasChapterId)
   const [otherChapter, setOtherChapter] = useState<{ id: string; title: string; rawText?: string }>()
   // 概览与章节表格可能处于不同分页或搜索条件。
@@ -39,7 +40,8 @@ function ChaptersContent() {
     const request = StudioChaptersService.getChapterApiV1StudioChaptersChapterIdGet({ chapterId: canvasChapterId })
     void request.then(({ data }) => {
       if (data?.project_id === projectId) setOtherChapter({ id: data.id, title: data.title, rawText: data.raw_text ?? undefined })
-    }).catch(() => { /* 原章节不可用时仍保留章节列表。 */ })
+      else setUnavailable(canvasChapterId)
+    }).catch(() => { if (!request.isCancelled) setUnavailable(canvasChapterId) })
     return () => request.cancel()
   }, [canvasChapterId, listedChapter, loading, projectId])
   const canvasChapter = listedChapter ?? (otherChapter?.id === canvasChapterId ? otherChapter : undefined)
@@ -157,6 +159,9 @@ function ChaptersContent() {
             ) },
           ]} />}
     </div>
+    {canvasChapterId && unavailable === canvasChapterId && !canvasChapter && <Alert type="warning"
+      message={uiText("章节不存在或不属于当前项目")}
+      action={<Button onClick={() => setParams({ tab: 'chapters' }, { replace: true })}>{uiText("返回章节列表")}</Button>} />}
     {canvasChapter && !editingId && <ChapterCanvasDrawer key={canvasChapter.id} projectId={projectId} chapter={canvasChapter}
       resumeMode={params.get('mode')} onDeleted={() => void refresh()}
       onEdit={mode => setParams({ tab: 'chapters', edit: canvasChapter.id, canvases: canvasChapter.id, mode }, { replace: true })}
