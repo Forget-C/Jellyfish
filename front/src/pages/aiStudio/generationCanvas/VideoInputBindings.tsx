@@ -61,7 +61,7 @@ export function VideoInputBindings({ document, card, candidates, labels, automat
   return <section role="region" aria-label={uiText("视频实际输入")}>
     <small>{(card.type === 'model.video' && card.video_intent === 'edit') ? uiText("请选择一段待编辑原片。") : uiText("同名角色图可自动采用。其他素材请指定用途，关键帧与同组媒体按所选顺序提交。视频保留原音轨。")}</small>
     {loading && <p role="status">{uiText("正在读取直接候选，实际绑定已保留")}</p>}
-    {candidates.map(output => {
+    {candidates.filter(output => output.modality !== 'text').map(output => {
       const key = sourceKey(output.source)
       const label = labels.get(key) || output.token
       const supported = candidatePorts(document, output.source, card.id, capability)

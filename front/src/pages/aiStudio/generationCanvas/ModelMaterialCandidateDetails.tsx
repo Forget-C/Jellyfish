@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import type { CanvasResolvedOutput, ImageModelCard, InputBinding, TextModelCard } from '../../../services/generated'
+import type { CanvasResolvedOutput, ImageModelCard, InputBinding, TextModelCard, VideoModelCard } from '../../../services/generated'
 import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
 import { useUiText } from '../../../uiText'
 import type { AssociationEntry } from './CanvasAssociations'
@@ -12,7 +12,7 @@ import { sourceKey } from './promptRules'
 /** 文本和图片模型的直接素材采用沿用模型卡的绑定及正文引用规则。 */
 export function ModelMaterialCandidateDetails({ entry, card, loading, readOnly, getLabel, adoptionIssue, referenceIssue, onAdopt, onRemove, onReference, onLocateSource, onLocateReference }: {
   entry: AssociationEntry
-  card: TextModelCard | ImageModelCard
+  card: TextModelCard | ImageModelCard | VideoModelCard
   loading?: boolean
   readOnly?: boolean
   getLabel: (output: CanvasResolvedOutput) => string
@@ -36,19 +36,18 @@ export function ModelMaterialCandidateDetails({ entry, card, loading, readOnly, 
   const outputLabel = (output: CanvasResolvedOutput) => uiText(materialCandidateOutputLabel(output, getLabel(output)))
   const previewKey = sourceKey(preview.source)
   const current = bound.find(binding => sourceKey(binding.source) === previewKey && binding.input_port === preview.modality)
-  const isIndependent = (binding: InputBinding) => binding.prompt_owned === false
-    || (binding.prompt_owned !== true && !bindingReferences(card, binding.id).length)
+  const isIndependent = (binding: InputBinding) => binding.input_port !== 'text' && (binding.prompt_owned === false
+    || (binding.prompt_owned !== true && !bindingReferences(card, binding.id).length))
   const independent = current && isIndependent(current)
   const imageBindings = bindings.filter(binding => binding.input_port === 'image')
   const sourceIssue = (output: CanvasResolvedOutput) => materialCandidateSourceIssue(output, entry.cardType,
     bound.some(binding => sourceKey(binding.source) === sourceKey(output.source)), loading)
   const warning = sourceIssue(preview)
-  const independentUseLabel = (port: string) => uiText(port === 'image' ? "参考图" : card.type === 'model.image' ? "文本依据" : "文本输入")
-  const referenceFirst = card.type === 'model.text'
-  const adoptLabel = uiText(referenceFirst ? "采用为输入" : preview.modality === 'image' ? "采用为参考图" : "采用为文本依据")
+  const referenceFirst = preview.modality === 'text' || card.type === 'model.text'
+  const adoptLabel = uiText(card.type === 'model.text' ? "采用为输入" : "采用为参考图")
   const adoptWhy = adoptionIssue(preview)
   const referenceWhy = referenceIssue(preview)
-  const canOfferAdoption = ['text', 'image'].includes(preview.modality) && !independent
+  const canOfferAdoption = preview.modality === 'image' && !independent
   const canOfferReference = ['text', 'image'].includes(preview.modality)
   const focusTitle = () => title.current?.focus({ preventScroll: true })
   const adoptionButton = canOfferAdoption && <WorkbenchButton variant={referenceFirst ? 'secondary' : 'primary'}
@@ -72,7 +71,7 @@ export function ModelMaterialCandidateDetails({ entry, card, loading, readOnly, 
       const order = imageBindings.indexOf(binding)
       return <div className="material-candidate-binding" key={binding.id} data-input-binding-id={binding.id} tabIndex={-1}>
         <div className="material-candidate-use">
-          <span>{independentUse ? independentUseLabel(binding.input_port) : uiText("正文引用")}
+          <span>{independentUse ? uiText("参考图") : uiText("正文引用")}
             {order >= 0 && <small> · {uiText("顺序 {{value1}}", { value1: order + 1 })}</small>}
             {visible.length > 1 && <small> · {outputLabel(output)}</small>}
           </span>
