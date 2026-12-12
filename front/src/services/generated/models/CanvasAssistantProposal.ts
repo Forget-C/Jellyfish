@@ -16,6 +16,7 @@ import type { DesignTextFieldEdit } from './DesignTextFieldEdit';
 import type { DisconnectCardsEdit } from './DisconnectCardsEdit';
 import type { ModelPromptSegmentEdit } from './ModelPromptSegmentEdit';
 import type { MovementFieldEdit } from './MovementFieldEdit';
+import type { PromptDraftPreview } from './PromptDraftPreview';
 import type { ReferenceNameEdit } from './ReferenceNameEdit';
 import type { ReleaseBindingEdit } from './ReleaseBindingEdit';
 import type { VideoDurationEdit } from './VideoDurationEdit';
@@ -32,6 +33,7 @@ export type CanvasAssistantProposal = {
     after: string;
     origin_reference?: (string | null);
     copy_of?: (string | null);
+    prompt_preview?: (PromptDraftPreview | null);
     impact_fingerprint?: (string | null);
     state?: 'pending' | 'rejected' | 'applied' | 'superseded';
     groups?: (Array<CanvasAssistantEditGroup> | null);
