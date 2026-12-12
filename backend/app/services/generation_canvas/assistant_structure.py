@@ -23,7 +23,7 @@ from app.services.generation_canvas.graph_edit import append_edge
 from app.services.generation_canvas.assistant_scene import apply_scene, preview_scene
 from app.services.generation_canvas.assistant_media import resolve_assistant_media
 from app.services.generation_canvas.assistant_movement import apply_shot_movement, preview_shot_movement
-from app.services.generation_canvas.allowed_cards import FREE_CARD_TYPES
+from app.services.generation_canvas.allowed_cards import ALLOWED_CARD_TYPES
 from app.services.generation_canvas.model_options import default_video_option
 from app.services.generation_canvas.capabilities import model_capability
 from app.services.generation_canvas.catalog import CARD_TITLES, canvas_card_models
@@ -177,7 +177,7 @@ def structural_preview_tool(draft, kind: str, sources):
                 card, text = assistant_card_configuration(change, uuid4().hex)
             except ValueError as exc:
                 raise ToolException('Choose a catalog card that can be created with its default values') from exc
-            if kind == 'free' and card.type not in FREE_CARD_TYPES:
+            if card.type not in ALLOWED_CARD_TYPES:
                 raise ToolException(f'当前画布不允许创建 {CARD_TITLES[card.type]}')
             preview = CanvasAssistantChange(
                 card_id=card.id, card_name=CARD_TITLES[card.type], before='', after=text,
