@@ -117,6 +117,52 @@ async def test_concurrent_direct_creation():
             updated = await client.put(draft_path, params=query, headers=winner, json=payload)
             assert updated.raise_for_status().json()['data']['scenes'][0]['title'] == '进门'
             assert (await client.put(draft_path, params=query, headers=winner, json=edit)).status_code == 409
+            await _verify_generation(client, draft_path, query, winner, edit, updated.json()['data']['revision'])
     finally:
         app.dependency_overrides.pop(get_db)
         await engine.dispose()
+
+
+async def _verify_generation(client, path, query, window, edit, revision):
+    """提交同一请求两次并丢弃首次响应。只产生一个预建目标和一个可执行任务。"""
+    from app.bootstrap import bootstrap_all_registries
+    bootstrap_all_registries()
+    provider, model = uuid4().hex, uuid4().hex
+    llm = 'http://test/api/v1/llm'
+    (await client.post(llm + '/providers', json={
+        'id': provider, 'name': provider, 'provider_key': 'openai', 'api_key': 'fixture',
+        'base_url': 'https://text.test/v1', 'status': 'active'})).raise_for_status()
+    (await client.post(llm + '/models', json={
+        'id': model, 'name': model, 'category': 'text', 'provider_id': provider})).raise_for_status()
+    settings = llm + '/model-settings'
+    original = (await client.get(settings)).raise_for_status().json()['data']['default_text_model_id']
+    (await client.put(settings, json={'default_text_model_id': model})).raise_for_status()
+    try:
+        scenes = [{'id': str(i), 'title': str(i), 'span': {'start': i * 2, 'end': i * 2 + 2},
+                   'selected': i != 0, 'predecessor_id': '0' if i == 2 else None} for i in range(3)]
+        saved = await client.put(path, params=query, headers=window,
+                                 json={**edit, 'revision': revision, 'stage': 'configure', 'scenes': scenes})
+        body = {'revision': saved.raise_for_status().json()['data']['revision'], 'request_id': str(uuid4())}
+
+        async def submit(data):
+            return await client.post(path + '/generate', params=query, headers=window, json=data)
+
+        first, second = await asyncio.gather(submit(body), submit(body))
+        first.raise_for_status()
+        received = second.raise_for_status().json()['data']
+        assert [run['scene_id'] for run in received['runs']] == ['1']
+        assert received['canvas_id']
+        assert (await submit({**body, 'scene_id': '2'})).status_code == 409
+        scenes[2]['continuity_text'] = '仍在屋内'
+        changed = await client.put(path, params=query, headers=window,
+                                   json={**edit, 'stage': 'configure', 'revision': body['revision'], 'scenes': scenes})
+        current = changed.raise_for_status().json()['data']
+        assert current['runs'] == received['runs']
+        replay = (await submit(body)).raise_for_status().json()['data']
+        assert replay['canvas_id'] == received['canvas_id']
+        assert replay['runs'] == received['runs']
+        remaining = (await submit({'revision': current['revision'], 'request_id': str(uuid4())})).raise_for_status().json()['data']
+        assert [run['scene_id'] for run in remaining['runs']] == ['1', '2']
+        assert remaining['canvas_id'] == received['canvas_id']
+    finally:
+        (await client.put(settings, json={'default_text_model_id': original})).raise_for_status()
