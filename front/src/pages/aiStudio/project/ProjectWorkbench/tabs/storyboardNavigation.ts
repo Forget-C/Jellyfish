@@ -11,7 +11,7 @@ function readView(key: string): View | undefined {
   try { return JSON.parse(localStorage.getItem(key) || 'null') ?? undefined } catch { return undefined }
 }
 
-function currentProgress(draft: DraftRead): View {
+export function currentProgress(draft: DraftRead): View {
   if (draft.stage === 'division') return { step: 'division' }
   if (!draft.canvas_id) {
     const pending = draft.scenes.find(({ id }) => draft.expired_reference_ids?.includes(id) ||
@@ -19,7 +19,7 @@ function currentProgress(draft: DraftRead): View {
     return { step: 'configure', context: pending?.id }
   }
   const pending = draft.runs?.find(run => run.question || run.error || run.issues?.length)
-  return { step: 'progress', scene: pending?.scene_id ?? draft.stale_scene_ids?.[0] }
+  return { step: 'progress', scene: pending?.scene_id ?? draft.scenes.find(item => draft.stale_scene_ids?.includes(item.id))?.id }
 }
 
 /** 明确指定的目标必须仍属于这份草稿，只有普通浏览记录过期时才自动回到当前进度。 */
@@ -58,7 +58,7 @@ function resolveView(draft: DraftRead, params: URLSearchParams, saved?: View): V
 export function useStoryboardLocation(project: string, chapter: string, draft: DraftRead | undefined, params: URLSearchParams) {
   const key = 'storyboard-view:' + JSON.stringify([project, chapter, draft?.id])
   // 仅地址变化时选取首次落点，后续任务轮询不会改变正在查看的场次。
-  const saved = useMemo(() => draft && resolveView(draft, params, readView(key)), [key, params])
+  const saved = useMemo(() => draft && resolveView(draft, params, params.has('step') ? undefined : readView(key)), [key, params])
   const view = draft && !draft.delivered ? resolveView(draft, params, saved) : undefined
   const step = view?.step
   const scene = view?.scene

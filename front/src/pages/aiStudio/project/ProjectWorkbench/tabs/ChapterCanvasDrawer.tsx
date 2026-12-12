@@ -1,4 +1,4 @@
-import { useStoryboardLocation } from './storyboardNavigation'
+import { currentProgress, useStoryboardLocation } from './storyboardNavigation'
 import { StoryboardGeneration } from './StoryboardGeneration'
 import { ChapterCanvasRow } from './ChapterCanvasRow'
 import { ChapterCanvasList } from './ChapterCanvasList'
@@ -151,6 +151,11 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
     const confirmed = draft?.stage === 'configure' && !editingDivision
     const step = view?.step
     const pending = draft?.runs?.find(run => run.question)
+    const resume = () => {
+      if (!draft) return
+      const current = currentProgress(draft)
+      openDraft(draftId, current.step, current.context, true, current.scene)
+    }
     const go = (target: string) => leave(() => openDraft(draftId, target))
     const back = (id = draftId) => {
       restore.current = id === 'new' ? 'chapter-new-canvas' : 'resume-' + id.replace(/-/g, '')
@@ -169,12 +174,14 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
     ]
     return <ResourceEditorFrame id="storyboard-config" actions={null} open drawer
       title={uiText("生成分镜 · {{title}}", { title: chapter.title })} backLabel={uiText("返回")}
-      titleExtra={autosave.heading}
+      titleExtra={view && autosave.heading}
       onClose={() => context ? closeContext() : leave(back)}>
       {error && <Alert type="error" message={error} />}
       {autosave.feedback}
-      {draft && !draft.delivered && !view && <Alert type="warning" message={uiText("指定的场次、任务或问题已失效")}
-        action={<Button onClick={() => openDraft(draftId, draft.canvas_id ? 'progress' : draft.stage, undefined, true)}>{uiText("返回当前进度")}</Button>} />}
+      {draft && !draft.delivered && !view && <Alert type="warning" message={params.has('question')
+        ? uiText("指定问题已答复或已不属于当前任务") : params.has('task')
+          ? uiText("指定任务已被替换或不属于当前场次") : uiText("指定场次已移除或已重新划分")}
+        action={<Button onClick={resume}>{uiText("返回当前进度")}</Button>} />}
       {draft && view && <>
         <nav className="storyboard-steps" aria-label={uiText("生成分镜步骤")}>
           {steps.map(({ id, label, enabled }, index) => <Button key={id} type="text" aria-label={label}

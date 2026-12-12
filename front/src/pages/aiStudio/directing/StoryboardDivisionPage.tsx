@@ -62,7 +62,7 @@ export function DivisionEditor({ initial, initialFocus, projectId, chapterId, on
   const [scenes, setScenes] = useState(initial.scenes)
   useEffect(() => setScenes(initial.scenes), [initial.scenes])
   const [span, setSpan] = useState<SourceSpan>()
-  const [focus, setFocus] = useState<string>(initialFocus)
+  const [focus, setFocus] = useState<string | undefined>(initialFocus)
   const [submitting, setSaving] = useState(false)
   const saving = submitting || blocked
   const [error, setError] = useState('')
