@@ -327,7 +327,12 @@ export function ModelRenderer({ card: raw, models, savedCard, savedRevision, doc
       <PhotographyInputScope card={card} output={output} binding={binding} onChange={onChange} disabled={disabled} />
       {output.basis_current === false && <small>{uiText("依据已变，需重新生成来源")}</small>}
       {context && output.modality !== 'text' && output.available !== false && output.file_id ? <MediaPreview fileId={output.file_id} type={output.modality} /> : card.type === 'model.image' && output.modality === 'image' && output.available !== false && output.file_id && <details><summary>{uiText("预览")} {displayLabel(output)}</summary><MediaPreview fileId={output.file_id} type="image" /></details>}
-      {!videoCard && ['text', 'image'].includes(output.modality) && <Space wrap>
+      {output.modality === 'text' && !independent && !context && <WorkbenchButton
+        disabled={disabled || resolved.loading || !!candidateIssue(output) || !!generated && !promptDraft}
+        onClick={() => promptEditor.current?.insertReference(output.source)}>
+        {uiText("引用到正文")} {displayLabel(output)}
+      </WorkbenchButton>}
+      {!videoCard && (independent || output.modality === 'image') && <Space wrap>
         <WorkbenchButton title={protectedReference ? uiText("请先清理正文引用再解除关联") : adoptionIssue} disabled={disabled || !!protectedReference || !!adoptionIssue || !binding && (resolved.loading || (output.available === false && !output.processing_status) || !capability?.input_ports?.includes(output.modality))}
           onClick={() => onChange(binding ? withoutInputBinding(card, binding.id) : { ...card, input_bindings: [...bindings, { id: crypto.randomUUID(), prompt_owned: false, input_port: output.modality, source: output.source }] })}>
           {`${binding ? independent ? '解除关联' : '取消采用' : '采用'} ${displayLabel(output)}`}
@@ -385,7 +390,7 @@ export function ModelRenderer({ card: raw, models, savedCard, savedRevision, doc
   const renderDetails = (entry: AssociationEntry, context: AssociationDetailContext) => {
     const sourceId = entry.outputs[0].source.card_id
     const design = document.cards?.find(source => source.id === sourceId)
-    if (videoCard && entry.kind === 'material') return <VideoMaterialCandidateDetails key={entry.id} entry={entry} document={document} card={videoCard}
+    if (videoCard && entry.kind === 'material' && entry.outputs[0].modality !== 'text') return <VideoMaterialCandidateDetails key={entry.id} entry={entry} document={document} card={videoCard}
       automatic={automatic} compiledGroups={resolved.compiled?.video_media?.subjects?.map(group => group.name)} capability={capability}
       disabled={disabled} loading={resolved.loading} onChange={changeVideo} adoptionIssue={videoAdoptionIssue}
       getLabel={source => {
@@ -393,8 +398,8 @@ export function ModelRenderer({ card: raw, models, savedCard, savedRevision, doc
         return output ? displayLabel(output) : uiText("来源已不可用")
       }} onLocateSource={design && onLocateDesign ? () => { context.close(false); onLocateDesign(sourceId, '') } : undefined}
       onLocateReference={() => context.close(false)} />
-    if ((card.type === 'model.text' || card.type === 'model.image') && entry.kind === 'material') return <ModelMaterialCandidateDetails
-      key={entry.id} entry={entry} card={card} loading={resolved.loading} readOnly={disabled} getLabel={displayLabel}
+    if ((card.type === 'model.text' || card.type === 'model.image' || card.type === 'model.video') && entry.kind === 'material') return <ModelMaterialCandidateDetails
+      key={entry.id} entry={entry} card={card} loading={resolved.loading} readOnly={disabled || !!generated && !promptDraft} getLabel={displayLabel}
       adoptionIssue={output => candidateSourceIssue(output) || imageReferenceIssue(output)
         || (!supportedPorts(output).includes(output.modality) ? uiText("当前模型不支持此候选用途") : undefined)}
       referenceIssue={candidateIssue}
@@ -411,7 +416,7 @@ export function ModelRenderer({ card: raw, models, savedCard, savedRevision, doc
     return <>
       {entry.outputs.map(output => directInput(output, context))}
       {videoCard && <VideoInputBindings automatic={automatic} adoptionIssue={videoAdoptionIssue} document={document} labels={labels} card={card as VideoCard} candidates={entry.outputs} sourceOnly={keys} onLocate={() => context.close(false)} loading={resolved.loading} capability={capability} disabled={disabled} onChange={changeVideo} />}
-      {!videoCard && entry.outputs.map(output => <WorkbenchButton key={sourceKey(output.source)} disabled={disabled || resolved.loading || !!candidateIssue(output)} onClick={() => {
+      {entry.outputs.filter(output => !videoCard || output.modality === 'text').map(output => <WorkbenchButton key={sourceKey(output.source)} disabled={disabled || resolved.loading || !!candidateIssue(output)} onClick={() => {
         context.close(false)
         promptEditor.current?.insertReference(output.source)
       }}>{uiText("引用到正文")} {displayLabel(output)}</WorkbenchButton>)}

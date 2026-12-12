@@ -64,6 +64,7 @@ async def test_requirement_paths_release_independently(canvas_client):
     doc['edges'].append({'id': 'ad', 'source_card': 'a', 'source_port': 'text', 'target_card': 'd', 'target_port': 'text'})
     doc['input_order']['d']['text'].append('ad')
     doc['cards'][-1]['input_bindings'].append({'id': 'ad', 'input_port': 'text', 'source': source('a')})
+    doc['cards'][-1]['prompt']['segments'].append({'id': 'placed', 'kind': 'reference', 'binding_id': 'ad'})
     await save()
     disconnect('bc')
     await save()

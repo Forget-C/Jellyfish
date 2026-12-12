@@ -40,9 +40,9 @@ try{
   assert.equal((await read()).document.cards.find(c=>c.id==='m').input_bindings.length,0,'connected candidates are not adopted')
   const material=editor.getByLabel('管理候选与采用',{exact:true})
   await material.click();const inputs=editor.getByRole('region',{name:'已保存直接输入',exact:true})
-  await inputs.getByRole('button',{name:'采用 @文本1',exact:true}).click();await inputs.getByRole('button',{name:'采用 @图片1',exact:true}).click();await material.press('Escape')
+  await inputs.getByRole('button',{name:'引用到正文 @文本1',exact:true}).click();await inputs.getByRole('button',{name:'采用 @图片1',exact:true}).click();await material.press('Escape')
   await page.getByLabel('画布保存状态').getByText('已保存',{exact:true}).waitFor()
-  assert.equal((await read()).document.cards.find(c=>c.id==='m').input_bindings.length,2,'text and image are independently adopted')
+  assert.equal((await read()).document.cards.find(c=>c.id==='m').input_bindings.length,2,'text is referenced and image adopted')
   const start=async()=>{await editor.getByRole('button',{name:'预检运行',exact:true}).click();const preview=page.getByRole('dialog',{name:'运行预检',exact:true});await preview.getByRole('button',{name: /^(?:仍然)?生成(?:文本|图片|视频)$/}).click()}
   await start();for(let i=0;i<120;i++){if((await runtime()).current_outputs.m?.length===3)break;await delay(100)}
   const originals=(await runtime()).current_outputs.m;assert.equal(originals.length,3)
@@ -79,7 +79,11 @@ try{
   await card.getByRole('region',{name:'模型状态摘要',exact:true}).getByText('失败 · 未完成',{exact:true}).waitFor()
   await page.screenshot({path:join(output,'image-model-failed-retained.png'),fullPage:true})
   const body=editor.getByRole('textbox',{name:'模型正文',exact:true})
-  await body.click();await body.press('ControlOrMeta+End');await body.pressSequentially(' 修改后的画面描述，原有正式成果需要复核。')
+  await body.evaluate(element=>{
+    element.focus()
+    getSelection().collapse(element.querySelector('[data-text-id]').firstChild, 0)
+  })
+  await page.keyboard.insertText('修改后的画面描述，原有正式成果需要复核。')
   for(let i=0;i<80;i++){if((await read()).document.cards.find(c=>c.id==='m').prompt.segments.some(s=>s.text?.includes('修改后的画面描述')))break;await delay(100)}
   assert.ok((await read()).document.cards.find(c=>c.id==='m').prompt.segments.some(s=>s.text?.includes('修改后的画面描述')),'typed creation text is saved through HTTP')
   await card.getByText('依据已变',{exact:true}).waitFor()

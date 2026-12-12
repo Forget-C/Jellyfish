@@ -1,3 +1,4 @@
+import { closeCanvasDetails } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { browserOutput, browserCleanup, captureBackend } from './browser-runtime.mjs'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -50,22 +51,22 @@ try {
   await page.locator('[data-card-id="text"]').getByText('4 字',{exact:true}).waitFor()
   await shell.press('Enter')
   const editor=page.locator('.wb-details:visible')
-  await editor.locator('summary').filter({hasText:/管理候选与采用|素材/}).first().click()
-  await editor.getByRole('button',{name:'采用 @文本1',exact:true}).click()
+  await editor.getByLabel('管理候选与采用',{exact:true}).click()
+  await editor.getByRole('button',{name:'引用到正文 @文本1',exact:true}).click()
   await status.getByText('已采用 1',{exact:true}).waitFor()
   await page.getByLabel('画布保存状态').getByText('已保存',{exact:true}).waitFor()
   let saved=(await (await fetch(`${base}/${canvas.id}`)).json()).data
   assert.equal(saved.document.cards.find(c=>c.id==='m').input_bindings.length,1)
-  await editor.getByRole('region',{name:'已保存直接输入',exact:true}).getByRole('button',{name:'取消采用 @文本1',exact:true}).click()
+  await editor.getByRole('textbox',{name:'模型正文',exact:true}).fill('一张图片')
   await status.getByText('已采用 0',{exact:true}).waitFor()
   await page.getByLabel('画布保存状态').getByText('已保存',{exact:true}).waitFor()
   saved=(await (await fetch(`${base}/${canvas.id}`)).json()).data
   assert.equal(saved.document.cards.find(c=>c.id==='m').input_bindings.length,0)
-  await editor.locator('summary').filter({hasText:/管理候选与采用|素材/}).first().click()
+  await editor.getByLabel('管理候选与采用',{exact:true}).click()
   await editor.getByRole('button',{name:'预检运行',exact:true}).click()
   await page.getByRole('button',{name: /^(?:仍然)?生成(?:文本|图片|视频)$/}).click()
   await status.getByText('已完成',{exact:true}).waitFor()
-  await page.getByRole('button',{name:'关闭详情',exact:true}).click()
+  await closeCanvasDetails(page)
   await shell.screenshot({path:join(output,'status-succeeded.png')})
   const formal=(await (await fetch(`${base}/${canvas.id}/runtime`)).json()).data.current_outputs.m
   assert.ok(formal.length)
@@ -76,7 +77,7 @@ try {
   await status.getByText(/失败/).first().waitFor()
   await status.getByText('保留上次成果',{exact:true}).waitFor()
   assert.deepEqual((await (await fetch(`${base}/${canvas.id}/runtime`)).json()).data.current_outputs.m,formal)
-  await page.getByRole('button',{name:'关闭详情',exact:true}).click()
+  await closeCanvasDetails(page)
   await status.getByRole('button',{name:'查看状态说明',exact:true}).click()
   await page.locator('.ant-popover:visible').getByText(/供应商请求失败/).waitFor()
   await page.screenshot({path:join(output,'status-full-reason.png')})
