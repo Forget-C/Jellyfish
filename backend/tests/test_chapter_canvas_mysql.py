@@ -166,3 +166,105 @@ async def _verify_generation(client, path, query, window, edit, revision):
         assert remaining['canvas_id'] == received['canvas_id']
     finally:
         (await client.put(settings, json={'default_text_model_id': original})).raise_for_status()
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_storyboard_first_delivery(monkeypatch):
+    """同一保存请求可重放。改稿与交付只能有一个成功。"""
+    import json
+    from types import SimpleNamespace
+
+    from app import task_worker
+    from app.bootstrap import bootstrap_all_registries
+    from app.models.llm import Model, ModelSettings, Provider
+
+    class ExternalModel:
+        def invoke(self, messages):
+            args = json.loads(messages[1].content)
+            result = {'issues': []} if 'storyboard_draft' in args else {
+                'shots': [{'id': 'rain', 'excerpt': args['script_text']}]}
+            return SimpleNamespace(content=json.dumps(result, ensure_ascii=False))
+
+    bootstrap_all_registries()
+    monkeypatch.setattr(task_worker, 'build_langchain_chat', lambda **_: ExternalModel())
+    engine = create_async_engine(isolated_database_url())
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+
+    async def database():
+        async with sessions.begin() as session:
+            yield session
+
+    project, chapter, model = uuid4().hex, uuid4().hex, uuid4().hex
+    app.dependency_overrides[get_db] = database
+    async with sessions.begin() as session:
+        session.add(Provider(id=model, provider_key='openai', name=model, api_key='test', base_url='https://fixture.test/v1'))
+        await session.flush()
+        session.add(Model(id=model, name=model, provider_id=model, category='text'))
+        await session.flush()
+        defaults = await session.get(ModelSettings, 1)
+        previous = defaults.default_text_model_id if defaults else None
+        await session.merge(ModelSettings(id=1, default_text_model_id=model))
+    worker = task_worker.TaskWorker(sessions)
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url='http://test/api/v1/studio/') as client:
+            (await client.post('projects', json={'id': project, 'name': project, 'style': '真人都市'})).raise_for_status()
+            raw = '序。窗外大雨。'
+            (await client.post('chapters', json={'id': chapter, 'project_id': project, 'title': '雨景',
+                                                 'index': 1, 'raw_text': raw})).raise_for_status()
+            query = {'project_id': project}
+            listing = f'chapters/{chapter}/canvases'
+            for index in range(2):
+                path = f'chapters/{chapter}/storyboard-drafts/{uuid4()}'
+                edit = {'revision': 0, 'source_version': sha256(raw.encode()).hexdigest(), 'stage': 'configure',
+                        'scenes': [{'id': 'rain', 'title': '下雨', 'span': {'start': 4, 'end': 7}}]}
+                draft = (await client.put(path, params=query, json=edit)).raise_for_status().json()['data']
+                revision = draft['revision']
+                (await client.post(path + '/generate', params=query, json={'revision': revision})).raise_for_status()
+                for _ in range(120):
+                    await worker.tick()
+                    state = (await client.get(path, params=query)).raise_for_status().json()['data']
+                    run = state['runs'][0]
+                    if run['status'] in ('failed', 'succeeded'):
+                        break
+                    await asyncio.sleep(.05)
+                assert run['review_status'] == 'passed', run
+                payload = {'revision': revision, 'task_ids': [run['task_id']]}
+                target = path + '/deliver'
+                assert (await client.get(listing, params=query)).json()['data']['pagination']['total'] == index
+                if not index:
+                    inputs = {'version': 0, 'descriptions': {run['task_id']: {'0': '未采用的描述'}},
+                              'opinions': {}, 'choices': {}}
+                    saved = (await client.put(path + '/temporary-edits', params=query, json={
+                        'revision': revision, 'inputs': inputs})).raise_for_status().json()['data']
+                    assert (await client.post(target, params=query, json=payload)).status_code == 409
+                    payload['discard_edits_version'] = saved['version']
+                    concurrent = client.post(target, params=query, json=payload)
+                else:
+                    concurrent = client.put(path + '/context', params=query, json={
+                        'revision': revision, 'scene_id': 'rain', 'note': '调整说明'})
+                first, second = await asyncio.gather(client.post(target, params=query, json=payload), concurrent)
+                assert sorted([first.status_code, second.status_code]) == ([200, 409] if index else [200, 200])
+                latest = (await client.get(path, params=query)).json()['data']
+                formal = (await client.get(listing, params=query)).json()['data']
+                assert latest['delivered'] == first.is_success
+                assert formal['pagination']['total'] == index + int(first.is_success)
+                if first.is_success:
+                    replay = (await client.post(target, params=query, json=payload)).raise_for_status().json()['data']
+                    assert replay == first.json()['data']
+                    if not index:
+                        assert replay == second.json()['data']
+                    assert replay['canvas_id'] == state['canvas_id']
+                    doc = (await client.get('generation-canvases/' + state['canvas_id'], params=query)).json()['data']['document']
+                    assert [card['text'] for card in doc['cards'] if card['type'] == 'content.basis'] == [raw]
+                    assert doc['storyboard']['scenes'][0]['task_id'] == run['task_id']
+                else:
+                    assert (await client.post(target, params=query, json=payload)).status_code == 409
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+        worker.text_pool.shutdown(wait=True)
+        async with sessions.begin() as session:
+            defaults = await session.get(ModelSettings, 1)
+            if defaults.default_text_model_id == model:
+                defaults.default_text_model_id = previous
+        await engine.dispose()
