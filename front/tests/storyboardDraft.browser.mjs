@@ -65,6 +65,8 @@ try {
   assert.ok((await flow.boundingBox()).width > 720)
   assert.ok(await button('分镜配置').isDisabled())
   assert.ok(await button('分镜生成').isDisabled())
+  const confirm = await button('确认本次划分').boundingBox()
+  assert.ok(confirm.y + confirm.height <= (await page.getByLabel('完整章节原文').boundingBox()).y)
   await page.screenshot({ path: join(output, 'flow-desktop.png') })
   await page.setViewportSize({ width: 375, height: 768 })
   await page.waitForFunction(() => document.querySelector('[role=dialog]').clientWidth <= 375)
