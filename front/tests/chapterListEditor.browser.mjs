@@ -11,8 +11,9 @@ const root = fileURLToPath(new URL('..', import.meta.url)); process.chdir(root)
 const port = Number(process.env.CHAPTER_EDITOR_PORT || 4205)
 const server = await createServer({ root, server: { host: '127.0.0.1', port, strictPort: true, open: false } })
 const evidence = await browserOutput('jellyfish-chapter-list-')
-const chapters = Array.from({ length: 105 }, (_, i) => ({ id: `ch${i + 1}`, project_id: 'p1', index: i + 1, title: `章节 ${i + 1}`, raw_text: '她推开门。', condensed_text: '推门。', sequence_count: i === 0 ? 2 : 0, status: 'draft' }))
+const chapters = Array.from({ length: 105 }, (_, i) => ({ id: `ch${i + 1}`, project_id: 'p1', index: i + 1, title: `章节 ${i + 1}`, raw_text: '她推开门。', condensed_text: '推门。', sequence_count: i === 0 ? 2 : 0, canvas_count: i === 0 ? 3 : 0, status: 'draft' }))
 delete chapters[104].sequence_count
+delete chapters[104].canvas_count
 chapters[2].raw_text = ''
 chapters[3].condensed_text = ''
 const writes = [], requests = [], errors = []
@@ -138,7 +139,7 @@ try {
         if (failSave) return route.fulfill({ status: 409, json: { detail: '章节保存冲突' } })
         if (body.raw_text !== undefined && body.raw_text !== chapter.raw_text) sourceChanged = true
         Object.assign(chapter, body)
-        const { sequence_count, ...withoutCount } = chapter
+        const { sequence_count, canvas_count, ...withoutCount } = chapter
         return respond(withoutCount)
       }
       return respond(chapter)
@@ -160,7 +161,7 @@ try {
     assert.equal(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1), true, `${name} at 375px: editor overflow`)
   }
   await page.goto(base)
-  await page.getByRole('cell', { name: '2 场', exact: true }).waitFor()
+  await page.getByRole('cell', { name: '3 张画布', exact: true }).waitFor()
   await page.getByRole('button', { name: /新建章节/ }).click()
   const create = page.getByRole('dialog', { name: '新建章节', exact: true })
   await create.getByRole('heading', { name: '原文', exact: true }).waitFor({ timeout: 3000 })
@@ -172,7 +173,7 @@ try {
   assert.equal(await draftSimplify.isDisabled(), true)
   await page.keyboard.press('Escape')
   await create.waitFor({ state: 'hidden' })
-  assert.deepEqual(await page.getByRole('columnheader').allTextContents(), ['章节名称', '原文预览', '原文字数', '场次数量', '操作'])
+  assert.deepEqual(await page.getByRole('columnheader').allTextContents(), ['章节名称', '原文预览', '原文字数', '画布数', '操作'])
   assert.equal(requests.some(row => /overview|assembly|sequences/.test(row.path)), false)
   const row = title => page.locator('.ant-table-row').filter({ has: page.getByRole('button', { name: title, exact: true }) })
   await row('1. 章节 1 · 编辑章节').getByRole('button', { name: '工作台管理', exact: true }).waitFor()
@@ -214,7 +215,7 @@ try {
   await page.getByRole('button', { name: '105. 章节 105 · 编辑章节', exact: true }).waitFor()
   const unknownCount = row('105. 章节 105 · 编辑章节')
   await unknownCount.getByRole('cell', { name: '—', exact: true }).waitFor()
-  assert.equal(await unknownCount.getByRole('cell', { name: '0 场', exact: true }).count(), 0)
+  assert.equal(await unknownCount.getByRole('cell', { name: '0 张画布', exact: true }).count(), 0)
   await page.reload()
   await page.getByRole('button', { name: '105. 章节 105 · 编辑章节', exact: true }).waitFor()
   await page.getByRole('searchbox', { name: '搜索章节', exact: true }).fill('章节 104')
@@ -384,10 +385,10 @@ try {
   await closeResult()
   assert.equal(await editor.getByRole('button', { name: /^保\s*存$/ }).isDisabled(), true)
   await editor.getByRole('button', { name: '返回', exact: true }).click()
-  // A patch response without sequence_count must not overwrite the reliable count with zero.
+  // A patch response without canvas_count must not overwrite the reliable count with zero.
   await page.getByRole('searchbox', { name: '搜索章节', exact: true }).fill('')
   const firstChapter = row('1. 第一章重命名 · 编辑章节')
-  await firstChapter.getByRole('cell', { name: '2 场', exact: true }).waitFor()
+  await firstChapter.getByRole('cell', { name: '3 张画布', exact: true }).waitFor()
   await firstChapter.getByRole('button', { name: '工作台管理', exact: true }).click()
   await page.getByText('章节原文已变化，仍使用本场已确认摘录。', { exact: true }).waitFor()
   await page.getByRole('button', { name: '返回章节列表', exact: true }).click()

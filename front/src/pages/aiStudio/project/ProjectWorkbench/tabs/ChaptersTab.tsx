@@ -31,7 +31,19 @@ function ChaptersContent() {
   const [query, setQuery] = useState(() => readChapterBrowse(projectId).query || '')
   const { chapters, loading, total, totalKnown, error, refresh } = useChapters(projectId, { page, pageSize: 10, query })
   const [creating, setCreating] = useState(false)
-  const canvasChapter = chapters.find(chapter => chapter.id === params.get('canvases'))
+  const canvasChapterId = params.get('canvases')
+  const listedChapter = chapters.find(chapter => chapter.id === canvasChapterId)
+  const [otherChapter, setOtherChapter] = useState<{ id: string; title: string; rawText?: string }>()
+  // 概览与章节表格可能处于不同分页或搜索条件。
+  useEffect(() => {
+    if (!canvasChapterId || listedChapter || loading) return
+    const request = StudioChaptersService.getChapterApiV1StudioChaptersChapterIdGet({ chapterId: canvasChapterId })
+    void request.then(({ data }) => {
+      if (data?.project_id === projectId) setOtherChapter({ id: data.id, title: data.title, rawText: data.raw_text ?? undefined })
+    }).catch(() => { /* 原章节不可用时仍保留章节列表。 */ })
+    return () => request.cancel()
+  }, [canvasChapterId, listedChapter, loading, projectId])
+  const canvasChapter = listedChapter ?? (otherChapter?.id === canvasChapterId ? otherChapter : undefined)
   const editingId = params.get('edit') || undefined
   const root = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLElement | null>(null)
@@ -146,7 +158,7 @@ function ChaptersContent() {
             } },
             { title: uiText("原文预览"), key: 'preview', responsive: ['lg'], render: (_, chapter) => <p className="chapter-table-preview">{chapter.rawText || uiText("未填写原文")}</p> },
             { title: uiText("原文字数"), key: 'words', width: 100, responsive: ['md'], render: (_, chapter) => chapter.rawText?.length ?? 0 },
-            { title: uiText("场次数量"), key: 'count', width: 100, render: (_, chapter) => chapter.sequenceCount === undefined ? '—' : uiText("{{count}} 场", { count: chapter.sequenceCount }) },
+            { title: uiText("画布数"), key: 'count', width: 100, render: (_, chapter) => chapter.canvasCount === undefined ? '—' : uiText("{{count}} 张画布", { count: chapter.canvasCount }) },
             { title: uiText("操作"), key: 'actions', width: 200, render: (_, chapter) => {
               const action = chapterAction(chapter)
               return <Space size={8} wrap>

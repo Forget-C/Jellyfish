@@ -23,7 +23,7 @@ function CanvasEditor({ canvasId }: { canvasId?: string }) {
   const { state } = useLocation()
   const [openedAsDraft] = useState(!projectId && state?.canvasDraft === true)
   const listSearch = typeof state?.canvasListSearch === 'string' ? state.canvasListSearch : ''
-  const listLocation = chapterId ? chapterLocation(projectId) + '&canvases=' + encodeURIComponent(chapterId) : { pathname: '/canvases', search: listSearch }
+  const listLocation = chapterId ? chapterLocation(projectId) + '&canvases=' + encodeURIComponent(chapterId) + '&focusCanvas=' + encodeURIComponent(canvasId ?? '') : { pathname: '/canvases', search: listSearch }
   const [search, setSearch] = useSearchParams()
   const [deleting, setDeleting] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)

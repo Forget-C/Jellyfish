@@ -1,4 +1,5 @@
-import { Alert, Button, Dropdown, Empty } from 'antd'
+import { ChapterCanvasList } from './ChapterCanvasList'
+import { Alert, Button, Dropdown } from 'antd'
 import { useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ResourceEditorFrame } from '../../../assets/components/ResourceEditorFrame'
@@ -62,7 +63,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeDirect, onEdit, 
         : direct && <Alert type="info" showIcon message={!needsSource ? uiText("章节原文已保存") : uiText("请先保存章节原文")}
           action={!needsSource ? <Button onClick={() => void create()}>{uiText("直接创建")}</Button>
             : <Button onClick={onEdit}>{uiText("编辑原文")}</Button>} />}
-      <Empty description={uiText("暂无画布")} />
+      <ChapterCanvasList projectId={projectId} chapterId={chapter.id} />
     </div>
   </ResourceEditorFrame>
 }

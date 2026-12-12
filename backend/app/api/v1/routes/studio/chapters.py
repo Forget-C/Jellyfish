@@ -27,8 +27,8 @@ from app.services.common import (
 )
 from app.schemas.studio.projects import ChapterCreate, ChapterRead, ChapterUpdate
 from app.schemas.task import TaskCreatedRead, TaskRetryRequest
-from app.schemas.generation_canvas import CanvasRead
-from app.services.chapters.canvases import create_chapter_canvas
+from app.schemas.generation_canvas import CanvasRead, ChapterCanvasSummary
+from app.services.chapters.canvases import PAGE_SIZE, canvas_counts, chapter_canvas_page, create_chapter_canvas
 from app.services.chapters import tasks as chapter_tasks
 
 router = APIRouter()
@@ -78,6 +78,7 @@ async def list_chapters(
     items, total = await paginate(db, stmt=stmt, page=page, page_size=page_size)
 
     chapter_ids = [c.id for c in items]
+    counts = await canvas_counts(db, chapter_ids)
     sequence_count_by_chapter: dict[str, int] = {}
     if chapter_ids:
         count_stmt = (
@@ -90,7 +91,9 @@ async def list_chapters(
 
     return paginated_response(
         [
-            ChapterRead.model_validate(x).model_copy(update={"sequence_count": sequence_count_by_chapter.get(x.id, 0)})
+            ChapterRead.model_validate(x).model_copy(update={
+                "sequence_count": sequence_count_by_chapter.get(x.id, 0), "canvas_count": counts.get(x.id, 0),
+            })
             for x in items
         ],
         page=page,
@@ -140,7 +143,10 @@ async def get_chapter(
     count_stmt = select(func.count(Sequence.id)).where(Sequence.chapter_id == chapter_id, Sequence.is_current.is_(True))
     res = await db.execute(count_stmt)
     sequence_count = int(res.scalar() or 0)
-    return success_response(ChapterRead.model_validate(obj).model_copy(update={"sequence_count": sequence_count}))
+    counts = await canvas_counts(db, [chapter_id])
+    return success_response(ChapterRead.model_validate(obj).model_copy(update={
+        "sequence_count": sequence_count, "canvas_count": counts.get(chapter_id, 0),
+    }))
 
 
 @router.patch(
@@ -193,3 +199,13 @@ async def direct_create_canvas(
 ) -> ApiResponse[CanvasRead]:
     """从本章已保存原文直接创建画布，重复请求返回同一画布。"""
     return created_response(await create_chapter_canvas(db, project_id, chapter_id, request_id))
+
+
+@router.get("/{chapter_id}/canvases", operation_id="chapter_canvas_list")
+async def list_chapter_canvases(
+    chapter_id: str, project_id: str, page: int = Query(1, ge=1), focus: str | None = None,
+    db: AsyncSession = Depends(get_db),
+) -> ApiResponse[PaginatedData[ChapterCanvasSummary]]:
+    """每页十张正式画布；可按返回画布的身份定位到所在页。"""
+    items, page, total = await chapter_canvas_page(db, project_id, chapter_id, page, focus)
+    return paginated_response(items, page=page, page_size=PAGE_SIZE, total=total)
