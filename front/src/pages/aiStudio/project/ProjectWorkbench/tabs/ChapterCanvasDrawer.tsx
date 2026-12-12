@@ -7,7 +7,7 @@ import { ChapterCanvasRow } from './ChapterCanvasRow'
 import { ChapterCanvasList } from './ChapterCanvasList'
 import { ChapterCanvasActions } from './ChapterCanvasActions'
 import { CloseOutlined } from '@ant-design/icons'
-import { Alert, Button, Dropdown, Input, Modal } from 'antd'
+import { Alert, Button, Dropdown, Input, Modal, Popover } from 'antd'
 import { useRef, useState, useEffect } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { ResourceEditorFrame } from '../../../assets/components/ResourceEditorFrame'
@@ -170,6 +170,9 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
     }
   }, [draftId, contextId])
   if (draftId) {
+    const status = editor.readOnly ? editor.status ?? autosave.status
+      : autosave.feedback ? autosave.status : temporary.status ?? editor.status ?? autosave.status
+    const details = editor.notice || autosave.feedback || temporary.feedback
     const confirmed = draft?.stage === 'configure' && !editingDivision
     const step = view?.step
     const pending = draft?.runs?.find(run => run.question)
@@ -224,12 +227,19 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
       <Button type="text" icon={<CloseOutlined />} aria-label={uiText("关闭")} onClick={() => leave(onClose)} />
     </>} open drawer
       title={uiText("生成分镜 · {{title}}", { title: chapter.title })} backLabel={uiText("返回")}
-      titleExtra={view && <>{autosave.heading}{temporary.status}</>}
+      titleExtra={view && <>
+        {autosave.heading}
+        <span role="status" className="storyboard-status">
+          {details ? <Popover key={status} trigger="click" placement="bottomRight" content={
+            <div className="storyboard-status-details">{editor.notice}{autosave.feedback}{temporary.feedback}</div>
+          }>
+            <Button type="link" aria-label={status}>{status}</Button>
+          </Popover> : status}
+          {editor.takeover}
+        </span>
+      </>}
       onClose={() => context ? closeContext() : view?.cross ? closeCross() : leave(back)}>
       {error && <Alert type="error" message={error} />}
-      {editor.notice}
-      {autosave.feedback}
-      {temporary.feedback}
       {deliveredMismatch && <Alert type="warning" message={uiText("指定任务未用于交付画布")} />}
       {(deliveredMismatch || error && !draft || draft && !draft.delivered && !view) &&
         <Button onClick={onClose}>{uiText("返回章节列表")}</Button>}

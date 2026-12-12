@@ -302,13 +302,18 @@ try {
   await button('确认应用').click()
   assert.deepEqual((await (await removed).json()).data.scenes, [])
   await page.getByText('还没有场次').waitFor()
+  const stableY = (await reader.boundingBox()).y
   await name.fill('第二套')
   await page.context().setOffline(true)
   await name.press('Tab')
+  await button('保存失败').press('Enter')
   await button('重试保存').waitFor()
+  assert.equal((await reader.boundingBox()).y, stableY)
+  assert.ok(Math.abs((await button('保存失败').boundingBox()).y - (await name.boundingBox()).y) < 8)
   assert.equal(await name.inputValue(), '第二套')
   await page.context().setOffline(false)
   await button('重试保存').click()
+  await name.and(page.locator(':focus')).waitFor()
   await flow.getByText('已保存', { exact: true }).waitFor()
   await button('返回').click()
   await drawer.getByText('创建中', { exact: true }).waitFor()
@@ -332,6 +337,9 @@ try {
   assert.ok(concurrent.ok)
   await name.fill('旧修订')
   await name.press('Enter')
+  await button('保存失败').click()
+  await button('核对最新内容').click()
+  await page.getByText('最新名称 · 第二套更新', { exact: true }).waitFor()
   await button('放弃临时修改并查看更新').waitFor()
   assert.equal(await name.inputValue(), '旧修订')
   await button('放弃临时修改并查看更新').click()
@@ -501,8 +509,26 @@ try {
   await name.fill('修改已保存')
   await name.press('Enter')
   await viewer.waitForFunction(() => document.querySelector('input[aria-label="画布名称"]')?.value === '修改已保存')
+  const beforeTakeover = (await reader.boundingBox()).y
   await name.fill('本地未提交的文字')
+  let taking = false
+  viewer.on('request', req => {
+    if (req.url().includes('/editor?') && req.postDataJSON().action === 'take') taking = true
+  })
+  let interrupted = false
+  await viewer.route(/storyboard-drafts\/[^/?]+\?project_id=/, route => {
+    if (taking && !interrupted && route.request().method() === 'GET') {
+      interrupted = true
+      return route.abort()
+    }
+    return route.continue()
+  })
+  const rechecked = viewer.waitForResponse(res => interrupted && /storyboard-drafts\/[^/?]+\?project_id=/.test(res.url()) && res.ok())
   await take.click()
+  await rechecked
+  await button('只读').waitFor()
+  assert.equal((await reader.boundingBox()).y, beforeTakeover)
+  await button('只读').press('Enter')
   await page.getByText('编辑权已转移，当前窗口只读，未保存的输入仍在此处。').waitFor()
   assert.equal(await name.inputValue(), '本地未提交的文字')
   assert.ok(await name.isDisabled())

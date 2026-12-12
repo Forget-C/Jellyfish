@@ -12,6 +12,11 @@
 #storyboard-config .resource-editor-page-heading .app-page-title { flex: none; max-width: 10em; }
 #storyboard-config .resource-editor-page-heading .ant-input { flex: 1; max-width: 260px; min-width: 0; text-overflow: ellipsis; }
 #storyboard-config .resource-editor-page-heading [role="status"] { flex-shrink: 0; color: var(--app-text-secondary); font-size: 12px; }
+#storyboard-config .storyboard-status { display: flex; align-items: center; max-width: 35%; line-height: 1.4; }
+#storyboard-config .storyboard-status .ant-btn { padding-inline: 4px; font-size: 12px; white-space: normal; }
+.storyboard-status-details { width: min(360px, calc(100vw - 56px)); max-height: 55dvh; overflow-y: auto; }
+.storyboard-status-details .ant-alert { flex-wrap: wrap; gap: 8px; overflow-wrap: anywhere; }
+.storyboard-status-details .ant-alert-action { margin-inline-start: 0; }
 #storyboard-config .resource-editor-page-actions, .storyboard-actions { display: flex; align-items: center; gap: 8px; }
 .storyboard-actions:empty, .storyboard-steps > span { display: none; }
 #storyboard-config .resource-editor-page-actions { flex: 0 0 auto; width: auto; }

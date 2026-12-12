@@ -30,6 +30,16 @@ try {
     await page.goto(address)
     await page.getByText('待创建画布', { exact: true }).waitFor()
     assert.ok(await page.getByLabel('画布名称').isEditable())
+    const progress = page.getByRole('navigation', { name: '场次进度' })
+    const progressY = (await progress.boundingBox()).y
+    const checkStatus = async (tab, message) => {
+      const status = tab.getByRole('status').filter({ hasText: message })
+      await status.waitFor()
+      const label = await tab.getByLabel('画布名称').boundingBox()
+      const box = await status.boundingBox()
+      assert.ok(Math.abs(box.y + box.height / 2 - label.y - label.height / 2) < 8)
+      if (tab === page) assert.equal((await progress.boundingBox()).y, progressY)
+    }
     const control = api + '/test/runtime-controls'
     if (name === '保存失败') {
       const retry = page.getByRole('button', { name: '重试创建', exact: true })
@@ -38,6 +48,7 @@ try {
       await retry.waitFor()
       await request(control, 'POST', { reject_canvas_receipts: true })
       await retry.click()
+      await page.getByRole('button', { name: '创建失败', exact: true }).click()
       await page.getByText('创建画布失败，分镜成果已保留。', { exact: true }).waitFor()
       const failed = await request(path + query)
       assert.ok(failed.delivery_failed && !failed.delivering && !failed.delivered)
@@ -48,8 +59,10 @@ try {
       await page.getByRole('button', { name: /保存失败.*重试创建/ }).click()
       await retry.waitFor()
       await page.getByLabel('画布名称').fill('重试沿用原画布')
+      const renamed = page.waitForResponse(response => response.url().includes('/name?') && response.ok())
       await page.getByLabel('画布名称').press('Enter')
-      await page.getByText('已保存', { exact: true }).waitFor()
+      await renamed
+      assert.equal((await request(path + query)).name, '重试沿用原画布')
       await request(control, 'POST', { reject_canvas_receipts: false, pause_worker: true })
       await page.route('**/storyboard-drafts/*/deliver?*', async route => {
         assert.ok((await route.fetch()).ok())
@@ -80,7 +93,7 @@ try {
       }, { times: 1 })
       await page.route('**/storyboard-drafts/*/delivery-check?*', route => route.abort(), { times: 1 })
       const verify = async tab => {
-        await tab.getByText('正在确认画布创建结果', { exact: true }).waitFor()
+        await checkStatus(tab, '正在确认画布创建结果')
         assert.ok(!await tab.getByLabel('画布名称').isEditable())
         assert.equal(await tab.getByRole('button', { name: /重试创建|接管编辑/ }).count(), 0)
       }
@@ -124,7 +137,7 @@ try {
       continue
     }
     const readOnly = async tab => {
-      await tab.getByText('正在创建画布…', { exact: true }).first().waitFor()
+      await checkStatus(tab, '正在创建画布…')
       assert.ok(!await tab.getByLabel('画布名称').isEditable())
       assert.equal(await tab.getByRole('button', { name: '接管编辑' }).count(), 0)
       assert.equal(await tab.getByRole('button', { name: '创建画布', disabled: false }).count(), 0)

@@ -1,5 +1,5 @@
 import { xStoryboardWindow } from '../../../directing/storyboardWindow'
-import { Alert, Button, Input, Space } from 'antd'
+import { Alert, Button, Input, Space, type InputRef } from 'antd'
 import { useEffect, useRef, useState } from 'react'
 import { ApiError, StudioChaptersService, type DraftRead } from '../../../../../services/generated'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
@@ -15,9 +15,11 @@ type Failure = { message: string; conflict: boolean; retry: Save }
 export function useStoryboardAutosave(projectId: string, chapterId: string, draft: DraftRead | undefined,
   readOnly: boolean, onSaved: (value: DraftRead) => void, reload: () => void) {
   const uiText = useUiText()
+  const nameInput = useRef<InputRef>(null)
   const [name, edit] = useState<string>()
   const [pending, setPending] = useState(false)
   const [failure, setFailure] = useState<Failure>()
+  const [latest, setLatest] = useState<DraftRead>()
   const saving = useRef(false)
   const [online, setOnline] = useState(navigator.onLine)
   useEffect(() => {
@@ -29,7 +31,7 @@ export function useStoryboardAutosave(projectId: string, chapterId: string, draf
       window.removeEventListener('offline', update)
     }
   }, [])
-  const reset = () => { setFailure(undefined); edit(undefined); setPending(false) }
+  const reset = () => { setFailure(undefined); setLatest(undefined); edit(undefined); setPending(false) }
   useEffect(reset, [draft?.id])
   const save = async (request: Save) => {
     if (readOnly || saving.current) return false
@@ -38,6 +40,7 @@ export function useStoryboardAutosave(projectId: string, chapterId: string, draf
     try {
       const value = await request()
       onSaved(value)
+      if (failure && name !== undefined) requestAnimationFrame(() => nameInput.current?.focus({ preventScroll: true }))
       edit(undefined)
       setFailure(undefined)
       setPending(false)
@@ -60,7 +63,17 @@ export function useStoryboardAutosave(projectId: string, chapterId: string, draf
       return data
     })
   }
+  const reviewLatest = async () => {
+    if (!draft) return
+    try {
+      const { data } = await StudioChaptersService.storyboardDraft({ projectId, chapterId, draftId: draft.id })
+      if (data) setLatest(data)
+    } catch (cause) {
+      setFailure(value => value && { ...value, message: apiErrorMessage(cause) })
+    }
+  }
   const rename = () => {
+    if (readOnly) return
     const title = name?.trim()
     if (!draft || !title || title === draft.name) { edit(undefined); return }
     const scope = { projectId, chapterId, draftId: draft.id }
@@ -88,20 +101,25 @@ export function useStoryboardAutosave(projectId: string, chapterId: string, draf
     discard: reset, save: failure && !failure.conflict ? () => save(failure.retry) : undefined,
     saveWarning: failure?.message,
   })
-  const heading = draft && <>
-    <Input aria-label={uiText("画布名称")} maxLength={255} value={name ?? draft.name} title={name ?? draft.name}
+  const status = failure ? uiText("保存失败") : !online ? uiText("等待连接") : pending ? uiText("正在保存…")
+    : name !== undefined && name !== draft?.name ? uiText("待保存") : draft?.revision ? uiText("已保存") : uiText("新建")
+  const heading = draft && (
+    <Input ref={nameInput} aria-label={uiText("画布名称")} maxLength={255} value={name ?? draft.name} title={name ?? draft.name}
       disabled={readOnly || blocked} onChange={event => edit(event.target.value)} onBlur={rename}
       onPressEnter={event => { if (!event.nativeEvent.isComposing) event.currentTarget.blur() }}
       onKeyDown={event => {
         if (event.key === 'Escape') { event.stopPropagation(); edit(undefined) }
       }} />
-    <span role="status">{!online ? uiText("等待连接") : pending ? uiText("正在保存…")
-      : failure ? uiText("保存失败") : name !== undefined && name !== draft.name ? uiText("待保存")
-        : draft.revision ? uiText("已保存") : uiText("新建")}</span>
-  </>
-  const feedback = !readOnly && failure && <Alert type="error" message={failure.message} action={<Space wrap>
-    {!failure.conflict && <Button disabled={!online || pending} onClick={() => void save(failure.retry)}>{uiText("重试保存")}</Button>}
-    <Button disabled={pending} onClick={() => { reset(); reload() }}>{failure.conflict ? uiText("放弃临时修改并查看更新") : uiText("放弃临时修改")}</Button>
-  </Space>} />
-  return { saveScenes, blocked, heading, feedback }
+  )
+  const feedback = !readOnly && failure && <Alert type="error" message={failure.message}
+    description={latest && <>
+      <p>{uiText("最新名称")} · {latest.name}</p>
+      <p>{uiText("最新修订")} · {latest.revision}</p>
+      <p>{latest.scenes.map(scene => scene.title).join('、')}</p>
+    </>} action={<Space wrap>
+      {failure.conflict && <Button disabled={!online} onClick={() => void reviewLatest()}>{uiText("核对最新内容")}</Button>}
+      {!failure.conflict && <Button disabled={!online || pending} onClick={() => void save(failure.retry)}>{uiText("重试保存")}</Button>}
+      <Button disabled={pending} onClick={() => { reset(); reload() }}>{failure.conflict ? uiText("放弃临时修改并查看更新") : uiText("放弃临时修改")}</Button>
+    </Space>} />
+  return { saveScenes, blocked, heading, status, feedback }
 }
