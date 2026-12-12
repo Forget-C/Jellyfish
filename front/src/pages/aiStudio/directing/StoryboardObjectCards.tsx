@@ -16,7 +16,7 @@ type Props = {
   review?: CrossSceneItem[]
   candidates: Candidate[]
   assets: AssetSummary[]
-  earlier: { kind: string; label: string; value: string }[]
+  identities: { kind: string; label: string; value: string }[]
   storyIds: Record<string, string>
   choices: Record<string, string | null>
   onChoices: (value: Props['choices'], edit?: boolean) => void
@@ -71,7 +71,7 @@ export function ObjectFilters({ view, setView, count, showCount }: {
 }
 
 /** 资源先独立入库，卡片只暂存选择。本场依据由上层的「确认采用」统一提交。 */
-export function StoryboardObjectCards({ focusId, projectId, candidates, review, assets, earlier, storyIds, choices, onChoices,
+export function StoryboardObjectCards({ focusId, projectId, candidates, review, assets, identities, storyIds, choices, onChoices,
   onStoryIds, browseKey, reloadAssets }: Props) {
   const uiText = useUiText()
   const compact = !Grid.useBreakpoint().md
@@ -144,10 +144,10 @@ export function StoryboardObjectCards({ focusId, projectId, candidates, review, 
         } />}
         {image === 'expired' && <Alert type="warning" message={uiText("项目参考不可用，请改选或清除关联")} />}
         <Space wrap>
-          {earlier.some(option => option.kind === item.kind) &&
+          {identities.some(option => option.kind === item.kind) &&
             <Select allowClear disabled={!selected && !conflict} aria-label={uiText("{{name}}的故事身份", { name: item.name })}
               placeholder={uiText("沿用已确认的故事身份")} value={storyIds[item.id] === item.id ? undefined : storyIds[item.id] || undefined}
-              options={earlier.filter(option => option.kind === item.kind)}
+              options={identities.filter(option => option.kind === item.kind)}
               onChange={value => onStoryIds({ ...storyIds, [item.id]: value ?? item.id })} />}
           <ObjectResourceControls projectId={projectId} item={item} assets={assets} assetId={choices[item.id]}
             disabled={!selected} onChoose={id => onChoices({ ...choices, [item.id]: id }, true)} reloadAssets={reloadAssets} />

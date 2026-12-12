@@ -45,7 +45,7 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
     setChoices(Object.fromEntries((initial?.objects ?? []).map(item => [item.id, item.asset_id ?? null])))
     setStoryIds(Object.fromEntries((initial?.objects ?? []).map(item => [item.id, item.story_id ?? ''])))
   }, [initial])
-  const earlier = draft.scenes.slice(0, draft.scenes.findIndex(item => item.id === scene.id))
+  const identities = draft.scenes.filter(item => item.id !== scene.id)
     .flatMap(item => (draft.contexts?.[item.id]?.objects ?? []).map(obj => ({
       kind: obj.kind, label: [item.title, obj.name, obj.excerpt].join(' · '), value: obj.story_id || obj.id,
     }))).filter((item, index, all) => all.findIndex(other => other.value === item.value) === index)
@@ -238,7 +238,7 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
             browseKey={'storyboard-objects:' + JSON.stringify([projectId, chapterId, draft.id, scene.id])}
             candidates={(editingSaved ? initial?.objects : references.candidates) ?? []}
             review={editingSaved ? undefined : review}
-            assets={references.assets ?? []} earlier={earlier} storyIds={storyIds} choices={choices}
+            assets={references.assets ?? []} identities={identities} storyIds={storyIds} choices={choices}
             onChoices={(value, edit) => { if (edit || editingSaved) setChangedObjects(true); setChoices(value); setAction(editingSaved ? 'refresh' : 'adopt') }}
             onStoryIds={value => { setChangedObjects(true); setStoryIds(value); setAction(editingSaved ? 'refresh' : 'adopt') }}
             reloadAssets={reloadAssets} />

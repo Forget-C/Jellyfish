@@ -15,7 +15,7 @@ export type ReferenceTarget = {
   item: AdoptedObject
   saved: boolean
   review?: CrossSceneItem
-  trigger: HTMLElement
+  trigger: HTMLElement | null
 }
 
 type Props = {
@@ -24,12 +24,13 @@ type Props = {
   draft: DraftRead
   sceneId: string
   focusId?: string
+  lastCard: { current: string | undefined }
   disabled: boolean
   edit: (target: ReferenceTarget) => void
 }
 
 /** 身份相同的对象可以有各自的描述和已确认参考图。 */
-export function StoryboardReferences({ projectId, chapterId, draft, sceneId, focusId, disabled, edit }: Props) {
+export function StoryboardReferences({ projectId, chapterId, draft, sceneId, focusId, lastCard, disabled, edit }: Props) {
   const uiText = useUiText()
   const context = draft.contexts?.[sceneId]
   const adopted = context?.objects ?? []
@@ -71,6 +72,9 @@ export function StoryboardReferences({ projectId, chapterId, draft, sceneId, foc
   useLayoutEffect(() => {
     if (!restore.current || (pending && !review)) return
     restore.current = false
+    const target = lastCard.current
+    lastCard.current = undefined
+    if (target) requestAnimationFrame(() => document.getElementById(target)?.focus())
     try {
       const id = localStorage.getItem(browseKey + ':card')
       if (id && visible.some(row => row.item.id === id)) {
@@ -107,11 +111,12 @@ export function StoryboardReferences({ projectId, chapterId, draft, sceneId, foc
         const status = saved ? uiText("已采用") : uiText("待采用")
         const open = (trigger: HTMLElement) => edit({ item, saved, trigger,
           review: saved ? undefined : review?.find(row => row.candidate.id === item.id) })
-        return <article key={item.id} aria-label={item.name + ' · ' + status} onFocusCapture={() => {
+        return <article key={item.id} aria-label={item.name + ' · ' + status} onFocusCapture={event => {
+          lastCard.current = event.target.id || 'object-' + item.id
           try { localStorage.setItem(browseKey + ':card', item.id) } catch { /* 仍可继续浏览。 */ }
         }}>
           {preview(image === 'expired' ? { ...item, image_file_id: null } : item, saved)}
-          <button type="button" className="storyboard-reference-main" disabled={disabled || (!saved && extracting)}
+          <button type="button" id={'view-object-' + item.id} className="storyboard-reference-main" disabled={disabled || (!saved && extracting)}
             aria-label={uiText("查看{{name}}详情", { name: item.name })} onClick={event => open(event.currentTarget)}>
             <strong title={item.name}>{item.name}</strong>
             <small>{uiText(objectKinds[item.kind])}</small>
