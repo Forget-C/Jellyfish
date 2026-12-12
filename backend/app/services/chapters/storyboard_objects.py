@@ -61,6 +61,21 @@ async def extract_objects(db, project_id, draft, scene_id, request_id):
         title='提取场次对象', metadata={'draft_id': draft.id, 'scene_id': scene.id})
 
 
+async def latest_object_tasks(db, project_id, draft) -> dict[str, str]:
+    """恢复入口一次查询各场次当前范围内的最新任务，不加载候选及资源库。"""
+    scenes = {scene_key(draft, scene): scene.id for scene in draft.scenes}
+    if not scenes:
+        return {}
+    rows = await db.execute(select(Task.target_id, Task.id).where(
+        Task.kind == SCENE_OBJECT_EXTRACTION.key, Task.target_type == 'storyboard_objects',
+        Task.project_id == project_id, Task.target_id.in_(scenes))
+        .order_by(Task.created_at.desc(), Task.id.desc()))
+    tasks = {}
+    for target, task_id in rows:
+        tasks.setdefault(scenes[target], task_id)
+    return tasks
+
+
 async def last_extraction(db, project_id, draft, scene):
     """仅当前场次同版本范围的提取可采用。"""
     return await db.scalar(select(Task).where(

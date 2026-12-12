@@ -9,6 +9,8 @@ import { PageToolbar, WorkspaceLayout, WorkspaceScrollPanel } from '../../../../
 import type { SaveDraftScenes } from './useStoryboardAutosave'
 
 type Props = {
+  sceneId?: string
+  onScene: (id: string) => void
   autosave: SaveDraftScenes
   blocked: boolean
   projectId: string
@@ -21,7 +23,7 @@ type Props = {
   onBack: () => void
 }
 
-export function StoryboardGeneration({ projectId, chapterId, draft, progress, onDirty, onUpdate, onContext, onBack, autosave, blocked }: Props) {
+export function StoryboardGeneration({ projectId, chapterId, draft, progress, onDirty, onUpdate, onContext, onBack, autosave, blocked, sceneId, onScene }: Props) {
   const uiText = useUiText()
   const navigate = useNavigate()
   const [submitting, setBusy] = useState(false)
@@ -44,9 +46,6 @@ export function StoryboardGeneration({ projectId, chapterId, draft, progress, on
   const [retrySave, setRetrySave] = useState(false)
   const draftId = draft.id
   const canvasPath = (id: string) => `/projects/${encodeURIComponent(projectId)}/chapters/${encodeURIComponent(chapterId)}/canvases/${encodeURIComponent(id)}`
-  useEffect(() => {
-    if (draft.delivered && draft.canvas_id) navigate(canvasPath(draft.canvas_id), { replace: true })
-  }, [draft, projectId, chapterId, navigate])
   const running = draft.runs?.some(item => !item.question && ['running', 'queued'].includes(item.status))
   useEffect(() => {
     if (!running || busy) return
@@ -70,7 +69,7 @@ export function StoryboardGeneration({ projectId, chapterId, draft, progress, on
   }
   const location = { projectId, chapterId, draftId }
   const selected = draft.scenes.filter(scene => scene.selected !== false)
-  const { current, summary, navigation } = useSceneProgress(draft, selected, accepted)
+  const { current, summary, navigation } = useSceneProgress(draft, selected, accepted, sceneId, onScene)
   const run = current?.run
   const missingContinuity = (item: DraftRead['scenes'][number]) => Boolean(item.predecessor_id && !item.continuity_text &&
     !selected.some(candidate => candidate.id === item.predecessor_id))
@@ -132,7 +131,7 @@ export function StoryboardGeneration({ projectId, chapterId, draft, progress, on
         if (progress && scene !== current?.scene) return null
         const previous = draft.scenes.find(item => item.id === scene.predecessor_id)
         const prior = draft.runs?.find(run => run.scene_id === previous?.id)
-        return <section key={scene.id}>
+        return <section key={scene.id} id={"storyboard-scene-" + scene.id} tabIndex={-1}>
           {progress ? <strong>{scene.title}</strong> : <Checkbox disabled={busy} checked={scene.selected !== false}
             onChange={event => select(event.target.checked, scene.id)}>{scene.title}</Checkbox>}
           {draft.expired_reference_ids?.includes(scene.id) && <Alert type="error" message={uiText("项目参考已失效，请更新对象参考")} />}
@@ -167,7 +166,7 @@ export function StoryboardGeneration({ projectId, chapterId, draft, progress, on
           </Space>}
       </section>})}
       {progress && <>
-        {run && <section key={run.task_id}>
+        {run && <section key={run.task_id} id={"storyboard-run-" + run.scene_id} tabIndex={-1}>
           {run.error && !run.history.failure && <Alert type="error" message={run.error} />}
           {['failed', 'cancelled'].includes(run.status) &&
             <Button disabled={busy} onClick={() => generate(run.scene_id, run.task_id)}>{uiText("重试本场")}</Button>}

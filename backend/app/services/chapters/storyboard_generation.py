@@ -70,7 +70,14 @@ async def rename_draft(db: AsyncSession, project_id: str, chapter_id: str, draft
 async def get_progress(db, project_id, chapter_id, draft_id):
     """返回当前草稿和任务状态。"""
     row = await storyboards.load_draft(db, project_id, chapter_id, draft_id)
-    return await progress(db, row, project_id)
+    draft = await progress(db, row, project_id)
+    if not draft.delivered and draft.stage == 'division':
+        draft.analysis_task_id = await db.scalar(select(Task.id).where(
+            Task.project_id == project_id, Task.target_type == 'storyboard_division',
+            Task.target_id == f'{row.id}:{row.analysis_revision or row.revision}'))
+    elif not draft.delivered:
+        draft.object_task_ids = await storyboard_objects.latest_object_tasks(db, project_id, draft)
+    return draft
 
 
 async def save_division(db, project_id, chapter_id, draft_id, body):

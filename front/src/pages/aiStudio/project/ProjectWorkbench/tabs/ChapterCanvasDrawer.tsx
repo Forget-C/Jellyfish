@@ -1,3 +1,4 @@
+import { currentProgress, useStoryboardLocation } from './storyboardNavigation'
 import { StoryboardGeneration } from './StoryboardGeneration'
 import { ChapterCanvasRow } from './ChapterCanvasRow'
 import { ChapterCanvasList } from './ChapterCanvasList'
@@ -94,13 +95,17 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
     } finally { setSaving(false) }
   }
   const [editingDivision, setEditingDivision] = useState(false)
-  const contextId = params.get('context')
+  const view = useStoryboardLocation(projectId, chapter.id, draft, params)
+  const contextId = view?.context
+  useEffect(() => {
+    if (!draft?.delivered || !draft.canvas_id) return
+    navigate(`/projects/${encodeURIComponent(projectId)}/chapters/${encodeURIComponent(chapter.id)}/canvases/${encodeURIComponent(draft.canvas_id)}`, { replace: true })
+  }, [draft, projectId, chapter.id, navigate])
   const context = draft?.scenes.find(scene => scene.id === contextId)
-  const openDraft = (id: string | null, step?: string, detail?: string, replace = false) => {
+  const openDraft = (id: string | null, step?: string, detail?: string, replace = false, scene?: string) => {
     const next = new URLSearchParams(params)
-    next.delete('mode')
-    if (id !== draftId) for (const key of ['scene', 'task', 'question']) next.delete(key)
-    for (const [key, value] of Object.entries({ draft: id, step, context: detail })) {
+    for (const key of ['mode', 'task', 'question']) next.delete(key)
+    for (const [key, value] of Object.entries({ draft: id, step, scene, context: detail })) {
       if (value) next.set(key, value)
       else next.delete(key)
     }
@@ -138,14 +143,19 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
     }
   }, [draftId, drafts, contextId, draft])
   useEffect(() => {
-    if (draftId && !contextId && !restore.current) {
+    if (draftId && !contextId && !view?.scene && !restore.current) {
       document.querySelector<HTMLButtonElement>('#storyboard-config .resource-editor-page-heading button')?.focus()
     }
   }, [draftId, contextId])
   if (draftId) {
     const confirmed = draft?.stage === 'configure' && !editingDivision
-    const step = !draft || draft.stage === 'division' || params.get('step') === 'division' ? 'division'
-      : draft.canvas_id && params.get('step') !== 'configure' ? 'progress' : 'configure'
+    const step = view?.step
+    const pending = draft?.runs?.find(run => run.question)
+    const resume = () => {
+      if (!draft) return
+      const current = currentProgress(draft)
+      openDraft(draftId, current.step, current.context, true, current.scene)
+    }
     const go = (target: string) => leave(() => openDraft(draftId, target))
     const back = (id = draftId) => {
       restore.current = id === 'new' ? 'chapter-new-canvas' : 'resume-' + id.replace(/-/g, '')
@@ -155,7 +165,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
     const closeContext = (value?: DraftRead) => {
       restore.current = 'context-' + contextId
       if (value) setDraft(value)
-      openDraft(draftId, step, undefined, true)
+      openDraft(draftId, step, undefined, true, contextId)
     }
     const steps = [
       { id: 'division', label: uiText("场次划分"), enabled: true },
@@ -164,30 +174,37 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
     ]
     return <ResourceEditorFrame id="storyboard-config" actions={null} open drawer
       title={uiText("生成分镜 · {{title}}", { title: chapter.title })} backLabel={uiText("返回")}
-      titleExtra={autosave.heading}
+      titleExtra={view && autosave.heading}
       onClose={() => context ? closeContext() : leave(back)}>
       {error && <Alert type="error" message={error} />}
       {autosave.feedback}
-      {draft && <>
+      {draft && !draft.delivered && !view && <Alert type="warning" message={params.has('question')
+        ? uiText("指定问题已答复或已不属于当前任务") : params.has('task')
+          ? uiText("指定任务已被替换或不属于当前场次") : uiText("指定场次已移除或已重新划分")}
+        action={<Button onClick={resume}>{uiText("返回当前进度")}</Button>} />}
+      {draft && view && <>
         <nav className="storyboard-steps" aria-label={uiText("生成分镜步骤")}>
           {steps.map(({ id, label, enabled }, index) => <Button key={id} type="text" aria-label={label}
             aria-current={step === id ? 'step' : undefined} disabled={!enabled || !!context}
             onClick={() => { if (id !== step) go(id) }}><span>{index + 1}</span>{label}</Button>)}
+          {pending && step !== 'progress' && <Button onClick={() => leave(() => openDraft(draftId, 'progress', undefined, false, pending.scene_id))}>
+            {uiText("查看待答复问题")}
+          </Button>}
         </nav>
         {context ? <StoryboardContextEditor key={context.id} projectId={projectId} chapterId={chapter.id}
           draft={draft} scene={context} onBack={closeContext} />
-          : step === 'division' ? <DivisionEditor initial={draft} autosave={autosave.saveScenes} blocked={autosave.blocked} projectId={projectId} chapterId={chapter.id}
+          : step === 'division' ? <DivisionEditor initial={draft} initialFocus={view.scene} autosave={autosave.saveScenes} blocked={autosave.blocked} projectId={projectId} chapterId={chapter.id}
             onEditing={setEditingDivision} onSaved={(id, stage) => {
               if (stage === 'division') { back(id); return }
               if (id === draftId) setRefresh(value => value + 1)
               openDraft(id, stage, undefined, true)
             }} />
-          : <StoryboardGeneration key={step} autosave={autosave.saveScenes} blocked={autosave.blocked} draft={draft} projectId={projectId} chapterId={chapter.id}
+          : <StoryboardGeneration key={step} sceneId={view.scene} onScene={id => openDraft(draftId, 'progress', undefined, true, id)} autosave={autosave.saveScenes} blocked={autosave.blocked} draft={draft} projectId={projectId} chapterId={chapter.id}
             onDirty={setDirty} progress={step === 'progress'} onBack={() => go(step === 'progress' ? 'configure' : 'division')}
             onContext={id => leave(() => openDraft(draftId, step, id))}
             onUpdate={(value, started) => {
               setDraft(value)
-              if (started) openDraft(draftId, 'progress', undefined, true)
+              if (started || params.has('question') && !value.runs?.some(run => run.question?.id === params.get('question'))) openDraft(draftId, 'progress', undefined, true, view.scene)
             }} />}
       </>}
     </ResourceEditorFrame>

@@ -35,6 +35,7 @@ export function StoryboardDivisionPage() {
 
 type DivisionProps = {
   initial: DraftRead
+  initialFocus?: string
   projectId: string
   chapterId: string
   onSaved: (id: string, stage?: DraftRead['stage']) => void
@@ -44,7 +45,7 @@ type DivisionProps = {
 }
 
 /** 所有位置统一使用 Unicode 字符索引，原文只读。 */
-export function DivisionEditor({ initial, projectId, chapterId, onSaved, onEditing, autosave, blocked }: DivisionProps) {
+export function DivisionEditor({ initial, initialFocus, projectId, chapterId, onSaved, onEditing, autosave, blocked }: DivisionProps) {
   const uiText = useUiText()
   const [latestVersion, setLatestVersion] = useState<string>()
   const [switching, setSwitching] = useState(false)
@@ -61,7 +62,7 @@ export function DivisionEditor({ initial, projectId, chapterId, onSaved, onEditi
   const [scenes, setScenes] = useState(initial.scenes)
   useEffect(() => setScenes(initial.scenes), [initial.scenes])
   const [span, setSpan] = useState<SourceSpan>()
-  const [focus, setFocus] = useState<string>()
+  const [focus, setFocus] = useState<string | undefined>(initialFocus)
   const [submitting, setSaving] = useState(false)
   const saving = submitting || blocked
   const [error, setError] = useState('')
@@ -181,7 +182,7 @@ export function DivisionEditor({ initial, projectId, chapterId, onSaved, onEditi
         message={running ? uiText("正在智能划分") : analysis.status === 'succeeded' ? uiText("待确认划分") : uiText("智能划分失败，请重新划分")}
         description={analysis.task_id} />}
       <div className="storyboard-division-columns">
-        <ChapterSourceSelection projectId={projectId} chapterId={chapterId} raw={initial.raw_text}
+        <ChapterSourceSelection projectId={projectId} chapterId={chapterId} browseKey={JSON.stringify([chapterId, initial.id.replace(/-/g, '')])} raw={initial.raw_text}
           marks={scenes.map(scene => ({ ...scene, label: scene.title }))} span={span} focusId={focus}
           onSelect={setSpan} onScene={setFocus} actions={<Button disabled={saving || running || !span || overlap || !chars.slice(span.start, span.end).join('').trim()}
             onClick={() => {

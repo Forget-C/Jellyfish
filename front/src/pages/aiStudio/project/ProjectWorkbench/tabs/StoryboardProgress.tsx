@@ -1,5 +1,4 @@
 import { Button, Image, Select, Tag } from 'antd'
-import { useSearchParams } from 'react-router-dom'
 import { WorkbenchChatToolCalls } from '../../../../../components/workbench/WorkbenchChatTurn'
 import { WorkbenchConversation } from '../../../../../components/workbench/WorkbenchConversation'
 import type { DraftRead, DraftScene, SceneRun } from '../../../../../services/generated'
@@ -7,9 +6,8 @@ import { useUiText } from '../../../../../uiText'
 import { buildFileDownloadUrl } from '../../../assets/utils'
 import { StoryboardFailureSections } from '../../../directing/StoryboardFailureSections'
 
-export function useSceneProgress(draft: DraftRead, selected: DraftScene[], accepted: boolean) {
+export function useSceneProgress(draft: DraftRead, selected: DraftScene[], accepted: boolean, sceneId: string | undefined, choose: (id: string) => void) {
   const uiText = useUiText()
-  const [params, setParams] = useSearchParams()
   const runs = new Map(draft.runs?.map(item => [item.scene_id, item]))
   const rows = selected.map(scene => {
     const run = runs.get(scene.id)
@@ -31,15 +29,8 @@ export function useSceneProgress(draft: DraftRead, selected: DraftScene[], accep
     return { scene, run, status, shots, done, todo, failed }
   })
   const todos = rows.filter(row => row.todo)
-  const current = rows.find(row => row.scene.id === params.get('scene'))
+  const current = rows.find(row => row.scene.id === sceneId)
     ?? todos.find(row => row.failed) ?? todos[0] ?? rows[0]
-  const choose = (id: string) => {
-    const next = new URLSearchParams(params)
-    next.set('scene', id)
-    next.delete('task')
-    next.delete('question')
-    setParams(next, { replace: true })
-  }
   const nextTodo = todos[(todos.indexOf(current) + 1) % todos.length]
   const summary = <>
     <span role="status">{uiText("已完成")} <strong>{rows.filter(row => row.done).length}/{rows.length}</strong></span>
