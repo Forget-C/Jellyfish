@@ -10,8 +10,8 @@ const { chromium } = createRequire(import.meta.url)('playwright')
 const root = fileURLToPath(new URL('..', import.meta.url))
 const output = await browserOutput('jellyfish-chapter-canvas-')
 const api = 'http://127.0.0.1:8593'
-const backend = spawn(process.env.CANVAS_TEST_PYTHON || 'python3', ['-m', 'tests.generation_canvas_browser_server'], {
-  cwd: join(root, '../backend'), env: { ...process.env, PYTHONPATH: join(root, '../backend'), CANVAS_BROWSER_DATABASE: join(output, 'browser.sqlite'), CANVAS_BROWSER_PORT: '8593' }, stdio: ['ignore', 'pipe', 'pipe'],
+const backend = spawn(process.env.CANVAS_TEST_PYTHON || 'python3', ['-m', 'tests.directing.workbench_division_browser_server'], {
+  cwd: join(root, '../backend'), env: { ...process.env, PYTHONPATH: join(root, '../backend'), CANVAS_BROWSER_DATABASE: join(output, 'browser.sqlite'), DIVISION_FIXTURE_DELAY: '3', CANVAS_BROWSER_PORT: '8593' }, stdio: ['ignore', 'pipe', 'pipe'],
 })
 captureBackend(backend, output)
 let server, browser, page
@@ -109,6 +109,42 @@ try {
       body: JSON.stringify({ ...payload, scenes }) })
     assert.equal(response.status, 422)
   }
+  await button('返回').click()
+  const updated = await fetch(chapters + '/chapter-a', { method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ raw_text: '前厅点灯。后院下雨。' }) })
+  assert.ok(updated.ok)
+  await page.reload()
+  await start()
+  await page.getByLabel('画布名称').fill('智能方案')
+  let acceptedTask
+  await page.route('**/storyboard-drafts/*/analysis?*', async route => {
+    const response = await route.fetch()
+    assert.ok(response.ok())
+    acceptedTask = (await response.json()).data.task_id
+    await route.abort()
+  }, { times: 1 })
+  const replay = page.waitForResponse(response => response.request().method() === 'POST' && response.url().includes('/analysis?'))
+  await button('智能划分').click()
+  assert.equal((await (await replay).json()).data.task_id, acceptedTask)
+  await page.getByText('正在智能划分').waitFor()
+  await button('返回画布').click()
+  await button('确认离开').click()
+  await page.reload()
+  await drawer.getByRole('button', { name: /智能方案.*(正在智能划分|待确认划分)/ }).click()
+  await page.getByText('待确认划分').waitFor()
+  await page.reload()
+  await page.getByText('待确认划分').waitFor()
+  await page.getByText(acceptedTask).waitFor()
+  assert.equal(await page.getByLabel('场次名称').count(), 2)
+  const titles = page.getByLabel('场次名称')
+  assert.equal(await titles.first().inputValue(), 'AI 前厅')
+  assert.equal(await titles.last().inputValue(), 'AI 后院')
+  await titles.first().fill('点灯')
+  await button('确认本次划分').click()
+  await page.getByRole('dialog').getByText('点灯', { exact: true }).waitFor()
+  await button('返回').click()
+  await drawer.getByRole('button', { name: /第二套.*划分场次/ }).click()
+  await page.getByText('还没有场次').waitFor()
   assert.deepEqual(errors, [])
   console.log('Storyboard draft passed')
 } catch (error) {

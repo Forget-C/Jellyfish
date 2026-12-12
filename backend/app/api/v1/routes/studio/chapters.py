@@ -30,7 +30,7 @@ from app.schemas.studio.projects import ChapterCreate, ChapterRead, ChapterUpdat
 from app.schemas.task import TaskCreatedRead, TaskRetryRequest
 from app.schemas.generation_canvas import CanvasRead, CanvasSaved, ChapterCanvasSummary
 from app.services.chapters.canvases import PAGE_SIZE, canvas_counts, chapter_canvas_page, create_chapter_canvas
-from app.services.chapters import storyboard_delivery, storyboards, storyboard_generation
+from app.services.chapters import draft_analysis, storyboard_delivery, storyboard_generation, storyboards
 from app.services.chapters import tasks as chapter_tasks
 
 router = APIRouter()
@@ -256,3 +256,17 @@ async def deliver_chapter_storyboard(chapter_id: str, project_id: str, draft_id:
                                      db: AsyncSession = Depends(get_db, scope='function')) -> ApiResponse[CanvasSaved]:
     """确认当前候选并首次写入正式画布。"""
     return success_response(await storyboard_delivery.deliver(db, project_id, chapter_id, draft_id, body))
+
+
+@router.post('/{chapter_id}/storyboard-drafts/{draft_id}/analysis', operation_id='submit_storyboard_division_analysis')
+async def submit_storyboard_division_analysis(chapter_id: str, project_id: str, draft_id: UUID,
+        body: storyboards.DivisionEdit, db: AsyncSession = Depends(get_db, scope='function')) -> ApiResponse[TaskCreatedRead]:
+    """受理本次草稿的智能划分。"""
+    return success_response(await draft_analysis.submit_analysis(db, project_id, chapter_id, draft_id, body))
+
+
+@router.get('/{chapter_id}/storyboard-drafts/{draft_id}/analysis', operation_id='storyboard_division_analysis')
+async def storyboard_division_analysis(chapter_id: str, project_id: str, draft_id: UUID,
+        db: AsyncSession = Depends(get_db)) -> ApiResponse[draft_analysis.DivisionAnalysis | None]:
+    """恢复本次划分任务及建议。"""
+    return success_response(await draft_analysis.current_analysis(db, project_id, chapter_id, draft_id))

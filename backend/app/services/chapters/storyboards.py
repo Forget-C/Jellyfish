@@ -125,21 +125,28 @@ class StoryboardDraftSummary(Contract):
     stage: Literal['division', 'configure']
     progress: str | None = None
 
+    analysis_status: str | None = None
+
 
 async def list_drafts(db: AsyncSession, project_id: str, chapter_id: str) -> list[StoryboardDraftSummary]:
     """只列本章的可恢复流程，独立于正式画布分页。"""
     rows = await db.execute(select(StoryboardDraft.id, StoryboardDraft.name, StoryboardDraft.stage,
-                                   StoryboardDraft.task_ids).join(Chapter)
+                                   StoryboardDraft.revision, StoryboardDraft.task_ids).join(Chapter)
                             .where(Chapter.id == chapter_id, Chapter.project_id == project_id,
                                    StoryboardDraft.stage != 'delivered')
                             .order_by(StoryboardDraft.updated_at.desc(), StoryboardDraft.id))
     drafts = rows.all()
+    targets = [f'{row.id}:{row.revision}' for row in drafts if row.stage == 'division']
+    statuses = dict((await db.execute(select(Task.target_id, Task.status).where(
+        Task.project_id == project_id, Task.target_type == 'storyboard_division',
+        Task.target_id.in_(targets)))).all()) if targets else {}
     ids = [task_id for row in drafts for task_id in (row.task_ids or {}).values()]
     states = {task.id: task for task in (await db.execute(select(Task.id, Task.stage, Task.status)
                                                           .where(Task.id.in_(ids)))).all()} if ids else {}
     summaries = []
     for row in drafts:
-        item = StoryboardDraftSummary(id=row.id, name=row.name, stage=row.stage)
+        item = StoryboardDraftSummary(id=row.id, name=row.name, stage=row.stage,
+                                      analysis_status=statuses.get(f'{row.id}:{row.revision}'))
         for task_id in (row.task_ids or {}).values():
             task = states[task_id]
             item.progress = ('待答复' if task.stage == AWAITING_STORYBOARD_ANSWER else
