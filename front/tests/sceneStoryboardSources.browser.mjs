@@ -58,7 +58,7 @@ try {
   // 通过公开接口建立旧图片分镜，验证现有画布的编辑与引用契约。
   const storyboardName = '已有图片分镜'
   await request(`${scenes}/${sequence.id}/storyboards`, 'POST', {
-    request_id: 'existing-image-storyboard', name: storyboardName, mode: 'faithful', pending_modality: 'image',
+    request_id: 'existing-image-storyboard', name: storyboardName, mode: 'faithful', production_model_id: 'story-image-model',
   })
   await page.goto(prep)
   await openReadyStoryboard(page, storyboardName)
@@ -75,7 +75,7 @@ try {
   }
   const pending = await poll(state => !!state.document.storyboard)
   const modelCards = pending.document.storyboard.shots.flatMap(shot => shot.model_card_ids)
-  await openStoryboardDefaultModels(page, modelCards, '分镜测试图片模型')
+  await openStoryboardDefaultModels(page, modelCards, 'gpt-image-1')
   const applied = await poll(state => modelCards.every(id =>
     state.document.cards.find(card => card.id === id)?.model_id === 'story-image-model'))
   const { shots } = applied.document.storyboard

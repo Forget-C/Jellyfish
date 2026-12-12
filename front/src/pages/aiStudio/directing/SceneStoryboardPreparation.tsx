@@ -247,16 +247,10 @@ export function SceneStoryboardPreparation({ scope, editable, target, selectedTa
             onChange={event => setDraft(value => value && { ...value, adopt_current_source: event.target.checked })}>{uiText("采用章节最新已确认原文")}</Checkbox>
           : <Alert type="warning" showIcon message={uiText("仍可使用画布的固定原文。采用章节新版前，请先确认场次范围。")}
             action={<Button variant="quiet" onClick={target.confirmSource}>{uiText("在章节确认新范围")}</Button>} />)}
-        <Select aria-label={uiText("生产模型")} placeholder={uiText("稍后配置生产模型")} allowClear value={draft?.production_model_id || undefined}
+        <Select aria-label={uiText("生产模型")} placeholder={uiText("仅生成分镜设计")} allowClear value={draft?.production_model_id || undefined}
           style={{ width: '100%' }} disabled={!!pending}
           options={models.filter(model => ['image', 'video'].includes(model.category)).map(model => ({ value: model.id, label: model.name }))}
           onChange={production_model_id => setDraft(value => value && { ...value, production_model_id })} />
-        {!draft?.production_model_id && <Radio.Group aria-label={uiText("待配置卡片类型")} value={draft?.pending_modality || 'image'} disabled={!!pending}
-          options={[{ value: 'image', label: uiText("图片模型卡") }, { value: 'video', label: uiText("视频模型卡") }]}
-          onChange={event => {
-            const pending_modality: StoryboardReextractRequest['pending_modality'] = event.target.value
-            setDraft(value => value && { ...value, pending_modality })
-          }} />}
         {modelError && <Alert type="warning" showIcon message={modelError} />}
       </Space>}
       {error && <Alert type="warning" showIcon message={error} />}

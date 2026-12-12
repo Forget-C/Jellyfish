@@ -258,13 +258,14 @@ async def test_targeted_repair_preserves_evidence_and_never_repeats(tmp_path, mo
             (await db.get(Chapter, 'ch1')).raw_text = original
             db.add(Provider(id='repair-provider', provider_key='openai', name='openai', base_url='https://fixture.test/v1', api_key='test'))
             await db.flush()
+            db.add(Model(id='repair-image', name='gpt-image-1', category='image', provider_id='repair-provider'))
             db.add(Model(id='repair-text', name='text', category='text', provider_id='repair-provider'))
         chapter = '/api/v1/studio/projects/p1/directing/chapters/ch1'
         source = await read_data(client, 'GET', chapter)
         scene = await read_data(client, 'POST', chapter + '/sequences', {'title': '定向修正', 'position': 0,
             'source_version': source['source_version'], 'span': {'start': 0, 'end': len(original)}})
         path = chapter + '/sequences/' + scene['id'] + '/storyboards'
-        task = await read_data(client, 'POST', path, {'request_id': 'repair', 'text_model_id': 'repair-text'})
+        task = await read_data(client, 'POST', path, {'request_id': 'repair', 'text_model_id': 'repair-text', 'production_model_id': 'repair-image'})
         canvas_path = canvas_url('/api/v1/studio/generation-canvases/p1/') + task['canvas_id']
         before = await read_data(client, 'GET', canvas_path)
         worker = TaskWorker(sessions)
@@ -287,7 +288,7 @@ async def test_targeted_repair_preserves_evidence_and_never_repeats(tmp_path, mo
                 assert before['document']['storyboard']['origins'][card['id']]['manually_edited']
                 review_enabled = True
                 target = path.removesuffix('/storyboards') + canvas_url('/canvases/') + task['canvas_id'] + '/storyboards'
-                task = await read_data(client, 'POST', target, {'request_id': 'repair-reextract', 'text_model_id': 'repair-text'})
+                task = await read_data(client, 'POST', target, {'request_id': 'repair-reextract', 'text_model_id': 'repair-text', 'production_model_id': 'repair-image'})
             result = await complete(task)
             assert len(repairs) == (0 if outcome == 'manual_protected' else 1)
             if outcome == 'repair_invalid':
@@ -548,15 +549,17 @@ async def test_structural_retry_retains_draft_and_does_not_regenerate(tmp_path, 
     async with database(tmp_path) as sessions, client_for(sessions) as client:
         async with sessions.begin() as db:
             (await db.get(Chapter, 'ch1')).raw_text = '张三等待。张三离开。' if outcome == 'shared_multiple' else '张三等待。'
+            db.add(Provider(id='structure-video', provider_key='vidu', name='vidu', base_url='https://video.test', api_key='test'))
             db.add(Provider(id='structure-provider', provider_key='openai', name='openai', base_url='https://fixture.test/v1', api_key='test'))
             await db.flush()
+            db.add(Model(id='structure-vidu', name='viduq2', category='video', provider_id='structure-video'))
             db.add(Model(id='structure-text', name='text', category='text', provider_id='structure-provider'))
         chapter = '/api/v1/studio/projects/p1/directing/chapters/ch1'
         source = await read_data(client, 'GET', chapter)
         scene = await read_data(client, 'POST', chapter + '/sequences', {'title': '等待', 'position': 0,
             'source_version': source['source_version'], 'span': {'start': 0, 'end': 10 if outcome == 'shared_multiple' else 5}})
         path = chapter + '/sequences/' + scene['id'] + '/storyboards'
-        task = await read_data(client, 'POST', path, {'request_id': 'structure', 'text_model_id': 'structure-text', 'pending_modality': 'video' if outcome == 'shared_multiple' else 'image'})
+        task = await read_data(client, 'POST', path, {'request_id': 'structure', 'text_model_id': 'structure-text', 'production_model_id': 'structure-vidu' if outcome == 'shared_multiple' else None})
         worker = TaskWorker(sessions)
         try:
             await worker.tick()

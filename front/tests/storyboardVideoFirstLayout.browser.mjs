@@ -72,7 +72,7 @@ try {
   await request(modelSettingsUrl, 'PUT', { ...await request(modelSettingsUrl), default_video_model_id: 'story-video-model' })
   const generate = async name => {
     const collection = `${scenes}/${scene.id}/storyboards`
-    const task = await request(collection, 'POST', { request_id: randomUUID(), name, mode: 'complete', pending_modality: 'video' })
+    const task = await request(collection, 'POST', { request_id: randomUUID(), name, mode: 'complete', production_model_id: 'story-video-model' })
     const finished = await poll(() => request(`${collection}/${task.task_id}`), result => ['succeeded', 'failed'].includes(result.status))
     assert.equal(finished.status, 'succeeded', JSON.stringify(finished))
     return task
@@ -305,7 +305,7 @@ try {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ add_storyboard_content: true }),
   })
   const rerun = await request(`${scenes}/${scene.id}/canvases/${task.canvas_id}/storyboards`, 'POST', {
-    request_id: randomUUID(), mode: 'complete', pending_modality: 'video',
+    request_id: randomUUID(), mode: 'complete', production_model_id: 'story-video-model',
   })
   const rerunUrl = `${storyboards}/${rerun.task_id}`
   const finished = await poll(() => request(rerunUrl), result => ['succeeded', 'failed'].includes(result.status))

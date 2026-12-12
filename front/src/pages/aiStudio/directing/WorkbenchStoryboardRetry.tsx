@@ -378,7 +378,7 @@ export function WorkbenchStoryboardRetry({ projectId, chapterId, sequenceId, can
           { key: 'mode', label: uiText("分镜模式"), children: uiText(preview.mode === 'faithful' ? '忠实提取' : '自动产出完整分镜') },
           { key: 'text', label: uiText("文本模型"), children: preview.text_model_name },
           { key: 'production', label: uiText("生产模型"), children: preview.production_model_name
-            ?? uiText(preview.pending_modality === 'video' ? '稍后配置视频模型卡' : '稍后配置图片模型卡') },
+            ?? uiText('仅生成分镜设计') },
         ]} />
         <StoryboardBasisPreview basis={preview.review_only ? { ...preview.basis, source_changed: false } : preview.basis} useSaved={useSaved} onUseSaved={setUseSaved} onRefresh={refresh}
           sourceLabel={preview.source_kind === 'fixed' ? '本次采用的画布固定原文' : '本次采用的场次摘录'}

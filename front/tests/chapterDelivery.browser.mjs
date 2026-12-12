@@ -510,6 +510,10 @@ try {
   const flow = chapters + '/chapter-a/storyboard-drafts/' + id
   const source_version = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(script))).toString('hex')
   if (context) {
+    await request(chapters + '/chapter-a', 'PATCH', { source_explanations: [{
+      id: 'change', policy_version: 2, kind: 'explanation', source_version,
+      excerpt: '换装', start: 7, end: 9, text: '换装指换上戏服',
+    }] })
     const knownId = crypto.randomUUID()
     const known = chapters + '/chapter-a/storyboard-drafts/' + knownId
     await request(known + query, 'PUT', { ...division, name: '沿用身份', source_version,
@@ -534,8 +538,21 @@ try {
     assert.equal(current.runs[1].context.objects[0].story_id, current.runs[0].context.objects[0].id)
     await button('确认并生成画布').click()
     await page.waitForURL('**/canvases/' + current.canvas_id)
+    await page.reload()
+    await page.getByText('章节原文', { exact: true }).first().waitFor()
     const delivered = await request(api + '/api/v1/studio/generation-canvases/' + current.canvas_id + query)
-    assert.equal(delivered.document.storyboard.objects.length, 1)
+    const { cards, storyboard, display_titles } = delivered.document
+    assert.equal(storyboard.objects.length, 1)
+    assert.deepEqual(storyboard.scenes.map(scene => [scene.start, scene.end]), [[0, 5], [5, 10]])
+    assert.deepEqual(storyboard.scenes.flatMap(scene => scene.shot_ids), storyboard.shots.map(shot => shot.shot_id))
+    for (const shot of storyboard.shots) assert.deepEqual(shot.object_ids, [storyboard.objects[0].object_id])
+    assert.equal(cards.filter(card => card.type.startsWith('model.')).length, 0)
+    const notes = cards.filter(card => card.type === 'content.text' && card.text === '换装指换上戏服')
+    assert.equal(notes.length, 1)
+    assert.match(display_titles['card:' + notes[0].id], /原文补充解释/)
+    const noteOrigin = storyboard.origins[notes[0].id]
+    assert.equal(noteOrigin.sources[0].start, 7)
+    assert.deepEqual(noteOrigin.applicability.shot_ids, storyboard.scenes[1].shot_ids)
   }
   const beforeMerge = (await request(list)).pagination.total
   await request(flow + query, 'PUT', { ...division, name: '阿青的故事', source_version,

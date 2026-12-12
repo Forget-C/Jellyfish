@@ -61,11 +61,11 @@ try {
   // 通过公开接口建立旧图片分镜，验证现有画布的编辑与引用契约。
   const storyboardName = '已有图片分镜'
   await request(`${scenes}/${sequence.id}/storyboards`, 'POST', {
-    request_id: 'existing-image-storyboard', name: storyboardName, mode: 'faithful', pending_modality: 'image',
+    request_id: 'existing-image-storyboard', name: storyboardName, mode: 'faithful', production_model_id: 'story-image-model',
   })
   const videoName = '自动设计堆叠分镜'
   await request(`${scenes}/${sequence.id}/storyboards`, 'POST', {
-    request_id: 'automatic-stack-storyboard', name: videoName, mode: 'faithful', pending_modality: 'video',
+    request_id: 'automatic-stack-storyboard', name: videoName, mode: 'faithful', production_model_id: 'story-video-model',
   })
   await page.goto(prep)
   await openReadyStoryboard(page, videoName)
