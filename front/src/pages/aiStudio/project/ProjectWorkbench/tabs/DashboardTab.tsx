@@ -65,7 +65,9 @@ export function DashboardTab({ projectId, project, projectLoading, chapterData }
   const projectMeta = [
     project?.style && uiText(project.style),
     project?.visual_style && uiText(project.visual_style),
-    totalKnown && !loading && uiText("{{count}} 章", { count: total }),
+    project?.facts
+      ? uiText("{{chapters}} 章 · {{canvases}} 张画布 · {{drafts}} 创建中 · {{awaiting_answer}} 待答复 · {{failed}} 失败", project.facts)
+      : totalKnown && !loading && uiText("{{count}} 章", { count: total }),
   ].filter(Boolean).join(' · ')
 
   function openResource(kind: ProjectResourceKind, id: string, trigger: HTMLElement) {

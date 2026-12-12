@@ -12,4 +12,6 @@ export type HomeRecentCanvas = {
     updated_at: string;
     cover_file_id: (string | null);
     project_name: (string | null);
+    project_id: (string | null);
+    chapter_id: (string | null);
 };

@@ -16,7 +16,7 @@ DELIVERY_RECEIPT = 'chapter-create'
 PAGE_SIZE = 10
 
 
-def _delivered():
+def delivered_chapter_canvases():
     """两种创建方式都在首次交付时写入唯一回执，预建目标不占用页码。"""
     return (select(Chapter.id.label('chapter_id'), GenerationCanvas.id, GenerationCanvas.updated_at)
             .select_from(Chapter)
@@ -28,7 +28,7 @@ def _delivered():
 
 async def delivered_store(db: AsyncSession, project_id: str, chapter_id: str, canvas_id: str) -> CanvasStore:
     """只有当前章节已交付的画布才允许从列表管理。"""
-    if not await db.scalar(_delivered().where(
+    if not await db.scalar(delivered_chapter_canvases().where(
             Chapter.id == chapter_id, Chapter.project_id == project_id, GenerationCanvas.id == canvas_id)):
         raise HTTPException(404, '未找到该章节画布')
     return CanvasStore(db, project_id)
@@ -38,7 +38,7 @@ async def canvas_counts(db: AsyncSession, chapter_ids: list[str]) -> dict[str, i
     """章节列表和概览一次聚合当前页的正式画布数量。"""
     if not chapter_ids:
         return {}
-    rows = _delivered().where(Chapter.id.in_(chapter_ids)).subquery()
+    rows = delivered_chapter_canvases().where(Chapter.id.in_(chapter_ids)).subquery()
     return dict((await db.execute(select(rows.c.chapter_id, func.count()).group_by(rows.c.chapter_id))).all())
 
 
@@ -47,7 +47,7 @@ async def chapter_canvas_page(db: AsyncSession, project_id: str, chapter_id: str
     scope = (Chapter.project_id == project_id, Chapter.id == chapter_id)
     if not await db.scalar(select(Chapter.id).where(*scope)):
         raise HTTPException(404, 'Chapter not found in project')
-    rows = _delivered().where(*scope).subquery()
+    rows = delivered_chapter_canvases().where(*scope).subquery()
     total = await db.scalar(select(func.count()).select_from(rows))
     order = (rows.c.updated_at.desc(), rows.c.id.desc())
     if focus:

@@ -4,6 +4,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from app.core.db import Base
 from app.dependencies import get_db
 from app.main import app
 from app.models.studio import Chapter, Project
@@ -13,8 +14,7 @@ from app.models.studio import Chapter, Project
 async def test_project_queries_cover_all_projects_and_chapters(monkeypatch):
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as connection:
-        await connection.run_sync(Project.__table__.create)
-        await connection.run_sync(Chapter.__table__.create)
+        await connection.run_sync(Base.metadata.create_all)
     sessions = async_sessionmaker(engine)
 
     async def database():

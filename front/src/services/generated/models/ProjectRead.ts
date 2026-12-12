@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { ProjectFacts } from './ProjectFacts';
 import type { ProjectStyle } from './ProjectStyle';
 import type { ProjectVisualStyle } from './ProjectVisualStyle';
 export type ProjectRead = {
@@ -41,10 +42,10 @@ export type ProjectRead = {
      * 聚合统计（JSON）
      */
     stats?: Record<string, any>;
+    facts?: (ProjectFacts | null);
     /**
      * 已保存的项目封面副本 ID
      */
     cover_file_id?: (string | null);
     id: string;
 };
-
