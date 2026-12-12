@@ -258,7 +258,8 @@ class ControlledModel:
             text = args['script_text']
             if 'mode' not in args:
                 return SimpleNamespace(content=json.dumps({'objects': [
-                    {'name': '阿青', 'kind': 'character', 'excerpt': text}]}))
+                    {'name': '阿青', 'kind': 'character', 'excerpt': text,
+                     'description': '受伤的阿青' if text == '阿青离场。' else ''}]}))
             if args.get('objects'):
                 return SimpleNamespace(content=json.dumps({'shots': [
                     {'id': 'enter', 'excerpt': text, 'object_ids': [args['objects'][0]['id']]}]}))
