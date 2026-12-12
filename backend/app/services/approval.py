@@ -18,7 +18,7 @@ GroupId = Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=
 Permission = Literal['read', 'submit', 'decide']
 DecisionSource = Literal['human', 'automatic', 'service']
 DecisionAction = Literal['approve', 'reject']
-GroupState = Literal['pending', 'approved', 'rejected']
+GroupState = Literal['pending', 'approved', 'rejected', 'expired']
 
 
 class ApprovalError(Exception):

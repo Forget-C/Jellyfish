@@ -65,6 +65,9 @@ class CanvasCheckRechecks:
         """Resolve the original completed finding, then admit a distinct linked report."""
         await self.checks.store.get(canvas_id, lock=True)
         row = await self.checks.report_row(canvas_id, card_id, report_id)
+        if request.item_id in row.report.get('_retired_items', ()):
+            raise diagnostic('CHECK_SOURCE_RETIRED', '原设计卡已退役，可查看历史结论，请按当前输入重新检查。',
+                             {'report_id': report_id, 'item_id': request.item_id}, status=409, blocks=['check'])
         try:
             original, = await self.checks.read_reports([row])
         except ValidationError as error:

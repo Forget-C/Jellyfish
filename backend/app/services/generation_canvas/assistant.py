@@ -40,6 +40,7 @@ from app.schemas.canvas_assistant_edit import CanvasAssistantProposal, CanvasAss
 from app.schemas.canvas_assistant_layout import CanvasAssistantLayout
 from app.schemas.generation_canvas import CanvasDocument, VideoModelCard
 from app.services.generation_canvas.assistant_budget import CanvasContextLimit, CONTEXT_LIMIT_ERROR, messages_within_budget, revision_subject
+from app.services.generation_canvas.assistant_checks import assistant_check_tool
 from app.services.generation_canvas.assistant_checkpoint import (
     CanvasCheckpointer, CheckpointMediaUnavailable, assistant_lease_heartbeat, assistant_lease_now,
 )
@@ -203,7 +204,8 @@ def canvas_tools_only(allowed: set[str], max_input_tokens: int | None = None):
         tools = [entry for entry in request.tools if getattr(entry, 'name', '') in allowed]
         messages = messages_within_budget(request.messages, request.system_message, tools, max_input_tokens)
         response = await handler(request.override(tools=tools, tool_choice=None, messages=messages))
-        if any(call['name'] not in allowed for message in response.result for call in message.tool_calls):
+        calls = [call['name'] for message in response.result for call in message.tool_calls]
+        if any(name not in allowed for name in calls) or ('request_canvas_check' in calls and len(calls) != 1):
             raise HTTPException(502, 'Canvas assistant model returned an unexpected tool call')
         return response
     return restrict_canvas_tools
@@ -1513,7 +1515,7 @@ class CanvasAssistant:
                         candidates = [*candidates[:start], *[
                             {**card, 'video_timing': timing_models.get(card.get('model_id'))}
                             if card.get('type') == 'model.video' else card for card in visible], *candidates[end:]]
-                    if model_adapter and context.production_context and options.view == 'detail':
+                    if model_adapter and (context.production_context or options.include_history) and options.view == 'detail':
                         start = options.offset
                         end = start + min(options.limit, page_size)
                         candidates[start:end] = await model_adapter.planning.production_details(candidates[start:end], options)
@@ -1655,6 +1657,13 @@ class CanvasAssistant:
                          '保留同组引用与连线的依赖，必要时每组可以超过 8 项。')
             if model_adapter:
                 tools.extend(entry for entry in model_adapter.native_tools() if entry.name != 'read_canvas')
+                if checkpoint and not model_adapter.planning.draft and any(
+                        card['type'].startswith('model.') for card in context.cards):
+                    tools.append(assistant_check_tool(model_adapter.planning, turn_id))
+                    guidance += ('用户主动要求单次专项验收时，先 read_canvas 查看目标，再用 request_canvas_check，'
+                                 '只传本次明确要求。检查产物先 read_canvas(view="detail", include_history=true)，'
+                                 '传入对应的 run_id、node_id 和从零开始的 position。专业质量审看用 quality=true，'
+                                 '不要自拟标准。验收工具必须单独调用，由用户确认后提交，不能代用户确认。')
                 guidance += ('混合编辑、建卡和连接使用 preview_canvas_changes。逐组用 suggestion 简述处理方式和理由，供用户确认。'
                              '同组新增卡可用 reference 填字段；'
                              '卡面标题使用 card_display_title，参考对象名称使用 reference_name，视频秒数使用 video_duration。'
@@ -1804,6 +1813,8 @@ class CanvasAssistant:
         if checkpoint is None:
             _restore_tool_receipts(history, used_skills, layout_draft, tool_results)
         raw_reply = history[-1].text.strip()
+        if isinstance(history[-1], ToolMessage) and history[-1].name == 'request_canvas_check':
+            return raw_reply, list(used_skills.values()), None
         if explanation is not None:
             if not raw_reply:
                 raise HTTPException(502, MODEL_FAILED)

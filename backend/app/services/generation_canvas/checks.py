@@ -200,7 +200,8 @@ class CanvasChecks:
                                   check_model_id=card.check_model_id,
                                   estimated_calls=estimate_calls(item for item in items if item.enabled))
 
-    async def run(self, canvas_id: str, card_id: str, request: CanvasCheckRequest) -> CanvasCheckReportRead:
+    async def run(self, canvas_id: str, card_id: str, request: CanvasCheckRequest, *, focus=None,
+                  report_id=None) -> CanvasCheckReportRead:
         """比较版本后执行本轮所选范围；不同检查拥有不同报告身份。"""
         canvas = await self.store.get(canvas_id, lock=True)
         target = {'card_id': card_id, 'canvas_id': canvas_id}
@@ -213,7 +214,11 @@ class CanvasChecks:
         if public.basis_hash != request.basis_hash:
             raise diagnostic('CHECK_BASIS_CHANGED', '检查依据已变，请刷新后再检查', target, status=409, blocks=['check'])
         check_model, reason = await self.check_model(card, request.check_model_id)
-        _, items, comparisons, observations = await self._items(document, basis, public, card, check_model, reason, lock_files=True)
+        if focus:
+            items, observations = requirement_items(document, basis.card, card, public, reason, focus=focus)
+            comparisons = {}
+        else:
+            _, items, comparisons, observations = await self._items(document, basis, public, card, check_model, reason, lock_files=True)
         selected, omitted = select_check_items(items, request.item_id)
         if request.expected_calls is not None and request.expected_calls != estimate_calls(selected):
             raise diagnostic('CHECK_ESTIMATE_CHANGED', '预计调用次数已变化，请重新确认', target, status=409, blocks=['check'])
@@ -221,8 +226,8 @@ class CanvasChecks:
             unavailable = next((item.reason for item in items if item.id == request.item_id), None)
             raise diagnostic('CHECK_ITEM_UNAVAILABLE', unavailable or '本轮没有所选的可执行检查项', target, blocks=['check'])
 
-        report = CanvasCheckReportRead(id=uuid4().hex, check_card_id=card_id, created_at=datetime.now(UTC),
-                                       scope='item' if request.item_id is not None else 'all',
+        report = CanvasCheckReportRead(id=report_id or uuid4().hex, check_card_id=card_id, created_at=datetime.now(UTC),
+                                       scope='item' if request.item_id is not None or focus else 'all',
                                        basis=public, items=selected, omitted=omitted,
                                        results=[comparisons[item.id].evaluate() for item in selected if item.id in comparisons],
                                        check_model_id=card.check_model_id, configuration=check_configuration(card),
@@ -358,5 +363,11 @@ class CanvasChecks:
                             report.recheck_item_ids.append(execution.item_id)
                         else:
                             execution.status, execution.reason = 'failed', '检查模型未返回可解析的本项结论'
+            retired = row.report.get('_retired_items', ())
+            if retired:
+                report.recheck_item_ids = [key for key in report.recheck_item_ids if key not in retired]
+                for item in report.items:
+                    if item.id in retired:
+                        item.availability, item.reason = 'unavailable', '原设计卡已退役，仅可查看历史结论。'
             reports.append(report)
         return reports
