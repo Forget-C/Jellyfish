@@ -18,7 +18,14 @@ function sourceMeta(source: TaskSourceRead | null | undefined, task: TaskUiItem)
   if (!source) return {}
   const { kind, id, project_id: projectId, chapter_id: chapterId } = source
   let navigateTo: string | null = null
-  if (kind === 'chapter' && projectId) navigateTo = workbenchManagementLocation(projectId, id, undefined, 'division',
+  if (kind.startsWith('storyboard_') && projectId && chapterId) {
+    const query = new URLSearchParams({ tab: 'chapters', canvases: chapterId, draft: id, task: task.taskId })
+    if (source.scene_id) query.set('scene', source.scene_id)
+    if (source.question_id) query.set('question', source.question_id)
+    if (kind === 'storyboard_draft') query.set('step', 'progress')
+    navigateTo = '/projects/' + encodeURIComponent(projectId) + '?' + query
+  }
+  else if (kind === 'chapter' && projectId) navigateTo = workbenchManagementLocation(projectId, id, undefined, 'division',
     { divisionTask: task.taskKind === 'directing_divide' ? task.taskId : undefined })
   else if (kind === 'sequence' && projectId && chapterId && task.taskKind === 'directing_object_extract') {
     navigateTo = workbenchManagementLocation(projectId, chapterId, id, 'objects', { objectTask: task.taskId })

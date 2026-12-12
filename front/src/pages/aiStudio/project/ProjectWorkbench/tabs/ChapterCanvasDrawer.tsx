@@ -103,11 +103,16 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
   }
   const [editingDivision, setEditingDivision] = useState(false)
   const view = useStoryboardLocation(projectId, chapter.id, draft, params)
+  const requestedTask = params.get('task')
+  const requestedScene = params.get('scene')
+  const deliveredMismatch = !!draft?.delivered && !!requestedTask && !(requestedScene
+    ? draft.delivered_tasks?.[requestedScene] === requestedTask
+    : Object.values(draft.delivered_tasks || {}).includes(requestedTask))
   const contextId = view?.context
   useEffect(() => {
-    if (!draft?.delivered || !draft.canvas_id) return
+    if (!draft?.delivered || !draft.canvas_id || deliveredMismatch || draft.id !== draftId?.replace(/-/g, '')) return
     navigate(`/projects/${encodeURIComponent(projectId)}/chapters/${encodeURIComponent(chapter.id)}/canvases/${encodeURIComponent(draft.canvas_id)}`, { replace: true })
-  }, [draft, projectId, chapter.id, navigate])
+  }, [draft, projectId, chapter.id, navigate, draftId, deliveredMismatch])
   const context = draft?.scenes.find(scene => scene.id === contextId)
   const openDraft = (id: string | null, step?: string, detail?: string, replace = false, scene?: string) => {
     const next = new URLSearchParams(params)
@@ -190,6 +195,9 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
       {editor.notice}
       {autosave.feedback}
       {temporary.feedback}
+      {deliveredMismatch && <Alert type="warning" message={uiText("指定任务未用于交付画布")} />}
+      {(deliveredMismatch || error && !draft || draft && !draft.delivered && !view) &&
+        <Button onClick={onClose}>{uiText("返回章节列表")}</Button>}
       {draft && !draft.delivered && !view && <Alert type="warning" message={params.has('question')
         ? uiText("指定问题已答复或已不属于当前任务") : params.has('task')
           ? uiText("指定任务已被替换或不属于当前场次") : uiText("指定场次已移除或已重新划分")}
@@ -220,7 +228,11 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
               onContext={id => leave(() => openDraft(draftId, step, id))}
               onUpdate={(value, started) => {
                 setDraft(value)
-                if (started || params.has('question') && !value.runs?.some(run => run.question?.id === params.get('question'))) openDraft(draftId, 'progress', undefined, true, view.scene)
+                const replaced = requestedTask && !value.runs?.some(run => run.task_id === requestedTask)
+                const answered = params.has('question') && !value.runs?.some(run => run.question?.id === params.get('question'))
+                if (started || started !== undefined && (replaced || answered)) {
+                  openDraft(draftId, 'progress', undefined, true, view.scene)
+                }
               }} />}
         </fieldset>
       </>}

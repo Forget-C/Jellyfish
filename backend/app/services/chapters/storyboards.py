@@ -139,6 +139,7 @@ class DraftRead(DivisionEdit):
     raw_text: str
     canvas_id: str | None = None
     delivered: bool = False
+    delivered_tasks: dict[str, str] = Field(default_factory=dict)
     shooting_notes: list[DraftShootingNote] = Field(default_factory=list)
     contexts: dict[str, SceneContext] = Field(default_factory=dict)
     expired_reference_ids: list[str] = Field(default_factory=list)
@@ -186,6 +187,7 @@ def read_draft(row: StoryboardDraft) -> DraftRead:
     """版本只取决于本份草稿采用的正文。"""
     if row.stage == 'delivered':
         return DraftRead(id=row.id, canvas_id=row.canvas_id, delivered=True, revision=row.revision,
+                         delivered_tasks=row.task_ids or {},
                          name=row.name, raw_text='', source_version='', scenes=[], stage='configure')
     return DraftRead(id=row.id, canvas_id=row.canvas_id, raw_text=row.raw_text, shooting_notes=row.shooting_notes or [],
                      contexts=row.contexts or {}, source_version=sha256(row.raw_text.encode()).hexdigest(),

@@ -18,7 +18,7 @@ export function currentProgress(draft: DraftRead): View {
       draft.object_task_ids?.[id] && draft.object_task_ids[id] !== draft.contexts?.[id]?.reviewed_task)
     return { step: 'configure', context: pending?.id }
   }
-  const pending = draft.runs?.find(run => run.question || run.error || run.issues?.length)
+  const pending = draft.runs?.find(run => run.question || run.error || run.review_status === 'pending' || run.review_status === 'blocked')
   return { step: 'progress', scene: pending?.scene_id ?? draft.scenes.find(item => draft.stale_scene_ids?.includes(item.id))?.id }
 }
 
