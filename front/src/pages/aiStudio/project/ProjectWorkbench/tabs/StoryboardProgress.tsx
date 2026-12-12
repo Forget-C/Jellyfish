@@ -25,18 +25,19 @@ export function useSceneProgress(draft: DraftRead, selected: DraftScene[], scene
             : run ? uiText("生成中") : draft.blocked_scenes?.[scene.id] ? uiText("配置受阻")
             : draft.waiting_scene_ids?.includes(scene.id) && runs.get(scene.predecessor_id!)?.review_status !== 'passed'
               ? uiText("已授权等待") : waiting ? uiText("待承接") : uiText("待生成")
-    const todo = !!(expired || stale || run?.question || review || failed ||
-      (waiting && (!runs.has(scene.predecessor_id!) || runs.get(scene.predecessor_id!)?.review_status === 'passed')))
+    const todo = !!(expired || run?.question || review || failed ||
+      (waiting && draft.waiting_scene_ids?.includes(scene.id) && runs.get(scene.predecessor_id!)?.review_status === 'passed'))
     const count = run?.shots?.length || run?.history.failure?.shot_count
     const shots = count ? uiText("{{count}} 镜", { count }) : '—'
     return { scene, run, status, shots, done, todo, failed }
   })
   const todos = rows.filter(row => row.todo)
   const current = rows.find(row => row.scene.id === sceneId)
-    ?? todos.find(row => row.failed) ?? todos[0] ?? rows[0]
+    ?? rows[0]
   const nextTodo = todos[(todos.indexOf(current) + 1) % todos.length]
+  const completed = rows.filter(row => row.done).length
   const summary = <>
-    <span role="status">{uiText("已完成")} <strong>{rows.filter(row => row.done).length}/{rows.length}</strong></span>
+    <span role="status">{uiText("已完成")} <strong>{completed}/{rows.length}</strong></span>
     <Button disabled={!nextTodo} onClick={() => choose(nextTodo.scene.id)}>
       {uiText("待办（{{count}}）", { count: todos.length })}
     </Button>
@@ -50,7 +51,7 @@ export function useSceneProgress(draft: DraftRead, selected: DraftScene[], scene
     <Select className="storyboard-scene-picker" aria-label={uiText("查看场次")} value={current?.scene.id}
       onChange={choose} options={rows.map(row => ({ value: row.scene.id, label: [row.scene.title, row.status, row.shots].join(' · ') }))} />
   </nav>
-  return { current, summary, navigation }
+  return { current, summary, navigation, completed, nextTodo, todoCount: todos.length }
 }
 
 export function SceneEvidence({ run, previous }: { run: SceneRun; previous?: DraftScene }) {
