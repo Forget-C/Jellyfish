@@ -36,6 +36,10 @@ export type ChapterRead = {
     status?: ChapterStatus;
     id: string;
     /**
+     * 当前预计的下一个画布名称
+     */
+    next_canvas_name?: string;
+    /**
      * 已交付章节画布数
      */
     canvas_count?: (number | null);

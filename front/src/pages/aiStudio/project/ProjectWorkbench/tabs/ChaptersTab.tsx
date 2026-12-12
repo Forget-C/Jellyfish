@@ -173,7 +173,7 @@ function ChaptersContent() {
           ]} />}
     </div>
     {canvasChapter && !editingId && <ChapterCanvasDrawer key={canvasChapter.id} projectId={projectId} chapter={canvasChapter}
-      resumeMode={params.get('mode')}
+      resumeMode={params.get('mode')} onDeleted={() => void refresh()}
       onEdit={mode => setParams({ tab: 'chapters', edit: canvasChapter.id, canvases: canvasChapter.id, mode }, { replace: true })}
       onClose={() => setParams({ tab: 'chapters' }, { replace: true })} />}
     {editingId && <ChapterRawTextEditorDrawer key={editingId} open chapterId={editingId} projectId={projectId} onClose={closeEditor}

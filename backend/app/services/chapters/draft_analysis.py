@@ -45,7 +45,7 @@ async def current_analysis(db: AsyncSession, project_id: str, chapter_id: str, d
     draft = await load_draft(db, project_id, chapter_id, draft_id)
     task = await db.scalar(select(Task).where(
         Task.project_id == project_id, Task.kind == CHAPTER_DIVISION.key, Task.target_type == 'storyboard_division',
-        Task.target_id == f'{draft.id}:{draft.revision}'))
+        Task.target_id == f'{draft.id}:{draft.analysis_revision or draft.revision}'))
     if not task:
         return None
     candidates = []

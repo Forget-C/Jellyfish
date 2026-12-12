@@ -111,6 +111,20 @@ class Chapter(Base, TimestampMixin):
     title: Mapped[str] = mapped_column(String(255), nullable=False, comment="章节标题")
     summary: Mapped[str] = mapped_column(Text, nullable=False, default="", comment="章节摘要")
     raw_text: Mapped[str] = mapped_column(Text, nullable=False, default="", comment="章节原文（未清洗/可较长）")
+    canvas_serial: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+
+    @property
+    def next_canvas_name(self) -> str:
+        """显示预计名称，首次持久化时在章节锁内重新计算。"""
+        suffix = f" · 画布 {self.canvas_serial + 1:02d}"
+        return self.title[:255 - len(suffix)] + suffix
+
+    def allocate_canvas_name(self) -> str:
+        """调用方已锁定当前章节，手工命名的方案同样占用序号。"""
+        name = self.next_canvas_name
+        self.canvas_serial += 1
+        return name
+
     source_explanations: Mapped[list[dict] | None] = mapped_column(JSON, nullable=True)
     condensed_text: Mapped[str] = mapped_column(Text, nullable=False, default="", comment="由模型精简后的原文（用于抽取/提示词）")
     status: Mapped[ChapterStatus] = mapped_column(
