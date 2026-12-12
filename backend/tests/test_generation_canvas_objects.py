@@ -184,7 +184,12 @@ async def test_named_descriptions_keep_identity_in_actual_image_request(runtime,
             model['input_bindings'].append({'id': edge, 'input_port': port, 'source': {'canvas_id': runtime.canvas_id, 'card_id': source, 'port_id': port, 'position': 0}})
     text_bindings = [binding for binding in model['input_bindings'] if binding['input_port'] == 'text']
     image_bindings = [binding for binding in model['input_bindings'] if binding['input_port'] == 'image']
-    model['input_bindings'] = (text_bindings[::-1] if reverse else text_bindings) + image_bindings
+    model['input_bindings'] = text_bindings + image_bindings
+    for binding in text_bindings[::-1] if reverse else text_bindings:
+        model['prompt']['segments'].extend([
+            {'id': 'separator-' + binding['id'], 'kind': 'text', 'text': '\n'},
+            {'id': 'ref-' + binding['id'], 'kind': 'reference', 'binding_id': binding['id']},
+        ])
     reference_image_sources(doc)
     saved = await runtime.client.put(runtime.url, json={'request_id': 'descriptions', 'expected_revision': 2, 'document': doc})
     assert saved.status_code == 200, saved.text

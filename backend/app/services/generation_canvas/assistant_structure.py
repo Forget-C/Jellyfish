@@ -66,6 +66,7 @@ def assistant_card_copy(source, card_id):
     if bound(data):
         raise ToolException('请先解除原卡已采用的输入，再复制卡片。')
     basis = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+    data.pop('productions', None)
     data['id'] = card_id
     for field in ('object_id', 'beat_id', 'event_id', 'shot_id', 'anchor_id', 'blocking_id',
                   'dialogue_id', 'criterion_id'):

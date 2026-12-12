@@ -71,6 +71,7 @@ async def test_post_visual_check_shares_real_media_preserves_evidence_and_leaves
         for source in ('shot', 'coat', 'style', 'sound')
     ]
     document['input_order'] = {'visual': {'text': ['shot', 'coat', 'style', 'sound']}}
+    model['prompt']['segments'].append({'id': 'coat-ref', 'kind': 'reference', 'binding_id': 'coat'})
     model['input_bindings'] = [
         {'id': source, 'input_port': 'text', 'source': {'canvas_id': runtime.canvas_id, 'card_id': source,
                                                         'port_id': 'text', 'position': 0}}

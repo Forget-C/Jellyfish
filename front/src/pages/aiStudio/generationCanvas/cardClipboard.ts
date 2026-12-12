@@ -52,6 +52,7 @@ export function cloneCard(card: GenerationCard): GenerationCard {
   for (const key of ['object_id', 'beat_id', 'event_id', 'shot_id', 'anchor_id', 'blocking_id', 'dialogue_id', 'criterion_id'] as const) {
     if (key in copy && copy[key as keyof typeof copy]) Object.assign(copy, { [key]: crypto.randomUUID() })
   }
+  if ('productions' in copy) delete copy.productions
   if ('origin' in copy) delete copy.origin
   if ('frame_origin' in copy) delete copy.frame_origin
   if ('detached_results' in copy) delete copy.detached_results
