@@ -1,7 +1,7 @@
 import { StoryboardSecondary } from './StoryboardSecondary'
 import { useStoryboardImpact } from './useStoryboardImpact'
 import { xStoryboardWindow } from './storyboardWindow'
-import { Alert, Button, Dropdown, Input, Modal, Radio, Select, Space } from 'antd'
+import { Alert, Button, Dropdown, Input, Modal, Radio, Select, Space, Tooltip } from 'antd'
 import { createPortal, flushSync } from 'react-dom'
 import type { SaveDraftScenes } from '../project/ProjectWorkbench/tabs/useStoryboardAutosave'
 import { useWorkspaceDraft } from './WorkspaceDrafts'
@@ -10,7 +10,7 @@ import { WorkspaceLayout, WorkspaceScrollPanel } from '../../../components/layou
 import { ApiError, StudioChaptersService, type DraftRead, type DivisionAnalysis, type SourceSpan } from '../../../services/generated'
 import { apiErrorMessage } from '../../../services/apiErrorMessage'
 import { useUiText } from '../../../uiText'
-import { MoreOutlined, PartitionOutlined } from '@ant-design/icons'
+import { CloseOutlined, CopyOutlined, MoreOutlined, PartitionOutlined } from '@ant-design/icons'
 import { StoryboardRangeReview, invalidDivision, type RangeEdit } from './StoryboardRangeReview'
 import { sameSpan } from './sourceSelection'
 import { ChapterSourceSelection } from './ChapterSourceSelection'
@@ -235,7 +235,9 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
     finally { setSaving(false); setSwitching(false) }
   }
   const submit = (stage: DraftRead['stage']) => gaps.length ? setConfirmStage(stage) : void save(stage)
-  const overlap = span && scenes.some(scene => scene.span.start < span.end && scene.span.end > span.start)
+  const overlaps = span ? scenes.flatMap((scene, i) => scene.span.start < span.end && scene.span.end > span.start
+    ? [uiText("场次 {{n}}", { n: i + 1 })] : []) : []
+  const conflict = overlaps.length ? uiText("选区重叠：{{scenes}}", { scenes: overlaps.join('、') }) : ''
   const invalid = invalidDivision(scenes, chars)
   const reason = span || edit ? uiText("请先完成或取消当前操作") : invalid ? uiText(invalid) : ''
   const valid = name.trim() && scenes.every(scene => scene.title.trim())
@@ -331,28 +333,35 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
             const gap = gaps.find(item => item.start <= start && start < item.end)
             if (gap && scenes.length) showSource(gap)
           }} actions={<>
-            <Button className="storyboard-division-toggle" onClick={() => showList(true)}>{uiText("场次列表")}</Button>
-            {manual && !scenes.length && !span && <span role="status">{uiText("选择连续原文后，点击「添加场次」。")}</span>}
-            <Select aria-label={uiText("原文字号")} value={fontSize} onChange={setFontSize}
+            <div className="chapter-source-tools-label">
+              {span ? <>
+                <strong role="status">{uiText("已选 {{count}} 字", { count: span.end - span.start })}</strong>
+                {conflict && <Tooltip title={conflict} trigger={['click', 'hover', 'focus']}>
+                  <button type="button" className="chapter-overlap">{conflict}</button>
+                </Tooltip>}
+              </> : manual && !scenes.length
+                ? <span role="status">{uiText("选择连续原文后，点击「添加场次」。")}</span>
+                : <strong>{uiText("章节原文")}</strong>}
+              <Button className="storyboard-division-toggle" onClick={() => showList(true)}>{uiText("场次列表")}</Button>
+            </div>
+            {!span ? <Select aria-label={uiText("原文字号")} value={fontSize} onChange={setFontSize}
               options={[14, 16, 18, 20, 24].map(value => ({ value, label: uiText("{{value}} 号", { value }) }))} />
-            <Button disabled={saving || !span || overlap || !chars.slice(span.start, span.end).join('').trim()}
-            onClick={() => {
-              if (!span) return
-              const scene = { id: crypto.randomUUID(), title: uiText("场次 {{n}}", { n: scenes.length + 1 }), span }
-              persist([...scenes, scene].sort((a, b) => a.span.start - b.span.start))
-              setSpan(undefined)
-              setFocus(scene.id)
-            }}>{uiText("添加场次")}</Button>
-            {span && <>
-              {!overlap && scenes.map((scene, index) => (scene.span.start === span.end || scene.span.end === span.start) &&
-                <Button disabled={locked} key={scene.id} onClick={() => setEdit({ index, action: 'append', selection: span })}>
-                  {uiText("并入场次 {{n}}", { n: index + 1 })}
-                </Button>)}
-              <Button onClick={() => void navigator.clipboard.writeText(chars.slice(span.start, span.end).join(''))
-                .catch(cause => setError(apiErrorMessage(cause)))}>{uiText("复制选区")}</Button>
-              <Button onClick={() => select(undefined)}>{uiText("取消选区")}</Button>
-              {overlap && <span>{uiText("选区与已有场次重叠")}</span>}
-            </>}
+              : <div className="chapter-selection-actions">
+                <Button disabled={locked || !!conflict || !chars.slice(span.start, span.end).join('').trim()}
+                  onClick={() => {
+                    const scene = { id: crypto.randomUUID(), title: uiText("场次 {{n}}", { n: scenes.length + 1 }), span }
+                    persist([...scenes, scene].sort((a, b) => a.span.start - b.span.start))
+                    setSpan(undefined)
+                    setFocus(scene.id)
+                  }}>{uiText("添加场次")}</Button>
+                {!conflict && scenes.map((scene, index) => (scene.span.start === span.end || scene.span.end === span.start) &&
+                  <Button disabled={locked} key={scene.id} onClick={() => setEdit({ index, action: 'append', selection: span })}>
+                    {uiText("并入场次 {{n}}", { n: index + 1 })}
+                  </Button>)}
+                <Button aria-label={uiText("复制选区")} title={uiText("复制选区")} icon={<CopyOutlined />} onClick={() => void navigator.clipboard.writeText(chars.slice(span.start, span.end).join(''))
+                  .catch(cause => setError(apiErrorMessage(cause)))} />
+                <Button aria-label={uiText("取消选区")} title={uiText("取消选区")} icon={<CloseOutlined />} onClick={() => select(undefined)} />
+              </div>}
           </>} />
         <section className="storyboard-division-panel" aria-label={uiText("场次列表")}>
           <div className="storyboard-division-summary">

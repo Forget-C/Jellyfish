@@ -4390,6 +4390,8 @@
   "适用范围：全章": "Applies to the entire chapter",
   "选中文本后可添加解释": "Select text to add an explanation",
   "选区与目标场次之间仍有未选原文，不能并入": "Unselected text separates the selection from the target scene. They cannot be merged.",
+  "已选 {{count}} 字": "{{count}} characters selected",
+  "选区重叠：{{scenes}}": "Overlaps {{scenes}}",
   "选区说明": "Selection help",
   "选帧为图片": "Extract frame as image",
   "选帧素材与历史视频将保留。": "Frame selection media and historical videos are retained.",
