@@ -189,9 +189,6 @@ export function ModelRenderer({ card: raw, models, savedCard, savedRevision, doc
   if (videoCard && videoOutput) parameters = <VideoModelParameters card={videoCard} capability={capability} mode={videoMode}
     disabled={disabled} onChange={onChange} output={videoOutput} secondsDraft={secondsDraft}
     onSecondsDraftChange={setSecondsDraft} onSecondsCommit={commitSeconds} />
-  const hasSavedSoundDesign = videoCompilation?.used?.some(item =>
-    item.available !== false && !!item.text && item.payload && 'design_type' in item.payload &&
-    ['direction.dialogue', 'direction.sound'].includes(item.payload.design_type))
   const bindings = card.input_bindings || []
   const move = (id: string, offset: number) => {
     const next = [...bindings], index = next.findIndex(binding => binding.id === id), target = index + offset
@@ -356,13 +353,12 @@ export function ModelRenderer({ card: raw, models, savedCard, savedRevision, doc
   const status = <><details ref={management} className="generation-material-candidates"><summary aria-label={uiText("管理候选与采用")} title={uiText(refreshingVideo ? "参考待更新" : "管理候选与采用")}>{uiText("关联")} {entries.length} {uiText("· 已采用")} {adopted.length + Object.keys(automatic).length}{resolved.compiled?.media?.some(item => item.design_sources?.length) && uiText(" · 携带 {{length}}", { length: resolved.compiled.media.filter(item => item.design_sources?.length).length })}</summary>
     {refreshingVideo && <small role="status">{uiText("参考待更新")}</small>}
     {videoCard && diagnostics.length > 0 && <Alert type="warning" message={<ul>{diagnostics.map(message => <li key={message}>{message}</li>)}</ul>} />}
-    {videoCard?.model_id && capability && (!audioSwitch || hasSavedSoundDesign) && <small aria-label={uiText("原生声音输出能力")}>
-      {hasSavedSoundDesign && uiText("已保存输入采用声音设计 · ")}
-      {audioSwitch ? uiText((videoCard.config?.audio ?? defaultAudio) == null
-        ? "音轨由供应商决定" : (videoCard.config?.audio ?? defaultAudio) ? "已开启" : "已关闭") : nativeAudio ? uiText("当前视频模式支持原生音轨，音轨由供应商决定") : <>
-        {uiText("原生声音输出：")}{capability.native_audio_output?.connected || someModeHasNativeAudio
-          ? uiText("当前模式不支持") : audioCapabilityStatus(capability.native_audio_output)}
-      </>}
+    {videoCard?.model_id && capability && <small aria-label={uiText("原生声音输出能力")}>
+      {uiText("原生声音输出：")}{nativeAudio ? uiText("支持") : capability.native_audio_output?.connected || someModeHasNativeAudio
+        ? uiText("当前模式不支持") : audioCapabilityStatus(capability.native_audio_output)}
+      {audioSwitch && <> · {uiText("声音开关：")}{uiText(typeof (videoCard.config?.audio ?? defaultAudio) !== 'boolean'
+        ? "音轨由供应商决定" : (videoCard.config?.audio ?? defaultAudio) ? "已开启" : "已关闭")}</>}
+      {' · '}{uiText("实际音轨未核验")}
     </small>}
     <div ref={setReferenceTools} />
     <section aria-label={uiText("候选参考区")}>{references}</section>
