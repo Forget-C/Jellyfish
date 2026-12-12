@@ -211,15 +211,18 @@ class CanvasJointPreview(BaseModel):
 
 
 class CanvasCheckContent(BaseModel):
-    """直连内容卡在本次验收时的正文，独立于生成运行。"""
+    """直连内容卡在本次验收时的正文或固定文件，独立于生成运行。"""
     card_id: str
-    text: str
+    modality: Literal['text', 'image', 'video'] = 'text'
+    text: str | None = None
+    file_id: str | None = None
 
 
 class CanvasContentCheckPreview(BaseModel):
     """按验收卡的要求和选模配置核对保存的正文。"""
     revision: int
     content: CanvasCheckContent
+    observation_method: Literal['text', 'image', 'video_frame', 'video_sequence', 'video_mixed'] = 'text'
     basis: CanvasCheckBasis
     items: list[CanvasCheckItem]
     check_model_id: str | None = None

@@ -1,6 +1,7 @@
+import { MediaPreview, PlaybackContent } from './MediaContentEditor'
 import { useUiText } from '../../../uiText'
 import type { ReactNode } from 'react'
-import type { CanvasCheckBasis, CanvasCheckItem, CanvasCheckReportRead, ModelRead } from '../../../services/generated'
+import type { CanvasCheckBasis, CanvasCheckContent, CanvasCheckItem, CanvasCheckReportRead, ModelRead } from '../../../services/generated'
 import { CheckRepairs } from './CheckRepairs'
 import { CheckRecheckForm } from './CheckRecheckForm'
 import type { RecheckContext } from './CheckRecheckForm'
@@ -146,8 +147,19 @@ export function CheckReportDetails({ report, applicability, retry, recheck, item
     </ul>}
     {showContext && report.content && <details>
       <summary>{uiText("本报告固定依据")} · {report.content.card_id}</summary>
-      <CanvasTextPreview text={report.content.text} label={uiText("文本内容卡")} />
+      <FixedContent content={report.content} active={active} />
     </details>}
     {showContext && !report.content && !report.joint_products?.length && <BasisDetails basis={report.basis} label={uiText("本报告固定依据")} />}
   </>
+}
+
+export function FixedContent({ content, active }: { content: CanvasCheckContent; active?: boolean }) {
+  const uiText = useUiText()
+  if (!content.file_id) return <CanvasTextPreview text={content.text || ''} label={uiText("文本内容卡")} />
+  return <div>
+    <p>{content.file_id}</p>
+    {active && (content.modality === 'video'
+      ? <PlaybackContent key={content.file_id} fileId={content.file_id} type="video" />
+      : <MediaPreview key={content.file_id} fileId={content.file_id} type="image" />)}
+  </div>
 }
