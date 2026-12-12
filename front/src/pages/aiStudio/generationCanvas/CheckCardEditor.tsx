@@ -233,6 +233,7 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
           options={modelOptions} onChange={state.setCheckModelId} />
       </label>}
       <div ref={setFooter}>
+        {tab === 'requirements' && <Button variant="quiet" disabled={disabled || !state.onUndoDesign} onClick={state.onUndoDesign}>{uiText("撤销")}</Button>}
         {tab === 'pre' && action}
         {tab === 'history' && <Button variant="quiet" disabled={loading} onClick={state.refresh}>{uiText("刷新")}</Button>}
       </div>

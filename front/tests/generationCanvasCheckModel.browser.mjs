@@ -60,6 +60,8 @@ try {
     && response.request().method() === 'PUT' && response.request().postData()?.includes('右手握伞') && response.ok())
   await review.getByRole('textbox', { name: '要求内容 1' }).fill('右手握伞')
   await savedRequirement
+  assert.equal(await review.getByRole('button', { name: '整理布局', exact: true }).count(), 0)
+  assert.equal(await review.getByRole('button', { name: '撤销', exact: true }).count(), 1)
   await page.reload()
   await openCanvasCard(page, 'review')
   await review.getByRole('tab', { name: '验收要求' }).click()

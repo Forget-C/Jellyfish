@@ -33,9 +33,9 @@ async function verifyDerivedCardHeight() {
   const long = '从门口到窗边的连续镜头中，确认钥匙始终留在人物左手。'.repeat(16)
   const document = { ...canvas.document, cards: [
     { id: 'criterion', type: 'direction.criterion', name: '钥匙验收', acceptance_requirements: [{ id: 'key', content: short }], scope: { description: '核对镜头末尾' } },
-    { id: 'source', type: 'content.text', text: '镜头内有一把钥匙' },
-  ], edges: [{ id: 'basis', source_card: 'source', source_port: 'text', target_card: 'criterion', target_port: 'text' }],
-  input_order: { criterion: { text: ['basis'] } }, groups: [{ id: 'requirements', name: '验收依据', card_ids: ['source', 'criterion'] }] }
+    { id: 'source', type: 'model.text' },
+  ], edges: [{ id: 'basis', source_card: 'criterion', source_port: 'criterion', target_card: 'source', target_port: 'acceptance_basis' }],
+  input_order: { source: { acceptance_basis: ['basis'] } }, groups: [{ id: 'requirements', name: '验收依据', card_ids: ['source', 'criterion'] }] }
   const seeded = await save(canvas.revision, withFixedSource(canvas, document))
   assert.ok(seeded.ok, await seeded.text())
   const url = `http://127.0.0.1:4271${storyboardCanvasPath(canvas)}`
@@ -85,9 +85,9 @@ async function verifyDerivedCardHeight() {
   const size = async height => {
     await page.waitForFunction(height => document.querySelector('[data-card-id="criterion"]').offsetHeight === height, height)
     const edge = await page.locator('[data-generation-edge-id="basis"] .canvas-edge-line').evaluate(path => {
-      const end = path.getPointAtLength(path.getTotalLength()).matrixTransform(path.getScreenCTM())
+      const start = path.getPointAtLength(0).matrixTransform(path.getScreenCTM())
       const box = document.querySelector('[data-card-id="criterion"]').getBoundingClientRect()
-      return Math.abs(end.y - (box.top + box.height / 2))
+      return Math.abs(start.y - (box.top + box.height / 2))
     })
     assert.ok(edge < 1, 'edge follows the visible current height')
   }

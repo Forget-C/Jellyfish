@@ -3,7 +3,6 @@ import { createPortal } from 'react-dom'
 import { ConfigProvider, theme } from 'antd'
 import { UndoOutlined } from '@ant-design/icons'
 import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
-import { WorkbenchDialogActions } from '../../../components/workbench/WorkbenchModal'
 import { CanvasEditorFooter } from './CanvasCardEditor'
 import { useUiText } from '../../../uiText'
 import type { AcceptanceCriterionCard, ShotDesignCard } from '../../../services/generated'
@@ -54,12 +53,7 @@ export function DesignCardEditor({ card: raw, document, onChange, disabled, edit
     return () => cancelAnimationFrame(frame)
   }, [targetFieldId, targetSegmentId, targetSerial, editorOpen])
   const actions = <ConfigProvider componentDisabled={false}>
-    <WorkbenchDialogActions className="design-preset-actions" secondary={<>
-      <WorkbenchButton variant="quiet" icon={<UndoOutlined />} disabled={disabled || !onUndoDesign} onClick={onUndoDesign}>{uiText('撤销')}</WorkbenchButton>
-      <span role="status" className="design-preset-status">{uiText(disabled ? '只读' : '编辑沿用画布自动保存')}</span>
-    </>}>
-      {references?.savedRevision !== undefined && <small className="design-preset-revision">revision {references.savedRevision}</small>}
-    </WorkbenchDialogActions>
+    <WorkbenchButton variant="quiet" icon={<UndoOutlined />} disabled={disabled || !onUndoDesign} onClick={onUndoDesign}>{uiText('撤销')}</WorkbenchButton>
   </ConfigProvider>
   return <div ref={owner} className="design-preset-editor" style={{ '--design-input-font': token.fontFamily } as CSSProperties }>
     <DesignNameField label={uiText(shot ? '镜头名称' : '验收要求名称')} placeholder={shot ? '例如：手部取钥匙特写' : '例如：手部与钥匙清晰可见'}
