@@ -101,7 +101,7 @@ async def material_entries(checks, context, canvas, card_id, outputs, check_mode
         sources = {identity_key(part.source): part.source for part in parts if part.kind == 'reference'}
         if len(sources) < 2:
             continue
-        (item, _), = standard_rows([(card, standard)], canvas.id, card_id, PRODUCT_TEXT_CATEGORY, None)
+        (item, _), = standard_rows([(card, standard)], canvas.id, PRODUCT_TEXT_CATEGORY, None)
         if item.id in card.disabled_items or item.category not in card.post_check_categories:
             continue
         materials, tokens = [], {}

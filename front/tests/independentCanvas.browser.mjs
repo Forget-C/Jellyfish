@@ -56,7 +56,7 @@ try {
     const response = await fetch(api + '/api/v1/studio/generation-canvases/' + path)
     const { cards } = (await response.json()).data
     const types = cards.map(card => card.type)
-    assert.deepEqual(types.filter(type => type.startsWith('direction.')).sort(), ['direction.criterion', 'direction.shot'])
+    assert.deepEqual(types.filter(type => type.startsWith('direction.')).sort(), ['direction.shot'])
     for (const type of ['review.check', 'content.text', 'content.image', 'model.text', 'model.image', 'model.video', 'processor.last_frame']) {
       assert.ok(types.includes(type), 'missing ' + type)
     }
@@ -70,7 +70,7 @@ try {
     assert.equal(await toolbar.getByRole('button', { name: category, exact: true }).count(), 0)
   }
   await page.evaluate(() => sessionStorage.setItem('jellyfish:card-clipboard:', JSON.stringify({
-    schema: 1, projectId: '', cards: [{ id: 'forbidden', type: 'direction.style' }], positions: [{ x: 0, y: 0 }],
+    schema: 1, projectId: '', cards: [{ id: 'forbidden', type: 'direction.criterion', name: '旧验收要求' }], positions: [{ x: 0, y: 0 }],
   })))
   await page.locator('.generation-surface').focus()
   await page.keyboard.press('ControlOrMeta+v')

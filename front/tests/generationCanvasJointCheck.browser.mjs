@@ -50,30 +50,34 @@ try {
   const document = { ...canvas.document, cards: [
     { id: 'shot', type: 'direction.shot', productions: ['b', 'a'].map(model_card_id => ({ model_card_id, role: 'segment' })) },
     ...['a', 'b'].map(id => ({ id, type: 'model.video', model_id: 'video-frames', config: { ratio: '16:9', seconds: 5 },
-      prompt: { segments: [{ id: 'p', kind: 'text', text: '手持方块' }] },
-      acceptance_requirements: [{ id: 'cube', content: '手持方块', scope: '首帧' }] })),
-    { id: 'check', type: 'review.check' },
+      prompt: { segments: [{ id: 'p', kind: 'text', text: '手持方块' }] } })),
+    { id: 'check', type: 'review.check', acceptance_requirements: [{ id: 'cube', content: '手持方块', scope: '首帧' }] },
   ], edges: ['a', 'b'].map(id => ({ id, source_card: id, source_port: 'check_basis', target_card: 'check', target_port: 'check_basis' })),
   input_order: { check: { check_basis: ['a', 'b'] } } }
   await send(url, { request_id: 'seed', expected_revision: canvas.revision, document }, 'PUT')
   await send(api + '/test/video-controls', { release: true })
   const versions = []
   for (const id of ['a', 'b']) {
-    const check = url + '/checks/' + id
+    const check = url + '/checks/check'
     const pre = await send(url + '/precheck', { card_id: id })
     const run = await send(url + '/runs', { request_id: 'run' + id, preview_token: pre.preview_token })
     versions.push(run.run_id)
-    for (let n = 0; n < 150 && !(await get(check + '/products')).length; n++) await delay(100)
-    const [row] = await get(check + '/products')
+    const productForRun = async () => (await get(check + '/products')).find(item => item.run_id === run.run_id)
+    for (let n = 0; n < 150 && !await productForRun(); n++) await delay(100)
+    const row = await productForRun()
     const product = check + '/products/' + run.run_id + '/' + row.node_id + '/0'
     const plan = await get(product + '?check_model_id=joint-vl')
-    await send(product + '/runs', { expected_revision: plan.revision, expected_calls: 1, check_model_id: 'joint-vl', basis_hash: plan.basis.basis_hash })
+    await send(product + '/runs', { request_id: 'check-' + id, expected_revision: plan.revision, expected_calls: 1, check_model_id: 'joint-vl', basis_hash: plan.basis.basis_hash })
     for (let n = 0; n < 80 && !(await get(check + '/reports'))[0].results.length; n++) await delay(100)
     assert.equal((await get(check + '/reports'))[0].results[0].outcome, 'conforming')
   }
   await page.goto('http://127.0.0.1:4293/canvases/' + canvas.id)
+  const generation = await openCanvasCard(page, 'a')
+  assert.equal(await generation.getByRole('button', { name: /验收要求|生成检查|自动验收/ }).count(), 0)
+  await generation.getByRole('button', { name: '预检运行' }).waitFor()
+  await closeCanvasDetails(page)
   await openCanvasCard(page, 'check')
-  const card = page.getByRole('dialog', { name: /^(检查|验收)卡$/ })
+  const card = page.getByRole('dialog', { name: '验收卡', exact: true })
   assert.equal(await card.getByRole('tab', { name: /联合验收|衔接检查/ }).count(), 0)
   await card.getByRole('tab', { name: '产物验收' }).click()
   await card.getByRole('button', { name: '衔接检查', exact: true }).click()

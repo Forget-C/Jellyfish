@@ -78,6 +78,7 @@ async def test_check_own_requirements_before_generation(runtime, chapter, monkey
     basis = preview['basis']
     for target, status in [('unknown', 422), ('second', 409), (None, 422)]:
         response = await client.post(checks + '/runs', json={
+            'request_id': uuid4().hex,
             'target_card_id': target, 'expected_revision': basis['revision'], 'basis_hash': basis['basis_hash']})
         assert response.status_code == status, response.text
     assert basis['input'] == after['input']
@@ -105,6 +106,7 @@ async def test_check_own_requirements_before_generation(runtime, chapter, monkey
         await worker.tick()
         assert not worker.jobs
         accepted = (await client.post(checks + '/runs', json={
+            'request_id': 'initial',
             'target_card_id': 'm',
             'expected_revision': basis['revision'], 'basis_hash': basis['basis_hash'],
             'expected_calls': 1, 'check_model_id': runtime.model_id,
@@ -173,7 +175,7 @@ async def test_check_content_without_generation_pins_text_and_evidence(runtime, 
         preview = (await client.get(content)).raise_for_status().json()['data']
         assert preview['content']['text'] == text['text'] and 'product' not in preview
         assert [item['requirement'] for item in preview['items']] == ['右手握伞']
-        return await client.post(content + '/runs', json={'expected_revision': preview['revision'],
+        return await client.post(content + '/runs', json={'request_id': uuid4().hex, 'expected_revision': preview['revision'],
             'expected_calls': preview['estimated_calls'], 'basis_hash': preview['basis']['basis_hash']})
 
     try:
@@ -212,6 +214,7 @@ async def test_empty_or_unlinked_content_cannot_run(runtime):
     preview = (await client.get(checks + '/contents/empty')).raise_for_status().json()['data']
     assert preview['estimated_calls'] == 0 and '正文为空' in preview['reason']
     denied = await client.post(checks + '/contents/empty/runs', json={
+        'request_id': 'denied',
         'expected_revision': 2, 'expected_calls': 0, 'basis_hash': preview['basis']['basis_hash'],
     })
     assert denied.status_code == 422

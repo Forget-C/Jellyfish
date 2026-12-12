@@ -182,7 +182,6 @@ class PromptBasis(BaseModel):
 class ModelCard(CardDefinition):
     """模型切换只替换模型身份；未完成配置也可持久保存。"""
     prompt_basis: list[PromptBasis] = Field(default_factory=list, exclude_if=lambda value: not value)
-    acceptance_requirements: AcceptanceRequirements = Field(default_factory=list, exclude_if=lambda value: not value)
     model_id: str | None = None
     show_result_cards: bool = Field(default=False, exclude_if=lambda value: not value, description='在画布展开正式结果，仅控制显示')
     detached_results: list[CanvasDetachedResult] = Field(default_factory=list, exclude_if=lambda value: not value)
@@ -246,7 +245,7 @@ class TextModelCard(ModelCard):
     """纯文本模型，不虚报多模态理解能力。"""
     type: Literal['model.text'] = 'model.text'
     config: TextModelConfig = Field(default_factory=TextModelConfig)
-    input_ports: ClassVar[tuple[str, ...]] = ('acceptance_basis', 'text', 'reference_video')
+    input_ports: ClassVar[tuple[str, ...]] = ('text', 'reference_video')
     output_ports: ClassVar[tuple[str, ...]] = ('text', 'check_basis')
 
 
@@ -254,7 +253,7 @@ class ImageModelCard(ModelCard):
     """图片处理卡，参考图片必须被接收端明确使用。"""
     type: Literal['model.image'] = 'model.image'
     config: ImageModelConfig = Field(default_factory=ImageModelConfig)
-    input_ports: ClassVar[tuple[str, ...]] = ('acceptance_basis', 'text', 'image', 'reference_video')
+    input_ports: ClassVar[tuple[str, ...]] = ('text', 'image', 'reference_video')
     output_ports: ClassVar[tuple[str, ...]] = ('image', 'check_basis')
 
 
@@ -266,7 +265,7 @@ class VideoModelCard(ModelCard):
     generated_prompt: GeneratedVideoPrompt | None = Field(default=None, exclude_if=lambda value: value is None)
     config: VideoModelConfig = Field(default_factory=VideoModelConfig)
     design_media_uses: list[DesignMediaUse] = Field(default_factory=list)
-    input_ports: ClassVar[tuple[str, ...]] = ('acceptance_basis', 'text', 'first_frame', 'last_frame', 'key_frame', 'reference_image', 'reference_video', 'base_video', 'subject_image', 'subject_video')
+    input_ports: ClassVar[tuple[str, ...]] = ('text', 'first_frame', 'last_frame', 'key_frame', 'reference_image', 'reference_video', 'base_video', 'subject_image', 'subject_video')
     output_ports: ClassVar[tuple[str, ...]] = ('video', 'check_basis')
 
     @model_validator(mode='after')
@@ -516,18 +515,10 @@ class NamedImageReferenceCard(CardDefinition):
 
 
 class DesignCard(CardDefinition):
-    """镜头和验收要求共用的来源和采用信息。"""
+    """镜头设计的来源和采用信息。"""
     name: str = ''
     scope: DesignScope = Field(default_factory=DesignScope)
     source_locator: str = ''
-
-
-class AcceptanceCriterionCard(DesignCard):
-    """稳定要求身份独立于标准正文，使用方明确选择引用。"""
-    type: Literal['direction.criterion'] = Field(default='direction.criterion', json_schema_extra={'enum': ['direction.criterion']})
-    acceptance_requirements: AcceptanceRequirements = Field(default_factory=list, exclude_if=lambda value: not value)
-    criterion_id: str | None = Field(default=None, min_length=1, max_length=64)
-    output_ports: ClassVar[tuple[str, ...]] = ('criterion',)
 
 
 class ShotProduction(BaseModel):
@@ -720,7 +711,6 @@ class CanvasStoryboard(BaseModel):
 
 CanvasCard = (
     ShotDesignCard
-    | AcceptanceCriterionCard
     | NamedImageReferenceCard
     | TextContentCard
     | CreativeBasisCard

@@ -1,4 +1,5 @@
 """Historical text inspection through public requests and the real Worker."""
+from uuid import uuid4
 from tests.canvas_urls import append_canvas_path
 import asyncio
 import json
@@ -78,6 +79,7 @@ async def test_text_product_check_retains_original_basis_and_allows_partial(runt
 
     async def submit(target, preview, status=200, **override):
         response = await client.post(target + '/runs', json={
+            'request_id': uuid4().hex,
             'expected_revision': preview['revision'], 'basis_hash': preview['basis']['basis_hash'],
             'expected_calls': preview['estimated_calls'], **override,
         })
@@ -134,6 +136,7 @@ async def test_text_product_check_retains_original_basis_and_allows_partial(runt
         assert 'private-secret' not in str(historical)
         original = next(item for item in historical['results'] if item['item_id'].endswith(':visible_result'))
         response = await client.post(append_canvas_path(checks, f"/reports/{historical['id']}/recheck"), json={
+            'request_id': 'recheck',
             'item_id': original['item_id'], 'clarification': '核对门边物件',
         })
         assert response.status_code == 200, response.text

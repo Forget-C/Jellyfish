@@ -24,7 +24,8 @@ async def migrate(sessions):
     def run(db):
         connection = db.connection()
         with Operations.context(MigrationContext.configure(connection)):
-            runpy.run_path(str(Path(__file__).parents[1] / 'alembic/versions/c8a7d2264f23_retire_designs.py'))['upgrade']()
+            for script in ['c8a7d2264f23_retire_designs.py', '11e1045dec38_manual_canvas_acceptance.py']:
+                runpy.run_path(str(Path(__file__).parents[1] / 'alembic/versions' / script))['upgrade']()
     async with sessions.begin() as db:
         await db.run_sync(run)
 
@@ -88,7 +89,7 @@ async def test_upgrade_preserves_real_request_and_rejects_reintroduction(runtime
     client, url = runtime.client, runtime.url
     saved = (await client.get(url)).raise_for_status().json()['data']
     doc = saved['document']
-    assert saved['revision'] == 2
+    assert saved['revision'] == 3
     assert not any(name in json.dumps(doc) for name in RETIRED_TYPES)
     cards = {card['id']: card for card in doc['cards']}
     assert {'shot', 'criterion', 'check'} <= cards.keys()
@@ -98,7 +99,7 @@ async def test_upgrade_preserves_real_request_and_rejects_reintroduction(runtime
     assert [b['subject_name'] for b in cards['v']['input_bindings']] == ['女主', '女主']
     assert doc['input_order'] == {'m': {'text': ['live']}, 'v': {'subject_image': ['second', 'first']}}
     cards['caption']['text'] = '细雨。'
-    response = await client.put(url, json={'request_id': 'after', 'expected_revision': 2, 'document': doc})
+    response = await client.put(url, json={'request_id': 'after', 'expected_revision': 3, 'document': doc})
     assert response.is_success, response.text
     _, preview = await accept(runtime)
     assert preview['input']['text'] == '慢推。细雨。'
@@ -150,12 +151,12 @@ async def test_same_catalog_and_rejection_after_upgrade(canvas_client, monkeypat
     for item in (scene, chapter):
         url = canvas_url('/canvases/p/' + item['id'])
         current = (await client.get(url)).raise_for_status().json()['data']
-        assert current['revision'] == 1
+        assert current['revision'] == 2
         assert (await client.get(url + '/cards/m/compile')).json()['data']['text'] == '慢推。大雨。'
         document = current['document']
         next(card for card in document['cards'] if card['id'] == 'caption')['text'] = '小雨。'
-        (await client.put(url, json={'request_id': 'edit', 'expected_revision': 1, 'document': document})).raise_for_status()
-        assert (await client.get(url)).raise_for_status().json()['data']['revision'] == 2
+        (await client.put(url, json={'request_id': 'edit', 'expected_revision': 2, 'document': document})).raise_for_status()
+        assert (await client.get(url)).raise_for_status().json()['data']['revision'] == 3
         preview = (await client.post(url + '/precheck', json={'card_id': 'm'})).raise_for_status().json()['data']
         assert preview['can_run'], preview
         (await client.post(url + '/runs', json={'request_id': 'submit', 'preview_token': preview['preview_token']})).raise_for_status()
@@ -164,7 +165,7 @@ async def test_same_catalog_and_rejection_after_upgrade(canvas_client, monkeypat
         opened = (await client.get(url)).raise_for_status().json()['data']
         assert opened['document'] == control['document'] and opened['revision'] == 0
         catalog = (await client.get(url + '/catalog')).raise_for_status().json()['data']
-        assert {item['type'] for item in catalog['cards'] if item['type'].startswith('direction.')} == {'direction.shot', 'direction.criterion'}
+        assert {item['type'] for item in catalog['cards'] if item['type'].startswith('direction.')} == {'direction.shot'}
         opened['document']['cards'].append({'id': 'again', 'type': 'direction.movement'})
         denied = await client.put(url, json={'request_id': 'restore', 'expected_revision': 0, 'document': opened['document']})
         assert denied.status_code == 422, denied.text
@@ -232,7 +233,8 @@ def test_current_openapi_excludes_retired_designs():
     assert 'add_movement_card' not in public
     assert 'movement_field' not in public
     assert 'frame_targets' not in public
-    assert {'ShotDesignCard', 'AcceptanceCriterionCard', 'CheckCard'} <= schema['components']['schemas'].keys()
+    assert 'AcceptanceCriterionCard' not in schema['components']['schemas']
+    assert {'ShotDesignCard', 'CheckCard'} <= schema['components']['schemas'].keys()
 
 
 @pytest.mark.asyncio

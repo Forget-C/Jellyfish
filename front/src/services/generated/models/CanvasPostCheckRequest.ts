@@ -6,7 +6,7 @@
  * Require acknowledgement of the call estimate for the selected product.
  */
 export type CanvasPostCheckRequest = {
-    request_id?: (string | null);
+    request_id: string;
     expected_revision: number;
     basis_hash: string;
     check_model_id?: (string | null);

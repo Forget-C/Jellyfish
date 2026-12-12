@@ -1,4 +1,5 @@
 """Historical visual checks use real media through HTTP, generation and Worker."""
+from uuid import uuid4
 from tests.canvas_urls import append_canvas_path
 import asyncio
 import base64
@@ -158,8 +159,8 @@ async def test_post_visual_check_shares_real_media_preserves_evidence_and_leaves
                 blocked = (await client.get(inspection + '&quality=artifacts&check_model_id=text-only')).json()['data']
                 assert blocked['estimated_calls'] == 0 and blocked['items'][0]['reason']
                 request = {'expected_revision': 2, 'basis_hash': quality['basis']['basis_hash'], 'expected_calls': 1}
-                assert (await client.post(inspection + '/runs', json={**request, 'quality': 'continuity'})).status_code == 409
-                response = await client.post(inspection + '/runs', json={**request, 'quality': 'artifacts'})
+                assert (await client.post(inspection + '/runs', json={'request_id': 'continuity', **request, 'quality': 'continuity'})).status_code == 409
+                response = await client.post(inspection + '/runs', json={'request_id': 'artifacts', **request, 'quality': 'artifacts'})
                 assert response.status_code == 200, response.text
                 await advance()
                 quality_report, = (await client.get(url + '/checks/check/reports')).json()['data']
@@ -173,13 +174,13 @@ async def test_post_visual_check_shares_real_media_preserves_evidence_and_leaves
                 assert [(item['id'], item['enabled']) for item in saved.get('acceptance_requirements', [])] == (
                     [('off', False)] if with_reference else [])
                 assert (await client.get(products)).json()['data'] == outputs
-                denied = await client.post(inspection + '/runs', json={**request, 'quality': 'artifacts',
+                denied = await client.post(inspection + '/runs', json={'request_id': 'limited', **request, 'quality': 'artifacts',
                     'check_model_id': 'text-only', 'expected_calls': 0, 'basis_hash': blocked['basis']['basis_hash']})
                 denied.raise_for_status()
                 limited = denied.json()['data']
                 assert limited['items'][0]['requirement'] == item['requirement'] and limited['omitted'][0]['reason']
                 image_storage.clear()
-                response = await client.post(inspection + '/runs', json={**request, 'quality': 'artifacts'})
+                response = await client.post(inspection + '/runs', json={'request_id': 'missing', **request, 'quality': 'artifacts'})
                 response.raise_for_status()
                 await advance()
                 failed = (await client.get(url + '/checks/check/reports')).json()['data'][0]
@@ -219,6 +220,7 @@ async def test_post_visual_check_shares_real_media_preserves_evidence_and_leaves
             assert ready['estimated_calls'] == (2 if with_reference else 1) and not calls
             assert {item['category'] for item in ready['items'] if item['availability'] == 'ready'} == {'R01', 'R02'}
             submitted = await client.post(inspection + '/runs', json={
+                'request_id': 'ready',
                 'expected_revision': ready['revision'], 'basis_hash': ready['basis']['basis_hash'], 'expected_calls': ready['estimated_calls'],
             })
             assert submitted.status_code == 200, submitted.text
@@ -268,6 +270,7 @@ async def test_post_visual_check_shares_real_media_preserves_evidence_and_leaves
             item_id = next(item['id'] for item in history['items'] if item['category'] == selected_category and item['availability'] == 'ready')
             original_result = next(result for result in history['results'] if result['item_id'] == item_id)
             response = await client.post((url + f"/checks/check/reports/{history['id']}/recheck"), json={
+                'request_id': uuid4().hex,
                 'item_id': item_id, 'clarification': '请复看原画面的红色区域',
             })
             assert response.status_code == 200, response.text
@@ -335,7 +338,7 @@ async def test_independent_media_checks_uploaded_bytes_and_pins_file(runtime, im
         preview = (await client.get(inspect)).raise_for_status().json()['data']
         assert preview['estimated_calls'] == 1, preview
         assert preview['content']['file_id'] == source['file_id']
-        return {'expected_revision': preview['revision'], 'basis_hash': preview['basis']['basis_hash'], 'expected_calls': 1}
+        return {'request_id': uuid4().hex, 'expected_revision': preview['revision'], 'basis_hash': preview['basis']['basis_hash'], 'expected_calls': 1}
 
     blocked = (await client.get(inspect + f'&check_model_id={runtime.model_id}')).json()['data']
     assert blocked['estimated_calls'] == 0 and blocked['reason']
@@ -361,7 +364,7 @@ async def test_independent_media_checks_uploaded_bytes_and_pins_file(runtime, im
             else:
                 assert base64.b64decode(calls[0]['image_url']['url'].split(',')[1]) == solid_png((255, 0, 0))
             lead = {'item_id': old['items'][0]['id'], 'clarification': '确认原画面'}
-            (await client.post(checks + f"/reports/{old['id']}/recheck", json=lead)).raise_for_status()
+            (await client.post(checks + f"/reports/{old['id']}/recheck", json={**lead, 'request_id': 'recheck'})).raise_for_status()
             await worker.tick()
             await asyncio.gather(*worker.jobs.values())
             reviewed = (await client.get(checks + '/reports')).json()['data'][0]
@@ -385,7 +388,7 @@ async def test_independent_media_checks_uploaded_bytes_and_pins_file(runtime, im
             revoked = (await client.get(inspect)).raise_for_status().json()['data']
             assert revoked['estimated_calls'] == 0 and revoked['reason']
             assert (await client.post(inspect + '/runs', json=admission)).status_code == 409
-            blocked = await client.post(checks + f"/reports/{new['id']}/recheck", json=lead)
+            blocked = await client.post(checks + f"/reports/{new['id']}/recheck", json={**lead, 'request_id': 'blocked'})
             assert blocked.status_code == 409 and '权限' in blocked.text
             assert len(calls) == 3
         finally:

@@ -1,4 +1,5 @@
 """单项复核固定原观察，新要求另行预览并明确选择本轮材料。"""
+from uuid import uuid4
 import asyncio
 import json
 from types import SimpleNamespace
@@ -48,7 +49,7 @@ async def test_recheck_keeps_original_materials_and_reassessment_uses_selected_v
     worker = TaskWorker(runtime.sessions)
 
     async def execute(endpoint, body):
-        (await client.post(path + endpoint, json=body)).raise_for_status()
+        (await client.post(path + endpoint, json={**body, 'request_id': uuid4().hex})).raise_for_status()
         await worker.tick()
         await asyncio.gather(*worker.jobs.values())
         return (await client.get(path + '/reports')).raise_for_status().json()['data'][0]
@@ -83,7 +84,7 @@ async def test_recheck_keeps_original_materials_and_reassessment_uses_selected_v
         assert (await client.get(path + '/reports')).json()['data'] == [fresh, repeated, original]
         async with runtime.sessions.begin() as db:
             (await db.get(Model, runtime.model_id)).name = 'different'
-        blocked = await client.post(path + endpoint, json=body)
+        blocked = await client.post(path + endpoint, json={**body, 'request_id': 'blocked'})
         assert blocked.status_code == 409 and '原验收模型' in blocked.text
         assert len(calls) == 3
     finally:

@@ -18,7 +18,7 @@ export function cleanConnectionDocument(original: CanvasDocument, rules: Pick<Re
     // 命名参考在关联期间发布来源描述的对象 ID。
     const identity = origin.type?.startsWith('reference.')
       ? ('name_binding' in origin && origin.name_binding?.object_id) || record.object_id || origin.id
-      : ['object_id', 'shot_id', 'criterion_id'].map(key => record[key]).find(Boolean)
+      : ['object_id', 'shot_id'].map(key => record[key]).find(Boolean)
     return ['text', 'image', 'video', 'audio'].includes(source.port_id) || !!identity && identity === source.object_id
   }
   const endpoints = new Set<string>()

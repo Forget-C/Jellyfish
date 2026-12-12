@@ -113,11 +113,11 @@ def test_direct_acceptance_link_never_expands_standard_into_shot(dependencies):
          'source': {'canvas_id': 'c', 'card_id': 'design0', 'port_id': 'text', 'position': 0}}]}],
         'edges': [{'id': 'design', 'source_card': 'design0', 'source_port': 'text', 'target_card': 'v', 'target_port': 'text'}],
         'input_order': {'v': {'text': ['design']}, 'design0': {}}}
-    raw['cards'].append({'id': 'criterion', 'type': 'direction.criterion', 'criterion_id': 'criterion-id', 'name': '验收标准',
+    raw['cards'].append({'id': 'criterion', 'type': 'review.check', 'name': '验收标准',
                          'acceptance_requirements': [{'id': 'one', 'content': '验收来源正文'}]})
-    raw['edges'].append({'id': 'accept', 'source_card': 'criterion', 'source_port': 'criterion',
-                         'target_card': 'v', 'target_port': 'acceptance_basis'})
-    raw['input_order']['v']['acceptance_basis'] = ['accept']
+    raw['edges'].append({'id': 'accept', 'source_card': 'v', 'source_port': 'check_basis',
+                         'target_card': 'criterion', 'target_port': 'check_basis'})
+    raw['input_order']['criterion'] = {'check_basis': ['accept']}
     doc = CanvasDocument.model_validate(raw)
     validate_graph(doc)
     before = deepcopy(doc.model_dump())

@@ -80,7 +80,7 @@ class CanvasBatchChecks:
             raise diagnostic('CHECK_BASIS_CHANGED', '材料、模型或调用次数已变化，请重新核对', target, status=409, blocks=['check'])
         reports = []
         for row in selected:
-            values = dict(expected_revision=row.revision, basis_hash=row.basis.basis_hash,
+            values = dict(request_id=body.request_id, expected_revision=row.revision, basis_hash=row.basis.basis_hash,
                           expected_calls=row.estimated_calls, check_model_id=row.check_model_id)
             if body.stage == 'pre':
                 report = await self.checks.run(canvas_id, card_id, CanvasCheckRequest(target_card_id=row.target_card_id, **values))

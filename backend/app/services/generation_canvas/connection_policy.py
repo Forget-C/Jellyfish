@@ -38,14 +38,10 @@ def connection_policies(cards):
                        and not (target.type.startswith('reference.') and port.id == 'image_source' and source.type != 'content.image')
                        and not (target.type.startswith('reference.') and port.id == 'name' and source.type != target.type.replace('reference.', 'content.'))]
             for output, port in options:
-                mode = 'candidate'
-                if len(options) == 1:
-                    if source.type == 'direction.criterion' and target.type.startswith('model.') and output == 'criterion' and port == 'acceptance_basis':
-                        mode = 'associate_acceptance'
                 policies.append(CanvasConnectionPolicy(source_type=source.type, source_port=output, target_type=target.type, target_port=port,
-                    adoption_allowed=adoption_allowed(source.type, output, port), connect=mode, cancel='keep_connection' if mode == 'candidate' else 'remove_connection',
-                    disconnect='release' if port == 'check_basis' or mode != 'candidate' else 'protect',
-                    message='已连接生成检查依据' if port == 'check_basis' else {'candidate': '连接提供候选，请明确选择内容和用途', 'associate_acceptance': '连接即关联验收要求'}[mode]))
+                    adoption_allowed=adoption_allowed(source.type, output, port), connect='candidate', cancel='keep_connection',
+                    disconnect='release' if port == 'check_basis' else 'protect',
+                    message='已连接生成检查依据' if port == 'check_basis' else '连接提供候选，请明确选择内容和用途'))
     return policies
 
 

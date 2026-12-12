@@ -33,7 +33,7 @@ async def prepare_document(db, project_id: str | None, canvas, raw_document: dic
             allowed = canvas_card_models()
             for item in raw_document['cards']:
                 if isinstance(item, dict) and isinstance(item.get('type'), str) and item['type'].startswith('direction.') and item['type'] not in allowed:
-                    raise diagnostic('CARD_TYPE_NOT_ALLOWED', '当前目录不支持此设计卡，请使用文本、镜头或验收要求卡',
+                    raise diagnostic('CARD_TYPE_NOT_ALLOWED', '当前目录不支持此设计卡，请刷新并改用文本、镜头或验收卡',
                                      {'card_id': item.get('id')}) from exc
         error = exc.errors()[0]
         raise diagnostic('INVALID_DOCUMENT', error['msg'], {'canvas_id': canvas_id, 'path': list(error['loc'])}) from exc
@@ -173,9 +173,6 @@ async def prepare_document(db, project_id: str | None, canvas, raw_document: dic
         # 视频来源只建立候选，端点及用途相容性已由 validate_graph 校验。
         if edge.source_port == 'video' and isinstance(by_id[edge.target_card], VideoModelCard):
             continue
-        # 验收是画布关系，无需生成模型支持该端口。
-        if edge.target_port == 'acceptance_basis':
-            continue
         if pair not in previous_pairs or (previous_scope and _expands_result_scope(previous_scope, edge.result_scope)):
             new_pairs.setdefault(pair, []).append(edge)
     capabilities = {}
@@ -212,8 +209,6 @@ async def prepare_document(db, project_id: str | None, canvas, raw_document: dic
         models = {card.id for card in document.cards if isinstance(card, ModelCard)}
         published = {card_id: values for card_id, values in published.items() if card_id in models}
         from app.services.generation_canvas.narrative import validate_narrative_relations
-        from app.services.generation_canvas.guidance import validate_guidance_relations
-        validate_guidance_relations(document, canvas.document)
         validate_narrative_relations(document, published, canvas.document, context=context)
     # Validate all replacements before releasing existing protection in this transaction.
     for card in document.cards:

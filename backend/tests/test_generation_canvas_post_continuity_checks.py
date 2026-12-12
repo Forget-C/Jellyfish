@@ -1,4 +1,5 @@
 """Public historical video checks distinguish endpoints, path and continuity evidence."""
+from uuid import uuid4
 from tests.canvas_urls import append_canvas_path
 import asyncio
 import base64
@@ -120,7 +121,7 @@ async def test_frame_and_process_standards_use_their_own_evidence(runtime, image
             assert preview['observation_method'] == 'video_mixed' and preview['estimated_calls'] == 3
             ids = {item['field_id']: item['id'] for item in preview['items']}
             assert set(ids) == {'movement_start', 'end_frame', 'movement_path', 'change'}
-            response = await client.post(inspection + '/runs', json={'expected_revision': preview['revision'],
+            response = await client.post(inspection + '/runs', json={'request_id': 'first', 'expected_revision': preview['revision'],
                 'basis_hash': preview['basis']['basis_hash'], 'expected_calls': 3})
             assert response.status_code == 200, response.text
             await advance()
@@ -139,7 +140,7 @@ async def test_frame_and_process_standards_use_their_own_evidence(runtime, image
             assert sorted(kind for kind, _ in calls) == ['image_url', 'image_url', 'video_url']
 
             invalid_range = True
-            response = await client.post(inspection + '/runs', json={'expected_revision': preview['revision'],
+            response = await client.post(inspection + '/runs', json={'request_id': 'second', 'expected_revision': preview['revision'],
                 'basis_hash': preview['basis']['basis_hash'], 'expected_calls': 1, 'item_id': ids['movement_path']})
             assert response.status_code == 200, response.text
             await advance()
@@ -160,6 +161,7 @@ async def test_frame_and_process_standards_use_their_own_evidence(runtime, image
             for item_id, media_type in [(ids['end_frame'], 'image_url'), (ids['change'], 'video_url')]:
                 call_count = len(calls)
                 response = await client.post(append_canvas_path(checks, f"/reports/{report['id']}/recheck"), json={
+                    'request_id': uuid4().hex,
                     'item_id': item_id, 'clarification': '请复看原视频中对应的画面依据',
                 })
                 assert response.status_code == 200, response.text

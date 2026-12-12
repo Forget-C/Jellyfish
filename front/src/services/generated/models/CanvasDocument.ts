@@ -2,7 +2,6 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
-import type { AcceptanceCriterionCard } from './AcceptanceCriterionCard';
 import type { AudioContentCard } from './AudioContentCard';
 import type { AudioTrackCard } from './AudioTrackCard';
 import type { CanvasFixedSource } from './CanvasFixedSource';
@@ -36,7 +35,7 @@ export type CanvasDocument = {
     schema_version?: number;
     cover_file_id?: (string | null);
     display_titles?: Record<string, string>;
-    cards?: Array<(ShotDesignCard | AcceptanceCriterionCard | NamedImageReferenceCard | TextContentCard | CreativeBasisCard | CharacterDescriptionCard | PropDescriptionCard | CostumeDescriptionCard | PlaceDescriptionCard | PickFrameCard | AudioTrackCard | FirstFrameCard | LastFrameCard | ImageContentCard | VideoContentCard | AudioContentCard | TextModelCard | ImageModelCard | VideoModelCard | CheckCard)>;
+    cards?: Array<(ShotDesignCard | NamedImageReferenceCard | TextContentCard | CreativeBasisCard | CharacterDescriptionCard | PropDescriptionCard | CostumeDescriptionCard | PlaceDescriptionCard | PickFrameCard | AudioTrackCard | FirstFrameCard | LastFrameCard | ImageContentCard | VideoContentCard | AudioContentCard | TextModelCard | ImageModelCard | VideoModelCard | CheckCard)>;
     edges?: Array<GenerationCanvasEdge>;
     input_order?: Record<string, Record<string, Array<string>>>;
     groups?: Array<GenerationCanvasGroup>;

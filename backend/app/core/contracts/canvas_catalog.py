@@ -4,7 +4,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.contracts.generation_canvas import DesignField
 
-CanvasValueKind = Literal['text', 'image', 'video', 'audio', 'object_reference', 'shot', 'criterion', 'check_basis']
+CanvasValueKind = Literal['text', 'image', 'video', 'audio', 'object_reference', 'shot', 'check_basis']
 
 
 class CanvasDesignFieldDefinition(BaseModel):
@@ -57,8 +57,8 @@ class CanvasConnectionPolicy(BaseModel):
     target_type: str
     target_port: str
     adoption_allowed: bool
-    connect: Literal['candidate', 'associate_acceptance']
-    cancel: Literal['keep_connection', 'remove_connection']
+    connect: Literal['candidate']
+    cancel: Literal['keep_connection']
     disconnect: Literal['protect', 'release']
     message: str
 

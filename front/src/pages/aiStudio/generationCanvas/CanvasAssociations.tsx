@@ -5,7 +5,7 @@ import { useGraphRules } from './CanvasCatalogContext'
 import { sourceKey } from './promptRules'
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ConfigProvider, Popover, theme } from 'antd'
-import { ArrowLeftOutlined, AuditOutlined, IdcardOutlined, ExclamationCircleOutlined, FileTextOutlined, PictureOutlined, SoundOutlined, VideoCameraOutlined } from '@ant-design/icons'
+import { ArrowLeftOutlined, IdcardOutlined, ExclamationCircleOutlined, FileTextOutlined, PictureOutlined, SoundOutlined, VideoCameraOutlined } from '@ant-design/icons'
 import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
 import { MaterialReferenceButton } from './MaterialReferenceButton'
 import { associationIssues, type AssociationSource } from './associationSources'
@@ -141,7 +141,6 @@ export function CanvasAssociations({ entries, sourceActions, loading, error, ses
       onInspect?.()
     }}>{button}</Popover>
   const sourceIcon = (entry: AssociationEntry) => {
-    if (entry.cardType === 'direction.criterion') return <AuditOutlined />
     if (entry.kind === 'design') return cardCategories.find(category => category.title === cardDefinitions[entry.cardType || '']?.category)?.icon || <FileTextOutlined />
     if (entry.outputs[0].payload?.kind === 'object_reference') return <IdcardOutlined />
     const icons = { text: <FileTextOutlined />, image: <PictureOutlined />, video: <VideoCameraOutlined />, audio: <SoundOutlined /> }

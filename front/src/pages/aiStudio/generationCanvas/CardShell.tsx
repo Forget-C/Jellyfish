@@ -2,12 +2,11 @@ import { useUiText } from '../../../uiText'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { CanvasCard } from '../../../components/canvas/Canvas'
-import { MoreOutlined, FileTextOutlined, PictureOutlined, VideoCameraOutlined, AudioOutlined, CameraOutlined, CheckSquareOutlined } from '@ant-design/icons'
+import { MoreOutlined, FileTextOutlined, PictureOutlined, VideoCameraOutlined, AudioOutlined, CameraOutlined } from '@ant-design/icons'
 import { WorkbenchButton, WorkbenchIconButton } from '../../../components/workbench/WorkbenchButton'
 import type { CanvasPoint } from '../../../components/canvas/geometry'
 
 const designIcons = {
-  'direction.criterion': CheckSquareOutlined,
   'direction.shot': VideoCameraOutlined,
 }
 

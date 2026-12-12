@@ -13,7 +13,7 @@ from tests.canvas_urls import append_canvas_path, canvas_url
 from tests.test_canvas_assistant_edit_api import assistant_edit_model  # noqa: F401
 from tests.test_generation_canvas_api import canvas_client, canvas_file_store  # noqa: F401
 from tests.chat_events import canvas_chat_action_url, observe_canvas_turn
-from tests.test_generation_canvas_checks import save_canvas
+from tests.test_generation_canvas_checks import connect_check, save_canvas
 from tests.test_generation_canvas_images import image_storage  # noqa: F401
 from tests.test_generation_canvas_runs import runtime  # noqa: F401
 
@@ -168,11 +168,18 @@ async def test_shot_prompt_uses_only_approved_sources(runtime, image_storage, mo
             assert reopened == saved['document']
     assert not sent
     first = next(card for card in reopened['cards'] if card['id'] == 'one')
-    assert first['acceptance_requirements'][0]['id'] == 'local'
+    assert 'acceptance_requirements' not in first
+    local, = [edge['target_card'] for edge in reopened['edges'] if edge['source_card'] == 'one'
+              and edge['target_port'] == 'check_basis' and edge['target_card'] != 'group']
+    review = next(card for card in reopened['cards'] if card['id'] == local)
+    assert review['type'] == 'review.check' and review['acceptance_requirements'][0]['id'] == 'local'
     assert next(part for part in first['prompt']['segments'] if part['id'] == 'umbrella')['text'] == '她右手握伞。'
     assert [c for c in reopened['cards'] if c['id'] != 'one'] == [c for c in saved['document']['cards'] if c['id'] != 'one']
     next(card for card in reopened['cards'] if card['id'] == 'shared-note')['text'] = '雨势增大。'
     next(card for card in reopened['cards'] if card['id'] == 'group')['acceptance_requirements'][0]['content'] = '左手握伞'
+    reopened['cards'].append({'id': 'check', 'type': 'review.check', 'check_model_id': runtime.model_id,
+                              'acceptance_requirements': [{'id': 'entry', 'content': '第二段应为入室'}]})
+    connect_check(reopened, 'two')
     await save_canvas(client, url, reopened, result.json()['data']['receipt']['revision'])
     plans['one'] = ('推门，缓慢推近。停步。她右手握伞。雨势增大。', 5)
     transport = httpx.AsyncClient(transport=httpx.MockTransport(lambda req: httpx.Response(500)))
@@ -182,12 +189,6 @@ async def test_shot_prompt_uses_only_approved_sources(runtime, image_storage, mo
             card = next(item for item in reopened['cards'] if item['id'] == key)
             assert [item['card_id'] for item in card['prompt_basis']] == ['shot', 'frame-' + key]
             assert all(len(item['fingerprint']) == 64 for item in card['prompt_basis'])
-            if key == 'two':
-                endpoint = url + '/checks/two'
-                basis = (await client.get(endpoint)).raise_for_status().json()['data']['basis']
-                report = (await client.post(endpoint + '/runs', json={
-                    'expected_revision': basis['revision'], 'basis_hash': basis['basis_hash'],
-                })).raise_for_status().json()['data']
             preview = (await client.post(url + '/precheck', json={'card_id': key})).json()['data']
             assert preview['can_run'] and preview['input']['text'] == text, preview
             (await client.post(url + '/runs', json={'request_id': key, 'preview_token': preview['preview_token']})).raise_for_status()
@@ -199,6 +200,12 @@ async def test_shot_prompt_uses_only_approved_sources(runtime, image_storage, mo
             assert sent[-1]['content'][0]['text'] == text
             frame = sent[-1]['content'][1]
             assert frame['role'] == 'first_frame' and frame['image_url']['url'].endswith(base64.b64encode(key.encode()).decode())
+            if key == 'two':
+                endpoint = url + '/checks/check'
+                basis = (await client.get(endpoint)).raise_for_status().json()['data']['basis']
+                report = (await client.post(endpoint + '/runs', json={
+                    'request_id': 'inspect-two', 'expected_revision': basis['revision'], 'basis_hash': basis['basis_hash'],
+                })).raise_for_status().json()['data']
         action = 'inspect'
         current = (await client.get(url)).json()['data']
         await observe_canvas_turn(client, append_canvas_path(url, '/assistant'), json={

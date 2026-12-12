@@ -165,20 +165,28 @@ async def generated_mcp_video(runtime, image_storage, monkeypatch, tmp_path):
                                                   'parameters': {}, 'references': [reference('image', 'image')]}]}}
                 document['cards'].append(video)
                 connect('image', 'image', 'video', 'first_frame')
-                await save('video-card-with-invalid-ratio')
-                blocked = await invoke(client, 'canvas_precheck', canvas_ref=ref, command={'card_id': 'video'})
-                assert not blocked['can_run']
-                assert any(item['target']['path'] == ['config', 'ratio'] for item in blocked['diagnostics'])
+                document['cards'].append({'id': 'check', 'type': 'review.check', 'check_model_id': runtime.model_id,
+                                          'acceptance_requirements': [{'id': 'boat', 'content': '保持红船可见'}]})
+                connect('video', 'check_basis', 'check', 'check_basis')
+                await save('video-card-with-undeclared-ratio')
+                warned = await invoke(client, 'canvas_precheck', canvas_ref=ref, command={'card_id': 'video'})
+                assert warned['can_run']
+                assert any(item['code'] == 'VIDEO_PARAMETER_DECLARATION_MISMATCH' and item['severity'] == 'warning'
+                           and not item['blocks'] and item['target']['path'] == ['config', 'ratio']
+                           for item in warned['diagnostics'])
                 video['config']['ratio'] = '16:9'
                 await save('corrected-video-card')
                 video_preview, video_output = await run('video')
+                assert requests[1]['ratio'] == video_preview['model']['params']['ratio'] == '16:9'
                 assert video_preview['input']['video_media']['frames']['first']['file_id'] == image['file_id']
                 assert requests[1]['content'] == [
                     {'type': 'image_url', 'role': 'first_frame', 'image_url': {'url': 'data:image/png;base64,' + reference_image}},
                 ]
                 saved = await invoke(client, 'canvas_read', canvas_ref=ref)
                 assert saved['revision'] == revision
-                assert [card['id'] for card in saved['document']['cards']] == ['text', 'image', 'video']
+                assert [card['id'] for card in saved['document']['cards']] == ['text', 'image', 'video', 'check']
+                reports = await runtime.client.get(f"/canvases/{ref['canvas_id']}/checks/check/reports")
+                assert reports.raise_for_status().json()['data'] == []
             yield app, ref, video_output['file_id'], mp4_bytes
         finally:
             worker.text_pool.shutdown(wait=False)

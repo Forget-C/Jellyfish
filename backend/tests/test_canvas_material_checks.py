@@ -3,6 +3,7 @@ import asyncio
 import json
 import shutil
 import subprocess
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -77,7 +78,7 @@ async def test_one_question_keeps_required_material_order_and_evidence(runtime, 
     assert tiny['estimated_calls'] == 0 and '容量' in tiny['reason']
     review['acceptance_requirements'] = [question(runtime.canvas_id, ['next', first])]
     await save_canvas(client, url, document, 2)
-    body = {'keys': [before['key']], 'stage': 'post', 'expected_calls': 1}
+    body = {'request_id': 'materials', 'keys': [before['key']], 'stage': 'post', 'expected_calls': 1}
     assert (await client.post(batch + '/runs', json=body)).status_code == 409
     current = await preview()
     assert [item['source']['card_id'] for item in current['materials']] == ['next', first]
@@ -120,7 +121,7 @@ async def test_one_question_keeps_required_material_order_and_evidence(runtime, 
     await save_canvas(client, url, document, 3)
     missing = await preview()
     assert missing['estimated_calls'] == 0 and '无法读取' in missing['reason']
-    assert (await client.post(batch + '/runs', json=body)).status_code == 409
+    assert (await client.post(batch + '/runs', json={**body, 'request_id': 'missing'})).status_code == 409
 
     if first == 'still':
         for key in ('other', 'extra'):
@@ -174,6 +175,7 @@ async def test_grouped_material_questions_share_one_call_per_order_and_keep_inde
         try:
             async def run(selected):
                 response = await client.post(batch + '/runs', json={
+                    'request_id': uuid4().hex,
                     'stage': 'post', 'keys': [row['key'] for row in selected], 'expected_calls': len(selected)})
                 response.raise_for_status()
                 ids = {report['id'] for report in response.json()['data']}

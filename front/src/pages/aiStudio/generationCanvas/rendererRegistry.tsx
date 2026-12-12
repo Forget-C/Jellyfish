@@ -15,10 +15,8 @@ import type { GenerationCard } from './graphRules'
 
 export type CardRendererProps = {
   suppressAutomaticDefaults?: boolean
-  requirementNameValidationRequested?: boolean; onLocateDesign?: (cardId: string, fieldId: string) => void; editorOpen?: boolean; onUndoDesign?: () => void; onDuplicateDesign?: () => void; initialEntry?: string; savedRevision?: number; documentPending?: boolean; savedCard?: GenerationCard; card: GenerationCard; document: CanvasDocument; projectId: string; onChange: (card: GenerationCard) => void | boolean;
+  onLocateDesign?: (cardId: string, fieldId: string) => void; editorOpen?: boolean; onUndoDesign?: () => void; onDuplicateDesign?: () => void; initialEntry?: string; savedRevision?: number; documentPending?: boolean; savedCard?: GenerationCard; card: GenerationCard; document: CanvasDocument; projectId: string; onChange: (card: GenerationCard) => void | boolean;
   onTransferProduction?: (id: string) => void
-  onLinkShot?: (shotId: string) => void
-  onAcceptanceToggle?: (sourceId: string, enabled: boolean) => void
   onModelSelect?: (id: string, source?: 'system-default') => void; modelName?: string | null; defaultModelReason?: string;
   onPendingVideoDuration?: (cardId: string | undefined) => void;
   defaultModelId?: string | null; models?: ModelRead[]; capability?: CanvasModelCapability; capabilityError?: string; references?: ReactNode; disabled?: boolean; modelOutputs?: Record<string, CanvasResolvedOutput[]>; node?: CanvasNodeRead; busy?: boolean; checking?: boolean; runDisabled?: boolean; onPrecheck?: () => void; sourceActions?: ReactNode }
@@ -26,7 +24,6 @@ export type CardRendererProps = {
 /** 显式类型入口，无供应商卡片族或通用表单引擎。 */
 export const rendererRegistry: Record<string, ComponentType<CardRendererProps>> = {
   'direction.shot': DesignCardEditor,
-  'direction.criterion': DesignCardEditor,
   'reference.character': NamedImageReferenceEditor,
   'reference.place': NamedImageReferenceEditor,
   'reference.prop': NamedImageReferenceEditor,

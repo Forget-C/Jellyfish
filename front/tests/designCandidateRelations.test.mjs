@@ -11,7 +11,7 @@ test('first adoption and atomic single-role replacement retain unrelated usages 
   const initial = { id: 'act', type: 'direction.shot', visible_result: { text: '动作' } }
   const first = withDesignRelation(initial, item('a'), 'participant', true)
   assert.equal(first.input_bindings.length, 1)
-  const before = { ...first, input_bindings: [...first.input_bindings, { id: 'attention', input_port: 'acceptance_basis', source: source('a') }] }
+  const before = { ...first, input_bindings: [...first.input_bindings, { id: 'note', input_port: 'text', source: { canvas_id: 'canvas', card_id: 'note', port_id: 'text', position: 0 } }] }
   const replaced = withDesignRelation(before, item('b'), 'participant', true)
   assert.equal(replaced.input_bindings.length, 2)
   assert.equal(replaced.input_bindings.find(value => value.input_port === 'participant').source.card_id, 'b')

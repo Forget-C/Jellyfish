@@ -1,4 +1,4 @@
-"""按选定生成卡的实际编译结果，核验启用的局部和共享标准。"""
+"""按选定生成卡的实际编译结果，核验验收卡中启用的要求。"""
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -15,11 +15,10 @@ def estimate_calls(items):
     return sum(item.category != 'requirements' for item in enabled) + int(any(item.category == 'requirements' for item in enabled))
 
 
-def standard_rows(standards, canvas_id, target_id, category, unavailable):
+def standard_rows(standards, canvas_id, category, unavailable):
     """前后验收共用条目身份、来源、范围与重要性。"""
     for source, standard in standards:
-        local = source.id == target_id
-        origin = '验收' if source.type == 'review.check' else '局部' if local else '共享'
+        origin = '验收' if source.type == 'review.check' else '专项'
         priority = '必须' if standard.importance == 'required' else '建议'
         key = category + ':' + digest([source.id, standard.id])
         requirement = dict(item_id=key, origin=origin, source_card_id=source.id, field_id=standard.id, text=standard.content,
@@ -27,7 +26,7 @@ def standard_rows(standards, canvas_id, target_id, category, unavailable):
         yield CanvasCheckItem(
             id=key, category=category, label=f'{origin}要求 · {priority}',
             source={'canvas_id': canvas_id, 'card_id': source.id,
-                    'port_id': 'check_basis' if local or source.type == 'review.check' else 'criterion', 'position': 0},
+                    'port_id': 'check_basis', 'position': 0},
             field_id=standard.id, requirement=standard.content, standard=standard,
             enabled=True,
             availability='unavailable' if unavailable else 'ready', reason=unavailable,
@@ -38,8 +37,7 @@ def requirement_items(document, target, card, basis, unavailable, *, focus=None)
     """依据标记只包含实际验收输入与当前一项标准，排除修订、布局和其他标准。"""
     items, observations = [], {}
     compiled = basis.input
-    owner = target if card.id == target.id else card
-    standards = [(target, focus)] if focus else list(applicable_requirements(document, owner, 'pre', target_id=target.id))
+    standards = [(target, focus)] if focus else list(applicable_requirements(document, card, 'pre', target_id=target.id))
     if not standards:
         return items, observations
     context = {
@@ -50,7 +48,7 @@ def requirement_items(document, target, card, basis, unavailable, *, focus=None)
                   for ref in compiled.media],
         'video_media': compiled.video_media.model_dump(mode='json') if compiled.video_media else None,
     }
-    for item, requirement in standard_rows(standards, document.id, target.id, 'requirements', unavailable):
+    for item, requirement in standard_rows(standards, document.id, 'requirements', unavailable):
         key = item.id
         observation = {**context, 'requirements': [requirement]}
         if focus:

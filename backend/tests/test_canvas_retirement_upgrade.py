@@ -162,13 +162,15 @@ async def test_upgrade_retains_unaffected_groups_and_history(canvas_client):
         assert await db.get(CanvasAssistantPreview, 'preview') is None
         stored = (await db.get(CanvasCheckReport, 'old-check')).report
     reports = (await client.get(url + '/checks/m/reports')).raise_for_status().json()['data']
+    archived = (await client.get(url + '/check-reports/archived')).raise_for_status().json()['data']
+    assert archived == reports
     assert reports[0]['results'][0]['message'] == '原结论'
     assert reports[0]['basis']['input']['used'][0]['text'] == '推近'
     assert reports[0]['basis']['input']['used'][1]['payload']['design_type'] == 'direction.shot'
     assert stored['basis']['input']['text'] == '历史正文'
     assert stored['basis']['input']['used'][0]['source'] == source
     assert stored['basis']['input']['used'][0]['payload'] == {'kind': 'text', 'text': '推近'}
-    response = await client.post(url + '/checks/m/reports/old-check/recheck', json={'item_id': 'lost', 'clarification': '再核对'})
+    response = await client.post(url + '/checks/m/reports/old-check/recheck', json={'request_id': 'retired-recheck', 'item_id': 'lost', 'clarification': '再核对'})
     assert response.status_code == 409 and '退役' in response.text, response.text
 
 

@@ -20,12 +20,10 @@ export function generationCardSize(type?: string) {
   return compactMediaSize
 }
 
-const compactHeights = [128, 160, 192]
 const structuredHeights = [128, 160, 192, 224]
 
 /** 启用按可见摘要测量的卡型，其他卡继续使用固定外框。 */
 export function designHeightBands(type?: string) {
-  if (type === 'direction.criterion') return compactHeights
   if (type === 'direction.shot') return structuredHeights
   return undefined
 }

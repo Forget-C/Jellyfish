@@ -45,7 +45,7 @@ try {
     ...Array.from({ length: 12 }, (_, index) => ({ id: `text-${index}`, type: 'content.text', text: `参考文本 ${index}` })),
     { id: 'person', type: 'content.character', object_id: 'actor', name: '林夏', text: '街角停步' },
     ...Array.from({ length: 5 }, (_, index) => ({ id: `design-${index}`, type: 'direction.shot', name: `镜头${index}` })),
-    { id: 'criterion', type: 'direction.criterion', criterion_id: 'clear', name: '主体清晰', acceptance_requirements: [{ id: 'face', content: '人物表情可辨认' }] },
+    { id: 'criterion', type: 'review.check', name: '主体清晰', acceptance_requirements: [{ id: 'face', content: '人物表情可辨认' }] },
     { id: 'missing', type: 'content.image', file_id: null },
     { id: 'broken-shot', type: 'direction.shot', name: '检查参考图', visible_result: { state: 'proposal', document: { segments: [{ id: 'bad-ref', kind: 'reference', source: { canvas_id: canvas.id, card_id: 'missing', port_id: 'image', position: 0 } }] } } },
   ], edges: [], input_order: {}, groups: [{ id: 'diagnostic-stack', name: '阅读堆叠', kind: 'stack', card_ids: ['stack-source', 'stack-mate'] }] }

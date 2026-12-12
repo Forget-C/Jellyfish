@@ -90,9 +90,9 @@ try {
   const model = independent.document.cards.find(item => item.type === 'model.text')
   const modelId = model.id
   const promptSegmentId = model.prompt.segments[0].id
-  const groupedCard = { id: 'grouped', type: 'direction.criterion', name: '编组内验收' }
+  const groupedCard = { id: 'grouped', type: 'direction.shot', name: '编组内验收' }
   const collapsed = { id: 'collapsed', name: '折叠编组', card_ids: [groupedCard.id], collapsed: true }
-  const criterion = { id: 'criterion', type: 'direction.criterion', name: '手部可见' }
+  const namedShot = { id: 'namedShot', type: 'direction.shot', name: '手部可见' }
   const planning = { id: 'planning', type: 'direction.shot' }
   const source = { id: 'phase-source', type: 'content.text', text: '长廊中的手部动作' }
   const framing = { id: 'framing', type: 'direction.shot',
@@ -102,15 +102,15 @@ try {
   const edge = { id: 'phase-source-edge', source_card: source.id, source_port: 'text', target_card: framing.id, target_port: 'text' }
   const seeded = await fetch(storyboardCanvasApi(base, id), {
     method: 'PUT', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ request_id: 'diagnostic-targets', expected_revision: saved.revision, document: { ...saved.document, cards: [...saved.document.cards, model, criterion, planning, source, framing, groupedCard], groups: [...(saved.document.groups || []), collapsed], edges: [...saved.document.edges, edge], input_order: { ...saved.document.input_order, [framing.id]: { text: [edge.id] } } } }),
+    body: JSON.stringify({ request_id: 'diagnostic-targets', expected_revision: saved.revision, document: { ...saved.document, cards: [...saved.document.cards, model, namedShot, planning, source, framing, groupedCard], groups: [...(saved.document.groups || []), collapsed], edges: [...saved.document.edges, edge], input_order: { ...saved.document.input_order, [framing.id]: { text: [edge.id] } } } }),
   })
   assert.ok(seeded.ok, await seeded.text())
   await page.goto(`http://127.0.0.1:4420${storyboardCanvasPath(saved)}`)
   await page.route('**/precheck?project_id=*', async route => {
     const response = await route.fetch(), payload = await response.json()
     payload.data.diagnostics = [
-      { code: 'TITLE_REVIEW', message: '需要核对验收要求名称', severity: 'error', blocks: ['run'], target: { card_id: criterion.id, path: ['name'] } },
-      { code: 'TITLE_NOTE', message: '同时核对验收要求来源', severity: 'warning', blocks: [], target: { card_id: criterion.id } },
+      { code: 'TITLE_REVIEW', message: '需要核对镜头名称', severity: 'error', blocks: ['run'], target: { card_id: namedShot.id, path: ['name'] } },
+      { code: 'TITLE_NOTE', message: '同时核对镜头来源', severity: 'warning', blocks: [], target: { card_id: namedShot.id } },
       { code: 'FIELD_REVIEW', message: '需要核对镜头设计', severity: 'error', blocks: ['run'], target: { card_id: planning.id, path: ['narrative_role', 'document'] } },
       { code: 'FIELD_REVIEW', message: '需要核对结果引用', severity: 'error', blocks: ['run'], target: { card_id: framing.id, path: ['visible_result', 'document'], segment_id: 'phase-ref' } },
       { code: 'FIELD_GONE', message: '原字段已删除', severity: 'warning', blocks: [], target: { card_id: framing.id, path: ['deleted', 'document'] } },
@@ -148,13 +148,13 @@ try {
   await page.waitForFunction(() => document.activeElement?.getAttribute('data-group-id') === 'collapsed')
   assert.equal(await page.locator('[data-card-id="grouped"]').count(), 0)
   await closeCanvasDetails(page)
-  await page.locator('[data-card-id="criterion"]').getByRole('button', { name: '查看卡片问题', exact: true }).press('Enter')
+  await page.locator('[data-card-id="namedShot"]').getByRole('button', { name: '查看卡片问题', exact: true }).press('Enter')
   await issueList.getByText('错误', { exact: true }).waitFor()
   await issueList.getByText('警告', { exact: true }).waitFor()
   assert.equal(await issueList.getByRole('button').count(), 1, 'unstructured warning has no field action')
   await issueList.getByRole('button', { name: '定位名称', exact: true }).press('Enter')
   await page.waitForFunction(() => document.activeElement?.closest('[data-diagnostic-name]') !== null && document.activeElement?.tagName === 'BUTTON')
-  await page.getByRole('button', { name: '添加要求', exact: true }).waitFor()
+  await page.getByRole('textbox', { name: '可见结果内容', exact: true }).waitFor()
   await closeCanvasDetails(page)
   const planningCard = page.locator('[data-card-id="planning"]')
   await planningCard.getByRole('button', { name: '查看卡片问题', exact: true }).press('Enter')

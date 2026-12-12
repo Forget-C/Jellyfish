@@ -647,10 +647,8 @@ async def assistant_edit_model(canvas_client):
 @pytest.mark.asyncio
 @pytest.mark.usefixtures('assistant_edit_model')
 @pytest.mark.parametrize(('card', 'target', 'path'), [
-    ({'id': 'target', 'type': 'direction.criterion', 'name': '共享要求'},
+    ({'id': 'target', 'type': 'review.check', 'name': '共享要求'},
      {'kind': 'acceptance_requirement', 'requirement_id': 'proposed'}, ('acceptance_requirements', 0, 'content')),
-    ({'id': 'target', 'type': 'model.text'}, {'kind': 'acceptance_requirement', 'requirement_id': 'proposed'},
-     ('acceptance_requirements', 0, 'content')),
     ({'id': 'target', 'type': 'content.text', 'text': '旧正文'}, {'kind': 'card_text'}, ('text',)),
     ({'id': 'target', 'type': 'model.image', 'prompt': {'segments': [
         {'kind': 'text', 'id': 'prompt', 'text': '旧正文'},
@@ -670,6 +668,7 @@ async def test_assistant_edits_catalog_text_fields(canvas_client, monkeypatch, c
     saved = (await canvas_client.put(url, json={
         'request_id': 'initial', 'expected_revision': canvas['revision'], 'document': draft,
     })).json()['data']
+    draft = (await canvas_client.get(url)).json()['data']['document']
     original_send = httpx.AsyncClient.send
 
     async def respond(client, request, **kwargs):

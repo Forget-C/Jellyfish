@@ -215,8 +215,6 @@ class _ScopedCanvasCheckRuns:
     async def _submit(self, operation, canvas_id, card_id, *args):
         """在画布锁内复用原报告，重试不能扩大原先确认的范围。"""
         *path, body = args
-        if body.request_id is None:
-            return await operation(canvas_id, card_id, *args)
         await self.checks.store.get(canvas_id, lock=True)
         db = self.checks.db
         signature = digest([type(body).__name__, card_id, path, body.model_dump(mode='json')])

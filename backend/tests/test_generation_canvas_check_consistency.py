@@ -1,4 +1,5 @@
 """P02 and P09 through the canvas API, task submitter and real Worker."""
+from uuid import uuid4
 from tests.canvas_urls import append_canvas_path
 import asyncio
 import json
@@ -34,6 +35,7 @@ async def check_category(runtime, checks, category, *, recheck=False, source_car
     item, = (item for item in preview['items'] if item['category'] == category
              and (source_card_id is None or item['source']['card_id'] == source_card_id))
     response = await client.post(append_canvas_path(checks, f'/runs'), json={
+        'request_id': uuid4().hex,
         'expected_revision': preview['basis']['revision'], 'basis_hash': preview['basis']['basis_hash'],
         'item_id': item['id'],
     })
@@ -49,6 +51,7 @@ async def check_category(runtime, checks, category, *, recheck=False, source_car
         result = report['results'][0]
         if recheck:
             response = await client.post(append_canvas_path(checks, f"/reports/{report['id']}/recheck"), json={
+                'request_id': uuid4().hex,
                 'item_id': item['id'], 'clarification': '再核对同一范围',
             })
             assert response.status_code == 200, response.text

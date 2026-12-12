@@ -1,4 +1,5 @@
 """检查卡通过公开保存、读取、执行和报告边界验收。"""
+from uuid import uuid4
 from tests.canvas_urls import append_canvas_path, canvas_url, seed_scene_canvas
 from copy import deepcopy
 
@@ -65,7 +66,7 @@ async def test_check_reuses_actual_input_and_preserves_independent_reports(canva
 
     item, = (item for item in basis['items'] if item['category'] == 'P06')
     request = {'expected_revision': basis['basis']['revision'], 'basis_hash': basis['basis']['basis_hash']}
-    response = await client.post(append_canvas_path(checks, f'/runs'), json=request)
+    response = await client.post(append_canvas_path(checks, f'/runs'), json={**request, 'request_id': 'initial'})
     assert response.status_code == 200, response.text
     first = response.json()['data']
     assert first['scope'] == 'all'
@@ -77,9 +78,10 @@ async def test_check_reuses_actual_input_and_preserves_independent_reports(canva
     document = (await client.get(url)).json()['data']['document']
     document['cards'][0]['estimated_duration'] = {'text': '至少 12 秒', 'state': 'fact', 'purpose': 'constraint'}
     await save_canvas(client, url, document, 2)
-    assert (await client.post(append_canvas_path(checks, f'/runs'), json=request)).status_code == 409
+    assert (await client.post(append_canvas_path(checks, f'/runs'), json={**request, 'request_id': 'stale'})).status_code == 409
     updated = (await client.get(checks)).json()['data']
     response = await client.post(append_canvas_path(checks, f'/runs'), json={
+        'request_id': 'updated',
         'expected_revision': updated['basis']['revision'], 'basis_hash': updated['basis']['basis_hash'], 'item_id': item['id'],
     })
     assert response.status_code == 200, response.text
@@ -127,6 +129,7 @@ async def test_disabling_business_check_does_not_bypass_invalid_generation_param
     assert not preview['items'][0]['enabled']
     basis = preview['basis']
     assert (await client.post((url + f'/checks/check/runs'), json={
+        'request_id': 'initial',
         'expected_revision': basis['revision'], 'basis_hash': basis['basis_hash'],
     })).status_code == 422
     generation = (await client.get((url + f'/cards/model/compile'))).json()['data']
@@ -167,6 +170,7 @@ async def test_check_item_applicability_is_independent_of_revision_and_enabled_s
 
     async def run(current, card_id='check', item_id=None):
         response = await client.post((url + f'/checks/{card_id}/runs'), json={
+            'request_id': uuid4().hex,
             'expected_revision': current['basis']['revision'], 'basis_hash': current['basis']['basis_hash'], 'item_id': item_id,
         })
         assert response.status_code == 200, response.text
@@ -231,13 +235,24 @@ async def test_free_canvas_generation_card_checks_with_no_observer(canvas_client
     canvas = (await client.post('/canvases', json={'name': '独立检查'})).json()['data']
     url = f"/canvases/{canvas['id']}"
     doc = canvas['document']
-    doc['cards'] = [{'id': 'model', 'type': 'model.text'}, {'id': 'second', 'type': 'model.image'}]
+    doc['cards'] = [{'id': 'model', 'type': 'model.video'}, {'id': 'second', 'type': 'model.image'}]
     await save_canvas(client, url, doc, 0)
-    endpoint = url + '/checks/model'
+    target = url + '/checks/model'
+    assert (await client.get(target)).status_code == 404
+    denied = await client.post(target + '/runs', json={
+        'request_id': 'bypass', 'expected_revision': 1, 'basis_hash': '0' * 64})
+    assert denied.status_code == 404
+    assert (await client.get(target + '/reports')).json()['data'] == []
+    second = doc['cards'][1]
+    duration_canvas(doc)
+    doc['cards'].append(second)
+    connect_check(doc)
+    await save_canvas(client, url, doc, 1)
+    endpoint = url + '/checks/check'
     preview = (await client.get(endpoint)).raise_for_status().json()['data']
     basis = preview['basis']
     response = await client.post(endpoint + '/runs', json={
-        'expected_revision': basis['revision'], 'basis_hash': basis['basis_hash'],
+        'request_id': 'observed', 'expected_revision': basis['revision'], 'basis_hash': basis['basis_hash'],
     })
     report = response.raise_for_status().json()['data']
     assert report['basis']['target_card_id'] == 'model'
@@ -246,13 +261,12 @@ async def test_free_canvas_generation_card_checks_with_no_observer(canvas_client
     assert (await client.get(url + '/checks/second/reports')).json()['data'] == []
     assert (await client.get(url + '/check-reports/archived')).json()['data'] == []
     assert (await client.get(endpoint + '/reports?project_id=p')).status_code == 404
-    assert (await client.get(url)).json()['data']['revision'] == 1
+    assert (await client.get(url)).json()['data']['revision'] == 2
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('kind', ['free', 'scene', 'chapter'])
 async def test_reports_follow_target_across_check_entry_points(canvas_client, kind):
-    from uuid import uuid4
     client = canvas_client
     if kind == 'chapter':
         (await client.post('/chapters', json={'id': 'chapter', 'project_id': 'p', 'title': '落日',
@@ -265,19 +279,25 @@ async def test_reports_follow_target_across_check_entry_points(canvas_client, ki
         canvas = (await client.post('/canvases', json={'name': '检查'})).json()['data']
     url = canvas_url(f"/canvases/p/{canvas['id']}") if kind != 'free' else f"/canvases/{canvas['id']}"
     doc = canvas['document']
-    doc.setdefault('cards', []).append({'id': 'model', 'type': 'model.video', 'config': {'seconds': 5}})
-    await save_canvas(client, url, doc, canvas['revision'])
-    endpoint = url + '/checks/model'
-    basis = (await client.get(endpoint)).raise_for_status().json()['data']['basis']
-    report = (await client.post(endpoint + '/runs', json={
-        'expected_revision': basis['revision'], 'basis_hash': basis['basis_hash'],
-    })).raise_for_status().json()['data']
+    fixture = duration_canvas({'id': canvas['id']})
+    doc.setdefault('cards', []).extend(fixture['cards'][:-1])
+    doc.setdefault('edges', []).extend(fixture['edges'])
+    doc.setdefault('input_order', {}).update(fixture['input_order'])
     observed = deepcopy(doc)
-    observed['cards'].append({'id': 'check', 'type': 'review.check'})
-    observed.setdefault('input_order', {})
-    observed.setdefault('edges', [])
+    observed['cards'].append(fixture['cards'][-1])
     connect_check(observed)
-    await save_canvas(client, url, observed, basis['revision'])
-    assert (await client.get(url + '/checks/check/reports')).json()['data'] == [report]
-    await save_canvas(client, url, doc, basis['revision'] + 1)
+    await save_canvas(client, url, observed, canvas['revision'])
+    endpoint = url + '/checks/check'
+    basis = (await client.get(endpoint)).raise_for_status().json()['data']['basis']
+    request = {'request_id': 'original', 'expected_revision': basis['revision'], 'basis_hash': basis['basis_hash']}
+    bypass = await client.post(url + '/checks/model/runs', json={**request, 'request_id': 'bypass'})
+    assert bypass.status_code == 404
+    report = (await client.post(endpoint + '/runs', json=request)).raise_for_status().json()['data']
     assert (await client.get(endpoint + '/reports')).json()['data'] == [report]
+    await save_canvas(client, url, doc, basis['revision'])
+    assert (await client.get(url + '/checks/model/reports')).json()['data'] == [report]
+    observed['cards'][-1]['id'] = 'replacement'
+    observed['edges'][-1]['target_card'] = 'replacement'
+    observed['input_order']['replacement'] = observed['input_order'].pop('check')
+    await save_canvas(client, url, observed, basis['revision'] + 1)
+    assert (await client.get(url + '/checks/replacement/reports')).json()['data'] == [report]
