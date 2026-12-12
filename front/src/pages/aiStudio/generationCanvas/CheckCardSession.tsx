@@ -239,7 +239,7 @@ function useCheckSession(props: CheckSessionProps) {
   const report = reports.find(row => row.id === selectedReportId) || reports[0]
   return { ...props, direct, contentTarget, raw, modelName, checkModelId, setCheckModelId, card, projectId, canvasId, cardId, preview, basis, reports, report, items, categories, selectedCategories,
     enabledItems, included, comparable, blocked, ready, reason, running, cancelling, checking, loading, error, run, cancel, showReport,
-    refresh: () => setRefresh(value => value + 1), tab: contentTarget && (tab === 'pre' || tab === 'joint') ? 'post' : tab, setTab, itemTarget, openItem, postTarget, setPostTarget,
+    refresh: () => setRefresh(value => value + 1), tab: contentTarget && tab === 'pre' ? 'post' : tab, setTab, itemTarget, openItem, postTarget, setPostTarget,
     selectedReportId, reportSelection, setSelectedReportId, currentPending, itemChecking, reportFilter, setReportFilter, latest, itemState, faceItems, cardName, itemName, targets, targetId, setTargetId, openReport, canLocateSource }
 }
 

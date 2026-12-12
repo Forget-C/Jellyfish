@@ -11,15 +11,14 @@ from app.models.generation_canvas import CanvasCurrentOutput, CanvasRun
 from app.schemas.canvas_checks import (
     CanvasCheckExecution, CanvasCheckItem, CanvasCheckReportRead, CanvasJointChoices, CanvasJointPreview,
 )
-from app.schemas.generation_canvas import CanvasDocument
+from app.schemas.generation_canvas import CanvasDocument, CheckCard, ModelCard, ShotDesignCard
 from app.services.generation_canvas.check_media import owned_check_files
 from app.services.generation_canvas.check_models import supports_check_image, supports_check_video
-from app.services.generation_canvas.checks import CHECK_REPORT_TARGET, check_target, persist_check_report
+from app.services.generation_canvas.checks import CHECK_REPORT_TARGET, check_targets, persist_check_report
 from app.services.generation_canvas.errors import diagnostic
 from app.services.generation_canvas.execution_basis import digest
 from app.services.generation_canvas.output_resolution import CanvasOutputContext
 from app.services.generation_canvas.post_checks import CanvasPostChecks, _historical_basis, _product, is_check_product
-from app.services.generation_canvas.prompt_basis import production_scope
 from app.services.task_service import TaskService
 
 JOINT_CATEGORY = 'joint'
@@ -30,6 +29,14 @@ BOUNDARIES = {
     'image': '对照相邻图片，只核对静态画面，无法判定动作过程。',
     'text': '仅核对相邻文本的实际内容，不判断画面或动作过程。',
 }
+
+
+def _targets(document, card_id):
+    context = CanvasOutputContext(CanvasDocument.model_validate(document))
+    if not isinstance(context.cards.get(card_id), CheckCard):
+        raise diagnostic('INVALID_JOINT_TARGET', '请从验收卡发起衔接检查', {'card_id': card_id}, blocks=['check'])
+    card, targets = check_targets(context, card_id)
+    return card, [key for key in targets if isinstance(context.cards.get(key), ModelCard)], context.document
 
 
 class CanvasJointChecks(CanvasPostChecks):
@@ -53,19 +60,17 @@ class CanvasJointChecks(CanvasPostChecks):
 
     async def choices(self, canvas_id, card_id):
         canvas = await self.checks.store.get(canvas_id)
-        context = CanvasOutputContext(CanvasDocument.model_validate(canvas.document))
-        _, target = check_target(context, card_id)
-        ids = [key for key, kind in canvas.card_types.items() if kind.startswith('model.')]
-        details = production_scope(context.document, ids.copy(), '')
-        shot = details.get(target, {}).get('shot_card_id')
-        ordered = sorted((info['segment_index'], key) for key, info in details.items()
-                         if shot and info.get('shot_card_id') == shot and info.get('role') == 'segment')
+        _, ids, document = _targets(canvas.document, card_id)
+        # 只预填完整直连且唯一的镜头片段组，不越过缺失片段自动拼接。
+        sequences = [[item.model_card_id for item in shot.productions if item.role == 'segment']
+                     for shot in document.cards if isinstance(shot, ShotDesignCard)]
+        orders = [sequence for sequence in sequences if len(sequence) >= 2 and set(sequence).issubset(ids)]
         products = await self.retained_products(canvas_id, ids)
         files = await self._available_files(products)
         products = [row for row in products if row.modality == 'text' or (row.file_id, row.modality) in files]
-        order = [key for _, key in ordered] if details.get(target, {}).get('role') == 'segment' else []
-        if len(order) < 2:
+        if len(orders) != 1:
             return CanvasJointChoices(products=products, segment_order=[])
+        order, = orders
         current = set(await self.db.scalars(select(CanvasCurrentOutput.result_set_id).where(
             CanvasCurrentOutput.canvas_id == canvas_id, CanvasCurrentOutput.card_id.in_(order))))
         # 手工仍可选历史版本。仅完整且可用的当前产物可供界面和助手预填。
@@ -78,8 +83,7 @@ class CanvasJointChecks(CanvasPostChecks):
 
     async def _plan(self, canvas_id, card_id, body, *, lock):
         canvas = await self.checks.store.get(canvas_id, lock=lock)
-        context = CanvasOutputContext(CanvasDocument.model_validate(canvas.document))
-        card, target = check_target(context, card_id)
+        card, targets, _ = _targets(canvas.document, card_id)
         products, nodes = [], {}
         issue = {'card_id': card_id}
         if len(set(body.products)) != len(body.products):
@@ -87,13 +91,12 @@ class CanvasJointChecks(CanvasPostChecks):
         for ref in body.products:
             node = await self.history.output_node(canvas_id, ref.run_id, ref.node_id, ref.position)
             output = node.outputs[ref.position]
-            if not canvas.card_types.get(node.card_id, '').startswith('model.') or not is_check_product(output):
-                raise diagnostic('CHECK_PRODUCT_UNAVAILABLE', '请选择可用的历史生成产物', issue, blocks=['check'])
+            if node.card_id not in targets or not is_check_product(output):
+                raise diagnostic('CHECK_PRODUCT_UNAVAILABLE', '请选择本验收卡直连目标的历史生成产物', issue, blocks=['check'])
             run = await self.db.get(CanvasRun, ref.run_id)
             products.append(_product(node, output, ref.position, run.revision, include_text=True))
             nodes.setdefault(node.card_id, node)
-        if target not in nodes:
-            raise diagnostic('INVALID_JOINT_TARGET', '联合验收须包含当前生成目标的产物', issue, blocks=['check'])
+        target = products[0].source.card_id
         model, reason = await self.checks.check_model(card, body.check_model_id)
         files = await self._available_files(products, lock=lock)
         missing = [str(index) for index, row in enumerate(products, 1)

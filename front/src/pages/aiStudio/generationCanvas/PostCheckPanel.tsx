@@ -1,3 +1,4 @@
+import { JointCheckPanel } from './JointCheckPanel'
 import { postCategories } from './postCheckCategories'
 import { useUiText } from '../../../uiText'
 import { WorkbenchDialogActions } from '../../../components/workbench/WorkbenchModal'
@@ -54,6 +55,7 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
   const [products, setProducts] = useState<CanvasCheckProduct[]>()
   const [selection, setSelected] = useState<CanvasCheckProduct>()
   const selected = selection && productKey(selection)
+  const [joint, setJoint] = useState(false)
   const [quality, setQuality] = useState<Quality>()
   const chooseMode = (value?: Quality) => {
     setQuality(value)
@@ -81,7 +83,7 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
   useEffect(() => {
     if (!targetReportId || handledTarget.current === targetSerial || !products) return
     const report = reports.find(row => row.id === targetReportId)
-    if (report?.product) { setQuality(undefined); setSelected(report.product); handledTarget.current = targetSerial }
+    if (report?.product) { setJoint(false); setQuality(undefined); setSelected(report.product); handledTarget.current = targetSerial }
   }, [targetReportId, targetSerial, reports, products])
   const currentOutputs = targetId ? modelOutputs?.[targetId] : undefined
   const productLabel = (row: CanvasCheckProduct) => {
@@ -132,6 +134,7 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
       {pending ? <Button loading={cancelling} disabled={configDisabled || cancelling || pending.executions?.every(row => !['queued', 'running'].includes(row.status) || row.cancel_requested)} onClick={() => void onCancel(pending.id)}>{uiText("取消本轮检查")}</Button>
         : <Button variant="primary" disabled={disabled || running || !fixed} loading={running} onClick={() => void submit()}>{fixed && !fixed.estimated_calls ? uiText("记录未执行原因") : quality ? uiText("开始审看") : alreadyChecked ? uiText("重新检查所选产物") : uiText("检查所选产物")}</Button>}
     </WorkbenchDialogActions>
+  if (joint) return <JointCheckPanel onBack={() => setJoint(false)} />
   return <section className="canvas-editor-tab-page generation-check-page generation-check-report" aria-label={uiText("生成后检查")}>
     {!direct && !quality && <fieldset className="generation-check-post-scope" aria-label={uiText("生成后检查项目范围")}>{postCategories.map(category => <label key={category.id}>{uiText(category.label)}<Switch size="small" aria-label={uiText(category.label)} checked={selectedCategories.includes(category.id)} disabled={configDisabled || running}
       onChange={checked => updateCard({ ...card, post_check_categories: checked ? [...new Set([...selectedCategories, category.id])] : selectedCategories.filter(id => id !== category.id) })} /></label>)}</fieldset>}
@@ -145,13 +148,14 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
     </label>
     <Button size="small" variant="quiet" disabled={running}
       onClick={() => { setPreview(undefined); setError(''); setRefresh(value => value + 1); onRefreshReports() }}>{uiText("刷新历史产物和报告")}</Button>
-    {!direct && product && <fieldset className="generation-check-post-scope">
+    {!direct && <fieldset className="generation-check-post-scope">
       <legend>{uiText("专业质量审看")}</legend>
-      {[undefined, ...qualityCategories[product.modality ?? 'text']].map(mode =>
+      {product && [undefined, ...qualityCategories[product.modality ?? 'text']].map(mode =>
         <Button key={mode ?? 'standard'} size="small" variant={quality === mode ? 'primary' : 'secondary'}
           aria-pressed={quality === mode} disabled={running} onClick={() => { if (mode !== quality) chooseMode(mode) }}>
           {mode ? uiText(qualityLabels[mode]) : uiText("按要求验收")}
         </Button>)}
+      <Button size="small" disabled={running} onClick={() => setJoint(true)}>{uiText("衔接检查")}</Button>
     </fieldset>}
     {quality && <p>{uiText("专业审看只提供风险和改进建议，不改变验收要求。")}</p>}
     {products?.length === 0 && <p>{uiText("尚无生成结果")}</p>}
