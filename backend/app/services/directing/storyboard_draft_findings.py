@@ -2,8 +2,8 @@
 
 from dataclasses import dataclass
 
-from app.services.directing.storyboard_scope import SUBJECT_PORTS
-from app.services.generation_canvas.catalog import CARD_TITLES
+from app.services.directing.storyboard_scope import SUBJECT_TOPICS
+from app.services.directing.storyboard_fields import TOPIC_TITLES
 
 
 @dataclass(frozen=True)
@@ -27,9 +27,9 @@ def _pending_field(field, path, location):
 def _design_findings(designs, parent_path, location, names):
     for index, design in enumerate(designs):
         path = (*parent_path, 'designs', index)
-        label = CARD_TITLES.get(design['card_type'], '设计卡')
+        label = TOPIC_TITLES.get(design['topic'], '设计')
         fields = design.get('fields', {})
-        if (subject := design.get('object_id')) and design['card_type'] not in SUBJECT_PORTS:
+        if (subject := design.get('object_id')) and design['topic'] not in SUBJECT_TOPICS:
             name = names.get(subject, '尚未登记的对象')
             yield DraftFinding('unsupported_subject', (*path, 'object_id'), {
                 'title': f'{location} · {label}', 'explanation': f'{label}关联了“{name}”，这种设计不支持该角色关联。',
@@ -38,9 +38,6 @@ def _design_findings(designs, parent_path, location, names):
             })
         for key, field in fields.items():
             if finding := _pending_field(field, (*path, 'fields', key), f'{location} · {label}'):
-                yield finding
-        for offset, phase in enumerate(design.get('phases', [])):
-            if finding := _pending_field(phase.get('frame'), (*path, 'phases', offset, 'frame'), location):
                 yield finding
 
 

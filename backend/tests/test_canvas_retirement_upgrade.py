@@ -130,12 +130,29 @@ async def test_upgrade_retains_unaffected_groups_and_history(canvas_client):
                   'items': [{'id': 'lost', 'category': 'movement', 'label': '运镜', 'source': source,
                              'field_id': 'speed', 'requirement': '推近', 'enabled': True}],
                   'results': [{'item_id': 'lost', 'outcome': 'risk', 'message': '原结论', 'boundary': '文字'}]}
+        report['basis']['input']['used'] = [{
+            'source': source, 'modality': 'text', 'text': '推近',
+            'payload': {'kind': 'design', 'design_type': 'direction.movement', 'text': '推近',
+                        'fields': {'movement_speed': {'text': '慢'}}, 'scope': {}, 'participant_id': None},
+        }, {
+            'source': {**source, 'card_id': 'shot'}, 'modality': 'text', 'text': '回望',
+            'payload': {'kind': 'design', 'design_type': 'direction.shot', 'text': '回望', 'scope': {},
+                        'fields': {'visible_result': {}, 'narrative_role': {}, 'estimated_duration': {}},
+                        'participant_id': None},
+        }]
         db.add(CanvasCheckReport(id='old-check', canvas_id=key, check_card_id='m', created_at=utcnow(), report=report))
     await upgrade(client)
     await upgrade(client)
     async with client.canvas_sessions() as db:
         assert (await ApprovalService(db).read(access, request.id)).group_states == {'retired': 'expired', 'current': 'pending'}
         assert await db.get(CanvasAssistantPreview, 'preview') is None
-        assert (await db.get(CanvasCheckReport, 'old-check')).report['basis'] == report['basis']
+        stored = (await db.get(CanvasCheckReport, 'old-check')).report
+    reports = (await client.get(url + '/checks/m/reports')).raise_for_status().json()['data']
+    assert reports[0]['results'][0]['message'] == '原结论'
+    assert reports[0]['basis']['input']['used'][0]['text'] == '推近'
+    assert reports[0]['basis']['input']['used'][1]['payload']['design_type'] == 'direction.shot'
+    assert stored['basis']['input']['text'] == '历史正文'
+    assert stored['basis']['input']['used'][0]['source'] == source
+    assert stored['basis']['input']['used'][0]['payload'] == {'kind': 'text', 'text': '推近'}
     response = await client.post(url + '/checks/m/reports/old-check/recheck', json={'item_id': 'lost', 'clarification': '再核对'})
     assert response.status_code == 409 and '退役' in response.text, response.text

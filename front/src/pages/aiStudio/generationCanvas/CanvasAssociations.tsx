@@ -22,7 +22,6 @@ export type AssociationDetailContext = { close: (restoreFocus?: boolean) => void
 
 export const AssociationInspectionContext = createContext<{
   request?: AssociationInspection
-  onLocateFrameRelation?: (cardId: string) => void
 } | undefined>(undefined)
 
 /** 共用来源导航和浮层会话，采用与解除仍由接收卡提供的操作处理。 */
@@ -151,9 +150,7 @@ export function CanvasAssociations({ entries, sourceActions, loading, error, ses
   const details = current && <>
     {current.outputs.flatMap(output => associationIssues(output).filter(issue => issue.fieldId).map((issue, index) => <div role="alert" key={`${output.source.card_id}:${issue.fieldId}:${index}`}>
       <p>{issue.message}</p>
-      {issue.fieldId === 'frame_target'
-        ? <WorkbenchButton variant="quiet" disabled={!inspection?.onLocateFrameRelation} onClick={() => { close(false); inspection?.onLocateFrameRelation?.(output.source.card_id) }}>{uiText("查看画面关系")}</WorkbenchButton>
-        : <WorkbenchButton variant="quiet" disabled={!onLocateSource} onClick={() => { close(false); onLocateSource?.(output.source.card_id, issue.fieldId!) }}>{uiText("查看问题字段")}</WorkbenchButton>}
+      {<WorkbenchButton variant="quiet" disabled={!onLocateSource} onClick={() => { close(false); onLocateSource?.(output.source.card_id, issue.fieldId!) }}>{uiText("查看问题字段")}</WorkbenchButton>}
     </div>))}
     {renderDetails(current, { close })}
   </>

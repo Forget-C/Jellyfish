@@ -5,11 +5,11 @@ import re
 
 from app.core.contracts.generation_canvas import DesignField
 from app.schemas.canvas_edit_intents import (
-    AcceptanceRequirementEdit, CanvasEditTarget, CardDisplayTitleEdit, CardTextEdit, DesignTextFieldEdit, ModelPromptSegmentEdit, MovementFieldEdit, ReferenceNameEdit,
+    AcceptanceRequirementEdit, CanvasEditTarget, CardDisplayTitleEdit, CardTextEdit, DesignTextFieldEdit, ModelPromptSegmentEdit, ReferenceNameEdit,
     VideoDurationEdit, VideoPromptSegmentEdit,
 )
 from app.schemas.generation_canvas import (
-    AcceptanceCriterionCard, AcceptanceRequirement, CreativeBasisCard, ModelCard, MovementCard, NamedImageReferenceCard, ObjectDescriptionCard, PromptText,
+    AcceptanceCriterionCard, AcceptanceRequirement, CreativeBasisCard, ModelCard, NamedImageReferenceCard, ObjectDescriptionCard, PromptText,
     TextContentCard, VideoModelCard, VideoModelConfig,
 )
 from app.services.generation_canvas.prompt_revision import apply_revision, editable_segment
@@ -96,11 +96,6 @@ def editable_text(card, target: CanvasEditTarget, document):
             return _ReferenceName(card)
     if isinstance(target, CardTextEdit) and isinstance(card, EDITABLE_CONTENT_TYPES):
         return card
-    if isinstance(target, MovementFieldEdit) and isinstance(card, MovementCard):
-        field = getattr(card.fields, target.field)
-        # A structured field can own references. This operation only edits plain text.
-        if field.document is None:
-            return field
     if isinstance(target, DesignTextFieldEdit) and card is not None:
         if any(definition.id == target.field_name for definition in design_fields(type(card))):
             field = getattr(getattr(card, 'fields', card), target.field_name, None)

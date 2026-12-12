@@ -50,7 +50,6 @@ _TARGET_IDENTITIES = {
     'acceptance_requirement': ('requirement_id',),
     'model_prompt_segment': ('segment_id',),
     'design_text_field': ('field_name',),
-    'movement_field': ('field',),
     'release_binding': ('binding_id',),
     'disconnect_cards': ('edge_id',),
 }

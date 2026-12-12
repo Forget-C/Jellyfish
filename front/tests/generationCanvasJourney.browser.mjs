@@ -1,6 +1,6 @@
 import { toggleRunHistory, openRunHistoryRecord } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { createStoryboardCanvas, storyboardCanvasApi, storyboardCanvasPath } from './storyboard-canvas-fixture.mjs'
-import { openDesignAssociation, selectReferenceName, selectCanvasReferenceImage, openCardList, closeCardList, closePrecheck, openCanvasCard, closeCanvasDetails } from './generationCanvasWorkbench.browser-helpers.mjs'
+import { selectReferenceName, selectCanvasReferenceImage, openCardList, closeCardList, closePrecheck, openCanvasCard, closeCanvasDetails } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { browserOutput, browserCleanup, captureBackend } from './browser-runtime.mjs'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -42,13 +42,13 @@ try {
   await page.getByRole('alert').filter({ hasText: '卡片目录读取失败' }).waitFor()
   await page.unroute('**/catalog?project_id=*')
   await page.getByRole('button', { name: '重试卡片目录', exact: true }).click()
-  await openCardList(page, '表演与调度')
-  await page.getByRole('button', { name: '人物表演卡', exact: true }).waitFor()
+  await openCardList(page, '叙事与镜头')
+  await page.getByRole('button', { name: '镜头设计卡', exact: true }).waitFor()
   const catalog=(await (await fetch(storyboardCanvasApi(base, canvas.id, `/catalog`))).json()).data
   writeFileSync(join(output,'catalog.json'),JSON.stringify(catalog,null,2))
   const catalogEntryCount = catalog.cards.reduce((count, card) => count + (card.entries.length || 1), 0)
   let entryCount = 0
-  for (const category of ['基础卡', '参考卡', '媒体处理', '模型生成', '画面设计', '表演与调度', '叙事与镜头', '声音设计', '连续性与约束', '检查']) {
+  for (const category of ['基础卡', '参考卡', '媒体处理', '模型生成', '叙事与镜头', '连续性与约束', '检查']) {
     await openCardList(page, category)
     entryCount += await page.getByRole('navigation', { name: '添加卡片', exact: true }).locator('button[draggable]').count()
   }
@@ -65,12 +65,11 @@ try {
   const detail=page.locator('.wb-details:not([hidden])')
   const open=async id=>openCanvasCard(page,id)
   const add=async(label,type)=>{
-    await openCardList(page, type.startsWith('model.') ? '模型生成' : type.startsWith('reference.') ? '参考卡' : ['direction.lighting','direction.style'].includes(type) ? '画面设计' : type === 'direction.dialogue' ? '声音设计' : type.startsWith('direction.') ? '表演与调度' : '基础卡')
+    await openCardList(page, type.startsWith('model.') ? '模型生成' : type.startsWith('reference.') ? '参考卡' : '基础卡')
     const before=(await read()).document.cards.map(card=>card.id)
-    await page.getByRole('button',{name:label,exact:true}).click()
+    await page.getByRole('navigation', {name:'添加卡片'}).getByRole('button',{name:label,exact:true}).click()
     const state=await poll(state=>state.document.cards.some(card=>card.type===type&&!before.includes(card.id)))
     const id = state.document.cards.find(card=>card.type===type&&!before.includes(card.id)).id
-    if(type.startsWith('direction.'))await open(id)
     return id
   }
   const connectExisting=async(target,sourceId)=>{
@@ -97,7 +96,7 @@ try {
     const candidates=(await (await fetch(storyboardCanvasApi(base, journeyId, `/cards/${model}/outputs`))).json()).data.candidates
     const candidate=candidates.find(item=>item.source.card_id===sourceId)
     assert.ok(candidate)
-    await detail.getByRole('button',{name:`采用 ${sourceId===reference?'@小雨':candidate.token}`,exact:true}).click()
+    await detail.getByRole('button',{name:`${candidate.token.startsWith('@文本') ? '引用到正文' : '采用'} ${sourceId===reference?'@小雨':candidate.token}`,exact:true}).click()
     await poll(state=>state.document.cards.find(card=>card.id===model).input_bindings?.some(binding=>binding.source.card_id===sourceId))
   }
 
@@ -118,54 +117,34 @@ try {
   assert.equal(await detail.getByText('戴一枚旧银戒指',{exact:false}).count(),0)
   await selectCanvasReferenceImage(page,/选择参考图/)
   await poll(state=>state.document.cards.find(card=>card.id===reference).image_binding?.file_id)
-  const performance=await add('人物表演卡','direction.performance')
-  await detail.getByRole('button',{name:'高级设置',exact:true}).click()
-  await detail.getByRole('textbox',{name:'身体动作内容',exact:true}).fill('轻轻伸手推开门')
-  await connectExisting(performance,reference,'参与对象')
-  await openDesignAssociation(detail, /候选.*小雨/)
-  await page.getByRole('button', { name: '用作参与对象', exact: true }).click()
-  await page.keyboard.press('Escape')
-  await poll(state=>state.document.cards.find(card=>card.id===performance).input_bindings?.length===1)
-  const line=await add('对白卡','direction.dialogue')
-  await detail.getByRole('textbox',{name:'对白正文内容',exact:true}).fill('今天会是晴天。')
-  await connectExisting(line,person,'说话对象')
-  await openDesignAssociation(detail, /候选.*小雨/)
-  await page.getByRole('button', { name: '用作说话对象', exact: true }).click()
-  await page.keyboard.press('Escape')
-  await poll(state=>state.document.cards.find(card=>card.id===line).input_bindings?.length===1)
-  await connectExisting(performance,line,'对白依据')
-  await openDesignAssociation(detail, /候选.*对白卡/)
-  await page.getByRole('button', { name: '用作对白依据', exact: true }).click()
-  await page.keyboard.press('Escape')
-  await poll(state=>state.document.cards.find(card=>card.id===performance).input_bindings?.length===2)
-  assert.equal(await detail.getByText('今天会是晴天。',{exact:false}).count(),0)
-  const photo=await add('光影与色彩卡','direction.lighting')
-  const advanced=detail.getByRole('button',{name:'高级设置',exact:true})
-  if(await advanced.isVisible())await advanced.click()
-  await detail.getByRole('textbox',{name:'光源内容',exact:true}).fill('清晨窗边柔和侧光')
-  await poll(state=>state.document.cards.find(card=>card.id===photo).fields.light_sources.text==='清晨窗边柔和侧光')
+  const note = async text => {
+    const id = await add('文本卡', 'content.text')
+    await detail.getByRole('textbox', { name: '文本内容', exact: true }).fill(text)
+    await poll(state => state.document.cards.find(card => card.id === id).text === text)
+    return id
+  }
+  const performance = await note('轻轻伸手推开门。小雨说：“今天会是晴天。”')
+  const photo = await note('清晨窗边柔和侧光')
   const model=await add('图片生成卡','model.image')
   await selectOption(detail.getByRole('combobox',{name:'选择模型',exact:true}),'image-model')
   await poll(state=>state.document.cards.find(card=>card.id===model).model_id==='canvas-image-model')
   await connectExisting(model,basis,'文本')
   await connectExisting(model,performance,'文本')
   await connectExisting(model,reference,'参考图片')
-  assert.deepEqual((await read()).document.cards.find(card=>card.id===model).input_bindings.map(binding=>binding.source.card_id), [performance])
+  assert.equal((await read()).document.cards.find(card=>card.id===model).input_bindings.length, 0)
   await connectExisting(model,photo,'文本')
-  for(const id of [basis,reference])await adopt(model,id)
-  let compiled=(await (await fetch(storyboardCanvasApi(base, journeyId, `/cards/${model}/compile`))).json()).data
+  await connectExisting(model,person,'文本')
+  await detail.getByRole('textbox',{name:'模型正文',exact:true}).fill('晨光温柔，保持主角身份。')
+  for(const id of [basis,performance,photo,person,reference])await adopt(model,id)
+  const compiled=(await (await fetch(storyboardCanvasApi(base, journeyId, `/cards/${model}/compile`))).json()).data
   assert.match(compiled.text,/清晨，小雨在门边停下。/)
   assert.match(compiled.text,/轻轻伸手推开门/)
   assert.match(compiled.text,/清晨窗边柔和侧光/)
   assert.equal(compiled.text.split('今天会是晴天。').length-1,1)
   assert.equal(compiled.media.length,1)
   assert.equal(compiled.mapping.filter(mapping=>'object_id' in mapping).length,1)
-  await connectExisting(model,line,'文本')
-  compiled=(await (await fetch(storyboardCanvasApi(base, journeyId, `/cards/${model}/compile`))).json()).data
-  assert.equal(compiled.text.split('今天会是晴天。').length-1,1)
   await detail.getByRole('spinbutton',{name:'图片数量',exact:true}).fill('3')
   await poll(state=>state.document.cards.find(card=>card.id===model).config.count===3)
-  await detail.getByRole('textbox',{name:'模型正文',exact:true}).fill('晨光温柔，保持主角身份。')
   const unchangedView=await page.locator('.generation-world').getAttribute('style')
   if(await page.getByRole('button',{name:'关闭卡片列表',exact:true}).isVisible())await page.getByRole('button',{name:'关闭卡片列表',exact:true}).click()
   const category=page.getByRole('combobox',{name:'卡片分类',exact:true})
@@ -189,7 +168,7 @@ try {
   assert.equal(controls.calls.length,1)
   assert.match(controls.calls[0].prompt,/小雨/)
   assert.equal(controls.calls[0].prompt.split('今天会是晴天。').length-1,1)
-  assert.equal(controls.calls[0].prompt.split('戴一枚旧银戒指').length-1,1,'the adopted reference carries its linked description once')
+  assert.equal(controls.calls[0].prompt.split('戴一枚旧银戒指').length-1,1,'only the explicit text reference contributes the character description')
   await closeCanvasDetails(page)
   await category.press('ArrowDown')
   await page.locator('.ant-select-dropdown:visible').getByText('全部分类',{exact:true}).click()
@@ -227,11 +206,7 @@ try {
     await detail.screenshot({path:join(output,`b-submit-${width}.png`),animations:'disabled'})
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false)
     await plainOpen(photo)
-    const advanced=detail.getByRole('button',{name:'高级设置',exact:true})
-    const lightingField=detail.getByRole('textbox',{name:'光源内容',exact:true})
-    await advanced.or(lightingField).first().waitFor()
-    if (!await lightingField.isVisible()) await advanced.click()
-    await lightingField.waitFor()
+    await detail.getByRole('textbox',{name:'文本内容',exact:true}).waitFor()
     await page.screenshot({path:join(output,`b-photography-${width}.png`),animations:'disabled'})
     await detail.screenshot({path:join(output,`b-photography-region-${width}.png`),animations:'disabled'})
     await closeCanvasDetails(page)
@@ -270,7 +245,7 @@ try {
   assert.ok(narrowLayout.body[0]<=narrowLayout.body[1] && narrowLayout.page[0]<=narrowLayout.page[1])
   await page.screenshot({path:join(output,'journey-model-narrow.png'),fullPage:true})
   await open(performance)
-  await detail.getByRole('textbox',{name:'身体动作内容',exact:true}).waitFor()
+  await detail.getByRole('textbox',{name:'文本内容',exact:true}).waitFor()
   const performanceLayout=await detail.evaluate(element=>({panel:[element.scrollWidth,element.clientWidth],body:[element.querySelector('.wb-details-body').scrollWidth,element.querySelector('.wb-details-body').clientWidth],page:[document.documentElement.scrollWidth,innerWidth]}))
   writeFileSync(join(output,'performance-narrow-layout.json'),JSON.stringify(performanceLayout))
   assert.ok(performanceLayout.body[0]<=performanceLayout.body[1] && performanceLayout.page[0]<=performanceLayout.page[1])

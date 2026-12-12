@@ -22,14 +22,6 @@ class AddModelCard(BaseModel):
     prompt: str = Field(default='', max_length=16000)
 
 
-class AddMovementCard(BaseModel):
-    """Create a storyboard movement design with an initial camera instruction."""
-
-    model_config = ConfigDict(extra='forbid')
-    kind: Literal['add_movement_card'] = Field(json_schema_extra={'enum': ['add_movement_card']})
-    movement_speed: str = Field(default='', max_length=16000)
-
-
 class AddCatalogCard(BaseModel):
     """Add an empty card of a currently supported catalog type."""
 
@@ -51,11 +43,6 @@ class ReplaceFirstFrame(AdoptFirstFrame):
     """Replace the current first frame when the user explicitly asks to change it."""
 
     kind: Literal['replace_first_frame'] = Field(json_schema_extra={'enum': ['replace_first_frame']})
-
-
-MovementFieldName = Literal[
-    'movement_type', 'movement_start', 'movement_trigger', 'movement_path', 'movement_speed', 'end_frame'
-]
 
 
 class ChapterShot(BaseModel):
@@ -83,16 +70,6 @@ class ChapterSceneTarget(ChapterScene):
 
     scene_id: str
     affected_shots: list[str]
-
-
-class AdjustShotMovement(BaseModel):
-    """Find and edit the movement design actually adopted by a video card."""
-
-    model_config = ConfigDict(extra='forbid')
-    kind: Literal['adjust_shot_movement'] = Field(json_schema_extra={'enum': ['adjust_shot_movement']})
-    card_id: str
-    field: MovementFieldName
-    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=16000)]
 
 
 class VideoTextUse(BaseModel):
@@ -144,8 +121,8 @@ class ConnectCardsTarget(ConnectCards):
 
 
 ProposedStructure = (
-    AddTextCard | AddModelCard | AddMovementCard | AddCatalogCard | AdoptFirstFrame | ReplaceFirstFrame
-    | AdjustShotMovement | ConnectCards
+    AddTextCard | AddModelCard | AddCatalogCard | AdoptFirstFrame | ReplaceFirstFrame
+    | ConnectCards
 )
 
 
@@ -166,7 +143,7 @@ class AddCanvasCardTarget(BaseModel):
 
     model_config = ConfigDict(extra='forbid')
     kind: Literal['add_canvas_card'] = Field(json_schema_extra={'enum': ['add_canvas_card']})
-    card: Annotated[AddTextCard | AddModelCard | AddMovementCard | AddCatalogCard, Field(discriminator='kind')]
+    card: Annotated[AddTextCard | AddModelCard | AddCatalogCard, Field(discriminator='kind')]
     display_title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)] | None = Field(
         default=None, exclude_if=lambda value: value is None, description='Visible card title, separate from prompt and reference name.')
 
@@ -182,18 +159,3 @@ class AdoptFirstFrameTarget(BaseModel):
     edge_id: str
     basis: str
     replaces_binding_id: str | None = None
-
-
-
-class AdjustShotMovementTarget(BaseModel):
-    """Approval basis and identities for an edit limited to one shot."""
-
-    model_config = ConfigDict(extra='forbid')
-    kind: Literal['adjust_shot_movement'] = Field(json_schema_extra={'enum': ['adjust_shot_movement']})
-    movement_field: MovementFieldName
-    movement_card_id: str
-    binding_id: str
-    connection_id: str
-    basis: str
-    other_consumer_ids: list[str]
-    copy_card_id: str | None = None

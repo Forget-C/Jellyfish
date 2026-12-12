@@ -158,7 +158,7 @@ async def prepare():
                          'text_to_image': {'ratios': ['1:1'], 'sizes': ['1024x1024'], 'max_outputs': 3},
                          'edit': {'supported': True, 'ratios': ['16:9'], 'sizes': ['2048x1152'], 'max_outputs': 1, 'max_reference_images': 1},
                      }}))
-        db.add(Model(id='canvas-carried-video-model', name='video-model', provider_id='canvas-image-provider', category='video'))
+        db.add(Model(id='canvas-carried-video-model', name='viduq2', provider_id='canvas-video-provider', category='video'))
         db.add(Model(id='canvas-subject-model', name='viduq2-pro', provider_id='canvas-video-provider', category='video'))
 
 

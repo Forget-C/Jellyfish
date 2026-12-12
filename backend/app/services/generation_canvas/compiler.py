@@ -1,10 +1,10 @@
 """公开引用解析与单次编译边界；候选关系不等于实际输入。"""
 import re
-from app.core.contracts.generation_canvas import DescriptionTextPayload, SoundDesignFields
+from app.core.contracts.generation_canvas import DescriptionTextPayload
 from app.core.contracts.media import VideoMediaInput
 from app.schemas.generation_canvas import (
     CanvasDocument, CanvasResolvedOutput, CanvasCompiledInput, CanvasDiagnostic,
-    DesignTextPayload, ModelCard, SoundDirectionCard, PerformanceDirectionCard, NamedImageReferenceCard, NamedImagePayload, CanvasSourceMapping, NamedImageMapping, PromptReference, PromptInstruction,
+    DesignTextPayload, ModelCard, NamedImageReferenceCard, NamedImagePayload, CanvasSourceMapping, NamedImageMapping, PromptReference, PromptInstruction,
     CanvasModelCapability, PromptRequirement, AcceptanceCriterionCard,
 )
 from app.services.generation_canvas.capabilities import canvas_video_mode, effective_video_audio, image_reference_issues, parameter_diagnostics, video_reference_issues
@@ -21,7 +21,7 @@ _AUDIO_REQUEST = re.compile(
     rf'{_AUDIO_TERMS}|响起|听到|听见|[说喊问答][:：“「‘"]|\b(?:dialogue|voiceover|sound effects?|says|speaks)\b', re.I)
 
 
-def _requests_sound(text: str) -> bool:
+def requests_sound(text: str) -> bool:
     """逐句核对声音要求，避免否定某个声源时忽略后续的其他声音。"""
     return any(_AUDIO_REQUEST.search(part) and not _AUDIO_EXCLUSION.search(part)
                for part in re.split(r'[。，！？；\n.,!?;]', text))
@@ -140,36 +140,23 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
             issue('OUTPUT_MISSING', message, ref.id, path)
             if source.processing_status:
                 result.diagnostics[-1].target['source_card_id'] = ref.source.card_id
-    from app.services.generation_canvas.design_references import FLAT_DESIGN_TYPES, REFERENCE_DESIGN_TYPES
-    generated = getattr(card, 'generated_prompt', None)
-    placements = {row.card_id: row.placement for row in generated.designs} if generated else {}
+    from app.services.generation_canvas.design_references import REFERENCE_DESIGN_TYPES
     primary_designs = [item for item in result.used if isinstance(item.payload, DesignTextPayload) and item.payload.design_type in REFERENCE_DESIGN_TYPES]
-    rendered_designs = set()
     def design_text(item):
         if item in primary_designs:
-            source_id = item.source.card_id
-            if generated and placements.get(source_id) == 'reference' and source_id not in rendered_designs:
-                rendered_designs.add(source_id)
-                return item.text or ''
             return ''
         # 描述归属只取本次直接采用的载荷，不从命名图片或同名卡片反查正文。
         if isinstance(item.payload, DescriptionTextPayload) and item.payload.name:
             description = item.payload
             identity = '，'.join(value for value in (description.object_id, description.category) if value)
             return f'对象：{description.name}（{identity}）\n{description.text}'
-        if isinstance(item.payload, DesignTextPayload) and item.payload.design_type in ('direction.dialogue', 'direction.sound'):
-            note = '仅表达可见声源或说话状态；图片不包含声音。' if card.type == 'model.image' else '声音要求按模型实际能力执行，不代表已生成声音。' if card.type == 'model.video' else ''
-            return item.text + ('\n' + note if note else '')
         return ('来源卡：' + item.source.card_id + '\n' if label_sources and primary_designs else '') + (item.text or '') if item.text else ''
     for item in result.used:
         if isinstance(item.payload, DesignTextPayload):
             for problem in item.payload.reference_issues:
-                result.diagnostics.append(CanvasDiagnostic(code=problem.code, message=problem.message, target={'card_id': item.source.card_id, 'segment_id': problem.reference_id, 'path': (['phases', problem.field_id[6:], 'frame', 'document'] if problem.field_id.startswith('phase:') else ([problem.field_id, 'document'] if item.payload.design_type in FLAT_DESIGN_TYPES else ['fields', problem.field_id, 'document']))}, blocks=['run']))
+                result.diagnostics.append(CanvasDiagnostic(code=problem.code, message=problem.message, target={'card_id': item.source.card_id, 'segment_id': problem.reference_id, 'path': [problem.field_id, 'document']}, blocks=['run']))
             if item.payload.material_references and card.type not in ('model.image', 'model.video'):
                 issue('DESIGN_MEDIA_CARRY_NOT_READY', '该设计引用了媒体，接收模型尚未配置素材携带，请处理设计引用后再生成', item.source.card_id)
-        target = getattr(item.payload, 'frame_target_state', None)
-        if target and not target.available:
-            result.diagnostics.append(CanvasDiagnostic(code='DESIGN_FRAME_TARGET_MISSING', message='构图定位的运镜画面已失效，请替换或取消定位', target={'card_id': item.source.card_id, 'path': ['frame_target']}, blocks=['run']))
     for item in result.used:
         if card.type in ('model.image', 'model.video') and item.design_sources:
             if card.type == 'model.image' and (item.modality != 'image' or capability and 'image' not in capability.input_ports):
@@ -181,14 +168,6 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
                 issue('UNSUPPORTED_DESIGN_MEDIA', '视频用途不支持此设计素材类型，不提供隐式转换', item.source.card_id, ['design_media_uses'])
             elif not any(identity_key(binding.source) == identity_key(item.source) for binding in card.input_bindings):
                 issue('DESIGN_MEDIA_PURPOSE_REQUIRED', '请为设计携带的素材选择视频用途', item.source.card_id, ['design_media_uses'])
-        if card.type in ('model.image', 'model.video') and isinstance(item.payload, DesignTextPayload):
-            design = item.payload
-            # 明确没有对白无需虚构说话对象；文本分析允许不完整设计。
-            requires_subject = design.design_type in ('direction.situation', 'direction.performance', 'direction.blocking', 'direction.activity') or (design.design_type == 'direction.dialogue' and isinstance(design.fields, SoundDesignFields) and design.fields.content and design.fields.content.state != 'absent')
-            if requires_subject and not design.participant_id:
-                binding_id = next(binding.id for binding in card.input_bindings if identity_key(binding.source) == identity_key(item.source))
-                issue('DESIGN_SUBJECT_REQUIRED', '本次视觉生成所用情境、表演或对白须明确对象', binding_id,
-                      ['input_bindings', binding_id])
         media_position = result.media.index(item) + 1 if item in result.media else None
         result.mapping.append(CanvasSourceMapping(token=item.token, source=item.source, media_position=media_position))
     if card.type in ('model.image', 'model.video'):
@@ -287,24 +266,13 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
         if binding.id not in mentioned and item and item.available and item.modality == 'text':
             result.text += ('\n' if result.text else '') + design_text(item)
 
-    if generated:
-        referenced = {binding.source.card_id for binding in card.input_bindings if binding.id in mentioned}
-        for source_id, placement in placements.items():
-            if placement == 'reference' and source_id not in referenced and any(binding.source.card_id == source_id for binding in card.input_bindings):
-                issue('GENERATED_DESIGN_REFERENCE_MISSING', '正文设计引用已删除，请恢复引用或明确解除采用', source_id, ['prompt'])
-        before = [item.text for item in primary_designs if placements.get(item.source.card_id, 'before') == 'before' and item.text]
-        after = [item.text for item in primary_designs if placements.get(item.source.card_id) == 'after' and item.text]
-        result.text = '\n\n'.join([*before, result.text, *after])
-    elif primary_designs:
+    if primary_designs:
         supplementary = result.text.strip()
-        sound_note = '仅表达可见声源或说话状态；图片不包含声音。' if card.type == 'model.image' else '声音要求按模型实际能力执行，不代表已生成声音。' if card.type == 'model.video' else ''
-        result.text = '导演设计 · 主要依据\n' + '\n'.join(('设计卡：' + item.source.card_id + '\n' if label_sources else '') + item.text + ('\n' + sound_note if sound_note and item.payload.design_type in ('direction.dialogue', 'direction.sound') else '') for item in primary_designs)
+        result.text = '导演设计 · 主要依据\n' + '\n'.join(('设计卡：' + item.source.card_id + '\n' if label_sources else '') + item.text for item in primary_designs)
         if supplementary:
             result.text += '\n\n模型正文 · 补充说明\n' + supplementary
 
-    if video_mode and capability and (_requests_sound(result.text) or any(
-            isinstance(item.payload, DesignTextPayload) and item.payload.design_type in ('direction.dialogue', 'direction.sound')
-            and item.available and item.text for item in result.used)):
+    if video_mode and capability and requests_sound(result.text):
         rule = capability.video_modes.get(video_mode)
         audio = capability.native_audio_output
         supported = rule.supported and rule.native_audio_output if rule else audio.connected
@@ -338,8 +306,6 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
         lines = [mapping_line(entry) for entry in result.mapping if isinstance(entry, NamedImageMapping)]
         if lines:
             result.text += ('\n' if result.text else '') + '\n'.join(lines)
-    if card.type == 'model.image':
-        validate_frame_targets(card, result, issue)
     if card.type == 'model.video':
         result.video_media = video.video_media
         if card.video_intent == 'edit' and not result.video_media.base_video:
@@ -396,8 +362,6 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
         result.diagnostics.extend(CanvasDiagnostic.model_validate(item) for item in parameter_diagnostics(
             card, capability, has_reference=bool(result.media),
             video_mode=video_mode, canvas_submission=True))
-    from app.services.generation_canvas.composition import validate_composition_requirements
-    validate_composition_requirements(card, result, issue)
     result.can_run = not any('run' in item.blocks for item in result.diagnostics)
     return result
 
@@ -408,24 +372,3 @@ def video_media(document: CanvasDocument, card_id: str, compiled: CanvasCompiled
     card = next(item for item in document.cards if item.id == card_id)
     from app.services.generation_canvas.input_preparation import build_video_inputs
     return build_video_inputs(card, compiled.media).video_media
-
-
-
-def validate_frame_targets(card, result, issue):
-    """仅接受已采用导演输出声明的目标；自由文字不产生阶段。"""
-    used = {identity_key(item.source): item for item in result.used}
-    bindings = {binding.id: binding for binding in card.input_bindings}
-    targets = {target.binding_id: target for target in card.frame_targets}
-    for target in card.frame_targets:
-        binding = bindings.get(target.binding_id)
-        item = used.get(identity_key(binding.source)) if binding else None
-        states = getattr(item.payload, 'frame_states', []) if item else []
-        if sum(value.binding_id == target.binding_id for value in card.frame_targets) != 1 or target.state_id not in {state.id for state in states}:
-            issue('FRAME_TARGET_MISSING', '画面目标不属于当前已采用的明确状态，请替换或取消', target.binding_id, ['frame_targets', target.binding_id])
-        else:
-            state = next(state for state in states if state.id == target.state_id)
-            result.text += ('\n' if result.text else '') + '画面目标：' + state.label + '（' + state.id + '）'
-    for binding in card.input_bindings:
-        item = used.get(identity_key(binding.source))
-        if item and getattr(item.payload, 'requires_frame_target', False) and binding.id not in targets and not binding.id.startswith('dependency:'):
-            issue('FRAME_TARGET_REQUIRED', '多状态设计用于单张静帧时请选择画面目标', binding.id, ['frame_targets', binding.id])

@@ -49,7 +49,7 @@ export function resultClipboardCard(id: string, output: CanvasResolvedOutput): G
 export function cloneCard(card: GenerationCard): GenerationCard {
   const copy = structuredClone(card)
   copy.id = crypto.randomUUID()
-  for (const key of ['object_id', 'beat_id', 'event_id', 'shot_id', 'anchor_id', 'blocking_id', 'dialogue_id', 'criterion_id'] as const) {
+  for (const key of ['object_id', 'shot_id', 'criterion_id'] as const) {
     if (key in copy && copy[key as keyof typeof copy]) Object.assign(copy, { [key]: crypto.randomUUID() })
   }
   if ('productions' in copy) delete copy.productions

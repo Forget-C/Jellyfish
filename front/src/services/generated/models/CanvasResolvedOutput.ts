@@ -8,13 +8,11 @@ import type { CriterionReferencePayload } from './CriterionReferencePayload';
 import type { DescriptionTextPayload } from './DescriptionTextPayload';
 import type { DesignMediaOrigin } from './DesignMediaOrigin';
 import type { DesignTextPayload } from './DesignTextPayload';
-import type { DialogueReferencePayload } from './DialogueReferencePayload';
 import type { MediaOutputPayload } from './MediaOutputPayload';
 import type { NamedImagePayload } from './NamedImagePayload';
 import type { NarrativeReferencePayload } from './NarrativeReferencePayload';
 import type { ObjectReferencePayload } from './ObjectReferencePayload';
 import type { OutputIdentity } from './OutputIdentity';
-import type { SpatialReferencePayload } from './SpatialReferencePayload';
 import type { TextOutputPayload } from './TextOutputPayload';
 /**
  * 已发布的实际输出，运行层可注入模型当前输出而无需虚构未来结果。
@@ -22,7 +20,7 @@ import type { TextOutputPayload } from './TextOutputPayload';
 export type CanvasResolvedOutput = {
     source: OutputIdentity;
     modality: 'text' | 'image' | 'video' | 'audio';
-    payload?: ((BasisTextOutputPayload | DialogueReferencePayload | TextOutputPayload | MediaOutputPayload | ObjectReferencePayload | DescriptionTextPayload | NamedImagePayload | DesignTextPayload | SpatialReferencePayload | NarrativeReferencePayload | CriterionReferencePayload) | null);
+    payload?: ((BasisTextOutputPayload | TextOutputPayload | MediaOutputPayload | ObjectReferencePayload | DescriptionTextPayload | NamedImagePayload | DesignTextPayload | NarrativeReferencePayload | CriterionReferencePayload) | null);
     text?: (string | null);
     file_id?: (string | null);
     token?: string;

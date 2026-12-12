@@ -5,16 +5,12 @@ from app.services.generation_canvas.design_references import design_field_refere
 from app.services.generation_canvas.output_resolution import identity_key, prompt_references
 
 
-def dependency_sources(card, canvas_id):
-    """只追踪实际采用、有效字段引用与完整运镜定位，不收集候选祖先。"""
+def dependency_sources(card):
+    """只追踪实际采用、有效字段引用，不收集候选祖先。"""
     yield from (binding.source for binding in getattr(card, 'input_bindings', []))
     yield from (ref.source for ref, _, _ in design_field_references(card, effective=True))
     if getattr(card, 'name_binding', None):
         yield card.name_binding
-    target = getattr(card, 'frame_target', None)
-    if target:
-        from app.core.contracts.generation_canvas import OutputIdentity
-        yield OutputIdentity(canvas_id=canvas_id, card_id=target.card_id, port_id='text', position=0)
 
 
 def design_dependency_inputs(context, card, candidates, model_outputs):
@@ -31,7 +27,7 @@ def design_dependency_inputs(context, card, candidates, model_outputs):
             continue
         visited.add(source_id)
         design = context.cards[source_id]
-        for source in dependency_sources(design, context.document.id):
+        for source in dependency_sources(design):
             dependency = context.cards.get(source.card_id)
             if not dependency:
                 continue  # 保存校验阻止悬空来源；缺失成果仍保留编译诊断占位。

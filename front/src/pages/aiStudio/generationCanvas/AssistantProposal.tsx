@@ -18,11 +18,6 @@ export type CardReviewScope = {
   choose?: (action: 'approve' | 'revise', text?: string) => boolean
 }
 
-const movementFields = {
-  movement_type: '运镜类型', movement_start: '运动起点', movement_trigger: '运动触发',
-  movement_path: '运动路径', movement_speed: '运动速度', end_frame: '结束画面',
-} as const
-
 const draftLabels: Record<string, string> = {
   seconds: '时长（秒）', ratio: '画幅', target_ratio: '画幅', count: '图片数量', seed: '随机种子',
   audio: '原生声音', resolution: '分辨率', resolution_profile: '分辨率',
@@ -226,13 +221,6 @@ export function AssistantEditGroups({ groups, undone, current, editDisabled, pla
       newCards.add(target.reference_card_id)
       affectedCards.set(target.reference_card_id, '图片内容卡')
     }
-    if ('movement_card_id' in target) {
-      affectedCards.set(target.movement_card_id, cardName(target.movement_card_id))
-      if (target.copy_card_id) {
-        newCards.add(target.copy_card_id)
-        affectedCards.set(target.copy_card_id, '运镜卡')
-      }
-    }
     if ('use' in target) affectedCards.set(target.use.source_card, cardName(target.use.source_card))
     if ('source_card' in target) {
       connecting.add(target.connection_id)
@@ -285,7 +273,7 @@ export function AssistantEditGroups({ groups, undone, current, editDisabled, pla
   function groupHasChanged(group: CanvasAssistantEditGroup) {
     return group.edits.some(edit => {
       const { target } = edit
-      return (target.kind === 'card_text' || target.kind === 'card_display_title' || target.kind === 'reference_name' || target.kind === 'video_duration' || 'movement_card_id' in target || 'field' in target || 'field_name' in target || 'segment_id' in target)
+      return (target.kind === 'card_text' || target.kind === 'card_display_title' || target.kind === 'reference_name' || target.kind === 'video_duration' || 'field_name' in target || 'segment_id' in target)
         && !newCards.has(edit.card_id) && currentText(currentDraft, edit) !== edit.before
     })
   }
@@ -316,19 +304,6 @@ export function AssistantEditGroups({ groups, undone, current, editDisabled, pla
               loading="lazy" alt={target.use.subject_name} src={buildFileDownloadUrl(target.file_id)} />} {target.use.subject_name}</dd>}
             <dt>{uiText('原生成正文')}</dt><dd>{edit.before || '—'}</dd>
             <dt>{uiText('采用后的生成正文')}</dt><dd>{edit.after || '—'}</dd>
-          </dl>
-          if ('movement_card_id' in target) return <dl key={target.connection_id}>
-            <dt>{uiText('已采用运镜')} · {uiText(movementFields[target.movement_field])}</dt>
-            <dd title={target.movement_card_id}>{target.movement_card_id}</dd>
-            <dt>{uiText('连线目标')}</dt><dd title={edit.card_id}>{edit.card_id} · {target.binding_id}</dd>
-            {target.copy_card_id && <>
-              <dt>{uiText('新建专属运镜')}</dt><dd title={target.copy_card_id}>{target.copy_card_id.slice(0, 8)}</dd>
-              <dt>{uiText('保留原运镜的卡片')}</dt><dd>{target.other_consumer_ids.join('、')}</dd>
-            </>}
-            <dt>{uiText('原值')}</dt><dd>{edit.before || '—'}</dd>
-            {(isPending || outcome === 'conflict') && currentText(currentDraft, edit) !== edit.before &&
-              <><dt>{uiText('当前值')}</dt><dd>{currentText(currentDraft, edit) ?? '—'}</dd></>}
-            <dt>{uiText('拟议值')}</dt><dd>{edit.after}</dd>
           </dl>
           if ('reference_card_id' in target) return <dl key={target.edge_id}>
             <dt>{uiText('参考素材')}</dt><dd>{target.file_name}</dd>
@@ -447,7 +422,6 @@ function fieldLabel(target: CanvasAssistantChange['target'], uiText: ReturnType<
   if (target.kind === 'card_display_title') return uiText('卡面标题')
   if (target.kind === 'reference_name') return uiText('参考名称')
   if (target.kind === 'video_duration') return uiText('时长（秒）')
-  if ('field' in target) return uiText(movementFields[target.field])
   if ('field_name' in target) return target.field_name
   return target.kind === 'card_text' ? uiText('文本内容') : uiText('提示词')
 }
@@ -455,21 +429,19 @@ function fieldLabel(target: CanvasAssistantChange['target'], uiText: ReturnType<
 export function currentText(draft: Record<string, unknown>, edit: CanvasAssistantChange) {
   const { target } = edit
   const document = draft as CanvasDocument
-  const cardId = 'movement_card_id' in target ? target.movement_card_id : edit.card_id
+  const cardId = edit.card_id
   const card = document.cards?.find(item => item.id === cardId)
   if ('requirement_id' in target && !('segment_id' in target)) return card && 'acceptance_requirements' in card ? card.acceptance_requirements?.find(item => item.id === target.requirement_id)?.content || '' : card ? '' : undefined
   if (target.kind === 'card_display_title') return card ? document.display_titles?.[`card:${cardId}`] ?? '' : undefined
-  if ('movement_card_id' in target) return card?.type === 'direction.movement' && 'fields' in card
-    ? card.fields?.[target.movement_field]?.text : undefined
   if (target.kind === 'video_duration' && card && 'config' in card && 'seconds' in (card.config ?? {})) {
     return String((card.config as { seconds?: number }).seconds ?? '')
   }
   if (target.kind === 'reference_name') return card && 'name' in card ? card.name : undefined
   if (target.kind === 'card_text') return card && 'text' in card ? card.text : undefined
-  if ('field' in target || 'field_name' in target) {
+  if ('field_name' in target) {
     if (!card) return undefined
-    const fields = ('fields' in card ? card.fields : card) as Record<string, { text?: string }> | undefined
-    return fields?.['field' in target ? target.field : target.field_name]?.text
+    const fields = card as Record<string, { text?: string }> | undefined
+    return fields?.[target.field_name]?.text
   }
   if ('segment_id' in target && card && 'prompt' in card) {
     const part = card.prompt?.segments?.find(item => 'id' in item && item.id === target.segment_id)

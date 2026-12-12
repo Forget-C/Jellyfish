@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.contracts.directing.scene_storyboard import StoryboardApplication, StoryboardDiff, StoryboardRestore
 from app.models.generation_canvas import GenerationCanvas
 from app.schemas.canvas_assistant_structure import (
-    AddCanvasCardTarget, AdoptFirstFrameTarget, AdjustShotMovementTarget, ChapterSceneTarget, ConnectCardsTarget, VideoInputTarget,
+    AddCanvasCardTarget, AdoptFirstFrameTarget, ChapterSceneTarget, ConnectCardsTarget, VideoInputTarget,
 )
 from app.schemas.canvas_edit_intents import CanvasEditIntent, DeleteCardEdit, DisconnectCardsEdit, ModelPromptSegmentEdit, ReleaseBindingEdit
 from app.schemas.generation_canvas import (
@@ -410,7 +410,7 @@ async def _project_intents(store, canvas, document, group_id: str, intents: list
             current = await check_video_input(store, canvas, document, change)
             if current is None:
                 continue
-        elif isinstance(change.target, (AddCanvasCardTarget, AdoptFirstFrameTarget, AdjustShotMovementTarget, ChapterSceneTarget, ConnectCardsTarget)):
+        elif isinstance(change.target, (AddCanvasCardTarget, AdoptFirstFrameTarget, ChapterSceneTarget, ConnectCardsTarget)):
             try:
                 if await apply_structural_change(store, canvas, document, change):
                     continue

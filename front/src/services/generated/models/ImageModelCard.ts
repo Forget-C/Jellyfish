@@ -5,7 +5,6 @@
 import type { AcceptanceRequirement } from './AcceptanceRequirement';
 import type { AutomaticCheck } from './AutomaticCheck';
 import type { CanvasDetachedResult } from './CanvasDetachedResult';
-import type { ImageFrameTarget } from './ImageFrameTarget';
 import type { ImageModelConfig } from './ImageModelConfig';
 import type { InputBinding } from './InputBinding';
 import type { PromptBasis } from './PromptBasis';
@@ -29,5 +28,4 @@ export type ImageModelCard = {
     input_bindings?: Array<InputBinding>;
     type?: string;
     config?: ImageModelConfig;
-    frame_targets?: Array<ImageFrameTarget>;
 };

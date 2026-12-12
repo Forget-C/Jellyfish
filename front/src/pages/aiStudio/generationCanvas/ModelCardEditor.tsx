@@ -12,7 +12,6 @@ import { StudioGenerationCanvasesService as Canvases } from '../../../services/g
 import type { AudioCapability, CanvasResolvedOutput, ImageModelCard, ModelCategoryKey, TextModelCard } from '../../../services/generated'
 import type { CardRendererProps } from './rendererRegistry'
 import { useGraphRules } from './CanvasCatalogContext'
-import { PhotographyInputScope } from './PhotographyInputScope'
 import { NamedImageSummary } from './NamedImageSummary'
 import { VideoInputBindings } from './VideoInputBindings'
 import { ModelMaterialCandidateDetails } from './ModelMaterialCandidateDetails'
@@ -101,7 +100,7 @@ export function ModelRenderer({ card: raw, models, savedCard, savedRevision, doc
   const savedModelId = (savedCard?.type === 'model.video') && 'model_id' in savedCard ? savedCard.model_id : undefined
   const refreshPaused = !!referenceScope && pausedScope === referenceScope
   const resolved = useCardCandidates((document.project_id || ''), document.id, card.id, savedRevision, modelOutputs, true, videoCard && capability, videoCard && { paused: refreshPaused, modelId: savedModelId })
-  const { isIndependentDesignEdge, cardTitles, cardDefinitions, candidatePorts, portLabels } = useGraphRules()
+  const { cardTitles, cardDefinitions, candidatePorts, portLabels } = useGraphRules()
   const adopted = card.input_bindings || []
   const formalOutputs = resolved.loading ? modelOutputs?.[card.id] || [] : resolved.outputs
   const videoOutputs = [...resolved.candidates, ...(resolved.compiled?.media || [])]
@@ -298,8 +297,7 @@ export function ModelRenderer({ card: raw, models, savedCard, savedRevision, doc
       {media.map(item => <div key={sourceKey(item.source)}><strong>{labelFor(item)}</strong>{item.modality === 'image' && item.file_id && <details><summary>{uiText("查看携带图片")}</summary><MediaPreview fileId={item.file_id} type="image" /></details>}
         {item.design_sources?.filter(origin => origin.source.card_id === sourceId).map(origin => {
           const design = document.cards?.find(value => value.id === origin.source.card_id)
-          const phase = design && 'phases' in design ? design.phases?.find(value => 'phase:' + value.id === origin.field_id) : undefined
-          const field = cardDefinitions[design?.type || '']?.fields?.find(value => value.id === origin.field_id)?.label || phase?.name || '设计参数'
+          const field = cardDefinitions[design?.type || '']?.fields?.find(value => value.id === origin.field_id)?.label || '设计参数'
           return <WorkbenchButton variant="quiet" key={origin.source.card_id + ':' + origin.field_id} onClick={() => { close(false); onLocateDesign?.(origin.source.card_id, origin.field_id) }}>{uiText("查看")} {cardTitles[design?.type || ''] || uiText("设计卡")} · {field}</WorkbenchButton>
         })}
         {card.type === 'model.video' && !editVideo && <DesignVideoMediaUses adoptionIssue={videoAdoptionIssue} card={card as VideoCard} output={item} label={labelFor(item)} capability={capability} disabled={disabled} onChange={onChange} />}
@@ -314,7 +312,6 @@ export function ModelRenderer({ card: raw, models, savedCard, savedRevision, doc
   const directInput = (output: CanvasResolvedOutput, context?: AssociationDetailContext) => {
 
     const binding = bindings.find(value => sourceKey(value.source) === sourceKey(output.source))
-    const independent = document.edges?.some(edge => edge.source_card === output.source.card_id && edge.source_port === output.source.port_id && edge.target_card === card.id && isIndependentDesignEdge(document, edge))
     const protectedReference = binding && referencesIn(editorPrompt(card)).some(reference => reference.binding_id === binding.id)
     const index = binding ? bindings.indexOf(binding) : -1
     const adoptionIssue = !binding ? imageReferenceIssue(output) : undefined
@@ -323,18 +320,17 @@ export function ModelRenderer({ card: raw, models, savedCard, savedRevision, doc
       {output.available === false ? <small>{pendingOutputLabel(output)}</small> : output.modality === 'text'
         ? <CanvasTextPreview text={output.text || ''} label={uiText("已保存来源")} /> : <small>{output.modality} · {output.file_id}</small>}
       <NamedImageSummary output={output} displayLabel={displayLabel(output)} />
-      <PhotographyInputScope card={card} output={output} binding={binding} onChange={onChange} disabled={disabled} />
       {output.basis_current === false && <small>{uiText("依据已变，需重新生成来源")}</small>}
       {context && output.modality !== 'text' && output.available !== false && output.file_id ? <MediaPreview fileId={output.file_id} type={output.modality} /> : card.type === 'model.image' && output.modality === 'image' && output.available !== false && output.file_id && <details><summary>{uiText("预览")} {displayLabel(output)}</summary><MediaPreview fileId={output.file_id} type="image" /></details>}
-      {output.modality === 'text' && !independent && !context && <WorkbenchButton
+      {output.modality === 'text' && !context && <WorkbenchButton
         disabled={disabled || resolved.loading || !!candidateIssue(output) || !!generated && !promptDraft}
         onClick={() => promptEditor.current?.insertReference(output.source)}>
         {uiText("引用到正文")} {displayLabel(output)}
       </WorkbenchButton>}
-      {!videoCard && (independent || output.modality === 'image') && <Space wrap>
+      {!videoCard && output.modality === 'image' && <Space wrap>
         <WorkbenchButton title={protectedReference ? uiText("请先清理正文引用再解除关联") : adoptionIssue} disabled={disabled || !!protectedReference || !!adoptionIssue || !binding && (resolved.loading || (output.available === false && !output.processing_status) || !capability?.input_ports?.includes(output.modality))}
           onClick={() => onChange(binding ? withoutInputBinding(card, binding.id) : { ...card, input_bindings: [...bindings, { id: crypto.randomUUID(), prompt_owned: false, input_port: output.modality, source: output.source }] })}>
-          {`${binding ? independent ? '解除关联' : '取消采用' : '采用'} ${displayLabel(output)}`}
+          {`${binding ? '取消采用' : '采用'} ${displayLabel(output)}`}
         </WorkbenchButton>
         {binding && <InputBindingReferences card={card} bindingId={binding.id} onLocate={() => context?.close(false)} />}
         {binding && <><span>{uiText("采用顺序")} {index + 1}</span>
@@ -369,7 +365,6 @@ export function ModelRenderer({ card: raw, models, savedCard, savedRevision, doc
       {(resolved.compiled?.diagnostics || []).filter(issue => !isEditCapabilityIssue(issue)).map((diagnostic, index) => <Alert key={`${diagnostic.code}:${index}`} type={diagnostic.severity === 'warning' ? 'warning' : 'error'}
         message={`${diagnostic.code}: ${diagnostic.message}`} />)}
     </section>
-    {card.type !== 'model.image' && resolved.candidates.map(output => <PhotographyInputScope key={sourceKey(output.source)} card={card} output={output} binding={bindings.find(value => sourceKey(value.source) === sourceKey(output.source))} onChange={onChange} disabled={disabled} />)}
     {videoCard && <VideoInputBindings automatic={automatic} adoptionIssue={videoAdoptionIssue} document={document} labels={labels} card={card as VideoCard} candidates={resolved.candidates} loading={resolved.loading} capability={capability} disabled={disabled} onChange={changeVideo} />}
     <details className="generation-material-results"><summary>{uiText("运行状态与正式输出")}</summary>
 
@@ -476,7 +471,7 @@ export function ModelRenderer({ card: raw, models, savedCard, savedRevision, doc
         onChange({ ...card, generated_prompt: { ...generated!, edit_confirmed: true } } as VideoCard)
         setEditRisk(false)
         setPromptDraft(editorPrompt(card))
-      }}><p>{uiText("修改主体提示词可能改变分镜表达，已采用的设计仍会参与生成。修改不会同步更新设计卡。")}</p></WorkbenchModal>
+      }}><p>{uiText("修改主体提示词可能改变分镜表达。镜头卡内容保持不变。")}</p></WorkbenchModal>
       <PromptEditor referenceActionsRef={promptEditor} onInputActivity={videoCard ? onPromptActivity : undefined} compact onSubmit={submit} submitDisabled={submitDisabled} toolsHost={referenceTools} document={document} card={card} value={promptDraft || editorPrompt(card)} candidates={sources.map(item => ({ source: item.source, token: item.token || '', displayLabel: displayLabel(item), available: item.available !== false || !!item.processing_status, inputPorts: supportedPorts(item), disabledReason: candidateIssue(item), ...(card.type === 'model.image' ? { name: labelFor(item), fileId: item.modality === 'image' ? item.file_id : undefined, adopted: adopted.some(binding => sourceKey(binding.source) === sourceKey(item.source)) } : {}) }))} disabled={disabled || !!generated && !promptDraft} onChange={changePrompt} />
     </div>
     {!busy && (disabled || runDisabled) && <small role="status">{uiText("当前不可提交，请核对保存与运行状态")}</small>}

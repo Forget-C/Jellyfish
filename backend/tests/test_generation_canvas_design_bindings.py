@@ -9,24 +9,18 @@ from tests.test_generation_canvas_api import canvas_client, canvas_file_store  #
 @pytest.mark.parametrize('kind,code,message', [
     ('acceptance', 'INVALID_REQUIREMENT_BINDING', '请选择直接候选中适用的对象或验收要求'),
     ('shot', 'INVALID_NARRATIVE_BINDING', '请选择直接候选中的明确关系'),
-    ('blocking', 'INVALID_SPATIAL_BINDING', '请选择直接候选中的明确空间关系'),
-    ('dialogue', 'INVALID_DESIGN_BINDING', '请选择直接候选中的具体对象'),
-    ('performance', 'INVALID_DESIGN_BINDING', '请选择直接候选中的具体对象'),
-    ('continuity', 'INVALID_CONSTRAINT_BINDING', '请选择直接候选中的明确关系'),
 ])
 @pytest.mark.parametrize('problem', ['disconnected', 'missing_identity', 'foreign_canvas', 'duplicate', 'wrong_port'])
 async def test_design_binding_errors_keep_exact_diagnostic(canvas_client, kind, code, message, problem):
     canvas = (await seed_scene_canvas(canvas_client, '/canvases/p', json={'name': '关系校验'})).json()['data']
     doc = canvas['document']
-    port = 'acceptance_basis' if kind == 'acceptance' else 'speaker' if kind == 'dialogue' else 'participant'
+    port = 'acceptance_basis' if kind == 'acceptance' else 'participant'
     binding = {'id': 'selected', 'input_port': port, 'source': {
         'canvas_id': canvas['id'], 'card_id': 'person', 'port_id': 'object', 'position': 0, 'object_id': 'person'}}
     doc.update(cards=[{'id': 'person', 'type': 'content.character', 'name': '人物', 'object_id': 'person'},
         {'id': 'design', 'type': 'direction.' + kind, 'input_bindings': [binding]}],
         edges=[{'id': 'edge', 'source_card': 'person', 'source_port': 'object', 'target_card': 'design', 'target_port': port}],
         input_order={'design': {port: ['edge']}})
-    if kind == 'dialogue':
-        doc['cards'][1]['dialogue_id'] = 'dialogue'
     if kind == 'acceptance':
         doc['cards'][0] = {'id': 'person', 'type': 'direction.criterion', 'criterion_id': 'person', 'name': '清晰可见'}
         doc['cards'][1]['type'] = 'direction.shot'
@@ -44,8 +38,6 @@ async def test_design_binding_errors_keep_exact_diagnostic(canvas_client, kind, 
         binding['input_port'] = 'unknown'
     if kind == 'acceptance' and problem == 'wrong_port':
         code, message = 'INVALID_NARRATIVE_BINDING', '请选择直接候选中的明确关系'
-    if kind == 'performance' and problem in ('duplicate', 'wrong_port'):
-        message = '请选择已接入的明确关系用途'
     response = await canvas_client.put(canvas_url(f"/canvases/p/{canvas['id']}"), json={
         'request_id': 'save', 'expected_revision': 0, 'document': doc})
     assert response.status_code == 422, response.text
@@ -59,7 +51,7 @@ async def test_acceptance_error_precedes_earlier_card_and_binding_errors(canvas_
     source = {'canvas_id': canvas['id'], 'card_id': 'missing', 'port_id': 'object', 'position': 0}
     doc = canvas['document']
     doc['cards'] = [
-        {'id': 'earlier', 'type': 'direction.performance', 'input_bindings': [
+        {'id': 'earlier', 'type': 'direction.shot', 'input_bindings': [
             {'id': 'first', 'input_port': 'participant', 'source': source}]},
         {'id': 'later', 'type': 'direction.shot', 'input_bindings': [
             {'id': 'other', 'input_port': 'participant', 'source': source},
@@ -83,14 +75,14 @@ async def test_binding_order_keeps_category_error_before_later_declaration_error
         bindings.reverse()
     doc = canvas['document']
     doc.update(cards=[{'id': 'place', 'type': 'content.place', 'name': '场所', 'object_id': 'place'},
-        {'id': 'act', 'type': 'direction.performance', 'input_bindings': bindings}],
+        {'id': 'act', 'type': 'direction.shot', 'input_bindings': bindings}],
         edges=[{'id': 'edge', 'source_card': 'place', 'source_port': 'object', 'target_card': 'act', 'target_port': 'participant'}],
         input_order={'act': {'participant': ['edge']}})
     response = await canvas_client.put(canvas_url(f"/canvases/p/{canvas['id']}"), json={
         'request_id': 'save', 'expected_revision': 0, 'document': doc})
     assert response.status_code == 422, response.text
-    assert response.json()['detail'] == {'code': 'INVALID_DESIGN_BINDING' if reverse else 'INVALID_DESIGN_CATEGORY',
-        'severity': 'error', 'message': '请选择已接入的明确关系用途' if reverse else '对象类别不适用于此关系',
+    assert response.json()['detail'] == {'code': 'INVALID_NARRATIVE_BINDING' if reverse else 'INVALID_NARRATIVE_CATEGORY',
+        'severity': 'error', 'message': '请选择直接候选中的明确关系' if reverse else '对象类别不适用于此叙事关系',
         'target': {'card_id': 'act', 'path': ['input_bindings', 'declaration' if reverse else 'category']}, 'blocks': ['save']}
 
 
@@ -110,7 +102,7 @@ async def test_adopted_reference_draft_saves_but_cannot_publish_or_run(canvas_cl
     reference = {'id': 'reference', 'type': 'reference.character', 'object_id': 'person', 'name': '人物',
                  'image_binding': {'file_id': file['id'], 'source': source}}
     doc.update(cards=[{'id': 'image', 'type': 'content.image', 'file_id': file['id']}, reference,
-        {'id': 'act', 'type': 'direction.performance', 'input_bindings': [{'id': 'person', 'input_port': 'participant',
+        {'id': 'act', 'type': 'direction.shot', 'input_bindings': [{'id': 'person', 'input_port': 'participant',
             'source': {**source, 'card_id': 'reference', 'port_id': 'object', 'object_id': 'person'}}]},
         {'id': 'model', 'type': 'model.image', 'model_id': 'canvas-image',
          'prompt': {'segments': [{'kind': 'text', 'id': 'body', 'text': '生成人物'}]},

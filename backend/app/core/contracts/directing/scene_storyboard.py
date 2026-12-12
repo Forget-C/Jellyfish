@@ -73,11 +73,11 @@ class StoryboardScope(Contract):
 
 
 class StoryboardDependency(Contract):
-    """设计引用的是逻辑字段；组装时解析为分拆后的真实卡和用途。"""
+    """设计引用的是逻辑字段；组装时按制作范围展开适用内容。"""
 
     design_id: Identity
     field_id: Identity
-    relation: Literal['context', 'anchor', 'position', 'event'] = 'context'
+    relation: Literal['context', 'event'] = 'context'
     candidate: bool = False
 
 
@@ -102,31 +102,14 @@ class StoryboardObject(Contract):
     excerpt: Text = Field(max_length=1500)
 
 
-class StoryboardFrameTarget(Contract):
-    """逻辑运镜及指定画面，不携带画布物理身份。"""
-
-    design_id: Identity
-    phase_id: Identity
-
-
-class StoryboardMovementPhase(Contract):
-    """运镜中的独立画面及其设计范围。"""
-
-    id: Identity
-    name: Text = Field(max_length=120)
-    frame: StoryboardField
-
-
 class StoryboardDesign(Contract):
-    """一个逻辑设计，字段按实际适用范围映射到现有卡型。"""
+    """分镜业务主题，按实际适用范围写入对应制作提示词。"""
 
     id: Identity
-    card_type: str
+    topic: str
     object_id: Identity | None = None
     adoption: Literal['model', 'dependency'] = 'model'
     fields: dict[str, StoryboardField] = Field(default_factory=dict, max_length=32)
-    phases: list[StoryboardMovementPhase] = Field(default_factory=list, max_length=16)
-    frame_target: StoryboardFrameTarget | None = None
 
 
 class StoryboardOccurrence(Contract):
@@ -199,7 +182,6 @@ class StoryboardShot(Contract):
     estimated_seconds: int | None = Field(default=None, gt=0, le=600)
     condition_ids: list[Identity] = Field(default_factory=list, max_length=20)
     occurrences: list[StoryboardOccurrence] = Field(default_factory=list, max_length=16)
-    frame_targets: list[StoryboardFrameTarget] = Field(default_factory=list, max_length=20)
     planned_frame_mode: Literal['first_frame', 'first_last_frames'] | None = Field(default=None, exclude_if=lambda value: value is None)
     designs: list[StoryboardDesign] = Field(default_factory=list, max_length=MAX_SHOT_DESIGNS)
 

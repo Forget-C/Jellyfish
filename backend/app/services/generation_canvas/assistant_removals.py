@@ -67,6 +67,4 @@ def apply_removal(document: CanvasDocument, card_id: str, target: CanvasRemovalT
                 segment.references = [ref for ref in segment.references if ref.binding_id != target.binding_id]
         card.prompt.segments = [segment for segment in card.prompt.segments
                                 if not isinstance(segment, PromptReference) or segment.binding_id != target.binding_id]
-    if hasattr(card, 'frame_targets'):
-        card.frame_targets = [entry for entry in card.frame_targets if entry.binding_id != target.binding_id]
     card.input_bindings = [item for item in card.input_bindings if item.id != target.binding_id]

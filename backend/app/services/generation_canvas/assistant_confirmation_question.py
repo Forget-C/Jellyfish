@@ -10,7 +10,6 @@ from sqlalchemy import select
 from app.models.canvas_assistant import CanvasAssistantTurn
 from app.schemas.canvas_assistant import CanvasAssistantConfirmationFeedbackIntent, CanvasAssistantConflictRetry
 from app.schemas.canvas_assistant_edit import CanvasAssistantEditGroup, CanvasAssistantProposal
-from app.schemas.canvas_edit_intents import MovementFieldEdit
 from app.schemas.generation_canvas import CanvasDocument
 from app.services.generation_canvas.catalog import CARD_TITLES
 from app.services.generation_canvas.assistant_versioned_approval import (
@@ -109,7 +108,7 @@ def _confirmation_scope(group, conflicts, differences, edges, cards, canvas_id):
     for edit in group.edits:
         target = edit.target
         scope.add(edit.card_id)
-        for attr in ('source_card', 'target_card', 'movement_card_id'):
+        for attr in ('source_card', 'target_card'):
             if card_id := getattr(target, attr, None):
                 scope.add(card_id)
         if use := getattr(target, 'use', None):
@@ -143,9 +142,6 @@ def _saved_fields(group, cards, document):
     for edit in group.edits:
         target = edit.target
         card = cards.get(edit.card_id)
-        if target.kind == 'adjust_shot_movement':
-            card = cards.get(target.movement_card_id)
-            target = MovementFieldEdit(kind='movement_field', field=target.movement_field)
         field = editable_text(card, target, document)
         if field is not None:
             values.append({'card_id': card.id, 'field': target.model_dump(mode='json'), 'value': field.text})

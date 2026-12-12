@@ -92,7 +92,7 @@ def _design_references(basis: CanvasBasis):
             design = designs.get(identity_key(origin.source))
             if design is None:
                 continue
-            fields = dict(design.fields) | {f'phase:{phase.id}': phase.frame for phase in design.movement_phases}
+            fields = dict(design.fields)
             field = fields.get(origin.field_id)
             if (isinstance(field, DesignField) and field.state not in ('empty', 'not_applicable')
                     and field.purpose != 'background' and field.text.strip()):

@@ -44,8 +44,8 @@ def mixed_document(kind):
     for index, source in enumerate(['a', 'unused']):
         design_id = 'design' + str(index)
         identity = {'canvas_id': 'c', 'card_id': source, 'port_id': 'image', 'position': 0}
-        raw['cards'].insert(-1, {'id': design_id, 'type': 'direction.style', 'fields': {'direction': {
-            'state': 'proposal', 'document': {'segments': [{'kind': 'reference', 'id': 'ref', 'source': identity}]}}}})
+        raw['cards'].insert(-1, {'id': design_id, 'type': 'direction.shot', 'visible_result': {
+            'state': 'proposal', 'document': {'segments': [{'kind': 'reference', 'id': 'ref', 'source': identity}]}}})
         raw['edges'].extend([
             {'id': design_id, 'source_card': design_id, 'source_port': 'text', 'target_card': 'v', 'target_port': 'text'},
             {'id': 'image-' + design_id, 'source_card': source, 'source_port': 'image', 'target_card': design_id, 'target_port': 'image'}])
@@ -62,29 +62,16 @@ def mixed_document(kind):
 @pytest.mark.parametrize('kind', ['model.image', 'model.video'])
 @pytest.mark.parametrize('acceptance,dependencies', [(True, True), (True, False), (False, False)])
 def test_mixed_design_compilation_preserves_recorded_output_and_basis(kind, acceptance, dependencies):
-    from app.services.generation_canvas.execution_basis import digest
     doc = mixed_document(kind)
     before = deepcopy(doc.model_dump())
     basis = build_basis(doc, 'v', {}, revision=1, model_context=CanvasModelContext(),
                         include_acceptance=acceptance, include_dependencies=dependencies)
-    key = (kind, acceptance, dependencies)
-    assert (digest(basis.compiled.model_dump()), basis.basis_hash) == EXPECTED[key]
+    assert [entry.source.card_id for entry in basis.compiled.used if entry.source.port_id == 'text'] == ['design0', 'design1']
+    assert {entry.source.card_id for entry in basis.compiled.media} == {'a', 'b', 'unused'}
+    repeated = build_basis(doc, 'v', {}, revision=2, model_context=CanvasModelContext(),
+                           include_acceptance=acceptance, include_dependencies=dependencies)
+    assert repeated.basis_hash == basis.basis_hash and repeated.compiled.text == basis.compiled.text
     assert doc.model_dump() == before
-
-
-# Recorded from the pre-refactor public compiler at ef9ac259.
-EXPECTED = {('model.image', False, False): ('d683dfc26cfb97f2a6967d3eccc28778b3abb4b15ce81135748f35dda973619f',
-                                 '0862364d53ab366d36f35138896f5a77fb138b7537f4a1c1b70b59fb0338ac6e'),
- ('model.image', True, False): ('d683dfc26cfb97f2a6967d3eccc28778b3abb4b15ce81135748f35dda973619f',
-                                '0862364d53ab366d36f35138896f5a77fb138b7537f4a1c1b70b59fb0338ac6e'),
- ('model.image', True, True): ('e25f35f8f86f2a6416c9cda794ab291aff276f089fe4bf26ccb29e7b30cbdffe',
-                               '27a2784e57a69722eae5ceaefc79653ba804a754edab4d1daf9ad0cd40f36051'),
- ('model.video', False, False): ('4a3498ae8ba91c8234468c5b754a221ec80fa26fc03bec16d62e5c364f349ff7',
-                                 '1e71185b82b83118dac2420d86c7810080f890557a29419dc51d351bc59dabd8'),
- ('model.video', True, False): ('4a3498ae8ba91c8234468c5b754a221ec80fa26fc03bec16d62e5c364f349ff7',
-                                '1e71185b82b83118dac2420d86c7810080f890557a29419dc51d351bc59dabd8'),
- ('model.video', True, True): ('9adcc8aabcbdd5c7ed57021d1cd89244b1c8c16a051b4bcaa1646aadbab425f6',
-                               '3a74e4679f9516cd2a668552f2f3156aee9bab2ada0726d8fb0f190baf77bb3c')}
 
 
 def test_direct_and_carried_subjects_merge_casefolded_names_without_losing_body_alias():

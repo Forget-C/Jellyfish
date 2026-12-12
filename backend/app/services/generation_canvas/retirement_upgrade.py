@@ -1,4 +1,5 @@
 """在停写升级事务内先排查活动任务，再阻断已退役结构的恢复与写回。"""
+from copy import deepcopy
 from datetime import UTC, datetime
 
 from sqlalchemy import MetaData, Table, select
@@ -35,6 +36,28 @@ def _affected(value, ids):
         if _affected(item, ids):
             return True
     return False
+
+
+def _upgrade_report_input(compiled: dict, retired: set[str]) -> None:
+    """历史输入保留实际提交文字、媒体和位置，移除失效的强类型投影。"""
+    for output in compiled.get('used', []):
+        payload = output.get('payload') or {}
+        kind = payload.get('kind')
+        if kind == 'design':
+            if payload.get('design_type') in RETIRED_TYPES:
+                retired.add(output['source']['card_id'])
+                output['payload'] = {'kind': 'text', 'text': payload['text']}
+                continue
+            for key in ('participant_id', 'references', 'spatial_relations', 'dialogue_id', 'dialogue_basis',
+                        'movement_phases', 'frame_states', 'frame_target_state', 'requires_frame_target'):
+                payload.pop(key, None)
+            if 'narrative_relations' in payload:
+                payload['narrative_relations'] = [relation for relation in payload['narrative_relations']
+                                                  if relation['input_port'] == 'participant']
+        elif kind in ('dialogue_reference', 'spatial_reference') or (
+                kind == 'narrative_reference' and payload['category'] != 'shot'):
+            retired.add(output['source']['card_id'])
+            output.pop('payload')
 
 
 class _Upgrade:
@@ -205,12 +228,16 @@ class _Upgrade:
     def reports(self):
         # 已冻结到报告的文字和结果保留。失去专用检查依据的项目单独停止复核。
         reports = self.table('generation_canvas_check_reports')
-        for key, canvas_id, report in self.db.execute(select(reports.c.id, reports.c.canvas_id, reports.c.report)
-                                                       .where(reports.c.canvas_id.in_(self.removed))):
-            stale = [item['id'] for item in report.get('items', ()) if _affected(item, self.removed[canvas_id])
+        for key, canvas_id, report in self.db.execute(select(reports.c.id, reports.c.canvas_id, reports.c.report)):
+            retired = set(self.removed.get(canvas_id, ()))
+            updated = deepcopy(report)
+            _upgrade_report_input(updated.get('basis', {}).get('input', {}), retired)
+            stale = [item['id'] for item in report.get('items', ()) if _affected(item, retired)
                      and not item.get('standard') and not report.get('product')]
-            if stale and stale != report.get('_retired_items'):
-                self.db.execute(reports.update().where(reports.c.id == key).values(report={**report, '_retired_items': stale}))
+            if stale:
+                updated['_retired_items'] = stale
+            if updated != report:
+                self.db.execute(reports.update().where(reports.c.id == key).values(report=updated))
 
 
 def protect_retired_writes(connection: Connection) -> None:

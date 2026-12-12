@@ -2,7 +2,7 @@
 from typing import Protocol
 from app.core.contracts.generation_canvas import BasisTextOutputPayload, NamedImageObject
 from app.schemas.generation_canvas import (
-    MovementCard, CompositionCard, VisualStyleCard, CameraCard, LightingCard, FocusCard, SoundDirectionCard, SpatialDirectionCard, PerformanceDirectionCard, CardDefinition, CanvasResolvedOutput, CreativeBasisCard, MediaContentCard,
+    AcceptanceCriterionCard, ShotDesignCard, CardDefinition, CanvasResolvedOutput, CreativeBasisCard, MediaContentCard,
     NamedImageReferenceCard, NamedImagePayload, ObjectDescriptionCard, ObjectReferencePayload, DescriptionTextPayload, ModelCard, OutputIdentity, TextContentCard, TextOutputPayload, MediaOutputPayload,
 )
 
@@ -19,38 +19,12 @@ class ContentOutputHandler:
     """普通内容只发布自己的正文或具体文件。"""
     def publish(self, canvas_id, card, adopted_inputs, published_results):
         """内容卡没有持续输入，描述来源只随明确描述出口提供。"""
-        from app.schemas.generation_canvas import NarrativeDirectionCard, GuidanceDirectionCard
-        if isinstance(card, (CameraCard, LightingCard, FocusCard)):
-            from app.services.generation_canvas.static_visual_design import publish_static_design
-            return publish_static_design(canvas_id, card, adopted_inputs)
-        if isinstance(card, CompositionCard):
-            from app.services.generation_canvas.composition import publish_composition
-            return publish_composition(canvas_id, card, adopted_inputs)
-        if isinstance(card, MovementCard):
-            from app.services.generation_canvas.movement import publish_movement
-            return publish_movement(canvas_id, card, adopted_inputs)
-        if isinstance(card, VisualStyleCard):
-            from app.services.generation_canvas.visual_style import publish_style
-            return publish_style(canvas_id, card)
-        if isinstance(card, GuidanceDirectionCard):
+        if isinstance(card, AcceptanceCriterionCard):
             from app.services.generation_canvas.guidance import publish_guidance
             return publish_guidance(canvas_id, card, adopted_inputs)
-        from app.schemas.generation_canvas import ConstraintDirectionCard
-        if isinstance(card, ConstraintDirectionCard):
-            from app.services.generation_canvas.continuity import publish_constraint
-            return publish_constraint(canvas_id, card, adopted_inputs)
-        if isinstance(card, NarrativeDirectionCard):
+        if isinstance(card, ShotDesignCard):
             from app.services.generation_canvas.narrative import publish_narrative
             return publish_narrative(canvas_id, card, adopted_inputs)
-        if isinstance(card, SpatialDirectionCard):
-            from app.services.generation_canvas.spatial import publish_spatial
-            return publish_spatial(canvas_id, card, adopted_inputs)
-        if isinstance(card, SoundDirectionCard):
-            from app.services.generation_canvas.sound import publish_sound
-            return publish_sound(canvas_id, card, adopted_inputs)
-        if isinstance(card, PerformanceDirectionCard):
-            from app.services.generation_canvas.performance import publish_design
-            return publish_design(canvas_id, card, adopted_inputs)
         if isinstance(card, NamedImageReferenceCard):
             # 图外围控制名称就绪；保存校验仍需核对草稿的稳定身份。
             obj = NamedImageObject(object_id=card.name_binding.object_id if card.name_binding else card.object_id or (card.scene_object_source.object_id if card.scene_object_source else card.id), name=card.name.strip(), category=card.type.split('.')[1])

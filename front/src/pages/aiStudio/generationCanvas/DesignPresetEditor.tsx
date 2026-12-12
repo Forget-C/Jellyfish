@@ -18,25 +18,21 @@ import './designPresetEditor.css'
 
 type Props = {
   fields: Record<string, DesignField | null | undefined>; labels: Record<string, string>; presets: VisualPreset[];
-  children: ReactNode; scopeTools?: ReactNode; advancedTitle?: string; candidates?: ReactNode; relations?: ReactNode; direct?: boolean; current: string; disabled?: boolean; editorOpen?: boolean;
-  category?: { value: string; labels: Record<string, string> };
-  additionalDesign?: boolean;
+  children: ReactNode; scopeTools?: ReactNode; relations?: ReactNode; current: string; disabled?: boolean; editorOpen?: boolean;
   onApply: (preset: VisualPreset) => void | boolean; onUndo?: () => void;
 }
 const describe = (value?: ReferenceDesignField | null, defaults?: DesignField) => value ? [value.text || uiText("无正文"), designFieldMetadata(value, defaults), value.document?.segments?.some(segment => segment.kind === 'reference') ? uiText("含引用（应用后替换）") : ''].filter(Boolean).join(' · ') : uiText("未填写")
 
-type PresetField = ReferenceDesignField & { size?: string | null }
-
 /** Compare design values while keeping provenance and structured references distinct from displayed text. */
-function matchesPresetField(actual: PresetField | undefined, expected: PresetField) {
+function matchesPresetField(actual: ReferenceDesignField | undefined, expected: ReferenceDesignField) {
   if (!actual || actual.document?.segments?.some(segment => segment.kind === 'reference')) return false
   const text = actual.document ? actual.document.segments?.map(segment => segment.kind === 'text' ? segment.text : '').join('') : actual.text
   return (text || '') === (expected.text || '') && (actual.state || 'empty') === (expected.state || 'empty')
-    && (actual.purpose || 'design') === (expected.purpose || 'design') && (actual.size ?? null) === (expected.size ?? null)
+    && (actual.purpose || 'design') === (expected.purpose || 'design')
 }
 
 /** Choose the initial mode from the effective design, then retain the mode for this open session. */
-export function DesignPresetEditor({ fields, labels, presets, children, advancedTitle = '设计参数', scopeTools, candidates, relations, direct = false, current, disabled, editorOpen = true, category, additionalDesign = false, onApply, onUndo }: Props) {
+export function DesignPresetEditor({ fields, labels, presets, children, scopeTools, relations, current, disabled, editorOpen = true, onApply, onUndo }: Props) {
   const uiText = useUiText()
   const { token } = theme.useToken()
   const references = useContext(DesignReferenceContext)
@@ -49,12 +45,12 @@ export function DesignPresetEditor({ fields, labels, presets, children, advanced
   const [notice, setNotice] = useState('')
   const modeButton = useRef<HTMLElement>(null)
   const configuredFields = Object.entries(fields).filter(([key, field]) => field && isDesignFieldConfigured({ ...field, source_locator: '' }, defaults[key]))
-  const matchingPresets = presets.filter(preset => (!category || preset.category === category.value) && Object.entries(preset.fields)
+  const matchingPresets = presets.filter(preset => Object.entries(preset.fields)
     .every(([key, expected]) => !expected || matchesPresetField(fields[key] || undefined, expected)))
   // Additional design keeps the partial preset preview available for comparison, but starts in parameters.
-  const matched = !additionalDesign ? matchingPresets.find(preset => configuredFields.every(([key]) => !!preset.fields[key])) : undefined
-  const configured = additionalDesign || !!configuredFields.length || !!category && category.value !== 'space'
-  const initialAdvanced = direct || !presets.length || configured && !matched
+  const matched = matchingPresets.find(preset => configuredFields.every(([key]) => !!preset.fields[key]))
+  const configured = !!configuredFields.length
+  const initialAdvanced = !presets.length || configured && !matched
   const advanced = sessionMode ?? initialAdvanced
   useEffect(() => {
     if (editorOpen) setSessionMode(mode => mode ?? initialAdvanced)
@@ -84,7 +80,7 @@ export function DesignPresetEditor({ fields, labels, presets, children, advanced
     frame = requestAnimationFrame(focusField)
     return () => cancelAnimationFrame(frame)
   }, [targetFieldId, targetSegmentId, targetSerial, editorOpen])
-  const savedFields = JSON.stringify([fields, category?.value])
+  const savedFields = JSON.stringify(fields)
   useEffect(() => { setNotice('') }, [savedFields])
   const availableSelected = presets.find(preset => preset.id === selected?.id)
   const availableCompare = presets.find(preset => preset.id === compare?.id)
@@ -93,7 +89,6 @@ export function DesignPresetEditor({ fields, labels, presets, children, advanced
     const before = fields[key] as ReferenceDesignField, after = { ...before, ...value, ...(before?.document ? { document: null } : {}) }
     return JSON.stringify(before || {}) === JSON.stringify(after) ? [] : [{ key, populated: isDesignFieldConfigured(before, defaults[key]), label: uiText(labels[key]), beforeText: describe(before, defaults[key]), afterText: describe(after, defaults[key]) }]
   }) : []
-  if (preview?.category && category && preview.category !== category.value) changes.push({ key: 'category', populated: true, label: uiText("连续性分类"), beforeText: category.labels[category.value] || category.value, afterText: category.labels[preview.category] || preview.category })
   const overwritten = changes.filter(change => change.populated).length
   const mode = <ConfigProvider componentDisabled={false}><Button ref={modeButton} variant="quiet" icon={advanced ? <ArrowLeftOutlined /> : <SettingOutlined />} onClick={() => { setSessionMode(!advanced); references?.changeMode(); modeButton.current?.focus({ preventScroll: true }) }}>{advanced ? uiText("返回预设") : uiText("高级设置")}</Button></ConfigProvider>
   const actions = <ConfigProvider componentDisabled={false}><WorkbenchDialogActions className="design-preset-actions" secondary={<><Button variant="quiet" icon={<UndoOutlined />} disabled={disabled || !onUndo} onClick={() => { onUndo?.(); setNotice(uiText("已撤销上一次修改")) }}>{uiText("撤销")}</Button><span role="status" className="design-preset-status">{disabled ? uiText("只读 · 可以预览与对比") : notice || (advanced ? uiText("编辑沿用画布自动保存") : matched ? uiText("匹配预设 · {{name}}", { name: uiText(matched.name) }) : configured ? uiText("自定义配置") : uiText("选择一个预设开始"))}</span></>}>
@@ -101,8 +96,8 @@ export function DesignPresetEditor({ fields, labels, presets, children, advanced
     {!advanced && <Button variant="primary" disabled={disabled || !preview || !changes.length} onClick={() => { if (preview && onApply(preview) !== false) setNotice(uiText("已应用「{{name}}」", { name: uiText(preview.name) })) }}>{uiText("应用")}</Button>}
   </WorkbenchDialogActions></ConfigProvider>
   return <div ref={owner} className="design-preset-editor" style={{ '--design-input-font': token.fontFamily } as CSSProperties}>
-    {!direct && (header ? editorOpen && createPortal(mode, header) : mode)}
-    {(references || candidates) && <div className="design-preset-candidates">{references ? references.renderCandidates(advanced) : candidates}</div>}
+    {header ? editorOpen && createPortal(mode, header) : mode}
+    {references && <div className="design-preset-candidates">{references.renderCandidates(advanced)}</div>}
     {relations && <div className="design-preset-relations">{relations}</div>}
     <div className="design-preset-layout" hidden={advanced}>
       <section className="design-preset-library"><h3>{uiText("选择预设")} <small>{presets.length} {uiText("个方案")}</small></h3><ConfigProvider componentDisabled={false}><div className="design-preset-grid">{presets.map(preset => <article key={preset.id} data-selected={preview?.id === preset.id}>
@@ -110,12 +105,12 @@ export function DesignPresetEditor({ fields, labels, presets, children, advanced
         <Button variant="quiet" size="small" aria-label={uiText("对比 {{name}}", { name: uiText(preset.name) })} aria-pressed={compare?.id === preset.id} onClick={() => { if (!preview) setSelected(preset); else if (preview.id !== preset.id) setCompare(previous => previous?.id === preset.id ? undefined : preset) }}>{compare?.id === preset.id ? uiText("取消对比") : uiText("加入对比")}</Button>
       </article>)}</div></ConfigProvider></section>
       <aside className="design-preset-detail"><h3>{preview ? uiText("方案预览") : uiText("当前设计")}</h3>{preview ? <>
-        <div className="design-preset-preview" data-comparing={!!compare}>{[preview, availableCompare].filter((preset): preset is VisualPreset => !!preset).map(preset => <figure key={preset.id}>{preset.video ? <video src={preset.video} controls muted playsInline loop aria-label={uiText("{{name}}运镜示意", { name: uiText(preset.name) })} /> : <PresetIllustration preset={preset} />}<figcaption><strong>{uiText(preset.name)}</strong><p>{uiText(preset.explanation)}</p></figcaption></figure>)}</div>
+        <div className="design-preset-preview" data-comparing={!!compare}>{[preview, availableCompare].filter((preset): preset is VisualPreset => !!preset).map(preset => <figure key={preset.id}><PresetIllustration preset={preset} /><figcaption><strong>{uiText(preset.name)}</strong><p>{uiText(preset.explanation)}</p></figcaption></figure>)}</div>
         <small className="design-preset-disclaimer">{uiText("用途示意，不代表实际生成效果")}</small>
         <details className="design-preset-changes" aria-label={uiText("预设变更清单")}><summary>{changes.length ? uiText("将填写 {{value1}} 项 · 覆盖 {{overwritten}} 项", { value1: changes.length - overwritten, overwritten }) : uiText("与当前参数一致，无需重复应用")}</summary>{changes.map(change => <details key={change.key}><summary>{change.populated ? uiText("将覆盖") : uiText("将填写")} · {change.label}</summary><p>{uiText("原值：")}{change.beforeText}</p><p>{uiText("新值：")}{change.afterText}</p></details>)}</details>
       </> : <div className="design-preset-empty"><CanvasTextPreview text={current || uiText("选择一个预设查看效果与详情，或进入高级设置填写参数。")} label={uiText("当前设计")} lines={4} /></div>}</aside>
     </div>
-    {advancedTitle && <div className="design-preset-advanced-heading" hidden={!advanced}><h3>{uiText(advancedTitle)}</h3>{scopeTools}</div>}
+    <div className="design-preset-advanced-heading" hidden={!advanced}><h3>{uiText("设计参数")}</h3>{scopeTools}</div>
     <section className="design-preset-advanced" hidden={!advanced}>{children}</section>
     {footer ? editorOpen && createPortal(actions, footer) : actions}
   </div>

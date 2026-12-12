@@ -15,10 +15,10 @@ async def carried_document(client):
     source = {'canvas_id': canvas['id'], 'card_id': 'image', 'port_id': 'image', 'position': 0}
     doc = canvas['document']
     doc.update(cards=[{'id': 'image', 'type': 'content.image', 'file_id': file_id},
-        {'id': 'style', 'type': 'direction.style', 'fields': {'direction': reference_field(source)}},
+        {'id': 'style', 'type': 'direction.shot', 'visible_result': reference_field(source)},
         {'id': 'model', 'type': 'model.image', 'input_bindings': [{'id': 'design', 'input_port': 'text', 'source': {'canvas_id': canvas['id'], 'card_id': 'style', 'port_id': 'text', 'position': 0}}]}],
-        edges=[{'id': 'reference', 'source_card': 'image', 'source_port': 'image', 'target_card': 'style', 'target_port': 'image_example'}, {'id': 'design', 'source_card': 'style', 'source_port': 'text', 'target_card': 'model', 'target_port': 'text'}],
-        input_order={'style': {'image_example': ['reference']}, 'model': {'text': ['design']}})
+        edges=[{'id': 'reference', 'source_card': 'image', 'source_port': 'image', 'target_card': 'style', 'target_port': 'image'}, {'id': 'design', 'source_card': 'style', 'source_port': 'text', 'target_card': 'model', 'target_port': 'text'}],
+        input_order={'style': {'image': ['reference']}, 'model': {'text': ['design']}})
     return canvas_url(f"/canvases/p/{canvas['id']}"), doc, file_id
 
 
@@ -31,7 +31,7 @@ async def test_image_model_receives_only_design_referenced_image_without_direct_
     assert response.status_code == 200, response.text
     compiled = (await client.get(url + '/cards/model/compile')).json()['data']
     assert [image['file_id'] for image in compiled['media']] == [file_id]
-    assert compiled['media'][0]['design_sources'] == [{'source': {'canvas_id': doc['id'], 'card_id': 'style', 'port_id': 'text', 'position': 0}, 'field_id': 'direction'}]
+    assert compiled['media'][0]['design_sources'] == [{'source': {'canvas_id': doc['id'], 'card_id': 'style', 'port_id': 'text', 'position': 0}, 'field_id': 'visible_result'}]
     assert '人物参考：image 1' in compiled['text']
     assert compiled['text'].index('导演设计 · 主要依据') < compiled['text'].index('模型正文 · 补充说明') < compiled['text'].index('低优先补充')
     assert 'DESIGN_MEDIA_CARRY_NOT_READY' not in {issue['code'] for issue in compiled['diagnostics']}
@@ -41,8 +41,7 @@ async def test_image_model_receives_only_design_referenced_image_without_direct_
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('performance', [False, True])
-async def test_worker_freezes_carried_image_and_text_model_field_reference(runtime, image_storage, monkeypatch, performance):
+async def test_worker_freezes_carried_image_and_text_model_field_reference(runtime, image_storage, monkeypatch):
     import asyncio
     import base64
     import json
@@ -74,19 +73,13 @@ async def test_worker_freezes_carried_image_and_text_model_field_reference(runti
     source = lambda card_id, port: {'canvas_id': runtime.canvas_id, 'card_id': card_id, 'port_id': port, 'position': 0}
     doc = runtime.document
     doc['cards'] += [{'id': 'reference', 'type': 'content.image', 'file_id': 'reference'},
-        {'id': 'style', 'type': 'direction.style', 'fields': {'direction': reference_field(source('reference', 'image')), 'notes': reference_field(source('m', 'text'), '原文：')}},
+        {'id': 'style', 'type': 'direction.shot', 'visible_result': reference_field(source('reference', 'image')), 'narrative_role': reference_field(source('m', 'text'), '原文：')},
         {'id': 'image', 'type': 'model.image', 'model_id': 'image-' + runtime.model_id, 'config': {'count': 1},
          'input_bindings': [{'id': 'design', 'input_port': 'text', 'source': source('style', 'text')}]}]
-    if performance:
-        values = doc['cards'][2].pop('fields')
-        doc['cards'][2].update(type='direction.environment', activity=values['direction'], reason=values['notes'])
-    doc['edges'] = [{'id': 'ref', 'source_card': 'reference', 'source_port': 'image', 'target_card': 'style', 'target_port': 'image_example'},
+    doc['edges'] = [{'id': 'ref', 'source_card': 'reference', 'source_port': 'image', 'target_card': 'style', 'target_port': 'image'},
                     {'id': 'text', 'source_card': 'm', 'source_port': 'text', 'target_card': 'style', 'target_port': 'text'},
                     {'id': 'design', 'source_card': 'style', 'source_port': 'text', 'target_card': 'image', 'target_port': 'text'}]
-    doc['input_order'] = {'style': {'image_example': ['ref'], 'text': ['text']}, 'image': {'text': ['design']}}
-    if performance:
-        doc['edges'][0]['target_port'] = 'image'
-        doc['input_order']['style']['image'] = doc['input_order']['style'].pop('image_example')
+    doc['input_order'] = {'style': {'image': ['ref'], 'text': ['text']}, 'image': {'text': ['design']}}
     saved = await runtime.client.put(runtime.url, json={'request_id': 'design', 'expected_revision': 1, 'document': doc})
     assert saved.status_code == 200, saved.text
     preview = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'image'})).json()['data']
@@ -94,7 +87,7 @@ async def test_worker_freezes_carried_image_and_text_model_field_reference(runti
     accepted = await runtime.client.post(runtime.url + '/runs', json={'request_id': 'image', 'preview_token': preview['preview_token']})
     assert accepted.status_code == 200, accepted.text
     doc['cards'][0]['prompt']['segments'][0]['text'] = '运行后新原文'
-    (doc['cards'][2] if performance else doc['cards'][2]['fields'])['empty_space' if performance else 'colors'] = {'state': 'proposal', 'text': '运行后新参数'}
+    doc['cards'][2]['estimated_duration'] = {'state': 'proposal', 'text': '运行后新参数'}
     assert (await runtime.client.put(runtime.url, json={'request_id': 'later', 'expected_revision': 2, 'document': doc})).status_code == 200
     stale = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'image'})).json()['data']
     assert 'INPUT_STALE' in {issue['code'] for issue in stale['diagnostics']}
@@ -124,9 +117,9 @@ async def test_shared_source_dedup_and_design_local_tokens_follow_actual_positio
     url, doc, _ = await carried_document(client)
     other_file = (await client.post('/files/upload', data={'project_id': 'p', 'usage_kind': 'generation_upload'}, files={'file': ('other.png', b'other', 'image/png')})).json()['data']['id']
     source = lambda card_id: {'canvas_id': doc['id'], 'card_id': card_id, 'port_id': 'image', 'position': 0}
-    doc['cards'][1]['fields']['direction'] = reference_field(source('image'), '\\@图片1 字面量；甲：')
+    doc['cards'][1]['visible_result'] = reference_field(source('image'), '\\@图片1 字面量；甲：')
     doc['cards'].insert(2, {'id': 'other-image', 'type': 'content.image', 'file_id': other_file})
-    doc['cards'].insert(3, {'id': 'other-style', 'type': 'direction.camera', 'fields': {'viewpoint': reference_field(source('other-image'), '乙：'), 'support': reference_field(source('image'), '共享：')}})
+    doc['cards'].insert(3, {'id': 'other-style', 'type': 'direction.shot', 'visible_result': reference_field(source('other-image'), '乙：'), 'narrative_role': reference_field(source('image'), '共享：')})
     doc['edges'] += [{'id': 'other-image', 'source_card': 'other-image', 'source_port': 'image', 'target_card': 'other-style', 'target_port': 'image'},
                      {'id': 'shared', 'source_card': 'image', 'source_port': 'image', 'target_card': 'other-style', 'target_port': 'image'},
                      {'id': 'other-design', 'source_card': 'other-style', 'source_port': 'text', 'target_card': 'model', 'target_port': 'text'},
@@ -143,12 +136,12 @@ async def test_shared_source_dedup_and_design_local_tokens_follow_actual_positio
     assert '@图片1 字面量；甲：image 2' in compiled['text']
     assert '乙：image 1' in compiled['text'] and '共享：image 2' in compiled['text']
     assert [item['source']['card_id'] for item in compiled['media'][1]['design_sources']] == ['style', 'other-style']
-    doc['cards'][1]['fields']['direction']['state'] = 'not_applicable'
+    doc['cards'][1]['visible_result']['state'] = 'not_applicable'
     assert (await client.put(url, json={'request_id': 'inactive', 'expected_revision': 1, 'document': doc})).status_code == 200
     active = (await client.get(url + '/cards/model/compile')).json()['data']
     assert [item['source']['card_id'] for item in active['media']] == ['other-image', 'image']
     assert len(active['media'][1]['design_sources']) == 1
-    doc['cards'][3]['fields']['support']['state'] = 'empty'
+    doc['cards'][3]['narrative_role']['state'] = 'empty'
     assert (await client.put(url, json={'request_id': 'last', 'expected_revision': 2, 'document': doc})).status_code == 200
     last = (await client.get(url + '/cards/model/compile')).json()['data']
     assert [item['source']['card_id'] for item in last['media']] == ['other-image']
@@ -172,10 +165,10 @@ async def test_carried_distinct_identity_same_file_is_not_collapsed_and_limits_a
     url, doc, file_id = await carried_document(client)
     alias = {'canvas_id': doc['id'], 'card_id': 'alias', 'port_id': 'image', 'position': 0}
     doc['cards'].insert(1, {'id': 'alias', 'type': 'content.image', 'file_id': file_id})
-    doc['cards'][2]['fields']['notes'] = reference_field(alias, '另一身份：')
+    doc['cards'][2]['narrative_role'] = reference_field(alias, '另一身份：')
     doc['cards'][-1]['model_id'] = 'canvas-image'
     doc['edges'].append({'id': 'alias', 'source_card': 'alias', 'source_port': 'image', 'target_card': 'style', 'target_port': 'image'})
-    doc['input_order']['style']['image'] = ['alias']
+    doc['input_order']['style']['image'] = ['reference', 'alias']
     assert (await client.put(url, json={'request_id': 'limits', 'expected_revision': 0, 'document': doc})).status_code == 200
     register_image_model_capability(provider='openai', model_prefix='canvas-image', capability=ImageModelCapability(max_reference_images=1, supports_duplicate_reference_images=False))
     try:
@@ -197,7 +190,7 @@ async def test_carried_missing_and_unsupported_media_block_instead_of_disappeari
     video_id = (await client.post('/files/upload', data={'project_id': 'p', 'usage_kind': 'generation_upload'}, files={'file': ('video.mp4', b'video', 'video/mp4')})).json()['data']['id']
     doc['cards'][0] = {'id': 'video', 'type': 'content.video', 'file_id': video_id}
     source = {'canvas_id': doc['id'], 'card_id': 'video', 'port_id': 'video', 'position': 0}
-    doc['cards'][1]['fields']['direction'] = reference_field(source)
+    doc['cards'][1]['visible_result'] = reference_field(source)
     doc['edges'][0].update(source_card='video', source_port='video', target_port='video')
     doc['input_order']['style'] = {'video': ['reference']}
     assert (await client.put(url, json={'request_id': 'video', 'expected_revision': 1, 'document': doc})).status_code == 200
@@ -231,7 +224,7 @@ async def test_model_image_result_is_frozen_and_staleness_ignores_unused_candida
     source = lambda card_id, port: {'canvas_id': runtime.canvas_id, 'card_id': card_id, 'port_id': port, 'position': 0}
     doc = runtime.document
     doc['cards'] += [{'id': 'unused', 'type': 'content.text', 'text': '未引用的候选'},
-        {'id': 'style', 'type': 'direction.style', 'fields': {'direction': reference_field(source('image', 'image'))}},
+        {'id': 'style', 'type': 'direction.shot', 'visible_result': reference_field(source('image', 'image'))},
         {'id': 'consumer', 'type': 'model.image', 'model_id': runtime.model_id, 'config': {'count': 1},
          'input_bindings': [{'id': 'design', 'input_port': 'text', 'source': source('style', 'text')}]}]
     doc['edges'] = [{'id': 'ref', 'source_card': 'image', 'source_port': 'image', 'target_card': 'style', 'target_port': 'image'},
@@ -261,23 +254,3 @@ async def test_model_image_result_is_frozen_and_staleness_ignores_unused_candida
     assert not stale['current_outputs']['consumer'][0]['basis_current']
     invalid = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'consumer'})).json()['data']
     assert 'INPUT_STALE' in {item['code'] for item in invalid['diagnostics']}
-
-
-@pytest.mark.asyncio
-async def test_composition_target_carries_whole_movement_and_its_selected_images(canvas_client):
-    client = canvas_client
-    url, doc, _ = await carried_document(client)
-    original = doc['cards'][1]['fields']['direction']
-    doc['cards'][1] = {'id': 'movement', 'type': 'direction.movement', 'fields': {'movement_path': original},
-        'phases': [{'id': 'end', 'name': '落幅', 'frame': {'state': 'proposal', 'text': '窗边'}}]}
-    doc['cards'].insert(2, {'id': 'composition', 'type': 'direction.composition', 'fields': {'composition': {'state': 'fact', 'text': '仅构图'}},
-        'frame_target': {'card_id': 'movement', 'state_id': 'phase:end'}})
-    doc['cards'][-1]['input_bindings'][0]['source']['card_id'] = 'composition'
-    doc['edges'][0]['target_card'] = 'movement'
-    doc['edges'][1]['source_card'] = 'composition'
-    doc['input_order']['movement'] = doc['input_order'].pop('style')
-    response = await client.put(url, json={'request_id': 'target-only', 'expected_revision': 0, 'document': doc})
-    assert response.status_code == 200, response.text
-    compiled = (await client.get(url + '/cards/model/compile')).json()['data']
-    assert len(compiled['media']) == 1
-    assert {'composition', 'movement'} <= {item['source']['card_id'] for item in compiled['used']}

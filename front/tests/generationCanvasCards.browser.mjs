@@ -48,7 +48,7 @@ try {
     const file = (await response.json()).data; assert.ok(response.ok)
     media.push({ id: `${type}-card`, type: `content.${type}`, file_id: file.id })
   }
-  const cards = [{ id: 'text-one', type: 'content.character', name: '张三', category: 'character', object_id: 'character-one', text: '三十岁的人物描述' }, { id: 'text-two', type: 'content.text', text: '第二张正文' }, ...media, { id: 'model-card', type: 'model.text', model_id: null, prompt: { segments: [] }, config: {} }, { id: 'director-card', type: 'direction.fact', input_bindings: [], examples: [], scope: {} }]
+  const cards = [{ id: 'text-one', type: 'content.character', name: '张三', category: 'character', object_id: 'character-one', text: '三十岁的人物描述' }, { id: 'text-two', type: 'content.text', text: '第二张正文' }, ...media, { id: 'model-card', type: 'model.text', model_id: null, prompt: { segments: [] }, config: {} }, { id: 'director-card', type: 'direction.shot', input_bindings: [], scope: {} }]
   cards.push({ id: 'reference-card', type: 'reference.character', name: '正面角色参考', angle: '正面', image_binding: { file_id: media[0].file_id, source:{canvas_id:id,card_id:media[0].id,port_id:'image',position:0} } })
   const saved = await fetch(storyboardCanvasApi(base, id), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ request_id: crypto.randomUUID(), expected_revision: created.revision, document: { ...created.document, cards: [...cards, ...created.document.cards], edges:[{id:'reference-image',source_card:media[0].id,source_port:'image',target_card:'reference-card',target_port:'image_source'}],input_order:{'reference-card':{image_source:['reference-image']}} } }) })
   assert.ok(saved.ok, await saved.text())

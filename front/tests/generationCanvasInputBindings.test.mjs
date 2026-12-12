@@ -38,23 +38,22 @@ test('explicit cancellation protects every mention and unrelated adoption', () =
 })
 
 
-test('unreferenced cancellation removes owned frame configuration only', () => {
-  const original = { ...card(), type: 'model.video', input_bindings: [{ id: 'one', source: image, input_port: 'key_frame' }, { id: 'two', source: image, input_port: 'first_frame' }], frame_targets: [{ binding_id: 'one' }, { binding_id: 'two' }] }
+test('unused key frame removal preserves the first frame and referenced inputs', () => {
+  const original = { ...card(), type: 'model.video', input_bindings: [{ id: 'one', source: image, input_port: 'key_frame' }, { id: 'two', source: image, input_port: 'first_frame' }] }
   const canceled = withoutInputBinding(original, 'one')
-  assert.deepEqual(canceled.frame_targets, [{ binding_id: 'two' }])
   assert.equal(canceled.input_bindings[0].id, 'two')
   const referenced = { ...original, prompt: { segments: [{ kind: 'instruction', id: 'instruction', command: '关键帧参考', references: [{ kind: 'reference', id: 'ref', binding_id: 'one' }] }] } }
   assert.equal(withoutInputBinding(referenced, 'one'), referenced)
 })
 
 
-test('independent video and text selections survive their last prompt mention', () => {
+test('removing the last text mention removes the text binding even on video cards', () => {
   for (const type of ['model.video', 'model.text']) {
     const source = { ...image, port_id: 'text' }
     const original = { ...card(), type, input_bindings: [{ id: 'independent', input_port: 'text', source, prompt_owned: false }] }
     const mentioned = withEditorPrompt(original, { segments: [{ id: 'ref', kind: 'reference', source }] })
     const cleared = withEditorPrompt(mentioned, { segments: [] })
-    assert.equal(cleared.input_bindings[0].id, 'independent')
+    assert.deepEqual(cleared.input_bindings, [])
     assert.deepEqual(withoutInputBinding(cleared, 'independent').input_bindings, [])
   }
 })

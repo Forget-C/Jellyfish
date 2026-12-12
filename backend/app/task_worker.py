@@ -1318,10 +1318,7 @@ class TaskWorker:
         origins = storyboard.get('origins', {})
         canvas_shot_ids = {shot['shot_id']: origins[shot['card_id']]['semantic_key'].removeprefix('shot:')
                            for shot in storyboard.get('shots', []) if shot['card_id'] in origins}
-        beats = {f"shot:{shot['id']}:beat": shot['id'] for shot in checkpoint['review_draft']['shots'] if shot.get('beat')}
-        canvas_beat_ids = {card['id']: beats[key] for card in checkpoint['document']['cards'] if card['type'] == 'direction.beat'
-                           and (key := origins.get(card['id'], {}).get('semantic_key')) in beats}
-        return {'canvas_shot_ids': canvas_shot_ids, 'canvas_beat_ids': canvas_beat_ids, 'script_text': args['script_text'], 'mode': args['mode'],
+        return {'canvas_shot_ids': canvas_shot_ids, 'script_text': args['script_text'], 'mode': args['mode'],
                 **({'shooting_notes': args['shooting_notes']} if args.get('shooting_notes') else {}),
                 'objects': [{key: item[key] for key in ('id', 'kind', 'name', 'excerpt')} for item in args['objects']],
                 **({'effective_canvas': checkpoint['effective_canvas']} if 'effective_canvas' in checkpoint else {}),

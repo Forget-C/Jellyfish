@@ -52,6 +52,16 @@ try {
   const canvasId = new URL(page.url()).pathname.split('/').at(-1)
   const toolbar = page.getByRole('toolbar', { name: '卡片分类', exact: true })
   await toolbar.waitFor()
+  const checkCatalog = async path => {
+    const response = await fetch(api + '/api/v1/studio/generation-canvases/' + path)
+    const { cards } = (await response.json()).data
+    const types = cards.map(card => card.type)
+    assert.deepEqual(types.filter(type => type.startsWith('direction.')).sort(), ['direction.criterion', 'direction.shot'])
+    for (const type of ['review.check', 'content.text', 'content.image', 'model.text', 'model.image', 'model.video', 'processor.last_frame']) {
+      assert.ok(types.includes(type), 'missing ' + type)
+    }
+  }
+  await checkCatalog('catalog/free')
   await toolbar.getByRole('button', { name: '叙事与镜头', exact: true }).waitFor()
   await openCardList(page, '媒体处理')
   await page.getByRole('button', { name: '提取尾帧', exact: true }).waitFor()
@@ -64,7 +74,7 @@ try {
   })))
   await page.locator('.generation-surface').focus()
   await page.keyboard.press('ControlOrMeta+v')
-  await page.getByText('无法粘贴：包含当前画布不支持的分镜专属卡片', { exact: true }).waitFor()
+  await page.getByText('无法粘贴：包含当前画布不支持的卡片', { exact: true }).waitFor()
   assert.equal(await page.locator('[data-card-id]').count(), 0)
   // 服务端完成首次写入，模拟浏览器在看到回执前断线并刷新。
   const firstSaves = []
@@ -188,11 +198,14 @@ try {
   const scope = `${studio}/projects/${project}/directing/chapters/${chapter}/sequences`
   const sequence = await request(scope, { title: '开门', position: 0, source_version: createHash('sha256').update(text).digest('hex'), span: { start: 0, end: Array.from(text).length } })
   const scene = await request(`${scope}/${sequence.id}/canvases`, { name: '分镜方案' })
+  await checkCatalog(scene.id + '/catalog?project_id=' + project)
   assert.equal((await fetch(`${studio}/generation-canvases/${scene.id}`)).status, 404)
   assert.equal((await (await fetch(`${studio}/generation-canvases`)).json()).data.pagination.total, 0)
   await page.goto(`http://127.0.0.1:4471/projects/${project}/chapters/${chapter}/sequences/${sequence.id}/canvas-workbench?canvas=${scene.id}`)
   await page.getByRole('toolbar', { name: '卡片分类', exact: true }).waitFor()
-  assert.equal(await page.getByRole('toolbar', { name: '卡片分类', exact: true }).getByRole('button').count(), 10)
+  await toolbar.getByRole('button', { name: '叙事与镜头', exact: true }).waitFor()
+  await toolbar.getByRole('button', { name: '连续性与约束', exact: true }).waitFor()
+  assert.equal(await toolbar.getByRole('button').count(), 7)
   await createFrameFromMenu('提取首帧', 'processor.first_frame')
   await createFrameFromMenu('选帧为图片', 'processor.pick_frame')
   await openCardList(page, '基础卡')

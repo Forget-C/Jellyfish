@@ -79,9 +79,9 @@ async def test_adopted_sound_with_unknown_capability_is_a_nonblocking_warning(ca
         'prompt': {'segments': [{'id': 'scene', 'kind': 'text', 'text': '雨夜站台'}]},
         'input_bindings': [{'id': 'sound-binding', 'input_port': 'text', 'source': source}],
     }
+    model['prompt']['segments'].append({'kind': 'reference', 'id': 'spoken', 'binding_id': 'sound-binding'})
     document.update(
-        cards=[{'id': 'sound', 'type': 'direction.sound', 'environment': {'state': 'fact', 'text': '细雨'},
-                'scope': {'phase': '后期制作'}}, model],
+        cards=[{'id': 'sound', 'type': 'content.text', 'text': '同步生成细雨声'}, model],
         edges=[{'id': 'sound-edge', 'source_card': 'sound', 'source_port': 'text', 'target_card': 'model', 'target_port': 'text'}],
         input_order={'model': {'text': ['sound-edge']}},
     )
@@ -89,7 +89,7 @@ async def test_adopted_sound_with_unknown_capability_is_a_nonblocking_warning(ca
     assert saved.status_code == 200, saved.text
     compiled = (await canvas_client.get(url + '/cards/model/compile')).json()['data']
     assert compiled['can_run'] and '细雨' in compiled['text']
-    assert '制作阶段：后期制作' in compiled['text']
+    assert '同步生成细雨声' in compiled['text']
     preview = await canvas_client.post(url + '/precheck', json={'card_id': 'model'})
     assert preview.status_code == 200, preview.text
     assert preview.json()['data']['model']['params'] == {'ratio': '16:9', 'seconds': 5, 'seed': None}
@@ -105,6 +105,7 @@ async def test_adopted_sound_with_unknown_capability_is_a_nonblocking_warning(ca
     assert '未知' in warning['message']
 
     model['input_bindings'] = []
+    model['prompt']['segments'].pop()
     document.update(edges=[], input_order={})
     saved = await canvas_client.put(url, json={'request_id': 'unrelated', 'expected_revision': 1, 'document': document})
     assert saved.status_code == 200, saved.text

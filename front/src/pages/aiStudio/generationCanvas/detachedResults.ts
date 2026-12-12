@@ -26,9 +26,6 @@ export function retargetResultReferences(card: GenerationCard, previous: OutputI
   if ('input_bindings' in copy) {
     for (const binding of copy.input_bindings || []) if (matches(binding.source)) binding.source = next
   }
-  if ('examples' in copy) {
-    for (const example of copy.examples || []) if (matches(example.source)) example.source = next
-  }
   if ('name_binding' in copy && matches(copy.name_binding)) copy.name_binding = next
   if ('image_binding' in copy && copy.image_binding && matches(copy.image_binding.source)) copy.image_binding.source = next
   for (const { reference } of designReferences(copy)) if (matches(reference.source)) reference.source = next

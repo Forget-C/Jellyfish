@@ -24,10 +24,7 @@ _EXPLICIT_CLAUSE = re.compile(
 _ENGLISH_CLAUSE = re.compile(r'^(?:(?:the )?(?:output|video|clip|shot|frame)\s+)?(must(?: not)?|do not)\s+(.+)$', re.I)
 
 _REQUIRED_FIELDS = {
-    'direction.beat': ('audience_must_see',),
     'direction.shot': ('visible_result',),
-    'direction.fact': ('fact',),
-    'direction.creative_control': ('keep',),
     'direction.criterion': ('standard',),
 }
 

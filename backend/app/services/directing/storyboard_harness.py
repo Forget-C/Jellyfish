@@ -88,9 +88,9 @@ def draft_storyboard(harness: StoryboardHarness, args: dict) -> SceneStoryboard:
                    '所有摘录必须能在原文中唯一定位，'
                    '每镜只引用本镜头范围内的摘录。保留标点。fact.text 必须是其 excerpt 的连续原文。'
                    '拍摄要求在 shooting_notes，作为镜头切点、视点和秒数的依据；创作安排在完整模式用 proposal。'
-                   '镜头已能在 beat 和 visible_result 中写清的动作、拍法与声音只写一次。除非原文、创作者要求或制作依赖需要单独采用，不创建独立设计卡。'
-                   '独立设计卡按 supported_design_fields 选卡型和字段。例如景别与构图属于 direction.composition，机位与支撑属于 direction.camera。'
-                   '主体只在 subject_card_types 上填写，required_subject_card_types 需引用实际参与的人物或道具 ID。'
+                   '镜头已能在 beat 和 visible_result 中写清的动作、拍法与声音只写一次。除非原文、创作者要求或制作依赖需要单独采用，无需单列设计。'
+                   '独立设计按 supported_design_fields 选 topic 和字段。例如景别与构图属于 composition，机位与支撑属于 camera。'
+                   '主体只在 subject_topics 上填写，required_subject_topics 需引用实际参与的人物或道具 ID。'
                    '未决、缺失或不适用的字段省略；显式使用 undecided、absent、not_applicable 时 text 必须为空，'
                    'absent 和 not_applicable 另填原文 excerpt 和 reason。不要展开默认值。'
                    '例：{"shots":[{"id":"s1","excerpt":"逐字原文","estimated_seconds":12,'
@@ -110,8 +110,8 @@ def draft_storyboard(harness: StoryboardHarness, args: dict) -> SceneStoryboard:
                         '同一视点连续的动作用一个故事镜头，把整镜时长写入 estimated_seconds；明确切镜则逐镜写指定秒数。'
                         '单次时长不足由下一阶段按模型能力拆制作片段。每镜先用 beat 写出可以直接拍摄的动作、视点、声音和衔接。'
                         '当创作者只指定节奏、切点、拍法时，在 beat 中落实即可，场次和镜头的 designs 默认留空。'
-                        '只有另有独立交付要求、跨镜共用约束或后续卡片确实需要引用时才建对应的设计卡。'
-                        '不要为充实卡片推算焦距、机位距离或步数。普通表演节拍写入 beat，无独立制作要求时省略 occurrences。')
+                        '只有另有独立交付要求、跨镜共用约束或后续制作确实需要时才列出对应的设计。'
+                        '不要为充实设计推算焦距、机位距离或步数。普通表演节拍写入 beat，无独立制作要求时省略 occurrences。')
     if structure := args.get('structure_resume'):
         inputs['structure_resume'] = {key: value for key, value in structure.items() if key in (
             'draft', 'issues', 'selected_option', 'correction_notes', 'rejected_approaches')}

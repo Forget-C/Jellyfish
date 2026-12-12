@@ -53,14 +53,15 @@ try {
   document.cards.push(
     { id: 'fixed-image', type: 'content.image', file_id: image.file_id },
     { id: 'ref', type: 'reference.character', object_id: 'alice', name: '小雪', image_binding: { source: source('fixed-image', 'image'), file_id: image.file_id } },
-    { id: 'act', type: 'direction.performance', physical_action: { state: 'fact', text: '缓慢伸手' }, input_bindings: [{ id: 'person', input_port: 'participant', source: source('ref', 'object', 'alice') }] },
-    { id: 'consumer', type: 'model.image', model_id: 'canvas-image-model', config: { count: 3 } })
+    { id: 'act', type: 'content.text', text: '小雪缓慢伸手' },
+    { id: 'consumer', type: 'model.image', model_id: 'canvas-image-model', config: { count: 3 },
+      prompt: { segments: [{ id: 'action', kind: 'reference', binding_id: 'action-text' }] },
+      input_bindings: [{ id: 'action-text', input_port: 'text', source: source('act', 'text') }] })
   document.edges = [
     { id: 'fixed', source_card: 'fixed-image', source_port: 'image', target_card: 'ref', target_port: 'image_source' },
-    { id: 'actor', source_card: 'ref', source_port: 'object', target_card: 'act', target_port: 'participant' },
     { id: 'design', source_card: 'act', source_port: 'text', target_card: 'consumer', target_port: 'text' },
     { id: 'image', source_card: 'ref', source_port: 'image', target_card: 'consumer', target_port: 'image' }]
-  document.input_order = { ref: { image_source: ['fixed'] }, act: { participant: ['actor'] }, consumer: { text: ['design'], image: ['image'] } }
+  document.input_order = { ref: { image_source: ['fixed'] }, consumer: { text: ['design'], image: ['image'] } }
   document.cards[0].prompt.segments[0].text = 'stale portrait'
   await request('', { request_id: 'mixed', expected_revision: (await read()).revision, document: withFixedSource(canvas, document) }, 'PUT')
   await page.goto(`http://127.0.0.1:4295${storyboardCanvasPath(canvas)}`)
@@ -71,8 +72,7 @@ try {
   await card.getByRole('button', { name: '预检运行', exact: true }).click()
   const preview = page.getByRole('dialog', { name: '运行预检', exact: true })
   await preview.waitFor()
-  assert.match(await preview.textContent(), /执行 consumer/)
-  assert.doesNotMatch(await preview.textContent(), /执行 producer/)
+  assert.match(await preview.textContent(), /"execution_nodes":\s*\[\s*"consumer"\s*\]/)
   assert.match(await preview.getByRole('region', { name: '实际提交文本', exact: true }).textContent(), /缓慢伸手/)
   assert.match(await preview.getByRole('region', { name: '实际提交文本', exact: true }).textContent(), /小雪/)
   await preview.getByRole('button', { name: /^(?:仍然)?生成(?:文本|图片|视频)$/ }).click()
@@ -84,7 +84,7 @@ try {
   await page.screenshot({ path: join(output, 'mixed-desktop.png'), fullPage: true })
   await page.reload()
   await open('consumer')
-  await card.getByRole('button', { name: '解除关联 @文本1', exact: true }).waitFor()
+  await card.locator('[data-segment]').filter({ hasText: '@文本1' }).waitFor()
   await page.setViewportSize({ width: 390, height: 844 })
   assert.equal(await card.evaluate(element => element.scrollWidth <= element.clientWidth), true)
   await page.screenshot({ path: join(output, 'mixed-mobile.png'), fullPage: true })

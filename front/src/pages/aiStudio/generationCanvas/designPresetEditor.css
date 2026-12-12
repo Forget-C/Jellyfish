@@ -20,7 +20,7 @@
 .design-preset-preview { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .design-preset-preview[data-comparing="true"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .design-preset-preview figure { margin: 0; min-width: 0; }
-.design-preset-preview svg, .design-preset-preview video { width: 100%; height: auto; max-height: 220px; display: block; border-radius: 8px; background: var(--wb-inset); }
+.design-preset-preview svg { width: 100%; height: auto; max-height: 220px; display: block; border-radius: 8px; background: var(--wb-inset); }
 .design-preset-preview figcaption { font-size: 13px; margin-top: 10px; }
 .design-preset-preview p, .design-preset-disclaimer, .design-preset-status { color: var(--wb-muted); font-size: 12px; overflow-wrap: anywhere; }
 .design-preset-preview p { line-height: 1.8; margin: 6px 0 8px; }
@@ -41,7 +41,7 @@
 .design-preset-fields section > strong, .design-preset-advanced [data-design-field="standard"] section > strong { display: block; color: var(--wb-muted); font-size: 12px; margin-bottom: 8px; font-weight: 400; }
 @media (min-width: 701px) and (max-height: 760px) {
   .design-preset-choice svg { height: 92px; }
-  .design-preset-preview svg, .design-preset-preview video { max-height: 150px; }
+  .design-preset-preview svg { max-height: 150px; }
 }
 @media (max-width: 700px) {
   .design-preset-layout { display: block; overflow-y: auto; }

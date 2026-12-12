@@ -81,5 +81,5 @@ export function bindingReferences(card: GenerationCard, id: string) {
 /** 解除没有显式引用的采用，仅移除绑定拥有的配置，保留候选来源。 */
 export function withoutInputBinding(card: GenerationCard, id: string): GenerationCard {
   if (!('prompt' in card) || bindingReferences(card, id).length) return card
-  return { ...card, ...('frame_targets' in card ? { frame_targets: card.frame_targets?.filter(target => target.binding_id !== id) } : {}), input_bindings: card.input_bindings?.filter(binding => binding.id !== id) }
+  return { ...card, input_bindings: card.input_bindings?.filter(binding => binding.id !== id) }
 }

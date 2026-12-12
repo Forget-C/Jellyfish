@@ -903,7 +903,7 @@ class CanvasAssistant:
                 revision = {'rule': '只提出此字段的新值，组内其他改动由服务保留。', 'field': target.model_dump(mode='json')}
             messages.append(revision_subject(revision))
         sources = await resolve_assistant_media(self.db, self.store.project_id, command.attachment_file_ids)
-        structure_tool = structural_preview_tool(edit_draft, canvas.kind, sources) if edit_draft else None
+        structure_tool = structural_preview_tool(edit_draft, sources) if edit_draft else None
 
         # An expired lease still accounts for the remaining observed portion of its active segment.
         used = pending_budget_elapsed(pending, session.pending_until) if resuming else None

@@ -2,7 +2,6 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
-import type { DesignMediaExample } from './DesignMediaExample';
 import type { DesignScope } from './DesignScope';
 import type { InputBinding } from './InputBinding';
 import type { ReferenceDesignField } from './ReferenceDesignField';
@@ -13,11 +12,10 @@ import type { ShotProduction } from './ShotProduction';
 export type ShotDesignCard = {
     id: string;
     type_version?: number;
+    name?: string;
     scope?: DesignScope;
     source_locator?: string;
     input_bindings?: Array<InputBinding>;
-    examples?: Array<DesignMediaExample>;
-    name?: string;
     type?: 'direction.shot';
     shot_id?: (string | null);
     productions?: Array<ShotProduction>;

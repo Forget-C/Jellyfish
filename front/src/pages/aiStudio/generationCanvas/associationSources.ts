@@ -38,7 +38,6 @@ export function associationIssues(output: CanvasResolvedOutput): { message: stri
   if (payload && 'reference_issues' in payload) {
     for (const issue of payload.reference_issues || []) issues.push({ message: issue.message, fieldId: issue.field_id })
   }
-  if (payload && 'frame_target_state' in payload && payload.frame_target_state?.available === false) issues.push({ message: uiText("画面定位失效"), fieldId: 'frame_target' })
   return issues
 }
 

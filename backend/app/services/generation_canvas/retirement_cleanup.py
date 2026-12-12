@@ -30,9 +30,7 @@ def _clean_card(card, removed, designs):
         carried = [source for item in card.get('input_bindings', [])
                    for source in designs.get(item['source']['card_id'], [])]
         _filter(card, 'design_media_uses', lambda use: use['source'] in carried)
-    _filter(card, 'frame_targets', lambda target: target['binding_id'] not in bindings)
     _filter(card.get('prompt') or {}, 'segments', lambda item: _references(item, removed, bindings))
-    _filter(card.get('generated_prompt') or {}, 'designs', lambda record: record['card_id'] not in removed)
     _filter(card, 'prompt_basis', lambda record: record['card_id'] not in removed)
     for key in ('visible_result', 'narrative_role', 'estimated_duration', 'standard'):
         field = card.get(key)
@@ -109,8 +107,14 @@ def retire_designs(connection):
         removed.update(card['id'] for card in doc['cards'] if card['type'] in RETIRED_TYPES)
         changed = False
         for card in doc['cards']:
-            if card['type'] == 'review.check' and 'auto_post_check' in card:
-                del card['auto_post_check']
+            obsolete = {'review.check': 'auto_post_check', 'direction.shot': 'examples',
+                        'direction.criterion': 'examples', 'model.image': 'frame_targets'}.get(card['type'])
+            if obsolete in card:
+                del card[obsolete]
+                changed = True
+            generated = card.get('generated_prompt') or {}
+            if 'designs' in generated:
+                del generated['designs']
                 changed = True
         if not removed and not changed:
             continue

@@ -38,7 +38,7 @@ try {
   page.setDefaultTimeout(15000)
   await context.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
   const canvas = await createStoryboardCanvas(base, '筛选保持采用')
-  const document={...canvas.document,cards:[{id:'source',type:'content.text',text:'用于候选的正文'}, {id:'model',type:'model.text',model_id:'canvas-runtime-text',prompt:{segments:[]},config:{}}, {id:'other',type:'model.text',model_id:'canvas-runtime-text',prompt:{segments:[]},config:{}}, {id:'person',type:'content.character',object_id:'actor',name:'张三',text:'人物描述'}, {id:'photo',type:'direction.focus',input_bindings:[],examples:[],scope:{}}],edges:[],input_order:{}}
+  const document={...canvas.document,cards:[{id:'source',type:'content.text',text:'用于候选的正文'}, {id:'model',type:'model.text',model_id:'canvas-runtime-text',prompt:{segments:[]},config:{}}, {id:'other',type:'model.text',model_id:'canvas-runtime-text',prompt:{segments:[]},config:{}}, {id:'person',type:'content.character',object_id:'actor',name:'张三',text:'人物描述'}, {id:'photo',type:'direction.shot',input_bindings:[],scope:{}}],edges:[],input_order:{}}
   const seed=await fetch(storyboardCanvasApi(base, canvas.id),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({request_id:'seed',expected_revision:0,document: withFixedSource(canvas, document)})})
   assert.ok(seed.ok,await seed.clone().text())
   await page.goto(`http://127.0.0.1:4482${storyboardCanvasPath(canvas)}`)
@@ -104,13 +104,13 @@ try {
   await page.getByRole('button',{name:'取消连接',exact:true}).click()
   const person=page.locator('[data-card-id="person"]')
   await person.getByRole('button',{name:'右侧连接点',exact:true}).press('Enter')
-  await page.getByRole('button',{name:'连接到焦点与成像卡 · 卡片 5',exact:true}).click()
+  await page.getByRole('button',{name:'连接到镜头设计卡 · 卡片 5',exact:true}).click()
   assert.equal(await page.getByRole('menu',{name:'选择连接用途',exact:true}).count(),0)
   await page.getByRole('status').filter({hasText:'连接提供候选'}).waitFor()
   assert.equal(await person.getByRole('button',{name:'右侧连接点',exact:true}).evaluate(element=>element===document.activeElement),true,'connection restores source focus')
   await delay(1300)
   const final=(await(await fetch(storyboardCanvasApi(base, canvas.id))).json()).data
-  assert.deepEqual(final.document.edges.filter(e=>e.source_card==='person' && e.target_card==='photo').map(e=>e.target_port).sort(),['attention_object','focus_object','object','text'])
+  assert.deepEqual(final.document.edges.filter(e=>e.source_card==='person' && e.target_card==='photo').map(e=>e.target_port).sort(),['participant','text'])
   assert.equal(final.document.cards.find(c=>c.id==='photo').input_bindings.length,0)
   assert.equal(final.document.cards.find(c=>c.id==='source').text,'连接期间保留输入')
   assert.equal(final.document.cards.filter(item => item.id !== canvas.document.fixed_source.card_id).length,6)

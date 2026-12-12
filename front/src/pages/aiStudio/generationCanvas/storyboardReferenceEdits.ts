@@ -50,9 +50,8 @@ function synchronizeUses(document: CanvasDocument, changes: ReferenceChange[], o
       const replacement = (chosen.image_binding || chosen.scene_object_source) && (existing?.source.card_id === chosen.id || capability?.input_ports.includes(port))
       if ((chosen.image_binding || chosen.scene_object_source) && existing && !replacement) return { reason: '无法核实镜头模型对参考用途的支持，请先检查生产模型' }
       if (!existing && !replacement || existing?.source.card_id === chosen.id && replacement) continue
-      if (existing && !replacement && (bindingReferences(model, existing.id).length ||
-          ('frame_targets' in model && model.frame_targets?.some(target => target.binding_id === existing.id)))) {
-        return { reason: '请先解除镜头模型正文或画面目标对该参考的引用' }
+      if (existing && !replacement && bindingReferences(model, existing.id).length) {
+        return { reason: '请先解除镜头模型正文对该参考的引用' }
       }
       if (replacement && bindings.some(binding => binding.id !== use.binding_id && binding.input_port === port &&
           binding.source.card_id === chosen.id && binding.source.port_id === 'image')) {

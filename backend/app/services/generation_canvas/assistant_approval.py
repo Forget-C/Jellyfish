@@ -2,7 +2,7 @@
 
 import re
 
-from app.schemas.canvas_edit_intents import DeleteCardEdit, MovementFieldEdit, ReleaseBindingEdit, VideoPromptSegmentEdit
+from app.schemas.canvas_edit_intents import DeleteCardEdit, ReleaseBindingEdit, VideoPromptSegmentEdit
 from app.schemas.generation_canvas import CanvasDocument
 from app.services.automatic_approval import ApprovalEffect
 from app.services.generation_canvas.assistant_targets import explicit_generation_quantity, shot_request_matches
@@ -14,13 +14,8 @@ _DELETE = re.compile(_PREFIX + r'(?:删除|删掉|移除|delete|remove)\s*(.+)',
 _RELEASE = re.compile(_PREFIX + r'(?:解除|取消(?:采用)?|断开|unlink|release|disconnect)\s*(.+)', re.I)
 _FIELD = re.compile(_PREFIX + r'(?:(?:把|将).+(?:改|设|换|放慢|加快|缩短|延长|减慢)|'
                     r'(?:修改|改写|调整|更新|替换|放慢|加快|缩短|延长|change|replace|set|slow|update).+)', re.I)
-_SPEED = re.compile(r'速度|放慢|加快|减慢|慢一点|快一点|\bspeed\b|\bslower\b|\bfaster\b', re.I)
 _PUSH = re.compile(r'推近|推进|推镜|\bpush(?:ing)?\s+in\b', re.I)
 _PULL = re.compile(r'拉远|后拉|拉开|\bpull(?:ing)?\s+(?:out|back)\b', re.I)
-_MOVEMENT_FIELD_NAMES = {
-    'movement_type': '运镜类型', 'movement_start': '运动起点', 'movement_trigger': '运动触发',
-    'movement_path': '运动路径', 'movement_speed': '运动速度', 'end_frame': '结束画面',
-}
 _INPUT_NAMES = {
     'first_frame': '首帧', 'last_frame': '尾帧', 'key_frame': '关键帧', 'text': '文本',
     'subject_image': '主体图', 'subject_video': '主体视频', 'audio': '音频',
@@ -97,9 +92,6 @@ def _matches_edit_request(change, command, document, context):
     if not _FIELD.fullmatch(edit) or not shot_request_matches(edit, document, change.card_id):
         return False
     target = change.target
-    if isinstance(target, MovementFieldEdit):
-        return (_MOVEMENT_FIELD_NAMES[target.field] in edit
-                or target.field == 'movement_speed' and bool(_SPEED.search(edit)))
     if not isinstance(target, VideoPromptSegmentEdit) or not re.search(r'提示词|推近|拉远|运镜|\bprompt\b', edit, re.I):
         return False
     if (_PUSH.search(edit) and _PULL.search(change.after)) or (_PULL.search(edit) and _PUSH.search(change.after)):

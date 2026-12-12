@@ -113,7 +113,7 @@ class StoryboardProductionPlanner:
                           'reference_count': reference_count, 'required_mode': mode, 'options': available})
         design = shot.model_dump(mode='json', include={'estimated_duration', 'beat', 'visible_result'}, exclude_none=True)
         design['applicable_designs'] = [
-            {'type': piece.design.card_type, 'object_id': piece.design.object_id,
+            {'type': piece.design.topic, 'object_id': piece.design.object_id,
              'fields': {key: note.model_dump(mode='json') for key, note in piece.notes.items()}}
             for piece in self.design.pieces if shot.id in piece.scope.shots and piece.scope.phase in ('all', 'video')
         ]

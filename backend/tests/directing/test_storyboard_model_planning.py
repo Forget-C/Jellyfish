@@ -58,11 +58,10 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
         state = {'position': '门边', 'facing': '门', 'held_objects': '手搭在门把上', 'motion': '停住', 'sound': '门外敲击'}
     shared = {'state': 'proposal', 'excerpt': first, 'scope': {'shot_ids': ['conversation'], 'phase': 'image'}}
     shared_designs = [
-        {'id': 'camera-movement', 'card_type': 'direction.movement', 'fields': {},
-         'phases': [{'id': 'opening', 'name': '入镜', 'frame': {**shared, 'text': '从桌旁观察'}}]},
-        {'id': 'framing', 'card_type': 'direction.composition',
-         'fields': {'composition': {**shared, 'text': '桌边留出视线空间'}},
-         'frame_target': {'design_id': 'camera-movement', 'phase_id': 'opening'}},
+        {'id': 'camera-movement', 'topic': 'movement', 'fields': {
+            'movement_start': {**shared, 'text': '从桌旁观察'}}},
+        {'id': 'framing', 'topic': 'composition',
+         'fields': {'composition': {**shared, 'text': '桌边留出视线空间'}}},
     ]
 
     def provider(request):
@@ -165,7 +164,7 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
         content = json.dumps(result, ensure_ascii=False)
         if scenario == 'quick_cut' and 'supported_design_fields' in inputs and 'format_feedback' not in inputs:
             if misfiled:
-                result['shots'][1]['designs'] = [{'id': 'camera2', 'card_type': 'direction.camera',
+                result['shots'][1]['designs'] = [{'id': 'camera2', 'topic': 'camera',
                     'fields': {'shot_size': {'state': 'proposal', 'text': '门把特写'},
                                'support': {'state': 'proposal', 'text': '固定支撑'}}}]
                 content = json.dumps(result, ensure_ascii=False)
@@ -275,7 +274,7 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
                             assert '从桌旁观察' not in text and '桌边留出视线空间' not in text
                         reviewed = next(call['storyboard_draft'] for call in reversed(calls) if 'storyboard_draft' in call)
                         movement, framing = reviewed['designs']
-                        assert framing['frame_target']['design_id'] == movement['id']
+                        assert movement['fields']['movement_start']['scope']['shot_ids'] == [s['id'] for s in reviewed['shots']]
                         assert framing['fields']['composition']['scope']['shot_ids'] == [s['id'] for s in reviewed['shots']]
                     else:
                         [original_shot] = shots
@@ -598,7 +597,7 @@ def test_misfiled_fields_cannot_expand_full_design_scope(scope, limit):
     from app.core.contracts.directing.scene_storyboard import SceneStoryboard
     from app.services.directing.storyboard_assembly import organize_design_fields, storyboard_design_fields
     note = {'state': 'proposal', 'text': '固定机位'}
-    designs = [{'id': f'camera-{i}', 'card_type': 'direction.camera', 'fields': {'support': note}} for i in range(limit)]
+    designs = [{'id': f'camera-{i}', 'topic': 'camera', 'fields': {'support': note}} for i in range(limit)]
     designs[0]['fields']['shot_size'] = {'state': 'proposal', 'text': '特写'}
     shot = {'id': 'door', 'excerpt': '她握住门把。'}
     source = {'shots': [shot]}
@@ -615,8 +614,8 @@ def test_association_repair_resumes_from_reclassified_designs():
     from app.services.directing.storyboard_harness import draft_storyboard
     note = {'state': 'proposal', 'text': '固定机位'}
     excerpt = '她握住门把。'
-    camera = {'id': 'camera', 'card_type': 'direction.camera', 'fields': {'support': note, 'shot_size': note}}
-    subject = {'id': 'performance', 'card_type': 'direction.performance', 'fields': {'hands': note}}
+    camera = {'id': 'camera', 'topic': 'camera', 'fields': {'support': note, 'shot_size': note}}
+    subject = {'id': 'performance', 'topic': 'performance', 'fields': {'hands': note}}
     raw = json.dumps({'shots': [{'id': 's', 'excerpt': excerpt, 'designs': [camera, subject]}]})
     harness = Mock(design_instructions='')
     harness.invoke.return_value.content = raw
@@ -625,5 +624,5 @@ def test_association_repair_resumes_from_reclassified_designs():
     saved = error.value.storyboard_structure
     assert saved['output'] == raw
     assert 'object_id' in saved['issues'][0]
-    assert [(item['card_type'], list(item['fields'])) for item in saved['draft']['shots'][0]['designs']] == [
-        ('direction.camera', ['support']), ('direction.performance', ['hands']), ('direction.composition', ['shot_size'])]
+    assert [(item['topic'], list(item['fields'])) for item in saved['draft']['shots'][0]['designs']] == [
+        ('camera', ['support']), ('performance', ['hands']), ('composition', ['shot_size'])]

@@ -154,7 +154,7 @@ async def test_interactive_storyboard_answers_resume_the_same_draft(tmp_path, mo
                      'auto': '两人在店中交谈。', 'structure': '保持原地交谈。'}
         draft_without_association = {'missed_objects': [{'id': 'brothers', 'kind': 'character', 'name': '兄弟', 'excerpt': '兄弟'}],
             'shots': [{'id': 'conversation', 'excerpt': '兄弟在店中交谈', 'designs': [{
-                'id': 'blocking', 'card_type': 'direction.blocking', 'object_id': 'brothers',
+                'id': 'blocking', 'topic': 'blocking', 'object_id': 'brothers',
                 'fields': {'position': {'state': 'proposal', 'text': '保持原地交谈。'}}}]}]}
         if 'mode' in inputs and not any(key in inputs for key in ('prompt_unit', 'storyboard_draft', 'structure_resume')):
             draft_requests.append(inputs['script_text'])
