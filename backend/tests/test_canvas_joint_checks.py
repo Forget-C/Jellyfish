@@ -181,5 +181,21 @@ async def test_joint_check_pins_both_sides(runtime, image_storage, tmp_path, mon
             queued = (await client.get(url + '/checks/a/reports')).json()['data'][0]
             assert queued['joint_products'] == [other, current] and queued['id'] in done['detail']['reply']
             assert len(calls) == 4
+
+            # 调整制作不改历史证据。转走后不再用旧片段或备选补齐。
+            revision = saved['revision']
+            document['cards'][0]['productions'].reverse()
+            saved = (await save_canvas(client, url, document, revision))['data']
+            assert (await client.get(endpoint)).json()['data']['segment_order'] == ['a', 'b']
+            moved = document['cards'][0]['productions'].pop()
+            document['cards'].append({'id': 'second', 'type': 'direction.shot', 'productions': [moved]})
+            saved = (await save_canvas(client, url, document, saved['revision']))['data']
+            assert (await client.get(endpoint)).json()['data']['segment_order'] == []
+            document['cards'][0]['productions'].clear()
+            await save_canvas(client, url, document, saved['revision'])
+            unlinked = (await client.get(endpoint)).json()['data']
+            assert unlinked['segment_order'] == []
+            assert {row['run_id'] for row in unlinked['products']} == set(versions)
+            assert len(calls) == 4
         finally:
             worker.text_pool.shutdown(wait=False)
