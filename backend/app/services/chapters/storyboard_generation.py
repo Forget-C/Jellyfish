@@ -172,7 +172,29 @@ async def progress(db: AsyncSession, row: StoryboardDraft, project_id: str) -> D
             run.status == 'succeeded' for run in runs):
         draft.conflicts = conflicts([tasks[run.task_id] for run in runs])
     draft.runs = runs
+    if row.temporary_edits:
+        saved = storyboards.TemporaryInputs.model_validate(row.temporary_edits['inputs'])
+        draft.temporary_edits = storyboards.applicable_inputs(draft, saved, row.temporary_edits['tasks'])
+        draft.outdated_edits = draft.temporary_edits != saved
     return draft
+
+
+async def save_temporary_edits(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUID,
+                               body: storyboards.TemporarySave) -> storyboards.TemporaryInputs:
+    """独立校验临时编辑版本，保存不改变业务修订或启动任务。"""
+    row = await lock_draft(db, project_id, chapter_id, draft_id)
+    if row.stage != 'configure' or row.revision != body.revision:
+        raise HTTPException(409, '草稿已变化，请核对后再保存临时编辑')
+    draft = await progress(db, row, project_id)
+    version = draft.temporary_edits.version if draft.temporary_edits else 0
+    saved = body.inputs.model_copy(update={'version': body.inputs.version + 1})
+    if saved == draft.temporary_edits:
+        return saved
+    if body.inputs.version != version or storyboards.applicable_inputs(draft, body.inputs, row.task_ids or {}) != body.inputs:
+        raise HTTPException(409, '临时编辑或候选已变化，请核对后再保存')
+    row.temporary_edits = {'inputs': saved.model_dump(mode='json'), 'tasks': dict(row.task_ids or {})}
+    row.record_action()
+    return saved
 
 
 async def submit_scene(db: AsyncSession, draft: DraftRead, scene: DraftScene, canvas: CanvasRead,

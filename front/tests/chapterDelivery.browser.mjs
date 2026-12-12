@@ -46,6 +46,33 @@ try {
     assert.ok(response.ok, await response.clone().text())
     return (await response.json()).data
   }
+  const restoreElsewhere = async (path, verify) => {
+    await page.getByText('临时编辑已保存', { exact: true }).waitFor()
+    const original = await request(path + query)
+    const other = await browser.newPage()
+    other.setDefaultTimeout(12000)
+    await other.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
+    await other.goto(page.url())
+    const takeover = other.getByRole('button', { name: '接管编辑', exact: true })
+    await takeover.waitFor()
+    await verify(other)
+    await takeover.click()
+    await takeover.waitFor({ state: 'hidden' })
+    await verify(other)
+    await button('接管编辑').waitFor()
+    const late = await fetch(path + '/temporary-edits' + query, { method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'X-Storyboard-Window': editorWindow },
+      body: JSON.stringify({ revision: original.revision, inputs: original.temporary_edits }) })
+    assert.equal(late.status, 409)
+    const restored = await request(path + query)
+    assert.equal(restored.delivered, false)
+    assert.equal(restored.revision, original.revision)
+    assert.deepEqual(restored.runs.map(run => [run.task_id, run.question, run.descriptions]),
+      original.runs.map(run => [run.task_id, run.question, run.descriptions]))
+    await button('接管编辑').click()
+    await button('接管编辑').waitFor({ state: 'hidden' })
+    await other.close()
+  }
   const raw = '序。窗外大雨。'
   await request(chapters, 'POST', { id: 'chapter-a', project_id: 'canvas-project', title: '清晨', index: 1, raw_text: raw })
   await request(api + '/test/runtime-controls', 'POST', { storyboard_review_release: 0 })
@@ -386,6 +413,10 @@ try {
   const asking = suspended.runs.find(run => run.question)
   assert.ok(failed?.error)
   assert.equal(new URL(page.url()).searchParams.get('scene'), asking.scene_id)
+  await drawer.getByLabel('其他意见').fill('先保留这段意见')
+  await restoreElsewhere(third, async other => {
+    assert.equal(await other.getByLabel('其他意见').inputValue(), '先保留这段意见')
+  })
   await button('拒绝建议').click()
   await drawer.getByText('静止与入场要求冲突').waitFor()
   await button('返回').click()
@@ -443,6 +474,10 @@ try {
   await chooseScene('开场')
   const description = '固定镜头缓慢拉远'
   await drawer.getByLabel('开场镜头 1 描述').fill(description)
+  await restoreElsewhere(continuity, async other => {
+    assert.equal(await other.getByLabel('开场镜头 1 描述').inputValue(), description)
+  })
+  assert.deepEqual((await request(continuity + query)).temporary_edits.opinions, {})
   await button('保存镜头描述').click()
   await chooseScene('雨景')
   await button('确认承接并生成').waitFor()
@@ -461,11 +496,15 @@ try {
   const beforeRedo = await request(continuity + query)
   await chooseScene('转场')
   const middle = drawer.locator('section section').filter({ has: page.getByLabel('转场镜头 1 描述') })
+  await drawer.getByLabel('转场镜头 1 描述').fill('不能沿用到新候选')
+  await drawer.getByText('临时编辑已保存', { exact: true }).waitFor()
   await middle.getByRole('button', { name: '重做本场' }).click()
   await drawer.getByText('无法限定到单个镜头时，重新生成本场全部镜头。').waitFor()
   await button('确认重做本场').click()
   await drawer.getByText('2/3', { exact: true }).waitFor()
   await button('确认并生成画布').waitFor()
+  await drawer.getByText('部分临时编辑的依据已变化，请重新核对。').waitFor()
+  assert.notEqual(await drawer.getByLabel('转场镜头 1 描述').inputValue(), '不能沿用到新候选')
   const afterRedo = await request(continuity + query)
   assert.deepEqual(afterRedo.runs.map((item, i) => item.task_id === beforeRedo.runs[i].task_id), [true, false, true])
   await button('确认并生成画布').click()
@@ -792,6 +831,9 @@ try {
   await button('开始生成（2 场）').click()
   await button('分别保留').click()
   assert.equal(await button('分别保留').getAttribute('aria-pressed'), 'true')
+  await restoreElsewhere(splitFlow, async other => {
+    assert.equal(await other.getByRole('button', { name: '分别保留' }).getAttribute('aria-pressed'), 'true')
+  })
   const split = await request(splitFlow + query)
   await button('确认并生成画布').click()
   await page.waitForURL('**/canvases/' + split.canvas_id)
