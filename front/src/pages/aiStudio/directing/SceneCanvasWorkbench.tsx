@@ -18,7 +18,7 @@ import { WorkbenchButton as Button } from '../../../components/workbench/Workben
 import { WorkbenchTheme } from '../../../components/workbench/WorkbenchTheme'
 import { storyboardCanvasLayout } from './storyboardCanvasLayout'
 import { StoryboardVisualContinuity } from './StoryboardVisualContinuity'
-import { activeVisualContinuity, continuityResults, newContinuityResult, plannedTailStatus, storyboardShotIndex, visualContinuitySources } from './visualContinuityRules'
+import { activeVisualContinuity, continuityResults, newContinuityResult, plannedTailStatus, productionShot, storyboardShotIndex, visualContinuitySources } from './visualContinuityRules'
 
 import { canOpenStoryboardCanvas } from './storyboardCanvasAccess'
 
@@ -84,13 +84,14 @@ function SceneCanvasHost({ projectId, chapterId, sequenceId, canvasId }: Scope &
       modelCardSources={visualContinuitySources}
       renderModelCardAction={({ card, document, runs, runStatus, disabled, checking, precheck }) => {
         if (card.type !== 'model.video') return null
-        const shot = document.storyboard?.shots.find(item => item.model_card_ids.includes(card.id))
-        if (!shot) return null
-        const shotCard = document.cards?.find(item => item.id === shot.card_id)
-        const name = shotCard && 'name' in shotCard && shotCard.name || '镜头'
-        const label = shot.model_card_ids.length > 1 ? uiText("{{name}} · 片段 {{value2}}", { name, value2: shot.model_card_ids.indexOf(card.id) + 1 }) : name
-        const laterShot = storyboardShotIndex(document, card.id) > 0
+        const shotCard = productionShot(document, card.id)
         const adopted = activeVisualContinuity(document, card.id)
+        if (!shotCard && !adopted) return null
+        const segments = shotCard?.productions?.filter(item => item.role === 'segment') ?? []
+        const index = segments.findIndex(item => item.model_card_id === card.id)
+        const name = shotCard?.name || '镜头'
+        const label = segments.length > 1 && index >= 0 ? uiText("{{name}} · 片段 {{value2}}", { name, value2: index + 1 }) : name
+        const laterShot = storyboardShotIndex(document, card.id) > 0
         const updated = adopted && newContinuityResult(continuityResults(document, card.id, runs), adopted.origin, runs)
         const tail = plannedTailStatus(document, card.id, runs)
         const edit = 'video_intent' in card && card.video_intent === 'edit'

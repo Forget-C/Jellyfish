@@ -20,8 +20,8 @@ export function StoryboardVisualContinuity(context: WorkbenchModelMenuContext) {
   const { card, document, disabled, closeMenu } = context
   const choice = document.storyboard?.visual_continuity?.[card.id]
   const shotIndex = storyboardShotIndex(document, card.id)
-  if (card.type !== 'model.video' || shotIndex < 0 ||
-    (shotIndex === 0 && !plannedTailPredecessor(document, card.id) && !activeVisualContinuity(document, card.id)
+  if (card.type !== 'model.video' ||
+    (shotIndex <= 0 && !plannedTailPredecessor(document, card.id) && !activeVisualContinuity(document, card.id)
       && (!choice?.suspended || choice.restored))) return null
   return <>
     <Button disabled={disabled} onClick={() => setOpen(true)}>{uiText("视觉承接")}</Button>
@@ -179,6 +179,31 @@ function ContinuityPicker(context: WorkbenchModelMenuContext & {
       setBusy(false)
     }
   }
+  const keepReference = async () => {
+    if (!adopted?.stale || submitting.current || disabled || removing) return
+    submitting.current = true
+    setBusy(true)
+    try {
+      const before = await prepare()
+      if (!before) throw new Error(uiText("请先保存当前画布，再核对承接"))
+      const saved = await commit(before.revision, crypto.randomUUID(), current => {
+        const latest = activeVisualContinuity(current, target.id)
+        if (!current.storyboard || !latest?.stale || latest.binding.id !== adopted.binding.id)
+          throw new Error(uiText("视觉承接已变化，请重新打开后核对"))
+        const choices = { ...current.storyboard.visual_continuity }
+        if (latest.record?.suspended) choices[target.id] = { ...latest.record, binding_id: null }
+        else delete choices[target.id]
+        return { ...current, storyboard: { ...current.storyboard, visual_continuity: choices } }
+      })
+      if (saved) onClose()
+      else setError(uiText("承接尚未确认，请关闭浮层并核对画布保存状态后重试"))
+    } catch (cause) {
+      setError(apiErrorMessage(cause))
+    } finally {
+      submitting.current = false
+      setBusy(false)
+    }
+  }
   return <WorkbenchModal title={uiText("视觉承接")} open width={640} closable={!busy && !removing} maskClosable={!busy && !removing} keyboard={!busy && !removing} onCancel={onClose}
     footer={<WorkbenchDialogActions secondary={<Button disabled={busy || removing} onClick={onClose}>{switchOffer ? uiText("保留主体参考并取消采用") : adopted ? uiText("保留当前采用") : uiText("取消")}</Button>}>
       <Button variant="primary" disabled={disabled || removing || !valid} loading={busy && position !== undefined} onClick={() => void submit(switchOffer)}>
@@ -191,6 +216,8 @@ function ContinuityPicker(context: WorkbenchModelMenuContext & {
         <p>{uiText("切换只停用此视频卡中的以下采用及相关引用，原卡片和素材保留。")}</p>
         <ul>{switchOffer.labels.map((label, index) => <li key={index}>{label}</li>)}</ul>
       </section>}
+      {adopted?.stale && <Alert type="warning" message={uiText("制作顺序已变化，请重新选择承接画面或保留原参考")}
+        action={<Button disabled={disabled || busy || removing} onClick={() => void keepReference()}>{uiText("保留原参考")}</Button>} />}
       <StoryboardContinuityRemoval {...context} disabled={disabled || busy} onComplete={onClose} onBusy={setRemoving} />
       {adopted && <section aria-label={uiText("当前采用画面")}>
         <p>{uiText("已采用")} {adoptedPort && continuityPorts[adoptedPort]} · {(adopted.origin.at_ms / 1000).toFixed(3)} {uiText("秒")}</p>

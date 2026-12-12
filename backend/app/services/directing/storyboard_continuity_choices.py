@@ -1,6 +1,6 @@
 """Preserve explicit frame adoption independently of regenerated model cards."""
 
-from app.schemas.generation_canvas import CanvasDiagnostic, ImageContentCard, VideoModelCard
+from app.schemas.generation_canvas import CanvasDiagnostic, ImageContentCard, ShotDesignCard, VideoModelCard
 from app.services.directing.storyboard_reference_cleanup import card_name, clean_lost_references
 
 
@@ -14,6 +14,25 @@ def planned_tail_predecessors(storyboard):
             for previous, segment in zip(shot.segments, shot.segments[1:]) if segment.mode == 'first_frame'}
 
 
+def continuity_order(document):
+    """Resolve the saved plan against current ownership and segment order."""
+    indices = {shot.card_id: index for index, shot in enumerate(document.storyboard.shots)}
+    planned = planned_tail_predecessors(document.storyboard)
+    shots, predecessors = {}, {}
+    for shot in document.cards:
+        if not isinstance(shot, ShotDesignCard):
+            continue
+        previous = None
+        for item in shot.productions:
+            if shot.id in indices:
+                shots[item.model_card_id] = indices[shot.id]
+            if item.role == 'segment':
+                if previous and item.model_card_id in planned:
+                    predecessors[item.model_card_id] = previous
+                previous = item.model_card_id
+    return shots, predecessors
+
+
 def planned_frame_modes(storyboard):
     """Locate model cards whose verified plan calls for actual frames."""
     return {segment.model_card_id: segment.mode for shot in (storyboard.shots if storyboard else ())
@@ -22,7 +41,8 @@ def planned_frame_modes(storyboard):
 
 def planned_frame_issue(document, card, cards, media):
     """Require actual frame inputs for the saved production mode before a run."""
-    if issue := required_tail_frame_issue(document, card, cards, media):
+    issue = required_tail_frame_issue(document, card, cards, media)
+    if issue and issue.blocks:
         return issue
     mode = planned_frame_modes(document.storyboard).get(card.id)
     first, last = media.frames.first, media.frames.last
@@ -32,19 +52,25 @@ def planned_frame_issue(document, card, cards, media):
     if mode == 'first_frame' and (not first or last or media.frames.keys or media.subjects):
         return CanvasDiagnostic(code='STORYBOARD_FIRST_FRAME_REQUIRED', message='请按分镜计划采用首帧实际图片',
             severity='error', target={'card_id': card.id, 'path': ['input_bindings']}, blocks=['run'])
-    return None
+    return issue
 
 
 def required_tail_frame_issue(document, card, cards, media):
     """Validate the image actually compiled for a planned same-shot handoff."""
-    previous = planned_tail_predecessors(document.storyboard).get(card.id)
-    if previous is None:
-        return None
+    shots, predecessors = continuity_order(document)
+    previous = predecessors.get(card.id)
     relation = document.storyboard.visual_continuity.get(card.id)
     binding = next((item for item in card.input_bindings if relation and item.id == relation.binding_id), None)
     frame = cards.get(binding.source.card_id) if binding else None
     first = media.frames.first
     origin = frame.frame_origin if isinstance(frame, ImageContentCard) else None
+    if origin and (origin.source_card_id != previous if previous else
+                   shots.get(origin.source_card_id, len(document.storyboard.shots)) >= shots.get(card.id, -1)):
+        return CanvasDiagnostic(code='STORYBOARD_CONTINUITY_REVIEW', severity='warning', blocks=[],
+            message='制作顺序已变化，请重新选择承接画面或保留原参考',
+            target={'card_id': card.id, 'path': ['input_bindings', binding.id], 'source_card_id': origin.source_card_id})
+    if previous is None or (not binding and previous != planned_tail_predecessors(document.storyboard).get(card.id)):
+        return None
     verified_tail = origin and origin.boundary == 'end' and origin.result and origin.result_set_id and origin.source_card_id == previous
     if verified_tail and binding.input_port == 'first_frame' and first and first.file_id == frame.file_id:
         return None

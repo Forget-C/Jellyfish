@@ -1,6 +1,6 @@
 """工作台固定帧采用的来源与实际生成用途检查。"""
 from app.models.generation_canvas import CanvasSaveReceipt
-from app.services.directing.storyboard_continuity_choices import planned_tail_predecessors
+from app.services.directing.storyboard_continuity_choices import continuity_order
 from app.schemas.generation_canvas import (
     CanvasContinuitySuspension, ImageContentCard, ModelCard, PromptDocument, PromptInstruction, PromptReference, VideoModelCard,
 )
@@ -149,6 +149,11 @@ async def _validate_inactive(db, canvas, document, card, before, relation, prior
     """只允许从本镜已验证的暂停决定移除，恢复时核对精确配置。"""
     if not prior or not prior.suspended or relation.suspended != prior.suspended or not isinstance(before, VideoModelCard):
         raise diagnostic('INVALID_VISUAL_CONTINUITY', '已暂停的主体参考与保存记录不一致', target)
+    keeping_frame = prior.binding_id and not prior.restored and not relation.restored
+    if (keeping_frame and isinstance(card, VideoModelCard)
+            and card.input_bindings == before.input_bindings and card.design_media_uses == before.design_media_uses
+            and card.prompt.model_dump() == before.prompt.model_dump()):
+        return
     if not isinstance(card, VideoModelCard) or (prior.binding_id and _binding(card, prior.binding_id)):
         raise diagnostic('INVALID_VISUAL_CONTINUITY', '移除承接必须先解除原实际采用', target)
     if relation.restored and not prior.restored:
@@ -165,8 +170,7 @@ async def validate_visual_continuity(db, canvas, document, previous, context, *,
     storyboard = document.storyboard
     prior = previous.storyboard.visual_continuity if previous.storyboard else {}
     old_cards = {item.id: item for item in previous.cards}
-    shot_index = {card_id: index for index, shot in enumerate(storyboard.shots) for card_id in shot.model_card_ids}
-    predecessors = planned_tail_predecessors(storyboard)
+    shot_index, predecessors = continuity_order(document)
     published = None
     for target_id, relation in storyboard.visual_continuity.items():
         if target_id in restored:
@@ -192,9 +196,9 @@ async def validate_visual_continuity(db, canvas, document, previous, context, *,
         previous_segment = predecessors.get(target_id)
         if previous_segment and (origin.source_card_id != previous_segment or origin.boundary != 'end' or binding.input_port != 'first_frame'):
             raise diagnostic('INVALID_VISUAL_CONTINUITY', '请将同一镜头前一制作片段的实际末帧采用为首帧', target)
-        source_is_earlier = (target_index is not None and isinstance(source_card, VideoModelCard)
-                             and (origin.source_card_id == previous_segment or source_index is not None and source_index < target_index))
-        if target_index is None or (not source_is_earlier
+        source_is_earlier = (isinstance(source_card, VideoModelCard)
+                             and (origin.source_card_id == previous_segment or source_index is not None and target_index is not None and source_index < target_index))
+        if (target_index is None and not previous_segment) or (not source_is_earlier
                                     and not await _was_released(db, document.id, card, relation, binding, frame)):
             raise diagnostic('INVALID_VISUAL_CONTINUITY', '请选择当前画布前序镜头的完整视频帧', target)
         source = binding.source

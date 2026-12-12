@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
+from sqlalchemy import delete
 
 from app.models.llm import Model, Provider
 from app.models.studio import FileItem, FileUsage
@@ -198,7 +199,7 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
                               capability_profile={'video_modes': {'text_to_video': {
                                   'ratios': ['16:9'], 'duration_by_resolution': {'720p': [10]},
                               }}})])
-            if scenario == 'frame_pair':
+            if scenario in ('frame_pair', 'split'):
                 for name in ('opening', 'ending'):
                     db.add(FileItem(id=f'{name}-frame', type='image', name=name, storage_key=f'frames/{name}.png'))
                 await db.flush()
@@ -441,6 +442,34 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
             forbidden = await client.put(canvas_path, json={'request_id': 'drop-tail-requirement',
                 'expected_revision': canvas['revision'], 'document': altered})
             assert forbidden.status_code == 409, forbidden.text
+            if scenario == 'split':
+                cards[shot['card_id']]['productions'].reverse()
+                saved = data(await client.put(canvas_path, json={'request_id': 'reverse-segments',
+                    'expected_revision': canvas['revision'], 'document': document}))
+                empty = data(await client.post(canvas_path + '/precheck', json={'card_id': successor}))
+                assert not empty['can_run'] and any(issue['code'] == 'STORYBOARD_FIRST_FRAME_REQUIRED'
+                                                    for issue in empty['diagnostics'])
+                document['cards'].append({'id': 'fixed', 'type': 'content.image', 'file_id': 'opening-frame'})
+                document['edges'].append({'id': 'fixed-edge', 'source_card': 'fixed', 'source_port': 'image',
+                                          'target_card': successor, 'target_port': 'first_frame'})
+                document['input_order'].setdefault(successor, {})['first_frame'] = ['fixed-edge']
+                cards[successor].setdefault('input_bindings', []).append({'id': 'kept', 'input_port': 'first_frame',
+                    'source': {'canvas_id': document['id'], 'card_id': 'fixed', 'port_id': 'image', 'position': 0}})
+                data(await client.put(canvas_path, json={'request_id': 'use-fixed-frame',
+                    'expected_revision': saved['revision'], 'document': document}))
+                valid = data(await client.post(canvas_path + '/precheck', json={'card_id': successor}))
+                assert valid['can_run'] and valid['input']['video_media']['frames']['first']['file_id'] == 'opening-frame', valid
+                for missing in (False, True):
+                    async with sessions.begin() as db:
+                        if missing:
+                            db.add(FileUsage(file_id='opening-frame', project_id='p1', usage_kind='upload'))
+                            (await db.get(FileItem, 'opening-frame')).deleted_at = datetime.now(UTC)
+                        else:
+                            await db.execute(delete(FileUsage).where(FileUsage.file_id == 'opening-frame'))
+                    inaccessible = data(await client.post(canvas_path + '/precheck', json={'card_id': successor}))
+                    assert not inaccessible['can_run'] and not inaccessible['preview_token'], inaccessible
+                    assert any(issue['target']['card_id'] == successor and 'run' in issue['blocks']
+                               for issue in inaccessible['diagnostics'])
             chat = f"/api/v1/studio/chat/sessions/storyboard/{accepted['task_id']}/snapshot"
             messages = data(await client.get(chat))['history']['messages']
             assert any('预计 10 秒' in message['text'] and '5 秒' in message['text'] for message in messages)

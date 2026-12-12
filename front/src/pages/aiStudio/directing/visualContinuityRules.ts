@@ -1,5 +1,5 @@
 import { uiText } from '../../../uiText'
-import type { CanvasVideoFrameRequest, CanvasCatalog, CanvasContinuitySuspension, CanvasDocument, CanvasModelCapability, CanvasRunRead, ImageContentCard, PromptInstruction, PromptReference, VideoModelCard } from '../../../services/generated'
+import type { CanvasVideoFrameRequest, CanvasCatalog, CanvasContinuitySuspension, CanvasDocument, CanvasModelCapability, CanvasRunRead, ImageContentCard, PromptInstruction, PromptReference, ShotDesignCard, VideoModelCard } from '../../../services/generated'
 import type { GenerationCard } from '../generationCanvas/graphRules'
 import { createGraphRules } from '../generationCanvas/graphRules'
 import { bindingReferences } from '../generationCanvas/inputBindings'
@@ -12,16 +12,23 @@ export const continuityPorts = {
 } as const
 export type ContinuityPort = keyof typeof continuityPorts
 
-export function storyboardShotIndex(document: CanvasDocument, cardId: string) {
-  return document.storyboard?.shots.findIndex(shot => shot.model_card_ids.includes(cardId)) ?? -1
+export function productionShot(document: CanvasDocument, cardId: string) {
+  return document.cards?.find((card): card is ShotDesignCard => card.type === 'direction.shot' && 'productions' in card &&
+    !!card.productions?.some(item => item.model_card_id === cardId))
 }
 
-/** 已规划首帧承接的片段只接续同镜内紧邻的前段。 */
+export function storyboardShotIndex(document: CanvasDocument, cardId: string) {
+  const owner = productionShot(document, cardId)
+  return document.storyboard?.shots.findIndex(shot => shot.card_id === owner?.id) ?? -1
+}
+
+/** 分镜计划只确定是否需要承接，前段取自当前制作顺序。 */
 export function plannedTailPredecessor(document: CanvasDocument, targetId: string) {
-  const shot = document.storyboard?.shots.find(item => item.model_card_ids.includes(targetId))
-  const segments = shot?.segments ?? []
+  if (!document.storyboard?.shots.some(shot => shot.segments?.some((segment, index) =>
+    index > 0 && segment.model_card_id === targetId && segment.mode === 'first_frame'))) return undefined
+  const segments = productionShot(document, targetId)?.productions?.filter(item => item.role === 'segment') ?? []
   const index = segments.findIndex(item => item.model_card_id === targetId)
-  return index > 0 && segments[index].mode === 'first_frame' ? segments[index - 1].model_card_id : undefined
+  return segments[index - 1]?.model_card_id
 }
 
 function allowedContinuitySource(document: CanvasDocument, sourceId: string, targetId: string) {
@@ -37,13 +44,12 @@ export function continuityResults(document: CanvasDocument, targetId: string, ru
   const precedingSegment = plannedTailPredecessor(document, targetId)
   return runs.slice().reverse().flatMap(run => run.nodes.flatMap(node => {
     const index = storyboardShotIndex(document, node.card_id)
-    if (index < 0 || !allowedContinuitySource(document, node.card_id, targetId) || node.status !== 'succeeded' || !node.result_set_id ||
+    if ((!precedingSegment && index < 0) || !allowedContinuitySource(document, node.card_id, targetId) || node.status !== 'succeeded' || !node.result_set_id ||
       !document.cards?.some(card => card.id === node.card_id && card.type === 'model.video')) return []
-    const shot = document.storyboard!.shots[index]
-    const shotCard = document.cards?.find(card => card.id === shot.card_id)
+    const shotCard = productionShot(document, node.card_id)
     const name = shotCard && 'name' in shotCard && shotCard.name || `镜头 ${index + 1}`
     const shotName = precedingSegment ? uiText("{{name}} · 片段 {{value2}}", { name,
-      value2: (shot.segments?.findIndex(segment => segment.model_card_id === node.card_id) ?? -1) + 1 }) : name
+      value2: (shotCard?.productions?.filter(item => item.role === 'segment').findIndex(segment => segment.model_card_id === node.card_id) ?? -1) + 1 }) : name
     return node.outputs.flatMap((output, position) => output.modality === 'video' && output.file_id && output.available !== false ? [{
       id: `${node.id}:${position}`, resultSetId: node.result_set_id, index, recommended: !precedingSegment && index === target - 1,
       label: uiText("{{shotName}} · 运行 {{value2}} · 成果 {{value3}}", { shotName, value2: run.id.slice(0, 8), value3: position + 1 }),
@@ -55,8 +61,11 @@ export function continuityResults(document: CanvasDocument, targetId: string, ru
 
 export function plannedTailStatus(document: CanvasDocument, targetId: string, runs: CanvasRunRead[]) {
   const predecessor = plannedTailPredecessor(document, targetId)
-  if (!predecessor) return undefined
   const adopted = activeVisualContinuity(document, targetId)
+  if (adopted?.stale) return { state: 'review', label: uiText("承接待复核") }
+  if (!predecessor) return undefined
+  const card = document.cards?.find(item => item.id === targetId)
+  if (!adopted && card?.type === 'model.video' && 'input_bindings' in card && card.input_bindings?.some(item => item.input_port === 'first_frame')) return undefined
   if (adopted?.binding.input_port === 'first_frame' && adopted.origin.source_card_id === predecessor && adopted.origin.boundary === 'end')
     return { state: 'adopted', label: uiText("已采用前一片段末帧") }
   return continuityResults(document, targetId, runs).length ? { state: 'waiting', label: uiText("待采用前一片段末帧") }
@@ -70,7 +79,7 @@ export function activeVisualContinuity(document: CanvasDocument, targetId: strin
     ? card.input_bindings?.find(item => item.id === record.binding_id) : undefined
   const frame = binding && document.cards?.find(item => item.id === binding.source.card_id)
   return binding && frame && 'frame_origin' in frame && frame.frame_origin
-    ? { record, binding, frame: frame as ImageContentCard, origin: frame.frame_origin } : undefined
+    ? { record, binding, stale: !allowedContinuitySource(document, frame.frame_origin.source_card_id, targetId), frame: frame as ImageContentCard, origin: frame.frame_origin } : undefined
 }
 
 type ContinuityResult = ReturnType<typeof continuityResults>[number]
@@ -94,8 +103,7 @@ export function visualContinuitySources(card: GenerationCard, document: CanvasDo
   const adopted = activeVisualContinuity(document, card.id)
   if (!adopted) return []
   const { origin } = adopted
-  const missing = !allowedContinuitySource(document, origin.source_card_id, card.id) ||
-    !document.cards?.some(item => item.id === origin.source_card_id)
+  const missing = !document.cards?.some(item => item.id === origin.source_card_id)
   return [{ source: { card_id: origin.source_card_id }, label: uiText("来源视频"), fileId: origin.source_file_id, position: `${(origin.at_ms / 1000).toFixed(3)} 秒`,
     missing, issue: missing ? '来源卡片已删除或不可用' : undefined }]
 }
