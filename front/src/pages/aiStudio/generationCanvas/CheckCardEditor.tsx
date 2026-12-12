@@ -1,3 +1,4 @@
+import { AcceptanceCandidates } from './AcceptanceCandidates'
 import { designPhaseLabel } from './designScope'
 import { AcceptanceRequirementsEditor } from './AcceptanceRequirementsEditor'
 import { currentLanguage } from '../../../i18n'
@@ -245,8 +246,8 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
                 {legacy.scope?.condition && <p>{uiText("适用条件：")}{legacy.scope.condition}</p>}
                 {legacy.source_locator && <p>{uiText("卡片原始来源")} · {legacy.source_locator}</p>}
               </details>}
-              <AcceptanceRequirementsEditor footer={tab === 'requirements' && visible ? footer : null}
-                onUndoDesign={state.onUndoDesign} card={card} document={state.document} disabled={disabled} onChange={onChange} />
+              <AcceptanceCandidates>{candidates => <AcceptanceRequirementsEditor candidates={candidates} footer={tab === 'requirements' && visible ? footer : null}
+                onUndoDesign={state.onUndoDesign} card={card} document={state.document} disabled={disabled} onChange={onChange} />}</AcceptanceCandidates>
             </section> }],
           ...contentTarget ? [{ key: 'post', label: uiText("产物验收"), children:
             <section className="canvas-editor-tab-page generation-check-page">

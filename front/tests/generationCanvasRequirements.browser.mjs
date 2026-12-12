@@ -86,16 +86,16 @@ try {
   assert.equal(await more.count(), 1)
   await more.click()
   await page.getByRole('menuitem', { name: '下移' }).click()
-  assert.equal(await row(2).inputValue(), '第1处动作')
+  assert.equal(await row(2).textContent(), '第1处动作')
   await dialog.getByText('来源：原文第1行', { exact: true }).waitFor()
   const height = (await row(2).boundingBox()).height
   await row(2).fill('沿墙慢慢前行。'.repeat(40))
   await page.waitForFunction(previous => document.querySelector('[aria-label="要求内容 2"]').getBoundingClientRect().height > previous, height)
   await dialog.getByRole('button', { name: '更多操作：要求内容 2', exact: true }).click()
   await page.getByRole('menuitem', { name: '删除' }).click()
-  assert.equal(await row(2).inputValue(), '第3处动作')
+  assert.equal(await row(2).textContent(), '第3处动作')
   await dialog.getByRole('button', { name: '撤销', exact: true }).click()
-  assert.equal(await row(2).inputValue(), '沿墙慢慢前行。'.repeat(40))
+  assert.equal(await row(2).textContent(), '沿墙慢慢前行。'.repeat(40))
   await closeCanvasDetails(page)
   await page.getByRole('button', { name: '保存画布', exact: true }).click()
   await page.getByLabel('画布保存状态').getByText('已保存', { exact: true }).waitFor()
@@ -105,7 +105,7 @@ try {
   await page.reload()
   await openCanvasCard(page, 'review')
   await dialog.getByRole('tab', { name: '验收要求' }).click()
-  assert.equal(await row(2).inputValue(), '沿墙慢慢前行。'.repeat(40))
+  assert.equal(await row(2).textContent(), '沿墙慢慢前行。'.repeat(40))
   const saveUrl = value => value.pathname.endsWith('/generation-canvases/' + canvas.id)
   await page.route(saveUrl, route => route.request().method() === 'PUT' ? route.fulfill({ status: 503, json: {} }) : route.continue())
   await row(2).fill('重试后保留')
@@ -120,7 +120,7 @@ try {
   await page.goto('http://127.0.0.1:4817/canvases/' + legacy.id)
   const reopened = await openCanvasCard(page, 'legacy')
   await reopened.getByRole('tab', { name: '验收要求' }).click()
-  assert.equal(await row(1).inputValue(), '@视频1 左手握伞')
+  assert.equal(await row(1).textContent(), '@视频1 左手握伞')
   await reopened.getByText('旧卡限制与来源（仅供回看，不参与验收）').click()
   await reopened.getByText(/夜间有效/).waitFor()
   await reopened.getByText(/第三章原文/).waitFor()
@@ -148,12 +148,13 @@ try {
   await page.route('**/studio/files/image-*/download*', route => route.fulfill({
     contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"></svg>',
   }))
+  let renumbered = false
   await page.route('**/' + sample.id + '/cards/review/outputs*', async route => {
     const response = await route.fetch()
     const body = await response.json()
     const outputs = Array.from({ length: 4 }, (_, position) => ({
       source: { canvas_id: sample.id, card_id: 'images', port_id: 'image', position },
-      token: '@图片' + (position + 1), modality: 'image', available: position !== 1, file_id: 'image-' + position,
+      token: '@图片' + (renumbered ? 4 - position : position + 1), modality: 'image', available: position !== 2, file_id: 'image-' + position,
     }))
     body.data.candidates.splice(0, 1, ...outputs)
     await route.fulfill({ response, json: body })
@@ -173,7 +174,7 @@ try {
   assert.equal(await used.count(), 0)
   await row(1).fill('检查雨夜的光线')
   assert.equal(await used.count(), 4)
-  const broken = strip.getByRole('button', { name: /@图片2/ })
+  const broken = strip.getByRole('button', { name: /@图片3/ })
   const issue = await broken.locator('.generation-material-reference-issue').boundingBox()
   const mark = await broken.locator('.generation-material-adopted').boundingBox()
   assert.ok(issue.x + issue.width < mark.x)
@@ -204,6 +205,32 @@ try {
     await dialog.getByRole('button', { name: '关联目标 1 张' }).waitFor()
     assert.equal(await used.count(), 4)
   }
+  await row(1).fill('检查雨夜的光线 ')
+  await row(1).press('End')
+  await row(1).dispatchEvent('compositionstart')
+  await page.keyboard.insertText('@雨夜')
+  await row(1).dispatchEvent('compositionend')
+  const options = page.getByRole('listbox', { name: '引用候选' })
+  await options.getByRole('option', { name: '@图片2' }).click()
+  assert.equal(await used.count(), 1)
+  await strip.getByRole('button', { name: /@图片2.*使用中/ }).waitFor()
+  await page.keyboard.insertText(' @图片2')
+  await options.getByRole('option', { name: '@图片2' }).waitFor()
+  await page.keyboard.press('Enter')
+  assert.equal(await row(1).locator('.generation-prompt-token').count(), 2)
+  assert.equal(await used.count(), 1)
+  await add.click()
+  await row(2).fill('通用要求')
+  assert.equal(await used.count(), 4)
+  await dialog.getByRole('switch', { name: '启用', exact: true }).last().click()
+  assert.equal(await used.count(), 1)
+  await page.getByLabel('画布保存状态').getByText('已保存', { exact: true }).waitFor()
+  renumbered = true
+  await openReview()
+  await row(1).locator('.generation-prompt-token').filter({ hasText: '@图片3' }).last().waitFor()
+  const savedItems = (await (await fetch(sampleUrl)).json()).data.document.cards[0].acceptance_requirements
+  assert.deepEqual(savedItems[0].document.segments.filter(part => part.kind === 'reference').map(part => part.source.position), [1, 1])
+  assert.equal(await used.count(), 1)
   assert.deepEqual(submissions, [])
 } catch (error) {
   await page?.screenshot({ path: join(output, 'failure.png') }).catch(() => {})

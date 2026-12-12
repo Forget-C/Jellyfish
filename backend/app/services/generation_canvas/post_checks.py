@@ -132,7 +132,7 @@ class CanvasPostChecks:
             if source.uploading or not source.file_id:
                 reason = '内容卡素材尚未上传完成'
         compiled = CanvasCompiledInput(card_id=source.id, revision=canvas.revision)
-        standards = list(applicable_requirements(context.document, card, 'post'))
+        standards = list(applicable_requirements(context.document, card, 'post', target_id=source.id))
         if not standards:
             reason = '没有适用于内容验收的要求'
         basis = CanvasCheckBasis(target_card_id=target_id, revision=canvas.revision, model_id=None,
@@ -208,7 +208,7 @@ class CanvasPostChecks:
         preview, requirements = await self.prepare_product(
             node, position, run.revision, canvas.revision, card, model, unavailable,
             standards=[(context.cards[target_id], focus)] if focus else list(
-                applicable_requirements(context.document, context.cards[card_id], 'post')),
+                applicable_requirements(context.document, context.cards[card_id], 'post', target_id=target_id, position=position)),
             focus=focus, lock_files=lock_files)
         return card, preview, requirements, model
 

@@ -166,7 +166,8 @@ export function PromptEditor({ compact = false, onSubmit, submitDisabled, toolsH
   }
   // 组合输入结束时用最新候选确认；冻结快照仅用于输入期间的展示。
   const confirm = (finalize = false, currentCandidates = candidates) => {
-    if (composing.current) return false
+    // 验收只允许明确选择或粘贴结构化来源，普通文字中的代号不可按当前排序换绑。
+    if (composing.current || card.type === 'review.check') return false
     const selection = window.getSelection()
     let caret: number | undefined
     if (root.current && selection?.rangeCount && root.current.contains(selection.anchorNode)) { const before = selection.getRangeAt(0).cloneRange(); before.selectNodeContents(root.current); before.setEnd(selection.anchorNode!, selection.anchorOffset); caret = before.toString().length }

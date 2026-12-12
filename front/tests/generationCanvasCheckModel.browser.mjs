@@ -72,7 +72,7 @@ try {
   await openCanvasCard(page, 'review')
   await review.getByRole('tab', { name: '验收要求' }).click()
   assert.equal(await review.getByRole('textbox', { name: '验收卡名称' }).inputValue(), '手部动作')
-  assert.equal(await review.getByRole('textbox', { name: '要求内容 1' }).inputValue(), '右手握伞')
+  assert.equal(await review.getByRole('textbox', { name: '要求内容 1' }).textContent(), '右手握伞')
   await review.getByRole('tab', { name: '生成前检查' }).click()
   const chooseTarget = async index => {
     await review.getByRole('combobox', { name: '生成目标', exact: true }).click()

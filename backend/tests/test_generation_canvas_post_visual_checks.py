@@ -194,7 +194,19 @@ async def test_post_visual_check_shares_real_media_preserves_evidence_and_leaves
             ]
             if modality == 'video':
                 document['cards'][2]['acceptance_requirements'].append({'id': 'action', 'content': '逐渐变红'})
+            if modality == 'image' and not with_reference:
+                candidates = (await client.get(url + '/cards/check/outputs')).json()['data']['candidates']
+                assert [output['source']['position'] for output in candidates] == [0, 1]
+                document['cards'][2]['acceptance_requirements'][0].update(content='@图片2 红色背景', document={'segments': [
+                    {'kind': 'reference', 'id': 'image', 'source': candidates[1]['source']},
+                    {'kind': 'text', 'id': 'body', 'text': ' 红色背景'},
+                ]})
             await save_canvas(client, url, document, 2)
+            if modality == 'image' and not with_reference:
+                first = append_canvas_path(products, f"/{product['run_id']}/{product['node_id']}/0")
+                first_preview = (await client.get(first)).raise_for_status().json()['data']
+                assert not any(item['field_id'] == 'red' for item in first_preview['items'])
+                assert any(item['field_id'] == 'voice' for item in first_preview['items'])
             blocked = (await client.get(inspection + '&check_model_id=text-only')).json()['data']
             assert blocked['check_model_id'] == 'text-only' and blocked['estimated_calls'] == 0
             ready = (await client.get(inspection)).json()['data']
