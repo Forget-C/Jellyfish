@@ -177,6 +177,7 @@ class DraftRead(DivisionFields):
     waiting_scene_ids: list[str] = Field(default_factory=list)
     video_model_issues: dict[str, Literal['unavailable', 'missing']] = Field(default_factory=dict)
     blocked_scenes: dict[str, str] = Field(default_factory=dict)
+    retained_scene_ids: list[str] = Field(default_factory=list)
     runs: list[SceneRun] = Field(default_factory=list)
     temporary_edits: TemporaryInputs | None = None
     outdated_edits: bool = False
@@ -232,7 +233,7 @@ def read_draft(row: StoryboardDraft) -> DraftRead:
                          name=row.name, raw_text='', source_version='', scenes=[], stage='configure')
     return DraftRead(id=row.id, canvas_id=row.canvas_id, raw_text=row.raw_text, shooting_notes=row.shooting_notes or [],
                      contexts=row.contexts or {}, source_version=sha256(row.raw_text.encode()).hexdigest(),
-                     waiting_scene_ids=row.waiting_authorizations or [],
+                     waiting_scene_ids=row.waiting_authorizations or [], retained_scene_ids=list(row.task_ids or {}),
                      revision=row.revision, name=row.name, scenes=row.scenes, delivering=row.stage in DELIVERY_STAGES,
                      verifying_delivery=row.stage == 'verifying', delivery_failed=delivery_failed(row),
                      stage='configure' if row.stage in DELIVERY_STAGES else row.stage)

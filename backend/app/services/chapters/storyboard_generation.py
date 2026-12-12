@@ -210,7 +210,9 @@ async def progress(db: AsyncSession, row: StoryboardDraft, project_id: str) -> D
     await check_scene_inputs(db, project_id, draft, row.task_ids or {})
     runs = []
     suspended = storyboards.missing_continuity(row.scenes)
-    task_ids = {key: value for key, value in (row.task_ids or {}).items() if key not in suspended}
+    # 暂停承接的任务仍持有临时输入，须在核对后再从当前进度中排除。
+    task_ids = row.task_ids or {}
+    selected = {scene.id for scene in draft.scenes if scene.selected} - suspended
     for key in suspended:
         if key in (row.task_ids or {}):
             draft.blocked_scenes[key] = '待核对承接，请补选前场或修改承接依据'
@@ -219,7 +221,7 @@ async def progress(db: AsyncSession, row: StoryboardDraft, project_id: str) -> D
     inputs = (row.temporary_edits or {}).get('inputs', {})
     edited = set(inputs.get('descriptions', {})) | set(inputs.get('opinions', {}))
     for scene in draft.scenes:
-        if scene.id not in task_ids or (not scene.selected and task_ids[scene.id] not in edited):
+        if scene.id not in task_ids or (scene.id not in selected and task_ids[scene.id] not in edited):
             continue
         scene_id, task_id = scene.id, task_ids[scene.id]
         task = tasks[task_id]
@@ -254,7 +256,7 @@ async def progress(db: AsyncSession, row: StoryboardDraft, project_id: str) -> D
             if run.task_id == failure['blocked_task']:
                 run.review_status = 'blocked'
                 run.error = failure['message']
-    missing = {scene.id for scene in draft.scenes if scene.selected and scene.id not in task_ids}
+    missing = {scene.id for scene in draft.scenes if scene.selected and (scene.id in suspended or scene.id not in task_ids)}
     if missing and draft.canvas_id:
         # 每场取最近一次成功候选供对照，不把迟到的旧结果恢复为可交付任务。
         identity = Task.input_snapshot['scene_id'].as_string()
@@ -273,11 +275,10 @@ async def progress(db: AsyncSession, row: StoryboardDraft, project_id: str) -> D
         saved = storyboards.TemporaryInputs.model_validate(storyboards.without_legacy_choices(row.temporary_edits['inputs']))
         draft.temporary_edits = storyboards.applicable_inputs(draft, saved, row.temporary_edits['tasks'])
         # 未勾选的场次仍保留原任务，暂存内容也应随任务保留，但不计入当前进度。
-        selected = {scene.id for scene in draft.scenes if scene.selected}
         draft.unselected_edits = {key: shots for key, shots in draft.unapplied_edits().items() if key not in selected}
         draft.runs = [run for run in runs if run.scene_id in selected]
         for scene in draft.scenes:
-            if not scene.selected and scene.id in task_ids:
+            if scene.id not in selected and scene.id in task_ids:
                 task_id = task_ids[scene.id]
                 for source in (draft.temporary_edits, saved):
                     source.descriptions.pop(task_id, None)

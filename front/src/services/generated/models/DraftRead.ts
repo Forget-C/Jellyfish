@@ -35,6 +35,7 @@ export type DraftRead = {
     waiting_scene_ids?: Array<string>;
     video_model_issues?: Record<string, 'unavailable' | 'missing'>;
     blocked_scenes?: Record<string, string>;
+    retained_scene_ids?: Array<string>;
     runs?: Array<SceneRun>;
     temporary_edits?: (TemporaryInputs | null);
     outdated_edits?: boolean;

@@ -57,6 +57,27 @@ try {
     }
     assert.fail('等待任务超时 ' + url)
   }
+  const linkedId = crypto.randomUUID()
+  const sequence = '起身。转身。站定。'
+  await request(studio + '/chapters', 'POST', { id: 'linked', project_id: project, index: 1, title: '承接', raw_text: sequence })
+  const linked = studio + '/chapters/linked' + '/storyboard-drafts/' + linkedId
+  const all = scenes.map((scene, i) => ({ ...scene, span: { start: i * 3, end: i * 3 + 3 }, selected: true, predecessor_id: i === 1 ? 'scene-0' : null }))
+  const plan = { stage: 'configure', source_version: createHash('sha256').update(sequence).digest('hex') }
+  const started = await request(linked + query, 'PUT', { ...plan, revision: 0, name: '承接暂存', scenes: all })
+  const design = await request(linked + '/video-model' + query, 'PUT', { revision: started.revision, model_id: null })
+  await request(linked + '/generate' + query, 'POST', { revision: design.revision })
+  const done = await until(linked + query, data => data.runs.length === 3 && data.runs.every(run => run.review_status === 'passed'))
+  await request(linked + '/temporary-edits' + query, 'PUT', { revision: done.revision, inputs: {
+    version: 0, opinions: {}, descriptions: { [done.runs[1].task_id]: { 0: '保留转场' } },
+  } })
+  await request(linked + query, 'PUT', { ...plan, revision: done.revision,
+    scenes: all.map((scene, i) => ({ ...scene, selected: i === 2 })) })
+  await page.goto(origin + '/projects/' + project + '?tab=chapters&canvases=linked&draft=' + linkedId)
+  await create.click()
+  await page.getByText('转场 · 镜头 1', { exact: true }).waitFor()
+  await page.getByRole('button', { name: '返回处理' }).click()
+  await page.getByRole('checkbox', { name: '转场', exact: true }).waitFor()
+  await page.getByRole('button', { name: '返回', exact: true }).click()
   const id = crypto.randomUUID()
   const path = base + '/storyboard-drafts/' + id
   const draft = await request(path + query, 'PUT', { revision: 0, name: '局部重做',
@@ -94,6 +115,13 @@ try {
   await button('返回处理').click()
   const firstScene = page.getByRole('checkbox', { name: '开场', exact: true })
   assert.equal(await firstScene.isChecked(), false)
+  await page.getByRole('button', { name: /^改选 · 开场/ }).click()
+  await button('仅生成分镜设计').click()
+  await button('确认应用').click()
+  await page.getByText('直接影响 · 开场', { exact: true }).waitFor()
+  await page.getByText('保留成果 · 离场', { exact: true }).waitFor()
+  await page.getByRole('dialog').filter({ hasText: '核对改稿影响' }).getByRole('button', { name: /取.*消/ }).click()
+  await page.getByRole('dialog').filter({ hasText: '改选目标视频模型' }).getByRole('button', { name: /取.*消/ }).click()
   await firstScene.click()
   await page.locator('input[aria-label="开场"]:checked').waitFor()
   await button('分镜生成').click()
