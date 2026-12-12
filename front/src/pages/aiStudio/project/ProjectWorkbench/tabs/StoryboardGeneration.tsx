@@ -161,12 +161,13 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     } catch (cause) { setNoteError(apiErrorMessage(cause)) }
     finally { setBusy(false) }
   }
-  const leaveNote = (id?: string) => {
+  const leaveNote = (id?: string, control?: string) => {
     if (submitting) return
     const leave = () => {
       if (object) closeObject()
       else closeNote()
-      if (id) onScene(id)
+      if (id) onScene(id, !!control)
+      if (control) requestAnimationFrame(() => document.getElementById(control)?.focus())
     }
     if (!localChanged) { leave(); return }
     Modal.confirm({ zIndex: 2000, title: uiText("放弃未保存的修改？"), okText: uiText("放弃修改"),
@@ -212,28 +213,39 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   const generateLabel = !pending.length && joining.length ? uiText("加入生成队列（{{count}} 场）", { count: joining.length })
     : draft.canvas_id ? uiText("生成剩余分镜（{{count}} 场）", { count: starting.length })
       : uiText("生成分镜（{{count}} 场）", { count: starting.length })
-  const blockedReason = (scene: DraftScene) => draft.blocked_scenes![scene.id]
-  const group = (label: string, scenes: DraftScene[], reason?: (scene: DraftScene) => string, name = label, primary = false) =>
+  const blockers = (label: string, primary = false) =>
+    <Dropdown trigger={['click']} disabled={!blockedScenes.length} menu={{
+      'aria-label': label, className: 'storyboard-blockers', items: blockedScenes.flatMap(scene => Object.entries(draft.scene_blockers?.[scene.id] ?? {}).map(([kind, reason]) => {
+        const previous = kind === 'predecessor' && draft.scenes.find(item => item.id === scene.predecessor_id)
+        const target = previous || scene
+        const control = previous ? 'storyboard-scene' : kind === 'references' ? 'context' : kind
+        return { key: scene.id + '-' + kind, label: scene.title + ' · ' + (previous ? uiText("请先核对「{{scene}}」", { scene: previous.title }) : uiText(reason)),
+          onClick: () => leaveNote(target.id, control + '-' + target.id) }
+      })),
+    }}>
+      <Button size={primary ? "middle" : "small"} type={primary ? "primary" : "link"} disabled={!blockedScenes.length} aria-label={label}>{label}</Button>
+    </Dropdown>
+  const group = (label: string, scenes: DraftScene[], reason?: (scene: DraftScene) => string, name = label) =>
     <Dropdown trigger={['click']} disabled={!scenes.length} menu={{
       'aria-label': name, items: scenes.map(scene => ({ key: scene.id, label: reason ? scene.title + ' · ' + reason(scene) : scene.title })),
       onClick: ({ key }) => chooseScene(key),
     }}>
-      <Button size={primary ? "middle" : "small"} type={primary ? "primary" : "link"} disabled={!scenes.length} aria-label={name}>{label}</Button>
+      <Button size="small" type="link" disabled={!scenes.length} aria-label={name}>{label}</Button>
     </Dropdown>
   const contextButton = (scene: DraftScene) =>
     <Button disabled={busy} id={'context-' + scene.id} onClick={() => onContext(scene.id)}>{uiText("核对生成依据")}</Button>
-  const submission = <>
-      {!!unstarted.length && draft.scenes.length > 1 && <div className="storyboard-submission">
-        <strong>{uiText("本次新增授权 {{count}} 场", { count: starting.length })}
-          {!!blockedScenes.length && ' · ' + uiText("受阻 {{count}} 场不授权", { count: blockedScenes.length })}</strong>
-        <span>{uiText("立即生成（{{count}} 场）", { count: pending.length })} · {pending.map(scene => scene.title).join('、') || uiText("无")}</span>
-        {!!joining.length && <span>{uiText("授权等待（{{count}} 场）", { count: joining.length })} · {joining.map(scene => scene.title).join('、')}</span>}
-        {!!authorized.length && <span>{uiText("已授权等待（{{count}} 场）", { count: authorized.length })} · {authorized.map(scene => scene.title).join('、')}</span>}
-      </div>}
-      {!!blockedScenes.length && <Alert type="warning" message={uiText("暂不生成（{{count}} 场）", { count: blockedScenes.length })}
-        description={<>{blockedScenes.map(scene => <div key={scene.id}>{scene.title} · {draft.blocked_scenes?.[scene.id]}</div>)}
-          {uiText("补齐后请再次发起")}</>} />}
-  </>
+  const submission = !!unstarted.length && draft.scenes.length > 1 &&
+    <details className="storyboard-submission">
+      <summary>{uiText("本次新增授权 {{count}} 场", { count: starting.length })}
+        {!!blockedScenes.length && ' · ' + uiText("受阻 {{count}} 场不授权", { count: blockedScenes.length })}</summary>
+      <div>{uiText("立即生成（{{count}} 场）", { count: pending.length })} · {pending.map(scene => scene.title).join('、') || uiText("无")}</div>
+      {!!joining.length && <div>{uiText("授权等待（{{count}} 场）", { count: joining.length })} · {joining.map(scene => scene.title).join('、')}</div>}
+      {!!authorized.length && <div>{uiText("已授权等待（{{count}} 场）", { count: authorized.length })} · {authorized.map(scene => scene.title).join('、')}</div>}
+      {!!blockedScenes.length && <>
+        <div>{uiText("暂不生成（{{count}} 场）", { count: blockedScenes.length })} · {blockedScenes.map(scene => scene.title).join('、')}</div>
+        <small>{uiText("补齐后请再次发起")}</small>
+      </>}
+    </details>
   if (cross && !progress) return <WorkspaceLayout className="storyboard-generation">
     <CrossSceneObjects actions={actions} blocked={busy} projectId={projectId} chapterId={chapterId} draft={draft} onUpdate={onUpdate}
       back={() => onCross(false)} />
@@ -252,7 +264,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
         : progress && nextTodo
         ? <Button type="primary" onClick={() => onScene(nextTodo.scene.id)}>{uiText("处理待办（{{count}}）", { count: todoCount })}</Button>
         : !starting.length && blockedScenes.length
-        ? group(uiText("处理受阻（{{count}} 场）", { count: blockedScenes.length }), blockedScenes, blockedReason, undefined, true)
+        ? blockers(uiText("处理受阻（{{count}} 场）", { count: blockedScenes.length }), true)
         : (!draft.canvas_id || starting.length > 0 || !selected.length) && <Button aria-label={generateLabel} disabled={busy || localChanged || !!unknown || !starting.length} type="primary" loading={submitting} onClick={() => generate()}>
         {generateLabel}
       </Button>}
@@ -288,7 +300,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
             {group(uiText("等待") + ' ' + waiting.length, waiting,
               scene => uiText("等待{{scene}}", { scene: selected.find(item => item.id === scene.predecessor_id)!.title })
                 + (authorized.includes(scene) ? ' · ' + uiText("已授权") : ''), uiText("等待承接") + ' ' + waiting.length)}
-            {group(uiText("受阻") + ' ' + blockedScenes.length, blockedScenes, blockedReason)}
+            {blockers(uiText("受阻") + ' ' + blockedScenes.length)}
           </div>}>
           <StoryboardBatchActions error={error} draft={draft} busy={busy || localChanged} extract={extract}
             changeModel={() => setModelTarget('batch')} />
@@ -341,9 +353,8 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
             message={uiText("视频模型「{{model}}」已删除或类别已变更，请重新选择或仅生成分镜设计", { model: context?.model_name })} />}
           {progress && run?.review_status === 'passed' && draft.video_model_issues?.[scene.id] === 'unavailable' &&
             <Alert type="warning" message={uiText("视频模型「{{model}}」不可用，已完成的分镜可保留，生成视频前请更换模型。", { model: context?.model_name })} />}
-          {!progress && draft.expired_reference_ids?.includes(scene.id) && <Alert type="error" message={uiText("项目参考已失效，请更新对象参考")} />}
           {draft.stale_scene_ids?.includes(scene.id) && <>
-            <Alert type="warning" message={draft.blocked_scenes?.[scene.id] || uiText("依据已变化，请重新生成")} />
+            <Alert type="warning" message={uiText("依据已变化，请重新生成")} />
             {!!draft.comparison_shots?.[scene.id]?.length && <details>
               <summary>{uiText("旧镜头 · 仅供对照")}</summary>
               {draft.comparison_shots[scene.id].map((text, i) => <p key={i}>{i + 1} · {text}</p>)}
@@ -356,7 +367,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
                 <Space wrap>
                   <span>{context?.model_name || uiText("仅生成分镜设计")}</span>
                   <small>{context?.individual_model ? uiText("单独设置") : context?.batch_model ? uiText("批量设置") : uiText("初始预选")}</small>
-                  {!progress && <Button type="link" disabled={busy} onClick={() => setModelTarget(scene)}>{uiText("更换模型")}</Button>}
+                  {!progress && <Button id={'model-' + scene.id} type="link" disabled={busy} onClick={() => setModelTarget(scene)}>{uiText("更换模型")}</Button>}
                 </Space>
                 {!progress && draft.video_model_issues?.[scene.id] === 'unavailable' && <Alert type="warning" message={uiText("模型不可用")} />}
                 <VideoModelInfo compact model={context?.model_id} />
@@ -417,6 +428,8 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
             </section>
             <section>
               <h4 tabIndex={-1} id={'references-' + scene.id}>{uiText("对象参考")}</h4>
+              {!progress && draft.scene_blockers?.[scene.id]?.references &&
+                <Alert type="warning" message={uiText(draft.scene_blockers[scene.id].references)} />}
               {draft.object_review_states?.[scene.id] === 'empty' && !context?.objects?.length &&
                 draft.object_task_statuses?.[scene.id] === 'succeeded' ? <Space wrap>
                 <span>{uiText("未识别到对象，可直接生成分镜")}</span>
@@ -581,7 +594,7 @@ function ContinuityEditor({ scene, previous, prior, busy, note, onChange, onIncl
       {uiText("补选「{{scene}}」", { scene: previous.title })}
     </Button>}
     {manual && scene.continuity_text ? <span>{scene.continuity_text}</span> : <>
-      <Input aria-label={uiText("{{scene}}承接说明", { scene: scene.title })} maxLength={2000}
+      <Input id={'continuity-' + scene.id} aria-label={uiText("{{scene}}承接说明", { scene: scene.title })} maxLength={2000}
         placeholder={uiText("填写「{{scene}}」的结束状态", { scene: previous.title })}
         value={note} onChange={event => onChange(event.target.value)} />
       <Button disabled={busy || !note.trim()} onClick={() => onConfirm(note.trim())}>

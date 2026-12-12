@@ -192,18 +192,23 @@ async def check_scene_inputs(db, project_id, draft: DraftRead, admitted: dict[st
                 draft.video_model_issues[scene.id] = 'unavailable'
         if scene.id not in selected:
             continue
+        reasons = {}
         if scene.id in draft.expired_reference_ids:
-            draft.blocked_scenes[scene.id] = '请更新失效的对象参考'
-        elif scene.predecessor_id in draft.blocked_scenes:
-            draft.blocked_scenes[scene.id] = '请先核对前场生成依据'
+            reasons['references'] = '请更新失效的对象参考'
         elif reason := storyboard_objects.object_blocker(draft, scene.id):
-            draft.blocked_scenes[scene.id] = reason
+            reasons['references'] = reason
+        if scene.predecessor_id in draft.blocked_scenes:
+            reasons['predecessor'] = '请先核对前场生成依据'
         elif scene.predecessor_id and scene.predecessor_id not in selected and not scene.continuity_text:
-            draft.blocked_scenes[scene.id] = '请补充承接说明或补选前场'
+            reasons['continuity'] = ('待核对承接，请补选前场或修改承接依据' if scene.id in admitted
+                                     else '请补充承接说明或补选前场')
         # 受理后的停用不使既有成果或其承接失效。重试时已从 admitted 移除原任务。
-        elif scene.id in draft.video_model_issues and (
+        if scene.id in draft.video_model_issues and (
                 scene.id not in admitted or draft.video_model_issues[scene.id] == 'missing'):
-            draft.blocked_scenes[scene.id] = '视频模型不可用，请重选或仅生成分镜设计'
+            reasons['model'] = '视频模型不可用，请重选或仅生成分镜设计'
+        if reasons:
+            draft.scene_blockers[scene.id] = reasons
+            draft.blocked_scenes[scene.id] = next(iter(reasons.values()))
 
 
 async def progress(db: AsyncSession, row: StoryboardDraft, project_id: str) -> DraftRead:
