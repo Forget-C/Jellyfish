@@ -119,10 +119,10 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
     navigate(chapterCanvasLocation(projectId, chapter.id, draft.canvas_id), { replace: true })
   }, [draft, projectId, chapter.id, navigate, draftId, deliveredMismatch])
   const context = draft?.scenes.find(scene => scene.id === contextId)
-  const openDraft = (id: string | null, step?: string, detail?: string, replace = false, scene?: string) => {
+  const openDraft = (id: string | null, step?: string, detail?: string, replace = false, scene?: string, cross = false) => {
     const next = new URLSearchParams(params)
     for (const key of ['mode', 'task', 'question']) next.delete(key)
-    for (const [key, value] of Object.entries({ draft: id, step, scene, context: detail })) {
+    for (const [key, value] of Object.entries({ draft: id, step, scene, context: detail, cross: cross ? '1' : undefined })) {
       if (value) next.set(key, value)
       else next.delete(key)
     }
@@ -157,11 +157,11 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
     return () => { active = false }
   }, [projectId, chapter.id, draftId, refresh])
   useEffect(() => {
-    if (restore.current && !contextId) {
+    if (restore.current && !contextId && !view?.cross) {
       const target = document.getElementById(restore.current)
-      if (target) { target.focus(); restore.current = undefined }
+      if (target && !target.matches(':disabled')) { target.focus(); restore.current = undefined }
     }
-  }, [draftId, drafts, contextId, draft])
+  }, [draftId, drafts, contextId, draft, view?.cross, editor.readOnly])
   useEffect(() => {
     if (draftId && !contextId && !view?.scene && !restore.current) {
       document.querySelector<HTMLButtonElement>('#storyboard-config .resource-editor-page-heading button')?.focus()
@@ -176,7 +176,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
       const current = currentProgress(draft)
       openDraft(draftId, current.step, current.context, true, current.scene)
     }
-    const go = (target: string) => leave(() => openDraft(draftId, target, undefined, false, target === 'division' ? undefined : view?.scene))
+    const go = (target: string) => leave(() => openDraft(draftId, target, undefined, false, target === 'division' ? undefined : contextId ?? view?.scene))
     const back = (id = draftId) => {
       restore.current = id === 'new' ? 'chapter-new-canvas' : 'resume-' + id.replace(/-/g, '')
       setDrafts([])
@@ -187,6 +187,15 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
       if (value) setDraft(value)
       openDraft(draftId, step, undefined, true, contextId)
     }
+    const closeCross = () => {
+      restore.current = 'storyboard-cross-trigger'
+      openDraft(draftId, 'configure', undefined, true, view?.scene)
+    }
+    const chooseStep = (target: string) => {
+      if (target !== step) go(target)
+      else if (context) closeContext()
+      else if (view?.cross) closeCross()
+    }
     const steps = [
       { id: 'division', label: uiText("场次划分"), enabled: true },
       { id: 'configure', label: uiText("分镜配置"), enabled: confirmed },
@@ -196,12 +205,12 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
     return <ResourceEditorFrame id="storyboard-config" actions={<>
       {view && <nav className="storyboard-steps" aria-label={uiText("生成分镜步骤")}>
         {steps.map(({ id, label, enabled }, index) => <Button key={id} type="text" aria-label={label}
-          aria-current={step === id ? 'step' : undefined} disabled={!enabled || !!context}
-          onClick={() => { if (id !== step) go(id) }}><span>{index + 1}</span>{label}</Button>)}
+          aria-current={step === id ? 'step' : undefined} disabled={!enabled}
+          onClick={() => chooseStep(id)}><span>{index + 1}</span>{label}</Button>)}
         <StoryboardMenu menu={{
           selectedKeys: [view.step],
-          items: steps.map(({ id, label, enabled }) => ({ key: id, label, disabled: !enabled || !!context })),
-          onClick: ({ key }) => { if (key !== step) go(key) },
+          items: steps.map(({ id, label, enabled }) => ({ key: id, label, disabled: !enabled })),
+          onClick: ({ key }) => chooseStep(key),
         }}>
           <Button className="storyboard-step-menu" aria-label={`${current + 1}/3 ${steps[current].label}`}>
             {current + 1}/3 {steps[current].label}
@@ -213,7 +222,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
     </>} open drawer
       title={uiText("生成分镜 · {{title}}", { title: chapter.title })} backLabel={uiText("返回")}
       titleExtra={view && <>{autosave.heading}{temporary.status}</>}
-      onClose={() => context ? closeContext() : leave(back)}>
+      onClose={() => context ? closeContext() : view?.cross ? closeCross() : leave(back)}>
       {error && <Alert type="error" message={error} />}
       {editor.notice}
       {autosave.feedback}
@@ -234,7 +243,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
           onMouseDownCapture={event => { if (editor.readOnly) event.stopPropagation() }}
           onClickCapture={event => { if (editor.readOnly) event.stopPropagation() }}
           onKeyDownCapture={event => { if (editor.readOnly && event.key !== 'Escape') event.stopPropagation() }}>
-          {context ? <StoryboardContextEditor key={context.id} projectId={projectId} chapterId={chapter.id}
+          {context ? <StoryboardContextEditor key={context.id} actions={actions} readOnly={editor.readOnly || autosave.blocked} projectId={projectId} chapterId={chapter.id}
             draft={draft} scene={context} onBack={closeContext} />
             : step === 'division' ? <DivisionEditor actions={actions} readOnly={editor.readOnly} initial={draft} initialFocus={view.scene} autosave={autosave.saveScenes} blocked={autosave.blocked} projectId={projectId} chapterId={chapter.id}
               onEditing={setEditingDivision} onSaved={(id, stage) => {
@@ -244,6 +253,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
               }} />
             : <StoryboardGeneration onDelivering={editor.setPosting} temporary={temporary} key={step} sceneId={view.scene} onScene={id => openDraft(draftId, step, undefined, true, id)} autosave={autosave.saveScenes} blocked={autosave.blocked || editor.readOnly} draft={draft} projectId={projectId} chapterId={chapter.id}
               onDirty={setDirty} progress={step === 'progress'} actions={actions}
+              cross={view.cross} onCross={open => open ? leave(() => openDraft(draftId, 'configure', undefined, false, view.scene, true)) : closeCross()}
               onContext={id => leave(() => openDraft(draftId, step, id))}
               onUpdate={(value, started) => {
                 setDraft(value)

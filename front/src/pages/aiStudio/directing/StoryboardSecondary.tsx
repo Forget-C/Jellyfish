@@ -16,7 +16,7 @@ export function StoryboardMenu({ menu, children }: Pick<ComponentProps<typeof Dr
   </span>
 }
 
-type Action = { label: string; disabled: boolean; onClick: () => void }
+type Action = { id?: string; label: string; disabled: boolean; onClick: () => void }
 
 /** 桌面固定展示一个次操作，窄屏把次操作统一收到菜单。 */
 export function StoryboardSecondary({ actions }: { actions: Action[] }) {
@@ -25,11 +25,11 @@ export function StoryboardSecondary({ actions }: { actions: Action[] }) {
   const first = wide && actions[0]
   const rest = first ? actions.slice(1) : actions
   return <>
-    {first && <Button disabled={first.disabled} onClick={first.onClick}>{first.label}</Button>}
+    {first && <Button id={first.id} disabled={first.disabled} onClick={first.onClick}>{first.label}</Button>}
     {!!rest.length && <StoryboardMenu menu={{
-      items: rest.map(item => ({ ...item, key: item.label })),
+      items: rest.map(({ label, disabled, onClick }) => ({ key: label, label, disabled, onClick })),
     }}>
-      <Button aria-label={uiText("更多操作")} icon={<MoreOutlined />} />
+      <Button id={rest[0].id} aria-label={uiText("更多操作")} icon={<MoreOutlined />} />
     </StoryboardMenu>}
   </>
 }
