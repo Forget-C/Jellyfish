@@ -12,7 +12,7 @@ from app.models.generation_canvas import GenerationCanvas
 from app.models.task import Task
 from app.services.chapters.storyboard_objects import expired_references
 from app.schemas.generation_canvas import (
-    CanvasDocument, CanvasSave, CanvasSaved, CanvasSourceIndex, CanvasStoryboardOrigin,
+    CanvasDocument, CanvasSave, CanvasSaved, CanvasSourceIndex, CanvasStoryboardOrigin, CanvasStoryboardApplicability,
     CanvasStoryboardScene, TextContentCard,
 )
 from app.services.chapters.canvases import DELIVERY_RECEIPT
@@ -68,14 +68,35 @@ def scene_document(draft: DraftRead, scene: DraftScene, task: Task, accept_issue
             if key in descriptions and card.visible_result.text == descriptions[key]:
                 card.visible_result.authorship = 'user'
                 origin.manually_edited = True
-    source = CanvasSourceIndex(card_id=document.fixed_source.card_id, start=start, end=end,
-                               excerpt=excerpt, source_version=draft.source_version)
-    for note in args.get('shooting_notes', []):
-        explanation = TextContentCard(id=uuid4().hex, text=note['text'])
-        document.cards.insert(2, explanation)
-        document.display_titles[f'card:{explanation.id}'] = f'拍摄解释 · {scene.title}'
-        index.origins[explanation.id] = CanvasStoryboardOrigin(semantic_key=f'note:{scene.id}', sources=[source])
     return document
+
+
+def append_notes(document, draft, tasks):
+    """合并共享说明，以本次实际采用的解释身份和原文交集记录适用镜头。"""
+    index = document.storyboard
+    by_note = {}
+    for scene in index.scenes:
+        if not scene.task_id:
+            continue
+        for note in tasks[scene.task_id].input_snapshot['run_args'].get('shooting_notes', []):
+            span = note.get('scope') or {'start': 0, 'end': len(draft.raw_text)}
+            start, end = span['start'], span['end']
+            if note['id'] not in by_note:
+                card = TextContentCard(id=uuid4().hex, text=note['text'])
+                document.cards.append(card)
+                title = '交由生成设计' if note.get('choice') == 'delegate' else '拍摄解释'
+                if note['id'] == scene.scene_id:
+                    title += f' · {scene.title}'
+                document.display_titles[f'card:{card.id}'] = title
+                source = CanvasSourceIndex(card_id=document.fixed_source.card_id, start=start, end=end,
+                    excerpt=draft.raw_text[start:end], source_version=draft.source_version)
+                by_note[note['id']] = CanvasStoryboardApplicability(fields=['text'], shot_ids=[],
+                                                                    phase='all', occurrence_ids=[])
+                index.origins[card.id] = CanvasStoryboardOrigin(semantic_key=f"note:{note['id']}", sources=[source],
+                                                                applicability=by_note[note['id']])
+            by_note[note['id']].shot_ids.extend(
+                shot.shot_id for shot in index.shots if shot.shot_id in scene.shot_ids
+                and any(source.start < end and start < source.end for source in index.origins[shot.card_id].sources))
 
 
 def assemble_scenes(draft: DraftRead, candidates: dict[str, CanvasDocument], links: dict) -> CanvasDocument:
@@ -164,6 +185,7 @@ async def deliver(db: AsyncSession, project_id: str, chapter_id: str, draft_id: 
     links = {scene.id: tasks[row.task_ids[scene.id]].input_snapshot['run_args'].get('continuity')
              for scene in selected}
     document = assemble_scenes(draft, candidates, links)
+    append_notes(document, draft, tasks)
     document.name = draft.name
     if len(selected) > 1:
         consolidate(document, choices)
@@ -177,6 +199,7 @@ async def deliver(db: AsyncSession, project_id: str, chapter_id: str, draft_id: 
     receipt = await store.save(canvas.id, CanvasSave(request_id=DELIVERY_RECEIPT,
                                expected_revision=canvas.revision, document=document.model_dump()))
     row.task_ids = active
+    row.shooting_notes = None
     row.contexts = None
     row.temporary_edits = None
     row.stage, row.raw_text, row.scenes = 'delivered', '', []

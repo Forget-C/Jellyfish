@@ -1,3 +1,4 @@
+import { StoryboardNotes } from './StoryboardNotes'
 import { VideoModelPicker } from './StoryboardVideoModel'
 import { xStoryboardWindow } from './storyboardWindow'
 import { Alert, Button, Checkbox, Input, Select, Space } from 'antd'
@@ -18,7 +19,7 @@ export function StoryboardContextEditor({ projectId, chapterId, draft, scene, on
   const [note, setNote] = useState(initial?.note || '')
   const [model, setModel] = useState(initial?.model_id)
   const [modelChanged, setModelChanged] = useState(false)
-  const [notes, setNotes] = useState<string[]>([])
+  const [notes, setNotes] = useState(draft.shooting_notes || [])
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const [references, setReferences] = useState<ObjectOptions>()
@@ -28,7 +29,7 @@ export function StoryboardContextEditor({ projectId, chapterId, draft, scene, on
   const [leaving, setLeaving] = useState(false)
   useWorkspaceDraft({
     name: uiText("生成依据"), busy: !leaving && saving,
-    dirty: !leaving && (note !== (initial?.note || '') || modelChanged ||
+    dirty: !leaving && (JSON.stringify(notes) !== JSON.stringify(draft.shooting_notes || []) || note !== (initial?.note || '') || modelChanged ||
       changedObjects || action === 'adopt' || (action === 'skip' && !!initial?.objects?.length)),
     discard: () => setLeaving(true),
   })
@@ -80,20 +81,11 @@ export function StoryboardContextEditor({ projectId, chapterId, draft, scene, on
     finally { setLoading(false) }
   }
 
-  useEffect(() => {
-    let active = true
-    const load = async () => {
-      const result = await StudioChaptersService.storyboardSceneNotes({ projectId, chapterId, draftId: draft.id, sceneId: scene.id })
-      if (active) setNotes(result.data || [])
-    }
-    void load().catch(cause => { if (active) setError(apiErrorMessage(cause)) })
-    return () => { active = false }
-  }, [projectId, chapterId, draft.id, scene.id])
   const save = async () => {
     setSaving(true)
     try {
       const { data } = await StudioChaptersService.saveStoryboardContext({ xStoryboardWindow, projectId, chapterId, draftId: draft.id,
-        requestBody: { revision: draft.revision, scene_id: scene.id, note, model_id: model ?? null, model_changed: modelChanged,
+        requestBody: { revision: draft.revision, scene_id: scene.id, note, shooting_notes: notes, model_id: model ?? null, model_changed: modelChanged,
           object_action: action, object_task: references?.task_id, choices,
           story_ids: Object.fromEntries(Object.entries(storyIds).filter(([id, value]) => id in choices && value)) } })
       if (!data) throw new Error(uiText("草稿保存失败"))
@@ -106,7 +98,7 @@ export function StoryboardContextEditor({ projectId, chapterId, draft, scene, on
       <Space wrap>
         <Button autoFocus disabled={saving} onClick={() => onBack()}>{uiText("返回分镜配置")}</Button>
         <strong>{draft.name} · {scene.title}</strong>
-        <Button type="primary" disabled={!action || loading} loading={saving} onClick={() => void save()}>{uiText("保存生成依据")}</Button>
+        <Button type="primary" disabled={!action || loading || notes.some(item => !item.text.trim())} loading={saving} onClick={() => void save()}>{uiText("保存生成依据")}</Button>
       </Space>
     </PageToolbar>
     <WorkspaceScrollPanel className="management-division">
@@ -115,7 +107,7 @@ export function StoryboardContextEditor({ projectId, chapterId, draft, scene, on
         <h3>{uiText("场次原文")} · {draft.source_version.slice(0, 8)}</h3>
         <p>{Array.from(draft.raw_text).slice(scene.span.start, scene.span.end).join('')}</p>
         <h3>{uiText("拍摄解释")}</h3>
-        {notes.map((text, index) => <Button key={index} onClick={() => setNote(text)}>{text}</Button>)}
+        <StoryboardNotes {...{ projectId, chapterId, draft, scene, notes }} onChange={setNotes} />
         <Input.TextArea aria-label={uiText("拍摄解释")} value={note} maxLength={10000} rows={4} onChange={event => setNote(event.target.value)} />
         <h3>{uiText("对象参考")}</h3>
         {references?.error && <Alert type="error" message={references.error} />}
