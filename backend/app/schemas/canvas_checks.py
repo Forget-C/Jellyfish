@@ -210,6 +210,23 @@ class CanvasJointPreview(BaseModel):
     reason: str | None = None
 
 
+class CanvasCheckContent(BaseModel):
+    """直连内容卡在本次验收时的正文，独立于生成运行。"""
+    card_id: str
+    text: str
+
+
+class CanvasContentCheckPreview(BaseModel):
+    """按验收卡的要求和选模配置核对保存的正文。"""
+    revision: int
+    content: CanvasCheckContent
+    basis: CanvasCheckBasis
+    items: list[CanvasCheckItem]
+    check_model_id: str | None = None
+    estimated_calls: int
+    reason: str | None = None
+
+
 class CanvasPostCheckPreview(BaseModel):
     """分别显示当前验收卡修订及历史生成依据，执行由用户明确触发。"""
     revision: int
@@ -270,6 +287,7 @@ class CanvasCheckReportRead(BaseModel):
     executions: list[CanvasCheckExecution] = Field(default_factory=list)
     enabled_item_ids: list[str] | None = Field(default=None, description='执行时启用的项目；可与本轮实际执行范围不同。')
     product: CanvasCheckProduct | None = None
+    content: CanvasCheckContent | None = Field(default=None, exclude_if=lambda value: value is None)
     repair_id: str | None = Field(None, exclude_if=lambda value: value is None)
     repairs: list[CanvasCheckRepair] = Field(default_factory=list, exclude_if=lambda value: not value)
     joint_products: list[CanvasCheckProduct] = Field(default_factory=list, exclude_if=lambda value: not value)

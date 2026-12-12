@@ -86,6 +86,10 @@ class CanvasCheckRuns(Protocol):
     async def run_joint(self, canvas_id: str, card_id: str, body: CanvasJointRun) -> CanvasCheckReportRead:
         ...
 
+    async def run_content_check(self, canvas_id: str, card_id: str, target_card_id: str,
+                                body: CanvasPostCheckRequest) -> CanvasCheckReportRead:
+        ...
+
     async def run_post_check(
         self, canvas_id: str, card_id: str, run_id: str, node_id: str, position: int, body: CanvasPostCheckRequest,
     ) -> CanvasCheckReportRead:
@@ -210,6 +214,10 @@ class _ScopedCanvasCheckRuns:
 
     async def run_joint(self, canvas_id: str, card_id: str, body: CanvasJointRun) -> CanvasCheckReportRead:
         return await self.joint.run_joint(canvas_id, card_id, body)
+
+    async def run_content_check(self, canvas_id: str, card_id: str, target_card_id: str,
+                                body: CanvasPostCheckRequest) -> CanvasCheckReportRead:
+        return await self.post_checks.run_content(canvas_id, card_id, target_card_id, body)
 
     async def run_post_check(
         self, canvas_id: str, card_id: str, run_id: str, node_id: str, position: int, body: CanvasPostCheckRequest,

@@ -39,7 +39,7 @@ class TextContentCard(CardDefinition):
     type: Literal['content.text'] = 'content.text'
     text: str = ''
     origin: CanvasContentOrigin | None = Field(default=None, exclude_if=lambda value: value is None)
-    output_ports: ClassVar[tuple[str, ...]] = ('text',)
+    output_ports: ClassVar[tuple[str, ...]] = ('text', 'check_basis')
 
 
 class CreativeBasisCard(CardDefinition):
@@ -105,11 +105,11 @@ class PromptReference(BaseModel):
     source: OutputIdentity | None = Field(default=None, exclude=True)
 
 
-class PromptRequirement(BaseModel):
-    """按所属卡和条目身份引用一条要求，不复制验收配置或正文。"""
+class MissingPromptRequirement(BaseModel):
+    """升级时无法解析的旧要求，只保留原位置与身份，修复前阻止生成。"""
     model_config = ConfigDict(extra='forbid')
     id: str = Field(min_length=1)
-    kind: Literal['requirement'] = Field(json_schema_extra={'enum': ['requirement']})
+    kind: Literal['missing_requirement'] = Field(json_schema_extra={'enum': ['missing_requirement']})
     card_id: str = Field(min_length=1, max_length=64)
     requirement_id: str = Field(min_length=1, max_length=64, pattern=r'^[A-Za-z0-9_-]+$')
 
@@ -127,7 +127,7 @@ class PromptInstruction(BaseModel):
 class PromptDocument(BaseModel):
     """编辑器无关的原文、稳定引用与指令；不存正文偏移。"""
     model_config = ConfigDict(extra='forbid')
-    segments: list[PromptText | PromptReference | PromptInstruction | PromptRequirement] = Field(default_factory=list)
+    segments: list[PromptText | PromptReference | PromptInstruction | MissingPromptRequirement] = Field(default_factory=list)
 
     @model_validator(mode='after')
     def validate_segment_identities(self):

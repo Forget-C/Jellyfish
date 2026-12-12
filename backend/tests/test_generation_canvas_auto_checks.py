@@ -9,7 +9,7 @@ import pytest
 from app.api.v1.routes.film.task_status import router as tasks_router
 from app.models.llm import Model, Provider
 from app.models.generation_canvas import GenerationCanvas
-from app.services.generation_canvas.retirement_upgrade import retire_automatic_checks
+from app.services.generation_canvas.retirement_upgrade import upgrade_manual_acceptance
 from app.task_worker import TaskWorker
 from tests.test_generation_canvas_check_reference_media import solid_png
 from tests.test_generation_canvas_checks import save_canvas
@@ -64,7 +64,7 @@ async def test_upgraded_canvas_never_dispatches_checks_on_delivery_or_retry(runt
         row = await db.get(GenerationCanvas, runtime.canvas_id)
         row.document = document
         await db.flush()
-        await db.run_sync(lambda session: retire_automatic_checks(session.connection()))
+        await db.run_sync(lambda session: upgrade_manual_acceptance(session.connection()))
     calls = []
 
     def provider(request):

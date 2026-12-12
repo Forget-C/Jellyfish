@@ -129,3 +129,84 @@ async def test_check_own_requirements_before_generation(runtime, chapter, monkey
         assert len(calls) == 1
     finally:
         worker.text_pool.shutdown(wait=False)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('runtime', ['independent', 'scene'], indirect=True)
+async def test_check_content_without_generation_pins_text_and_evidence(runtime, monkeypatch):
+    client, url, document = runtime.client, runtime.url, runtime.document
+    text = {'id': 'brief', 'type': 'content.text', 'text': '她用右手握伞。'}
+    document.update(cards=[
+        text, {'id': 'other', 'type': 'content.text', 'text': '未关联'},
+        {'id': 'check', 'type': 'review.check', 'check_model_id': runtime.model_id,
+         'acceptance_requirements': [{'id': 'hand', 'content': '右手握伞'}, {'id': 'pre', 'content': '预检', 'stage': 'pre'}]},
+    ], edges=[], input_order={})
+    connect_check(document, 'brief')
+    await save_canvas(client, url, document, 1)
+    checks = url + '/checks/check'
+    content = checks + '/contents/brief'
+    calls = []
+
+    class Provider:
+        def __init__(self, **params):
+            pass
+
+        async def ainvoke(self, messages):
+            observation = json.loads(messages[1].content)
+            calls.append(observation['output_text'])
+            requirement, = observation['requirements']
+            return SimpleNamespace(content=json.dumps({'results': [{
+                'item_id': requirement['item_id'], 'outcome': 'conforming', 'message': '可见握伞动作',
+                'suggestion': '保留动作', 'submitted_excerpt': '握伞',
+            }]}))
+
+    monkeypatch.setattr('app.task_worker.build_langchain_chat', Provider)
+    worker = TaskWorker(runtime.sessions)
+
+    async def submit():
+        preview = (await client.get(content)).raise_for_status().json()['data']
+        assert preview['content']['text'] == text['text'] and 'product' not in preview
+        assert [item['requirement'] for item in preview['items']] == ['右手握伞']
+        return await client.post(content + '/runs', json={'expected_revision': preview['revision'],
+            'expected_calls': preview['estimated_calls'], 'basis_hash': preview['basis']['basis_hash']})
+
+    try:
+        (await submit()).raise_for_status()
+        text['text'] = '换成左手握伞。'
+        await save_canvas(client, url, document, 2)
+        await worker.tick()
+        await asyncio.gather(*worker.jobs.values())
+        (await submit()).raise_for_status()
+        await worker.tick()
+        await asyncio.gather(*worker.jobs.values())
+        assert calls == ['她用右手握伞。', '换成左手握伞。']
+        new, old = (await client.get(checks + '/reports')).json()['data']
+        assert old['content']['card_id'] == 'brief' and not old.get('product')
+        assert [row['content']['text'] for row in (old, new)] == calls
+        assert old['results'][0]['submitted_excerpt'] == '握伞'
+        assert not (await client.get(url + '/runtime')).json()['data']['runs']
+    finally:
+        worker.text_pool.shutdown(wait=False)
+
+
+@pytest.mark.asyncio
+async def test_empty_or_unlinked_content_cannot_run(runtime):
+    client, url, doc = runtime.client, runtime.url, runtime.document
+    doc.update(cards=[
+        {'id': 'empty', 'type': 'content.text', 'text': '   '},
+        {'id': 'other', 'type': 'content.text', 'text': '未关联'},
+        {'id': 'check', 'type': 'review.check', 'check_model_id': runtime.model_id,
+         'acceptance_requirements': [{'id': 'one', 'content': '可见雨伞'}]},
+    ], edges=[], input_order={})
+    connect_check(doc, 'empty')
+    await save_canvas(client, url, doc, 1)
+    checks = url + '/checks/check'
+    assert (await client.get(checks + '/contents/other')).status_code == 422
+    assert (await client.get(checks.replace(runtime.project_id, 'wrong') + '/contents/empty')).status_code == 404
+    preview = (await client.get(checks + '/contents/empty')).raise_for_status().json()['data']
+    assert preview['estimated_calls'] == 0 and '正文为空' in preview['reason']
+    denied = await client.post(checks + '/contents/empty/runs', json={
+        'expected_revision': 2, 'expected_calls': 0, 'basis_hash': preview['basis']['basis_hash'],
+    })
+    assert denied.status_code == 422
+    assert not (await client.get(checks + '/reports')).json()['data']

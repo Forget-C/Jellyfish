@@ -71,10 +71,6 @@ def resolve_assistant_context(canvas: GenerationCanvas, request: CanvasAssistant
     adopted.update(dict.fromkeys(production))
     adopted.update(dict.fromkeys(edge.source_card for edge in draft.edges
                                   if edge.target_card in targets and edge.target_port == 'acceptance_basis' and edge.source_card in cards))
-    for key in targets:
-        for segment in getattr(getattr(cards[key], 'prompt', None), 'segments', ()):
-            if segment.kind == 'requirement' and segment.card_id in cards and cards[segment.card_id].type == 'direction.criterion':
-                adopted[segment.card_id] = None
     pending = list(adopted)
     while pending:
         card = cards[pending.pop()]
