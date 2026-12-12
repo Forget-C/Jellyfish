@@ -312,12 +312,36 @@ def protect_manual_acceptance_writes(connection: Connection) -> None:
     upgrade.pending()
 
 
-def retire_automatic_checks(connection: Connection) -> None:
-    """同一停写事务内清除画布自动检查配置，保留历史任务、快照和报告。"""
+def _expand_prompt_requirements(cards: list[dict]) -> bool:
+    """按旧编译规则就地展开每一处引用，不依赖当前连线或条目启用状态。"""
+    sources = {card['id']: card for card in cards if card['type'] == 'direction.criterion'}
+    changed = False
+    for card in cards:
+        if not card['type'].startswith('model.'):
+            continue
+        segments = card.get('prompt', {}).get('segments', ())
+        for index, part in enumerate(segments):
+            if part.get('kind') != 'requirement':
+                continue
+            owner = card if part['card_id'] == card['id'] else sources.get(part['card_id'], {})
+            text = next((item.get('content', '') for item in owner.get('acceptance_requirements', ())
+                         if item['id'] == part['requirement_id']), '')
+            if text.strip():
+                # 正文编译会去除 @ 和 / 前的转义符，保留旧要求中的字面内容。
+                escaped = text.replace('@', r'\@').replace('/', r'\/')
+                segments[index] = {'kind': 'text', 'id': part['id'], 'text': escaped}
+            else:
+                part['kind'] = 'missing_requirement'
+            changed = True
+    return changed
+
+
+def upgrade_manual_acceptance(connection: Connection) -> None:
+    """同一停写事务内展开旧要求引用并清除自动检查配置，保留历史任务、快照和报告。"""
     protect_manual_acceptance_writes(connection)
     canvases = Table('generation_canvases', MetaData(), autoload_with=connection, resolve_fks=False)
     for key, document in connection.execute(select(canvases.c.id, canvases.c.document).with_for_update()):
-        changed = False
+        changed = _expand_prompt_requirements(document['cards'])
         for card in document['cards']:
             field = 'auto_post_check' if card['type'] == 'review.check' else 'automatic_check'
             if field in card:

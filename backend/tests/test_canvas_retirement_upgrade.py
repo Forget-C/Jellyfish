@@ -173,9 +173,9 @@ async def test_upgrade_retains_unaffected_groups_and_history(canvas_client):
 
 
 async def manual_upgrade(client):
-    from app.services.generation_canvas.retirement_upgrade import retire_automatic_checks
+    from app.services.generation_canvas.retirement_upgrade import upgrade_manual_acceptance
     async with client.canvas_sessions.begin() as db:
-        await db.run_sync(lambda session: retire_automatic_checks(session.connection()))
+        await db.run_sync(lambda session: upgrade_manual_acceptance(session.connection()))
 
 
 @pytest.mark.asyncio

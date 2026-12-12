@@ -4,6 +4,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from app.models.generation_canvas import GenerationCanvas
+from app.services.generation_canvas.retirement_upgrade import upgrade_manual_acceptance
 from app.task_worker import TaskWorker
 from tests.test_generation_canvas_api import canvas_client, canvas_file_store  # noqa: F401
 from tests.test_generation_canvas_checks import save_canvas
@@ -109,8 +111,20 @@ async def test_chapter_requirement_ids_unique_within_card(canvas_client):
     assert [card['acceptance_requirements'][0]['content'] for card in reopened['cards'][-2:]] == ['局部', '全程']
 
 
+async def upgrade_prompt(runtime, document):
+    # 仅旧库可含动态要求片段，公开写入不得产生它们。
+    async with runtime.sessions.begin() as db:
+        row = await db.get(GenerationCanvas, runtime.canvas_id)
+        row.document = document
+        row.card_types = {card['id']: card['type'] for card in document['cards']}
+        await db.flush()
+        for _ in range(2):
+            await db.run_sync(lambda session: upgrade_manual_acceptance(session.connection()))
+    return (await runtime.client.get(runtime.url)).raise_for_status().json()['data']
+
+
 @pytest.mark.asyncio
-async def test_positioned_requirement_frozen_at_admission_and_checked_against_current_text(runtime, monkeypatch):
+async def test_positioned_requirements_become_literal_text_once(runtime, monkeypatch):
     sent = []
 
     class Provider:
@@ -138,67 +152,26 @@ async def test_positioned_requirement_frozen_at_admission_and_checked_against_cu
         {'id': 'ref', 'kind': 'requirement', 'card_id': 'group', 'requirement_id': 'hand'},
         {'id': 'end', 'kind': 'text', 'text': '结尾'},
     ]
-    await save_canvas(client, url, document, 1)
-    checks = url + '/checks/m'
-    preview = (await client.get(checks)).json()['data']
-    report = (await client.post(checks + '/runs', json={'expected_revision': 2,
-        'basis_hash': preview['basis']['basis_hash'], 'item_id': 'input'})).json()['data']
+    hand.update(content='右手握伞 @图片1 /首帧参考', enabled=False)
+    document.update(edges=[], input_order={})
+    segments.extend([{**segments[1], 'id': 'local', 'card_id': 'm'}, {**segments[1], 'id': 'repeat'}])
+    reopened = await upgrade_prompt(runtime, document)
+    assert reopened['revision'] == 2
+    saved = reopened['document']
+    assert [part['kind'] for part in saved['cards'][0]['prompt']['segments']] == ['text'] * 5
+    expected = '开头右手握伞 @图片1 /首帧参考结尾本卡要求右手握伞 @图片1 /首帧参考'
     worker = TaskWorker(runtime.sessions)
-
-    async def execute(name, expected):
-        _, precheck = await accept(runtime, name)
-        assert precheck['input']['text'] == expected
-        await worker.tick()
-        await asyncio.gather(*worker.jobs.values())
-        assert sent[-1] == expected
-
     try:
-        await execute('first', '开头右手握伞结尾')
-        group['acceptance_requirements'].reverse()
-        group['name'] = '新名称'
-        shot['content'] = '变为特写'
-        await save_canvas(client, url, document, 2)
-        await execute('same', '开头右手握伞结尾')
-        assert (await client.get(checks)).json()['data']['items'][0]['input_stamp'] == report['items'][0]['input_stamp']
-        await accept(runtime, 'frozen')
-        hand['content'] = '左手握伞'
-        await save_canvas(client, url, document, 3)
-        await worker.tick()
-        await asyncio.gather(*worker.jobs.values())
-        assert sent[-1] == '开头右手握伞结尾'
-        await execute('changed', '开头左手握伞结尾')
-        updated = (await client.get(checks)).json()['data']
-        assert updated['items'][0]['input_stamp'] != report['items'][0]['input_stamp']
-        assert (await client.get(checks + '/reports')).json()['data'][0]['basis']['input']['text'] == '开头右手握伞结尾'
-        ref = segments.pop(1)
-        await save_canvas(client, url, document, 4)
-        await execute('removed', '开头结尾')
-        assert (await client.get(url)).json()['data']['document']['edges'][0]['id'] == 'link'
-        segments.insert(1, {**ref, 'card_id': 'm'})
-        await save_canvas(client, url, document, 5)
-        await execute('local', '开头本卡要求结尾')
-        local = model.pop('acceptance_requirements')
-        blocked = await save_canvas(client, url, document, 6, expected_status=422)
-        assert blocked['detail']['code'] == 'REQUIREMENT_IN_USE'
-        model['acceptance_requirements'] = local
-        segments[1] = ref
-        group['acceptance_requirements'].remove(hand)
-        blocked = await save_canvas(client, url, document, 6, expected_status=422)
-        assert blocked['detail']['target']['segment_id'] == 'ref'
-        segments[1] = {**ref, 'requirement_id': 'missing'}
-        await save_canvas(client, url, document, 6)
-        broken = (await client.post(url + '/precheck', json={'card_id': 'm'})).json()['data']
-        assert not broken['can_run']
-        assert any(issue['target'].get('segment_id') == 'ref' and 'run' in issue['blocks'] for issue in broken['diagnostics'])
-        group['acceptance_requirements'].append(hand)
-        document['edges'] = []
-        document['input_order'] = {}
-        segments[1] = ref
-        hand['enabled'] = False
-        segments.append({**ref, 'id': 'repeat'})
-        await save_canvas(client, url, document, 7)
-        await execute('repeat', '开头左手握伞结尾左手握伞')
-        assert len(sent) == 7
+        for name in ('first', 'after-edit'):
+            if name == 'after-edit':
+                saved['cards'][1]['acceptance_requirements'][0]['content'] = '改成左手'
+                saved['cards'][0]['acceptance_requirements'] = []
+                await save_canvas(client, url, saved, 2)
+            _, precheck = await accept(runtime, name)
+            assert precheck['input']['text'] == expected
+            await worker.tick()
+            await asyncio.gather(*worker.jobs.values())
+        assert sent == [expected, expected]
     finally:
         worker.text_pool.shutdown(wait=False)
 
@@ -215,7 +188,9 @@ async def test_requirement_source_must_resolve_to_own_or_shared_content(runtime,
         {'id': 'empty', 'type': 'direction.criterion', 'criterion_id': 'empty', 'name': '未填',
          'acceptance_requirements': [{'id': 'hand', 'content': '  '}]},
     ]
-    await save_canvas(runtime.client, runtime.url, document, 1)
+    reopened = await upgrade_prompt(runtime, document)
+    segment = reopened['document']['cards'][0]['prompt']['segments'][-1]
+    assert segment['id'] == 'problem' and segment['kind'] == 'missing_requirement'
     preview = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'm'})).json()['data']
     assert not preview['can_run']
     issue = next(issue for issue in preview['diagnostics'] if issue['code'] == 'REQUIREMENT_MISSING')

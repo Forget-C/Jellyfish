@@ -9,6 +9,7 @@ import pytest
 
 from app.models.generation_canvas import GenerationCanvas
 from app.models.task import Task
+from app.services.generation_canvas.retirement_upgrade import upgrade_manual_acceptance
 from tests.test_canvas_design_retirement import execute_text
 from tests.test_generation_canvas_images import image_storage  # noqa: F401
 from tests.test_generation_canvas_runs import accept, runtime  # noqa: F401
@@ -18,6 +19,7 @@ async def upgrade(sessions):
     def run(db):
         with Operations.context(MigrationContext.configure(db.connection())):
             runpy.run_path(str(Path(__file__).parents[1] / 'alembic/versions/49b802df36ac_convert_canvas_standards.py'))['upgrade']()
+        upgrade_manual_acceptance(db.connection())
     async with sessions.begin() as db:
         await db.run_sync(run)
 
@@ -59,7 +61,7 @@ async def test_convert_standard_once_at_each_prompt_position(runtime, monkeypatc
     await upgrade(runtime.sessions)
     await upgrade(runtime.sessions)
     saved = (await runtime.client.get(runtime.url)).raise_for_status().json()['data']
-    assert saved['revision'] == 2
+    assert saved['revision'] == 3
     document = saved['document']
     model, new, old, shot = document['cards']
     [item] = new['acceptance_requirements']
@@ -68,8 +70,8 @@ async def test_convert_standard_once_at_each_prompt_position(runtime, monkeypatc
     assert existing['id'] == 'shirt' and existing['enabled'] and existing['stage'] == 'post'
     assert not model['input_bindings'] and not shot['input_bindings']
     assert [edge['id'] for edge in document['edges']] == ['keep']
-    assert [part.get('requirement_id') for part in model['prompt']['segments']] == [item['id'], None, 'shirt', item['id']]
-    (await runtime.client.put(runtime.url, json={'request_id': 'saved', 'expected_revision': 2, 'document': document})).raise_for_status()
+    assert [part['text'] for part in model['prompt']['segments']] == ['右手握伞', '，', '灰衣', '右手握伞']
+    (await runtime.client.put(runtime.url, json={'request_id': 'saved', 'expected_revision': 3, 'document': document})).raise_for_status()
     _, preview = await accept(runtime)
     assert preview['input']['text'] == '右手握伞，灰衣右手握伞'
     assert await execute_text(runtime.sessions, monkeypatch) == ['右手握伞，灰衣右手握伞']

@@ -12,7 +12,7 @@ async def test_requirement_paths_release_independently(canvas_client):
     doc = canvas['document']
     shared = {'id': 'shared', 'type': 'direction.criterion', 'name': '标准一', 'criterion_id': 'rule',
               'acceptance_requirements': [{'id': 'one', 'content': '来源唯一正文'}]}
-    ref = {'id': 'ref', 'kind': 'requirement', 'card_id': 'shared', 'requirement_id': 'one'}
+    ref = {'id': 'ref', 'kind': 'text', 'text': '来源唯一正文'}
     doc.update(cards=[shared, {'id': 'model', 'type': 'model.text', 'prompt': {'segments': [ref]}}],
                edges=[{'id': 'link', 'source_card': 'shared', 'source_port': 'criterion',
                        'target_card': 'model', 'target_port': 'acceptance_basis'}],
@@ -33,7 +33,7 @@ async def test_requirement_paths_release_independently(canvas_client):
 
 
 @pytest.mark.asyncio
-async def test_equal_requirement_text_keeps_distinct_sources(canvas_client):
+async def test_new_requirement_references_are_rejected_even_when_sources_exist(canvas_client):
     canvas = (await seed_scene_canvas(canvas_client, '/canvases/p', json={'name': '同文不同身份'})).json()['data']
     url = canvas_url(f"/canvases/p/{canvas['id']}")
     doc = canvas['document']
@@ -44,10 +44,7 @@ async def test_equal_requirement_text_keeps_distinct_sources(canvas_client):
             {'id': name, 'kind': 'requirement', 'card_id': name, 'requirement_id': 'one'} for name in ['first', 'second']
         ]}}])
     saved = await canvas_client.put(url, json={'request_id': 'save', 'expected_revision': 0, 'document': doc})
-    assert saved.status_code == 200, saved.text
-    compiled = (await canvas_client.get(url + '/cards/model/compile')).json()['data']
-    assert compiled['text'].count('相同标准正文') == 2
-    assert {item['source']['card_id'] for item in compiled['used']} == {'first', 'second'}
+    assert saved.status_code == 422, saved.text
 
 
 @pytest.mark.asyncio
