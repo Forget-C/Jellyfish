@@ -5051,7 +5051,7 @@
   "请更新参考图、改选资源或跳过对象参考。": "Update the reference image, choose another asset or skip object references.",
   "更新参考图": "Update reference image",
   "改选已采用参考": "Change selected references",
-  "采用新对象会替换本场原选择。依据发生变化时，本场及依赖它的后场需要重新生成。": "New objects will replace the current selection. Changes to the inputs require regenerating this scene and any scenes that depend on it.",
+  "只采用所选对象，其余候选留待核对。依据发生变化时，本场及依赖它的后场需要重新生成。": "Only selected objects will be adopted. The rest will remain available for review. Changes to the inputs require regenerating this scene and any scenes that depend on it.",
   "放弃候选": "Discard candidates",
   "分析任务已变化，请刷新后核对": "The analysis task has changed. Refresh to review it.",
   "未覆盖部分本次不生成分镜。画布仍保留整章原文，交付后可用画布助手追加。": "Unassigned text will be skipped. The canvas will keep the full chapter text so you can add shots later with the canvas assistant.",

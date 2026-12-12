@@ -15,4 +15,5 @@ export type SceneContext = {
     objects?: Array<AdoptedObject>;
     reviewed_task?: (string | null);
     partial_object_task?: (string | null);
+    pending_object_ids?: (Array<string> | null);
 };
