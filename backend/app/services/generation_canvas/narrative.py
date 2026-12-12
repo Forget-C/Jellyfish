@@ -77,9 +77,28 @@ def narrative_binding_allowed(port, payload):
     return False
 
 
+def validate_shot_productions(document):
+    """制作关系独立于输入连线，同一生成卡仅有一个镜头和用途。"""
+    kinds = {card.id: card.type for card in document.cards}
+    roles = {'model.image': {'image', 'start_frame', 'end_frame', 'alternative'},
+             'model.video': {'segment', 'alternative'}, 'model.text': {'text'}}
+    assigned = set()
+    for shot in document.cards:
+        if shot.type != 'direction.shot':
+            continue
+        for index, production in enumerate(shot.productions):
+            target = {'card_id': shot.id, 'path': ['productions', index]}
+            if production.role not in roles.get(kinds.get(production.model_card_id), ()):
+                raise diagnostic('INVALID_SHOT_PRODUCTION', '请选择与制作用途匹配的生成卡', target)
+            if production.model_card_id in assigned:
+                raise diagnostic('DUPLICATE_SHOT_PRODUCTION', '该生成卡已归属镜头，请先解除原有归属', target)
+            assigned.add(production.model_card_id)
+
+
 def validate_narrative_relations(document, published, previous, *, context=None):
     """稳定身份及直接关系校验；所有候选仍由统一 DAG 检查。"""
     from app.services.generation_canvas.design_bindings import inspect_design_bindings
+    validate_shot_productions(document)
     identities, names = set(), set()
     for card in document.cards:
         if not isinstance(card, NarrativeDirectionCard):

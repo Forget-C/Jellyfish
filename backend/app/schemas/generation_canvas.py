@@ -793,11 +793,19 @@ class NarrativeEventCard(NarrativeDirectionCard):
     output_ports: ClassVar[tuple[str, ...]] = ('text', 'event')
 
 
+class ShotProduction(BaseModel):
+    """制作归属不构成素材输入，只有 segment 的相对顺序表示连续制作。"""
+    model_config = ConfigDict(extra='forbid')
+    model_card_id: str = Field(min_length=1, max_length=64)
+    role: Literal['image', 'start_frame', 'end_frame', 'segment', 'alternative', 'text']
+
+
 class ShotDesignCard(NarrativeDirectionCard):
     """shot 的专用字段及可选直接关系。"""
     examples: list[DesignMediaExample] = Field(default_factory=list, max_length=0)
     type: Literal['direction.shot'] = Field(default='direction.shot', json_schema_extra={'enum': ['direction.shot']})
     shot_id: str | None = Field(default=None, min_length=1, max_length=64)
+    productions: list[ShotProduction] = Field(default_factory=list, exclude_if=lambda value: not value)
     narrative_role: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
     visible_result: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
     estimated_duration: ReferenceDesignField = Field(default_factory=ReferenceDesignField)

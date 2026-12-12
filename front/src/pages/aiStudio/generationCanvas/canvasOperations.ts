@@ -190,7 +190,10 @@ export function createCanvasOperations({ connectionReason, sourceOptions, connec
       let next = document
       for (const edge of next.edges || []) if (ids.includes(edge.source_card) || ids.includes(edge.target_card)) next = disconnect(next, edge.id)
       const order = { ...next.input_order }; ids.forEach(id => delete order[id])
-      return { document: { ...next, cards: next.cards?.filter(card => !ids.includes(card.id)), input_order: order,
+      const cards = next.cards?.filter(card => !ids.includes(card.id)).map(card =>
+        'productions' in card && card.productions?.some(item => ids.includes(item.model_card_id))
+          ? { ...card, productions: card.productions.filter(item => !ids.includes(item.model_card_id)) } : card)
+      return { document: { ...next, cards, input_order: order,
         groups: next.groups?.map(group => ({ ...group, card_ids: group.card_ids?.filter(card => !ids.includes(card)) })) } }
     },
     disconnect(document: CanvasDocument, edge: GenerationEdge, confirmed = false): CanvasOperationResult {
