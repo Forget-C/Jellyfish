@@ -4,11 +4,12 @@
 /* eslint-disable */
 import type { DraftShootingNote } from './DraftShootingNote';
 /**
- * 只接受人工选定的模型身份和拍摄要求。
+ * scope 为 note 时只保存本场补充，保留模型、对象及共享解释。
  */
 export type SceneContextEdit = {
     revision: number;
     scene_id: string;
+    scope?: 'context' | 'note';
     shooting_notes?: (Array<DraftShootingNote> | null);
     note?: string;
     model_id?: (string | null);
