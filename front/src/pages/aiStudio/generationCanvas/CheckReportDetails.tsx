@@ -23,11 +23,21 @@ export function StandardScope({ item }: { item: CanvasCheckItem }) {
     {standard.source && <> · {uiText("来源")} {standard.source}</>}</p>
 }
 
+export function VideoAudioBasis({ basis }: { basis: CanvasCheckBasis }) {
+  const uiText = useUiText()
+  const { native_audio_output: supported, audio } = basis.parameters
+  if (supported === undefined) return null
+  return <p>{uiText("原生声音输出：")}{uiText(supported === null ? '未声明' : supported ? '支持' : '不支持')}
+    {' · '}{uiText("生成请求")}{' '}{uiText(audio == null ? '音轨未指定' : audio ? '音轨开启' : '音轨关闭')}
+    {' · '}{uiText("音轨和声画同步未核验")}</p>
+}
+
 export function BasisDetails({ basis, label }: { basis: CanvasCheckBasis; label: string }) {
   const uiText = useUiText()
   return <details className="generation-check-basis"><summary>{label}</summary>
     <p>{uiText("生成目标")} {basis.target_card_id} {uiText("· 修订")} {basis.revision}{basis.model_id && uiText(" · 模型 {{model_id}}", { model_id: basis.model_id })}</p>
-    <dl>{Object.entries(basis.parameters).filter(([, value]) => value !== null).map(([key, value]) =>
+    <VideoAudioBasis basis={basis} />
+    <dl>{Object.entries(basis.parameters).filter(([key, value]) => value !== null && !('native_audio_output' in basis.parameters && ['native_audio_output', 'audio'].includes(key))).map(([key, value]) =>
       <div key={key}><dt>{uiText(parameterLabels[key] || key)}</dt><dd>{String(value)}</dd></div>)}</dl>
     {basis.capability && <p>{uiText("已接入输入：")}{basis.capability.input_ports.join('、') || uiText("无")}</p>}
     <section aria-label={uiText("实际提交文本")}><CanvasTextPreview text={basis.input.text || uiText("尚未填写生成文本")} label={uiText("实际提交文本")} /></section>
@@ -121,7 +131,7 @@ export function CheckReportDetails({ report, applicability, retry, recheck, item
       </article>
     })}
     {!!report.omitted?.length && <ul aria-label={uiText("本轮未执行")}>
-      {report.omitted.filter(item => !itemId || item.item_id === itemId).map(item => <li key={item.item_id}>{item.label} · {item.source_card_id} · {item.reason}</li>)}
+      {report.omitted.filter(item => !itemId || item.item_id === itemId).map(item => <li key={item.item_id}>{item.label} · {item.source_card_id} · {report.items.find(entry => entry.id === item.item_id)?.requirement} {item.reason}</li>)}
     </ul>}
     {showContext && <BasisDetails basis={report.basis} label={uiText("本报告固定依据")} />}
   </>
