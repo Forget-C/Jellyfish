@@ -9,7 +9,7 @@ export type CandidateRevision = {
     revision: number;
     task_id: string;
     number?: number;
-    action: 'describe' | 'split' | 'merge' | 'reorder' | 'scene';
+    action: 'describe' | 'split' | 'merge' | 'reorder' | 'scene' | 'restore';
     description?: (string | null);
     split_at?: (number | null);
 };
