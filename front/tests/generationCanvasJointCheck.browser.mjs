@@ -145,6 +145,13 @@ try {
   await dialog.getByText(/本次复核说明.*核对持物手/).waitFor()
   await dialog.getByText('接缝处换手', { exact: true }).waitFor()
   assert.deepEqual(await controls(), [['video_url', 'video_url'], ['video_url', 'video_url']])
+  await page.reload()
+  await openCanvasCard(page, 'check')
+  await card.getByRole('tab', { name: '检查记录' }).click()
+  await card.getByText('接缝处换手', { exact: true }).waitFor()
+  for (const [index, version] of versions.entries()) {
+    assert.ok((await list.nth(index).innerText()).includes(version.slice(0, 8)))
+  }
 } catch (error) {
   await page?.screenshot({ path: join(output, 'failure.png') }).catch(() => {})
   throw error

@@ -58,8 +58,8 @@ def assistant_check_tool(planning, turn_id):
             receipt = f'已提交{kind}，可在{owner} {card_id} 的检查记录查看报告 {report_id}。'
             if await db.get(CanvasCheckReport, report_id):
                 return receipt
-            kind = canvas.card_types.get(card_id, '')
-            if canvas.revision != context.revision or not (kind == 'review.check' if joint else kind.startswith('model.')):
+            card_type = canvas.card_types.get(card_id, '')
+            if canvas.revision != context.revision or not (card_type == 'review.check' if joint else card_type.startswith('model.')):
                 return '画布已变化，请按已保存版本重新发起验收。'
             if joint:
                 return await _joint_review(checks, canvas_id, card_id, report_id, receipt, check_model_id)
