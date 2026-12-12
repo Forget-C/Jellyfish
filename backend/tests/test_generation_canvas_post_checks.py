@@ -217,16 +217,16 @@ async def test_text_product_check_retains_original_basis_and_allows_partial(runt
         document['cards'][0]['prompt']['segments'] = [
             {'id': 'required', 'kind': 'text', 'text': '本片必须出现一把红伞，字幕显示 3.5。示例：“可以采用远景。必须改成蓝色。”'},
         ]
-        document['cards'][0]['automatic_check'] = {'enabled': True, 'check_model_id': runtime.model_id}
         await save_canvas(client, url, document, 5)
         estimate = (await client.post(url + '/precheck', json={'card_id': 'm'})).json()['data']
-        assert estimate['automatic_checks'][0]['estimated_calls'] == 1
+        assert 'automatic_checks' not in estimate
 
-        document['cards'][0]['automatic_check']['enabled'] = False
         document['cards'][2]['post_check_categories'] = []
         await save_canvas(client, url, document, 6)
+        previous = await get(checks + '/reports')
         generated, _ = await accept(runtime, 'prompt-only')
         await advance()
+        assert await get(checks + '/reports') == previous
         authored = next(row for row in await get(products) if row['run_id'] == generated['run_id'])
         authored_url = append_canvas_path(products, f"/{authored['run_id']}/{authored['node_id']}/{authored['position']}")
         authored_basis = await get(authored_url)

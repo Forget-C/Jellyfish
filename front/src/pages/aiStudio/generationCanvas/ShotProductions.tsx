@@ -44,7 +44,6 @@ export function ProductionDialog({ shot, model, modelName, shotName, previous, d
   const [role, setRole] = useState<Role | undefined>(existing?.role || previous?.role || initialRole(choices))
   const links = document.edges?.filter(edge => edge.target_card === model.id && edge.target_port === 'acceptance_basis') || []
   const local = 'acceptance_requirements' in model ? model.acceptance_requirements?.length || 0 : 0
-  const automatic = 'automatic_check' in model && model.automatic_check?.enabled
   const save = () => {
     if (!role || !choices.includes(role)) return
     const item = { model_card_id: model.id, role }
@@ -59,7 +58,7 @@ export function ProductionDialog({ shot, model, modelName, shotName, previous, d
       {previous ? <>
         <strong>{previous.name} → {shotName}</strong>
         <span>{modelName} · {t(productionLabels[previous.role])}</span>
-        <span>{t('保留局部要求 {{count}} 条、直接验收关联 {{links}} 项', { count: local, links: links.length })} · {t(automatic ? '自动验收开启' : '自动验收关闭')}</span>
+        <span>{t('保留局部要求 {{count}} 条、直接验收关联 {{links}} 项', { count: local, links: links.length })}</span>
       </> : <strong>{shotName} → {modelName}</strong>}
       <RoleSelector choices={choices} label={t('制作用途')} role={role} onChange={setRole} />
     </Flex>

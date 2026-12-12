@@ -92,7 +92,7 @@ try {
       const title = dialog.locator(direct ? '.ant-modal-title' : 'h2').first()
       const regions = [dialog, title, tabs, dialog.locator('footer')]
       const measure = async () => Promise.all(regions.map(region => region.boundingBox()))
-      const labels = ['生成前检查', '检查记录', '生成后检查', '联合验收', ...(direct ? ['自动验收'] : []), '生成前检查']
+      const labels = ['生成前检查', '检查记录', '生成后检查', '联合验收', '生成前检查']
       let initial
       for (const name of labels) {
         const tab = dialog.getByRole('tab', { name, exact: true })

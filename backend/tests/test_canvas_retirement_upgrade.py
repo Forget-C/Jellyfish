@@ -173,9 +173,9 @@ async def test_upgrade_retains_unaffected_groups_and_history(canvas_client):
 
 
 async def manual_upgrade(client):
-    from app.services.generation_canvas.retirement_upgrade import protect_manual_acceptance_writes
+    from app.services.generation_canvas.retirement_upgrade import retire_automatic_checks
     async with client.canvas_sessions.begin() as db:
-        await db.run_sync(lambda session: protect_manual_acceptance_writes(session.connection()))
+        await db.run_sync(lambda session: retire_automatic_checks(session.connection()))
 
 
 @pytest.mark.asyncio
@@ -198,7 +198,13 @@ async def test_manual_upgrade_blocks_old_writers_before_expiring_pending_edits(c
         await db.flush()
         db.add(CanvasAssistantTurn(canvas_id=key, request_id='edit', sequence=1, model_id='assistant',
                                    text='改稿', reply='已修改第一镜', proposal=plan))
-        db.add(CanvasCheckReport(id='report', canvas_id=key, check_card_id='gen', created_at=utcnow(), report={}))
+        db.add(CanvasCheckReport(id='report', canvas_id=key, check_card_id='removed', created_at=utcnow(), report={
+            'id': 'report', 'check_card_id': 'removed', 'created_at': utcnow().isoformat(), 'automatic': True,
+            'scope': 'all', 'items': [], 'results': [], 'basis': {
+                'target_card_id': 'gen', 'revision': 0, 'basis_hash': 'fixed', 'parameters': {}, 'model_id': None,
+                'input': {'card_id': 'gen', 'text': '旧版实际输入'},
+            },
+        }))
         db.add_all([
             Task(id='generate', kind='image_generation', status='running', input_snapshot={'canvas_id': key}),
             Task(id='dispatch', kind='canvas_auto_check', status='queued', input_snapshot={'canvas_id': key}),
@@ -227,7 +233,13 @@ async def test_manual_upgrade_blocks_old_writers_before_expiring_pending_edits(c
     assert previous['reply'] == '已修改第一镜' and previous['proposal']['groups'][0]['state'] == 'applied'
     assert previous['proposal']['groups'][1]['state'] == 'superseded'
     assert interrupted['stopped']
-    assert (await client.get(url)).raise_for_status().json()['data']['id'] == key
+    reopened = (await client.get(url)).raise_for_status().json()['data']
+    assert reopened['id'] == key
+    assert 'automatic_check' not in reopened['document']['cards'][0]
+    assert reopened['revision'] == 1
+    archived, = (await client.get(url + '/check-reports/archived')).raise_for_status().json()['data']
+    assert archived['automatic'] and archived['id'] == 'report'
+    assert archived['basis']['input']['text'] == '旧版实际输入'
 
 
 @pytest.mark.asyncio

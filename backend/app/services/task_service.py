@@ -34,7 +34,7 @@ SUBMISSION_IN_FLIGHT = 'submission_in_flight'
 SUBMISSION_UNKNOWN = 'submission_unknown'
 REMOTE_CANCEL_SENT = {"cancel_sending", "cancel_accepted"}
 TASK_KINDS = frozenset({
-    "text_chat", "canvas_check", CANVAS_MEDIA_PROCESSING, AUTO_CHECK_DISPATCH, "image_generation", "video_generation",
+    "text_chat", "canvas_check", CANVAS_MEDIA_PROCESSING, "image_generation", "video_generation",
     "directing_storyboard", "directing_design", "directing_review", "directing_review_revision",
 }) | frozenset(key for key, _version in ONE_SHOT_AGENTS)
 MEDIA_KINDS = frozenset({"image_generation", "video_generation"})
@@ -564,8 +564,6 @@ class TaskService:
             or_(Task.execution_mode == TaskExecutionMode.direct, Task.provider_task_id.is_(None)),
         )))
         for row in rows:
-            if row.kind == AUTO_CHECK_DISPATCH and await self.requeue_automatic_dispatch(row.id):
-                continue
             if row.kind == 'directing_storyboard' and await self.requeue_storyboard(row.id, worker_id=row.worker_instance_id, stopped=False):
                 continue
             if row.stage in (SUBMISSION_IN_FLIGHT, SUBMISSION_UNKNOWN) and await self.mark_provider_submission_unknown(row.id):
@@ -596,18 +594,6 @@ class TaskService:
         row.status, row.stage = TaskStatus.queued, 'queued'
         row.worker_instance_id = row.started_at = None
         row.deadline_at = now + timedelta(days=1)
-        self._publish_status(row)
-        await self.db.flush()
-        return True
-
-    async def requeue_automatic_dispatch(self, task_id: str) -> bool:
-        """Retry a DB-only dispatch whose report writes and terminal status commit together."""
-        row = await self._lock(task_id)
-        if row is None or row.kind != AUTO_CHECK_DISPATCH or row.status != TaskStatus.running or row.cancel_requested_at:
-            return False
-        row.status, row.stage = TaskStatus.queued, 'queued'
-        row.worker_instance_id, row.started_at = None, None
-        row.deadline_at = utcnow() + timedelta(seconds=86400)
         self._publish_status(row)
         await self.db.flush()
         return True
