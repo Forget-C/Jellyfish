@@ -169,6 +169,8 @@ def plan_application(current: CanvasDocument, candidate: CanvasDocument,
     document = current.model_copy(update={'cards': list(final.values()), 'edges': edges,
         'input_order': order, 'groups': [group for group in groups.values() if group.card_ids],
         'storyboard': candidate.storyboard.model_copy(update={'origins': origins, 'shots': shots, 'visual_continuity': continuity}),
+        'display_titles': {**candidate.display_titles, **{key: value for key, value in current.display_titles.items()
+                            if not key.startswith('card:') or key[5:] in final}},
         'fixed_source': candidate.fixed_source, 'archived_sources': archives})
     diff = StoryboardDiff(added=[_display(final[key]) for key in incoming if key not in previous],
         modified=[_display(card, manual=key in manual) for key, card in previous.items() if key in changed and key in incoming],

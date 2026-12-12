@@ -18,7 +18,7 @@ const project = 'canvas-project', chapter = 'workbench-interactive-storyboard'
 const backend = spawn('uv', ['run', '--no-sync', 'python', '-m', 'tests.generation_canvas_runtime_browser_server'], {
   cwd: join(root, '../backend'),
   env: { ...process.env, PYTHONPATH: join(root, '../backend'), UV_CACHE_DIR: '/tmp/jellyfish-uv-cache',
-    CANVAS_BROWSER_SCENE_OBJECTS: '1', CANVAS_BROWSER_STORYBOARD_RECOVERY: '1',
+    CANVAS_BROWSER_SCENE_OBJECTS: '1', CANVAS_BROWSER_STORYBOARD_REEXTRACT: '1', CANVAS_BROWSER_STORYBOARD_RECOVERY: '1',
     CANVAS_BROWSER_MEDIA_STORAGE: join(output, 'media'), CANVAS_BROWSER_DATABASE: join(output, 'browser.sqlite'),
     CANVAS_BROWSER_PORT: backendPort },
   stdio: ['ignore', 'pipe', 'pipe'],
@@ -41,6 +41,8 @@ try {
     await delay(250)
   }
   assert.ok(ready, 'isolated backend is ready')
+  const settings = api + '/api/v1/llm/model-settings'
+  await data(settings, 'PUT', { ...await data(settings), default_video_model_id: 'story-video-model' })
   const raw = '前门的阿同拿着信封。后门的阿同等待。'
   await data(studio + '/chapters', 'POST', { id: chapter, project_id: project, index: 0, title: '画布方案', raw_text: raw })
   const chapterApi = studio + '/projects/' + project + '/directing/chapters/' + chapter

@@ -25,10 +25,8 @@ async def test_interactive_storyboard_protects_first_save_with_legacy_agent_disa
         payload = json.loads(request.content)
         inputs = json.loads(next(message['content'] for message in reversed(payload['messages'])
                                  if message['role'] == 'user'))
-        if 'prompt_unit' in inputs:
-            result = {'segments': [{'kind': 'text', 'text': '固定机位，保留对话节奏。'}],
-                      'designs': [{'card_id': item['card']['id'], 'placement': 'before'} for item in inputs['designs']]}
-        elif 'storyboard_draft' in inputs:
+        assert 'prompt_unit' not in inputs
+        if 'storyboard_draft' in inputs:
             result = {'issues': [{'kind': 'insufficient_basis', 'shot_ids': ['conversation'],
                                   'requirements': '未说明两人座位的空间关系', 'suggestion': '核对场面调度'}]
                       if outcome == 'review_warning' else []}
@@ -121,8 +119,8 @@ async def test_interactive_storyboard_protects_first_save_with_legacy_agent_disa
                 assert canvas['revision'] == original['revision']
             document = task['candidate']['document']
         assert document['storyboard']['task_id'] == accepted['task_id']
-        [video] = [card for card in document['cards'] if card['type'] == 'model.video']
-        assert video['prompt']['segments'][0]['text'] == '固定机位，保留对话节奏。'
+        assert not any(card['type'].startswith('model.') for card in document['cards'])
+        assert len(document['storyboard']['shots']) == 1
 
 
 @pytest.mark.asyncio

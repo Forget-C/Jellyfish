@@ -68,13 +68,9 @@ def scene_document(draft: DraftRead, scene: DraftScene, task: Task, accept_issue
             if key in descriptions and card.visible_result.text == descriptions[key]:
                 card.visible_result.authorship = 'user'
                 origin.manually_edited = True
-    source = CanvasSourceIndex(card_id=document.fixed_source.card_id, start=start, end=end,
-                               excerpt=excerpt, source_version=draft.source_version)
-    for note in args.get('shooting_notes', []):
-        explanation = TextContentCard(id=uuid4().hex, text=note['text'])
-        document.cards.insert(2, explanation)
-        document.display_titles[f'card:{explanation.id}'] = f'拍摄解释 · {scene.title}'
-        index.origins[explanation.id] = CanvasStoryboardOrigin(semantic_key=f'note:{scene.id}', sources=[source])
+    for key, origin in index.origins.items():
+        if origin.semantic_key.startswith(('note:', 'source_explanation:')):
+            document.display_titles[f'card:{key}'] += f' · {scene.title}'
     return document
 
 

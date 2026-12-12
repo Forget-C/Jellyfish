@@ -122,17 +122,17 @@ try {
     if (modality === 'image') {
       defaultName = '已有图片分镜'
       await request(sceneApi + '/storyboards', 'POST', {
-        request_id: 'existing-image-media', name: defaultName, mode: 'faithful', pending_modality: 'image',
+        request_id: 'existing-image-media', name: defaultName, mode: 'faithful', production_model_id: 'story-image-model',
       })
       await page.goto(management)
     } else {
+      await request(modelSettingsUrl, 'PUT', { ...modelSettings, default_video_model_id: 'story-video-model' })
       await page.goto(management)
       await page.getByRole('button', { name: '生成新分镜画布', exact: true }).click()
       const config = page.getByRole('dialog', { name: '生成新分镜画布', exact: true })
       defaultName = await config.getByRole('textbox', { name: '画布名称' }).inputValue()
       assert.match(defaultName, /^分镜画布-\d{8}-\d{6}$/)
       await config.getByRole('button', { name: '开始生成', exact: true }).click()
-      await request(modelSettingsUrl, 'PUT', { ...modelSettings, default_video_model_id: 'story-video-model' })
     }
     const card = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: defaultName, exact: true }) })
     await card.getByText(modality === 'image' ? '分镜已就绪' : '当前已采用', { exact: true }).waitFor()
@@ -150,6 +150,13 @@ try {
     await page.getByRole('region', { name: '生成画布工作台', exact: true }).waitFor()
     const canvas = new URL(page.url()).searchParams.get('canvas')
     const state = await poll(() => request(canvasUrl(canvas)), data => data.document.storyboard, 'storyboard was not saved')
+    // 验证用户清空模型选择后的首次默认与手动赋值。
+    for (const model of state.document.cards.filter(card => card.type === 'model.' + modality)) {
+      model.model_id = null
+      model.config = {}
+    }
+    await request(canvasUrl(canvas), 'PUT', { request_id: 'clear-models', expected_revision: state.revision, document: state.document })
+    await page.reload()
     const { shots, objects } = state.document.storyboard
     if (modality === 'image') {
       const edited = '阿同继续拿着信封。'
