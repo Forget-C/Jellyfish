@@ -1,0 +1,87 @@
+import { useLayoutEffect, useMemo } from 'react'
+import type { DraftRead } from '../../../../../services/generated'
+
+type View = {
+  step: 'division' | 'configure' | 'progress'
+  context?: string
+  scene?: string
+}
+
+function readView(key: string): View | undefined {
+  try { return JSON.parse(localStorage.getItem(key) || 'null') ?? undefined } catch { return undefined }
+}
+
+function currentProgress(draft: DraftRead): View {
+  if (draft.stage === 'division') return { step: 'division' }
+  if (!draft.canvas_id) {
+    const pending = draft.scenes.find(({ id }) => draft.expired_reference_ids?.includes(id) ||
+      draft.object_task_ids?.[id] && draft.object_task_ids[id] !== draft.contexts?.[id]?.reviewed_task)
+    return { step: 'configure', context: pending?.id }
+  }
+  const pending = draft.runs?.find(run => run.question || run.error || run.issues?.length)
+  return { step: 'progress', scene: pending?.scene_id ?? draft.stale_scene_ids?.[0] }
+}
+
+/** 明确指定的目标必须仍属于这份草稿，只有普通浏览记录过期时才自动回到当前进度。 */
+function resolveView(draft: DraftRead, params: URLSearchParams, saved?: View): View | undefined {
+  const task = params.get('task')
+  const question = params.get('question')
+  const scene = params.get('scene')
+  const context = params.get('context')
+  const step = params.get('step')
+  const exists = (id: string) => draft.scenes.some(item => item.id === id)
+  if (scene && !exists(scene) || context && (!exists(context) || scene && context !== scene)) return
+  if (task || question) {
+    if (task && !question && !scene && !context && draft.analysis_task_id === task) return { step: 'division' }
+    const objectScene = task && Object.keys(draft.object_task_ids ?? {}).find(id => draft.object_task_ids?.[id] === task)
+    if (objectScene && !question && (!scene || scene === objectScene) && (!context || context === objectScene)) {
+      return { step: 'configure', context: objectScene }
+    }
+    const run = draft.runs?.find(item => (!task || item.task_id === task) && (!question || item.question?.id === question)
+      && (!scene || scene === item.scene_id))
+    if (!context && run) return { step: 'progress', scene: run.scene_id }
+    return
+  }
+  if (context) return draft.stage === 'configure' ? { step: 'configure', context } : undefined
+  if (!step && !scene && saved && (!saved.scene || exists(saved.scene)) && (!saved.context || exists(saved.context))) {
+    if (saved.step === 'division' || saved.step === 'configure' && draft.stage === 'configure'
+      || saved.step === 'progress' && draft.canvas_id && draft.stage === 'configure') return saved
+  }
+  if (step === 'division' || draft.stage === 'division') return { step: 'division', scene: scene ?? undefined }
+  if (step === 'configure' || scene && !draft.canvas_id) return { step: 'configure', scene: scene ?? undefined }
+  if (scene) return { step: 'progress', scene }
+  return currentProgress(draft)
+}
+
+export function useStoryboardLocation(project: string, chapter: string, draft: DraftRead | undefined, params: URLSearchParams) {
+  const key = 'storyboard-view:' + JSON.stringify([project, chapter, draft?.id])
+  const saved = useMemo(() => readView(key), [key, params])
+  const view = draft && !draft.delivered ? resolveView(draft, params, saved) : undefined
+  const step = view?.step
+  const scene = view?.scene
+  const context = view?.context
+  const persisted = !!draft?.revision
+  useLayoutEffect(() => {
+    if (!step || !persisted) return
+    try { localStorage.setItem(key, JSON.stringify({ step, scene, context })) } catch { /* 本地存储不可用时按业务状态恢复。 */ }
+  }, [key, persisted, step, scene, context])
+  useLayoutEffect(() => {
+    if (!step) return
+    const panel = document.querySelector<HTMLElement>('#storyboard-config .app-workspace-scroll')
+    if (!panel) return
+    const scrollKey = JSON.stringify([key, step, context])
+    const target = scene && document.getElementById('storyboard-scene-' + scene)
+    if (target) {
+      target.focus({ preventScroll: true })
+      target.scrollIntoView({ block: 'nearest' })
+    } else {
+      try { panel.scrollTop = Number(localStorage.getItem(scrollKey)) || 0 } catch { /* 无本地位置。 */ }
+    }
+    const remember = () => {
+      try { localStorage.setItem(scrollKey, String(panel.scrollTop)) } catch { /* 不影响编辑。 */ }
+    }
+    panel.addEventListener('scroll', remember)
+    return () => panel.removeEventListener('scroll', remember)
+  }, [key, step, context, scene])
+  return view
+}

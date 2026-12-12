@@ -39,9 +39,6 @@ export function StoryboardGeneration({ projectId, chapterId, draft, progress, on
   const [retrySave, setRetrySave] = useState(false)
   const draftId = draft.id
   const canvasPath = (id: string) => `/projects/${encodeURIComponent(projectId)}/chapters/${encodeURIComponent(chapterId)}/canvases/${encodeURIComponent(id)}`
-  useEffect(() => {
-    if (draft.delivered && draft.canvas_id) navigate(canvasPath(draft.canvas_id), { replace: true })
-  }, [draft, projectId, chapterId, navigate])
   const running = draft.runs?.some(item => !item.question && ['running', 'queued'].includes(item.status))
   useEffect(() => {
     if (!running || busy) return
@@ -125,7 +122,7 @@ export function StoryboardGeneration({ projectId, chapterId, draft, progress, on
       {draft.scenes.map((scene, index) => {
         const previous = draft.scenes.find(item => item.id === scene.predecessor_id)
         const prior = draft.runs?.find(run => run.scene_id === previous?.id)
-        return <section key={scene.id}>
+        return <section key={scene.id} id={"storyboard-scene-" + scene.id} tabIndex={-1}>
           {progress ? <strong>{scene.title}</strong> : <Checkbox disabled={busy} checked={scene.selected !== false}
             onChange={event => select(event.target.checked, scene.id)}>{scene.title}</Checkbox>}
           {draft.expired_reference_ids?.includes(scene.id) && <Alert type="error" message={uiText("项目参考已失效，请更新对象参考")} />}
@@ -161,7 +158,7 @@ export function StoryboardGeneration({ projectId, chapterId, draft, progress, on
       {progress && <>
         {draft.canvas_id && <p>{draft.runs?.filter(run => run.status === 'succeeded').length}/{selected.length}</p>}
         {running && selected.length === 1 && <p role="status">{uiText("生成中")}</p>}
-        {draft.runs?.map(run => <section key={run.task_id}>
+        {draft.runs?.map(run => <section key={run.task_id} id={"storyboard-scene-" + run.scene_id} tabIndex={-1}>
           {selected.length > 1 && <h4>{draft.scenes.find(scene => scene.id === run.scene_id)?.title}
             {!run.question && run.status === 'queued' && uiText("排队中")}
             {!run.question && run.status === 'running' && uiText("生成中")}

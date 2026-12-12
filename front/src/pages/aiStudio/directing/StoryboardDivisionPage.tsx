@@ -171,7 +171,7 @@ export function DivisionEditor({ initial, projectId, chapterId, onSaved, onEditi
         message={running ? uiText("正在智能划分") : analysis.status === 'succeeded' ? uiText("待确认划分") : uiText("智能划分失败，请重新划分")}
         description={analysis.task_id} />}
       <div className="storyboard-division-columns">
-        <ChapterSourceSelection projectId={projectId} chapterId={chapterId} raw={initial.raw_text}
+        <ChapterSourceSelection projectId={projectId} chapterId={chapterId} browseKey={JSON.stringify([chapterId, initial.id.replace(/-/g, '')])} raw={initial.raw_text}
           marks={scenes.map(scene => ({ ...scene, label: scene.title }))} span={span} focusId={focus}
           onSelect={setSpan} onScene={setFocus} actions={<Button disabled={saving || running || !span || overlap || !chars.slice(span.start, span.end).join('').trim()}
             onClick={() => {

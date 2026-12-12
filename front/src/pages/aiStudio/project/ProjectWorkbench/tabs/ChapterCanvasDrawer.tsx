@@ -1,3 +1,4 @@
+import { useStoryboardLocation } from './storyboardNavigation'
 import { StoryboardGeneration } from './StoryboardGeneration'
 import { ChapterCanvasRow } from './ChapterCanvasRow'
 import { ChapterCanvasList } from './ChapterCanvasList'
@@ -93,12 +94,17 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
     } finally { setSaving(false) }
   }
   const [editingDivision, setEditingDivision] = useState(false)
-  const contextId = params.get('context')
+  const view = useStoryboardLocation(projectId, chapter.id, draft, params)
+  const contextId = view?.context
+  useEffect(() => {
+    if (!draft?.delivered || !draft.canvas_id) return
+    navigate(`/projects/${encodeURIComponent(projectId)}/chapters/${encodeURIComponent(chapter.id)}/canvases/${encodeURIComponent(draft.canvas_id)}`, { replace: true })
+  }, [draft, projectId, chapter.id, navigate])
   const context = draft?.scenes.find(scene => scene.id === contextId)
-  const openDraft = (id: string | null, step?: string, detail?: string, replace = false) => {
+  const openDraft = (id: string | null, step?: string, detail?: string, replace = false, scene?: string) => {
     const next = new URLSearchParams(params)
-    next.delete('mode')
-    for (const [key, value] of Object.entries({ draft: id, step, context: detail })) {
+    for (const key of ['mode', 'task', 'question']) next.delete(key)
+    for (const [key, value] of Object.entries({ draft: id, step, scene, context: detail })) {
       if (value) next.set(key, value)
       else next.delete(key)
     }
@@ -128,8 +134,8 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
   }, [draftId, contextId])
   if (draftId) {
     const confirmed = draft?.stage === 'configure' && !editingDivision
-    const step = !draft || draft.stage === 'division' || params.get('step') === 'division' ? 'division'
-      : draft.canvas_id && params.get('step') !== 'configure' ? 'progress' : 'configure'
+    const step = view?.step
+    const pending = draft?.runs?.find(run => run.question)
     const go = (target: string) => leave(() => openDraft(draftId, target))
     const back = (id = draftId) => {
       restore.current = id === 'new' ? 'chapter-new-canvas' : 'resume-' + id.replace(/-/g, '')
@@ -152,11 +158,16 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
       titleExtra={draft && <strong title={draft.name}>{draft.name}</strong>}
       onClose={() => context ? closeContext() : leave(back)}>
       {error && <Alert type="error" message={error} />}
-      {draft && <>
+      {draft && !draft.delivered && !view && <Alert type="warning" message={uiText("指定的场次、任务或问题已失效")}
+        action={<Button onClick={() => openDraft(draftId, draft.canvas_id ? 'progress' : draft.stage, undefined, true)}>{uiText("返回当前进度")}</Button>} />}
+      {draft && view && <>
         <nav className="storyboard-steps" aria-label={uiText("生成分镜步骤")}>
           {steps.map(({ id, label, enabled }, index) => <Button key={id} type="text" aria-label={label}
             aria-current={step === id ? 'step' : undefined} disabled={!enabled || !!context}
             onClick={() => { if (id !== step) go(id) }}><span>{index + 1}</span>{label}</Button>)}
+          {pending && step !== 'progress' && <Button onClick={() => leave(() => openDraft(draftId, 'progress', undefined, false, pending.scene_id))}>
+            {uiText("查看待答复问题")}
+          </Button>}
         </nav>
         {context ? <StoryboardContextEditor key={context.id} projectId={projectId} chapterId={chapter.id}
           draft={draft} scene={context} onBack={closeContext} />
