@@ -4,15 +4,32 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.canvas_checks import CanvasCheckItem, CanvasCheckResult
+from app.services.generation_canvas.check_models import fits_check_context
 from app.services.generation_canvas.check_group_reply import parse_group_reply
 from app.services.generation_canvas.acceptance import applicable_requirements
 from app.services.generation_canvas.execution_basis import digest
 
 
-def estimate_calls(items):
-    """相同目标的文字标准共享一次调用，单项检查仍单独计次。"""
-    enabled = [item for item in items if item.estimated_calls]
-    return sum(item.category != 'requirements' for item in enabled) + int(any(item.category == 'requirements' for item in enabled))
+def observation_groups(items, observations, model):
+    """同一份生成前输入按完整要求划分调用，预览和受理复用相同分组。"""
+    groups = []
+    batch = None
+    for item in items:
+        if not item.estimated_calls:
+            continue
+        observation = observations[item.id]
+        if item.category != 'requirements':
+            groups.append(([item], observation))
+            continue
+        if batch:
+            combined = {**observation, 'requirements': batch[1]['requirements'] + observation['requirements']}
+            if fits_check_context(model, REQUIREMENT_INSTRUCTIONS, combined, 0):
+                batch[0].append(item)
+                batch[1].update(combined)
+                continue
+        batch = ([item], dict(observation))
+        groups.append(batch)
+    return groups
 
 
 def standard_rows(standards, canvas_id, category, unavailable):
@@ -33,7 +50,7 @@ def standard_rows(standards, canvas_id, category, unavailable):
         ), requirement
 
 
-def requirement_items(document, target, card, basis, unavailable, *, focus=None):
+def requirement_items(document, target, card, basis, unavailable, *, model=None, focus=None):
     """依据标记只包含实际验收输入与当前一项标准，排除修订、布局和其他标准。"""
     items, observations = [], {}
     compiled = basis.input
@@ -56,9 +73,11 @@ def requirement_items(document, target, card, basis, unavailable, *, focus=None)
         else:
             item.enabled = 'requirements' in card.enabled_categories and key not in card.disabled_items
         item.input_stamp = digest(observation)
-        item.estimated_calls = int(not unavailable)
+        if model and not fits_check_context(model, REQUIREMENT_INSTRUCTIONS, observation, 0):
+            item.availability, item.reason = 'unavailable', '本项超过模型输入容量，请调整材料或要求'
+        item.estimated_calls = int(item.availability == 'ready')
         items.append(item)
-        if not unavailable:
+        if item.estimated_calls:
             observations[key] = observation
     return items, observations
 

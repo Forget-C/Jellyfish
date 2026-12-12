@@ -112,13 +112,18 @@ async def _review(checks, canvas, card_id, report_id, receipt, focus, quality, r
         public = preview.basis
         target = _describe_product(preview.product) + ' · ' + _METHODS[preview.observation_method]
     else:
-        card, basis, _ = await checks._basis(canvas, card_id, target_card_id)
+        card, basis, document = await checks._basis(canvas, card_id, target_card_id)
         if basis is None:
             return '请选择本次检查的直连生成目标。'
         model, reason = await checks.check_model(card, check_model_id)
         if not model:
             return reason
         public = public_check_basis(basis)
+        from app.services.generation_canvas.check_requirements import requirement_items
+        items, _ = requirement_items(document, basis.card, card, public, reason,
+                                     model=model, focus=standard)
+        if items[0].reason:
+            return items[0].reason
         target = _describe_input(public)
     signature = digest([report_id, public.basis_hash, card.check_model_id,
                         model.model_dump(mode='json'), standard.model_dump(mode='json')])

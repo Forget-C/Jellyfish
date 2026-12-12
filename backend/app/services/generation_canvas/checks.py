@@ -16,7 +16,7 @@ from app.schemas.canvas_checks import (
     CanvasCheckBasis, CanvasCheckConfiguration, CanvasCheckExecution, CanvasCheckPreview, CanvasCheckReportRead, CanvasCheckRequest, CanvasCheckResult,
 )
 from app.schemas.generation_canvas import CheckCard, CanvasDocument, ModelCard, TextModelCard
-from app.services.generation_canvas.check_requirements import estimate_calls, requirement_items
+from app.services.generation_canvas.check_requirements import observation_groups, requirement_items
 from app.services.generation_canvas.check_duration import DURATION_CATEGORY
 from app.services.generation_canvas.check_media import owned_check_files
 from app.services.generation_canvas.check_models import supports_check_image, supports_check_text
@@ -167,7 +167,7 @@ class CanvasChecks:
 
     async def _items(self, document, basis, public, card, check_model, model_reason, *, lock_files=False):
         categories, items, comparisons, observations = check_items(basis, card, model_reason)
-        standards, checks = requirement_items(document, basis.card, card, public, model_reason)
+        standards, checks = requirement_items(document, basis.card, card, public, model_reason, model=check_model)
         if standards:
             categories.append(describe_category(card, 'requirements', standards, '没有适用的验收要求'))
             items.extend(standards)
@@ -208,11 +208,12 @@ class CanvasChecks:
             return CanvasCheckPreview(reason='请连接模型生成卡的生成检查依据')
         check_model, reason = await self.check_model(card, check_model_id)
         public = public_check_basis(basis)
-        categories, items, _, _ = await self._items(document, basis, public, card, check_model, reason)
+        categories, items, _, observations = await self._items(document, basis, public, card, check_model, reason)
         bind_check_plan(public, card, check_model, items)
         return CanvasCheckPreview(basis=public, categories=categories, items=items,
                                   check_model_id=card.check_model_id,
-                                  estimated_calls=estimate_calls(item for item in items if item.enabled))
+                                  estimated_calls=len(observation_groups(
+                                      [item for item in items if item.enabled], observations, check_model)))
 
     async def run(self, canvas_id: str, card_id: str, request: CanvasCheckRequest, *, focus=None,
                   report_id=None) -> CanvasCheckReportRead:
@@ -227,7 +228,7 @@ class CanvasChecks:
         public = public_check_basis(basis)
         check_model, reason = await self.check_model(card, request.check_model_id)
         if focus:
-            items, observations = requirement_items(document, basis.card, card, public, reason, focus=focus)
+            items, observations = requirement_items(document, basis.card, card, public, reason, model=check_model, focus=focus)
             comparisons = {}
         else:
             _, items, comparisons, observations = await self._items(document, basis, public, card, check_model, reason, lock_files=True)
@@ -235,7 +236,8 @@ class CanvasChecks:
         if public.basis_hash != request.basis_hash:
             raise diagnostic('CHECK_BASIS_CHANGED', '检查依据已变，请刷新后再检查', target, status=409, blocks=['check'])
         selected, omitted = select_check_items(items, request.item_id)
-        if request.expected_calls is not None and request.expected_calls != estimate_calls(selected):
+        groups = observation_groups(selected, observations, check_model)
+        if request.expected_calls is not None and request.expected_calls != len(groups):
             raise diagnostic('CHECK_ESTIMATE_CHANGED', '预计调用次数已变化，请重新确认', target, status=409, blocks=['check'])
         if not selected:
             unavailable = next((item.reason for item in items if item.id == request.item_id), None)
@@ -249,14 +251,8 @@ class CanvasChecks:
                                        enabled_item_ids=[item.id for item in items if item.enabled])
         tasks = {}
         if check_model is not None:
-            for item in selected:
-                if item.id not in observations or item.id in tasks:
-                    continue
-                observation = observations[item.id]
-                group = [item]
-                if item.category == 'requirements':
-                    group = [entry for entry in selected if entry.category == 'requirements']
-                    observation = {**observation, 'requirements': [observations[entry.id]['requirements'][0] for entry in group]}
+            for group, observation in groups:
+                item = group[0]
                 inputs = [('check_reference', 0, observation['file_id'])] if item.category == REFERENCE_CATEGORY else ()
                 task = await TaskService(self.db).submit(
                     kind='canvas_check', project_id=self.project_id, target_type=CHECK_REPORT_TARGET, target_id=report.id,
