@@ -6,7 +6,7 @@ import { ObjectBatchButton, StoryboardRange } from './StoryboardRange'
 import { BatchVideoModelDialog } from '../../../directing/StoryboardVideoModel'
 import { xStoryboardWindow } from '../../../directing/storyboardWindow'
 import { buildFileDownloadUrl } from '../../../assets/utils'
-import { Alert, Button, Image, Input, InputNumber, Select, Space } from 'antd'
+import { Alert, Button, Image, Input, InputNumber, Modal, Select, Space } from 'antd'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
@@ -50,10 +50,14 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   const [error, setError] = useState('')
   const { opinions, descriptions: edits, choices } = temporary.inputs
   const [notes, setNotes] = useState<Record<string, string>>({})
-  const unsavedShots = draft.runs?.some(run => run.shots?.some((shot, i) => {
+  const [discardOpen, setDiscardOpen] = useState(false)
+  const unsavedShots = draft.runs?.flatMap(run => run.shots?.flatMap((shot, i) => {
     const value = edits[run.task_id]?.[i]
     return value !== undefined && value !== (run.descriptions?.[i] ?? shot)
-  }))
+      ? [{ scene: run.scene_id, number: i + 1 }] : []
+  }) ?? []) ?? []
+  const ready = !draft.expired_reference_ids?.length && !draft.conflicts?.some(item => !choices[item.current.card_id])
+    && draft.runs?.every(run => run.review_status === 'passed')
   const dirty = draft.scenes.some(scene => scene.selected !== false && scene.predecessor_id && !scene.continuity_text &&
       notes[scene.id] && !draft.runs?.some(run => run.scene_id === scene.id))
   useLayoutEffect(() => { onDirty(dirty) }, [dirty, onDirty])
@@ -129,13 +133,26 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     if (busy || !draft.runs) return
     setBusy(true)
     setError('')
+    setDiscardOpen(false)
+    const save = () => StudioChaptersService.deliverChapterStoryboard({
+      ...location, requestBody: { revision: draft.revision, task_ids: draft.runs!.map(run => run.task_id), choices,
+        discard_edits_version: discardOpen ? temporary.inputs.version : undefined },
+    })
     try {
-      const { data } = await StudioChaptersService.deliverChapterStoryboard({
-        ...location, requestBody: { revision: draft.revision, task_ids: draft.runs.map(run => run.task_id), choices },
-      })
+      const { data } = await save()
       if (!data) throw new Error(uiText("保存结果未知"))
       navigate(canvasPath(data.canvas_id), { replace: true })
     } catch (cause) {
+      try {
+        const { data } = await StudioChaptersService.storyboardDraft({ projectId, chapterId, draftId })
+        if (data?.delivered) {
+          const receipt = await save()
+          if (receipt.data) {
+            navigate(canvasPath(receipt.data.canvas_id), { replace: true })
+            return
+          }
+        } else if (data) onUpdate(data)
+      } catch { /* 仍未知时保留当前成果与重试入口。 */ }
       setRetrySave(true)
       setError(apiErrorMessage(cause))
     } finally { setBusy(false) }
@@ -169,10 +186,21 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
         {generateLabel}
       </Button>}
       {progress && !!draft.runs?.length && draft.runs.length === selected.length && draft.runs.every(run => run.status === 'succeeded') && <Space wrap>
-        <Button type="primary" aria-label={retrySave ? uiText("重试保存") : undefined} loading={busy} disabled={unsavedShots || !!draft.expired_reference_ids?.length || draft.conflicts?.some(item => !choices[item.current.card_id]) || draft.runs.some(run => run.review_status !== 'passed')}
-          onClick={() => void deliver()}>{retrySave ? uiText("重试保存") : uiText("确认并生成画布")}</Button>
+        {ready && <span role="status">{uiText("待创建画布")}</span>}
+        <Button type="primary" loading={submitting} disabled={busy || !ready}
+          onClick={() => unsavedShots.length ? setDiscardOpen(true) : void deliver()}>
+          {retrySave ? uiText("重试保存") : uiText("创建画布")}
+        </Button>
       </Space>}
     </PageToolbar>
+    <Modal open={discardOpen} title={uiText("尚未应用的镜头描述")}
+      cancelText={uiText("返回处理")} okText={uiText("放弃这些修改并创建画布")}
+      okButtonProps={{ disabled: busy || !ready, danger: true }} onOk={() => void deliver()}
+      onCancel={() => { setDiscardOpen(false); if (unsavedShots[0]) onScene(unsavedShots[0].scene) }}>
+      {unsavedShots.map(item => <p key={item.scene + ':' + item.number}>
+        {draft.scenes.find(scene => scene.id === item.scene)?.title} · {uiText("镜头")} {item.number}
+      </p>)}
+    </Modal>
     {unknown && <Alert type="warning" message={uiText("发起结果未知，请核实原请求")} action={
       <Button disabled={busy} onClick={() => submit(unknown)}>{uiText("核实发起结果")}</Button>} />}
     {batch && <BatchVideoModelDialog draft={draft} chapterId={chapterId} projectId={projectId}

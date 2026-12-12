@@ -16,6 +16,8 @@ from app.core.contracts.directing.storyboard_interaction import SceneContinuity,
 from app.core.contracts.directing.scene_storyboard import StoryboardReviewIssue
 from app.models.directing import StoryboardAbandonment, StoryboardDraft
 from app.services.chapters.storyboard_context import DraftShootingNote, SceneContext, invalidate_runs
+from app.services.chapters.storyboard_objects import has_expired_asset
+from app.services.directing.workspace import WorkspaceService
 from app.models.task import Task
 from app.schemas.storyboard_interaction import StoryboardHistory
 from app.services.task_service import AWAITING_STORYBOARD_ANSWER
@@ -332,6 +334,7 @@ async def list_drafts(db: AsyncSession, project_id: str, chapter_id: str) -> lis
     states = {task.id: task for task in (await db.execute(select(Task.id, Task.stage, Task.status, Task.input_snapshot, Task.result)
                                                           .where(Task.id.in_(ids)))).all()} if ids else {}
     summaries = []
+    assets = None
     for row in drafts:
         item = StoryboardDraftSummary(id=row.id, name=row.name, stage=row.stage, revision=row.revision,
                                       analysis_status=statuses.get(f'{row.id}:{row.analysis_revision}'))
@@ -347,9 +350,17 @@ async def list_drafts(db: AsyncSession, project_id: str, chapter_id: str) -> lis
                      '生成失败' if any(task.status in ('failed', 'cancelled') for task in tasks) else
                      '待核对' if any(review_status(task) in ('pending', 'blocked') for task in tasks) else
                      '待确认承接' if waiting or suspended.intersection(selected) else
-                     '待核对' if done == len(selected) else '待生成' if done == len(tasks) else '生成中')
-            if done == len(selected) and done > 1 and conflicts(tasks):
-                stage = '待整合确认'
+                     '待创建画布' if done == len(selected) else '待生成' if done == len(tasks) else '生成中')
+            if done == len(selected):
+                if done > 1 and conflicts(tasks):
+                    stage = '待整合确认'
+                references = [SceneContext.model_validate(task.input_snapshot['scene_context']).objects for task in tasks
+                              if (task.input_snapshot.get('scene_context') or {}).get('objects')]
+                if references:
+                    if assets is None:
+                        assets = await WorkspaceService(db, project_id).assets(main_only=True)
+                    if any(has_expired_asset(assets, objects) for objects in references):
+                        stage = '参考已失效'
             item.progress = f'{stage} · {done}/{len(selected)}'
         summaries.append(item)
     return summaries

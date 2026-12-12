@@ -559,6 +559,7 @@ try {
   await button('放弃这些修改并创建画布').click()
   await page.waitForURL('**/canvases/' + one.canvas_id)
   const final = await request(api + '/api/v1/studio/generation-canvases/' + one.canvas_id + query)
+  assert.ok(!JSON.stringify(final.document).includes('临时改写，不交付'))
   assert.deepEqual(final.document.storyboard.scenes.map(scene => scene.task_id), retried.runs.map(run => run.task_id))
   assert.equal((await request(list)).pagination.total, 3)
   const continuityId = crypto.randomUUID()
@@ -1331,7 +1332,7 @@ try {
   await page.reload()
   await resumeDraft.click()
   await button('开始生成').click()
-  await button('确认并生成画布').click()
+  await button('创建画布').click()
   await page.locator('[data-card-id][aria-label="章节原文"]').waitFor()
   const formalId = (await request(recentFlow)).canvas_id
   await page.goto(projectHome)

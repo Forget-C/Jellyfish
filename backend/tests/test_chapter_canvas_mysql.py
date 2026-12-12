@@ -1,5 +1,6 @@
 """从公开接口核实直接创建请求在 MySQL 下的竞争和重放。"""
 import asyncio
+from contextlib import asynccontextmanager
 from hashlib import sha256
 from uuid import uuid4
 
@@ -123,8 +124,8 @@ async def test_concurrent_direct_creation():
         await engine.dispose()
 
 
-async def _verify_generation(client, path, query, window, edit, revision):
-    """提交同一请求两次并丢弃首次响应。只产生一个预建目标和一个可执行任务。"""
+@asynccontextmanager
+async def _default_model(client):
     from app.bootstrap import bootstrap_all_registries
     bootstrap_all_registries()
     provider, model = uuid4().hex, uuid4().hex
@@ -138,6 +139,14 @@ async def _verify_generation(client, path, query, window, edit, revision):
     original = (await client.get(settings)).raise_for_status().json()['data']['default_text_model_id']
     (await client.put(settings, json={'default_text_model_id': model})).raise_for_status()
     try:
+        yield
+    finally:
+        (await client.put(settings, json={'default_text_model_id': original})).raise_for_status()
+
+
+async def _verify_generation(client, path, query, window, edit, revision):
+    """提交同一请求两次并丢弃首次响应。只产生一个预建目标和一个可执行任务。"""
+    async with _default_model(client):
         scenes = [{'id': str(i), 'title': str(i), 'span': {'start': i * 2, 'end': i * 2 + 2},
                    'selected': i != 0, 'predecessor_id': '0' if i == 2 else None} for i in range(3)]
         saved = await client.put(path, params=query, headers=window,
@@ -164,8 +173,6 @@ async def _verify_generation(client, path, query, window, edit, revision):
         remaining = (await submit({'revision': current['revision'], 'request_id': str(uuid4())})).raise_for_status().json()['data']
         assert [run['scene_id'] for run in remaining['runs']] == ['1', '2']
         assert remaining['canvas_id'] == received['canvas_id']
-    finally:
-        (await client.put(settings, json={'default_text_model_id': original})).raise_for_status()
 
 
 @pytest.mark.integration
@@ -173,20 +180,23 @@ async def _verify_generation(client, path, query, window, edit, revision):
 async def test_storyboard_first_delivery(monkeypatch):
     """同一保存请求可重放。改稿与交付只能有一个成功。"""
     import json
-    from types import SimpleNamespace
+    from langchain_core.language_models.chat_models import BaseChatModel
+    from langchain_core.messages import AIMessage
+    from langchain_core.outputs import ChatGeneration, ChatResult
 
     from app import task_worker
-    from app.bootstrap import bootstrap_all_registries
-    from app.models.llm import Model, ModelSettings, Provider
 
-    class ExternalModel:
-        def invoke(self, messages):
+    class ExternalModel(BaseChatModel):
+        @property
+        def _llm_type(self):
+            return 'delivery-test'
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
             args = json.loads(messages[1].content)
             result = {'issues': []} if 'storyboard_draft' in args else {
                 'shots': [{'id': 'rain', 'excerpt': args['script_text']}]}
-            return SimpleNamespace(content=json.dumps(result, ensure_ascii=False))
+            return ChatResult(generations=[ChatGeneration(message=AIMessage(content=json.dumps(result, ensure_ascii=False)))])
 
-    bootstrap_all_registries()
     monkeypatch.setattr(task_worker, 'build_langchain_chat', lambda **_: ExternalModel())
     engine = create_async_engine(isolated_database_url())
     sessions = async_sessionmaker(engine, expire_on_commit=False)
@@ -195,19 +205,11 @@ async def test_storyboard_first_delivery(monkeypatch):
         async with sessions.begin() as session:
             yield session
 
-    project, chapter, model = uuid4().hex, uuid4().hex, uuid4().hex
+    project, chapter = uuid4().hex, uuid4().hex
     app.dependency_overrides[get_db] = database
-    async with sessions.begin() as session:
-        session.add(Provider(id=model, provider_key='openai', name=model, api_key='test', base_url='https://fixture.test/v1'))
-        await session.flush()
-        session.add(Model(id=model, name=model, provider_id=model, category='text'))
-        await session.flush()
-        defaults = await session.get(ModelSettings, 1)
-        previous = defaults.default_text_model_id if defaults else None
-        await session.merge(ModelSettings(id=1, default_text_model_id=model))
     worker = task_worker.TaskWorker(sessions)
     try:
-        async with AsyncClient(transport=ASGITransport(app=app), base_url='http://test/api/v1/studio/') as client:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url='http://test/api/v1/studio/') as client, _default_model(client):
             (await client.post('projects', json={'id': project, 'name': project, 'style': '真人都市'})).raise_for_status()
             raw = '序。窗外大雨。'
             (await client.post('chapters', json={'id': chapter, 'project_id': project, 'title': '雨景',
@@ -238,6 +240,8 @@ async def test_storyboard_first_delivery(monkeypatch):
                     saved = (await client.put(path + '/temporary-edits', params=query, json={
                         'revision': revision, 'inputs': inputs})).raise_for_status().json()['data']
                     assert (await client.post(target, params=query, json=payload)).status_code == 409
+                    payload['discard_edits_version'] = saved['version'] - 1
+                    assert (await client.post(target, params=query, json=payload)).status_code == 409
                     payload['discard_edits_version'] = saved['version']
                     concurrent = client.post(target, params=query, json=payload)
                 else:
@@ -263,8 +267,4 @@ async def test_storyboard_first_delivery(monkeypatch):
     finally:
         app.dependency_overrides.pop(get_db, None)
         worker.text_pool.shutdown(wait=True)
-        async with sessions.begin() as session:
-            defaults = await session.get(ModelSettings, 1)
-            if defaults.default_text_model_id == model:
-                defaults.default_text_model_id = previous
         await engine.dispose()

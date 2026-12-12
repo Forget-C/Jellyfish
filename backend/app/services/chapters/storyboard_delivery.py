@@ -26,6 +26,7 @@ class DeliveryRequest(Contract):
 
     revision: int
     task_ids: list[str]
+    discard_edits_version: int | None = None
     choices: dict[str, ObjectChoice] = Field(default_factory=dict)
 
 
@@ -180,6 +181,17 @@ async def deliver(db: AsyncSession, project_id: str, chapter_id: str, draft_id: 
         raise HTTPException(409, '场次任务已变化')
     if await expired_references(db, project_id, draft):
         raise HTTPException(409, '项目参考已失效，请更新对象参考')
+    if row.temporary_edits:
+        inputs = row.temporary_edits['inputs']
+        for task in tasks.values():
+            edits = inputs['descriptions'].get(task.id, {})
+            if not edits:
+                continue
+            shots = (task.result or {}).get('review_draft', {}).get('shots', [])
+            changed = any(str(i) in edits and edits[str(i)] != ((shot.get('visible_result') or {}).get('text') or shot['excerpt'])
+                          for i, shot in enumerate(shots))
+            if changed and body.discard_edits_version != inputs['version']:
+                raise HTTPException(409, '请先核对尚未应用的镜头描述')
     candidates = {scene.id: scene_document(draft, scene, tasks[row.task_ids[scene.id]])
                   for scene in selected}
     choices = resolve_objects([tasks[row.task_ids[scene.id]] for scene in selected], body.choices)

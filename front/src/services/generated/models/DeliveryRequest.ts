@@ -9,5 +9,6 @@ import type { ObjectChoice } from './ObjectChoice';
 export type DeliveryRequest = {
     revision: number;
     task_ids: Array<string>;
+    discard_edits_version?: (number | null);
     choices?: Record<string, ObjectChoice>;
 };
