@@ -1,5 +1,5 @@
 import { Alert, Button } from 'antd'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, StudioChaptersService, type DeliveryRequest, type DraftRead, type EditorAccess, type EditorCommand } from '../../../../../services/generated'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../../uiText'
@@ -20,10 +20,10 @@ export function useStoryboardEditor(projectId: string, chapterId: string, draftI
       if (stored) setUnknown({ key, body: JSON.parse(stored) })
     } catch { /* 存储不可用时仍可从服务端恢复已受理的请求。 */ }
   }, [key])
-  const clear = () => {
+  const clear = useCallback(() => {
     try { sessionStorage.removeItem(key) } catch { /* 仍可在当前窗口核实。 */ }
     setUnknown(value => value?.key === key ? undefined : value)
-  }
+  }, [key])
   const [lost, setLost] = useState(false)
   const [error, setError] = useState('')
   const active = draftId && draftId !== 'new' && !draft?.delivered
@@ -130,7 +130,7 @@ export function useStoryboardEditor(projectId: string, chapterId: string, draftI
       clearTimeout(timer)
       if (current?.editable && !latestDraft.current?.delivering && !pendingCheck.current) void request({ action: 'release', epoch: current.epoch }).catch(() => {})
     }
-  }, [active, projectId, chapterId, draftId, accepted, checking, update])
+  }, [active, projectId, chapterId, draftId, accepted, checking, update, clear])
 
   const verifying = !!checking || !!draft?.verifying_delivery
   const delivering = posting === key || accepted || verifying

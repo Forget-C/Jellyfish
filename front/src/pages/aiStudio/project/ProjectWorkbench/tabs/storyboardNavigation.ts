@@ -25,6 +25,7 @@ export function currentProgress(draft: DraftRead): View {
 
 /** 明确指定的目标必须仍属于这份草稿，只有普通浏览记录过期时才自动回到当前进度。 */
 function resolveView(draft: DraftRead, params: URLSearchParams, saved?: View): View | undefined {
+  if (draft.delivering) return { step: 'progress', scene: saved?.scene }
   const task = params.get('task')
   const question = params.get('question')
   const scene = params.get('scene')

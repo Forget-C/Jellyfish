@@ -133,6 +133,13 @@ try {
       assert.equal((await request(base + '/canvases' + query)).pagination.total, 3)
       continue
     }
+    const other = slow && await device()
+    if (other) {
+      await other.goto(address + '&step=configure')
+      await other.getByRole('navigation', { name: '场次范围' }).waitFor()
+      await other.getByRole('button', { name: '返回', exact: true }).click()
+      await other.getByRole('button', { name: /慢速交付/ }).first().waitFor()
+    }
     const submitted = page.waitForResponse(res => res.url().includes('/deliver?'))
     await create.click()
     const response = await submitted
@@ -170,9 +177,9 @@ try {
     assert.equal(await page.getByRole('button', { name: '更多 · 慢速交付' }).count(), 0)
     await entry.click()
     await readOnly(page)
-    const other = await device()
     await other.goto(address)
     await readOnly(other)
+    await other.getByRole('navigation', { name: '场次进度' }).waitFor()
     await page.getByRole('button', { name: '返回', exact: true }).click()
     await entry.waitFor()
     await request(control, 'POST', { pause_worker: false })

@@ -94,7 +94,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   const selected = draft.scenes.filter(scene => scene.selected !== false)
   const [firstScene] = useState(selected[0]?.id)
   const configured = draft.scenes.find(scene => scene.id === (sceneId ?? firstScene)) ?? draft.scenes[0]
-  const { current, summary, navigation, completed, nextTodo, todoCount } = useSceneProgress(draft, selected, sceneId, onScene)
+  const { current, summary, navigation, completed, nextTodo, todoCount } = useSceneProgress(draft, selected, sceneId, id => onScene(id))
   const run = current?.run
   const affected = new Set(run ? [run.scene_id] : [])
   const downstream = selected.filter(scene => {
@@ -223,7 +223,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     <div className="storyboard-progress">
     <div className="storyboard-sidebar">
       {progress ? <><Space wrap>{summary}</Space>{navigation}</> :
-        <StoryboardRange changeModel={setModelTarget} draft={draft} extract={extract} current={configured} busy={busy} choose={onScene} select={select}
+        <StoryboardRange changeModel={setModelTarget} draft={draft} extract={extract} current={configured} busy={busy} choose={id => onScene(id)} select={select}
           summary={<div className="storyboard-range-summary">
             {group(uiText("已选") + ' ' + selected.length + '/' + draft.scenes.length, selected)}
             {group(uiText("立即") + ' ' + pending.length, pending, undefined, uiText("立即生成") + ' ' + pending.length)}
@@ -384,9 +384,9 @@ function CandidateShots({ run, title, busy, inputDisabled, onRevise, edited, set
   const [cut, setCut] = useState(2)
   const [redo, setRedo] = useState(false)
   const timings = run.shot_timings ?? []
-  const total = timings.length && timings.every(item => item.estimated_seconds != null)
+  const total = timings.length && timings.every(item => typeof item.estimated_seconds === 'number')
     ? timings.reduce((sum, item) => sum + item.estimated_seconds!, 0) : null
-  const duration = (seconds?: number | null) => seconds == null ? uiText("时长待定") : uiText("预计 {{seconds}} 秒", { seconds })
+  const duration = (seconds?: number | null) => typeof seconds !== 'number' ? uiText("时长待定") : uiText("预计 {{seconds}} 秒", { seconds })
   return <>
     <strong>{uiText("{{count}} 镜", { count: run.shots?.length ?? 0 })} · {duration(total)} · {uiText("{{count}} 个制作片段", {
       count: timings.reduce((sum, item) => sum + item.segment_seconds.length, 0),
@@ -400,7 +400,7 @@ function CandidateShots({ run, title, busy, inputDisabled, onRevise, edited, set
     return <details key={i}>
       <summary><span>{uiText("镜头")} {i + 1} · {shot}</span> · {duration(timing?.estimated_seconds)}</summary>
       {timing?.segment_seconds.map((seconds, index) => <p key={index}>
-        {uiText("第 {{number}} 段", { number: index + 1 })} · {seconds == null ? uiText("时长待定") : uiText("{{seconds}} 秒", { seconds })}
+        {uiText("第 {{number}} 段", { number: index + 1 })} · {typeof seconds !== 'number' ? uiText("时长待定") : uiText("{{seconds}} 秒", { seconds })}
       </p>)}
       <Input.TextArea aria-label={uiText("{{scene}}镜头 {{number}} 描述", { scene: title, number: i + 1 })}
         disabled={inputDisabled} maxLength={4000} autoSize={{ minRows: 1, maxRows: 5 }} value={value}
