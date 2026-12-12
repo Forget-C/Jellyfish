@@ -34,7 +34,7 @@ class CrossSceneAdoption(Contract):
 class CrossSceneItem(Contract):
     scene_id: str
     task_id: str | None
-    candidate: SceneObjectCandidate
+    candidate: SceneObjectCandidate | AdoptedObject
     adopted: bool
     selected: bool | None = None
     read_only: bool = False
@@ -78,7 +78,8 @@ async def overview(db, project_id, draft):
                 image = task.input_snapshot.get('suggested_images', {}).get(asset_id)
             items.append(CrossSceneItem(scene_id=scene.id, task_id=task.id if task else task_id or context.reviewed_task,
                 read_only=not adopted and status in ('queued', 'running'),
-                candidate=SceneObjectCandidate.model_validate(candidate.model_dump(exclude={'story_id', 'image_file_id', 'manual_scene_id'})),
+                candidate=old if old and old.manual_scene_id else SceneObjectCandidate.model_validate(
+                    candidate.model_dump(exclude={'story_id', 'image_file_id'})),
                 adopted=adopted, story_id=(old.story_id or old.id) if old else None,
                 asset_id=asset_id, image_file_id=old.image_file_id if old else image))
     names = Counter((item.candidate.kind, item.candidate.name) for item in items)
@@ -156,8 +157,7 @@ def adopt(row, draft, review: CrossSceneOverview, body: CrossSceneAdoption):
                 raise HTTPException(409, '请逐项核对存在冲突的对象')
             if choice.asset_id and (not choice.image_file_id or assets.get((obj.kind, choice.asset_id)) != choice.image_file_id):
                 raise HTTPException(409, '请更新失效的项目参考')
-            value = AdoptedObject(**obj.model_dump(exclude={'asset_id'}), asset_id=choice.asset_id,
-                manual_scene_id=objects[obj.id].manual_scene_id if obj.id in objects else None,
+            value = AdoptedObject(**obj.model_dump(exclude={'asset_id', 'image_file_id', 'story_id'}), asset_id=choice.asset_id,
                 story_id=choice.story_id if choice.story_id != obj.id else None,
                 image_file_id=choice.image_file_id if choice.asset_id else None)
             objects[obj.id] = value

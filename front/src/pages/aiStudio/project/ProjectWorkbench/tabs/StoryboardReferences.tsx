@@ -12,7 +12,7 @@ import { defaultObjectFilters, ObjectFilters, objectKinds, objectPage, pageSize,
 const icons = { character: UserOutlined, scene: EnvironmentOutlined, prop: InboxOutlined }
 
 export type ReferenceTarget = {
-  item: Omit<AdoptedObject, 'span'> & { span?: AdoptedObject['span'] }
+  item: AdoptedObject
   adding?: boolean
   saved: boolean
   review?: CrossSceneItem

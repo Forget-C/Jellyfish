@@ -1,14 +1,14 @@
 import { Alert, Button, Card, Checkbox, Empty, Grid, Image, Select, Space, Tag } from 'antd'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { CardListPagination } from '../../../components/layout/CardListPagination'
-import { StudioEntitiesService, type AssetSummary, type CrossSceneItem, type SceneObjectCandidate } from '../../../services/generated'
+import { StudioEntitiesService, type AssetSummary, type CrossSceneItem, type AdoptedObject } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
 import { ResourceCreateButton } from '../assets/components/ResourceCreateButton'
 import { ResourceEditorDrawer } from '../assets/components/ResourceEditorDrawer'
 import { buildFileDownloadUrl } from '../assets/utils'
 import { ObjectAssociationEditor } from './ObjectAssociationEditor'
 
-type Candidate = SceneObjectCandidate
+type Candidate = AdoptedObject
 type Props = {
   projectId: string
   focusId?: string
@@ -41,7 +41,7 @@ export function readFilters(key: string) {
   } catch { return defaultObjectFilters }
 }
 
-export function objectPage<T extends { item: SceneObjectCandidate; image: string; association: string }>(view: typeof defaultObjectFilters, items: T[]) {
+export function objectPage<T extends { item: Candidate; image: string; association: string }>(view: typeof defaultObjectFilters, items: T[]) {
   const rows = items.filter(row => (view.kind === 'all' || view.kind === row.item.kind) &&
     (view.association === 'all' || view.association === row.association) && (view.image === 'all' || view.image === row.image))
   const page = Math.min(view.page, Math.max(1, Math.ceil(rows.length / pageSize)))
@@ -135,7 +135,7 @@ export function StoryboardObjectCards({ focusId, projectId, candidates, review, 
             }}>{item.name}</Checkbox>
             <Tag>{uiText(objectKinds[item.kind])}</Tag>
             <p>{item.description || uiText("未填写描述")}</p>
-            <small>{uiText("原文依据")} · {item.excerpt}</small>
+            <small>{item.excerpt ? <>{uiText("原文依据")} · {item.excerpt}</> : uiText("未关联原文")}</small>
           </div>
         </div>
         {conflict && <Alert type="warning" message={uiText(conflict.reason!)} action={

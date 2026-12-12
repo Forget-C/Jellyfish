@@ -626,6 +626,7 @@ class CanvasStoryboardOrigin(BaseModel):
     model_config = ConfigDict(extra='forbid')
     semantic_key: str
     sources: list[CanvasSourceIndex] = Field(default_factory=list)
+    manual_scene_ids: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
     manually_edited: bool = False
     applicability: CanvasStoryboardApplicability | None = Field(default=None, exclude_if=lambda value: value is None)
 

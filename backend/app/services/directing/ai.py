@@ -62,6 +62,7 @@ def generate_directing_result(kind: str, llm, args: dict):
             "提交前交叉核对共享机位、人物朝向、持物可见性与景别，逐镜安排不得与共享设计矛盾。"
             "逐镜核对前镜后态和本镜前态，用 continuity 的 before、change、after、following_constraints 写清继承状态、允许变化、结束状态及后续约束。"
             "摄影切到人物、道具或动作细节只改变展示范围，不凭空让人物入场、换手、换位或改变动作阶段。对象出画仍须保持场内状态。"
+            "manual_scene_id 标记本场手动添加的对象，空摘录表示未关联原文，不可补造出处。准备对象不必全部出镜。"
             "镜头 object_ids 只列实际出现的对象，使用准备对象 ID，或原文确有漏提时使用 missed_objects 中有出处的临时 ID。场所可列入这里。"
             "简单直接设计放在镜头 designs 内，共用或跨镜设计放到全场 designs，按 supported_design_fields 选择 topic 和 fields。"
             "按字段用 scope 声明 shot_ids、phase、condition_id、occurrence_ids，没限制就省略；声音/后期仅在对应 phase。"
