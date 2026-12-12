@@ -1,0 +1,9 @@
+{
+  "repo": "nextlevelbuilder/ui-ux-pro-max-skill",
+  "ref": "24355cfcc5296872bd9ebda9fe523f8b92230075",
+  "paths": [
+    "LICENSE",
+    "src/ui-ux-pro-max/data",
+    "src/ui-ux-pro-max/scripts/*.py"
+  ]
+}

@@ -41,7 +41,9 @@ python3 .agents/skills/ui-ux-pro-max/scripts/search.py "form state" --stack reac
 | Interaction and accessibility | `ux` |
 | React performance | `react` |
 | Web interface behavior | `web` |
-| Visual prompt terminology | `prompt` |
+| Icon search | `icons` |
+| Font catalog | `google-fonts` |
+| Motion examples | `gsap` |
 
 Use `--help` only when the available options are unclear. Refine a query when its results leave the current question unresolved; stop searching once there is enough evidence to act. Reuse prior results for the same question and unchanged context.
 
@@ -53,14 +55,16 @@ Use `--design-system` only when the requested scope needs a complete set of desi
 python3 .agents/skills/ui-ux-pro-max/scripts/search.py "creative production dashboard" --design-system -p "Jellyfish"
 ```
 
-This searches product, style, color, landing, and typography together. Add targeted searches only for gaps relevant to the requested design. Use `-f markdown` when Markdown output is useful.
+Run stack searches separately because `--design-system` ignores `--stack`. When the brief calls for specific visual constraints, set `--density`, `--motion`, or `--variance` from 1 to 10. Higher values mean denser layouts, more complex motion, or more asymmetric compositions, respectively. Add targeted searches only for gaps relevant to the requested design. Use `-f markdown` when Markdown output is useful.
+
+For a requested preview, add `--preview --output-dir <directory>` to the design-system command. Use `--lang zh-Hans` for Simplified Chinese. To print design tokens, add `--tokens css` or `--tokens dtcg`. Check generated values against the existing Ant Design theme before adopting them.
 
 ### Persisting an explicitly requested design system
 
 Add `--persist` when reusable design documentation is part of the user's task:
 
 ```bash
-python3 .agents/skills/ui-ux-pro-max/scripts/search.py "creative production dashboard" --design-system --persist -p "Jellyfish" --page "dashboard"
+python3 .agents/skills/ui-ux-pro-max/scripts/search.py "creative production dashboard" --design-system --persist --output-dir . -p "Jellyfish" --page "dashboard"
 ```
 
 Use the paths returned by the script. The project name determines a directory under `design-system/`; its `MASTER.md` holds shared rules and `pages/<page>.md` holds overrides. Apply the relevant master rules together with any page overrides, with the page winning only where it specifies a difference. Persistence is optional and does not gate UI delivery.
