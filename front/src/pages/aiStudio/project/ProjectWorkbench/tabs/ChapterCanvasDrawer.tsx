@@ -82,7 +82,6 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
       setError(apiErrorMessage(cause))
     } finally { setSaving(false) }
   }
-  const [refresh, setRefresh] = useState(0)
   const [editingDivision, setEditingDivision] = useState(false)
   const contextId = params.get('context')
   const context = draft?.scenes.find(scene => scene.id === contextId)

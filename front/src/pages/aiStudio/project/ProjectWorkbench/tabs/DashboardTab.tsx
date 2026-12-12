@@ -80,7 +80,7 @@ export function DashboardTab({ projectId, project, projectLoading, chapterData }
 
   return <>
     {canvasChapter && <WorkspaceDrafts>
-      <ChapterCanvasDrawer key={canvasChapter.id} projectId={projectId} chapter={canvasChapter} resumeMode={null}
+      <ChapterCanvasDrawer key={canvasChapter.id} projectId={projectId} chapter={canvasChapter} resumeMode={null} onDeleted={() => void refresh()}
         onEdit={mode => setParams({ tab: 'chapters', edit: canvasChapter.id, canvases: canvasChapter.id, mode }, { replace: true })}
         onClose={() => setParams({ tab: 'dashboard' }, { replace: true })} />
     </WorkspaceDrafts>}
