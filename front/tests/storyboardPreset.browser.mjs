@@ -97,7 +97,7 @@ try {
   assert.equal(added.contexts.rain.model_id, 'story-video-model')
 
   await page.reload()
-  await button('开始生成（2 场）').click()
+  await button('生成分镜（2 场）').click()
   await button('创建画布').waitFor()
   const generated = await read()
   assert.deepEqual(generated.runs.map(run => run.context.model_id), [null, 'story-video-model'])
@@ -195,7 +195,7 @@ try {
 
   await revise([scenes[0], { ...both[1], predecessor_id: 'opening' }])
   await page.reload()
-  await button('开始生成（2 场）').click()
+  await button('生成分镜（2 场）').click()
   await page.getByLabel('雨景承接说明').fill('静候结束后看向窗外。')
   await button('确认承接并生成').click()
   await button('创建画布').waitFor()

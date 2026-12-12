@@ -134,7 +134,7 @@ try {
   await request(review, 'POST', { revision, decisions })
   const address = origin + '/projects/' + project + '?tab=chapters&canvases=' + chapter + '&draft=' + id
   await page.goto(address)
-  await page.getByRole('button', { name: '开始生成（4 场）' }).click()
+  await page.getByRole('button', { name: '生成分镜（4 场）' }).click()
   const state = await until(path + query, data => data.runs.length === 4 && data.runs.every(r => r.status === 'succeeded'))
   assert.equal(state.conflicts?.length ?? 0, 0)
   await page.getByText('待创建画布', { exact: true }).waitFor()

@@ -65,7 +65,7 @@ try {
   const { id, path } = await create()
   const read = () => request(path + query)
   await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=queue&draft=' + id)
-  await button('开始生成（4 场）').click()
+  await button('生成分镜（4 场）').click()
   await page.getByText('4/4', { exact: true }).waitFor()
   const prior = await read()
   const priorTasks = prior.runs.map(run => run.task_id)
@@ -120,7 +120,7 @@ try {
   const solo = chapters + '/queue/storyboard-drafts/' + soloId
   await request(solo + query, 'PUT', { revision: 0, stage: 'configure', scenes: [scenes[1]], source_version })
   await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=queue&draft=' + soloId)
-  await button('开始生成').click()
+  await button('生成分镜（1 场）').click()
   await button('创建画布').waitFor()
   const original = await request(solo + query)
   const reviewed = async () => (await (await fetch(controls)).json()).storyboard_review_calls

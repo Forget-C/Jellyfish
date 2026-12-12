@@ -4,7 +4,8 @@ import type { DraftRead, DraftScene } from '../../../../../services/generated'
 import { useUiText } from '../../../../../uiText'
 
 /** 浏览不改变勾选，移动端也能展开完整范围。 */
-export function StoryboardRange({ draft, current, busy, choose, select, extract, children }: {
+export function StoryboardRange({ draft, current, busy, choose, select, extract, summary, children }: {
+  summary: ReactNode
   children: ReactNode
   draft: DraftRead; current: DraftScene; busy: boolean; extract: (ids: string[]) => void
   choose: (id: string) => void; select: (checked: boolean, scene?: string) => void
@@ -21,10 +22,10 @@ export function StoryboardRange({ draft, current, busy, choose, select, extract,
   const scenes = draft.scenes
   const count = scenes.filter(scene => scene.selected !== false).length
   return <nav className="storyboard-range" aria-label={uiText("场次范围")}>
+    {summary}
     <Space wrap>
       <Checkbox disabled={busy} checked={count === scenes.length} indeterminate={!!count && count < scenes.length}
         onChange={event => select(event.target.checked)}>{uiText("全选")}</Checkbox>
-      <span>{uiText("已选")} {count}/{scenes.length}</span>
       {children}
     </Space>
     <div className="storyboard-range-mobile">
