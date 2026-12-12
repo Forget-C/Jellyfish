@@ -81,7 +81,7 @@ function AutomaticCheckSettings({ target }: { target: AutomaticTarget }) {
 }
 
 /** 单会话的详情投影；页签浏览不会提交任务或替换正在阅读的报告。 */
-export function CheckCardEditor() {
+export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
   const uiText = useUiText()
   const state = useCheckCard()
   const { direct, card, items, categories, reports, basis, selectedCategories, included, disabled, running, cancelling,
@@ -113,7 +113,8 @@ export function CheckCardEditor() {
   useEffect(() => {
     if (tab === 'history' && !selectedId && firstVisibleId) selectReport(firstVisibleId)
   }, [tab, selectedId, firstVisibleId, selectReport])
-  const recheck = { projectId, canvasId, disabled: disabled || cancelling, onReport: showReport }
+  const recheck = { projectId, canvasId, disabled: disabled || cancelling, onReport: showReport,
+    onAskRepair, reports, openReview: state.openReport, repairModels: models }
   // The retained editor may be display:none while another card is open.
   useLayoutEffect(() => {
     if (!visible) return

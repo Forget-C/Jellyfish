@@ -1,6 +1,9 @@
 import { createContext } from 'react'
+import type { CanvasCheckIssue } from '../../../services/generated'
 import type { GenerationCard } from './graphRules'
 
+export type AskCheckRepair = (cardId: string, issue: CanvasCheckIssue) => void
+export const CheckRepairContext = createContext<AskCheckRepair | null>(null)
 export const PromptBasisAnalysisContext = createContext<(cardId: string, sourceId: string) => void>(() => undefined)
 
 /** The workspace protects local prompt drafts from navigation and execution. */

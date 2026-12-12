@@ -1,0 +1,105 @@
+"""将具体问题、审批组和实际写入回执挂回原报告，不改变原结论。"""
+from uuid import uuid4
+
+from sqlalchemy import select
+
+from app.models.generation_canvas import CanvasCheckReport
+from app.schemas.canvas_checks import CanvasCheckRepair, CanvasJointProduct, CanvasJointRequest, CanvasJointRun
+from app.schemas.generation_canvas import AcceptanceRequirement
+from app.services.generation_canvas.checks import CanvasChecks
+from app.services.generation_canvas.errors import diagnostic
+
+
+async def issue_context(db, canvas, issue, context):
+    row = await db.get(CanvasCheckReport, issue.report_id)
+    invalid = diagnostic('CHECK_ISSUE_UNAVAILABLE', '请选定原问题对应的生成卡', issue.model_dump(), blocks=['check'])
+    if not row or row.canvas_id != canvas.id or len(context.target_card_ids) != 1:
+        raise invalid
+    report, = await CanvasChecks(db, canvas.project_id).read_reports([row])
+    result = next((item for item in report.results if item.item_id == issue.item_id), None)
+    item = next((item for item in report.items if item.id == issue.item_id), None)
+    target = context.target_card_ids[0]
+    targets = {report.basis.target_card_id}
+    if report.joint_products and item:
+        index = report.items.index(item)
+        targets = {p.source.card_id for p in report.joint_products[index:index + 2]}
+    if not item or not result or result.outcome == 'conforming' or target not in targets:
+        raise invalid
+    return {**issue.model_dump(), 'target_id': target, 'requirement': item.requirement,
+            'finding': result.model_dump(mode='json')}
+
+
+async def record_repair(db, turn, *, groups=(), state=None, revision=None):
+    issue = (turn.context or {}).get('check_issue')
+    if not issue or not turn.proposal:
+        return
+    row = await db.scalar(select(CanvasCheckReport).where(CanvasCheckReport.id == issue['report_id'],
+        CanvasCheckReport.canvas_id == turn.canvas_id).with_for_update())
+    if not row:
+        return
+    links = list(row.report.get('repairs', ()))
+    if state is None:
+        created = []
+        for group in turn.proposal.get('groups') or ():
+            edits = group['edits']
+            if not any(edit['card_id'] == issue['target_id'] for edit in edits):
+                continue
+            changes = [f"{edit['card_id']} · {edit['target']['kind']} · {edit['before']} → {edit['after']}" for edit in edits]
+            repair = CanvasCheckRepair(id=uuid4().hex, item_id=issue['item_id'], turn_id=turn.request_id,
+                target_id=issue['target_id'], group_id=group['id'], suggestion=group.get('suggestion') or group['title'],
+                changes=changes)
+            links.append(repair.model_dump(mode='json'))
+            created.append(repair.id)
+        turn.proposal_receipt = {**(turn.proposal_receipt or {}), '_repair_ids': created}
+    else:
+        created = (turn.proposal_receipt or {}).get('_repair_ids', ())
+        links = [{**link, 'state': state, 'applied_revision': revision if state == 'applied' else None}
+                 if link['id'] in created and link['group_id'] in groups and link['state'] == 'pending'
+                 else link for link in links]
+    row.report = {**row.report, 'repairs': links}
+
+
+async def review_repair(service, canvas_id, card_id, report_id, repair_id, body):
+    """只接收用户点选的变更后新产物。接缝复验时保留另一侧原始产物。"""
+    canvas = await service.checks.store.get(canvas_id, lock=True)
+    row = await service.checks.report_row(canvas_id, card_id, report_id)
+    original, = await service.checks.read_reports([row])
+    link = next((entry for entry in original.repairs if entry.id == repair_id), None)
+    invalid = diagnostic('CHECK_REPAIR_UNAVAILABLE', '请选择已应用修改后对应目标的新产物',
+                         {'report_id': report_id}, blocks=['check'])
+    if not link or not link.applied_revision or link.state != 'applied':
+        raise invalid
+    products = await service.post_checks.retained_products(canvas_id, [link.target_id])
+    if not any(row.run_id == body.run_id and row.node_id == body.node_id and row.position == body.position
+               and row.revision >= link.applied_revision and row.generation_status == 'succeeded' for row in products):
+        raise invalid
+    item = next(item for item in original.items if item.id == link.item_id)
+    if original.joint_products:
+        index = original.items.index(item)
+        pair = original.joint_products[index:index + 2]
+        side = int(body.joint_side == 'right')
+        if not body.joint_side or pair[side].source.card_id != link.target_id:
+            raise invalid
+        refs = [CanvasJointProduct(run_id=p.run_id, node_id=p.node_id, position=p.position) for p in pair]
+        refs[side] = CanvasJointProduct(run_id=body.run_id, node_id=body.node_id, position=body.position)
+        request = CanvasJointRequest(products=refs, check_model_id=body.check_model_id)
+        preview = await service.joint.preview_joint(canvas_id, link.target_id, request)
+        review = await service.joint.run_joint(canvas_id, link.target_id, CanvasJointRun(**request.model_dump(),
+            basis_hash=preview.basis_hash, expected_calls=body.expected_calls), repair_id=link.id)
+    else:
+        if body.joint_side:
+            raise invalid
+        finding = next(result for result in original.results if result.item_id == link.item_id)
+        focus = AcceptanceRequirement(id=link.id, stage='post', source='原问题复验',
+            content=(item.requirement or finding.message)[:16000], scope=item.standard.scope if item.standard else '',
+            importance=item.standard.importance if item.standard else 'required')
+        card, preview, requirements, model = await service.post_checks._prepare(canvas, link.target_id,
+            body.run_id, body.node_id, body.position, check_model_id=body.check_model_id, lock_files=True, focus=focus)
+        if preview.estimated_calls != body.expected_calls:
+            raise diagnostic('CHECK_REPAIR_UNAVAILABLE', preview.items[0].reason or '该产物无法按原问题复验',
+                             {'report_id': report_id}, blocks=['check'])
+        review = await service.post_checks.write_product_report(canvas_id, card, preview, requirements, model,
+            item_id=preview.items[0].id, repair_id=link.id)
+    link.review_ids.append(review.id)
+    row.report = {**row.report, 'repairs': [entry.model_dump(mode='json') for entry in original.repairs]}
+    return review

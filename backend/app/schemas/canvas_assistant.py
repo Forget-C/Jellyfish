@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from app.schemas.canvas_checks import CanvasCheckIssue
 from app.schemas.canvas_assistant_edit import (
     CanvasAssistantApprovalAudit, CanvasAssistantConfirmationIssue, CanvasAssistantConfirmationOutcome,
     CanvasAssistantProposal, CanvasAssistantProposalIssue,
@@ -21,6 +22,7 @@ from app.schemas.interaction import ChatToolCall, ConversationReset, Interaction
 class CanvasAssistantDraftContext(BaseModel):
     """Current visible canvas document and the scope locked at send time."""
 
+    check_issue: CanvasCheckIssue | None = Field(None, exclude_if=lambda value: value is None)
     draft: dict = Field(description='当前可见的画布文档，遵循 CanvasDocument 契约')
     revision: int = Field(ge=0)
     scope: Literal['selection', 'canvas', 'auto']
@@ -43,6 +45,7 @@ class CanvasAssistantReadContext(BaseModel):
     cards: list[dict]
     display_titles: dict[str, str] = Field(default_factory=dict, exclude_if=lambda value: not value)
     edges: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
+    check_issue: dict | None = Field(None, exclude_if=lambda value: value is None)
     production_context: dict[str, dict] = Field(default_factory=dict, exclude_if=lambda value: not value)
     observed_card_ids: list[str] | None = Field(default=None, exclude_if=lambda value: value is None)
     layout_positions: dict[str, CanvasAssistantPoint] | None = Field(default=None, exclude_if=lambda value: value is None)

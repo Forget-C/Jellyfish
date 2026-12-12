@@ -436,7 +436,7 @@ export function ModelRenderer({ card: raw, models, savedCard, savedRevision, doc
         automaticCheckRunId={node?.status === 'succeeded' && node.automatic_check_card_ids?.includes(card.id) ? node.run_id : undefined} document={document} savedCard={savedCard} savedRevision={savedRevision}
         projectId={document.project_id || ''} documentPending={documentPending || editingPrompt} editorOpen
         models={models} modelOutputs={modelOutputs} disabled={disabled} onChange={onChange}>
-        <CheckCardEditor />
+        <CheckCardEditor onAskRepair={() => setCheckOpen(false)} />
       </CheckCardSession>
     </WorkbenchModal>}
     {intentChange && intentChange.after.id === card.id && <WorkbenchModal title={uiText("切换视频模式")} open onCancel={() => setIntentChange(undefined)}

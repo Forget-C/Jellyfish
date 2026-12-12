@@ -1,6 +1,7 @@
 import { useUiText } from '../../../uiText'
 import type { ReactNode } from 'react'
 import type { CanvasCheckBasis, CanvasCheckItem, CanvasCheckReportRead, ModelRead } from '../../../services/generated'
+import { CheckRepairs } from './CheckRepairs'
 import { CheckRecheckForm } from './CheckRecheckForm'
 import type { RecheckContext } from './CheckRecheckForm'
 import { HistoricalCheckProduct } from './HistoricalCheckProduct'
@@ -134,6 +135,7 @@ export function CheckReportDetails({ report, applicability, retry, recheck, item
           </li>)}
         </ul>}
         <small>{result.boundary}</small>
+        {recheck && result.outcome !== 'conforming' && <CheckRepairs key={report.id} report={report} itemId={result.item_id} {...recheck} />}
         {recheck && report.recheck_item_ids?.includes(result.item_id)
           && <CheckRecheckForm key={report.id} {...recheck} cardId={report.check_card_id} reportId={report.id} itemId={result.item_id} />}
       </article>
