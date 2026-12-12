@@ -7,6 +7,7 @@ import { buildFileDownloadUrl } from '../../../assets/utils'
 import { xStoryboardWindow } from '../../../directing/storyboardWindow'
 import { useStoryboardImpact } from '../../../directing/useStoryboardImpact'
 import { objectKinds, ObjectResourceControls } from '../../../directing/StoryboardObjectCards'
+import { sourceSlice, textareaSpan } from '../../../directing/sourceSelection'
 import type { ReferenceTarget } from './StoryboardReferences'
 
 type Props = {
@@ -25,7 +26,11 @@ type Props = {
 
 export function StoryboardObjectDetail({ target, draft, scene, back, locateConflict, projectId, chapterId, busy, setBusy, onDirty, onSaved }: Props) {
   const uiText = useUiText()
-  const { item, saved, review } = target
+  const { saved, review, adding } = target
+  const [kind, setKind] = useState(target.item.kind)
+  const [span, setSpan] = useState(target.item.span)
+  const item = { ...target.item, kind }
+  const raw = adding ? sourceSlice(draft.raw_text, scene.span) : ''
   const previous = !saved ? draft.contexts?.[scene.id]?.objects?.find(obj => obj.id === item.id) : undefined
   const current = previous ?? item
   const confirmImpact = useStoryboardImpact(draft)
@@ -47,7 +52,7 @@ export function StoryboardObjectDetail({ target, draft, scene, back, locateConfl
     other.kind === item.kind && (other.story_id || other.id) === identity)
   const identityChanged = identity !== initial
   const textChanged = name.trim() !== current.name || description.trim() !== current.description
-  const dirty = identityChanged || textChanged || assetId !== (item.asset_id ?? null)
+  const dirty = !!(adding && (span || kind !== target.item.kind)) || identityChanged || textChanged || assetId !== (item.asset_id ?? null)
   const changed = dirty || (!!assets && (image ?? null) !== (item.image_file_id ?? null))
   useLayoutEffect(() => onDirty(dirty), [dirty, onDirty])
   const location = { projectId, chapterId, draftId: draft.id, sceneId: scene.id }
@@ -75,7 +80,8 @@ export function StoryboardObjectDetail({ target, draft, scene, back, locateConfl
         projectId, chapterId, draftId: draft.id, xStoryboardWindow,
         requestBody: { revision: draft.revision, scene_id: scene.id, scope: 'object', object_id: item.id,
           object_name: name.trim(), object_description: description.trim(),
-          object_action: keep ? 'keep' : saved ? 'refresh' : 'adopt', object_task: review?.task_id, choices: { [item.id]: assetId },
+          object_kind: adding ? kind : undefined, object_span: adding ? span : undefined,
+          object_action: adding ? 'add' : keep ? 'keep' : saved ? 'refresh' : 'adopt', object_task: review?.task_id, choices: { [item.id]: assetId },
           expected_images: image ? { [item.id]: image } : {},
           story_ids: identityChanged || (!saved && !previous) ? { [item.id]: identity || item.id } : {} },
       })
@@ -89,20 +95,36 @@ export function StoryboardObjectDetail({ target, draft, scene, back, locateConfl
   const [reading, setReading] = useState(false)
   const source = useRef<HTMLTextAreaElement>(null)
   const locateButton = useRef<HTMLButtonElement>(null)
+  const link = () => {
+    const input = source.current
+    if (!input) return
+    const selected = textareaSpan(raw, input.selectionStart, input.selectionEnd)
+    if (!selected || selected.end - selected.start > 1500) {
+      setError(uiText("请选择不超过 1500 字的本场原文"))
+      return
+    }
+    setError('')
+    setSpan(selected)
+  }
   const locate = () => {
+    if (!span) return
     setReading(true)
     requestAnimationFrame(() => {
       const offset = (index: number) => Array.from(draft.raw_text).slice(0, scene.span.start + index).join('').replace(/\r\n?/g, '\n').length
       source.current?.focus()
-      source.current?.setSelectionRange(offset(item.span.start), offset(item.span.end))
+      source.current?.setSelectionRange(offset(span.start), offset(span.end))
     })
   }
   const related = peers.filter(peer => peer.value === identity)
   return <section className="storyboard-object-detail" aria-label={uiText("对象详情")}>
     <Space wrap>
       <Button autoFocus disabled={saving} onClick={back}>{uiText("返回分镜配置")}</Button>
-      <strong>{item.name}</strong>
-      <small>{uiText(objectKinds[item.kind])}</small>
+      <strong>{adding ? uiText("添加对象") : item.name}</strong>
+      {adding ? <Select aria-label={uiText("对象类型")} value={kind} disabled={busy}
+        options={Object.entries(objectKinds).map(([value, label]) => ({ value, label: uiText(label) }))}
+        onChange={value => { setKind(value); choose(null); setIdentity('') }} />
+        : <small>{uiText(objectKinds[item.kind])}</small>}
+      {item.manual_scene_id && <small>{uiText("手动添加")}</small>}
     </Space>
     {previous && <div>
       <p>{uiText("当前描述")} · {previous.description}</p>
@@ -119,10 +141,17 @@ export function StoryboardObjectDetail({ target, draft, scene, back, locateConfl
       <Input.TextArea rows={3} maxLength={2000} disabled={busy} value={description}
         onChange={event => setDescription(event.target.value)} />
     </label>
-    <Space wrap>
+    {adding ? <>
+      <h4>{uiText("本场原文")}</h4>
+      <textarea ref={source} readOnly rows={4} aria-label={uiText("本场原文")} value={raw} />
+      <Space wrap>
+        <Button disabled={busy} onClick={link}>{uiText("确定选段")}</Button>
+        {span ? <span>{uiText("原文依据")} · {sourceSlice(raw, span)}</span> : uiText("请先选择一段原文")}
+      </Space>
+    </> : <Space wrap>
       <span>{uiText("原文依据")} · {item.excerpt}</span>
       <Button type="link" ref={locateButton} onClick={locate}>{uiText("定位原文")}</Button>
-    </Space>
+    </Space>}
     {reading && <>
       <textarea readOnly ref={source} rows={6} aria-label={uiText("对象依据原文")} value={draft.raw_text} />
       <Button onClick={() => {
@@ -131,7 +160,7 @@ export function StoryboardObjectDetail({ target, draft, scene, back, locateConfl
       }}>{uiText("收起原文")}</Button>
     </>}
     <h4>{uiText("故事身份")}</h4>
-    <Select aria-label={uiText("{{name}}的故事身份", { name: item.name })} disabled={busy} value={identity}
+    <Select aria-label={adding && !name ? uiText("故事身份") : uiText("{{name}}的故事身份", { name: adding ? name : item.name })} disabled={busy} value={identity}
       style={{ width: '100%' }} onChange={setIdentity} options={[
         { label: uiText("独立身份"), value: '' },
         ...peers.filter((peer, index) => peers.findIndex(other => other.value === peer.value) === index)
@@ -146,13 +175,20 @@ export function StoryboardObjectDetail({ target, draft, scene, back, locateConfl
     {review?.reason && review.reason !== '参考图已变化' && <Alert type="warning" message={uiText(review.reason)} />}
     {image && <Image width={100} height={100} style={{ objectFit: 'contain' }}
       src={buildFileDownloadUrl(image)} alt={uiText("{{name}}已选参考图", { name: item.name })} />}
-    {assets && <Space wrap>
+    {assets && adding && <Select allowClear aria-label={uiText("项目参考")} disabled={busy} value={assetId ?? undefined}
+      style={{ width: '100%' }} placeholder={uiText("不关联项目图片")}
+      options={assets.filter(row => row.kind === kind && row.main_image_file_id).map(row => ({ label: row.name, value: row.id }))}
+      onChange={value => {
+        choose(value ?? null)
+        if (!name.trim() && value) setName(assets.find(row => row.id === value)?.name ?? '')
+      }} />}
+    {assets && !adding && <Space wrap>
       <ObjectResourceControls projectId={projectId} item={item} assets={assets} assetId={assetId} disabled={busy}
         onChoose={choose} reloadAssets={reloadAssets} />
       {assetId && <Button disabled={busy} onClick={() => choose(null)}>{uiText("移除关联")}</Button>}
     </Space>}
     <div>
-      <Button type="primary" loading={saving} disabled={busy || !!duplicate || !name.trim() || !assets || (!!assetId && !image) || (saved && !changed) || (!!previous && !dirty)}
+      <Button type="primary" loading={saving} disabled={busy || !!duplicate || (adding && !span) || !name.trim() || !assets || (!!assetId && !image) || (saved && !changed) || (!!previous && !dirty)}
         onClick={() => void save()}>{saved ? uiText(textChanged ? "保存本场对象" : "保存对象参考") : uiText("确认采用")}</Button>
     </div>
     {!!related.length && <h4>{uiText("同一身份")}</h4>}

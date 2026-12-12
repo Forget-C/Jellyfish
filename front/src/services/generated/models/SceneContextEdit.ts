@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { DraftShootingNote } from './DraftShootingNote';
+import type { SourceSpan } from './SourceSpan';
 /**
  * note 只保存本场补充，shared_notes 只保存共享解释，object 和 remove_object 只更新指定对象。
  */
@@ -11,6 +12,8 @@ export type SceneContextEdit = {
     scene_id: string;
     scope?: 'context' | 'note' | 'remove_object' | 'shared_notes' | 'object';
     object_id?: (string | null);
+    object_kind?: ('character' | 'scene' | 'prop' | null);
+    object_span?: (SourceSpan | null);
     object_name?: (string | null);
     object_description?: (string | null);
     shooting_notes?: (Array<DraftShootingNote> | null);
@@ -18,7 +21,7 @@ export type SceneContextEdit = {
     model_id?: (string | null);
     model_changed?: boolean;
     object_task?: (string | null);
-    object_action?: 'saved' | 'skip' | 'adopt' | 'refresh' | 'discard' | 'keep';
+    object_action?: 'saved' | 'skip' | 'adopt' | 'refresh' | 'discard' | 'keep' | 'add';
     choices?: Record<string, (string | null)>;
     expected_images?: Record<string, string>;
     story_ids?: Record<string, string>;
