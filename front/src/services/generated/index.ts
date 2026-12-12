@@ -517,6 +517,7 @@ export type { ProjectActorLinkRead } from './models/ProjectActorLinkRead';
 export type { ProjectAssetLinkCreate } from './models/ProjectAssetLinkCreate';
 export type { ProjectCostumeLinkRead } from './models/ProjectCostumeLinkRead';
 export type { ProjectCreate } from './models/ProjectCreate';
+export type { ProjectFacts } from './models/ProjectFacts';
 export type { ProjectPropLinkRead } from './models/ProjectPropLinkRead';
 export type { ProjectRead } from './models/ProjectRead';
 export type { ProjectSceneLinkRead } from './models/ProjectSceneLinkRead';

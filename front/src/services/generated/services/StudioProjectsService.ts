@@ -42,9 +42,9 @@ export class StudioProjectsService {
          */
         q?: (string | null),
         /**
-         * 待补原文：无章节，或至少一章原文为空
+         * 按项目事实筛选
          */
-        stage?: (string | null),
+        stage?: ('edit_raw' | 'canvas' | 'draft' | 'pending' | null),
         /**
          * 排序字段，支持 chapter_count（章节数量）
          */

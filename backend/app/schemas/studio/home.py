@@ -15,6 +15,8 @@ class HomeRecentCanvas(BaseModel):
     updated_at: AwareDatetime
     cover_file_id: str | None
     project_name: str | None
+    project_id: str | None
+    chapter_id: str | None
 
 
 class HomeRecentAsset(BaseModel):
