@@ -1,4 +1,6 @@
 {
+  "按当前标准重验此产物": "Check this output against current criteria",
+  "验收标准已变化，原结论待复核": "The criteria have changed. Review this earlier finding.",
   "联合验收": "Joint review",
   "接缝顺序": "Review order",
   "添加历史产物": "Add historical output",
