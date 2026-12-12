@@ -40,10 +40,18 @@ export function withEditorPrompt(card: GenerationCard, prompt: EditorPromptDocum
   if (!('prompt' in card)) return card
   const mentioned = new Set((card.prompt?.segments || []).flatMap(segment => segment.kind === 'reference' ? [segment.binding_id]
     : segment.kind === 'instruction' ? (segment.references || []).map(reference => reference.binding_id) : []))
-  // 正文只移除它原先引用而本次取消的绑定，保留输入区独立采用的记录。
-  const bindings: InputBinding[] = (card.input_bindings || []).filter(binding => !mentioned.has(binding.id) || binding.prompt_owned === false)
+  // 移除本次取消的正文引用，媒体仍可在输入区独立采用。
+  const bindings: InputBinding[] = (card.input_bindings || []).filter(binding => !mentioned.has(binding.id) || binding.prompt_owned === false && binding.input_port !== 'text')
     .map(binding => !mentioned.has(binding.id) ? { ...binding, prompt_owned: binding.prompt_owned ?? false } : binding)
   const bind = (reference: EditorPromptReference, command?: string, subject_name?: string): PromptReference => {
+    // 正文可以引用已指定用途的同一素材。改动相邻文字时按原绑定身份保留用途与分组。
+    if (!command && reference.binding_id) {
+      const original = card.input_bindings?.find(value => value.id === reference.binding_id && key(value.source) === key(reference.source))
+      if (original) {
+        if (!bindings.some(value => value.id === original.id)) bindings.push(original)
+        return { id: reference.id, kind: 'reference', binding_id: original.id }
+      }
+    }
     const input_port = promptInputPort(card, reference.source, command)
     let binding = bindings.find(value => key(value.source) === key(reference.source) && value.input_port === input_port && (value.subject_name || '') === (subject_name || ''))
     if (!binding) {

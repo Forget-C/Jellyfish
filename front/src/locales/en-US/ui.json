@@ -3445,6 +3445,8 @@
   "生成指导名称": "Generation guidance name",
   "生成提交失败，请核对详情后重试": "Could not submit generation. Review the details and retry.",
   "生成新分镜画布": "Generate storyboard canvas",
+  "生成检查": "Generation checks",
+  "生成输入检查": "Generation input check",
   "生成检查依据": "Generation check basis",
   "生成正文": "Generated text",
   "生成画布位置": "Generation canvas location",

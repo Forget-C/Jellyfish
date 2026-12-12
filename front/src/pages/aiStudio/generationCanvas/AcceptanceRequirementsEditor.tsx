@@ -23,7 +23,7 @@ export function AcceptanceRequirementsEditor({ card, document, disabled, onChang
   }
   const close = () => setOpen(false)
   return <>
-    <WorkbenchButton onClick={() => setOpen(true)}>{uiText('验收要求')}</WorkbenchButton>
+    <WorkbenchButton size="small" variant="quiet" onClick={() => setOpen(true)}>{uiText('验收要求')}</WorkbenchButton>
     <WorkbenchModal open={open} title={uiText('验收要求')} onCancel={close} footer={<WorkbenchButton variant="primary" onClick={close}>{uiText('完成')}</WorkbenchButton>}>
       <Flex vertical gap="middle">
         <span>{uiText('关联验收要求不会修改提示词或自动发起检查。')}</span>

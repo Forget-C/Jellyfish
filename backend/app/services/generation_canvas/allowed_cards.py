@@ -4,6 +4,7 @@ from app.services.generation_canvas.errors import diagnostic
 FREE_CARD_TYPES = frozenset({
     'direction.criterion',
     'direction.shot',
+    'review.check',
     'content.text', 'content.basis', 'content.image', 'content.video', 'content.audio',
     'content.character', 'content.place', 'content.prop', 'content.costume',
     'reference.character', 'reference.place', 'reference.prop', 'reference.costume',

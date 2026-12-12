@@ -1096,6 +1096,22 @@ class CanvasDocument(BaseModel):
 
 
     @model_validator(mode='after')
+    def retain_positioned_text(self):
+        """外部正文按引用位置生效；遗留独立文字绑定不能在删除引用后重新追加。"""
+        text_sources = {card.id for card in self.cards
+                        if isinstance(card, (TextContentCard, CreativeBasisCard, ObjectDescriptionCard, TextModelCard))}
+        for card in self.cards:
+            if not isinstance(card, ModelCard) or not card.input_bindings:
+                continue
+            mentioned = {s.binding_id for s in card.prompt.segments if isinstance(s, PromptReference)}
+            mentioned.update(ref.binding_id for s in card.prompt.segments if isinstance(s, PromptInstruction) for ref in s.references)
+            card.input_bindings = [
+                binding for binding in card.input_bindings
+                if binding.input_port != 'text' or binding.source.card_id not in text_sources or binding.id in mentioned
+            ]
+        return self
+
+    @model_validator(mode='after')
     def synchronize_reference_names(self):
         """关联名称由同类描述拥有；同步不复制正文，也不改写关联和本地对象身份。"""
         cards = {card.id: card for card in self.cards}
