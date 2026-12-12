@@ -62,11 +62,12 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     && draft.runs?.every(run => run.review_status === 'passed')
   const [objectChanged, setObjectChanged] = useState(false)
   const [object, setObject] = useState<ReferenceTarget>()
+  const lastCard = useRef<string>()
   const closeObject = () => {
     setObject(undefined)
     setObjectChanged(false)
     requestAnimationFrame(() => {
-      if (object?.trigger.isConnected) object.trigger.focus({ preventScroll: true })
+      if (object?.trigger?.isConnected) object.trigger.focus({ preventScroll: true })
       else document.getElementById('references-' + configured.id)?.focus()
     })
   }
@@ -161,9 +162,13 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     } catch (cause) { setNoteError(apiErrorMessage(cause)) }
     finally { setBusy(false) }
   }
-  const leaveNote = (id?: string) => {
+  const leaveNote = (id?: string, conflict?: ReferenceTarget['item']) => {
     if (submitting) return
     const leave = () => {
+      if (conflict) {
+        setObject({ item: conflict, saved: true, trigger: document.getElementById('object-' + conflict.id) })
+        return
+      }
       if (object) closeObject()
       else closeNote()
       if (id) onScene(id)
@@ -240,13 +245,11 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   </WorkspaceLayout>
   return <WorkspaceLayout className="storyboard-generation">
     {actions && createPortal(<>
-      <StoryboardSecondary actions={!progress
-        ? [{ id: "storyboard-cross-trigger", label: uiText("跨场对象"), disabled: busy, onClick: () => onCross(true) }]
-        : [
+      {progress && <StoryboardSecondary actions={[
           ...(nextTodo && starting.length ? [{ label: generateLabel, disabled: busy || !!unknown, onClick: () => generate() }] : []),
           ...(authorized.length || draft.runs?.some(item => item.status === 'queued')
             ? [{ label: uiText("停止后续生成"), disabled: busy, onClick: () => stop(null) }] : []),
-        ]} />
+        ]} />}
       {unknown ? <Button type="primary" disabled={busy} title={uiText("发起结果未知，请核实原请求")}
         onClick={() => submit(unknown)}>{uiText("核实发起结果")}</Button>
         : progress && nextTodo
@@ -309,7 +312,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       </section>
     </WorkspaceScrollPanel>}
     {object && <WorkspaceScrollPanel>
-      <StoryboardObjectDetail target={object} draft={draft} scene={configured} projectId={projectId} chapterId={chapterId}
+      <StoryboardObjectDetail key={object.item.id} locateConflict={item => leaveNote(undefined, item)} target={object} draft={draft} scene={configured} projectId={projectId} chapterId={chapterId}
         busy={busy} setBusy={setBusy} onDirty={setObjectChanged} back={() => leaveNote()}
         onSaved={data => { onUpdate(data); closeObject() }} />
     </WorkspaceScrollPanel>}
@@ -416,12 +419,17 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
               </>}
             </section>
             <section>
-              <h4 tabIndex={-1} id={'references-' + scene.id}>{uiText("对象参考")}</h4>
+              <Space wrap>
+                <h4 tabIndex={-1} id={'references-' + scene.id}>{uiText("对象参考")}</h4>
+                {!progress && <Button id="storyboard-cross-trigger" disabled={busy} onClick={() => onCross(true)}>
+                  {uiText("跨场对象")}
+                </Button>}
+              </Space>
               {draft.object_review_states?.[scene.id] === 'empty' && !context?.objects?.length &&
                 draft.object_task_statuses?.[scene.id] === 'succeeded' ? <Space wrap>
                 <span>{uiText("未识别到对象，可直接生成分镜")}</span>
                 <Button disabled={busy || scene.selected === false} onClick={() => void extract([scene.id])}>{uiText("重新提取")}</Button>
-              </Space> : <StoryboardReferences projectId={projectId} chapterId={chapterId} focusId={focusId} draft={draft} sceneId={scene.id}
+              </Space> : <StoryboardReferences projectId={projectId} chapterId={chapterId} focusId={focusId} lastCard={lastCard} draft={draft} sceneId={scene.id}
                 disabled={busy || supplement !== undefined}
                 edit={target => progress ? onContext(scene.id, target.item.id) : setObject(target)} />}
             </section>
