@@ -32,6 +32,7 @@
 .generation-check-report:not(.generation-check-page) { display: grid; gap: 8px; }
 .generation-check-page > * { flex-shrink: 0; }
 .generation-check-intro { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: center; font-size: 11px; color: var(--wb-muted); }
+.generation-check-empty summary { cursor: pointer; padding-block: 10px; color: var(--wb-muted); }
 .generation-check-category { border-bottom: 1px solid var(--wb-border); padding-bottom: 8px; }
 .generation-check-category-heading { display: flex; align-items: center; gap: 8px; }
 .generation-check-category-heading small { color: var(--wb-muted); }

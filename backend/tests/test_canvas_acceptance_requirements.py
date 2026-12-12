@@ -1,5 +1,6 @@
 """验收要求通过真实画布提交与工作任务验证。"""
 import asyncio
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -165,7 +166,8 @@ async def test_positioned_requirements_become_literal_text_once(runtime, monkeyp
         for name in ('first', 'after-edit'):
             if name == 'after-edit':
                 saved['cards'][1]['acceptance_requirements'][0]['content'] = '改成左手'
-                saved['cards'][0]['acceptance_requirements'] = []
+                local, = [edge['target_card'] for edge in saved['edges'] if edge['source_card'] == 'm']
+                next(card for card in saved['cards'] if card['id'] == local)['acceptance_requirements'] = []
                 await save_canvas(client, url, saved, 2)
             _, precheck = await accept(runtime, name)
             assert precheck['input']['text'] == expected
@@ -251,3 +253,80 @@ async def test_shared_criteria_upgrade_keeps_exact_targets_and_read_only_history
     response = await client.put(url, json={'expected_revision': 3, 'request_id': 'forge', 'document': saved})
     assert response.status_code == 422
     assert (await client.get(url)).json()['data']['revision'] == 3
+
+
+@pytest.mark.asyncio
+async def test_local_requirements_upgrade_isolates_each_target(runtime, monkeypatch):
+    client, url, document = runtime.client, runtime.url, runtime.document
+    local = [{'id': 'same', 'content': '重复要求', 'importance': 'advisory', 'source': '局部来源', 'stage': 'pre'},
+             {'id': 'unused', 'content': '重复要求', 'enabled': False},
+             {'id': 'empty', 'content': '  '}, {'id': 'later', 'content': '生成后检查', 'stage': 'post'}]
+    document['cards'][0].update(acceptance_requirements=local, automatic_check={'enabled': True})
+    document['cards'].extend([
+        {'id': 'second', 'type': 'model.text', 'model_id': runtime.model_id,
+         'prompt': {'segments': [{'id': 'p', 'kind': 'text', 'text': '第二个目标'}]},
+         'acceptance_requirements': [{'id': 'same', 'content': '重复要求'}]},
+        {'id': 'blank', 'type': 'model.video', 'acceptance_requirements': [{'id': 'blank', 'content': '', 'enabled': False}]},
+        {'id': 'none', 'type': 'model.image', 'acceptance_requirements': []},
+        {'id': 'shared', 'type': 'direction.criterion', 'acceptance_requirements': [{'id': 'same', 'content': '共享要求'}]},
+        {'id': 'prior', 'type': 'review.check', 'enabled_categories': ['P06'], 'check_model_id': runtime.model_id,
+         'auto_post_check': True},
+    ])
+    document['edges'] = [{'id': key, 'source_card': 'shared', 'source_port': 'criterion', 'target_card': key,
+                          'target_port': 'acceptance_basis'} for key in ('m', 'second')]
+    document['edges'].append({'id': 'old', 'source_card': 'm', 'source_port': 'check_basis',
+                              'target_card': 'prior', 'target_port': 'check_basis'})
+    document['input_order'] = {'prior': {'check_basis': ['old']}, 'm': {'acceptance_basis': ['m']},
+                               'second': {'acceptance_basis': ['second']}}
+    upgraded = await upgrade_prompt(runtime, document)
+    assert upgraded['revision'] == 2
+    saved = upgraded['document']
+    await save_canvas(client, url, saved, 2)
+    reopened = (await client.get(url)).raise_for_status().json()['data']['document']
+    cards = {card['id']: card for card in reopened['cards']}
+    assert len(cards) == len(reopened['cards']) == 9
+    assert all('acceptance_requirements' not in cards[key] for key in ('m', 'second', 'none', 'blank'))
+    assert 'automatic_check' not in cards['m'] and 'auto_post_check' not in cards['prior']
+    assert cards['prior']['enabled_categories'] == ['P06'] and cards['prior']['check_model_id'] == runtime.model_id
+    assert cards['shared']['acceptance_requirements'][0]['content'] == '共享要求'
+    assert len(reopened['edges']) == 6
+    targets = {edge['source_card']: cards[edge['target_card']] for edge in reopened['edges']
+               if edge['target_card'] not in ('prior', 'shared')}
+    assert set(targets) == {'m', 'second', 'blank'}
+    assert len({card['id'] for card in targets.values()}) == 3
+    assert [item['id'] for item in targets['m']['acceptance_requirements']] == ['same', 'unused', 'empty', 'later']
+    for original, item in zip(local, targets['m']['acceptance_requirements'], strict=True):
+        assert original.items() <= item.items()
+    assert not targets['blank']['acceptance_requirements'][0]['enabled']
+    calls = []
+
+    class Provider:
+        def __init__(self, **params):
+            pass
+
+        async def ainvoke(self, messages):
+            observation = json.loads(messages[1].content)
+            calls.append(observation)
+            return SimpleNamespace(content=json.dumps({'results': [{
+                'item_id': row['item_id'], 'outcome': 'risk', 'message': '待核对', 'submitted_excerpt': observation['text'],
+            } for row in observation['requirements']]}))
+
+    monkeypatch.setattr('app.task_worker.build_langchain_chat', Provider)
+    worker = TaskWorker(runtime.sessions)
+    try:
+        for key, text in [('m', 'Frozen prompt'), ('second', '第二个目标')]:
+            endpoint = url + '/checks/' + targets[key]['id']
+            assert (await client.get(endpoint + '&target_card_id=none')).status_code == 422
+            preview = (await client.get(endpoint + f'&check_model_id={runtime.model_id}')).raise_for_status().json()['data']
+            assert preview['estimated_calls'] == 1 and preview['basis']['target_card_id'] == key
+            response = await client.post(endpoint + '/runs', json={'target_card_id': key, 'expected_revision': 3,
+                'basis_hash': preview['basis']['basis_hash'], 'expected_calls': 1, 'check_model_id': runtime.model_id})
+            response.raise_for_status()
+            await worker.tick()
+            await asyncio.gather(*worker.jobs.values())
+            assert calls[-1]['text'] == text
+            requirement, = calls[-1]['requirements']
+            assert requirement['text'] == '重复要求' and requirement['source_card_id'] == targets[key]['id']
+        assert len(calls) == 2
+    finally:
+        worker.text_pool.shutdown(wait=False)

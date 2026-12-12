@@ -49,6 +49,8 @@ try {
   assert.ok(seed.ok, await seed.text())
   await page.goto('http://127.0.0.1:4817/canvases/' + canvas.id)
   const dialog = await openCanvasCard(page, 'review')
+  await dialog.getByRole('tab', { name: '生成前检查', exact: true }).click()
+  assert.equal(await dialog.getByText('请将生成卡或内容卡连接到本验收卡。').count(), 1)
   await dialog.getByRole('tab', { name: '验收要求' }).click()
   const add = dialog.getByRole('button', { name: '添加要求' })
   const row = index => dialog.getByRole('textbox', { name: '要求内容 ' + index, exact: true })
