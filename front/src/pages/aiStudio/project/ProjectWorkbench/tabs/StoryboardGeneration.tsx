@@ -6,11 +6,10 @@ import { useStoryboardSubmission } from './useStoryboardSubmission'
 import { ObjectBatchButton, StoryboardRange } from './StoryboardRange'
 import { BatchVideoModelDialog, VideoModelInfo } from '../../../directing/StoryboardVideoModel'
 import { xStoryboardWindow } from '../../../directing/storyboardWindow'
-import { buildFileDownloadUrl } from '../../../assets/utils'
-import { Alert, Button, Image, Input, InputNumber, Modal, Select, Space } from 'antd'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Alert, Button, Input, InputNumber, Modal, Select, Space } from 'antd'
+import { useEffect, useLayoutEffect, useState } from 'react'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
-import { StudioChaptersService, type DeliveryRequest, type GenerationRequest, type CandidateRevision, type DraftRead, type ObjectChoice, type ObjectConflict, type DraftScene, type SceneRun, type StoryboardAnswer } from '../../../../../services/generated'
+import { StudioChaptersService, type DeliveryRequest, type GenerationRequest, type CandidateRevision, type DraftRead, type DraftScene, type SceneRun, type StoryboardAnswer } from '../../../../../services/generated'
 import { SceneEvidence, useSceneProgress } from './StoryboardProgress'
 import { useUiText } from '../../../../../uiText'
 import { createPortal } from 'react-dom'
@@ -43,7 +42,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   const [submitting, setBusy] = useState(false)
   const busy = submitting || !!draft.delivering || blocked || temporary.pending
   const [error, setError] = useState('')
-  const { opinions, descriptions: edits, choices } = temporary.inputs
+  const { opinions, descriptions: edits } = temporary.inputs
   const [notes, setNotes] = useState<Record<string, string>>({})
   const [discardOpen, setDiscardOpen] = useState(false)
   const unsavedShots = draft.runs?.flatMap(run => run.shots?.flatMap((shot, i) => {
@@ -51,7 +50,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     return value !== undefined && value !== (run.descriptions?.[i] ?? shot)
       ? [{ scene: run.scene_id, number: i + 1 }] : []
   }) ?? []) ?? []
-  const ready = !draft.expired_reference_ids?.length && !draft.conflicts?.some(item => !choices[item.current.card_id])
+  const ready = !draft.expired_reference_ids?.length
     && draft.runs?.every(run => run.review_status === 'passed')
   const dirty = draft.scenes.some(scene => scene.selected !== false && scene.predecessor_id && !scene.continuity_text &&
       notes[scene.id] && !draft.runs?.some(run => run.scene_id === scene.id))
@@ -131,7 +130,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     setError('')
     setDiscardOpen(false)
     try {
-      await onDeliver({ revision: draft.revision, task_ids: draft.runs.map(run => run.task_id), choices,
+      await onDeliver({ revision: draft.revision, task_ids: draft.runs.map(run => run.task_id),
         defer: true, canvas_id: draft.canvas_id, discard_edits_version: discardOpen ? temporary.inputs.version : undefined })
     } catch (cause) {
       setError(apiErrorMessage(cause))
@@ -305,8 +304,6 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
             {run.review_status === 'passed' && !!run.issues?.length && <p>{uiText("本场警告已确认")}</p>}
           </>}
         </section>}
-        {!!draft.conflicts?.length && <ObjectReview conflicts={draft.conflicts} scenes={draft.scenes}
-          choices={choices} setChoices={value => temporary.change({ choices: value })} busy={busy} />}
       </>}
     </WorkspaceScrollPanel>
     </div>
@@ -370,74 +367,6 @@ function CandidateShots({ run, title, busy, inputDisabled, onRevise, edited, set
       <Button disabled={busy} onClick={() => onRevise({ action: 'scene' })}>{uiText("确认重做本场")}</Button>
     </Space>} /> : <Button disabled={busy || !!operation} onClick={() => setRedo(true)}>{uiText("重做本场")}</Button>}
   </>
-}
-
-
-/** 多项按当前冲突逐项核对，最终随交付一次提交。 */
-function ObjectReview({ conflicts, scenes, choices, setChoices, busy }: {
-  conflicts: ObjectConflict[]
-  scenes: DraftScene[]
-  choices: Record<string, ObjectChoice>
-  setChoices: (choices: Record<string, ObjectChoice>) => void
-  busy: boolean
-}) {
-  const uiText = useUiText()
-  const [index, setIndex] = useState(conflicts.length === 1 ? 0 : -1)
-  const heading = useRef<HTMLHeadingElement>(null)
-  const open = useRef<HTMLButtonElement>(null)
-  const entered = useRef(false)
-  useEffect(() => {
-    if (entered.current) (index < 0 ? open.current : heading.current)?.focus()
-  }, [index])
-  const count = conflicts.filter(item => choices[item.current.card_id]).length
-  const item = conflicts[index]
-  if (!item) return <section>
-    <h4>{uiText("待整合确认")}</h4>
-    <Space wrap>
-      <span>{uiText("已选择 {{count}}/{{total}} 项", { count, total: conflicts.length })}</span>
-      <Button ref={open} onClick={() => {
-        entered.current = true
-        setIndex(Math.max(0, conflicts.findIndex(entry => !choices[entry.current.card_id])))
-      }}>{uiText("逐项确认")}</Button>
-    </Space>
-  </section>
-  const { current, previous } = item
-  const evidence = (item: typeof current) => {
-    const scene = scenes.find(scene => scene.id === item.scene_id)?.title
-    const title = scene + ' · ' + item.name
-    return <Space align="start">
-      {item.file_id && <Image width={72} height={72} style={{ objectFit: 'cover' }}
-        alt={uiText("{{title}}参考图", { title })} src={buildFileDownloadUrl(item.file_id)} />}
-      <div>
-        <strong>{title}</strong>
-        {item.description && <div>{uiText("描述")} · {item.description}</div>}
-        <div>{uiText("原文")} · {item.excerpt}</div>
-        <div>{uiText("引用镜头")} · {item.shot_numbers.join('、') || uiText("无")}</div>
-      </div>
-    </Space>
-  }
-  const decide = (action: ObjectChoice['action'], target?: string) =>
-    setChoices({ ...choices, [current.card_id]: { action, target } })
-  const choice = choices[current.card_id]
-  return <section>
-    <h4 ref={heading} tabIndex={-1}>{uiText("待整合确认")} · {current.name} · {index + 1}/{conflicts.length}</h4>
-    {conflicts.length > 1 && <Space wrap>
-      <Button onClick={() => setIndex(-1)}>{uiText("返回总览")}</Button>
-      <Button disabled={!index} onClick={() => setIndex(index - 1)}>{uiText("上一项")}</Button>
-      <Button disabled={index === conflicts.length - 1} onClick={() => setIndex(index + 1)}>{uiText("下一项")}</Button>
-    </Space>}
-    {evidence(current)}
-    <Button disabled={busy} aria-pressed={choice?.action === 'separate'} onClick={() => decide('separate')}>{uiText("分别保留")}</Button>
-    {previous.map(item => <div key={item.card_id}>
-      {evidence(item)}
-      <Space wrap>
-        <Button disabled={busy} type={choice?.target === item.card_id && choice.action === 'merge' ? 'primary' : 'default'}
-          onClick={() => decide('merge', item.card_id)}>{uiText("确认合并")}</Button>
-        <Button disabled={busy} type={choice?.target === item.card_id && choice.action === 'local' ? 'primary' : 'default'}
-          onClick={() => decide('local', item.card_id)}>{uiText("限定本场")}</Button>
-      </Space>
-    </div>)}
-  </section>
 }
 
 

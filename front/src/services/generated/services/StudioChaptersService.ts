@@ -377,7 +377,7 @@ export class StudioChaptersService {
     }
     /**
      * Save Storyboard Temporary Edits
-     * 只保存未提交的意见、描述和整合选择。
+     * 只保存未提交的意见和镜头描述。
      * @returns ApiResponse_TemporaryInputs_ Successful Response
      * @throws ApiError
      */

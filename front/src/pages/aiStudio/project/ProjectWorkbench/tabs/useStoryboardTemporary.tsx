@@ -6,7 +6,7 @@ import { useUiText } from '../../../../../uiText'
 import { xStoryboardWindow } from '../../../directing/storyboardWindow'
 import { useWorkspaceDraft } from '../../../directing/WorkspaceDrafts'
 
-const empty: TemporaryInputs = { version: 0, opinions: {}, descriptions: {}, choices: {} }
+const empty: TemporaryInputs = { version: 0, opinions: {}, descriptions: {} }
 
 /** 只保存人工输入，串行发送快照。请求期间继续键入的新文本留到下一次提交。 */
 export function useStoryboardTemporary(projectId: string, chapterId: string, draft: DraftRead | undefined,

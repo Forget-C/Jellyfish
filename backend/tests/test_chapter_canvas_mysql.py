@@ -279,7 +279,7 @@ async def test_storyboard_first_delivery(monkeypatch):
                     continue
                 if not index:
                     inputs = {'version': 0, 'descriptions': {run['task_id']: {'0': '未采用的描述'}},
-                              'opinions': {}, 'choices': {}}
+                              'opinions': {}}
                     saved = (await client.put(path + '/temporary-edits', params=query, json={
                         'revision': revision, 'inputs': inputs})).raise_for_status().json()['data']
                     assert (await client.post(target, params=query, json=payload)).status_code == 409

@@ -11,7 +11,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.chapters import storyboard_context, storyboard_identity, storyboard_objects, storyboards
 from app.services.chapters.explanations import explanation_basis, source_version
-from app.services.chapters.storyboard_consolidation import conflicts
 from app.core.contracts.directing.common import Contract, Identity, Text
 from app.core.contracts.directing.storyboard_interaction import SceneContinuity, StoryboardAnswer
 from app.models.directing import StoryboardDraft
@@ -254,12 +253,9 @@ async def progress(db: AsyncSession, row: StoryboardDraft, project_id: str) -> D
                 draft.comparison_shots[scene_id] = [(shot.get('visible_result') or {}).get('text') or shot['excerpt']
                                                      for shot in shots]
         draft.stale_scene_ids = list(stale)
-    if len(runs) > 1 and len(runs) == sum(scene.selected for scene in draft.scenes) and all(
-            run.status == 'succeeded' for run in runs):
-        draft.conflicts = conflicts([tasks[run.task_id] for run in runs])
     draft.runs = runs
     if row.temporary_edits:
-        saved = storyboards.TemporaryInputs.model_validate(row.temporary_edits['inputs'])
+        saved = storyboards.TemporaryInputs.model_validate(storyboards.without_legacy_choices(row.temporary_edits['inputs']))
         draft.temporary_edits = storyboards.applicable_inputs(draft, saved, row.temporary_edits['tasks'])
         draft.outdated_edits = draft.temporary_edits != saved
     return draft
@@ -559,7 +555,7 @@ def _consume_input(row: StoryboardDraft, task_id: str, shot: int | None = None) 
     """主动答复或采用描述后只移除已处理的输入，其他旧候选仍提示核对。"""
     if not row.temporary_edits:
         return
-    inputs = storyboards.TemporaryInputs.model_validate(row.temporary_edits['inputs'])
+    inputs = storyboards.TemporaryInputs.model_validate(storyboards.without_legacy_choices(row.temporary_edits['inputs']))
     if shot is None:
         if inputs.opinions.pop(task_id, None) is None:
             return
@@ -593,7 +589,7 @@ async def answer(db: AsyncSession, project_id: str, chapter_id: str, draft_id: U
 
 
 async def confirm_review(db, project_id, chapter_id, draft_id, task_id, candidate):
-    """在草稿锁内一次确认本场本修订，其他候选和整合选择保持不变。"""
+    """在草稿锁内一次确认本场本修订，其他候选保持不变。"""
     row = await lock_draft(db, project_id, chapter_id, draft_id)
     if row.stage != 'configure' or not active_candidate(row, task_id):
         raise HTTPException(409, '请刷新后核对当前候选')

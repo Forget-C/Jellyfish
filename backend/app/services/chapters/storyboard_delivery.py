@@ -3,11 +3,10 @@ import logging
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
-from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.chapters.storyboard_consolidation import ObjectChoice, consolidate, resolve_objects
+from app.services.chapters.storyboard_consolidation import consolidate
 from app.core.contracts.directing.common import Contract
 from app.models.directing import StoryboardDraft
 from app.models.studio import Chapter
@@ -20,7 +19,7 @@ from app.schemas.generation_canvas import (
 )
 from app.services.chapters.canvases import DELIVERY_RECEIPT
 from app.services.chapters.storyboard_generation import lock_draft, progress
-from app.services.chapters.storyboards import DELIVERY_STAGES, DraftRead, DraftScene, check_editor, missing_continuity, read_draft, review_status
+from app.services.chapters.storyboards import without_legacy_choices, DELIVERY_STAGES, DraftRead, DraftScene, check_editor, missing_continuity, read_draft, review_status
 from app.services.generation_canvas.store import CanvasStore
 from app.services.directing.storyboard_assembly import record_production_basis
 
@@ -33,7 +32,6 @@ class DeliveryRequest(Contract):
     defer: bool = False
     canvas_id: str | None = None
     discard_edits_version: int | None = None
-    choices: dict[str, ObjectChoice] = Field(default_factory=dict)
 
 
 def scene_document(draft: DraftRead, scene: DraftScene, task: Task) -> CanvasDocument:
@@ -177,7 +175,7 @@ async def check_delivery(db: AsyncSession, project_id: str, chapter_id: str, dra
     if row.stage == 'delivered':
         await deliver(db, project_id, chapter_id, draft_id, body)
     elif row.stage in DELIVERY_STAGES:
-        if row.delivery_request != body.model_dump(mode='json', exclude={'defer'}):
+        if without_legacy_choices(row.delivery_request) != body.model_dump(mode='json', exclude={'defer'}):
             raise HTTPException(409, '交付请求已变化')
         row.stage = 'verifying'
     elif row.stage == 'configure' and row.revision == body.revision:
@@ -245,14 +243,13 @@ async def deliver(db: AsyncSession, project_id: str, chapter_id: str, draft_id: 
         return None
     candidates = {scene.id: scene_document(draft, scene, tasks[row.task_ids[scene.id]])
                   for scene in selected}
-    choices = resolve_objects([tasks[row.task_ids[scene.id]] for scene in selected], body.choices)
     links = {scene.id: tasks[row.task_ids[scene.id]].input_snapshot['run_args'].get('continuity')
              for scene in selected}
     document = assemble_scenes(draft, candidates, links)
     append_notes(document, draft, tasks)
     document.name = draft.name
     if len(selected) > 1:
-        consolidate(document, choices)
+        consolidate(document, tasks)
     record_production_basis(document)
     canvas = await db.get(GenerationCanvas, row.canvas_id, with_for_update=True)
     if not canvas or canvas.project_id != project_id or canvas.kind != 'creating':
@@ -285,7 +282,7 @@ async def advance_delivery(sessions) -> None:
         if not pending:
             return
         row, project_id = pending
-        request = row.delivery_request
+        request = without_legacy_choices(row.delivery_request)
         try:
             async with db.begin_nested():
                 body = DeliveryRequest.model_validate(request)

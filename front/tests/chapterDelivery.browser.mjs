@@ -931,7 +931,6 @@ try {
     await button('开始生成（2 场）').click()
     await button('创建画布').waitFor()
     const current = await request(known + query)
-    assert.deepEqual(current.conflicts, [])
     assert.equal(current.runs[1].context.objects[0].story_id, current.runs[0].context.objects[0].id)
     await button('创建画布').click()
     await page.waitForURL('**/canvases/' + current.canvas_id)
@@ -960,6 +959,10 @@ try {
       await showScene(scenes[sceneIndex].title).click()
       await button('核对生成依据').click()
       await button('提取对象').click()
+      if (sceneIndex) {
+        await page.getByLabel('阿青的故事身份').click()
+        await page.locator('.ant-select-item-option').filter({ hasText: '开场 · 阿青' }).first().click()
+      }
       await page.getByLabel('阿青的项目参考').click()
       await page.locator('.ant-select-item-option').filter({ hasText: label }).click()
       await button('确认采用').click()
@@ -967,14 +970,11 @@ try {
     }
   }
   await button('开始生成（3 场）').click()
-  await drawer.getByText('待整合确认', { exact: true }).waitFor()
+  await drawer.getByText('待创建画布', { exact: true }).waitFor()
   await button('返回').click()
   await page.reload()
-  await drawer.getByRole('button', { name: /阿青的故事.*待整合确认/ }).click()
+  await drawer.getByRole('button', { name: /阿青的故事.*待创建画布/ }).click()
   const pending = await request(flow + query)
-  assert.equal(pending.conflicts.length, 2)
-  const payload = { revision: pending.revision, task_ids: pending.runs.map(run => run.task_id) }
-  await assert.rejects(request(flow + '/deliver' + query, 'POST', payload), /409/)
   assert.equal((await request(list)).pagination.total, beforeMerge)
   if (context) {
     const images = api + '/api/v1/studio/entities/character/object-browser-character/images'
@@ -986,46 +986,28 @@ try {
     assert.ok(await button('创建画布').isDisabled())
     await request(image, 'PATCH', { file_id: 'object-browser-image' })
     await page.reload()
-    await drawer.getByText('待整合确认', { exact: true }).waitFor()
+    await drawer.getByText('待创建画布', { exact: true }).waitFor()
   }
-  assert.equal(await button('限定本场').count(), 0)
-  await button('逐项确认').click()
-  assert.equal(await page.evaluate(() => document.activeElement.textContent.includes('1/2')), true)
-  if (context) {
-    for (const [scene, file] of [['转场', 'costume-image'], ['开场', 'object-browser-image']]) {
-      const preview = drawer.getByRole('img', { name: scene + ' · 阿青参考图' })
-      assert.ok((await preview.getAttribute('src')).includes(file))
-    }
-  }
-  await drawer.getByText('原文 · 阿青换装。', { exact: true }).waitFor()
-  await drawer.getByText('引用镜头 · 1', { exact: true }).first().waitFor()
-  await button('限定本场').click()
-  await button('下一项').click()
-  await button('返回总览').click()
-  await drawer.getByText('已选择 1/2 项', { exact: true }).waitFor()
-  await button('逐项确认').click()
-  if (context) await drawer.getByText('描述 · 受伤的阿青', { exact: true }).waitFor()
-  await button('确认合并').last().click()
   await button('创建画布').click()
   await page.waitForURL('**/canvases/' + pending.canvas_id)
   await page.getByText('章节原文', { exact: true }).first().waitFor()
   const { document: unified } = await request(api + '/api/v1/studio/generation-canvases/' + pending.canvas_id + query)
-  assert.equal(unified.storyboard.objects.length, 1)
-  const [shared] = unified.storyboard.objects
-  assert.equal(unified.cards.filter(c => c.type === 'content.character').length, 1)
-  assert.equal(unified.storyboard.origins[shared.description_card_id].sources.length, 3)
-  for (const shot of unified.storyboard.shots) {
-    assert.deepEqual(shot.object_ids, [shared.object_id])
-    const card = unified.cards.find(item => item.id === shot.card_id)
-    assert.equal(card.input_bindings.find(b => b.input_port === 'participant').source.card_id, shared.description_card_id)
-  }
-  const local = unified.cards.find(card => card.type === 'content.text' &&
-    unified.display_titles['card:' + card.id] === '转场 · 阿青')
-  assert.equal(local?.text, '阿青换装。')
-  assert.equal(unified.storyboard.origins[local.id].sources[0].start, 5)
-  assert.deepEqual(unified.storyboard.origins[local.id].applicability.shot_ids, unified.storyboard.scenes[1].shot_ids)
-  assert.ok(unified.storyboard.shots[1].reference_overrides[shared.object_id])
+  assert.equal(unified.storyboard.objects.length, context ? 1 : 3)
   if (context) {
+    const [shared] = unified.storyboard.objects
+    assert.equal(unified.cards.filter(c => c.type === 'content.character').length, 1)
+    assert.equal(unified.storyboard.origins[shared.description_card_id].sources.length, 3)
+    for (const shot of unified.storyboard.shots) {
+      assert.deepEqual(shot.object_ids, [shared.object_id])
+      const card = unified.cards.find(item => item.id === shot.card_id)
+      assert.equal(card.input_bindings.find(b => b.input_port === 'participant').source.card_id, shared.description_card_id)
+    }
+    const local = unified.cards.find(card => card.type === 'content.text' &&
+      unified.display_titles['card:' + card.id] === '转场 · 阿青')
+    assert.equal(local?.text, '阿青换装。')
+    assert.equal(unified.storyboard.origins[local.id].sources[0].start, 5)
+    assert.deepEqual(unified.storyboard.origins[local.id].applicability.shot_ids, unified.storyboard.scenes[1].shot_ids)
+    assert.ok(unified.storyboard.shots[1].reference_overrides[shared.object_id])
     assert.equal(unified.cards.filter(card => card.type === 'reference.character').length, 2)
     assert.equal(unified.cards.filter(card => card.type === 'content.image').length, 2)
     const files = unified.storyboard.shots.map(shot => {
@@ -1049,11 +1031,7 @@ try {
   await drawer.getByText('1/2', { exact: true }).waitFor()
   await chooseScene('转场')
   await button('生成本场').click()
-  await button('分别保留').click()
-  assert.equal(await button('分别保留').getAttribute('aria-pressed'), 'true')
-  await restoreElsewhere(splitFlow, async other => {
-    assert.equal(await other.getByRole('button', { name: '分别保留' }).getAttribute('aria-pressed'), 'true')
-  })
+  await drawer.getByText('待创建画布', { exact: true }).waitFor()
   const split = await request(splitFlow + query)
   await button('创建画布').click()
   await page.waitForURL('**/canvases/' + split.canvas_id)

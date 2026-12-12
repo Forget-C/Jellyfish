@@ -2,7 +2,6 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
-import type { ObjectChoice } from './ObjectChoice';
 /**
  * 不接受调用方提供的画布文档或候选正文。
  */
@@ -12,5 +11,4 @@ export type DeliveryRequest = {
     defer?: boolean;
     canvas_id?: (string | null);
     discard_edits_version?: (number | null);
-    choices?: Record<string, ObjectChoice>;
 };

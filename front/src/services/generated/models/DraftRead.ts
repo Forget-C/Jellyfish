@@ -4,7 +4,6 @@
 /* eslint-disable */
 import type { DraftScene } from './DraftScene';
 import type { DraftShootingNote } from './DraftShootingNote';
-import type { ObjectConflict } from './ObjectConflict';
 import type { SceneContext } from './SceneContext';
 import type { SceneRun } from './SceneRun';
 import type { TemporaryInputs } from './TemporaryInputs';
@@ -35,7 +34,6 @@ export type DraftRead = {
     object_task_statuses?: Record<string, string>;
     waiting_scene_ids?: Array<string>;
     blocked_scenes?: Record<string, string>;
-    conflicts?: Array<ObjectConflict>;
     runs?: Array<SceneRun>;
     temporary_edits?: (TemporaryInputs | null);
     outdated_edits?: boolean;

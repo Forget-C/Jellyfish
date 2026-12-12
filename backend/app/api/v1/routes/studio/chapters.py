@@ -252,7 +252,7 @@ async def storyboard_editor(chapter_id: str, project_id: str, draft_id: UUID, bo
 async def save_storyboard_temporary_edits(chapter_id: str, project_id: str, draft_id: UUID,
                                          body: storyboards.TemporarySave,
                                          db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboards.TemporaryInputs]:
-    """只保存未提交的意见、描述和整合选择。"""
+    """只保存未提交的意见和镜头描述。"""
     return success_response(await storyboard_generation.save_temporary_edits(db, project_id, chapter_id, draft_id, body))
 
 

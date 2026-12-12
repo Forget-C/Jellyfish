@@ -115,6 +115,52 @@ try {
       assert.deepEqual(storyboard.origins[note.id].sources.map(s => s.start), [i * 5])
     }
   }
+  // 前两场明确共用身份，第三场另立同名身份并复用同一图片，第四场由分镜补充。
+  const mixed = excerpt + '阿青进门。'
+  await request(base, 'PATCH', { raw_text: mixed })
+  const id = crypto.randomUUID()
+  const path = base + '/storyboard-drafts/' + id
+  const draft = await request(path + query, 'PUT', { revision: 0, name: '同名异人',
+    stage: 'configure', source_version: createHash('sha256').update(mixed).digest('hex'),
+    scenes: [...scenes, { id: 'unknown', title: '未确认', span: { start: 15, end: 20 } }] })
+  await request(path + '/object-batch' + query, 'POST', { revision: draft.revision, request_id: crypto.randomUUID(),
+    targets: Object.fromEntries(scenes.map(scene => [scene.id, null])) })
+  const review = path + '/cross-scene-objects' + query
+  const { items, revision } = await until(review, data => data.items.length === 3)
+  const decisions = Object.fromEntries(items.map(({ task_id, candidate }, i) => [candidate.id, {
+    task_id, story_id: i === 2 ? candidate.id : items[0].candidate.id,
+    asset_id: 'object-browser-character', image_file_id: 'object-browser-image',
+  }]))
+  await request(review, 'POST', { revision, decisions })
+  const address = origin + '/projects/' + project + '?tab=chapters&canvases=' + chapter + '&draft=' + id
+  await page.goto(address)
+  await page.getByRole('button', { name: '开始生成（4 场）' }).click()
+  const state = await until(path + query, data => data.runs.length === 4 && data.runs.every(r => r.status === 'succeeded'))
+  assert.equal(state.conflicts?.length ?? 0, 0)
+  await page.getByText('待创建画布', { exact: true }).waitFor()
+  await page.getByRole('button', { name: '返回', exact: true }).click()
+  await page.reload()
+  await page.getByRole('button', { name: /同名异人.*待创建画布/ }).click()
+  await create.waitFor()
+  assert.equal(await page.getByText(/待整合确认|逐项确认|分别保留/).count(), 0)
+  const delivery = page.waitForRequest(req => req.url().includes('/deliver?'))
+  await create.click()
+  assert.ok(!('choices' in (await delivery).postDataJSON()))
+  await page.waitForURL('**/canvases/' + state.canvas_id)
+  const { document } = await request(studio + '/generation-canvases/' + state.canvas_id + query)
+  const { objects, shots } = document.storyboard
+  const card = key => document.cards.find(c => c.id === key)
+  assert.equal(new Set(objects.map(o => o.object_id)).size, 3)
+  assert.equal(new Set(objects.map(o => o.reference_card_id)).size, 3)
+  assert.equal(document.cards.filter(c => c.type === 'content.image').length, 2)
+  assert.deepEqual(shots.map(s => s.object_ids), [0, 0, 1, 2].map(i => [objects[i].object_id]))
+  assert.equal(card(objects[1].description_card_id).text, '受伤的阿青')
+  assert.equal(card(objects[2].description_card_id).text, '阿青进门。')
+  for (const [i, object] of objects.entries()) {
+    const reference = card(object.reference_card_id)
+    assert.equal(reference.name_binding.card_id, object.description_card_id)
+    assert.equal(reference.image_binding?.file_id, i === 2 ? undefined : 'object-browser-image')
+  }
   console.log('Chapter identity passed')
 } catch (error) {
   console.error(output)

@@ -9,7 +9,6 @@ from pydantic import Field
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.chapters.storyboard_consolidation import ObjectChoice, ObjectConflict, conflicts
 from app.core.contracts.directing.common import Contract, Identity, Text
 from app.core.contracts.directing.workspace import SourceSpan
 from app.core.contracts.directing.storyboard_interaction import SceneContinuity, StoryboardQuestion
@@ -129,13 +128,17 @@ class TemporaryOpinion(Contract):
     text: str = Field(max_length=16000)
 
 
+def without_legacy_choices(payload: dict) -> dict:
+    """旧稿及已排队的交付请求仍可能带有整合选择，恢复时只忽略这个废弃字段。"""
+    return {key: value for key, value in payload.items() if key != 'choices'}
+
+
 class TemporaryInputs(Contract):
-    """任务 ID 定位意见与镜头，描述卡 ID 定位待整合决定。"""
+    """任务 ID 定位意见与镜头。"""
 
     version: int = Field(ge=0)
     opinions: dict[str, TemporaryOpinion]
     descriptions: dict[str, dict[str, Annotated[str, Field(max_length=4000)]]]
-    choices: dict[str, ObjectChoice]
 
 
 class TemporarySave(Contract):
@@ -165,17 +168,15 @@ class DraftRead(DivisionFields):
     object_task_statuses: dict[str, str] = Field(default_factory=dict)
     waiting_scene_ids: list[str] = Field(default_factory=list)
     blocked_scenes: dict[str, str] = Field(default_factory=dict)
-    conflicts: list[ObjectConflict] = Field(default_factory=list)
     runs: list[SceneRun] = Field(default_factory=list)
     temporary_edits: TemporaryInputs | None = None
     outdated_edits: bool = False
 
 
 def applicable_inputs(draft: DraftRead, inputs: TemporaryInputs, tasks: dict[str, str]) -> TemporaryInputs:
-    """只恢复有效场次的原任务。整合选择还要求所有相关来源仍是原候选。"""
+    """只恢复有效场次的原任务。"""
     runs = {item.task_id: item for item in draft.runs if tasks.get(item.scene_id) == item.task_id}
-    active = {item.scene_id for item in runs.values()}
-    result = TemporaryInputs(version=inputs.version, opinions={}, descriptions={}, choices={})
+    result = TemporaryInputs(version=inputs.version, opinions={}, descriptions={})
     for task_id, opinion in inputs.opinions.items():
         run = runs.get(task_id)
         if (run and run.question and run.question.id == opinion.question_id
@@ -187,14 +188,6 @@ def applicable_inputs(draft: DraftRead, inputs: TemporaryInputs, tasks: dict[str
             values = {str(i): edits[str(i)] for i in range(len(run.shots)) if str(i) in edits}
             if values:
                 result.descriptions[task_id] = values
-    for item in draft.conflicts:
-        key = item.current.card_id
-        choice = inputs.choices.get(key)
-        if not choice or any(evidence.scene_id not in active for evidence in [item.current, *item.previous]):
-            continue
-        if (choice.action == 'separate' and choice.target is None) or (
-                choice.action != 'separate' and choice.target in {source.card_id for source in item.previous}):
-            result.choices[key] = choice
     return result
 
 
@@ -439,8 +432,6 @@ async def list_drafts(db: AsyncSession, project_id: str, chapter_id: str) -> lis
                      '待确认承接' if waiting or suspended.intersection(selected) else
                      '待创建画布' if done == len(selected) else '待生成' if done == len(tasks) else '生成中')
             if done == len(selected):
-                if done > 1 and conflicts(tasks):
-                    stage = '待整合确认'
                 references = [SceneContext.model_validate(task.input_snapshot['scene_context']).objects for task in tasks
                               if (task.input_snapshot.get('scene_context') or {}).get('objects')]
                 if references:
