@@ -16,4 +16,3 @@ export type CheckCard = {
     disabled_items?: Array<string>;
     scope_notes?: Record<string, string>;
 };
-

@@ -11,4 +11,3 @@ export type ShootingPreparation_Output = {
     check_task_id?: (string | null);
     check_covered?: (boolean | null);
 };
-

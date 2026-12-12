@@ -29,4 +29,3 @@ export type EffectiveModelCapabilities = {
     max_output_tokens?: (number | null);
     builtin_defaults?: Array<string>;
 };
-

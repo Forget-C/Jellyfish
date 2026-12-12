@@ -67,4 +67,3 @@ export type CanvasDocument = {
     storyboard?: (CanvasStoryboard | null);
     archived_sources?: Array<CanvasFixedSource>;
 };
-

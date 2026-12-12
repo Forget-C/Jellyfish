@@ -34,4 +34,3 @@ export type CanvasAssistantProposal = {
     state?: 'pending' | 'rejected' | 'applied' | 'superseded';
     groups?: (Array<CanvasAssistantEditGroup> | null);
 };
-

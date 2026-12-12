@@ -38,4 +38,3 @@ export type ModelCreate = {
     id: string;
     capability_profile?: (ModelCapabilityProfile_Input | null);
 };
-

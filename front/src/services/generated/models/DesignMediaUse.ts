@@ -12,4 +12,3 @@ export type DesignMediaUse = {
     input_port: 'first_frame' | 'last_frame' | 'key_frame' | 'subject_image' | 'subject_video';
     subject_name?: (string | null);
 };
-

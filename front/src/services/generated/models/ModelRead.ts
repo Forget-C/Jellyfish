@@ -45,4 +45,3 @@ export type ModelRead = {
     effective_image_modes?: Record<string, ImageModeDeclaration>;
     effective_video_modes?: Record<string, VideoModeDeclaration>;
 };
-

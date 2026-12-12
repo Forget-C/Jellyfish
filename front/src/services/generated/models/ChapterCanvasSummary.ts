@@ -13,4 +13,3 @@ export type ChapterCanvasSummary = {
     updated_at: string;
     scene_summary?: (string | null);
 };
-

@@ -10,4 +10,3 @@ export type PromptReference = {
     kind: 'reference';
     binding_id: string;
 };
-

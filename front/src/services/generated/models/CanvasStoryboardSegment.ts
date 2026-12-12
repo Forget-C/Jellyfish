@@ -20,4 +20,3 @@ export type CanvasStoryboardSegment = {
     end_state?: (StoryboardBoundaryState | null);
     cut_reason?: (string | null);
 };
-

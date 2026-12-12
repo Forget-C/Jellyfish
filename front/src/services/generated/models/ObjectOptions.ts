@@ -14,4 +14,3 @@ export type ObjectOptions = {
     candidates?: Array<SceneObjectCandidate>;
     assets?: Array<AssetSummary>;
 };
-

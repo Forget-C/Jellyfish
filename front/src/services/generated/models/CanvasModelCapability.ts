@@ -41,4 +41,3 @@ export type CanvasModelCapability = {
     max_total_subject_videos?: (number | null);
     text_capabilities?: (EffectiveModelCapabilities | null);
 };
-

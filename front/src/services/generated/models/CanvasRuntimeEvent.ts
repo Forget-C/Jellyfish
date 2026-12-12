@@ -14,4 +14,3 @@ export type CanvasRuntimeEvent = {
     node_id?: (string | null);
     payload: Record<string, any>;
 };
-

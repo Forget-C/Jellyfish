@@ -21,4 +21,3 @@ export type ApiResponse_DivisionHistoryPage_ = {
      */
     meta?: (Record<string, any> | null);
 };
-

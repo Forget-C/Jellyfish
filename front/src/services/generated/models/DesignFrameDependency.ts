@@ -13,4 +13,3 @@ export type DesignFrameDependency = {
     available: boolean;
     basis_current?: boolean;
 };
-

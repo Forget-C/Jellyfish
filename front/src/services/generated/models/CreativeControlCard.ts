@@ -23,4 +23,3 @@ export type CreativeControlCard = {
     keep?: ReferenceDesignField;
     undecided?: ReferenceDesignField;
 };
-

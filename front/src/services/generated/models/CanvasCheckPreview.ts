@@ -14,4 +14,3 @@ export type CanvasCheckPreview = {
     categories?: Array<CanvasCheckCategory>;
     reason?: (string | null);
 };
-

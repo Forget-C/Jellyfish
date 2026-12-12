@@ -21,4 +21,3 @@ export type ApiResponse_LabChatSnapshot_ = {
      */
     meta?: (Record<string, any> | null);
 };
-

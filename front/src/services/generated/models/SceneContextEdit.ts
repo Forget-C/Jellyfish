@@ -14,4 +14,3 @@ export type SceneContextEdit = {
     object_action?: 'saved' | 'skip' | 'adopt';
     choices?: Record<string, (string | null)>;
 };
-

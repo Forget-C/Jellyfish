@@ -14,4 +14,3 @@ export type VideoInputTarget = {
     identity: string;
     file_id?: (string | null);
 };
-

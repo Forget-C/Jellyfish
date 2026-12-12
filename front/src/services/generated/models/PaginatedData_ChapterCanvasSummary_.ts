@@ -14,4 +14,3 @@ export type PaginatedData_ChapterCanvasSummary_ = {
      */
     pagination: Pagination;
 };
-

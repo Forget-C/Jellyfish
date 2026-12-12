@@ -9,4 +9,3 @@ export type CanvasResultOrderAnchor = {
     edge_id: string;
     position: number;
 };
-

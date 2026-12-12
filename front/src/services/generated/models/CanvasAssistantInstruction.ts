@@ -9,4 +9,3 @@ export type CanvasAssistantInstruction = {
     request_id: string;
     text: string;
 };
-

@@ -10,4 +10,3 @@ export type TrialChatHistory = {
     messages: Array<ExperimentMessageRead>;
     active_turn_ids?: (Array<string> | null);
 };
-

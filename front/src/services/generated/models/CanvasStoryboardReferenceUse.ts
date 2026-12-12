@@ -11,4 +11,3 @@ export type CanvasStoryboardReferenceUse = {
     binding_id: string;
     active: boolean;
 };
-

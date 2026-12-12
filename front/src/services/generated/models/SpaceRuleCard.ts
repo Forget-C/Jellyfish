@@ -22,4 +22,3 @@ export type SpaceRuleCard = {
     axis?: ReferenceDesignField;
     scale?: ReferenceDesignField;
 };
-

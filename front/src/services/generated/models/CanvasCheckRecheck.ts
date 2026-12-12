@@ -11,4 +11,3 @@ export type CanvasCheckRecheck = {
     clarification: string;
     original_result: CanvasCheckResult;
 };
-

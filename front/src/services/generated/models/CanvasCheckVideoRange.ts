@@ -10,4 +10,3 @@ export type CanvasCheckVideoRange = {
     end_ms: number;
     sampling_fps: number;
 };
-

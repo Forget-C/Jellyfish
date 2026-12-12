@@ -6,4 +6,3 @@ import type { ShootingIssue } from './ShootingIssue';
 export type ShootingCheckReport = {
     issues?: Array<ShootingIssue>;
 };
-

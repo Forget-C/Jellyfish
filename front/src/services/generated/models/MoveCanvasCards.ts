@@ -7,4 +7,3 @@ export type MoveCanvasCards = {
     kind: string;
     positions: Record<string, CanvasAssistantPoint>;
 };
-

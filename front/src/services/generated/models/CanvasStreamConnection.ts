@@ -8,4 +8,3 @@
 export type CanvasStreamConnection = {
     url: string;
 };
-

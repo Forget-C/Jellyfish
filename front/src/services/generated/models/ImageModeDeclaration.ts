@@ -15,4 +15,3 @@ export type ImageModeDeclaration = {
     seed?: (boolean | null);
     watermark?: (boolean | null);
 };
-

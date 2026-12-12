@@ -10,4 +10,3 @@ export type CriterionReferencePayload = {
     criterion_id: string;
     name: string;
 };
-

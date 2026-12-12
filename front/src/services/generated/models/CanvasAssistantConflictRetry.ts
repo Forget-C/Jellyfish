@@ -11,4 +11,3 @@ export type CanvasAssistantConflictRetry = {
     decision_id: string;
     card_id?: (string | null);
 };
-

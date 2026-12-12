@@ -11,4 +11,3 @@ export type GenerationRequest = {
     scene_id?: (string | null);
     continuity?: (SceneContinuity | null);
 };
-

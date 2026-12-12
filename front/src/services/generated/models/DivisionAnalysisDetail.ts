@@ -20,4 +20,3 @@ export type DivisionAnalysisDetail = {
     issues: Array<string>;
     saved_versions: Array<DivisionVersionRef>;
 };
-

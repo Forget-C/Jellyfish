@@ -6,4 +6,3 @@ export type ShootingScope = {
     start: number;
     end: number;
 };
-

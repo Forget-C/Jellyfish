@@ -25,4 +25,3 @@ export type ChapterRepairBasis = {
      */
     summary?: (string | null);
 };
-

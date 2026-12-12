@@ -16,4 +16,3 @@ export type CanvasContinuitySuspension = {
     prompt_segments?: Record<string, (PromptReference | PromptInstruction)>;
     prompt_order?: Array<string>;
 };
-

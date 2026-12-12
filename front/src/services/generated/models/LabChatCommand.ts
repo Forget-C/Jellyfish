@@ -7,4 +7,3 @@ export type LabChatCommand = {
     text: string;
     file_ids?: Array<string>;
 };
-

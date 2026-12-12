@@ -9,4 +9,3 @@ export type CanvasRunSubmit = {
     request_id: string;
     preview_token: string;
 };
-

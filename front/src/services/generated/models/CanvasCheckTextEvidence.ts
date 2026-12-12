@@ -11,4 +11,3 @@ export type CanvasCheckTextEvidence = {
     field_id: string;
     excerpt: string;
 };
-

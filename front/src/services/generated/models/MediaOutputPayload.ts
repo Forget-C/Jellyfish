@@ -9,4 +9,3 @@ export type MediaOutputPayload = {
     kind: 'image' | 'video' | 'audio';
     file_id: string;
 };
-

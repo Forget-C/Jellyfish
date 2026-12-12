@@ -11,4 +11,3 @@ export type GeneratedVideoPrompt = {
     designs?: Array<StoryboardPromptDesign>;
     edit_confirmed?: boolean;
 };
-

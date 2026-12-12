@@ -11,4 +11,3 @@ export type CanvasRunAccepted = {
     run_id: string;
     task_ids: Array<string>;
 };
-

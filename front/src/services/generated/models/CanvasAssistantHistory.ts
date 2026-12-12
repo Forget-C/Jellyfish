@@ -25,4 +25,3 @@ export type CanvasAssistantHistory = {
     model_id?: (string | null);
     approval_mode?: 'manual' | 'automatic';
 };
-

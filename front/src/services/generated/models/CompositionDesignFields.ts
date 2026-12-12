@@ -15,4 +15,3 @@ export type CompositionDesignFields = {
     negative_space?: ReferenceDesignField;
     composition_requirements?: ReferenceDesignField;
 };
-

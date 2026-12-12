@@ -11,4 +11,3 @@ export type CanvasCheckConfiguration = {
     scope_notes: Record<string, string>;
     auto_post_check?: (boolean | null);
 };
-

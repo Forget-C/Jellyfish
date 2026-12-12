@@ -12,4 +12,3 @@ export type CanvasCatalog = {
     cards: Array<CanvasCardTypeDefinition>;
     connection_policies: Array<CanvasConnectionPolicy>;
 };
-

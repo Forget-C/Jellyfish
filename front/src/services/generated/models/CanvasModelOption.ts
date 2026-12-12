@@ -10,4 +10,3 @@ export type CanvasModelOption = {
     name: string;
     disabled?: boolean;
 };
-

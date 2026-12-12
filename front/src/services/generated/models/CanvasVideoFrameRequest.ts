@@ -14,4 +14,3 @@ export type CanvasVideoFrameRequest = {
     at_ms?: (number | null);
     boundary?: (string | null);
 };
-

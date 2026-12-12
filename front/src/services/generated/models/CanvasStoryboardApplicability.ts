@@ -12,4 +12,3 @@ export type CanvasStoryboardApplicability = {
     condition_id?: (string | null);
     occurrence_ids: Array<string>;
 };
-

@@ -10,4 +10,3 @@ export type CanvasAssistantGenerationApproval = {
     revision: number;
     basis_hash: string;
 };
-

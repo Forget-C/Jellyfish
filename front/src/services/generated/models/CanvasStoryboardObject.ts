@@ -11,4 +11,3 @@ export type CanvasStoryboardObject = {
     reference_card_id: string;
     origin?: 'prepared' | 'missed';
 };
-

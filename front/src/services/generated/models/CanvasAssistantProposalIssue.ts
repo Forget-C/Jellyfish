@@ -14,4 +14,3 @@ export type CanvasAssistantProposalIssue = {
     source_card?: (string | null);
     target_card?: (string | null);
 };
-

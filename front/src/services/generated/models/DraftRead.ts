@@ -21,4 +21,3 @@ export type DraftRead = {
     contexts?: Record<string, SceneContext>;
     runs?: Array<SceneRun>;
 };
-

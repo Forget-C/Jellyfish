@@ -45,4 +45,3 @@ export type SelectedRepairIssue = {
      */
     instruction?: string;
 };
-

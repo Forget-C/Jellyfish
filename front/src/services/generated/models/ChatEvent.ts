@@ -12,4 +12,3 @@ import type { ChatTurnEvent } from './ChatTurnEvent';
  * One JSON event per SSE data frame; category determines the typed payload.
  */
 export type ChatEvent = (ChatMessageEvent | ChatToolEvent | ChatTurnEvent | ChatTaskEvent | ChatSceneEvent | ChatConversationEvent);
-

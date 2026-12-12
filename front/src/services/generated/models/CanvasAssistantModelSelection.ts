@@ -8,4 +8,3 @@
 export type CanvasAssistantModelSelection = {
     model_id: (string | null);
 };
-

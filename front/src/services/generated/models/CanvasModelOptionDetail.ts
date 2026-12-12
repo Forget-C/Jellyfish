@@ -14,4 +14,3 @@ export type CanvasModelOptionDetail = {
     unavailable_reason?: ('model_not_found' | 'provider_disabled' | 'provider_unavailable' | 'operation_unavailable' | null);
     capability?: (CanvasModelCapability | null);
 };
-

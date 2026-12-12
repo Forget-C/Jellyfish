@@ -21,4 +21,3 @@ export type ApiResponse_ChapterWorkbenchManagement_ = {
      */
     meta?: (Record<string, any> | null);
 };
-

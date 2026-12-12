@@ -14,4 +14,3 @@ export type DraftScene = {
     predecessor_id?: (string | null);
     continuity_text?: (string | null);
 };
-

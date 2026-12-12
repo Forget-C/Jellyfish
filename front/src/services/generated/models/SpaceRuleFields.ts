@@ -12,4 +12,3 @@ export type SpaceRuleFields = {
     axis?: ReferenceDesignField;
     scale?: ReferenceDesignField;
 };
-

@@ -12,4 +12,3 @@ export type CanvasDraftSaved = {
     revision: number;
     document?: (CanvasDocument | null);
 };
-

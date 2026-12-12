@@ -8,4 +8,3 @@ export type ShootingExplanationRead = {
     version: number;
     preparation: ShootingPreparation_Output;
 };
-

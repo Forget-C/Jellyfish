@@ -25,4 +25,3 @@ export type BlockingDirectionCard = {
     path?: ReferenceDesignField;
     transition_reason?: ReferenceDesignField;
 };
-

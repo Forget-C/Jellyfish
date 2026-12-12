@@ -17,4 +17,3 @@ export type AdoptedObject = {
     asset_id?: (string | null);
     image_file_id?: (string | null);
 };
-

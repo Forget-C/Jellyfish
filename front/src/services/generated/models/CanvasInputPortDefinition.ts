@@ -12,4 +12,3 @@ export type CanvasInputPortDefinition = {
     accepts: Array<'text' | 'image' | 'video' | 'audio' | 'object_reference' | 'anchor' | 'blocking' | 'beat' | 'event' | 'shot' | 'dialogue' | 'criterion' | 'check_basis'>;
     max_sources?: (number | null);
 };
-

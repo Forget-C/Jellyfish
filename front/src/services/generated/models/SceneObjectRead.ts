@@ -18,4 +18,3 @@ export type SceneObjectRead = {
     image_file_id?: (string | null);
     reference_state: 'unassociated' | 'missing' | 'ready' | 'unavailable';
 };
-

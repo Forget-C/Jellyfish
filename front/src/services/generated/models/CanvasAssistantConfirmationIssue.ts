@@ -12,4 +12,3 @@ export type CanvasAssistantConfirmationIssue = {
     source_id?: (string | null);
     decision_id?: (string | null);
 };
-

@@ -10,4 +10,3 @@ export type FirstFrameCard = {
     type_version?: number;
     type?: string;
 };
-

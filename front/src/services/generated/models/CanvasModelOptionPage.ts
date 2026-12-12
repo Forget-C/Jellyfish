@@ -10,4 +10,3 @@ export type CanvasModelOptionPage = {
     items: Array<CanvasModelOption>;
     next_cursor?: (string | null);
 };
-

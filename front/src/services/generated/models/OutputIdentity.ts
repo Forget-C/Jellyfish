@@ -12,4 +12,3 @@ export type OutputIdentity = {
     position: number;
     object_id?: (string | null);
 };
-

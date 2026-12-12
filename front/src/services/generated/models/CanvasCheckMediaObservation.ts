@@ -17,4 +17,3 @@ export type CanvasCheckMediaObservation = {
     evidence_range?: (CanvasCheckMediaInterval | null);
     moments?: Array<CanvasCheckVideoMoment>;
 };
-

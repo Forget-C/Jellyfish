@@ -11,4 +11,3 @@ export type DesignFieldReference = {
     kind: 'reference';
     source: OutputIdentity;
 };
-

@@ -9,4 +9,3 @@ export type ModelPromptSegmentEdit = {
     kind: string;
     segment_id: string;
 };
-

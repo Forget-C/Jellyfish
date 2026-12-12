@@ -26,4 +26,3 @@ export type CompositionFramingField = {
     target_id?: string;
     state_id?: (string | null);
 };
-

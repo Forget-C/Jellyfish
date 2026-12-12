@@ -17,4 +17,3 @@ export type ModelCapabilityVerificationRead = {
     tested_at: string;
     current: boolean;
 };
-

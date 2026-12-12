@@ -12,4 +12,3 @@ export type CanvasAssistantQuestionAnswer_Input = {
     answer: string;
     continuation?: ('continue' | 'defer' | null);
 };
-

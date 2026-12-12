@@ -20,4 +20,3 @@ export type SceneRun = {
     issues?: Array<StoryboardReviewIssue>;
     shots?: Array<string>;
 };
-

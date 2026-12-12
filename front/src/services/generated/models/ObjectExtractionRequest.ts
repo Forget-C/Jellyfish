@@ -9,4 +9,3 @@ export type ObjectExtractionRequest = {
     request_id: string;
     model_id?: (string | null);
 };
-

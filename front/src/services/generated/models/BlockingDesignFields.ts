@@ -13,4 +13,3 @@ export type BlockingDesignFields = {
     path: ReferenceDesignField;
     transition_reason: ReferenceDesignField;
 };
-

@@ -8,4 +8,3 @@
 export type ReferenceNameEdit = {
     kind: string;
 };
-

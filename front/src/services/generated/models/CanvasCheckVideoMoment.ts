@@ -10,4 +10,3 @@ export type CanvasCheckVideoMoment = {
     at_ms: number;
     description: string;
 };
-

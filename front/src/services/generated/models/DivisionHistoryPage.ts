@@ -12,4 +12,3 @@ export type DivisionHistoryPage = {
     page_size: number;
     current_version: (DivisionVersionRef | null);
 };
-

@@ -8,4 +8,3 @@
 export type DeleteCardEdit = {
     kind: string;
 };
-

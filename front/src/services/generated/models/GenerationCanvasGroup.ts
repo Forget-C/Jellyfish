@@ -12,4 +12,3 @@ export type GenerationCanvasGroup = {
     kind?: 'group' | 'stack';
     collapsed?: boolean;
 };
-

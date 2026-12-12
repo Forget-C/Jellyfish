@@ -20,4 +20,3 @@ export type CharacterSituationCard = {
     situation?: ReferenceDesignField;
     relationship?: ReferenceDesignField;
 };
-

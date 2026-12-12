@@ -16,4 +16,3 @@ export type ChatTaskEvent = {
     category: 'task';
     detail?: null;
 };
-

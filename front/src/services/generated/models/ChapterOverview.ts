@@ -12,4 +12,3 @@ export type ChapterOverview = {
     source_version: string;
     sequences: Array<SequenceOverview>;
 };
-

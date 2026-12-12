@@ -12,4 +12,3 @@ export type DivisionSave = {
     preview_token: string;
     identity_changes_confirmed?: boolean;
 };
-

@@ -20,4 +20,3 @@ export type CanvasAssistantApprovalAudit = {
     group_ids?: (Array<string> | null);
     decision_id?: (string | null);
 };
-

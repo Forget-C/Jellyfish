@@ -13,4 +13,3 @@ export type CanvasAssistantGenerationVersion = {
     state: string;
     error?: (string | null);
 };
-

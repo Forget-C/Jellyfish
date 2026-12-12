@@ -11,4 +11,3 @@ export type MediaModelDefaultsRead = {
     capability_profile: ModelCapabilityProfile_Output;
     adapter_capabilities: ModelOperationCapabilities;
 };
-

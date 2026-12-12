@@ -21,4 +21,3 @@ export type ApiResponse_SceneCanvasesRead_ = {
      */
     meta?: (Record<string, any> | null);
 };
-

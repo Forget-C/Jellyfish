@@ -14,4 +14,3 @@ export type StoryboardReviewIssue = {
     prompt_unit_ids?: Array<string>;
     repair_targets?: Array<StoryboardRepairTarget>;
 };
-

@@ -16,4 +16,3 @@ export type SoundDesignFields = {
     music?: (ReferenceDesignField | null);
     hierarchy?: (ReferenceDesignField | null);
 };
-

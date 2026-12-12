@@ -11,4 +11,3 @@ export type TaskCreatedRead = {
     status: TaskStatus;
     reused?: boolean;
 };
-

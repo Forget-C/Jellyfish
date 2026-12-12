@@ -5,4 +5,3 @@
 export type CanvasFileExportRequest = {
     file_ids: Array<string>;
 };
-

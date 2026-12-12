@@ -21,4 +21,3 @@ export type ApiResponse_CanvasStreamConnection_ = {
      */
     meta?: (Record<string, any> | null);
 };
-

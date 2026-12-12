@@ -51,4 +51,3 @@ export type SceneCreate = {
      */
     color_palette?: (string | null);
 };
-

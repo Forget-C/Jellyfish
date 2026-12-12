@@ -29,4 +29,3 @@ export type CanvasAssistantEditConflict = {
     original?: (string | null);
     suggested?: (string | null);
 };
-

@@ -19,4 +19,3 @@ export type DesignMediaReference = {
     basis_current?: boolean;
     payload?: (MediaOutputPayload | NamedImagePayload | null);
 };
-

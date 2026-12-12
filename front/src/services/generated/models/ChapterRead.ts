@@ -48,4 +48,3 @@ export type ChapterRead = {
      */
     readonly basis_version: string;
 };
-

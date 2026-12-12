@@ -11,4 +11,3 @@ export type SceneCanvasesRead = {
     sequence: SequenceRead;
     canvases: Array<SceneCanvasSummary>;
 };
-

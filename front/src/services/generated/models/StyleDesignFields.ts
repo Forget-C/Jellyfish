@@ -13,4 +13,3 @@ export type StyleDesignFields = {
     colors?: ReferenceDesignField;
     notes?: ReferenceDesignField;
 };
-

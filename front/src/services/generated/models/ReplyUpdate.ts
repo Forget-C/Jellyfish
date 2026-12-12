@@ -6,4 +6,3 @@ export type ReplyUpdate = {
     text: string;
     mode: 'append' | 'replace';
 };
-

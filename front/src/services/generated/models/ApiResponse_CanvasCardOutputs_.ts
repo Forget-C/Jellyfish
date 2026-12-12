@@ -21,4 +21,3 @@ export type ApiResponse_CanvasCardOutputs_ = {
      */
     meta?: (Record<string, any> | null);
 };
-

@@ -11,4 +11,3 @@ export type StoryboardRestore = {
     direction: 'undo' | 'redo';
     document: Record<string, any>;
 };
-

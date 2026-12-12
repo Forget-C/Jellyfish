@@ -10,4 +10,3 @@ export type StoryboardCandidate = {
     base_revision: number;
     document: CanvasDocument;
 };
-

@@ -18,4 +18,3 @@ export type CanvasSourceIndex = {
     excerpt?: (string | null);
     source_version?: (string | null);
 };
-

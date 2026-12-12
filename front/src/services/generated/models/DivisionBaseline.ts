@@ -9,4 +9,3 @@ export type DivisionBaseline = {
     sequence_id: string;
     version: number;
 };
-

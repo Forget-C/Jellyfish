@@ -6,4 +6,3 @@ export type UploadedAssetImage = {
     file_id: string;
     view_angle: string;
 };
-

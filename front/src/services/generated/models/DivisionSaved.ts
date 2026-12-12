@@ -13,4 +13,3 @@ export type DivisionSaved = {
     created_sequence_ids: Record<string, any>;
     impacts: Array<DivisionImpact>;
 };
-

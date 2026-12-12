@@ -23,4 +23,3 @@ export type GenerationGuidanceCard = {
     sound_strategy?: ReferenceDesignField;
     prohibitions?: ReferenceDesignField;
 };
-

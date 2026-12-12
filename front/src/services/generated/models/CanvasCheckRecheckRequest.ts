@@ -9,4 +9,3 @@ export type CanvasCheckRecheckRequest = {
     item_id: string;
     clarification: string;
 };
-

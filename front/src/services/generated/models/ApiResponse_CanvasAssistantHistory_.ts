@@ -21,4 +21,3 @@ export type ApiResponse_CanvasAssistantHistory_ = {
      */
     meta?: (Record<string, any> | null);
 };
-

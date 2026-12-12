@@ -10,4 +10,3 @@ export type DialogueBasis = {
     dialogue_id: string;
     speaker?: (ObjectReferencePayload | null);
 };
-

@@ -9,4 +9,3 @@ export type StoryboardPromptDesign = {
     card_id: string;
     placement: 'body' | 'reference' | 'before' | 'after';
 };
-

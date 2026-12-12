@@ -11,4 +11,3 @@ export type CanvasAssistantReadOnlyPreview = {
     revision: number;
     proposal: CanvasAssistantProposal;
 };
-

@@ -13,4 +13,3 @@ export type SceneContext = {
     objects?: Array<AdoptedObject>;
     reviewed_task?: (string | null);
 };
-

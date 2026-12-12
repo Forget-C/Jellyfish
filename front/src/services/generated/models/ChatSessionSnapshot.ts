@@ -17,4 +17,3 @@ export type ChatSessionSnapshot = {
     kind: 'canvas' | 'chat' | 'text' | 'image' | 'video' | 'storyboard';
     history: (CanvasAssistantHistory | LabChatSnapshot | TrialChatHistory | StoryboardHistory);
 };
-

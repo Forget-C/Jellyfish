@@ -17,4 +17,3 @@ export type AssetSummary = {
     actor_id?: (string | null);
     reference_images?: Array<AssetReferenceImage>;
 };
-

@@ -10,4 +10,3 @@ export type CanvasAssistantConfirmationQuestion = {
     card_id: string;
     groups: Array<CanvasAssistantConfirmationGroupReference>;
 };
-

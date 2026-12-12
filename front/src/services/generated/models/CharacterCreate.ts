@@ -40,4 +40,3 @@ export type CharacterCreate = {
      */
     chapter_id?: (string | null);
 };
-

@@ -13,4 +13,3 @@ export type DescriptionTextPayload = {
     text: string;
     source_locator: string;
 };
-

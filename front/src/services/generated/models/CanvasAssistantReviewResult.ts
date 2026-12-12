@@ -14,4 +14,3 @@ export type CanvasAssistantReviewResult = {
     evidence?: Array<CanvasAssistantAttachment>;
     skills?: Array<CanvasAssistantSkillUse>;
 };
-

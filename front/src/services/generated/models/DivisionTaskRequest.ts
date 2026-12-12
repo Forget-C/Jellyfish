@@ -11,4 +11,3 @@ export type DivisionTaskRequest = {
     model_id?: (string | null);
     instruction?: string;
 };
-

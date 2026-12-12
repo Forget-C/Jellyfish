@@ -15,4 +15,3 @@ export type PlaceDescriptionCard = {
     source_locator?: string;
     type?: string;
 };
-

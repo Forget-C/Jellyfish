@@ -21,4 +21,3 @@ export type DesignField = {
     extraction_context?: (string | null);
     extraction_reason?: (string | null);
 };
-

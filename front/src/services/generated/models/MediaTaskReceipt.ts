@@ -25,4 +25,3 @@ export type MediaTaskReceipt = {
     finished_at_ms?: (number | null);
     execution_prompt?: (string | null);
 };
-

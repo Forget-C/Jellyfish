@@ -13,4 +13,3 @@ export type CanvasAutomaticCheckEstimate = {
     estimated_calls: number;
     reason?: (string | null);
 };
-

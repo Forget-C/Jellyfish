@@ -16,4 +16,3 @@ export type CanvasStoryboardScene = {
     shot_ids: Array<string>;
     continuity?: (SceneContinuity | null);
 };
-

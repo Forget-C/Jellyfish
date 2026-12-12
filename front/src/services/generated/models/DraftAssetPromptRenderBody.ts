@@ -62,4 +62,3 @@ export type DraftAssetPromptRenderBody = {
      */
     image_id?: (number | null);
 };
-

@@ -33,4 +33,3 @@ export type ModelCapabilityProfile_Input = {
     image_modes?: Record<string, ImageModeDeclaration>;
     video_modes?: Record<string, VideoModeDeclaration>;
 };
-

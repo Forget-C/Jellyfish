@@ -13,4 +13,3 @@ export type DivisionPreview = {
     unassigned_character_count: number;
     identity_confirmation_required: boolean;
 };
-

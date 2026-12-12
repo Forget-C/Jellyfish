@@ -34,4 +34,3 @@ export type CanvasCheckReportRead = {
     recheck?: (CanvasCheckRecheck | null);
     automatic?: boolean;
 };
-

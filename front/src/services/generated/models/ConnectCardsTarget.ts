@@ -13,4 +13,3 @@ export type ConnectCardsTarget = {
     target_port: string;
     connection_id: string;
 };
-

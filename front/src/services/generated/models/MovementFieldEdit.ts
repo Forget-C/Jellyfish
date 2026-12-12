@@ -9,4 +9,3 @@ export type MovementFieldEdit = {
     kind: string;
     field: 'movement_type' | 'movement_start' | 'movement_trigger' | 'movement_path' | 'movement_speed' | 'end_frame';
 };
-

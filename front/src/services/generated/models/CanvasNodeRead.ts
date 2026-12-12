@@ -24,4 +24,3 @@ export type CanvasNodeRead = {
     error_code: (string | null);
     error_message: (string | null);
 };
-

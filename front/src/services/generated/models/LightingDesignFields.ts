@@ -13,4 +13,3 @@ export type LightingDesignFields = {
     exposure_color?: ReferenceDesignField;
     color_relationship?: ReferenceDesignField;
 };
-

@@ -19,4 +19,3 @@ export type PerformanceRuleCard = {
     type?: 'direction.performance_rule';
     applicability?: ReferenceDesignField;
 };
-

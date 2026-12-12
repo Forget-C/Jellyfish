@@ -21,4 +21,3 @@ export type ApiResponse_TaskCreatedRead_ = {
      */
     meta?: (Record<string, any> | null);
 };
-

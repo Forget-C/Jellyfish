@@ -9,4 +9,3 @@ export type ShootingCheckRequest = {
     preparation?: ShootingPreparation_Input;
     model_id?: (string | null);
 };
-

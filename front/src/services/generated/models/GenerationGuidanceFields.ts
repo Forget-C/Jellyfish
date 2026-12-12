@@ -12,4 +12,3 @@ export type GenerationGuidanceFields = {
     sound_strategy: ReferenceDesignField;
     prohibitions: ReferenceDesignField;
 };
-

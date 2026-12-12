@@ -17,4 +17,3 @@ export type ChatTurnEvent = {
     category: 'turn';
     detail?: (CanvasAssistantExchange | null);
 };
-

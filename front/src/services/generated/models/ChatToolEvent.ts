@@ -17,4 +17,3 @@ export type ChatToolEvent = {
     category: 'tool';
     detail?: (CanvasAssistantExchange | null);
 };
-

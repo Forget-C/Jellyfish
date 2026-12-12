@@ -21,4 +21,3 @@ export type ApiResponse_CanvasDraftSaved_ = {
      */
     meta?: (Record<string, any> | null);
 };
-

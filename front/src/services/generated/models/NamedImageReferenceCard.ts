@@ -19,4 +19,3 @@ export type NamedImageReferenceCard = {
     image_binding?: (ReferenceImageBinding | null);
     scene_object_source?: (SceneObjectSource | null);
 };
-

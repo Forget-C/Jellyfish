@@ -19,4 +19,3 @@ export type AssetAnalysisRequest = {
      */
     request_id: string;
 };
-

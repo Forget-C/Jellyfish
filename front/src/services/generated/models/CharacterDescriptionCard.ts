@@ -15,4 +15,3 @@ export type CharacterDescriptionCard = {
     source_locator?: string;
     type?: string;
 };
-

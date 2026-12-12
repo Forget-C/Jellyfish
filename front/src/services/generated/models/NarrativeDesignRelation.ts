@@ -12,4 +12,3 @@ export type NarrativeDesignRelation = {
     input_port: 'participant' | 'effect_object' | 'covered_beat' | 'related_event' | 'blocking_basis' | 'beat' | 'received_event' | 'change_event' | 'trigger_event' | 'shot' | 'space' | 'position_anchor' | 'area_anchor';
     reference: (ObjectReferencePayload | SpatialReferencePayload | NarrativeReferencePayload);
 };
-

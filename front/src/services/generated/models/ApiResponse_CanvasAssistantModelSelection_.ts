@@ -21,4 +21,3 @@ export type ApiResponse_CanvasAssistantModelSelection_ = {
      */
     meta?: (Record<string, any> | null);
 };
-

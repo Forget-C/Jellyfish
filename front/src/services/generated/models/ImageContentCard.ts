@@ -16,4 +16,3 @@ export type ImageContentCard = {
     type?: string;
     frame_origin?: (CanvasVideoFrameOrigin | null);
 };
-

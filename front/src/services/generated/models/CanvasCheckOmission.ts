@@ -12,4 +12,3 @@ export type CanvasCheckOmission = {
     status: 'disabled' | 'unavailable';
     reason: string;
 };
-

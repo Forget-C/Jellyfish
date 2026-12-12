@@ -19,4 +19,3 @@ export type SequenceOverview = {
     unreviewed_take_count: number;
     active_cut_revision_id: (string | null);
 };
-

@@ -8,4 +8,3 @@
 export type ModelCapabilityVerificationRequest = {
     capability: 'tool_calling' | 'image_inputs' | 'video_inputs' | 'audio_inputs';
 };
-

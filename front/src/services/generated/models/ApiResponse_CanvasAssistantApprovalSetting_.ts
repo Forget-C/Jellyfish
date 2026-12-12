@@ -21,4 +21,3 @@ export type ApiResponse_CanvasAssistantApprovalSetting_ = {
      */
     meta?: (Record<string, any> | null);
 };
-

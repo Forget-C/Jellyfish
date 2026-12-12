@@ -12,4 +12,3 @@ export type CanvasContentOrigin = {
     position: number;
     incomplete: boolean;
 };
-

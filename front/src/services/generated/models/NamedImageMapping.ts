@@ -16,4 +16,3 @@ export type NamedImageMapping = {
     subject_name?: (string | null);
     purpose_position?: (number | null);
 };
-

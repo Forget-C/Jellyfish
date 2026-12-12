@@ -15,4 +15,3 @@ export type ChapterUpdate = {
     condensed_text?: (string | null);
     status?: (ChapterStatus | null);
 };
-

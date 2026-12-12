@@ -9,4 +9,3 @@ export type CanvasRename = {
     name: string;
     expected_revision: number;
 };
-

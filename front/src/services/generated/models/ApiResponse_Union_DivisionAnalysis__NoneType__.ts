@@ -21,4 +21,3 @@ export type ApiResponse_Union_DivisionAnalysis__NoneType__ = {
      */
     meta?: (Record<string, any> | null);
 };
-

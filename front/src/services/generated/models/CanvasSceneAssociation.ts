@@ -10,4 +10,3 @@ export type CanvasSceneAssociation = {
     sequence_id: string;
     is_current: boolean;
 };
-

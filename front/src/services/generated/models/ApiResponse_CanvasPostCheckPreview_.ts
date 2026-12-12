@@ -21,4 +21,3 @@ export type ApiResponse_CanvasPostCheckPreview_ = {
      */
     meta?: (Record<string, any> | null);
 };
-

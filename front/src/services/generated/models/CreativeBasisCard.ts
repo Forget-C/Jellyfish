@@ -14,4 +14,3 @@ export type CreativeBasisCard = {
     selection_start?: (number | null);
     selection_end?: (number | null);
 };
-

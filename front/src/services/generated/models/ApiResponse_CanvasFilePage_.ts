@@ -21,4 +21,3 @@ export type ApiResponse_CanvasFilePage_ = {
      */
     meta?: (Record<string, any> | null);
 };
-

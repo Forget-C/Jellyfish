@@ -18,4 +18,3 @@ export type CanvasAssistantEditGroup = {
      */
     readonly review_cards: Array<string>;
 };
-

@@ -16,4 +16,3 @@ export type DivisionVersionDetail = {
     mapping: Record<string, any>;
     restored_baseline: Array<DivisionBaseline>;
 };
-

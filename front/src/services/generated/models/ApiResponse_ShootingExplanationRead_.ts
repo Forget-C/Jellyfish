@@ -21,4 +21,3 @@ export type ApiResponse_ShootingExplanationRead_ = {
      */
     meta?: (Record<string, any> | null);
 };
-

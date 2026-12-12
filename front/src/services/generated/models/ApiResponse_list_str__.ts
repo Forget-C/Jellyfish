@@ -20,4 +20,3 @@ export type ApiResponse_list_str__ = {
      */
     meta?: (Record<string, any> | null);
 };
-

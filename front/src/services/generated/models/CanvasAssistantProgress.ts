@@ -34,4 +34,3 @@ export type CanvasAssistantProgress = {
     active_tasks?: Record<string, string>;
     subtasks?: Array<CanvasAssistantSubtask>;
 };
-

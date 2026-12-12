@@ -10,4 +10,3 @@ export type CanvasAssistantGenerationInput = {
     model: Record<string, any>;
     media: Array<Record<string, any>>;
 };
-

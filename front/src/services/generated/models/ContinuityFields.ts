@@ -12,4 +12,3 @@ export type ContinuityFields = {
     after?: ReferenceDesignField;
     following_constraints?: ReferenceDesignField;
 };
-

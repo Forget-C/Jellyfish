@@ -9,4 +9,3 @@ export type DesignTextFieldEdit = {
     kind: string;
     field_name: string;
 };
-

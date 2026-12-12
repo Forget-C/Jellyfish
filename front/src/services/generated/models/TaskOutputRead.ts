@@ -13,4 +13,3 @@ export type TaskOutputRead = {
     delivery_reason?: (string | null);
     deleted?: boolean;
 };
-

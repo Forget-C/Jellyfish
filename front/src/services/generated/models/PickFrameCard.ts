@@ -10,4 +10,3 @@ export type PickFrameCard = {
     type_version?: number;
     type?: string;
 };
-

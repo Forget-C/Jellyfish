@@ -8,4 +8,3 @@
 export type CanvasAssistantApprovalSetting = {
     approval_mode: 'manual' | 'automatic';
 };
-

@@ -13,4 +13,3 @@ export type DivisionEdit = {
     scenes: Array<DraftScene>;
     stage: 'division' | 'configure';
 };
-

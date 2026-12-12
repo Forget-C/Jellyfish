@@ -18,4 +18,3 @@ export type CanvasCheckProduct = {
     modality?: 'text' | 'image' | 'video';
     file_id?: (string | null);
 };
-

@@ -21,4 +21,3 @@ export type CanvasStoryboard = {
     continuity_check_task_id?: (string | null);
     visual_continuity?: Record<string, CanvasVisualContinuity>;
 };
-

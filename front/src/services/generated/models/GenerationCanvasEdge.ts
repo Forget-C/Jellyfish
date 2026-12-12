@@ -16,4 +16,3 @@ export type GenerationCanvasEdge = {
     result_scope?: (CanvasResultScope | null);
     order_anchor?: (CanvasResultOrderAnchor | null);
 };
-

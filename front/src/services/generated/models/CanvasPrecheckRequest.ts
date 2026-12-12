@@ -10,4 +10,3 @@ export type CanvasPrecheckRequest = {
     kind?: 'single' | 'target' | 'selection';
     card_ids?: Array<string>;
 };
-

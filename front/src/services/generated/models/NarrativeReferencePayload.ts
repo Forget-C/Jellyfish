@@ -11,4 +11,3 @@ export type NarrativeReferencePayload = {
     reference_id: string;
     name: string;
 };
-

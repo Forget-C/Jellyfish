@@ -29,4 +29,3 @@ export type DialogueCard = {
      */
     audiovisual_relation?: ReferenceDesignField;
 };
-

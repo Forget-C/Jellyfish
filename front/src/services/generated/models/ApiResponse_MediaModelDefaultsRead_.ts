@@ -21,4 +21,3 @@ export type ApiResponse_MediaModelDefaultsRead_ = {
      */
     meta?: (Record<string, any> | null);
 };
-

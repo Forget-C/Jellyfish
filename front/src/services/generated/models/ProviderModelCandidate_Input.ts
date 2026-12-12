@@ -26,4 +26,3 @@ export type ProviderModelCandidate_Input = {
     params?: Record<string, any>;
     capability_profile?: (ModelCapabilityProfile_Input | null);
 };
-

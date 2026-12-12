@@ -9,4 +9,3 @@ export type CanvasResultScope = {
     mode: 'only' | 'except';
     positions: Array<number>;
 };
-

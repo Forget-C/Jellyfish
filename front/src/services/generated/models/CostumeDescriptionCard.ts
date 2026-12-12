@@ -15,4 +15,3 @@ export type CostumeDescriptionCard = {
     source_locator?: string;
     type?: string;
 };
-
