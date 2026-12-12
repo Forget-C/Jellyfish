@@ -1,4 +1,5 @@
 import { StoryboardGeneration } from './StoryboardGeneration'
+import { ChapterCanvasRow } from './ChapterCanvasRow'
 import { ChapterCanvasList } from './ChapterCanvasList'
 import { Alert, Button, Dropdown, Modal } from 'antd'
 import { useRef, useState, useEffect } from 'react'
@@ -113,16 +114,18 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
             : <Button onClick={() => onEdit(mode)}>{uiText("编辑原文")}</Button>} />}
       {!!drafts.length && <section style={{ maxHeight: '30vh', overflowY: 'auto' }}>
         <strong>{uiText("创建中")}</strong>
-        {drafts.map(item => <Button block type="text" id={"resume-" + item.id} key={item.id} onClick={() => {
-          if (item.stage === 'division') navigate(divisionLocation(projectId, chapter.id, item.id))
-          else {
-            const next = new URLSearchParams(params)
-            next.set('draft', item.id)
-            setParams(next)
-          }
-        }}>{item.name} · {item.progress || (item.analysis_status === 'succeeded' ? uiText("待确认划分")
-          : item.analysis_status === 'queued' || item.analysis_status === 'running' ? uiText("正在智能划分")
-            : item.stage === 'division' ? uiText("划分场次") : uiText("配置分镜"))}</Button>)}
+        {drafts.map(item => <ChapterCanvasRow key={item.id} id={"resume-" + item.id} name={item.name}
+          detail={item.progress || (item.analysis_status === 'succeeded' ? uiText("待确认划分")
+            : item.analysis_status === 'queued' || item.analysis_status === 'running' ? uiText("正在智能划分")
+              : item.stage === 'division' ? uiText("划分场次") : uiText("配置分镜"))}
+          onClick={() => {
+            if (item.stage === 'division') navigate(divisionLocation(projectId, chapter.id, item.id))
+            else {
+              const next = new URLSearchParams(params)
+              next.set('draft', item.id)
+              setParams(next)
+            }
+          }} />)}
       </section>}
       <ChapterCanvasList projectId={projectId} chapterId={chapter.id} />
     </div>
