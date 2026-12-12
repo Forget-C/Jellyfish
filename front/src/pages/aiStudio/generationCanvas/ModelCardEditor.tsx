@@ -1,4 +1,5 @@
 import type { VideoCard } from './videoCardOptions'
+import { AcceptanceRequirementsEditor } from './AcceptanceRequirementsEditor'
 import { useUiText } from '../../../uiText'
 import { CanvasAssociations, type AssociationEntry, type AssociationDetailContext } from './CanvasAssociations'
 import { associationSources, includeConnectedSources, pendingOutputLabel, associationIssues } from './associationSources'
@@ -43,7 +44,7 @@ function audioCapabilityStatus(capability?: AudioCapability) {
 }
 
 /** 模型卡共享受控 Composer 布局，参数由各模态组件表达。 */
-export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPending, document, disabled, onChange, onModelSelect, onPendingVideoDuration, modelName, defaultModelReason, capability, capabilityError, references, modelOutputs, node, busy, checking, runDisabled, onPrecheck, sourceActions, defaultModelId, onLocateDesign, editorOpen, suppressAutomaticDefaults }: CardRendererProps) {
+export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPending, document, disabled, onChange, onAcceptanceToggle, onModelSelect, onPendingVideoDuration, modelName, defaultModelReason, capability, capabilityError, references, modelOutputs, node, busy, checking, runDisabled, onPrecheck, sourceActions, defaultModelId, onLocateDesign, editorOpen, suppressAutomaticDefaults }: CardRendererProps) {
   const uiText = useUiText()
   const { token } = theme.useToken()
   const promptEditor = useRef<PromptEditorHandle>(null)
@@ -442,6 +443,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
 
 
     <div className="generation-material-prompt">
+      <AcceptanceRequirementsEditor card={card} document={document} disabled={disabled} onChange={onChange} onAcceptanceToggle={onAcceptanceToggle} />
       {!videoCard && resolved.error && <Alert type="warning" message={resolved.error} />}
       {(generated || promptDraft) && <Space>
         {promptDraft ? <><WorkbenchButton disabled={disabled || missingPromptConnection(promptDraft)} onClick={() => {

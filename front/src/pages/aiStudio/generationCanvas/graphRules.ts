@@ -32,7 +32,7 @@ function connectionReason(document: CanvasDocument, edge: GenerationEdge, capabi
     return uiText("端口值种类不匹配，不提供隐式转换")
   }
   if (source.type === 'direction.criterion' && edge.source_port === 'criterion' && edge.target_port === 'acceptance_basis' && (!('name' in source) || !source.name?.trim())) return '请先填写验收要求名称'
-  if (!isVideoCandidate(edge, target) && capability && (!capability.input_ports.includes(edge.target_port) || target.type !== `model.${capability.modality}`)) return uiText("所选模型未接入该输入用途")
+  if (edge.target_port !== 'acceptance_basis' && !isVideoCandidate(edge, target) && capability && (!capability.input_ports.includes(edge.target_port) || target.type !== `model.${capability.modality}`)) return uiText("所选模型未接入该输入用途")
   const edges = document.edges || []
   if (!expanding && findConnection(document, edge)) return uiText("同一端口连接已存在")
   if (edge.target_port === 'check_basis' && edges.some(item => item.target_card === edge.target_card && item.target_port === 'check_basis')) return uiText("每张检查卡只连接一张模型生成卡")
@@ -66,7 +66,7 @@ function connectionReason(document: CanvasDocument, edge: GenerationEdge, capabi
 function connect(document: CanvasDocument, edge: GenerationEdge, automatic = true): CanvasDocument {
   const source = document.cards?.find(card => card.id === edge.source_card)
   const independent = isIndependentDesignEdge(document, edge)
-  const cards = !automatic ? document.cards : independent ? document.cards?.map(card => card.id === edge.target_card && 'prompt' in card && !card.input_bindings?.some(binding => binding.input_port === 'text' && binding.source.card_id === edge.source_card && binding.source.port_id === 'text') ? { ...card, input_bindings: [...(card.input_bindings || []), { id: 'design:' + edge.id, input_port: 'text', prompt_owned: false, source: { canvas_id: document.id, card_id: edge.source_card, port_id: 'text', position: 0 } }] } : card) : connectionPolicy(document, edge)?.connect === 'associate_acceptance' && source && 'criterion_id' in source
+  const cards = !automatic ? document.cards : independent ? document.cards?.map(card => card.id === edge.target_card && 'prompt' in card && !card.input_bindings?.some(binding => binding.input_port === 'text' && binding.source.card_id === edge.source_card && binding.source.port_id === 'text') ? { ...card, input_bindings: [...(card.input_bindings || []), { id: 'design:' + edge.id, input_port: 'text', prompt_owned: false, source: { canvas_id: document.id, card_id: edge.source_card, port_id: 'text', position: 0 } }] } : card) : connectionPolicy(document, edge)?.connect === 'associate_acceptance' && source && 'criterion_id' in source && !document.cards?.find(card => card.id === edge.target_card)?.type?.startsWith('model.')
     ? document.cards?.map(card => card.id === edge.target_card && 'input_bindings' in card ? { ...card, input_bindings: [...(card.input_bindings || []).filter(binding => !(binding.input_port === 'acceptance_basis' && binding.source.card_id === source.id)), { id: 'acceptance:' + edge.id, input_port: 'acceptance_basis', source: { canvas_id: document.id, card_id: source.id, port_id: 'criterion', position: 0, object_id: source.criterion_id } }] } : card) : document.cards
   return { ...document, cards, edges: [...(document.edges || []), edge], input_order: { ...document.input_order,
     [edge.target_card]: { ...document.input_order?.[edge.target_card], [edge.target_port]: [...(document.input_order?.[edge.target_card]?.[edge.target_port] || []), edge.id] } } }
@@ -88,6 +88,7 @@ function cleanDirectDesignCandidates(document: CanvasDocument): CanvasDocument {
   for (const edge of document.edges || []) {
     if (!isIndependentDesignEdge(document, edge) && connectionPolicy(document, edge)?.connect !== 'associate_acceptance') continue
     const card = document.cards?.find(item => item.id === edge.target_card)
+    if (edge.target_port === 'acceptance_basis' && card?.type?.startsWith('model.')) continue
     if (!card || !('input_bindings' in card) || !card.input_bindings?.some(binding => binding.input_port === edge.target_port && binding.source.card_id === edge.source_card && binding.source.port_id === edge.source_port)) next = disconnect(next, edge.id)
     else if (isIndependentDesignEdge(document, edge) && card.input_bindings?.some(binding => binding.source.card_id === edge.source_card && binding.source.port_id === edge.source_port && binding.input_port === edge.target_port && binding.prompt_owned !== false)) next = { ...next, cards: next.cards?.map(item => item.id === card.id && 'input_bindings' in item ? { ...item, input_bindings: item.input_bindings?.map(binding => binding.source.card_id === edge.source_card && binding.source.port_id === edge.source_port && binding.input_port === edge.target_port ? { ...binding, prompt_owned: false } : binding) } : item) }
   }

@@ -5,11 +5,11 @@ import re
 
 from app.core.contracts.generation_canvas import DesignField
 from app.schemas.canvas_edit_intents import (
-    CanvasEditTarget, CardDisplayTitleEdit, CardTextEdit, DesignTextFieldEdit, ModelPromptSegmentEdit, MovementFieldEdit, ReferenceNameEdit,
+    AcceptanceRequirementEdit, CanvasEditTarget, CardDisplayTitleEdit, CardTextEdit, DesignTextFieldEdit, ModelPromptSegmentEdit, MovementFieldEdit, ReferenceNameEdit,
     VideoDurationEdit, VideoPromptSegmentEdit,
 )
 from app.schemas.generation_canvas import (
-    CreativeBasisCard, ModelCard, MovementCard, NamedImageReferenceCard, ObjectDescriptionCard, PromptText,
+    AcceptanceCriterionCard, AcceptanceRequirement, CreativeBasisCard, ModelCard, MovementCard, NamedImageReferenceCard, ObjectDescriptionCard, PromptText,
     TextContentCard, VideoModelCard, VideoModelConfig,
 )
 from app.services.generation_canvas.catalog import design_fields
@@ -17,6 +17,26 @@ from app.services.generation_canvas.errors import diagnostic
 
 
 EDITABLE_CONTENT_TYPES = (TextContentCard, CreativeBasisCard, ObjectDescriptionCard)
+
+
+@dataclass
+class _Requirement:
+    card: ModelCard | AcceptanceCriterionCard
+    requirement_id: str
+
+    @property
+    def text(self) -> str:
+        return next((item.content for item in self.card.acceptance_requirements if item.id == self.requirement_id), '')
+
+    @text.setter
+    def text(self, value: str) -> None:
+        for item in self.card.acceptance_requirements:
+            if item.id == self.requirement_id:
+                item.content = value
+                return
+        self.card.acceptance_requirements.append(AcceptanceRequirement(
+            id=self.requirement_id, content=value, source='画布助手',
+        ))
 
 
 @dataclass
@@ -64,6 +84,8 @@ class _DisplayTitle:
 
 def editable_text(card, target: CanvasEditTarget, document):
     """Find a plain-text field that can be edited without replacing its references."""
+    if isinstance(target, AcceptanceRequirementEdit) and isinstance(card, (ModelCard, AcceptanceCriterionCard)):
+        return _Requirement(card, target.requirement_id)
     if isinstance(target, CardDisplayTitleEdit) and card is not None:
         return _DisplayTitle(document.display_titles, f'card:{card.id}')
     if isinstance(target, VideoDurationEdit) and isinstance(card, VideoModelCard):
@@ -119,5 +141,5 @@ def apply_text(card, field, target: CanvasEditTarget, text: str) -> None:
         field.authorship = 'user'
         field.extraction_context = None
         field.extraction_reason = None
-    elif isinstance(card, VideoModelCard) and card.generated_prompt and not isinstance(target, (VideoDurationEdit, CardDisplayTitleEdit)):
+    elif isinstance(card, VideoModelCard) and card.generated_prompt and not isinstance(target, (VideoDurationEdit, CardDisplayTitleEdit, AcceptanceRequirementEdit)):
         card.generated_prompt.edit_confirmed = True
