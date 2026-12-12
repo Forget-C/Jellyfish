@@ -19,7 +19,7 @@ const qualityCategories: Record<NonNullable<CanvasCheckProduct['modality']>, Qua
   text: ['consistency'], image: ['artifacts', 'continuity'], video: ['artifacts', 'continuity', 'motion'],
 }
 
-const observationLabels = {
+export const observationLabels: Record<string, string> = {
   text: '文字模型检查', image: '图片模型检查', video_frame: '视频静帧检查',
   video_sequence: '视频序列检查', video_mixed: '视频序列与静帧检查',
 }

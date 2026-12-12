@@ -78,6 +78,7 @@ export type { ApiResponse_ImageContentCard_ } from './models/ApiResponse_ImageCo
 export type { ApiResponse_ImageGenerationOptionsRead_ } from './models/ApiResponse_ImageGenerationOptionsRead_';
 export type { ApiResponse_LabChatSnapshot_ } from './models/ApiResponse_LabChatSnapshot_';
 export type { ApiResponse_LabModels_ } from './models/ApiResponse_LabModels_';
+export type { ApiResponse_list_CanvasBatchEntry__ } from './models/ApiResponse_list_CanvasBatchEntry__';
 export type { ApiResponse_list_CanvasCheckProduct__ } from './models/ApiResponse_list_CanvasCheckProduct__';
 export type { ApiResponse_list_CanvasCheckReportRead__ } from './models/ApiResponse_list_CanvasCheckReportRead__';
 export type { ApiResponse_list_ExperimentSessionRead__ } from './models/ApiResponse_list_ExperimentSessionRead__';
@@ -219,6 +220,8 @@ export type { CanvasAssistantSkillLoad } from './models/CanvasAssistantSkillLoad
 export type { CanvasAssistantSkillUse } from './models/CanvasAssistantSkillUse';
 export type { CanvasAssistantSubtask } from './models/CanvasAssistantSubtask';
 export type { CanvasAssistantVersionConfirmationChoice } from './models/CanvasAssistantVersionConfirmationChoice';
+export type { CanvasBatchEntry } from './models/CanvasBatchEntry';
+export type { CanvasBatchRun } from './models/CanvasBatchRun';
 export type { CanvasCardOutputs } from './models/CanvasCardOutputs';
 export type { CanvasCardTypeDefinition } from './models/CanvasCardTypeDefinition';
 export type { CanvasCatalog } from './models/CanvasCatalog';

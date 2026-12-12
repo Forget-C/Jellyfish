@@ -296,3 +296,28 @@ class CanvasCheckReportRead(BaseModel):
     joint_products: list[CanvasCheckProduct] = Field(default_factory=list, exclude_if=lambda value: not value)
     recheck: CanvasCheckRecheck | None = None
     automatic: bool = False
+
+
+class CanvasBatchEntry(BaseModel):
+    """一份可核对的材料。没有实际产物时仅返回目标和原因。"""
+    key: str
+    target_card_id: str
+    current: bool
+    revision: int
+    basis: CanvasCheckBasis | None = None
+    product: CanvasCheckProduct | None = None
+    content: CanvasCheckContent | None = None
+    check_model_id: str | None = None
+    items: list[CanvasCheckItem] = Field(default_factory=list)
+    estimated_calls: int = 0
+    observation_method: str | None = None
+    reason: str | None = None
+
+
+class CanvasBatchRun(BaseModel):
+    """核对指定顺序的材料摘要，拒绝重复选择。"""
+    model_config = ConfigDict(extra='forbid')
+    stage: Literal['pre', 'post']
+    check_model_id: str | None = Field(default=None, min_length=1, max_length=64)
+    keys: list[Annotated[str, StringConstraints(pattern=r'^[a-f0-9]{64}$')]] = Field(min_length=1)
+    expected_calls: int = Field(ge=0, strict=True)
