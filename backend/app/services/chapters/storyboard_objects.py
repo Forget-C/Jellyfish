@@ -20,6 +20,7 @@ from app.services.one_shot_tasks import find_one_shot_request, submit_one_shot_t
 class AdoptedObject(SceneObjectCandidate):
     """经用户确认的项目主图身份。"""
 
+    manual_scene_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     image_file_id: str | None = None
     story_id: str | None = None
 
@@ -224,8 +225,23 @@ async def object_options(db, project_id, draft, scene_id):
     return options
 
 
+def manual_object(draft, edit):
+    """只从当前草稿的场次原文取摘录，保留用户选中的具体位置。"""
+    if edit.scope != 'object' or not edit.object_kind or not edit.object_name or not edit.object_span:
+        raise HTTPException(422, '请填写对象类型、名称并关联本场原文')
+    scene = resolve_scene(draft, edit.scene_id)
+    raw = draft.raw_text[scene.span.start:scene.span.end]
+    span = edit.object_span
+    excerpt = raw[span.start:span.end]
+    if span.end > len(raw) or not excerpt.strip() or len(excerpt) > 1500:
+        raise HTTPException(422, '请核对本场对象的原文选段')
+    return AdoptedObject(id=uuid4().hex, manual_scene_id=scene.id, kind=edit.object_kind,
+                         name=edit.object_name.strip(), description=(edit.object_description or '').strip(),
+                         excerpt=excerpt, span=span)
+
+
 async def adopt_objects(db, project_id, draft, edit, context):
-    """仅接受服务端候选及可访问、类型相符的项目资产。"""
+    """手动对象和已核对的候选共用身份、参考及同场唯一性校验。"""
     options = await object_options(db, project_id, draft, edit.scene_id)
     previous = draft.contexts.get(edit.scene_id)
     if edit.object_action == 'skip':
@@ -242,7 +258,11 @@ async def adopt_objects(db, project_id, draft, edit, context):
         validate_assets(options.assets, context.objects)
         return
     objects = {item.id: item for item in context.objects}
-    if edit.object_action == 'refresh':
+    if edit.object_action == 'add':
+        if edit.object_id in objects:
+            raise HTTPException(409, '本场已采用该对象')
+        candidates = {edit.object_id: manual_object(draft, edit)}
+    elif edit.object_action == 'refresh':
         if not objects:
             raise HTTPException(409, '请重新核对已采用对象')
         candidates = objects

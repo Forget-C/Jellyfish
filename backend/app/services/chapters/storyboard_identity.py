@@ -18,7 +18,7 @@ from app.services.directing.workspace import WorkspaceService
 
 class CrossSceneDecision(Contract):
     """正式采用时再次核对用户所见的候选与参考图。"""
-    task_id: Identity
+    task_id: Identity | None
     story_id: Identity
     asset_id: Identity | None = None
     image_file_id: Identity | None = None
@@ -32,7 +32,7 @@ class CrossSceneAdoption(Contract):
 
 class CrossSceneItem(Contract):
     scene_id: str
-    task_id: str
+    task_id: str | None
     candidate: SceneObjectCandidate
     adopted: bool
     read_only: bool = False
@@ -76,7 +76,7 @@ async def overview(db, project_id, draft):
                 image = task.input_snapshot.get('suggested_images', {}).get(asset_id)
             items.append(CrossSceneItem(scene_id=scene.id, task_id=task.id if task else task_id or context.reviewed_task,
                 read_only=not adopted and status in ('queued', 'running'),
-                candidate=SceneObjectCandidate.model_validate(candidate.model_dump(exclude={'story_id', 'image_file_id'})),
+                candidate=SceneObjectCandidate.model_validate(candidate.model_dump(exclude={'story_id', 'image_file_id', 'manual_scene_id'})),
                 adopted=adopted, story_id=(old.story_id or old.id) if old else None,
                 asset_id=asset_id, image_file_id=old.image_file_id if old else image))
     names = Counter((item.candidate.kind, item.candidate.name) for item in items)
@@ -133,6 +133,7 @@ def adopt(row, draft, review: CrossSceneOverview, body: CrossSceneAdoption):
             if choice.asset_id and (not choice.image_file_id or assets.get((obj.kind, choice.asset_id)) != choice.image_file_id):
                 raise HTTPException(409, '请更新失效的项目参考')
             value = AdoptedObject(**obj.model_dump(exclude={'asset_id'}), asset_id=choice.asset_id,
+                manual_scene_id=objects[obj.id].manual_scene_id if obj.id in objects else None,
                 story_id=choice.story_id if choice.story_id != obj.id else None,
                 image_file_id=choice.image_file_id if choice.asset_id else None)
             objects[obj.id] = value

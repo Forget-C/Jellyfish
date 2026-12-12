@@ -9,6 +9,7 @@ from app.core.contracts.directing.common import Contract, Identity, Text
 from app.core.contracts.directing.shooting_preparation import (
     ShootingCheckInput, ShootingCheckReport, ShootingNote, ShootingPreparation,
 )
+from app.core.contracts.directing.workspace import SourceSpan
 from app.services.chapters.storyboard_objects import AdoptedObject, adopt_objects, validate_assets
 from app.services.directing.workspace import WorkspaceService
 from app.models.task import Task
@@ -38,6 +39,8 @@ class SceneContextEdit(Contract):
     scene_id: Identity
     scope: Literal['context', 'note', 'remove_object', 'shared_notes', 'object'] = 'context'
     object_id: Identity | None = None
+    object_kind: Literal['character', 'scene', 'prop'] | None = None
+    object_span: SourceSpan | None = None
     object_name: Text | None = Field(default=None, max_length=255)
     object_description: str | None = Field(default=None, max_length=2000)
     shooting_notes: list[DraftShootingNote] | None = Field(default=None, max_length=100)
@@ -45,7 +48,7 @@ class SceneContextEdit(Contract):
     model_id: Identity | None = None
     model_changed: bool = False
     object_task: str | None = None
-    object_action: Literal['saved', 'skip', 'adopt', 'refresh', 'discard', 'keep'] = 'saved'
+    object_action: Literal['saved', 'skip', 'adopt', 'refresh', 'discard', 'keep', 'add'] = 'saved'
     choices: dict[str, str | None] = Field(default_factory=dict)
     expected_images: dict[str, Identity] = Field(default_factory=dict)
     story_ids: dict[str, Identity] = Field(default_factory=dict)
@@ -102,7 +105,7 @@ async def prepare_context(db, project_id, row, draft, edit: SceneContextEdit):
     if edit.scope == 'note':
         context = previous.model_copy(update={'note': edit.note.strip()})
     elif edit.scope == 'object':
-        if edit.object_action not in ('adopt', 'refresh', 'keep') or set(edit.choices) != {edit.object_id}:
+        if edit.object_action not in ('adopt', 'refresh', 'keep', 'add') or set(edit.choices) != {edit.object_id}:
             raise HTTPException(422, '请只提交当前对象的参考选择')
         context = previous.model_copy(deep=True)
         await adopt_objects(db, project_id, draft, edit, context)

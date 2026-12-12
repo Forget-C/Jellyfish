@@ -5,7 +5,7 @@
 import type { SceneObjectCandidate } from './SceneObjectCandidate';
 export type CrossSceneItem = {
     scene_id: string;
-    task_id: string;
+    task_id: (string | null);
     candidate: SceneObjectCandidate;
     adopted: boolean;
     read_only?: boolean;
