@@ -1,4 +1,5 @@
-import { openCanvasSettings } from './generationCanvasWorkbench.browser-helpers.mjs'
+import { createHash } from 'node:crypto'
+import { openCanvasSettings, renameFreeCanvas } from './generationCanvasWorkbench.browser-helpers.mjs'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createRequire } from 'node:module'
@@ -84,6 +85,7 @@ try {
   assert.equal(await text.inputValue(), source)
   assert.equal(await text.evaluate(node => node.readOnly), true)
   await page.keyboard.press('Escape')
+  await renameFreeCanvas(page, '雨夜_01%')
   const update = await fetch(chapters + '/chapter-a', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ raw_text: '新的版本。' }) })
   assert.ok(update.ok)
   await page.reload()
@@ -109,6 +111,21 @@ try {
     const result = await fetch(list + '&request_id=' + crypto.randomUUID(), { method: 'POST' })
     assert.ok(result.ok)
   }
+  const draftEdit = {
+    source_version: createHash('sha256').update('新的版本。').digest('hex'),
+    revision: 0, stage: 'division', scenes: [],
+  }
+  const createDraft = async (chapterId, name) => {
+    const result = await fetch(chapters + '/' + chapterId + '/storyboard-drafts/' + crypto.randomUUID() + '?project_id=canvas-project', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...draftEdit, name }),
+    })
+    assert.ok(result.ok, await result.text())
+  }
+  for (const name of ['雨夜_01%', '雨夜_01%备选', '晴天', '清晨草稿']) await createDraft('chapter-a', name)
+  const other = await fetch(chapters, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...chapter, id: 'chapter-b', index: 2, title: '另一章', raw_text: '新的版本。' }) })
+  assert.ok(other.ok)
+  await createDraft('chapter-b', '雨夜_01%')
   await page.goto('http://127.0.0.1:4591/projects/canvas-project?tab=dashboard')
   await page.getByText('11 张画布', { exact: true }).waitFor()
   await button('画布').click()
@@ -116,6 +133,24 @@ try {
   const links = drawer.getByRole('link')
   await links.nth(9).waitFor()
   assert.equal(await links.count(), 10)
+  const drafts = drawer.getByRole('region', { name: '创建中' })
+  await drafts.getByText('4', { exact: true }).waitFor()
+  const hidden = drafts.getByText('雨夜_01%', { exact: true })
+  assert.equal(await hidden.count(), 0)
+  await drafts.getByRole('button', { name: '查看全部' }).click()
+  await hidden.waitFor()
+  await drafts.getByRole('button', { name: '收起' }).click()
+  await hidden.waitFor({ state: 'hidden' })
+  const search = drawer.getByRole('textbox', { name: '搜索画布名称' })
+  await search.fill('雨夜_01%')
+  await hidden.waitFor()
+  await drafts.getByText('2', { exact: true }).waitFor()
+  await drawer.getByRole('link', { name: '雨夜_01%' }).waitFor()
+  assert.equal(await links.count(), 1)
+  await search.fill('雨夜_01%%')
+  await drawer.getByText('暂无画布').waitFor()
+  await search.clear()
+  await links.nth(9).waitFor()
   await drawer.getByTitle('2', { exact: true }).click()
   await page.setViewportSize({ width: 380, height: 768 })
   await drawer.getByText('2 / 2', { exact: true }).waitFor()

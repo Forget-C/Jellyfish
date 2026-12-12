@@ -35,12 +35,17 @@ async def canvas_counts(db: AsyncSession, chapter_ids: list[str]) -> dict[str, i
     return dict((await db.execute(select(rows.c.chapter_id, func.count()).group_by(rows.c.chapter_id))).all())
 
 
-async def chapter_canvas_page(db: AsyncSession, project_id: str, chapter_id: str, page: int, focus: str | None):
+async def chapter_canvas_page(db: AsyncSession, project_id: str, chapter_id: str, page: int, focus: str | None,
+                              q: str | None = None):
     """返回编辑器时按当前稳定排序定位画布。只为目标页读取文档摘要。"""
     scope = (Chapter.project_id == project_id, Chapter.id == chapter_id)
     if not await db.scalar(select(Chapter.id).where(*scope)):
         raise HTTPException(404, 'Chapter not found in project')
-    rows = _delivered().where(*scope).subquery()
+    selected = _delivered().where(*scope)
+    if q and q.strip():
+        name = GenerationCanvas.document['name'].as_string()
+        selected = selected.where(func.lower(name).contains(q.strip().lower(), autoescape=True))
+    rows = selected.subquery()
     total = await db.scalar(select(func.count()).select_from(rows))
     order = (rows.c.updated_at.desc(), rows.c.id.desc())
     if focus:

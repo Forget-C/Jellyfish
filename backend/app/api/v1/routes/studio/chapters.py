@@ -206,10 +206,10 @@ async def direct_create_canvas(
 @router.get("/{chapter_id}/canvases", operation_id="chapter_canvas_list")
 async def list_chapter_canvases(
     chapter_id: str, project_id: str, page: int = Query(1, ge=1), focus: str | None = None,
-    db: AsyncSession = Depends(get_db),
+    q: str | None = None, db: AsyncSession = Depends(get_db),
 ) -> ApiResponse[PaginatedData[ChapterCanvasSummary]]:
-    """每页十张正式画布；可按返回画布的身份定位到所在页。"""
-    items, page, total = await chapter_canvas_page(db, project_id, chapter_id, page, focus)
+    """按名称过滤本章正式画布，每页十张。支持按返回画布身份定位。"""
+    items, page, total = await chapter_canvas_page(db, project_id, chapter_id, page, focus, q)
     return paginated_response(items, page=page, page_size=PAGE_SIZE, total=total)
 
 

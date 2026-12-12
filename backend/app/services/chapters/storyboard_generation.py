@@ -67,6 +67,7 @@ async def save_division(db, project_id, chapter_id, draft_id, body):
 async def save_context(db, project_id, chapter_id, draft_id, body):
     """在同一草稿锁内保存依据并读取受影响的场次。"""
     row = await lock_draft(db, project_id, chapter_id, draft_id)
+    row.record_action()
     await storyboard_context.prepare_context(db, project_id, row, read_draft(row), body)
     return await progress(db, row, project_id)
 
@@ -87,6 +88,7 @@ async def object_options(db, project_id, chapter_id, draft_id, scene_id):
 async def extract_objects(db, project_id, chapter_id, draft_id, scene_id, request_id):
     """提交时锁定本次划分，避免混用不同版本的范围。"""
     row = await lock_draft(db, project_id, chapter_id, draft_id)
+    row.record_action()
     return await storyboard_objects.extract_objects(db, project_id, read_draft(row), scene_id, request_id)
 
 
@@ -223,6 +225,7 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
                 basis = SceneContinuity(scene_id=scene.predecessor_id, text=scene.continuity_text)
             task = await submit_scene(db, draft, scene, target, basis, revision=retry_revision)
             tasks[scene.id] = task.id
+        row.record_action()
         row.task_ids = tasks
         await db.flush()
     return await progress(db, row, project_id)
@@ -261,6 +264,7 @@ async def answer(db: AsyncSession, project_id: str, chapter_id: str, draft_id: U
     row = await lock_draft(db, project_id, chapter_id, draft_id)
     if row.stage != 'configure' or task_id not in (row.task_ids or {}).values():
         raise HTTPException(409, '问题已变化，请刷新后继续')
+    row.record_action()
     await TaskService(db).answer_storyboard_question(task_id, body, current_scene=True)
     return await progress(db, row, project_id)
 
@@ -346,5 +350,6 @@ async def revise(db: AsyncSession, project_id: str, chapter_id: str, draft_id: U
     invalidate_runs(row, draft.scenes, {scene.id})
     row.task_ids = {**row.task_ids, scene.id: updated.id}
     row.revision += 1
+    row.record_action()
     await db.flush()
     return await progress(db, row, project_id)
