@@ -7,7 +7,7 @@ description: "记录场次提取、对象参考、共同卡片编辑与单卡生
 
 共用画布的取舍见 [ADR 0005](../adr/0005-shared-canvas-foundation.md)，现行实现见[生成画布架构](../architecture/generation-canvas.md)和[场次工作台架构](../architecture/directing-foundation.md)。
 
-已确认、待实施的章节入口、两种创建方式、场次划分归属及恢复行为，以[章节画布创建方案](chapter-canvas-creation.md)为准。
+章节入口、两种创建方式、场次划分归属及恢复行为，以[章节画布创建方案](chapter-canvas-creation.md)为准。
 
 ## 已确认的产品边界
 
