@@ -2,6 +2,12 @@
 
 Status: ready-for-agent
 
+Completion: resolved
+
+Integration branch: codex-chapter-canvas-integration
+
+Validated revision: 15892ba0
+
 ## Problem Statement
 
 创作者从章节继续制作时，需要先按本章已有场次进入工作台，再找到画布或启动分镜。现有章级场次共用一份划分，分镜任务及画布按单场组织，因此同一章很难保留多套各自采用不同划分、参考和镜头的创作方案。创作者只想打开画布自由编辑时，也要先准备一个可用场次。
@@ -163,3 +169,8 @@ Status: ready-for-agent
 
 - 本规格汇总已确认的产品规则与测试入口。实现前的设计依据和架构取舍见[章节画布创建方案](../../docs/development/design/chapter-canvas-creation.md)、[ADR 0031](../../docs/development/adr/0031-chapter-canvas-storyboard-ownership.md)和[项目术语表](../../GLOSSARY.md)。
 - 现有单场分镜的任务内确认与恢复可复用，章级交付使用本规格的统一交付规则。 [ADR 0026](../../docs/development/adr/0026-interactive-storyboard-creation.md)
+
+## Comments
+
+- 13 张票据已合入并完成双轴审查。Chrome、应用公开接口与实际 Worker 覆盖直接创建、划分恢复、多场交付、改稿和助手审批。隔离 MySQL 验证迁移、竞争、重放及首次交付。首次保存异常通过中断请求和过期修订验证，未注入数据库提交故障。
+- 已修复普通画布助手上下文预算回归，助手专项后端 225 项通过。全量回归中的视频依据、MCP 视频夹具、缺少 S3 测试配置共 4 项失败、6 项报错，以及助手长流程等待「修改建议」超时，均在基线 `280a784e` 复现。
