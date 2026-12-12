@@ -39,7 +39,7 @@ try {
   await page.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
 
   const canvas = await createStoryboardCanvas(base, '画布交互回归')
-  const seeded=await fetch(storyboardCanvasApi(base, canvas.id),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({request_id:'seed',expected_revision:0,document: { ...canvas.document, cards: [...canvas.document.cards, {id:'director',type:'direction.fact',input_bindings:[],examples:[],scope:{}},{id:'place',type:'reference.place',angle:'正面'},{id:'other',type:'reference.place',name:'其他场所',angle:'正面'},{id:'note',type:'content.text',text:'编辑输入测试'},{id:'dependent',type:'model.text',input_bindings:[{id:'note-input',input_port:'text',source:{canvas_id:canvas.id,card_id:'note',port_id:'text',position:0}}],prompt:{segments:[{id:'ref',kind:'reference',binding_id:'note-input'}]}}],edges:[{id:'note-input',source_card:'note',source_port:'text',target_card:'dependent',target_port:'text'}],input_order:{dependent:{text:['note-input']}}}})})
+  const seeded=await fetch(storyboardCanvasApi(base, canvas.id),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({request_id:'seed',expected_revision:0,document: { ...canvas.document, cards: [...canvas.document.cards, {id:'director',type:'direction.shot',input_bindings:[],scope:{}},{id:'place',type:'reference.place',angle:'正面'},{id:'other',type:'reference.place',name:'其他场所',angle:'正面'},{id:'note',type:'content.text',text:'编辑输入测试'},{id:'dependent',type:'model.text',input_bindings:[{id:'note-input',input_port:'text',source:{canvas_id:canvas.id,card_id:'note',port_id:'text',position:0}}],prompt:{segments:[{id:'ref',kind:'reference',binding_id:'note-input'}]}}],edges:[{id:'note-input',source_card:'note',source_port:'text',target_card:'dependent',target_port:'text'}],input_order:{dependent:{text:['note-input']}}}})})
   assert.ok(seeded.ok,await seeded.text())
   const layoutKey=`jellyfish:generation-layout:canvas-project:${canvas.id}:view:canvas`
   await page.addInitScript(({layoutKey})=>{if (!sessionStorage.getItem('interaction-seeded')) {sessionStorage.setItem('interaction-seeded','1');localStorage.setItem(layoutKey,JSON.stringify({schema:1,positions:{director:{x:1800,y:250},place:{x:400,y:250},other:{x:1000,y:250},note:{x:1500,y:250},dependent:{x:1800,y:700}},sizes:{place:{width:300,height:251}},transform:{x:0,y:0,scale:.8}}))}},{layoutKey})
@@ -48,10 +48,10 @@ try {
   const director=page.locator('[data-card-id="director"]')
   // Q5: complex cards retain pointer selection, but keyboard activation opens their editor.
   await director.press('Enter')
-  await page.getByRole('dialog',{name:'不可改事实卡',exact:true}).waitFor()
+  await page.getByRole('dialog',{name:'镜头设计卡',exact:true}).waitFor()
   await closeCanvasDetails(page)
   await director.press('Space')
-  await page.getByRole('dialog',{name:'不可改事实卡',exact:true}).waitFor()
+  await page.getByRole('dialog',{name:'镜头设计卡',exact:true}).waitFor()
   await closeCanvasDetails(page)
   const sample=()=>card.evaluate(e=>({x:parseFloat(e.style.left),y:parseFloat(e.style.top),screenX:e.getBoundingClientRect().x,screenY:e.getBoundingClientRect().y,world:document.querySelector('.generation-world').style.transform}))
   const bounds=await card.locator('.generation-card-body').boundingBox()
@@ -61,8 +61,8 @@ try {
   assert.equal(await page.locator('.generation-card-editor:not([hidden])').count(),0,'drag does not open editor')
   await card.press('Enter')
   const panel=page.locator('.generation-card-editor:not([hidden])');await panel.waitFor();await delay(220)
-  const before=await panel.boundingBox(),b=await card.locator('header strong').boundingBox()
-  await page.mouse.move(b.x+30,b.y+8);await page.mouse.down();await page.mouse.move(b.x+30,b.y+68,{steps:12});await page.mouse.up()
+  const before=await panel.boundingBox(),b=await card.locator('.generation-card-body').boundingBox()
+  await page.mouse.move(b.x+100,b.y+60);await page.mouse.down();await page.mouse.move(b.x+100,b.y+120,{steps:12});await page.mouse.up()
   const after=await panel.boundingBox()
   assert.ok(Math.abs(after.y-before.y-60)<2,'editor follows card without clamping')
   await page.keyboard.press('Escape');await page.keyboard.press('Escape')

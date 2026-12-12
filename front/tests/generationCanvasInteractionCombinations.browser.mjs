@@ -42,7 +42,7 @@ try {
   const probe=async(name,run,documentOverrides={},contextOptions={},prepare)=>{
     const facts={}
     const fixture=await createStoryboardCanvas(base, name)
-    const cards=[{id:'place',type:'reference.place',name:'场所',angle:'正面'}, {id:'other',type:'reference.place',name:'其他场所',angle:'正面'}, {id:'director',type:'direction.fact',scope:{},examples:[],input_bindings:[]}]
+    const cards=[{id:'place',type:'reference.place',name:'场所',angle:'正面'}, {id:'other',type:'reference.place',name:'其他场所',angle:'正面'}, {id:'director',type:'direction.shot',scope:{},input_bindings:[]}]
     const overrides=typeof documentOverrides==='function'?documentOverrides(fixture.id):documentOverrides
     const seeded=await fetch(storyboardCanvasApi(base, fixture.id),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({request_id:'seed',expected_revision:0,document: withFixedSource(fixture, { ...fixture.document, cards, edges: [], ...overrides })})})
     assert.ok(seeded.ok,await seeded.text())
@@ -224,6 +224,7 @@ try {
     const filter=page.getByRole('combobox').first();await filter.press('ArrowDown')
     assert.equal(await filter.getAttribute('aria-expanded'),'true')
     await filter.press('Escape')
+    await filter.and(page.locator('[aria-expanded="false"]')).waitFor()
     assert.equal(await filter.getAttribute('aria-expanded'),'false','inner filter closes first')
     assert.equal(await trigger.getAttribute('aria-expanded'),'true','older menu remains until next Escape')
     await filter.press('Escape')
@@ -377,6 +378,7 @@ try {
     assert.equal(await layout.getAttribute('aria-expanded'),'true');assert.equal(await point.getAttribute('data-connecting'),'true')
     const picker=page.getByRole('combobox',{name:'选择连线',exact:true});await picker.press('ArrowDown')
     assert.equal(await picker.getAttribute('aria-expanded'),'true');await picker.press('Escape')
+    await picker.and(page.locator('[aria-expanded="false"]')).waitFor()
     assert.equal(await picker.getAttribute('aria-expanded'),'false')
     assert.equal(await layout.getAttribute('aria-expanded'),'true');assert.equal(await point.getAttribute('data-connecting'),'true')
     await page.getByLabel('生成画布视口',{exact:true}).focus();await page.keyboard.press('Escape')
@@ -403,6 +405,7 @@ try {
     const picker=panel.getByRole('combobox',{name:'连接已有卡',exact:true});await picker.press('ArrowDown')
     assert.equal(await picker.getAttribute('aria-expanded'),'true')
     await picker.press('Escape')
+    await picker.and(page.locator('[aria-expanded="false"]')).waitFor()
     assert.equal(await picker.getAttribute('aria-expanded'),'false','native inner picker closes first')
     assert.equal(await panel.locator('.generation-material-candidates[open]').count(),1,'picker Escape preserves candidates')
     await summary.focus();await summary.press('Escape');await delay(60)
@@ -428,6 +431,7 @@ try {
     const picker=panel.getByRole('combobox',{name:'连接已有卡',exact:true});await picker.press('ArrowDown')
     assert.equal(await picker.getAttribute('aria-expanded'),'true')
     await picker.press('Escape')
+    await picker.and(page.locator('[aria-expanded="false"]')).waitFor()
     assert.equal(await picker.getAttribute('aria-expanded'),'false','native inner picker closes first')
     assert.equal(await panel.locator('.generation-material-candidates[open]').count(),1,'picker Escape preserves candidates')
     await summary.focus();await summary.press('Escape');await delay(60)
@@ -546,9 +550,10 @@ try {
   },modelFixture)
   const factIds=['place','other','director']
   const referenceSource=canvasId=>({canvas_id:canvasId,card_id:'provider',port_id:'text',position:0})
+  const referenceField=canvasId=>({authorship:'user',document:{segments:Array.from({length:2},(_,index)=>({id:`reference-${index}`,kind:'reference',source:referenceSource(canvasId)}))}})
   const factFixture=(canvasId,groups=[])=>({
     cards:[
-      ...factIds.map(id=>({id,type:'direction.fact',fact:{authorship:'user',document:{segments:Array.from({length:5},(_,index)=>({id:`reference-${index}`,kind:'reference',source:referenceSource(canvasId)}))}}})),
+      ...factIds.map(id=>({id,type:'direction.shot',visible_result:referenceField(canvasId),narrative_role:referenceField(canvasId)})),
       {id:'provider',type:'model.text'},
     ],
     edges:factIds.map(id=>({id:`provider-${id}`,source_card:'provider',source_port:'text',target_card:id,target_port:'text'})),
