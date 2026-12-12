@@ -1,5 +1,6 @@
 """从公开接口核实直接创建请求在 MySQL 下的竞争和重放。"""
 import asyncio
+from hashlib import sha256
 from uuid import uuid4
 
 import pytest
@@ -41,7 +42,7 @@ async def test_concurrent_direct_creation():
             document = created['document']
             assert document['fixed_source']['chapter_id'] == chapter
             assert document['fixed_source']['whole_chapter']
-            assert document['name']
+            assert document['name'] == '落日 · 画布 01'
             assert [card['text'] for card in document['cards']] == ['她关上门。']
             (await client.patch(f'chapters/{chapter}', json={'raw_text': '她走进房间。'})).raise_for_status()
             replay = (await client.post(path, params=params)).raise_for_status().json()['data']
@@ -55,6 +56,35 @@ async def test_concurrent_direct_creation():
             assert [item['id'] for item in listing['items']] == [created['id']]
             chapters = (await client.get('chapters', params={'project_id': project})).raise_for_status().json()['data']
             assert chapters['items'][0]['canvas_count'] == 1
+
+            draft_path = f'chapters/{chapter}/storyboard-drafts/{uuid4()}'
+            edit = {'revision': 0, 'source_version': sha256('她走进房间。'.encode()).hexdigest(),
+                    'scenes': [], 'stage': 'division'}
+            create, draft = await asyncio.gather(
+                client.post(path, params={**params, 'request_id': str(uuid4())}),
+                client.put(draft_path, params={'project_id': project}, json=edit))
+            saved = draft.raise_for_status().json()['data']
+            assert {create.raise_for_status().json()['data']['document']['name'], saved['name']} == {
+                '落日 · 画布 02', '落日 · 画布 03'}
+            replay = await client.put(draft_path, params={'project_id': project}, json=edit)
+            assert replay.raise_for_status().json()['data'] == saved
+            next_canvas = await client.post(path, params={**params, 'request_id': str(uuid4())})
+            assert next_canvas.raise_for_status().json()['data']['document']['name'] == '落日 · 画布 04'
+            other = uuid4().hex
+            (await client.post('chapters', json={'id': other, 'project_id': project, 'title': '别章',
+                                                  'index': 2, 'raw_text': '另一个故事。'})).raise_for_status()
+            for endpoint, target, revision in [('canvases', created['id'], created['revision']),
+                                                ('storyboard-drafts', saved['id'], saved['revision'])]:
+                payload = {'expected_revision': revision, 'name': '同名'}
+                url = f'chapters/{other}/{endpoint}/{target}/name'
+                query = {'project_id': project}
+                assert (await client.patch(url, params=query, json=payload)).status_code == 404
+                url = f'chapters/{chapter}/{endpoint}/{target}/name'
+                (await client.patch(url, params=query, json=payload)).raise_for_status()
+                assert (await client.patch(url, params=query, json={**payload, 'name': '过期'})).status_code == 409
+            assert (await client.get(draft_path, params=query)).json()['data']['name'] == '同名'
+            listing = (await client.get(path, params=query)).json()['data']['items']
+            assert [item['id'] for item in listing if item['name'] == '同名'] == [created['id']]
     finally:
         app.dependency_overrides.pop(get_db)
         await engine.dispose()

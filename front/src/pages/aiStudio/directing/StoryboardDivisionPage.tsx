@@ -23,7 +23,7 @@ export async function openDivision(projectId: string, chapterId: string, draftId
   if (!data?.raw_text?.trim() || data.project_id !== projectId) throw new Error('请先保存本章原文')
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(data.raw_text))
   const id = crypto.randomUUID()
-  return { id, revision: 0, raw_text: data.raw_text, stage: 'division', scenes: [], name: data.title.slice(0, 240) + ' · ' + id.slice(0, 6),
+  return { id, revision: 0, raw_text: data.raw_text, stage: 'division', scenes: [], name: data.next_canvas_name || data.title,
     source_version: Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('') }
 }
 
@@ -54,6 +54,7 @@ export function DivisionEditor({ initial, projectId, chapterId, onSaved, onEditi
     return () => { active = false }
   }, [initial, projectId, chapterId])
   const [name, setName] = useState(initial.name)
+  const submittedName = !initial.revision && name === initial.name ? undefined : name
   const [scenes, setScenes] = useState(initial.scenes)
   const [span, setSpan] = useState<SourceSpan>()
   const [focus, setFocus] = useState<string>()
@@ -95,7 +96,7 @@ export function DivisionEditor({ initial, projectId, chapterId, onSaved, onEditi
     setSaving(true)
     setError('')
     const request = { projectId, chapterId, draftId: initial.id,
-      requestBody: { revision: initial.revision, source_version: initial.source_version, name, scenes, stage: 'division' as const } }
+      requestBody: { revision: initial.revision, source_version: initial.source_version, name: submittedName, scenes, stage: 'division' as const } }
     try {
       try {
         await StudioChaptersService.submitStoryboardDivisionAnalysis(request)
@@ -130,7 +131,7 @@ export function DivisionEditor({ initial, projectId, chapterId, onSaved, onEditi
     setError('')
     try {
       const { data } = await StudioChaptersService.saveStoryboardDivision({ projectId, chapterId, draftId: initial.id,
-        requestBody: { revision: initial.revision, source_version: initial.source_version, name, scenes, stage } })
+        requestBody: { revision: initial.revision, source_version: initial.source_version, name: submittedName, scenes, stage } })
       if (!data) throw new Error(uiText("草稿保存失败"))
       saved(data.id, stage)
     } catch (cause) { setError(apiErrorMessage(cause)) }

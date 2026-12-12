@@ -28,8 +28,8 @@ from app.services.common import (
 )
 from app.schemas.studio.projects import ChapterCreate, ChapterRead, ChapterUpdate
 from app.schemas.task import TaskCreatedRead, TaskRetryRequest
-from app.schemas.generation_canvas import CanvasRead, CanvasSaved, ChapterCanvasSummary
-from app.services.chapters.canvases import PAGE_SIZE, canvas_counts, chapter_canvas_page, create_chapter_canvas
+from app.schemas.generation_canvas import CanvasRead, CanvasRename, CanvasSaved, ChapterCanvasSummary
+from app.services.chapters.canvases import PAGE_SIZE, canvas_counts, chapter_canvas_page, create_chapter_canvas, delivered_store
 from app.services.chapters import draft_analysis, storyboard_context, storyboard_delivery, storyboard_generation, storyboard_objects, storyboards
 from app.services.chapters import tasks as chapter_tasks
 
@@ -211,6 +211,32 @@ async def list_chapter_canvases(
     """每页十张正式画布；可按返回画布的身份定位到所在页。"""
     items, page, total = await chapter_canvas_page(db, project_id, chapter_id, page, focus)
     return paginated_response(items, page=page, page_size=PAGE_SIZE, total=total)
+
+
+@router.patch('/{chapter_id}/canvases/{canvas_id}/name', operation_id='chapter_canvas_rename')
+async def rename_chapter_canvas(chapter_id: str, project_id: str, canvas_id: str, body: CanvasRename,
+                                db: AsyncSession = Depends(get_db, scope='function')) -> ApiResponse[None]:
+    """按列表中所见修订重命名已交付画布。"""
+    store = await delivered_store(db, project_id, chapter_id, canvas_id)
+    await store.rename(canvas_id, body.name.strip(), body.expected_revision)
+    return empty_response()
+
+
+@router.delete('/{chapter_id}/canvases/{canvas_id}', operation_id='chapter_canvas_delete')
+async def delete_chapter_canvas(chapter_id: str, project_id: str, canvas_id: str, expected_revision: int = Query(ge=0),
+                                db: AsyncSession = Depends(get_db, scope='function')) -> ApiResponse[None]:
+    """删除当前章节的正式画布，复用修订和占用保护。"""
+    store = await delivered_store(db, project_id, chapter_id, canvas_id)
+    await store.delete(canvas_id, expected_revision=expected_revision)
+    return empty_response()
+
+
+@router.patch('/{chapter_id}/storyboard-drafts/{draft_id}/name', operation_id='storyboard_draft_rename')
+async def rename_storyboard_draft(chapter_id: str, project_id: str, draft_id: UUID, body: CanvasRename,
+                                  db: AsyncSession = Depends(get_db, scope='function')) -> ApiResponse[None]:
+    """在列表重命名本次未交付方案。"""
+    await storyboard_generation.rename_draft(db, project_id, chapter_id, draft_id, body.name.strip(), body.expected_revision)
+    return empty_response()
 
 
 @router.get('/{chapter_id}/storyboard-drafts/{draft_id}', operation_id='storyboard_draft')

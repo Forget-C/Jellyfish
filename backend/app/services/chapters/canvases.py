@@ -1,5 +1,4 @@
 """以保存的整章正文创建独立画布。"""
-from datetime import UTC, datetime
 from hashlib import sha256
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
@@ -25,6 +24,14 @@ def _delivered():
             .join(CanvasSaveReceipt, CanvasSaveReceipt.canvas_id == GenerationCanvas.id)
             .where(GenerationCanvas.kind == 'scene', CanvasSaveReceipt.request_id == DELIVERY_RECEIPT,
                    GenerationCanvas.document['fixed_source']['chapter_id'].as_string() == Chapter.id))
+
+
+async def delivered_store(db: AsyncSession, project_id: str, chapter_id: str, canvas_id: str) -> CanvasStore:
+    """只有当前章节已交付的画布才允许从列表管理。"""
+    if not await db.scalar(_delivered().where(
+            Chapter.id == chapter_id, Chapter.project_id == project_id, GenerationCanvas.id == canvas_id)):
+        raise HTTPException(404, '未找到该章节画布')
+    return CanvasStore(db, project_id)
 
 
 async def canvas_counts(db: AsyncSession, chapter_ids: list[str]) -> dict[str, int]:
@@ -88,7 +95,7 @@ async def create_chapter_canvas(db: AsyncSession, project_id: str, chapter_id: s
     basis = CreativeBasisCard(id=uuid4().hex, text=chapter.raw_text, selection_start=0,
                               selection_end=len(chapter.raw_text), source_locator=f'{chapter.title} · {version[:8]}')
     source = CanvasFixedSource(card_id=basis.id, chapter_id=chapter.id, chapter_version=version, whole_chapter=True)
-    await store.create(f'画布-{datetime.now(UTC):%Y%m%d-%H%M%S}', scene=SceneCanvasSeed(
+    await store.create(chapter.allocate_canvas_name(), scene=SceneCanvasSeed(
         sequence_id=None, basis=basis, canvas_id=canvas_id, fixed_source=source))
     await store.record_save_receipt(canvas_id, DELIVERY_RECEIPT, digest, {'canvas_id': canvas_id})
     return await store.read(canvas_id)

@@ -8,6 +8,7 @@
 export type StoryboardDraftSummary = {
     id: string;
     name: string;
+    revision: number;
     stage: 'division' | 'configure';
     progress?: (string | null);
     analysis_status?: (string | null);
