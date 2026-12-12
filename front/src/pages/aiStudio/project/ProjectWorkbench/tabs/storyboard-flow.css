@@ -66,3 +66,31 @@
   .storyboard-progress-list .ant-btn { display: none; }
   .storyboard-progress-list .storyboard-scene-picker { display: flex; }
 }
+
+.storyboard-division-toggle.ant-btn { display: none; }
+.storyboard-division-columns .chapter-source-text [data-current=true] { background: #ffe1a8; }
+.storyboard-division-scenes article { padding: 12px; margin-bottom: 8px; border-radius: 8px; border: 1px solid var(--app-border); }
+.storyboard-division-scenes article[data-active=true] { border-color: var(--app-accent, #245fc5); background: var(--app-selected, #e4edfb); }
+.storyboard-division-scenes header { display: flex; align-items: center; gap: 8px; }
+.storyboard-division-scenes article > button {
+  width: 100%;
+  padding: 8px 0 0;
+  color: inherit;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.storyboard-division-scenes article > button span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.storyboard-division-scenes small { color: var(--app-muted, #536174); }
+.storyboard-range-preview { max-height: 52dvh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 767px) {
+  .storyboard-division-toggle.ant-btn { display: inline-flex; }
+  #storyboard-config .storyboard-division-columns.show-list .chapter-source-reader,
+  .storyboard-division-columns.show-source .storyboard-division-scenes { display: none; }
+}
