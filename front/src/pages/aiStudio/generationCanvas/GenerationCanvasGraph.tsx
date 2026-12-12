@@ -2040,6 +2040,10 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
           </CardShell>
           if (card.type !== 'review.check') return cardNode
           return <CheckCardSession key={`${document.id}:${card.id}`} card={card} document={document} projectId={(document.project_id || '')}
+            disconnectTarget={id => {
+              const edge = latest.current.edges?.find(item => item.source_card === id && item.target_card === card.id && item.target_port === 'check_basis')
+              if (!readonly && edge) removeEdge(edge)
+            }}
             linkShotTargets={async shotId => {
               if (readonly || !refreshForLink || !await refreshForLink()) return uiText('请核对最新画布后重新确认')
               const current = latest.current

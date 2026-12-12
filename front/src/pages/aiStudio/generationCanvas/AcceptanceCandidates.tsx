@@ -31,7 +31,7 @@ export function AcceptanceTargetCount() {
 /** 使用标记只表达要求的覆盖范围，和执行选择、历史结论相互独立。 */
 export function AcceptanceCandidates({ children }: { children: (candidates: Candidate[]) => ReactNode }) {
   const uiText = useUiText()
-  const { direct, card, document, projectId, canvasId, cardId, savedRevision, modelOutputs, editorOpen } = useCheckCard()
+  const { direct, disabled, disconnectTarget, card, document, projectId, canvasId, cardId, savedRevision, modelOutputs, editorOpen } = useCheckCard()
   const linked = useLinkedTargets()
   const resolved = useCardCandidates(projectId, canvasId, cardId, direct ? -1 : savedRevision, modelOutputs, false)
   if (direct) return children([])
@@ -69,13 +69,17 @@ export function AcceptanceCandidates({ children }: { children: (candidates: Cand
     return { ...entry, label, description, used, issue }
   })
   return <>{linked.size > 0 && <CanvasAssociations entries={entries} sessionKey={`${cardId}:${editorOpen}`} loading={resolved.loading} error={resolved.error}
-    renderDetails={({ outputs: [output], issue, used }) => <>
+    renderDetails={({ outputs: [output], issue, used }, { close }) => <>
       <strong>{linked.get(output.source.card_id)} {output.token}</strong>
       <p>{uiText(used ? '使用中' : '候选')}</p>
       {issue && <p>{issue}</p>}
       {output.file_id && output.modality !== 'text' && output.available !== false
         ? <MediaPreview fileId={output.file_id} type={output.modality} />
         : output.text && <CanvasTextPreview text={output.text} label={uiText('来源内容')} lines={6} />}
+      {disconnectTarget && <WorkbenchButton variant="quiet" disabled={disabled} onClick={() => {
+        close(false)
+        disconnectTarget(output.source.card_id)
+      }}>{uiText('断开候选连接')}</WorkbenchButton>}
     </>} />}
     {children(candidates)}
   </>
