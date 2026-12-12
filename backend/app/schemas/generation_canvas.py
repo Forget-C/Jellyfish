@@ -12,7 +12,7 @@ from app.core.contracts.model_capabilities import (
 )
 from app.core.contracts.video_generation import AudioCapability
 from app.models.llm import ModelCategoryKey
-from app.core.contracts.generation_canvas import DesignMediaUse, DesignMediaOrigin, BasisTextOutputPayload, OutputIdentity, InputBinding, TextOutputPayload, MediaOutputPayload, ObjectReferencePayload, DescriptionTextPayload, ReferenceImageBinding, NamedImagePayload, CanvasSourceMapping, NamedImageMapping, DesignScope, CriterionReferencePayload, DesignTextPayload, NarrativeReferencePayload
+from app.core.contracts.generation_canvas import DesignFieldDocument, DesignMediaUse, DesignMediaOrigin, BasisTextOutputPayload, OutputIdentity, InputBinding, TextOutputPayload, MediaOutputPayload, ObjectReferencePayload, DescriptionTextPayload, ReferenceImageBinding, NamedImagePayload, CanvasSourceMapping, NamedImageMapping, DesignScope, CriterionReferencePayload, DesignTextPayload, NarrativeReferencePayload
 
 
 class CardDefinition(BaseModel):
@@ -155,6 +155,7 @@ class AcceptanceRequirement(BaseModel):
     model_config = ConfigDict(extra='forbid')
     id: str = Field(min_length=1, max_length=64, pattern=r'^[A-Za-z0-9_-]+$')
     content: str = Field(max_length=16000)
+    document: DesignFieldDocument | None = Field(default=None, exclude_if=lambda value: value is None)
     importance: Literal['required', 'advisory'] = 'required'
     scope: str = Field(default='', max_length=1000)
     stage: Literal['pre', 'post', 'both'] = 'both'
