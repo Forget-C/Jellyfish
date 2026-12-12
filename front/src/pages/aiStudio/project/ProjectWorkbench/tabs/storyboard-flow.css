@@ -105,8 +105,26 @@
   .storyboard-range-items[data-expanded=false] { display: none; }
 }
 
+#storyboard-config .management-division { padding-top: 12px; }
+.storyboard-division-empty {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 32px 12px;
+  text-align: center;
+  color: var(--app-muted);
+  font-size: 13px;
+}
+.storyboard-division-empty .anticon { font-size: 24px; }
+.storyboard-division-empty strong { font-size: 14px; color: var(--app-text); }
 .storyboard-division-toggle.ant-btn { display: none; }
-.storyboard-division-columns .chapter-source-text [data-current=true] { background: #ffe1a8; }
+.storyboard-division-columns .chapter-source-reader { display: flex; flex-direction: column; }
+.storyboard-division-columns :is(.chapter-source-text, .chapter-source-native) { flex: 1; min-height: 0; resize: none; }
+.storyboard-division-columns .chapter-source-text [data-current=true]:not(.source-selection) {
+  background: #cee2ff;
+  box-shadow: inset 0 -2px var(--app-accent, #245fc5);
+}
+.storyboard-division-columns .source-conflict.source-selection { background: #ffe4e5; }
 .storyboard-division-panel { display: flex; flex-direction: column; }
 .storyboard-division-scenes { overflow-y: auto; min-height: 0; }
 .storyboard-division-summary {
@@ -153,7 +171,7 @@
   border-radius: 8px;
 }
 .storyboard-division-scenes article:hover { background: var(--app-background, #f0f5fc); }
-.storyboard-division-scenes article[data-active=true] { background: var(--app-selected, #e4edfb); color: var(--app-accent, #245fc5); }
+.storyboard-division-scenes article[data-active=true] { box-shadow: inset 3px 0 currentColor; background: var(--app-selected, #e4edfb); color: var(--app-accent, #245fc5); }
 .storyboard-division-scenes article > .ant-btn { position: absolute; top: 0; right: 0; }
 .storyboard-division-scenes article > .ant-input { margin-inline: 8px 40px; }
 .storyboard-scene-link {
@@ -171,6 +189,9 @@
   background: transparent;
   cursor: pointer;
 }
+.storyboard-scene-link b { font-size: 13px; font-weight: 400; }
+.storyboard-scene-link[aria-pressed=true] b { font-weight: 600; }
+.storyboard-scene-link:focus-visible { outline-offset: -2px; }
 .storyboard-scene-link :is(b, span) { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .storyboard-scene-link :is(small, span) { color: var(--app-muted, #536174); font-size: 12px; }
 .storyboard-scene-link span { grid-column: 1 / -1; padding-right: 8px; }
