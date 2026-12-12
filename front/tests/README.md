@@ -222,16 +222,7 @@ UX 回归另覆盖画布局部键盘焦点提示与方向键平移、输入后�
 
 `generation-canvas-layout-convergence` 用真实场所参考卡与图片模型卡，连续 40 轮中键平移、交替缩放和移动撤销／重做，每四轮重载，覆盖布局同步无变化时的收敛与浏览视角保留；登记在 `canvas-layout` 套件。该场景曾捕获 `useGraphLayout` 无变化仍派发更新导致的 `Maximum update depth exceeded`。
 
-`canvas-design` 覆盖画面设计 A 方案：类型专属卡面、常驻编辑入口、固定摘要优先级与特殊状态／运镜阶段、长摘要键盘全文、参数／关联与摄影分区切换、预设预览／覆盖清单／一次撤销、关闭会话清理、只读预览和桌面／窄屏固定操作区。运行 `PLAYWRIGHT_CHANNEL=chrome node front/tests/run-browser.mjs canvas-design --output /tmp/jellyfish-canvas-design`；仍使用隔离后端与真实画布页面，不使用视觉原型替代业务验收。
-
-`generation-canvas-design-editor` 补充画面设计编辑器四项交互规则：悬停不展开／无业务写入、点击菜单正确锚定且静止后不持续定位、Escape／Tab／字段／遮罩取消优先级、统一元信息开关的会话保留及关闭重置、特殊状态与已填写数量、输入不重新居中、桌面和短窄屏自适应高度及只读保护。该用例登记在 `canvas-design`，与原有卡面、预设覆盖撤销和摄影采用范围回归一起运行。
-
-
-表演与调度七类的共享卡面、预设／高级设置、字段引用及素材携带使用 `PLAYWRIGHT_CHANNEL=chrome pnpm --dir front run test:browser performance-design` 验收。套件包含原表演／空间流程及七类预设、具名锚点、有效／停用引用、旧文字字面保护、保存重开、只读、桌面和窄屏回归；模型携带的冻结执行与异常输入另由后端公开接口／Worker 测试覆盖。
-
-`generation-canvas-narrative` 覆盖叙事概览、节拍、事件与镜头的共享预设应用及重开恢复、字段引用、关系与覆盖节拍排序、镜头画面目标、只读及桌面／390px 布局。
-
-`sound-constraint` 覆盖声音与连续性约束八类共享入口、预设、字段引用、对白版本、原有声音／证据／验收关系与390px布局。
+`canvas-design` 覆盖镜头与验收要求命名、候选关联、字段引用、预设应用与撤销、图片和视频生成的素材携带。
 
 工作台画布管理回归复用 `workbench-canvas-creation`、`workbench-canvas-cards`、`workbench-canvas-rename` 和 `workbench-storyboard-retry`：覆盖更多菜单中的空白创建、提交身份核实、未提交配置保护、候选采用与独立画布打开、失败恢复及更名。卡片用例同时核对双主题与桌面／矮屏／窄屏布局、长任务详情的底部操作和键盘关闭焦点；所有任务使用既有隔离后端，不验证真实供应商生成质量。
 
