@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { AcceptanceRequirement } from './AcceptanceRequirement';
+import type { AutomaticCheck } from './AutomaticCheck';
 import type { CanvasDetachedResult } from './CanvasDetachedResult';
 import type { ImageFrameTarget } from './ImageFrameTarget';
 import type { ImageModelConfig } from './ImageModelConfig';
@@ -15,6 +16,7 @@ import type { PromptDocument } from './PromptDocument';
 export type ImageModelCard = {
     id: string;
     type_version?: number;
+    automatic_check?: (AutomaticCheck | null);
     prompt_basis?: Array<PromptBasis>;
     acceptance_requirements?: Array<AcceptanceRequirement>;
     model_id?: (string | null);
