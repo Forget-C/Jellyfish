@@ -30,6 +30,7 @@ export function StoryboardContextEditor({ projectId, chapterId, draft, scene }: 
   useEffect(() => {
     let active = true
     let timer: ReturnType<typeof setTimeout>
+    let seenTask: string | undefined
     const poll = async () => {
       try {
         const { data } = await StudioChaptersService.storyboardObjectOptions({
@@ -42,7 +43,8 @@ export function StoryboardContextEditor({ projectId, chapterId, draft, scene }: 
           setChoices(Object.fromEntries((data.candidates || []).map(item =>
             [item.id, initial?.objects?.find(saved => saved.id === item.id)?.asset_id || null])))
         }
-        if (data.task_id && data.task_id !== initial?.reviewed_task) setAction(undefined)
+        if (data.task_id && data.task_id !== initial?.reviewed_task && seenTask !== data.task_id) setAction(undefined)
+        seenTask = data.task_id ?? undefined
       } catch (cause) { if (active) setError(apiErrorMessage(cause)) }
     }
     void poll()

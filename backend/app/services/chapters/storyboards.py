@@ -63,6 +63,7 @@ class DraftRead(DivisionEdit):
     canvas_id: str | None = None
     delivered: bool = False
     contexts: dict[str, SceneContext] = Field(default_factory=dict)
+    expired_reference_ids: list[str] = Field(default_factory=list)
     stale_scene_ids: list[str] = Field(default_factory=list)
     conflicts: list[ObjectConflict] = Field(default_factory=list)
     runs: list[SceneRun] = Field(default_factory=list)
@@ -103,6 +104,11 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
         row = StoryboardDraft(id=draft_id.hex, chapter_id=chapter.id, revision=0, raw_text=chapter.raw_text)
     if row.stage == 'delivered':
         raise HTTPException(409, '画布已经交付')
+    # 唯一允许换版的请求是显式退回空划分。旧范围不得直接套用新版。
+    if (row.revision == edit.revision and edit.stage == 'division' and not edit.scenes
+            and edit.source_version != sha256(row.raw_text.encode()).hexdigest()
+            and edit.source_version == sha256(chapter.raw_text.encode()).hexdigest()):
+        row.raw_text = chapter.raw_text
     raw = row.raw_text
     if not raw.strip() or sha256(raw.encode()).hexdigest() != edit.source_version:
         raise HTTPException(409, '章节原文已变化，请刷新后重新划分')

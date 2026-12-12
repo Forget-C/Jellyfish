@@ -55,6 +55,16 @@ export function StoryboardDivisionPage() {
 function DivisionEditor({ initial, projectId, chapterId, reload }: { initial: DraftRead; reload: () => void; projectId: string; chapterId: string }) {
   const uiText = useUiText()
   const navigate = useNavigate()
+  const [latestVersion, setLatestVersion] = useState<string>()
+  const [switching, setSwitching] = useState(false)
+  useEffect(() => {
+    if (!initial.revision) return
+    let active = true
+    void openDivision(projectId, chapterId, 'new').then(latest => {
+      if (active && latest.source_version !== initial.source_version) setLatestVersion(latest.source_version)
+    }).catch(cause => { if (active) setError(apiErrorMessage(cause)) })
+    return () => { active = false }
+  }, [initial, projectId, chapterId])
   const [name, setName] = useState(initial.name)
   const [scenes, setScenes] = useState(initial.scenes)
   const [span, setSpan] = useState<SourceSpan>()
@@ -130,6 +140,16 @@ function DivisionEditor({ initial, projectId, chapterId, reload }: { initial: Dr
     } catch (cause) { setError(apiErrorMessage(cause)) }
     finally { setSaving(false) }
   }
+  const switchSource = async () => {
+    if (!latestVersion) return
+    setSaving(true)
+    try {
+      await StudioChaptersService.saveStoryboardDivision({ projectId, chapterId, draftId: initial.id,
+        requestBody: { revision: initial.revision, source_version: latestVersion, name, scenes: [], stage: 'division' } })
+      reload()
+    } catch (cause) { setError(apiErrorMessage(cause)) }
+    finally { setSaving(false); setSwitching(false) }
+  }
   const submit = (stage: DraftRead['stage']) => gaps.length ? setConfirmStage(stage) : void save(stage)
   const overlap = span && scenes.some(scene => scene.span.start < span.end && scene.span.end > span.start)
   const valid = name.trim() && scenes.every(scene => scene.title.trim())
@@ -146,6 +166,12 @@ function DivisionEditor({ initial, projectId, chapterId, reload }: { initial: Dr
     </PageToolbar>
     <WorkspaceScrollPanel className="management-division">
       {error && <Alert type="error" message={error} />}
+      {latestVersion && <Alert type="info" message={uiText("章节原文已更新，当前仍沿用原版本")}
+        action={<Button disabled={saving} onClick={() => setSwitching(true)}>{uiText("改用最新原文")}</Button>} />}
+      <Modal open={switching} title={uiText("改用最新原文")} onCancel={() => setSwitching(false)}
+        confirmLoading={saving} okText={uiText("确认切换并重新划分")} onOk={() => void switchSource()}>
+        {uiText("切换后将清空本次划分、参考选择和生成结果。原任务仍保留。")}
+      </Modal>
       {analysis && <Alert type={running || analysis.status === 'succeeded' ? 'info' : 'warning'}
         message={running ? uiText("正在智能划分") : analysis.status === 'succeeded' ? uiText("待确认划分") : uiText("智能划分失败，请重新划分")}
         description={analysis.task_id} />}
@@ -165,7 +191,8 @@ function DivisionEditor({ initial, projectId, chapterId, reload }: { initial: Dr
         <Space wrap>
           <Input disabled={saving || running} aria-label={uiText("场次名称")} maxLength={255} value={scene.title} onFocus={() => setFocus(scene.id)}
             onChange={event => setScenes(scenes.map((item, index) => index === i ? { ...item, title: event.target.value } : item))} />
-          <Button disabled={saving || running} onClick={() => setScenes(scenes.filter(item => item.id !== scene.id))}>{uiText("移除场次")}</Button>
+          <Button disabled={saving || running} onClick={() => setScenes(scenes.filter(item => item.id !== scene.id)
+            .map(item => item.predecessor_id === scene.id ? { ...item, predecessor_id: null, continuity_text: null } : item))}>{uiText("移除场次")}</Button>
         </Space>
         <p>{chars.slice(scene.span.start, scene.span.end).join('')}</p>
       </div>)}

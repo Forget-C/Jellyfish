@@ -10,6 +10,7 @@ from app.services.chapters.storyboard_consolidation import ObjectChoice, consoli
 from app.core.contracts.directing.common import Contract
 from app.models.generation_canvas import GenerationCanvas
 from app.models.task import Task
+from app.services.chapters.storyboard_objects import expired_references
 from app.schemas.generation_canvas import (
     CanvasDocument, CanvasSave, CanvasSaved, CanvasSourceIndex, CanvasStoryboardOrigin,
     CanvasStoryboardScene, TextContentCard,
@@ -47,6 +48,15 @@ def scene_document(draft: DraftRead, scene: DraftScene, task: Task, accept_issue
     if result['review_state'] != 'passed' and not accept_issues:
         raise HTTPException(409, '请先核对分镜审查问题')
     document = CanvasDocument.model_validate(result['document'])
+    # 保留既有任务时，前面新增或移除场次会改变显示序号，不改变镜头身份。
+    previous_number = args.get('scene_number')
+    current_number = draft.scenes.index(scene) + 1 if len(draft.scenes) > 1 else None
+    if previous_number != current_number:
+        old = f'第{previous_number}场 · ' if previous_number else ''
+        new = f'第{current_number}场 · ' if current_number else ''
+        for card in document.cards:
+            if card.type in ('direction.shot', 'direction.beat'):
+                card.name = new + card.name.removeprefix(old)
     index = document.storyboard
     if (document.id != draft.canvas_id or not index or index.task_id != task.id
             or index.source_version != draft.source_version):
@@ -139,12 +149,15 @@ async def deliver(db: AsyncSession, project_id: str, chapter_id: str, draft_id: 
     tasks = {task.id: task for task in (await db.scalars(select(Task).where(Task.id.in_(body.task_ids)))).all()}
     if len(tasks) != len(selected):
         raise HTTPException(409, '场次任务已变化')
+    if await expired_references(db, project_id, draft):
+        raise HTTPException(409, '项目参考已失效，请更新对象参考')
     candidates = {scene.id: scene_document(draft, scene, tasks[row.task_ids[scene.id]], body.accept_issues)
                   for scene in selected}
     resolve_objects([tasks[row.task_ids[scene.id]] for scene in selected], body.choices)
     links = {scene.id: tasks[row.task_ids[scene.id]].input_snapshot['run_args'].get('continuity')
              for scene in selected}
     document = assemble_scenes(draft, candidates, links)
+    document.name = draft.name
     if len(selected) > 1:
         consolidate(document, body.choices)
     canvas = await db.get(GenerationCanvas, row.canvas_id, with_for_update=True)
