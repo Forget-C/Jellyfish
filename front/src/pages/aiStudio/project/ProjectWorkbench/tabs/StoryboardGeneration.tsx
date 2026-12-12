@@ -1,4 +1,5 @@
 import { CrossSceneObjects } from './CrossSceneObjects'
+import { useStoryboardImpact } from '../../../directing/useStoryboardImpact'
 import { intersects } from '../../../directing/StoryboardNotes'
 import { useStoryboardSubmission } from './useStoryboardSubmission'
 import { ObjectBatchButton, StoryboardRange } from './StoryboardRange'
@@ -105,7 +106,15 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     submit({ revision: draft.revision, request_id: crypto.randomUUID(), scene_id: sceneId,
       scene_ids: sceneId ? undefined : starting.map(scene => scene.id), retry_task_id: retryTaskId, continuity })
   }
-  const saveScenes = (scenes: DraftRead['scenes']) => void autosave(scenes, 'configure')
+  const confirmImpact = useStoryboardImpact(draft)
+  const saveScenes = async (scenes: DraftRead['scenes']) => {
+    const changed = scenes.filter((scene, i) => scene.predecessor_id !== draft.scenes[i].predecessor_id ||
+      scene.continuity_text !== draft.scenes[i].continuity_text)
+    if (await confirmImpact(changed.map(item => item.id))) await autosave(scenes, 'configure')
+  }
+  const stop = (taskId: string | null) => void update(() => StudioChaptersService.stopChapterStoryboard({
+    ...location, requestBody: { revision: draft.revision, task_id: taskId },
+  }))
   const select = (checked: boolean, sceneId?: string) => {
     saveScenes(draft.scenes.map(scene => !sceneId || scene.id === sceneId ? { ...scene, selected: checked } : scene))
   }
@@ -147,6 +156,8 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       {!progress && <ObjectBatchButton draft={draft} busy={busy} extract={extract} />}
       {!progress && <Button disabled={busy || !selected.length} onClick={() => setBatch(true)}>{uiText("批量选模")}</Button>}
       <Button disabled={busy} onClick={onBack}>{progress ? uiText("修改配置") : uiText("上一步")}</Button>
+      {progress && (!!authorized.length || draft.runs?.some(item => item.status === 'queued')) &&
+        <Button disabled={busy} onClick={() => stop(null)}>{uiText("停止后续生成")}</Button>}
       {(!draft.canvas_id || unstarted.length > 0 || !selected.length) && <Button aria-label={generateLabel} disabled={busy || !!unknown || !starting.length} type="primary" loading={submitting} onClick={() => generate()}>
         {generateLabel}
       </Button>}
@@ -182,7 +193,13 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
         return <section key={scene.id} id={"storyboard-scene-" + scene.id} tabIndex={-1}>
           <strong>{scene.title}</strong>
           {draft.expired_reference_ids?.includes(scene.id) && <Alert type="error" message={uiText("项目参考已失效，请更新对象参考")} />}
-          {draft.stale_scene_ids?.includes(scene.id) && <Alert type="warning" message={uiText("依据已变化，请重新生成")} />}
+          {draft.stale_scene_ids?.includes(scene.id) && <>
+            <Alert type="warning" message={draft.blocked_scenes?.[scene.id] || uiText("依据已变化，请重新生成")} />
+            {!!draft.comparison_shots?.[scene.id]?.length && <details>
+              <summary>{uiText("旧镜头 · 仅供对照")}</summary>
+              {draft.comparison_shots[scene.id].map((text, i) => <p key={i}>{i + 1} · {text}</p>)}
+            </details>}
+          </>}
           {progress && run ? <SceneEvidence key={run.task_id} run={run} previous={previous} /> : <>
           <dl>
             <dt>{uiText("场次原文")}</dt><dd>{Array.from(draft.raw_text).slice(scene.span.start, scene.span.end).join('')}</dd>
@@ -220,6 +237,10 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       </section>})}
       {progress && <>
         {run && <section key={run.task_id} id={"storyboard-run-" + run.scene_id} tabIndex={-1}>
+          {['running', 'queued'].includes(run.status) &&
+            <Button disabled={busy || run.cancel_requested} onClick={() => stop(run.task_id)}>
+              {run.cancel_requested ? uiText("取消中") : uiText("取消任务")}
+            </Button>}
           {run.error && !run.history.failure && <Alert type="error" message={run.error} />}
           {['failed', 'cancelled'].includes(run.status) &&
             <Button disabled={busy || !!unknown} onClick={() => generate(run.scene_id, run.task_id)}>{uiText("重试本场")}</Button>}

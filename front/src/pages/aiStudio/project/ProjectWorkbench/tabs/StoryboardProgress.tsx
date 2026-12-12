@@ -17,7 +17,8 @@ export function useSceneProgress(draft: DraftRead, selected: DraftScene[], scene
     const failed = run?.status === 'failed' || run?.status === 'cancelled'
     const waiting = !run && scene.predecessor_id && !scene.continuity_text
     const done = run?.status === 'succeeded' && !review && !expired && !stale
-    const status = expired ? uiText("参考已失效") : stale ? uiText("需重新生成")
+    const status = run?.cancel_requested ? uiText("取消中") : expired ? uiText("参考已失效")
+      : stale && draft.blocked_scenes?.[scene.id] && scene.predecessor_id ? uiText("待核对承接") : stale ? uiText("需重新生成")
       : run?.question ? uiText("待答复") : run?.review_status === 'blocked' ? uiText("待修正") : review ? uiText("待核对")
         : failed ? (run.status === 'failed' ? uiText("生成失败") : uiText("已取消"))
           : done ? uiText("已完成") : run?.status === 'queued' ? uiText("排队中")

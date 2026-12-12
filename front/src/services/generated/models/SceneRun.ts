@@ -20,6 +20,7 @@ export type SceneRun = {
     history: StoryboardHistory;
     context?: (SceneContext | null);
     status: string;
+    cancel_requested?: boolean;
     continuity?: (SceneContinuity | null);
     error?: (string | null);
     question?: (StoryboardQuestion | null);

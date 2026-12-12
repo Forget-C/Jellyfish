@@ -1,4 +1,5 @@
-import { StoryboardNotes } from './StoryboardNotes'
+import { useStoryboardImpact } from './useStoryboardImpact'
+import { intersects, StoryboardNotes } from './StoryboardNotes'
 import { StoryboardObjectCards } from './StoryboardObjectCards'
 import { VideoModelPicker } from './StoryboardVideoModel'
 import { xStoryboardWindow } from './storyboardWindow'
@@ -16,6 +17,7 @@ type Props = { projectId: string; chapterId: string; draft: DraftRead; scene: Dr
 /** 只在保存时采用本场输入，返回同一个创建抽屉。 */
 export function StoryboardContextEditor({ projectId, chapterId, draft, scene, onBack }: Props) {
   const uiText = useUiText()
+  const confirmImpact = useStoryboardImpact(draft)
   const initial = draft.contexts?.[scene.id]
   const [note, setNote] = useState(initial?.note || '')
   const [model, setModel] = useState(initial?.model_id)
@@ -114,6 +116,20 @@ export function StoryboardContextEditor({ projectId, chapterId, draft, scene, on
       return file ? [[id, file]] : []
     }))
     try {
+      const affected = draft.scenes.filter(item => {
+        const applied = (list: typeof notes) => JSON.stringify(list.filter(entry => intersects(entry, item) &&
+          !entry.excluded?.includes(item.id) && entry.choice !== 'skip').map(entry => [entry.id, entry.scope, entry.choice, entry.text]))
+        if (applied(notes) !== applied(draft.shooting_notes || [])) return true
+        if (item.id !== scene.id) return false
+        if (note.trim() !== (initial?.note || '') || (model ?? null) !== (initial?.model_id ?? null)) return true
+        const old = initial?.objects || []
+        if (action === 'saved') return false
+        if (action === 'skip') return old.length > 0
+        return old.length !== Object.keys(choices).length || old.some(obj =>
+          !(obj.id in choices) || choices[obj.id] !== (obj.asset_id ?? null) ||
+          expectedImages[obj.id] !== (obj.image_file_id ?? undefined) || storyIds[obj.id] !== (obj.story_id ?? undefined))
+      })
+      if (!await confirmImpact(affected.map(item => item.id))) { setSaving(false); return }
       const { data } = await StudioChaptersService.saveStoryboardContext({ xStoryboardWindow, projectId, chapterId, draftId: draft.id,
         requestBody: { revision: draft.revision, scene_id: scene.id, note, shooting_notes: notes, model_id: model ?? null, model_changed: modelChanged,
           object_action: action, object_task: references?.task_id, choices, expected_images: expectedImages,

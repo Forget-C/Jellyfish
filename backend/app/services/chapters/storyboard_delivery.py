@@ -17,7 +17,7 @@ from app.schemas.generation_canvas import (
 )
 from app.services.chapters.canvases import DELIVERY_RECEIPT
 from app.services.chapters.storyboard_generation import lock_draft
-from app.services.chapters.storyboards import DraftRead, DraftScene, read_draft, review_status
+from app.services.chapters.storyboards import DraftRead, DraftScene, missing_continuity, read_draft, review_status
 from app.services.generation_canvas.store import CanvasStore
 
 
@@ -168,6 +168,8 @@ async def deliver(db: AsyncSession, project_id: str, chapter_id: str, draft_id: 
         raise HTTPException(409, '请先确认当前场次范围')
     draft = read_draft(row)
     selected = [scene for scene in draft.scenes if scene.selected]
+    if missing_continuity(row.scenes).intersection(active):
+        raise HTTPException(409, '请核对承接依据')
     if not selected or {scene.id for scene in selected} != set(active):
         raise HTTPException(409, '仍有场次待生成')
     tasks = {task.id: task for task in (await db.scalars(select(Task).where(Task.id.in_(body.task_ids)))).all()}

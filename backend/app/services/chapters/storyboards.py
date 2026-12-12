@@ -97,6 +97,7 @@ class SceneRun(Contract):
     history: StoryboardHistory
     context: SceneContext | None = None
     status: str
+    cancel_requested: bool = False
     continuity: SceneContinuity | None = None
     error: str | None = None
     question: StoryboardQuestion | None = None
@@ -139,6 +140,7 @@ class DraftRead(DivisionEdit):
     contexts: dict[str, SceneContext] = Field(default_factory=dict)
     expired_reference_ids: list[str] = Field(default_factory=list)
     stale_scene_ids: list[str] = Field(default_factory=list)
+    comparison_shots: dict[str, list[str]] = Field(default_factory=dict)
     analysis_task_id: str | None = None
     object_task_ids: dict[str, str] = Field(default_factory=dict)
     object_task_statuses: dict[str, str] = Field(default_factory=dict)
@@ -271,9 +273,8 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
         chosen = {item.id for item in scenes if item.selected}
         affected = {item.id for item in scenes if item.id not in old or item.span != old[item.id].span
                     or item.predecessor_id != old[item.id].predecessor_id
-                    or (item.predecessor_id and (
-                        old[item.predecessor_id].selected != (item.predecessor_id in chosen)
-                        or (item.predecessor_id not in chosen and item.continuity_text != old[item.id].continuity_text)))}
+                    or (item.predecessor_id and item.continuity_text and
+                        old[item.predecessor_id].selected != (item.predecessor_id in chosen))}
         row.task_ids = {item.id: row.task_ids[item.id] for item in scenes if item.id in (row.task_ids or {})}
         affected.update(item.id for item in scenes if item.id in old and item.continuity_text != old[item.id].continuity_text)
         invalidate_runs(row, scenes, affected)
@@ -286,6 +287,17 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
     db.add(row)
     await db.flush()
     return read_draft(row)
+
+
+def missing_continuity(scenes):
+    """暂时缺少承接时保留候选身份，补选后仍按实际依赖校验。"""
+    selected = {item['id'] for item in scenes if item.get('selected', True)}
+    missing = set()
+    for item in scenes:
+        prior = item.get('predecessor_id')
+        if prior and (prior in missing or (prior not in selected and not item.get('continuity_text'))):
+            missing.add(item['id'])
+    return missing
 
 
 class StoryboardDraftSummary(Contract):
@@ -321,7 +333,8 @@ async def list_drafts(db: AsyncSession, project_id: str, chapter_id: str) -> lis
         item = StoryboardDraftSummary(id=row.id, name=row.name, stage=row.stage, revision=row.revision,
                                       analysis_status=statuses.get(f'{row.id}:{row.analysis_revision}'))
         selected = [scene['id'] for scene in row.scenes if scene.get('selected', True)]
-        tasks = [states[row.task_ids[key]] for key in selected if key in (row.task_ids or {})]
+        suspended = missing_continuity(row.scenes)
+        tasks = [states[row.task_ids[key]] for key in selected if key in (row.task_ids or {}) and key not in suspended]
         if tasks and not item.analysis_status:
             done = sum(review_status(task) == 'passed' for task in tasks)
             ready = {key for key, value in row.task_ids.items() if review_status(states[value]) == 'passed'}
@@ -330,7 +343,7 @@ async def list_drafts(db: AsyncSession, project_id: str, chapter_id: str) -> lis
             stage = ('待答复' if any(task.stage == AWAITING_STORYBOARD_ANSWER for task in tasks) else
                      '生成失败' if any(task.status in ('failed', 'cancelled') for task in tasks) else
                      '待核对' if any(review_status(task) in ('pending', 'blocked') for task in tasks) else
-                     '待确认承接' if waiting else
+                     '待确认承接' if waiting or suspended.intersection(selected) else
                      '待核对' if done == len(selected) else '待生成' if done == len(tasks) else '生成中')
             if done == len(selected) and done > 1 and conflicts(tasks):
                 stage = '待整合确认'

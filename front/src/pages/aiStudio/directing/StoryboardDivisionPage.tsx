@@ -1,3 +1,4 @@
+import { useStoryboardImpact } from './useStoryboardImpact'
 import { xStoryboardWindow } from './storyboardWindow'
 import { Alert, Button, Dropdown, Input, Modal, Select, Space } from 'antd'
 import { Navigate, useParams } from 'react-router-dom'
@@ -147,9 +148,11 @@ export function DivisionEditor({ initial, initialFocus, projectId, chapterId, on
     showList(true)
     requestAnimationFrame(() => document.getElementById('division-row-' + id)?.scrollIntoView({ block: 'nearest' }))
   }
+  const confirmImpact = useStoryboardImpact(initial)
   const persist = (values: DraftRead['scenes']) => {
     setScenes(values)
-    if (candidate) return
+    if (candidate || initial.runs?.length && initial.scenes.some(old =>
+      !values.some(item => item.id === old.id && sameSpan(item.span, old.span)))) return
     setChecking(false)
     if (!values.length || !invalidDivision(values, chars)) {
       setAnalysis(undefined)
@@ -175,6 +178,9 @@ export function DivisionEditor({ initial, initialFocus, projectId, chapterId, on
     discard: () => setLeaving(true),
   })
   const save = async (stage: DraftRead['stage'], values = scenes) => {
+    const changed = initial.scenes.filter(old => !values.some(item => item.id === old.id &&
+      sameSpan(item.span, old.span) && item.predecessor_id === old.predecessor_id))
+    if (!await confirmImpact(changed.map(item => item.id))) return
     setSaving(true)
     setError('')
     try {

@@ -617,6 +617,7 @@ export type { SpaceRuleFields } from './models/SpaceRuleFields';
 export type { SpatialAnchorCard } from './models/SpatialAnchorCard';
 export type { SpatialDesignRelations } from './models/SpatialDesignRelations';
 export type { SpatialReferencePayload } from './models/SpatialReferencePayload';
+export type { StopGeneration } from './models/StopGeneration';
 export type { StoryboardAnswer } from './models/StoryboardAnswer';
 export type { StoryboardApplication } from './models/StoryboardApplication';
 export type { StoryboardAttemptRead } from './models/StoryboardAttemptRead';
