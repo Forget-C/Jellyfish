@@ -84,7 +84,7 @@ try {
       await page.screenshot({path:join(output, `chapter-${theme}-${viewport.width}-${viewport.height}.png`),animations:'disabled'})
       await close.click()
       await page.getByRole('searchbox', {name:'搜索章节',exact:true}).waitFor()
-      assert.equal(await raw.getByRole('button', {name:/夜入长安 · 编辑章节/}).evaluate(button => button === document.activeElement), true)
+      await raw.getByRole('button', {name:/夜入长安 · 编辑章节/}).and(page.locator(':focus')).waitFor()
     }
   }
   await page.goto(`${origin}/projects/p-unknown?tab=chapters`)
