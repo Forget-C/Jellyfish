@@ -4,7 +4,7 @@ import { spawn, execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
+import { closeCanvasDetails, openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createServer } from 'vite'
 const { chromium } = createRequire(import.meta.url)('playwright')
@@ -51,7 +51,9 @@ try {
     ...['a', 'b'].map(id => ({ id, type: 'model.video', model_id: 'video-frames', config: { ratio: '16:9', seconds: 5 },
       prompt: { segments: [{ id: 'p', kind: 'text', text: '手持方块' }] },
       acceptance_requirements: [{ id: 'cube', content: '手持方块', scope: '首帧' }] })),
-  ] }
+    { id: 'check', type: 'review.check' },
+  ], edges: [{ id: 'observe', source_card: 'a', source_port: 'check_basis', target_card: 'check', target_port: 'check_basis' }],
+  input_order: { check: { check_basis: ['observe'] } } }
   await send(url, { request_id: 'seed', expected_revision: canvas.revision, document }, 'PUT')
   await send(api + '/test/video-controls', { release: true })
   const versions = []
@@ -69,6 +71,20 @@ try {
     assert.equal((await get(check + '/reports'))[0].results[0].outcome, 'conforming')
   }
   await page.goto('http://127.0.0.1:4293/canvases/' + canvas.id)
+  await openCanvasCard(page, 'check')
+  const card = page.getByRole('dialog', { name: /^(检查|验收)卡$/ })
+  await card.getByRole('tab', { name: '联合验收' }).click()
+  await card.getByRole('button', { name: '按制作片段预填' }).click()
+  const list = card.getByRole('list', { name: '接缝顺序' }).getByRole('listitem')
+  await list.last().getByRole('button', { name: '上移' }).click()
+  await card.getByRole('tab', { name: '检查记录' }).click()
+  await card.getByRole('tab', { name: '联合验收' }).click()
+  await list.first().getByText(new RegExp(versions[0].slice(0, 8))).waitFor()
+  await closeCanvasDetails(page)
+  await openCanvasCard(page, 'check')
+  await card.getByRole('tabpanel', { name: '联合验收' }).waitFor()
+  assert.equal(await list.count(), 0)
+  await closeCanvasDetails(page)
   await openCanvasCard(page, 'a')
   await page.getByRole('button', { name: '生成检查', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '生成检查', exact: true })
@@ -80,6 +96,19 @@ try {
   await rows.first().getByText(new RegExp(versions[1].slice(0, 8))).waitFor()
   await rows.last().getByRole('button', { name: '上移' }).click()
   await rows.first().getByText(new RegExp(versions[0].slice(0, 8))).waitFor()
+  await dialog.getByRole('tab', { name: '检查记录' }).click()
+  await dialog.getByRole('tab', { name: '联合验收' }).click()
+  assert.equal(await rows.count(), 2, 'joint choices survive a visit to reports')
+  await rows.first().getByText(new RegExp(versions[0].slice(0, 8))).waitFor()
+  await dialog.locator('.ant-modal-close').click()
+  await dialog.waitFor({ state: 'hidden' })
+  await page.getByRole('button', { name: '生成检查', exact: true }).click()
+  assert.equal(await dialog.getByRole('tab', { name: '联合验收' }).getAttribute('aria-selected'), 'true')
+  assert.equal(await rows.count(), 0, 'close clears unsubmitted joint choices')
+  await dialog.getByRole('combobox', { name: '本次验收模型' }).click()
+  await page.locator('.ant-select-dropdown:visible').getByText('qwen3-vl-plus', { exact: true }).click()
+  await dialog.getByRole('button', { name: '按制作片段预填' }).click()
+  await rows.last().getByRole('button', { name: '上移' }).click()
   const preview = dialog.getByRole('button', { name: '核对联合验收' })
   await preview.click()
   await dialog.getByText(/qwen3-vl-plus.*预计调用 1 次/).waitFor()

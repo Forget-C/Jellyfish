@@ -239,7 +239,7 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
         <CanvasEditorTabs activeKey={tab} onChange={setTab} items={[
           { key: 'pre', label: uiText("生成前检查"), forceRender: true, children: pre },
           ...direct ? [{ key: 'automatic', label: uiText("自动验收"), children: <AutomaticCheckSettings target={state.raw as AutomaticTarget} /> }] : [],
-          { key: 'post', label: uiText("生成后检查"), forceRender: true, children: <PostCheckPanel checkModelId={state.checkModelId} modelName={state.modelName}
+          { key: 'post', label: uiText("生成后检查"), forceRender: true, children: editorOpen && <PostCheckPanel key={state.targetId} checkModelId={state.checkModelId} modelName={state.modelName}
             projectId={projectId} canvasId={canvasId} cardId={cardId} savedRevision={savedRevision}
             active={!!editorOpen && tab === 'post'} disabled={!!disabled || !!documentPending || cancelling} reports={reports} onReport={accepted => {
               showReport(accepted)
@@ -249,8 +249,8 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
             card={card} updateCard={onChange} configDisabled={!!disabled || cancelling} automaticCheckRunId={automaticCheckRunId}
             automaticWaitExpired={state.automaticWaitExpired} targetReportId={state.postTarget?.reportId} targetSerial={state.postTarget?.serial} onOpenReport={state.openReport} onCancel={cancel} cancelling={cancelling}
             onRefreshReports={state.refresh} /> },
-          { key: 'joint', label: uiText("联合验收"), children: tab === 'joint' && editorOpen &&
-            <JointCheckPanel key={`${savedRevision}:${state.checkModelId}`} /> },
+          { key: 'joint', label: uiText("联合验收"), children: editorOpen &&
+            <JointCheckPanel key={`${state.targetId}:${savedRevision}:${state.checkModelId}`} /> },
           { key: 'history', label: uiText("检查记录"), forceRender: true, children: history },
         ]} />
       </CanvasEditorFooter.Provider>
