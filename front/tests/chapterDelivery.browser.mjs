@@ -680,6 +680,13 @@ try {
   await drawer.getByLabel('雨景镜头 2 描述').waitFor()
   await page.reload()
   assert.deepEqual((await request(solo + query)).runs[0].shots, ['大', '雨。'])
+  const checks = (await (await fetch(controls)).json()).storyboard_recheck_calls
+  await request(controls, 'POST', { storyboard_recheck_release: true })
+  await drawer.getByLabel('雨景镜头 2 描述').fill('低机位收在雨滴上')
+  await button('保存镜头描述').click()
+  await button('确认并生成画布').waitFor()
+  assert.equal((await (await fetch(controls)).json()).storyboard_recheck_calls, checks + 1)
+  assert.deepEqual((await request(solo + query)).runs[0].descriptions, ['大', '低机位收在雨滴上'])
   await button('与下一镜换序').click()
   await button('确认定向重做').click()
   await drawer.getByText('镜头 1 · 雨。', { exact: true }).waitFor()
