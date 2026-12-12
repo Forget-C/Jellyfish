@@ -342,8 +342,8 @@ async def confirm_storyboard_review(chapter_id: str, project_id: str, draft_id: 
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/deliver', operation_id='deliver_chapter_storyboard')
 async def deliver_chapter_storyboard(chapter_id: str, project_id: str, draft_id: UUID,
                                      body: storyboard_delivery.DeliveryRequest,
-                                     db: AsyncSession = Depends(editing_db)) -> ApiResponse[CanvasSaved]:
-    """确认当前候选并首次写入正式画布。"""
+                                     db: AsyncSession = Depends(editing_db)) -> ApiResponse[CanvasSaved | None]:
+    """确认当前候选。延后交付返回空值，通过草稿读取进度，完成后重放返回首次回执。"""
     return success_response(await storyboard_delivery.deliver(db, project_id, chapter_id, draft_id, body))
 
 

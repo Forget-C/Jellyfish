@@ -537,7 +537,7 @@ async def set_control(body: dict = Body(...)):
         from app.models.generation_canvas import CanvasEvent
         async with sessions.begin() as db:
             await db.execute(delete(CanvasEvent))
-    for key in ('fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
+    for key in ('pause_worker', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
         if key in body:
             control[key] = body[key]
     if storyboard_video_fixture:
@@ -694,7 +694,8 @@ async def lifespan(_app):
     worker = TaskWorker(sessions, client=client, limits=WorkerLimits(submit=1) if storyboard_video_fixture else None)
     async def tick():
         while True:
-            await worker.tick()
+            if not control.get("pause_worker"):
+                await worker.tick()
             await asyncio.sleep(.05)
     runner = asyncio.create_task(tick())
     def report_worker_failure(future):

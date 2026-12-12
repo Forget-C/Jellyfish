@@ -1223,6 +1223,7 @@
   "创建时间：{{value1}}": "Created: {{value1}}",
   "创建独立项目副本": "Create independent project copy",
   "创建画布": "Create canvas",
+  "正在创建画布…": "Creating canvas…",
   "待创建画布": "Ready to create canvas",
   "尚未应用的镜头描述": "Unapplied shot descriptions",
   "返回处理": "Return to edits",

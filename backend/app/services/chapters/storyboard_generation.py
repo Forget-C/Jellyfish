@@ -46,7 +46,8 @@ class GenerationRequest(Contract):
     scene_ids: list[Identity] | None = Field(default=None, min_length=1)
 
 
-async def lock_draft(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUID) -> StoryboardDraft:
+async def lock_draft(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUID,
+                     *, opening: bool = False) -> StoryboardDraft:
     """针对一个流程串行核实重复提交及交付请求。"""
     scope = (StoryboardDraft.id == draft_id.hex, StoryboardDraft.chapter_id == chapter_id)
     if db.get_bind().dialect.name == 'sqlite':
@@ -55,7 +56,8 @@ async def lock_draft(db: AsyncSession, project_id: str, chapter_id: str, draft_i
         *scope, Chapter.project_id == project_id).with_for_update().execution_options(populate_existing=True))
     if not row:
         raise HTTPException(404, '未找到该分镜草稿')
-    storyboards.check_editor(db, row)
+    if not opening:
+        storyboards.check_editor(db, row)
     return row
 
 
@@ -65,8 +67,8 @@ async def editor_access(db: AsyncSession, project_id: str, chapter_id: str, draf
     if command.action == 'check':
         row = await storyboards.load_draft(db, project_id, chapter_id, draft_id)
     else:
-        row = await lock_draft(db, project_id, chapter_id, draft_id)
-    if row.stage != 'delivered':
+        row = await lock_draft(db, project_id, chapter_id, draft_id, opening=command.action == 'open')
+    if row.stage not in ('delivered', 'delivering'):
         if command.action == 'take' and command.epoch != row.editor_epoch:
             raise HTTPException(409, '编辑窗口已变化，请核对后重试')
         if command.action == 'release' and row.editor_window == window.hex and command.epoch == row.editor_epoch:
@@ -75,7 +77,7 @@ async def editor_access(db: AsyncSession, project_id: str, chapter_id: str, draf
         if command.action == 'take' or (command.action == 'open' and not row.editor_window):
             row.editor_window = window.hex
             row.editor_epoch += 1
-    return storyboards.EditorAccess(editable=row.editor_window == window.hex and row.stage != 'delivered',
+    return storyboards.EditorAccess(editable=row.editor_window == window.hex and row.stage not in ('delivered', 'delivering'),
                                     epoch=row.editor_epoch, revision=row.revision)
 
 

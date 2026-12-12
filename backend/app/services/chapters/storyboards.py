@@ -42,6 +42,8 @@ class EditorAccess(Contract):
 
 def check_editor(db: AsyncSession, row: StoryboardDraft) -> None:
     """在业务写入所持的同一行锁内核实窗口，未启用窗口的接口草稿仍按修订校验。"""
+    if row.stage == 'delivering':
+        raise HTTPException(409, '正在创建画布，草稿只读')
     if ('storyboard_window' in db.info and row.editor_epoch and row.stage != 'delivered'
             and row.editor_window != db.info['storyboard_window']):
         raise HTTPException(409, '当前窗口只读，请先接管编辑')
@@ -139,6 +141,7 @@ class DraftRead(DivisionEdit):
     name: Text = Field(max_length=255)
     raw_text: str
     canvas_id: str | None = None
+    delivering: bool = False
     delivered: bool = False
     delivered_tasks: dict[str, str] = Field(default_factory=dict)
     shooting_notes: list[DraftShootingNote] = Field(default_factory=list)
@@ -193,7 +196,8 @@ def read_draft(row: StoryboardDraft) -> DraftRead:
     return DraftRead(id=row.id, canvas_id=row.canvas_id, raw_text=row.raw_text, shooting_notes=row.shooting_notes or [],
                      contexts=row.contexts or {}, source_version=sha256(row.raw_text.encode()).hexdigest(),
                      waiting_scene_ids=row.waiting_authorizations or [],
-                     revision=row.revision, name=row.name, scenes=row.scenes, stage=row.stage)
+                     revision=row.revision, name=row.name, scenes=row.scenes, delivering=row.stage == 'delivering',
+                     stage='configure' if row.stage == 'delivering' else row.stage)
 
 
 async def load_draft(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUID) -> StoryboardDraft:
@@ -326,6 +330,7 @@ class StoryboardDraftSummary(Contract):
     name: str
     revision: int
     stage: Literal['division', 'configure']
+    delivering: bool = False
     progress: str | None = None
 
     analysis_status: str | None = None
@@ -350,6 +355,10 @@ async def list_drafts(db: AsyncSession, project_id: str, chapter_id: str) -> lis
     summaries = []
     assets = None
     for row in drafts:
+        if row.stage == 'delivering':
+            summaries.append(StoryboardDraftSummary(id=row.id, name=row.name, stage='configure',
+                revision=row.revision, delivering=True, progress='正在创建画布…'))
+            continue
         item = StoryboardDraftSummary(id=row.id, name=row.name, stage=row.stage, revision=row.revision,
                                       analysis_status=statuses.get(f'{row.id}:{row.analysis_revision}'))
         selected = [scene['id'] for scene in row.scenes if scene.get('selected', True)]

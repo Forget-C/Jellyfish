@@ -140,6 +140,7 @@ export type { ApiResponse_TaskStatusRead_ } from './models/ApiResponse_TaskStatu
 export type { ApiResponse_TemporaryInputs_ } from './models/ApiResponse_TemporaryInputs_';
 export type { ApiResponse_TextLabRunStatus_ } from './models/ApiResponse_TextLabRunStatus_';
 export type { ApiResponse_Union_ActorImageParametersRead__NoneType__ } from './models/ApiResponse_Union_ActorImageParametersRead__NoneType__';
+export type { ApiResponse_Union_CanvasSaved__NoneType__ } from './models/ApiResponse_Union_CanvasSaved__NoneType__';
 export type { ApiResponse_Union_DivisionAnalysis__NoneType__ } from './models/ApiResponse_Union_DivisionAnalysis__NoneType__';
 export type { ApiResponse_Union_DivisionSaved__NoneType__ } from './models/ApiResponse_Union_DivisionSaved__NoneType__';
 export type { ApiResponse_Union_ShootingCheckRead__NoneType__ } from './models/ApiResponse_Union_ShootingCheckRead__NoneType__';
