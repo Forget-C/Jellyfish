@@ -1,4 +1,12 @@
 {
+  "补选「{{scene}}」": "Include “{{scene}}”",
+  "确认承接说明": "Confirm continuity notes",
+  "{{scene}}承接说明": "Continuity notes for {{scene}}",
+  "填写「{{scene}}」的结束状态": "Enter the final state of “{{scene}}”",
+  "确认承接并生成": "Confirm continuity and generate",
+  "{{scene}}承接场次": "Preceding scene for {{scene}}",
+  "独立生成": "Generate independently",
+  "等待「{{scene}}」确认承接": "Waiting for continuity confirmation from “{{scene}}”",
   "整章正文": "Full chapter text",
   "返回章节画布": "Back to chapter canvases",
   "章节原文已变化，画布仍使用创建时的原文。": "The chapter has changed. This canvas still uses the text from when it was created.",

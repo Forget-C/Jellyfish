@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { SceneContinuity } from './SceneContinuity';
 import type { StoryboardQuestion } from './StoryboardQuestion';
 import type { StoryboardReviewIssue } from './StoryboardReviewIssue';
 /**
@@ -11,6 +12,7 @@ export type SceneRun = {
     scene_id: string;
     task_id: string;
     status: string;
+    continuity?: (SceneContinuity | null);
     error?: (string | null);
     question?: (StoryboardQuestion | null);
     issues?: Array<StoryboardReviewIssue>;

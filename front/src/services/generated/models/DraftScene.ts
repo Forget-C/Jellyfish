@@ -11,4 +11,6 @@ export type DraftScene = {
     title: string;
     span: SourceSpan;
     selected?: boolean;
+    predecessor_id?: (string | null);
+    continuity_text?: (string | null);
 };

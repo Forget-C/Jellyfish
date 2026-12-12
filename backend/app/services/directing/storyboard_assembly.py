@@ -55,6 +55,8 @@ def storyboard_design_inputs(args: dict) -> dict:
             'source_explanations': args.get('source_explanations', []), 'source_start': args.get('source_start'),
             'shooting_notes': args.get('shooting_notes', []), 'supported_design_fields': storyboard_design_fields(),
             'subject_card_types': sorted(SUBJECT_PORTS), 'required_subject_card_types': sorted(REQUIRED_SUBJECTS)}
+    if args.get('continuity'):
+        inputs['continuity'] = args['continuity']
     capability = args.get('production_capability') or {}
     if capability.get('modality') == 'video':
         inputs['video_timing'] = video_timing(CanvasModelCapability.model_validate(capability))

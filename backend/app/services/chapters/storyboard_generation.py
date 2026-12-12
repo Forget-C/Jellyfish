@@ -6,7 +6,8 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.directing.common import Contract
-from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
+from app.core.contracts.directing.storyboard_interaction import SceneContinuity, StoryboardAnswer
+from app.models.generation_canvas import GenerationCanvas
 from app.models.directing import StoryboardDraft
 from app.models.llm import ModelCategoryKey, Provider
 from app.models.studio import Chapter
@@ -25,6 +26,8 @@ class GenerationRequest(Contract):
     """核对页面所见的划分修订。"""
 
     revision: int
+    scene_id: str | None = None
+    continuity: SceneContinuity | None = None
 
 
 async def lock_draft(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUID) -> StoryboardDraft:
@@ -57,6 +60,7 @@ async def progress(db: AsyncSession, row: StoryboardDraft) -> DraftRead:
         candidate = task.result if task.status == 'succeeded' else None
         runs.append(SceneRun(
             scene_id=scene_id, task_id=task_id, status=task.status, error=task.error_message,
+            continuity=task.input_snapshot['run_args'].get('continuity'),
             question=task.storyboard_interaction['pending'] if pending else None,
             issues=candidate['review']['issues'] if candidate else [],
             shots=[item['excerpt'] for item in candidate['review_draft']['shots']] if candidate else [],
@@ -65,7 +69,8 @@ async def progress(db: AsyncSession, row: StoryboardDraft) -> DraftRead:
     return draft
 
 
-async def submit_scene(db: AsyncSession, draft: DraftRead, scene: DraftScene, canvas: CanvasRead) -> Task:
+async def submit_scene(db: AsyncSession, draft: DraftRead, scene: DraftScene, canvas: CanvasRead,
+                       continuity: SceneContinuity | None = None) -> Task:
     """只将该场次的摘录交给模型，由共同画布契约校验候选。"""
     model = await get_model_by_category(db, ModelCategoryKey.text)
     provider = await db.get(Provider, model.provider_id)
@@ -77,6 +82,8 @@ async def submit_scene(db: AsyncSession, draft: DraftRead, scene: DraftScene, ca
         'shooting_notes': [], 'objects': [], 'production_model_id': None, 'pending_modality': 'image',
         'production_capability': None, 'model_aware_production': True, 'production_model_name': None,
     }
+    if continuity:
+        args['continuity'] = continuity.model_dump(mode='json')
     return await TaskService(db).submit(
         kind=STORYBOARD_KIND, title=f'生成分镜 · {scene.title}', target_type='storyboard_draft',
         target_id=draft.id, project_id=canvas.project_id, provider_id=provider.id,
@@ -93,12 +100,34 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
     row = await lock_draft(db, project_id, chapter_id, draft_id)
     if row.revision != body.revision or row.stage != 'configure':
         raise HTTPException(409, '请核对当前场次划分')
+    draft = read_draft(row)
+    if body.continuity:
+        scene = next((item for item in draft.scenes if item.id == body.scene_id and item.selected), None)
+        link = body.continuity
+        if not scene or scene.predecessor_id != link.scene_id:
+            raise HTTPException(409, '承接场次已变化')
+        tasks = dict(row.task_ids or {})
+        if tasks.get(link.scene_id) != link.task_id or not link.task_id:
+            raise HTTPException(409, '前场任务已变化')
+        previous = await db.get(Task, link.task_id)
+        if previous.status != 'succeeded':
+            raise HTTPException(409, '请先完成前场分镜')
+        if scene.id not in tasks:
+            canvas = await db.get(GenerationCanvas, row.canvas_id)
+            target = CanvasRead(id=canvas.id, project_id=project_id, revision=canvas.revision, document=canvas.document)
+            task = await submit_scene(db, draft, scene, target, link)
+            row.task_ids = {**tasks, scene.id: task.id}
+            await db.flush()
+        return await progress(db, row)
     if row.task_ids:
         return await progress(db, row)
-    draft = read_draft(row)
     selected = [scene for scene in draft.scenes if scene.selected]
     if not selected:
         raise HTTPException(422, '请至少选择一个场次')
+    selected_ids = {scene.id for scene in selected}
+    for scene in selected:
+        if scene.predecessor_id and scene.predecessor_id not in selected_ids and not scene.continuity_text:
+            raise HTTPException(422, f'请补充「{scene.title}」的承接说明或补选前场')
     basis = CreativeBasisCard(id=uuid4().hex, text=row.raw_text, selection_start=0,
                               selection_end=len(row.raw_text), source_locator=f'{row.name} · {draft.source_version[:8]}')
     fixed = CanvasFixedSource(card_id=basis.id, chapter_id=chapter_id,
@@ -109,7 +138,10 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
     target = CanvasRead(id=canvas.id, project_id=project_id, revision=canvas.revision, document=canvas.document)
     tasks = {}
     for scene in selected:
-        task = await submit_scene(db, draft, scene, target)
+        if scene.predecessor_id in selected_ids:
+            continue
+        link = SceneContinuity(scene_id=scene.predecessor_id, text=scene.continuity_text) if scene.predecessor_id else None
+        task = await submit_scene(db, draft, scene, target, link)
         tasks[scene.id] = task.id
     row.task_ids = tasks
     await db.flush()

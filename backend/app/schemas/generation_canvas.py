@@ -4,6 +4,7 @@ from datetime import datetime
 from typing import Annotated, Any, ClassVar, Literal
 from pydantic import PrivateAttr, BaseModel, ConfigDict, Field, field_validator, model_validator
 from app.core.contracts.directing.storyboard_prompt import GeneratedVideoPrompt
+from app.core.contracts.directing.storyboard_interaction import SceneContinuity
 from app.schemas.common import ApiResponse
 from app.core.contracts.media import VideoMediaInput
 from app.core.contracts.model_capabilities import (
@@ -981,6 +982,7 @@ class CanvasStoryboardScene(BaseModel):
     end: int = Field(gt=0)
     task_id: str | None
     shot_ids: list[str]
+    continuity: SceneContinuity | None = None
 
 
 class CanvasStoryboard(BaseModel):

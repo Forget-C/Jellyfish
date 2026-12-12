@@ -51,7 +51,7 @@ def scene_document(draft: DraftRead, scene: DraftScene, task: Task, accept_issue
     return document
 
 
-def assemble_scenes(draft: DraftRead, candidates: dict[str, CanvasDocument]) -> CanvasDocument:
+def assemble_scenes(draft: DraftRead, candidates: dict[str, CanvasDocument], links: dict) -> CanvasDocument:
     """保持原文顺序，合并各场独立图，未生成场次也保留摘录与来源。"""
     document = next(iter(candidates.values()))
     index = document.storyboard
@@ -68,7 +68,17 @@ def assemble_scenes(draft: DraftRead, candidates: dict[str, CanvasDocument]) -> 
         source = CanvasSourceIndex(card_id=basis_id, start=start, end=end, excerpt=excerpt,
                                    source_version=draft.source_version)
         index.origins[card.id] = CanvasStoryboardOrigin(semantic_key=f'scene:{scene.id}', sources=[source])
-        index.scenes.append(CanvasStoryboardScene(scene_id=scene.id, title=scene.title, card_id=card.id,
+        continuity = links.get(scene.id)
+        if continuity:
+            previous = next(item for item in index.scenes if item.scene_id == continuity['scene_id'])
+            if previous.task_id != continuity['task_id']:
+                raise HTTPException(409, '前场任务已变化，请重新核对承接')
+            note = TextContentCard(id=uuid4().hex, text=continuity['text'])
+            cards.append(note)
+            document.display_titles[f'card:{note.id}'] = f'承接 · {previous.title} → {scene.title}'
+            index.origins[note.id] = CanvasStoryboardOrigin(
+                semantic_key=f'continuity:{scene.id}', sources=index.origins[previous.card_id].sources)
+        index.scenes.append(CanvasStoryboardScene(continuity=continuity, scene_id=scene.id, title=scene.title, card_id=card.id,
             start=start, end=end, task_id=part.storyboard.task_id if part else None,
             shot_ids=[shot.shot_id for shot in part.storyboard.shots] if part else []))
         if not part:
@@ -117,7 +127,9 @@ async def deliver(db: AsyncSession, project_id: str, chapter_id: str, draft_id: 
         raise HTTPException(409, '场次任务已变化')
     candidates = {scene.id: scene_document(draft, scene, tasks[row.task_ids[scene.id]], body.accept_issues)
                   for scene in selected}
-    document = assemble_scenes(draft, candidates)
+    links = {scene.id: tasks[row.task_ids[scene.id]].input_snapshot['run_args'].get('continuity')
+             for scene in selected}
+    document = assemble_scenes(draft, candidates, links)
     canvas = await db.get(GenerationCanvas, row.canvas_id, with_for_update=True)
     if not canvas or canvas.project_id != project_id or canvas.kind != 'creating':
         raise HTTPException(409, '目标画布已变化')

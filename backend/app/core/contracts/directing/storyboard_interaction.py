@@ -4,7 +4,16 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.core.contracts.directing.common import Identity
+from app.core.contracts.directing.common import Contract, Identity, Text
+
+
+class SceneContinuity(Contract):
+    """由创作者核实的前场状态。未选前场时只能使用显式补充的说明。"""
+
+    scene_id: Identity
+    task_id: Identity | None = None
+    text: Text = Field(max_length=2000)
+
 
 class StoryboardQuestion(BaseModel):
     """One decision on a concrete draft revision and its affected scope."""

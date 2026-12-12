@@ -551,6 +551,7 @@ export type { ResolvedDesignFrameTarget } from './models/ResolvedDesignFrameTarg
 export type { SceneCanvasCreate } from './models/SceneCanvasCreate';
 export type { SceneCanvasesRead } from './models/SceneCanvasesRead';
 export type { SceneCanvasSummary } from './models/SceneCanvasSummary';
+export type { SceneContinuity } from './models/SceneContinuity';
 export type { SceneCreate } from './models/SceneCreate';
 export type { SceneObjectCandidate } from './models/SceneObjectCandidate';
 export type { SceneObjectCandidateApplication } from './models/SceneObjectCandidateApplication';
