@@ -41,6 +41,7 @@ export function StoryboardRange({ draft, current, busy, choose, select, extract,
           onChange={event => select(event.target.checked, scene.id)} />
         <Button type="text" aria-current={current === scene} aria-label={uiText("查看场次 · {{title}}", { title: scene.title })}
           onClick={() => choose(scene.id)}><span>{index + 1}</span><strong>{scene.title}</strong></Button>
+        {draft.video_model_issues?.[scene.id] && <small>{uiText("模型不可用")}</small>}
         {status && <small>{uiText(status)}</small>}
         {status === '提取失败' && scene.selected !== false && <Button disabled={busy} type="link"
           aria-label={uiText("重试提取 · {{scene}}", { scene: scene.title })} onClick={() => extract([scene.id])}>{uiText("重试")}</Button>}

@@ -167,6 +167,7 @@ class DraftRead(DivisionFields):
     object_task_ids: dict[str, str] = Field(default_factory=dict)
     object_task_statuses: dict[str, str] = Field(default_factory=dict)
     waiting_scene_ids: list[str] = Field(default_factory=list)
+    video_model_issues: dict[str, Literal['unavailable', 'missing']] = Field(default_factory=dict)
     blocked_scenes: dict[str, str] = Field(default_factory=dict)
     runs: list[SceneRun] = Field(default_factory=list)
     temporary_edits: TemporaryInputs | None = None

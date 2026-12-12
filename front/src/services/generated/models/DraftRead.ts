@@ -33,6 +33,7 @@ export type DraftRead = {
     object_task_ids?: Record<string, string>;
     object_task_statuses?: Record<string, string>;
     waiting_scene_ids?: Array<string>;
+    video_model_issues?: Record<string, 'unavailable' | 'missing'>;
     blocked_scenes?: Record<string, string>;
     runs?: Array<SceneRun>;
     temporary_edits?: (TemporaryInputs | null);

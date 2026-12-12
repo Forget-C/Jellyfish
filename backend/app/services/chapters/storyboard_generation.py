@@ -27,6 +27,7 @@ from app.services.chapters.storyboards import DraftRead, DraftScene, SceneRun, r
 from app.core.contracts.directing.scene_storyboard import SceneStoryboard, StoryboardField
 from app.services.directing.storyboard_replan import StoryboardChangeProposal
 from app.services.directing.storyboard_assembly import STORYBOARD_KIND, validate_storyboard
+from app.services.generation_canvas.model_options import get_canvas_model_option
 from app.services.generation_canvas.store import CanvasStore, SceneCanvasSeed
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
 from app.services.llm.resolver import get_model_by_category
@@ -164,7 +165,7 @@ async def extract_batch(db, project_id, chapter_id, draft_id, body):
     return await progress(db, row, project_id)
 
 
-async def check_scene_inputs(db, project_id, draft: DraftRead):
+async def check_scene_inputs(db, project_id, draft: DraftRead, admitted: dict[str, str]):
     """配置、进度和实际受理都重新核对当前范围；不自动采用提取结果。"""
     draft.expired_reference_ids = await expired_references(db, project_id, draft)
     if draft.stage != 'configure':
@@ -173,11 +174,19 @@ async def check_scene_inputs(db, project_id, draft: DraftRead):
     draft.object_task_ids = {key: task_id for key, (task_id, _) in object_tasks.items()}
     draft.object_task_statuses = {key: status for key, (_, status) in object_tasks.items()}
     selected = {scene.id for scene in draft.scenes if scene.selected}
-    available = {}
+    options = {}
     for scene in draft.scenes:
+        context = draft.contexts.get(scene.id, SceneContext())
+        if model_id := context.model_id:
+            if model_id not in options:
+                options[model_id] = await get_canvas_model_option(db, model_id)
+            option = options[model_id]
+            if option.category != 'video':
+                draft.video_model_issues[scene.id] = 'missing'
+            elif not option.capability:
+                draft.video_model_issues[scene.id] = 'unavailable'
         if scene.id not in selected:
             continue
-        context = draft.contexts.get(scene.id, SceneContext())
         extraction = draft.object_task_ids.get(scene.id)
         if scene.id in draft.expired_reference_ids:
             draft.blocked_scenes[scene.id] = '请更新失效的对象参考'
@@ -187,17 +196,10 @@ async def check_scene_inputs(db, project_id, draft: DraftRead):
             draft.blocked_scenes[scene.id] = '请核对对象参考，或明确跳过'
         elif scene.predecessor_id and scene.predecessor_id not in selected and not scene.continuity_text:
             draft.blocked_scenes[scene.id] = '请补充承接说明或补选前场'
-        elif context.model_id:
-            if context.model_id not in available:
-                try:
-                    await storyboard_context.video_option(db, context.model_id)
-                    available[context.model_id] = True
-                except HTTPException as error:
-                    if error.status_code not in (404, 409):
-                        raise
-                    available[context.model_id] = False
-            if not available[context.model_id]:
-                draft.blocked_scenes[scene.id] = '请更新视频模型或仅生成分镜设计'
+        # 受理后的停用不使既有成果或其承接失效。重试时已从 admitted 移除原任务。
+        elif scene.id in draft.video_model_issues and (
+                scene.id not in admitted or draft.video_model_issues[scene.id] == 'missing'):
+            draft.blocked_scenes[scene.id] = '视频模型不可用，请重选或仅生成分镜设计'
 
 
 async def progress(db: AsyncSession, row: StoryboardDraft, project_id: str) -> DraftRead:
@@ -205,7 +207,7 @@ async def progress(db: AsyncSession, row: StoryboardDraft, project_id: str) -> D
     draft = read_draft(row)
     if draft.delivered:
         return draft
-    await check_scene_inputs(db, project_id, draft)
+    await check_scene_inputs(db, project_id, draft, row.task_ids or {})
     runs = []
     suspended = storyboards.missing_continuity(row.scenes)
     task_ids = {key: value for key, value in (row.task_ids or {}).items() if key not in suspended}
@@ -422,7 +424,7 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
         if not upstream or storyboards.review_status(upstream) != 'passed':
             raise HTTPException(409, '请先完成前场分镜')
     if pending:
-        await check_scene_inputs(db, project_id, draft)
+        await check_scene_inputs(db, project_id, draft, tasks)
         ready = [scene for scene in pending if scene.id not in draft.blocked_scenes]
         if not ready:
             scene = pending[0]
@@ -483,8 +485,8 @@ async def start_waiting(db, project_id, row):
     if row.stage != 'configure' or not row.waiting_authorizations:
         return
     draft = read_draft(row)
-    await check_scene_inputs(db, project_id, draft)
     tasks = dict(row.task_ids or {})
+    await check_scene_inputs(db, project_id, draft, tasks)
     selected = {scene.id for scene in draft.scenes if scene.selected}
     waiting = []
     suspended = storyboards.missing_continuity(row.scenes)

@@ -79,8 +79,8 @@ async def model_capability(db: AsyncSession, model_id: str) -> CanvasModelCapabi
             mode: rule.model_copy(update={'supported': rule.supported and baseline.video_modes[mode].supported})
             for mode, rule in describe_media_adapter(key, model.name, 'video').video_modes.items()
         })
-        ordinary_video = result._declared_video_modes['reference_videos']
-        allows_edit = ordinary_video.supported and 'video' in (ordinary_video.reference_kinds or ())
+        ordinary_video = result._declared_video_modes.get('reference_videos')
+        allows_edit = ordinary_video is not None and ordinary_video.supported and 'video' in (ordinary_video.reference_kinds or ())
         result.video_modes = {
             mode: declared.model_copy(update={
                 'supported': adapter_modes[mode].supported and (mode != 'edit_video' or allows_edit),

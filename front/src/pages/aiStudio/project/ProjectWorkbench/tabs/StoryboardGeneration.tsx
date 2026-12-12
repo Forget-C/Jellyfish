@@ -241,6 +241,10 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
         const prior = draft.runs?.find(run => run.scene_id === previous?.id)
         return <section key={scene.id} id={"storyboard-scene-" + scene.id} tabIndex={-1}>
           <strong>{scene.title}</strong>
+          {draft.video_model_issues?.[scene.id] === 'missing' && <Alert type="error"
+            message={uiText("视频模型「{{model}}」已删除或类别已变更，请重新选择或仅生成分镜设计", { model: context?.model_name })} />}
+          {progress && run?.review_status === 'passed' && draft.video_model_issues?.[scene.id] === 'unavailable' &&
+            <Alert type="warning" message={uiText("视频模型「{{model}}」不可用，已完成的分镜可保留，生成视频前请更换模型。", { model: context?.model_name })} />}
           {draft.expired_reference_ids?.includes(scene.id) && <Alert type="error" message={uiText("项目参考已失效，请更新对象参考")} />}
           {draft.stale_scene_ids?.includes(scene.id) && <>
             <Alert type="warning" message={draft.blocked_scenes?.[scene.id] || uiText("依据已变化，请重新生成")} />

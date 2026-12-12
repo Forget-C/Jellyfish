@@ -12,6 +12,7 @@ from app.models.directing import StoryboardDraft
 from app.models.studio import Chapter
 from app.models.generation_canvas import GenerationCanvas
 from app.models.task import Task
+from app.models.llm import Model
 from app.services.chapters.storyboard_objects import expired_references
 from app.schemas.generation_canvas import (
     CanvasDocument, CanvasSave, CanvasSaved, CanvasSourceIndex, CanvasStoryboardOrigin, CanvasStoryboardApplicability,
@@ -234,6 +235,18 @@ async def deliver(db: AsyncSession, project_id: str, chapter_id: str, draft_id: 
                           for i, shot in enumerate(shots))
             if changed and body.discard_edits_version != inputs['version']:
                 raise HTTPException(409, '请先核对尚未应用的镜头描述')
+    # 停用不改变已有镜头和卡片。提交与后台首次保存均核对实际卡片引用，防止排队期间删除。
+    required = {scene.id: {card['model_id'] for card in
+                            ((tasks[active[scene.id]].result or {}).get('document') or {}).get('cards', [])
+                            if card.get('type') == 'model.video' and card.get('model_id')}
+                for scene in selected}
+    models = set().union(*required.values())
+    if models:
+        existing = set(await db.scalars(select(Model.id).where(
+            Model.id.in_(models), Model.category == 'video').order_by(Model.id).with_for_update()))
+        invalid = [scene.title for scene in selected if required[scene.id] - existing]
+        if invalid:
+            raise HTTPException(409, f'「{"、".join(invalid)}」的视频模型已删除或类别已变更，请重新选择或仅生成分镜设计')
     if body.defer:
         if any(review_status(task) != 'passed' for task in tasks.values()):
             raise HTTPException(409, '请先核对分镜审查问题')
