@@ -80,6 +80,7 @@ class CanvasAssistantEditDraft:
 
     def __init__(self, context: CanvasAssistantReadContext, saved_document: CanvasDocument, visible_document=None):
         target_ids = set(context.target_card_ids)
+        self.observed_basis_ids: set[str] = set()
         self.readable_card_ids = {card['id'] for card in context.cards}
         self.cards = {card['id']: card for card in context.cards if card['id'] in target_ids}
         self.saved_cards = {card.id: card for card in saved_document.cards if card.id in self.cards}
@@ -174,6 +175,9 @@ class CanvasAssistantEditDraft:
         if saved is None or self.cards[card_id]['type'] != saved.type:
             raise ToolException('Choose an existing card in the locked scope')
         card = type(saved).model_validate(self.cards[card_id])
+        if isinstance(target, ModelPromptSegmentEdit) and target.basis_ids:
+            if card_id in target.basis_ids or not set(target.basis_ids).issubset(self.observed_basis_ids & self.readable_card_ids):
+                raise _PreviewFieldIssue('change.target', '请先读取本轮实际使用的创作依据正文。')
         field = editable_text(card, target, self.visible_document)
         if field is None:
             raise _PreviewFieldIssue('change.target', '请选择支持该编辑的现有字段。')
@@ -431,7 +435,7 @@ class CanvasAssistantEditDraft:
             else:
                 card = next(item for item in local.visible_document.cards if item.id == card_id)
                 local.saved_cards[card_id] = card
-                apply_text(card, editable_text(card, edit.target, local.visible_document), change.target, change.after)
+                apply_text(card, editable_text(card, edit.target, local.visible_document), change.target, change.after, local.visible_document)
                 local.cards[card_id] = card.model_dump(mode='json')
             return change
         if isinstance(operation, ProposedBatchRemoval):

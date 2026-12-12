@@ -5,6 +5,7 @@
 import type { AcceptanceRequirement } from './AcceptanceRequirement';
 import type { CanvasDetachedResult } from './CanvasDetachedResult';
 import type { InputBinding } from './InputBinding';
+import type { PromptBasis } from './PromptBasis';
 import type { PromptDocument } from './PromptDocument';
 import type { TextModelConfig } from './TextModelConfig';
 /**
@@ -13,6 +14,7 @@ import type { TextModelConfig } from './TextModelConfig';
 export type TextModelCard = {
     id: string;
     type_version?: number;
+    prompt_basis?: Array<PromptBasis>;
     acceptance_requirements?: Array<AcceptanceRequirement>;
     model_id?: (string | null);
     /**

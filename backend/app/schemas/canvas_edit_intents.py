@@ -22,6 +22,8 @@ class ModelPromptSegmentEdit(VideoPromptSegmentEdit):
     """Replace an existing plain-text prompt segment on any model card."""
 
     kind: Literal['model_prompt_segment']
+    basis_ids: list[str] | None = Field(default=None, max_length=64, exclude_if=lambda value: value is None,
+                                       description='初稿实际采用的已读来源卡 ID，不包含仅浏览过的材料。')
 
 
 class AcceptanceRequirementEdit(BaseModel):

@@ -108,6 +108,15 @@ class PromptReference(BaseModel):
     source: OutputIdentity | None = Field(default=None, exclude=True)
 
 
+class PromptRequirement(BaseModel):
+    """按所属卡和条目身份引用一条要求，不复制验收配置或正文。"""
+    model_config = ConfigDict(extra='forbid')
+    id: str = Field(min_length=1)
+    kind: Literal['requirement'] = Field(json_schema_extra={'enum': ['requirement']})
+    card_id: str = Field(min_length=1, max_length=64)
+    requirement_id: str = Field(min_length=1, max_length=64, pattern=r'^[A-Za-z0-9_-]+$')
+
+
 class PromptInstruction(BaseModel):
     """本地显式系统指令；视频用途的具体映射由视频编译器消费。"""
     model_config = ConfigDict(extra='forbid')
@@ -121,7 +130,7 @@ class PromptInstruction(BaseModel):
 class PromptDocument(BaseModel):
     """编辑器无关的原文、稳定引用与指令；不存正文偏移。"""
     model_config = ConfigDict(extra='forbid')
-    segments: list[PromptText | PromptReference | PromptInstruction] = Field(default_factory=list)
+    segments: list[PromptText | PromptReference | PromptInstruction | PromptRequirement] = Field(default_factory=list)
 
     @model_validator(mode='after')
     def validate_segment_identities(self):
@@ -165,8 +174,16 @@ def _unique_requirements(items: list[AcceptanceRequirement]):
 AcceptanceRequirements = Annotated[list[AcceptanceRequirement], AfterValidator(_unique_requirements)]
 
 
+class PromptBasis(BaseModel):
+    """单份提示词实际采用的创作依据，不是生成绑定。"""
+    model_config = ConfigDict(extra='forbid')
+    card_id: str = Field(min_length=1, max_length=64)
+    fingerprint: str = Field(pattern=r'^[0-9a-f]{64}$')
+
+
 class ModelCard(CardDefinition):
     """模型切换只替换模型身份；未完成配置也可持久保存。"""
+    prompt_basis: list[PromptBasis] = Field(default_factory=list, exclude_if=lambda value: not value)
     acceptance_requirements: AcceptanceRequirements = Field(default_factory=list, exclude_if=lambda value: not value)
     model_id: str | None = None
     show_result_cards: bool = Field(default=False, exclude_if=lambda value: not value, description='在画布展开正式结果，仅控制显示')

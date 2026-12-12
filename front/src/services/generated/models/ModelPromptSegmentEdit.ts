@@ -8,4 +8,8 @@
 export type ModelPromptSegmentEdit = {
     kind: string;
     segment_id: string;
+    /**
+     * 初稿实际采用的已读来源卡 ID，不包含仅浏览过的材料。
+     */
+    basis_ids?: (Array<string> | null);
 };
