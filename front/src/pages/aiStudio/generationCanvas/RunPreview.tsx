@@ -198,6 +198,8 @@ export function RunPreview({ preview, canvas, catalog, onLocate }: {
       {checks.length > 0 && <small>{uiText("生成后检查 {{count}} 项 · 预计调用 {{calls}} 次", { count: checks.length, calls: checks.reduce((total, plan) => total + plan.estimated_calls, 0) })}</small>}
       {!!preview.reused_results?.length && <small>{uiText("复用 {{count}} 项结果", { count: preview.reused_results.length })}</small>}
     </header>
+    {preview.input.prompt_basis_status?.filter(item => item.changed).map(item =>
+      <p key={item.card_id}>{uiText(item.missing ? '创作依据缺失' : '创作依据已变化')} · {cardName(item.card_id) || item.card_id}</p>)}
     <PreviewIssues issues={allowed ? issues.filter(issue => !impactsSubmission(issue)) : issues} preview={preview} canvas={canvas} catalog={catalog} onLocate={onLocate} />
     <RunInputReferences input={preview.input} labels={labels} />
     {(preview.input.text || preview.input.mapping?.length) ? <section aria-label={uiText("提交明细")} className="generation-run-preview-input">
