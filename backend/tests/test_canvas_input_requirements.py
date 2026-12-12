@@ -7,7 +7,7 @@ import pytest
 
 from app.task_worker import TaskWorker
 from tests.canvas_urls import canvas_params
-from tests.test_generation_canvas_checks import save_canvas
+from tests.test_generation_canvas_checks import connect_check, save_canvas
 from tests.test_generation_canvas_runs import accept, runtime  # noqa: F401
 
 
@@ -17,21 +17,17 @@ async def test_precheck_observes_only_enabled_requirements_and_compiled_input(ru
     client, url, doc = runtime.client, runtime.url, runtime.document
     card = doc['cards'][0]
     card['prompt']['segments'][0]['text'] = '人物左手持伞'
-    card['acceptance_requirements'] = [
+    shared = {'id': 'check', 'type': 'review.check', 'acceptance_requirements': [
+        {'id': 'hand', 'content': '右手握伞', 'source': '原文', 'scope': '开场'},
+        {'id': 'color', 'content': '伞面红色', 'enabled': False},
+        {'id': 'face', 'content': '保持面部一致'},
         {'id': 'rain', 'content': '表现下雨', 'stage': 'pre', 'importance': 'advisory'},
         {'id': 'audio', 'content': '音轨清晰', 'stage': 'post'},
-    ]
-    shared = {'id': 'group', 'type': 'direction.criterion', 'name': '标准', 'criterion_id': 'criteria',
-              'acceptance_requirements': [
-                  {'id': 'hand', 'content': '右手握伞', 'source': '原文', 'scope': '开场'},
-                  {'id': 'color', 'content': '伞面红色', 'enabled': False},
-                  {'id': 'face', 'content': '保持面部一致'}]}
+    ]}
     doc['cards'].extend([shared, {'id': 'unrelated', 'type': 'content.text', 'text': '无关候选'}])
-    doc['edges'] = [{'id': 'standard', 'source_card': 'group', 'source_port': 'criterion', 'target_card': 'm',
-                     'target_port': 'acceptance_basis'}]
-    doc['input_order'] = {'m': {'acceptance_basis': ['standard']}}
+    connect_check(doc, 'm')
     await save_canvas(client, url, doc, 1)
-    endpoint = url + '/checks/m'
+    endpoint = url + '/checks/check'
 
     async def preview():
         response = await client.get(endpoint, params={**canvas_params(endpoint), 'check_model_id': runtime.model_id})
@@ -43,7 +39,7 @@ async def test_precheck_observes_only_enabled_requirements_and_compiled_input(ru
     assert ready['basis']['input']['text'] == '人物左手持伞'
     items = {item['requirement']: item for item in ready['items'] if item['category'] == 'requirements'}
     assert set(items) == {'表现下雨', '右手握伞', '保持面部一致'}
-    assert items['右手握伞']['source']['card_id'] == 'group'
+    assert items['右手握伞']['source']['card_id'] == 'check'
     assert items['右手握伞']['standard']['scope'] == '开场'
     assert items['表现下雨']['standard']['importance'] == 'advisory'
     checks, generated = [], []
@@ -84,7 +80,7 @@ async def test_precheck_observes_only_enabled_requirements_and_compiled_input(ru
             'check_model_id': runtime.model_id, 'expected_calls': 1,
         })
         assert response.is_success, response.text
-        assert response.json()['data']['results'][0]['item_id'] == 'input'
+        assert not response.json()['data']['results']
         shared['acceptance_requirements'][0]['content'] = '改用左手'
         await save_canvas(client, url, doc, 2)
         await tick()

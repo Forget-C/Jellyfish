@@ -360,6 +360,13 @@ async def test_independent_media_checks_uploaded_bytes_and_pins_file(runtime, im
                 assert media['evidence_range'] == {'start_ms': 500, 'end_ms': 1500}
             else:
                 assert base64.b64decode(calls[0]['image_url']['url'].split(',')[1]) == solid_png((255, 0, 0))
+            lead = {'item_id': old['items'][0]['id'], 'clarification': '确认原画面'}
+            (await client.post(checks + f"/reports/{old['id']}/recheck", json=lead)).raise_for_status()
+            await worker.tick()
+            await asyncio.gather(*worker.jobs.values())
+            reviewed = (await client.get(checks + '/reports')).json()['data'][0]
+            assert reviewed['content'] == old['content'] and reviewed['results'] == old['results']
+            assert calls[2] == calls[0]
             admission = await submit()
             async with runtime.sessions.begin() as db:
                 key = (await db.get(FileItem, files[1])).storage_key
@@ -378,6 +385,8 @@ async def test_independent_media_checks_uploaded_bytes_and_pins_file(runtime, im
             revoked = (await client.get(inspect)).raise_for_status().json()['data']
             assert revoked['estimated_calls'] == 0 and revoked['reason']
             assert (await client.post(inspect + '/runs', json=admission)).status_code == 409
-            assert len(calls) == 2
+            blocked = await client.post(checks + f"/reports/{new['id']}/recheck", json=lead)
+            assert blocked.status_code == 409 and '权限' in blocked.text
+            assert len(calls) == 3
         finally:
             worker.text_pool.shutdown(wait=False)
