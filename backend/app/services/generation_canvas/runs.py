@@ -1,5 +1,6 @@
 """供普通后端调用方使用的运行、检查与成果协议。"""
 
+from functools import partial
 from typing import Protocol
 
 from sqlalchemy import select
@@ -251,7 +252,7 @@ class _ScopedCanvasCheckRuns:
 
     async def review_repair(self, canvas_id: str, card_id: str, report_id: str,
                             repair_id: str, body: CanvasRepairReview) -> CanvasCheckReportRead:
-        return await review_repair(self, canvas_id, card_id, report_id, repair_id, body)
+        return await self._submit(partial(review_repair, self), canvas_id, card_id, report_id, repair_id, body)
 
     async def joint_choices(self, canvas_id: str, card_id: str) -> CanvasJointChoices:
         return await self.joint.choices(canvas_id, card_id)
