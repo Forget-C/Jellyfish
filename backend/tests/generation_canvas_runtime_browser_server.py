@@ -222,8 +222,8 @@ class ControlledModel:
                         shots[7]['visible_result'] = {'state': 'undecided', 'text': '谁赢了？奥特曼负伤。'}
                         shots[8]['visible_result'] = {'state': 'proposal', 'text': '奥特曼拖着受伤的腿离场。'}
             return SimpleNamespace(content=json.dumps(result, ensure_ascii=False))
-        if args.get('script_text') == '窗外大雨。' and 'mode' in args:
-            return SimpleNamespace(content=json.dumps({'shots': [{'id': 'rain', 'excerpt': '窗外大雨。'}]}))
+        if args.get('script_text') in ('窗外大雨。', '序。', '大雨。') and 'mode' in args:
+            return SimpleNamespace(content=json.dumps({'shots': [{'id': 'rain', 'excerpt': args['script_text']}]}))
         assert '前门的阿同' in args['script_text']
         if os.environ.get('CANVAS_BROWSER_STORYBOARD_REEXTRACT') == '1' and '放下信封' in args['script_text']:
             revised = '前门的阿同放下信封。'

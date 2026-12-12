@@ -24,6 +24,7 @@ class DraftScene(Contract):
     id: Identity
     title: Text = Field(max_length=255)
     span: SourceSpan
+    selected: bool = True
 
 
 class DivisionEdit(Contract):
@@ -131,7 +132,7 @@ class StoryboardDraftSummary(Contract):
 async def list_drafts(db: AsyncSession, project_id: str, chapter_id: str) -> list[StoryboardDraftSummary]:
     """只列本章的可恢复流程，独立于正式画布分页。"""
     rows = await db.execute(select(StoryboardDraft.id, StoryboardDraft.name, StoryboardDraft.stage,
-                                   StoryboardDraft.revision, StoryboardDraft.task_ids).join(Chapter)
+                                   StoryboardDraft.revision, StoryboardDraft.scenes, StoryboardDraft.task_ids).join(Chapter)
                             .where(Chapter.id == chapter_id, Chapter.project_id == project_id,
                                    StoryboardDraft.stage != 'delivered')
                             .order_by(StoryboardDraft.updated_at.desc(), StoryboardDraft.id))
@@ -147,10 +148,13 @@ async def list_drafts(db: AsyncSession, project_id: str, chapter_id: str) -> lis
     for row in drafts:
         item = StoryboardDraftSummary(id=row.id, name=row.name, stage=row.stage,
                                       analysis_status=statuses.get(f'{row.id}:{row.revision}'))
-        for task_id in (row.task_ids or {}).values():
-            task = states[task_id]
-            item.progress = ('待答复' if task.stage == AWAITING_STORYBOARD_ANSWER else
-                             '待核对' if task.status == 'succeeded' else
-                             '生成失败' if task.status in ('failed', 'cancelled') else '生成中')
+        selected = [scene['id'] for scene in row.scenes if scene.get('selected', True)]
+        tasks = [states[row.task_ids[key]] for key in selected if key in (row.task_ids or {})]
+        if tasks:
+            done = sum(task.status == 'succeeded' for task in tasks)
+            stage = ('待答复' if any(task.stage == AWAITING_STORYBOARD_ANSWER for task in tasks) else
+                     '生成失败' if any(task.status in ('failed', 'cancelled') for task in tasks) else
+                     '待核对' if done == len(selected) else '生成中')
+            item.progress = f'{stage} · {done}/{len(selected)}'
         summaries.append(item)
     return summaries

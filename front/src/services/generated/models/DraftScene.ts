@@ -10,4 +10,5 @@ export type DraftScene = {
     id: string;
     title: string;
     span: SourceSpan;
+    selected?: boolean;
 };

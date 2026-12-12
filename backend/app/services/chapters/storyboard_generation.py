@@ -45,8 +45,14 @@ async def progress(db: AsyncSession, row: StoryboardDraft) -> DraftRead:
     if draft.delivered:
         return draft
     runs = []
-    for scene_id, task_id in (row.task_ids or {}).items():
-        task = await db.get(Task, task_id)
+    task_ids = row.task_ids or {}
+    tasks = {task.id: task for task in (await db.scalars(select(Task).where(
+        Task.id.in_(task_ids.values())))).all()} if task_ids else {}
+    for scene in draft.scenes:
+        if not scene.selected or scene.id not in task_ids:
+            continue
+        scene_id, task_id = scene.id, task_ids[scene.id]
+        task = tasks[task_id]
         pending = task.stage == AWAITING_STORYBOARD_ANSWER
         candidate = task.result if task.status == 'succeeded' else None
         runs.append(SceneRun(
@@ -65,6 +71,7 @@ async def submit_scene(db: AsyncSession, draft: DraftRead, scene: DraftScene, ca
     provider = await db.get(Provider, model.provider_id)
     config = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey.text)
     args = {
+        'scene_number': draft.scenes.index(scene) + 1 if len(draft.scenes) > 1 else None,
         'mode': 'complete', 'script_text': draft.raw_text[scene.span.start:scene.span.end],
         'source_version': draft.source_version, 'source_start': scene.span.start, 'source_explanations': [],
         'shooting_notes': [], 'objects': [], 'production_model_id': None, 'pending_modality': 'image',
@@ -84,11 +91,14 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
                    body: GenerationRequest) -> DraftRead:
     """任务受理和预建目标共用一次事务，重复提交只返回已有进度。"""
     row = await lock_draft(db, project_id, chapter_id, draft_id)
-    if row.revision != body.revision or row.stage != 'configure' or len(row.scenes) != 1:
+    if row.revision != body.revision or row.stage != 'configure':
         raise HTTPException(409, '请核对当前场次划分')
     if row.task_ids:
         return await progress(db, row)
     draft = read_draft(row)
+    selected = [scene for scene in draft.scenes if scene.selected]
+    if not selected:
+        raise HTTPException(422, '请至少选择一个场次')
     basis = CreativeBasisCard(id=uuid4().hex, text=row.raw_text, selection_start=0,
                               selection_end=len(row.raw_text), source_locator=f'{row.name} · {draft.source_version[:8]}')
     fixed = CanvasFixedSource(card_id=basis.id, chapter_id=chapter_id,
@@ -96,10 +106,12 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
     canvas = await CanvasStore(db, project_id).create(row.name, scene=SceneCanvasSeed(None, basis, fixed))
     canvas.kind = 'creating'
     row.canvas_id = canvas.id
-    scene = draft.scenes[0]
-    task = await submit_scene(db, draft, scene, CanvasRead(id=canvas.id, project_id=project_id,
-                              revision=canvas.revision, document=canvas.document))
-    row.task_ids = {scene.id: task.id}
+    target = CanvasRead(id=canvas.id, project_id=project_id, revision=canvas.revision, document=canvas.document)
+    tasks = {}
+    for scene in selected:
+        task = await submit_scene(db, draft, scene, target)
+        tasks[scene.id] = task.id
+    row.task_ids = tasks
     await db.flush()
     return await progress(db, row)
 
