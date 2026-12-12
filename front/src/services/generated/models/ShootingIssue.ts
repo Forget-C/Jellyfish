@@ -10,6 +10,7 @@ export type ShootingIssue = {
     category: 'position' | 'path' | 'visibility' | 'continuity' | 'source';
     kind: 'conflict' | 'insufficient_basis' | 'optional' | 'supported';
     excerpt?: string;
+    scope?: ('chapter' | 'excerpt' | null);
     note_id?: (string | null);
     problem: string;
     suggestion?: string;

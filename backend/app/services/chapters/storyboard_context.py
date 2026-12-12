@@ -178,9 +178,11 @@ def update_notes(row, draft, notes):
             excerpt = draft.raw_text[span.start:span.end]
             if span.end > len(draft.raw_text) or not excerpt.strip():
                 raise HTTPException(422, '请核对解释原文范围')
-            note.excerpt = excerpt
+        if note.source == 'check':
+            if note.excerpt and note.excerpt not in draft.raw_text:
+                raise HTTPException(422, '请核对建议引用的原文')
         else:
-            note.excerpt = ''
+            note.excerpt = draft.raw_text[span.start:span.end] if span else ''
     affected = {scene.id for scene in draft.scenes
                 if applicable_notes(draft.shooting_notes, scene) != applicable_notes(notes, scene)}
     if affected:

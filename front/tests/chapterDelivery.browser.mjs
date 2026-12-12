@@ -383,8 +383,7 @@ try {
   if (context) {
     await button('核对生成依据').click()
     await button('分析全章解释').click()
-    await button('添加建议 · 注意前景').click()
-    await button('交由生成设计').click()
+    await page.getByRole('article', { name: '注意前景' }).getByRole('button', { name: '交由生成设计' }).click()
     await button('本场排除').click()
     await button('添加选段解释').click()
     const scope = page.getByLabel('解释范围原文')

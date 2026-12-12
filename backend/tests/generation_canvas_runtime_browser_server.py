@@ -119,9 +119,22 @@ class ControlledModel:
                 {'title': '雨夜', 'excerpt': '窗外大雨。', 'purpose': '近景'}]}, ensure_ascii=False))
         if args.get('script_text') == '空镜。' or args.get('script_text') == control.get('invalid_excerpt_text') and 'mode' in args:
             return SimpleNamespace(content=json.dumps({'shots': [{'id': 'invalid', 'excerpt': '原文不存在的场景'}]}))
+        if 'shooting_preparation' in args and args['script_text'] == '转身。起身。站定。':
+            if any(note['choice'] == 'delegate' for note in args['shooting_preparation']['notes']):
+                raise RuntimeError('controlled shooting analysis failure')
+            return SimpleNamespace(content=json.dumps({'issues': [
+                {'id': 'room', 'kind': 'optional', 'category': 'path', 'problem': '通道方向',
+                 'suggestion': '保持左侧通道畅通', 'excerpt': '转身。', 'scope': 'chapter', 'proposed_change': 'add'},
+                {'id': 'chair', 'kind': 'supported', 'category': 'position', 'problem': '支撑位置',
+                 'suggestion': '起身时扶住椅背', 'excerpt': '起身。', 'scope': 'excerpt', 'proposed_change': 'add'},
+                {'id': 'shadow', 'kind': 'optional', 'category': 'visibility', 'problem': '阴影方向',
+                 'suggestion': '背向光源', 'proposed_change': 'add'},
+                {'id': 'light', 'kind': 'conflict', 'category': 'visibility', 'problem': '光线冲突',
+                 'suggestion': '关闭顶灯', 'scope': 'chapter', 'proposed_change': 'add'},
+            ]}))
         if 'shooting_preparation' in args and args['script_text'] == '序。窗外大雨。':
             return SimpleNamespace(content=json.dumps({'issues': [{'id': 'light', 'kind': 'optional',
-                'category': 'visibility', 'problem': '视线不明', 'suggestion': '注意前景', 'proposed_change': 'add'}]}))
+                'category': 'visibility', 'problem': '视线不明', 'suggestion': '注意前景', 'scope': 'chapter', 'proposed_change': 'add'}]}))
         if args.get('script_text') == '大雨。' and 'approved_change' in args:
             change = args['approved_change']
             if change['kind'] == 'split':
@@ -322,6 +335,7 @@ class ControlledModel:
                 'object_ids': [args['objects'][0]['id']]}]}))
         if args.get('script_text') in ('起身。', '转身。', '站定。', '穿衣。', '出门。', '挥手。', '入场。', '落座。') and 'mode' in args:
             text = args['script_text']
+            control.setdefault('storyboard_note_requests', {})[text] = args.get('shooting_notes', [])
             return SimpleNamespace(content=json.dumps({'shots': [{'id': 'entry', 'excerpt': text,
                 'visible_result': {'state': 'fact', 'text': text, 'excerpt': text}}]}))
         if args.get('script_text') == '静候五秒。' and 'mode' in args:
