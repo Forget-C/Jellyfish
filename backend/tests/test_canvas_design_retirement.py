@@ -100,6 +100,12 @@ async def test_upgrade_preserves_real_request_and_rejects_reintroduction(runtime
     cards['caption']['text'] = '细雨。'
     response = await client.put(url, json={'request_id': 'after', 'expected_revision': 2, 'document': doc})
     assert response.is_success, response.text
+    _, preview = await accept(runtime)
+    assert preview['input']['text'] == '慢推。细雨。'
+    assert await execute_text(runtime.sessions, monkeypatch) == ['慢推。细雨。']
+
+
+async def execute_text(sessions, monkeypatch):
     sent = []
 
     class Provider:
@@ -111,20 +117,21 @@ async def test_upgrade_preserves_real_request_and_rejects_reintroduction(runtime
             yield SimpleNamespace(content='已收到')
 
     monkeypatch.setattr('app.task_worker.build_langchain_chat', Provider)
-    worker = TaskWorker(runtime.sessions)
+    worker = TaskWorker(sessions)
     try:
-        _, preview = await accept(runtime)
-        assert preview['input']['text'] == '慢推。细雨。'
         await worker.tick()
         await asyncio.gather(*worker.jobs.values())
-        assert sent == ['慢推。细雨。']
+        return sent
     finally:
         worker.text_pool.shutdown(wait=True)
 
 
 @pytest.mark.asyncio
-async def test_same_catalog_and_rejection_after_upgrade(canvas_client):
+async def test_same_catalog_and_rejection_after_upgrade(canvas_client, monkeypatch):
     client = canvas_client
+    from app.models.llm import Provider
+    async with client.canvas_sessions.begin() as db:
+        (await db.get(Provider, "canvas-provider")).api_key = "local-test-key"
     (await client.post('/chapters', json={'id': 'ch', 'project_id': 'p', 'title': '雨', 'index': 1, 'raw_text': '雨夜。'})).raise_for_status()
     controls = {}
     for index in range(2):
@@ -145,6 +152,14 @@ async def test_same_catalog_and_rejection_after_upgrade(canvas_client):
         current = (await client.get(url)).raise_for_status().json()['data']
         assert current['revision'] == 1
         assert (await client.get(url + '/cards/m/compile')).json()['data']['text'] == '慢推。大雨。'
+        document = current['document']
+        next(card for card in document['cards'] if card['id'] == 'caption')['text'] = '小雨。'
+        (await client.put(url, json={'request_id': 'edit', 'expected_revision': 1, 'document': document})).raise_for_status()
+        assert (await client.get(url)).raise_for_status().json()['data']['revision'] == 2
+        preview = (await client.post(url + '/precheck', json={'card_id': 'm'})).raise_for_status().json()['data']
+        assert preview['can_run'], preview
+        (await client.post(url + '/runs', json={'request_id': 'submit', 'preview_token': preview['preview_token']})).raise_for_status()
+        assert await execute_text(client.canvas_sessions, monkeypatch) == ['慢推。小雨。']
     for url, control in controls.items():
         opened = (await client.get(url)).raise_for_status().json()['data']
         assert opened['document'] == control['document'] and opened['revision'] == 0
