@@ -253,6 +253,10 @@ class ControlledModel:
             assert args['shooting_notes'][0]['text'] == '雨景使用低机位'
             return SimpleNamespace(content=json.dumps({'shots': [{'id': 'rain', 'excerpt': '窗外大雨。',
                 'object_ids': [args['objects'][0]['id']]}]}))
+        if args.get('script_text') in ('起身。', '转身。', '站定。', '穿衣。', '出门。') and 'mode' in args:
+            text = args['script_text']
+            return SimpleNamespace(content=json.dumps({'shots': [{'id': 'entry', 'excerpt': text,
+                'visible_result': {'state': 'fact', 'text': text, 'excerpt': text}}]}))
         if args.get('script_text') in ('窗外大雨。', '序。', '窗外', '大雨。') and 'mode' in args:
             shot = {'id': 'rain', 'excerpt': args['script_text']}
             if args['script_text'] == '序。':

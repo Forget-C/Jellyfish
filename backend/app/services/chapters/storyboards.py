@@ -117,6 +117,7 @@ class DraftRead(DivisionEdit):
     stale_scene_ids: list[str] = Field(default_factory=list)
     analysis_task_id: str | None = None
     object_task_ids: dict[str, str] = Field(default_factory=dict)
+    waiting_scene_ids: list[str] = Field(default_factory=list)
     blocked_scenes: dict[str, str] = Field(default_factory=dict)
     conflicts: list[ObjectConflict] = Field(default_factory=list)
     runs: list[SceneRun] = Field(default_factory=list)
@@ -156,7 +157,8 @@ def read_draft(row: StoryboardDraft) -> DraftRead:
     if row.stage == 'delivered':
         return DraftRead(id=row.id, canvas_id=row.canvas_id, delivered=True, revision=row.revision,
                          name=row.name, raw_text='', source_version='', scenes=[], stage='configure')
-    return DraftRead(id=row.id, canvas_id=row.canvas_id, raw_text=row.raw_text, contexts=row.contexts or {}, source_version=sha256(row.raw_text.encode()).hexdigest(),
+    return DraftRead(id=row.id, canvas_id=row.canvas_id, waiting_scene_ids=row.waiting_authorizations or [],
+                     raw_text=row.raw_text, contexts=row.contexts or {}, source_version=sha256(row.raw_text.encode()).hexdigest(),
                      revision=row.revision, name=row.name, scenes=row.scenes, stage=row.stage)
 
 
@@ -224,7 +226,7 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
     previous = {scene['id']: scene['span'] for scene in row.scenes or []}
     row.contexts = {scene.id: row.contexts[scene.id] for scene in scenes if scene.id in (row.contexts or {})
                     and previous.get(scene.id) == scene.span.model_dump()}
-    if row.task_ids:
+    if row.task_ids or row.waiting_authorizations:
         old = {item['id']: DraftScene.model_validate(item) for item in row.scenes}
         chosen = {item.id for item in scenes if item.selected}
         affected = {item.id for item in scenes if item.id not in old or item.span != old[item.id].span
@@ -232,7 +234,8 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
                     or (item.predecessor_id and (
                         old[item.predecessor_id].selected != (item.predecessor_id in chosen)
                         or (item.predecessor_id not in chosen and item.continuity_text != old[item.id].continuity_text)))}
-        row.task_ids = {item.id: row.task_ids[item.id] for item in scenes if item.id in row.task_ids}
+        row.task_ids = {item.id: row.task_ids[item.id] for item in scenes if item.id in (row.task_ids or {})}
+        affected.update(item.id for item in scenes if item.id in old and item.continuity_text != old[item.id].continuity_text)
         invalidate_runs(row, scenes, affected)
     if not row.revision:
         row.name = chapter.allocate_canvas_name()

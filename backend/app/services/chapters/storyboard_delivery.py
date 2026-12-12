@@ -176,6 +176,8 @@ async def deliver(db: AsyncSession, project_id: str, chapter_id: str, draft_id: 
     await db.flush()
     receipt = await store.save(canvas.id, CanvasSave(request_id=DELIVERY_RECEIPT,
                                expected_revision=canvas.revision, document=document.model_dump()))
+    row.waiting_authorizations = None
+    row.authorization_receipts = None
     row.task_ids = active
     row.contexts = None
     row.temporary_edits = None
