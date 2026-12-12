@@ -11,7 +11,7 @@ from tests.test_generation_canvas_checks import save_canvas, shot_binding
 from tests.test_generation_canvas_runs import runtime  # noqa: F401
 
 
-async def save_requirements(runtime, cards, prompt=''):
+async def save_requirements(runtime, cards, prompt='', criterion=None):
     model = {'id': 'model', 'type': 'model.video', 'config': {'seconds': 5},
              'input_bindings': [shot_binding(runtime.document, card['id']) for card in cards if card['type'] == 'direction.shot'],
              'prompt': {'segments': [{'id': 'brief', 'kind': 'text', 'text': prompt}]}}
@@ -24,6 +24,11 @@ async def save_requirements(runtime, cards, prompt=''):
         'id': 'observe', 'source_card': 'model', 'source_port': 'check_basis',
         'target_card': 'check', 'target_port': 'check_basis',
     }], 'input_order': {'model': {'text': [edge['id'] for edge in edges]}, 'check': {'check_basis': ['observe']}}}
+    if criterion:
+        document['cards'].append(criterion)
+        document['edges'].append({'id': 'criterion-link', 'source_card': criterion['id'], 'source_port': 'criterion',
+                                  'target_card': 'shot', 'target_port': 'acceptance_basis'})
+        document['input_order']['shot'] = {'acceptance_basis': ['criterion-link']}
     await save_canvas(runtime.client, runtime.url, document, 1)
     return (runtime.url + f'/checks/check')
 
@@ -131,7 +136,8 @@ async def test_reviewability_is_anchored_to_adopted_criterion_and_actual_prompt(
             }))
 
     monkeypatch.setattr('app.task_worker.build_langchain_chat', Model)
-    checks = await save_requirements(runtime, [criterion], prompt=prompt)
+    shot = {'id': 'shot', 'type': 'direction.shot', 'estimated_duration': {'text': '5 秒', 'state': 'fact'}}
+    checks = await save_requirements(runtime, [shot], prompt=prompt, criterion=criterion)
     result = await check_category(runtime, checks, 'P09', recheck=outcome == 'conforming')
     assert result['outcome'] == outcome
     assert '机位卡' not in result['message']
