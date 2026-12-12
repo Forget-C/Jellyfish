@@ -4,14 +4,22 @@ import { useNavigate } from 'react-router-dom'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { StudioChaptersService, type CandidateRevision, type DraftRead, type ObjectChoice, type ObjectConflict, type DraftScene, type SceneRun, type StoryboardAnswer } from '../../../../../services/generated'
 import { useUiText } from '../../../../../uiText'
-import { divisionLocation } from '../../../directing/StoryboardDivisionPage'
+import { PageToolbar, WorkspaceLayout, WorkspaceScrollPanel } from '../../../../../components/layout/PageLayout'
 
-type Props = { projectId: string; chapterId: string; initial: DraftRead; onDirty: (dirty: boolean) => void; leave: (exit: () => void) => void }
+type Props = {
+  projectId: string
+  chapterId: string
+  draft: DraftRead
+  progress: boolean
+  onDirty: (dirty: boolean) => void
+  onUpdate: (value: DraftRead, started?: boolean) => void
+  onContext: (id: string) => void
+  onBack: () => void
+}
 
-export function StoryboardGeneration({ projectId, chapterId, initial, onDirty, leave }: Props) {
+export function StoryboardGeneration({ projectId, chapterId, draft, progress, onDirty, onUpdate, onContext, onBack }: Props) {
   const uiText = useUiText()
   const navigate = useNavigate()
-  const [draft, setDraft] = useState(initial)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [opinions, setOpinions] = useState<Record<string, string>>({})
@@ -29,7 +37,7 @@ export function StoryboardGeneration({ projectId, chapterId, initial, onDirty, l
       notes[scene.id] && !draft.runs?.some(run => run.scene_id === scene.id))
   useEffect(() => { onDirty(dirty) }, [dirty, onDirty])
   const [retrySave, setRetrySave] = useState(false)
-  const draftId = initial.id
+  const draftId = draft.id
   const canvasPath = (id: string) => `/projects/${encodeURIComponent(projectId)}/chapters/${encodeURIComponent(chapterId)}/canvases/${encodeURIComponent(id)}`
   useEffect(() => {
     if (draft.delivered && draft.canvas_id) navigate(canvasPath(draft.canvas_id), { replace: true })
@@ -40,18 +48,18 @@ export function StoryboardGeneration({ projectId, chapterId, initial, onDirty, l
     let active = true
     const timer = setTimeout(() => {
       void StudioChaptersService.storyboardDraft({ projectId, chapterId, draftId })
-        .then(({ data }) => { if (active && data) setDraft(data) })
+        .then(({ data }) => { if (active && data) onUpdate(data) })
         .catch(cause => { if (active) setError(apiErrorMessage(cause)) })
     }, 1000)
     return () => { active = false; clearTimeout(timer) }
   }, [projectId, chapterId, draftId, draft, running, busy])
-  const update = async (send: () => Promise<{ data?: DraftRead | null }>) => {
+  const update = async (send: () => Promise<{ data?: DraftRead | null }>, started = false) => {
     if (busy) return
     setBusy(true)
     setError('')
     try {
       const { data } = await send()
-      if (data) { setDraft(data); setAccepted(false); setRetrySave(false); setChoices({}) }
+      if (data) { onUpdate(data, started); setAccepted(false); setRetrySave(false); setChoices({}) }
     } catch (cause) { setError(apiErrorMessage(cause)) }
     finally { setBusy(false) }
   }
@@ -63,7 +71,7 @@ export function StoryboardGeneration({ projectId, chapterId, initial, onDirty, l
     && !selected.some(previous => previous.id === scene.predecessor_id))
   const generate = (sceneId?: string, retryTaskId?: string) => void update(() => StudioChaptersService.generateChapterStoryboard({
     ...location, requestBody: { revision: draft.revision, scene_id: sceneId, retry_task_id: retryTaskId },
-  }))
+  }), true)
   const saveScenes = (scenes: DraftRead['scenes']) => {
     void update(() => StudioChaptersService.saveStoryboardDivision({ ...location, requestBody: {
       scenes, stage: 'configure', name: draft.name, revision: draft.revision, source_version: draft.source_version,
@@ -95,94 +103,98 @@ export function StoryboardGeneration({ projectId, chapterId, initial, onDirty, l
         opinion: action === 'opinion' ? opinions[question.id] : null },
     }))
   }
-  return <>
-    <h3>{draft.name}</h3>
-    {error && <Alert type="error" message={error} action={<Button onClick={() => void update(() => StudioChaptersService.storyboardDraft(location))}>{uiText("刷新")}</Button>} />}
-    <Button disabled={busy} onClick={() => leave(() => navigate(divisionLocation(projectId, chapterId, draft.id)))}>{uiText("调整划分")}</Button>
-    {draft.scenes.length > 1 && <Checkbox disabled={busy}
-      checked={selected.length === draft.scenes.length} indeterminate={!!selected.length && selected.length < draft.scenes.length}
-      onChange={event => select(event.target.checked)}>{uiText("全选")}</Checkbox>}
-    {draft.scenes.map((scene, index) => {
-      const previous = draft.scenes.find(item => item.id === scene.predecessor_id)
-      const prior = draft.runs?.find(run => run.scene_id === previous?.id)
-      return <section key={scene.id}>
-      <Checkbox disabled={busy} checked={scene.selected !== false}
-        onChange={event => select(event.target.checked, scene.id)}>{scene.title}</Checkbox>
-      {draft.expired_reference_ids?.includes(scene.id) && <Alert type="error" message={uiText("项目参考已失效，请更新对象参考")} />}
-      {draft.stale_scene_ids?.includes(scene.id) && <Alert type="warning" message={uiText("依据已变化，请重新生成")} />}
-      <p>{draft.contexts?.[scene.id]?.note}</p>
-      <p>{draft.contexts?.[scene.id]?.model_name}</p>
-      {draft.contexts?.[scene.id]?.objects?.map(item => <p key={item.id}>{item.name} · {item.excerpt}</p>)}
-      <Button disabled={busy} onClick={() => leave(() => navigate(divisionLocation(projectId, chapterId, draft.id)
-        + '?context=' + encodeURIComponent(scene.id)))}>{uiText("核对生成依据")}</Button>
-      <p>{Array.from(draft.raw_text).slice(scene.span.start, scene.span.end).join('')}</p>
-      {index > 0 && <Select disabled={busy} allowClear
-        aria-label={uiText("{{scene}}承接场次", { scene: scene.title })} placeholder={uiText("独立生成")}
-        value={scene.predecessor_id ?? undefined}
-        options={draft.scenes.slice(0, index).map(item => ({ value: item.id, label: item.title }))}
-        onChange={value => saveScenes(draft.scenes.map(item => item.id === scene.id
-          ? { ...item, predecessor_id: value ?? null, continuity_text: null } : item))} />}
-      {previous && scene.selected !== false && !draft.runs?.some(item => item.scene_id === scene.id) &&
-        <ContinuityEditor scene={scene} previous={previous} prior={prior} busy={busy}
-          note={notes[scene.id] ?? ''} onChange={text => setNotes({ ...notes, [scene.id]: text })}
-          onInclude={() => select(true, previous.id)} onConfirm={text => {
-            if (previous.selected === false) {
-              saveScenes(draft.scenes.map(item => item.id === scene.id ? { ...item, continuity_text: text } : item))
-            } else if (prior) {
-              void update(() => StudioChaptersService.generateChapterStoryboard({ ...location, requestBody: {
-                revision: draft.revision, scene_id: scene.id, continuity: { scene_id: previous.id, task_id: prior.task_id, text },
-              } }))
-            }
-          }} />}
-      {draft.scenes.length > 1 && pending.includes(scene) && <Space>
-        {draft.canvas_id && <span>{uiText("待生成")}</span>}
-        <Button disabled={missingContinuity(scene) || busy} onClick={() => generate(scene.id)}>{uiText("生成本场")}</Button>
+  return <WorkspaceLayout className="storyboard-generation">
+    <PageToolbar>
+      <Button disabled={busy} onClick={onBack}>{progress ? uiText("修改配置") : uiText("上一步")}</Button>
+      {(!draft.canvas_id || pending.length > 0) && <Button disabled={pending.some(missingContinuity) || !pending.length} type="primary" loading={busy} onClick={() => generate()}>
+        {draft.scenes.length === 1 ? uiText("开始生成") : uiText("开始生成（{{count}} 场）", { count: pending.length })}
+      </Button>}
+      {progress && !!draft.runs?.length && draft.runs.length === selected.length && draft.runs.every(run => run.status === 'succeeded') && <Space wrap>
+        {draft.runs.some(run => run.issues?.length) && <Checkbox checked={accepted} onChange={event => setAccepted(event.target.checked)}>
+          {uiText("已核对以上问题，仍采用本次分镜")}
+        </Checkbox>}
+        <Button type="primary" loading={busy} disabled={unsavedShots || !!draft.expired_reference_ids?.length || draft.conflicts?.some(item => !choices[item.current.card_id]) || (!accepted && draft.runs.some(run => run.issues?.length))}
+          onClick={() => void deliver()}>{retrySave ? uiText("重试保存") : uiText("确认并生成画布")}</Button>
       </Space>}
-    </section>})}
-    {(!draft.canvas_id || pending.length > 0) && <Button disabled={pending.some(missingContinuity) || !pending.length} type="primary" loading={busy} onClick={() => generate()}>
-      {draft.scenes.length === 1 ? uiText("开始生成") : uiText("开始生成（{{count}} 场）", { count: pending.length })}
-    </Button>}
-    {draft.canvas_id && <p>{draft.runs?.filter(run => run.status === 'succeeded').length}/{selected.length}</p>}
-    {running && selected.length === 1 && <p role="status">{uiText("生成中")}</p>}
-    {draft.runs?.map(run => <section key={run.task_id}>
-      {selected.length > 1 && <h4>{draft.scenes.find(scene => scene.id === run.scene_id)?.title}
-        {!run.question && run.status === 'queued' && uiText("排队中")}
-        {!run.question && run.status === 'running' && uiText("生成中")}
-      </h4>}
-      {run.error && <Alert type="error" message={run.error} />}
-      {['failed', 'cancelled'].includes(run.status) &&
-        <Button disabled={busy} onClick={() => generate(run.scene_id, run.task_id)}>{uiText("重试本场")}</Button>}
-      {run.question && <>
-        <h4>{run.question.question}</h4>
-        <p>{run.question.impact}</p>
-        <p>{run.question.suggestion}</p>
-        <Space wrap>
-          <Button disabled={busy} onClick={() => answer(run, 'agree')}>{uiText("同意建议")}</Button>
-          <Button disabled={busy} onClick={() => answer(run, 'reject')}>{uiText("拒绝建议")}</Button>
-          <Input value={opinions[run.question.id] || ''} aria-label={uiText("其他意见")} onChange={event => setOpinions({ ...opinions, [run.question!.id]: event.target.value })} />
-          <Button disabled={busy || !opinions[run.question.id]?.trim()} onClick={() => answer(run, 'opinion')}>{uiText("提交意见")}</Button>
-        </Space>
+    </PageToolbar>
+    <WorkspaceScrollPanel>
+      {error && <Alert type="error" message={error} action={<Button onClick={() => void update(() => StudioChaptersService.storyboardDraft(location))}>{uiText("刷新")}</Button>} />}
+      {!progress && draft.scenes.length > 1 && <Checkbox disabled={busy}
+        checked={selected.length === draft.scenes.length} indeterminate={!!selected.length && selected.length < draft.scenes.length}
+        onChange={event => select(event.target.checked)}>{uiText("全选")}</Checkbox>}
+      {draft.scenes.map((scene, index) => {
+        const previous = draft.scenes.find(item => item.id === scene.predecessor_id)
+        const prior = draft.runs?.find(run => run.scene_id === previous?.id)
+        return <section key={scene.id}>
+          {progress ? <strong>{scene.title}</strong> : <Checkbox disabled={busy} checked={scene.selected !== false}
+            onChange={event => select(event.target.checked, scene.id)}>{scene.title}</Checkbox>}
+          {draft.expired_reference_ids?.includes(scene.id) && <Alert type="error" message={uiText("项目参考已失效，请更新对象参考")} />}
+          {draft.stale_scene_ids?.includes(scene.id) && <Alert type="warning" message={uiText("依据已变化，请重新生成")} />}
+          <p>{draft.contexts?.[scene.id]?.note}</p>
+          <p>{draft.contexts?.[scene.id]?.model_name}</p>
+          {draft.contexts?.[scene.id]?.objects?.map(item => <p key={item.id}>{item.name} · {item.excerpt}</p>)}
+          <Button disabled={busy} id={'context-' + scene.id} onClick={() => onContext(scene.id)}>{uiText("核对生成依据")}</Button>
+          <p>{Array.from(draft.raw_text).slice(scene.span.start, scene.span.end).join('')}</p>
+          {!progress && index > 0 && <Select disabled={busy} allowClear
+            aria-label={uiText("{{scene}}承接场次", { scene: scene.title })} placeholder={uiText("独立生成")}
+            value={scene.predecessor_id ?? undefined}
+            options={draft.scenes.slice(0, index).map(item => ({ value: item.id, label: item.title }))}
+            onChange={value => saveScenes(draft.scenes.map(item => item.id === scene.id
+              ? { ...item, predecessor_id: value ?? null, continuity_text: null } : item))} />}
+          {previous && scene.selected !== false && !draft.runs?.some(item => item.scene_id === scene.id) &&
+            <ContinuityEditor scene={scene} previous={previous} prior={prior} busy={busy}
+              note={notes[scene.id] ?? ''} onChange={text => setNotes({ ...notes, [scene.id]: text })}
+              onInclude={() => select(true, previous.id)} onConfirm={text => {
+                if (previous.selected === false) {
+                  saveScenes(draft.scenes.map(item => item.id === scene.id ? { ...item, continuity_text: text } : item))
+                } else if (prior) {
+                  void update(() => StudioChaptersService.generateChapterStoryboard({ ...location, requestBody: {
+                    revision: draft.revision, scene_id: scene.id, continuity: { scene_id: previous.id, task_id: prior.task_id, text },
+                  } }))
+                }
+              }} />}
+          {draft.scenes.length > 1 && pending.includes(scene) && <Space>
+            {draft.canvas_id && <span>{uiText("待生成")}</span>}
+            <Button disabled={missingContinuity(scene) || busy} onClick={() => generate(scene.id)}>{uiText("生成本场")}</Button>
+          </Space>}
+      </section>})}
+      {progress && <>
+        {draft.canvas_id && <p>{draft.runs?.filter(run => run.status === 'succeeded').length}/{selected.length}</p>}
+        {running && selected.length === 1 && <p role="status">{uiText("生成中")}</p>}
+        {draft.runs?.map(run => <section key={run.task_id}>
+          {selected.length > 1 && <h4>{draft.scenes.find(scene => scene.id === run.scene_id)?.title}
+            {!run.question && run.status === 'queued' && uiText("排队中")}
+            {!run.question && run.status === 'running' && uiText("生成中")}
+          </h4>}
+          {run.error && <Alert type="error" message={run.error} />}
+          {['failed', 'cancelled'].includes(run.status) &&
+            <Button disabled={busy} onClick={() => generate(run.scene_id, run.task_id)}>{uiText("重试本场")}</Button>}
+          {run.question && <>
+            <h4>{run.question.question}</h4>
+            <p>{run.question.impact}</p>
+            <p>{run.question.suggestion}</p>
+            <Space wrap>
+              <Button disabled={busy} onClick={() => answer(run, 'agree')}>{uiText("同意建议")}</Button>
+              <Button disabled={busy} onClick={() => answer(run, 'reject')}>{uiText("拒绝建议")}</Button>
+              <Input value={opinions[run.question.id] || ''} aria-label={uiText("其他意见")} onChange={event => setOpinions({ ...opinions, [run.question!.id]: event.target.value })} />
+              <Button disabled={busy || !opinions[run.question.id]?.trim()} onClick={() => answer(run, 'opinion')}>{uiText("提交意见")}</Button>
+            </Space>
+          </>}
+          {run.status === 'succeeded' && <>
+            <h4>{uiText("待核对")}</h4>
+            <CandidateShots edited={edits[run.task_id] ?? {}} setEdited={value => setEdits({ ...edits, [run.task_id]: value })}
+              run={run} busy={busy} title={draft.scenes.find(item => item.id === run.scene_id)!.title}
+              onRevise={change => void update(() => StudioChaptersService.reviseChapterStoryboard({
+                ...location, requestBody: { ...change, task_id: run.task_id, revision: draft.revision },
+              }))} />
+            {run.issues?.map((issue, i) => <Alert key={i} type="warning" message={issue.requirements} description={issue.suggestion} />)}
+          </>}
+        </section>)}
+        {!!draft.conflicts?.length && <ObjectReview conflicts={draft.conflicts} scenes={draft.scenes}
+          choices={choices} setChoices={setChoices} busy={busy} />}
       </>}
-      {run.status === 'succeeded' && <>
-        <h4>{uiText("待核对")}</h4>
-        <CandidateShots edited={edits[run.task_id] ?? {}} setEdited={value => setEdits({ ...edits, [run.task_id]: value })}
-          run={run} busy={busy} title={draft.scenes.find(item => item.id === run.scene_id)!.title}
-          onRevise={change => void update(() => StudioChaptersService.reviseChapterStoryboard({
-            ...location, requestBody: { ...change, task_id: run.task_id, revision: draft.revision },
-          }))} />
-        {run.issues?.map((issue, i) => <Alert key={i} type="warning" message={issue.requirements} description={issue.suggestion} />)}
-      </>}
-    </section>)}
-    {!!draft.conflicts?.length && <ObjectReview conflicts={draft.conflicts} scenes={draft.scenes}
-      choices={choices} setChoices={setChoices} busy={busy} />}
-    {!!draft.runs?.length && draft.runs.length === selected.length && draft.runs.every(run => run.status === 'succeeded') && <Space wrap>
-      {draft.runs.some(run => run.issues?.length) && <Checkbox checked={accepted} onChange={event => setAccepted(event.target.checked)}>
-        {uiText("已核对以上问题，仍采用本次分镜")}
-      </Checkbox>}
-      <Button type="primary" loading={busy} disabled={unsavedShots || !!draft.expired_reference_ids?.length || draft.conflicts?.some(item => !choices[item.current.card_id]) || (!accepted && draft.runs.some(run => run.issues?.length))}
-        onClick={() => void deliver()}>{retrySave ? uiText("重试保存") : uiText("确认并生成画布")}</Button>
-    </Space>}
-  </>
+    </WorkspaceScrollPanel>
+  </WorkspaceLayout>
 }
 
 
