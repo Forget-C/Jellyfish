@@ -3,10 +3,11 @@ import logging
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
-from pydantic import ValidationError
+from pydantic import Field, ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.chapters.storyboard_candidates import confirm_loss
 from app.services.chapters.storyboard_consolidation import consolidate
 from app.core.contracts.directing.common import Contract
 from app.models.directing import StoryboardDraft
@@ -14,7 +15,7 @@ from app.models.studio import Chapter
 from app.models.generation_canvas import GenerationCanvas
 from app.models.task import Task
 from app.models.llm import Model
-from app.services.chapters.storyboard_objects import expired_references
+from app.services.chapters.storyboard_objects import expired_references, load_object_statuses
 from app.schemas.generation_canvas import (
     CanvasDocument, CanvasSave, CanvasSaved, CanvasSourceIndex, CanvasStoryboardOrigin, CanvasStoryboardApplicability,
     CanvasStoryboardScene, TextContentCard,
@@ -42,6 +43,7 @@ class DeliveryRequest(Contract):
     defer: bool = False
     canvas_id: str | None = None
     discard_edits_version: int | None = None
+    discard_candidate_edits: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
 
 
 def scene_document(draft: DraftRead, scene: DraftScene, task: Task) -> CanvasDocument:
@@ -236,6 +238,10 @@ async def deliver(db: AsyncSession, project_id: str, chapter_id: str, draft_id: 
         raise HTTPException(409, '场次任务已变化')
     if await expired_references(db, project_id, draft):
         raise HTTPException(409, '项目参考已失效，请更新对象参考')
+    # 候选实质修改递增草稿修订，镜头暂存使用独立版本。两者均在草稿锁内核对。
+    if draft.candidate_edits:
+        await load_object_statuses(db, project_id, draft)
+        confirm_loss(draft, draft.candidate_edits, body.discard_candidate_edits)
     if row.temporary_edits and body.discard_edits_version != row.temporary_edits['inputs']['version']:
         current = await progress(db, row, project_id)
         if current.unselected_edits or current.unapplied_edits():
@@ -301,6 +307,7 @@ async def deliver(db: AsyncSession, project_id: str, chapter_id: str, draft_id: 
     row.initial_video_model = None
     row.contexts = None
     row.temporary_edits = None
+    row.candidate_edits = None
     row.delivery_request = None
     row.stage, row.raw_text, row.scenes = 'delivered', '', []
     await db.flush()

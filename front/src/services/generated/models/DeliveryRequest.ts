@@ -11,4 +11,5 @@ export type DeliveryRequest = {
     defer?: boolean;
     canvas_id?: (string | null);
     discard_edits_version?: (number | null);
+    discard_candidate_edits?: Array<string>;
 };

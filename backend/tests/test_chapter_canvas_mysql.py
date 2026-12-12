@@ -195,6 +195,8 @@ async def test_storyboard_first_delivery(monkeypatch):
             args = json.loads(messages[1].content)
             result = {'issues': []} if 'storyboard_draft' in args else {
                 'shots': [{'id': 'rain', 'excerpt': args['script_text']}]}
+            if 'confirmed_stories' in args:
+                result = {'objects': [{'name': '大雨', 'kind': 'scene', 'excerpt': '大雨。'}]}
             return ChatResult(generations=[ChatGeneration(message=AIMessage(content=json.dumps(result, ensure_ascii=False)))])
 
     monkeypatch.setattr(task_worker, 'build_langchain_chat', lambda **_: ExternalModel())
@@ -243,18 +245,54 @@ async def test_storyboard_first_delivery(monkeypatch):
                         assert (await client.post(target, params=query, json=accepted)).status_code == 409
                         assert (await client.get(listing, params=query)).json()['data']['pagination']['total'] == total
                         continue
+                    (await client.post(path + '/objects', params={
+                        **query, 'scene_id': 'rain', 'request_id': str(uuid4())})).raise_for_status()
+                    for _ in range(100):
+                        await worker.tick()
+                        review = (await client.get(path + '/cross-scene-objects', params=query)).raise_for_status().json()['data']
+                        if review['items']:
+                            break
+                        await asyncio.sleep(.05)
+                    item = review['items'][0]
+                    key = item['candidate']['id']
+
+                    async def stage(version, description):
+                        return await client.put(path + '/candidate-edits', params=query, json={
+                            'revision': version, 'changes': {'rain': {'task_id': item['task_id'],
+                                'items': {key: {'description': description}}}}})
+
+                    staged = (await stage(revision, '未采用的雨景')).raise_for_status().json()['data']
+                    accepted['revision'] = staged['revision']
+                    assert (await client.post(target, params=query, json=accepted)).status_code == 409
+                    accepted['discard_candidate_edits'] = ['other']
+                    assert (await client.post(target, params=query, json=accepted)).status_code == 409
+                    accepted['discard_candidate_edits'] = ['rain']
+                    newer = (await stage(staged['revision'], '新补充')).raise_for_status().json()['data']
+                    assert (await client.post(target, params=query, json=accepted)).status_code == 409
+                    assert newer['candidate_edits']['rain']['items'][key]['description'] == '新补充'
+                    accepted['revision'] = newer['revision']
                     wrong = {**accepted, 'canvas_id': uuid4().hex}
                     assert (await client.post(target, params=query, json=wrong)).status_code == 409
-                    # 两个窗口交错提交，受理响应丢失后只能核实该次请求。
-                    statuses = await asyncio.gather(*(client.post(target, params=query, json=accepted,
-                        headers={'X-Storyboard-Window': str(uuid4())}) for _ in range(2)))
-                    assert sorted(response.status_code for response in statuses) == [200, 409]
+                    # 暂存先提交时，两个旧确认都必须失效。交付先受理时拒绝并发暂存。
+                    async def submit():
+                        return await client.post(target, params=query, json=accepted,
+                                                 headers={'X-Storyboard-Window': str(uuid4())})
+
+                    write, first, duplicate = await asyncio.gather(stage(newer['revision'], '并发暂存'), submit(), submit())
+                    if write.is_success:
+                        assert first.status_code == duplicate.status_code == 409
+                        accepted['revision'] = write.json()['data']['revision']
+                        first, duplicate = await asyncio.gather(submit(), submit())
+                    else:
+                        assert write.status_code == 409
+                    assert sorted([first.status_code, duplicate.status_code]) == [200, 409]
                     check = path + '/delivery-check'
                     assert (await client.post(check, params=query, json=wrong)).status_code == 409
                     pending = (await client.post(check, params=query, json=accepted)).raise_for_status().json()['data']
                     assert pending['verifying_delivery']
                     pending = (await client.get(path, params=query)).json()['data']
                     assert pending['delivering'] and not pending['delivered']
+                    assert (await stage(accepted['revision'], '交付后迟到')).status_code == 409
                     assert (await client.put(path + '/context', params=query, json=change)).status_code == 409
                     assert (await client.post(target, params=query, json=accepted)).status_code == 409
                     await worker.tick()
@@ -269,6 +307,8 @@ async def test_storyboard_first_delivery(monkeypatch):
                     assert latest['delivered_tasks'] == {'rain': run['task_id']}
                     assert latest['delivered'] and latest['canvas_id'] == state['canvas_id']
                     doc = (await client.get('generation-canvases/' + state['canvas_id'], params=query)).json()['data']['document']
+                    assert not latest['candidate_edits']
+                    assert all(text not in json.dumps(doc, ensure_ascii=False) for text in ('新补充', '并发暂存'))
                     assert doc['storyboard']['scenes'][0]['task_id'] == run['task_id']
                     assert not any(card.get('text') == '迟到修改' for card in doc['cards'])
                     assert [card['text'] for card in doc['cards'] if card['type'] == 'content.basis'] == [raw]
