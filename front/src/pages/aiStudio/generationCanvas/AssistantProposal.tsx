@@ -266,6 +266,10 @@ export function AssistantEditGroups({ groups, undone, current, editDisabled, pla
             : group.state === 'rejected' ? '建议已拒绝' : '建议已被修订替代')}</span></>}</summary>
         {group.edits.map(edit => {
           const { target } = edit
+          if (target.kind === 'chapter_scene') return <dl key={edit.card_id}>
+            {edit.before && <><dt>{uiText('原值')}</dt><dd>{edit.before}</dd></>}
+            <dt>{uiText('拟议值')}</dt><dd>{edit.after}</dd>
+          </dl>
           if ('use' in target) return <dl key={target.identity}>
             <dt>{uiText(target.use.kind === 'use_video_text' ? '采用文本描述' : '采用角色主体图')}</dt>
             <dd>{target.use.source_card} → {target.use.target_card}</dd>
@@ -346,8 +350,18 @@ export function AssistantEditGroups({ groups, undone, current, editDisabled, pla
           {uiText(activeGroups[0].title)}
           {activeGroups.length > 1 && ' · ' + uiText('共 {{count}} 组改动', { count: activeGroups.length })}</p>
         <strong>{uiText('模型建议')}</strong>
-        <p className="canvas-assistant-confirmation-summary">{activeGroups.find(group => group.suggestion)?.suggestion
+        <p className={activeGroups.some(group => group.edits.some(edit => edit.target.kind === 'chapter_scene'))
+          ? undefined : 'canvas-assistant-confirmation-summary'}>{activeGroups.find(group => group.suggestion)?.suggestion
           || proposalSuggestion(activeGroups.flatMap(group => group.edits), uiText)}</p>
+        {activeGroups.flatMap(group => group.edits).map(edit => 'affected_shots' in edit.target &&
+          edit.target.affected_shots.length > 0 && <details key={edit.card_id}>
+            <summary>{uiText('核对受影响的镜头')}</summary>
+            <p>{edit.before}</p>
+            {edit.target.affected_shots.map(id => {
+              const shot = document.cards?.find(card => card.id === id)
+              return <p key={id}>{shot && 'visible_result' in shot ? shot.name + ' · ' + shot.visible_result?.text : id}</p>
+            })}
+          </details>)}
         <strong>{uiText('影响范围')}</strong>
         <p>{confirmationScopeSummary(activeGroups.map(group => ({ group })), activeReview[0], document, uiText, generationCount)}</p>
       </section>
@@ -370,6 +384,7 @@ export function AssistantEditGroups({ groups, undone, current, editDisabled, pla
 }
 
 function proposalSuggestion(edits: CanvasAssistantChange[], uiText: ReturnType<typeof useUiText>) {
+  if (edits.length === 1 && edits[0].target.kind === 'chapter_scene') return edits[0].after
   const actions = new Set(edits.map(({ target }) => {
     switch (target.kind) {
       case 'add_canvas_card': return uiText('新增卡片')

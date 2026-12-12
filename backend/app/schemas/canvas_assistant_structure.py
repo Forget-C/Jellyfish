@@ -58,6 +58,33 @@ MovementFieldName = Literal[
 ]
 
 
+class ChapterShot(BaseModel):
+    """追加镜头的画面描述。"""
+
+    model_config = ConfigDict(extra='forbid')
+    description: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
+    participants: list[str] = Field(default_factory=list, max_length=32, description='当前画布人物、道具或服装描述卡 ID')
+
+
+class ChapterScene(BaseModel):
+    """按整章原文精确摘录追加场次。重复摘录需提供 Unicode 起点。"""
+
+    model_config = ConfigDict(extra='forbid')
+    kind: Literal['chapter_scene'] = Field(json_schema_extra={'enum': ['chapter_scene']})
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+    card_id: str | None = Field(default=None, description='调整时填现有场次卡 ID，追加场次时省略')
+    excerpt: str = Field(min_length=1)
+    start: int | None = Field(default=None, ge=0)
+    shots: list[ChapterShot] = Field(default_factory=list, max_length=32)
+
+
+class ChapterSceneTarget(ChapterScene):
+    """预演确定的稳定场次身份。"""
+
+    scene_id: str
+    affected_shots: list[str]
+
+
 class AdjustShotMovement(BaseModel):
     """Find and edit the movement design actually adopted by a video card."""
 
@@ -118,7 +145,7 @@ class ConnectCardsTarget(ConnectCards):
 
 ProposedStructure = Annotated[
     AddTextCard | AddModelCard | AddMovementCard | AddCatalogCard | AdoptFirstFrame | ReplaceFirstFrame
-    | AdjustShotMovement | ConnectCards,
+    | AdjustShotMovement | ChapterScene | ConnectCards,
     Field(discriminator='kind')
 ]
 

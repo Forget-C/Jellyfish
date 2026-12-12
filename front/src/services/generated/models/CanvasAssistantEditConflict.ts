@@ -7,6 +7,7 @@ import type { AdjustShotMovementTarget } from './AdjustShotMovementTarget';
 import type { AdoptFirstFrameTarget } from './AdoptFirstFrameTarget';
 import type { CardDisplayTitleEdit } from './CardDisplayTitleEdit';
 import type { CardTextEdit } from './CardTextEdit';
+import type { ChapterSceneTarget } from './ChapterSceneTarget';
 import type { ConnectCardsTarget } from './ConnectCardsTarget';
 import type { DeleteCardEdit } from './DeleteCardEdit';
 import type { DesignTextFieldEdit } from './DesignTextFieldEdit';
@@ -24,7 +25,7 @@ import type { VideoPromptSegmentEdit } from './VideoPromptSegmentEdit';
 export type CanvasAssistantEditConflict = {
     group_id: string;
     card_id: string;
-    target: (VideoPromptSegmentEdit | ModelPromptSegmentEdit | CardTextEdit | CardDisplayTitleEdit | ReferenceNameEdit | DesignTextFieldEdit | MovementFieldEdit | VideoDurationEdit | DeleteCardEdit | ReleaseBindingEdit | DisconnectCardsEdit | AddCanvasCardTarget | AdoptFirstFrameTarget | AdjustShotMovementTarget | ConnectCardsTarget | VideoInputTarget);
+    target: (VideoPromptSegmentEdit | ModelPromptSegmentEdit | CardTextEdit | CardDisplayTitleEdit | ReferenceNameEdit | DesignTextFieldEdit | MovementFieldEdit | VideoDurationEdit | DeleteCardEdit | ReleaseBindingEdit | DisconnectCardsEdit | AddCanvasCardTarget | AdoptFirstFrameTarget | AdjustShotMovementTarget | ChapterSceneTarget | ConnectCardsTarget | VideoInputTarget);
     current: (string | null);
     original?: (string | null);
     suggested?: (string | null);

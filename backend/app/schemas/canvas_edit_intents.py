@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.canvas_assistant_structure import (
-    AddCanvasCardTarget, AdoptFirstFrameTarget, AdjustShotMovementTarget, ConnectCardsTarget, MovementFieldName, VideoInputTarget,
+    AddCanvasCardTarget, AdoptFirstFrameTarget, AdjustShotMovementTarget, ChapterSceneTarget, ConnectCardsTarget, MovementFieldName, VideoInputTarget,
 )
 
 
@@ -101,7 +101,7 @@ CanvasEditTarget = Annotated[
     VideoPromptSegmentEdit | ModelPromptSegmentEdit | CardTextEdit | CardDisplayTitleEdit | ReferenceNameEdit
     | DesignTextFieldEdit | MovementFieldEdit | VideoDurationEdit
     | DeleteCardEdit | ReleaseBindingEdit | DisconnectCardsEdit | AddCanvasCardTarget | AdoptFirstFrameTarget
-    | AdjustShotMovementTarget | ConnectCardsTarget | VideoInputTarget,
+    | AdjustShotMovementTarget | ChapterSceneTarget | ConnectCardsTarget | VideoInputTarget,
     Field(discriminator='kind'),
 ]
 
