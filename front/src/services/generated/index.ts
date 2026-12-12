@@ -9,6 +9,8 @@ export type { OpenAPIConfig } from './core/OpenAPI';
 
 export type { AcceptanceCriterionCard } from './models/AcceptanceCriterionCard';
 export type { AcceptanceCriterionFields } from './models/AcceptanceCriterionFields';
+export type { AcceptanceRequirement } from './models/AcceptanceRequirement';
+export type { AcceptanceRequirementEdit } from './models/AcceptanceRequirementEdit';
 export type { ActivityDesignFields } from './models/ActivityDesignFields';
 export type { ActorCreate } from './models/ActorCreate';
 export type { ActorImageParametersRead } from './models/ActorImageParametersRead';

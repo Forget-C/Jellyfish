@@ -127,7 +127,7 @@ export function createCanvasOperations({ connectionReason, sourceOptions, connec
       }
       let changed: CanvasDocument = { ...document, cards: document.cards?.map(card => card.id === next.id ? next : card) }
       if ('input_bindings' in next) {
-        for (const edge of document.edges || []) if (edge.target_card === next.id && connectionPolicy(document, edge)?.cancel === 'remove_connection' && !next.input_bindings?.some(binding => binding.source.card_id === edge.source_card && binding.source.port_id === edge.source_port && binding.input_port === edge.target_port)) changed = disconnect(changed, edge.id)
+        for (const edge of document.edges || []) if (edge.target_card === next.id && !(edge.target_port === 'acceptance_basis' && next.type?.startsWith('model.')) && connectionPolicy(document, edge)?.cancel === 'remove_connection' && !next.input_bindings?.some(binding => binding.source.card_id === edge.source_card && binding.source.port_id === edge.source_port && binding.input_port === edge.target_port)) changed = disconnect(changed, edge.id)
       }
       // 已明确选择内容与用途时，一次更新同时补足直接来源边。
       if ('input_bindings' in next) for (const binding of next.input_bindings || []) {

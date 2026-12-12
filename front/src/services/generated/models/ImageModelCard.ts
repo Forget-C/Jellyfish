@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { AcceptanceRequirement } from './AcceptanceRequirement';
 import type { CanvasDetachedResult } from './CanvasDetachedResult';
 import type { ImageFrameTarget } from './ImageFrameTarget';
 import type { ImageModelConfig } from './ImageModelConfig';
@@ -13,6 +14,7 @@ import type { PromptDocument } from './PromptDocument';
 export type ImageModelCard = {
     id: string;
     type_version?: number;
+    acceptance_requirements?: Array<AcceptanceRequirement>;
     model_id?: (string | null);
     /**
      * 在画布展开正式结果，仅控制显示

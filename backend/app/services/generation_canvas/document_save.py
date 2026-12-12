@@ -161,6 +161,9 @@ async def prepare_document(db, project_id: str | None, canvas, raw_document: dic
         # 视频来源只建立候选，端点及用途相容性已由 validate_graph 校验。
         if edge.source_port == 'video' and isinstance(by_id[edge.target_card], VideoModelCard):
             continue
+        # 验收是画布关系，无需生成模型支持该端口。
+        if edge.target_port == 'acceptance_basis':
+            continue
         if pair not in previous_pairs or (previous_scope and _expands_result_scope(previous_scope, edge.result_scope)):
             new_pairs.setdefault(pair, []).append(edge)
     capabilities = {}

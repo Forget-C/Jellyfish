@@ -43,6 +43,9 @@ def synchronize_acceptance(document, previous):
         if not policy or policy.connect != 'associate_acceptance':
             continue
         source, target = cards.get(edge.source_card), cards.get(edge.target_card)
+        # 生成卡的专用连线只表示验收关系，不写生成输入绑定。
+        if target and target.type.startswith('model.'):
+            continue
         if not source or source.type != 'direction.criterion' or not hasattr(target, 'input_bindings'):
             continue
         bound = any(binding.input_port == 'acceptance_basis' and binding.source.card_id == source.id

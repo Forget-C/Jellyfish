@@ -47,6 +47,7 @@ def _operation_data(operation: dict) -> dict:
 
 _TARGET_IDENTITIES = {
     'video_prompt_segment': ('segment_id',),
+    'acceptance_requirement': ('requirement_id',),
     'model_prompt_segment': ('segment_id',),
     'design_text_field': ('field_name',),
     'movement_field': ('field',),

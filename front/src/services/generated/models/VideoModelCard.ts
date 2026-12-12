@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { AcceptanceRequirement } from './AcceptanceRequirement';
 import type { CanvasDetachedResult } from './CanvasDetachedResult';
 import type { DesignMediaUse } from './DesignMediaUse';
 import type { GeneratedVideoPrompt } from './GeneratedVideoPrompt';
@@ -14,6 +15,7 @@ import type { VideoModelConfig } from './VideoModelConfig';
 export type VideoModelCard = {
     id: string;
     type_version?: number;
+    acceptance_requirements?: Array<AcceptanceRequirement>;
     model_id?: (string | null);
     /**
      * 在画布展开正式结果，仅控制显示

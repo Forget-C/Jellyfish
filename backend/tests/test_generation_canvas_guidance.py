@@ -64,8 +64,8 @@ async def test_requirements_reject_invalid_structure_not_free_text(canvas_client
         doc['edges'] = [{'id': 'back', 'source_card': 'criterion', 'source_port': 'criterion', 'target_card': 'shot', 'target_port': 'text'}]
         doc['input_order'] = {'shot': {'text': ['back']}}
     if case == 'cycle':
-        doc['edges'] = [{'id': 'forward', 'source_card': 'criterion', 'source_port': 'text', 'target_card': 'model', 'target_port': 'text'}, {'id': 'back', 'source_card': 'model', 'source_port': 'image', 'target_card': 'criterion', 'target_port': 'image'}]
-        doc['input_order'] = {'criterion': {'image': ['back']}, 'model': {'text': ['forward']}}
+        doc['edges'] = [{'id': 'forward', 'source_card': 'criterion', 'source_port': 'criterion', 'target_card': 'model', 'target_port': 'acceptance_basis'}, {'id': 'back', 'source_card': 'model', 'source_port': 'image', 'target_card': 'criterion', 'target_port': 'image'}]
+        doc['input_order'] = {'criterion': {'image': ['back']}, 'model': {'acceptance_basis': ['forward']}}
     if case == 'bad_binding':
         doc['cards'][0]['input_bindings'] = [{'id': 'bad', 'input_port': 'acceptance_basis', 'source': {'canvas_id': canvas['id'], 'card_id': 'shot', 'port_id': 'shot', 'position': 0, 'object_id': 'shot'}}]
     response = await canvas_client.put(url, json={'request_id': 'bad', 'expected_revision': 0, 'document': doc})

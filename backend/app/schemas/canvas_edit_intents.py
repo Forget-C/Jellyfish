@@ -24,6 +24,14 @@ class ModelPromptSegmentEdit(VideoPromptSegmentEdit):
     kind: Literal['model_prompt_segment']
 
 
+class AcceptanceRequirementEdit(BaseModel):
+    """Propose one independently selectable acceptance requirement."""
+
+    model_config = ConfigDict(extra='forbid')
+    kind: Literal['acceptance_requirement'] = Field(json_schema_extra={'enum': ['acceptance_requirement']})
+    requirement_id: str = Field(min_length=1, max_length=64, pattern=r'^[A-Za-z0-9_-]+$')
+
+
 class CardTextEdit(BaseModel):
     """Replace the plain-text body of a content card."""
 
@@ -93,13 +101,13 @@ class DisconnectCardsEdit(BaseModel):
 
 CanvasFieldTarget = Annotated[
     VideoPromptSegmentEdit | ModelPromptSegmentEdit | CardTextEdit | CardDisplayTitleEdit | ReferenceNameEdit
-    | DesignTextFieldEdit | MovementFieldEdit | VideoDurationEdit,
+    | AcceptanceRequirementEdit | DesignTextFieldEdit | MovementFieldEdit | VideoDurationEdit,
     Field(discriminator='kind'),
 ]
 CanvasRemovalTarget = Annotated[DeleteCardEdit | ReleaseBindingEdit | DisconnectCardsEdit, Field(discriminator='kind')]
 CanvasEditTarget = Annotated[
     VideoPromptSegmentEdit | ModelPromptSegmentEdit | CardTextEdit | CardDisplayTitleEdit | ReferenceNameEdit
-    | DesignTextFieldEdit | MovementFieldEdit | VideoDurationEdit
+    | AcceptanceRequirementEdit | DesignTextFieldEdit | MovementFieldEdit | VideoDurationEdit
     | DeleteCardEdit | ReleaseBindingEdit | DisconnectCardsEdit | AddCanvasCardTarget | AdoptFirstFrameTarget
     | AdjustShotMovementTarget | ChapterSceneTarget | ConnectCardsTarget | VideoInputTarget,
     Field(discriminator='kind'),
