@@ -15,6 +15,8 @@ export type SceneRun = {
     task_id: string;
     source_text: string;
     text_model: string;
+    review_status?: ('passed' | 'pending' | 'blocked' | null);
+    candidate_revision?: (string | null);
     history: StoryboardHistory;
     context?: (SceneContext | null);
     status: string;

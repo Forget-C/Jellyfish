@@ -254,13 +254,25 @@ try {
   const delivery = address + '/deliver' + query
   const renamed = await request(address + query)
   assert.equal(renamed.name, '雨夜分镜')
-  const body = { revision: renamed.revision, task_ids: [draft.runs[0].task_id], accept_issues: true }
+  const body = { revision: renamed.revision, task_ids: [draft.runs[0].task_id] }
   const rejected = await fetch(delivery, { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ ...body, revision: renamed.revision + 1 }) })
   assert.equal(rejected.status, 409)
   assert.equal((await request(list)).pagination.total, 0)
+  assert.equal(renamed.runs[0].review_status, 'pending')
+  assert.ok(await button('确认并生成画布').isDisabled())
+  await assert.rejects(request(delivery, 'POST', body), /409/)
+  const taskPath = address + '/tasks/' + renamed.runs[0].task_id
+  await assert.rejects(request(taskPath + '/answer' + query, 'POST', {
+    question_id: question.id, draft_revision: question.draft_revision, action: 'agree',
+  }), /409/)
+  await assert.rejects(request(taskPath + '/review' + query + '&candidate=obsolete', 'POST'), /409/)
+  await button('确认本场警告').click()
+  await drawer.getByText('本场警告已确认').waitFor()
+  await page.reload()
+  await drawer.getByText('本场警告已确认').waitFor()
+  assert.equal((await request(address + query)).runs[0].review_status, 'passed')
   await page.route('**/storyboard-drafts/*/deliver?*', route => route.abort(), { times: 1 })
-  await drawer.getByRole('checkbox', { name: '已核对以上问题，仍采用本次分镜' }).check()
   await button('确认并生成画布').click()
   await button('重试保存').waitFor()
   assert.equal((await request(address + query)).runs[0].task_id, draft.runs[0].task_id)
@@ -512,7 +524,7 @@ try {
   await drawer.getByText('静止与入场要求冲突').waitFor()
   await button('返回').click()
   await page.reload()
-  await drawer.getByRole('button', { name: /逐场方案.*生成失败.*2\/3/ }).click()
+  await drawer.getByRole('button', { name: /逐场方案.*生成失败.*1\/3/ }).click()
   await button('待办（2）').click()
   await drawer.getByText(failed.error, { exact: true }).filter({ visible: true }).waitFor()
   await button('重试本场').click()
@@ -527,7 +539,11 @@ try {
     revision: manual.revision, scene_id: failed.scene_id, retry_task_id: failed.task_id,
   })
   assert.deepEqual(replayRetry.runs.map(run => run.task_id), retried.runs.map(run => run.task_id))
-  await drawer.getByRole('checkbox', { name: /已核对以上问题/ }).check()
+  assert.equal(retried.runs.filter(run => run.review_status === 'passed').length, 2)
+  await progressList.getByRole('button').filter({ hasText: '待核对' }).click()
+  await button('确认本场警告').click()
+  await drawer.getByText('本场警告已确认').waitFor()
+  assert.equal((await request(third + query)).runs.filter(run => run.review_status === 'passed').length, 3)
   await button('确认并生成画布').click()
   await page.waitForURL('**/canvases/' + one.canvas_id)
   const final = await request(api + '/api/v1/studio/generation-canvases/' + one.canvas_id + query)
@@ -1022,6 +1038,23 @@ try {
     assert.deepEqual((await request(secondScheme + query)).contexts.door.objects, [])
     assert.deepEqual((await request(firstScheme + query)).contexts.door.objects, before)
   }
+  const brokenId = crypto.randomUUID()
+  const brokenPath = chapters + '/broken/storyboard-drafts/' + brokenId
+  const malformed = '空镜。'
+  await request(chapters, 'POST', { id: 'broken', project_id: 'canvas-project', index: 98, title: '结构核对', raw_text: malformed })
+  const version = (await import('node:crypto')).createHash('sha256').update(malformed).digest('hex')
+  await request(brokenPath + query, 'PUT', { revision: 0, source_version: version, stage: 'configure',
+    scenes: [{ id: 'empty', title: '空镜', span: { start: 0, end: 3 } }] })
+  await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=broken&draft=' + brokenId)
+  await button('开始生成').click()
+  await button('重试本场').waitFor()
+  assert.equal(await button('确认本场警告').count(), 0)
+  assert.equal(await button('确认并生成画布').count(), 0)
+  const broken = await request(brokenPath + query)
+  assert.equal(broken.runs[0].status, 'failed')
+  await assert.rejects(request(brokenPath + '/deliver' + query, 'POST', {
+    revision: broken.revision, task_ids: [broken.runs[0].task_id],
+  }), /409/)
   assert.deepEqual(errors, [])
   console.log('Chapter storyboard delivery passed')
 } catch (error) {

@@ -6,19 +6,19 @@ import { useUiText } from '../../../../../uiText'
 import { buildFileDownloadUrl } from '../../../assets/utils'
 import { StoryboardFailureSections } from '../../../directing/StoryboardFailureSections'
 
-export function useSceneProgress(draft: DraftRead, selected: DraftScene[], accepted: boolean, sceneId: string | undefined, choose: (id: string) => void) {
+export function useSceneProgress(draft: DraftRead, selected: DraftScene[], sceneId: string | undefined, choose: (id: string) => void) {
   const uiText = useUiText()
   const runs = new Map(draft.runs?.map(item => [item.scene_id, item]))
   const rows = selected.map(scene => {
     const run = runs.get(scene.id)
     const expired = draft.expired_reference_ids?.includes(scene.id)
     const stale = draft.stale_scene_ids?.includes(scene.id)
-    const review = !!run?.issues?.length && !accepted
+    const review = run?.review_status === 'pending' || run?.review_status === 'blocked'
     const failed = run?.status === 'failed' || run?.status === 'cancelled'
     const waiting = !run && scene.predecessor_id && !scene.continuity_text
     const done = run?.status === 'succeeded' && !review && !expired && !stale
     const status = expired ? uiText("参考已失效") : stale ? uiText("需重新生成")
-      : run?.question ? uiText("待答复") : review ? uiText("待核对")
+      : run?.question ? uiText("待答复") : run?.review_status === 'blocked' ? uiText("待修正") : review ? uiText("待核对")
         : failed ? (run.status === 'failed' ? uiText("生成失败") : uiText("已取消"))
           : done ? uiText("已完成") : run?.status === 'queued' ? uiText("排队中")
             : run ? uiText("生成中") : waiting ? uiText("待承接") : uiText("待生成")

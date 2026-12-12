@@ -9,6 +9,5 @@ import type { ObjectChoice } from './ObjectChoice';
 export type DeliveryRequest = {
     revision: number;
     task_ids: Array<string>;
-    accept_issues?: boolean;
     choices?: Record<string, ObjectChoice>;
 };

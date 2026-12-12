@@ -307,6 +307,14 @@ async def answer_chapter_storyboard(chapter_id: str, project_id: str, draft_id: 
     return success_response(await storyboard_generation.answer(db, project_id, chapter_id, draft_id, task_id, body))
 
 
+@router.post('/{chapter_id}/storyboard-drafts/{draft_id}/tasks/{task_id}/review', operation_id='confirm_storyboard_review')
+async def confirm_storyboard_review(chapter_id: str, project_id: str, draft_id: UUID, task_id: str,
+        candidate: str, db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboards.DraftRead]:
+    """确认当前场次警告。"""
+    return success_response(await storyboard_generation.confirm_review(
+        db, project_id, chapter_id, draft_id, task_id, candidate))
+
+
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/deliver', operation_id='deliver_chapter_storyboard')
 async def deliver_chapter_storyboard(chapter_id: str, project_id: str, draft_id: UUID,
                                      body: storyboard_delivery.DeliveryRequest,
