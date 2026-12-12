@@ -59,6 +59,47 @@ try {
     await page.locator(`[data-card-id="${kind}"]`).press('Enter'); await input.waitFor(); await delay(220)
   }
   await page.addInitScript(() => Object.defineProperty(navigator, 'platform', { get: () => sessionStorage.getItem('test-platform') || 'MacIntel' }))
+  const shared = await json('/api/v1/studio/generation-canvases', 'POST', { name: '共享文本维护' })
+  const sharedPath = '/api/v1/studio/generation-canvases/' + shared.id
+  const sharedDocument = { ...document, id: shared.id, display_titles: { 'card:text': '第一镜', 'card:image': '第二镜' },
+    cards: document.cards.map(card => {
+      const count = card.id === 'text' ? 2 : card.id === 'image' ? 1 : 0
+      if (!count) return card
+      return { ...card, model_id: card.id === 'text' ? textModel.id : 'canvas-image-model', input_bindings: [{ id: 'note', input_port: 'text', source: { canvas_id: shared.id, card_id: 'source', port_id: 'text', position: 0 } }],
+        prompt: { segments: Array.from({ length: count }, (_, i) => ({ id: 'use-' + i, kind: 'reference', binding_id: 'note' })) } }
+    }) }
+  await json(sharedPath, 'PUT', { request_id: 'seed-shared', expected_revision: 0, document: sharedDocument })
+  await page.goto('http://127.0.0.1:4533/canvases/' + shared.id)
+  const source = page.locator('[data-card-id="source"]')
+  const removeSource = async () => {
+    await page.getByRole('button', { name: '适应全部', exact: true }).click()
+    await source.click({ button: 'right', position: { x: 8, y: 40 } })
+    await page.getByRole('menuitem', { name: '删除', exact: true }).click()
+  }
+  await removeSource()
+  await page.getByRole('status').filter({ hasText: /第一镜.*第二镜/ }).waitFor()
+  await saved()
+  for (const [uses, targets, name] of [[3, 2, '第一镜'], [2, 2, '第一镜'], [1, 1, '第二镜']]) {
+    await page.reload()
+    await page.getByRole('button', { name: '适应全部', exact: true }).click()
+    await source.press('Enter')
+    await editor.getByText(uses + ' 处引用，涉及 ' + targets + ' 张生成卡', { exact: true }).waitFor()
+    if (uses === 3) {
+      await editor.getByLabel('文本内容', { exact: true }).fill('第二天清晨')
+      await saved()
+      assert.equal((await json(sharedPath, 'GET')).document.cards.find(card => card.id === 'source').text, '第二天清晨')
+    }
+    await editor.getByRole('button', { name: name + (uses === 3 ? ' · 2 处' : ' · 1 处'), exact: true }).click()
+    await input.waitFor()
+    if (uses === 3) { await input.press('End'); await input.press('Backspace') }
+    else await input.fill('已改为固定文字')
+    await saved()
+  }
+  await page.reload()
+  await removeSource()
+  await page.getByRole('button', { name: '确认删除', exact: true }).click()
+  await saved()
+  assert.ok(!(await json(sharedPath, 'GET')).document.cards.some(card => card.id === 'source'))
   await page.goto(url)
   for (const kind of ['text','image','video']) {
     await open(kind)

@@ -3,13 +3,34 @@ import { useId, useRef, useState } from 'react'
 import { Alert, Input, InputNumber, Space } from 'antd'
 import { UploadOutlined } from '@ant-design/icons'
 import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
-import type { CreativeBasisCard, TextContentCard } from '../../../services/generated'
+import { useGraphRules } from './CanvasCatalogContext'
+import { referencesIn } from './promptRules'
+import { editorPrompt } from './inputBindings'
+import type { CanvasDocument, CreativeBasisCard, TextContentCard } from '../../../services/generated'
 import './textContentEditor.css'
 
 type TextCard = TextContentCard | CreativeBasisCard
 
+function TextReferences({ document, id, onLocate }: { document: CanvasDocument; id: string; onLocate: (id: string) => void }) {
+  const uiText = useUiText()
+  const { cardTitles } = useGraphRules()
+  const uses = (document.cards || []).flatMap(card => {
+    if (!('prompt' in card)) return []
+    const count = referencesIn(editorPrompt(card)).filter(ref => ref.source.canvas_id === document.id && ref.source.card_id === id).length
+    const title = document.display_titles?.[`card:${card.id}`] || `${cardTitles[card.type || '']} · ${card.id.slice(0, 8)}`
+    return count ? [{ id: card.id, title, count }] : []
+  })
+  if (!uses.length) return null
+  return <Space wrap>
+    <span>{uiText("{{uses}} 处引用，涉及 {{targets}} 张生成卡", { uses: uses.reduce((sum, item) => sum + item.count, 0), targets: uses.length })}</span>
+    {uses.map(item => <WorkbenchButton variant="quiet" size="small" key={item.id} onClick={() => onLocate(item.id)}>
+      {uiText("{{title}} · {{count}} 处", { title: item.title, count: item.count })}
+    </WorkbenchButton>)}
+  </Space>
+}
+
 /** 正文导入是一次明确编辑，来源定位保留在本卡，不建立持续输入。 */
-export function TextContentEditor({ card, disabled, onChange }: { card: TextCard; disabled?: boolean; onChange?: (card: TextCard) => void }) {
+export function TextContentEditor({ card, disabled, onChange, document, onLocate }: { document?: CanvasDocument; onLocate?: (id: string) => void; card: TextCard; disabled?: boolean; onChange?: (card: TextCard) => void }) {
   const uiText = useUiText()
   const input = useRef<HTMLInputElement>(null)
   const bodyId = useId()
@@ -20,6 +41,7 @@ export function TextContentEditor({ card, disabled, onChange }: { card: TextCard
   const origin = 'origin' in card ? card.origin : undefined
   const readOnly = disabled || !onChange
   return <div className="generation-text-content-editor">
+    {document && onLocate && <TextReferences document={document} id={card.id} onLocate={onLocate} />}
     {origin && <p>{uiText("来自运行")} {origin.run_id} · {origin.incomplete ? uiText("未完成成果副本") : uiText("完整成果副本")}</p>}
     {onChange && <input ref={input} hidden type="file" aria-label={uiText("文本文件选择")} accept="text/plain,text/markdown,.txt,.md" disabled={disabled || reading}
       onChange={event => {
