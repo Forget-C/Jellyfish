@@ -85,8 +85,12 @@ try {
     const detail = await openCanvasCard(page, id)
     assert.equal(await detail.getByText('revision 1', { exact: true }).count(), 1, `${id}: saved canvas revision in footer`)
     assert.equal(await detail.locator('summary').filter({ hasText: '查看已保存完整' }).count(), 0, `${id}: no redundant output preview`)
-    const advanced = detail.getByRole('button', { name: '高级设置', exact: true })
-    if (await advanced.count()) await advanced.click()
+    assert.equal(await detail.getByRole('button', { name: /预设|高级设置|对比|应用|示例/ }).count(), 0)
+    if (id === 'shot') {
+      const labels = await detail.getByRole('textbox', { name: /内容$/ }).evaluateAll(fields => fields.map(field => field.getAttribute('aria-label')))
+      assert.deepEqual(labels, ['可见结果内容', '叙事作用内容', '预计时长内容'])
+      assert.equal(await detail.getByRole('region', { name: '镜头制作' }).evaluate(node => !!(node.compareDocumentPosition(document.querySelector('[aria-label="预计时长内容"]')) & Node.DOCUMENT_POSITION_PRECEDING)), true)
+    }
     const heading = detail.locator('.design-preset-advanced-heading')
     assert.equal(await heading.evaluate(node => !!node.closest('.design-preset-advanced')), false, `${definition.title}: heading stays outside scrolling content`)
     const headingBox = await heading.boundingBox()

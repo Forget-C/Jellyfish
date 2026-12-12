@@ -73,7 +73,6 @@ try {
   const strip = detail.getByRole('region', { name: '关联来源', exact: true })
   await page.locator('[data-card-id="empty"]').press('Enter')
   await strip.waitFor()
-  await detail.getByRole('button', { name: '高级设置', exact: true }).click()
   const heading = detail.getByText('设计参数', { exact: true })
   await delay(300)
   const before = await heading.boundingBox()

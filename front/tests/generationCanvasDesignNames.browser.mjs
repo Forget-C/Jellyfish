@@ -124,12 +124,6 @@ try {
     assert.equal(await detail.isVisible(), true, 'Escape ends name editing before closing modal')
     assert.equal(await input.count(), 0)
     await edit.click()
-    const advanced = detail.getByRole('button', { name: '高级设置', exact: true })
-    if (await advanced.count()) {
-      await advanced.click()
-      assert.equal(await input.count(), 0, 'mode button blur ends editing')
-      await detail.getByRole('button', { name: '编辑' + label, exact: true }).click()
-    }
     assert.equal(await input.isVisible(), true)
     await input.press('Escape')
     await page.setViewportSize({ width: 390, height: 844 })
@@ -174,8 +168,6 @@ try {
     assert.equal(await input.count(), 0)
     assert.equal(await detail.getByRole('button', { name: '编辑' + label, exact: true }).count(), 0)
     assert.equal(await detail.locator('.design-title-tools > span').count(), 0, 'readonly hides the action separator')
-    const advanced = detail.getByRole('button', {name:'高级设置',exact:true})
-    if (await advanced.count()) await advanced.click()
     if (id === 'criterion') {
       const first = detail.getByRole('textbox', { name: '要求内容 1' })
       assert.equal(await first.inputValue(), '人物朝东')
