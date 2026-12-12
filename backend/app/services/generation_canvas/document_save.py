@@ -203,7 +203,7 @@ async def prepare_document(db, project_id: str | None, canvas, raw_document: dic
         published = {card_id: values for card_id, values in published.items() if card_id in models}
         from app.services.generation_canvas.narrative import validate_narrative_relations
         from app.services.generation_canvas.guidance import validate_guidance_relations
-        validate_guidance_relations(document, published, canvas.document, context=context)
+        validate_guidance_relations(document, canvas.document)
         validate_narrative_relations(document, published, canvas.document, context=context)
     # Validate all replacements before releasing existing protection in this transaction.
     for card in document.cards:
@@ -289,8 +289,6 @@ def _normalize_document(document, previous_document):
     from app.services.generation_canvas.stacks import validate_stack_edit
     from app.services.generation_canvas.design_connections import expand_source_connections
     document = expand_source_connections(document, previous_document)
-    from app.services.generation_canvas.acceptance import synchronize_acceptance
-    document = synchronize_acceptance(document, previous_document)
     edges = {edge.id for edge in document.edges}
     previous_anchors = {edge.id: edge.order_anchor for edge in previous_document.edges if edge.order_anchor}
     for edge in document.edges:

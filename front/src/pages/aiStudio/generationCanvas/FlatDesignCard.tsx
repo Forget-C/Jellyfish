@@ -29,7 +29,7 @@ export function FlatDesignCardBody({ card, document, outputs, sizing }: { card: 
   })
   const kind = card.type!.split('.')[1]
   const emptyHint = card.type === 'direction.shot' ? uiText("填写叙事作用和可见结果") : uiText("填写验收要求")
-  const relations = (card.input_bindings || []).map(binding => ({ id: binding.input_port, label: portLabels[binding.input_port] || uiText("关联关系"), text: sourceName(binding.source) }))
+  const relations = ('input_bindings' in card && card.input_bindings || []).map(binding => ({ id: binding.input_port, label: portLabels[binding.input_port] || uiText("关联关系"), text: sourceName(binding.source) }))
   const scope = [
     { id: 'scope', label: uiText("内容适用范围"), text: card.scope?.description?.trim() },
     { id: 'phase', label: uiText("制作阶段"), text: card.scope?.phase && designPhaseLabel(card.scope.phase) },

@@ -19,16 +19,8 @@ async def test_check_model_uses_frozen_item_inputs_and_preserves_partial_results
     document = duration_canvas(runtime.document)
     document['cards'][0].update(
         visible_result={'text': '关门但不关灯', 'state': 'fact', 'purpose': 'constraint'},
-        narrative_role={'text': '仅供背景', 'state': 'fact', 'purpose': 'background'},
+        narrative_role={'text': '保持灯光', 'state': 'fact', 'purpose': 'constraint'},
     )
-    document['cards'].append({
-        'id': 'criterion', 'type': 'direction.criterion', 'name': '门外无人时',
-        'criterion_id': 'lights', 'standard': {'text': '保持灯光', 'state': 'fact'},
-        'scope': {'phase': '试拍', 'condition': '门外无人'},
-    })
-    document['edges'].append({'id': 'criterion-link', 'source_card': 'criterion', 'source_port': 'criterion',
-                              'target_card': 'shot', 'target_port': 'acceptance_basis'})
-    document['input_order']['shot'] = {'acceptance_basis': ['criterion-link']}
     document['cards'][2]['prompt'] = {'segments': [{'id': 'prompt', 'kind': 'text', 'text': '保留室内光线'}]}
     document['cards'][3]['enabled_categories'] = ['P01', 'P06']
     connect_check(document)
@@ -56,7 +48,7 @@ async def test_check_model_uses_frozen_item_inputs_and_preserves_partial_results
 
     before = await preview()
     semantic = [item for item in before['items'] if item['category'] == 'P01']
-    assert {item['field_id'] for item in semantic} == {'estimated_duration', 'visible_result', 'standard'}
+    assert {item['field_id'] for item in semantic} == {'estimated_duration', 'visible_result', 'narrative_role'}
     assert all(item['availability'] == 'unavailable' and '检查模型' in item['reason'] for item in semantic)
     rules = await run(before['basis'])
     assert len(rules['results']) == 1
@@ -132,8 +124,8 @@ async def test_check_model_uses_frozen_item_inputs_and_preserves_partial_results
             assert params['model'] == 'frozen-model' and params['temperature'] == 0.3
             assert params['api_key'] == 'changed-secret' and params['max_retries'] == 0
             assert '已修改的内容' not in body['submitted_text']
-            if body['requirement']['field_id'] == 'standard':
-                assert body['requirement']['scope']['condition'] == '门外无人'
+            if body['requirement']['field_id'] == 'narrative_role':
+                assert '保持灯光' in body['submitted_text']
             assert '30 秒' not in body['submitted_text']
         result = next(item for item in finished['results'] if item['outcome'] == 'risk' and item.get('submitted_excerpt'))
         assert result['submitted_excerpt'] == '保留室内光线'

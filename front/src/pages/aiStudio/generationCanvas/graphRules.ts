@@ -62,22 +62,16 @@ function connectionReason(document: CanvasDocument, edge: GenerationEdge, capabi
       && connectionPolicy(document, edge)?.adoption_allowed).map(edge => edge.target_port) : []
 
 /** 每个接收端口独立排序；位置、分组和模型身份均不参与排序。 */
-function connect(document: CanvasDocument, edge: GenerationEdge, automatic = true): CanvasDocument {
-  const source = document.cards?.find(card => card.id === edge.source_card)
-  const cards = !automatic ? document.cards : connectionPolicy(document, edge)?.connect === 'associate_acceptance' && source && 'criterion_id' in source && !document.cards?.find(card => card.id === edge.target_card)?.type?.startsWith('model.')
-    ? document.cards?.map(card => card.id === edge.target_card && 'input_bindings' in card ? { ...card, input_bindings: [...(card.input_bindings || []).filter(binding => !(binding.input_port === 'acceptance_basis' && binding.source.card_id === source.id)), { id: 'acceptance:' + edge.id, input_port: 'acceptance_basis', source: { canvas_id: document.id, card_id: source.id, port_id: 'criterion', position: 0, object_id: source.criterion_id } }] } : card) : document.cards
-  return { ...document, cards, edges: [...(document.edges || []), edge], input_order: { ...document.input_order,
+function connect(document: CanvasDocument, edge: GenerationEdge): CanvasDocument {
+  return { ...document, edges: [...(document.edges || []), edge], input_order: { ...document.input_order,
     [edge.target_card]: { ...document.input_order?.[edge.target_card], [edge.target_port]: [...(document.input_order?.[edge.target_card]?.[edge.target_port] || []), edge.id] } } }
 }
 function disconnect(document: CanvasDocument, id: string): CanvasDocument {
   const order = Object.fromEntries(Object.entries(document.input_order || {}).map(([card, ports]) => [card,
     Object.fromEntries(Object.entries(ports).map(([port, ids]) => [port, ids.filter(edge => edge !== id)]))]))
-  const edge = document.edges?.find(item => item.id === id)
-  const cards = edge && connectionPolicy(document, edge)?.connect === 'associate_acceptance'
-    ? document.cards?.map(card => card.id === edge.target_card && 'input_bindings' in card ? { ...card, input_bindings: card.input_bindings?.filter(binding => !(binding.input_port === edge.target_port && binding.source.card_id === edge.source_card && binding.source.port_id === edge.source_port)) } : card) : document.cards
   const edges = document.edges?.filter(edge => edge.id !== id)
     .map(edge => edge.order_anchor?.edge_id === id ? { ...edge, order_anchor: undefined } : edge)
-  return { ...document, cards, edges, input_order: order }
+  return { ...document, edges, input_order: order }
 }
 
   return { catalog, cardDefinitions, cardTitles, portLabels, inputPorts, outputPorts, connectionReason, sourceOptions, connectionPolicy, candidatePorts, connect, disconnect }

@@ -5,10 +5,10 @@ from app.services.generation_canvas.output_resolution import identity_key
 
 
 
-REFERENCE_DESIGN_TYPES = frozenset(('direction.shot', 'direction.criterion'))
+REFERENCE_DESIGN_TYPES = frozenset(('direction.shot',))
 
 def design_fields(card):
-    """仅镜头和验收要求提供可引用的设计字段。"""
+    """仅镜头提供可引用的设计字段。"""
     if card.type in REFERENCE_DESIGN_TYPES:
         for key in type(card).model_fields:
             value = getattr(card, key)

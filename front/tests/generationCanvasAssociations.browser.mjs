@@ -44,7 +44,7 @@ try {
     { id: 'diagnostic-model', type: 'model.text', prompt: { segments: [{ id: 'prompt', kind: 'text', text: '诊断导航验证' }] } },
     ...Array.from({ length: 12 }, (_, index) => ({ id: `text-${index}`, type: 'content.text', text: `参考文本 ${index}` })),
     { id: 'person', type: 'content.character', object_id: 'actor', name: '林夏', text: '街角停步' },
-    ...Array.from({ length: 5 }, (_, index) => ({ id: `design-${index}`, type: 'direction.criterion', name: `标准${index}`, criterion_id: `clear-${index}`, acceptance_requirements: [{ id: 'item', content: `标准 ${index}` }] })),
+    ...Array.from({ length: 5 }, (_, index) => ({ id: `design-${index}`, type: 'direction.shot', name: `镜头${index}` })),
     { id: 'criterion', type: 'direction.criterion', criterion_id: 'clear', name: '主体清晰', acceptance_requirements: [{ id: 'face', content: '人物表情可辨认' }] },
     { id: 'missing', type: 'content.image', file_id: null },
     { id: 'broken-shot', type: 'direction.shot', name: '检查参考图', visible_result: { state: 'proposal', document: { segments: [{ id: 'bad-ref', kind: 'reference', source: { canvas_id: canvas.id, card_id: 'missing', port_id: 'image', position: 0 } }] } } },
@@ -55,8 +55,7 @@ try {
     link('person', 'text', 'movement', 'text'), link('person', 'object', 'movement', 'participant'),
     link('missing', 'image', 'movement', 'image'),
     link('missing', 'image', 'broken-shot', 'image'),
-    ...Array.from({ length: 5 }, (_, index) => link(`design-${index}`, 'criterion', 'movement', 'acceptance_basis')),
-    link('criterion', 'criterion', 'movement', 'acceptance_basis'),
+    ...Array.from({ length: 5 }, (_, index) => link(`design-${index}`, 'text', 'movement', 'text')),
     link('text-0', 'text', 'diagnostic-model', 'text'),
   ]
   for (const edge of document.edges) {
@@ -88,11 +87,9 @@ try {
   assert.equal((await heading.boundingBox()).y, before.y)
   await add.click()
   await page.getByRole('menuitem', { name: '从当前画布选择', exact: true }).click()
-  await picker.getByRole('button', { name: /主体清晰.*连接即关联验收要求/ }).click()
-  await poll(state => state.document.cards.find(card => card.id === 'empty').input_bindings.some(binding => binding.input_port === 'acceptance_basis'))
-  await strip.getByRole('button', { name: /主体清晰/ }).click()
-  await page.getByRole('region', { name: '验收要求详情', exact: true }).getByText('人物表情可辨认').waitFor()
-  await page.keyboard.press('Escape')
+  await picker.waitFor()
+  assert.equal(await picker.getByRole('button', { name: /主体清晰/ }).count(), 0)
+  await picker.getByRole('button', { name: /text-1 · 连接提供候选/ }).click()
   await closeCanvasDetails(page)
   await page.locator('[data-card-id="movement"]').press('Enter')
   await strip.waitFor()

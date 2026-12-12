@@ -10,16 +10,15 @@ const definition = (type, outputs = [], inputs = []) => ({ type, title: type, ou
 const connection_policies = [
   ...[['content.character', 'text', 'name'], ['content.image', 'image', 'image_source']].map(([source_type, source_port, target_port]) => ({ source_type, source_port, target_type: 'reference.character', target_port, adoption_allowed: true, connect: 'candidate' })),
   ...['image', 'first_frame'].map(target_port => ({ source_type: 'content.image', source_port: 'image', target_type: 'model.image', target_port, adoption_allowed: true, connect: 'candidate', cancel: 'keep_connection', disconnect: 'protect' })),
-  { source_type: 'direction.criterion', source_port: 'criterion', target_type: 'direction.shot', target_port: 'acceptance_basis', adoption_allowed: true, connect: 'associate_acceptance', cancel: 'remove_connection', disconnect: 'release' },
+  { source_type: 'direction.criterion', source_port: 'criterion', target_type: 'model.image', target_port: 'acceptance_basis', adoption_allowed: true, connect: 'associate_acceptance', cancel: 'remove_connection', disconnect: 'release' },
 ]
 const rules = createGraphRules({ connection_policies, cards: [
   definition('direction.criterion', [port('criterion', 'criterion')]),
-  definition('direction.shot', [], [input('acceptance_basis', 'criterion')]),
   definition('content.image', [port('image', 'image')]),
   definition('content.text', [port('text', 'text')]),
   definition('content.character', [port('text', 'text')]),
   definition('reference.character', [], [input('name', 'text'), input('image_source', 'image')]),
-  definition('model.image', [port('image', 'image')], [input('image', 'image'), input('first_frame', 'image')]),
+  definition('model.image', [port('image', 'image')], [input('image', 'image'), input('first_frame', 'image'), input('acceptance_basis', 'criterion')]),
 ] })
 const operations = createCanvasOperations(rules)
 const source = { canvas_id: 'canvas', card_id: 'image', port_id: 'image', position: 0 }
@@ -146,44 +145,25 @@ test('copying incoming connections preserves explicit input order rather than ed
 })
 
 
-test('acceptance connections immediately associate, disconnect atomically and protect explicit model inputs', () => {
+test('direct acceptance links do not change model inputs', () => {
   const criterion = { id: 'criterion', type: 'direction.criterion', criterion_id: 'hand', name: '手部可见' }
-  const shot = { id: 'shot', type: 'direction.shot', input_bindings: [] }
-  const relation = { id: 'acceptance', source_card: 'criterion', source_port: 'criterion', target_card: 'shot', target_port: 'acceptance_basis' }
-  const original = document({ cards: [criterion, shot], edges: [], input_order: {} })
+  const relation = { id: 'acceptance', source_card: 'criterion', source_port: 'criterion', target_card: model.id, target_port: 'acceptance_basis' }
+  const original = document({ cards: [criterion, model], edges: [], input_order: {} })
   const connected = operations.connect(original, relation).document
-  assert.equal(connected.cards[1].input_bindings[0].source.object_id, 'hand')
-  assert.equal(operations.clean(connected), connected)
+  assert.deepEqual(connected.cards, original.cards)
+  assert.deepEqual(operations.clean(connected).edges, [relation])
+  assert.deepEqual(operations.update(connected, { ...model, input_bindings: [] }).document.edges, [relation])
   const disconnected = operations.disconnect(connected, relation).document
-  assert.deepEqual(disconnected.cards[1].input_bindings, [])
+  assert.deepEqual(disconnected.cards, original.cards)
   assert.deepEqual(disconnected.edges, [])
-  const removed = operations.remove(connected, ['criterion'], new Set(), id => id).document
-  assert.deepEqual(removed.cards[0].input_bindings, [])
-  const direct = { ...model, input_bindings: [{ id: 'direct', input_port: 'text', source: { ...source, card_id: 'criterion', port_id: 'text' } }] }
-  assert.equal(operations.remove({ ...connected, cards: [...connected.cards, direct] }, ['criterion'], new Set(), id => id).document, undefined)
-  const legacy = { ...original, edges: [relation], input_order: { shot: { acceptance_basis: ['acceptance'] } } }
-  assert.deepEqual(operations.clean(legacy).edges, [])
-  assert.deepEqual(original.cards[1].input_bindings, [])
-})
-
-test('acceptance source has a single directly adopted use and disconnect removes it', async () => {
-  const rules = createGraphRules({ connection_policies, cards: [definition('direction.criterion', [port('text', 'text'), port('criterion', 'criterion')]), definition('direction.shot', [], [input('text', 'text'), input('acceptance_basis', 'criterion')])] })
-  const operations = createCanvasOperations(rules)
-  const cards = [{ id: 'criterion', type: 'direction.criterion', criterion_id: 'rule', name: '可见' }, { id: 'shot', type: 'direction.shot', input_bindings: [] }]
-  const edge = { id: 'source', source_card: 'criterion', source_port: 'criterion', target_card: 'shot', target_port: 'acceptance_basis' }
-  const connected = operations.connect(document({ cards, edges: [], input_order: {} }), edge).document
-  assert.equal(connected.edges.length, 1)
-  assert.equal(connected.cards[1].input_bindings[0].input_port, 'acceptance_basis')
-  const disconnected = operations.disconnect(connected, edge).document
-  assert.equal(disconnected.edges.length, 0)
-  assert.equal(disconnected.cards[1].input_bindings.length, 0)
+  assert.deepEqual(operations.remove(connected, ['criterion'], new Set(), id => id).document.cards, [model])
 })
 
 test('empty acceptance names reject connection before changing the document', () => {
   for (const name of ['', '   ', undefined]) {
-    const cards = [{ id: 'criterion', type: 'direction.criterion', criterion_id: 'rule', name }, { id: 'shot', type: 'direction.shot', input_bindings: [] }]
+    const cards = [{ id: 'criterion', type: 'direction.criterion', criterion_id: 'rule', name }, { id: 'shot', type: 'model.image', input_bindings: [] }]
     const edge = { id: 'source', source_card: 'criterion', source_port: 'criterion', target_card: 'shot', target_port: 'acceptance_basis' }
-    const rules = createGraphRules({ connection_policies, cards: [definition('direction.criterion', [port('text', 'text'), port('criterion', 'criterion')]), definition('direction.shot', [], [input('text', 'text'), input('acceptance_basis', 'criterion')])] })
+    const rules = createGraphRules({ connection_policies, cards: [definition('direction.criterion', [port('criterion', 'criterion')]), definition('model.image', [], [input('text', 'text'), input('acceptance_basis', 'criterion')])] })
     const original = document({ cards, edges: [], input_order: {} })
     const before = structuredClone(original)
     const result = createCanvasOperations(rules).connect(original, edge)
@@ -191,17 +171,6 @@ test('empty acceptance names reject connection before changing the document', ()
     assert.equal(result.document, undefined)
     assert.deepEqual(original, before)
   }
-})
-
-
-test('direct acceptance cancellation removes the connection in the same update', () => {
-  const source = { id: 'criterion', type: 'direction.criterion', criterion_id: 'rule', name: '清晰' }
-  const target = { id: 'shot', type: 'direction.shot', input_bindings: [] }
-  const edge = { id: 'rule', source_card: 'criterion', source_port: 'criterion', target_card: 'shot', target_port: 'acceptance_basis' }
-  const connected = operations.connect(document({ cards: [source, target], edges: [], input_order: {} }), edge).document
-  const removed = operations.update(connected, { ...connected.cards[1], input_bindings: [] }).document
-  assert.equal(removed.edges.length, 0)
-  assert.equal(removed.cards[1].input_bindings.length, 0)
 })
 
 

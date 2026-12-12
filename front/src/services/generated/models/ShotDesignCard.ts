@@ -15,11 +15,11 @@ export type ShotDesignCard = {
     name?: string;
     scope?: DesignScope;
     source_locator?: string;
-    input_bindings?: Array<InputBinding>;
     type?: 'direction.shot';
     shot_id?: (string | null);
     productions?: Array<ShotProduction>;
     narrative_role?: ReferenceDesignField;
     visible_result?: ReferenceDesignField;
     estimated_duration?: ReferenceDesignField;
+    input_bindings?: Array<InputBinding>;
 };

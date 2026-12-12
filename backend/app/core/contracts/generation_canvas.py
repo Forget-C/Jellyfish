@@ -268,12 +268,6 @@ class CriterionReferencePayload(BaseModel):
     name: str
 
 
-class AcceptanceCriterionFields(BaseModel):
-    """可观察的判断标准不代表结果已经通过验收。"""
-    model_config = ConfigDict(extra='forbid')
-    standard: ReferenceDesignField
-
-
 class ShotDesignFields(BaseModel):
     """本卡强类型完整叙事字段，保留显式状态。"""
     model_config = ConfigDict(extra='forbid')
@@ -302,14 +296,13 @@ class DesignTextPayload(BaseModel):
     """本卡完整设计及直接采用的必要对象，不包含祖先正文或示例媒体。"""
     model_config = ConfigDict(extra='forbid')
     kind: Literal['design'] = Field(default='design', json_schema_extra={'enum': ['design']})
-    design_type: Literal['direction.criterion', 'direction.shot']
+    design_type: Literal['direction.shot']
     material_references: list[DesignMediaReference] = Field(default_factory=list, exclude_if=lambda value: not value)
     reference_issues: list[DesignReferenceIssue] = Field(default_factory=list, exclude_if=lambda value: not value)
     adoption: Literal['whole_card'] = Field(default='whole_card', json_schema_extra={'enum': ['whole_card']})
     text: str
-    fields: AcceptanceCriterionFields | ShotDesignFields
+    fields: ShotDesignFields
     scope: DesignScope
     objects: list[ObjectReferencePayload] = Field(default_factory=list)
     narrative_relations: list[NarrativeDesignRelation] = Field(default_factory=list, exclude_if=lambda value: not value)
     source_locator: str = ''
-    acceptance_basis: list[CriterionReferencePayload] = Field(default_factory=list, exclude_if=lambda value: not value)

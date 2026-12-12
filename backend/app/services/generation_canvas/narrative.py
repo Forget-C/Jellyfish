@@ -1,6 +1,6 @@
 """叙事设计只发布本卡内容；故事对象引用与全文输出分开。"""
 from app.core.contracts.generation_canvas import (
-    CriterionReferencePayload, DesignField, DesignTextPayload,
+    DesignField, DesignTextPayload,
     ShotDesignFields, NarrativeReferencePayload,
     NarrativeDesignRelation, ObjectReferencePayload, OutputIdentity,
 )
@@ -32,11 +32,8 @@ def publish_narrative(canvas_id, card, adopted_inputs):
     field_type = ShotDesignFields
     fields = field_type(**{key: getattr(card, key) for key in field_type.model_fields})
     relations = direct_relations(card, adopted_inputs)
-    from app.services.generation_canvas.guidance import adopted_acceptance, acceptance_lines
-    acceptance = adopted_acceptance(adopted_inputs)
     lines = ['名称：' + card.name] if card.name.strip() else []
     lines.extend(relation_lines(relations))
-    lines.extend(acceptance_lines(acceptance))
     lines.extend(design_field_line(FIELD_LABELS[key], field)
                  for key in field_type.model_fields if isinstance((field := getattr(fields, key)), DesignField) and field.state not in ('empty', 'not_applicable') and (field.text or field.state == 'absent'))
     lines.extend(scope_source_lines(card.scope, card.source_locator))
@@ -45,7 +42,7 @@ def publish_narrative(canvas_id, card, adopted_inputs):
         outputs.append(CanvasResolvedOutput(source=OutputIdentity(canvas_id=canvas_id, card_id=card.id, port_id='text', position=0), modality='text',
             payload=DesignTextPayload(design_type=card.type, text='\n'.join(lines), fields=fields, scope=card.scope,
                 objects=[row.reference for row in relations if isinstance(row.reference, ObjectReferencePayload)],
-                narrative_relations=relations, acceptance_basis=acceptance, source_locator=card.source_locator)))
+                narrative_relations=relations, source_locator=card.source_locator)))
     category = card.type.removeprefix('direction.')
     identifier = getattr(card, category + '_id', None)
     if identifier and card.name.strip():
@@ -56,8 +53,6 @@ def publish_narrative(canvas_id, card, adopted_inputs):
 
 def narrative_binding_allowed(port, payload):
     """按接收用途限制对象类别，避免把名称或设计全文当身份。"""
-    if isinstance(payload, CriterionReferencePayload):
-        return port == 'acceptance_basis'
     if isinstance(payload, ObjectReferencePayload):
         return port == 'participant' and payload.category in ('character', 'prop', 'costume')
     return False

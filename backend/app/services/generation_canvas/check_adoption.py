@@ -15,7 +15,7 @@ ADOPTION_LABEL = '已采用要求落实'
 
 
 def adopted_design_fields(basis: CanvasBasis):
-    """Yield meaningful fields from the effective design subset, including carried criteria."""
+    """Yield meaningful fields from the effective shot design."""
     for source in basis.compiled.used:
         design = source.payload
         if not source.available or not isinstance(design, DesignTextPayload):

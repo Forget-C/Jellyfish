@@ -9,7 +9,6 @@ export type { OpenAPIConfig } from './core/OpenAPI';
 
 export type { Abandonment } from './models/Abandonment';
 export type { AcceptanceCriterionCard } from './models/AcceptanceCriterionCard';
-export type { AcceptanceCriterionFields } from './models/AcceptanceCriterionFields';
 export type { AcceptanceRequirement } from './models/AcceptanceRequirement';
 export type { AcceptanceRequirementEdit } from './models/AcceptanceRequirementEdit';
 export type { ActorCreate } from './models/ActorCreate';

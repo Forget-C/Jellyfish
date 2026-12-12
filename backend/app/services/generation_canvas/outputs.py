@@ -21,7 +21,7 @@ class ContentOutputHandler:
         """内容卡没有持续输入，描述来源只随明确描述出口提供。"""
         if isinstance(card, AcceptanceCriterionCard):
             from app.services.generation_canvas.guidance import publish_guidance
-            return publish_guidance(canvas_id, card, adopted_inputs)
+            return publish_guidance(canvas_id, card)
         if isinstance(card, ShotDesignCard):
             from app.services.generation_canvas.narrative import publish_narrative
             return publish_narrative(canvas_id, card, adopted_inputs)
