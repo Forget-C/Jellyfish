@@ -2,7 +2,7 @@ import { useUiText } from '../../../../../uiText'
 import { useEffect, useState, type ReactNode } from 'react'
 import { ArrowRightOutlined } from '@ant-design/icons'
 import { Button, Skeleton } from 'antd'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { StudioDirectingService, type ChapterOverview, type ProjectRead } from '../../../../../services/generated'
 import type { useChapters } from '../hooks/useProjectData'
 import { ProjectContentToolbar } from '../ProjectContentToolbar'
@@ -14,6 +14,8 @@ import { buildFileDownloadUrl } from '../../../assets/utils'
 import { AssetEditPageBase } from '../../../assets/components/AssetEditPageBase'
 import { assetAdapters } from '../../../assets/assetAdapters'
 import { chapterProduction } from '../../chapterProduction'
+import { ChapterCanvasDrawer } from './ChapterCanvasDrawer'
+import { WorkspaceDrafts } from '../../../directing/WorkspaceDrafts'
 import { OverviewResources } from './OverviewResources'
 import type { ProjectResourceKind } from './ProjectResourcesTab'
 import '../project-overview.css'
@@ -29,9 +31,10 @@ export function DashboardTab({ projectId, project, projectLoading, chapterData }
 }) {
   const uiText = useUiText()
   const navigate = useNavigate()
+  const [params, setParams] = useSearchParams()
   const { chapters, loading, error: chapterError, refresh, total, totalKnown } = chapterData
   const [sceneResult, setSceneResult] = useState<{ chapter: (typeof chapters)[number]; overview?: ChapterOverview; error?: string }>()
-  const [selectedId, setSelectedId] = useState('')
+  const [selectedId, setSelectedId] = useState(() => params.get('canvases') || '')
   const [retry, setRetry] = useState(0)
   const [resourceRefresh, setResourceRefresh] = useState(0)
   const [asset, setAsset] = useState<{ kind: ProjectResourceKind; id: string; trigger: HTMLElement; panel: HTMLElement | null; scrollTop: number }>()
@@ -42,6 +45,7 @@ export function DashboardTab({ projectId, project, projectLoading, chapterData }
     ? [chapter, ...chapters.filter(row => row.id !== chapter.id).sort((a, b) => a.index - b.index)].slice(0, 3)
     : []
   const selected = previewChapters.find(row => row.id === selectedId) ?? previewChapters[0]
+  const canvasChapter = chapters.find(row => row.id === params.get('canvases'))
   const production = selected && chapterProduction(selected)
   const currentResult = sceneResult?.chapter === selected ? sceneResult : undefined
   const scenesLoading = loading || (!chapterError && !!selected && !currentResult)
@@ -77,6 +81,11 @@ export function DashboardTab({ projectId, project, projectLoading, chapterData }
   }
 
   return <>
+    {canvasChapter && <WorkspaceDrafts>
+      <ChapterCanvasDrawer key={canvasChapter.id} projectId={projectId} chapter={canvasChapter} resumeMode={null} onDeleted={() => void refresh()}
+        onEdit={mode => setParams({ tab: 'chapters', edit: canvasChapter.id, canvases: canvasChapter.id, mode }, { replace: true })}
+        onClose={() => setParams({ tab: 'dashboard' }, { replace: true })} />
+    </WorkspaceDrafts>}
     {asset ? <div className="project-asset-detail-view">
       <AssetEditPageBase {...assetAdapters[asset.kind]} assetId={asset.id} backTo={overviewDestination}
         renderToolbar={children => <ProjectContentToolbar>{children}</ProjectContentToolbar>}
@@ -132,7 +141,7 @@ export function DashboardTab({ projectId, project, projectLoading, chapterData }
                       <span>{selected.canvasCount === undefined ? uiText("画布数量待核对") : uiText("{{count}} 张画布", { count: selected.canvasCount })}</span>
                     </p>
                   </div>
-                  <Button type="primary" aria-label={uiText("画布")} onClick={() => navigate(chapterLocation(projectId) + '&canvases=' + encodeURIComponent(selected.id))}>{uiText("画布")}</Button>
+                  <Button type="primary" aria-label={uiText("画布")} onClick={() => setParams({ tab: 'dashboard', canvases: selected.id })}>{uiText("画布")}</Button>
                   <Button onClick={() => navigate(chapterActionLocation(projectId, selected.id, production.target))}>
                     {uiText({ edit: '编辑原文', source: '划分场次', manage: '工作台管理' }[production.target])}
                   </Button>

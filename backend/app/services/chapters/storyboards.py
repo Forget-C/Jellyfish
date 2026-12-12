@@ -155,6 +155,7 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
     row.revision += 1
     row.analysis_revision = None
     row.name, row.scenes, row.stage = edit.name or row.name, content, edit.stage
+    row.record_action()
     db.add(row)
     await db.flush()
     return read_draft(row)
@@ -179,7 +180,7 @@ async def list_drafts(db: AsyncSession, project_id: str, chapter_id: str) -> lis
                                    StoryboardDraft.scenes, StoryboardDraft.task_ids).join(Chapter)
                             .where(Chapter.id == chapter_id, Chapter.project_id == project_id,
                                    StoryboardDraft.stage != 'delivered')
-                            .order_by(StoryboardDraft.updated_at.desc(), StoryboardDraft.id))
+                            .order_by(StoryboardDraft.last_action_at.desc(), StoryboardDraft.id))
     drafts = rows.all()
     targets = [f'{row.id}:{row.analysis_revision or row.revision}' for row in drafts if row.stage == 'division']
     statuses = dict((await db.execute(select(Task.target_id, Task.status).where(

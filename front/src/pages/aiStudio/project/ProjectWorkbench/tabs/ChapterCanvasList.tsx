@@ -8,10 +8,10 @@ import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../../uiText'
 
 /** 首次返回按画布身份定位，主动翻页后只按页码读取。 */
-export function ChapterCanvasList({ projectId, chapterId, onDeleted }: { projectId: string; chapterId: string; onDeleted: () => void }) {
+export function ChapterCanvasList({ projectId, chapterId, q, onDeleted }: { q: string; projectId: string; chapterId: string; onDeleted: () => void }) {
   const uiText = useUiText()
   const [params] = useSearchParams()
-  const [query, setQuery] = useState<{ page: number; focus?: string }>({ page: 1, focus: params.get('focusCanvas') || undefined })
+  const [query, setQuery] = useState<{ page: number; focus?: string }>({ page: 1, focus: !q && params.get('focusCanvas') || undefined })
   const [data, setData] = useState<PaginatedData_ChapterCanvasSummary_>()
   const [error, setError] = useState('')
   const list = useRef<HTMLUListElement>(null)
@@ -20,13 +20,13 @@ export function ChapterCanvasList({ projectId, chapterId, onDeleted }: { project
   useEffect(() => {
     setError('')
     setData(undefined)
-    const request = StudioChaptersService.chapterCanvasList({ projectId, chapterId, ...query })
+    const request = StudioChaptersService.chapterCanvasList({ projectId, chapterId, q: q || undefined, ...query })
     void request.then(response => {
       if (!response.data) throw new Error(uiText("画布列表读取失败"))
       setData(response.data)
     }).catch(cause => { if (!request.isCancelled) setError(apiErrorMessage(cause)) })
     return () => request.cancel()
-  }, [projectId, chapterId, query, uiText])
+  }, [projectId, chapterId, q, query, uiText])
   useEffect(() => {
     if (target.current) target.current.focus()
     else list.current?.scrollTo(0, 0)
@@ -34,6 +34,7 @@ export function ChapterCanvasList({ projectId, chapterId, onDeleted }: { project
   const { page, max_page: pages, total } = data?.pagination ?? { page: 1, max_page: 0, total: 0 }
   const go = (next: number) => setQuery({ page: next })
   return <>
+    {data && <div className="chapter-canvas-heading"><strong>{uiText("画布")}</strong><span>{total}</span></div>}
     {error ? <Alert type="error" message={error} action={<Button onClick={() => setQuery({ ...query })}>{uiText("重试")}</Button>} />
       : !data ? <Spin /> : !total ? <Empty description={uiText("暂无画布")} />
         : <ul className="chapter-canvas-list" ref={list}>

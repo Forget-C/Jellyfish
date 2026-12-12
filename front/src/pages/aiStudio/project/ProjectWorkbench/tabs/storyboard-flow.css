@@ -1,0 +1,37 @@
+#storyboard-config > .ant-drawer-body { overflow: hidden; padding-top: 0; }
+#storyboard-config .resource-editor-drawer-content {
+  display: flex;
+  flex-direction: column;
+  max-width: none;
+  height: 100%;
+  overflow-wrap: anywhere;
+}
+#storyboard-config .resource-editor-page-heading strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 400;
+  color: var(--app-text-secondary);
+}
+.storyboard-steps { display: flex; justify-content: center; align-items: center; min-height: 56px; gap: 12px; }
+.storyboard-steps .ant-btn[aria-current] { background: var(--app-selected); color: var(--app-accent); font-weight: 600; }
+#storyboard-config .app-workspace { flex-direction: column; flex: 1; min-height: 0; }
+#storyboard-config .app-workspace .app-page-toolbar { padding: 8px 0; justify-content: space-between; flex-wrap: wrap; }
+.storyboard-division-columns { display: grid; grid-template-columns: minmax(0, 65fr) minmax(0, 35fr); gap: 16px; height: 100%; }
+.storyboard-division-columns > *, .storyboard-generation .app-workspace-scroll > section {
+  min-width: 0;
+  border-radius: 12px;
+  background: var(--app-surface, #fff);
+  padding: 16px;
+}
+.storyboard-division-columns > * { overflow-y: auto; }
+.storyboard-generation .app-workspace-scroll > section { margin-block: 12px; }
+.storyboard-generation .app-workspace-scroll > section > .ant-btn { margin-inline-end: 8px; }
+.storyboard-generation .app-workspace-scroll > section > .ant-select { width: min(100%, 280px); }
+@media (max-width: 767px) {
+  .storyboard-steps { justify-content: space-between; gap: 4px; }
+  .storyboard-steps .ant-btn { padding-inline: 4px; font-size: 13px; gap: 4px; }
+  .storyboard-division-columns { grid-template-columns: minmax(0, 1fr); height: auto; }
+  #storyboard-config .ant-space-item { max-width: 100%; }
+  #storyboard-config .chapter-source-reader-tools { flex-wrap: wrap; }
+}
