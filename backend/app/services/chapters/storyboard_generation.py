@@ -27,7 +27,7 @@ from app.services.chapters import storyboard_candidates
 from app.services.chapters.storyboards import DraftRead, DraftScene, SceneRun, read_draft
 from app.core.contracts.directing.scene_storyboard import SceneStoryboard, StoryboardField
 from app.services.directing.storyboard_replan import StoryboardChangeProposal
-from app.services.directing.storyboard_assembly import STORYBOARD_KIND, validate_storyboard
+from app.services.directing.storyboard_assembly import STORYBOARD_KIND, storyboard_design_inputs, validate_storyboard
 from app.services.generation_canvas.model_options import get_canvas_model_option
 from app.services.generation_canvas.store import CanvasStore, SceneCanvasSeed
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
@@ -229,6 +229,29 @@ async def check_scene_inputs(db, project_id, draft: DraftRead, admitted: dict[st
             draft.blocked_scenes[scene.id] = next(iter(reasons.values()))
 
 
+def _current_explanations(chapter, draft):
+    """按草稿版本定位整章有效解释，供任务受理和核对差异共用。"""
+    explanations = []
+    if source_version(chapter.raw_text) == draft.source_version:
+        for item in explanation_basis(chapter)['items']:
+            if item.get('kind') == 'normal':
+                continue
+            if item.get('excerpt') and item.get('start') is None:
+                start = draft.raw_text.index(item['excerpt'])
+                item = {**item, 'start': start, 'end': start + len(item['excerpt'])}
+            explanations.append(item)
+    return explanations
+
+
+def _task_evidence(task_id, snapshot):
+    args = snapshot['run_args']
+    return dict(task_id=task_id, scene_id=snapshot['scene_id'], context=snapshot.get('scene_context'),
+                source_text=args.get('script_text', ''), text_model=snapshot.get('model_name', ''), continuity=args.get('continuity'),
+                predecessor_title=snapshot.get('predecessor_title'), source_explanations=args.get('source_explanations'),
+                shooting_notes=args.get('shooting_notes'), description_ids=snapshot.get('description_ids'),
+                prepared_reference_ids=snapshot.get('prepared_reference_ids'))
+
+
 async def progress(db: AsyncSession, row: StoryboardDraft, project_id: str) -> DraftRead:
     """任务记录是运行状态与待办的唯一来源。"""
     draft = read_draft(row)
@@ -263,10 +286,8 @@ async def progress(db: AsyncSession, row: StoryboardDraft, project_id: str) -> D
         production = {plan['id']: [segment.get('seconds') for segment in plan['segments']]
                       for plan in candidate.get('review_production', [])} if candidate else {}
         runs.append(SceneRun(
-            scene_id=scene_id, task_id=task_id, context=task.input_snapshot.get('scene_context'), status=task.status, error=task.error_message,
+            **_task_evidence(task_id, task.input_snapshot), status=task.status, error=task.error_message,
             cancel_requested=task.status == 'running' and task.cancel_requested_at is not None,
-            continuity=task.input_snapshot['run_args'].get('continuity'),
-            source_text=task.input_snapshot['run_args']['script_text'], text_model=task.input_snapshot['model_name'],
             previous_shots=previous_shots, history=history, question=history.pending_question, review_status=storyboards.review_status(task),
             candidate_revision=storyboards.candidate_revision(task) if candidate else None,
             issues=(candidate.get('review') or {}).get('issues', []) if candidate else [],
@@ -287,16 +308,25 @@ async def progress(db: AsyncSession, row: StoryboardDraft, project_id: str) -> D
     if missing and draft.canvas_id:
         # 每场取最近一次成功候选供对照，不把迟到的旧结果恢复为可交付任务。
         identity = Task.input_snapshot['scene_id'].as_string()
-        prior = await db.execute(select(identity, Task.status, Task.result['review_draft']['shots']).where(
+        prior = await db.execute(select(identity, Task.id, Task.status, Task.result['review_draft']['shots']).where(
             Task.target_type == 'storyboard_draft', Task.target_id == draft.id, Task.status != 'cancelled', identity.in_(missing))
             .order_by(Task.created_at.desc(), Task.id.desc()))
         stale = {}
-        for scene_id, status, shots in prior:
-            stale[scene_id] = None
+        for scene_id, task_id, status, shots in prior:
+            stale.setdefault(scene_id, task_id)
             if status == 'succeeded' and shots and scene_id not in draft.comparison_shots:
+                stale[scene_id] = task_id
                 draft.comparison_shots[scene_id] = [(shot.get('visible_result') or {}).get('text') or shot['excerpt']
                                                      for shot in shots]
         draft.stale_scene_ids = list(stale)
+        if stale:
+            for task_id, snapshot in await db.execute(select(Task.id, Task.input_snapshot).where(Task.id.in_(stale.values()))):
+                evidence = storyboards.SceneTaskEvidence(**_task_evidence(task_id, snapshot))
+                draft.comparison_evidence[evidence.scene_id] = evidence
+    if runs or draft.comparison_evidence:
+        chapter = await db.get(Chapter, row.chapter_id)
+        draft.current_explanations = [storyboards.SourceExplanation.model_validate(item)
+                                      for item in _current_explanations(chapter, draft)]
     draft.runs = runs
     if row.temporary_edits:
         saved = storyboards.TemporaryInputs.model_validate(storyboards.without_legacy_choices(row.temporary_edits['inputs']))
@@ -347,16 +377,8 @@ async def submit_scene(db: AsyncSession, draft: DraftRead, scene: DraftScene, ca
     config = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey.text)
     context = draft.contexts.get(scene.id, SceneContext())
     chapter = await db.get(Chapter, canvas.document.fixed_source.chapter_id)
-    explanations = []
-    if source_version(chapter.raw_text) == draft.source_version:
-        for item in explanation_basis(chapter)['items']:
-            if item.get('kind') == 'normal':
-                continue
-            if item.get('excerpt') and item.get('start') is None:
-                start = draft.raw_text.index(item['excerpt'])
-                item = {**item, 'start': start, 'end': start + len(item['excerpt'])}
-            if item.get('start') is None or (item['start'] < scene.span.end and scene.span.start < item['end']):
-                explanations.append(item)
+    explanations = [item for item in _current_explanations(chapter, draft)
+                    if item.get('start') is None or (item['start'] < scene.span.end and scene.span.start < item['end'])]
     args = {
         'scene_number': draft.scenes.index(scene) + 1 if len(draft.scenes) > 1 else None,
         'mode': 'complete', 'script_text': draft.raw_text[scene.span.start:scene.span.end],
@@ -373,6 +395,8 @@ async def submit_scene(db: AsyncSession, draft: DraftRead, scene: DraftScene, ca
         route = await db.get(Provider, video.provider_id)
         settings = resolve_provider_config_from_provider(provider=route, category=ModelCategoryKey.video)
         production = {'category': 'video', 'model': freeze_model_execution(video, route, settings).model_dump(mode='json')}
+    design = storyboard_design_inputs(args)
+    previous = next((item.title for item in draft.scenes if continuity and item.id == continuity.scene_id), None)
     files = sorted({item.image_file_id for item in context.objects if item.image_file_id})
     for file_id in files:
         await upsert_file_usage(db, file_id=file_id, project_id=canvas.project_id,
@@ -384,6 +408,8 @@ async def submit_scene(db: AsyncSession, draft: DraftRead, scene: DraftScene, ca
         target_id=draft.id, project_id=canvas.project_id, provider_id=provider.id,
         snapshot={**(revision or {}), 'production_execution_basis': production, 'canvas_id': canvas.id, 'chapter_id': canvas.document.fixed_source.chapter_id,
                   'scene_id': scene.id, 'scene_context': context.model_dump(mode='json'),
+                  'description_ids': [item['id'] for item in design['objects'] if 'description' in item],
+                  'prepared_reference_ids': design.get('prepared_reference_ids'), 'predecessor_title': previous,
                   'storyboard_request': {'interactive': True},
                   'interactive_initial_revision': canvas.revision, 'run_args': args,
                   'model_id': model.id, 'model_name': model.name, 'provider_key': config.provider_key,

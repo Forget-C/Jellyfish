@@ -556,6 +556,7 @@ export type { SceneObjectSource } from './models/SceneObjectSource';
 export type { SceneObjectsRead } from './models/SceneObjectsRead';
 export type { SceneObjectTaskRead } from './models/SceneObjectTaskRead';
 export type { SceneRun } from './models/SceneRun';
+export type { SceneTaskEvidence } from './models/SceneTaskEvidence';
 export type { SceneUpdate } from './models/SceneUpdate';
 export type { SelectedRepairIssue } from './models/SelectedRepairIssue';
 export type { SequenceCreate } from './models/SequenceCreate';

@@ -42,6 +42,10 @@ function resolveView(draft: DraftRead, params: URLSearchParams, saved?: View): V
     const run = draft.runs?.find(item => (!task || item.task_id === task) && (!question || item.question?.id === question)
       && (!scene || scene === item.scene_id))
     if (!context && run) return { step: 'progress', scene: run.scene_id }
+    if (task && !context && !question) {
+      const prior = Object.values(draft.comparison_evidence ?? {}).find(item => item.task_id === task)
+      if (prior && (!scene || scene === prior.scene_id)) return { step: 'progress', scene: prior.scene_id }
+    }
     return
   }
   if (context) return draft.stage === 'configure'

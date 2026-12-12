@@ -1,9 +1,12 @@
-import { Button, Image, Select, Tag } from 'antd'
+import { Button, Select, Space, Tag } from 'antd'
 import { WorkbenchChatToolCalls } from '../../../../../components/workbench/WorkbenchChatTurn'
 import { WorkbenchConversation } from '../../../../../components/workbench/WorkbenchConversation'
-import type { DraftRead, DraftScene, SceneRun } from '../../../../../services/generated'
+import type { AdoptedObject, DraftRead, DraftScene, SceneRun, SceneTaskEvidence, ShootingNote, SourceExplanation } from '../../../../../services/generated'
 import { useUiText } from '../../../../../uiText'
-import { buildFileDownloadUrl } from '../../../assets/utils'
+import { CanvasTextPreview } from '../../../../../components/workbench/CanvasTextPreview'
+import { appliedNotes, notesChanged } from '../../../directing/StoryboardNotes'
+import { objectKinds } from '../../../directing/StoryboardObjectCards'
+import { ReferencePreview } from './StoryboardReferences'
 import { StoryboardFailureSections } from '../../../directing/StoryboardFailureSections'
 
 export function useSceneProgress(draft: DraftRead, selected: DraftScene[], sceneId: string | undefined, choose: (id: string) => void) {
@@ -56,28 +59,117 @@ export function useSceneProgress(draft: DraftRead, selected: DraftScene[], scene
   return { current, summary, navigation, completed, nextTodo, todoCount: todos.length }
 }
 
-export function SceneEvidence({ run, previous }: { run: SceneRun; previous?: DraftScene }) {
+function EvidenceCards({ items, basis }: { items: AdoptedObject[]; basis?: SceneTaskEvidence }) {
   const uiText = useUiText()
-  const context = run.context
+  if (!items.length) return <p>{uiText("未指定")}</p>
+  return <div className="storyboard-references">
+    <div className="storyboard-reference-grid">
+      {items.map(item => <article key={item.id}>
+        <ReferencePreview item={item} />
+        <div>
+          <strong>{item.name}</strong> · {uiText(objectKinds[item.kind])}
+          {item.manual_scene_id && <Tag>{uiText("手动添加")}</Tag>}
+          <CanvasTextPreview text={item.excerpt || uiText("未关联原文")} label={uiText("原文依据")} lines={2} />
+          <small>{basis?.description_ids?.includes(item.id) ? uiText("分镜设计采用的描述") : uiText("本场描述")}</small>
+          <CanvasTextPreview text={item.description || uiText("未填写描述")} label={uiText("本场描述")} lines={2} />
+          {basis && item.description && !basis.description_ids?.includes(item.id) &&
+            <small>{uiText("历史记录未标明描述是否发送")}</small>}
+          {basis && item.image_file_id && <small>{basis.prepared_reference_ids?.includes(item.id)
+            ? uiText("已告知模型有参考图，未发送图片") : uiText("制作参考图")}</small>}
+        </div>
+      </article>)}
+    </div>
+  </div>
+}
+
+function EvidenceExplanations({ notes }: { notes?: SourceExplanation[] | null }) {
+  const uiText = useUiText()
+  return <>
+    <h4>{uiText("原文补充解释")}</h4>
+    {!notes?.length && <p>{notes ? uiText("未指定") : uiText("历史未记录")}</p>}
+    {notes?.map(note => <div key={note.id}>
+      <small>{note.excerpt || uiText("全章")}</small>
+      <CanvasTextPreview lines={2} label={uiText("原文补充解释")} text={note.text} />
+    </div>)}
+  </>
+}
+
+function EvidenceNotes({ notes, supplement }: { notes?: ShootingNote[]; supplement?: string }) {
+  const uiText = useUiText()
+  return <>
+    {!notes && <p>{uiText("历史未记录")}</p>}
+    {notes?.length === 0 && <p>{uiText("未指定")}</p>}
+    {notes?.map(note => <div key={note.id}>
+      <small>{note.scope ? uiText("选段") : uiText("全章")} · {note.choice === 'delegate' ? uiText("交由生成设计") : uiText("采用解释")}</small>
+      {note.scope && note.excerpt && <CanvasTextPreview lines={2} text={note.excerpt} label={uiText("选段")} />}
+      <CanvasTextPreview lines={2} text={note.text} label={uiText("拍摄解释")} />
+    </div>)}
+    <small>{uiText("本场补充")}</small>
+    <CanvasTextPreview lines={2} label={uiText("本场补充")} text={supplement === undefined ? uiText("历史未记录") : supplement || uiText("未指定")} />
+  </>
+}
+
+export function SceneEvidence({ basis, draft, scene, disabled, configure }: {
+  basis: SceneTaskEvidence; draft: DraftRead; scene: DraftScene; disabled: boolean; configure: (id: string) => void
+}) {
+  const uiText = useUiText()
+  const context = basis.context
+  const current = draft.contexts?.[scene.id]
+  const shared = basis.shooting_notes?.filter(note => note.id !== scene.id)
+  const supplement = basis.shooting_notes?.find(note => note.id === scene.id)?.text ?? context?.note
+  const explanations = draft.current_explanations?.filter(item => item.start == null ||
+    (item.start < scene.span.end && scene.span.start < item.end!))
+  const changedExplanations = basis.source_explanations && explanations &&
+    JSON.stringify(basis.source_explanations) !== JSON.stringify(explanations)
+  const changedNotes = (shared && notesChanged(shared, draft.shooting_notes ?? [], scene)) ||
+    (supplement !== undefined && supplement !== (current?.note ?? ''))
+  const changedObjects = context && JSON.stringify(context.objects ?? []) !== JSON.stringify(current?.objects ?? [])
+  const changedModel = context && (context.model_id ?? null) !== (current?.model_id ?? null)
+  const text = Array.from(draft.raw_text).slice(scene.span.start, scene.span.end).join('')
+  const change = (id: string, label: string) => <Button type="link" disabled={disabled}
+    aria-label={uiText("修改配置 · {{module}}", { module: label })} onClick={() => configure(id + '-' + scene.id)}>
+    {uiText("修改配置")}
+  </Button>
+  return <details>
+    <summary>{uiText("生成依据")}</summary>
+    <section className="storyboard-task-evidence" aria-label={uiText("任务受理依据")}>
+      <h4>{uiText("文本模型")}</h4>
+      <p>{basis.text_model || uiText("历史未记录")}</p>
+      <small>{uiText("分镜设计依据包含原文、适用解释与已采用对象。参考图片仅用于制作。")}</small>
+      <h4>{uiText("场次原文")}</h4>
+      <CanvasTextPreview lines={3} label={uiText("场次原文")} text={basis.source_text || uiText("历史未记录")} />
+      <EvidenceExplanations notes={basis.source_explanations} />
+      <h4>{uiText("承接")}</h4>
+      <p>{basis.continuity ? (basis.predecessor_title || uiText("历史未记录")) + ' · ' + basis.continuity.text : uiText("独立生成")}</p>
+      <Space><h4>{uiText("拍摄解释")}</h4>{change('notes', uiText("拍摄解释"))}</Space>
+      <EvidenceNotes notes={shared} supplement={supplement} />
+      <Space><h4>{uiText("对象参考")}</h4>{change('references', uiText("对象参考"))}</Space>
+      {context ? <EvidenceCards items={context.objects ?? []} basis={basis} /> : <p>{uiText("历史未记录")}</p>}
+      <Space><h4>{uiText("目标视频模型")}</h4>{change('model', uiText("目标视频模型"))}</Space>
+      {basis.prepared_reference_ids && <small>{uiText("已提供视频时长与参考能力供分镜规划")}</small>}
+      <p>{!context || context.model_id && !context.model_name ? uiText("历史未记录") : context.model_name || uiText("仅生成分镜设计")}</p>
+    </section>
+    {(changedExplanations || changedNotes || changedObjects || changedModel || text !== basis.source_text) && <details>
+      <summary>{uiText("查看配置差异")}</summary>
+      <section className="storyboard-task-evidence" aria-label={uiText("当前配置差异")}>
+        <h4>{uiText("当前配置")}</h4>
+        {text !== basis.source_text && <CanvasTextPreview lines={3} label={uiText("场次原文")} text={text} />}
+        {changedExplanations && <EvidenceExplanations notes={explanations} />}
+        {changedNotes && <h4>{uiText("拍摄解释")}</h4>}
+        {changedNotes && <EvidenceNotes notes={appliedNotes(draft.shooting_notes ?? [], scene)} supplement={current?.note ?? ''} />}
+        {changedObjects && <h4>{uiText("对象参考")}</h4>}
+        {changedObjects && <EvidenceCards items={current?.objects ?? []} />}
+        {changedModel && <h4>{uiText("目标视频模型")}</h4>}
+        {changedModel && <p>{current?.model_name || uiText("仅生成分镜设计")}</p>}
+      </section>
+    </details>}
+  </details>
+}
+
+export function SceneHistory({ run }: { run: SceneRun }) {
+  const uiText = useUiText()
   const { messages, tool_calls: calls, failure } = run.history
   return <>
-    <details>
-      <summary>{uiText("生成依据")}</summary>
-      <dl>
-        <dt>{uiText("场次原文")}</dt><dd>{run.source_text}</dd>
-        <dt>{uiText("拍摄解释")}</dt><dd>{context?.note || uiText("未指定")}</dd>
-        <dt>{uiText("文本模型")}</dt><dd>{run.text_model}</dd>
-        <dt>{uiText("视频模型")}</dt><dd>{context?.model_name || uiText("仅生成分镜设计")}</dd>
-        <dt>{uiText("承接")}</dt><dd>{run.continuity ? <>{previous?.title} · {run.continuity.text}</> : uiText("独立生成")}</dd>
-        <dt>{uiText("对象参考")}</dt>
-        {!context?.objects?.length && <dd>{uiText("未指定")}</dd>}
-        {context?.objects?.map(item => <dd key={item.id}>
-          <strong>{item.name}</strong> · {item.excerpt || uiText("未关联原文")}<p>{item.description}</p>
-          {item.image_file_id && <Image width={88} alt={uiText("{{name}}的参考图", { name: item.name })}
-            src={buildFileDownloadUrl(item.image_file_id)} />}
-        </dd>)}
-      </dl>
-    </details>
     <details>
       <summary>{uiText("任务会话")}</summary>
       {messages.length > 0 && <WorkbenchConversation items={messages.map(message => ({

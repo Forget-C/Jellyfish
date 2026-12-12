@@ -4,6 +4,8 @@
 /* eslint-disable */
 import type { SceneContext } from './SceneContext';
 import type { SceneContinuity } from './SceneContinuity';
+import type { ShootingNote } from './ShootingNote';
+import type { SourceExplanation } from './SourceExplanation';
 import type { StoryboardHistory } from './StoryboardHistory';
 import type { StoryboardQuestion } from './StoryboardQuestion';
 import type { StoryboardReviewIssue } from './StoryboardReviewIssue';
@@ -16,13 +18,18 @@ export type SceneRun = {
     task_id: string;
     source_text: string;
     text_model: string;
+    context?: (SceneContext | null);
+    continuity?: (SceneContinuity | null);
+    predecessor_title?: (string | null);
+    source_explanations?: (Array<SourceExplanation> | null);
+    shooting_notes?: (Array<ShootingNote> | null);
+    description_ids?: (Array<string> | null);
+    prepared_reference_ids?: (Array<string> | null);
     review_status?: ('passed' | 'pending' | 'blocked' | null);
     candidate_revision?: (string | null);
     history: StoryboardHistory;
-    context?: (SceneContext | null);
     status: string;
     cancel_requested?: boolean;
-    continuity?: (SceneContinuity | null);
     error?: (string | null);
     question?: (StoryboardQuestion | null);
     issues?: Array<StoryboardReviewIssue>;

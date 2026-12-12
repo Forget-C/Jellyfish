@@ -90,6 +90,9 @@
 .storyboard-scene-overview :is(h3, h4) { font-size: 14px; font-weight: 600; margin: 0; }
 .storyboard-scene-overview h4 { margin-bottom: 8px; }
 .storyboard-scene-overview small { color: var(--app-text-secondary); font-size: 12px; }
+.storyboard-task-evidence { display: grid; gap: 8px; margin-block: 12px; }
+.storyboard-task-evidence :is(h4, p) { margin: 0; }
+.storyboard-task-evidence > h4 { margin-top: 8px; }
 .storyboard-scene-overview > section, .storyboard-scene-settings {
   border-top: 1px solid var(--app-border, #e4e8ef);
   margin-top: 16px;

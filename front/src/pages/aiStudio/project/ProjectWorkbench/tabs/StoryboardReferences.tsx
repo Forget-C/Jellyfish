@@ -11,6 +11,18 @@ import { defaultObjectFilters, ObjectFilters, objectKinds, objectPage, pageSize,
 
 const icons = { character: UserOutlined, scene: EnvironmentOutlined, prop: InboxOutlined }
 
+export function ReferencePreview({ item, confirmed }: { item: AdoptedObject; confirmed?: boolean }) {
+  const uiText = useUiText()
+  const Icon = icons[item.kind]
+  const kind = uiText(objectKinds[item.kind])
+  const src = buildFileDownloadUrl(item.image_file_id)
+  return src ? <div className="storyboard-reference-image">
+    <ResourceImage key={src} alt={uiText(confirmed ? "{{name}}已选参考图" : "{{name}}的参考图", { name: item.name })}
+      src={src} />
+  </div>
+    : <Icon role="img" aria-label={kind} />
+}
+
 export type ReferenceTarget = {
   item: AdoptedObject
   adding?: boolean
@@ -83,16 +95,6 @@ export function StoryboardReferences({ projectId, chapterId, draft, sceneId, foc
       }
     } catch { /* 浏览器不允许读取本地位置。 */ }
   }, [browseKey, pending, review, visible])
-  const preview = (item: AdoptedObject, confirmed = true) => {
-    const Icon = icons[item.kind]
-    const kind = uiText(objectKinds[item.kind])
-    const src = buildFileDownloadUrl(item.image_file_id)
-    return src ? <div className="storyboard-reference-image">
-      <ResourceImage key={src} alt={uiText(confirmed ? "{{name}}已选参考图" : "{{name}}的参考图", { name: item.name })}
-        src={src} />
-    </div>
-      : <Icon role="img" aria-label={kind} />
-  }
   if (!objects.length && !error) return uiText(pending && !review ? "待采用对象" : "未指定")
   return <section className="storyboard-references" aria-label={uiText("对象参考")}>
     {error && <Alert type="error" message={error} />}
@@ -116,7 +118,7 @@ export function StoryboardReferences({ projectId, chapterId, draft, sceneId, foc
           lastCard.current = event.target.id || 'object-' + item.id
           try { localStorage.setItem(browseKey + ':card', item.id) } catch { /* 仍可继续浏览。 */ }
         }}>
-          {preview(image === 'expired' ? { ...item, image_file_id: null } : item, saved)}
+          <ReferencePreview item={image === 'expired' ? { ...item, image_file_id: null } : item} confirmed={saved} />
           <button type="button" id={'view-object-' + item.id} className="storyboard-reference-main" disabled={disabled || (!saved && extracting)}
             aria-label={uiText("查看{{name}}详情", { name: item.name })} onClick={event => open(event.currentTarget)}>
             <strong title={item.name}>{item.name}</strong>

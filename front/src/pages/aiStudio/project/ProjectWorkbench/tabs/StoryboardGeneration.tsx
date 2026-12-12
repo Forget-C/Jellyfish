@@ -16,7 +16,7 @@ import { Alert, Button, Dropdown, Input, InputNumber, Modal, Select, Space } fro
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { StudioChaptersService, type DeliveryRequest, type CrossSceneItem, type GenerationRequest, type CandidateRevision, type DraftRead, type DraftScene, type DraftShootingNote, type SceneRun, type StoryboardAnswer } from '../../../../../services/generated'
-import { SceneEvidence, useSceneProgress } from './StoryboardProgress'
+import { SceneEvidence, SceneHistory, useSceneProgress } from './StoryboardProgress'
 import { useUiText } from '../../../../../uiText'
 import { createPortal } from 'react-dom'
 import { WorkspaceLayout, WorkspaceScrollPanel } from '../../../../../components/layout/PageLayout'
@@ -123,6 +123,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   }))
   const { current, summary, navigation, completed, nextTodo, todoCount } = useSceneProgress(draft, selected, sceneId, id => onScene(id))
   const run = current?.run
+  const evidence = run ?? (current && draft.comparison_evidence?.[current.scene.id])
   const affected = new Set(run ? [run.scene_id] : [])
   const downstream = selected.filter(scene => {
     if (!scene.predecessor_id || !affected.has(scene.predecessor_id)) return false
@@ -415,6 +416,9 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
               {draft.comparison_shots[scene.id].map((text, i) => <p key={i}>{i + 1} · {text}</p>)}
             </details>}
           </>}
+          {progress && evidence && <SceneEvidence key={evidence.task_id} basis={evidence} draft={draft} scene={scene}
+            disabled={busy} configure={id => leaveNote(scene.id, id)} />}
+          {progress && evidence && !run && <h4>{uiText("当前配置")}</h4>}
           {(!progress || !run) && <>
             <div className="storyboard-scene-settings">
               <section aria-label={uiText("目标视频模型")}>
@@ -453,7 +457,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
             </section>
             <section>
               <Space>
-                <h4>{uiText("拍摄解释")}</h4>
+                <h4 tabIndex={-1} id={'notes-' + scene.id}>{uiText("拍摄解释")}</h4>
                 {!progress && <Button type="link" ref={manageTrigger} disabled={busy || supplement !== undefined}
                   onClick={() => setSharedNotes(draft.shooting_notes ?? [])}>{uiText("管理解释")}</Button>}
               </Space>
@@ -554,8 +558,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
                 ...location, requestBody: { ...change, task_id: run.task_id, revision: draft.revision },
               }))} />
           </>}
-          <SceneEvidence run={run} previous={draft.scenes.find(item => item.id === current.scene.predecessor_id)} />
-          <Button disabled={busy} onClick={() => onScene(current.scene.id, true)}>{uiText("修改配置")}</Button>
+          <SceneHistory run={run} />
         </section>}
       </>}
       {progress && submission}
