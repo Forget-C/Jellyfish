@@ -156,7 +156,7 @@
   },
   "suites": {
     "chapter-canvas": ["chapter-canvas"],
-    "chapter-delivery": ["chapter-delivery", "chapter-delivery-progress", "chapter-delivery-repair", "chapter-identity", "chapter-reextract"],
+    "chapter-delivery": ["chapter-delivery", "chapter-delivery-progress", "chapter-delivery-repair", "chapter-identity", "chapter-reextract", "chapter-object"],
     "storyboard-impact": ["storyboard-impact"],
     "storyboard-draft": ["storyboard-draft"],
     "independent-canvas": ["independent-canvas"],
