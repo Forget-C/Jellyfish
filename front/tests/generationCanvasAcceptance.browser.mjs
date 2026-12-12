@@ -35,7 +35,8 @@ try {
   const canvas = (await (await fetch(base, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: '多图与未完成成果' }) })).json()).data
   const document = { ...canvas.document, cards: [
     { id: 'shared', type: 'direction.criterion', criterion_id: 'criteria', name: '标准', acceptance_requirements: [{ id: 'a', content: '构图稳定' }, { id: 'b', content: '光线充足' }] },
-    { id: 'm', type: 'model.image', model_id: 'canvas-image-model', prompt: { segments: [{ id: 'p', kind: 'text', text: '三张完整图片' }] }, config: { count: 3, target_ratio: '1:1', resolution_profile: 'standard' } },
+    { id: 'idea', type: 'content.text', text: '雨中行走' },
+    { id: 'm', type: 'model.image', prompt_basis: ['idea', 'missing'].map(card_id => ({ card_id, fingerprint: '0'.repeat(64) })), model_id: 'canvas-image-model', prompt: { segments: [{ id: 'p', kind: 'text', text: '三张完整图片' }] }, config: { count: 3, target_ratio: '1:1', resolution_profile: 'standard' } },
     { id: 'consumer', type: 'model.image', model_id: 'canvas-image-model', prompt: { segments: [] }, config: { count: 3 } }],
     edges: [{ id: 'downstream', source_card: 'm', source_port: 'image', target_card: 'consumer', target_port: 'image' }], input_order: { consumer: { image: ['downstream'] } } }
   const seeded = await fetch(`${base}/${canvas.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ request_id: 'seed', expected_revision: 0, document }) })
@@ -73,6 +74,22 @@ try {
   const preview = page.getByRole('dialog', { name: '运行预检', exact: true })
   const control = async body => (await fetch(`${api}/test/image-controls`, body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json()
   const runtime = async () => (await (await fetch(`${base}/${canvas.id}/runtime`)).json()).data
+  const sources = page.getByRole('dialog', { name: '创作依据', exact: true })
+  const review = async () => card.getByRole('button', { name: /创作依据/ }).click()
+  await review()
+  await sources.getByText('来源缺失', { exact: true }).waitFor()
+  await sources.getByRole('button', { name: '保留当前方案' }).first().click()
+  await sources.getByRole('button', { name: '完成' }).click()
+  await closeCanvasDetails(page)
+  await page.getByRole('button', { name: '保存画布', exact: true }).click()
+  await page.getByRole('status').filter({ hasText: '已保存' }).waitFor()
+  await page.reload()
+  await openCanvasCard(page, 'm')
+  await review()
+  await sources.getByText('来源缺失', { exact: true }).waitFor()
+  assert.equal(await sources.getByRole('button', { name: '保留当前方案' }).count(), 1)
+  await sources.getByRole('button', { name: '解除关联', exact: true }).last().click()
+  await sources.getByRole('button', { name: '完成' }).click()
   const start = async () => {
     await card.getByRole('button', { name: '预检运行', exact: true }).click()
     const received = page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith('/runs'))
