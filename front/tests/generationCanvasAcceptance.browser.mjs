@@ -34,9 +34,9 @@ try {
   await page.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
   const canvas = (await (await fetch(base, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: '多图与未完成成果' }) })).json()).data
   const document = { ...canvas.document, cards: [
-    { id: 'shared', type: 'direction.criterion', criterion_id: 'criteria', name: '标准', acceptance_requirements: [{ id: 'a', content: '构图稳定' }, { id: 'b', content: '光线充足' }] },
-    { id: 'm', type: 'model.image', model_id: 'canvas-image-model', prompt: { segments: [{ id: 'p', kind: 'text', text: '三张完整图片' }] }, config: { count: 3, target_ratio: '1:1', resolution_profile: 'standard' } },
-    { id: 'consumer', type: 'model.image', model_id: 'canvas-image-model', prompt: { segments: [] }, config: { count: 3 } }],
+    { id: 'shared', type: 'direction.criterion', criterion_id: 'criteria', name: '标准', acceptance_requirements: [{ id: 'a', content: '右手握伞' }, { id: 'b', content: '保持中景' }] },
+    { id: 'm', type: 'model.image', model_id: 'canvas-image-model', prompt: { segments: [{ id: 'p', kind: 'text', text: '三张右手握伞完整图片' }] }, config: { count: 3, target_ratio: '1:1', resolution_profile: 'standard' } },
+    { id: 'consumer', type: 'model.image', model_id: 'canvas-image-model', prompt: { segments: [{ id: 'fixed', kind: 'text', text: '伞在右手' }] }, config: { count: 3 } }],
     edges: [{ id: 'downstream', source_card: 'm', source_port: 'image', target_card: 'consumer', target_port: 'image' }], input_order: { consumer: { image: ['downstream'] } } }
   const seeded = await fetch(`${base}/${canvas.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ request_id: 'seed', expected_revision: 0, document }) })
   assert.ok(seeded.ok, await seeded.text())
@@ -45,28 +45,43 @@ try {
   await page.locator('.wb-details:visible').getByRole('button', { name: '验收要求', exact: true }).click()
   const group = page.getByRole('dialog', { name: '验收要求', exact: true })
   await group.getByRole('button', { name: '上移' }).last().click()
-  await group.getByLabel('要求内容 1').fill('光线柔和')
+  await group.getByLabel('要求内容 1').fill('保持中景视角')
   await group.getByRole('button', { name: '完成' }).click()
   await closeCanvasDetails(page)
   for (const id of ['m', 'consumer']) {
     await openCanvasCard(page, id)
+    if (id === 'consumer') {
+      const prompt = page.locator('.wb-details:visible').getByRole('textbox', { name: '模型正文', exact: true })
+      await prompt.focus()
+      await prompt.press('ControlOrMeta+a')
+    }
     await page.locator('.wb-details:visible').getByRole('button', { name: '验收要求', exact: true }).click()
     const editor = page.getByRole('dialog', { name: '验收要求', exact: true })
     await editor.getByRole('checkbox', { name: '关联验收要求：标准' }).check()
     if (id === 'm') {
       await editor.getByRole('button', { name: '添加要求' }).click()
       await editor.getByLabel('要求内容 1').fill('仅本卡')
+      await editor.getByRole('button', { name: '替换相同正文：右手握伞' }).click()
+      await editor.waitFor({ state: 'hidden' })
+      await page.locator('.wb-details:visible .generation-prompt-token').filter({ hasText: '右手握伞' }).waitFor()
+    } else {
+      await editor.getByRole('button', { name: '替换选中文字：右手握伞' }).click()
+      await editor.waitFor({ state: 'hidden' })
     }
-    await editor.getByRole('button', { name: '完成' }).click()
     await closeCanvasDetails(page)
   }
   await page.getByRole('button', { name: '保存画布', exact: true }).click()
   await page.getByRole('status').filter({ hasText: '已保存' }).waitFor()
   const reopened = (await (await fetch(`${base}/${canvas.id}`)).json()).data.document
   assert.deepEqual(reopened.edges.filter(edge => edge.target_port === 'acceptance_basis').map(edge => edge.target_card).sort(), ['consumer', 'm'])
+  const promptSegments = reopened.cards.find(item => item.id === 'm').prompt.segments
+  assert.deepEqual(promptSegments.map(segment => segment.text ?? segment.requirement_id), ['三张', 'a', '完整图片'])
+  const compiled = (await (await fetch(`${base}/${canvas.id}/cards/m/compile`)).json()).data
+  assert.equal(compiled.text, '三张右手握伞完整图片')
   assert.equal(reopened.cards.find(item => item.id === 'm').acceptance_requirements[0].content, '仅本卡')
   assert.equal(reopened.cards.find(item => item.id === 'consumer').acceptance_requirements?.length || 0, 0)
-  assert.deepEqual(reopened.cards.find(item => item.id === 'shared').acceptance_requirements.map(item => [item.id, item.content]), [['b', '光线柔和'], ['a', '构图稳定']])
+  assert.deepEqual(reopened.cards.find(item => item.id === 'consumer').prompt.segments.map(segment => segment.requirement_id), ['a'])
+  assert.deepEqual(reopened.cards.find(item => item.id === 'shared').acceptance_requirements.map(item => [item.id, item.content]), [['b', '保持中景视角'], ['a', '右手握伞']])
   await page.reload()
   await openCanvasCard(page, 'm')
   const card = page.locator('.wb-details:visible')

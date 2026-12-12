@@ -428,7 +428,7 @@ export function ModelRenderer({ card: raw, models, savedCard, savedRevision, doc
   const associations = <CanvasAssociations entries={entries} sourceActions={sourceActions} sessionKey={`${card.id}:${editorOpen}`} loading={resolved.loading} error={resolved.error} renderDetails={renderDetails} onLocateSource={onLocateDesign}
     confirmingUse={!!intentChange && intentChange.after.id === card.id} onInspect={() => { if (management.current) management.current.open = false }} />
   return <CardComposer associations={associations} parameters={modelParameters} parameterAction={<>{resultDisplay}
-    <AcceptanceRequirementsEditor card={card} document={document} disabled={disabled} onChange={onChange} onAcceptanceToggle={onAcceptanceToggle} />
+    <AcceptanceRequirementsEditor promptEditor={generated && !promptDraft ? undefined : promptEditor} card={card} document={document} disabled={disabled} onChange={onChange} onAcceptanceToggle={onAcceptanceToggle} />
     <WorkbenchButton variant="quiet" size="small" onClick={() => setCheckOpen(true)}>{uiText("生成检查")}</WorkbenchButton></>} status={status}
     submit={<WorkbenchIconButton className="generation-material-submit" variant="primary" label={busy ? uiText("运行中") : editVideo ? uiText("编辑视频") : uiText("预检运行")} tooltip={editSubmitIssue} icon={<ArrowUpOutlined />} loading={checking} disabled={submitDisabled} onClick={submit} />}>
     {checkOpen && editorOpen && <WorkbenchModal title={uiText("生成检查")} open footer={null}
