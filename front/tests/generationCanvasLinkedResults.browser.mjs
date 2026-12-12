@@ -427,7 +427,10 @@ try {
   const consumer = page.locator('[data-card-id="consumer"]')
   await model.getByRole('button', { name: '卡片操作' }).press('Enter')
   await model.getByRole('button', { name: '选择多个' }).press('Enter')
+  const selection = page.getByRole('toolbar', { name: '所选卡片操作' })
+  await selection.getByText('1 张卡片', { exact: true }).waitFor()
   await result.press('Enter')
+  await selection.getByText('2 张卡片', { exact: true }).waitFor()
   await consumer.press('Enter')
   await page.getByRole('toolbar', { name: '所选卡片操作' }).getByText('3 张卡片', { exact: true }).waitFor()
   const runsBeforeDeletion = (await runtime()).runs.map(run => run.id)
@@ -515,8 +518,8 @@ try {
     ['published-summary', currentOutput.source],
     ['draft-summary', { canvas_id: canvas.id, card_id: 'draft-reference', port_id: 'image', position: 0 }],
   ]) {
-    summaryDocument.cards.push({ id, type: 'direction.style', fields: { direction: { state: 'proposal',
-      document: { segments: [{ id: 'reference', kind: 'reference', source }] } } } })
+    summaryDocument.cards.push({ id, type: 'direction.shot', visible_result: { state: 'proposal',
+      document: { segments: [{ id: 'reference', kind: 'reference', source }] } } })
     summaryDocument.edges.push({ id, source_card: source.card_id, source_port: 'image', target_card: id, target_port: 'image' })
     summaryDocument.input_order[id] = { image: [id] }
   }
