@@ -6,7 +6,7 @@ import { browserOutput } from './browser-runtime.mjs'
 const fixture = fileURLToPath(new URL('./canvasAssistant.browser.mjs', import.meta.url))
 const output = await browserOutput('jellyfish-canvas-approval-')
 const scenarios = [
-  'APPROVAL_OVERVIEW', 'CARD_REVIEW', 'CARD_REVISION',
+  'CHAPTER', 'APPROVAL_OVERVIEW', 'CARD_REVIEW', 'CARD_REVISION',
   'TEXT_APPROVAL', 'CONFLICT', 'CONFLICT_RETRY', 'PARAMETER',
 ]
 for (const scenario of scenarios) {

@@ -62,7 +62,7 @@ async def chapter_canvas_page(db: AsyncSession, project_id: str, chapter_id: str
         scenes = fields.pop('scenes') or []
         summary = scenes[0]['title'] if scenes else None
         if len(scenes) > 1:
-            generated = sum(bool(scene.get('task_id')) for scene in scenes)
+            generated = sum(bool(scene.get('task_id') or scene.get('shot_ids')) for scene in scenes)
             summary = f'已生成 {generated}/{len(scenes)} 场'
         by_id[row['id']] = ChapterCanvasSummary(**fields, scene_summary=summary)
     return [by_id[key] for key in ids if key in by_id], page, total

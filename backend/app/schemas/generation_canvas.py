@@ -988,7 +988,7 @@ class CanvasStoryboardScene(BaseModel):
 class CanvasStoryboard(BaseModel):
     """由工作台建立的分镜采用范围和溯源索引。"""
     model_config = ConfigDict(extra='forbid')
-    task_id: str
+    task_id: str | None
     mode: CanvasStoryboardMode
     source_version: str
     origins: dict[str, CanvasStoryboardOrigin]

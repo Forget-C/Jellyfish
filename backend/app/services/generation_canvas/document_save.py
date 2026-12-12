@@ -252,7 +252,7 @@ def _restores_only_moved_slots(previous, current: CanvasResultScope | None, posi
 async def _mark_storyboard_edits(db, document: CanvasDocument) -> None:
     """以已应用任务的原始卡片判断人工修改，撤销到原样可恢复未修改状态。"""
     storyboard = document.storyboard
-    if not storyboard:
+    if not storyboard or not storyboard.task_id:
         return
     from app.models.task import Task
     task = await db.get(Task, storyboard.task_id)

@@ -10,7 +10,7 @@ export function SceneCanvasFeedback({ current }: { current?: CanvasRead }) {
   const [notice, setNotice] = useState<string>()
   useEffect(() => {
     const applied = current?.document.storyboard
-    if (current?.project_id && consumeStoryboardRiskNotice(current.project_id, current.id, applied?.continuity_check_task_id ?? applied?.task_id)) setNotice(current.id)
+    if (current?.project_id && consumeStoryboardRiskNotice(current.project_id, current.id, applied?.continuity_check_task_id ?? applied?.task_id ?? undefined)) setNotice(current.id)
   }, [current])
   return <>
     {notice === current?.id && notice && <Alert type="info" showIcon closable onClose={() => setNotice(undefined)} message={uiText("已按你的选择保留设计并接受相关风险")} />}

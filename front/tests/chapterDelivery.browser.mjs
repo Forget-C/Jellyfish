@@ -332,6 +332,7 @@ try {
   expected.task_id = revisedOpening.runs[0].task_id
   await drawer.getByLabel('雨景承接说明').fill(note)
   await button('确认承接并生成').click()
+  await button('确认并生成画布').waitFor()
   const beforeRedo = await request(continuity + query)
   const middle = drawer.locator('section').filter({ has: page.getByLabel('转场镜头 1 描述') })
   await middle.getByRole('button', { name: '重做本场' }).click()

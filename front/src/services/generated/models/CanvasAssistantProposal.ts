@@ -8,6 +8,7 @@ import type { AdoptFirstFrameTarget } from './AdoptFirstFrameTarget';
 import type { CanvasAssistantEditGroup } from './CanvasAssistantEditGroup';
 import type { CardDisplayTitleEdit } from './CardDisplayTitleEdit';
 import type { CardTextEdit } from './CardTextEdit';
+import type { ChapterSceneTarget } from './ChapterSceneTarget';
 import type { ConnectCardsTarget } from './ConnectCardsTarget';
 import type { DeleteCardEdit } from './DeleteCardEdit';
 import type { DesignTextFieldEdit } from './DesignTextFieldEdit';
@@ -25,7 +26,7 @@ import type { VideoPromptSegmentEdit } from './VideoPromptSegmentEdit';
 export type CanvasAssistantProposal = {
     card_id: string;
     card_name: string;
-    target: (VideoPromptSegmentEdit | ModelPromptSegmentEdit | CardTextEdit | CardDisplayTitleEdit | ReferenceNameEdit | DesignTextFieldEdit | MovementFieldEdit | VideoDurationEdit | DeleteCardEdit | ReleaseBindingEdit | DisconnectCardsEdit | AddCanvasCardTarget | AdoptFirstFrameTarget | AdjustShotMovementTarget | ConnectCardsTarget | VideoInputTarget);
+    target: (VideoPromptSegmentEdit | ModelPromptSegmentEdit | CardTextEdit | CardDisplayTitleEdit | ReferenceNameEdit | DesignTextFieldEdit | MovementFieldEdit | VideoDurationEdit | DeleteCardEdit | ReleaseBindingEdit | DisconnectCardsEdit | AddCanvasCardTarget | AdoptFirstFrameTarget | AdjustShotMovementTarget | ChapterSceneTarget | ConnectCardsTarget | VideoInputTarget);
     before: string;
     after: string;
     origin_reference?: (string | null);

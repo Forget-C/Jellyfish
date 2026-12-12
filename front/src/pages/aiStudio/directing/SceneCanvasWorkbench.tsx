@@ -117,7 +117,7 @@ function SceneCanvasHost({ projectId, chapterId, sequenceId, canvasId }: Scope &
           <SceneStoryboardPreparation key={current.id} scope={{ projectId, chapterId, sequenceId }}
           navigationKey={location.key} selectedTaskId={selectedTaskId} editable={editable && !!scene.sequence.is_current}
           onReviewRetry={taskId => void requestLeave().then(allowed => { if (allowed) management('storyboard', taskId) })}
-          target={{ id: current.id, appliedTaskId: current.document.storyboard?.task_id,
+          target={{ id: current.id, appliedTaskId: current.document.storyboard?.task_id ?? undefined,
             sourceChanged: !!current.source_changed ||
               !!basis && 'text' in basis && basis.text !== scene.sequence.source_text ||
               !!basis && 'selection_start' in basis && (basis.selection_start !== scene.sequence.span?.start ||
