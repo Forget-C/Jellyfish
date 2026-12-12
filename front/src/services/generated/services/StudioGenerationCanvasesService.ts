@@ -9,6 +9,7 @@ import type { ApiResponse_CanvasCatalog_ } from '../models/ApiResponse_CanvasCat
 import type { ApiResponse_CanvasCheckPreview_ } from '../models/ApiResponse_CanvasCheckPreview_';
 import type { ApiResponse_CanvasCheckReportRead_ } from '../models/ApiResponse_CanvasCheckReportRead_';
 import type { ApiResponse_CanvasCompiledInput_ } from '../models/ApiResponse_CanvasCompiledInput_';
+import type { ApiResponse_CanvasContentCheckPreview_ } from '../models/ApiResponse_CanvasContentCheckPreview_';
 import type { ApiResponse_CanvasDraftSaved_ } from '../models/ApiResponse_CanvasDraftSaved_';
 import type { ApiResponse_CanvasFileExportReady_ } from '../models/ApiResponse_CanvasFileExportReady_';
 import type { ApiResponse_CanvasFilePage_ } from '../models/ApiResponse_CanvasFilePage_';
@@ -1230,6 +1231,80 @@ export class StudioGenerationCanvasesService {
             mediaType: 'application/json',
             errors: {
                 422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Canvas Content Check Preview
+     * 核对本卡直连内容、适用要求和预计调用。
+     * @returns ApiResponse_CanvasContentCheckPreview_ Successful Response
+     * @throws ApiError
+     */
+    public static canvasContentCheckPreview({
+        canvasId,
+        cardId,
+        targetCardId,
+        checkModelId,
+        projectId = '',
+    }: {
+        canvasId: string,
+        cardId: string,
+        targetCardId: string,
+        checkModelId?: (string | null),
+        projectId?: string,
+    }): CancelablePromise<ApiResponse_CanvasContentCheckPreview_> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/generation-canvases/{canvas_id}/checks/{card_id}/contents/{target_card_id}',
+            path: {
+                'canvas_id': canvasId,
+                'card_id': cardId,
+                'target_card_id': targetCardId,
+            },
+            query: {
+                'check_model_id': checkModelId,
+                'project_id': projectId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Canvas Content Check Run
+     * 按已确认的内容快照受理验收。
+     * @returns ApiResponse_CanvasCheckReportRead_ Successful Response
+     * @throws ApiError
+     */
+    public static canvasContentCheckRun({
+        canvasId,
+        cardId,
+        targetCardId,
+        requestBody,
+        projectId = '',
+    }: {
+        canvasId: string,
+        cardId: string,
+        targetCardId: string,
+        requestBody: CanvasPostCheckRequest,
+        projectId?: string,
+    }): CancelablePromise<ApiResponse_CanvasCheckReportRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/generation-canvases/{canvas_id}/checks/{card_id}/contents/{target_card_id}/runs',
+            path: {
+                'canvas_id': canvasId,
+                'card_id': cardId,
+                'target_card_id': targetCardId,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                409: `Conflict`,
+                422: `Unprocessable Entity`,
             },
         });
     }

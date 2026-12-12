@@ -119,7 +119,7 @@ export function CheckReportDetails({ report, applicability, retry, recheck, item
             <blockquote>{evidence.excerpt}</blockquote>
           </li>)}
         </ul>}
-        {result.submitted_excerpt && <blockquote aria-label={report.product ? uiText("产物片段") : uiText("提交片段")}>{result.submitted_excerpt}</blockquote>}
+        {result.submitted_excerpt && <blockquote aria-label={report.product || report.content ? uiText("产物片段") : uiText("提交片段")}>{result.submitted_excerpt}</blockquote>}
         {!!result.observed_media?.length && <ul aria-label={uiText("本轮观察素材")}>
           {result.observed_media.map((media, index) => <li key={index}>
             {media.video_range ? uiText("提交视频区间 {{start_ms}}–{{end_ms}} 毫秒 · 请求 {{sampling_fps}} 帧/秒", { start_ms: media.video_range.start_ms, end_ms: media.video_range.end_ms, sampling_fps: media.video_range.sampling_fps })
@@ -143,6 +143,10 @@ export function CheckReportDetails({ report, applicability, retry, recheck, item
     {!!report.omitted?.length && <ul aria-label={uiText("本轮未执行")}>
       {report.omitted.filter(item => !itemId || item.item_id === itemId).map(item => <li key={item.item_id}>{item.label} · {item.source_card_id} · {report.items.find(entry => entry.id === item.item_id)?.requirement} {item.reason}</li>)}
     </ul>}
-    {showContext && !report.joint_products?.length && <BasisDetails basis={report.basis} label={uiText("本报告固定依据")} />}
+    {showContext && report.content && <details>
+      <summary>{uiText("本报告固定依据")} · {report.content.card_id}</summary>
+      <CanvasTextPreview text={report.content.text} label={uiText("文本内容卡")} />
+    </details>}
+    {showContext && !report.content && !report.joint_products?.length && <BasisDetails basis={report.basis} label={uiText("本报告固定依据")} />}
   </>
 }

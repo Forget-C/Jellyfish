@@ -153,6 +153,36 @@ try {
   await editor.getByRole('tab', { name: '检查记录', exact: true }).click()
   await report.getByText(/固定文字产物.*保留片段/).click()
   await report.getByText(new RegExp('节点 ' + (await request(storyboardCanvasApi(base, canvas.id, '/checks/check/reports')))[0].product.node_id)).waitFor()
+  const free = await request(base, 'POST', { name: '独立文本验收' })
+  const freeUrl = base + '/' + free.id
+  const text = { id: 'brief', type: 'content.text', text: '她用右手握伞。' }
+  const review = { id: 'review', type: 'review.check', check_model_id: 'canvas-runtime-text',
+    acceptance_requirements: [{ id: 'hand', content: '人物用哪只手握伞' }] }
+  const saveText = revision => request(freeUrl, 'PUT', {
+    request_id: 'content-' + revision, expected_revision: revision, document: { ...free.document, cards: [text, review],
+      edges: [{ id: 'source', source_card: text.id, source_port: 'check_basis', target_card: review.id, target_port: 'check_basis' }],
+      input_order: { review: { check_basis: ['source'] } } },
+  })
+  await saveText(0)
+  await page.goto('http://127.0.0.1:4317/canvases/' + free.id)
+  await openCanvasCard(page, 'review')
+  assert.equal(await editor.getByRole('tab', { name: '生成前检查' }).count(), 0)
+  const inspectText = async () => {
+    await editor.getByRole('tab', { name: '产物验收' }).click()
+    await editor.getByRole('tabpanel', { name: '产物验收' }).getByText(text.text, { exact: true }).waitFor()
+    await editor.getByRole('button', { name: '验收内容', exact: true }).click()
+    await report.locator('blockquote').filter({ hasText: text.text }).waitFor()
+  }
+  await inspectText()
+  await page.goto('about:blank')
+  text.text = '她换成左手握伞。'
+  await saveText(1)
+  await page.goto('http://127.0.0.1:4317/canvases/' + free.id)
+  await openCanvasCard(page, 'review')
+  await editor.getByRole('tab', { name: '检查记录' }).click()
+  await report.locator('blockquote').filter({ hasText: '她用右手握伞。' }).waitFor()
+  await report.getByText('内容已变化，原结论待复核', { exact: true }).waitFor()
+  await inspectText()
   console.log('historical text, one-shot pinned recheck, and retained partial text passed')
 } catch (error) {
   await page?.screenshot({ path: join(output, 'failure.png') }).catch(() => {})

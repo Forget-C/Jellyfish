@@ -117,7 +117,7 @@ class CanvasChecks:
     async def _basis(self, canvas: GenerationCanvas, card_id: str, *, lock_config: bool = False):
         context = CanvasOutputContext(CanvasDocument.model_validate(canvas.document))
         card, target_id = check_target(context, card_id)
-        if target_id is None:
+        if not isinstance(context.cards.get(target_id), ModelCard):
             return card, None, context.document
         outputs = await self.current.current_outputs(canvas, context=context)
         basis = await self.current.current_basis(canvas, target_id, outputs, lock_config=lock_config, context=context)
