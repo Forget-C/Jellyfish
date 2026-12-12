@@ -8,6 +8,7 @@ from pydantic import Field
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.chapters.storyboard_consolidation import ObjectConflict, conflicts
 from app.core.contracts.directing.common import Contract, Identity, Text
 from app.core.contracts.directing.workspace import SourceSpan
 from app.core.contracts.directing.storyboard_interaction import SceneContinuity, StoryboardQuestion
@@ -63,6 +64,7 @@ class DraftRead(DivisionEdit):
     delivered: bool = False
     contexts: dict[str, SceneContext] = Field(default_factory=dict)
     stale_scene_ids: list[str] = Field(default_factory=list)
+    conflicts: list[ObjectConflict] = Field(default_factory=list)
     runs: list[SceneRun] = Field(default_factory=list)
 
 
@@ -171,7 +173,7 @@ async def list_drafts(db: AsyncSession, project_id: str, chapter_id: str) -> lis
         Task.project_id == project_id, Task.target_type == 'storyboard_division',
         Task.target_id.in_(targets)))).all()) if targets else {}
     ids = [task_id for row in drafts for task_id in (row.task_ids or {}).values()]
-    states = {task.id: task for task in (await db.execute(select(Task.id, Task.stage, Task.status)
+    states = {task.id: task for task in (await db.execute(select(Task.id, Task.stage, Task.status, Task.input_snapshot, Task.result)
                                                           .where(Task.id.in_(ids)))).all()} if ids else {}
     summaries = []
     for row in drafts:
@@ -188,6 +190,8 @@ async def list_drafts(db: AsyncSession, project_id: str, chapter_id: str) -> lis
                      '生成失败' if any(task.status in ('failed', 'cancelled') for task in tasks) else
                      '待确认承接' if waiting else
                      '待核对' if done == len(selected) else '待生成' if done == len(tasks) else '生成中')
+            if done == len(selected) and done > 1 and conflicts(tasks):
+                stage = '待整合确认'
             item.progress = f'{stage} · {done}/{len(selected)}'
         summaries.append(item)
     return summaries

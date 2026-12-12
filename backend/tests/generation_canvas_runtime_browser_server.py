@@ -222,6 +222,17 @@ class ControlledModel:
                         shots[7]['visible_result'] = {'state': 'undecided', 'text': '谁赢了？奥特曼负伤。'}
                         shots[8]['visible_result'] = {'state': 'proposal', 'text': '奥特曼拖着受伤的腿离场。'}
             return SimpleNamespace(content=json.dumps(result, ensure_ascii=False))
+        if args.get('script_text') in ('阿青进门。', '阿青换装。', '阿青离场。'):
+            text = args['script_text']
+            if 'mode' not in args:
+                return SimpleNamespace(content=json.dumps({'objects': [
+                    {'name': '阿青', 'kind': 'character', 'excerpt': text}]}))
+            if args.get('objects'):
+                return SimpleNamespace(content=json.dumps({'shots': [
+                    {'id': 'enter', 'excerpt': text, 'object_ids': [args['objects'][0]['id']]}]}))
+            return SimpleNamespace(content=json.dumps({
+                'missed_objects': [{'id': 'qing', 'kind': 'character', 'name': '阿青', 'excerpt': text}],
+                'shots': [{'id': 'enter', 'excerpt': text, 'object_ids': ['qing']}]}))
         if args.get('script_text') == '窗外大雨。' and 'mode' not in args:
             return SimpleNamespace(content=json.dumps({'objects': [{'name': '小雨', 'kind': 'character', 'excerpt': '窗外'}]}))
         if args.get('script_text') == '窗外大雨。' and args.get('objects'):
@@ -683,6 +694,14 @@ async def prepare():
             await db.flush()
             db.add(CharacterImage(character_id='object-browser-character', file_id='object-browser-image',
                                   is_primary=os.environ.get('CANVAS_TEST_CONTEXT') == '1'))
+            if os.environ.get('CANVAS_TEST_CONTEXT') == '1':
+                db.add(Character(id='costume-character', project_id=project_id, name='换装参考', style='真人都市'))
+                db.add(FileItem(id='costume-image', type='image', name='换装图片', storage_key='fixture/costume.png',
+                                content_type='image/png'))
+                await db.flush()
+                db.add(CharacterImage(character_id='costume-character', file_id='costume-image', is_primary=True))
+                Path(os.environ['CANVAS_BROWSER_MEDIA_STORAGE'], 'costume.png').write_bytes(b64decode(
+                    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a7WQAAAAASUVORK5CYII='))
             Path(os.environ['CANVAS_BROWSER_MEDIA_STORAGE'], 'asset.png').write_bytes(b64decode(
                 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a7WQAAAAASUVORK5CYII='))
 

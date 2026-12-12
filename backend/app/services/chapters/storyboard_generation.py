@@ -5,6 +5,7 @@ from fastapi import HTTPException
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.chapters.storyboard_consolidation import conflicts
 from app.core.contracts.directing.common import Contract, Identity
 from app.core.contracts.directing.storyboard_interaction import SceneContinuity, StoryboardAnswer
 from app.models.directing import StoryboardDraft
@@ -74,6 +75,9 @@ async def progress(db: AsyncSession, row: StoryboardDraft) -> DraftRead:
         identity = Task.input_snapshot['scene_id'].as_string()
         draft.stale_scene_ids = list((await db.scalars(select(identity).distinct().where(
             Task.target_type == 'storyboard_draft', Task.target_id == draft.id, identity.in_(missing)))).all())
+    if len(runs) > 1 and len(runs) == sum(scene.selected for scene in draft.scenes) and all(
+            run.status == 'succeeded' for run in runs):
+        draft.conflicts = conflicts([tasks[run.task_id] for run in runs])
     draft.runs = runs
     return draft
 
