@@ -25,6 +25,7 @@ import type { DeliveryRequest } from '../models/DeliveryRequest';
 import type { DivisionEdit } from '../models/DivisionEdit';
 import type { EditorCommand } from '../models/EditorCommand';
 import type { GenerationRequest } from '../models/GenerationRequest';
+import type { ObjectBatch } from '../models/ObjectBatch';
 import type { SceneContextEdit } from '../models/SceneContextEdit';
 import type { StopGeneration } from '../models/StopGeneration';
 import type { StoryboardAnswer } from '../models/StoryboardAnswer';
@@ -1029,6 +1030,45 @@ export class StudioChaptersService {
                 'scene_id': sceneId,
                 'request_id': requestId,
             },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Extract Storyboard Object Batch
+     * 按选定的场次分别提取对象，不替换已采用的对象。
+     * @returns ApiResponse_DraftRead_ Successful Response
+     * @throws ApiError
+     */
+    public static extractStoryboardObjectBatch({
+        chapterId,
+        draftId,
+        projectId,
+        requestBody,
+        xStoryboardWindow,
+    }: {
+        chapterId: string,
+        draftId: string,
+        projectId: string,
+        requestBody: ObjectBatch,
+        xStoryboardWindow?: (string | null),
+    }): CancelablePromise<ApiResponse_DraftRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/storyboard-drafts/{draft_id}/object-batch',
+            path: {
+                'chapter_id': chapterId,
+                'draft_id': draftId,
+            },
+            headers: {
+                'x-storyboard-window': xStoryboardWindow,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
             errors: {
                 422: `Validation Error`,
             },

@@ -496,6 +496,7 @@ export type { NarrativeEventFields } from './models/NarrativeEventFields';
 export type { NarrativeOverviewCard } from './models/NarrativeOverviewCard';
 export type { NarrativeOverviewFields } from './models/NarrativeOverviewFields';
 export type { NarrativeReferencePayload } from './models/NarrativeReferencePayload';
+export type { ObjectBatch } from './models/ObjectBatch';
 export type { ObjectChoice } from './models/ObjectChoice';
 export type { ObjectConflict } from './models/ObjectConflict';
 export type { ObjectEvidence } from './models/ObjectEvidence';

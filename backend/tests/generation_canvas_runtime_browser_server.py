@@ -239,6 +239,8 @@ class ControlledModel:
                         shots[7]['visible_result'] = {'state': 'undecided', 'text': '谁赢了？奥特曼负伤。'}
                         shots[8]['visible_result'] = {'state': 'proposal', 'text': '奥特曼拖着受伤的腿离场。'}
             return SimpleNamespace(content=json.dumps(result, ensure_ascii=False))
+        if control.get('fail_object_text') and args.get('script_text') == control['fail_object_text'] and 'mode' not in args:
+            raise RuntimeError('controlled object extraction failure')
         if args.get('script_text') in ('阿青进门。', '阿青换装。', '阿青离场。'):
             text = args['script_text']
             if 'mode' not in args:
@@ -498,7 +500,7 @@ async def set_control(body: dict = Body(...)):
         from app.models.generation_canvas import CanvasEvent
         async with sessions.begin() as db:
             await db.execute(delete(CanvasEvent))
-    for key in ('hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
+    for key in ('fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
         if key in body:
             control[key] = body[key]
     if storyboard_video_fixture:

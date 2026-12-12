@@ -1022,6 +1022,65 @@ try {
     assert.deepEqual((await request(secondScheme + query)).contexts.door.objects, [])
     assert.deepEqual((await request(firstScheme + query)).contexts.door.objects, before)
   }
+  if (context) {
+    const text = '阿青进门。阿青换装。阿青离场。阿青进门。'
+    await request(chapters + '/chapter-a', 'PATCH', { raw_text: text })
+    const batchId = crypto.randomUUID()
+    const draftPath = chapters + '/chapter-a/storyboard-drafts/' + batchId
+    const readBatch = () => request(draftPath + query)
+    await request(draftPath + query, 'PUT', { revision: 0, stage: 'configure',
+      source_version: Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))).toString('hex'),
+      scenes: ['入场', '换装', '离场', '未选'].map((title, i) => ({ id: 'scene' + i, title, selected: i !== 3,
+        span: { start: i * 5, end: i * 5 + 5 } })) })
+    await page.goto(new URL('/projects/canvas-project?tab=chapters&canvases=chapter-a&draft=' + batchId, page.url()).href)
+    await button('核对生成依据').click()
+    await button('提取对象').click()
+    await button('确认采用').click()
+    await button('批量提取对象').waitFor()
+    const prepared = (await readBatch()).contexts.scene0.objects
+    assert.equal(prepared.length, 1)
+    await request(api + '/test/runtime-controls', 'POST', { fail_object_text: '阿青离场。' })
+    await button('批量提取对象').click()
+    const submission = page.waitForRequest(req => req.method() === 'POST' && req.url().includes('/object-batch?'))
+    await button('提取所选（2 场）').click()
+    const objectBatch = (await submission).postDataJSON()
+    assert.deepEqual(objectBatch.targets, { scene1: null, scene2: null })
+    const endpoint = draftPath + '/object-batch' + query
+    await assert.rejects(request(endpoint, 'POST', {
+      ...objectBatch, request_id: crypto.randomUUID(), targets: { scene3: null },
+    }), /409/)
+    await page.getByText('提取失败', { exact: true }).waitFor()
+    await page.getByText('待采用', { exact: true }).waitFor()
+    await page.reload()
+    await page.getByText('提取失败', { exact: true }).waitFor()
+    const failedBatch = await readBatch()
+    assert.equal(failedBatch.object_task_ids.scene0, failedBatch.contexts.scene0.reviewed_task)
+    assert.ok(!failedBatch.object_task_ids.scene3)
+    assert.deepEqual((await request(endpoint, 'POST', objectBatch)).object_task_ids, failedBatch.object_task_ids)
+    assert.ok(!failedBatch.contexts.scene1)
+    await request(api + '/test/runtime-controls', 'POST', { fail_object_text: '' })
+    await button('重试提取 · 离场').click()
+    await page.getByText('待采用', { exact: true }).nth(1).waitFor()
+    const retriedBatch = await readBatch()
+    assert.notEqual(retriedBatch.object_task_ids.scene2, failedBatch.object_task_ids.scene2)
+    assert.equal(retriedBatch.object_task_ids.scene1, failedBatch.object_task_ids.scene1)
+    await button('生成本场').click()
+    await button('修改配置').click()
+    await button('批量提取对象').click()
+    await page.getByLabel('重新提取 · 入场').check()
+    await button('提取所选（1 场）').click()
+    await page.getByText('待采用', { exact: true }).nth(2).waitFor()
+    const unadopted = await readBatch()
+    assert.deepEqual(unadopted.contexts.scene0.objects, prepared)
+    assert.equal(unadopted.runs[0].context.objects.length, 1)
+    await button('核对生成依据').click()
+    await button('放弃候选').click()
+    await button('保存生成依据').click()
+    await button('批量提取对象').waitFor()
+    const kept = await readBatch()
+    assert.equal(kept.runs[0].task_id, unadopted.runs[0].task_id)
+    assert.deepEqual(kept.contexts.scene0.objects, prepared)
+  }
   // 独立场次先做，等待授权不占任务，当前场次完成后按确认依据自动承接。
   const queueRaw = '门外。起身。转身。站定。穿衣。出门。挥手。入场。落座。'
   await request(chapters, 'POST', { id: 'queue', project_id: 'canvas-project', title: '承接队列', index: 4, raw_text: queueRaw })

@@ -1,6 +1,6 @@
 import { intersects } from '../../../directing/StoryboardNotes'
 import { useStoryboardSubmission } from './useStoryboardSubmission'
-import { StoryboardRange } from './StoryboardRange'
+import { ObjectBatchButton, StoryboardRange } from './StoryboardRange'
 import { BatchVideoModelDialog } from '../../../directing/StoryboardVideoModel'
 import { xStoryboardWindow } from '../../../directing/storyboardWindow'
 import { Alert, Button, Checkbox, Input, InputNumber, Select, Space } from 'antd'
@@ -51,7 +51,8 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   const [retrySave, setRetrySave] = useState(false)
   const draftId = draft.id
   const canvasPath = (id: string) => `/projects/${encodeURIComponent(projectId)}/chapters/${encodeURIComponent(chapterId)}/canvases/${encodeURIComponent(id)}`
-  const running = draft.runs?.some(item => !item.question && ['running', 'queued'].includes(item.status))
+  const running = Object.values(draft.object_task_statuses ?? {}).some(status => ['running', 'queued'].includes(status))
+    || draft.runs?.some(item => !item.question && ['running', 'queued'].includes(item.status))
   useEffect(() => {
     if (!running || busy) return
     let active = true
@@ -73,6 +74,10 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     finally { setBusy(false) }
   }
   const location = { xStoryboardWindow, projectId, chapterId, draftId }
+  const extract = (ids: string[]) => void update(() => StudioChaptersService.extractStoryboardObjectBatch({
+    ...location, requestBody: { revision: draft.revision, request_id: crypto.randomUUID(),
+      targets: Object.fromEntries(ids.map(id => [id, draft.object_task_ids?.[id] ?? null])) },
+  }))
   const selected = draft.scenes.filter(scene => scene.selected !== false)
   const [firstScene] = useState(selected[0]?.id)
   const configured = draft.scenes.find(scene => scene.id === (sceneId ?? firstScene)) ?? draft.scenes[0]
@@ -130,6 +135,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   return <WorkspaceLayout className="storyboard-generation">
     <PageToolbar>
       {progress && summary}
+      {!progress && <ObjectBatchButton draft={draft} busy={busy} extract={extract} />}
       {!progress && <Button disabled={busy || !selected.length} onClick={() => setBatch(true)}>{uiText("批量选模")}</Button>}
       <Button disabled={busy} onClick={onBack}>{progress ? uiText("修改配置") : uiText("上一步")}</Button>
       {progress && (!!authorized.length || draft.runs?.some(item => item.status === 'queued')) &&
@@ -150,7 +156,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     {batch && <BatchVideoModelDialog draft={draft} chapterId={chapterId} projectId={projectId}
       onSaved={onUpdate} onClose={() => setBatch(false)} />}
     <div className="storyboard-progress">
-    {progress ? navigation : <StoryboardRange scenes={draft.scenes} current={configured} busy={busy} choose={onScene} select={select} />}
+    {progress ? navigation : <StoryboardRange draft={draft} extract={extract} current={configured} busy={busy} choose={onScene} select={select} />}
     <WorkspaceScrollPanel key={progress ? current?.scene.id : configured.id}>
       {!selected.length && <Alert type="info" message={uiText("请选择至少一个场次")} />}
       {!!unstarted.length && draft.scenes.length > 1 && <div className="storyboard-submission">
