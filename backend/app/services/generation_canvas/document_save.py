@@ -89,10 +89,6 @@ async def prepare_document(db, project_id: str | None, canvas, raw_document: dic
         previous = previous_cards.get(card.id)
         await history.validate_origin(canvas_id, card, previous, (canvas.detached_proofs or {}).get(card.id))
         validate_video_frame_origin(canvas_id, card, previous)
-    for card in document.cards:
-        target = getattr(card, 'frame_target', None)
-        if target and target.card_id in previous_cards and (not any(source.id == target.card_id for source in document.cards) or any(edge['source_card'] == target.card_id and edge['target_card'] == card.id for edge in canvas.document.get('edges', [])) and not any(edge.source_card == target.card_id and edge.target_card == card.id for edge in document.edges)):
-            raise diagnostic('REFERENCE_IN_USE', '请先解除构图的运镜关联再删除来源', {'card_id': card.id, 'path': ['frame_target']})
     validate_graph(document, previous_document)
     detached_proofs, moved_sources = await history.validate_detached_results(
         document, previous_document, canvas.detached_proofs,

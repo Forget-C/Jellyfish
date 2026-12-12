@@ -157,9 +157,6 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
                 result.diagnostics.append(CanvasDiagnostic(code=problem.code, message=problem.message, target={'card_id': item.source.card_id, 'segment_id': problem.reference_id, 'path': [problem.field_id, 'document']}, blocks=['run']))
             if item.payload.material_references and card.type not in ('model.image', 'model.video'):
                 issue('DESIGN_MEDIA_CARRY_NOT_READY', '该设计引用了媒体，接收模型尚未配置素材携带，请处理设计引用后再生成', item.source.card_id)
-        target = getattr(item.payload, 'frame_target_state', None)
-        if target and not target.available:
-            result.diagnostics.append(CanvasDiagnostic(code='DESIGN_FRAME_TARGET_MISSING', message='构图定位的运镜画面已失效，请替换或取消定位', target={'card_id': item.source.card_id, 'path': ['frame_target']}, blocks=['run']))
     for item in result.used:
         if card.type in ('model.image', 'model.video') and item.design_sources:
             if card.type == 'model.image' and (item.modality != 'image' or capability and 'image' not in capability.input_ports):
