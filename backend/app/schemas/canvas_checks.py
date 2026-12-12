@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.core.contracts.generation_canvas import OutputIdentity
-from app.schemas.generation_canvas import CanvasCompiledInput, CanvasModelCapability
+from app.schemas.generation_canvas import AcceptanceRequirement, CanvasCompiledInput, CanvasModelCapability
 
 
 class CanvasCheckBasis(BaseModel):
@@ -28,6 +28,7 @@ class CanvasCheckItem(BaseModel):
     source: OutputIdentity
     field_id: str
     requirement: str
+    standard: AcceptanceRequirement | None = Field(default=None, exclude_if=lambda value: value is None)
     enabled: bool
     availability: Literal['ready', 'unavailable'] = 'ready'
     estimated_calls: int = 0
@@ -130,6 +131,7 @@ class CanvasCheckResult(BaseModel):
     outcome: Literal['conforming', 'nonconforming', 'risk', 'indeterminate']
     message: str
     boundary: str
+    suggestion: str | None = Field(default=None, exclude_if=lambda value: value is None)
     submitted_excerpt: str | None = None
     text_evidence: list[CanvasCheckTextEvidence] = Field(default_factory=list)
     observed_media: list[CanvasCheckMediaObservation] = Field(default_factory=list)

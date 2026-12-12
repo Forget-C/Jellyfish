@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { AcceptanceRequirement } from './AcceptanceRequirement';
 import type { OutputIdentity } from './OutputIdentity';
 /**
  * 按采用来源及字段定位的稳定检查项目。
@@ -13,6 +14,7 @@ export type CanvasCheckItem = {
     source: OutputIdentity;
     field_id: string;
     requirement: string;
+    standard?: (AcceptanceRequirement | null);
     enabled: boolean;
     availability?: 'ready' | 'unavailable';
     estimated_calls?: number;

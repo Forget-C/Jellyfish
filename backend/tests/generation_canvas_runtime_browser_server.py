@@ -415,6 +415,11 @@ class ControlledModel:
 
     async def ainvoke(self, messages):
         data = json.loads(messages[1].content)
+        if 'requirements' in data and 'text' in data:
+            return SimpleNamespace(content=json.dumps({'results': [
+                {'item_id': item['item_id'], 'outcome': 'nonconforming', 'message': '与指定的握伞手相反',
+                 'suggestion': '改为右手握伞', 'submitted_excerpt': '左手持伞'} for item in data['requirements']
+            ]}))
         if 'requirements' in data:
             control['check_calls'].append('R01')
             return SimpleNamespace(content=json.dumps({'results': [

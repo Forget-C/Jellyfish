@@ -79,6 +79,32 @@ try {
     await page.reload()
   }
   assert.equal((await (await fetch(freeUrl + '/checks/direct/reports')).json()).data.length, 1)
+  const checkStandard = async (id, content) => {
+    const before = (await (await fetch(freeUrl)).json()).data
+    const target = before.document.cards[0]
+    target.prompt = { segments: [{ kind: 'text', id: 'prompt', text: '人物左手持伞' }] }
+    target.acceptance_requirements = [{ id: 'hand', content, scope: '开场', source: '原文' }]
+    const updated = await fetch(freeUrl, { method: 'PUT', headers: json, body: JSON.stringify({
+      request_id: id, expected_revision: before.revision, document: before.document,
+    }) })
+    assert.ok(updated.ok, await updated.text())
+    await page.reload()
+    await openCanvasCard(page, 'direct')
+    await page.getByRole('button', { name: '生成检查', exact: true }).click()
+  }
+  await checkStandard('initial', '右手握伞')
+  await directDialog.getByRole('combobox', { name: '本次验收模型' }).click()
+  await page.locator('.ant-select-dropdown:visible').getByText('controlled-text', { exact: true }).click()
+  await directDialog.getByText(/预计调用 1 次/).waitFor()
+  await directDialog.getByRole('button', { name: '重新检查', exact: true }).click()
+  await directDialog.getByRole('tab', { name: '检查记录' }).click()
+  const records = directDialog.getByRole('tabpanel', { name: '检查记录' })
+  await records.getByText('改为右手握伞', { exact: true }).waitFor()
+  await records.getByText('左手持伞', { exact: true }).waitFor()
+  await checkStandard('changed', '左手握伞')
+  await directDialog.getByRole('tab', { name: '检查记录' }).click()
+  await records.getByText('验收要求或输入已变化，待复核', { exact: true }).waitFor()
+  await records.getByText('改为右手握伞', { exact: true }).waitFor()
   const canvas = await createStoryboardCanvas(base, '独立文字检查')
   const canvasUrl = storyboardCanvasApi(base, canvas.id)
   const document = { ...canvas.document, cards: [
