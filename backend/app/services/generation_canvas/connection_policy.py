@@ -6,7 +6,7 @@ from app.core.contracts.canvas_catalog import CanvasConnectionPolicy
 
 SINGLE_SOURCE_PORTS = {
     'processor.pick_frame': ('video',), 'processor.audio_track': ('video',), 'processor.first_frame': ('video',), 'processor.last_frame': ('video',),
-    'model.video': ('first_frame', 'last_frame'), 'review.check': ('check_basis',),
+    'model.video': ('first_frame', 'last_frame'),
 }
 
 

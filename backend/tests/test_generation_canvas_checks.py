@@ -92,7 +92,7 @@ async def test_check_reuses_actual_input_and_preserves_independent_reports(canva
 
 
 @pytest.mark.asyncio
-async def test_check_rejects_invalid_and_second_observation_connection(canvas_client):
+async def test_check_rejects_invalid_and_duplicate_observation_connection(canvas_client):
     client = canvas_client
     canvas = (await seed_scene_canvas(client, '/canvases/p', json={'name': '检查连接限制'})).json()['data']
     url = canvas_url(f"/canvases/p/{canvas['id']}")
@@ -107,8 +107,10 @@ async def test_check_rejects_invalid_and_second_observation_connection(canvas_cl
     await save_canvas(client, url, document, 0)
     document['cards'].append({'id': 'second', 'type': 'model.video'})
     connect_check(document, source='second', edge_id='second-observation')
-    await save_canvas(client, url, document, 1, expected_status=422)
-    assert (await client.get(url)).json()['data']['revision'] == 1
+    await save_canvas(client, url, document, 1)
+    connect_check(document, source='second', edge_id='duplicate')
+    await save_canvas(client, url, document, 2, expected_status=422)
+    assert (await client.get(url)).json()['data']['revision'] == 2
 
 
 @pytest.mark.asyncio

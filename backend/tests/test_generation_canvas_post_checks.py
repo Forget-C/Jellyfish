@@ -26,6 +26,8 @@ async def test_text_product_check_retains_original_basis_and_allows_partial(runt
         {'id': 'fact-link', 'source_card': 'fact', 'source_port': 'text', 'target_card': 'm', 'target_port': 'text'},
     ]
     document['input_order'] = {'m': {'text': ['adopt', 'fact-link']}}
+    document['cards'].append({'id': 'unused', 'type': 'model.image'})
+    connect_check(document, source='unused', edge_id='another')
     connect_check(document, source='m')
     await save_canvas(client, url, document, 1)
     checks = (url + f'/checks/check')
