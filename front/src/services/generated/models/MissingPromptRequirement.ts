@@ -3,11 +3,11 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * 按所属卡和条目身份引用一条要求，不复制验收配置或正文。
+ * 升级时无法解析的旧要求，只保留原位置与身份，修复前阻止生成。
  */
-export type PromptRequirement = {
+export type MissingPromptRequirement = {
     id: string;
-    kind: 'requirement';
+    kind: 'missing_requirement';
     card_id: string;
     requirement_id: string;
 };

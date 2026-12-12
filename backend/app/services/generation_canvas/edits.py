@@ -366,8 +366,6 @@ def _group_from_candidate(before: CanvasDocument, after: CanvasDocument, group_i
             previous = old_cards.get(edit.card_id)
             if previous:
                 for part in previous.prompt.segments:
-                    if part.kind == 'requirement' and part.card_id != edit.card_id and part.card_id in old_cards:
-                        sources.add(part.card_id)
                     if part.kind == 'reference' and part.id == edit.target.segment_id and part.source:
                         sources.add(part.source.card_id)
         if edit.copy_of:

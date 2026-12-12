@@ -2,18 +2,15 @@
 from uuid import uuid4
 
 from app.core.contracts.generation_canvas import InputBinding, OutputIdentity
-from app.schemas.generation_canvas import AcceptanceCriterionCard, PromptReference, PromptRequirement, PromptText, TextContentCard
+from app.schemas.generation_canvas import PromptReference, PromptText, TextContentCard
 from app.services.generation_canvas.errors import diagnostic
 from app.services.generation_canvas.prompt_basis import capture_basis
 
 
-def source_text(document, card_id, requirement_id, receiver_id):
+def source_text(document, card_id):
     """引用的实际内容只从当前文档读取。"""
     card = next((item for item in document.cards if item.id == card_id), None)
-    if requirement_id and (card_id == receiver_id or isinstance(card, AcceptanceCriterionCard)):
-        return next((item.content for item in getattr(card, 'acceptance_requirements', ())
-                     if item.id == requirement_id and item.content.strip()), None)
-    if not requirement_id and isinstance(card, TextContentCard):
+    if isinstance(card, TextContentCard):
         return card.text
     return None
 
@@ -28,13 +25,8 @@ def editable_segment(document, card, target):
             return part
         if 0 <= part.text.find(target.match_text) == part.text.rfind(target.match_text):
             return part.model_copy(update={'text': target.match_text})
-    elif not target.match_text:
-        if isinstance(part, PromptRequirement):
-            value = source_text(document, part.card_id, part.requirement_id, card.id)
-        elif isinstance(part, PromptReference):
-            value = source_text(document, part.source.card_id, None, card.id)
-        else:
-            return None
+    elif not target.match_text and isinstance(part, PromptReference):
+        value = source_text(document, part.source.card_id)
         if value is not None:
             return PromptText(id=part.id, kind='text', text=value)
     return None
@@ -42,8 +34,6 @@ def editable_segment(document, card, target):
 
 def _reference(document, card, target):
     key = target.text_source_id
-    if target.requirement_id:
-        return PromptRequirement(id=target.segment_id, kind='requirement', card_id=key, requirement_id=target.requirement_id)
     if not any(edge.source_card == key and edge.target_card == card.id and edge.target_port == 'text' for edge in document.edges):
         raise diagnostic('INVALID_EDIT_SOURCE', '请先连接要引用的文本卡。', {'card_id': card.id})
     source = OutputIdentity(canvas_id=document.id, card_id=key, port_id='text', position=0)

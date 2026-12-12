@@ -1,5 +1,4 @@
-import { useState, type RefObject } from 'react'
-import type { PromptEditorHandle } from './PromptEditor'
+import { useState } from 'react'
 import { Checkbox, Flex, Input, Select, Switch } from 'antd'
 import type { CheckCard, AcceptanceCriterionCard, AcceptanceRequirement, ShotDesignCard, ImageModelCard, TextModelCard, VideoModelCard } from '../../../services/generated'
 import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
@@ -8,11 +7,10 @@ import { useUiText } from '../../../uiText'
 import type { CardRendererProps } from './rendererRegistry'
 
 type Props = Pick<CardRendererProps, 'document' | 'disabled' | 'onChange' | 'onAcceptanceToggle' | 'onLinkShot'> & {
-  promptEditor?: RefObject<PromptEditorHandle>
   card: CheckCard | AcceptanceCriterionCard | ImageModelCard | TextModelCard | VideoModelCard
 }
 
-export function AcceptanceRequirementsEditor({ card, document, disabled, onChange, onAcceptanceToggle, onLinkShot, promptEditor }: Props) {
+export function AcceptanceRequirementsEditor({ card, document, disabled, onChange, onAcceptanceToggle, onLinkShot }: Props) {
   const uiText = useUiText()
   const [open, setOpen] = useState(false)
   const [shotId, setShotId] = useState<string>()
@@ -26,29 +24,6 @@ export function AcceptanceRequirementsEditor({ card, document, disabled, onChang
     save(next)
   }
   const close = () => setOpen(false)
-  const insert = (owner: string, item: AcceptanceRequirement) => {
-    if (!promptEditor?.current || !item.content.trim()) return null
-    const action = promptEditor.current.requirementAction(item.content)
-    return <WorkbenchButton size="small" disabled={disabled} aria-label={action + '：' + item.content} onClick={() => {
-      promptEditor.current?.insertRequirement(owner, item)
-      close()
-    }}>{action}</WorkbenchButton>
-  }
-  const references = document.cards?.flatMap(target => {
-    if (!('prompt' in target) || !target.type?.startsWith('model.')) return []
-    const segments = target.prompt?.segments ?? []
-    return segments.flatMap((segment, index) => {
-      if (segment.kind !== 'requirement' || segment.card_id !== card.id) return []
-      const location = uiText('{{id}} · 正文第 {{index}} 段', { id: target.id, index: index + 1 })
-      const replace = (text?: string) => {
-        const next = segments.slice()
-        if (text === undefined) next.splice(index, 1)
-        else next[index] = { id: segment.id, kind: 'text', text }
-        onChange({ ...target, prompt: { ...target.prompt, segments: next } })
-      }
-      return [{ id: segment.requirement_id, location, replace }]
-    })
-  }) ?? []
   const linked = new Set(document.edges?.filter(edge => edge.source_card === card.id && edge.target_port === 'acceptance_basis')
     .map(edge => edge.target_card))
   const targets = document.cards?.filter(target => target.type?.startsWith('model.') && linked.has(target.id)) ?? []
@@ -78,11 +53,10 @@ export function AcceptanceRequirementsEditor({ card, document, disabled, onChang
         disabled={disabled || !group.name?.trim()} onChange={event => onAcceptanceToggle(group.id, event.target.checked)}>
         {uiText('关联验收要求：{{name}}', { name: group.name || uiText('未命名') })}
       </Checkbox>
-      <ul>{group.acceptance_requirements?.map(item => <li key={item.id}>{item.enabled === false && uiText('已停用')}{item.content} {insert(group.id, item)}</li>)}</ul>
+      <ul>{group.acceptance_requirements?.map(item => <li key={item.id}>{item.enabled === false && uiText('已停用')}{item.content}</li>)}</ul>
     </div>)}
     {onAcceptanceToggle && <strong>{uiText('本卡局部要求')}</strong>}
     {items.map((item, index) => {
-      const uses = references.filter(ref => ref.id === item.id)
       const update = (patch: Partial<AcceptanceRequirement>) => save(items.map(other => other.id === item.id ? { ...item, ...patch } : other))
       return <Flex vertical gap="small" key={item.id}>
         <Input.TextArea placeholder={uiText('例如：右手始终握伞')} autoSize={{ minRows: 2, maxRows: 8 }} maxLength={16000} disabled={disabled} aria-label={uiText('要求内容 {{index}}', { index: index + 1 })} value={item.content} onChange={event => update({ content: event.target.value })} />
@@ -94,19 +68,10 @@ export function AcceptanceRequirementsEditor({ card, document, disabled, onChang
           <Select aria-label={uiText('检查阶段')} disabled={disabled} value={item.stage || 'both'} onChange={stage => update({ stage })}
             options={[{ value: 'both', label: uiText('生成前后') }, { value: 'pre', label: uiText('生成前') }, { value: 'post', label: uiText('生成后') }]} />
           <Switch disabled={disabled} aria-label={uiText('启用')} checked={item.enabled !== false} onChange={enabled => update({ enabled })} />
-          {insert(card.id, item)}
           <WorkbenchButton disabled={disabled || !index} onClick={() => move(index, -1)}>{uiText('上移')}</WorkbenchButton>
           <WorkbenchButton disabled={disabled || index === items.length - 1} onClick={() => move(index, 1)}>{uiText('下移')}</WorkbenchButton>
-          <WorkbenchButton disabled={disabled || uses.length > 0} variant="danger" onClick={() => save(items.filter(other => other.id !== item.id))}>{uiText('删除')}</WorkbenchButton>
+          <WorkbenchButton disabled={disabled} variant="danger" onClick={() => save(items.filter(other => other.id !== item.id))}>{uiText('删除')}</WorkbenchButton>
         </Flex>
-        {uses.length > 0 && <small>{uiText('删除前请先处理以下正文引用')}</small>}
-        {uses.map(({ location, replace }) => <Flex key={location} wrap gap="small" align="center">
-          <span>{location}</span>
-          <WorkbenchButton size="small" disabled={disabled || !item.content.trim()} aria-label={uiText('转为普通文字') + '：' + location}
-            onClick={() => replace(item.content)}>{uiText('转为普通文字')}</WorkbenchButton>
-          <WorkbenchButton size="small" disabled={disabled} aria-label={uiText('移除引用') + '：' + location}
-            onClick={() => replace()}>{uiText('移除引用')}</WorkbenchButton>
-        </Flex>)}
       </Flex>
     })}
     <WorkbenchButton disabled={disabled} onClick={() => save([...items, { id: crypto.randomUUID(), content: '' }])}>{uiText('添加要求')}</WorkbenchButton>

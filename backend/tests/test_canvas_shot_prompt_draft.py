@@ -82,10 +82,14 @@ async def test_shot_prompt_uses_only_approved_sources(runtime, image_storage, mo
                         'kind': 'model_prompt_segment', 'segment_id': segment_id, **fields}}}
                     for segment_id, value, fields in [
                         ('body', '缓慢推近', {'match_text': '快速推近', 'basis_ids': ['shot']}),
-                        ('umbrella', '右手握伞', {'match_text': '右手撑伞', 'text_source_id': 'group', 'requirement_id': 'hand'}),
+                        ('umbrella', '右手握伞', {'match_text': '右手撑伞'}),
                         ('speed', '排除', {'exclude': True}),
                         ('note', '伪造文本', {'text_source_id': 'shared-note'}),
                     ]]}]}
+                if action == 'local-legacy':
+                    changes = args['groups'][0]['changes']
+                    changes[1]['change']['target'].update(text_source_id='group', requirement_id='hand')
+                    args['groups'][0]['changes'] = [changes[1]]
             message['tool_calls'] = [{'id': name + str(len(reads)), 'type': 'function',
                                       'function': {'name': name, 'arguments': json.dumps(args)}}]
         return httpx.Response(200, request=request, json={'id': 'answer', 'object': 'chat.completion', 'created': 1,
@@ -133,12 +137,16 @@ async def test_shot_prompt_uses_only_approved_sources(runtime, image_storage, mo
     reopened['edges'].append({'id': 'criteria', 'source_card': 'group', 'source_port': 'criterion',
                               'target_card': 'one', 'target_port': 'acceptance_basis'})
     reopened['input_order']['one']['acceptance_basis'] = ['criteria']
-    await save_canvas(client, url, reopened, saved['revision'] + 1)
-    for action in ('local-reject', 'local-stale', 'local-approve'):
+    from tests.test_canvas_acceptance_requirements import upgrade_prompt
+    await upgrade_prompt(runtime, reopened)
+    for action in ('local-legacy', 'local-reject', 'local-stale', 'local-approve'):
         saved = (await client.get(url)).json()['data']
         turn = await observe_canvas_turn(client, append_canvas_path(url, '/assistant'), json={
-            'request_id': action, 'text': '只把这段快速推近改成缓慢推近，排除原速度引用，右手撑伞替换成共享握伞要求',
+            'request_id': action, 'text': '只把这段快速推近改成缓慢推近，删掉重复的速度描述，右手撑伞替换成共享握伞要求',
             'context': {'draft': saved['document'], 'revision': saved['revision'], 'scope': 'selection', 'card_ids': ['one', 'shared-note']}})
+        if action == 'local-legacy':
+            assert not turn.detail.get('proposal')
+            continue
         assert turn.detail.get('proposal'), str(turn.detail)[:1500]
         edits = turn.detail['proposal']['groups'][0]['edits']
         assert edits[0]['before'] == '快速推近' and edits[0]['after'] == '缓慢推近'
@@ -161,9 +169,12 @@ async def test_shot_prompt_uses_only_approved_sources(runtime, image_storage, mo
     assert not sent
     first = next(card for card in reopened['cards'] if card['id'] == 'one')
     assert first['acceptance_requirements'][0]['id'] == 'local'
-    assert next(part for part in first['prompt']['segments'] if part['kind'] == 'requirement')['requirement_id'] == 'hand'
+    assert next(part for part in first['prompt']['segments'] if part['id'] == 'umbrella')['text'] == '她右手握伞。'
     assert [c for c in reopened['cards'] if c['id'] != 'one'] == [c for c in saved['document']['cards'] if c['id'] != 'one']
-    plans['one'] = ('推门，缓慢推近。停步。她右手握伞。雨点落下。', 5)
+    next(card for card in reopened['cards'] if card['id'] == 'shared-note')['text'] = '雨势增大。'
+    next(card for card in reopened['cards'] if card['id'] == 'group')['acceptance_requirements'][0]['content'] = '左手握伞'
+    await save_canvas(client, url, reopened, result.json()['data']['receipt']['revision'])
+    plans['one'] = ('推门，缓慢推近。停步。她右手握伞。雨势增大。', 5)
     transport = httpx.AsyncClient(transport=httpx.MockTransport(lambda req: httpx.Response(500)))
     worker = TaskWorker(runtime.sessions, client=transport)
     try:
