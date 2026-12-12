@@ -13,8 +13,8 @@ export function useStoryboardEditor(projectId: string, chapterId: string, draftI
   const [lost, setLost] = useState(false)
   const [error, setError] = useState('')
   const active = draftId && draftId !== 'new' && !draft?.delivered
-  const revision = useRef(draft?.revision)
-  revision.current = draft?.revision
+  const latestDraft = useRef(draft)
+  latestDraft.current = draft
   const take = useRef<() => void>()
   useEffect(() => {
     setAccess(undefined)
@@ -43,10 +43,12 @@ export function useStoryboardEditor(projectId: string, chapterId: string, draftI
           setAccess(previous => previous?.epoch === data.epoch && previous.editable === data.editable ? previous : data)
           setLost(transferred)
         }
-        if (action === 'take' || !data.editable || (action === 'open' && data.revision !== revision.current)) {
+        if (action === 'take' || !data.editable || (action === 'open' && data.revision !== latestDraft.current?.revision)) {
           const { data: latest } = await StudioChaptersService.storyboardDraft(scope)
           if (disposed || !latest) return
-          if (latest.delivered || action === 'take' || (!transferred && revision.current !== latest.revision)) {
+          if (latest.delivered || action === 'take' || (!transferred && (
+            latestDraft.current?.revision !== latest.revision ||
+            latestDraft.current?.temporary_edits?.version !== latest.temporary_edits?.version))) {
             update(latest)
           }
         }

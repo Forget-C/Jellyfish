@@ -247,6 +247,14 @@ async def storyboard_editor(chapter_id: str, project_id: str, draft_id: UUID, bo
         db, project_id, chapter_id, draft_id, x_storyboard_window, body))
 
 
+@router.put('/{chapter_id}/storyboard-drafts/{draft_id}/temporary-edits', operation_id='save_storyboard_temporary_edits')
+async def save_storyboard_temporary_edits(chapter_id: str, project_id: str, draft_id: UUID,
+                                         body: storyboards.TemporarySave,
+                                         db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboards.TemporaryInputs]:
+    """只保存未提交的意见、描述和整合选择。"""
+    return success_response(await storyboard_generation.save_temporary_edits(db, project_id, chapter_id, draft_id, body))
+
+
 @router.patch('/{chapter_id}/storyboard-drafts/{draft_id}/name', operation_id='storyboard_draft_rename')
 async def rename_storyboard_draft(chapter_id: str, project_id: str, draft_id: UUID, body: CanvasRename,
                                   db: AsyncSession = Depends(editing_db)) -> ApiResponse[None]:

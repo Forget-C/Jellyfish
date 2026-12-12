@@ -178,6 +178,7 @@ async def deliver(db: AsyncSession, project_id: str, chapter_id: str, draft_id: 
                                expected_revision=canvas.revision, document=document.model_dump()))
     row.task_ids = active
     row.contexts = None
+    row.temporary_edits = None
     row.stage, row.raw_text, row.scenes = 'delivered', '', []
     await db.flush()
     return CanvasSaved.model_validate(receipt)

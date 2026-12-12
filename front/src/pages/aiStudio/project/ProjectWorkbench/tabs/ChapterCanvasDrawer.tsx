@@ -13,6 +13,7 @@ import { useUiText } from '../../../../../uiText'
 
 import { DivisionEditor, openDivision } from '../../../directing/StoryboardDivisionPage'
 import { StoryboardContextEditor } from '../../../directing/StoryboardContextEditor'
+import { useStoryboardTemporary } from './useStoryboardTemporary'
 import { useStoryboardEditor } from './useStoryboardEditor'
 import { useStoryboardAutosave } from './useStoryboardAutosave'
 import './storyboard-flow.css'
@@ -117,6 +118,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
   const firstSave = useRef<string>()
   // 保存响应使用无连字符的 UUID。等价地址切换不能释放再抢占同一份草稿的编辑权。
   const editor = useStoryboardEditor(projectId, chapter.id, draftId?.replace(/-/g, '').toLowerCase() ?? null, draft, setDraft)
+  const temporary = useStoryboardTemporary(projectId, chapter.id, draft, editor.readOnly, setDraft)
   const autosave = useStoryboardAutosave(projectId, chapter.id, draft, editor.readOnly, value => {
     setDraft(value)
     if (draftId === 'new') {
@@ -177,11 +179,12 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
     ]
     return <ResourceEditorFrame id="storyboard-config" actions={null} open drawer
       title={uiText("生成分镜 · {{title}}", { title: chapter.title })} backLabel={uiText("返回")}
-      titleExtra={view && autosave.heading}
+      titleExtra={view && <>{autosave.heading}{temporary.status}</>}
       onClose={() => context ? closeContext() : leave(back)}>
       {error && <Alert type="error" message={error} />}
       {editor.notice}
       {autosave.feedback}
+      {temporary.feedback}
       {draft && !draft.delivered && !view && <Alert type="warning" message={params.has('question')
         ? uiText("指定问题已答复或已不属于当前任务") : params.has('task')
           ? uiText("指定任务已被替换或不属于当前场次") : uiText("指定场次已移除或已重新划分")}
@@ -207,7 +210,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
                 if (id === draftId) setRefresh(value => value + 1)
                 openDraft(id, stage ?? 'division', undefined, true)
               }} />
-            : <StoryboardGeneration key={step} sceneId={view.scene} onScene={id => openDraft(draftId, step, undefined, true, id)} autosave={autosave.saveScenes} blocked={autosave.blocked} draft={draft} projectId={projectId} chapterId={chapter.id}
+            : <StoryboardGeneration temporary={temporary} key={step} sceneId={view.scene} onScene={id => openDraft(draftId, step, undefined, true, id)} autosave={autosave.saveScenes} blocked={autosave.blocked} draft={draft} projectId={projectId} chapterId={chapter.id}
               onDirty={setDirty} progress={step === 'progress'} onBack={() => go(step === 'progress' ? 'configure' : 'division')}
               onContext={id => leave(() => openDraft(draftId, step, id))}
               onUpdate={(value, started) => {
