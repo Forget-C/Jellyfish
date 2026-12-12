@@ -301,6 +301,17 @@ try {
   await request(flow + query, 'PUT', { ...division, name: '阿青的故事', source_version,
     scenes: scenes.map((scene, i) => ({ ...scene, span: { start: i * 5, end: i * 5 + 5 } })) })
   await page.goto('http://127.0.0.1:4595/projects/canvas-project?tab=chapters&canvases=chapter-a&draft=' + id)
+  if (context) {
+    for (const [sceneIndex, label] of ['已有角色', '换装参考', '已有角色'].entries()) {
+      await button('核对生成依据').nth(sceneIndex).click()
+      await button('提取对象').click()
+      await page.getByLabel('阿青的项目参考').click()
+      await page.locator('.ant-select-item-option').filter({ hasText: label }).click()
+      await button('采用本次对象').click()
+      await button('保存生成依据').click()
+      await button('开始生成（3 场）').waitFor()
+    }
+  }
   await button('开始生成（3 场）').click()
   await drawer.getByText('待整合确认', { exact: true }).waitFor()
   await button('返回').click()
@@ -327,6 +338,20 @@ try {
     assert.equal(card.input_bindings.find(b => b.input_port === 'participant').source.card_id, shared.description_card_id)
   }
   assert.ok(unified.storyboard.shots[1].reference_overrides[shared.object_id])
+  if (context) {
+    assert.equal(unified.cards.filter(card => card.type === 'reference.character').length, 2)
+    assert.equal(unified.cards.filter(card => card.type === 'content.image').length, 2)
+    const files = unified.storyboard.shots.map(shot => {
+      const refId = shot.reference_overrides?.[shared.object_id] || shared.reference_card_id
+      const ref = unified.cards.find(card => card.id === refId)
+      assert.equal(ref.name_binding.card_id, shared.description_card_id)
+      assert.equal(ref.name_binding.object_id, shared.object_id)
+      const image = unified.cards.find(card => card.id === ref.image_binding.source.card_id)
+      assert.equal(ref.image_binding.file_id, image.file_id)
+      return image.file_id
+    })
+    assert.deepEqual(files, ['object-browser-image', 'costume-image', 'object-browser-image'])
+  }
   assert.equal((await request(list)).pagination.total, beforeMerge + 1)
   const splitId = crypto.randomUUID()
   const splitFlow = chapters + '/chapter-a/storyboard-drafts/' + splitId
