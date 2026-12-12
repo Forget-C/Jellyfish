@@ -1,4 +1,4 @@
-import { Button, Checkbox, Modal, Select, Space } from 'antd'
+import { Button, Checkbox, Modal, Radio, Select, Space } from 'antd'
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 import { StoryboardMenu } from '../../../directing/StoryboardSecondary'
 import type { DraftRead, DraftScene } from '../../../../../services/generated'
@@ -67,48 +67,86 @@ export function StoryboardRange({ draft, current, busy, choose, select, extract,
 function extractionStatus(draft: DraftRead, scene: DraftScene) {
   const status = draft.object_task_statuses?.[scene.id]
   const context = draft.contexts?.[scene.id]
+  if (status === 'queued' || status === 'running') return '提取中'
   if (context?.skipped_objects && (draft.object_task_ids?.[scene.id] ?? null) === context.reviewed_task) return '已跳过'
   if (!status) return ''
-  if (status === 'queued' || status === 'running') return '提取中'
   if (status === 'cancelled') return '对象提取已取消'
   if (status !== 'succeeded') return '提取失败'
   if (draft.object_review_states?.[scene.id] === 'pending') return '待采用'
   return context?.objects?.length ? '已采用' : '无对象'
 }
 
-/** 默认只勾选从未提取的场次，已确认和待采用的结果均须明确选择重提。 */
+/** 已选场次只在左栏修改。提取策略按当前进度计算可提交的场次。 */
 export function StoryboardBatchActions({ draft, busy, extract, error, changeModel }: {
   changeModel: () => void
   draft: DraftRead; busy: boolean; error: string; extract: (ids: string[]) => Promise<boolean | undefined>
 }) {
   const uiText = useUiText()
-  const [ids, setIds] = useState<string[]>()
+  const [mode, setMode] = useState<'unfinished' | 'all'>()
+  const [includeSkipped, setIncludeSkipped] = useState(false)
+  const submitting = useRef(false)
   const selected = draft.scenes.filter(item => item.selected !== false)
-  const count = ids?.length || 0
+  const groups: Record<string, string[]> = {}
+  const skipped: DraftScene[] = []
+  const completed: DraftScene[] = []
+  const unfinished: DraftScene[] = []
+  for (const item of selected) {
+    const status = extractionStatus(draft, item) || '未提取'
+    const titles = groups[status] ??= []
+    titles.push(item.title)
+    if (status === '提取中') continue
+    const context = draft.contexts?.[item.id]
+    if (context?.skipped_objects) skipped.push(item)
+    else if (draft.object_review_states?.[item.id] || context?.objects?.length) completed.push(item)
+    else unfinished.push(item)
+  }
+  const repeat = mode === 'all'
+  const targets = [...unfinished, ...(repeat ? completed : []), ...(includeSkipped ? skipped : [])]
+  const count = targets.length
   const disabled = busy || !selected.length
-  const open = () => setIds(selected.filter(item => !extractionStatus(draft, item)).map(item => item.id))
+  const allRunning = !!selected.length && !unfinished.length && !completed.length && !skipped.length
+  const open = () => {
+    setIncludeSkipped(false)
+    setMode(!unfinished.length && completed.length ? 'all' : 'unfinished')
+  }
+  const confirm = async () => {
+    if (!count || busy || submitting.current) return
+    submitting.current = true
+    try {
+      if (await extract(targets.map(item => item.id))) setMode(undefined)
+    } finally { submitting.current = false }
+  }
+  const label = allRunning ? uiText("提取中") : uiText("提取对象")
   return <>
-    <Button disabled={disabled} aria-label={uiText("批量提取对象")} onClick={open}>{uiText("提取对象")}</Button>
+    <Button disabled={disabled || allRunning} aria-label={uiText("批量提取对象")} onClick={open}>{label}</Button>
     <Button disabled={disabled} aria-label={uiText("目标视频模型")} onClick={changeModel}>{uiText("视频模型")}</Button>
     <StoryboardMenu menu={{ items: [
-      { key: 'objects', label: uiText("提取对象"), onClick: open },
+      { key: 'objects', label, disabled: allRunning, onClick: open },
       { key: 'model', label: uiText("视频模型"), onClick: changeModel },
     ] }}>
       <Button disabled={disabled}>{uiText("批量操作")}</Button>
     </StoryboardMenu>
-    <Modal open={!!ids} title={uiText("批量提取对象")} okText={uiText("提取所选（{{count}} 场）", { count })}
-      okButtonProps={{ disabled: !count || busy }} cancelText={uiText("取消")} onCancel={() => setIds(undefined)}
-      onOk={async () => { if (ids?.length && await extract(ids)) setIds(undefined) }}>
+    <Modal open={!!mode} title={uiText("批量提取对象")}
+      okText={uiText(repeat ? "重新提取（{{count}} 场）" : "提取所选（{{count}} 场）", { count })}
+      okButtonProps={{ disabled: !count || busy }} cancelText={uiText("取消")} onCancel={() => setMode(undefined)} onOk={confirm}>
       {error && <p role="alert">{error}</p>}
+      <p>{uiText("将为 {{count}} 场各创建一个提取任务。", { count })}</p>
       <p>{uiText("仅生成候选，确认采用前保留现有对象与分镜。")}</p>
-      <Space direction="vertical">{selected.map(item => {
-        const status = extractionStatus(draft, item)
-        return <Checkbox key={item.id} checked={ids?.includes(item.id)} disabled={busy || status === '提取中'}
-          aria-label={uiText(status ? "重新提取 · {{scene}}" : "提取 · {{scene}}", { scene: item.title })}
-          onChange={event => setIds(event.target.checked ? [...(ids ?? []), item.id] : ids?.filter(id => id !== item.id))}>
-          {item.title}{status && ' · ' + uiText(status)}
+      {!!completed.length && !!unfinished.length && <Radio.Group value={mode} disabled={busy} onChange={event => setMode(event.target.value)}>
+        <Space direction="vertical">
+          <Radio value="unfinished">{uiText("仅提取未完成场次")}</Radio>
+          <Radio value="all">{uiText("重新提取全部可执行场次")}</Radio>
+        </Space>
+      </Radio.Group>}
+      {!!skipped.length && <p>
+        <Checkbox disabled={busy} checked={includeSkipped} onChange={event => setIncludeSkipped(event.target.checked)}>
+          {uiText("包含已跳过对象参考的 {{count}} 场", { count: skipped.length })}
         </Checkbox>
-      })}</Space>
+      </p>}
+      {Object.keys(groups).length > 1 && <details>
+        <summary>{uiText("查看场次明细")}</summary>
+        {Object.entries(groups).map(([status, titles]) => <p key={status}>{uiText(status)} · {titles.join('、')}</p>)}
+      </details>}
     </Modal>
   </>
 }

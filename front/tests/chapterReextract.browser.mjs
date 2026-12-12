@@ -59,7 +59,7 @@ try {
     await page.getByText('未识别到对象，可直接生成分镜').waitFor()
     await button('重新提取').waitFor()
     await batch.click()
-    assert.ok(!await check('重新提取 · 空镜').isChecked())
+    await button('重新提取（1 场）').waitFor()
     await page.getByRole('dialog', { name: '批量提取对象' }).getByRole('button', { name: /取.*消/ }).click()
     await generate.click()
     const result = await until(path + query, data => data.runs[0]?.status === 'succeeded')
