@@ -115,7 +115,8 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
     setParams(next, { replace })
   }
   const firstSave = useRef<string>()
-  const editor = useStoryboardEditor(projectId, chapter.id, draftId, draft, setDraft)
+  // 保存响应使用无连字符的 UUID。等价地址切换不能释放再抢占同一份草稿的编辑权。
+  const editor = useStoryboardEditor(projectId, chapter.id, draftId?.replace(/-/g, '').toLowerCase() ?? null, draft, setDraft)
   const autosave = useStoryboardAutosave(projectId, chapter.id, draft, editor.readOnly, value => {
     setDraft(value)
     if (draftId === 'new') {

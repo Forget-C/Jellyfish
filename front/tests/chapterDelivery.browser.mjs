@@ -704,6 +704,11 @@ try {
   await button('改用最新原文').waitFor()
   assert.equal((await request(solo + query)).raw_text, raw)
   await button('改用最新原文').click()
+  const editorCommands = []
+  const trackEditor = request => {
+    if (request.method() === 'POST' && request.url().includes('/editor?')) editorCommands.push(request.postDataJSON().action)
+  }
+  page.on('request', trackEditor)
   await button('确认切换并重新划分').click()
   await page.getByText('还没有场次').waitFor()
   await page.getByLabel('键盘／触屏选择').locator('xpath=ancestor::label').click()
@@ -713,6 +718,8 @@ try {
   await button('确认本次划分').click()
   await button('开始生成').click()
   await button('确认并生成画布').waitFor()
+  page.off('request', trackEditor)
+  assert.ok(!editorCommands.includes('release'), '同一草稿切换原文不应释放编辑权')
   const revised = await request(solo + query)
   assert.equal(revised.canvas_id, standalone.canvas_id)
   assert.equal(revised.raw_text, updatedText)
