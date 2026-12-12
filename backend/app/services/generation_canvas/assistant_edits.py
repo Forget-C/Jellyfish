@@ -188,7 +188,19 @@ class CanvasAssistantEditDraft:
             if isinstance(target, VideoDurationEdit):
                 message = self._duration_feedback(card, text, message)
             raise _PreviewFieldIssue('change.text', message) from error
-        if field.text == normalized:
+        if isinstance(target, ModelPromptSegmentEdit):
+            if target.requirement_id and not target.text_source_id or target.exclude and target.text_source_id:
+                raise _PreviewFieldIssue('change.target', '请选定一个操作，替换引用或排除原内容。')
+            if target.exclude:
+                normalized = ''
+            if target.text_source_id:
+                from app.services.generation_canvas.prompt_revision import source_text
+                if target.text_source_id not in self.observed_basis_ids & self.readable_card_ids:
+                    raise _PreviewFieldIssue('change.target', '请先读取动态引用的来源。')
+                normalized = source_text(self.visible_document, target.text_source_id, target.requirement_id, card.id)
+                if not normalized:
+                    raise _PreviewFieldIssue('change.target', '请选择有内容的文本卡或具体要求。')
+        if field.text == normalized and not (isinstance(target, ModelPromptSegmentEdit) and target.text_source_id):
             return None
         if isinstance(target, VideoDurationEdit) and not self._supports_duration(card, int(normalized)):
             raise _PreviewFieldIssue('change.text', self._duration_feedback(card, text, '时长超出模型允许范围。'))
