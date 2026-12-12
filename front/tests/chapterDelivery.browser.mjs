@@ -1330,10 +1330,10 @@ try {
   await page.waitForURL('**/canvases/' + backup.id)
   await page.goto(projectHome)
   await button('继续工作 · 之前打开的画布 · 已交付').waitFor()
-  const emptyProject = await request(api + '/api/v1/studio/projects', 'POST', { name: '没有打开记录的项目', style: '真人都市' })
+  const emptyProject = await request(api + '/api/v1/studio/projects', 'POST', { id: 'canvas-empty-project', name: '没有打开记录的项目', style: '真人都市' })
   await page.goto(origin + '/projects/' + emptyProject.id + '?tab=dashboard')
   await page.locator('.project-content-toolbar').getByRole('button', { name: '创建第一章' }).click()
-  await page.waitForURL(/create=1/)
+  await page.getByLabel('章节名称', { exact: true }).waitFor()
   const blankFlow = origin + '/projects/canvas-project?tab=chapters&canvases=queue&draft=new'
   await page.goto(blankFlow)
   await page.getByLabel('画布名称').waitFor()
