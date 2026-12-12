@@ -13,6 +13,7 @@ export type CanvasPostCheckPreview = {
     product: CanvasCheckProduct;
     basis: CanvasCheckBasis;
     items: Array<CanvasCheckItem>;
+    check_model_id?: (string | null);
     estimated_calls: number;
     observation_method?: 'text' | 'image' | 'video_frame' | 'video_sequence' | 'video_mixed';
     reason?: (string | null);

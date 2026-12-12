@@ -695,7 +695,7 @@ async def prepare():
             image_model = None
             if os.environ.get('CANVAS_BROWSER_SCENE_STORYBOARD') == '1':
                 image_model = 'story-image-model'
-                db.add(Model(id=image_model, name='分镜测试图片模型', provider_id=provider_id, category='image'))
+                db.add(Model(id=image_model, name='gpt-image-1', provider_id=provider_id, category='image'))
                 await db.flush()
             if os.environ.get('CANVAS_BROWSER_STORYBOARD_SCOPE') == '1':
                 db.add(Provider(id='scope-browser-vidu', provider_key='vidu', name='Scope video', api_key='fixture', base_url='https://fixture.test/v1'))

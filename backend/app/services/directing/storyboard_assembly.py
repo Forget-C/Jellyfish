@@ -231,7 +231,7 @@ class StoryboardAssembly:
     def __init__(self, args: dict, task_id: str, baseline: CanvasDocument):
         self.args, self.baseline = args, baseline
         capability = args.get('production_capability')
-        self.production_modality = capability['modality'] if capability else args.get('pending_modality', 'image')
+        self.production_modality = capability['modality'] if capability else None
         self.document = baseline.model_dump()
         self.document['storyboard'] = self.index = {
             'task_id': task_id, 'mode': args['mode'], 'source_version': args['source_version'],
@@ -469,6 +469,8 @@ class StoryboardAssembly:
                           visible_result=self._field(visible))
         for field in ('narrative_role', 'estimated_duration'):
             note = getattr(shot, field)
+            if not self.production_modality and field == 'narrative_role' and not note:
+                note = shot.beat
             if note is None and field == 'estimated_duration' and shot.estimated_seconds is not None:
                 note = StoryboardField(state='proposal', text=f'{shot.estimated_seconds} 秒')
             note = note or StoryboardField(state='undecided')
@@ -476,7 +478,7 @@ class StoryboardAssembly:
             if note.excerpt:
                 self.index['origins'][card['id']]['sources'].append(self._source(note.excerpt, field))
         cards = [card]
-        if shot.beat:
+        if self.production_modality and shot.beat:
             beat = self._card(key + ':beat', 'direction.beat', beat_id=self._id(key + ':beat:identity'),
                               name=f'{prefix}节拍 {ordinal:02d}', audience_must_see=self._field(shot.beat),
                               sources=[self._source(shot.beat.excerpt, 'audience_must_see')] if shot.beat.excerpt else [])
@@ -540,9 +542,53 @@ class StoryboardAssembly:
                                  'condition_ids': sorted(conditions)})
         return cards, models, segments, uses
 
+    def _explanations(self, result: SceneStoryboard) -> None:
+        """解释以相交的原文范围定位，普通文本的标题不参与语义判断。"""
+        text = self.args['script_text']
+        offset = self.args.get('source_start') or 0
+        notes = [('source_explanation', '原文补充解释', row, row) for row in self.args.get('source_explanations', [])
+                 if row.get('kind') != 'normal']
+        notes.extend(('note', '拍摄解释', row, row.get('scope') or {}) for row in self.args.get('shooting_notes', [])
+                     if row.get('choice') == 'adopt')
+        spans = [(shot['shot_id'], source_span(text, draft.excerpt))
+                 for shot, draft in zip(self.index['shots'], result.shots, strict=True)]
+        for kind, title, row, scope in notes:
+            start, end = 0, len(text)
+            if scope.get('start') is not None:
+                start, end = max(0, scope['start'] - offset), min(end, scope['end'] - offset)
+            elif scope.get('excerpt'):
+                start = text.find(scope['excerpt'])
+                end = start + len(scope['excerpt'])
+            if start < 0 or end <= start:
+                continue
+            source = self._source(text[start:end], start=start)
+            card = self._card(f"{kind}:{row['id']}", 'content.text', text=row['text'], sources=[source])
+            self.document.setdefault('display_titles', {})['card:' + card['id']] = title
+            self.document['groups'][0]['card_ids'].append(card['id'])
+            self.index['origins'][card['id']]['applicability'] = {
+                'fields': ['text'], 'phase': 'all', 'occurrence_ids': [],
+                'shot_ids': [key for key, (left, right) in spans if start < right and left < end],
+            }
+
+    def _design_only(self, result: SceneStoryboard) -> CanvasDocument:
+        for ordinal, shot in enumerate(result.shots, 1):
+            key = f'shot:{shot.id}'
+            shot_id = self._id(key + ':identity')
+            [card] = self._story_cards(key, shot, shot_id, ordinal)
+            group = self._group(key + ':group', card['name'], [card['id']])
+            self.index['shots'].append({
+                'shot_id': shot_id, 'card_id': card['id'], 'group_id': group, 'model_card_ids': [],
+                'object_ids': [self.objects[item][0]['object_id'] for item in shot.object_ids],
+                'estimated_seconds': shot.estimated_seconds,
+            })
+        self._explanations(result)
+        return CanvasDocument.model_validate(self.document)
+
     def build(self, result: SceneStoryboard) -> CanvasDocument:
         """共用卡一份，镜头及制作按顺序编组，实际采用在这里确定。"""
         self._prepare_objects(result.missed_objects)
+        if not self.production_modality:
+            return self._design_only(result)
         common = self.document['groups'][-1]['card_ids']
         plan = StoryboardDesignPlan(result)
         shot_ids = {shot.id: self._id(f'shot:{shot.id}:identity') for shot in result.shots}
@@ -576,4 +622,5 @@ class StoryboardAssembly:
                                         'object_ids': list(dict.fromkeys([*participants, *production_objects])),
                                         'model_card_ids': models, 'segments': segments, 'reference_uses': uses,
                                         **({'estimated_seconds': shot.estimated_seconds} if self.args.get('model_aware_production') else {})})
+        self._explanations(result)
         return CanvasDocument.model_validate(self.document)

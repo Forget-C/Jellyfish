@@ -8,5 +8,7 @@
 export type CanvasCheckRequest = {
     expected_revision: number;
     basis_hash: string;
+    check_model_id?: (string | null);
+    expected_calls?: (number | null);
     item_id?: (string | null);
 };

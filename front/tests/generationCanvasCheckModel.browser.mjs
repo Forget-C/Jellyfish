@@ -50,7 +50,12 @@ try {
   for (const first of [true, false]) {
     await openCanvasCard(page, 'direct')
     await page.getByRole('button', { name: '生成检查', exact: true }).click()
-    if (first) await directDialog.getByRole('button', { name: '检查', exact: true }).click()
+    if (first) {
+      await directDialog.getByRole('combobox', { name: '本次验收模型' }).click()
+      await page.locator('.ant-select-dropdown:visible').getByText('controlled-text', { exact: true }).click()
+      await directDialog.getByText(/预计调用 0 次/).waitFor()
+      await directDialog.getByRole('button', { name: '检查', exact: true }).click()
+    }
     await directDialog.getByRole('tab', { name: '检查记录' }).click()
     await directDialog.getByRole('tabpanel', { name: '检查记录' }).getByText(/仅核对已保存输入的编译诊断/).waitFor()
     if (first) {
@@ -79,7 +84,9 @@ try {
   const document = { ...canvas.document, cards: [
     { id: 'shot', type: 'direction.shot', estimated_duration: { text: '12 秒', state: 'proposal' },
       visible_result: { text: '保留灯光', state: 'fact' } },
-    { id: 'target', type: 'model.video', config: { seconds: 5 }, input_bindings: [
+    { id: 'target', type: 'model.video', config: { seconds: 5 },
+      prompt: { segments: [{ id: 'use-upstream', kind: 'reference', binding_id: 'upstream-binding' }] },
+      input_bindings: [
       { id: 'use-shot', input_port: 'text', source: { canvas_id: canvas.id, card_id: 'shot', port_id: 'text', position: 0 } },
       { id: 'upstream-binding', input_port: 'text',
         source: { canvas_id: canvas.id, card_id: 'upstream', port_id: 'text', position: 0 } },

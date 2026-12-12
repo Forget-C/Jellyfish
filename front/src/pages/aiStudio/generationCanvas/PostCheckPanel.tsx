@@ -26,6 +26,8 @@ const observationLabels = {
 const productKey = (product: CanvasCheckProduct) => `${product.node_id}:${product.position}`
 
 type Props = {
+  checkModelId?: string
+  modelName: (id?: string | null) => string
   projectId: string
   canvasId: string
   cardId: string
@@ -48,7 +50,7 @@ type Props = {
 }
 
 /** Preview the chosen product before any provider work, with the call count visible. */
-export function PostCheckPanel({ projectId, canvasId, cardId, savedRevision, active, disabled, reports, onReport, card, updateCard, configDisabled, automaticCheckRunId, onRefreshReports, automaticWaitExpired, targetReportId, targetSerial, onOpenReport, onCancel, cancelling }: Props) {
+export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, cardId, savedRevision, active, disabled, reports, onReport, card, updateCard, configDisabled, automaticCheckRunId, onRefreshReports, automaticWaitExpired, targetReportId, targetSerial, onOpenReport, onCancel, cancelling }: Props) {
   const uiText = useUiText()
   const footer = useContext(CanvasEditorFooter)
   const [products, setProducts] = useState<CanvasCheckProduct[]>()
@@ -84,11 +86,12 @@ export function PostCheckPanel({ projectId, canvasId, cardId, savedRevision, act
   useEffect(() => {
     if (!active || runId === undefined || nodeId === undefined || position === undefined) return
     let current = true
-    Canvases.canvasPostCheckPreview({ projectId, canvasId, cardId, runId, nodeId, position }).then(response => {
+    setPreview(undefined)
+    Canvases.canvasPostCheckPreview({ projectId, canvasId, cardId, runId, nodeId, position, checkModelId }).then(response => {
       if (current) setPreview(response.data || undefined)
     }).catch(() => { if (current) setError(uiText("读取所选历史产物失败")) })
     return () => { current = false }
-  }, [uiText, projectId, canvasId, cardId, savedRevision, runId, nodeId, position, refresh, active])
+  }, [uiText, projectId, canvasId, cardId, savedRevision, runId, nodeId, position, refresh, active, checkModelId])
   const fixed = preview && preview.revision === savedRevision && productKey(preview.product) === selected ? preview : undefined
   const alreadyChecked = reports.some(report => report.product && productKey(report.product) === selected)
   const submit = async (itemId?: string) => {
@@ -99,7 +102,7 @@ export function PostCheckPanel({ projectId, canvasId, cardId, savedRevision, act
       const { run_id: selectedRun, node_id: selectedNode, position: selectedPosition } = fixed.product
       const response = await Canvases.canvasPostCheckRun({ projectId, canvasId, cardId, runId: selectedRun, nodeId: selectedNode,
         position: selectedPosition, requestBody: { expected_revision: fixed.revision, basis_hash: fixed.basis.basis_hash,
-          expected_calls: itemId ? 1 : fixed.estimated_calls, item_id: itemId } })
+          check_model_id: fixed.check_model_id, expected_calls: itemId ? 1 : fixed.estimated_calls, item_id: itemId } })
       if (response.data) onReport(response.data)
     } catch (issue) {
       setError(issue instanceof ApiError && issue.status === 409 ? uiText("检查依据或预计调用已变化，请重新确认") : uiText("历史产物检查未受理"))
@@ -134,7 +137,7 @@ export function PostCheckPanel({ projectId, canvasId, cardId, savedRevision, act
     {selected && !fixed && !error && <p role="status">{uiText("正在读取所选产物")}</p>}
     {fixed && <>
       <HistoricalCheckProduct product={fixed.product} active={active} />
-      <p>{uiText("产物 1 份 ·")} {uiText(observationLabels[fixed.observation_method ?? 'text'])} {uiText("· 预计调用")} {fixed.estimated_calls} {uiText("次")}</p>
+      <p>{modelName(fixed.check_model_id)} · {uiText("产物 1 份 ·")} {uiText(observationLabels[fixed.observation_method ?? 'text'])} {uiText("· 预计调用")} {fixed.estimated_calls} {uiText("次")}</p>
       {fixed.observation_method === 'video_frame' && <p>{uiText("只观察实际解码的静帧。其他时刻、动作过程和音轨未核验。")}</p>}
       {(fixed.observation_method === 'video_sequence' || fixed.observation_method === 'video_mixed')
         && <p>{uiText("视频序列按采样画面核对可见过程，证据时间为模型估计。音轨和声画同步未核验。")}</p>}

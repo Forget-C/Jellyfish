@@ -145,7 +145,11 @@ async def test_post_visual_check_shares_real_media_preserves_evidence_and_leaves
             document = (await client.get(url)).json()['data']['document']
             document['cards'][1]['visible_result']['text'] = '能看见蓝色背景'
             await save_canvas(client, url, document, 2)
+            blocked = (await client.get(inspection + '&check_model_id=text-only')).json()['data']
+            assert blocked['check_model_id'] == 'text-only' and blocked['estimated_calls'] == 0
             ready = (await client.get(inspection)).json()['data']
+            assert ready['check_model_id'] == 'visual-model'
+            assert all(item['estimated_calls'] == int(item['availability'] == 'ready') for item in ready['items'])
             assert ready['product']['file_id'] == product['file_id']
             assert ready['basis']['revision'] == 2 and ready['revision'] == 3
             assert ready['estimated_calls'] == (2 if with_reference else 1) and not calls

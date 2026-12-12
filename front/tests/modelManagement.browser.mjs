@@ -50,7 +50,7 @@ const rows = [
   ...images.slice(20),
 ]
 const settings = {
-  id: 1, default_text_model_id: model.id, default_image_model_id: null, default_video_model_id: null,
+  id: 1, default_text_model_id: model.id, default_check_model_id: null, default_image_model_id: null, default_video_model_id: null,
 }
 let defaultSaveFails = true
 let defaultOptionsFail = false
@@ -190,6 +190,11 @@ try {
     if (pathname.endsWith('/model-settings')) {
       if (route.request().method() === 'PUT') {
         const body = route.request().postDataJSON()
+        if ('default_check_model_id' in body) {
+          assert.deepEqual(body, { default_check_model_id: settings.default_check_model_id ? null : model.id })
+          settings.default_check_model_id = body.default_check_model_id
+          return respond(settings)
+        }
         assert.deepEqual(body, { default_image_model_id: settings.default_image_model_id === 'image105' ? null : 'image105' })
         if (defaultSaveFails) return route.fulfill({ status: 500, json: { message: '保存失败' } })
         settings.default_image_model_id = body.default_image_model_id
@@ -368,6 +373,17 @@ try {
   await imageDefault.fill('验收图片模型 105')
   await targetOption.click()
   await defaultModal.getByTitle('验收图片模型 105 · 验收供应商（OpenAI）', { exact: true }).waitFor()
+  const checkDefault = defaultModal.getByRole('combobox', { name: '画布验收' })
+  await checkDefault.fill(model.name)
+  await page.locator('.ant-select-dropdown:visible').getByText(model.name + ' · 验收供应商（OpenAI）', { exact: true }).click()
+  const checkSelect = defaultModal.locator('.ant-select').filter({ has: page.getByRole('combobox', { name: '画布验收' }) })
+  await checkSelect.getByTitle(model.name + ' · 验收供应商（OpenAI）').waitFor()
+  assert.equal(settings.default_check_model_id, model.id)
+  await checkSelect.hover()
+  await checkSelect.locator('.ant-select-clear').click()
+  await defaultModal.getByText('选择画布验收', { exact: true }).waitFor()
+  assert.equal(settings.default_check_model_id, null)
+  assert.equal(settings.default_text_model_id, model.id)
   await defaultModal.getByRole('button', { name: '关闭', exact: true }).click()
   await defaultModal.waitFor({ state: 'hidden' })
   await defaults.and(page.locator(':focus')).waitFor()

@@ -14,6 +14,12 @@ def _check_capabilities(model: FrozenGenerationConfig):
     return describe_operation(model.provider_key, model.model_name, profile, "storyboard_inspection").features
 
 
+def supports_check_text(model: FrozenGenerationConfig) -> bool:
+    """验收需要读取文字要求并返回文字结论。"""
+    features = _check_capabilities(model)
+    return features.text_inputs and features.text_outputs
+
+
 def supports_check_image(model: FrozenGenerationConfig | None) -> bool:
     """Only the explicit Bailian Chat Completions image routes are connected."""
     return bool(model and _check_capabilities(model).image_inputs)

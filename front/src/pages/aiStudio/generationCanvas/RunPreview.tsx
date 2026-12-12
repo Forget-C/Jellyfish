@@ -217,7 +217,7 @@ export function RunPreview({ preview, canvas, catalog, onLocate }: {
     </section> : null}
     {checks.length > 0 && <details><summary>{uiText("完整交付后自动检查")}</summary>
       <section aria-label={uiText("本次自动生成后检查")}>
-        {checks.map(plan => <p key={plan.check_card_id}>{uiText(cardName(plan.check_card_id) || "检查卡")} · {uiText("产物 {{value}} 份", { value: plan.product_count })} · {uiText(methods[plan.observation_method])} · {uiText("预计调用 {{estimated_calls}} 次", { estimated_calls: plan.estimated_calls })}{plan.reason && ` · ${plan.reason}`}</p>)}
+        {checks.map(plan => <p key={plan.check_card_id}>{uiText(cardName(plan.check_card_id) || "检查卡")} · {plan.check_model_name || plan.check_model_id || uiText("未选择验收模型")} · {uiText("产物 {{value}} 份", { value: plan.product_count })} · {uiText(methods[plan.observation_method])} · {uiText("预计调用 {{estimated_calls}} 次", { estimated_calls: plan.estimated_calls })}{plan.reason && ` · ${plan.reason}`}</p>)}
       </section>
     </details>}
     <details><summary>{uiText("技术明细")}</summary>

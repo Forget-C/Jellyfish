@@ -300,11 +300,11 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
                 assert source_task['production_base_revision'] == design['revision']
                 [draft_shot] = design['document']['storyboard']['shots']
                 assert draft_shot['estimated_seconds'] == 10
-                [draft_video] = [card for card in design['document']['cards'] if card['type'] == 'model.video']
-                assert draft_video['model_id'] is None and draft_video['config']['seconds'] is None
+                assert not draft_shot['model_card_ids']
+                assert not any(card['type'].startswith('model.') for card in design['document']['cards'])
                 assert not any('organization_inputs' in request for request in calls)
                 if scenario == 'changed_design':
-                    draft_video['config']['seconds'] = 5
+                    next(card for card in design['document']['cards'] if card['id'] == draft_shot['card_id'])['name'] = '修改镜头'
                     edited = data(await client.put(canvas_path, json={'request_id': 'edited-design',
                         'expected_revision': design['revision'], 'document': design['document']}))
                     refused = await client.post(task_path + '/production', json={'request_id': 'plan-saved',
@@ -525,8 +525,10 @@ async def test_storyboard_topology_requires_explicit_consent(tmp_path, monkeypat
         transport=httpx.MockTransport(provider),
     ) as external:
         async with sessions.begin() as db:
+            db.add(Provider(id='topology-video', provider_key='vidu', name='vidu', base_url='https://video.test', api_key='test'))
             db.add(Provider(id='topology-text', provider_key='openai', name='text', base_url='https://story.test/v1', api_key='test'))
             await db.flush()
+            db.add(Model(id='topology-vidu', name='viduq2', category='video', provider_id='topology-video'))
             db.add(Model(id='topology-llm', name='gpt-4.1', category='text', provider_id='topology-text'))
         chapter = '/api/v1/studio/projects/p1/directing/chapters/ch1'
         data(await client.patch('/api/v1/studio/chapters/ch1', json={'raw_text': raw}))
@@ -537,7 +539,7 @@ async def test_storyboard_topology_requires_explicit_consent(tmp_path, monkeypat
         tasks = f"{chapter}/sequences/{scene['id']}/storyboards"
         basis = data(await client.get(tasks + '/basis'))
         admission = data(await client.post(tasks, json={'request_id': 'topology', 'name': '分镜',
-            'text_model_id': 'topology-llm', 'pending_modality': 'video', 'basis_token': basis['token'], 'interactive': True}))
+            'text_model_id': 'topology-llm', **({'production_model_id': 'topology-vidu'} if restart else {}), 'basis_token': basis['token'], 'interactive': True}))
         task_id, canvas_id = admission['task_id'], admission['canvas_id']
         path = canvas_url('/api/v1/studio/generation-canvases/p1/') + canvas_id
         chat = f'/api/v1/studio/chat/sessions/storyboard/{task_id}'
@@ -580,7 +582,8 @@ async def test_storyboard_topology_requires_explicit_consent(tmp_path, monkeypat
         assert [cards[shot['card_id']]['visible_result']['text'] for shot in saved['storyboard']['shots']] == expected[kind]
         if kind == 'change_shooting':
             assert [shot['estimated_seconds'] for shot in saved['storyboard']['shots']] == [5, 5, 5]
-            beats = [card['audience_must_see'] for card in cards.values() if card['type'] == 'direction.beat']
+            assert not any(card['type'] == 'direction.beat' for card in cards.values())
+            beats = [cards[shot['card_id']]['narrative_role'] for shot in saved['storyboard']['shots'][:2]]
             assert [beat['text'] for beat in beats] == ['固定中全景', '固定中全景']
             assert beats[0]['purpose'] == 'constraint' and beats[0]['source_locator'] == first
             assert beats[0]['extraction_reason'] == '保持原始依据'

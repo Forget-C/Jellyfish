@@ -31,6 +31,8 @@ function useCheckSession(props: CheckSessionProps) {
   const card: CheckCard = direct ? { id: raw.id } : raw as CheckCard
   const { cardTitles, cardDefinitions } = useGraphRules()
   const [preview, setPreview] = useState<CanvasCheckPreview>()
+  const [checkModelId, setCheckModelId] = useState<string>()
+  useEffect(() => { if (!editorOpen) setCheckModelId(undefined) }, [editorOpen])
   const [reports, setReports] = useState<CanvasCheckReportRead[]>([])
   const [reportSelection, setReportSelection] = useState<{ id: string; itemId?: string }>()
   const selectedReportId = reportSelection?.id
@@ -74,7 +76,7 @@ function useCheckSession(props: CheckSessionProps) {
     if (!saved || savedRevision === undefined) { setLoading(false); return }
     let active = true
     setLoading(true)
-    Promise.all([Canvases.canvasCheckPreview({ projectId, canvasId, cardId }), Canvases.canvasCheckReports({ projectId, canvasId, cardId })])
+    Promise.all([Canvases.canvasCheckPreview({ projectId, canvasId, cardId, checkModelId }), Canvases.canvasCheckReports({ projectId, canvasId, cardId })])
       .then(([basis, history]) => {
         if (active) {
           setError(''); setPreview(basis.data || undefined)
@@ -84,7 +86,7 @@ function useCheckSession(props: CheckSessionProps) {
       .catch(() => { if (active) { setPreview(undefined); setError(uiText("读取检查依据或报告失败，请重试")) } })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
-  }, [uiText, projectId, canvasId, cardId, savedRevision, saved, refresh, editorOpen])
+  }, [uiText, projectId, canvasId, cardId, savedRevision, saved, refresh, editorOpen, checkModelId])
 
   const checking = reports.some(reportPending)
   const targetId = direct ? cardId : document.edges?.find(edge => edge.target_card === card.id && edge.target_port === 'check_basis')?.source_card
@@ -113,6 +115,7 @@ function useCheckSession(props: CheckSessionProps) {
     return () => { active = false; clearTimeout(timer) }
   }, [projectId, canvasId, cardId, saved, checking, awaitingAutomatic, automaticCheckRunId, cancelling, refresh])
 
+  const modelName = (id?: string | null) => props.models?.find(model => model.id === id)?.name || id || uiText("未选择验收模型")
   const basis = preview?.basis
   const items = preview?.items || []
   const categories = preview?.categories || []
@@ -134,9 +137,12 @@ function useCheckSession(props: CheckSessionProps) {
     try {
       const response = await Canvases.canvasCheckRun({ projectId, canvasId, cardId, requestBody: {
         expected_revision: basis.revision, basis_hash: basis.basis_hash, item_id: itemId,
+        check_model_id: preview?.check_model_id,
+        expected_calls: itemId ? items.find(item => item.id === itemId)?.estimated_calls : preview?.estimated_calls,
       } })
       if (response.data) {
         showReport(response.data)
+        setCheckModelId(undefined)
         if (direct) { setSelectedReportId(response.data.id); setTab('history') }
       }
     } catch (issue) {
@@ -198,7 +204,7 @@ function useCheckSession(props: CheckSessionProps) {
   const openItem = (id: string) => { setTab('pre'); setItemTarget({ id, serial: Date.now() }) }
   const openReport = (id: string, itemId?: string) => { setReportFilter('all'); setReportSelection({ id, itemId }); setTab('history') }
   const report = reports.find(row => row.id === selectedReportId) || reports[0]
-  return { ...props, direct, card, projectId, canvasId, cardId, preview, basis, reports, report, items, categories, selectedCategories,
+  return { ...props, direct, modelName, checkModelId, setCheckModelId, card, projectId, canvasId, cardId, preview, basis, reports, report, items, categories, selectedCategories,
     enabledItems, included, comparable, blocked, ready, reason, running, cancelling, checking, loading, error, run, cancel, showReport,
     refresh: () => setRefresh(value => value + 1), tab, setTab, itemTarget, openItem, postTarget, setPostTarget,
     selectedReportId, reportSelection, setSelectedReportId, automaticWaitExpired, currentPending, itemChecking, reportFilter, setReportFilter, latest, itemState, faceItems, cardName, itemName, targetId, openReport, canLocateSource }

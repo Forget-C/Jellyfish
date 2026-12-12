@@ -111,6 +111,7 @@ async def test_complete_result_sets_use_frozen_automatic_checks_and_durable_edge
             accepted_preview = await preview()
             estimate, = accepted_preview['automatic_checks']
             assert estimate['check_card_id'] == 'check' and estimate['target_card_id'] == 'image'
+            assert estimate['check_model_id'] == 'vision' and estimate['check_model_name'] == 'qwen3-vl-plus'
             assert estimate['product_count'] == 3 and estimate['observation_method'] == 'image' and estimate['estimated_calls'] == 3
             accepted = await submit('enabled', accepted_preview)
 

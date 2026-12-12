@@ -59,9 +59,16 @@ async def test_faithful_storyboard_builds_real_canvas_candidate_with_verified_so
         scene = await client.post(base + '/sequences', json={'title': '场次', 'position': 0,
             'source_version': chapter['source_version'], 'span': {'start': 0, 'end': len(original)}})
         assert scene.status_code == 200, scene.text
+        explanation = {'policy_version': 2, 'kind': 'explanation', 'id': 'rain', 'excerpt': '小雨推门',
+                       'text': '小雨是人名', 'source_version': chapter['source_version']}
+        saved = await client.patch('/api/v1/studio/chapters/ch1', json={'source_explanations': [
+            explanation, {**explanation, 'id': 'normal', 'kind': 'normal', 'text': '无需解释'}]})
+        assert saved.is_success
         prep = await client.put(base + '/shooting-explanations',
             json={'request_id': 'prep-save', 'expected_version': 0, 'source_version': chapter['source_version'],
-                  'preparation': {'notes': [{'id': 'carry', 'text': '切换细节时人物仍在场'}]}})
+                  'preparation': {'notes': [
+                      {'id': 'carry', 'text': '切换细节时人物仍在场', 'scope': {'start': 6, 'end': 11}},
+                      {'id': 'ignore', 'choice': 'skip', 'text': '不用这一条'}]}})
         assert prep.status_code == 200, prep.text
         path = base + '/sequences/' + scene.json()['data']['id'] + '/storyboards'
         request = {'request_id': 'first', 'name': '忠实稿', 'text_model_id': 'story-text', 'mode': 'faithful'}
@@ -96,9 +103,9 @@ async def test_faithful_storyboard_builds_real_canvas_candidate_with_verified_so
         shots = [card for card in cards if card['type'] == 'direction.shot']
         assert [card['visible_result']['text'] for card in shots] == ['小雨推门。', '小雨关灯。']
         assert all(card['estimated_duration']['state'] == 'undecided' for card in shots)
-        models = [card for card in cards if card['type'] == 'model.image']
-        assert len(models) == 2 and all(not card['model_id'] for card in models)
-        assert all(not any(binding['input_port'] == 'image' for binding in card['input_bindings']) for card in models)
+        assert {card['type'] for card in cards} == {
+            'content.basis', 'content.text', 'content.character', 'reference.character', 'direction.shot'}
+        assert all(not shot['model_card_ids'] for shot in document['storyboard']['shots'])
         assert document['storyboard']['origins'][shots[0]['id']]['sources'][0]['start'] == 1
         assert document['storyboard']['task_id'] == task['task_id']
 
@@ -107,8 +114,8 @@ async def test_faithful_storyboard_builds_real_canvas_candidate_with_verified_so
         assert before['revision'] == candidate['base_revision'] == 0
         assert [card['type'] for card in before['document']['cards']] == ['content.basis']
         edited_before_review = deepcopy(document)
-        next(card for card in edited_before_review['cards'] if card['type'] == 'direction.performance')[
-            'physical_action']['text'] = '离开车旁'
+        next(card for card in edited_before_review['cards'] if card['type'] == 'direction.shot')[
+            'visible_result']['text'] = '离开车旁'
         unreviewed = await client.put(canvas_path, json={'request_id': 'unreviewed-candidate',
             'expected_revision': 0, 'document': edited_before_review})
         assert unreviewed.status_code == 409
@@ -119,15 +126,23 @@ async def test_faithful_storyboard_builds_real_canvas_candidate_with_verified_so
         opened = (await client.get(canvas_path)).json()['data']
         assert opened['document']['storyboard']['task_id'] == task['task_id']
         edited = opened['document']
-        performance = next(card for card in edited['cards'] if card['type'] == 'direction.performance')
-        performance['physical_action'].update(text='缓慢推门', authorship='user', purpose='constraint')
+        notes = {card['text']: card['id'] for card in edited['cards'] if card['type'] == 'content.text'}
+        assert set(notes) == {'小雨是人名', '切换细节时人物仍在场'}
+        for note, label, start, end in [('小雨是人名', '原文补充解释', 1, 5), ('切换细节时人物仍在场', '拍摄解释', 6, 11)]:
+            assert edited['display_titles']['card:' + notes[note]] == label
+            origin = edited['storyboard']['origins'][notes[note]]
+            assert origin['applicability']['shot_ids'] == [shots[0 if start == 1 else 1]['shot_id']]
+            [source] = origin['sources']
+            assert (source['start'], source['end'], source['excerpt']) == (start, end, original[start:end])
+        first_shot = next(card for card in edited['cards'] if card['type'] == 'direction.shot')
+        first_shot['visible_result'].update(text='缓慢推门', authorship='user', purpose='constraint')
         save = await client.put(canvas_path, json={'request_id': 'manual', 'expected_revision': opened['revision'], 'document': edited})
         assert save.status_code == 200, save.text
         persisted = (await client.get(canvas_path)).json()['data']['document']
-        field = next(card for card in persisted['cards'] if card['id'] == performance['id'])['physical_action']
+        field = next(card for card in persisted['cards'] if card['id'] == first_shot['id'])['visible_result']
         assert field['authorship'] == 'user' and field['state'] == 'fact' and field['purpose'] == 'constraint'
-        assert field['source_locator'] == '小雨推门'
-        assert persisted['storyboard']['origins'][performance['id']]['manually_edited']
+        assert field['source_locator'] == '小雨推门。'
+        assert persisted['storyboard']['origins'][first_shot['id']]['manually_edited']
 
         late = (await client.post(path, json={**request, 'request_id': 'late'})).json()['data']
         late_path = canvas_url('/api/v1/studio/generation-canvases/p1/') + late['canvas_id']
@@ -147,7 +162,7 @@ async def test_faithful_storyboard_builds_real_canvas_candidate_with_verified_so
         late_task_path = path + '/' + late['task_id']
         diff = await client.post(late_task_path + '/diff', json={'expected_revision': untouched['revision']})
         assert diff.status_code == 200, diff.text
-        assert {item['type'] for item in diff.json()['data']['added']} >= {'direction.shot', 'direction.performance'}
+        assert {item['type'] for item in diff.json()['data']['added']} >= {'direction.shot', 'content.text'}
         applied = await client.post(late_task_path + '/apply', json={'expected_revision': untouched['revision']})
         assert applied.status_code == 200, applied.text
         saved = applied.json()['data']
@@ -184,7 +199,7 @@ async def test_faithful_storyboard_builds_real_canvas_candidate_with_verified_so
         assert recovered['status'] == 'succeeded' and recovered['pending_application']
         assert recovered['candidate_available'] and recovered['candidate']['base_revision'] == 0
         pending_models = [card for card in recovered['candidate']['document']['cards'] if card['type'].startswith('model.')]
-        assert pending_models and all(card['type'] == 'model.video' and card['model_id'] is None for card in pending_models)
+        assert not pending_models
         assert (await client.get(rejected_path)).json()['data'] == after_failure
         tasks = (await client.get('/api/v1/film/tasks', params={**canvas_params('/api/v1/film/tasks'), **({'project_id': 'p1'})})).json()['data']['items']
         assert {item['task_kind'] for item in tasks} == {'directing_storyboard'}
@@ -241,6 +256,7 @@ async def test_storyboard_repairs_the_invalid_design_subject(tmp_path, monkeypat
             (await db.get(Chapter, 'ch1')).raw_text = original
             db.add(Provider(id='story-subject-provider', provider_key='openai', name='openai', base_url='https://story.test/v1', api_key='test'))
             await db.flush()
+            db.add(Model(id='subject-image', name='gpt-image-1', category='image', provider_id='story-subject-provider'))
             db.add(Model(id='story-subject-text', name='text', category='text', provider_id='story-subject-provider'))
         base = '/api/v1/studio/projects/p1/directing/chapters/ch1'
         chapter = (await client.get(base)).json()['data']
@@ -248,7 +264,7 @@ async def test_storyboard_repairs_the_invalid_design_subject(tmp_path, monkeypat
             'source_version': chapter['source_version'], 'span': {'start': 0, 'end': len(original)}})
         assert scene.status_code == 200, scene.text
         path = base + '/sequences/' + scene.json()['data']['id'] + '/storyboards'
-        submitted = await client.post(path, json={'request_id': 'subject', 'text_model_id': 'story-subject-text'})
+        submitted = await client.post(path, json={'request_id': 'subject', 'text_model_id': 'story-subject-text', 'production_model_id': 'subject-image'})
         assert submitted.status_code == 200, submitted.text
         worker = TaskWorker(sessions)
         try:
@@ -350,12 +366,8 @@ async def test_default_complete_storyboard_keeps_proposals_distinct_from_source_
             assert frame['narrative_role']['state'] == 'fact'
             assert frame['visible_result']['state'] == 'proposal'
             assert frame['visible_result']['text'] == proposal['text']
-            camera = next(card for card in cards if card['type'] == 'direction.camera')
-            assert camera['fields']['viewpoint']['extraction_reason'] == proposal['reason']
-            light = next(card for card in cards if card['type'] == 'direction.lighting')
-            assert light['fields']['light_direction']['state'] == 'undecided'
-            assert light['fields']['light_direction']['text'] == ''
-            assert not next(card for card in cards if card['type'] == 'model.image')['model_id']
+            assert frame['visible_result']['extraction_reason'] == proposal['reason']
+            assert not any(card['type'].startswith('model.') for card in cards)
 
             faithful = await extract('explicit-faithful', mode='faithful')
             assert faithful['status'] == 'succeeded', faithful
@@ -433,8 +445,8 @@ async def test_reextract_requires_confirmed_revised_scene_and_undo_restores_sour
         current = await data(await client.get(canvas_path))
         old_document = current['document']
         fixed_id = old_document['fixed_source']['card_id']
-        design = next(card for card in old_document['cards'] if card['type'] == 'direction.lighting')
-        design['fields']['light_direction'].update(text='手工布光', authorship='user')
+        design = next(card for card in old_document['cards'] if card['type'] == 'direction.shot')
+        design['visible_result'].update(text='手工布光', authorship='user')
         prop = next(card for card in old_document['cards'] if card['type'] == 'content.prop')
         prop_source = {'canvas_id': canvas_id, 'card_id': prop['id'], 'port_id': 'text', 'position': 0}
         old_document['cards'] += [{'id': 'manual-note', 'type': 'content.text', 'text': '人工新增'},
@@ -481,7 +493,7 @@ async def test_reextract_requires_confirmed_revised_scene_and_undo_restores_sour
         assert not applied['source_changed'] and document['fixed_source']['card_id'] != fixed_id
         assert next(card for card in document['cards'] if card['id'] == fixed_id)['text'] == old
         assert document['storyboard']['origins'][design['id']]['sources'][0]['card_id'] == fixed_id
-        assert next(card for card in document['cards'] if card['id'] == design['id'])['fields']['light_direction']['text'] == '手工布光'
+        assert next(card for card in document['cards'] if card['id'] == design['id'])['visible_result']['text'] == '手工布光'
         assert any(card['id'] == 'manual-note' for card in document['cards'])
         compiled_after = await data(await client.post(canvas_path + '/precheck', json={'card_id': 'manual-model'}))
         assert compiled_after['input']['text'] == '检查门把的状态'

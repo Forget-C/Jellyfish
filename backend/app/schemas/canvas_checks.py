@@ -30,6 +30,7 @@ class CanvasCheckItem(BaseModel):
     requirement: str
     enabled: bool
     availability: Literal['ready', 'unavailable'] = 'ready'
+    estimated_calls: int = 0
     reason: str | None = None
     scope_note: str | None = None
     scope_editable: bool = False
@@ -56,6 +57,8 @@ class CanvasCheckOmission(BaseModel):
 
 class CanvasCheckPreview(BaseModel):
     """连接后列项，用户显式发起执行。"""
+    check_model_id: str | None = None
+    estimated_calls: int = 0
     basis: CanvasCheckBasis | None = None
     items: list[CanvasCheckItem] = Field(default_factory=list)
     categories: list[CanvasCheckCategory] = Field(default_factory=list)
@@ -67,6 +70,8 @@ class CanvasCheckRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
     expected_revision: int = Field(ge=0)
     basis_hash: str = Field(pattern=r'^[a-f0-9]{64}$')
+    check_model_id: str | None = Field(default=None, min_length=1, max_length=64)
+    expected_calls: int | None = Field(default=None, ge=0)
     item_id: str | None = Field(default=None, min_length=1, max_length=256)
 
 
@@ -165,6 +170,7 @@ class CanvasPostCheckPreview(BaseModel):
     product: CanvasCheckProduct
     basis: CanvasCheckBasis
     items: list[CanvasCheckItem]
+    check_model_id: str | None = None
     estimated_calls: int
     observation_method: Literal['text', 'image', 'video_frame', 'video_sequence', 'video_mixed'] = 'text'
     reason: str | None = None

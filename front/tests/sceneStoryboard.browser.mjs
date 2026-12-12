@@ -58,7 +58,7 @@ try {
   // 通过公开接口建立旧图片分镜，验证现有画布的编辑与引用契约。
   const storyboardName = '完整图片分镜验收'
   await request(`${scenes}/${sequence.id}/storyboards`, 'POST', {
-    request_id: 'existing-image-storyboard', name: storyboardName, mode: 'complete', pending_modality: 'image',
+    request_id: 'existing-image-storyboard', name: storyboardName, mode: 'complete', production_model_id: 'story-image-model',
   })
   await page.goto(prep)
   await openReadyStoryboard(page, storyboardName)
@@ -91,7 +91,7 @@ try {
   await page.getByRole('button', { name: '重做操作', exact: true }).click()
   await poll(state => state.document.storyboard?.task_id === applied.document.storyboard.task_id)
   const modelCards = shots.flatMap(shot => shot.model_card_ids)
-  await openStoryboardDefaultModels(page, modelCards, '分镜测试图片模型')
+  await openStoryboardDefaultModels(page, modelCards, 'gpt-image-1')
   await poll(state => modelCards.every(id => state.document.cards.find(card => card.id === id)?.model_id === 'story-image-model'))
   const firstModel = shots[0].model_card_ids[0]
   const checked = await omitMissingStoryboardImages(page, firstModel, read,
@@ -137,13 +137,9 @@ try {
   const faithful = await poll(state => state.document.storyboard?.mode === 'faithful', faithfulRead)
   assert.equal(faithful.document.cards.some(card => card.type === 'direction.camera'), false)
   const faithfulShot = faithful.document.storyboard.shots[0]
-  const unconfigured = faithful.document.cards.find(card => card.id === faithfulShot.model_card_ids[0])
-  assert.equal(unconfigured.type, 'model.video')
-  assert.equal(unconfigured.model_id, null)
+  assert.deepEqual(faithfulShot.model_card_ids, [])
+  assert.equal(faithful.document.cards.some(card => card.type.startsWith('model.')), false)
   await page.getByRole('button', { name: '适应全部', exact: true }).click()
-  const designStack = page.getByRole('button', { name: '查看堆叠 镜头 01 · 设计', exact: true })
-  await designStack.hover()
-  await designStack.getByRole('button', { name: '解除堆叠', exact: true }).click()
   await openCanvasCard(page, faithfulShot.card_id)
   await visible.fill('阿同站在前门，手持信封。')
   await closeCanvasDetails(page)
