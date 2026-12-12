@@ -578,6 +578,8 @@ class ShotDesignCard(DesignCard):
 class CheckCard(CardDefinition):
     """观察单一模型生成目标。目标身份来自专用连线，报告不属于编辑文档。"""
     type: Literal['review.check'] = 'review.check'
+    name: str = ''
+    acceptance_requirements: AcceptanceRequirements = Field(default_factory=list, exclude_if=lambda value: not value)
     # Read pre-category documents with their original selection; new cards are initialized on save.
     enabled_categories: list[str] = Field(default_factory=lambda: ['P06'], max_length=64)
     post_check_categories: list[str] = Field(default_factory=lambda: ['R01', 'R02', 'R03', 'R04', 'R05', 'R06'], max_length=64)

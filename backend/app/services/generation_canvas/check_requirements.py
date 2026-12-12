@@ -19,7 +19,7 @@ def standard_rows(standards, canvas_id, target_id, category, unavailable):
     """前后验收共用条目身份、来源、范围与重要性。"""
     for source, standard in standards:
         local = source.id == target_id
-        origin = '局部' if local else '共享'
+        origin = '验收' if source.type == 'review.check' else '局部' if local else '共享'
         priority = '必须' if standard.importance == 'required' else '建议'
         key = category + ':' + digest([source.id, standard.id])
         requirement = dict(item_id=key, origin=origin, source_card_id=source.id, field_id=standard.id, text=standard.content,
@@ -27,7 +27,7 @@ def standard_rows(standards, canvas_id, target_id, category, unavailable):
         yield CanvasCheckItem(
             id=key, category=category, label=f'{origin}要求 · {priority}',
             source={'canvas_id': canvas_id, 'card_id': source.id,
-                    'port_id': 'check_basis' if local else 'criterion', 'position': 0},
+                    'port_id': 'check_basis' if local or source.type == 'review.check' else 'criterion', 'position': 0},
             field_id=standard.id, requirement=standard.content, standard=standard,
             enabled=True,
             availability='unavailable' if unavailable else 'ready', reason=unavailable,
@@ -38,7 +38,8 @@ def requirement_items(document, target, card, basis, unavailable, *, focus=None)
     """依据标记只包含实际验收输入与当前一项标准，排除修订、布局和其他标准。"""
     items, observations = [], {}
     compiled = basis.input
-    standards = [(target, focus)] if focus else list(applicable_requirements(document, target, 'pre'))
+    owner = target if card.id == target.id else card
+    standards = [(target, focus)] if focus else list(applicable_requirements(document, owner, 'pre'))
     if not standards:
         return items, observations
     context = {

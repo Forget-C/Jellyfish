@@ -1,7 +1,7 @@
 import { useState, type RefObject } from 'react'
 import type { PromptEditorHandle } from './PromptEditor'
 import { Checkbox, Flex, Input, Select, Switch } from 'antd'
-import type { AcceptanceCriterionCard, AcceptanceRequirement, ShotDesignCard, ImageModelCard, TextModelCard, VideoModelCard } from '../../../services/generated'
+import type { CheckCard, AcceptanceCriterionCard, AcceptanceRequirement, ShotDesignCard, ImageModelCard, TextModelCard, VideoModelCard } from '../../../services/generated'
 import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
 import { WorkbenchModal } from '../../../components/workbench/WorkbenchModal'
 import { useUiText } from '../../../uiText'
@@ -9,13 +9,14 @@ import type { CardRendererProps } from './rendererRegistry'
 
 type Props = Pick<CardRendererProps, 'document' | 'disabled' | 'onChange' | 'onAcceptanceToggle' | 'onLinkShot'> & {
   promptEditor?: RefObject<PromptEditorHandle>
-  card: AcceptanceCriterionCard | ImageModelCard | TextModelCard | VideoModelCard
+  card: CheckCard | AcceptanceCriterionCard | ImageModelCard | TextModelCard | VideoModelCard
 }
 
 export function AcceptanceRequirementsEditor({ card, document, disabled, onChange, onAcceptanceToggle, onLinkShot, promptEditor }: Props) {
   const uiText = useUiText()
   const [open, setOpen] = useState(false)
   const [shotId, setShotId] = useState<string>()
+  const review = card.type === 'review.check'
   const items = card.acceptance_requirements || []
   const groups = document.cards?.filter((group): group is AcceptanceCriterionCard => group.type === 'direction.criterion') || []
   const save = (next: AcceptanceRequirement[]) => onChange({ ...card, acceptance_requirements: next })
@@ -55,6 +56,8 @@ export function AcceptanceRequirementsEditor({ card, document, disabled, onChang
   const shot = shots.find(item => item.id === shotId)
   const missing = shot?.productions?.some(item => !linked.has(item.model_card_id))
   const editor = <Flex vertical gap="middle" data-design-field="acceptance_requirements">
+    {review && <label>{uiText('验收卡名称')}<Input aria-label={uiText('验收卡名称')} disabled={disabled}
+      value={(card as CheckCard).name} onChange={event => onChange({ ...card as CheckCard, name: event.target.value })} /></label>}
     {card.type === 'direction.criterion' && <details>
       <summary>{uiText('关联生成卡 {{count}} 张', { count: targets.length })}</summary>
       <ul aria-label={uiText('关联生成卡')}>{targets.map(target => <li key={target.id}>
@@ -84,8 +87,8 @@ export function AcceptanceRequirementsEditor({ card, document, disabled, onChang
       return <Flex vertical gap="small" key={item.id}>
         <Input.TextArea placeholder={uiText('例如：右手始终握伞')} autoSize={{ minRows: 2, maxRows: 8 }} maxLength={16000} disabled={disabled} aria-label={uiText('要求内容 {{index}}', { index: index + 1 })} value={item.content} onChange={event => update({ content: event.target.value })} />
         <Flex wrap gap="small" align="center">
-          <Input style={{ width: 160 }} disabled={disabled} maxLength={1000} aria-label={uiText('适用范围')} placeholder={uiText('适用范围')} value={item.scope} onChange={event => update({ scope: event.target.value })} />
-          <Input style={{ width: 160 }} disabled={disabled} maxLength={1000} aria-label={uiText('来源')} placeholder={uiText('来源')} value={item.source} onChange={event => update({ source: event.target.value })} />
+          {!review && <Input style={{ width: 160 }} disabled={disabled} maxLength={1000} aria-label={uiText('适用范围')} placeholder={uiText('适用范围')} value={item.scope} onChange={event => update({ scope: event.target.value })} />}
+          {!review && <Input style={{ width: 160 }} disabled={disabled} maxLength={1000} aria-label={uiText('来源')} placeholder={uiText('来源')} value={item.source} onChange={event => update({ source: event.target.value })} />}
           <Select aria-label={uiText('重要程度')} disabled={disabled} value={item.importance || 'required'} onChange={importance => update({ importance })}
             options={[{ value: 'required', label: uiText('必须') }, { value: 'advisory', label: uiText('建议') }]} />
           <Select aria-label={uiText('检查阶段')} disabled={disabled} value={item.stage || 'both'} onChange={stage => update({ stage })}
@@ -108,7 +111,7 @@ export function AcceptanceRequirementsEditor({ card, document, disabled, onChang
     })}
     <WorkbenchButton disabled={disabled} onClick={() => save([...items, { id: crypto.randomUUID(), content: '' }])}>{uiText('添加要求')}</WorkbenchButton>
   </Flex>
-  if (card.type === 'direction.criterion') return editor
+  if (review || card.type === 'direction.criterion') return editor
   return <>
     <WorkbenchButton size="small" variant="quiet" onClick={() => setOpen(true)}>{uiText('验收要求')}</WorkbenchButton>
     <WorkbenchModal open={open} title={uiText('验收要求')} onCancel={close} footer={<WorkbenchButton variant="primary" onClick={close}>{uiText('完成')}</WorkbenchButton>}>

@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { AcceptanceRequirement } from './AcceptanceRequirement';
 /**
  * 观察单一模型生成目标。目标身份来自专用连线，报告不属于编辑文档。
  */
@@ -9,6 +10,8 @@ export type CheckCard = {
     id: string;
     type_version?: number;
     type?: string;
+    name?: string;
+    acceptance_requirements?: Array<AcceptanceRequirement>;
     enabled_categories?: Array<string>;
     post_check_categories?: Array<string>;
     check_model_id?: (string | null);
