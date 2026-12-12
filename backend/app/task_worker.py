@@ -1334,7 +1334,7 @@ class TaskWorker:
         inputs = self._storyboard_review_inputs(task, checkpoint)
         if guidance and guidance.get('rejected_approaches'):
             inputs['rejected_approaches'] = guidance['rejected_approaches']
-        repair = checkpoint.get('review_repair')
+        repair = checkpoint.get('review_repair') or task.input_snapshot.get('chapter_recheck')
         if repair:
             scope = repair['recheck_shot_ids']
             if scope and 'effective_canvas' in inputs:

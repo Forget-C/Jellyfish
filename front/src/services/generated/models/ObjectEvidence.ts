@@ -9,6 +9,7 @@ export type ObjectEvidence = {
     card_id: string;
     scene_id: string;
     name: string;
+    description: string;
     excerpt: string;
     shot_numbers: Array<number>;
     file_id: (string | null);

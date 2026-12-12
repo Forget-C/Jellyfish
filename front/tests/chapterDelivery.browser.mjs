@@ -680,6 +680,13 @@ try {
   await drawer.getByLabel('雨景镜头 2 描述').waitFor()
   await page.reload()
   assert.deepEqual((await request(solo + query)).runs[0].shots, ['大', '雨。'])
+  const checks = (await (await fetch(controls)).json()).storyboard_recheck_calls
+  await request(controls, 'POST', { storyboard_recheck_release: true })
+  await drawer.getByLabel('雨景镜头 2 描述').fill('低机位收在雨滴上')
+  await button('保存镜头描述').click()
+  await button('确认并生成画布').waitFor()
+  assert.equal((await (await fetch(controls)).json()).storyboard_recheck_calls, checks + 1)
+  assert.deepEqual((await request(solo + query)).runs[0].descriptions, ['大', '低机位收在雨滴上'])
   await button('与下一镜换序').click()
   await button('确认定向重做').click()
   await drawer.getByText('镜头 1 · 雨。', { exact: true }).waitFor()
@@ -916,11 +923,20 @@ try {
   assert.equal(await button('限定本场').count(), 0)
   await button('逐项确认').click()
   assert.equal(await page.evaluate(() => document.activeElement.textContent.includes('1/2')), true)
+  if (context) {
+    for (const [scene, file] of [['转场', 'costume-image'], ['开场', 'object-browser-image']]) {
+      const preview = drawer.getByRole('img', { name: scene + ' · 阿青参考图' })
+      assert.ok((await preview.getAttribute('src')).includes(file))
+    }
+  }
+  await drawer.getByText('原文 · 阿青换装。', { exact: true }).waitFor()
+  await drawer.getByText('引用镜头 · 1', { exact: true }).first().waitFor()
   await button('限定本场').click()
   await button('下一项').click()
   await button('返回总览').click()
   await drawer.getByText('已选择 1/2 项', { exact: true }).waitFor()
   await button('逐项确认').click()
+  if (context) await drawer.getByText('描述 · 受伤的阿青', { exact: true }).waitFor()
   await button('确认合并').last().click()
   await button('确认并生成画布').click()
   await page.waitForURL('**/canvases/' + pending.canvas_id)
@@ -961,7 +977,10 @@ try {
   await request(splitFlow + query, 'PUT', { ...division, name: '同名角色', source_version,
     scenes: scenes.slice(0, 2).map((scene, i) => ({ ...scene, span: { start: i * 5, end: i * 5 + 5 } })) })
   await page.goto('http://127.0.0.1:4595/projects/canvas-project?tab=chapters&canvases=chapter-a&draft=' + splitId)
-  await button('开始生成（2 场）').click()
+  await button('生成本场').click()
+  await drawer.getByText('1/2', { exact: true }).waitFor()
+  await chooseScene('转场')
+  await button('生成本场').click()
   await button('分别保留').click()
   assert.equal(await button('分别保留').getAttribute('aria-pressed'), 'true')
   await restoreElsewhere(splitFlow, async other => {

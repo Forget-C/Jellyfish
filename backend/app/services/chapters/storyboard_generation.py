@@ -212,13 +212,19 @@ async def progress(db: AsyncSession, row: StoryboardDraft, project_id: str) -> D
         scene_id, task_id = scene.id, task_ids[scene.id]
         task = tasks[task_id]
         _, history = storyboard_snapshot(task)
+        previous_shots = []
+        if storyboards.review_status(task) != 'passed' and (fallback := task.input_snapshot.get('chapter_fallback')):
+            prior = await db.get(Task, fallback['task_id'])
+            if prior and storyboards.review_status(prior) == 'passed':
+                previous_shots = [(shot.get('visible_result') or {}).get('text') or shot['excerpt']
+                                  for shot in prior.result['review_draft']['shots']]
         candidate = task.result if task.status == 'succeeded' else None
         runs.append(SceneRun(
             scene_id=scene_id, task_id=task_id, context=task.input_snapshot.get('scene_context'), status=task.status, error=task.error_message,
             cancel_requested=task.status == 'running' and task.cancel_requested_at is not None,
             continuity=task.input_snapshot['run_args'].get('continuity'),
             source_text=task.input_snapshot['run_args']['script_text'], text_model=task.input_snapshot['model_name'],
-            history=history, question=history.pending_question, review_status=storyboards.review_status(task),
+            previous_shots=previous_shots, history=history, question=history.pending_question, review_status=storyboards.review_status(task),
             candidate_revision=storyboards.candidate_revision(task) if candidate else None,
             issues=(candidate.get('review') or {}).get('issues', []) if candidate else [],
             descriptions=[(item.get('visible_result') or {}).get('text') or item['excerpt']
@@ -327,11 +333,12 @@ async def stop(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUI
         await service.request_cancel(body.task_id)
     else:
         row.waiting_authorizations = []
-        queued = set(await db.scalars(select(Task.id).where(
+        queued = list(await db.scalars(select(Task).where(
             Task.id.in_(tasks.values()), Task.status == 'queued').order_by(Task.id).with_for_update()))
-        for task_id in sorted(queued):
-            await service.request_cancel(task_id)
-        row.task_ids = {key: value for key, value in tasks.items() if value not in queued}
+        for task in queued:
+            await service.request_cancel(task.id)
+        removed = {task.id for task in queued if not task.input_snapshot.get('chapter_fallback')}
+        row.task_ids = {key: value for key, value in tasks.items() if value not in removed}
     row.record_action()
     await db.flush()
     return await progress(db, row, project_id)
@@ -383,7 +390,7 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
         if previous.input_snapshot.get('chapter_revision_from'):
             # 重试定向任务沿用用户核对过的范围，不能意外重做整个场次。
             retry_revision = {key: value for key, value in previous.input_snapshot.items()
-                              if key in ('chapter_revision_from', 'chapter_candidate', 'chapter_change',
+                              if key in ('chapter_revision_from', 'chapter_candidate', 'chapter_change', 'chapter_fallback', 'chapter_recheck',
                                          'chapter_reordered', 'chapter_descriptions', 'review_exact_plan')}
         previous_link = previous.input_snapshot['run_args'].get('continuity')
         if previous_link and previous_link.get('task_id'):
@@ -586,7 +593,7 @@ class CandidateRevision(Contract):
     revision: int
     task_id: Identity
     number: int = Field(default=1, ge=1, le=30)
-    action: Literal['describe', 'split', 'merge', 'reorder', 'scene']
+    action: Literal['describe', 'split', 'merge', 'reorder', 'scene', 'restore']
     description: Text | None = Field(default=None, max_length=4000)
     split_at: int | None = Field(default=None, ge=1, lt=4000)
 
@@ -611,6 +618,8 @@ def _revision_inputs(task: Task, body: CandidateRevision) -> dict:
         if body.action == 'describe':
             shot.visible_result = StoryboardField(state='proposal', text=body.description, excerpt=shot.excerpt)
             descriptions[shot.id] = body.description
+            if len(prior.shots) > 1:
+                revision['chapter_recheck'] = {'report': task.result['review'], 'recheck_shot_ids': [shot.id]}
             validate_storyboard(prior, args)
         else:
             ids = [shot.id]
@@ -641,6 +650,27 @@ def _revision_inputs(task: Task, body: CandidateRevision) -> dict:
                 args.get('allow_shot_reorder') or body.action == 'reorder')}
 
 
+async def restore_candidate(db, row, task, project_id):
+    """只允许恢复当前重做任务原先采用的候选，改稿已撤下的任务无法抵达这里。"""
+    fallback = task.input_snapshot.get('chapter_fallback')
+    if not fallback or task.status not in ('failed', 'cancelled'):
+        raise HTTPException(409, '本次重做不能沿用原候选')
+    original = await db.get(Task, fallback['task_id'])
+    if not original or original.target_id != row.id or storyboards.review_status(original) != 'passed':
+        raise HTTPException(409, '原候选已失效')
+    scene_id = task.input_snapshot['scene_id']
+    tasks = dict(row.task_ids)
+    tasks[scene_id] = original.id
+    if fallback['revision'] == row.revision:
+        for key, prior in fallback['dependents'].items():
+            tasks.setdefault(key, prior)
+    row.task_ids = tasks
+    row.revision += 1
+    row.record_action()
+    await db.flush()
+    return await progress(db, row, project_id)
+
+
 async def revise(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUID,
                  body: CandidateRevision) -> DraftRead:
     """任务和草稿双重核对，保留原任务，仅更新候选和依赖它的后场。"""
@@ -651,6 +681,8 @@ async def revise(db: AsyncSession, project_id: str, chapter_id: str, draft_id: U
     if row.stage != 'configure' or draft.revision != body.revision or not scene or not active_candidate(row, body.task_id):
         raise HTTPException(409, '请刷新后核对当前候选')
     task = await db.get(Task, body.task_id)
+    if task and task.target_id == row.id and body.action == 'restore':
+        return await restore_candidate(db, row, task, project_id)
     if not task or task.status != 'succeeded' or task.target_id != draft.id:
         raise HTTPException(409, '该场候选尚未就绪')
     args = task.input_snapshot['run_args']
@@ -659,8 +691,14 @@ async def revise(db: AsyncSession, project_id: str, chapter_id: str, draft_id: U
         _consume_input(row, task.id, body.number - 1)
     continuity = SceneContinuity.model_validate(args['continuity']) if args.get('continuity') else None
     canvas = await generation_target(db, project_id, chapter_id, row, draft)
-    updated = await submit_scene(db, draft, scene, canvas, continuity, revision=revision)
+    previous = row.task_ids
     invalidate_runs(row, draft.scenes, {scene.id})
+    if storyboards.review_status(task) == 'passed':
+        dependents = {key: value for key, value in previous.items() if key != scene.id and key not in row.task_ids}
+        revision['chapter_fallback'] = {'task_id': task.id, 'revision': row.revision + 1, 'dependents': dependents}
+    elif fallback := task.input_snapshot.get('chapter_fallback'):
+        revision['chapter_fallback'] = fallback
+    updated = await submit_scene(db, draft, scene, canvas, continuity, revision=revision)
     row.task_ids = {**row.task_ids, scene.id: updated.id}
     row.revision += 1
     row.record_action()

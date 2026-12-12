@@ -5,7 +5,8 @@ import { useStoryboardSubmission } from './useStoryboardSubmission'
 import { ObjectBatchButton, StoryboardRange } from './StoryboardRange'
 import { BatchVideoModelDialog } from '../../../directing/StoryboardVideoModel'
 import { xStoryboardWindow } from '../../../directing/storyboardWindow'
-import { Alert, Button, Input, InputNumber, Select, Space } from 'antd'
+import { buildFileDownloadUrl } from '../../../assets/utils'
+import { Alert, Button, Image, Input, InputNumber, Select, Space } from 'antd'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
@@ -91,6 +92,12 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   const configured = draft.scenes.find(scene => scene.id === (sceneId ?? firstScene)) ?? draft.scenes[0]
   const { current, summary, navigation } = useSceneProgress(draft, selected, sceneId, onScene)
   const run = current?.run
+  const affected = new Set(run ? [run.scene_id] : [])
+  const downstream = selected.filter(scene => {
+    if (!scene.predecessor_id || !affected.has(scene.predecessor_id)) return false
+    affected.add(scene.id)
+    return true
+  }).map(scene => scene.title)
   const { unknown, send } = useStoryboardSubmission(projectId, chapterId, draftId)
   const unstarted = selected.filter(scene => !draft.runs?.some(run => run.scene_id === scene.id))
   const blockedScenes = unstarted.filter(scene => draft.blocked_scenes?.[scene.id])
@@ -241,6 +248,14 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
             <Button disabled={busy || run.cancel_requested} onClick={() => stop(run.task_id)}>
               {run.cancel_requested ? uiText("取消中") : uiText("取消任务")}
             </Button>}
+          {!!run.previous_shots?.length && <Alert type="info" message={uiText("保留原候选")}
+            description={<>
+              {run.previous_shots.map((text, i) => <p key={i}>{i + 1} · {text}</p>)}
+              {['failed', 'cancelled'].includes(run.status) && <Button disabled={busy}
+                onClick={() => void update(() => StudioChaptersService.reviseChapterStoryboard({
+                  ...location, requestBody: { revision: draft.revision, task_id: run.task_id, action: 'restore' },
+                }))}>{uiText("沿用原候选")}</Button>}
+            </>} />}
           {run.error && !run.history.failure && <Alert type="error" message={run.error} />}
           {['failed', 'cancelled'].includes(run.status) &&
             <Button disabled={busy || !!unknown} onClick={() => generate(run.scene_id, run.task_id)}>{uiText("重试本场")}</Button>}
@@ -261,7 +276,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
           </>}
           {run.status === 'succeeded' && <>
             <h4>{uiText("镜头草案")}</h4>
-            <CandidateShots edited={edits[run.task_id] ?? {}} setEdited={value => temporary.change({ descriptions: { ...edits, [run.task_id]: value } })}
+            <CandidateShots downstream={downstream} edited={edits[run.task_id] ?? {}} setEdited={value => temporary.change({ descriptions: { ...edits, [run.task_id]: value } })}
               inputDisabled={submitting || blocked}
               run={run} busy={busy} title={draft.scenes.find(item => item.id === run.scene_id)!.title}
               onRevise={change => void update(() => StudioChaptersService.reviseChapterStoryboard({
@@ -286,7 +301,8 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
 }
 
 
-function CandidateShots({ run, title, busy, inputDisabled, onRevise, edited, setEdited }: {
+function CandidateShots({ run, title, busy, inputDisabled, onRevise, edited, setEdited, downstream }: {
+  downstream: string[]
   inputDisabled: boolean
   edited: Record<number, string>
   setEdited: (value: Record<number, string>) => void
@@ -321,6 +337,8 @@ function CandidateShots({ run, title, busy, inputDisabled, onRevise, edited, set
         </>}
       </Space>}
       {operation?.index === i && <Alert type="info" message={uiText("核对受影响的镜头及承接")} description={<>
+        <p>{uiText("影响镜头")} · {operation.action === 'split' ? i + 1 : [i + 1, i + 2].join('、')}</p>
+        <p>{uiText("依赖后场")} · {downstream.join('、') || uiText("无")}</p>
         {operation.action === 'split' && <label>{uiText("后一个镜头从第几个字开始")}
           <InputNumber min={2} max={chars.length} precision={0} value={cut} onChange={value => setCut(value ?? 2)} />
         </label>}
@@ -371,10 +389,20 @@ function ObjectReview({ conflicts, scenes, choices, setChoices, busy }: {
     </Space>
   </section>
   const { current, previous } = item
-  const evidence = (item: typeof current) => <p>
-    {scenes.find(scene => scene.id === item.scene_id)?.title} · {item.name} · {item.excerpt}
-    {' · '}{uiText("镜头")} {item.shot_numbers.join('、')} {item.file_id}
-  </p>
+  const evidence = (item: typeof current) => {
+    const scene = scenes.find(scene => scene.id === item.scene_id)?.title
+    const title = scene + ' · ' + item.name
+    return <Space align="start">
+      {item.file_id && <Image width={72} height={72} style={{ objectFit: 'cover' }}
+        alt={uiText("{{title}}参考图", { title })} src={buildFileDownloadUrl(item.file_id)} />}
+      <div>
+        <strong>{title}</strong>
+        {item.description && <div>{uiText("描述")} · {item.description}</div>}
+        <div>{uiText("原文")} · {item.excerpt}</div>
+        <div>{uiText("引用镜头")} · {item.shot_numbers.join('、') || uiText("无")}</div>
+      </div>
+    </Space>
+  }
   const decide = (action: ObjectChoice['action'], target?: string) =>
     setChoices({ ...choices, [current.card_id]: { action, target } })
   const choice = choices[current.card_id]
