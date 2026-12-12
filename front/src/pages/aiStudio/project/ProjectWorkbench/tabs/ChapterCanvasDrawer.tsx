@@ -208,7 +208,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
               onEditing={setEditingDivision} onSaved={(id, stage) => {
                 if (stage === 'division') { back(id); return }
                 if (id === draftId) setRefresh(value => value + 1)
-                openDraft(id, stage, undefined, true)
+                openDraft(id, stage ?? 'division', undefined, true)
               }} />
             : <StoryboardGeneration temporary={temporary} key={step} sceneId={view.scene} onScene={id => openDraft(draftId, step, undefined, true, id)} autosave={autosave.saveScenes} blocked={autosave.blocked} draft={draft} projectId={projectId} chapterId={chapter.id}
               onDirty={setDirty} progress={step === 'progress'} onBack={() => go(step === 'progress' ? 'configure' : 'division')}
@@ -247,7 +247,8 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
               onChanged={() => setRefresh(value => value + 1)} />}
             detail={item.progress || (item.analysis_status === 'succeeded' ? uiText("待确认划分")
               : item.analysis_status === 'queued' || item.analysis_status === 'running' ? uiText("正在智能划分")
-                : item.stage === 'division' ? uiText("划分场次") : uiText("配置分镜"))}
+                : item.analysis_status === 'failed' ? uiText("智能划分失败")
+                  : item.stage === 'division' ? uiText("划分场次") : uiText("配置分镜"))}
             onClick={() => openDraft(item.id)} />)}
         </div>
       </section>}
