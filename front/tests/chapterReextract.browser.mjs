@@ -169,7 +169,7 @@ try {
   await adopt.waitFor()
   assert.ok(await check('老李').isChecked())
   const success = await hold()
-  await request(control, { hold_reference_update: false })
+  await request(control, { hold_reference_update: false, group_description: '重提服装' })
   const latest = await until(objects, data => data.status === 'succeeded' && data.task_id === success)
   await check('阿霞').waitFor()
   assert.equal(await check('老李').count(), 0)

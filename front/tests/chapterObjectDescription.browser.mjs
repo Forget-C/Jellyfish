@@ -1,0 +1,119 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { setTimeout as delay } from 'node:timers/promises'
+import { chapterDeliveryRuntime } from './browser-runtime.mjs'
+
+const { api, studio, origin, device, output, cleanup } = await chapterDeliveryRuntime({
+  prefix: 'jellyfish-object-text-', port: 4713, apiPort: 8713, env: { CANVAS_TEST_CONTEXT: '1' },
+})
+const page = await device()
+try {
+  const project = 'canvas-project'
+  const id = crypto.randomUUID()
+  const path = studio + '/chapters/costume/storyboard-drafts/' + id
+  const query = '?project_id=' + project
+  const cross = path + '/cross-scene-objects' + query
+  const control = api + '/test/runtime-controls'
+  let windowId
+  page.on('request', req => { windowId = req.headers()['x-storyboard-window'] || windowId })
+  const send = async (url, data, method = data ? 'POST' : 'GET') => {
+    const response = await page.request.fetch(url, { method, data, headers: windowId ? { 'X-Storyboard-Window': windowId } : {} })
+    assert.ok(response.ok(), await response.text())
+    return (await response.json()).data
+  }
+  const read = () => send(path + query)
+  const text = '甲组。小张。乙组。小张。老李。'
+  await send(studio + '/chapters', { id: 'costume', project_id: project, title: '换装', index: 0, raw_text: text })
+  await send(path + query, { revision: 0, stage: 'configure',
+    source_version: createHash('sha256').update(text).digest('hex'),
+    scenes: [{ id: 'a', title: '甲组', span: { start: 0, end: 6 } },
+      { id: 'b', title: '乙组', span: { start: 6, end: text.length } }] }, 'PUT')
+  const extract = async targets => {
+    const state = await read()
+    await send(path + '/object-batch' + query, { revision: state.revision, request_id: crypto.randomUUID(),
+      targets: Object.fromEntries(targets.map(key => [key, state.object_task_ids?.[key] ?? null])) })
+    for (let i = 0; i < 100; i++) {
+      const current = await read()
+      if (targets.every(key => current.object_task_statuses[key] === 'succeeded' &&
+        current.object_task_ids[key] !== state.object_task_ids?.[key])) return current
+      await delay(150)
+    }
+    assert.fail('等待对象提取超时')
+  }
+  await send(control, { group_members: ['小张'] })
+  await extract(['a', 'b'])
+  const review = await send(cross)
+  await send(cross, { revision: review.revision, decisions: Object.fromEntries(review.items.map(row => [row.candidate.id,
+    { task_id: row.task_id, story_id: review.items[0].candidate.id, asset_id: 'object-browser-character', image_file_id: 'object-browser-image' }])) })
+  const initial = await read()
+  const repeated = await extract(['b'])
+  assert.equal(repeated.object_review_states.b, 'reviewed')
+  assert.deepEqual((await send(path + '/objects' + query + '&scene_id=b')).candidates, [])
+  const resource = () => send(studio + '/entities/character/object-browser-character')
+  const originalResource = await resource()
+  const button = name => page.getByRole('button', { name, exact: true })
+  const card = name => page.getByRole('article', { name, exact: true })
+  const detail = page.getByRole('region', { name: '对象详情' })
+  const name = detail.getByRole('textbox', { name: '本场名称' })
+  const description = detail.getByRole('textbox', { name: '本场描述' })
+  await page.goto(origin + '/projects/' + project + '?tab=chapters&canvases=costume&draft=' + id + '&step=configure')
+  await button('查看场次 · 乙组').click()
+  const open = async label => card(label).getByRole('button', { name: '编辑' }).click()
+  await open('小张 · 已采用')
+  await name.fill('替身')
+  await description.fill('暗红外套')
+  await button('返回分镜配置').click()
+  await button('放弃修改').click()
+  await open('小张 · 已采用')
+  assert.equal(await name.inputValue(), '小张')
+  assert.equal(await description.inputValue(), '乙组服装')
+  await name.fill('   ')
+  assert.ok(await button('保存本场对象').isDisabled())
+  await name.fill('小张替身')
+  await description.fill('暗红外套')
+  await button('保存本场对象').click()
+  await card('小张替身 · 已采用').waitFor()
+  const changed = await read()
+  const original = initial.contexts.b.objects[0]
+  assert.deepEqual(changed.contexts.b.objects[0], { ...original, name: '小张替身', description: '暗红外套' })
+  assert.deepEqual(changed.contexts.a, initial.contexts.a)
+  assert.deepEqual(await resource(), originalResource)
+  assert.equal(changed.object_review_states.b, 'reviewed')
+  const invalid = await page.request.put(path + '/context' + query, {
+    headers: { 'X-Storyboard-Window': windowId },
+    data: { revision: changed.revision, scene_id: 'b', scope: 'object', object_id: original.id,
+      object_name: '   ', object_action: 'refresh', choices: { [original.id]: null } },
+  })
+  assert.equal(invalid.status(), 422)
+  const update = async value => {
+    await send(control, { group_members: ['小张', '老李'], group_description: value })
+    await extract(['b'])
+    await page.reload()
+    await page.getByRole('tab', { name: '待采用 2' }).click()
+    await card('小张 · 待采用').getByText('有更新').waitFor()
+    await open('小张 · 待采用')
+    assert.equal(await name.inputValue(), '小张替身')
+    assert.equal(await description.inputValue(), '暗红外套')
+    await detail.getByText('当前描述 · 暗红外套').waitFor()
+    await detail.getByText('新描述 · ' + value).waitFor()
+  }
+  await update('青色外套')
+  await button('保留当前描述').click()
+  await page.getByRole('tab', { name: '待采用 1' }).waitFor()
+  assert.deepEqual((await read()).contexts.b.objects, changed.contexts.b.objects)
+  await update('蓝色外套')
+  await button('采用新描述').click()
+  assert.equal(await description.inputValue(), '蓝色外套')
+  await description.fill('深蓝色外套')
+  await button('确认采用').click()
+  await page.getByRole('tab', { name: '待采用 1' }).waitFor()
+  const after = await read()
+  assert.deepEqual(after.contexts.b.objects, [{ ...changed.contexts.b.objects[0], description: '深蓝色外套' }])
+  assert.deepEqual(after.contexts.a, initial.contexts.a)
+  assert.deepEqual((await send(cross)).items.filter(row => !row.adopted).map(row => row.candidate.name), ['老李'])
+  assert.deepEqual(await resource(), originalResource)
+  console.log('Scene object description passed')
+} catch (error) {
+  console.error(error, await page.locator('body').innerText(), output)
+  throw error
+} finally { await cleanup() }

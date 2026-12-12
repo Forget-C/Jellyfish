@@ -306,7 +306,7 @@ class ControlledModel:
                 raise RuntimeError('controlled object extraction failure')
             names = control.get('group_members') or text.rstrip('。').split('。')[1:]
             return SimpleNamespace(content=json.dumps({'objects': [
-                {'kind': 'character', 'name': name, 'excerpt': name + '。', 'description': text[0] + '组服装'}
+                {'kind': 'character', 'name': name, 'excerpt': name + '。', 'description': control.get('group_description') or text[0] + '组服装'}
                 for name in names]}))
         if control.get('fail_object_text') and args.get('script_text') == control['fail_object_text'] and 'mode' not in args:
             raise RuntimeError('controlled object extraction failure')
@@ -315,7 +315,7 @@ class ControlledModel:
             if 'mode' not in args:
                 return SimpleNamespace(content=json.dumps({'objects': [
                     {'name': '阿青', 'kind': 'character', 'excerpt': text,
-                     'description': '受伤的阿青' if text == '阿青离场。' else ''}]}))
+                     'description': control.get('group_description') or ('受伤的阿青' if text == '阿青离场。' else '')}]}))
             if args.get('objects'):
                 shot = {'id': 'enter', 'excerpt': text, 'object_ids': [args['objects'][0]['id']]}
                 if 'video_timing' in args:
@@ -591,7 +591,7 @@ async def set_control(body: dict = Body(...)):
         from app.models.generation_canvas import CanvasEvent
         async with sessions.begin() as db:
             await db.execute(delete(CanvasEvent))
-    for key in ('group_members', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
+    for key in ('group_members', 'group_description', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
         if key in body:
             control[key] = body[key]
     if storyboard_video_fixture:
