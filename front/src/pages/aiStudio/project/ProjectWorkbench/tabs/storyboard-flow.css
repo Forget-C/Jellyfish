@@ -87,7 +87,7 @@
   .storyboard-progress-list .ant-btn { display: none; }
   .storyboard-progress-list .storyboard-scene-picker { display: flex; }
 }
-.storyboard-range { display: flex; flex-direction: column; min-height: 0; }
+.storyboard-range { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
 .storyboard-range-items { overflow-y: auto; padding: 4px; }
 .storyboard-range-items > div { display: flex; gap: 8px; align-items: center; min-height: 44px; justify-content: space-between; }
 .storyboard-range-items .ant-btn { min-width: 0; flex: 1; justify-content: start; height: 40px; }

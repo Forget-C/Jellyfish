@@ -1,10 +1,11 @@
 import { Button, Checkbox, Modal, Select, Space } from 'antd'
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import type { DraftRead, DraftScene } from '../../../../../services/generated'
 import { useUiText } from '../../../../../uiText'
 
 /** 浏览不改变勾选，移动端也能展开完整范围。 */
-export function StoryboardRange({ draft, current, busy, choose, select, extract }: {
+export function StoryboardRange({ draft, current, busy, choose, select, extract, children }: {
+  children: ReactNode
   draft: DraftRead; current: DraftScene; busy: boolean; extract: (ids: string[]) => void
   choose: (id: string) => void; select: (checked: boolean, scene?: string) => void
 }) {
@@ -13,15 +14,18 @@ export function StoryboardRange({ draft, current, busy, choose, select, extract 
   const scenes = draft.scenes
   const count = scenes.filter(scene => scene.selected !== false).length
   return <nav className="storyboard-range" aria-label={uiText("场次范围")}>
+    <Space wrap>
+      <Checkbox disabled={busy} checked={count === scenes.length} indeterminate={!!count && count < scenes.length}
+        onChange={event => select(event.target.checked)}>{uiText("全选")}</Checkbox>
+      <span>{uiText("已选")} {count}/{scenes.length}</span>
+      {children}
+    </Space>
     <div className="storyboard-range-mobile">
       <Select aria-label={uiText("当前场次")} value={current.id} onChange={choose}
         options={scenes.map(scene => ({ value: scene.id, label: scene.title }))} />
       <Button aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{uiText("生成范围")}</Button>
     </div>
     <div className="storyboard-range-items" data-expanded={expanded}>
-      <div><Checkbox disabled={busy} checked={count === scenes.length} indeterminate={!!count && count < scenes.length}
-        onChange={event => select(event.target.checked)}>{uiText("全选")}</Checkbox>
-        <span>{uiText("已选")} {count}/{scenes.length}</span></div>
       {scenes.map((scene, index) => {
         const status = extractionStatus(draft, scene)
         return <div key={scene.id}>

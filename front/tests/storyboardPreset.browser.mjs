@@ -82,7 +82,7 @@ try {
   await other.goto(url)
   await other.getByText('viduq2', { exact: true }).waitFor()
   await other.close()
-  await page.getByText('目标视频模型', { exact: true }).waitFor()
+  await page.getByRole('term').filter({ hasText: '目标视频模型' }).waitFor()
   await page.getByText(/首帧.*720p.*秒/).first().waitFor()
   await page.getByText(/规划.*预设视频生成卡.*不会生成视频/).waitFor()
   await button('核对生成依据').click()
