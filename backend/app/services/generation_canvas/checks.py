@@ -66,6 +66,12 @@ def check_configuration(card: CheckCard, *, product: bool = False) -> CanvasChec
     )
 
 
+def bind_check_plan(basis, card, model, items):
+    """同一生成依据更换验收模型、能力或可用检查项也需重新核对。"""
+    basis.basis_hash = digest([basis.basis_hash, card.check_model_id, model.model_dump(mode='json') if model else None,
+                               [item.model_dump(mode='json') for item in items]])
+
+
 def _rule_rechecks(report: CanvasCheckReportRead) -> list[str]:
     """Known rule results can be recomputed without a worker task."""
     concluded = {row.item_id for row in report.results}
@@ -214,6 +220,7 @@ class CanvasChecks:
         check_model, reason = await self.check_model(card, check_model_id)
         public = public_check_basis(basis)
         categories, items, _, _ = await self._items(document, basis, public, card, check_model, reason)
+        bind_check_plan(public, card, check_model, items)
         return CanvasCheckPreview(basis=public, categories=categories, items=items,
                                   check_model_id=card.check_model_id,
                                   estimated_calls=estimate_calls(item for item in items if item.enabled))
@@ -229,14 +236,15 @@ class CanvasChecks:
         if basis is None:
             raise diagnostic('CHECK_TARGET_REQUIRED', '请连接并选择本次检查的生成目标', target, blocks=['check'])
         public = public_check_basis(basis)
-        if public.basis_hash != request.basis_hash:
-            raise diagnostic('CHECK_BASIS_CHANGED', '检查依据已变，请刷新后再检查', target, status=409, blocks=['check'])
         check_model, reason = await self.check_model(card, request.check_model_id)
         if focus:
             items, observations = requirement_items(document, basis.card, card, public, reason, focus=focus)
             comparisons = {}
         else:
             _, items, comparisons, observations = await self._items(document, basis, public, card, check_model, reason, lock_files=True)
+            bind_check_plan(public, card, check_model, items)
+        if public.basis_hash != request.basis_hash:
+            raise diagnostic('CHECK_BASIS_CHANGED', '检查依据已变，请刷新后再检查', target, status=409, blocks=['check'])
         selected, omitted = select_check_items(items, request.item_id)
         if request.expected_calls is not None and request.expected_calls != estimate_calls(selected):
             raise diagnostic('CHECK_ESTIMATE_CHANGED', '预计调用次数已变化，请重新确认', target, status=409, blocks=['check'])

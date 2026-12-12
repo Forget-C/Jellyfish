@@ -70,7 +70,15 @@ async def test_batch_check_counts_one_input_four_outputs_and_one_import(runtime,
             body = {'stage': 'post', 'keys': selected, 'expected_calls': 5}
             invalid = await client.post(batch + '/runs', json={**body, 'keys': selected + [selected[0]]})
             assert invalid.status_code == 422
+            body['request_id'] = 'one-confirmation'
+            wrong = await client.post(batch + '/runs', json={**body, 'expected_calls': 4})
+            assert wrong.status_code == 409
             admitted = (await client.post(batch + '/runs', json=body)).raise_for_status().json()['data']
+            replay = (await client.post(batch + '/runs', json=body)).raise_for_status().json()['data']
+            assert [row['id'] for row in replay] == [row['id'] for row in admitted]
+            changed = await client.post(batch + '/runs', json={**body, 'keys': selected[::-1]})
+            assert changed.status_code == 409
+            body.pop('request_id')
             assert [row['product']['position'] for row in admitted[:4]] == [0, 1, 2, 3]
             assert admitted[4]['content']['card_id'] == 'asset'
             for _ in range(5):

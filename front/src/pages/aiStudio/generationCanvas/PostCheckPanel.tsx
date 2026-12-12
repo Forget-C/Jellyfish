@@ -1,3 +1,4 @@
+import { submitCheck } from './submitCheck'
 import { JointCheckPanel } from './JointCheckPanel'
 import { postCategories } from './postCheckCategories'
 import { useUiText } from '../../../uiText'
@@ -113,7 +114,7 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
     setError('')
     try {
       const { run_id: selectedRun, node_id: selectedNode, position: selectedPosition } = fixed.product
-      const response = await Canvases.canvasPostCheckRun({ projectId, canvasId, cardId, runId: selectedRun, nodeId: selectedNode,
+      const response = await submitCheck(Canvases.canvasPostCheckRun, { projectId, canvasId, cardId, runId: selectedRun, nodeId: selectedNode,
         position: selectedPosition, requestBody: { quality, expected_revision: fixed.revision, basis_hash: fixed.basis.basis_hash,
           check_model_id: fixed.check_model_id, expected_calls: itemId ? 1 : fixed.estimated_calls, item_id: itemId } })
       if (response.data) onReport(response.data)

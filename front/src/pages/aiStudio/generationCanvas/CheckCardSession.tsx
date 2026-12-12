@@ -1,3 +1,4 @@
+import { submitCheck } from './submitCheck'
 import { useUiText } from '../../../uiText'
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
 import { ApiError, StudioGenerationCanvasesService as Canvases } from '../../../services/generated'
@@ -182,8 +183,8 @@ function useCheckSession(props: CheckSessionProps) {
         expected_calls: (itemId ? items.find(item => item.id === itemId)?.estimated_calls : preview?.estimated_calls) || 0,
       }
       const response = contentTarget
-        ? await Canvases.canvasContentCheckRun({ projectId, canvasId, cardId, targetCardId: contentTarget.id, requestBody })
-        : await Canvases.canvasCheckRun({ projectId, canvasId, cardId, requestBody: { ...requestBody, target_card_id: targetId } })
+        ? await submitCheck(Canvases.canvasContentCheckRun, { projectId, canvasId, cardId, targetCardId: contentTarget.id, requestBody })
+        : await submitCheck(Canvases.canvasCheckRun, { projectId, canvasId, cardId, requestBody: { ...requestBody, target_card_id: targetId } })
       if (response.data) {
         showReport(response.data)
         setCheckModelId(undefined)

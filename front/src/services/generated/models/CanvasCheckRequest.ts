@@ -6,6 +6,7 @@
  * 生成前检查指定当前直连目标，仅单目标时可省略。
  */
 export type CanvasCheckRequest = {
+    request_id?: (string | null);
     expected_revision: number;
     basis_hash: string;
     check_model_id?: (string | null);
