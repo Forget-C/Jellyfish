@@ -10,10 +10,10 @@ const { chromium } = createRequire(import.meta.url)('playwright')
 const root = fileURLToPath(new URL('..', import.meta.url))
 const output = await browserOutput('jellyfish-chapter-canvas-')
 const context = process.env.CANVAS_TEST_CONTEXT !== '0'
-const api = 'http://127.0.0.1:8807'
+const api = 'http://127.0.0.1:8598'
 const backend = spawn(process.env.CANVAS_TEST_PYTHON || 'python3', ['-m', 'tests.generation_canvas_runtime_browser_server'], {
   cwd: join(root, '../backend'), env: { ...process.env, CANVAS_BROWSER_SCENE_OBJECTS: '1', CANVAS_BROWSER_STORYBOARD_REEXTRACT: '1', CANVAS_TEST_CONTEXT: context ? '1' : '0', CANVAS_BROWSER_STORYBOARD_RECOVERY: '1',
-    CANVAS_BROWSER_MEDIA_STORAGE: join(output, 'media'), PYTHONPATH: join(root, '../backend'), CANVAS_BROWSER_DATABASE: join(output, 'browser.sqlite'), CANVAS_BROWSER_PORT: '8807' }, stdio: ['ignore', 'pipe', 'pipe'],
+    CANVAS_BROWSER_MEDIA_STORAGE: join(output, 'media'), PYTHONPATH: join(root, '../backend'), CANVAS_BROWSER_DATABASE: join(output, 'browser.sqlite'), CANVAS_BROWSER_PORT: '8598' }, stdio: ['ignore', 'pipe', 'pipe'],
 })
 captureBackend(backend, output)
 let server, browser, page
@@ -26,7 +26,7 @@ try {
     await delay(250)
   }
   assert.ok(ready)
-  server = await createServer({ root, cacheDir: join(output, 'vite-cache'), server: { host: '127.0.0.1', port: 4607, strictPort: true, open: false, proxy: { '/api': api } } })
+  server = await createServer({ root, cacheDir: join(output, 'vite-cache'), server: { host: '127.0.0.1', port: 4598, strictPort: true, open: false, proxy: { '/api': api } } })
   await server.listen()
   browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL || 'chrome' })
   page = await browser.newPage({ viewport: { width: 1366, height: 768 } })
@@ -46,7 +46,7 @@ try {
     assert.ok(response.ok, await response.clone().text())
     return (await response.json()).data
   }
-  const origin = 'http://127.0.0.1:4607'
+  const origin = 'http://127.0.0.1:4598'
   const query = '?project_id=canvas-project'
   const controls = api + '/test/runtime-controls'
   const button = name => page.getByRole('button', { name, exact: true })
