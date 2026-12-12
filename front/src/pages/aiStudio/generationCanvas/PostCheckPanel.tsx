@@ -113,8 +113,8 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
     }
   }
 
-  const report = reports.find(row => row.product && productKey(row.product) === selected)
-  const pending = reports.find(row => row.product && productKey(row.product) === selected && reportPending(row))
+  const report = reports.find(row => !row.joint_products?.length && row.product && productKey(row.product) === selected)
+  const pending = reports.find(row => !row.joint_products?.length && row.product && productKey(row.product) === selected && reportPending(row))
   const selectedCategories = card.post_check_categories ?? postCategories.map(item => item.id)
   return <section className="canvas-editor-tab-page generation-check-page generation-check-report" aria-label={uiText("生成后检查")}>
     <label className="generation-check-category-toggle">{uiText("完整交付后自动检查")}<Switch aria-label={uiText("完整交付后自动检查")} checked={!!card.auto_post_check} disabled={configDisabled || running}
@@ -148,7 +148,7 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
           onChange={checked => updateCard({ ...card, disabled_items: checked ? (card.disabled_items || []).filter(id => id !== item.id) : [...(card.disabled_items || []), item.id] })} /><span>{item.label}</span></div>
         <details><summary>{item.requirement}</summary><StandardScope item={item} /><p>{uiText("原要求：")}{item.requirement}</p><details><summary>{uiText("历史来源身份")}</summary><p>{item.source.card_id} / {item.field_id}</p></details>
         {(() => {
-          const latest = reports.find(row => row.product && productKey(row.product) === selected && (row.results.some(result => result.item_id === item.id) || row.executions?.some(execution => execution.item_id === item.id)))
+          const latest = reports.find(row => !row.joint_products?.length && row.product && productKey(row.product) === selected && (row.results.some(result => result.item_id === item.id) || row.executions?.some(execution => execution.item_id === item.id)))
           return latest && <><CheckReportDetails report={latest} itemId={item.id} recheck={{ projectId, canvasId, disabled: configDisabled || cancelling, onReport }} /><Button variant="quiet" size="small" onClick={() => onOpenReport(latest.id)}>{uiText("查看对应报告")}</Button></>
         })()}</details>
         {!item.enabled && <p>{uiText("未纳入整份产物检查，可单项执行")}</p>}

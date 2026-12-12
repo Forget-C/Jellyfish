@@ -126,9 +126,13 @@ class CanvasPostChecks:
         _, target_id = check_target(CanvasOutputContext(CanvasDocument.model_validate(canvas.document)), card_id)
         if target_id is None:
             return []
+        return await self.retained_products(canvas_id, [target_id])
+
+    async def retained_products(self, canvas_id, target_ids):
+        """在一个已授权的画布内查询指定生成目标的历史产物。"""
         rows = await self.db.execute(select(CanvasRunNode.id, CanvasRunNode.run_id, CanvasRunNode.status,
             CanvasRunNode.result_set_id, CanvasRunNode.outputs, CanvasRun.revision).join(CanvasRun, CanvasRun.id == CanvasRunNode.run_id)
-            .where(CanvasRunNode.canvas_id == canvas_id, CanvasRunNode.card_id == target_id, CanvasRunNode.status.in_(_RETAINED_STATUSES))
+            .where(CanvasRunNode.canvas_id == canvas_id, CanvasRunNode.card_id.in_(target_ids), CanvasRunNode.status.in_(_RETAINED_STATUSES))
             .order_by(CanvasRun.created_at.desc(), CanvasRun.revision.desc(), CanvasRun.id.desc()))
         return [_product(row, output, index, row.revision) for row in rows
                 for index, output in enumerate(row.outputs) if is_check_product(output)]

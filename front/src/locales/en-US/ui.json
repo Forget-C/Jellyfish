@@ -1,4 +1,13 @@
 {
+  "联合验收": "Joint review",
+  "接缝顺序": "Review order",
+  "添加历史产物": "Add historical output",
+  "按制作片段预填": "Use production segment order",
+  "核对联合验收": "Preview joint review",
+  "确认联合验收": "Confirm joint review",
+  "取消确认": "Cancel confirmation",
+  "预计调用 {{count}} 次": "Estimated calls: {{count}}",
+  "按播放顺序选择至少两份产物，包含当前目标。只检查相邻接缝。": "Choose at least two outputs in playback order, including this target. Only adjacent cuts are reviewed.",
   "第 {{index}} / {{total}} 段": "Segment {{index}} of {{total}}",
   "仅本段排除": "Exclude from this segment",
   "动态引用 {{source}}": "Live reference to {{source}}",
