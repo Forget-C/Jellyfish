@@ -33,24 +33,32 @@ const draftLabels: Record<string, string> = {
 function DraftPreview({ edit, document }: { edit: CanvasAssistantChange; document: CanvasDocument }) {
   const uiText = useUiText()
   const preview = edit.prompt_preview
-  if (!preview || !('basis_ids' in edit.target)) return null
+  if (edit.target.kind !== 'model_prompt_segment' || !('segment_id' in edit.target)) return null
+  const target = edit.target
   const label = (key: string) => uiText(draftLabels[key] || key)
   const sourceName = (id: string) => {
     const card = document.cards?.find(item => item.id === id)
     return document.display_titles?.[`card:${id}`] || (card && 'name' in card && card.name) || id
   }
-  return <details>
-    <summary>{uiText('实际提交预览')}</summary>
-    <p>{preview.text}</p>
-    <dl>
-      {!!edit.target.basis_ids?.length && <><dt>{uiText('创作依据')}</dt><dd>{edit.target.basis_ids.map(sourceName).join(' · ')}</dd></>}
-      {preview.model_id && <><dt>{uiText('模型')}</dt><dd>{preview.model_id}</dd></>}
-      {Object.entries(preview.parameters).map(([key, value]) => <div key={key}><dt>{label(key)}</dt>
-        <dd>{typeof value === 'boolean' ? uiText(value ? '开启' : '关闭') : value}</dd></div>)}
-      {Object.entries(preview.uses).map(([id, ports]) => <div key={id}><dt>{sourceName(id)}</dt><dd>{ports.map(label).join(' · ')}</dd></div>)}
-    </dl>
-    {preview.diagnostics.map((message, index) => <p key={index}>{message}</p>)}
-  </details>
+  return <>
+    {preview?.shot_card_id && <p>{sourceName(preview.shot_card_id)}{preview.segment_index && ' · ' + uiText('第 {{index}} / {{total}} 段', {
+      index: preview.segment_index, total: preview.segment_count,
+    })}</p>}
+    {edit.before && <p>{edit.before} → {'exclude' in target && target.exclude ? uiText('仅本段排除') : edit.after}
+      {'text_source_id' in target && target.text_source_id && ' · ' + uiText('动态引用 {{source}}', { source: sourceName(target.text_source_id) })}</p>}
+    {preview && <details>
+      <summary>{uiText('实际提交预览')}</summary>
+      <p>{preview.text}</p>
+      <dl>
+        {'basis_ids' in target && !!target.basis_ids?.length && <><dt>{uiText('创作依据')}</dt><dd>{target.basis_ids.map(sourceName).join(' · ')}</dd></>}
+        {preview.model_id && <><dt>{uiText('模型')}</dt><dd>{preview.model_id}</dd></>}
+        {Object.entries(preview.parameters).map(([key, value]) => <div key={key}><dt>{label(key)}</dt>
+          <dd>{typeof value === 'boolean' ? uiText(value ? '开启' : '关闭') : value}</dd></div>)}
+        {Object.entries(preview.uses).map(([id, ports]) => <div key={id}><dt>{sourceName(id)}</dt><dd>{ports.map(label).join(' · ')}</dd></div>)}
+      </dl>
+      {preview.diagnostics.map((message, index) => <p key={index}>{message}</p>)}
+    </details>}
+  </>
 }
 
 /** A stored edit preview with explicit apply and reject actions. */
@@ -385,7 +393,7 @@ export function AssistantEditGroups({ groups, undone, current, editDisabled, pla
         <p className={activeGroups.some(group => group.edits.some(edit => edit.target.kind === 'chapter_scene'))
           ? undefined : 'canvas-assistant-confirmation-summary'}>{activeGroups.find(group => group.suggestion)?.suggestion
           || proposalSuggestion(activeGroups.flatMap(group => group.edits), uiText)}</p>
-        {activeGroups.flatMap(group => group.edits).filter(edit => edit.card_id === activeReview[0] && edit.prompt_preview)
+        {activeGroups.flatMap(group => group.edits).filter(edit => edit.card_id === activeReview[0] && edit.target.kind === 'model_prompt_segment')
           .map(edit => <DraftPreview key={JSON.stringify(edit.target)} edit={edit} document={document} />)}
         {activeGroups.flatMap(group => group.edits).map(edit => 'affected_shots' in edit.target &&
           edit.target.affected_shots.length > 0 && <details key={edit.card_id}>
@@ -449,7 +457,7 @@ export function currentText(draft: Record<string, unknown>, edit: CanvasAssistan
   const document = draft as CanvasDocument
   const cardId = 'movement_card_id' in target ? target.movement_card_id : edit.card_id
   const card = document.cards?.find(item => item.id === cardId)
-  if ('requirement_id' in target) return card && 'acceptance_requirements' in card ? card.acceptance_requirements?.find(item => item.id === target.requirement_id)?.content || '' : card ? '' : undefined
+  if ('requirement_id' in target && !('segment_id' in target)) return card && 'acceptance_requirements' in card ? card.acceptance_requirements?.find(item => item.id === target.requirement_id)?.content || '' : card ? '' : undefined
   if (target.kind === 'card_display_title') return card ? document.display_titles?.[`card:${cardId}`] ?? '' : undefined
   if ('movement_card_id' in target) return card?.type === 'direction.movement' && 'fields' in card
     ? card.fields?.[target.movement_field]?.text : undefined
@@ -466,6 +474,18 @@ export function currentText(draft: Record<string, unknown>, edit: CanvasAssistan
   if ('segment_id' in target && card && 'prompt' in card) {
     const part = card.prompt?.segments?.find(item => 'id' in item && item.id === target.segment_id)
     if (!card.prompt?.segments?.length && 'basis_ids' in target && target.basis_ids) return ''
-    return part && 'text' in part ? part.text : undefined
+    if (part?.kind === 'requirement') {
+      const source = document.cards?.find(item => item.id === part.card_id)
+      return source && 'acceptance_requirements' in source ? source.acceptance_requirements?.find(item => item.id === part.requirement_id)?.content : undefined
+    }
+    if (part?.kind === 'reference') {
+      const binding = card.input_bindings?.find(item => item.id === part.binding_id)
+      const source = document.cards?.find(item => item.id === binding?.source.card_id)
+      return source && 'text' in source ? source.text : undefined
+    }
+    if (part && 'text' in part) {
+      if ('match_text' in target && target.match_text && part.text?.split(target.match_text).length === 2) return target.match_text
+      return part.text
+    }
   }
 }

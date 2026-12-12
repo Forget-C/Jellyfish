@@ -76,6 +76,16 @@ async def test_shot_prompt_uses_only_approved_sources(runtime, image_storage, mo
                     'unread': {'card_ids': ['shot', 'one', 'two']},
                     'inspect': {'include_history': True},
                 }.get(action, {})
+            if results and action.startswith('local-'):
+                args = {'groups': [{'title': '局部例外', 'changes': [
+                    {'kind': 'edit_field', 'change': {'card_id': 'one', 'text': value, 'target': {
+                        'kind': 'model_prompt_segment', 'segment_id': segment_id, **fields}}}
+                    for segment_id, value, fields in [
+                        ('body', '缓慢推近', {'match_text': '快速推近', 'basis_ids': ['shot']}),
+                        ('umbrella', '右手握伞', {'match_text': '右手撑伞', 'text_source_id': 'group', 'requirement_id': 'hand'}),
+                        ('speed', '排除', {'exclude': True}),
+                        ('note', '伪造文本', {'text_source_id': 'shared-note'}),
+                    ]]}]}
             message['tool_calls'] = [{'id': name + str(len(reads)), 'type': 'function',
                                       'function': {'name': name, 'arguments': json.dumps(args)}}]
         return httpx.Response(200, request=request, json={'id': 'answer', 'object': 'chat.completion', 'created': 1,
@@ -105,6 +115,55 @@ async def test_shot_prompt_uses_only_approved_sources(runtime, image_storage, mo
         reopened = (await client.get(url)).json()['data']['document']
         if action == 'reject':
             assert reopened == saved['document']
+    # 仅修订第一个制作片段，同时保留人工补充、首帧与独立验收。
+    one = next(card for card in reopened['cards'] if card['id'] == 'one')
+    one['prompt']['segments'][0]['text'] = '推门，快速推近。'
+    one['prompt']['segments'].extend([
+        {'id': 'umbrella', 'kind': 'text', 'text': '她右手撑伞。'},
+        {'id': 'speed', 'kind': 'requirement', 'card_id': 'group', 'requirement_id': 'speed'},
+        {'id': 'note', 'kind': 'text', 'text': '细雨。'},
+    ])
+    one['acceptance_requirements'] = [{'id': 'local', 'content': '雨伞不变形'}]
+    reopened['cards'].append({'id': 'shared-note', 'type': 'content.text', 'text': '雨点落下。'})
+    reopened['edges'].append({'id': 'note-edge', 'source_card': 'shared-note', 'source_port': 'text',
+                              'target_card': 'one', 'target_port': 'text'})
+    reopened['input_order']['one']['text'] = ['note-edge']
+    reopened['cards'].append({'id': 'group', 'type': 'direction.criterion', 'criterion_id': 'group', 'name': '共享要求',
+                              'acceptance_requirements': [{'id': 'hand', 'content': '右手握伞'}, {'id': 'speed', 'content': '快速推近'}]})
+    reopened['edges'].append({'id': 'criteria', 'source_card': 'group', 'source_port': 'criterion',
+                              'target_card': 'one', 'target_port': 'acceptance_basis'})
+    reopened['input_order']['one']['acceptance_basis'] = ['criteria']
+    await save_canvas(client, url, reopened, saved['revision'] + 1)
+    for action in ('local-reject', 'local-stale', 'local-approve'):
+        saved = (await client.get(url)).json()['data']
+        turn = await observe_canvas_turn(client, append_canvas_path(url, '/assistant'), json={
+            'request_id': action, 'text': '只把这段快速推近改成缓慢推近，排除原速度引用，右手撑伞替换成共享握伞要求',
+            'context': {'draft': saved['document'], 'revision': saved['revision'], 'scope': 'selection', 'card_ids': ['one', 'shared-note']}})
+        assert turn.detail.get('proposal'), str(turn.detail)[:1500]
+        edits = turn.detail['proposal']['groups'][0]['edits']
+        assert edits[0]['before'] == '快速推近' and edits[0]['after'] == '缓慢推近'
+        assert edits[2]['before'] == '快速推近' and edits[2]['after'] == ''
+        assert edits[3]['after'] == '雨点落下。'
+        assert edits[0]['prompt_preview']['shot_card_id'] == 'shot'
+        assert edits[0]['prompt_preview']['segment_index'] == 1
+        if action == 'local-stale':
+            changed = next(card for card in saved['document']['cards'] if card['id'] == 'one')
+            changed['prompt']['segments'][0]['text'] += '停步。'
+            await save_canvas(client, url, saved['document'], saved['revision'])
+        result = await client.post(canvas_chat_action_url(url, '/proposals/' + action), json={
+            'action': 'reject' if action == 'local-reject' else 'approve', 'expected_revision': saved['revision']})
+        assert result.is_success, result.text
+        reopened = (await client.get(url)).json()['data']['document']
+        if action == 'local-stale':
+            assert result.json()['data']['conflicts']
+        if action != 'local-approve':
+            assert reopened == saved['document']
+    assert not sent
+    first = next(card for card in reopened['cards'] if card['id'] == 'one')
+    assert first['acceptance_requirements'][0]['id'] == 'local'
+    assert next(part for part in first['prompt']['segments'] if part['kind'] == 'requirement')['requirement_id'] == 'hand'
+    assert [c for c in reopened['cards'] if c['id'] != 'one'] == [c for c in saved['document']['cards'] if c['id'] != 'one']
+    plans['one'] = ('推门，缓慢推近。停步。她右手握伞。雨点落下。', 5)
     transport = httpx.AsyncClient(transport=httpx.MockTransport(lambda req: httpx.Response(500)))
     worker = TaskWorker(runtime.sessions, client=transport)
     try:

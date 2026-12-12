@@ -550,6 +550,11 @@ const provider = createHttpServer(async (request, response) => {
           })] },
         ]),
       }] }
+    } else if (draftText === '只改第一段的快速推近' && !proposed) {
+      answer = { role: 'assistant', tool_calls: [{ id: 'proposal', type: 'function', function: preview([
+        { title: '局部改稿', changes: [editChange({ card_id: 'target',
+          target: { kind: 'model_prompt_segment', segment_id: 'text', match_text: '快速推近' }, text: '缓慢推近' })] },
+      ]) }] }
     } else if (requestEdit && !proposed) {
       const card = draft.cards.find(item => item.id === draft.target_card_ids[0])
       const target = card.type === 'direction.movement'
@@ -1298,6 +1303,35 @@ try {
       assert.equal(await decisionEntry(approvalTitle).count(), 0)
     }
     console.log('Verified explicit budget continuation and deferral across both canvas kinds.')
+  } else if (process.env.CANVAS_ASSISTANT_LOCAL_ONLY) {
+    const url = canvasApi + '/' + free.id
+    const read = async () => (await (await fetch(url)).json()).data
+    const write = (path, method, body) => fetch(url + path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    const saved = await read()
+    const document = { ...saved.document, cards: [
+      { id: 'shot', type: 'direction.shot', name: '雨夜', productions: ['target', 'other'].map(model_card_id => ({ model_card_id, role: 'segment' })) },
+      ...['target', 'other'].map(id => ({ id, type: 'model.video', prompt: { segments: [{ id: 'text', kind: 'text', text: '雨中快速推近。' }] } })),
+    ] }
+    const seed = await write('', 'PUT', { request_id: 'local', expected_revision: saved.revision, document })
+    assert.ok(seed.ok, await seed.clone().text())
+    assert.ok((await write('/assistant/model', 'PATCH', { model_id: 'browser-tool-model' })).ok)
+    await page.goto(base + '/canvases/' + free.id)
+    await page.locator('[data-card-id="target"]').waitFor()
+    await open()
+    const composer = panel.getByRole('textbox', { name: '给画布助手发消息' })
+    await composer.fill('只改第一段的快速推近')
+    await composer.press('Enter')
+    const review = activeDecision(approvalTitle)
+    await review.getByText('雨夜 · 第 1 / 2 段', { exact: true }).first().waitFor()
+    await review.getByText('实际提交预览', { exact: true }).first().click()
+    await review.getByText('雨中缓慢推近。', { exact: true }).first().waitFor()
+    assert.equal((await read()).document.cards[1].prompt.segments[0].text, '雨中快速推近。')
+    await review.getByRole('button', { name: '同意', exact: true }).click()
+    await panel.getByRole('status', { name: '画布执行结果' }).last().waitFor()
+    await page.reload()
+    await page.locator('[data-card-id="target"]').waitFor()
+    assert.deepEqual((await read()).document.cards.slice(1).map(card => card.prompt.segments[0].text), ['雨中缓慢推近。', '雨中快速推近。'])
+    console.log('PASS scoped prompt review and reopen')
   } else if (process.env.CANVAS_ASSISTANT_CARD_REVISION_ONLY || process.env.CANVAS_ASSISTANT_TEXT_APPROVAL_ONLY) {
     const textApproval = !!process.env.CANVAS_ASSISTANT_TEXT_APPROVAL_ONLY
     for (const canvas of [free, scene]) {

@@ -1,4 +1,7 @@
 {
+  "第 {{index}} / {{total}} 段": "Segment {{index}} of {{total}}",
+  "仅本段排除": "Exclude from this segment",
+  "动态引用 {{source}}": "Live reference to {{source}}",
   "请先替换或解除以下卡片中的引用：{{targets}}": "Replace or remove references in these cards first: {{targets}}",
   "{{uses}} 处引用，涉及 {{targets}} 张生成卡": "{{uses}} references across {{targets}} generation cards",
   "{{title}} · {{count}} 处": "{{title}} · {{count}} references",

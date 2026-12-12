@@ -296,9 +296,11 @@ class CanvasPlanningTools:
 
         if any(isinstance(edit.target, VideoDurationEdit) for edit in group.edits):
             await self._validate_durations(db, project_canvas_edit_group(current.document, checked), group)
+        previewed = set()
         for edit in group.edits:
-            if not isinstance(edit.target, ModelPromptSegmentEdit) or edit.target.basis_ids is None:
+            if not isinstance(edit.target, ModelPromptSegmentEdit) or edit.card_id in previewed:
                 continue
+            previewed.add(edit.card_id)
             candidate = project_canvas_edit_group(current.document, checked)
             card = next(item for item in candidate.cards if item.id == edit.card_id)
             compiled = await canvas_generation_inputs(db, self.project_id).compile_document(
@@ -307,7 +309,10 @@ class CanvasPlanningTools:
             for binding in card.input_bindings:
                 if any(output.source == binding.source for output in compiled.media):
                     uses.setdefault(binding.source.card_id, []).append(binding.input_port)
+            from app.services.generation_canvas.prompt_basis import production_scope
+            scope = production_scope(candidate, [card.id], '').get(card.id, {})
             edit.prompt_preview = PromptDraftPreview(
+                shot_card_id=scope.get('shot_card_id'), segment_index=scope.get('segment_index'), segment_count=scope.get('segment_count'),
                 text=compiled.text, model_id=card.model_id, parameters=card.config.model_dump(exclude_none=True),
                 uses=uses, diagnostics=[issue.message for issue in compiled.diagnostics],
             )
