@@ -299,7 +299,8 @@ try {
   await page.getByText('开场', { exact: true }).last().click()
   await drawer.getByText('等待「开场」确认承接').waitFor()
   await request(api + '/test/runtime-controls', 'POST', { storyboard_review_release: 0 })
-  await button('开始生成（2 场）').click()
+  // 保存承接关系后 Ant 的加载图标仍可能短暂参与按钮的无障碍名称。
+  await drawer.getByRole('button', { name: /开始生成（2 场）$/ }).click()
   await drawer.getByText('0/3', { exact: true }).waitFor()
   await page.reload()
   await drawer.getByText('等待「开场」确认承接').waitFor()
