@@ -227,14 +227,20 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
       scrollPositions.current[tab] = page.scrollTop
     }
   }}>
+    <AcceptanceCandidates>{candidates => <>
     <div className="generation-check-settings">
-      {state.targets.length > 1 ? <label>{uiText(contentTarget ? "验收目标" : "生成目标")}
-        <Select aria-label={uiText(contentTarget ? "验收目标" : "生成目标")} value={state.targetId} onChange={state.setTargetId} disabled={running}
+      {tab === 'history' ? <p>{report && <span>{uiText("验收目标")} · {report.basis.target_card_id}</span>}</p>
+        : state.targets.length > 1 ? <label>{uiText(contentTarget ? "验收目标" : "生成目标")}
+        <Select aria-label={uiText(contentTarget ? "验收目标" : "生成目标")} value={state.targetId} disabled={running}
+          onChange={id => {
+            if (tab === 'pre' && !state.generationTargets.includes(id)) setTab('post')
+            state.setTargetId(id)
+          }}
           options={state.targets.map(id => ({ value: id, label: state.document.display_titles?.[`card:${id}`] || `${state.cardName(id)} · ${id.slice(0, 8)}` }))} />
       </label> : <p>{uiText(contentTarget ? "验收目标" : "生成目标")} <Tooltip title={targetName} trigger={['hover', 'focus', 'click']}><span tabIndex={0}>{targetName}</span></Tooltip></p>}
       {!direct && (tab === 'history'
-        ? <p style={{ height: token.controlHeight }}>{report && <span>{uiText("检查模型")} · {state.modelName(report.check_model_id)}</span>}</p>
-        : <label>{uiText("本卡默认模型")}<Select aria-label={uiText("本卡默认模型")} placeholder={uiText("沿用默认验收模型")} allowClear disabled={disabled || running} value={card.check_model_id ?? undefined} options={modelOptions} onChange={value => onChange({ ...card, check_model_id: value ?? null })} /></label>)}
+        ? <p>{report && <span>{uiText("检查模型")} · {state.modelName(report.check_model_id)}</span>}</p>
+        : <label>{uiText("本卡默认模型")}<Select aria-label={uiText("本卡默认模型")} showSearch={{ optionFilterProp: 'label' }} placeholder={uiText("沿用默认验收模型")} allowClear disabled={disabled || running} value={card.check_model_id ?? undefined} options={modelOptions} onChange={value => onChange({ ...card, check_model_id: value ?? null })} /></label>)}
     </div>
     <ConfigProvider theme={{ components: { Switch: { colorPrimary: token.colorTextSecondary, colorPrimaryHover: token.colorText } } }}>
       <CanvasEditorFooter.Provider value={footer}>
@@ -248,9 +254,10 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
                 {legacy.scope?.condition && <p>{uiText("适用条件：")}{legacy.scope.condition}</p>}
                 {legacy.source_locator && <p>{uiText("卡片原始来源")} · {legacy.source_locator}</p>}
               </details>}
-              <AcceptanceCandidates>{candidates => <AcceptanceRequirementsEditor candidates={candidates} footer={tab === 'requirements' && visible ? footer : null}
-                onUndoDesign={state.onUndoDesign} card={card} document={state.document} disabled={disabled} onChange={onChange} />}</AcceptanceCandidates>
+              <AcceptanceRequirementsEditor sessionOpen={visible} candidates={candidates} footer={tab === 'requirements' && visible ? footer : null}
+                onUndoDesign={state.onUndoDesign} card={card} document={state.document} disabled={disabled} onChange={onChange} />
             </section> }],
+          ...contentTarget && !state.generationTargets.length ? [] : [{ key: 'pre', label: uiText("生成前检查"), forceRender: true, children: pre }],
           ...contentTarget ? [{ key: 'post', label: uiText("产物验收"), children:
             <section className="canvas-editor-tab-page generation-check-page">
               <strong>{targetName} · {contentTarget.id}</strong>
@@ -267,8 +274,7 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
                   onClick={() => void run(item.id)}>{uiText("检查此项")}</Button>
               </div>)}
             </section> }] : [
-          { key: 'pre', label: uiText("生成前检查"), forceRender: true, children: pre },
-          { key: 'post', label: uiText("生成后检查"), forceRender: true, children: editorOpen && <PostCheckPanel key={state.targetId} checkModelId={state.checkModelId} modelName={state.modelName}
+          { key: 'post', label: uiText(direct ? "生成后检查" : "产物验收"), forceRender: true, children: editorOpen && <PostCheckPanel key={state.targetId} checkModelId={state.checkModelId} modelName={state.modelName}
             projectId={projectId} canvasId={canvasId} cardId={cardId} savedRevision={savedRevision}
             active={!!editorOpen && tab === 'post'} disabled={!!disabled || !!documentPending || cancelling} reports={reports} onReport={accepted => {
               showReport(accepted)
@@ -282,11 +288,12 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
         ]} />
       </CanvasEditorFooter.Provider>
     </ConfigProvider>
+    </>}</AcceptanceCandidates>
     {state.error && <Alert type="warning" showIcon message={state.error} action={<Button size="small" onClick={state.refresh}>{uiText("刷新")}</Button>} />}
     <footer className="generation-check-footer">
       {tab !== 'history' && tab !== 'requirements' && <div className="check-model-picker">
         <label>{uiText("本次验收模型")}
-        <Select aria-label={uiText("本次验收模型")} allowClear disabled={disabled || running}
+        <Select aria-label={uiText("本次验收模型")} showSearch={{ optionFilterProp: 'label' }} allowClear disabled={disabled || running}
           value={state.checkModelId} placeholder={state.modelName(state.preview?.check_model_id)}
           options={modelOptions} onChange={state.setCheckModelId} />
         </label>

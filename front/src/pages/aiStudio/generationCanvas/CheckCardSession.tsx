@@ -80,7 +80,9 @@ function useCheckSession(props: CheckSessionProps) {
   const targets = direct ? [cardId] : (document.edges || [])
     .filter(edge => edge.target_card === cardId && edge.target_port === 'check_basis').map(edge => edge.source_card)
   const [selectedTarget, setTargetId] = useState<string>()
-  const targetId = selectedTarget && targets.includes(selectedTarget) ? selectedTarget : targets[0]
+  const generationTargets = targets.filter(id => document.cards?.some(row => row.id === id && row.type?.startsWith('model.')))
+  const selected = selectedTarget && targets.includes(selectedTarget) ? selectedTarget : targets[0]
+  const targetId = tab === 'pre' && generationTargets.length && !generationTargets.includes(selected) ? generationTargets[0] : selected
   const contentTarget = document.cards?.find(row => row.id === targetId && ['content.text', 'content.image', 'content.video'].includes(row.type || ''))
   const saved = props.savedCard?.type === raw.type && props.savedCard?.id === cardId
   const observedIds = preview?.basis?.observed_model_inputs || []
@@ -123,11 +125,11 @@ function useCheckSession(props: CheckSessionProps) {
   }, [uiText, projectId, canvasId, cardId, savedRevision, saved, refresh, editorOpen, checkModelId, targetId])
 
   const checking = reports.some(reportPending)
-  // 仅保留浏览位置，临时模型和指定产物只属于本次打开的目标。
+  // 仅保留浏览位置，临时模型和指定产物只属于本次打开的会话。
   useEffect(() => {
     setCheckModelId(undefined)
     if (!editorOpen) { setPostTarget(undefined); setTargetId(undefined) }
-  }, [editorOpen, targetId])
+  }, [editorOpen])
   useEffect(() => {
     if (!saved || cancelling || !checking) return
     let active = true
@@ -242,7 +244,7 @@ function useCheckSession(props: CheckSessionProps) {
   return { ...props, direct, contentTarget, raw, modelName, checkModelId, setCheckModelId, card, projectId, canvasId, cardId, preview, basis, reports, report, items, categories, selectedCategories,
     enabledItems, included, comparable, blocked, ready, reason, running, cancelling, checking, loading, error, run, cancel, showReport,
     refresh: () => setRefresh(value => value + 1), tab: contentTarget && tab === 'pre' ? 'post' : tab, setTab, itemTarget, openItem, postTarget, setPostTarget,
-    selectedReportId, reportSelection, setSelectedReportId, currentPending, itemChecking, reportFilter, setReportFilter, latest, itemState, faceItems, cardName, itemName, targets, targetId, setTargetId, openReport, canLocateSource }
+    selectedReportId, reportSelection, setSelectedReportId, currentPending, itemChecking, reportFilter, setReportFilter, latest, itemState, faceItems, cardName, itemName, targets, generationTargets, targetId, setTargetId, openReport, canLocateSource }
 }
 
 const CheckContext = createContext<ReturnType<typeof useCheckSession> | undefined>(undefined)

@@ -60,7 +60,17 @@ try {
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 })
     await page.locator(`.generation-card-editor:visible[data-narrow="${width === 390}"]`).waitFor()
+    await dialog.evaluate(node => Promise.all(node.getAnimations({ subtree: true }).filter(item => item.effect?.getTiming().iterations === 1).map(item => item.finished.catch(() => {}))))
     const position = await add.boundingBox()
+    await list.evaluate(node => new Promise(resolve => {
+      node.scrollTop = 120
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+    }))
+    const scrollTop = await list.evaluate(node => node.scrollTop)
+    assert.ok(scrollTop > 0)
+    await dialog.getByRole('tab', { name: '检查记录' }).click()
+    await dialog.getByRole('tab', { name: '验收要求' }).click()
+    assert.equal(await list.evaluate(node => node.scrollTop), scrollTop)
     for (const ratio of [0, .5, 1]) {
       await list.evaluate((node, fraction) => { node.scrollTop = node.scrollHeight * fraction }, ratio)
       assert.deepEqual(await add.boundingBox(), position)
