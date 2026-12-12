@@ -11,7 +11,6 @@ import { WorkbenchButton as Button } from '../../../components/workbench/Workben
 import { WorkbenchDialogActions } from '../../../components/workbench/WorkbenchModal'
 import { CanvasEditorFooter, CanvasEditorTitle } from './CanvasCardEditor'
 import { CanvasEditorTabs } from './CanvasEditorTabs'
-import { JointCheckPanel } from './JointCheckPanel'
 import { PostCheckPanel } from './PostCheckPanel'
 import { BasisDetails, CheckReportDetails, FixedContent, StandardScope } from './CheckReportDetails'
 import { checkApplicability, productApplicability, reportPending, useCheckCard } from './CheckCardSession'
@@ -19,7 +18,7 @@ import './checkCard.css'
 
 export function checkReportLabel(report: CanvasCheckReportRead) {
   const time = new Date(report.created_at).toLocaleString(currentLanguage(), { hour12: false })
-  if (report.joint_products?.length) return `${time} · ${uiText("联合验收")} · ${report.joint_products.map(row => row.source.card_id).join(' → ')}`
+  if (report.joint_products?.length) return `${time} · ${uiText("衔接检查")} · ${report.joint_products.map(row => row.source.card_id).join(' → ')}`
   if (report.content) return `${time} · ${uiText("产物验收")} · ${report.content.card_id} · ${uiText("修订")} ${report.basis.revision}`
   const subject = report.product ? uiText("产物 {{position}} · 运行 {{run}}", { position: report.product.position + 1, run: report.product.run_id.slice(0, 8) }) : uiText("目标 {{id}}", { id: report.basis.target_card_id.slice(0, 8) })
   return `${time} · ${uiText(report.automatic ? '自动生成后' : report.product ? '生成后' : '生成前')} · ${uiText(report.recheck ? '复核' : report.scope === 'item' ? '单项' : '整卡')} · ${subject}`
@@ -94,6 +93,7 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
     }
   }, [reportSelection])
 
+  const groupKey = (category: string) => JSON.stringify([state.targetId, category])
   const targetItem = items.find(item => item.id === state.itemTarget?.id)
   useLayoutEffect(() => {
     const target = state.itemTarget
@@ -105,7 +105,7 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
       row.scrollIntoView({ block: 'nearest' })
       row.querySelector<HTMLElement>('.generation-check-item-title')?.focus({ preventScroll: true })
     })
-    setOpenGroups(previous => previous[targetItem.category] === true ? previous : { ...previous, [targetItem.category]: true })
+    setOpenGroups(previous => previous[groupKey(targetItem.category)] === true ? previous : { ...previous, [groupKey(targetItem.category)]: true })
     setExpanded(previous => previous.includes(target.id) ? previous : [...previous, target.id])
     return () => cancelAnimationFrame(frame)
   }, [state.itemTarget, targetItem, visible, tab])
@@ -125,22 +125,36 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
     {pending ? <Button loading={cancelling} disabled={disabled || cancelling || pending.executions?.every(row => !['queued', 'running'].includes(row.status) || row.cancel_requested)} onClick={() => void cancel(pending.id)}>{uiText("取消本轮检查")}</Button>
       : <Button variant="primary" loading={running} disabled={blocked || !ready} onClick={() => void run()}>{contentTarget ? uiText("验收内容") : reports.some(row => !row.product) ? uiText("重新检查") : uiText("检查")}</Button>}
   </WorkbenchDialogActions>
+  const groups = categories.map(category => {
+    const children = items.filter(item => item.category === category.id)
+    const enabled = selectedCategories.includes(category.id)
+    const count = enabled ? children.filter(item => included(item.id)).length : 0
+    const attentionCount = children.filter(item => item.availability === 'unavailable'
+      || ['明确问题', '无法判断', '执行失败', '待重查', '风险建议'].includes(itemState(item))).length
+    return { category, children, enabled, count, attentionCount, empty: !children.length && category.availability === 'not_applicable' }
+  })
+  const empty = groups.filter(group => group.empty)
+  // 首次查看按待关注项排序。后续轮询只更新计数，避免打断阅读和手动折叠。
+  const [priority, setPriority] = useState<{ target?: string; ids: string[] }>()
+  useLayoutEffect(() => {
+    if (!visible || loading || tab !== 'pre' || !basis || priority?.target === state.targetId) return
+    setPriority({ target: state.targetId, ids: groups.filter(group => group.attentionCount || group.category.availability === 'unavailable').map(group => group.category.id) })
+  }, [visible, loading, tab, basis, priority, state.targetId, groups])
+  const rank = (id: string) => priority?.ids.includes(id) ? 0 : 1
   const pre = <section className="canvas-editor-tab-page generation-check-page" aria-label={uiText("生成前检查")}>
     <div className="generation-check-intro"><span>{uiText("仅核对本次采用的要求，结论供生成决策参考。")}</span><Button variant="quiet" size="small" disabled={loading || running || documentPending} onClick={state.refresh}>{uiText("刷新检查依据")}</Button></div>
+    {!state.targets.length && <p role="status">{uiText("请将生成卡或内容卡连接到本验收卡。")}</p>}
     {basis && <BasisDetails basis={basis} label={uiText("生成检查依据")} />}
     {state.itemTarget && !targetItem && !loading && <p role="status">{uiText("指定检查项暂不可用")}</p>}
     {!items.length && !state.reason && !loading && <p>{uiText("当前没有适用检查项")}</p>}
-    {categories.filter(category => !direct || category.availability !== 'not_applicable').map(category => {
-      const children = items.filter(item => item.category === category.id)
-      const enabled = selectedCategories.includes(category.id)
-      const groupOpen = openGroups[category.id] ?? children.length > 0
-      const attentionCount = children.filter(item => ['明确问题', '无法判断', '执行失败', '待重查', '风险建议'].includes(itemState(item))).length
+    {groups.filter(group => !group.empty).sort((a, b) => rank(a.category.id) - rank(b.category.id)).map(({ category, children, enabled, count, attentionCount }) => {
+      const groupOpen = openGroups[groupKey(category.id)] ?? true
       return <section key={category.id} aria-label={uiText(category.label)} className="generation-check-category">
         <div className="generation-check-category-heading">
           <Button variant="quiet" className="generation-check-item-title" title={uiText(category.label)} aria-expanded={groupOpen}
-            onClick={() => setOpenGroups(previous => ({ ...previous, [category.id]: !groupOpen }))}
+            onClick={() => setOpenGroups(previous => ({ ...previous, [groupKey(category.id)]: !groupOpen }))}
             icon={<CaretRightOutlined rotate={groupOpen ? 90 : 0} />}>{uiText(category.label)}</Button>
-          <small>{uiText("启用")} {enabled ? children.filter(item => included(item.id)).length : 0}／{children.length}{attentionCount > 0 && uiText(" · 待关注 {{attentionCount}}", { attentionCount })}</small>
+          <small>{children.length > 0 && (count ? `${uiText("启用")} ${count}／${children.length}` : uiText("全部关闭"))}{attentionCount > 0 && uiText(" · 待关注 {{attentionCount}}", { attentionCount })}</small>
           {!direct && <Switch size="small" aria-label={uiText("启用类别：{{label}}", { label: uiText(category.label) })} checked={enabled} disabled={disabled || running} onChange={checked => onChange({ ...card, enabled_categories: checked ? [...new Set([...selectedCategories, category.id])] : selectedCategories.filter(id => id !== category.id) })} />}
         </div>
         <div hidden={!groupOpen} className="generation-check-category-content">
@@ -172,6 +186,10 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
         </div>
       </section>
     })}
+    {!direct && empty.length > 0 && <details className="generation-check-empty" aria-label={uiText("空分类")}>
+      <summary>{uiText("空分类")} · {empty.length}</summary>
+      {empty.map(({ category }) => <p key={category.id}><strong>{uiText(category.label)}</strong> · {uiText(category.reason || "不适用")}</p>)}
+    </details>}
   </section>
   const history = <section className="canvas-editor-tab-page generation-check-page generation-check-report" aria-label={uiText("检查报告")}>
     <label>{uiText("记录范围")}<Select aria-label={uiText("检查记录筛选")} value={filter} onChange={value => { setFilter(value); state.setSelectedReportId(reports.find(row => value === 'all' || (value === 'post') === !!(row.product || row.content))?.id) }} options={[{ value: 'all', label: uiText("全部") }, { value: 'pre', label: uiText("生成前") }, { value: 'post', label: uiText("生成后") }]} /></label>
@@ -184,7 +202,14 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
         {uiText("按当前标准重验此产物")}
       </Button>}
       {hasReportItem ? <CheckReportDetails report={report} itemId={selectedItemId} showContext active={visible && tab === 'history'} models={state.models} applicability={report.product || report.content ? item => productApplicability(report, item, state.document) : applicability(report)} recheck={recheck}
-        sourceAction={item => sourceAction(item, true)}
+        sourceAction={item => <>
+          {!report.product && !report.content && state.targets.includes(report.basis.target_card_id) &&
+            <Button size="small" variant="quiet" onClick={() => {
+              state.setTargetId(report.basis.target_card_id)
+              state.openItem(item.id)
+            }}>{uiText("定位检查项")}</Button>}
+          {!item.standard && sourceAction(item, true)}
+        </>}
         retry={id => !report.product && !report.content && items.some(item => item.id === id && item.availability === 'ready') && <Button size="small" disabled={blocked} onClick={() => void run(id)}>{uiText("重新检查此项")}</Button>} />
         : <p role="status">{uiText("指定报告条目暂不可用")}</p>}
       {selectedItemId && <Button variant="quiet" onClick={() => selectReport(report.id)}>{uiText("查看整份报告")}</Button>}
@@ -249,9 +274,7 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
             }}
             card={card} updateCard={onChange} configDisabled={!!disabled || cancelling}
             targetReportId={state.postTarget?.reportId} targetSerial={state.postTarget?.serial} onOpenReport={state.openReport} onCancel={cancel} cancelling={cancelling}
-            onRefreshReports={state.refresh} /> },
-          { key: 'joint', label: uiText("联合验收"), children: editorOpen &&
-            <JointCheckPanel key={state.targetId} /> }],
+            onRefreshReports={state.refresh} /> }],
           { key: 'history', label: uiText("检查记录"), forceRender: true, children: history },
         ]} />
       </CanvasEditorFooter.Provider>

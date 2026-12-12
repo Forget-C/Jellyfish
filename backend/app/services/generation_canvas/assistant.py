@@ -1673,7 +1673,7 @@ class CanvasAssistant:
                     guidance += ('用户主动要求单次专项验收时，先 read_canvas 查看目标，再用 request_canvas_check，'
                                  '只传本次明确要求。检查产物先 read_canvas(view="detail", include_history=true)，'
                                  '传入对应的 run_id、node_id 和从零开始的 position。专业质量审看用 quality=true，'
-                                 '不要自拟标准。用户主动要求按镜头联合验收时，指定其中一张片段生成卡，传 joint=true，不传单个产物或 focus。'
+                                 '不要自拟标准。用户主动要求按镜头衔接检查时，指定直连这些片段的验收卡，传 joint=true，不传单个产物或 focus。'
                                  '验收工具必须单独调用，由用户确认后提交，不能代用户确认。')
                 guidance += ('混合编辑、建卡和连接使用 preview_canvas_changes。逐组用 suggestion 简述处理方式和理由，供用户确认。'
                              '同组新增卡可用 reference 填字段；'
