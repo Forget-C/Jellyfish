@@ -22,9 +22,12 @@ from tests.test_generation_canvas_runs import runtime  # noqa: F401
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(('modality', 'with_reference'), [('image', False), ('video', False), ('image', True)])
+@pytest.mark.parametrize(('modality', 'with_reference', 'quality_only'), [
+    ('image', False, False), ('video', False, False), ('image', True, False),
+    ('image', False, True), ('image', True, True),
+])
 async def test_post_visual_check_shares_real_media_preserves_evidence_and_leaves_audio_unverified(
-        runtime, image_storage, tmp_path, monkeypatch, modality, with_reference):
+        runtime, image_storage, tmp_path, monkeypatch, modality, with_reference, quality_only):
     if modality == 'video' and not (shutil.which('ffmpeg') and shutil.which('ffprobe')):
         pytest.skip('ffmpeg and ffprobe required')
     red = solid_png((255, 0, 0))
@@ -61,7 +64,8 @@ async def test_post_visual_check_shares_real_media_preserves_evidence_and_leaves
     model.update(id='visual', type=f'model.{modality}', config={'ratio': '16:9', 'seconds': 5} if modality == 'video' else {'count': 1 if with_reference else 2})
     document['cards'] += [
         {'id': 'coat', 'type': 'content.costume', 'object_id': 'coat', 'name': '外套', 'text': '红色外套'},
-        {'id': 'check', 'type': 'review.check', 'check_model_id': 'visual-model'},
+        {'id': 'check', 'type': 'review.check', 'check_model_id': 'visual-model',
+         'acceptance_requirements': [{'id': 'off', 'content': '停用要求', 'enabled': False}] if with_reference else []},
     ]
     document['edges'] = [
         {'id': 'coat', 'source_card': 'coat', 'source_port': 'text', 'target_card': 'visual', 'target_port': 'text'}
@@ -103,7 +107,8 @@ async def test_post_visual_check_shares_real_media_preserves_evidence_and_leaves
             context = json.loads(content[0]['text'])
             return httpx.Response(200, json={'choices': [{'index': 0, 'finish_reason': 'stop', 'message': {
                 'role': 'assistant', 'content': json.dumps({'results': [
-                    {'item_id': item['item_id'], 'outcome': 'conforming', 'message': '可见红色',
+                    {'item_id': item['item_id'], 'outcome': 'nonconforming' if item.get('quality_review') else 'conforming',
+                     'message': '可见红色', 'suggestion': '核对边缘',
                      'visible_evidence': '当前画面中红色区域清晰'}
                     for item in context['requirements']
                 ]}),
@@ -143,6 +148,32 @@ async def test_post_visual_check_shares_real_media_preserves_evidence_and_leaves
             assert product['modality'] == modality and product['generation_status'] == 'succeeded'
             inspection = append_canvas_path(products, f"/{product['run_id']}/{product['node_id']}/{product['position']}")
 
+            if quality_only:
+                quality = (await client.get(inspection + '&quality=artifacts')).raise_for_status().json()['data']
+                item, = quality['items']
+                assert item['label'] == '专业审看' and '画面异常' in item['requirement'] and not item.get('standard')
+                assert quality['estimated_calls'] == 1 and not calls
+                assert (await client.get(inspection + '&quality=motion')).status_code == 422
+                assert (await client.get(inspection + '&quality=invalid')).status_code == 422
+                blocked = (await client.get(inspection + '&quality=artifacts&check_model_id=text-only')).json()['data']
+                assert blocked['estimated_calls'] == 0 and blocked['items'][0]['reason']
+                request = {'expected_revision': 2, 'basis_hash': quality['basis']['basis_hash'], 'expected_calls': 1}
+                assert (await client.post(inspection + '/runs', json={**request, 'quality': 'continuity'})).status_code == 409
+                response = await client.post(inspection + '/runs', json={**request, 'quality': 'artifacts'})
+                assert response.status_code == 200, response.text
+                await advance()
+                quality_report, = (await client.get(url + '/checks/check/reports')).json()['data']
+                result, = quality_report['results']
+                assert result['outcome'] == 'risk' and result['suggestion'] == '核对边缘'
+                assert result['observed_media'][0]['file_id'] == product['file_id']
+                assert len(calls) == 1 and len(calls[0]) == 2
+                row, = json.loads(calls[0][0]['text'])['requirements']
+                assert row['quality_review'] and '画面异常' in row['text']
+                saved = (await client.get(url)).json()['data']['document']['cards'][2]
+                assert [(item['id'], item['enabled']) for item in saved.get('acceptance_requirements', [])] == (
+                    [('off', False)] if with_reference else [])
+                assert (await client.get(products)).json()['data'] == outputs
+                return
             document = (await client.get(url)).json()['data']['document']
             document['cards'][0]['prompt']['segments'][0]['text'] = '能看见蓝色背景'
             document['cards'][2]['acceptance_requirements'] = [

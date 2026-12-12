@@ -125,9 +125,13 @@ class CanvasCheckMediaObservation(BaseModel):
     moments: list[CanvasCheckVideoMoment] = Field(default_factory=list, exclude_if=lambda value: not value)
 
 
+CanvasQualityCategory = Literal['artifacts', 'continuity', 'motion', 'consistency']
+
+
 class CanvasPostCheckRequest(_CheckRequest):
     """Require acknowledgement of the call estimate for the selected product."""
     expected_calls: int = Field(ge=0)
+    quality: CanvasQualityCategory | None = None
 
 
 class CanvasCheckResult(BaseModel):

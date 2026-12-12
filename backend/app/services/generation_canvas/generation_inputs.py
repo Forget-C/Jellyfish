@@ -5,7 +5,7 @@ from typing import Protocol
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.directing.scene_storyboard import StoryboardBasis, StoryboardRetryBasis
-from app.schemas.canvas_checks import CanvasCheckPreview, CanvasCheckProduct, CanvasPostCheckPreview
+from app.schemas.canvas_checks import CanvasCheckPreview, CanvasCheckProduct, CanvasPostCheckPreview, CanvasQualityCategory
 from app.schemas.generation_canvas import (
     CanvasCompiledInput, CanvasDocument, CanvasModelCapability, CanvasPrecheck, CanvasPrecheckRequest,
     CanvasFrameConfirm, CanvasResolvedOutput, CanvasVideoFrameRequest, ImageContentCard,
@@ -62,7 +62,7 @@ class CanvasGenerationInputs(Protocol):
 
     async def preview_post_check(
         self, canvas_id: str, card_id: str, run_id: str, node_id: str, position: int,
-        check_model_id: str | None = None,
+        check_model_id: str | None = None, quality: CanvasQualityCategory | None = None,
     ) -> CanvasPostCheckPreview:
         """核对固定产出的生成后检查依据。"""
         ...
@@ -120,9 +120,9 @@ class _ScopedGenerationInputs:
 
     async def preview_post_check(
         self, canvas_id: str, card_id: str, run_id: str, node_id: str, position: int,
-        check_model_id: str | None = None,
+        check_model_id: str | None = None, quality: CanvasQualityCategory | None = None,
     ) -> CanvasPostCheckPreview:
-        return await CanvasPostChecks(self.db, self.project_id).preview(canvas_id, card_id, run_id, node_id, position, check_model_id)
+        return await CanvasPostChecks(self.db, self.project_id).preview(canvas_id, card_id, run_id, node_id, position, check_model_id, quality)
 
 
 def canvas_generation_inputs(db: AsyncSession, project_id: str | None) -> CanvasGenerationInputs:
