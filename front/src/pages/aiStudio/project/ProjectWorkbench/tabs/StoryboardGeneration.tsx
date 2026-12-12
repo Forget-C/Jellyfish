@@ -187,7 +187,8 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       </Button>}
       {progress && !!draft.runs?.length && draft.runs.length === selected.length && draft.runs.every(run => run.status === 'succeeded') && <Space wrap>
         {ready && <span role="status">{uiText("待创建画布")}</span>}
-        <Button type="primary" loading={submitting} disabled={busy || !ready}
+        <Button type="primary" aria-label={retrySave ? uiText("重试保存") : uiText("创建画布")}
+          loading={submitting} disabled={busy || !ready}
           onClick={() => unsavedShots.length ? setDiscardOpen(true) : void deliver()}>
           {retrySave ? uiText("重试保存") : uiText("创建画布")}
         </Button>
