@@ -30,7 +30,7 @@ async def submit_analysis(db: AsyncSession, project_id: str, chapter_id: str, dr
     if db.get_bind().dialect.name == 'sqlite':
         await db.execute(update(Chapter).where(Chapter.id == chapter_id, Chapter.project_id == project_id)
                          .values(updated_at=Chapter.updated_at))
-    draft = await save_division(db, project_id, chapter_id, draft_id, edit)
+    draft = await save_division(db, project_id, chapter_id, draft_id, edit, analyzing=True)
     target = f'{draft.id}:{draft.revision}'
     inputs = DivisionTaskInput(chapter_id=chapter_id, script_text=draft.raw_text, source_version=draft.source_version,
                                division_baseline={}, instruction='按原文顺序划分场次，完整覆盖整章正文。')
@@ -43,17 +43,29 @@ async def submit_analysis(db: AsyncSession, project_id: str, chapter_id: str, dr
 async def current_analysis(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUID) -> DivisionAnalysis | None:
     """按 Worker 核验摘录时相同的顺序定位，重复文本从上一场之后查找。"""
     draft = await load_draft(db, project_id, chapter_id, draft_id)
+    if not draft.analysis_revision:
+        return None
     task = await db.scalar(select(Task).where(
         Task.project_id == project_id, Task.kind == CHAPTER_DIVISION.key, Task.target_type == 'storyboard_division',
-        Task.target_id == f'{draft.id}:{draft.analysis_revision or draft.revision}'))
+        Task.target_id == f'{draft.id}:{draft.analysis_revision}'))
     if not task:
         return None
     candidates = []
     if task.status == 'succeeded':
+        current = {(item['span']['start'], item['span']['end']): item for item in draft.scenes}
         cursor = 0
         for index, scene in enumerate(DivisionResult.model_validate(task.result).scenes):
             start = draft.raw_text.index(scene.excerpt, cursor)
             cursor = start + len(scene.excerpt)
-            candidates.append(DraftScene(id=f'{task.id}:{index}', title=scene.title[:255],
-                                         span=SourceSpan(start=start, end=cursor)))
+            previous = current.get((start, cursor))
+            if previous:
+                candidates.append(DraftScene.model_validate({**previous, 'title': scene.title[:255]}))
+            else:
+                candidates.append(DraftScene(id=f'{task.id}:{index}', title=scene.title[:255],
+                                             span=SourceSpan(start=start, end=cursor)))
+        retained = {scene.id for scene in candidates}
+        for scene in candidates:
+            if scene.predecessor_id and scene.predecessor_id not in retained:
+                scene.predecessor_id = None
+                scene.continuity_text = None
     return DivisionAnalysis(task_id=task.id, status=task.status, candidates=candidates)

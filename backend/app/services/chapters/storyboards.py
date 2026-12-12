@@ -118,7 +118,7 @@ async def load_draft(db: AsyncSession, project_id: str, chapter_id: str, draft_i
 
 
 async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUID,
-                        edit: DivisionEdit) -> DraftRead:
+                        edit: DivisionEdit, *, analyzing: bool = False) -> DraftRead:
     """首次保存锁章防止源版本漂移，继续编辑使用既有草稿原文。"""
     if db.get_bind().dialect.name == 'sqlite':
         await db.execute(update(Chapter).where(Chapter.id == chapter_id, Chapter.project_id == project_id)
@@ -139,7 +139,7 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
     if row.stage == 'delivered':
         raise HTTPException(409, '画布已经交付')
     # 唯一允许换版的请求是显式退回空划分。旧范围不得直接套用新版。
-    if (row.revision == edit.revision and edit.stage == 'division' and not edit.scenes
+    if (not analyzing and row.revision == edit.revision and edit.stage == 'division' and not edit.scenes
             and edit.source_version != sha256(row.raw_text.encode()).hexdigest()
             and edit.source_version == sha256(chapter.raw_text.encode()).hexdigest()):
         row.raw_text = chapter.raw_text
@@ -164,9 +164,16 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
             raise HTTPException(422, '场次范围重叠、越界或缺少正文')
         end = span.end
     content = [item.model_dump(mode='json') for item in scenes]
+    stage = edit.stage
+    if analyzing and row.stage == 'configure':
+        # 重划只提交分析，不通过分析请求改变已确认的划分和任务。
+        if row.scenes != content:
+            raise HTTPException(409, '场次已变更，请先保存本次划分')
+        stage = row.stage
     if row.revision != edit.revision:
         if (row.revision == edit.revision + 1 and row.scenes == content
-                and (edit.name is None or row.name == edit.name) and row.stage == edit.stage):
+                and (edit.name is None or row.name == edit.name) and row.stage == stage
+                and (not analyzing or row.analysis_revision == row.revision)):
             return read_draft(row)
         raise HTTPException(409, '草稿已更新，请刷新后继续')
     previous = {scene['id']: scene['span'] for scene in row.scenes or []}
@@ -185,8 +192,8 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
     if not row.revision:
         row.name = chapter.allocate_canvas_name()
     row.revision += 1
-    row.analysis_revision = None
-    row.name, row.scenes, row.stage = edit.name or row.name, content, edit.stage
+    row.analysis_revision = row.revision if analyzing else None
+    row.name, row.scenes, row.stage = edit.name or row.name, content, stage
     row.record_action()
     db.add(row)
     await db.flush()
@@ -214,7 +221,7 @@ async def list_drafts(db: AsyncSession, project_id: str, chapter_id: str) -> lis
                                    StoryboardDraft.stage != 'delivered')
                             .order_by(StoryboardDraft.last_action_at.desc(), StoryboardDraft.id))
     drafts = rows.all()
-    targets = [f'{row.id}:{row.analysis_revision or row.revision}' for row in drafts if row.stage == 'division']
+    targets = [f'{row.id}:{row.analysis_revision}' for row in drafts if row.analysis_revision]
     statuses = dict((await db.execute(select(Task.target_id, Task.status).where(
         Task.project_id == project_id, Task.target_type == 'storyboard_division',
         Task.target_id.in_(targets)))).all()) if targets else {}
@@ -224,10 +231,10 @@ async def list_drafts(db: AsyncSession, project_id: str, chapter_id: str) -> lis
     summaries = []
     for row in drafts:
         item = StoryboardDraftSummary(id=row.id, name=row.name, stage=row.stage, revision=row.revision,
-                                      analysis_status=statuses.get(f'{row.id}:{row.analysis_revision or row.revision}'))
+                                      analysis_status=statuses.get(f'{row.id}:{row.analysis_revision}'))
         selected = [scene['id'] for scene in row.scenes if scene.get('selected', True)]
         tasks = [states[row.task_ids[key]] for key in selected if key in (row.task_ids or {})]
-        if tasks:
+        if tasks and not item.analysis_status:
             done = sum(task.status == 'succeeded' for task in tasks)
             ready = {key for key, value in row.task_ids.items() if states[value].status == 'succeeded'}
             waiting = any(scene['id'] in selected and scene['id'] not in row.task_ids

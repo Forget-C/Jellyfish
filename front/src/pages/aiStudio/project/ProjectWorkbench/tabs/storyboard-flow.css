@@ -119,3 +119,6 @@
   margin: 0;
   border: 0;
 }
+
+.storyboard-impact { max-height: 16dvh; overflow: auto; }
+.storyboard-impact p { margin-block: 4px; }

@@ -19,6 +19,8 @@ from tests.generation_canvas_browser_server import app, database, engine, prepar
 class ControlledTextModel:
     """返回实际原文中的连续场次和一个对象，由真实 Worker 校验交付。"""
 
+    failed_once = False
+
     def __init__(self, **_kwargs):
         pass
 
@@ -36,6 +38,12 @@ class ControlledTextModel:
                 payload['issues'].append({'id': 'revise', 'category': 'position', 'kind': 'supported',
                     'excerpt': '前厅点灯。', 'note_id': notes[0]['id'], 'problem': '明确点灯位置',
                     'suggestion': '人物在前厅的灯旁点灯', 'proposed_change': 'update'})
+        elif arguments.get('script_text') == '雨停。':
+            if not ControlledTextModel.failed_once:
+                from httpx import ReadTimeout
+                ControlledTextModel.failed_once = True
+                raise ReadTimeout('controlled division failure')
+            payload = {'scenes': [{'title': '雨停', 'excerpt': '雨停。', 'purpose': '天气变化'}]}
         elif 'existing_assets' in arguments:
             assert arguments['script_text'] == '前厅点灯。'
             payload = {'objects': [{'kind': 'scene', 'name': '前厅', 'description': '灯光亮起', 'excerpt': '前厅'}]}

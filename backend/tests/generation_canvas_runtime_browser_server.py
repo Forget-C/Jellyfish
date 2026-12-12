@@ -104,6 +104,9 @@ class ControlledModel:
         if os.environ.get('CANVAS_BROWSER_SCENE_OBJECTS') != '1':
             raise AssertionError('Unexpected direct text request')
         args = json.loads(messages[1].content)
+        if args.get('script_text') == '窗外大雨。' and 'division_baseline' in args:
+            return SimpleNamespace(content=json.dumps({'scenes': [
+                {'title': '雨夜', 'excerpt': '窗外大雨。', 'purpose': '近景'}]}, ensure_ascii=False))
         if args.get('script_text') == '大雨。' and 'approved_change' in args:
             change = args['approved_change']
             if change['kind'] == 'split':

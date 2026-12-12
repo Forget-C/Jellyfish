@@ -80,9 +80,6 @@ async def rename_draft(db: AsyncSession, project_id: str, chapter_id: str, draft
     row = await lock_draft(db, project_id, chapter_id, draft_id)
     if row.stage == 'delivered' or row.revision != expected_revision:
         raise HTTPException(409, '草稿已更新，请刷新后继续')
-    # 分析任务按受理时的草稿修订定位。连续改名也必须保留同一个任务。
-    if row.stage == 'division':
-        row.analysis_revision = row.analysis_revision or row.revision
     row.name = name
     row.record_action()
     row.revision += 1
@@ -92,11 +89,11 @@ async def get_progress(db, project_id, chapter_id, draft_id):
     """返回当前草稿和任务状态。"""
     row = await storyboards.load_draft(db, project_id, chapter_id, draft_id)
     draft = await progress(db, row, project_id)
-    if not draft.delivered and draft.stage == 'division':
+    if not draft.delivered and row.analysis_revision:
         draft.analysis_task_id = await db.scalar(select(Task.id).where(
             Task.project_id == project_id, Task.target_type == 'storyboard_division',
-            Task.target_id == f'{row.id}:{row.analysis_revision or row.revision}'))
-    elif not draft.delivered:
+            Task.target_id == f'{row.id}:{row.analysis_revision}'))
+    if not draft.delivered and draft.stage == 'configure':
         draft.object_task_ids = await storyboard_objects.latest_object_tasks(db, project_id, draft)
     return draft
 

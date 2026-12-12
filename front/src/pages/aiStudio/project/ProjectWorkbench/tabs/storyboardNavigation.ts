@@ -12,7 +12,7 @@ function readView(key: string): View | undefined {
 }
 
 export function currentProgress(draft: DraftRead): View {
-  if (draft.stage === 'division') return { step: 'division' }
+  if (draft.stage === 'division' || draft.analysis_task_id) return { step: 'division' }
   if (!draft.canvas_id) {
     const pending = draft.scenes.find(({ id }) => draft.expired_reference_ids?.includes(id) ||
       draft.object_task_ids?.[id] && draft.object_task_ids[id] !== draft.contexts?.[id]?.reviewed_task)
