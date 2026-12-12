@@ -74,6 +74,11 @@ export function StoryboardGeneration({ projectId, chapterId, initial }: Props) {
     <Button disabled={busy || !!draft.canvas_id} onClick={() => navigate(divisionLocation(projectId, chapterId, draft.id))}>{uiText("调整划分")}</Button>
     {draft.scenes.map(scene => <section key={scene.id}>
       <strong>{scene.title}</strong>
+      <p>{draft.contexts?.[scene.id]?.note}</p>
+      <p>{draft.contexts?.[scene.id]?.model_name}</p>
+      {draft.contexts?.[scene.id]?.objects?.map(item => <p key={item.id}>{item.name} · {item.excerpt}</p>)}
+      {!draft.canvas_id && <Button disabled={busy} onClick={() => navigate(divisionLocation(projectId, chapterId, draft.id)
+        + '?context=' + encodeURIComponent(scene.id))}>{uiText("核对生成依据")}</Button>}
       <p>{Array.from(draft.raw_text).slice(scene.span.start, scene.span.end).join('')}</p>
     </section>)}
     {!draft.canvas_id && draft.scenes.length === 1 && <Button type="primary" loading={busy} onClick={() => void update(() =>

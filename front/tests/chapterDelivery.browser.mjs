@@ -9,9 +9,10 @@ import { browserOutput, browserCleanup, captureBackend } from './browser-runtime
 const { chromium } = createRequire(import.meta.url)('playwright')
 const root = fileURLToPath(new URL('..', import.meta.url))
 const output = await browserOutput('jellyfish-chapter-canvas-')
+const context = process.env.CANVAS_TEST_CONTEXT !== '0'
 const api = 'http://127.0.0.1:8595'
 const backend = spawn(process.env.CANVAS_TEST_PYTHON || 'python3', ['-m', 'tests.generation_canvas_runtime_browser_server'], {
-  cwd: join(root, '../backend'), env: { ...process.env, CANVAS_BROWSER_SCENE_OBJECTS: '1', CANVAS_BROWSER_STORYBOARD_RECOVERY: '1',
+  cwd: join(root, '../backend'), env: { ...process.env, CANVAS_BROWSER_SCENE_OBJECTS: '1', CANVAS_BROWSER_STORYBOARD_REEXTRACT: context ? '1' : '0', CANVAS_TEST_CONTEXT: context ? '1' : '0', CANVAS_BROWSER_STORYBOARD_RECOVERY: '1',
     CANVAS_BROWSER_MEDIA_STORAGE: join(output, 'media'), PYTHONPATH: join(root, '../backend'), CANVAS_BROWSER_DATABASE: join(output, 'browser.sqlite'), CANVAS_BROWSER_PORT: '8595' }, stdio: ['ignore', 'pipe', 'pipe'],
 })
 captureBackend(backend, output)
@@ -58,6 +59,34 @@ try {
   await button('确认离开').click()
   const drawer = page.getByRole('dialog')
   await drawer.getByText('窗外大雨。', { exact: true }).waitFor()
+  if (context) {
+    await button('核对生成依据').click()
+    await page.getByLabel('拍摄解释', { exact: true }).fill('雨景使用低机位')
+    await page.getByLabel('视频模型', { exact: true }).click()
+    await page.getByText('viduq2', { exact: true }).first().click()
+    await button('保存生成依据').click()
+    await drawer.getByText('雨景使用低机位').waitFor()
+    await page.reload()
+    await drawer.getByText('清晨分镜', { exact: true }).first().waitFor()
+    await drawer.getByText('viduq2').waitFor()
+    await button('核对生成依据').click()
+
+    await button('提取对象').click()
+    await page.getByText('小雨', { exact: true }).waitFor()
+    await page.reload()
+    await button('仅生成分镜设计').click()
+    await page.getByLabel('小雨的项目参考').click()
+    await page.locator('.ant-select-item-option').filter({ hasText: '已有角色' }).click()
+    await button('采用本次对象').click()
+    await button('保存生成依据').click()
+    await drawer.getByText('小雨 · 窗外').waitFor()
+    await button('核对生成依据').click()
+    await button('更新对象').click()
+    await page.getByText('待采用对象').waitFor()
+    await button('沿用已保存参考').click()
+    await button('保存生成依据').click()
+    await drawer.getByText('雨景使用低机位').waitFor()
+  }
   await button('开始生成').click()
   await drawer.getByText('生成中', { exact: true }).waitFor()
   const address = chapters + '/chapter-a/storyboard-drafts/' + new URL(page.url()).searchParams.get('draft')
@@ -106,6 +135,18 @@ try {
   const [scene] = document.storyboard.scenes
   assert.equal(scene.title, '雨夜')
   assert.equal(document.cards.find(c => c.id === scene.card_id).text, '窗外大雨。')
+  if (context) {
+    const note = document.cards.find(c => c.text === '雨景使用低机位')
+    assert.equal(document.display_titles['card:' + note.id], '拍摄解释 · 雨夜')
+    assert.equal(document.storyboard.origins[note.id].sources[0].start, 2)
+    assert.equal(draft.runs[0].context.note, '雨景使用低机位')
+    assert.equal(draft.runs[0].context.model_id, null)
+    const [object] = draft.runs[0].context.objects
+    assert.equal(object.image_file_id, 'object-browser-image')
+    assert.deepEqual(document.storyboard.shots[0].object_ids, [object.id])
+    const reference = document.cards.find(c => c.id === document.storyboard.objects[0].reference_card_id)
+    assert.equal(reference.image_binding.file_id, 'object-browser-image')
+  }
   const [shot] = document.storyboard.shots
   assert.equal(document.storyboard.origins[shot.card_id].sources[0].start, 2)
   assert.equal(document.storyboard.origins[shot.card_id].sources[0].end, 7)
@@ -121,6 +162,8 @@ try {
   assert.equal(a.canvas_id, b.canvas_id)
   assert.equal(a.runs[0].task_id, b.runs[0].task_id)
   assert.notEqual(a.canvas_id, draft.canvas_id)
+  assert.deepEqual(a.runs[0].context.objects, [])
+  assert.equal(a.runs[0].context.note, '')
   let result
   for (let attempt = 0; attempt < 100; attempt++) {
     result = await request(next + query)

@@ -30,7 +30,7 @@ from app.schemas.studio.projects import ChapterCreate, ChapterRead, ChapterUpdat
 from app.schemas.task import TaskCreatedRead, TaskRetryRequest
 from app.schemas.generation_canvas import CanvasRead, CanvasSaved, ChapterCanvasSummary
 from app.services.chapters.canvases import PAGE_SIZE, canvas_counts, chapter_canvas_page, create_chapter_canvas
-from app.services.chapters import draft_analysis, storyboard_delivery, storyboard_generation, storyboards
+from app.services.chapters import draft_analysis, storyboard_context, storyboard_delivery, storyboard_generation, storyboard_objects, storyboards
 from app.services.chapters import tasks as chapter_tasks
 
 router = APIRouter()
@@ -270,3 +270,40 @@ async def storyboard_division_analysis(chapter_id: str, project_id: str, draft_i
         db: AsyncSession = Depends(get_db)) -> ApiResponse[draft_analysis.DivisionAnalysis | None]:
     """恢复本次划分任务及建议。"""
     return success_response(await draft_analysis.current_analysis(db, project_id, chapter_id, draft_id))
+
+
+@router.put('/{chapter_id}/storyboard-drafts/{draft_id}/context', operation_id='save_storyboard_context')
+async def save_storyboard_context(chapter_id: str, project_id: str, draft_id: UUID,
+        body: storyboard_context.SceneContextEdit,
+        db: AsyncSession = Depends(get_db, scope='function')) -> ApiResponse[storyboards.DraftRead]:
+    """确认本场拍摄解释、对象与模型。"""
+    row = await storyboard_generation.lock_draft(db, project_id, chapter_id, draft_id)
+    await storyboard_context.prepare_context(db, project_id, row, storyboards.read_draft(row), body)
+    return success_response(await storyboard_generation.progress(db, row))
+
+
+@router.get('/{chapter_id}/storyboard-drafts/{draft_id}/notes', operation_id='storyboard_scene_notes')
+async def storyboard_scene_notes(chapter_id: str, project_id: str, draft_id: UUID, scene_id: str,
+        db: AsyncSession = Depends(get_db)) -> ApiResponse[list[str]]:
+    """读取当前版本及范围内可供采用的拍摄解释。"""
+    draft = storyboards.read_draft(await storyboards.load_draft(db, project_id, chapter_id, draft_id))
+    scene = next((item for item in draft.scenes if item.id == scene_id), None)
+    return success_response(await storyboard_context.available_notes(db, chapter_id, draft.source_version, scene)
+                            if scene else [])
+
+
+@router.get('/{chapter_id}/storyboard-drafts/{draft_id}/objects', operation_id='storyboard_object_options')
+async def storyboard_object_options(chapter_id: str, project_id: str, draft_id: UUID, scene_id: str,
+        db: AsyncSession = Depends(get_db)) -> ApiResponse[storyboard_objects.ObjectOptions]:
+    """读取真实场次的提取状态和备选参考。"""
+    draft = storyboards.read_draft(await storyboards.load_draft(db, project_id, chapter_id, draft_id))
+    return success_response(await storyboard_objects.object_options(db, project_id, draft, scene_id))
+
+
+@router.post('/{chapter_id}/storyboard-drafts/{draft_id}/objects', operation_id='extract_storyboard_objects')
+async def extract_storyboard_objects(chapter_id: str, project_id: str, draft_id: UUID, scene_id: str, request_id: UUID,
+        db: AsyncSession = Depends(get_db, scope='function')) -> ApiResponse[TaskCreatedRead]:
+    """提取当前场次的对象候选。"""
+    row = await storyboard_generation.lock_draft(db, project_id, chapter_id, draft_id)
+    draft = storyboards.read_draft(row)
+    return success_response(await storyboard_objects.extract_objects(db, project_id, draft, scene_id, request_id))

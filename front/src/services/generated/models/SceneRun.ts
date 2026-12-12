@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { SceneContext } from './SceneContext';
 import type { StoryboardQuestion } from './StoryboardQuestion';
 import type { StoryboardReviewIssue } from './StoryboardReviewIssue';
 /**
@@ -10,6 +11,7 @@ import type { StoryboardReviewIssue } from './StoryboardReviewIssue';
 export type SceneRun = {
     scene_id: string;
     task_id: string;
+    context?: (SceneContext | null);
     status: string;
     error?: (string | null);
     question?: (StoryboardQuestion | null);

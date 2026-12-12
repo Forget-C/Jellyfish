@@ -53,6 +53,11 @@ def scene_document(draft: DraftRead, scene: DraftScene, task: Task, accept_issue
     source = CanvasSourceIndex(card_id=document.fixed_source.card_id, start=start, end=end,
                                excerpt=excerpt, source_version=draft.source_version)
     index.origins[card.id] = CanvasStoryboardOrigin(semantic_key=f'scene:{scene.id}', sources=[source])
+    for note in args.get('shooting_notes', []):
+        explanation = TextContentCard(id=uuid4().hex, text=note['text'])
+        document.cards.insert(2, explanation)
+        document.display_titles[f'card:{explanation.id}'] = f'拍摄解释 · {scene.title}'
+        index.origins[explanation.id] = CanvasStoryboardOrigin(semantic_key=f'note:{scene.id}', sources=[source])
     index.scenes.append(CanvasStoryboardScene(scene_id=scene.id, title=scene.title, card_id=card.id,
                         start=start, end=end, task_id=task.id, shot_ids=[shot.shot_id for shot in index.shots]))
     return document
@@ -83,6 +88,7 @@ async def deliver(db: AsyncSession, project_id: str, chapter_id: str, draft_id: 
     await db.flush()
     receipt = await store.save(canvas.id, CanvasSave(request_id=DELIVERY_RECEIPT,
                                expected_revision=task.result['base_revision'], document=document.model_dump()))
+    row.contexts = None
     row.stage, row.raw_text, row.scenes = 'delivered', '', []
     await db.flush()
     return CanvasSaved.model_validate(receipt)
