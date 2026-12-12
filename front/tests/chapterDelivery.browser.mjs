@@ -469,10 +469,10 @@ try {
   const reordered = await request(renumber + query)
   assert.equal(reordered.runs[0].task_id, keep.runs[0].task_id)
   await request(renumber + '/deliver' + query, 'POST', { revision: two.revision, task_ids: reordered.runs.map(run => run.task_id) })
+  await page.reload()
   const renumbered = await request(api + '/api/v1/studio/generation-canvases/' + keep.canvas_id + query)
   assert.deepEqual(renumbered.document.cards.filter(card => card.type === 'direction.shot').map(card => card.name),
     ['第1场 · 镜头 01', '第2场 · 镜头 01'])
-  await page.reload()
   for (const shot of renumbered.document.storyboard.shots) {
     const owner = renumbered.document.cards.find(card => card.id === shot.card_id)
     assert.equal(owner.productions.length, 1)

@@ -141,10 +141,10 @@ class ControlledModel:
             control['saved_storyboard_check_calls'] += 1
             if 'recheck_shot_ids' in args:
                 return SimpleNamespace(content='{"issues": []}')
-            camera = next(card for card in args['storyboard_draft']['cards'] if card['type'] == 'direction.camera')
+            shot = next(card for card in args['storyboard_draft']['cards'] if card['type'] == 'direction.shot' and card['narrative_role']['state'] == 'proposal')
             return SimpleNamespace(content=json.dumps({'issues': [{'kind': 'conflict', 'shot_ids': ['front'],
                 'requirements': '切近后要保持原轴线', 'suggestion': '沿原轴线保持机位',
-                'repair_targets': [{'shot_id': 'front', 'design_id': camera['id'], 'field_id': 'viewpoint'}]}]}, ensure_ascii=False))
+                'repair_targets': [{'shot_id': 'front', 'design_id': shot['id'], 'field_id': 'narrative_role'}]}]}, ensure_ascii=False))
         if 'storyboard_draft' in args:
             if storyboard_recovery_fixture:
                 from httpx import ReadTimeout
@@ -200,6 +200,9 @@ class ControlledModel:
                 hero = args['objects'][0]['id']
                 shots = [{'id': f's{index}', 'excerpt': sentence + '。', 'object_ids': [hero]}
                          for index, sentence in enumerate(args['script_text'].rstrip('。').split('。'), 1)]
+                if 'video_timing' in args:
+                    for shot in shots:
+                        shot['estimated_seconds'] = 5
                 for shot in shots[4:6]:
                     shot['object_ids'].append('clones')
                 shots[0]['designs'] = [{'id': 'gold', 'card_type': 'direction.lighting', 'object_id': hero,
@@ -254,7 +257,10 @@ class ControlledModel:
             return SimpleNamespace(content=json.dumps({'shots': [{'id': 'rain', 'excerpt': '窗外大雨。',
                 'object_ids': [args['objects'][0]['id']]}]}))
         if args.get('script_text') in ('窗外大雨。', '序。', '窗外', '大雨。') and 'mode' in args:
-            return SimpleNamespace(content=json.dumps({'shots': [{'id': 'rain', 'excerpt': args['script_text'], 'estimated_seconds': 5}]}))
+            shot = {'id': 'rain', 'excerpt': args['script_text']}
+            if 'video_timing' in args:
+                shot['estimated_seconds'] = 5
+            return SimpleNamespace(content=json.dumps({'shots': [shot]}))
         assert '前门的阿同' in args['script_text']
         if os.environ.get('CANVAS_BROWSER_STORYBOARD_REEXTRACT') == '1' and '放下信封' in args['script_text']:
             revised = '前门的阿同放下信封。'
@@ -271,7 +277,7 @@ class ControlledModel:
                     'impact': '镜头 only 增加已准备人物，保留等待设计和镜头结构。',
                     'instruction': '将设计主体加入镜头 only 的 object_ids'}]}))
             return SimpleNamespace(content=json.dumps({'shots': [{
-                'id': 'only', 'excerpt': args['script_text'], 'object_ids': [subject] if selected else [],
+                'id': 'only', 'excerpt': args['script_text'], 'estimated_seconds': 5, 'object_ids': [subject] if selected else [],
                 'designs': [{'id': 'blocking', 'card_type': 'direction.blocking', 'object_id': subject,
                              'fields': {'position': {'state': 'proposal', 'text': '保持原地等待'}}}]}]}))
         if args.get('approved_change', {}).get('direction') == '两个镜头都使用固定机位':
@@ -348,6 +354,11 @@ class ControlledModel:
                 {'id': 'back', 'excerpt': '后门的阿同等待。', 'object_ids': [objects['后门的阿同']]},
                 *extra,
             ]}
+            if 'video_timing' in args and self.params.get('interactive_fixture'):
+                for shot in result['shots']:
+                    shot['estimated_seconds'] = 5
+            if args['mode'] == 'complete' and storyboard_recovery_fixture:
+                result['shots'][0]['narrative_role'] = {'state': 'proposal', 'text': '保留原有轴线'}
             if self.params.get('interactive_fixture') and control.get('storyboard_invalid_name_on') == control.get('storyboard_calls'):
                 missed['name'] = '阿同的前门'
                 result['shots'][1]['object_ids'].append(missed['id'])

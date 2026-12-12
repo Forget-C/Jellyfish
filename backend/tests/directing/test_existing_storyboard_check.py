@@ -46,7 +46,7 @@ async def test_saved_check_recovers_and_applies_an_exact_correction(tmp_path, mo
                 if 'recheck_shot_ids' in args:
                     result = {'issues': []}
                 else:
-                    camera = next(card for card in args['storyboard_draft']['cards'] if card['type'] == 'direction.shot')
+                    camera = next(card for card in args['storyboard_draft']['cards'] if card['type'] == 'direction.shot' and card['narrative_role']['state'] == 'proposal')
                     result = {'issues': [{'kind': 'conflict', 'shot_ids': ['first', 'second'], 'requirements': '绕行会越轴',
                         'suggestion': '固定机位', 'repair_targets': [
                             {'shot_id': 'first', 'design_id': camera['id'], 'field_id': 'narrative_role'}]}]}
@@ -163,7 +163,7 @@ async def test_saved_check_recovers_and_applies_an_exact_correction(tmp_path, mo
                 assert (await read_data(client, 'GET', checks_path))['review_state'] == 'accepted'
             assert applied['document']['storyboard']['task_id'] == original_task['task_id']
             assert applied['document']['groups'] == before['document']['groups']
-            assert next(card for card in applied['document']['cards'] if card['type'] == 'direction.shot')['narrative_role']['text'] == (
+            assert next(card for card in applied['document']['cards'] if card['type'] == 'direction.shot' and card['narrative_role']['state'] == 'proposal')['narrative_role']['text'] == (
                 '固定低机位' if action == 'repair' else '低机位绕行')
             undone = await read_data(client, 'POST', repaired_path + '/restore', {'request_id': 'undo-saved',
                 'expected_revision': applied['revision'], 'direction': 'undo', 'document': before['document']})
@@ -172,7 +172,7 @@ async def test_saved_check_recovers_and_applies_an_exact_correction(tmp_path, mo
 
             stale = await submit(checks_path, {'request_id': 'stale-check', 'expected_revision': undone['revision']})
             manual = undone['document']
-            camera = next(card for card in manual['cards'] if card['type'] == 'direction.shot')
+            camera = next(card for card in manual['cards'] if card['type'] == 'direction.shot' and card['narrative_role']['state'] == 'proposal')
             camera['narrative_role'].update(text='人工改为高机位', authorship='user')
             await read_data(client, 'PUT', canvas_path, {'request_id': 'concurrent',
                 'expected_revision': undone['revision'], 'document': manual})
