@@ -7,6 +7,7 @@ import type { SceneContinuity } from './SceneContinuity';
 import type { StoryboardHistory } from './StoryboardHistory';
 import type { StoryboardQuestion } from './StoryboardQuestion';
 import type { StoryboardReviewIssue } from './StoryboardReviewIssue';
+import type { StoryboardShotTiming } from './StoryboardShotTiming';
 /**
  * 草稿当前采用的场次任务。
  */
@@ -26,6 +27,7 @@ export type SceneRun = {
     question?: (StoryboardQuestion | null);
     issues?: Array<StoryboardReviewIssue>;
     shots?: Array<string>;
+    shot_timings?: Array<StoryboardShotTiming>;
     previous_shots?: Array<string>;
     descriptions?: Array<string>;
 };

@@ -229,6 +229,8 @@ async def progress(db: AsyncSession, row: StoryboardDraft, project_id: str) -> D
                 previous_shots = [(shot.get('visible_result') or {}).get('text') or shot['excerpt']
                                   for shot in prior.result['review_draft']['shots']]
         candidate = task.result if task.status == 'succeeded' else None
+        production = {plan['id']: [segment.get('seconds') for segment in plan['segments']]
+                      for plan in candidate.get('review_production', [])} if candidate else {}
         runs.append(SceneRun(
             scene_id=scene_id, task_id=task_id, context=task.input_snapshot.get('scene_context'), status=task.status, error=task.error_message,
             cancel_requested=task.status == 'running' and task.cancel_requested_at is not None,
@@ -239,6 +241,9 @@ async def progress(db: AsyncSession, row: StoryboardDraft, project_id: str) -> D
             issues=(candidate.get('review') or {}).get('issues', []) if candidate else [],
             descriptions=[(item.get('visible_result') or {}).get('text') or item['excerpt']
                           for item in candidate['review_draft']['shots']] if candidate else [],
+            shot_timings=[storyboards.StoryboardShotTiming(
+                estimated_seconds=item.get('estimated_seconds'), segment_seconds=production.get(item['id'], []),
+            ) for item in candidate['review_draft']['shots']] if candidate else [],
             shots=[item['excerpt'] for item in candidate['review_draft']['shots']] if candidate else [],
         ))
     missing = {scene.id for scene in draft.scenes if scene.selected and scene.id not in task_ids}

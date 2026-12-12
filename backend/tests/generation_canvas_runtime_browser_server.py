@@ -209,6 +209,18 @@ class ControlledModel:
                 result = {'objects': [{'kind': 'character', 'name': '林舟', 'description': '码头勘查者',
                                        'excerpt': '林舟在码头', 'asset_id': 'object-browser-character'}]}
             return SimpleNamespace(content=json.dumps(result, ensure_ascii=False))
+        from tests.storyboard_timing_fixture import ACTIONS, SCRIPT
+        if args.get('script_text') == SCRIPT and 'mode' in args:
+            return SimpleNamespace(content=json.dumps({'shots': [
+                {'id': 'door', 'excerpt': SCRIPT, 'estimated_seconds': 15}]}))
+        if args.get('organization_inputs', [{}])[0].get('excerpt') == SCRIPT:
+            state = {'position': '门边', 'facing': '门', 'held_objects': '无', 'motion': '手搭在门把上', 'sound': '室内底噪'}
+            segments = [{'id': f'beat-{i}', 'excerpt': action, 'mode': 'text_to_video', 'resolution': '720p',
+                         'ratio': '16:9', 'seconds': 5} for i, action in enumerate(ACTIONS)]
+            for i, reason in enumerate(('手搭上门把后响起敲击', '停住后收回手')):
+                segments[i]['end_state'] = state
+                segments[i + 1].update(start_state=state, cut_reason=reason)
+            return SimpleNamespace(content=json.dumps({'shots': [{'id': 'door', 'segments': segments}]}))
         if args['script_text'] == '空镜。' and 'mode' not in args:
             return SimpleNamespace(content='{"objects": []}')
         if '化作千只分身围攻' in args['script_text']:
