@@ -98,6 +98,7 @@ export function CheckReportDetails({ report, applicability, retry, recheck, item
             ? uiText("已请求取消，等待执行结束") : uiText(executionStates[execution.status])}</span>
           {!!report.joint_products?.length && item && <p>{item.requirement}</p>}
           {execution.reason && ` · ${execution.reason}`}
+          {!selected && item && !report.results.some(result => result.item_id === item.id) && sourceAction?.(item)}
           {execution.status === 'failed' && retry?.(execution.item_id)}
         </li>
       })}
@@ -108,7 +109,7 @@ export function CheckReportDetails({ report, applicability, retry, recheck, item
       return <article key={result.item_id}><strong>{uiText(outcomes[result.outcome])}</strong>
         {report.product && <p>{uiText("此结论仅适用于固定历史产物")}</p>}
         {status && <p role="status">{uiText(status)}</p>}
-        {item && <><p>{item.label !== '专业审看' && uiText("本报告要求 ·")} {uiText(item.label)} · {item.requirement}</p><details><summary>{uiText("历史来源身份")}</summary><p>{item.source.card_id} / {item.field_id}</p></details>{!item.standard && sourceAction?.(item)}</>}
+        {item && <><p>{item.label !== '专业审看' && uiText("本报告要求 ·")} {uiText(item.label)} · {item.requirement}</p><details><summary>{uiText("历史来源身份")}</summary><p>{item.source.card_id} / {item.field_id}</p></details>{sourceAction?.(item)}</>}
         {item?.scope_editable && item.scope_note && <p>{uiText("本轮检查范围：")}{item.scope_note}</p>}
         {item?.standard && <StandardScope item={item} />}
         <p>{result.message}</p>
