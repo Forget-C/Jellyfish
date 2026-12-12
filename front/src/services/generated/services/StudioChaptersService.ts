@@ -2,6 +2,8 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { Abandonment } from '../models/Abandonment';
+import type { ApiResponse_Abandonment_ } from '../models/ApiResponse_Abandonment_';
 import type { ApiResponse_CanvasRead_ } from '../models/ApiResponse_CanvasRead_';
 import type { ApiResponse_CanvasSaved_ } from '../models/ApiResponse_CanvasSaved_';
 import type { ApiResponse_ChapterRead_ } from '../models/ApiResponse_ChapterRead_';
@@ -393,6 +395,80 @@ export class StudioChaptersService {
         return __request(OpenAPI, {
             method: 'PUT',
             url: '/api/v1/studio/chapters/{chapter_id}/storyboard-drafts/{draft_id}/temporary-edits',
+            path: {
+                'chapter_id': chapterId,
+                'draft_id': draftId,
+            },
+            headers: {
+                'x-storyboard-window': xStoryboardWindow,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Storyboard Abandonment
+     * 核对将要放弃的成果和在途任务。
+     * @returns ApiResponse_Abandonment_ Successful Response
+     * @throws ApiError
+     */
+    public static storyboardAbandonment({
+        chapterId,
+        draftId,
+        projectId,
+        xStoryboardWindow,
+    }: {
+        chapterId: string,
+        draftId: string,
+        projectId: string,
+        xStoryboardWindow?: (string | null),
+    }): CancelablePromise<ApiResponse_Abandonment_> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/{chapter_id}/storyboard-drafts/{draft_id}/abandonment',
+            path: {
+                'chapter_id': chapterId,
+                'draft_id': draftId,
+            },
+            headers: {
+                'x-storyboard-window': xStoryboardWindow,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Abandon Storyboard
+     * 放弃创建并取消本草稿后续任务。
+     * @returns ApiResponse_NoneType_ Successful Response
+     * @throws ApiError
+     */
+    public static abandonStoryboard({
+        chapterId,
+        draftId,
+        projectId,
+        requestBody,
+        xStoryboardWindow,
+    }: {
+        chapterId: string,
+        draftId: string,
+        projectId: string,
+        requestBody: Abandonment,
+        xStoryboardWindow?: (string | null),
+    }): CancelablePromise<ApiResponse_NoneType_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/storyboard-drafts/{draft_id}/abandonment',
             path: {
                 'chapter_id': chapterId,
                 'draft_id': draftId,
