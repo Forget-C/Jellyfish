@@ -866,6 +866,7 @@ class CanvasFixedSource(BaseModel):
     card_id: str
     chapter_id: str
     chapter_version: str
+    whole_chapter: bool = Field(default=False, exclude_if=lambda value: not value)
     source_explanations: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
     shooting_notes: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
 

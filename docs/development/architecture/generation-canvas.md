@@ -57,6 +57,12 @@
 
 同一轮包含多种动作时，原回复末尾按各执行方回执呈现写入、布局和生成状态。用户可在勾选改动后明确一并批准布局，决定在同一请求事务内持久化，编辑器和 Worker 分别执行各自的动作。纯布局变化不会使已冻结的生成输入失效，Worker 对实际生成依据变化仍要求重新授权。
 
+### 章节画布直接创建
+
+章节抽屉通过 `POST /api/v1/studio/chapters/{chapter_id}/canvases` 提交项目和请求身份。服务锁定本项目的章节，读取已保存的非空原文，以同一事务写入项目画布、事件头和创建回执。回执只保存画布身份。请求重放核实同一目标并读取当前文档。
+
+画布沿用项目画布的卡片权限，初始 `sequence_id` 为空。`fixed_source.whole_chapter` 标明整章依据，`chapter_id` 和 `chapter_version` 记录来源。正文只写入一张固定的「章节原文」卡。编辑器路由为 `/projects/{project_id}/chapters/{chapter_id}/canvases/{canvas_id}`，打开时核对章节归属并提示原文版本变化。
+
 ### 场次准备与固定原文
 
 工作台管理负责从限定项目、章节和场次的接口读取摘录、对象准备及本场画布，详情见[场次入口](directing-foundation.md#场次入口与分镜画布)。工作台画布路由为 `/projects/{project_id}/chapters/{chapter_id}/sequences/{sequence_id}/canvas-workbench?canvas={canvas_id}`。不带画布 ID 的原场次准备链接重定向到管理页。场次画布仅从所属场次入口打开，并带着场次、画布及分镜任务身份返回管理页；独立自由画布入口不读取场次文档。

@@ -58,6 +58,7 @@ const router = createBrowserRouter(createRoutesFromElements(
             <Route path="roles/:characterId/edit" element={<RoleDetailPage />} />
             <Route path="chapters/:chapterId/sequences" element={<ChapterSequencesPage />} />
           </Route>
+          <Route path="projects/:projectId/chapters/:chapterId/canvases/:canvasId" element={<GenerationCanvasPage />} />
           <Route path="canvases" element={<CanvasListPage />} />
           <Route path="canvases/:canvasId" element={<GenerationCanvasPage />} />
           <Route path="projects/:projectId/chapters/:chapterId/workbench-management" element={<WorkbenchManagementPage />} />

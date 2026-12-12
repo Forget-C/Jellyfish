@@ -116,6 +116,6 @@ function OrdinaryLayout() {
 /** 路由切换时保留同一个任务运行时，包括进出独立画布。 */
 export default function MainLayout() {
   const { pathname } = useLocation()
-  const standaloneCanvas = /^\/canvases\/[^/]+\/?$/.test(pathname) || /^\/projects\/[^/]+\/chapters\/[^/]+\/sequences\/[^/]+(?:\/canvas-workbench)?\/?$/.test(pathname)
+  const standaloneCanvas = /^(?:\/projects\/[^/]+\/chapters\/[^/]+)?\/canvases\/[^/]+\/?$/.test(pathname) || /^\/projects\/[^/]+\/chapters\/[^/]+\/sequences\/[^/]+(?:\/canvas-workbench)?\/?$/.test(pathname)
   return <TaskRuntimeProvider>{standaloneCanvas ? <Outlet /> : <OrdinaryLayout />}</TaskRuntimeProvider>
 }

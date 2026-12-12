@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from uuid import UUID
+
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,6 +27,8 @@ from app.services.common import (
 )
 from app.schemas.studio.projects import ChapterCreate, ChapterRead, ChapterUpdate
 from app.schemas.task import TaskCreatedRead, TaskRetryRequest
+from app.schemas.generation_canvas import CanvasRead
+from app.services.chapters.canvases import create_chapter_canvas
 from app.services.chapters import tasks as chapter_tasks
 
 router = APIRouter()
@@ -181,3 +185,11 @@ async def delete_chapter(
 ) -> ApiResponse[None]:
     await delete_if_exists(db, Chapter, chapter_id)
     return empty_response()
+
+
+@router.post("/{chapter_id}/canvases", response_model=ApiResponse[CanvasRead], operation_id="chapter_canvas_create")
+async def direct_create_canvas(
+    chapter_id: str, project_id: str, request_id: UUID, db: AsyncSession = Depends(get_db, scope="function"),
+) -> ApiResponse[CanvasRead]:
+    """从本章已保存原文直接创建画布，重复请求返回同一画布。"""
+    return created_response(await create_chapter_canvas(db, project_id, chapter_id, request_id))

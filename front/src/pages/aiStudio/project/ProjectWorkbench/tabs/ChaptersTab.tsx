@@ -1,3 +1,4 @@
+import { ChapterCanvasDrawer } from './ChapterCanvasDrawer'
 import { useUiText } from '../../../../../uiText'
 import { useEffect, useRef, useState } from 'react'
 import { Alert, Button, Empty, Input, Space, Table } from 'antd'
@@ -30,6 +31,7 @@ function ChaptersContent() {
   const [query, setQuery] = useState(() => readChapterBrowse(projectId).query || '')
   const { chapters, loading, total, totalKnown, error, refresh } = useChapters(projectId, { page, pageSize: 10, query })
   const [creating, setCreating] = useState(false)
+  const canvasChapter = chapters.find(chapter => chapter.id === params.get('canvases'))
   const editingId = params.get('edit') || undefined
   const root = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLElement | null>(null)
@@ -148,6 +150,7 @@ function ChaptersContent() {
             { title: uiText("操作"), key: 'actions', width: 200, render: (_, chapter) => {
               const action = chapterAction(chapter)
               return <Space size={8} wrap>
+                <Button aria-label={uiText("画布")} type="link" onClick={() => setParams({ tab: 'chapters', canvases: chapter.id })}>{uiText("画布")}</Button>
                 {action.target === 'edit' && <Button type="link" onClick={() => openEditor(chapter.id)}>{uiText("编辑原文")}</Button>}
                 <Button type="link" data-chapter-workbench={chapter.id}
                   onClick={() => action.target === 'source' ? openAction(chapter) : openManagement(chapter.id)}>
@@ -157,9 +160,18 @@ function ChaptersContent() {
             } },
           ]} />}
     </div>
+    {canvasChapter && !editingId && <ChapterCanvasDrawer key={canvasChapter.id} projectId={projectId} chapter={canvasChapter}
+      resumeDirect={params.get('mode') === 'direct'}
+      onEdit={() => setParams({ tab: 'chapters', edit: canvasChapter.id, canvases: canvasChapter.id, mode: 'direct' }, { replace: true })}
+      onClose={() => setParams({ tab: 'chapters' }, { replace: true })} />}
     {editingId && <ChapterRawTextEditorDrawer key={editingId} open chapterId={editingId} projectId={projectId} onClose={closeEditor}
       onReviewSequences={() => navigate(workbenchManagementLocation(projectId, editingId, undefined, 'division'), { replace: true })}
-      onSaved={() => void refresh()} />}
+      onSaved={({ rawText }) => {
+        void refresh()
+        if (rawText?.trim() && canvasChapter?.id === editingId) {
+          setParams({ tab: 'chapters', canvases: editingId, mode: 'direct' }, { replace: true })
+        }
+      }} />}
     {creating && <ChapterRawTextEditorDrawer open projectId={projectId} onClose={() => setCreating(false)} onCreate={create} />}
   </div>
 }

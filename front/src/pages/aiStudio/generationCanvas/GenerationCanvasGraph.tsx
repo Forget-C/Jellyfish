@@ -1946,7 +1946,8 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
             footer={card.type === 'review.check' || isProcessor || isModel || isReference || isDescription || visualDesign && (!readonly || designSizing) || card.type === 'content.image' || isTextContent || playbackType ? undefined : <CardStatusSummary card={card} node={node} outputs={outputs} readonly={readonly} missingImage={false} />}>
 
             {card.type === 'review.check' && <CheckCardFace onOpen={openCheck} />}
-            {isTextContent && <TextCardPreview label={uiText("正文预览")} text={'text' in card && card.text || '未填写正文'}
+            {isTextContent && <TextCardPreview summary={fixedCanvasSource(document, card.id)?.whole_chapter ? uiText("整章正文") : undefined}
+              label={uiText("正文预览")} text={'text' in card && card.text || '未填写正文'}
               status={<CardStatusSummary card={card} outputs={[]} readonly={readonly} missingImage={false} />} />}
             {playbackType && <PlaybackCardPreview key={playbackFile} type={playbackType} fileId={playbackFile} label={uiText("媒体预览")}
               status={<>{playbackFile && <span>{uiText("固定媒体")}</span>}<CardStatusSummary card={card} outputs={[]} readonly={readonly} missingImage={false} /></>} />}
