@@ -127,11 +127,15 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
         if (item.id !== scene.id) return false
         if (note.trim() !== (initial?.note || '') || (model ?? null) !== (initial?.model_id ?? null)) return true
         const old = initial?.objects || []
-        if (action === 'saved') return false
+        if (action === 'saved' || action === 'discard') return false
         if (action === 'skip') return old.length > 0
-        return old.length !== Object.keys(choices).length || old.some(obj =>
-          !(obj.id in choices) || choices[obj.id] !== (obj.asset_id ?? null) ||
-          expectedImages[obj.id] !== (obj.image_file_id ?? undefined) || storyIds[obj.id] !== (obj.story_id ?? undefined))
+        return Object.keys(choices).some(id => {
+          const obj = old.find(item => item.id === id)
+          const candidate = action === 'adopt' && references?.candidates?.find(item => item.id === id)
+          return !obj || choices[id] !== (obj.asset_id ?? null) || expectedImages[id] !== (obj.image_file_id ?? undefined) ||
+            (storyIds[id] || null) !== (obj.story_id ?? null) ||
+            (candidate && (candidate.description !== obj.description || candidate.name !== obj.name))
+        })
       })
       if (!await confirmImpact(affected.map(item => item.id))) { setSaving(false); return }
       const { data } = await StudioChaptersService.saveStoryboardContext({ xStoryboardWindow, projectId, chapterId, draftId: draft.id,
@@ -184,10 +188,10 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
         </Space>
         {references && (editingSaved || references.status === 'succeeded') && <>
           {pending && !editingSaved && (!!initial?.objects?.length || draft.runs?.some(run => run.scene_id === scene.id)) &&
-            <Alert type="warning" message={uiText("采用新对象会替换本场原选择。依据发生变化时，本场及依赖它的后场需要重新生成。")} />}
+            <Alert type="warning" message={uiText("只采用所选对象，其余候选留待核对。依据发生变化时，本场及依赖它的后场需要重新生成。")} />}
           {pending && !editingSaved && <Space wrap>
             {uiText("待采用对象")}
-            <Button onClick={() => { setChangedObjects(false); setAction(initial?.objects?.length ? 'saved' : 'skip') }}>
+            <Button onClick={() => { setChangedObjects(false); setAction('discard') }}>
               {uiText("放弃候选")}
             </Button>
           </Space>}

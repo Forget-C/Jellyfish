@@ -41,7 +41,7 @@ class SceneContextEdit(Contract):
     model_id: Identity | None = None
     model_changed: bool = False
     object_task: str | None = None
-    object_action: Literal['saved', 'skip', 'adopt', 'refresh'] = 'skip'
+    object_action: Literal['saved', 'skip', 'adopt', 'refresh', 'discard'] = 'skip'
     choices: dict[str, str | None] = Field(default_factory=dict)
     expected_images: dict[str, Identity] = Field(default_factory=dict)
     story_ids: dict[str, Identity] = Field(default_factory=dict)
@@ -58,6 +58,7 @@ class SceneContext(Contract):
     objects: list[AdoptedObject] = Field(default_factory=list)
     reviewed_task: str | None = None
     partial_object_task: str | None = None
+    pending_object_ids: list[Identity] | None = None
 
 
 async def video_option(db, model_id):
