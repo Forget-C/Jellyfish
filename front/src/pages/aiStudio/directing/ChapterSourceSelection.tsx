@@ -73,19 +73,19 @@ export function ChapterSourceSelection({ projectId, chapterId, browseKey = chapt
     const frame = requestAnimationFrame(() => root.current?.querySelector<HTMLElement>('[data-source-start="' + locate.start + '"]')?.scrollIntoView({ block: 'start' }))
     return () => cancelAnimationFrame(frame)
   }, [locate])
-  const previousPending = useRef(pendingSpan)
+  const previousPending = useRef(pendingSpan ?? span)
   useLayoutEffect(() => {
-    if (!pendingSpan && previousPending.current && plain.current) {
+    if (!pendingSpan && !span && previousPending.current && plain.current) {
       const input = plain.current
       input.setSelectionRange(input.selectionStart, input.selectionStart)
     }
-    previousPending.current = pendingSpan
-  }, [pendingSpan])
+    previousPending.current = pendingSpan ?? span
+  }, [pendingSpan, span])
   const rememberScroll = (value: number) => { scrollTop.current = value; saveChapterBrowse(projectId, browseKey, { sourceTop: value }) }
   return <section className="chapter-source-reader" aria-label={uiText("完整章节原文")}>
     <div className="chapter-source-reader-tools">
-      <Space wrap><strong>{uiText("章节原文")}</strong>{actions}</Space>
-      <Space className="chapter-source-view-tools">
+      {actions}
+      {!span && <Space className="chapter-source-view-tools">
         <span role="radiogroup" aria-label={uiText("原文选择方式")}><Radio.Group name={modeName} className="chapter-selection-method" value={native ? 'native' : 'pointer'} onChange={event => setNative(event.target.value === 'native')}>
           <Tooltip title={uiText("鼠标框选")}><Radio.Button value="pointer" aria-label={uiText("鼠标框选")}><SelectOutlined aria-hidden /></Radio.Button></Tooltip>
           <Tooltip title={uiText("键盘／触屏选择")}><Radio.Button value="native" aria-label={uiText("键盘／触屏选择")}><FontSizeOutlined aria-hidden /></Radio.Button></Tooltip>
@@ -93,7 +93,7 @@ export function ChapterSourceSelection({ projectId, chapterId, browseKey = chapt
         <Popover trigger={['click']} content={<p style={{ maxWidth: 280 }}>{readOnly ? uiText("正在只读查看历史原文和场次范围。") : uiText("选择连续原文后执行操作。浅蓝为已划分，橙色为当前选区，红色表示重叠。键盘选择可使用方向键及 Shift。")}</p>}>
           <Button type="text" icon={<InfoCircleOutlined aria-hidden />} aria-label={uiText("选区说明")} />
         </Popover>
-      </Space>
+      </Space>}
     </div>
     {native ? <>
       <textarea ref={plain} aria-label={uiText("键盘或触屏选择原文")} style={{ fontSize }} className="chapter-source-native" readOnly value={raw} onScroll={event => rememberScroll(event.currentTarget.scrollTop)} onKeyDown={event => {

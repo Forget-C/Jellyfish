@@ -53,7 +53,6 @@
   .storyboard-steps .ant-btn { padding-inline: 4px; font-size: 13px; gap: 4px; }
   .storyboard-division-columns { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
   #storyboard-config .ant-space-item { max-width: 100%; }
-  #storyboard-config .chapter-source-reader-tools { flex-wrap: wrap; }
 }
 
 .storyboard-progress {
@@ -139,7 +138,40 @@
 .storyboard-division-empty .anticon { font-size: 24px; }
 .storyboard-division-empty strong { font-size: 14px; color: var(--app-text); }
 .storyboard-division-toggle.ant-btn { display: none; }
-.storyboard-division-columns .chapter-source-reader { display: flex; flex-direction: column; }
+.storyboard-division-columns .chapter-source-reader { display: flex; flex-direction: column; container-type: inline-size; }
+#storyboard-config .chapter-source-reader-tools {
+  flex: none;
+  flex-wrap: nowrap;
+  height: 32px;
+  gap: 8px;
+}
+.chapter-source-tools-label, .chapter-selection-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.chapter-source-tools-label { font-size: 12px; }
+.chapter-source-tools-label strong { white-space: nowrap; }
+.chapter-overlap {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: #b42318;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.chapter-selection-actions { flex: none; }
+@container (max-width: 590px) {
+  #storyboard-config .chapter-source-reader-tools { flex-wrap: wrap; height: 80px; }
+  .chapter-source-tools-label { width: 100%; height: 36px; }
+  .chapter-source-tools-label .storyboard-division-toggle { margin-left: auto; }
+  .chapter-selection-actions { gap: 4px; max-width: 100%; overflow-x: auto; }
+  .chapter-selection-actions .ant-btn { padding-inline: 5px; flex: none; }
+  .chapter-selection-actions .ant-btn-icon-only { width: 36px; }
+}
 .storyboard-division-columns :is(.chapter-source-text, .chapter-source-native) { flex: 1; min-height: 0; resize: none; }
 .storyboard-division-columns .chapter-source-text [data-current=true]:not(.source-selection) {
   background: #cee2ff;
