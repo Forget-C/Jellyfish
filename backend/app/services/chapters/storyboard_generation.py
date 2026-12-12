@@ -133,12 +133,22 @@ async def extract_objects(db, project_id, chapter_id, draft_id, scene_id, reques
     return await storyboard_objects.extract_objects(db, project_id, read_draft(row), scene_id, request_id)
 
 
+async def extract_batch(db, project_id, chapter_id, draft_id, body):
+    """只创建对象提取任务，沿用已确认的依据和现有分镜。"""
+    row = await lock_draft(db, project_id, chapter_id, draft_id)
+    await storyboard_objects.submit_object_batch(db, project_id, read_draft(row), body)
+    row.record_action()
+    return await progress(db, row, project_id)
+
+
 async def check_scene_inputs(db, project_id, draft: DraftRead):
     """配置、进度和实际受理都重新核对当前范围；不自动采用提取结果。"""
     draft.expired_reference_ids = await expired_references(db, project_id, draft)
     if draft.stage != 'configure':
         return
-    draft.object_task_ids = await storyboard_objects.latest_object_tasks(db, project_id, draft)
+    object_tasks = await storyboard_objects.latest_object_tasks(db, project_id, draft)
+    draft.object_task_ids = {key: task_id for key, (task_id, _) in object_tasks.items()}
+    draft.object_task_statuses = {key: status for key, (_, status) in object_tasks.items()}
     selected = {scene.id for scene in draft.scenes if scene.selected}
     available = {}
     for scene in draft.scenes:
@@ -148,7 +158,7 @@ async def check_scene_inputs(db, project_id, draft: DraftRead):
         extraction = draft.object_task_ids.get(scene.id)
         if scene.id in draft.expired_reference_ids:
             draft.blocked_scenes[scene.id] = '请更新失效的对象参考'
-        elif extraction and extraction != context.reviewed_task:
+        elif extraction and extraction != context.reviewed_task and not context.objects:
             draft.blocked_scenes[scene.id] = '请核对对象参考，或明确跳过'
         elif scene.predecessor_id and scene.predecessor_id not in selected and not scene.continuity_text:
             draft.blocked_scenes[scene.id] = '请补充承接说明或补选前场'

@@ -1041,7 +1041,14 @@ try {
     assert.equal(prepared.length, 1)
     await request(api + '/test/runtime-controls', 'POST', { fail_object_text: '阿青离场。' })
     await button('批量提取对象').click()
+    const submission = page.waitForRequest(req => req.method() === 'POST' && req.url().includes('/object-batch?'))
     await button('提取所选（2 场）').click()
+    const objectBatch = (await submission).postDataJSON()
+    assert.deepEqual(objectBatch.targets, { scene1: null, scene2: null })
+    const endpoint = draftPath + '/object-batch' + query
+    await assert.rejects(request(endpoint, 'POST', {
+      ...objectBatch, request_id: crypto.randomUUID(), targets: { scene3: null },
+    }), /409/)
     await page.getByText('提取失败', { exact: true }).waitFor()
     await page.getByText('待采用', { exact: true }).waitFor()
     await page.reload()
@@ -1049,6 +1056,7 @@ try {
     const failedBatch = await readBatch()
     assert.equal(failedBatch.object_task_ids.scene0, failedBatch.contexts.scene0.reviewed_task)
     assert.ok(!failedBatch.object_task_ids.scene3)
+    assert.deepEqual((await request(endpoint, 'POST', objectBatch)).object_task_ids, failedBatch.object_task_ids)
     assert.ok(!failedBatch.contexts.scene1)
     await request(api + '/test/runtime-controls', 'POST', { fail_object_text: '' })
     await button('重试提取 · 离场').click()

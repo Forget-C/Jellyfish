@@ -161,6 +161,8 @@ export function StoryboardContextEditor({ projectId, chapterId, draft, scene, on
           <Button type={action === 'skip' ? 'primary' : 'default'} onClick={() => setAction('skip')}>{uiText("跳过对象参考")}</Button>
         </Space>
         {references && (editingSaved || references.status === 'succeeded') && <>
+          {pending && !editingSaved && (!!initial?.objects?.length || draft.runs?.some(run => run.scene_id === scene.id)) &&
+            <Alert type="warning" message={uiText("采用新对象会替换本场原选择。依据发生变化时，本场及依赖它的后场需要重新生成。")} />}
           {pending && !editingSaved && <Space wrap>
             {uiText("待采用对象")}
             <Button onClick={() => { setChangedObjects(false); setAction(initial?.objects?.length ? 'saved' : 'skip') }}>

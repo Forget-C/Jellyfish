@@ -182,7 +182,7 @@ async def execution_inputs(db, project_id, draft, scene, context):
     """将实际执行依据固定在任务输入中。"""
     option = await video_option(db, context.model_id) if context.model_id else None
     extraction = await last_extraction(db, project_id, draft, scene)
-    if extraction and extraction.id != context.reviewed_task:
+    if extraction and extraction.id != context.reviewed_task and not context.objects:
         raise HTTPException(409, '请先核对本场对象，等待提取、沿用已保存参考或跳过')
     if context.objects:
         validate_assets(await WorkspaceService(db, project_id).assets(main_only=True), context.objects)

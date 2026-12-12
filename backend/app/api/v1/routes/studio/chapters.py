@@ -375,3 +375,11 @@ async def extract_storyboard_objects(chapter_id: str, project_id: str, draft_id:
         db: AsyncSession = Depends(editing_db)) -> ApiResponse[TaskCreatedRead]:
     """提取当前场次的对象候选。"""
     return success_response(await storyboard_generation.extract_objects(db, project_id, chapter_id, draft_id, scene_id, request_id))
+
+
+@router.post('/{chapter_id}/storyboard-drafts/{draft_id}/object-batch', operation_id='extract_storyboard_object_batch')
+async def extract_storyboard_object_batch(chapter_id: str, project_id: str, draft_id: UUID,
+                                          body: storyboard_objects.ObjectBatch,
+                                          db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboards.DraftRead]:
+    """按选定的场次分别提取对象，不替换已采用的对象。"""
+    return success_response(await storyboard_generation.extract_batch(db, project_id, chapter_id, draft_id, body))
