@@ -1487,6 +1487,7 @@ class TaskWorker:
         from app.services.generation_canvas.check_product_video import VIDEO_PRODUCT_CHECK
         from app.services.generation_canvas.check_product_visual import VISUAL_PRODUCT_CHECK
         from app.services.generation_canvas.check_rechecks import recheck_prompt
+        from app.services.generation_canvas.check_requirements import REQUIREMENT_INSTRUCTIONS, parse_requirements
         from app.services.generation_canvas.check_text import TEXT_CHECKS
         snapshot = task.input_snapshot
         observation = snapshot['observation']
@@ -1499,17 +1500,19 @@ class TaskWorker:
                              else self._canvas_product_visual(task, observation))
             result = {'results': {key: value.model_dump(mode='json') for key, value in results.items()}} if results is not None else None
         else:
-            instructions = PRODUCT_TEXT_INSTRUCTIONS if category == PRODUCT_TEXT_CATEGORY else TEXT_CHECKS[category][0]
+            grouped = {PRODUCT_TEXT_CATEGORY: (PRODUCT_TEXT_INSTRUCTIONS, parse_product_text),
+                       'requirements': (REQUIREMENT_INSTRUCTIONS, parse_requirements)}
+            instructions, parse = grouped[category] if category in grouped else TEXT_CHECKS[category]
             instructions, context = recheck_prompt(instructions, observation, snapshot)
             messages = [SystemMessage(content=instructions),
                         HumanMessage(content=json.dumps(context, ensure_ascii=False))]
             model = await self._frozen_text_model(task)
             reply = await model.ainvoke(messages)
-            if category == PRODUCT_TEXT_CATEGORY:
-                results = parse_product_text(observation, reply.content)
+            if category in grouped:
+                results = parse(observation, reply.content)
                 result = {'results': {key: value.model_dump(mode='json') for key, value in results.items()}} if results is not None else None
             else:
-                item = TEXT_CHECKS[category][1](snapshot['item_id'], observation, reply.content)
+                item = parse(snapshot['item_id'], observation, reply.content)
                 result = item.model_dump(mode='json') if item is not None else None
         if result is None:
             await self._fail(task.id, 'canvas_check_response_invalid', '检查模型返回无法解析')

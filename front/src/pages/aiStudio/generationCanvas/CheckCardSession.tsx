@@ -15,6 +15,7 @@ const orderedReports = (reports: CanvasCheckReportRead[]) => [...reports].sort((
 
 export function checkApplicability(previous: CanvasCheckItem | undefined, current: CanvasCheckItem | undefined, sameTarget: boolean) {
   if (!sameTarget) return '原生成目标已变更或断开'
+  if (previous?.standard && (!current || previous.input_stamp !== current.input_stamp)) return '验收要求或输入已变化，待复核'
   if (!current) return '此项已不在当前检查范围'
   if (!previous?.input_stamp || !current.input_stamp) return '缺少逐项比较依据，可重新检查'
   if (current.availability === 'unavailable') return '依据已变化，当前暂不可执行'
@@ -191,6 +192,7 @@ function useCheckSession(props: CheckSessionProps) {
     return source ? ('name' in source && source.name) || cardTitles[source.type || ''] || '未命名卡片' : '未连接生成目标'
   }
   const itemName = (item: CanvasCheckItem) => {
+    if (item.standard) return `${uiText(item.label)} · ${item.requirement}`
     const source = document.cards?.find(row => row.id === item.source.card_id)
     const field = source && cardDefinitions[source.type || '']?.fields.find(row => row.id === item.field_id)
     return `${cardName(item.source.card_id)} · ${field?.label || item.label}`

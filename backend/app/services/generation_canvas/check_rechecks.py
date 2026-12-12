@@ -89,7 +89,7 @@ class CanvasCheckRechecks:
             if result is None:
                 raise _missing_basis(report_id, item.id)
             report.results = [result]
-        elif item.category in TEXT_CHECKS or item.category == REFERENCE_CATEGORY or original.product is not None:
+        elif item.category in TEXT_CHECKS or item.category in (REFERENCE_CATEGORY, 'requirements') or original.product is not None:
             task_id = await self._submit(canvas_id, original, original_task_id, item, report)
             if task_id is not None:
                 tasks[item.id] = task_id
@@ -115,6 +115,10 @@ class CanvasCheckRechecks:
                 observation = await self._visual_product_observation(canvas_id, original, observation, item, category)
             elif category != item.category:
                 raise ValueError('category mismatch')
+            elif category == 'requirements':
+                observation = {**observation, 'requirements': [self._selected_requirement(observation, item)]}
+                if digest(observation) != item.input_stamp:
+                    raise ValueError('item basis mismatch')
             elif category == PRODUCT_TEXT_CATEGORY:
                 observation = await self._text_product_observation(canvas_id, original, observation, item)
             elif (snapshot['item_id'] != item.id or not isinstance(observation, dict) or not observation
