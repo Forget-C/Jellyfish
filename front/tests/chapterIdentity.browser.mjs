@@ -56,6 +56,97 @@ try {
     }
     assert.fail('等待任务超时 ' + url)
   }
+  // 跳过是场次决定；放弃候选和移除对象均不代替跳过。
+  {
+    const text = '阿青进门。甲组。甲一。甲二。乙组。乙一。乙二。'
+    await request(studio + '/chapters', 'POST', { id: 'skip', project_id: project, index: 1, title: '跳过', raw_text: text })
+    const id = crypto.randomUUID()
+    const path = studio + '/chapters/skip/storyboard-drafts/' + id
+    const read = () => request(path + query)
+    const draft = { stage: 'configure', source_version: createHash('sha256').update(text).digest('hex'),
+      scenes: [{ id: 'door', title: '开门', span: { start: 0, end: 5 } },
+        { id: 'a', title: '甲组', span: { start: 5, end: 14 } },
+        { id: 'b', title: '乙组', span: { start: 14, end: text.length } }] }
+    await request(path + query, 'PUT', { ...draft, revision: 0 })
+    await page.goto(origin + '/projects/' + project + '?tab=chapters&canvases=skip&draft=' + id)
+    const button = name => page.getByRole('button', { name, exact: true })
+    const edit = button('核对生成依据')
+    const save = button('保存生成依据')
+    const generate = button('生成本场分镜')
+    const range = page.getByRole('navigation', { name: '场次范围' })
+    await edit.click()
+    await button('跳过对象参考').click()
+    await save.click()
+    await edit.waitFor()
+    await page.reload()
+    await edit.waitFor()
+    assert.equal((await read()).contexts.door.skipped_objects, true)
+    await range.getByText('已跳过', { exact: true }).waitFor()
+    await button('批量提取对象').click()
+    await button('提取所选（2 场）').click()
+    await range.getByText('待采用', { exact: true }).nth(1).waitFor()
+    assert.deepEqual(Object.keys((await read()).object_task_ids).sort(), ['a', 'b'])
+    await button('查看场次 · 甲组').click()
+    await edit.click()
+    await button('确认采用').click()
+    await edit.waitFor()
+    const confirmed = await read()
+    await edit.click()
+    await button('跳过对象参考').click()
+    const skip = page.getByRole('dialog', { name: '跳过本场对象参考' })
+    await skip.getByText(/清除.*2.*重新生成/).waitFor()
+    await skip.getByRole('button', { name: /取.*消/ }).click()
+    assert.equal((await read()).revision, confirmed.revision)
+    await button('更新对象').click()
+    await button('放弃候选').click()
+    await save.click()
+    await edit.waitFor()
+    const kept = await read()
+    assert.deepEqual(kept.contexts.a.objects, confirmed.contexts.a.objects)
+    assert.equal(kept.contexts.a.skipped_objects, false)
+    const remove = async name => {
+      await edit.click()
+      await button('移除对象 · ' + name).click()
+      await button('确认移除').click()
+      await edit.waitFor()
+    }
+    await remove('甲二')
+    assert.deepEqual((await read()).contexts.a.objects, [confirmed.contexts.a.objects[0]])
+    await remove('甲一')
+    await page.reload()
+    await generate.waitFor()
+    assert.equal((await read()).contexts.a.skipped_objects, false)
+    await button('查看场次 · 乙组').click()
+    await edit.click()
+    await page.getByRole('checkbox', { name: '乙二' }).uncheck()
+    await button('确认采用').click()
+    await edit.waitFor()
+    await remove('乙一')
+    await page.reload()
+    await edit.waitFor()
+    const blocked = await read()
+    assert.equal(blocked.contexts.b.skipped_objects, false)
+    assert.ok(blocked.blocked_scenes.b)
+    assert.equal(await generate.count(), 0)
+    await edit.click()
+    await button('跳过对象参考').click()
+    const saving = page.waitForRequest(req => req.method() === 'PUT' && req.url().includes('/context?'))
+    await save.click()
+    await generate.waitFor()
+    const skipped = await read()
+    assert.equal(skipped.contexts.b.skipped_objects, true)
+    const headers = { 'X-Storyboard-Window': (await saving).headers()['x-storyboard-window'] }
+    const invalid = await page.request.put(path + '/context' + query, { headers, data: {
+      revision: skipped.revision, scene_id: 'a', scope: 'remove_object', object_id: confirmed.contexts.a.objects[0].id,
+    } })
+    assert.equal(invalid.status(), 409)
+    const changed = await page.request.put(path + query, { headers, data: { ...draft, revision: skipped.revision,
+      scenes: [{ ...draft.scenes[0], span: { start: 0, end: 4 } }, ...draft.scenes.slice(1)] } })
+    assert.ok(changed.ok())
+    await page.reload()
+    await range.getByRole('group', { name: '场次 1' }).getByText('未提取', { exact: true }).waitFor()
+    await range.getByRole('group', { name: '场次 3' }).getByText('已跳过', { exact: true }).waitFor()
+  }
   for (const batch of [false, true]) {
     const id = crypto.randomUUID()
     const path = base + '/storyboard-drafts/' + id

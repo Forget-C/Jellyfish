@@ -13,6 +13,7 @@ export type SceneContext = {
     individual_model?: boolean;
     batch_model?: boolean;
     objects?: Array<AdoptedObject>;
+    skipped_objects?: boolean;
     reviewed_task?: (string | null);
     partial_object_task?: (string | null);
     pending_object_ids?: (Array<string> | null);

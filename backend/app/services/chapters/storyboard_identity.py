@@ -133,6 +133,7 @@ def adopt(row, draft, review: CrossSceneOverview, body: CrossSceneAdoption):
                 image_file_id=choice.image_file_id if choice.asset_id else None)
             objects[obj.id] = value
         context.objects = list(objects.values())
+        context.skipped_objects = False
         if len({(obj.kind, obj.story_id or obj.id) for obj in context.objects}) != len(context.objects):
             raise HTTPException(409, '同一场次不能重复采用同一故事身份')
         if any(not item.adopted for item in target):
