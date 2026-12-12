@@ -206,13 +206,11 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       onSaved={onUpdate} onClose={() => setBatch(false)} />}
     <div className="storyboard-progress">
     <div className="storyboard-sidebar">
-      <Space wrap>
-        {progress ? summary : <>
+      {progress ? <><Space wrap>{summary}</Space>{navigation}</> :
+        <StoryboardRange draft={draft} extract={extract} current={configured} busy={busy} choose={onScene} select={select}>
           <ObjectBatchButton error={error} draft={draft} busy={busy} extract={extract} />
-          <Button disabled={busy || !selected.length} onClick={() => setBatch(true)}>{uiText("批量选模")}</Button>
-        </>}
-      </Space>
-      {progress ? navigation : <StoryboardRange draft={draft} extract={extract} current={configured} busy={busy} choose={onScene} select={select} />}
+          <Button disabled={busy || !selected.length} onClick={() => setBatch(true)}>{uiText("目标视频模型")}</Button>
+        </StoryboardRange>}
     </div>
     <WorkspaceScrollPanel key={progress ? current?.scene.id : configured.id}>
       {!selected.length && <Alert type="info" message={uiText("请选择至少一个场次")} />}
