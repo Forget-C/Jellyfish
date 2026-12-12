@@ -6,14 +6,12 @@ import { useUiText } from '../../../../../uiText'
 import { xStoryboardWindow } from '../../../directing/storyboardWindow'
 
 /** 只有打开空闲草稿或明确接管可以取得编辑权，轮询只核实原窗口的身份。 */
-export function useStoryboardEditor(projectId: string, chapterId: string, addressId: string | null,
+export function useStoryboardEditor(projectId: string, chapterId: string, draftId: string | null,
   draft: DraftRead | undefined, update: (value: DraftRead) => void) {
   const uiText = useUiText()
   const [access, setAccess] = useState<EditorAccess>()
   const [lost, setLost] = useState(false)
   const [error, setError] = useState('')
-  // 地址可带分隔符，首次保存及服务端返回的身份使用无分隔符格式。
-  const draftId = addressId?.replace(/-/g, '')
   const active = draftId && draftId !== 'new' && !draft?.delivered
   const latestDraft = useRef(draft)
   latestDraft.current = draft
