@@ -12,7 +12,17 @@ async def test_canvas_catalog_exposes_real_ports_groups_and_adoption(canvas_clie
     assert response.status_code == 200, response.text
     cards = {item['type']: item for item in response.json()['data']['cards']}
     assert cards['reference.character']['group'] == '基础内容' and cards['reference.character']['modality'] == 'image'
-    assert cards['direction.shot']['category'] == '叙事与镜头'
+    free = (await client.post('/canvases', json={'name': '自由目录'})).raise_for_status().json()['data']
+    (await client.post('/chapters', json={'id': 'chapter', 'project_id': 'p', 'title': '章节目录',
+                                         'index': 2, 'raw_text': '她关上门。'})).raise_for_status()
+    chapter = (await client.post('/chapters/chapter/canvases',
+                                 params={'project_id': 'p', 'request_id': 'd2f04e63-9d32-4ad2-8230-e96e9f8e52ca'})).raise_for_status().json()['data']
+    for url in [f"/canvases/{free['id']}/catalog", canvas_url(f"/canvases/p/{chapter['id']}/catalog"),
+                canvas_url(f"/canvases/p/{canvas['id']}/catalog")]:
+        entries = (await client.get(url)).raise_for_status().json()['data']['cards']
+        assert [(item['type'], item['title']) for item in entries if item.get('category') == '设计与验收'] == [
+            ('direction.shot', '镜头卡'), ('direction.criterion', '验收要求卡'), ('review.check', '验收卡'),
+        ]
     assert {'review.check', 'processor.audio_track', 'model.text', 'model.image', 'model.video'} <= cards.keys()
     assert (await client.get(canvas_url('/canvases/p/missing/catalog'))).status_code == 404
 

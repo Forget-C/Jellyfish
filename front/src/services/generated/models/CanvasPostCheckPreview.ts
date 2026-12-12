@@ -6,7 +6,7 @@ import type { CanvasCheckBasis } from './CanvasCheckBasis';
 import type { CanvasCheckItem } from './CanvasCheckItem';
 import type { CanvasCheckProduct } from './CanvasCheckProduct';
 /**
- * 分别显示当前检查卡修订及历史生成依据，执行由用户明确触发。
+ * 分别显示当前验收卡修订及历史生成依据，执行由用户明确触发。
  */
 export type CanvasPostCheckPreview = {
     revision: number;

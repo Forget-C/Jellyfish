@@ -54,7 +54,7 @@ try {
     }
   }
   await categories.waitFor()
-  assert.equal(await categories.getByRole('button').count(), 7)
+  assert.equal(await categories.getByRole('button').count(), 5)
   assert.equal(await list.isVisible(), false)
   const before = await page.locator('.generation-world').evaluate(node => node.style.transform)
   await categories.getByRole('button', { name: '基础卡', exact: true }).click()
@@ -64,7 +64,7 @@ try {
   const catalog = (await (await fetch(storyboardCanvasApi(base, id, `/catalog`))).json()).data
   const represented = new Set()
   const menuWidths = []
-  for (const name of ['基础卡', '参考卡', '媒体处理', '模型生成', '叙事与镜头', '连续性与约束', '检查']) {
+  for (const name of ['基础卡', '参考卡', '媒体处理', '模型生成', '设计与验收']) {
     if (name !== '基础卡') await categories.getByRole('button', { name, exact: true }).click()
     menuWidths.push((await list.boundingBox()).width)
     assert.ok(await list.locator('button[draggable]').evaluateAll(buttons => buttons.every(button => button.scrollWidth <= button.clientWidth)), 'menu fits complete option labels')
@@ -78,6 +78,10 @@ try {
   assert.ok(menuWidths.every(width => width < 280), `menus shrink from their previous fixed width: ${menuWidths}`)
   assert.ok([...represented].every(title => !title.startsWith('添加')), 'card creation options show names without the add prefix')
   for (const kind of ['character', 'place', 'prop', 'costume']) assert.ok(catalog.cards.some(card => card.type === 'content.' + kind))
+  assert.equal(await list.getByRole('searchbox').count(), 0)
+  assert.deepEqual(await list.locator('button[draggable]').allTextContents(), ['镜头卡', '验收要求卡', '验收卡'])
+  assert.equal(await list.locator('button[draggable] svg').evaluateAll(icons => new Set(icons.map(icon => icon.innerHTML)).size), 3)
+  await categories.getByRole('button', { name: '模型生成', exact: true }).click()
   await page.getByRole('searchbox', { name: '搜索卡片' }).fill('不存在的卡片')
   await list.getByText('没有匹配的卡片').waitFor()
   await page.screenshot({ path: join(output, 'two-level-empty.png') })
@@ -93,13 +97,13 @@ try {
   let doc = (await (await fetch(storyboardCanvasApi(base, id))).json()).data.document
   assert.equal(doc.cards.find(card => card.type === 'content.text').text, '点击添加的正文')
   assert.equal((doc.edges || []).length, 0)
-  await categories.getByRole('button', { name: '叙事与镜头', exact: true }).click()
+  await categories.getByRole('button', { name: '设计与验收', exact: true }).click()
   await page.screenshot({ path: join(output, 'two-level-desktop.png') })
-  await list.getByRole('button', { name: '镜头设计卡', exact: true }).click()
+  await list.getByRole('button', { name: '镜头卡', exact: true }).click()
   await page.locator('[data-card-id][data-selected="true"]').press('Enter')
   await page.locator('.wb-details:visible').getByRole('textbox', { name: '可见结果内容', exact: true }).waitFor()
   await page.getByRole('button', { name: '关闭详情', exact: true }).click()
-  await categories.getByRole('button', { name: '连续性与约束', exact: true }).click()
+  await categories.getByRole('button', { name: '设计与验收', exact: true }).click()
   await list.getByRole('button', { name: '验收要求卡', exact: true }).click()
   await page.locator('[data-card-id][data-selected="true"]').press('Enter')
   await page.getByRole('button', { name: '关闭详情', exact: true }).click()
@@ -174,6 +178,27 @@ try {
   await other.getByRole('button', { name: '基础卡', exact: true }).click()
   assert.equal(await other.getByRole('navigation', { name: '添加卡片' }).getByRole('button', { name: '文本卡', exact: true }).isDisabled(), true)
   await other.getByRole('status').filter({ hasText: '当前只读，不能添加卡片' }).waitFor()
+  await other.getByRole('button', { name: '设计与验收', exact: true }).click()
+  for (const name of ['镜头卡', '验收要求卡', '验收卡']) {
+    assert.equal(await other.getByRole('button', { name, exact: true }).isDisabled(), true)
+  }
   await other.close()
+
+  const chapterId = canvas.scene.chapter_id
+  const chapter = await fetch(`${api}/api/v1/studio/chapters/${chapterId}/canvases?project_id=canvas-project&request_id=${crypto.randomUUID()}`, { method: 'POST' })
+  assert.ok(chapter.ok, await chapter.clone().text())
+  const chapterCanvas = (await chapter.json()).data
+  const free = await fetch(base, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: '自由目录' }) })
+  assert.ok(free.ok, await free.clone().text())
+  const freeCanvas = (await free.json()).data
+  for (const path of [`/projects/canvas-project/chapters/${chapterId}/canvases/${chapterCanvas.id}`, `/canvases/${freeCanvas.id}`]) {
+    await page.goto('http://127.0.0.1:4477' + path)
+    const trigger = categories.getByRole('button', { name: '设计与验收', exact: true })
+    await trigger.press('Enter')
+    await list.getByRole('button', { name: '验收卡', exact: true }).waitFor()
+    assert.deepEqual(await list.locator('button[draggable]').allTextContents(), ['镜头卡', '验收要求卡', '验收卡'])
+    await page.keyboard.press('Escape')
+    assert.ok(await trigger.evaluate(button => button === document.activeElement))
+  }
   console.log('card list search, explicit addition, save/reopen and responsive panel verified')
 } finally { await cleanup() }

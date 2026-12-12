@@ -71,13 +71,13 @@ export function CheckArchive({ projectId, canvasId, revision, targetReportId }: 
   return <>
     <Button aria-expanded={open} onClick={() => setOpen(!open)}>{uiText("检查归档")}</Button>
     <WorkbenchDetails title={uiText("检查归档")} open={open} onClose={() => setOpen(false)}>
-      <section aria-label={uiText("已删检查卡报告")} className="generation-check-report">
+      <section aria-label={uiText("已删验收卡报告")} className="generation-check-report">
         <Button size="small" variant="quiet" loading={loading} onClick={() => setRefresh(value => value + 1)}>{uiText("刷新检查归档")}</Button>
         {error && <Alert type="warning" message={uiText("读取检查归档失败，请刷新")} />}
         {!loading && !error && (newReportId && !reports.some(report => report.id === newReportId)
-          ? <p role="status">{uiText("指定报告暂不可用")}</p> : !reports.length && <Empty description={uiText("暂无已删检查卡的报告")} />)}
+          ? <p role="status">{uiText("指定报告暂不可用")}</p> : !reports.length && <Empty description={uiText("暂无已删验收卡的报告")} />)}
         {reports.map(report => <details key={report.id} open={report.id === newReportId || undefined} className="generation-check-basis">
-          <summary>{uiText("检查卡")} {report.check_card_id} {uiText("· 原目标")} {report.basis.target_card_id} {uiText("· 修订")} {report.basis.revision}</summary>
+          <summary>{uiText("验收卡")} {report.check_card_id} {uiText("· 原目标")} {report.basis.target_card_id} {uiText("· 修订")} {report.basis.revision}</summary>
           <div className="generation-check-report">
             {report.executions?.some(execution => (execution.status === 'queued' || execution.status === 'running') && !execution.cancel_requested)
               && <Button size="small" variant="quiet" loading={cancelling === report.id} disabled={!!cancelling}

@@ -477,8 +477,17 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
   const arrangeLayout = () => {
     if (arrangeDisabled) return
     const organized = explicitLayout?.organize?.()
-    if (!organized) { layout.rearrange(); return }
     const before = layout.view
+    if (!organized) {
+      if (!explicitLayout || !history) { layout.rearrange(); return }
+      // 分镜整理即使没有变更编组，也应能随视口一起撤销、重做。
+      const arranged = layout.arrangedView(before)
+      if (arranged) onChange(document, {
+        undo: () => layout.applyArrangement(before),
+        redo: () => layout.applyArrangement(arranged),
+      })
+      return
+    }
     const after = layout.arrangedView(before, (items, sizes, width, anchorId) => {
       const content = items.filter(item => !resultsById.has(item.id))
       const hidden = new Set(organized.groups.filter(group => group.kind === 'stack' || group.collapsed).flatMap(group => group.card_ids || []))

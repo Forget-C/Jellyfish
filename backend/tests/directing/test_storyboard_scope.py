@@ -181,6 +181,7 @@ async def test_complex_scope_reaches_real_compiler_without_expanding_dependencie
             groups = merged['document']['groups']
             assert [group['id'] for group in groups if card['id'] in group['card_ids']] == ['manual-model-group']
             assert all(ungrouped not in group['card_ids'] for group in groups)
+            assert all(group['id'] != first['group_id'] for group in groups)
             after = await read_data(client, 'GET', append_canvas_path(video_path, f"/cards/{card['id']}/compile"))
             assert after['text'].startswith('人工调整的分段动作') and '分段动作举高' not in after['text']
             assert [item['file_id'] for item in after['media']] == ['image1']

@@ -48,10 +48,10 @@ try {
   const director=page.locator('[data-card-id="director"]')
   // Q5: complex cards retain pointer selection, but keyboard activation opens their editor.
   await director.press('Enter')
-  await page.getByRole('dialog',{name:'镜头设计卡',exact:true}).waitFor()
+  await page.getByRole('dialog',{name:'镜头卡',exact:true}).waitFor()
   await closeCanvasDetails(page)
   await director.press('Space')
-  await page.getByRole('dialog',{name:'镜头设计卡',exact:true}).waitFor()
+  await page.getByRole('dialog',{name:'镜头卡',exact:true}).waitFor()
   await closeCanvasDetails(page)
   const sample=()=>card.evaluate(e=>({x:parseFloat(e.style.left),y:parseFloat(e.style.top),screenX:e.getBoundingClientRect().x,screenY:e.getBoundingClientRect().y,world:document.querySelector('.generation-world').style.transform}))
   const bounds=await card.locator('.generation-card-body').boundingBox()

@@ -145,8 +145,11 @@ def assemble_scenes(draft: DraftRead, candidates: dict[str, CanvasDocument], lin
         document.display_titles.update(part.display_titles)
         for group in part.groups:
             if basis_id in group.card_ids:
-                common = next(existing for existing in document.groups if basis_id in existing.card_ids)
-                common.card_ids.extend(key for key in group.card_ids if key != basis_id)
+                common = next((existing for existing in document.groups if basis_id in existing.card_ids), None)
+                if common:
+                    common.card_ids.extend(key for key in group.card_ids if key != basis_id)
+                else:
+                    document.groups.append(group)
             else:
                 document.groups.append(group)
         index.origins.update(part.storyboard.origins)

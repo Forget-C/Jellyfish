@@ -200,8 +200,13 @@ export function createCanvasOperations({ connectionReason, sourceOptions, connec
       const cards = next.cards?.filter(card => !ids.includes(card.id)).map(card =>
         'productions' in card && card.productions?.some(item => ids.includes(item.model_card_id))
           ? { ...card, productions: card.productions.filter(item => !ids.includes(item.model_card_id)) } : card)
-      return { document: { ...next, cards, input_order: order,
-        groups: next.groups?.map(group => ({ ...group, card_ids: group.card_ids?.filter(card => !ids.includes(card)) })) } }
+      const automatic = new Set(next.storyboard?.shots.map(shot => shot.group_id))
+      const groups = next.groups?.flatMap(group => {
+        const card_ids = group.card_ids?.filter(card => !ids.includes(card)) || []
+        if (!card_ids.length || (group.kind !== 'stack' && automatic.has(group.id) && card_ids.length === 1)) return []
+        return [{ ...group, card_ids }]
+      })
+      return { document: { ...next, cards, input_order: order, groups } }
     },
     disconnect(document: CanvasDocument, edge: GenerationEdge): CanvasOperationResult {
       if (stackFor(document, edge.target_card)) return { reason: '请先解除堆叠后删除输入连线' }
