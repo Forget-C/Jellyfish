@@ -65,7 +65,7 @@ try {
     cards: document.cards.map(card => {
       const count = card.id === 'text' ? 2 : card.id === 'image' ? 1 : 0
       if (!count) return card
-      return { ...card, input_bindings: [{ id: 'note', input_port: 'text', source: { canvas_id: shared.id, card_id: 'source', port_id: 'text', position: 0 } }],
+      return { ...card, model_id: card.id === 'text' ? textModel.id : 'canvas-image-model', input_bindings: [{ id: 'note', input_port: 'text', source: { canvas_id: shared.id, card_id: 'source', port_id: 'text', position: 0 } }],
         prompt: { segments: Array.from({ length: count }, (_, i) => ({ id: 'use-' + i, kind: 'reference', binding_id: 'note' })) } }
     }) }
   await json(sharedPath, 'PUT', { request_id: 'seed-shared', expected_revision: 0, document: sharedDocument })
@@ -78,8 +78,10 @@ try {
   }
   await removeSource()
   await page.getByRole('status').filter({ hasText: /第一镜.*第二镜/ }).waitFor()
+  await saved()
   for (const [uses, targets, name] of [[3, 2, '第一镜'], [2, 2, '第一镜'], [1, 1, '第二镜']]) {
     await page.reload()
+    await page.getByRole('button', { name: '适应全部', exact: true }).click()
     await source.press('Enter')
     await editor.getByText(uses + ' 处引用，涉及 ' + targets + ' 张生成卡', { exact: true }).waitFor()
     if (uses === 3) {
