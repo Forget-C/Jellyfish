@@ -2,7 +2,7 @@ import { useUiText } from '../../../uiText'
 import { WorkbenchDialogActions } from '../../../components/workbench/WorkbenchModal'
 import { createPortal } from 'react-dom'
 import { CanvasEditorFooter } from './CanvasCardEditor'
-import { CheckReportDetails } from './CheckReportDetails'
+import { CheckReportDetails, StandardScope, VideoAudioBasis } from './CheckReportDetails'
 import { reportPending } from './CheckCardSession'
 import { useContext, useEffect, useRef, useState } from 'react'
 import { Alert, Switch, Select } from 'antd'
@@ -123,7 +123,7 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
     <p>{uiText("自动检查仅适用于启用后提交且完整交付的生成。项目范围用于整份产物检查和自动检查。")}</p>
     <fieldset className="generation-check-post-scope" aria-label={uiText("生成后检查项目范围")}>{postCategories.map(category => <label key={category.id}>{uiText(category.label)}<Switch size="small" aria-label={uiText(category.label)} checked={selectedCategories.includes(category.id)} disabled={configDisabled || running}
       onChange={checked => updateCard({ ...card, post_check_categories: checked ? [...new Set([...selectedCategories, category.id])] : selectedCategories.filter(id => id !== category.id) })} /></label>)}</fieldset>
-    <p>{uiText("手动选择一个历史产物，按其原生成依据检查。")}</p>
+    <p>{uiText("选择历史产物，按当前启用的标准和原生成依据检查。")}</p>
     {error && <Alert type="warning" showIcon message={error} />}
     <label>{uiText("历史产物")}
       <Select aria-label={uiText("历史产物")} placeholder={uiText("请选择要检查的具体产物")} value={selected} allowClear
@@ -141,11 +141,12 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
       {fixed.observation_method === 'video_frame' && <p>{uiText("只观察实际解码的静帧。其他时刻、动作过程和音轨未核验。")}</p>}
       {(fixed.observation_method === 'video_sequence' || fixed.observation_method === 'video_mixed')
         && <p>{uiText("视频序列按采样画面核对可见过程，证据时间为模型估计。音轨和声画同步未核验。")}</p>}
+      <VideoAudioBasis basis={fixed.basis} />
       {fixed.reason && <p>{fixed.reason}</p>}
       {fixed.items.map(item => <div className="generation-check-item" key={item.id}>
         <div className="generation-check-item-heading"><Switch size="small" aria-label={uiText("纳入生成后检查：{{card_id}}/{{field_id}}", { card_id: item.source.card_id, field_id: item.field_id })} checked={!card.disabled_items?.includes(item.id)} disabled={configDisabled || running}
           onChange={checked => updateCard({ ...card, disabled_items: checked ? (card.disabled_items || []).filter(id => id !== item.id) : [...(card.disabled_items || []), item.id] })} /><span>{item.label}</span></div>
-        <details><summary>{item.requirement}</summary><p>{uiText("原要求：")}{item.requirement}</p><details><summary>{uiText("历史来源身份")}</summary><p>{item.source.card_id} / {item.field_id}</p></details>
+        <details><summary>{item.requirement}</summary><StandardScope item={item} /><p>{uiText("原要求：")}{item.requirement}</p><details><summary>{uiText("历史来源身份")}</summary><p>{item.source.card_id} / {item.field_id}</p></details>
         {(() => {
           const latest = reports.find(row => row.product && productKey(row.product) === selected && (row.results.some(result => result.item_id === item.id) || row.executions?.some(execution => execution.item_id === item.id)))
           return latest && <><CheckReportDetails report={latest} itemId={item.id} recheck={{ projectId, canvasId, disabled: configDisabled || cancelling, onReport }} /><Button variant="quiet" size="small" onClick={() => onOpenReport(latest.id)}>{uiText("查看对应报告")}</Button></>

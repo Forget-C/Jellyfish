@@ -217,6 +217,9 @@ async def test_targeted_repair_preserves_evidence_and_never_repeats(tmp_path, mo
         {'id': 'third', 'excerpt': third, 'designs': [{'id': 'light', 'card_type': 'direction.lighting', 'fields': {
             'light_direction': {'state': 'proposal', 'text': '保留街角原有侧光'}}}]},
     ]}
+    if outcome == 'manual_protected':
+        draft['shots'][0]['narrative_role'] = {'state': 'proposal', 'text': proposed}
+        conflicts['issues'][0]['repair_targets'] = [{'shot_id': 'first', 'field_id': 'narrative_role'}]
     if outcome == 'out_of_scope':
         conflicts['issues'][0]['repair_targets'].append({'shot_id': 'first', 'design_id': 'continuity', 'field_id': 'before'})
 
@@ -245,7 +248,7 @@ async def test_targeted_repair_preserves_evidence_and_never_repeats(tmp_path, mo
                 result = conflicts if outcome == 'still_conflict' and len(repairs) == 1 else {'issues': []}
             elif 'storyboard_draft' in args:
                 effective = args.get('effective_canvas', {}).get('cards', [])
-                manual_conflict = any(card['type'] == 'direction.continuity' and card['change']['text'] == manual
+                manual_conflict = any(card['type'] == 'direction.shot' and card['narrative_role']['text'] == manual
                                       for card in effective)
                 result = conflicts if review_enabled and (outcome != 'manual_protected' or manual_conflict) else {'issues': []}
             else:
@@ -280,8 +283,8 @@ async def test_targeted_repair_preserves_evidence_and_never_repeats(tmp_path, mo
                 applied = await read_data(client, 'PUT', canvas_path, {'request_id': 'storyboard:' + task['task_id'],
                     'expected_revision': initial['base_revision'], 'document': initial['document']})
                 current = (await read_data(client, 'GET', canvas_path))['document']
-                card = next(card for card in current['cards'] if card['type'] == 'direction.continuity')
-                card['change'].update(text=manual, authorship='user')
+                card = next(card for card in current['cards'] if card['type'] == 'direction.shot')
+                card['narrative_role'].update(text=manual, authorship='user')
                 await read_data(client, 'PUT', canvas_path, {'request_id': 'manual-design',
                     'expected_revision': applied['revision'], 'document': current})
                 before = await read_data(client, 'GET', canvas_path)
@@ -317,12 +320,12 @@ async def test_targeted_repair_preserves_evidence_and_never_repeats(tmp_path, mo
                 assert rechecks[0]['recheck_shot_ids'] == ['first', 'second']
             assert result['review_state'] == ('passed' if outcome in ('repaired', 'recheck_timeout') else 'conflict')
             cards = result['candidate']['document']['cards']
-            continuity = next(card for card in cards if card['type'] == 'direction.continuity')
-            assert continuity['before']['text'] == '站在车旁' and continuity['before']['source_locator'] == first
-            assert continuity['change']['text'] == (corrected if applied_repair else proposed)
-            assert continuity['change']['source_locator'] == first
-            lighting = next(card for card in cards if card['type'] == 'direction.lighting')
-            assert lighting['fields']['light_direction']['text'] == '保留街角原有侧光'
+            continuity = next(card for card in cards if card['type'] == 'direction.shot')
+            images = [card for card in cards if card['type'] == 'model.image']
+            texts = [''.join(part['text'] for part in card['prompt']['segments']) for card in images]
+            assert '站在车旁' in texts[0] and (corrected if applied_repair else proposed) in texts[0]
+            assert '保留街角原有侧光' in texts[2]
+            assert result['candidate']['document']['storyboard']['origins'][images[0]['id']]['sources'][0]['excerpt'] == first
             assert await read_data(client, 'GET', canvas_path) == before
             if outcome == 'repaired':
                 candidate = result['candidate']
@@ -344,8 +347,8 @@ async def test_targeted_repair_preserves_evidence_and_never_repeats(tmp_path, mo
                 repaired = await complete(repaired_task)
                 assert repaired['review_state'] == 'passed' and repaired['pending_application']
                 assert len(repairs) == 2
-                card = next(item for item in repaired['candidate']['document']['cards'] if item['type'] == 'direction.continuity')
-                assert card['change']['text'] == '保留车旁站位，镜头停稳'
+                card = next(item for item in repaired['candidate']['document']['cards'] if item['type'] == 'model.image')
+                assert any('保留车旁站位，镜头停稳' in part['text'] for part in card['prompt']['segments'])
                 assert await read_data(client, 'GET', canvas_path) == before
             if outcome == 'manual_protected':
                 task_path = path + '/' + task['task_id']
@@ -358,7 +361,7 @@ async def test_targeted_repair_preserves_evidence_and_never_repeats(tmp_path, mo
                                           {'request_id': 'review-overwrite', 'review_plan': choice})
                 document = before['document']
                 manual_card = next(item for item in document['cards'] if item['id'] == continuity['id'])
-                manual_card['change']['text'] = '另一页面手动改变站位'
+                manual_card['narrative_role']['text'] = '另一页面手动改变站位'
                 await read_data(client, 'PUT', canvas_path, {'request_id': 'concurrent-manual-design',
                     'expected_revision': before['revision'], 'document': document})
                 edited = await read_data(client, 'GET', canvas_path)
@@ -388,7 +391,7 @@ async def test_targeted_repair_preserves_evidence_and_never_repeats(tmp_path, mo
                 applied = await read_data(client, 'POST', fresh_path + '/apply', {**choice,
                     'confirmed_auto_stack_ids': [stack['id'] for stack in current_plan['automatic_stacks']]})
                 assert next(group for group in applied['document']['groups'] if group['id'] == unrelated['id'])['name'] == '仅调整布局'
-                assert next(item for item in applied['document']['cards'] if item['id'] == continuity['id'])['change']['text'] == proposed
+                assert next(item for item in applied['document']['cards'] if item['id'] == continuity['id'])['narrative_role']['text'] == proposed
         finally:
             worker.text_pool.shutdown(wait=False)
 

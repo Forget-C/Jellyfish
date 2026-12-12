@@ -1,5 +1,6 @@
 """Static checks of the original requirements and a single retained visual product."""
 from collections import defaultdict
+import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -20,6 +21,10 @@ _OBJECT = 'R02'
 _STYLE = 'R03'
 _LABELS = {_OBJECT: '对象与外观落实', _STYLE: '静态摄影与风格落实'}
 _AUDIO_UNVERIFIED = '音轨未核验，声画同步未核验'
+_AUDIO_REQUIRED = re.compile(
+    r'音轨|声音|声画|对白|台词|发音|音乐|音效|配音|旁白|人声|语音|口型同步|听见|听到|静音|配乐|环境声'
+    r'|\b(audio|sound|speech|dialogue|voice|music|lip.sync)\b', re.I,
+)
 _STATIC_FIELDS = {
     'direction.composition': None,
     'direction.camera': {'viewpoint', 'position', 'height_angle', 'lens_effect'},
@@ -36,7 +41,7 @@ VISUAL_PRODUCT_INSTRUCTIONS = (
     'frame_role 为 start 或 end 时分别只核对真实起幅或落幅，不推断中间路径或速度。'
     '不能通过画面证明物理焦距、光圈或音轨、发音、口型同步，也不能由视频静帧推断全片、过程或未观察区间。'
     '提议、叙事效果和艺术风格偏好只作风险建议。条件或所需证据不明确时使用 indeterminate。'
-    '每项输出 item_id、outcome（conforming、nonconforming、risk 或 indeterminate）、简短理由 message、'
+    '每项输出 item_id、outcome（conforming、nonconforming、risk 或 indeterminate）、简短理由 message、改进建议 suggestion、'
     '取自第一张图片的具体可见特征 visible_evidence（无法观察时填 null）。只返回一个 JSON 对象，results 包含每项一次。'
 )
 
@@ -124,11 +129,22 @@ def _object_items(compiled, modality):
             yield item, {**requirement, 'text': text}, edge, media.file_id, None
 
 
-def visual_product_items(compiled, modality, unavailable, *, sequence_unavailable=None, generation=None, canvas_id=None):
+def visual_product_items(compiled, modality, unavailable, *, sequence_unavailable=None, generation=None, canvas_id=None, standards=()):
     """Find checkable historical fields and group only the same sample and reference."""
     items, groups = {}, {}
-    text_items, requirements = text_product_items(compiled, unavailable=None, generation=generation, canvas_id=canvas_id)
-    text_rows = [(item, requirements[item.id], 'start' if modality == 'video' else None, None, None) for item in text_items]
+    text_items, requirements = text_product_items(compiled, unavailable=None, generation=generation, canvas_id=canvas_id,
+                                                  standards=standards)
+    text_rows = []
+    for item in text_items:
+        requirement = requirements[item.id]
+        edge = 'start' if modality == 'video' else None
+        scope = item.standard.scope.strip() if item.standard else ''
+        reason = _AUDIO_UNVERIFIED if _AUDIO_REQUIRED.search(f'{scope} {item.requirement}') else None
+        if modality == 'video' and (item.standard or item.field_id.startswith('prompt:')):
+            edge = {'首帧': 'start', '起幅': 'start', '尾帧': 'end', '落幅': 'end'}.get(scope, VIDEO_SEQUENCE)
+            if edge != VIDEO_SEQUENCE:
+                requirement['frame_role'] = edge
+        text_rows.append((item, requirement, edge, None, reason))
     video_rows = process_items(compiled) if modality == 'video' else ()
     for rows in (text_rows, _design_items(compiled, modality), _object_items(compiled, modality), video_rows):
         for item, requirement, edge, reference_id, reason in rows:
@@ -164,6 +180,7 @@ class _VisualAnswer(BaseModel):
     item_id: str
     outcome: Literal['conforming', 'nonconforming', 'risk', 'indeterminate']
     message: str = Field(min_length=1, max_length=800)
+    suggestion: str | None = Field(default=None, min_length=1, max_length=4000)
     visible_evidence: str | None = Field(default=None, max_length=500)
 
 
@@ -199,5 +216,6 @@ def parse_product_visual(observation, content, frame_at_ms):
             observed.append(CanvasCheckMediaObservation(modality='image', file_id=observation['reference_file_id'],
                                                         description='原生成依据中采用的对照参考图'))
         results[answer.item_id] = CanvasCheckResult(item_id=answer.item_id, outcome=outcome, message=message,
+                                                    suggestion=answer.suggestion,
                                                     boundary=boundary, observed_media=observed)
     return results

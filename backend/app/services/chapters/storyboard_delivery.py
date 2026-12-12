@@ -19,6 +19,7 @@ from app.services.chapters.canvases import DELIVERY_RECEIPT
 from app.services.chapters.storyboard_generation import lock_draft
 from app.services.chapters.storyboards import DraftRead, DraftScene, read_draft
 from app.services.generation_canvas.store import CanvasStore
+from app.services.directing.storyboard_assembly import record_production_basis
 
 
 class DeliveryRequest(Contract):
@@ -55,7 +56,7 @@ def scene_document(draft: DraftRead, scene: DraftScene, task: Task, accept_issue
         old = f'第{previous_number}场 · ' if previous_number else ''
         new = f'第{current_number}场 · ' if current_number else ''
         for card in document.cards:
-            if card.type in ('direction.shot', 'direction.beat'):
+            if card.type == 'direction.shot':
                 card.name = new + card.name.removeprefix(old)
     index = document.storyboard
     if (document.id != draft.canvas_id or not index or index.task_id != task.id
@@ -163,6 +164,7 @@ async def deliver(db: AsyncSession, project_id: str, chapter_id: str, draft_id: 
     document.name = draft.name
     if len(selected) > 1:
         consolidate(document, choices)
+    record_production_basis(document)
     canvas = await db.get(GenerationCanvas, row.canvas_id, with_for_update=True)
     if not canvas or canvas.project_id != project_id or canvas.kind != 'creating':
         raise HTTPException(409, '目标画布已变化')

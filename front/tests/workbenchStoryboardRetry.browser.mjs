@@ -252,8 +252,8 @@ try {
   await repairCard.getByRole('button', { name: '查看并采用分镜', exact: true }).click()
   await page.getByRole('button', { name: '应用并进入画布', exact: true }).click()
   const correctedCanvas = await poll(() => data(repairCanvas), value => value.document.storyboard?.task_id === repairTask.task_id)
-  const camera = correctedCanvas.document.cards.find(card => card.type === 'direction.camera')
-  assert.equal(camera.fields.viewpoint.text, '保持原地，固定机位切近')
+  const image = correctedCanvas.document.cards.find(card => card.type === 'model.image')
+  assert.match(image.prompt.segments.map(part => part.text).join(''), /保持原地，固定机位切近/)
   assert.equal((await readControls()).storyboard_repair_calls, 1)
   assert.ok((await data(sceneApi + '/storyboards/' + repairTask.task_id)).structure_issues.length)
 
@@ -272,7 +272,7 @@ try {
   await reviewSaved.click()
   await page.getByRole('dialog', { name: '核对分镜差异', exact: true }).getByRole('button', { name: '应用分镜', exact: true }).click()
   const checked = await poll(() => data(repairCanvas), value =>
-    value.document.cards.find(card => card.type === 'direction.camera')?.fields.viewpoint.text === '沿原轴线保持机位')
+    value.document.cards.some(card => card.type === 'direction.shot' && card.narrative_role.text === '沿原轴线保持机位'))
   assert.equal(checked.document.storyboard.task_id, repairTask.task_id)
   await page.getByRole('button', { name: '撤销操作', exact: true }).click()
   await poll(() => data(repairCanvas), value => !value.document.storyboard.continuity_check_task_id)

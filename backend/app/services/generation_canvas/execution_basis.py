@@ -280,6 +280,9 @@ def build_basis(document: CanvasDocument, card_id: str, outputs: dict[str, list[
     if subject_warnings:
         public["subject_warnings"] = subject_warnings
     # 展示代号、片段 ID、传输 payload 不改变实际请求或既有成果的依据哈希。
+    if card.type == 'model.video' and compiled.video_media and model_context.capability:
+        rule = model_context.capability.video_modes.get(canvas_video_mode(compiled.video_media))
+        public['native_audio_output'] = rule.native_audio_output if rule else None
     actual = {'card_id': card.id, 'type': card.type, 'model_id': card.model_id,
               'config': parameters, 'text': compiled.text,
               'used': [item.model_dump(exclude={'token', 'basis_current', 'payload', 'frame_selection'}) for item in compiled.used],
