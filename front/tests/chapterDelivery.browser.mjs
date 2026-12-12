@@ -1223,6 +1223,71 @@ try {
   const retriedAfterCancel = await request(cancelOne)
   assert.equal(retriedAfterCancel.runs.length, 4)
   assert.equal(retriedAfterCancel.runs[1].task_id, cancelled.runs[1].task_id)
+  const abandonMenu = async draft => {
+    await button('更多 · ' + draft.name).click()
+    await page.getByRole('menuitem', { name: '放弃创建' }).click({ timeout: 5000 })
+    await button('继续创作').waitFor()
+  }
+  const abandon = async path => {
+    const draft = await request(path)
+    await button('返回').click()
+    await abandonMenu(draft)
+    if (!draft.runs.length) {
+      await page.getByText('放弃后不可撤销。', { exact: true }).waitFor()
+      await button('继续创作').click()
+      assert.equal((await request(path)).id, draft.id)
+      await abandonMenu(draft)
+    } else {
+      await page.getByText('已完成 1 场，在途任务 1 个。').waitFor()
+      await page.getByText(/调用费用/).waitFor()
+    }
+    await button('放弃创建').click()
+    await button('更多 · ' + draft.name).waitFor({ state: 'hidden' })
+    assert.equal((await fetch(path)).status, 404)
+  }
+  const emptyPath = await openQueue(chain)
+  await button('生成本场').waitFor()
+  await abandon(emptyPath)
+  assert.equal((await fetch(emptyPath, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ revision: 0, stage: 'configure', scenes: chain, source_version: queueSource }) })).status, 409)
+  const partialPath = await openQueue([queueScenes[2], ...chain].map((scene, i) =>
+    ({ ...scene, span: { start: i * 3 + 3, end: i * 3 + 6 } })))
+  await button('生成本场').click()
+  await drawer.getByText('1/4', { exact: true }).first().waitFor()
+  await request(controls, 'POST', { storyboard_review_release: 0 })
+  await button('生成剩余（3 场）').click()
+  await sceneProgress.filter({ hasText: '生成中' }).first().waitFor()
+  const partialState = await request(partialPath)
+  assert.equal(partialState.waiting_scene_ids.length, 2)
+  await abandon(partialPath)
+  await request(controls, 'POST', { storyboard_review_release: 1000 })
+  const lateId = partialState.runs.find(run => run.status === 'running').task_id
+  const lateResult = api + '/api/v1/film/tasks/' + lateId + '/result'
+  for (let i = 0; i < 100 && (await request(lateResult)).status === 'running'; i++) await delay(150)
+  assert.equal((await request(lateResult)).status, 'cancelled')
+  assert.equal((await fetch(partialPath)).status, 404)
+  assert.equal((await request(cancelOne)).runs.length, 4)
+  const firstWrite = await openQueue([queueScenes[1]])
+  await button('开始生成').click()
+  await drawer.getByText('1/1', { exact: true }).first().waitFor()
+  const readyToDeliver = await request(firstWrite)
+  const firstImpact = firstWrite.replace('?', '/abandonment?')
+  const firstDelivery = firstWrite.replace('?', '/deliver?')
+  const raceHeaders = { 'Content-Type': 'application/json', 'X-Storyboard-Window': editorWindow }
+  const proposed = await (await fetch(firstImpact, { headers: raceHeaders })).json()
+  assert.equal(proposed.data.completed, 1)
+  const racePost = (url, payload) => fetch(url, { method: 'POST', headers: raceHeaders, body: JSON.stringify(payload) })
+  const plan = { revision: readyToDeliver.revision, task_ids: [readyToDeliver.runs[0].task_id] }
+  const [written, abandoned] = await Promise.all([racePost(firstDelivery, plan), racePost(firstImpact, proposed.data)])
+  if (written.ok) {
+    assert.equal(abandoned.status, 409)
+    assert.equal((await request(firstWrite)).delivered, true)
+    assert.deepEqual(await request(firstDelivery, 'POST', plan), (await written.json()).data)
+  } else {
+    assert.equal(written.status, 404)
+    assert.ok(abandoned.ok)
+    assert.equal((await fetch(firstWrite)).status, 404)
+  }
   const brokenId = crypto.randomUUID()
   const brokenPath = chapters + '/broken/storyboard-drafts/' + brokenId
   const malformed = '空镜。'

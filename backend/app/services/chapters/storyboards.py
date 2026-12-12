@@ -14,7 +14,7 @@ from app.core.contracts.directing.common import Contract, Identity, Text
 from app.core.contracts.directing.workspace import SourceSpan
 from app.core.contracts.directing.storyboard_interaction import SceneContinuity, StoryboardQuestion
 from app.core.contracts.directing.scene_storyboard import StoryboardReviewIssue
-from app.models.directing import StoryboardDraft
+from app.models.directing import StoryboardAbandonment, StoryboardDraft
 from app.services.chapters.storyboard_context import DraftShootingNote, SceneContext, invalidate_runs
 from app.models.task import Task
 from app.schemas.storyboard_interaction import StoryboardHistory
@@ -213,6 +213,8 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
     if row and row.chapter_id != chapter.id:
         raise HTTPException(404, '未找到该分镜草稿')
     if not row:
+        if await db.get(StoryboardAbandonment, draft_id.hex, with_for_update=True):
+            raise HTTPException(409, '此草稿已放弃创建')
         row = StoryboardDraft(id=draft_id.hex, chapter_id=chapter.id, revision=0, raw_text=chapter.raw_text)
         if window := db.info.get('storyboard_window'):
             row.editor_window = window

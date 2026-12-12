@@ -30,6 +30,7 @@ from app.schemas.studio.projects import ChapterCreate, ChapterRead, ChapterUpdat
 from app.schemas.task import TaskCreatedRead, TaskRetryRequest
 from app.schemas.generation_canvas import CanvasRead, CanvasRename, CanvasSaved, ChapterCanvasSummary
 from app.services.chapters.canvases import PAGE_SIZE, canvas_counts, chapter_canvas_page, create_chapter_canvas, delivered_store
+from app.services.chapters.storyboard_abandonment import Abandonment, abandonment
 from app.services.chapters import draft_analysis, storyboard_context, storyboard_delivery, storyboard_generation, storyboard_objects, storyboards
 from app.services.chapters import tasks as chapter_tasks, storyboard_identity
 
@@ -253,6 +254,21 @@ async def save_storyboard_temporary_edits(chapter_id: str, project_id: str, draf
                                          db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboards.TemporaryInputs]:
     """只保存未提交的意见、描述和整合选择。"""
     return success_response(await storyboard_generation.save_temporary_edits(db, project_id, chapter_id, draft_id, body))
+
+
+@router.get('/{chapter_id}/storyboard-drafts/{draft_id}/abandonment', operation_id='storyboard_abandonment')
+async def storyboard_abandonment(chapter_id: str, project_id: str, draft_id: UUID,
+                                 db: AsyncSession = Depends(editing_db)) -> ApiResponse[Abandonment]:
+    """核对将要放弃的成果和在途任务。"""
+    return success_response(await abandonment(db, project_id, chapter_id, draft_id))
+
+
+@router.post('/{chapter_id}/storyboard-drafts/{draft_id}/abandonment', operation_id='abandon_storyboard')
+async def abandon_storyboard(chapter_id: str, project_id: str, draft_id: UUID, body: Abandonment,
+                             db: AsyncSession = Depends(editing_db)) -> ApiResponse[None]:
+    """放弃创建并取消本草稿后续任务。"""
+    await abandonment(db, project_id, chapter_id, draft_id, body)
+    return empty_response()
 
 
 @router.patch('/{chapter_id}/storyboard-drafts/{draft_id}/name', operation_id='storyboard_draft_rename')

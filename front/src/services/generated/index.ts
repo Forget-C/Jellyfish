@@ -7,6 +7,7 @@ export { CancelablePromise, CancelError } from './core/CancelablePromise';
 export { OpenAPI } from './core/OpenAPI';
 export type { OpenAPIConfig } from './core/OpenAPI';
 
+export type { Abandonment } from './models/Abandonment';
 export type { AcceptanceCriterionCard } from './models/AcceptanceCriterionCard';
 export type { AcceptanceCriterionFields } from './models/AcceptanceCriterionFields';
 export type { ActivityDesignFields } from './models/ActivityDesignFields';
@@ -24,6 +25,7 @@ export type { AdoptFirstFrameTarget } from './models/AdoptFirstFrameTarget';
 export type { AdoptReferenceMainRequest } from './models/AdoptReferenceMainRequest';
 export type { AnchorDesignFields } from './models/AnchorDesignFields';
 export type { AnchorImageMarker } from './models/AnchorImageMarker';
+export type { ApiResponse_Abandonment_ } from './models/ApiResponse_Abandonment_';
 export type { ApiResponse_bool_ } from './models/ApiResponse_bool_';
 export type { ApiResponse_CanvasAssistantApprovalSetting_ } from './models/ApiResponse_CanvasAssistantApprovalSetting_';
 export type { ApiResponse_CanvasAssistantGenerationRead_ } from './models/ApiResponse_CanvasAssistantGenerationRead_';

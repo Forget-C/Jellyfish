@@ -4888,5 +4888,12 @@
   "采用为参考图": "Use as reference image",
   "采用为文本依据": "Use as text basis",
   "文本依据": "Text basis",
-  "顺序 {{value1}}": "Position {{value1}}"
+  "顺序 {{value1}}": "Position {{value1}}",
+  "停止后续生成": "Stop pending generation",
+  "继续创作": "Continue creating",
+  "放弃创建": "Discard draft",
+  "放弃后不可撤销。": "Discarding this draft cannot be undone.",
+  "将删除「{{name}}」的划分、配置和分镜成果，此操作不可撤销。": "The scenes, settings and storyboards for “{{name}}” will be deleted. This cannot be undone.",
+  "已完成 {{count}} 场，在途任务 {{active}} 个。": "Completed scenes: {{count}}. Active tasks: {{active}}.",
+  "将请求取消在途任务，已发生的调用费用可能无法撤回。": "Cancellation will be requested for active tasks. Charges already incurred may still apply."
 }
