@@ -15,11 +15,12 @@ import type { CardRendererProps } from './rendererRegistry'
 type Props = Pick<CardRendererProps, 'document' | 'disabled' | 'onChange' | 'onAcceptanceToggle' | 'onLinkShot'> & {
   candidates?: Candidate[]
   footer?: HTMLElement | null
+  sessionOpen?: boolean
   onUndoDesign?: () => void
   card: CheckCard | AcceptanceCriterionCard | ImageModelCard | TextModelCard | VideoModelCard
 }
 
-export function AcceptanceRequirementsEditor({ card, candidates, document, disabled, onChange, onAcceptanceToggle, onLinkShot, footer, onUndoDesign }: Props) {
+export function AcceptanceRequirementsEditor({ card, candidates, document, disabled, onChange, onAcceptanceToggle, onLinkShot, sessionOpen, footer, onUndoDesign }: Props) {
   const uiText = useUiText()
   const [open, setOpen] = useState(false)
   const [shotId, setShotId] = useState<string>()
@@ -32,13 +33,14 @@ export function AcceptanceRequirementsEditor({ card, candidates, document, disab
   const fresh = useRef<string>()
   const [focusId, setFocusId] = useState<string>()
   useLayoutEffect(() => {
-    if (!footer) { fresh.current = undefined; return }
+    if (!sessionOpen) fresh.current = undefined
+    if (!footer) return
     if (!focusId) return
     const input = list.current?.querySelector<HTMLElement>(`[data-requirement-id="${CSS.escape(focusId)}"] [role="textbox"]`)
     input?.scrollIntoView({ block: 'nearest' })
     input?.focus({ preventScroll: true })
     setFocusId(undefined)
-  }, [focusId, footer])
+  }, [focusId, footer, sessionOpen])
   const add = () => {
     // 只有本次打开后新建且从未改过的空行可复用，旧空行保留独立身份。
     const empty = items.find(item => item.id === fresh.current)
