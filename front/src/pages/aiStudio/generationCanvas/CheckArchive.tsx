@@ -51,10 +51,6 @@ export function CheckArchive({ projectId, canvasId, revision, targetReportId }: 
     timer = setTimeout(() => void poll(), 1200)
     return () => { active = false; clearTimeout(timer) }
   }, [open, activeReport, projectId, canvasId, cancelling])
-  const showReport = (report: CanvasCheckReportRead) => {
-    setReports(previous => [report, ...previous.filter(row => row.id !== report.id)])
-    setNewReportId(report.id)
-  }
   const cancel = async (report: CanvasCheckReportRead) => {
     setCancelling(report.id)
     try {
@@ -82,7 +78,8 @@ export function CheckArchive({ projectId, canvasId, revision, targetReportId }: 
             {report.executions?.some(execution => (execution.status === 'queued' || execution.status === 'running') && !execution.cancel_requested)
               && <Button size="small" variant="quiet" loading={cancelling === report.id} disabled={!!cancelling}
                 onClick={() => void cancel(report)}>{uiText("取消本轮检查")}</Button>}
-            <CheckReportDetails report={report} active={open} recheck={{ projectId, canvasId, disabled: !!cancelling, onReport: showReport }} />
+            <p>{uiText("如需复核，请在连接全部原目标的验收卡中打开检查记录。")}</p>
+            <CheckReportDetails report={report} active={open} />
           </div>
         </details>)}
       </section>

@@ -175,7 +175,7 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
         <details><summary>{item.requirement}</summary><StandardScope item={item} /><p>{uiText("原要求：")}{item.requirement}</p><details><summary>{uiText("历史来源身份")}</summary><p>{item.source.card_id} / {item.field_id}</p></details>
         {(() => {
           const latest = reports.find(row => !row.joint_products?.length && row.product && productKey(row.product) === selected && (row.results.some(result => result.item_id === item.id) || row.executions?.some(execution => execution.item_id === item.id)))
-          return latest && <><CheckReportDetails report={latest} itemId={item.id} applicability={previous => productApplicability(latest, previous, document)} recheck={{ projectId, canvasId, disabled: configDisabled || cancelling, onReport }} /><Button variant="quiet" size="small" onClick={() => onOpenReport(latest.id)}>{uiText("查看对应报告")}</Button></>
+          return latest && <><CheckReportDetails report={latest} itemId={item.id} applicability={previous => productApplicability(latest, previous, document)} recheck={direct ? undefined : { projectId, canvasId, cardId, disabled: disabled || configDisabled || cancelling, onReport }} /><Button variant="quiet" size="small" onClick={() => onOpenReport(latest.id)}>{uiText("查看对应报告")}</Button></>
         })()}</details>
         {!item.enabled && <p>{uiText("未纳入整份产物检查，可单项执行")}</p>}
         {item.availability === 'ready' ? <small>{uiText("单项预计调用 1 次")}</small> : <p>{uiText("无法判断 ·")} {item.reason}</p>}

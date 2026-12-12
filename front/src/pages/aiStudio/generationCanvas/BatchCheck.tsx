@@ -3,14 +3,14 @@ import { useRef, useState } from 'react'
 import { WorkbenchButton as Button } from '../../../components/workbench/WorkbenchButton'
 import { WorkbenchDialogActions, WorkbenchModal } from '../../../components/workbench/WorkbenchModal'
 import { ApiError, StudioGenerationCanvasesService as Canvases } from '../../../services/generated'
-import type { CanvasBatchEntry } from '../../../services/generated'
+import type { CanvasBatchEntry, CanvasCheckReportRead } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
 import { checkExecutions, useCheckCard } from './CheckCardSession'
 import { BasisDetails, FixedContent, MaterialList } from './CheckReportDetails'
 import { HistoricalCheckProduct, historicalProductOptionLabel } from './HistoricalCheckProduct'
 import { observationLabels } from './PostCheckPanel'
 
-export function BatchCheck({ stage }: { stage: 'pre' | 'post' }) {
+export function BatchCheck({ stage, original }: { stage: 'pre' | 'post'; original?: CanvasCheckReportRead }) {
   const t = useUiText()
   const state = useCheckCard()
   const { projectId, canvasId, cardId, checkModelId, disabled, documentPending, running } = state
@@ -28,9 +28,16 @@ export function BatchCheck({ stage }: { stage: 'pre' | 'post' }) {
     if (!refresh) { setError(''); setEntries([]); setKeys([]) }
     try {
       const response = await Canvases.canvasCheckBatchPreview({ projectId, canvasId, cardId, checkModelId, stage })
-      const rows = response.data || []
+      const rows = (response.data || []).filter(row => {
+        if (!original) return true
+        if (original.content) return original.content.card_id === row.content?.card_id
+        const before = original.materials || []
+        return !!row.materials?.length && before.length === row.materials.length && before.every(({ source }) =>
+          row.materials?.some(current => current.source.card_id === source.card_id &&
+            current.source.position === source.position && current.source.port_id === source.port_id))
+      })
       setEntries(rows)
-      setKeys(rows.filter(row => !row.reason && (refresh ? keys.includes(row.key) : row.current)).map(row => row.key))
+      setKeys(rows.filter(row => !row.reason && (refresh ? keys.includes(row.key) : !original && row.current)).map(row => row.key))
     } catch {
       setKeys([]); setError(t("读取检查依据或报告失败，请重试"))
     } finally { setBusy(false) }
@@ -58,7 +65,7 @@ export function BatchCheck({ stage }: { stage: 'pre' | 'post' }) {
   }
   const close = () => { if (!busy) setOpen(false) }
   return <>
-    <Button size="small" disabled={disabled || running || documentPending || busy} onClick={() => void preview()}>{t("批量验收")}</Button>
+    <Button size="small" disabled={disabled || running || documentPending || busy} onClick={() => void preview()}>{t(original ? "按当前要求选择材料重验" : "批量验收")}</Button>
     <WorkbenchModal open={open} width={720} onCancel={close} title={t("逐份验收")}
       footer={<WorkbenchDialogActions secondary={<span>{t("已选 {{count}} 份 · 预计调用 {{calls}} 次", { count: selected.length, calls })}</span>}>
         <Button disabled={busy} onClick={close}>{t(reports ? '关闭' : '取消')}</Button>
@@ -68,7 +75,7 @@ export function BatchCheck({ stage }: { stage: 'pre' | 'post' }) {
       <Flex vertical gap="middle">
         {error && <Alert type="warning" message={error} />}
         {busy && <Spin />}
-        {!busy && !entries.length && !error && <p>{t("尚无生成结果")}</p>}
+        {!busy && !entries.length && !error && <p>{t(original ? "当前没有适用于原材料的要求，请核对连线和引用。" : "尚无生成结果")}</p>}
         {entries.map(row => {
           const product = row.product
           const reportId = reports?.get(row.key)
@@ -81,7 +88,7 @@ export function BatchCheck({ stage }: { stage: 'pre' | 'post' }) {
             </Checkbox>
             {!!row.materials?.length && <MaterialList materials={row.materials} active={open} />}
             {row.reason && <p role="status">{row.reason}</p>}
-            {row.basis && <details>
+            {row.basis && <details open={original ? true : undefined}>
               <summary>{state.modelName(row.check_model_id)} · {t(observationLabels[row.observation_method || 'text'])} · {t("{{count}} 次", { count: row.estimated_calls || 0 })}</summary>
               {!row.materials?.length && (product ? <HistoricalCheckProduct product={product} active={open} /> : row.content
                 ? <FixedContent content={row.content} active={open} /> : <BasisDetails basis={row.basis} label={t("生成检查依据")} />)}
