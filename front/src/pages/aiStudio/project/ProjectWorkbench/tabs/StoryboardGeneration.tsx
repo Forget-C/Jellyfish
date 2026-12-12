@@ -31,20 +31,14 @@ type Props = {
   onDeliver: (requestBody: DeliveryRequest) => Promise<void>
   onDirty: (dirty: boolean) => void
   onUpdate: (value: DraftRead, started?: boolean) => void
+  cross?: boolean
+  onCross: (open: boolean) => void
   onContext: (id: string) => void
   actions: HTMLDivElement | null
 }
 
-export function StoryboardGeneration({ temporary, projectId, chapterId, draft, progress, onDeliver, onDirty, onUpdate, onContext, actions, autosave, blocked, sceneId, onScene }: Props) {
+export function StoryboardGeneration({ temporary, projectId, chapterId, draft, progress, onDeliver, onDirty, onUpdate, onContext, cross, onCross, actions, autosave, blocked, sceneId, onScene }: Props) {
   const uiText = useUiText()
-  const browseKey = 'storyboard-cross-objects:' + JSON.stringify([projectId, chapterId, draft.id])
-  const [cross, setCross] = useState(() => {
-    try { return !progress && localStorage.getItem(browseKey) === 'open' } catch { return false }
-  })
-  const showCross = (value: boolean) => {
-    setCross(value)
-    try { localStorage.setItem(browseKey, value ? 'open' : '') } catch { /* 浏览位置仅保存在本机。 */ }
-  }
   const [batch, setBatch] = useState(false)
   const [submitting, setBusy] = useState(false)
   const busy = submitting || !!draft.delivering || blocked || temporary.pending
@@ -163,13 +157,13 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       <Button size={primary ? "middle" : "small"} type={primary ? "primary" : "link"} disabled={!scenes.length} aria-label={name}>{label}</Button>
     </Dropdown>
   if (cross && !progress) return <WorkspaceLayout className="storyboard-generation">
-    <CrossSceneObjects projectId={projectId} chapterId={chapterId} draft={draft} onUpdate={onUpdate}
-      back={() => showCross(false)} />
+    <CrossSceneObjects actions={actions} blocked={busy} projectId={projectId} chapterId={chapterId} draft={draft} onUpdate={onUpdate}
+      back={() => onCross(false)} />
   </WorkspaceLayout>
   return <WorkspaceLayout className="storyboard-generation">
     {actions && createPortal(<>
       <StoryboardSecondary actions={!progress
-        ? [{ label: uiText("跨场对象"), disabled: busy, onClick: () => showCross(true) }]
+        ? [{ id: "storyboard-cross-trigger", label: uiText("跨场对象"), disabled: busy, onClick: () => onCross(true) }]
         : authorized.length || draft.runs?.some(item => item.status === 'queued')
           ? [{ label: uiText("停止后续生成"), disabled: busy, onClick: () => stop(null) }] : []} />
       {!starting.length && blockedScenes.length

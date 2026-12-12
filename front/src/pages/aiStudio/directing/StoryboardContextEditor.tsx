@@ -5,17 +5,17 @@ import { VideoModelPicker } from './StoryboardVideoModel'
 import { xStoryboardWindow } from './storyboardWindow'
 import { Alert, Button, Input, Space } from 'antd'
 import { useEffect, useState } from 'react'
-import { flushSync } from 'react-dom'
+import { createPortal, flushSync } from 'react-dom'
 import { useWorkspaceDraft } from './WorkspaceDrafts'
-import { PageToolbar, WorkspaceLayout, WorkspaceScrollPanel } from '../../../components/layout/PageLayout'
+import { WorkspaceLayout, WorkspaceScrollPanel } from '../../../components/layout/PageLayout'
 import { StudioChaptersService, type DraftRead, type DraftScene, type ObjectOptions, type SceneContextEdit } from '../../../services/generated'
 import { apiErrorMessage } from '../../../services/apiErrorMessage'
 import { useUiText } from '../../../uiText'
 
-type Props = { projectId: string; chapterId: string; draft: DraftRead; scene: DraftScene; onBack: (value?: DraftRead) => void }
+type Props = { actions: HTMLDivElement | null; readOnly: boolean; projectId: string; chapterId: string; draft: DraftRead; scene: DraftScene; onBack: (value?: DraftRead) => void }
 
 /** 只在保存时采用本场输入，返回同一个创建抽屉。 */
-export function StoryboardContextEditor({ projectId, chapterId, draft, scene, onBack }: Props) {
+export function StoryboardContextEditor({ actions, readOnly, projectId, chapterId, draft, scene, onBack }: Props) {
   const uiText = useUiText()
   const confirmImpact = useStoryboardImpact(draft)
   const initial = draft.contexts?.[scene.id]
@@ -143,16 +143,18 @@ export function StoryboardContextEditor({ projectId, chapterId, draft, scene, on
       setSaving(false)
     }
   }
+  const saveLabel = accepting ? uiText("确认采用") : uiText("保存生成依据")
   return <WorkspaceLayout className="management-workspace">
-    <PageToolbar className="management-division-heading">
+    {actions && createPortal(
+      <Button type="primary" disabled={readOnly || !action || loading || notes.some(item => !item.text.trim()) || (action === 'saved' && expired)}
+        aria-label={saveLabel} loading={saving} onClick={() => void save()}>{saveLabel}</Button>,
+      actions,
+    )}
+    <WorkspaceScrollPanel className="management-division">
       <Space wrap>
         <Button autoFocus disabled={saving} onClick={() => onBack()}>{uiText("返回分镜配置")}</Button>
-        <strong>{draft.name} · {scene.title}</strong>
-        <Button type="primary" disabled={!action || loading || notes.some(item => !item.text.trim()) || (action === 'saved' && expired)} loading={saving}
-          onClick={() => void save()}>{accepting ? uiText("确认采用") : uiText("保存生成依据")}</Button>
+        <strong>{scene.title}</strong>
       </Space>
-    </PageToolbar>
-    <WorkspaceScrollPanel className="management-division">
       {error && <Alert type="error" message={error} />}
       <div style={{ maxWidth: 760, margin: '0 auto', padding: 16 }}>
         <h3>{uiText("场次原文")} · {draft.source_version.slice(0, 8)}</h3>

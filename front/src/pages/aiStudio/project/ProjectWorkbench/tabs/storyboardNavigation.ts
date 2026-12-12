@@ -1,8 +1,9 @@
-import { useLayoutEffect, useMemo } from 'react'
+import { useLayoutEffect, useMemo, useRef } from 'react'
 import type { DraftRead } from '../../../../../services/generated'
 
 type View = {
   step: 'division' | 'configure' | 'progress'
+  cross?: boolean
   context?: string
   scene?: string
 }
@@ -49,6 +50,7 @@ function resolveView(draft: DraftRead, params: URLSearchParams, saved?: View): V
       || saved.step === 'progress' && draft.canvas_id && draft.stage === 'configure') return saved
   }
   if (step === 'division' || draft.stage === 'division') return { step: 'division', scene: scene ?? undefined }
+  if (step === 'configure' && params.has('cross')) return { step, cross: true, scene: scene ?? undefined }
   if (step === 'configure' || scene && !draft.canvas_id) return { step: 'configure', scene: scene ?? undefined }
   if (scene) return { step: 'progress', scene }
   if (step === 'progress' && draft.canvas_id && saved?.step === 'progress') return saved
@@ -63,18 +65,20 @@ export function useStoryboardLocation(project: string, chapter: string, draft: D
   const step = view?.step
   const scene = view?.scene
   const context = view?.context
+  const cross = view?.cross
+  const wasDetail = useRef(false)
   const persisted = !!draft?.revision
   useLayoutEffect(() => {
     if (!step || !persisted) return
-    try { localStorage.setItem(key, JSON.stringify({ step, scene, context })) } catch { /* 本地存储不可用时按业务状态恢复。 */ }
-  }, [key, persisted, step, scene, context])
+    try { localStorage.setItem(key, JSON.stringify({ step, scene, context, cross })) } catch { /* 本地存储不可用时按业务状态恢复。 */ }
+  }, [key, persisted, step, scene, context, cross])
   useLayoutEffect(() => {
     if (!step) return
     const panel = document.querySelector<HTMLElement>('#storyboard-config .app-workspace-scroll')
     if (!panel) return
-    const scrollKey = JSON.stringify([key, step, context])
+    const scrollKey = JSON.stringify([key, step, context, cross])
     const target = scene && (document.getElementById('storyboard-run-' + scene) ?? document.getElementById('storyboard-scene-' + scene))
-    if (target) {
+    if (target && !wasDetail.current) {
       target.focus({ preventScroll: true })
       target.scrollIntoView({ block: 'nearest' })
     } else {
@@ -85,18 +89,21 @@ export function useStoryboardLocation(project: string, chapter: string, draft: D
     }
     panel.addEventListener('scroll', remember)
     return () => panel.removeEventListener('scroll', remember)
-  }, [key, step, context, scene])
+  }, [key, step, context, scene, cross])
   useLayoutEffect(() => {
+    // 从详情返回时保留原阅读位置；主动换场时才滚动到选中项。
+    const returning = wasDetail.current
+    wasDetail.current = !!context || !!cross
     const list = document.querySelector<HTMLElement>('#storyboard-config .storyboard-range-items, #storyboard-config .storyboard-progress-list')
     if (!list) return
     const listKey = key + ':list'
     try { list.scrollTop = Number(localStorage.getItem(listKey)) || 0 } catch { /* 可继续切场。 */ }
-    list.querySelector<HTMLElement>('[aria-current="true"], [aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' })
+    if (!returning) list.querySelector<HTMLElement>('[aria-current="true"], [aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' })
     const remember = () => {
       try { localStorage.setItem(listKey, String(list.scrollTop)) } catch { /* 不影响操作。 */ }
     }
     list.addEventListener('scroll', remember)
     return () => list.removeEventListener('scroll', remember)
-  }, [key, step, context, scene])
+  }, [key, step, context, scene, cross])
   return view
 }
