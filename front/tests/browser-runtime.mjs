@@ -1,3 +1,6 @@
+import { spawn } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import { setTimeout as delay } from 'node:timers/promises'
 import { appendFileSync } from 'node:fs'
 import { mkdir, mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -38,4 +41,44 @@ export function browserCleanup(resources) {
     try { await cleanup() } finally { process.exit(code) }
   })
   return cleanup
+}
+
+/** 交付旅程各自启动真实 Worker 与独立数据库，多个设备只共享后端。 */
+export async function chapterDeliveryRuntime({ prefix, port, apiPort, env }) {
+  const { chromium } = await import('playwright')
+  const { createServer } = await import('vite')
+  const root = fileURLToPath(new URL('..', import.meta.url))
+  const output = await browserOutput(prefix)
+  const api = 'http://127.0.0.1:' + apiPort
+  const studio = api + '/api/v1/studio'
+  const cwd = join(root, '../backend')
+  const backend = spawn(process.env.CANVAS_TEST_PYTHON || 'python3', ['-m', 'tests.generation_canvas_runtime_browser_server'], {
+    cwd, env: { ...process.env, ...env, PYTHONPATH: cwd, CANVAS_BROWSER_SCENE_OBJECTS: '1',
+      CANVAS_BROWSER_MEDIA_STORAGE: join(output, 'media'), CANVAS_BROWSER_DATABASE: join(output, 'browser.sqlite'),
+      CANVAS_BROWSER_PORT: String(apiPort) }, stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  captureBackend(backend, output)
+  let server, browser
+  const cleanup = browserCleanup(() => ({ browser, server, backend }))
+  try {
+    for (let attempt = 0; ; attempt++) {
+      if (backend.exitCode !== null || attempt === 80) throw new Error('isolated backend unavailable: ' + output)
+      try { if ((await fetch(studio + '/generation-canvases')).ok) break } catch {}
+      await delay(250)
+    }
+    server = await createServer({ root, cacheDir: join(output, 'vite-cache'),
+      server: { host: '127.0.0.1', port, strictPort: true, proxy: { '/api': api } } })
+    await server.listen()
+    browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL || 'chrome' })
+    const device = async () => {
+      const page = await browser.newPage()
+      page.setDefaultTimeout(15000)
+      await page.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
+      return page
+    }
+    return { api, studio, origin: 'http://127.0.0.1:' + port, output, device, cleanup }
+  } catch (error) {
+    await cleanup()
+    throw error
+  }
 }

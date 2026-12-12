@@ -175,7 +175,7 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
           <Button aria-label={extracting ? uiText("提取中") : undefined} loading={loading} disabled={extracting || !references} onClick={() => void extract()}>
             {extracting ? uiText("提取中") : references?.task_id ? uiText("更新对象") : uiText("提取对象")}
           </Button>
-          {!!initial?.objects?.length && !extracting && <Button onClick={editSaved}>
+          {!!initial?.objects?.length && !extracting && <Button disabled={!references} onClick={editSaved}>
             {expired ? uiText("更新参考图") : uiText("改选已采用参考")}
           </Button>}
           {!!initial?.objects?.length && <Button type={action === 'saved' ? 'primary' : 'default'} disabled={expired}

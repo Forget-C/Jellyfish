@@ -1,27 +1,14 @@
 import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
-import { createRequire } from 'node:module'
-import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
-import { createServer } from 'vite'
-import { browserOutput, browserCleanup, captureBackend } from './browser-runtime.mjs'
+import { chapterDeliveryRuntime } from './browser-runtime.mjs'
 
-const { chromium } = createRequire(import.meta.url)('playwright')
-const root = fileURLToPath(new URL('..', import.meta.url))
-const output = await browserOutput('jellyfish-delivery-repair-')
-const api = 'http://127.0.0.1:8718', studio = `${api}/api/v1/studio`, origin = 'http://127.0.0.1:4718'
+const { api, studio, origin, output, device, cleanup } = await chapterDeliveryRuntime({
+  prefix: 'jellyfish-delivery-repair-', port: 4718, apiPort: 8718,
+  env: { CANVAS_TEST_CONTEXT: '1', CANVAS_BROWSER_STORYBOARD_REEXTRACT: '1' },
+})
 const project = 'canvas-project', chapter = 'repair-chapter'
 const excerpt = '阿青进门。阿青换装。阿青离场。尾声。'
-const backend = spawn(process.env.CANVAS_TEST_PYTHON || 'python3', ['-m', 'tests.generation_canvas_runtime_browser_server'], {
-  cwd: join(root, '../backend'), env: { ...process.env, PYTHONPATH: join(root, '../backend'),
-    CANVAS_TEST_CONTEXT: '1', CANVAS_BROWSER_STORYBOARD_REEXTRACT: '1', CANVAS_BROWSER_SCENE_OBJECTS: '1', CANVAS_BROWSER_MEDIA_STORAGE: join(output, 'media'),
-    CANVAS_BROWSER_DATABASE: join(output, 'browser.sqlite'), CANVAS_BROWSER_PORT: '8718' }, stdio: ['ignore', 'pipe', 'pipe'],
-})
-captureBackend(backend, output)
-let server, browser
-const cleanup = browserCleanup(() => ({ browser, server, backend }))
 let editorWindow
 const request = async (url, method = 'GET', body) => {
   const response = await fetch(url, { method, headers: { 'Content-Type': 'application/json', ...(editorWindow && { 'X-Storyboard-Window': editorWindow }) }, body: body && JSON.stringify(body) })
@@ -29,20 +16,8 @@ const request = async (url, method = 'GET', body) => {
   return (await response.json()).data
 }
 try {
-  let ready = false
-  for (let attempt = 0; attempt < 80; attempt++) {
-    if (backend.exitCode !== null) throw new Error('isolated backend exited')
-    try { if ((await fetch(`${studio}/generation-canvases`)).ok) { ready = true; break } } catch {}
-    await delay(250)
-  }
-  assert.ok(ready)
   await request(`${studio}/chapters`, 'POST', { id: chapter, project_id: project, index: 0, title: '码头', raw_text: excerpt })
-  server = await createServer({ root, cacheDir: join(output, 'vite-cache'), server: { host: '127.0.0.1', port: 4718, strictPort: true, proxy: { '/api': api } } })
-  await server.listen()
-  browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL || 'chrome' })
-  const page = await browser.newPage()
-  page.setDefaultTimeout(15000)
-  await page.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
+  const page = await device()
   const base = studio + '/chapters/' + chapter
   const query = '?project_id=' + project
   const create = page.getByRole('button', { name: '创建画布', exact: true })
@@ -57,6 +32,30 @@ try {
     }
     assert.fail('等待任务超时 ' + url)
   }
+  const control = body => request(api + '/test/runtime-controls', 'POST', body)
+  const pendingId = crypto.randomUUID()
+  const pending = base + '/storyboard-drafts/' + pendingId
+  const prepared = await request(pending + query, 'PUT', { revision: 0, name: '跨场核对',
+    stage: 'configure', source_version: createHash('sha256').update(excerpt).digest('hex'),
+    scenes: scenes.map(scene => ({ ...scene, selected: true })) })
+  const extract = targets => request(pending + '/object-batch' + query, 'POST', {
+    revision: prepared.revision, request_id: crypto.randomUUID(), targets,
+  })
+  await extract({ 'scene-0': null, 'scene-2': null })
+  await until(pending + '/cross-scene-objects' + query, data => data.items.length === 2)
+  await control({ pause_worker: true })
+  await extract({ 'scene-1': null })
+  await page.goto(origin + '/projects/' + project + '?tab=chapters&canvases=' + chapter + '&draft=' + pendingId + '&step=configure&cross=1')
+  await page.getByLabel('选择开场 · 阿青').check()
+  await page.getByLabel('选择离场 · 阿青').check()
+  await page.getByRole('button', { name: '关联为同一身份' }).click()
+  await control({ pause_worker: false })
+  await page.getByLabel('选择转场 · 阿青').waitFor()
+  assert.ok(await page.getByLabel('选择开场 · 阿青').isChecked())
+  await page.getByText('同一身份 · 开场、离场', { exact: true }).first().waitFor()
+  await page.getByRole('button', { name: '采用所选对象（2）' }).click()
+  await page.getByRole('button', { name: '确认采用' }).click()
+  await page.getByText('已采用 2 · 待核对 1', { exact: true }).waitFor()
   const linkedId = crypto.randomUUID()
   const sequence = '起身。转身。站定。'
   await request(studio + '/chapters', 'POST', { id: 'linked', project_id: project, index: 1, title: '承接', raw_text: sequence })
@@ -149,7 +148,6 @@ try {
   await replace('costume-image')
   await page.reload()
   await create.click()
-  const control = body => request(api + '/test/runtime-controls', 'POST', body)
   await control({ pause_worker: true })
   await discard.click()
   await until(path + query, state => state.delivering)

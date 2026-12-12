@@ -38,13 +38,7 @@ export function CrossSceneObjects({ actions, blocked, projectId, chapterId, draf
     const request = StudioChaptersService.storyboardCrossSceneObjects({ projectId, chapterId, draftId })
     setError('')
     void request.then(({ data }) => {
-      if (data) {
-        setReview(data)
-        setStories({})
-        setAssets({})
-        select([])
-        setShared(undefined)
-      }
+      if (data) setReview(data)
     }).catch(cause => { if (!request.isCancelled) setError(apiErrorMessage(cause)) })
     return () => request.cancel()
   }, [projectId, chapterId, draftId, draft.revision, tasks, refresh])
@@ -76,7 +70,13 @@ export function CrossSceneObjects({ actions, blocked, projectId, chapterId, draf
       const { data } = await StudioChaptersService.adoptCrossSceneObjects({
         projectId, chapterId, draftId, xStoryboardWindow, requestBody: confirmation,
       })
-      if (data) onUpdate(data)
+      if (data) {
+        setStories({})
+        setAssets({})
+        select([])
+        setShared(undefined)
+        onUpdate(data)
+      }
     } catch (cause) { setError(apiErrorMessage(cause)) }
     finally { setSaving(false); confirm(undefined) }
   }
