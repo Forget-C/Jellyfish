@@ -1,7 +1,7 @@
 """逐场提取的候选与采用结果分离，不写入章节工作台。"""
 from hashlib import sha256
 from time import time_ns
-from uuid import UUID, uuid5
+from uuid import UUID, uuid4, uuid5
 
 from fastapi import HTTPException
 from pydantic import Field
@@ -241,18 +241,21 @@ async def adopt_objects(db, project_id, draft, edit, context):
             return
         candidates = {item.id: item for item in options.candidates}
         record_adoption(context, options.candidate_task_id, options.candidates, edit.choices)
-    # 故事身份只能来自同一草稿此前已采用的对象，不将项目资产当作身份。
-    earlier = draft.scenes[:next(i for i, scene in enumerate(draft.scenes) if scene.id == edit.scene_id)]
-    available = {(obj.story_id or obj.id, obj.kind) for scene in earlier if scene.id in draft.contexts
-                 for obj in draft.contexts[scene.id].objects}
+    # 配置顺序不受场次顺序限制，身份仍须来自本草稿其他场次的同类对象。
+    available = {(obj.story_id or obj.id, obj.kind) for key, other in draft.contexts.items()
+                 if key != edit.scene_id for obj in other.objects}
     used = set()
     for identity, asset_id in edit.choices.items():
         if identity not in candidates:
             raise HTTPException(422, '该对象不属于本场候选')
         item = AdoptedObject(**candidates[identity].model_dump(exclude={'asset_id', 'image_file_id', 'story_id'}))
         story_id = edit.story_ids.get(identity)
-        if edit.scope == 'object' and edit.object_action == 'refresh':
+        if edit.scope == 'object' and identity in objects and not story_id:
             item.story_id = objects[identity].story_id
+        elif (edit.scope == 'object' and story_id == identity and (identity, item.kind) in available
+              and identity in objects and not objects[identity].story_id):
+            # 本对象的 ID 仍被其他场次共用。只为本场另建身份，保留其他场次的引用。
+            item.story_id = uuid4().hex
         elif story_id and story_id != identity:
             if (story_id, item.kind) not in available or story_id in used:
                 raise HTTPException(422, '请重新核对本场对象的故事身份')

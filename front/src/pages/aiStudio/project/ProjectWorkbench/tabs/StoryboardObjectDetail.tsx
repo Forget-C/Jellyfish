@@ -1,4 +1,4 @@
-import { Alert, Button, Image, Space } from 'antd'
+import { Alert, Button, Image, Select, Space } from 'antd'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { StudioChaptersService, type AssetSummary, type DraftRead, type DraftScene } from '../../../../../services/generated'
 import { useUiText } from '../../../../../uiText'
@@ -20,9 +20,10 @@ type Props = {
   draft: DraftRead
   scene: DraftScene
   back: () => void
+  locateConflict: (item: ReferenceTarget['item']) => void
 }
 
-export function StoryboardObjectDetail({ target, draft, scene, back, projectId, chapterId, busy, setBusy, onDirty, onSaved }: Props) {
+export function StoryboardObjectDetail({ target, draft, scene, back, locateConflict, projectId, chapterId, busy, setBusy, onDirty, onSaved }: Props) {
   const uiText = useUiText()
   const { item, saved, review } = target
   const confirmImpact = useStoryboardImpact(draft)
@@ -32,8 +33,17 @@ export function StoryboardObjectDetail({ target, draft, scene, back, projectId, 
   const [saving, setSaving] = useState(false)
   const asset = assets?.find(row => row.kind === item.kind && row.id === assetId)
   const image = asset?.main_image_file_id
-  const changed = assetId !== (item.asset_id ?? null) || (!!assets && (image ?? null) !== (item.image_file_id ?? null))
-  useLayoutEffect(() => onDirty(assetId !== (item.asset_id ?? null)), [assetId, item.asset_id, onDirty])
+  const peers = draft.scenes.filter(other => other.id !== scene.id).flatMap(other =>
+    (draft.contexts?.[other.id]?.objects ?? []).filter(obj => obj.kind === item.kind)
+      .map(obj => ({ scene: other, obj, value: obj.story_id || obj.id })))
+  const current = review?.story_id || item.story_id || item.id
+  const initial = peers.some(peer => peer.value === current) ? current : ''
+  const [identity, setIdentity] = useState(initial)
+  const duplicate = draft.contexts?.[scene.id]?.objects?.find(other => other.id !== item.id &&
+    other.kind === item.kind && (other.story_id || other.id) === identity)
+  const identityChanged = identity !== initial
+  const changed = identityChanged || assetId !== (item.asset_id ?? null) || (!!assets && (image ?? null) !== (item.image_file_id ?? null))
+  useLayoutEffect(() => onDirty(identityChanged || assetId !== (item.asset_id ?? null)), [identityChanged, assetId, item.asset_id, onDirty])
   const location = { projectId, chapterId, draftId: draft.id, sceneId: scene.id }
   useEffect(() => {
     const request = StudioChaptersService.storyboardObjectOptions({ projectId, chapterId, draftId: draft.id, sceneId: scene.id })
@@ -60,7 +70,7 @@ export function StoryboardObjectDetail({ target, draft, scene, back, projectId, 
         requestBody: { revision: draft.revision, scene_id: scene.id, scope: 'object', object_id: item.id,
           object_action: saved ? 'refresh' : 'adopt', object_task: review?.task_id, choices: { [item.id]: assetId },
           expected_images: image ? { [item.id]: image } : {},
-          story_ids: review?.story_id ? { [item.id]: review.story_id } : {} },
+          story_ids: identityChanged || !saved ? { [item.id]: identity || item.id } : {} },
       })
       if (!data) throw new Error(uiText("草稿保存失败"))
       onSaved(data)
@@ -80,9 +90,7 @@ export function StoryboardObjectDetail({ target, draft, scene, back, projectId, 
       source.current?.setSelectionRange(offset(item.span.start), offset(item.span.end))
     })
   }
-  const related = draft.scenes.filter(other => other.id !== scene.id).flatMap(other =>
-    (draft.contexts?.[other.id]?.objects ?? []).filter(obj => (obj.story_id || obj.id) === (item.story_id || item.id))
-      .map(obj => ({ scene: other, obj })))
+  const related = peers.filter(peer => peer.value === identity)
   return <section className="storyboard-object-detail" aria-label={uiText("对象详情")}>
     <Space wrap>
       <Button autoFocus disabled={saving} onClick={back}>{uiText("返回分镜配置")}</Button>
@@ -101,6 +109,15 @@ export function StoryboardObjectDetail({ target, draft, scene, back, projectId, 
         locateButton.current?.focus()
       }}>{uiText("收起原文")}</Button>
     </>}
+    <h4>{uiText("故事身份")}</h4>
+    <Select aria-label={uiText("{{name}}的故事身份", { name: item.name })} disabled={busy} value={identity}
+      style={{ width: '100%' }} onChange={setIdentity} options={[
+        { label: uiText("独立身份"), value: '' },
+        ...peers.filter((peer, index) => peers.findIndex(other => other.value === peer.value) === index)
+          .map(peer => ({ label: peer.scene.title + ' · ' + peer.obj.name, value: peer.value })),
+      ]} />
+    {duplicate && <Alert type="warning" message={uiText("本场的{{name}}已采用该身份", { name: duplicate.name })}
+      action={<Button onClick={() => locateConflict(duplicate)}>{uiText("定位{{name}}", { name: duplicate.name })}</Button>} />}
     <h4>{uiText("项目参考")}</h4>
     {error && <Alert type="error" message={error} action={!assets && <Button onClick={() => void reloadAssets()}>{uiText("重试")}</Button>} />}
     {assets && assetId && !image && <Alert type="warning" message={uiText("项目参考不可用，请改选或清除关联")} />}
@@ -114,7 +131,7 @@ export function StoryboardObjectDetail({ target, draft, scene, back, projectId, 
       {assetId && <Button disabled={busy} onClick={() => choose(null)}>{uiText("移除关联")}</Button>}
     </Space>}
     <div>
-      <Button type="primary" loading={saving} disabled={busy || !assets || (!!assetId && !image) || (saved && !changed)}
+      <Button type="primary" loading={saving} disabled={busy || !!duplicate || !assets || (!!assetId && !image) || (saved && !changed)}
         onClick={() => void save()}>{saved ? uiText("保存对象参考") : uiText("确认采用")}</Button>
     </div>
     {!!related.length && <h4>{uiText("同一身份")}</h4>}
