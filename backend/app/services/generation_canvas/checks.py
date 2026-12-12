@@ -73,16 +73,23 @@ def _rule_rechecks(report: CanvasCheckReportRead) -> list[str]:
             and item.category in (DURATION_CATEGORY, SOUND_CAPABILITY_CATEGORY)]
 
 
-def check_target(context: CanvasOutputContext, card_id: str) -> tuple[CheckCard, str | None]:
-    """Resolve the saved observation connection without reading the current generation input."""
+def check_targets(context: CanvasOutputContext, card_id: str) -> tuple[CheckCard, list[str]]:
+    """只读取当前画布的直接观察连线，不沿生成输入或镜头归属扩展目标。"""
     card = context.cards.get(card_id)
     if isinstance(card, ModelCard):
-        # 直接检查复用默认选择，入口身份就是生成目标，不向画布写入验收卡。
-        return CheckCard(id=card.id, enabled_categories=['input', *initial_check_categories()]), card.id
+        return CheckCard(id=card.id, enabled_categories=['input', *initial_check_categories()]), [card.id]
     if not isinstance(card, CheckCard):
         raise diagnostic('CHECK_CARD_NOT_FOUND', '验收卡不存在', {'card_id': card_id}, status=404, blocks=['check'])
-    relation = next((edge for edge in context.incoming.get(card_id, ()) if edge.target_port == 'check_basis'), None)
-    return card, relation.source_card if relation else None
+    return card, [edge.source_card for edge in context.incoming.get(card_id, ()) if edge.target_port == 'check_basis']
+
+
+def check_target(context: CanvasOutputContext, card_id: str, target_card_id: str | None = None) -> tuple[CheckCard, str | None]:
+    """单目标可沿用原选择。多个目标时禁止按连线顺序猜测本次检查对象。"""
+    card, targets = check_targets(context, card_id)
+    if target_card_id is not None and target_card_id not in targets:
+        raise diagnostic('INVALID_CHECK_TARGET', '请选择当前验收卡直接连接的生成目标',
+                         {'card_id': card_id, 'target_card_id': target_card_id}, blocks=['check'])
+    return card, target_card_id or (targets[0] if len(targets) == 1 else None)
 
 
 def changed_check_connections(previous: CanvasDocument, current: CanvasDocument) -> dict[str, str]:
@@ -114,10 +121,10 @@ class CanvasChecks:
         self.store = CanvasStore(db, project_id)
         self.current = CanvasCurrentState(db, project_id)
 
-    async def _basis(self, canvas: GenerationCanvas, card_id: str, *, lock_config: bool = False):
+    async def _basis(self, canvas: GenerationCanvas, card_id: str, target_card_id: str | None = None, *, lock_config: bool = False):
         context = CanvasOutputContext(CanvasDocument.model_validate(canvas.document))
-        card, target_id = check_target(context, card_id)
-        if not isinstance(context.cards.get(target_id), ModelCard):
+        card, target_id = check_target(context, card_id, target_card_id)
+        if target_id is None or not isinstance(context.cards.get(target_id), ModelCard):
             return card, None, context.document
         outputs = await self.current.current_outputs(canvas, context=context)
         basis = await self.current.current_basis(canvas, target_id, outputs, lock_config=lock_config, context=context)
@@ -189,11 +196,14 @@ class CanvasChecks:
             item.estimated_calls = int(item.id in observations and item.availability == 'ready')
         return categories, items, comparisons, observations
 
-    async def preview(self, canvas_id: str, card_id: str, check_model_id: str | None = None) -> CanvasCheckPreview:
+    async def preview(self, canvas_id: str, card_id: str, check_model_id: str | None = None,
+                      target_card_id: str | None = None) -> CanvasCheckPreview:
         """读取保存后的当前目标和适用项，不启动模型或写报告。"""
         canvas = await self.store.get(canvas_id)
-        card, basis, document = await self._basis(canvas, card_id)
+        card, basis, document = await self._basis(canvas, card_id, target_card_id)
         if basis is None:
+            if any(edge.target_card == card_id and edge.target_port == 'check_basis' for edge in document.edges):
+                return CanvasCheckPreview(reason='请选择本次检查的生成目标')
             return CanvasCheckPreview(reason='请连接模型生成卡的生成检查依据')
         check_model, reason = await self.check_model(card, check_model_id)
         public = public_check_basis(basis)
@@ -209,9 +219,9 @@ class CanvasChecks:
         target = {'card_id': card_id, 'canvas_id': canvas_id}
         if canvas.revision != request.expected_revision:
             raise diagnostic('CHECK_BASIS_CHANGED', '画布修订已变，请刷新检查依据', target, status=409, blocks=['check'])
-        card, basis, document = await self._basis(canvas, card_id, lock_config=True)
+        card, basis, document = await self._basis(canvas, card_id, request.target_card_id, lock_config=True)
         if basis is None:
-            raise diagnostic('CHECK_TARGET_REQUIRED', '请连接模型生成卡的生成检查依据', target, blocks=['check'])
+            raise diagnostic('CHECK_TARGET_REQUIRED', '请连接并选择本次检查的生成目标', target, blocks=['check'])
         public = public_check_basis(basis)
         if public.basis_hash != request.basis_hash:
             raise diagnostic('CHECK_BASIS_CHANGED', '检查依据已变，请刷新后再检查', target, status=409, blocks=['check'])
@@ -272,10 +282,10 @@ class CanvasChecks:
             match = (target == card_id) | CanvasCheckReport.report['_joint_targets'][card_id].as_boolean().is_(True)
         elif canvas.card_types.get(card_id) == 'review.check':
             match = CanvasCheckReport.check_card_id == card_id
-            observer = next((edge['source_card'] for edge in canvas.document.get('edges', [])
-                             if edge['target_card'] == card_id and edge['target_port'] == 'check_basis'), None)
-            if observer:
-                match |= (target == observer) | CanvasCheckReport.report['_joint_targets'][observer].as_boolean().is_(True)
+            for edge in canvas.document.get('edges', []):
+                if edge['target_card'] == card_id and edge['target_port'] == 'check_basis':
+                    observer = edge['source_card']
+                    match |= (target == observer) | CanvasCheckReport.report['_joint_targets'][observer].as_boolean().is_(True)
         else:
             raise diagnostic('CHECK_CARD_NOT_FOUND', '验收卡不存在', {'card_id': card_id}, status=404, blocks=[])
         rows = await self.db.scalars(select(CanvasCheckReport).where(

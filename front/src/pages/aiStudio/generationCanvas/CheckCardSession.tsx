@@ -75,7 +75,10 @@ function useCheckSession(props: CheckSessionProps) {
   const { id: canvasId } = document
   const projectId = document.project_id || ''
   const cardId = card.id
-  const targetId = direct ? cardId : document.edges?.find(edge => edge.target_card === card.id && edge.target_port === 'check_basis')?.source_card
+  const targets = direct ? [cardId] : (document.edges || [])
+    .filter(edge => edge.target_card === cardId && edge.target_port === 'check_basis').map(edge => edge.source_card)
+  const [selectedTarget, setTargetId] = useState<string>()
+  const targetId = selectedTarget && targets.includes(selectedTarget) ? selectedTarget : targets[0]
   const contentTarget = document.cards?.find(row => row.id === targetId && row.type === 'content.text')
   const saved = props.savedCard?.type === raw.type && props.savedCard?.id === cardId
   const observedIds = preview?.basis?.observed_model_inputs || []
@@ -104,7 +107,7 @@ function useCheckSession(props: CheckSessionProps) {
     setLoading(true)
     const request = contentTarget
       ? Canvases.canvasContentCheckPreview({ projectId, canvasId, cardId, targetCardId: contentTarget.id, checkModelId })
-      : Canvases.canvasCheckPreview({ projectId, canvasId, cardId, checkModelId })
+      : Canvases.canvasCheckPreview({ projectId, canvasId, cardId, checkModelId, targetCardId: targetId })
     Promise.all([request, Canvases.canvasCheckReports({ projectId, canvasId, cardId })])
       .then(([basis, history]) => {
         if (active) {
@@ -115,13 +118,13 @@ function useCheckSession(props: CheckSessionProps) {
       .catch(() => { if (active) { setPreview(undefined); setError(uiText("读取检查依据或报告失败，请重试")) } })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
-  }, [uiText, projectId, canvasId, cardId, savedRevision, saved, refresh, editorOpen, checkModelId, contentTarget?.id])
+  }, [uiText, projectId, canvasId, cardId, savedRevision, saved, refresh, editorOpen, checkModelId, targetId])
 
   const checking = reports.some(reportPending)
   // 仅保留浏览位置，临时模型和指定产物只属于本次打开的目标。
   useEffect(() => {
     setCheckModelId(undefined)
-    if (!editorOpen) setPostTarget(undefined)
+    if (!editorOpen) { setPostTarget(undefined); setTargetId(undefined) }
   }, [editorOpen, targetId])
   useEffect(() => {
     if (!saved || cancelling || !checking) return
@@ -141,9 +144,9 @@ function useCheckSession(props: CheckSessionProps) {
   }, [projectId, canvasId, cardId, saved, checking, cancelling, refresh])
 
   const modelName = (id?: string | null) => props.models?.find(model => model.id === id)?.name || id || uiText("未选择验收模型")
-  const basis = preview?.basis
-  const items = preview?.items || []
-  const categories = preview?.categories || []
+  const basis = preview?.basis?.target_card_id === targetId ? preview?.basis : undefined
+  const items = basis ? preview?.items || [] : []
+  const categories = basis ? preview?.categories || [] : []
   const selectedCategories = card.enabled_categories || categories.filter(entry => entry.enabled).map(entry => entry.id)
   const included = (id: string) => !card.disabled_items?.includes(id)
   const enabledItems = items.filter(item => contentTarget ? item.enabled : selectedCategories.includes(item.category) && included(item.id))
@@ -167,7 +170,7 @@ function useCheckSession(props: CheckSessionProps) {
       }
       const response = contentTarget
         ? await Canvases.canvasContentCheckRun({ projectId, canvasId, cardId, targetCardId: contentTarget.id, requestBody })
-        : await Canvases.canvasCheckRun({ projectId, canvasId, cardId, requestBody })
+        : await Canvases.canvasCheckRun({ projectId, canvasId, cardId, requestBody: { ...requestBody, target_card_id: targetId } })
       if (response.data) {
         showReport(response.data)
         setCheckModelId(undefined)
@@ -188,7 +191,8 @@ function useCheckSession(props: CheckSessionProps) {
     finally { setCancelling(false) }
   }
   // 批量报告里的关闭记录不覆盖该项已执行的报告。
-  const latest = (id: string) => reports.find(report => !report.product && (report.results.some(result => result.item_id === id)
+  const latest = (id: string) => reports.find(report => !report.product
+    && report.basis.target_card_id === targetId && report.check_card_id === cardId && (report.results.some(result => result.item_id === id)
     || report.executions?.some(item => item.item_id === id) || report.omitted?.some(item => item.item_id === id && item.status !== 'disabled')))
   const itemState = (item: CanvasCheckItem) => {
     const report = latest(item.id)
@@ -201,7 +205,7 @@ function useCheckSession(props: CheckSessionProps) {
     if (result) return checkOutcomes[result.outcome]
     return item.availability === 'unavailable' ? '暂不可执行' : '未检查'
   }
-  const currentExecution = (report: CanvasCheckReportRead, id: string) => basisCurrent && report.basis.target_card_id === basis?.target_card_id
+  const currentExecution = (report: CanvasCheckReportRead, id: string) => basisCurrent && report.check_card_id === cardId && report.basis.target_card_id === basis?.target_card_id
     && checkApplicability(report.items.find(item => item.id === id), items.find(item => item.id === id), true) === '仍适用于当前输入'
     && report.executions?.some(execution => execution.item_id === id && ['queued', 'running'].includes(execution.status))
   const itemChecking = (item: CanvasCheckItem) => reports.some(report => !report.product && currentExecution(report, item.id))
@@ -236,7 +240,7 @@ function useCheckSession(props: CheckSessionProps) {
   return { ...props, direct, contentTarget, raw, modelName, checkModelId, setCheckModelId, card, projectId, canvasId, cardId, preview, basis, reports, report, items, categories, selectedCategories,
     enabledItems, included, comparable, blocked, ready, reason, running, cancelling, checking, loading, error, run, cancel, showReport,
     refresh: () => setRefresh(value => value + 1), tab: contentTarget && (tab === 'pre' || tab === 'joint') ? 'post' : tab, setTab, itemTarget, openItem, postTarget, setPostTarget,
-    selectedReportId, reportSelection, setSelectedReportId, currentPending, itemChecking, reportFilter, setReportFilter, latest, itemState, faceItems, cardName, itemName, targetId, openReport, canLocateSource }
+    selectedReportId, reportSelection, setSelectedReportId, currentPending, itemChecking, reportFilter, setReportFilter, latest, itemState, faceItems, cardName, itemName, targets, targetId, setTargetId, openReport, canLocateSource }
 }
 
 const CheckContext = createContext<ReturnType<typeof useCheckSession> | undefined>(undefined)

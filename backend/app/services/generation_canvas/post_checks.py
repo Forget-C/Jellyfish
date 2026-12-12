@@ -25,7 +25,7 @@ from app.services.generation_canvas.check_product_visual import (
     VISUAL_PRODUCT_CHECK, VISUAL_PRODUCT_LABEL, visual_check_groups, visual_product_items,
 )
 from app.services.generation_canvas.check_selection import select_check_items
-from app.services.generation_canvas.checks import CHECK_REPORT_TARGET, CanvasChecks, check_configuration, check_target, persist_check_report
+from app.services.generation_canvas.checks import CHECK_REPORT_TARGET, CanvasChecks, check_configuration, check_target, check_targets, persist_check_report
 from app.services.generation_canvas.errors import diagnostic
 from app.services.generation_canvas.execution_basis import digest
 from app.services.generation_canvas.historical_content import CanvasHistoricalContent
@@ -151,12 +151,10 @@ class CanvasPostChecks:
         return await self.write_product_report(canvas_id, card, preview, requirements, model, item_id=request.item_id)
 
     async def products(self, canvas_id: str, card_id: str) -> list[CanvasCheckProduct]:
-        """List fixed outcomes of the linked model, including retained partial outputs."""
+        """列出直连生成目标的历史产物，包括保留的部分输出。"""
         canvas = await self.checks.store.get(canvas_id)
-        _, target_id = check_target(CanvasOutputContext(CanvasDocument.model_validate(canvas.document)), card_id)
-        if target_id is None:
-            return []
-        return await self.retained_products(canvas_id, [target_id])
+        _, targets = check_targets(CanvasOutputContext(CanvasDocument.model_validate(canvas.document)), card_id)
+        return await self.retained_products(canvas_id, targets) if targets else []
 
     async def retained_products(self, canvas_id, target_ids):
         """在一个已授权的画布内查询指定生成目标的历史产物。"""
@@ -170,8 +168,8 @@ class CanvasPostChecks:
     async def _prepare(self, canvas: GenerationCanvas, card_id: str, run_id: str, node_id: str, position: int,
                        *, check_model_id=None, lock_files=False, focus=None):
         context = CanvasOutputContext(CanvasDocument.model_validate(canvas.document))
-        card, target_id = check_target(context, card_id)
         node = await self.history.output_node(canvas.id, run_id, node_id, position)
+        card, target_id = check_target(context, card_id, node.card_id)
         output = node.outputs[position]
         if (node.card_id != target_id or node.status not in _RETAINED_STATUSES
                 or not is_check_product(output)):

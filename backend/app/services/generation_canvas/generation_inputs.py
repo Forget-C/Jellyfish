@@ -51,7 +51,8 @@ class CanvasGenerationInputs(Protocol):
         """为指定参考帧准备素材，是否采用由画布编辑决定。"""
         ...
 
-    async def preview_check(self, canvas_id: str, card_id: str, check_model_id: str | None = None) -> CanvasCheckPreview:
+    async def preview_check(self, canvas_id: str, card_id: str, check_model_id: str | None = None,
+                            target_card_id: str | None = None) -> CanvasCheckPreview:
         """读取生成前检查依据与可选项目。"""
         ...
 
@@ -114,8 +115,9 @@ class _ScopedGenerationInputs:
     async def prepare_video_frame(self, canvas_id: str, command: CanvasVideoFrameRequest) -> ImageContentCard:
         return await CanvasVideoFrames(self.db, self.project_id).prepare(canvas_id, command)
 
-    async def preview_check(self, canvas_id: str, card_id: str, check_model_id: str | None = None) -> CanvasCheckPreview:
-        return await CanvasChecks(self.db, self.project_id).preview(canvas_id, card_id, check_model_id)
+    async def preview_check(self, canvas_id: str, card_id: str, check_model_id: str | None = None,
+                            target_card_id: str | None = None) -> CanvasCheckPreview:
+        return await CanvasChecks(self.db, self.project_id).preview(canvas_id, card_id, check_model_id, target_card_id)
 
     async def check_products(self, canvas_id: str, card_id: str) -> list[CanvasCheckProduct]:
         return await CanvasPostChecks(self.db, self.project_id).products(canvas_id, card_id)
