@@ -1191,6 +1191,7 @@ class TaskWorker:
                 planned, _ = await SceneStoryboardService(db, task.project_id).plan_extraction(task,
                     CanvasDocument.model_validate(saved), document,
                     StoryboardApplication(expected_revision=checkpoint['base_revision'],
+                        overwrite_productions=task.input_snapshot.get('review_overwrite_productions', False),
                         overwrite_card_ids=task.input_snapshot.get('review_overwrite_card_ids', [])))
                 checkpoint['effective_canvas'] = canvas_review_evidence(planned)
                 checkpoint['reviewed_plan_fingerprint'] = canvas_review_fingerprint(planned)
@@ -1284,6 +1285,7 @@ class TaskWorker:
             if saved:
                 planned, _ = await service.plan_extraction(task, CanvasDocument.model_validate(saved), candidate.document,
                     StoryboardApplication(expected_revision=candidate.base_revision,
+                        overwrite_productions=task.input_snapshot.get('review_overwrite_productions', False),
                         overwrite_card_ids=task.input_snapshot.get('review_overwrite_card_ids', [])))
         except (HTTPException, ValueError) as error:
             detail = getattr(error, 'detail', None)

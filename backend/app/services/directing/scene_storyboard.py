@@ -330,6 +330,7 @@ class SceneStoryboardService(SceneObjectService):
             _, diff = await self.plan_extraction(source, CanvasDocument.model_validate(canvas.document),
                 CanvasDocument.model_validate(source.result['document']),
                 StoryboardApplication(expected_revision=canvas.revision,
+                    overwrite_productions=failed.input_snapshot.get('review_overwrite_productions', False),
                     overwrite_card_ids=failed.input_snapshot.get('review_overwrite_card_ids', [])))
         return StoryboardRetryBasis(canvas_id=canvas.id, basis=basis, review_only=True,
             prompt_only=(source.result or {}).get('prompt_state') == 'pending',
@@ -427,7 +428,8 @@ class SceneStoryboardService(SceneObjectService):
         await self._ensure_no_active_storyboard(sequence_id, canvas.id)
         choice = body.targeted_repair
         diff = await self.apply_storyboard(chapter_id, sequence_id, task.id, StoryboardApplication(
-            expected_revision=choice.expected_revision, overwrite_card_ids=choice.overwrite_card_ids), preview=True)
+            expected_revision=choice.expected_revision, overwrite_card_ids=choice.overwrite_card_ids,
+            overwrite_productions=choice.overwrite_productions), preview=True)
         review = diff.continuity_review
         if not review or review.stale or review.token != choice.review_token:
             raise diagnostic('STORYBOARD_REVIEW_STALE', '分镜审查依据已变化，请重新核对', {'canvas_id': canvas.id}, status=409)
@@ -459,6 +461,7 @@ class SceneStoryboardService(SceneObjectService):
         review_basis = capture_review_basis(CanvasDocument.model_validate(canvas.document), overwrite_card_ids=overwritten)
         return await self._submit_review_resume(sequence_id, task, body, task.id, 'reviewing_storyboard',
             review_plan={'review_current_document': canvas.document, 'review_overwrite_card_ids': overwritten,
+                         'review_overwrite_productions': body.review_plan.overwrite_productions,
                          'review_basis': review_basis, 'review_exact_plan': True})
 
     async def _submit_review_resume(self, sequence_id: str, source: Task, body: StoryboardRetry, source_id: str,
@@ -868,6 +871,8 @@ class SceneStoryboardService(SceneObjectService):
         canvas = await store.get(task.input_snapshot['canvas_id'], lock=not preview)
         request_id = 'storyboard:' + task.id
         confirmation = {'expected_revision': body.expected_revision, 'overwrite_card_ids': sorted(body.overwrite_card_ids)}
+        if body.overwrite_productions:
+            confirmation['overwrite_productions'] = True
         if body.confirmed_auto_stack_ids:
             confirmation['confirmed_auto_stack_ids'] = sorted(body.confirmed_auto_stack_ids)
         if body.review_token:
@@ -1006,7 +1011,7 @@ class SceneStoryboardService(SceneObjectService):
     @staticmethod
     def _plan_saved_check(task: Task, current: CanvasDocument, body: StoryboardApplication) -> tuple[CanvasDocument, StoryboardDiff]:
         """Reapply only the reviewed field patches on the current layout."""
-        if body.overwrite_card_ids:
+        if body.overwrite_card_ids or body.overwrite_productions:
             raise ValueError('检查修正不能覆盖人工卡片')
         planned = current.model_copy(deep=True)
         modified = set()
@@ -1133,6 +1138,7 @@ class SceneStoryboardService(SceneObjectService):
             structure_issues=((task.result or {}).get('storyboard_structure') or (task.result or {}).get('structure_history') or {}).get('issues', []),
             repair_details=(task.result or {}).get('repair_details'),
             review=(task.result or {}).get('review'), accepted_conflict_ids=sorted(accepted), saved_check=saved_check,
+            reviewed_overwrite_productions=task.input_snapshot.get('review_overwrite_productions', False),
             reviewed_overwrite_card_ids=task.input_snapshot.get('review_overwrite_card_ids', []),
             production_conflicts=(task.result or {}).get('production_conflicts', []),
             production_base_revision=canvas.revision if self._design_only(task, applied) else None)

@@ -29,6 +29,7 @@ export type StoryboardTaskRead = {
     review?: (StoryboardReviewReport | null);
     accepted_conflict_ids?: Array<string>;
     saved_check?: boolean;
+    reviewed_overwrite_productions?: boolean;
     reviewed_overwrite_card_ids?: Array<string>;
     production_conflicts?: Array<StoryboardProductionConflict>;
     production_base_revision?: (number | null);

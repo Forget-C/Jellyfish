@@ -3,7 +3,7 @@
 from collections import defaultdict, deque
 
 from app.core.contracts.directing.scene_storyboard import StoryboardApplication, StoryboardDiff, StoryboardDiffCard
-from app.schemas.generation_canvas import CanvasDocument, NamedImageReferenceCard, ObjectDescriptionCard
+from app.schemas.generation_canvas import CanvasDocument, NamedImageReferenceCard, ObjectDescriptionCard, ShotDesignCard
 from app.services.directing.storyboard_assembly import storyboard_design_stack_id
 from app.services.directing.storyboard_continuity_choices import adopted_frames, carry_visual_continuity, non_continuity_edits
 from app.services.directing.storyboard_reference_choices import carry_reference_choices, expired_reference_uses
@@ -81,6 +81,49 @@ def _retain_edge_ids(current: CanvasDocument, candidate: CanvasDocument) -> Canv
     return candidate.model_copy(update={'edges': edges, 'input_order': order})
 
 
+def _production_labels(cards):
+    labels = {'alternative': '备选拍法', 'text': '文本制作', 'image': '画面制作',
+              'start_frame': '起始图', 'end_frame': '结束图'}
+    result = {}
+    for card in cards.values():
+        if not isinstance(card, ShotDesignCard):
+            continue
+        index = 0
+        for item in card.productions:
+            if item.role == 'segment':
+                index += 1
+                role = f'制作片段 {index}'
+            else:
+                role = labels[item.role]
+            result[item.model_card_id] = (card.id, role)
+    return result
+
+
+def _merge_productions(previous, incoming, final, overwrite):
+    """已有制作沿用人工安排。仅确认后才把候选中的同一批制作按提取顺序重新归属。"""
+    proposed = _production_labels(incoming)
+    current = _production_labels(previous)
+    def label(cards, assignment):
+        if not assignment:
+            return '未关联'
+        shot_id, role = assignment
+        return f'{card_name(cards[shot_id])} · {role}'
+
+    changes = [f'{card_name(previous[key])}（{key}） · {label(previous, current.get(key))} → {label(incoming, target)}'
+               for key, target in proposed.items() if key in previous and current.get(key) != target]
+    for shot in final.values():
+        if not isinstance(shot, ShotDesignCard):
+            continue
+        old = previous.get(shot.id)
+        new = incoming.get(shot.id)
+        retained = [item for item in old.productions if item.model_card_id in final
+                    and not (overwrite and item.model_card_id in proposed)] if old else []
+        additions = [item for item in new.productions if item.model_card_id in final
+                     and (overwrite or item.model_card_id not in previous)] if new else []
+        shot.productions = retained + additions
+    return changes
+
+
 def plan_application(current: CanvasDocument, candidate: CanvasDocument,
                      command: StoryboardApplication, *, prior: CanvasDocument | None = None,
                      production_capability: dict | None = None) -> tuple[CanvasDocument, StoryboardDiff]:
@@ -122,6 +165,9 @@ def plan_application(current: CanvasDocument, candidate: CanvasDocument,
         if edge.source_card in keep and edge.source_card in final and edge.target_card not in final:
             lost[edge.source_card].add(edge.target_card)
     final = {key: card.model_copy(deep=True) for key, card in final.items()}
+    production_changes = _merge_productions(previous, incoming, final, command.overwrite_productions)
+    if command.overwrite_productions and not production_changes:
+        raise diagnostic('INVALID_OVERWRITE_CHOICE', '请重新核对制作归属变化', {'canvas_id': current.id})
     _unique_description_names(final, keep)
     expired = expired_reference_uses(current, candidate, keep, final)
     invalidated = _invalidated_reference_outputs(final)
@@ -177,7 +223,7 @@ def plan_application(current: CanvasDocument, candidate: CanvasDocument,
         'display_titles': {**candidate.display_titles, **{key: value for key, value in current.display_titles.items()
                             if not key.startswith('card:') or key[5:] in final}},
         'fixed_source': candidate.fixed_source, 'archived_sources': archives})
-    diff = StoryboardDiff(added=[_display(final[key]) for key in incoming if key not in previous],
+    diff = StoryboardDiff(production_changes=production_changes, added=[_display(final[key]) for key in incoming if key not in previous],
         modified=[_display(card, manual=key in manual) for key, card in previous.items() if key in changed and key in incoming],
         removed=[_display(card, manual=key in manual) for key, card in previous.items() if key in changed and key not in incoming or key in fixed_ids and key not in final],
         orphaned=[_display(final[key], lost=[card_name(previous[target]) for target in sorted(targets) if target in previous])

@@ -318,6 +318,7 @@ class StoryboardTaskRead(StoryboardTaskSummary):
     review: StoryboardReviewReport | None = None
     accepted_conflict_ids: list[Identity] = Field(default_factory=list)
     saved_check: bool = False
+    reviewed_overwrite_productions: bool = Field(default=False, exclude_if=lambda value: not value)
     reviewed_overwrite_card_ids: list[Identity] = Field(default_factory=list)
     production_conflicts: list[StoryboardProductionConflict] = Field(default_factory=list, exclude_if=lambda value: not value)
     production_base_revision: int | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -341,6 +342,7 @@ class StoryboardCheckRequest(Contract):
 class StoryboardPlanReview(Contract):
     """Select the exact saved canvas and overwrite choice to review."""
 
+    overwrite_productions: bool = Field(default=False, exclude_if=lambda value: not value)
     expected_revision: int = Field(ge=0)
     overwrite_card_ids: list[Identity] = Field(default_factory=list, max_length=2000)
 
@@ -426,6 +428,7 @@ class StoryboardApplication(Contract):
 
     expected_revision: int = Field(ge=0)
     overwrite_card_ids: list[Identity] = Field(default_factory=list, max_length=2000)
+    overwrite_productions: bool = Field(default=False, exclude_if=lambda value: not value)
     confirmed_auto_stack_ids: list[Identity] = Field(default_factory=list, max_length=2000)
     review_token: str | None = Field(default=None, min_length=64, max_length=64)
     accepted_conflict_ids: list[Identity] = Field(default_factory=list, max_length=100)
@@ -478,6 +481,7 @@ class StoryboardDiff(Contract):
     automatic_stacks: list[StoryboardDiffStack] = Field(default_factory=list)
     manual_stacks: list[StoryboardDiffStack] = Field(default_factory=list)
     continuity_review: StoryboardContinuityDiff | None = None
+    production_changes: list[str] = Field(default_factory=list)
     visual_continuity_impacts: list[str] = Field(default_factory=list)
 
 

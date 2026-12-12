@@ -7,9 +7,10 @@ import { useEffect, useState } from 'react'
 import { Alert, Space, Spin } from 'antd'
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { PageToolbar, WorkspaceLayout, WorkspaceScrollPanel } from '../../../components/layout/PageLayout'
-import { ApiError, StudioDirectingService, type SceneCanvasesRead } from '../../../services/generated'
+import { ApiError, StudioDirectingService, type SceneCanvasesRead, type StoryboardTaskRead } from '../../../services/generated'
 import { TaskCenter } from '../components/TaskCenter'
 import { GenerationCanvasWorkspace } from '../generationCanvas/GenerationCanvasWorkspace'
+import { SceneStoryboardReview } from './SceneStoryboardReview'
 import { SceneStoryboardCheck } from './SceneStoryboardCheck'
 import { chapterLocation } from './chapterNavigation'
 import { apiErrorMessage } from '../../../services/apiErrorMessage'
@@ -34,6 +35,7 @@ function SceneCanvasHost({ projectId, chapterId, sequenceId, canvasId }: Scope &
   const navigate = useNavigate()
   const location = useLocation()
   const [scene, setScene] = useState<SceneCanvasesRead>()
+  const [candidate, setCandidate] = useState<StoryboardTaskRead>()
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
   const [refresh, setRefresh] = useState(0)
@@ -60,6 +62,15 @@ function SceneCanvasHost({ projectId, chapterId, sequenceId, canvasId }: Scope &
   const retry = <Button disabled={loading} onClick={() => setRefresh(value => value + 1)}>{uiText("重试读取场次")}</Button>
   const back = chapterLocation(projectId, chapterId)
   const summary = scene?.canvases.find(canvas => canvas.id === canvasId)
+  const pending = summary?.storyboard_review_required && summary.applied_storyboard_task_id && summary.candidate_storyboard_task_id
+  useEffect(() => {
+    if (!pending) { setCandidate(undefined); return }
+    const request = StudioDirectingService.directingStoryboardCandidate({ projectId, chapterId, sequenceId, canvasId, taskId: pending })
+    let active = true
+    void request.then(({ data }) => { if (active && data?.pending_application) setCandidate(data) })
+      .catch(error => { if (active) setLoadError(apiErrorMessage(error)) })
+    return () => { active = false; request.cancel() }
+  }, [projectId, chapterId, sequenceId, canvasId, pending])
   if (summary && !canOpenStoryboardCanvas(summary)) return <Navigate replace state={location.state}
     to={back} />
   if (summary && scene) {
@@ -98,6 +109,12 @@ function SceneCanvasHost({ projectId, chapterId, sequenceId, canvasId }: Scope &
         if (!current || !document?.fixed_source) return null
         return <><CheckArchive projectId={projectId} canvasId={current.id} revision={current.revision}
           targetReportId={current.document.cards?.some(card => card.id === query.get('check') && card.type === 'review.check') ? undefined : query.get('report') || undefined} />
+          {candidate?.candidate && candidate.canvas_id === canvasId && candidate.task_id !== current.document.storyboard?.task_id &&
+            <SceneStoryboardReview key={candidate.task_id} scope={{ projectId, chapterId, sequenceId, taskId: candidate.task_id }}
+              editable={editable && !!scene.sequence.is_current} applying={saving} report={candidate.review}
+              prepare={prepareReview} reload={reloadReview} candidate={candidate.candidate} onRepaired={setCandidate}
+              reviewedOverwrite={candidate.reviewed_overwrite_card_ids} reviewedProductions={candidate.reviewed_overwrite_productions}
+              apply={choice => applyReview({ chapterId, sequenceId, taskId: candidate.task_id }, choice)} />}
           {!!current.document.storyboard?.shots.length && <SceneStoryboardCheck current={current}
             scope={{ projectId, chapterId, sequenceId }} editable={editable && !!scene.sequence.is_current} saving={saving}
             prepare={prepareReview} apply={applyReview} reload={reloadReview} />}

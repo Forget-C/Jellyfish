@@ -53,7 +53,7 @@ export function StoryboardReviewFindings({ report, candidate, action, compact = 
 }
 
 /** Compare the saved revision and exact overwrite selection before applying. */
-export function SceneStoryboardReview({ scope, editable, prepare, reload, apply, applying, saveError, report, candidate, onRepaired, onRepairAccepted, onRepairSubmissionChange, savedCheck, reviewedOverwrite, repairDetails, structureIssues, inline = false, risksOnly = false, actionHost, onAlreadyApplied, onOpenCanvas }: {
+export function SceneStoryboardReview({ scope, editable, prepare, reload, apply, applying, saveError, report, candidate, onRepaired, onRepairAccepted, onRepairSubmissionChange, savedCheck, reviewedOverwrite, reviewedProductions, repairDetails, structureIssues, inline = false, risksOnly = false, actionHost, onAlreadyApplied, onOpenCanvas }: {
   scope: StoryboardScope & { projectId: string }; editable: boolean; prepare: () => Promise<StoryboardReviewPreparation | undefined>;
   reload: () => Promise<boolean>; apply: (choice: StoryboardApplication) => Promise<boolean>; applying: boolean; saveError?: string;
   report?: StoryboardReviewReport | null; candidate?: StoryboardCandidate | null;
@@ -64,11 +64,12 @@ export function SceneStoryboardReview({ scope, editable, prepare, reload, apply,
   onRepairAccepted?: (taskId: string) => void;
   onRepairSubmissionChange?: (submitting: boolean) => void;
   savedCheck?: boolean;
-  reviewedOverwrite?: string[];
+  reviewedOverwrite?: string[]; reviewedProductions?: boolean;
 }) {
   const uiText = useUiText()
   const [baseline, setBaseline] = useState<number>()
   const [opening, setOpening] = useState(false)
+  const [overwriteProductions, setOverwriteProductions] = useState(false)
   const [selected, setSelected] = useState<string[]>([])
   const [review, setReview] = useState<{ choice: StoryboardApplication; diff: StoryboardDiff }>()
   const [error, setError] = useState('')
@@ -83,7 +84,7 @@ export function SceneStoryboardReview({ scope, editable, prepare, reload, apply,
   const { projectId, chapterId, sequenceId, taskId } = scope
   useEffect(() => {
     if (baseline === undefined) return
-    const choice = { expected_revision: baseline, overwrite_card_ids: selected }
+    const choice = { expected_revision: baseline, overwrite_card_ids: selected, overwrite_productions: overwriteProductions }
     const request = Directing.directingStoryboardDiff({ projectId, chapterId, sequenceId, taskId, requestBody: choice })
     let active = true
     setError('')
@@ -92,7 +93,7 @@ export function SceneStoryboardReview({ scope, editable, prepare, reload, apply,
       if (active) setReview({ choice, diff: response.data })
     }).catch(cause => { if (active) setError(apiErrorMessage(cause)) })
     return () => { active = false; request.cancel() }
-  }, [uiText, baseline, selected, projectId, chapterId, sequenceId, taskId])
+  }, [uiText, baseline, selected, overwriteProductions, projectId, chapterId, sequenceId, taskId])
   const open = async (refresh = false) => {
     setOpening(true); setError('')
     const prepared = await prepare()
@@ -102,6 +103,7 @@ export function SceneStoryboardReview({ scope, editable, prepare, reload, apply,
       onAlreadyApplied?.()
     } else if (prepared && (!refresh || await reload())) {
       if (refresh) setReview(undefined)
+      setOverwriteProductions(!refresh && !!reviewedProductions)
       setBaseline(refresh ? (await prepare())?.revision : prepared.revision); setSelected(reviewedOverwrite ?? []); setAccepted([])
     } else setError(uiText("请先解决画布保存问题，再核对提取差异。"))
     setOpening(false)
@@ -110,7 +112,8 @@ export function SceneStoryboardReview({ scope, editable, prepare, reload, apply,
     if (!applying && !repairing && !repairTask) { setBaseline(undefined); setReview(undefined); setError(''); setAccepted([]) }
   }
   const diff = review?.diff
-  const ready = review?.choice.expected_revision === baseline && review?.choice.overwrite_card_ids === selected
+  const ready = review?.choice.expected_revision === baseline && review?.choice.overwrite_card_ids === selected &&
+    review.choice.overwrite_productions === overwriteProductions
   const automaticStacks = diff?.automatic_stacks || []
   const manualStacks = diff?.manual_stacks || []
   const continuity = diff?.continuity_review
@@ -168,7 +171,7 @@ export function SceneStoryboardReview({ scope, editable, prepare, reload, apply,
     if (busy || !ready || !review || !continuity || continuity.stale) return
     const intent = repairIntent ?? { request_id: crypto.randomUUID(), targeted_repair: {
       conflict_id: conflict.id, review_token: continuity.token, expected_revision: review.choice.expected_revision,
-      overwrite_card_ids: review.choice.overwrite_card_ids,
+      overwrite_card_ids: review.choice.overwrite_card_ids, overwrite_productions: review.choice.overwrite_productions,
     } }
     if (intent.targeted_repair?.conflict_id === conflict.id) void submitReview(intent)
   }
@@ -260,6 +263,14 @@ export function SceneStoryboardReview({ scope, editable, prepare, reload, apply,
         </section>}
         {!!automaticStacks.length && <section><h3>{uiText("应用后解除的自动堆叠")}</h3>
           <ul>{automaticStacks.map(stack => <li key={stack.id}>{stack.name}</li>)}</ul>
+        </section>}
+        {!!diff.production_changes?.length && <section><h3>{uiText("制作归属变化")}</h3>
+          <ul>{diff.production_changes.map(change => <li key={change}>{change}</li>)}</ul>
+          <Checkbox checked={overwriteProductions} disabled={!editable || busy || !!repairIntent}
+            onChange={event => { setAccepted([]); setOverwriteProductions(event.target.checked) }}>
+            {uiText("采用以上制作归属和顺序")}
+          </Checkbox>
+          <p>{uiText("不勾选将保留已有制作安排，包括已解除的归属。")}</p>
         </section>}
         {!!diff.visual_continuity_impacts?.length && <section><h3>{uiText("视觉承接影响")}</h3>
           <ul>{diff.visual_continuity_impacts.map(message => <li key={message}>{message}</li>)}</ul>
