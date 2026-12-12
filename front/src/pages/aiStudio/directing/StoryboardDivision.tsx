@@ -1,7 +1,8 @@
+import { StoryboardSecondary } from './StoryboardSecondary'
 import { useStoryboardImpact } from './useStoryboardImpact'
 import { xStoryboardWindow } from './storyboardWindow'
 import { Alert, Button, Dropdown, Input, Modal, Select, Space } from 'antd'
-import { flushSync } from 'react-dom'
+import { createPortal, flushSync } from 'react-dom'
 import type { SaveDraftScenes } from '../project/ProjectWorkbench/tabs/useStoryboardAutosave'
 import { useWorkspaceDraft } from './WorkspaceDrafts'
 import { useEffect, useState } from 'react'
@@ -33,6 +34,7 @@ export async function openDivision(projectId: string, chapterId: string, draftId
 
 
 type DivisionProps = {
+  actions: HTMLDivElement | null
   initial: DraftRead
   initialFocus?: string
   projectId: string
@@ -45,7 +47,7 @@ type DivisionProps = {
 }
 
 /** 所有位置统一使用 Unicode 字符索引，原文只读。 */
-export function DivisionEditor({ initial, initialFocus, projectId, chapterId, onSaved, onEditing, autosave, readOnly, blocked }: DivisionProps) {
+export function DivisionEditor({ actions, initial, initialFocus, projectId, chapterId, onSaved, onEditing, autosave, readOnly, blocked }: DivisionProps) {
   const uiText = useUiText()
   const [latestVersion, setLatestVersion] = useState<string>()
   const [switching, setSwitching] = useState(false)
@@ -155,12 +157,13 @@ export function DivisionEditor({ initial, initialFocus, projectId, chapterId, on
   }
   const dirty = scenes !== initial.scenes && scenes !== analysis?.candidates
   useEffect(() => {
-    onEditing(saving || !!analysis || dirty || !!span || !!edit)
+    onEditing(saving || checking || !!analysis || dirty || !!span || !!edit)
     return () => onEditing(false)
-  }, [saving, analysis, dirty, span, edit, onEditing])
+  }, [saving, checking, analysis, dirty, span, edit, onEditing])
   const partial = scenes.length > 0 && gaps.length > 0
   const consequence = uiText("未覆盖部分本次不生成分镜。画布仍保留整章原文，交付后可用画布助手追加。")
-  const warn = dirty || partial || !!span || !!edit
+  const confirmed = initial.stage === 'configure' && !dirty && !analysis && !checking
+  const warn = dirty || (partial && !confirmed) || !!span || !!edit
   const uncovered = gaps.map(gap => `${gap.start + 1}–${gap.end} ${gap.text.slice(0, 24)}`).join('、')
   useWorkspaceDraft({
     name: uiText("场次划分"), dirty: !leaving && warn, busy: !leaving && submitting,
@@ -204,7 +207,7 @@ export function DivisionEditor({ initial, initialFocus, projectId, chapterId, on
   const invalid = invalidDivision(scenes, chars)
   const reason = span || edit ? uiText("请先完成或取消当前操作") : invalid ? uiText(invalid) : ''
   const valid = name.trim() && scenes.every(scene => scene.title.trim())
-  const locked = saving
+  const locked = saving || readOnly
   const impact = (proposal: DraftRead['scenes']) => {
     const kept = new Set<string>()
     const repeat: string[] = []
@@ -229,16 +232,22 @@ export function DivisionEditor({ initial, initialFocus, projectId, chapterId, on
   }
   const select = (value?: SourceSpan) => { setLocate(undefined); setSpan(value) }
   return <WorkspaceLayout className="management-workspace">
+    {actions && createPortal(<>
+      <StoryboardSecondary actions={[
+        ...candidate ? [] : [{
+          label: analysis && !running ? uiText("重试智能划分") : uiText("智能划分"),
+          disabled: !valid || locked || running || !!span || !!edit,
+          onClick: () => void analyze(),
+        }],
+        ...analysis && !running ? [{
+          label: candidate ? uiText("放弃候选") : uiText("放弃分析"),
+          disabled: locked,
+          onClick: () => void save(initial.stage, initial.scenes),
+        }] : [],
+      ]} />
+      {!confirmed && <Button id="confirm-storyboard-division" type="primary" disabled={!valid || locked || running || !!reason} onClick={() => submit('configure')}>{uiText("确认本次划分")}</Button>}
+    </>, actions)}
     <PageToolbar className="management-division-heading">
-      <Space wrap>
-        {!candidate && <Button disabled={!valid || locked || running || !!span || !!edit} onClick={() => void analyze()}>
-          {analysis && !running ? uiText("重试智能划分") : uiText("智能划分")}
-        </Button>}
-        {analysis && !running && <Button disabled={locked} onClick={() => void save(initial.stage, initial.scenes)}>
-          {candidate ? uiText("放弃候选") : uiText("放弃分析")}
-        </Button>}
-        <Button id="confirm-storyboard-division" type="primary" disabled={!valid || locked || running || !!reason} onClick={() => submit('configure')}>{uiText("确认本次划分")}</Button>
-      </Space>
       {reason && <span role="status">{reason}</span>}
       <Space wrap>
         <span>{uiText("{{count}} 场 · 已覆盖 {{covered}} 字 · 未覆盖 {{missing}} 字", { count: scenes.length, covered: chars.length - missing, missing })}</span>

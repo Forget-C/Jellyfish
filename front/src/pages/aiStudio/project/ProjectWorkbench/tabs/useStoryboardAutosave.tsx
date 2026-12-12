@@ -16,7 +16,7 @@ export function useStoryboardAutosave(projectId: string, chapterId: string, draf
   readOnly: boolean, onSaved: (value: DraftRead) => void, reload: () => void) {
   const uiText = useUiText()
   const [name, edit] = useState<string>()
-  const [status, setStatus] = useState<'saving' | 'saved'>()
+  const [pending, setPending] = useState(false)
   const [failure, setFailure] = useState<Failure>()
   const saving = useRef(false)
   const [online, setOnline] = useState(navigator.onLine)
@@ -29,26 +29,21 @@ export function useStoryboardAutosave(projectId: string, chapterId: string, draf
       window.removeEventListener('offline', update)
     }
   }, [])
-  useEffect(() => {
-    if (status !== 'saved') return
-    const timer = setTimeout(() => setStatus(undefined), 1800)
-    return () => clearTimeout(timer)
-  }, [status])
-  const reset = () => { setFailure(undefined); edit(undefined); setStatus(undefined) }
+  const reset = () => { setFailure(undefined); edit(undefined); setPending(false) }
   useEffect(reset, [draft?.id])
   const save = async (request: Save) => {
     if (readOnly || saving.current) return false
     saving.current = true
-    setStatus('saving')
+    setPending(true)
     try {
       const value = await request()
       onSaved(value)
       edit(undefined)
       setFailure(undefined)
-      setStatus('saved')
+      setPending(false)
       return true
     } catch (cause) {
-      setStatus(undefined)
+      setPending(false)
       setFailure({ message: apiErrorMessage(cause), conflict: cause instanceof ApiError && cause.status === 409, retry: request })
       return false
     } finally { saving.current = false }
@@ -87,9 +82,9 @@ export function useStoryboardAutosave(projectId: string, chapterId: string, draf
       return { ...draft, name: title, revision: draft.revision + 1 }
     })
   }
-  const blocked = !!failure || status === 'saving'
+  const blocked = !!failure || pending
   useWorkspaceDraft({
-    name: uiText("分镜流程草稿"), busy: status === 'saving', dirty: !!failure || (name !== undefined && name !== draft?.name),
+    name: uiText("分镜流程草稿"), busy: pending, dirty: !!failure || (name !== undefined && name !== draft?.name),
     discard: reset, save: failure && !failure.conflict ? () => save(failure.retry) : undefined,
     saveWarning: failure?.message,
   })
@@ -100,12 +95,13 @@ export function useStoryboardAutosave(projectId: string, chapterId: string, draf
       onKeyDown={event => {
         if (event.key === 'Escape') { event.stopPropagation(); edit(undefined) }
       }} />
-    <span role="status">{!online ? uiText("等待连接") : status === 'saving' ? uiText("正在保存…")
-      : status === 'saved' ? uiText("已保存") : failure ? uiText("保存失败") : null}</span>
+    <span role="status">{!online ? uiText("等待连接") : pending ? uiText("正在保存…")
+      : failure ? uiText("保存失败") : name !== undefined && name !== draft.name ? uiText("待保存")
+        : draft.revision ? uiText("已保存") : uiText("新建")}</span>
   </>
   const feedback = !readOnly && failure && <Alert type="error" message={failure.message} action={<Space wrap>
-    {!failure.conflict && <Button disabled={!online || status === 'saving'} onClick={() => void save(failure.retry)}>{uiText("重试保存")}</Button>}
-    <Button disabled={status === 'saving'} onClick={() => { reset(); reload() }}>{failure.conflict ? uiText("放弃临时修改并查看更新") : uiText("放弃临时修改")}</Button>
+    {!failure.conflict && <Button disabled={!online || pending} onClick={() => void save(failure.retry)}>{uiText("重试保存")}</Button>}
+    <Button disabled={pending} onClick={() => { reset(); reload() }}>{failure.conflict ? uiText("放弃临时修改并查看更新") : uiText("放弃临时修改")}</Button>
   </Space>} />
   return { saveScenes, blocked, heading, feedback }
 }

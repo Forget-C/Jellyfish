@@ -1,3 +1,4 @@
+import { StoryboardSecondary } from '../../../directing/StoryboardSecondary'
 import { chapterCanvasLocation } from '../../../directing/chapterNavigation'
 import { CrossSceneObjects } from './CrossSceneObjects'
 import { useStoryboardImpact } from '../../../directing/useStoryboardImpact'
@@ -14,7 +15,8 @@ import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { StudioChaptersService, type GenerationRequest, type CandidateRevision, type DraftRead, type ObjectChoice, type ObjectConflict, type DraftScene, type SceneRun, type StoryboardAnswer } from '../../../../../services/generated'
 import { SceneEvidence, useSceneProgress } from './StoryboardProgress'
 import { useUiText } from '../../../../../uiText'
-import { PageToolbar, WorkspaceLayout, WorkspaceScrollPanel } from '../../../../../components/layout/PageLayout'
+import { createPortal } from 'react-dom'
+import { WorkspaceLayout, WorkspaceScrollPanel } from '../../../../../components/layout/PageLayout'
 import type { useStoryboardTemporary } from './useStoryboardTemporary'
 import type { SaveDraftScenes } from './useStoryboardAutosave'
 
@@ -31,10 +33,10 @@ type Props = {
   onDirty: (dirty: boolean) => void
   onUpdate: (value: DraftRead, started?: boolean) => void
   onContext: (id: string) => void
-  onBack: () => void
+  actions: HTMLDivElement | null
 }
 
-export function StoryboardGeneration({ temporary, projectId, chapterId, draft, progress, onDirty, onUpdate, onContext, onBack, autosave, blocked, sceneId, onScene }: Props) {
+export function StoryboardGeneration({ temporary, projectId, chapterId, draft, progress, onDirty, onUpdate, onContext, actions, autosave, blocked, sceneId, onScene }: Props) {
   const uiText = useUiText()
   const navigate = useNavigate()
   const browseKey = 'storyboard-cross-objects:' + JSON.stringify([projectId, chapterId, draft.id])
@@ -177,14 +179,11 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       back={() => showCross(false)} />
   </WorkspaceLayout>
   return <WorkspaceLayout className="storyboard-generation">
-    <PageToolbar>
-      {progress && summary}
-      {!progress && <Button disabled={busy} onClick={() => showCross(true)}>{uiText("跨场对象")}</Button>}
-      {!progress && <ObjectBatchButton error={error} draft={draft} busy={busy} extract={extract} />}
-      {!progress && <Button disabled={busy || !selected.length} onClick={() => setBatch(true)}>{uiText("批量选模")}</Button>}
-      <Button disabled={busy} onClick={onBack}>{progress ? uiText("修改配置") : uiText("上一步")}</Button>
-      {progress && (!!authorized.length || draft.runs?.some(item => item.status === 'queued')) &&
-        <Button disabled={busy} onClick={() => stop(null)}>{uiText("停止后续生成")}</Button>}
+    {actions && createPortal(<>
+      <StoryboardSecondary actions={!progress
+        ? [{ label: uiText("跨场对象"), disabled: busy, onClick: () => showCross(true) }]
+        : authorized.length || draft.runs?.some(item => item.status === 'queued')
+          ? [{ label: uiText("停止后续生成"), disabled: busy, onClick: () => stop(null) }] : []} />
       {(!draft.canvas_id || unstarted.length > 0 || !selected.length) && <Button aria-label={generateLabel} disabled={busy || !!unknown || !starting.length} type="primary" loading={submitting} onClick={() => generate()}>
         {generateLabel}
       </Button>}
@@ -196,7 +195,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
           {retrySave ? uiText("重试保存") : uiText("创建画布")}
         </Button>
       </Space>}
-    </PageToolbar>
+    </>, actions)}
     <Modal open={discardOpen} title={uiText("尚未应用的镜头描述")}
       cancelText={uiText("返回处理")} okText={uiText("放弃这些修改并创建画布")}
       okButtonProps={{ disabled: busy || !ready, danger: true }} onOk={() => void deliver()}
@@ -210,7 +209,15 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     {batch && <BatchVideoModelDialog draft={draft} chapterId={chapterId} projectId={projectId}
       onSaved={onUpdate} onClose={() => setBatch(false)} />}
     <div className="storyboard-progress">
-    {progress ? navigation : <StoryboardRange draft={draft} extract={extract} current={configured} busy={busy} choose={onScene} select={select} />}
+    <div className="storyboard-sidebar">
+      <Space wrap>
+        {progress ? summary : <>
+          <ObjectBatchButton error={error} draft={draft} busy={busy} extract={extract} />
+          <Button disabled={busy || !selected.length} onClick={() => setBatch(true)}>{uiText("批量选模")}</Button>
+        </>}
+      </Space>
+      {progress ? navigation : <StoryboardRange draft={draft} extract={extract} current={configured} busy={busy} choose={onScene} select={select} />}
+    </div>
     <WorkspaceScrollPanel key={progress ? current?.scene.id : configured.id}>
       {!selected.length && <Alert type="info" message={uiText("请选择至少一个场次")} />}
       {!!unstarted.length && draft.scenes.length > 1 && <div className="storyboard-submission">

@@ -69,7 +69,7 @@ try {
   await page.getByText('4/4', { exact: true }).waitFor()
   const prior = await read()
   const priorTasks = prior.runs.map(run => run.task_id)
-  await button('修改配置').click()
+  await button('分镜配置').click()
   const toggle = page.getByRole('checkbox', { name: '第二场', exact: true })
   await toggle.click()
   await page.getByText('已选 3/4').waitFor()
