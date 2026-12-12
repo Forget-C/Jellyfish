@@ -125,8 +125,6 @@ export function createCanvasOperations({ connectionReason, sourceOptions, connec
         if (conflict) return { reason: `${conflict.label}只能采用一项，请在来源浮层明确替换` }
       }
       let changed: CanvasDocument = { ...document, cards: document.cards?.map(card => card.id === next.id ? next : card) }
-      if ('input_bindings' in next) {
-      }
       // 已明确选择内容与用途时，一次更新同时补足直接来源边。
       if ('input_bindings' in next) for (const binding of next.input_bindings || []) {
         const edge = { id: crypto.randomUUID(), source_card: binding.source.card_id, source_port: binding.source.port_id, target_card: next.id, target_port: binding.input_port }
