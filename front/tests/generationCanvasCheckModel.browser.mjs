@@ -38,12 +38,49 @@ try {
   page = await context.newPage()
   page.setDefaultTimeout(12000)
   await context.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
+  const free = (await (await fetch(base, { method: 'POST', headers: json, body: JSON.stringify({ name: '直接检查' }) })).json()).data
+  const freeUrl = base + '/' + free.id
+  const saved = await fetch(freeUrl, { method: 'PUT', headers: json, body: JSON.stringify({
+    request_id: 'direct', expected_revision: free.revision,
+    document: { ...free.document, cards: [{ id: 'direct', type: 'model.text', model_id: 'canvas-runtime-text' }] },
+  }) })
+  assert.ok(saved.ok, await saved.text())
+  await page.goto('http://127.0.0.1:4311/canvases/' + free.id)
+  const directDialog = page.getByRole('dialog', { name: '生成检查', exact: true })
+  for (const first of [true, false]) {
+    await openCanvasCard(page, 'direct')
+    await page.getByRole('button', { name: '生成检查', exact: true }).click()
+    if (first) await directDialog.getByRole('button', { name: '检查', exact: true }).click()
+    await directDialog.getByRole('tab', { name: '检查记录' }).click()
+    await directDialog.getByRole('tabpanel', { name: '检查记录' }).getByText(/仅核对已保存输入的编译诊断/).waitFor()
+    if (first) {
+      const before = (await (await fetch(freeUrl)).json()).data
+      const linked = { ...before.document, cards: [...before.document.cards, { id: 'optional', type: 'review.check' }],
+        edges: [{ id: 'link', source_card: 'direct', source_port: 'check_basis', target_card: 'optional', target_port: 'check_basis' }],
+        input_order: { optional: { check_basis: ['link'] } } }
+      const update = async (id, revision, document) => {
+        const response = await fetch(freeUrl, { method: 'PUT', headers: json, body: JSON.stringify({ request_id: id, expected_revision: revision, document }) })
+        assert.ok(response.ok, await response.text())
+      }
+      await update('link', before.revision, linked)
+      await page.reload()
+      await openCanvasCard(page, 'optional')
+      const observer = page.getByRole('dialog', { name: '检查卡', exact: true })
+      await observer.getByRole('combobox', { name: '文字检查模型' }).waitFor()
+      await observer.getByRole('tab', { name: '检查记录' }).click()
+      await observer.getByRole('tabpanel', { name: '检查记录' }).getByText(/仅核对已保存输入的编译诊断/).waitFor()
+      await update('detach', before.revision + 1, before.document)
+    }
+    await page.reload()
+  }
+  assert.equal((await (await fetch(freeUrl + '/checks/direct/reports')).json()).data.length, 1)
   const canvas = await createStoryboardCanvas(base, '独立文字检查')
   const canvasUrl = storyboardCanvasApi(base, canvas.id)
   const document = { ...canvas.document, cards: [
     { id: 'shot', type: 'direction.shot', estimated_duration: { text: '12 秒', state: 'proposal' },
       visible_result: { text: '保留灯光', state: 'fact' } },
     { id: 'target', type: 'model.video', config: { seconds: 5 }, input_bindings: [
+      { id: 'use-shot', input_port: 'text', source: { canvas_id: canvas.id, card_id: 'shot', port_id: 'text', position: 0 } },
       { id: 'upstream-binding', input_port: 'text',
         source: { canvas_id: canvas.id, card_id: 'upstream', port_id: 'text', position: 0 } },
     ] },
@@ -253,7 +290,11 @@ try {
   const many = await createStoryboardCanvas(base, '检查清单边界')
   const manyUrl = storyboardCanvasApi(base, many.id)
   const shots = Array.from({ length: 6 }, (_, index) => ({ id: `shot-${index}`, name: `镜头${index + 1}`, type: 'direction.shot', estimated_duration: { text: '12 秒', state: 'proposal' } }))
-  const manyDocument = { ...many.document, cards: [...shots, { id: 'target', type: 'model.video', config: { seconds: 5 } }, { id: 'check', type: 'review.check', enabled_categories: ['P06'] }],
+  const shotTarget = (canvasId, selected) => ({
+    id: 'target', type: 'model.video', config: { seconds: 5 },
+    input_bindings: selected.map(shot => ({ id: shot.id, input_port: 'text', source: { canvas_id: canvasId, card_id: shot.id, port_id: 'text', position: 0 } })),
+  })
+  const manyDocument = { ...many.document, cards: [...shots, shotTarget(many.id, shots), { id: 'check', type: 'review.check', enabled_categories: ['P06'] }],
     edges: [...shots.map(shot => ({ id: `adopt-${shot.id}`, source_card: shot.id, source_port: 'text', target_card: 'target', target_port: 'text' })), { id: 'observe', source_card: 'target', source_port: 'check_basis', target_card: 'check', target_port: 'check_basis' }],
     input_order: { target: { text: shots.map(shot => `adopt-${shot.id}`) }, check: { check_basis: ['observe'] } } }
   const seeded = await fetch(manyUrl, { method: 'PUT', headers: json, body: JSON.stringify({ request_id: 'seed-many', expected_revision: 0, document: withFixedSource(many, manyDocument) }) })
@@ -305,7 +346,7 @@ try {
   const single = await createStoryboardCanvas(base, '未纳入整卡的单项检查')
   const singleSeed = await fetch(storyboardCanvasApi(base, single.id), { method: 'PUT', headers: json, body: JSON.stringify({
     request_id: 'seed-single', expected_revision: 0,
-    document: { ...single.document, cards: [...single.document.cards, shots[0], ...manyDocument.cards.slice(-2)],
+    document: { ...single.document, cards: [...single.document.cards, shots[0], shotTarget(single.id, [shots[0]]), manyDocument.cards.at(-1)],
       edges: manyDocument.edges.filter(edge => ['adopt-shot-0', 'observe'].includes(edge.id)),
       input_order: { target: { text: ['adopt-shot-0'] }, check: { check_basis: ['observe'] } } },
   }) })

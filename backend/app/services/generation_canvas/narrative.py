@@ -95,7 +95,7 @@ def validate_narrative_relations(document, published, previous, *, context=None)
             if (category, value) in identities:
                 raise diagnostic('DUPLICATE_NARRATIVE_IDENTITY', '独立故事对象身份必须唯一', target)
             identities.add((category, value))
-        if card.name.strip():
+        if category != 'shot' and card.name.strip():
             key = (category, card.name.strip())
             if key in names:
                 raise diagnostic('DUPLICATE_NARRATIVE_NAME', '同类故事对象名称必须唯一', {'card_id': card.id, 'path': ['name']})

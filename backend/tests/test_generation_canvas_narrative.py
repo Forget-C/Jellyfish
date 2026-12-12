@@ -233,3 +233,23 @@ async def test_image_target_uses_shot_visible_result_and_keeps_whole_design(canv
     assert compiled['used'][0]['payload']['frame_states'] == [{'id': 'field:visible_result', 'label': '可见结果'}]
     assert '握住钥匙' in compiled['text'] and '约五秒' in compiled['text']
     assert compiled['used'][0]['payload']['adoption'] == 'whole_card'
+
+
+@pytest.mark.asyncio
+async def test_linking_shot_only_provides_a_candidate(canvas_client):
+    canvas = (await canvas_client.post('/canvases', json={})).json()['data']
+    url = '/canvases/' + canvas['id']
+    doc = canvas['document']
+    doc.update(cards=[
+        {'id': 'shot', 'type': 'direction.shot', 'visible_result': {'state': 'proposal', 'text': '握伞'},
+         'estimated_duration': {'state': 'proposal', 'text': '约十秒'}},
+        {'id': 'video', 'type': 'model.video', 'config': {'seconds': 5},
+         'prompt': {'segments': [{'kind': 'text', 'id': 'p', 'text': '回头'}]}}
+    ], edges=[{'id': 'candidate', 'source_card': 'shot', 'source_port': 'text',
+               'target_card': 'video', 'target_port': 'text'}], input_order={'video': {'text': ['candidate']}})
+    saved = await canvas_client.put(url, json={'request_id': 'link', 'expected_revision': 0, 'document': doc})
+    assert saved.is_success, saved.text
+    video = (await canvas_client.get(url)).json()['data']['document']['cards'][1]
+    assert not video['input_bindings']
+    assert video['config']['seconds'] == 5
+    assert video['prompt']['segments'][0]['text'] == '回头'

@@ -893,7 +893,7 @@ export class StudioGenerationCanvasesService {
     }
     /**
      * Preview Canvas Check
-     * 查看该检查卡连接的已保存模型及可用项目。
+     * 按生成卡或检查卡入口查看已保存目标的实际输入与可用检查项。
      * @returns ApiResponse_CanvasCheckPreview_ Successful Response
      * @throws ApiError
      */
@@ -958,7 +958,7 @@ export class StudioGenerationCanvasesService {
     }
     /**
      * Get Canvas Check Reports
-     * 按原检查卡身份读取该项目画布内的报告。
+     * 在当前画布按生成目标读取报告，检查卡还保留本卡过去发起的报告。
      * @returns ApiResponse_list_CanvasCheckReportRead__ Successful Response
      * @throws ApiError
      */
@@ -1134,7 +1134,7 @@ export class StudioGenerationCanvasesService {
     }
     /**
      * Get Archived Canvas Check Reports
-     * 读取当前画布中已删检查卡留下的原报告。
+     * 读取当前画布中已删除入口留下的原报告。
      * @returns ApiResponse_list_CanvasCheckReportRead__ Successful Response
      * @throws ApiError
      */

@@ -77,7 +77,7 @@ export function diagnosticCardAction(card: GenerationCard, target: CanvasDiagnos
 
 /** 预检、保存诊断和已有卡片检查共用同一份名称约束。 */
 export function duplicateDesignName(card: GenerationCard, cards: readonly GenerationCard[]) {
-  if (!['direction.criterion', 'direction.narrative', 'direction.beat', 'direction.event', 'direction.shot'].includes(card.type || '') || !('name' in card)) return false
+  if (!['direction.criterion', 'direction.narrative', 'direction.beat', 'direction.event'].includes(card.type || '') || !('name' in card)) return false
   const name = card.name?.trim()
   return !!name && cards.some(other => other.id !== card.id && other.type === card.type && 'name' in other && other.name?.trim() === name)
 }

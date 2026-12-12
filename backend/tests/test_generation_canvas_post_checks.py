@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.task_worker import TaskWorker
-from tests.test_generation_canvas_checks import connect_check, save_canvas
+from tests.test_generation_canvas_checks import connect_check, save_canvas, shot_binding
 from tests.test_generation_canvas_runs import accept, runtime  # noqa: F401
 
 
@@ -15,6 +15,7 @@ from tests.test_generation_canvas_runs import accept, runtime  # noqa: F401
 async def test_text_product_check_retains_original_basis_and_allows_partial(runtime, monkeypatch):
     client, url = runtime.client, runtime.url
     document = runtime.document
+    document['cards'][0]['input_bindings'] = [shot_binding(document)]
     document['cards'].extend([
         {'id': 'shot', 'type': 'direction.shot', 'visible_result': {'text': '红伞留在门边', 'state': 'fact'}},
         {'id': 'check', 'type': 'review.check', 'check_model_id': runtime.model_id},

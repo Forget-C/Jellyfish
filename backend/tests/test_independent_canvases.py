@@ -27,7 +27,7 @@ async def test_independent_canvas_catalog_and_save_reject_storyboard_cards(canva
     catalog = (await canvas_client.get(url + '/catalog')).json()['data']
     types = {card['type'] for card in catalog['cards']}
     assert {'content.basis', 'content.character', 'reference.character', 'model.image'} <= types
-    assert not any(kind.startswith(('direction.', 'review.')) for kind in types)
+    assert 'direction.shot' in types and 'direction.style' not in types
     document = {**canvas['document'], 'cards': [{'id': 'style', 'type': 'direction.style'}]}
     rejected = await canvas_client.put(url, json={'request_id': 'invalid', 'expected_revision': 0, 'document': document})
     assert rejected.status_code == 422

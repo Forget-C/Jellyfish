@@ -2,6 +2,8 @@
 from app.services.generation_canvas.errors import diagnostic
 
 FREE_CARD_TYPES = frozenset({
+    'direction.shot',
+    'review.check',
     'content.text', 'content.basis', 'content.image', 'content.video', 'content.audio',
     'content.character', 'content.place', 'content.prop', 'content.costume',
     'reference.character', 'reference.place', 'reference.prop', 'reference.costume',
@@ -10,7 +12,7 @@ FREE_CARD_TYPES = frozenset({
 
 
 def validate_canvas_cards(canvas, document):
-    """自由画布不得携带分镜卡或章节／场次来源；拒绝而不删改正文。"""
+    """自由画布不得携带受限卡片或章节／场次来源；拒绝而不删改正文。"""
     if canvas.kind != 'free':
         return
     if document.fixed_source or document.storyboard or document.archived_sources:
