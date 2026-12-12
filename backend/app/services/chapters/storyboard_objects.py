@@ -1,5 +1,6 @@
 """逐场提取的候选与采用结果分离，不写入章节工作台。"""
 from hashlib import sha256
+from time import time_ns
 from uuid import UUID, uuid5
 
 from fastapi import HTTPException
@@ -34,6 +35,7 @@ class ObjectOptions(Contract):
     """当前场次最后一次提取进度及可供核对的项目资产。"""
 
     task_id: str | None = None
+    candidate_task_id: str | None = None
     status: str | None = None
     error: str | None = None
     candidates: list[SceneObjectCandidate] = Field(default_factory=list)
@@ -69,10 +71,14 @@ async def extract_objects(db, project_id, draft, scene_id, request_id, *, assets
                            for key, obj in list(known.items())[:120]],
         existing_assets=[{'id': a.id, 'kind': a.kind, 'name': a.name, 'description': a.description[:800]}
                          for a in assets[:120]])
+    # 草稿锁内固定可回退的批次。失败和取消只沿用这个指针，不能越过放弃或跳过决定。
+    previous = await last_extraction(db, project_id, draft, scene)
+    fallback = candidate_task_id(previous, draft.contexts.get(scene_id))
     return await submit_one_shot_task(
         db, operation=SCENE_OBJECT_EXTRACTION, request_id=request_id.hex, inputs=inputs,
         target_type='storyboard_objects', target_id=key, project_id=project_id, reject_active=True,
-        snapshot_metadata={'suggested_images': {a.id: a.main_image_file_id for a in assets[:120]}},
+        snapshot_metadata={'object_order': str(time_ns()), 'fallback_object_task': fallback,
+                           'suggested_images': {a.id: a.main_image_file_id for a in assets[:120]}},
         title='提取场次对象', request_payload=payload, metadata={'draft_id': draft.id, 'scene_id': scene.id})
 
 
@@ -98,6 +104,11 @@ async def submit_object_batch(db, project_id, draft, body: ObjectBatch):
         await extract_objects(db, project_id, draft, scene.id, request_id, assets=assets, payload=payload)
 
 
+def extraction_order():
+    """MySQL 的秒级创建时间可能相同，用受理时刻区分同秒内的重提。"""
+    return Task.created_at.desc(), Task.input_snapshot['object_order'].as_string().desc(), Task.id.desc()
+
+
 async def latest_object_tasks(db, project_id, draft) -> dict[str, tuple[str, str]]:
     """恢复入口一次查询各场次当前范围内的最新任务，不加载候选及资源库。"""
     scenes = {scene_key(draft, scene): scene.id for scene in draft.scenes}
@@ -106,7 +117,7 @@ async def latest_object_tasks(db, project_id, draft) -> dict[str, tuple[str, str
     rows = await db.execute(select(Task.target_id, Task.id, Task.status).where(
         Task.kind == SCENE_OBJECT_EXTRACTION.key, Task.target_type == 'storyboard_objects',
         Task.project_id == project_id, Task.target_id.in_(scenes))
-        .order_by(Task.created_at.desc(), Task.id.desc()))
+        .order_by(*extraction_order()))
     tasks = {}
     for target, task_id, status in rows:
         tasks.setdefault(scenes[target], (task_id, status))
@@ -118,7 +129,15 @@ async def last_extraction(db, project_id, draft, scene):
     return await db.scalar(select(Task).where(
         Task.kind == SCENE_OBJECT_EXTRACTION.key, Task.target_type == 'storyboard_objects',
         Task.project_id == project_id, Task.target_id == scene_key(draft, scene))
-        .order_by(Task.created_at.desc(), Task.id.desc()).limit(1))
+        .order_by(*extraction_order()).limit(1))
+
+
+def candidate_task_id(task, context):
+    """最新任务与最近成功候选可属于不同批次。"""
+    if not task or (context and context.reviewed_task == task.id):
+        return None
+    source = task.id if task.status == 'succeeded' else task.input_snapshot.get('fallback_object_task')
+    return None if context and context.reviewed_task == source else source
 
 
 def pending_candidates(task, context):
@@ -149,7 +168,11 @@ async def object_options(db, project_id, draft, scene_id):
     options = ObjectOptions(assets=await WorkspaceService(db, project_id).assets(main_only=True))
     if task:
         options.task_id, options.status, options.error = task.id, task.status, task.error_message
-        options.candidates = pending_candidates(task, draft.contexts.get(scene_id))
+        context = draft.contexts.get(scene_id)
+        options.candidate_task_id = candidate_task_id(task, context)
+        if options.candidate_task_id:
+            source = await db.get(Task, options.candidate_task_id)
+            options.candidates = pending_candidates(source, context)
     return options
 
 
@@ -176,13 +199,14 @@ async def adopt_objects(db, project_id, draft, edit, context):
             raise HTTPException(409, '请重新核对已采用对象')
         candidates = objects
     else:
-        if edit.object_task != options.task_id or options.status != 'succeeded':
+        if (not options.candidate_task_id or edit.object_task != options.candidate_task_id
+                or options.status in ('queued', 'running')):
             raise HTTPException(409, '请刷新并核对最新对象候选')
         if edit.object_action == 'discard':
-            record_adoption(context, options.task_id, [], {})
+            record_adoption(context, options.candidate_task_id, [], {})
             return
         candidates = {item.id: item for item in options.candidates}
-        record_adoption(context, options.task_id, options.candidates, edit.choices)
+        record_adoption(context, options.candidate_task_id, options.candidates, edit.choices)
     # 故事身份只能来自同一草稿此前已采用的对象，不将项目资产当作身份。
     earlier = draft.scenes[:next(i for i, scene in enumerate(draft.scenes) if scene.id == edit.scene_id)]
     available = {(obj.story_id or obj.id, obj.kind) for scene in earlier if scene.id in draft.contexts

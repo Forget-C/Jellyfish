@@ -9,6 +9,7 @@ import type { SceneObjectCandidate } from './SceneObjectCandidate';
  */
 export type ObjectOptions = {
     task_id?: (string | null);
+    candidate_task_id?: (string | null);
     status?: (string | null);
     error?: (string | null);
     candidates?: Array<SceneObjectCandidate>;
