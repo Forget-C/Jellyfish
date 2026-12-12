@@ -46,7 +46,7 @@ export function productApplicability(report: CanvasCheckReportRead, item: Canvas
 }
 
 /** 一张卡只有一个保留会话；详情关闭、编组隐藏不影响已受理检查的观察。 */
-type CheckSessionProps = CardRendererProps & { reportTarget?: CanvasInspectTarget; lastTab?: MutableRefObject<string> }
+type CheckSessionProps = CardRendererProps & { linkShotTargets?: (shotId: string) => Promise<string>; reportTarget?: CanvasInspectTarget; lastTab?: MutableRefObject<string> }
 
 function useCheckSession(props: CheckSessionProps) {
   const uiText = useUiText()

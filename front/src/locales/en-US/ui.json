@@ -1,6 +1,13 @@
 {
   "{{id}} · 正文第 {{index}} 段": "{{id}} · Prompt segment {{index}}",
   "删除前请先处理以下正文引用": "Resolve these prompt references before deleting this requirement",
+  "按镜头关联": "Link by shot",
+  "确认补齐": "Link missing targets",
+  "待补齐": "To link",
+  "无需补齐": "All targets linked",
+  "暂无制作": "No productions yet",
+  "暂时无法关联": "Unable to link targets",
+  "请核对最新画布后重新确认": "Review the latest canvas and confirm again",
   "选择镜头": "Select a shot",
   "关联到本镜头全部制作": "Link to all productions for this shot",
   "关联生成卡": "Linked generation cards",
