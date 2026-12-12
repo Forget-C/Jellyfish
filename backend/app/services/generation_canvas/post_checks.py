@@ -27,7 +27,7 @@ from app.services.generation_canvas.check_product_visual import (
     VISUAL_PRODUCT_CHECK, VISUAL_PRODUCT_INSTRUCTIONS, VISUAL_PRODUCT_LABEL, visual_check_groups, visual_product_items,
 )
 from app.services.generation_canvas.check_selection import select_check_items
-from app.services.generation_canvas.checks import CHECK_REPORT_TARGET, CanvasChecks, check_configuration, check_target, check_targets, persist_check_report
+from app.services.generation_canvas.checks import CHECK_REPORT_TARGET, CanvasChecks, bind_check_plan, check_configuration, check_target, check_targets, persist_check_report
 from app.services.generation_canvas.errors import diagnostic
 from app.services.generation_canvas.execution_basis import digest
 from app.services.generation_canvas.historical_content import CanvasHistoricalContent
@@ -179,6 +179,7 @@ class CanvasPostChecks:
             items, requirements, reason = await self._visual_items(compiled, content, model, reason, generation=None,
                 canvas_id=canvas_id, standards=standards, lock_files=lock)
         method, calls = _product_plan(content, card, items, requirements, model)
+        bind_check_plan(basis, card, model, items)
         preview = CanvasContentCheckPreview(revision=canvas.revision, content=content, basis=basis, items=items,
             check_model_id=card.check_model_id, estimated_calls=calls, observation_method=method, reason=reason)
         return card, preview, requirements, model
@@ -270,6 +271,7 @@ class CanvasPostChecks:
                 row['quality_review'] = True
                 item.standard = None
         method, calls = _product_plan(product, card, items, requirements, model)
+        bind_check_plan(basis, card, model, items)
         preview = CanvasPostCheckPreview(check_model_id=card.check_model_id, revision=check_revision, product=product, basis=basis, items=items,
                                          estimated_calls=calls, observation_method=method, reason=reason)
         return preview, requirements

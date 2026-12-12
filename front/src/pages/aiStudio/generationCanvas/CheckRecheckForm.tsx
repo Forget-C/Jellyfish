@@ -1,3 +1,4 @@
+import { submitCheck } from './submitCheck'
 import { useUiText } from '../../../uiText'
 import { useState } from 'react'
 import { Alert, Input } from 'antd'
@@ -31,7 +32,7 @@ export function CheckRecheckForm({ projectId, canvasId, disabled, onReport, card
     setRunning(true)
     setError('')
     try {
-      const response = await Canvases.canvasCheckRecheck({ projectId, canvasId, cardId, reportId,
+      const response = await submitCheck(Canvases.canvasCheckRecheck, { projectId, canvasId, cardId, reportId,
         requestBody: { item_id: itemId, clarification: lead } })
       if (response.data) {
         setOpen(false)
