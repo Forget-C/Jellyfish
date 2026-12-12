@@ -1,3 +1,4 @@
+import { BatchCheck } from './BatchCheck'
 import { designPhaseLabel } from './designScope'
 import { AcceptanceRequirementsEditor } from './AcceptanceRequirementsEditor'
 import { currentLanguage } from '../../../i18n'
@@ -255,11 +256,14 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
     </ConfigProvider>
     {state.error && <Alert type="warning" showIcon message={state.error} action={<Button size="small" onClick={state.refresh}>{uiText("刷新")}</Button>} />}
     <footer className="generation-check-footer">
-      {tab !== 'history' && tab !== 'requirements' && <label>{uiText("本次验收模型")}
+      {tab !== 'history' && tab !== 'requirements' && <div className="check-model-picker">
+        <label>{uiText("本次验收模型")}
         <Select aria-label={uiText("本次验收模型")} allowClear disabled={disabled || running}
           value={state.checkModelId} placeholder={state.modelName(state.preview?.check_model_id)}
           options={modelOptions} onChange={state.setCheckModelId} />
-      </label>}
+        </label>
+        {!direct && state.targets.length > 0 && (tab === 'pre' || tab === 'post') && <BatchCheck key={tab} stage={tab} />}
+      </div>}
       <div ref={setFooter}>
         {(tab === 'pre' || (tab === 'post' && contentTarget)) && action}
         {tab === 'history' && <Button variant="quiet" disabled={loading} onClick={state.refresh}>{uiText("刷新")}</Button>}

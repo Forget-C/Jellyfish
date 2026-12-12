@@ -77,7 +77,8 @@
   border-top: 1px solid var(--wb-border);
   box-sizing: border-box;
 }
-.generation-check-footer > label { display: flex; align-items: center; gap: 8px; font-size: 12px; width: 44%; }
+.generation-check-footer > .check-model-picker { display: flex; gap: 8px; align-items: center; flex: 0 1 44%; }
+.check-model-picker label { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; font-size: 12px; }
 .generation-check-footer .ant-select { min-width: 0; flex: 1; }
 .generation-check-footer > div { flex: 1; min-width: 0; }
 .generation-check-footer p { margin: 0; font-size: 12px; color: var(--wb-muted); }
@@ -85,7 +86,7 @@
 .generation-check-footer .generation-check-actions > :first-child { max-height: 60px; overflow-y: auto; }
 @media (max-width: 700px) {
   .generation-check-footer { flex-direction: column; align-items: stretch; justify-content: center; height: 116px; gap: 8px; }
-  .generation-check-footer > label { width: auto; }
+  .generation-check-footer > .check-model-picker { flex: none; }
   .generation-check-footer > div { flex: none; }
   .generation-check-footer .generation-check-actions { gap: 8px; }
 }
