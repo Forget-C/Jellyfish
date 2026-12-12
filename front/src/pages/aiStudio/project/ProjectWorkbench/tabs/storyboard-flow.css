@@ -30,8 +30,6 @@
   .storyboard-division-columns { grid-template-columns: minmax(0, 1fr); height: auto; }
   #storyboard-config .ant-space-item { max-width: 100%; }
   #storyboard-config .chapter-source-reader-tools { flex-wrap: wrap; }
-}
-@media (max-width: 767px) {
   #storyboard-config .resource-editor-page-heading { flex-wrap: wrap; }
   #storyboard-config .resource-editor-page-heading .ant-input { flex: 1; width: 120px; }
   #storyboard-config .resource-editor-page-actions:empty { display: none; }

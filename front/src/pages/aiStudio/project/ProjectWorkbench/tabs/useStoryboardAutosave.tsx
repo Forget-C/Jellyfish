@@ -5,6 +5,8 @@ import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../../uiText'
 import { useWorkspaceDraft } from '../../../directing/WorkspaceDrafts'
 
+export type SaveDraftScenes = (scenes: DraftRead['scenes'], stage: DraftRead['stage']) => Promise<boolean>
+
 type Save = () => Promise<DraftRead>
 type Failure = { message: string; conflict: boolean; retry: Save }
 
@@ -50,6 +52,17 @@ export function useStoryboardAutosave(projectId: string, chapterId: string, draf
       return false
     } finally { saving.current = false }
   }
+  const saveScenes: SaveDraftScenes = async (scenes, stage) => {
+    if (!draft) return false
+    return save(async () => {
+      const { data } = await StudioChaptersService.saveStoryboardDivision({
+        projectId, chapterId, draftId: draft.id,
+        requestBody: { revision: draft.revision, source_version: draft.source_version, scenes, stage },
+      })
+      if (!data) throw new Error(uiText("草稿保存失败"))
+      return data
+    })
+  }
   const rename = () => {
     const title = name?.trim()
     if (!draft || !title || title === draft.name) { edit(undefined); return }
@@ -92,5 +105,5 @@ export function useStoryboardAutosave(projectId: string, chapterId: string, draf
     {!failure.conflict && <Button disabled={!online || status === 'saving'} onClick={() => void save(failure.retry)}>{uiText("重试保存")}</Button>}
     <Button disabled={status === 'saving'} onClick={() => { reset(); reload() }}>{failure.conflict ? uiText("放弃临时修改并查看更新") : uiText("放弃临时修改")}</Button>
   </Space>} />
-  return { save, blocked, heading, feedback }
+  return { saveScenes, blocked, heading, feedback }
 }

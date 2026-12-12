@@ -1,6 +1,7 @@
 import { Alert, Button, Input, Modal, Space } from 'antd'
 import { Navigate, useParams } from 'react-router-dom'
 import { flushSync } from 'react-dom'
+import type { SaveDraftScenes } from '../project/ProjectWorkbench/tabs/useStoryboardAutosave'
 import { useWorkspaceDraft } from './WorkspaceDrafts'
 import { useEffect, useState } from 'react'
 import { PageToolbar, WorkspaceLayout, WorkspaceScrollPanel } from '../../../components/layout/PageLayout'
@@ -38,10 +39,12 @@ type DivisionProps = {
   chapterId: string
   onSaved: (id: string, stage?: DraftRead['stage']) => void
   onEditing: (editing: boolean) => void
+  autosave: SaveDraftScenes
+  blocked: boolean
 }
 
 /** 所有位置统一使用 Unicode 字符索引，原文只读。 */
-export function DivisionEditor({ initial, projectId, chapterId, onSaved, onEditing }: DivisionProps) {
+export function DivisionEditor({ initial, projectId, chapterId, onSaved, onEditing, autosave, blocked }: DivisionProps) {
   const uiText = useUiText()
   const [latestVersion, setLatestVersion] = useState<string>()
   const [switching, setSwitching] = useState(false)
@@ -59,7 +62,8 @@ export function DivisionEditor({ initial, projectId, chapterId, onSaved, onEditi
   useEffect(() => setScenes(initial.scenes), [initial.scenes])
   const [span, setSpan] = useState<SourceSpan>()
   const [focus, setFocus] = useState<string>()
-  const [saving, setSaving] = useState(false)
+  const [submitting, setSaving] = useState(false)
+  const saving = submitting || blocked
   const [error, setError] = useState('')
   const [confirmStage, setConfirmStage] = useState<DraftRead['stage']>()
   const [leaving, setLeaving] = useState(false)
@@ -115,6 +119,13 @@ export function DivisionEditor({ initial, projectId, chapterId, onSaved, onEditi
     [scenes[scenes.length - 1]?.span.end || 0, chars.length]].map(([start, end]) => ({
     start, end, text: chars.slice(start, end).join('').trim(),
   })).filter(gap => gap.text)
+  const persist = (values: DraftRead['scenes']) => {
+    setScenes(values)
+    if (values.every(item => item.title.trim())) {
+      setAnalysis(undefined)
+      void autosave(values, 'division')
+    }
+  }
   const dirty = scenes !== initial.scenes && scenes !== analysis?.candidates
   useEffect(() => {
     onEditing(saving || dirty || !!span)
@@ -123,7 +134,7 @@ export function DivisionEditor({ initial, projectId, chapterId, onSaved, onEditi
   const warn = dirty || (scenes.length > 0 && gaps.length > 0 && initial.stage === 'division')
   const uncovered = gaps.map(gap => `${gap.start + 1}–${gap.end} ${gap.text.slice(0, 24)}`).join('、')
   useWorkspaceDraft({
-    name: uiText("场次划分"), dirty: !leaving && warn, busy: !leaving && saving,
+    name: uiText("场次划分"), dirty: !leaving && warn && !blocked, busy: !leaving && submitting,
     saveWarning: scenes.length && uncovered ? uiText("未覆盖原文") + ' ' + uncovered : undefined,
     discard: () => setLeaving(true),
   })
@@ -155,7 +166,7 @@ export function DivisionEditor({ initial, projectId, chapterId, onSaved, onEditi
     <PageToolbar className="management-division-heading">
       <Space wrap>
         <Button disabled={!valid || saving || running} onClick={() => void analyze()}>{uiText("智能划分")}</Button>
-        <Button type="primary" disabled={!valid || !scenes.length || saving || running} onClick={() => submit('configure')}>{uiText("确认本次划分")}</Button>
+        <Button id="confirm-storyboard-division" type="primary" disabled={!valid || !scenes.length || saving || running || !!span} onClick={() => submit('configure')}>{uiText("确认本次划分")}</Button>
       </Space>
     </PageToolbar>
     <WorkspaceScrollPanel className="management-division">
@@ -176,7 +187,7 @@ export function DivisionEditor({ initial, projectId, chapterId, onSaved, onEditi
             onClick={() => {
               if (!span) return
               const scene = { id: crypto.randomUUID(), title: uiText("场次 {{n}}", { n: scenes.length + 1 }), span }
-              setScenes([...scenes, scene].sort((a, b) => a.span.start - b.span.start))
+              persist([...scenes, scene].sort((a, b) => a.span.start - b.span.start))
               setSpan(undefined)
               setFocus(scene.id)
             }}>{uiText("添加场次")}</Button>} />
@@ -186,8 +197,12 @@ export function DivisionEditor({ initial, projectId, chapterId, onSaved, onEditi
         {scenes.map((scene, i) => <div key={scene.id}>
           <Space wrap>
             <Input disabled={saving || running} aria-label={uiText("场次名称")} maxLength={255} value={scene.title} onFocus={() => setFocus(scene.id)}
+              onBlur={event => {
+                if (dirty && event.relatedTarget?.id !== 'confirm-storyboard-division') persist(scenes)
+              }}
+              onPressEnter={event => { if (!event.nativeEvent.isComposing) event.currentTarget.blur() }}
               onChange={event => setScenes(scenes.map((item, index) => index === i ? { ...item, title: event.target.value } : item))} />
-            <Button disabled={saving || running} onClick={() => setScenes(scenes.filter(item => item.id !== scene.id)
+            <Button disabled={saving || running} onClick={() => persist(scenes.filter(item => item.id !== scene.id)
               .map(item => item.predecessor_id === scene.id ? { ...item, predecessor_id: null, continuity_text: null } : item))}>{uiText("移除场次")}</Button>
           </Space>
           <p>{chars.slice(scene.span.start, scene.span.end).join('')}</p>

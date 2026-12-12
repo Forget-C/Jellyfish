@@ -5,8 +5,11 @@ import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { StudioChaptersService, type CandidateRevision, type DraftRead, type ObjectChoice, type ObjectConflict, type DraftScene, type SceneRun, type StoryboardAnswer } from '../../../../../services/generated'
 import { useUiText } from '../../../../../uiText'
 import { PageToolbar, WorkspaceLayout, WorkspaceScrollPanel } from '../../../../../components/layout/PageLayout'
+import type { SaveDraftScenes } from './useStoryboardAutosave'
 
 type Props = {
+  autosave: SaveDraftScenes
+  blocked: boolean
   projectId: string
   chapterId: string
   draft: DraftRead
@@ -17,10 +20,11 @@ type Props = {
   onBack: () => void
 }
 
-export function StoryboardGeneration({ projectId, chapterId, draft, progress, onDirty, onUpdate, onContext, onBack }: Props) {
+export function StoryboardGeneration({ projectId, chapterId, draft, progress, onDirty, onUpdate, onContext, onBack, autosave, blocked }: Props) {
   const uiText = useUiText()
   const navigate = useNavigate()
-  const [busy, setBusy] = useState(false)
+  const [submitting, setBusy] = useState(false)
+  const busy = submitting || blocked
   const [error, setError] = useState('')
   const [opinions, setOpinions] = useState<Record<string, string>>({})
   const [notes, setNotes] = useState<Record<string, string>>({})
@@ -72,11 +76,7 @@ export function StoryboardGeneration({ projectId, chapterId, draft, progress, on
   const generate = (sceneId?: string, retryTaskId?: string) => void update(() => StudioChaptersService.generateChapterStoryboard({
     ...location, requestBody: { revision: draft.revision, scene_id: sceneId, retry_task_id: retryTaskId },
   }), true)
-  const saveScenes = (scenes: DraftRead['scenes']) => {
-    void update(() => StudioChaptersService.saveStoryboardDivision({ ...location, requestBody: {
-      scenes, stage: 'configure', name: draft.name, revision: draft.revision, source_version: draft.source_version,
-    } }))
-  }
+  const saveScenes = (scenes: DraftRead['scenes']) => void autosave(scenes, 'configure')
   const select = (checked: boolean, sceneId?: string) => {
     saveScenes(draft.scenes.map(scene => !sceneId || scene.id === sceneId ? { ...scene, selected: checked } : scene))
   }
