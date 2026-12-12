@@ -43,10 +43,12 @@ try {
     {id:'second',name:'出发',type:'direction.shot',productions:[{model_card_id:'v1',role:'segment'},{model_card_id:'alt',role:'alternative'},{model_card_id:'v2',role:'segment'}]},
     ...['v1','v2','alt'].map(id=>({id,type:'model.video'})),
     {id:'shot',type:'direction.shot',productions:[{model_card_id:'image',role:'start_frame'}],visible_result:{state:'proposal',document:{segments:[{id:'before',kind:'text',text:'参考人物：'},{id:'image',kind:'reference',source:identity('reference')}]}}},
-    {id:'image',type:'model.image',model_id:'canvas-image-model',acceptance_requirements:[{id:'local',content:'色调一致'}],prompt:{segments:[{id:'description',kind:'reference',binding_id:'use-shot'}]},input_bindings:[{id:'use-shot',input_port:'text',source:identity('shot')},{id:'direct-image',input_port:'image',prompt_owned:false,source:identity('reference')}]}],
-    edges:[{id:'ref',source_card:'reference',source_port:'image',target_card:'shot',target_port:'image'}, {id:'design',source_card:'shot',source_port:'text',target_card:'image',target_port:'text'},
+    {id:'review',type:'review.check',name:'服装色调'},
+    {id:'image',type:'model.image',model_id:'canvas-image-model',prompt:{segments:[{id:'description',kind:'reference',binding_id:'use-shot'}]},input_bindings:[{id:'use-shot',input_port:'text',source:identity('shot')},{id:'direct-image',input_port:'image',prompt_owned:false,source:identity('reference')}]}],
+    edges:[{id:'check-link',source_card:'image',source_port:'check_basis',target_card:'review',target_port:'check_basis'},
+      {id:'ref',source_card:'reference',source_port:'image',target_card:'shot',target_port:'image'}, {id:'design',source_card:'shot',source_port:'text',target_card:'image',target_port:'text'},
       {id:'direct-image-edge',source_card:'reference',source_port:'image',target_card:'image',target_port:'image'}],
-    input_order:{shot:{image:['ref']},image:{text:['design'],image:['direct-image-edge']}}}
+    input_order:{review:{check_basis:['check-link']},shot:{image:['ref']},image:{text:['design'],image:['direct-image-edge']}}}
   const seed=await fetch(storyboardCanvasApi(base, canvas.id),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({request_id:'seed',expected_revision:0,document: withFixedSource(canvas, document)})});assert.ok(seed.ok,await seed.text())
   const read=async()=> (await (await fetch(storyboardCanvasApi(base, canvas.id))).json()).data
   const poll=async predicate=>{for(let i=0;i<80;i++){const state=await read();if(predicate(state))return state;await delay(100)}throw Error('carried save did not arrive')}
@@ -74,7 +76,7 @@ try {
   const transfer = page.getByRole('dialog', { name: '转移制作归属' })
   await dragProduction('second', 'image')
   await transfer.getByText(/镜头卡.*出发/).waitFor()
-  await transfer.getByText(/局部要求 1 条.*直接验收关联/).waitFor()
+  await transfer.getByText(/保留验收关联.*服装色调/).waitFor()
   await transfer.getByRole('button', { name: '取消' }).click()
   assert.ok(owner('shot')(await read()))
   await dragProduction('second', 'image')
@@ -100,7 +102,7 @@ try {
   await lines.getByRole('button').press('Enter')
   await editor.getByRole('button', { name: '解除制作归属' }).click()
   await poll(state => !state.document.cards.find(card => card.id === 'shot').productions?.length)
-  assert.equal((await read()).document.edges.length, 3)
+  assert.equal((await read()).document.edges.length, 4)
   await dragProduction('shot', 'image')
   const create = page.getByRole('dialog', { name: '关联制作', exact: true })
   await create.getByRole('button', { name: '取消' }).click()
@@ -127,7 +129,7 @@ try {
   await poll(state=>state.document.cards.find(c=>c.id==='image').input_bindings?.length===2)
   await page.getByRole('region',{name:'随设计携带的素材',exact:true}).waitFor()
   assert.equal((await compiled()).media.length,1)
-  assert.equal((await read()).document.edges.length,3,'adoption does not add a direct media edge')
+  assert.equal((await read()).document.edges.length,4,'adoption does not add a direct media edge')
   await page.getByText('此素材也由本卡直接采用', { exact: true }).waitFor()
   const strip = page.getByRole('region', { name: '关联来源', exact: true })
   assert.equal(await strip.locator('.generation-material-reference').count(), 2, 'carried paths do not create duplicate source entries')
