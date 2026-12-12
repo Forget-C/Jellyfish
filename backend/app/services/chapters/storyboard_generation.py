@@ -5,9 +5,10 @@ from fastapi import HTTPException
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.contracts.directing.common import Contract
+from app.core.contracts.directing.common import Contract, Identity
 from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
 from app.models.directing import StoryboardDraft
+from app.models.generation_canvas import GenerationCanvas
 from app.models.llm import ModelCategoryKey, Provider
 from app.models.studio import Chapter
 from app.models.task import Task
@@ -22,9 +23,11 @@ from app.services.task_service import AWAITING_STORYBOARD_ANSWER, TaskService
 
 
 class GenerationRequest(Contract):
-    """核对页面所见的划分修订。"""
+    """核对划分修订，指定场次时仅发起该场，不改变生成范围。"""
 
     revision: int
+    scene_id: Identity | None = None
+    retry_task_id: Identity | None = None
 
 
 async def lock_draft(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUID) -> StoryboardDraft:
@@ -93,12 +96,40 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
     row = await lock_draft(db, project_id, chapter_id, draft_id)
     if row.revision != body.revision or row.stage != 'configure':
         raise HTTPException(409, '请核对当前场次划分')
-    if row.task_ids:
-        return await progress(db, row)
     draft = read_draft(row)
-    selected = [scene for scene in draft.scenes if scene.selected]
+    selected = [scene for scene in draft.scenes if scene.selected and (not body.scene_id or body.scene_id == scene.id)]
     if not selected:
         raise HTTPException(422, '请至少选择一个场次')
+    tasks = dict(row.task_ids or {})
+    if body.retry_task_id:
+        # 以失败任务身份区分本次重试与重放，迟到的请求不得重试下一次失败。
+        if not body.scene_id or body.scene_id not in tasks:
+            raise HTTPException(409, '请指定需要重试的场次任务')
+        if tasks[body.scene_id] != body.retry_task_id:
+            return await progress(db, row)
+        previous = await db.get(Task, body.retry_task_id)
+        if not previous or previous.status not in ('failed', 'cancelled'):
+            raise HTTPException(409, '只能重试失败或已取消的场次')
+        del tasks[body.scene_id]
+    pending = [scene for scene in selected if scene.id not in tasks]
+    if pending:
+        target = await generation_target(db, project_id, chapter_id, row, draft)
+        for scene in pending:
+            task = await submit_scene(db, draft, scene, target)
+            tasks[scene.id] = task.id
+        row.task_ids = tasks
+        await db.flush()
+    return await progress(db, row)
+
+
+async def generation_target(db: AsyncSession, project_id: str, chapter_id: str, row: StoryboardDraft,
+                            draft: DraftRead) -> CanvasRead:
+    """前一场已经受理时必须沿用同一张未交付画布。"""
+    if row.canvas_id:
+        canvas = await db.get(GenerationCanvas, row.canvas_id)
+        if not canvas or canvas.kind != 'creating' or canvas.project_id != project_id:
+            raise HTTPException(409, '目标画布已变化')
+        return CanvasRead(id=canvas.id, project_id=project_id, revision=canvas.revision, document=canvas.document)
     basis = CreativeBasisCard(id=uuid4().hex, text=row.raw_text, selection_start=0,
                               selection_end=len(row.raw_text), source_locator=f'{row.name} · {draft.source_version[:8]}')
     fixed = CanvasFixedSource(card_id=basis.id, chapter_id=chapter_id,
@@ -106,14 +137,7 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
     canvas = await CanvasStore(db, project_id).create(row.name, scene=SceneCanvasSeed(None, basis, fixed))
     canvas.kind = 'creating'
     row.canvas_id = canvas.id
-    target = CanvasRead(id=canvas.id, project_id=project_id, revision=canvas.revision, document=canvas.document)
-    tasks = {}
-    for scene in selected:
-        task = await submit_scene(db, draft, scene, target)
-        tasks[scene.id] = task.id
-    row.task_ids = tasks
-    await db.flush()
-    return await progress(db, row)
+    return CanvasRead(id=canvas.id, project_id=project_id, revision=canvas.revision, document=canvas.document)
 
 
 async def answer(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUID,
