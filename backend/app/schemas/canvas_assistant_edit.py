@@ -19,6 +19,15 @@ from app.schemas.canvas_edit_intents import (
 )
 
 
+class PromptDraftPreview(BaseModel):
+    """来自候选文档编译的提交预览，只包含画布公开参数。"""
+    model_id: str | None
+    text: str
+    parameters: dict[str, str | int | bool]
+    uses: dict[str, list[str]]
+    diagnostics: list[str]
+
+
 class CanvasAssistantChange(BaseModel):
     """Preview of one typed change associated with its originating turn."""
 
@@ -29,6 +38,7 @@ class CanvasAssistantChange(BaseModel):
     after: str
     origin_reference: str | None = Field(default=None, exclude_if=lambda value: value is None)
     copy_of: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    prompt_preview: PromptDraftPreview | None = Field(default=None, exclude_if=lambda value: value is None)
     impact_fingerprint: str | None = Field(default=None, exclude_if=lambda value: value is None)
 ProposalState = Literal['pending', 'rejected', 'applied', 'superseded']
 

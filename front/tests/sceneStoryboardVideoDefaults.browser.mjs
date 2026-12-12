@@ -77,12 +77,19 @@ try {
   const scene = sequences + '/' + sequence.id
   await poll(() => request(scene + '/objects'), value => value.objects[0].image_file_id === 'object-browser-image', 'reference was not saved')
   const name = '视频默认配置验收'
-  await request(scene + '/storyboards', 'POST', { name, request_id: 'default-model-storyboard', mode: 'faithful', pending_modality: 'video' })
+  await request(scene + '/storyboards', 'POST', { name, request_id: 'default-model-storyboard', mode: 'faithful', production_model_id: 'story-video-model' })
   await page.goto(management + '&step=storyboard')
   await openReadyStoryboard(page, name)
   const canvas = new URL(page.url()).searchParams.get('canvas')
   const read = () => request(canvasUrl(canvas))
-  const current = await poll(read, result => result.document.storyboard, 'storyboard was not applied')
+  const configured = await poll(read, result => result.document.storyboard, 'storyboard was not applied')
+  for (const card of configured.document.cards.filter(card => card.type === 'model.video')) {
+    card.model_id = null
+    card.config = {}
+  }
+  await request(canvasUrl(canvas), 'PUT', { request_id: 'clear-video-models', expected_revision: configured.revision, document: configured.document })
+  await page.reload()
+  const current = await read()
   const [first, second] = current.document.storyboard.shots.map(shot => shot.model_card_ids[0])
   const modelCard = (document, id) => document.cards.find(card => card.id === id)
   const action = id => page.locator(`[data-card-id="${id}"]`).getByRole('button', { name: '生成视频', exact: true })

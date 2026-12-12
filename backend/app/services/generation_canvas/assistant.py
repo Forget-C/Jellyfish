@@ -128,6 +128,14 @@ CANVAS_ASSISTANT_PROMPT = ('你是 Jellyfish 的画布助手。使用用户的�
                            '按用户指令理解画布任务，显式引用优先，选区用于解释指代。'
                            '若用户只说这张卡而没有可辨识的目标，先澄清。'
                            '「按此方案继续」是把最近方案转换成可审批提案。')
+SHOT_DRAFT_GUIDANCE = (
+    '按镜头写初稿时用 read_canvas 的 production_context 核对当前制作片段、场次、参与对象和首尾状态。'
+    '区分原文事实、原文补充解释、拍摄解释和镜头意图，指出分歧并保留用户明确选择的改编。'
+    '按实际绑定的素材用途、模型时长、画幅和声音能力编写，超出能力请提示限制及调整办法。镜头预计时长不替换生成参数。'
+    '每份初稿用 model_prompt_segment，空正文用 segment_id=body，basis_ids 只填实际用于该稿的已读来源卡 ID。'
+    '需要核对近期产物和验收报告时用 read_canvas(include_history=true)，不得凭文件标识推断图像内容。'
+    '不要把镜头卡整卡附加。逐份列明依据与采用用途，使用输入检查核对实际提交预览。'
+)
 CANVAS_PRODUCTION_GUIDANCE = (
     '将分镜方案转成画布提案时，先核对已有卡、display_titles、候选连线和实际输入绑定。'
     '新建镜头卡时在 add_card 的顶层填写 display_title，例如「S07｜分身围攻」。'
@@ -1502,6 +1510,10 @@ class CanvasAssistant:
                         candidates = [*candidates[:start], *[
                             {**card, 'video_timing': timing_models.get(card.get('model_id'))}
                             if card.get('type') == 'model.video' else card for card in visible], *candidates[end:]]
+                    if model_adapter and context.production_context and options.view == 'detail':
+                        start = options.offset
+                        end = start + min(options.limit, page_size)
+                        candidates[start:end] = await model_adapter.planning.production_details(candidates[start:end], options)
                     page = budgeted_tool_page(context, candidates, options=options, limit=min(options.limit, page_size),
                                              runtime=runtime, tools=tools, system=system, budget=max_input_tokens,
                                              messages=batch_messages)
@@ -1561,6 +1573,8 @@ class CanvasAssistant:
             professional += ('按历史审批回执定位原卡，补充字段或连线用真实 ID。只有用户明确要求另建副本时，'
                              '使用批量 add_card 并指定 copy_of 原卡 ID，在审批摘要显式说明复制。')
         if edit_draft:
+            if context and context.production_context:
+                professional += SHOT_DRAFT_GUIDANCE
             professional += CANVAS_PRODUCTION_GUIDANCE
             professional += ('单镜头完整描述直接写视频卡；复用文本卡用 use_video_text(source_card,target_card,可选replace_segment_id)，'
                              '只保留镜头补充。角色图用 use_video_character(source_card,target_card,subject_name)，'
@@ -1686,6 +1700,10 @@ class CanvasAssistant:
                                             if isinstance(history[index], ToolMessage)
                                             and history[index].name == 'ask_canvas_question'), -1)
                         pages = read_canvas_pages(history[answered_at + 1:])
+                    if edit_draft:
+                        edit_draft.observed_basis_ids.update(card['id'] for page in pages
+                            if page.get('revision') == context.revision and page.get('view') != 'summary'
+                            for card in page['cards'])
                     if target and (not context.target_card_ids or not any(
                             page.get('revision') == context.revision and page.get('view') != 'summary'
                             and any(card['id'] == target['card_id'] for card in page['cards']) for page in pages)):

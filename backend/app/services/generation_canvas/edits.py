@@ -418,7 +418,7 @@ async def _project_intents(store, canvas, document, group_id: str, intents: list
             if field is not None:
                 current = field.text
                 if current == change.before:
-                    apply_text(card, field, change.target, change.after)
+                    apply_text(card, field, change.target, change.after, document)
                     continue
         raise diagnostic('EDIT_SOURCE_CHANGED', '改动目标或来源已变化，请重新预演', {'group_id': group_id})
 

@@ -43,6 +43,7 @@ class CanvasAssistantReadContext(BaseModel):
     cards: list[dict]
     display_titles: dict[str, str] = Field(default_factory=dict, exclude_if=lambda value: not value)
     edges: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
+    production_context: dict[str, dict] = Field(default_factory=dict, exclude_if=lambda value: not value)
     observed_card_ids: list[str] | None = Field(default=None, exclude_if=lambda value: value is None)
     layout_positions: dict[str, CanvasAssistantPoint] | None = Field(default=None, exclude_if=lambda value: value is None)
 

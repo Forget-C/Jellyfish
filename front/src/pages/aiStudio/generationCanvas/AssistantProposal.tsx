@@ -23,6 +23,36 @@ const movementFields = {
   movement_path: '运动路径', movement_speed: '运动速度', end_frame: '结束画面',
 } as const
 
+const draftLabels: Record<string, string> = {
+  seconds: '时长（秒）', ratio: '画幅', target_ratio: '画幅', count: '图片数量', seed: '随机种子',
+  audio: '原生声音', resolution: '分辨率', resolution_profile: '分辨率',
+  first_frame: '首帧', last_frame: '尾帧', key_frame: '关键帧', image: '参考图',
+  subject_image: '主体图片', subject_video: '主体视频', reference_video: '参考视频', base_video: '原视频',
+}
+
+function DraftPreview({ edit, document }: { edit: CanvasAssistantChange; document: CanvasDocument }) {
+  const uiText = useUiText()
+  const preview = edit.prompt_preview
+  if (!preview || !('basis_ids' in edit.target)) return null
+  const label = (key: string) => uiText(draftLabels[key] || key)
+  const sourceName = (id: string) => {
+    const card = document.cards?.find(item => item.id === id)
+    return document.display_titles?.[`card:${id}`] || (card && 'name' in card && card.name) || id
+  }
+  return <details>
+    <summary>{uiText('实际提交预览')}</summary>
+    <p>{preview.text}</p>
+    <dl>
+      {!!edit.target.basis_ids?.length && <><dt>{uiText('创作依据')}</dt><dd>{edit.target.basis_ids.map(sourceName).join(' · ')}</dd></>}
+      {preview.model_id && <><dt>{uiText('模型')}</dt><dd>{preview.model_id}</dd></>}
+      {Object.entries(preview.parameters).map(([key, value]) => <div key={key}><dt>{label(key)}</dt>
+        <dd>{typeof value === 'boolean' ? uiText(value ? '开启' : '关闭') : value}</dd></div>)}
+      {Object.entries(preview.uses).map(([id, ports]) => <div key={id}><dt>{sourceName(id)}</dt><dd>{ports.map(label).join(' · ')}</dd></div>)}
+    </dl>
+    {preview.diagnostics.map((message, index) => <p key={index}>{message}</p>)}
+  </details>
+}
+
 /** A stored edit preview with explicit apply and reject actions. */
 export function AssistantProposal({ proposal, undone, current, editDisabled, revise, decide, placement, onFeedback, feedbackState, reviewStorageKey }: {
   proposal: CanvasAssistantProposal
@@ -66,6 +96,7 @@ export function AssistantProposal({ proposal, undone, current, editDisabled, rev
       <strong>{uiText('当前问题')}</strong>
       <p>{latest !== undefined && latest !== proposal.before && uiText('画布内容已变化') + ' · '}{field}</p>
       <strong>{uiText('模型建议')}</strong><p>{proposalSuggestion([proposal], uiText)}</p>
+      <DraftPreview edit={proposal} document={current() as CanvasDocument} />
       <strong>{uiText('影响范围')}</strong><p>{confirmationScopeSummary(
         [{ group: { edits: [proposal], review_cards: [proposal.card_id] } }], proposal.card_id, current() as CanvasDocument, uiText)}</p>
     </section> : <dl>
@@ -326,6 +357,7 @@ export function AssistantEditGroups({ groups, undone, current, editDisabled, pla
               {changed && <><dt>{uiText('当前值')}</dt><dd>{currentValue ?? '—'}</dd></>}
               {!removal && <><dt>{uiText('拟议值')}</dt><dd>{edit.after}</dd></>}
             </dl>
+            <DraftPreview edit={edit} document={document} />
           </div>
         })}
       </details>
@@ -353,6 +385,8 @@ export function AssistantEditGroups({ groups, undone, current, editDisabled, pla
         <p className={activeGroups.some(group => group.edits.some(edit => edit.target.kind === 'chapter_scene'))
           ? undefined : 'canvas-assistant-confirmation-summary'}>{activeGroups.find(group => group.suggestion)?.suggestion
           || proposalSuggestion(activeGroups.flatMap(group => group.edits), uiText)}</p>
+        {activeGroups.flatMap(group => group.edits).filter(edit => edit.card_id === activeReview[0] && edit.prompt_preview)
+          .map(edit => <DraftPreview key={JSON.stringify(edit.target)} edit={edit} document={document} />)}
         {activeGroups.flatMap(group => group.edits).map(edit => 'affected_shots' in edit.target &&
           edit.target.affected_shots.length > 0 && <details key={edit.card_id}>
             <summary>{uiText('核对受影响的镜头')}</summary>
@@ -431,6 +465,7 @@ export function currentText(draft: Record<string, unknown>, edit: CanvasAssistan
   }
   if ('segment_id' in target && card && 'prompt' in card) {
     const part = card.prompt?.segments?.find(item => 'id' in item && item.id === target.segment_id)
+    if (!card.prompt?.segments?.length && 'basis_ids' in target && target.basis_ids) return ''
     return part && 'text' in part ? part.text : undefined
   }
 }

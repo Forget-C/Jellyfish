@@ -64,6 +64,7 @@ async def test_saved_check_recovers_and_applies_an_exact_correction(tmp_path, mo
             (await db.get(Chapter, 'ch1')).raw_text = original
             db.add(Provider(id='saved-provider', provider_key='openai', name='openai', base_url='https://fixture.test/v1', api_key='test'))
             await db.flush()
+            db.add(Model(id='saved-image', name='gpt-image-1', category='image', provider_id='saved-provider'))
             db.add(Model(id='saved-text', name='text', category='text', provider_id='saved-provider'))
             await db.flush()
             db.add(ModelSettings(id=1, default_text_model_id='saved-text'))
@@ -73,7 +74,7 @@ async def test_saved_check_recovers_and_applies_an_exact_correction(tmp_path, mo
             'source_version': book['source_version'], 'span': {'start': 0, 'end': len(original)}})
         scene_path = chapter + '/sequences/' + scene['id']
         storyboards = scene_path + '/storyboards'
-        original_task = await read_data(client, 'POST', storyboards, {'request_id': 'existing', 'text_model_id': 'saved-text'})
+        original_task = await read_data(client, 'POST', storyboards, {'request_id': 'existing', 'text_model_id': 'saved-text', 'production_model_id': 'saved-image'})
         canvas_path = canvas_url('/api/v1/studio/generation-canvases/p1/') + original_task['canvas_id']
         checks_path = scene_path + canvas_url('/canvases/') + original_task['canvas_id'] + '/continuity-check'
         worker = TaskWorker(sessions)

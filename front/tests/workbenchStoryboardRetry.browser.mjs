@@ -15,7 +15,7 @@ const project = 'canvas-project', chapter = 'workbench-retry'
 const backend = spawn('uv', ['run', '--no-sync', 'python', '-m', 'tests.generation_canvas_runtime_browser_server'], {
   cwd: join(root, '../backend'),
   env: { ...process.env, PYTHONPATH: join(root, '../backend'), UV_CACHE_DIR: '/tmp/jellyfish-uv-cache',
-    CANVAS_BROWSER_SCENE_OBJECTS: '1', CANVAS_BROWSER_STORYBOARD_RECOVERY: '1',
+    CANVAS_BROWSER_SCENE_OBJECTS: '1', CANVAS_BROWSER_SCENE_STORYBOARD: '1', CANVAS_BROWSER_STORYBOARD_RECOVERY: '1',
     CANVAS_BROWSER_MEDIA_STORAGE: join(output, 'media'), CANVAS_BROWSER_DATABASE: join(output, 'browser.sqlite'),
     CANVAS_BROWSER_PORT: '8388' },
   stdio: ['ignore', 'pipe', 'pipe'],
@@ -86,7 +86,7 @@ try {
   await dialog.getByText('本次使用的原文、对象与模型', { exact: true }).click()
   await dialog.getByText('忠实提取', { exact: true }).waitFor()
   await dialog.getByText('controlled-text', { exact: true }).waitFor()
-  await dialog.getByText('稍后配置图片模型卡', { exact: true }).waitFor()
+  await dialog.getByText('仅生成分镜设计', { exact: true }).waitFor()
   await dialog.getByText(raw, { exact: true }).waitFor()
   await dialog.getByText('本次采用的对象（3）', { exact: true }).click()
   await dialog.getByText(/阿同（前门的阿同）.*已有角色/).waitFor()
@@ -135,8 +135,8 @@ try {
   await page.getByText('Needs review', { exact: true }).waitFor()
   const retryResult = await data(sceneApi + '/storyboards/' + retried.task_id)
   const retryCards = retryResult.candidate.document.cards.filter(card => card.type.startsWith('model.'))
-  assert.ok(retryCards.length > 0)
-  assert.ok(retryCards.every(card => card.type === 'model.image'))
+  assert.equal(retryCards.length, 0)
+  assert.ok(retryResult.candidate.document.storyboard.shots.length > 0)
   assert.equal(page.url(), management)
 
   const ordinary = await context.newPage()
@@ -238,7 +238,7 @@ try {
 
   await control({ storyboard_review_release: 100, storyboard_repair_on: reviewedControls.storyboard_review_calls + 1 })
   const repairTask = await data(sceneApi + '/storyboards', 'POST', {
-    name: '定向修正画布', request_id: 'targeted-repair', mode: 'complete',
+    name: '定向修正画布', request_id: 'targeted-repair', mode: 'complete', production_model_id: 'story-image-model',
   })
   const repairCanvas = `${studio}/generation-canvases/${repairTask.canvas_id}?project_id=${project}`
   await page.goto(management)
