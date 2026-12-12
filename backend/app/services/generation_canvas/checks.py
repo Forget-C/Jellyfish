@@ -41,7 +41,7 @@ _TEXT_PARAMETERS = ('temperature', 'max_tokens', 'max_completion_tokens', 'top_p
 
 def public_check_basis(basis: CanvasBasis) -> CanvasCheckBasis:
     """投影可核对参数和输入；模型供应商路由、密钥和执行配置不进入报告。"""
-    parameters = basis.card.config.model_dump()
+    parameters = basis.video_parameters() if basis.card.type == 'model.video' else basis.card.config.model_dump()
     if isinstance(basis.card, TextModelCard):
         params = basis.public_basis['model'].get('params') or {}
         parameters.update({key: params[key] for key in _TEXT_PARAMETERS

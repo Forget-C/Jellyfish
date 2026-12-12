@@ -155,3 +155,22 @@ async def test_input_check_forged_excerpt_is_execution_failure_not_artwork_failu
         worker.text_pool.shutdown(wait=True)
         if worker.client:
             await worker.client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_input_check_uses_effective_video_parameters_not_omitted_preferences(runtime):
+    from app.models.llm import Model, Provider
+
+    async with runtime.sessions.begin() as db:
+        db.add(Provider(id='video', name='video', provider_key='volcengine', api_key='fixture', base_url='https://video.test'))
+        await db.flush()
+        db.add(Model(id='video-model', name='doubao-seedance', category='video', provider_id='video'))
+    target = runtime.document['cards'][0]
+    target.update(id='v', type='model.video', model_id='video-model', config={'seconds': 5, 'resolution': '1080p'},
+                  acceptance_requirements=[{'id': 'length', 'content': '时长为五秒'}])
+    await save_canvas(runtime.client, runtime.url, runtime.document, 1)
+    ready = (await runtime.client.get(runtime.url + '/checks/v')).raise_for_status().json()['data']
+    assert ready['basis']['parameters']['seconds'] == 5
+    assert ready['basis']['parameters']['resolution'] is None
+    assert ready['estimated_calls'] == 0
+    assert next(item for item in ready['items'] if item.get('standard'))['availability'] == 'unavailable'
