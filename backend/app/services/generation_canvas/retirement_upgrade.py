@@ -18,12 +18,20 @@ _WRITERS = _STORYBOARD | {'canvas_media_processing', 'canvas_check', 'canvas_aut
                           'image_generation', 'video_generation'}
 
 
-def _affected(value, ids, *, standards=False):
+def _affected(value, ids, *, standards=False, manual=False):
     """只检查结构化类型和身份，不搜索用户输入的正文。"""
     if isinstance(value, list):
-        return any(_affected(item, ids, standards=standards) for item in value)
+        return any(_affected(item, ids, standards=standards, manual=manual) for item in value)
     if not isinstance(value, dict):
         return False
+    if manual and (
+        value.get('type') == 'direction.criterion' or value.get('card_type') == 'direction.criterion'
+        or value.get('automatic_check') is not None or value.get('automatic_checks')
+        or value.get('target_port') == 'acceptance_basis'
+        or value.get('kind') in ('requirement', 'acceptance_requirement') or value.get('requirement_id') and value.get('text_source_id')
+        or (value.get('acceptance_requirements') and str(value.get('type', '')).startswith('model.'))
+    ):
+        return True
     if standards and value.get('type') == 'direction.criterion' and 'standard' in value:
         return True
     for key, item in value.items():
@@ -36,7 +44,7 @@ def _affected(value, ids, *, standards=False):
                 return True
         if key == 'path' and isinstance(item, list) and len(item) >= 2 and item[0] == 'cards' and item[1] in ids:
             return True
-        if _affected(item, ids, standards=standards):
+        if _affected(item, ids, standards=standards, manual=manual):
             return True
     return False
 
@@ -64,10 +72,11 @@ def _upgrade_report_input(compiled: dict, retired: set[str]) -> None:
 
 
 class _Upgrade:
-    def __init__(self, connection, affected=None):
+    def __init__(self, connection, affected=None, *, manual=False):
         self.db = connection
         self.metadata = MetaData()
-        self.affected = partial(_affected, standards=affected is not None)
+        self.manual = manual
+        self.affected = partial(_affected, standards=affected is not None, manual=manual)
         if affected is not None:
             self.removed = affected
             return
@@ -88,11 +97,17 @@ class _Upgrade:
         sessions = self.table('canvas_assistant_sessions')
         active = []
         candidates = set()
-        for node in self.db.execute(select(nodes.c.canvas_id, nodes.c.id, nodes.c.task_id).where(
-                nodes.c.canvas_id.in_(self.removed), nodes.c.status.in_(['queued', 'running']))):
-            active.append(f'{node.canvas_id}/{node.task_id or node.id}')
-        checks = dict(self.db.execute(select(reports.c.id, reports.c.canvas_id).where(
-            reports.c.canvas_id.in_(self.removed))).all())
+        pending = select(nodes.c.canvas_id, nodes.c.id, nodes.c.task_id, nodes.c.execution_snapshot).where(
+            nodes.c.status.in_(['queued', 'running']))
+        if not self.manual:
+            pending = pending.where(nodes.c.canvas_id.in_(self.removed))
+        for node in self.db.execute(pending.with_for_update()):
+            if node.canvas_id in self.removed or self.affected(node.execution_snapshot, set()):
+                active.append(f'{node.canvas_id}/{node.task_id or node.id}')
+        check_query = select(reports.c.id, reports.c.canvas_id)
+        if not self.manual:
+            check_query = check_query.where(reports.c.canvas_id.in_(self.removed))
+        checks = dict(self.db.execute(check_query).all())
         for row in self.db.execute(select(tasks.c.id, tasks.c.kind, tasks.c.status, tasks.c.target_id,
                                           tasks.c.input_snapshot, tasks.c.result, tasks.c.stage).where(
                 tasks.c.kind.in_(_WRITERS), (tasks.c.status.in_(['queued', 'running']) | tasks.c.kind.in_(_STORYBOARD))
@@ -101,7 +116,8 @@ class _Upgrade:
             key = snapshot.get('canvas_id') or checks.get(row.target_id)
             ids = self.removed.get(key, set())
             if row.status in ('queued', 'running'):
-                if ids or row.kind in _STORYBOARD or self.affected(snapshot, ids):
+                legacy_check = self.manual and row.kind in ('canvas_check', 'canvas_auto_check')
+                if ids or legacy_check or row.kind in _STORYBOARD or self.affected(snapshot, ids):
                     active.append(f'{key or row.target_id}/{row.id}')
             elif row.stage == RETIRED_STAGE or self.affected(row.result, ids) or self.affected(snapshot, ids):
                 candidates.add(row.id)
@@ -174,11 +190,23 @@ class _Upgrade:
         turns = self.table('canvas_assistant_turns')
         events = self.table('canvas_assistant_events')
         for row in self.db.execute(select(turns.c.canvas_id, turns.c.request_id, turns.c.proposal,
-                                          turns.c.approval_requests, turns.c.expired_approval_kinds, turns.c.proposal_issues)):
+                                          turns.c.approval_requests, turns.c.expired_approval_kinds, turns.c.proposal_issues,
+                                          turns.c.approval_audit)):
             plan = row.proposal
-            if not plan or plan.get('state') != 'pending':
+            if not plan:
                 continue
             ids = self.removed.get(row.canvas_id, set())
+            if self.manual and row.approval_audit:
+                # 冲突回执仍可发起新一轮写入，独立于提案本身是否已结束。
+                obsolete = {group['id'] for group in plan.get('groups') or () if self.affected(group, ids)}
+                audit = [{**item, 'abandoned': True} if item.get('outcome') == 'conflict'
+                         and not (item.get('kept_current') or item.get('already_satisfied'))
+                         and obsolete.intersection(item.get('group_ids', ())) else item for item in row.approval_audit]
+                if audit != row.approval_audit:
+                    self.db.execute(turns.update().where(turns.c.canvas_id == row.canvas_id,
+                                    turns.c.request_id == row.request_id).values(approval_audit=audit))
+            if plan.get('state') != 'pending':
+                continue
             stale = expired.get((row.approval_requests or {}).get('edit'), set())
             affected = [group for group in plan.get('groups') or () if group.get('state') == 'pending'
                         and (group['id'] in stale or self.affected(group, ids))]
@@ -217,6 +245,11 @@ class _Upgrade:
         for row in self.db.execute(select(approvals).where(approvals.c.state == 'pending').with_for_update()):
             if row.admission or row.task_id or not self.affected(row.preview, self.removed.get(row.canvas_id, set())):
                 continue
+            if self.manual:
+                states = self.db.scalar(select(requests.c.group_states).where(requests.c.id == row.request_id)
+                                        .with_for_update())
+                if states.get(row.group_id) == 'approved':
+                    raise RuntimeError(f'请先完成已批准的画布生成：{row.canvas_id}/{row.request_id}')
             stopped.add(row.request_id)
             diagnostic = {'code': 'DESIGN_RETIRED', 'severity': 'error', 'target': {'card_id': row.card_id},
                           'message': EXPIRED_REASON, 'blocks': ['run']}
@@ -263,3 +296,17 @@ def protect_retired_writes(connection: Connection, *, affected: dict[str, set[st
     upgrade.pending()
     if affected is None:
         upgrade.reports()
+
+
+def protect_manual_acceptance_writes(connection: Connection) -> None:
+    """停写后在转换前调用，保护已受理任务，作废仍可写回旧验收配置的操作。"""
+    canvases = Table('generation_canvases', MetaData(), autoload_with=connection, resolve_fks=False)
+    affected = {}
+    for key, doc in connection.execute(select(canvases.c.id, canvases.c.document).with_for_update()):
+        ids = {card['id'] for card in doc['cards'] if _affected(card, set(), manual=True)}
+        if ids:
+            affected[key] = ids
+    upgrade = _Upgrade(connection, affected, manual=True)
+    upgrade.tasks()
+    upgrade.edits()
+    upgrade.pending()
