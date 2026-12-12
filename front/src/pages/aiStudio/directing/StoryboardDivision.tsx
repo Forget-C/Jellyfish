@@ -1,7 +1,6 @@
 import { useStoryboardImpact } from './useStoryboardImpact'
 import { xStoryboardWindow } from './storyboardWindow'
 import { Alert, Button, Dropdown, Input, Modal, Select, Space } from 'antd'
-import { Navigate, useParams } from 'react-router-dom'
 import { flushSync } from 'react-dom'
 import type { SaveDraftScenes } from '../project/ProjectWorkbench/tabs/useStoryboardAutosave'
 import { useWorkspaceDraft } from './WorkspaceDrafts'
@@ -14,7 +13,6 @@ import { MoreOutlined } from '@ant-design/icons'
 import { StoryboardRangeReview, invalidDivision, type RangeEdit } from './StoryboardRangeReview'
 import { sameSpan } from './sourceSelection'
 import { ChapterSourceSelection } from './ChapterSourceSelection'
-import { chapterLocation } from './chapterNavigation'
 import './workspace.css'
 import './workbench-management.css'
 
@@ -33,10 +31,6 @@ export async function openDivision(projectId: string, chapterId: string, draftId
     source_version: Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('') }
 }
 
-export function StoryboardDivisionPage() {
-  const { projectId = '', chapterId = '', draftId = '' } = useParams()
-  return <Navigate replace to={chapterLocation(projectId) + '&canvases=' + encodeURIComponent(chapterId) + '&draft=' + encodeURIComponent(draftId)} />
-}
 
 type DivisionProps = {
   initial: DraftRead

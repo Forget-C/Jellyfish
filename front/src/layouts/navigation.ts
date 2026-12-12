@@ -46,12 +46,9 @@ export function pageBreadcrumbs(pathname: string, titles: NavigationTitles = {})
     if (path.length === 5 && path[2] === 'roles' && path[3] && path[4] === 'edit') {
       return [...items, { label: uiText("角色"), to: `${project}?tab=roles` }, { label: titles.page || uiText("角色档案") }]
     }
-    if (path.length === 5 && path[2] === 'chapters' && path[4] === 'workbench-management') {
-      return [...items, { label: uiText("章节"), to: `${project}?tab=chapters`, state: chapterReturn(path[3]) }, { label: titles.page || uiText("工作台管理") }]
-    }
-    if ((path.length === 5 || path.length === 6) && path[2] === 'chapters' && path[3] && path[4] === 'sequences') {
-      if (!path[5]) return [...items, { label: titles.page || uiText("章节场次") }]
-      return [...items, { label: titles.chapter || uiText("章节"), to: `${project}?tab=chapters&chapter=${path[3]}&sequence=${path[5]}` }, { label: titles.page || uiText("场次工作台") }]
+    if (path.length === 6 && path[2] === 'chapters' && path[4] === 'canvases') {
+      return [...items, { label: uiText("章节"), to: `${project}?tab=chapters&canvases=${path[3]}`, state: chapterReturn(path[3]) },
+        { label: titles.page || uiText("画布") }]
     }
     return [{ label: uiText("页面未找到") }]
   }

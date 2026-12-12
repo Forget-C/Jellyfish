@@ -3,16 +3,15 @@ import { withoutRunTarget } from '../generationCanvas/navigation'
 import { CheckArchive } from '../generationCanvas/CheckArchive'
 import { persistSceneChange } from './sceneCanvasPersistence'
 import { SceneCanvasFeedback } from './SceneCanvasFeedback'
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Alert, Space, Spin } from 'antd'
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { PageToolbar, WorkspaceLayout, WorkspaceScrollPanel } from '../../../components/layout/PageLayout'
-import { ApiError, StudioDirectingService, type CanvasRead, type ImageModelCard, type SceneCanvasesRead, type VideoModelCard } from '../../../services/generated'
+import { ApiError, StudioDirectingService, type SceneCanvasesRead } from '../../../services/generated'
 import { TaskCenter } from '../components/TaskCenter'
 import { GenerationCanvasWorkspace } from '../generationCanvas/GenerationCanvasWorkspace'
-import { SceneStoryboardPreparation } from './SceneStoryboardPreparation'
 import { SceneStoryboardCheck } from './SceneStoryboardCheck'
-import { saveChapterBrowse, workbenchManagementLocation } from './chapterNavigation'
+import { chapterLocation } from './chapterNavigation'
 import { apiErrorMessage } from '../../../services/apiErrorMessage'
 import { WorkbenchButton as Button } from '../../../components/workbench/WorkbenchButton'
 import { WorkbenchTheme } from '../../../components/workbench/WorkbenchTheme'
@@ -34,7 +33,6 @@ function SceneCanvasHost({ projectId, chapterId, sequenceId, canvasId }: Scope &
   const [query, setQuery] = useSearchParams()
   const navigate = useNavigate()
   const location = useLocation()
-  const selectedTaskId = query.get('storyboardTask')
   const [scene, setScene] = useState<SceneCanvasesRead>()
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
@@ -59,27 +57,18 @@ function SceneCanvasHost({ projectId, chapterId, sequenceId, canvasId }: Scope &
     window.addEventListener('focus', reload)
     return () => window.removeEventListener('focus', reload)
   }, [])
-  const rememberOpened = useCallback((canvas: CanvasRead) => {
-    if (canvas.scene?.chapter_id === chapterId && canvas.scene.sequence_id === sequenceId) {
-      saveChapterBrowse(projectId, chapterId, { managementCanvas: canvas.id })
-    }
-  }, [projectId, chapterId, sequenceId])
   const retry = <Button disabled={loading} onClick={() => setRefresh(value => value + 1)}>{uiText("重试读取场次")}</Button>
-  const management = (step: 'division' | 'storyboard' = 'storyboard', taskId = selectedTaskId) => navigate(workbenchManagementLocation(
-    projectId, chapterId, sequenceId, step, step === 'storyboard' ? { canvas: canvasId, storyboardTask: taskId } : undefined),
-  { state: location.state })
+  const back = chapterLocation(projectId, chapterId)
   const summary = scene?.canvases.find(canvas => canvas.id === canvasId)
   if (summary && !canOpenStoryboardCanvas(summary)) return <Navigate replace state={location.state}
-    to={workbenchManagementLocation(projectId, chapterId, sequenceId, 'storyboard',
-      { canvas: canvasId, storyboardTask: selectedTaskId ?? summary.latest_storyboard?.task_id })} />
+    to={back} />
   if (summary && scene) {
     return <GenerationCanvasWorkspace sceneSave={persistSceneChange} renderFeedback={current => <SceneCanvasFeedback current={current} />} key={canvasId} projectId={projectId} canvasId={canvasId}
       onCloseRunHistory={() => setQuery(withoutRunTarget, { replace: true, state: location.state })}
       targetRun={query.get('run')} targetNode={query.get('node')} targetCheck={query.get('check')} targetReport={query.get('report')}
       layoutPolicy={storyboardCanvasLayout}
       hostError={loadError} hostErrorAction={loadError ? retry : undefined}
-      onCanvasRead={rememberOpened}
-      back={{ label: uiText("返回工作台管理"), onClick: () => management() }}
+      back={{ label: uiText("返回章节画布"), onClick: () => navigate(back) }}
       renderModelCardMenu={context => <StoryboardVisualContinuity {...context} />}
       modelCardSources={visualContinuitySources}
       renderModelCardAction={({ card, document, runs, runStatus, disabled, checking, precheck }) => {
@@ -105,31 +94,10 @@ function SceneCanvasHost({ projectId, chapterId, sequenceId, canvasId }: Scope &
             {uiText(actionLabel)}
           </Button></>
       }}
-      renderSceneActions={({ current, document, editable, requestLeave, saving, prepareReview, applyReview, reloadReview }) => {
+      renderSceneActions={({ current, document, editable, saving, prepareReview, applyReview, reloadReview }) => {
         if (!current || !document?.fixed_source) return null
-        const basis = document.cards?.find(card => card.id === document.fixed_source?.card_id)
-        const modelIds = new Set(document.storyboard?.shots.flatMap(shot => shot.model_card_ids))
-        const models = document.cards?.filter((card): card is ImageModelCard | VideoModelCard =>
-          modelIds.has(card.id) && (card.type === 'model.image' || card.type === 'model.video'))
-        const model = models?.find(card => card.model_id) ?? models?.[0]
         return <><CheckArchive projectId={projectId} canvasId={current.id} revision={current.revision}
           targetReportId={current.document.cards?.some(card => card.id === query.get('check') && card.type === 'review.check') ? undefined : query.get('report') || undefined} />
-          <SceneStoryboardPreparation key={current.id} scope={{ projectId, chapterId, sequenceId }}
-          navigationKey={location.key} selectedTaskId={selectedTaskId} editable={editable && !!scene.sequence.is_current}
-          onReviewRetry={taskId => void requestLeave().then(allowed => { if (allowed) management('storyboard', taskId) })}
-          target={{ id: current.id, appliedTaskId: current.document.storyboard?.task_id ?? undefined,
-            sourceChanged: !!current.source_changed ||
-              !!basis && 'text' in basis && basis.text !== scene.sequence.source_text ||
-              !!basis && 'selection_start' in basis && (basis.selection_start !== scene.sequence.span?.start ||
-                basis.selection_end !== scene.sequence.span?.end),
-            sourceReady: !!scene.sequence.is_current && !scene.sequence.source_changed,
-            productionModelId: model?.model_id ?? undefined,
-            pendingModality: model?.type === 'model.video' ? 'video' : 'image',
-            confirmSource: () => void requestLeave().then(allowed => { if (allowed) management('division') }),
-          }} onResult={result => {
-            if (result.canvas_id === current.id) navigate(workbenchManagementLocation(projectId, chapterId, sequenceId, 'storyboard', { canvas: current.id, storyboardTask: result.task_id }),
-              { replace: true, state: location.state })
-          }} />
           {!!current.document.storyboard?.shots.length && <SceneStoryboardCheck current={current}
             scope={{ projectId, chapterId, sequenceId }} editable={editable && !!scene.sequence.is_current} saving={saving}
             prepare={prepareReview} apply={applyReview} reload={reloadReview} />}
@@ -139,7 +107,7 @@ function SceneCanvasHost({ projectId, chapterId, sequenceId, canvasId }: Scope &
   return <WorkbenchTheme adaptive>
     <WorkspaceLayout className="workbench-ui storyboard-canvas-fallback" aria-label={uiText("工作台画布")}>
       <PageToolbar title={uiText("工作台画布")}>
-        <Space wrap><Button onClick={() => management()}>{uiText("返回工作台管理")}</Button><TaskCenter workbench /></Space>
+        <Space wrap><Button onClick={() => navigate(back)}>{uiText("返回章节画布")}</Button><TaskCenter workbench /></Space>
       </PageToolbar>
       <WorkspaceScrollPanel>
         {loadError ? <Alert type="error" showIcon message={loadError} action={retry} /> : loading
@@ -157,7 +125,6 @@ export function SceneCanvasWorkbench() {
   if (!projectId || !chapterId || !sequenceId) return null
   const canvasId = query.get('canvas')
   if (canvasId === null) return <Navigate replace state={state}
-    to={workbenchManagementLocation(projectId, chapterId, sequenceId, query.has('objectTask') ? 'objects' : 'storyboard',
-      { canvas: query.get('selected'), storyboardTask: query.get('storyboardTask'), objectTask: query.get('objectTask') })} />
+    to={chapterLocation(projectId, chapterId)} />
   return <SceneCanvasHost key={JSON.stringify([projectId, chapterId, sequenceId, canvasId])} {...{ projectId, chapterId, sequenceId, canvasId }} />
 }

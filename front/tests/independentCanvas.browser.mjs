@@ -155,8 +155,8 @@ try {
   assert.ok(savedScene.document.fixed_source)
   assert.ok(savedScene.document.cards.some(card => card.type === 'processor.first_frame'))
   assert.ok(savedScene.document.cards.some(card => card.type === 'content.text'))
-  await page.getByRole('button', { name: '返回工作台管理', exact: true }).click()
-  await page.waitForURL(/workbench-management/)
+  await page.getByRole('button', { name: '返回章节画布', exact: true }).click()
+  await page.waitForURL(url => url.searchParams.get('canvases') === chapter)
   for (let index = 1; index <= 13; index++) {
     await request(`${studio}/generation-canvases`, { name: `分页画布 ${String(index).padStart(2, '0')}` })
   }

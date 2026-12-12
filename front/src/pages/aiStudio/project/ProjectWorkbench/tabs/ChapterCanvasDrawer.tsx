@@ -12,7 +12,7 @@ import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { ApiError, StudioChaptersService, type DraftRead, type StoryboardDraftSummary } from '../../../../../services/generated'
 import { useUiText } from '../../../../../uiText'
 
-import { DivisionEditor, openDivision } from '../../../directing/StoryboardDivisionPage'
+import { DivisionEditor, openDivision } from '../../../directing/StoryboardDivision'
 import { StoryboardContextEditor } from '../../../directing/StoryboardContextEditor'
 import { useStoryboardTemporary } from './useStoryboardTemporary'
 import { useStoryboardEditor } from './useStoryboardEditor'

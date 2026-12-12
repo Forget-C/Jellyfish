@@ -132,7 +132,7 @@ export function SceneStoryboardReview({ scope, editable, prepare, reload, apply,
           onRepaired(result)
         } else if (result.status === 'failed' || result.status === 'cancelled') {
           setRepairTask(undefined)
-          setError(result.error || uiText("分镜审查未完成，请在工作台管理中查看任务。"))
+          setError(result.error || uiText("分镜审查未完成，请在任务中心查看任务。"))
           if (inline) onRepaired(result)
         } else if (result.stage !== repairTask.stage) {
           setRepairTask(result)

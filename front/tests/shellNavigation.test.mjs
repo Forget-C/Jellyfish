@@ -4,13 +4,13 @@ import { loadFrontendModule } from './load-frontend-module.mjs'
 
 const { pageBreadcrumbs, mainNavigation } = await loadFrontendModule('layouts/navigation')
 
-test('scene breadcrumbs preserve valid parent routes and readable names', () => {
-  assert.deepEqual(pageBreadcrumbs('/projects/p1/chapters/ch1/sequences/s1', { project: '旧信', chapter: '第二章', page: '旧信重逢' }), [
+test('chapter canvas breadcrumbs preserve valid parent routes and readable names', () => {
+  assert.deepEqual(pageBreadcrumbs('/projects/p1/chapters/ch1/canvases/c1', { project: '旧信', chapter: '第二章', page: '旧信重逢' }), [
     { label: '项目', to: '/projects' }, { label: '旧信', to: '/projects/p1' },
-    { label: '第二章', to: '/projects/p1?tab=chapters&chapter=ch1&sequence=s1' }, { label: '旧信重逢' },
+    { label: '章节', to: '/projects/p1?tab=chapters&canvases=ch1', state: { chapterReturn: 'ch1' } }, { label: '旧信重逢' },
   ])
   assert.equal(pageBreadcrumbs('/projects/private-id')[1].label, '项目工作台')
-  assert.equal(pageBreadcrumbs('/projects/p1/chapters/private-id/sequences').at(-1).label, '章节场次')
+  assert.equal(pageBreadcrumbs('/projects/p1/chapters/private-id/sequences').at(-1).label, '页面未找到')
 })
 
 test('asset and role parents return to their exact category', () => {

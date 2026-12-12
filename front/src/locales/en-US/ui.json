@@ -1070,7 +1070,7 @@
   "分镜存在设计冲突": "Storyboard design conflict",
   "分镜存在设计冲突，现有画布内容已保留。": "Storyboard designs conflict. The existing canvas was retained.",
   "分镜审查未完成，草案已保留": "Storyboard review incomplete. Draft retained.",
-  "分镜审查未完成，请在工作台管理中查看任务。": "Storyboard review incomplete. See the task in the workbench.",
+  "分镜审查未完成，请在任务中心查看任务。": "Storyboard review incomplete. See the task in the workbench.",
   "分镜已取消": "Storyboard cancelled",
   "分镜已完成": "Storyboard complete",
   "分镜已就绪": "Storyboard ready",

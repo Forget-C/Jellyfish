@@ -2,7 +2,7 @@ import { uiText } from '../../../uiText'
 import { useEffect, useRef, useState } from 'react'
 import { type NavigateFunction } from 'react-router-dom'
 import { StudioChaptersService, type TaskSourceRead } from '../../../services/generated'
-import { workbenchManagementLocation } from '../directing/chapterNavigation'
+import { chapterLocation } from '../directing/chapterNavigation'
 import { generationCanvasLocation } from '../generationCanvas/navigation'
 import { StudioEntitiesApi } from '../../../services/studioEntities'
 import type { TaskUiItem } from './taskUiStore'
@@ -25,17 +25,8 @@ function sourceMeta(source: TaskSourceRead | null | undefined, task: TaskUiItem)
     if (kind === 'storyboard_draft') query.set('step', 'progress')
     navigateTo = '/projects/' + encodeURIComponent(projectId) + '?' + query
   }
-  else if (kind === 'chapter' && projectId) navigateTo = workbenchManagementLocation(projectId, id, undefined, 'division',
-    { divisionTask: task.taskKind === 'directing_divide' ? task.taskId : undefined })
-  else if (kind === 'sequence' && projectId && chapterId && task.taskKind === 'directing_object_extract') {
-    navigateTo = workbenchManagementLocation(projectId, chapterId, id, 'objects', { objectTask: task.taskId })
-  }
-  else if (kind === 'sequence' && projectId && chapterId && task.taskKind === 'directing_storyboard') {
-    navigateTo = workbenchManagementLocation(projectId, chapterId, id, 'storyboard', { storyboardTask: task.taskId })
-  }
-  else if (kind === 'sequence' && projectId && chapterId && task.taskKind === 'directing_storyboard_check') {
-    navigateTo = workbenchManagementLocation(projectId, chapterId, id, 'storyboard')
-  }
+  else if (kind === 'chapter' && projectId) navigateTo = chapterLocation(projectId) + '&edit=' + encodeURIComponent(id)
+  else if (kind === 'sequence' && projectId && chapterId) navigateTo = chapterLocation(projectId, chapterId)
   else if (kind === 'project') navigateTo = `/projects/${id}`
   else if (kind === 'character' && projectId) navigateTo = `/projects/${projectId}/roles/${id}/edit`
   else if (kind === 'generation_canvas' && source.canvas_id) {
@@ -47,7 +38,9 @@ function sourceMeta(source: TaskSourceRead | null | undefined, task: TaskUiItem)
     query.delete('canvas')
     navigateTo = projectId && chapterId && source.sequence_id
       ? `/projects/${projectId}/chapters/${chapterId}/sequences/${source.sequence_id}/canvas-workbench?canvas=${source.canvas_id}&${query}`
-      : !projectId ? generationCanvasLocation(source.canvas_id, query) : null
+      : projectId && chapterId
+        ? `/projects/${encodeURIComponent(projectId)}/chapters/${encodeURIComponent(chapterId)}/canvases/${encodeURIComponent(source.canvas_id)}${query.size ? '?' + query : ''}`
+        : !projectId ? generationCanvasLocation(source.canvas_id, query) : null
   }
   else if (kind === 'deleted_canvas') navigateTo = null
   else if (kind === 'experiment_session') navigateTo = `/lab?session=${encodeURIComponent(id)}`
@@ -97,7 +90,7 @@ async function resolveTaskMeta(task: TaskUiItem): Promise<ResolvedTaskMeta | nul
     if (!chapter) return null
     return {
       sourceType: '章节', sourceLabel: chapter.title || relationEntityId,
-      navigateTo: workbenchManagementLocation(chapter.project_id, chapter.id, undefined, 'division'),
+      navigateTo: chapterLocation(chapter.project_id) + '&edit=' + encodeURIComponent(chapter.id),
     }
   }
 
