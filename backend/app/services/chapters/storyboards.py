@@ -98,6 +98,13 @@ def review_status(task):
     return 'pending'
 
 
+class StoryboardShotTiming(Contract):
+    """按镜头顺序保留预计时长和实际规划的各制作片段时长。"""
+
+    estimated_seconds: int | None
+    segment_seconds: list[int | None]
+
+
 class SceneRun(Contract):
     """草稿当前采用的场次任务。"""
 
@@ -116,6 +123,7 @@ class SceneRun(Contract):
     question: StoryboardQuestion | None = None
     issues: list[StoryboardReviewIssue] = Field(default_factory=list)
     shots: list[str] = Field(default_factory=list)
+    shot_timings: list[StoryboardShotTiming] = Field(default_factory=list)
     previous_shots: list[str] = Field(default_factory=list)
     descriptions: list[str] = Field(default_factory=list)
 

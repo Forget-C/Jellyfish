@@ -1,3 +1,4 @@
+import { openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createRequire } from 'node:module'
@@ -99,6 +100,14 @@ try {
   await page.reload()
   await button('生成分镜（2 场）').click()
   await button('创建画布').waitFor()
+  await page.getByText('1 镜 · 预计 5 秒 · 0 个制作片段', { exact: true }).waitFor()
+  const progress = page.getByRole('navigation', { name: '场次进度' })
+  await progress.getByRole('button').filter({ hasText: '雨景' }).click()
+  await page.getByText('1 镜 · 预计 5 秒 · 1 个制作片段', { exact: true }).waitFor()
+  assert.equal(await page.getByLabel('雨景镜头 1 描述').isVisible(), false)
+  await page.getByText('镜头 1 · 窗外大雨。', { exact: true }).click()
+  await page.getByLabel('雨景镜头 1 描述').waitFor()
+  await page.getByText('第 1 段 · 5 秒', { exact: true }).waitFor()
   const generated = await read()
   assert.deepEqual(generated.runs.map(run => run.context.model_id), [null, 'story-video-model'])
   const renamed = await request(path + query, 'PUT', { ...configure, revision: generated.revision,
@@ -196,6 +205,7 @@ try {
   await revise([scenes[0], { ...both[1], predecessor_id: 'opening' }])
   await page.reload()
   await button('生成分镜（2 场）').click()
+  await button('处理待办（1）').click()
   await page.getByLabel('雨景承接说明').fill('静候结束后看向窗外。')
   await button('确认承接并生成').click()
   await button('创建画布').waitFor()
@@ -212,6 +222,78 @@ try {
   assert.deepEqual(changed.scenes.map(scene => changed.contexts[scene.id].model_id),
     ['story-video-model', 'story-video-model', 'story-video-model'])
 
+  await selectDefault('story-video-model')
+  const performance = '她走到门边，手搭上门把。门外响起两声敲击，她停住。她慢慢收回手，退后一步。'
+  await request(chapters, 'POST', { id: 'door', project_id: 'canvas-project', title: '门边', index: 2, raw_text: performance })
+  const videoProfile = seconds => ({ video_modes: {
+    text_to_video: { supported: true, ratios: ['16:9'], duration_by_resolution: { '720p': seconds } },
+  } })
+  await request(llm + '/models', 'POST', { id: 'long', category: 'video', name: 'viduq3-pro',
+    provider_id: 'story-video-provider', capability_profile: videoProfile([15]) })
+  await request(llm + '/models/story-video-model', 'PATCH', { capability_profile: videoProfile([5]) })
+  await selectDefault(null)
+  for (const [model, name, seconds] of [[null, null, []], ['long', 'viduq3-pro', [15]], ['story-video-model', 'viduq2', [5, 5, 5]]]) {
+    const id = crypto.randomUUID()
+    const endpoint = chapters + '/door/storyboard-drafts/' + id + query
+    await request(endpoint, 'PUT', { revision: 0, stage: 'configure',
+      source_version: Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(performance))).toString('hex'),
+      scenes: [{ id: 'door', title: '门边', span: { start: 0, end: performance.length } }] })
+    await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=door&draft=' + id)
+    await button('改选 · 门边 · 仅分镜设计 · 初始预选').click()
+    const picker = page.getByRole('dialog', { name: '改选目标视频模型' })
+    if (name) {
+      await picker.getByLabel('视频模型', { exact: true }).click()
+      await page.getByText(name, { exact: true }).last().click()
+    } else await picker.getByRole('button', { name: '仅生成分镜设计' }).click()
+    await picker.getByRole('button', { name: '确认应用' }).click()
+    await button('核对生成依据').click()
+    await page.getByLabel('拍摄解释', { exact: true }).fill('全段 15 秒，保持同一视点。')
+    await button('保存生成依据').click()
+    if (model === 'long') await request(api + '/test/runtime-controls', 'POST', { pause_worker: true })
+    await button('生成分镜（1 场）').click()
+    if (model === 'long') {
+      await progress.getByText('排队中', { exact: true }).waitFor()
+      await request(llm + '/models/long', 'PATCH', { capability_profile: videoProfile([5]) })
+      await request(api + '/test/runtime-controls', 'POST', { pause_worker: false })
+    }
+    await page.getByText('1 镜 · 预计 15 秒 · ' + seconds.length + ' 个制作片段', { exact: true }).waitFor()
+    if (model === 'long') await request(llm + '/models/long', 'PATCH', { capability_profile: videoProfile([15]) })
+    const draft = await request(endpoint)
+    assert.deepEqual(draft.runs[0].shot_timings, [{ estimated_seconds: 15, segment_seconds: seconds }])
+    await button('创建画布').click()
+    await page.waitForURL('**/canvases/' + draft.canvas_id)
+    const canvas = api + '/api/v1/studio/generation-canvases/' + draft.canvas_id
+    const { document } = await request(canvas + query)
+    assert.equal(document.storyboard.shots.length, 1)
+    const [shot] = document.storyboard.shots
+    assert.equal(shot.estimated_seconds, 15)
+    const segments = shot.segments ?? []
+    assert.deepEqual(segments.map(piece => piece.model_card_id), shot.model_card_ids)
+    assert.deepEqual(segments.map(piece => piece.seconds), seconds)
+    const cards = doc => shot.model_card_ids.map(id => doc.cards.find(card => card.id === id))
+    assert.deepEqual(cards(document).map(card => card.model_id), seconds.map(() => model))
+    assert.deepEqual(cards(document).map(card => card.config.seconds), seconds)
+    if (segments.length < 2) continue
+    for (const [i, piece] of segments.slice(1).entries()) {
+      assert.ok(piece.start_state)
+      assert.deepEqual(piece.start_state, segments[i].end_state)
+    }
+    const middle = segments[1].model_card_id
+    await openCanvasCard(page, middle)
+    await page.getByRole('combobox', { name: '选择模型', exact: true }).click()
+    const saved = page.waitForResponse(response => response.request().method() === 'PUT' &&
+      response.url().includes('/generation-canvases/' + draft.canvas_id + '?'))
+    await page.getByText('viduq3-pro', { exact: true }).last().click()
+    assert.ok((await saved).ok())
+    await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
+    const changed = (await request(canvas + query)).document
+    assert.deepEqual(changed.storyboard.shots, document.storyboard.shots)
+    assert.deepEqual(cards(changed).map(card => card.model_id), [model, 'long', model])
+    assert.deepEqual(cards(changed).map(card => card.config.seconds), seconds)
+    await button('预检运行').click()
+    await page.getByRole('dialog', { name: '运行预检' }).getByText(/未声明支持该时长/).first().waitFor()
+  }
+  assert.ok(!(await request(api + '/api/v1/film/tasks' + query)).items.some(task => task.task_kind === 'video_generation'))
   await selectDefault('story-video-model')
   await request(llm + '/providers/story-video-provider', 'PATCH', { status: 'disabled' })
   assert.equal((await request(llm + '/model-settings')).default_video_model_id, 'story-video-model')

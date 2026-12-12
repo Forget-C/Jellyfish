@@ -372,13 +372,25 @@ function CandidateShots({ run, title, busy, inputDisabled, onRevise, edited, set
   const [operation, setOperation] = useState<{ index: number; action: 'split' | 'merge' | 'reorder' }>()
   const [cut, setCut] = useState(2)
   const [redo, setRedo] = useState(false)
-  return <>{run.shots?.map((shot, i) => {
+  const timings = run.shot_timings ?? []
+  const total = timings.length && timings.every(item => item.estimated_seconds != null)
+    ? timings.reduce((sum, item) => sum + item.estimated_seconds!, 0) : null
+  const duration = (seconds?: number | null) => seconds == null ? uiText("时长待定") : uiText("预计 {{seconds}} 秒", { seconds })
+  return <>
+    <strong>{uiText("{{count}} 镜", { count: run.shots?.length ?? 0 })} · {duration(total)} · {uiText("{{count}} 个制作片段", {
+      count: timings.reduce((sum, item) => sum + item.segment_seconds.length, 0),
+    })}</strong>
+    {run.shots?.map((shot, i) => {
     const chars = Array.from(shot)
     const next = run.shots?.[i + 1]
     const description = run.descriptions?.[i] ?? shot
     const value = edited[i] ?? description
-    return <div key={i}>
-      <p>{uiText("镜头")} {i + 1} · {shot}</p>
+    const timing = timings[i]
+    return <details key={i}>
+      <summary><span>{uiText("镜头")} {i + 1} · {shot}</span> · {duration(timing?.estimated_seconds)}</summary>
+      {timing?.segment_seconds.map((seconds, index) => <p key={index}>
+        {uiText("第 {{number}} 段", { number: index + 1 })} · {seconds == null ? uiText("时长待定") : uiText("{{seconds}} 秒", { seconds })}
+      </p>)}
       <Input.TextArea aria-label={uiText("{{scene}}镜头 {{number}} 描述", { scene: title, number: i + 1 })}
         disabled={inputDisabled} maxLength={4000} autoSize={{ minRows: 1, maxRows: 5 }} value={value}
         onChange={event => setEdited({ ...edited, [i]: event.target.value })} />
@@ -407,7 +419,7 @@ function CandidateShots({ run, title, busy, inputDisabled, onRevise, edited, set
             split_at: operation.action === 'split' ? cut - 1 : undefined })}>{uiText("确认定向重做")}</Button>
         </Space>
       </>} />}
-    </div>
+    </details>
   })}
     {redo ? <Alert type="warning" message={uiText("无法限定到单个镜头时，重新生成本场全部镜头。")} action={<Space>
       <Button disabled={busy} onClick={() => setRedo(false)}>{uiText("取消")}</Button>

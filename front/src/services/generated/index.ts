@@ -611,6 +611,7 @@ export type { StoryboardRetry } from './models/StoryboardRetry';
 export type { StoryboardRetryBasis } from './models/StoryboardRetryBasis';
 export type { StoryboardReviewIssue } from './models/StoryboardReviewIssue';
 export type { StoryboardReviewReport } from './models/StoryboardReviewReport';
+export type { StoryboardShotTiming } from './models/StoryboardShotTiming';
 export type { StoryboardStructureOption } from './models/StoryboardStructureOption';
 export type { StoryboardTargetedRepair } from './models/StoryboardTargetedRepair';
 export type { StoryboardTaskRead } from './models/StoryboardTaskRead';
