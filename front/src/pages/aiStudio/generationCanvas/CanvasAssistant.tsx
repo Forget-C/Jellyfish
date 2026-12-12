@@ -885,9 +885,18 @@ export function CanvasAssistant({ askRepair, basisAnalysis, canvasId, projectId,
       if (graph && card && card.getBoundingClientRect().right > graph.getBoundingClientRect().right) onLocate(cardId)
     })
   }
+  // 从报告首次打开助手时，对话快照尚未到达。只在本次打开期间发送一次。
+  const [repairRequest, setRepairRequest] = useState<CanvasAssistantMessage>()
+  useEffect(() => {
+    if (!repairRequest) return
+    if (!open || historyError) { setRepairRequest(undefined); return }
+    if (!turns || !snapshot || lifecycle.busy || pendingQuestion || sending || savingModel || savingApproval || uploadingReference) return
+    setRepairRequest(undefined)
+    void send(repairRequest)
+  }, [repairRequest, open, historyError, turns, snapshot, lifecycle.busy, pendingQuestion, sending, savingModel, savingApproval, uploadingReference])
   useImperativeHandle(askRepair, () => (cardId, check_issue) => {
     openDrawer(false)
-    void send({ request_id: crypto.randomUUID(), stream_reply: true,
+    setRepairRequest({ request_id: crypto.randomUUID(), stream_reply: true,
       text: uiText('修改所选生成卡以处理验收问题，核对原证据并提交可预览的修改建议。'),
       context: { ...readDraft(), scope: 'selection', card_ids: [cardId], check_issue } })
   })

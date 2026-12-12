@@ -324,6 +324,31 @@ class CanvasChecks:
         await self._cancel_tasks([row], '用户取消检查')
         return (await self.read_reports([row]))[0]
 
+    async def followup_report(self, canvas_id, report_id):
+        """按已授权的画布取原报告，当前入口另按所选问题核对。"""
+        row = await self.db.scalar(select(CanvasCheckReport).where(
+            CanvasCheckReport.canvas_id == canvas_id, CanvasCheckReport.id == report_id).with_for_update())
+        if not row:
+            raise diagnostic('CHECK_REPORT_NOT_FOUND', '检查报告不存在', {'report_id': report_id}, status=404, blocks=[])
+        return row
+
+    @staticmethod
+    def followup_context(canvas, card_id, original, item):
+        """原依据复核和返工复验都要求当前验收卡直接连接问题涉及的全部目标。"""
+        context = CanvasOutputContext(CanvasDocument.model_validate(canvas.document))
+        card = context.cards.get(card_id)
+        if not isinstance(card, CheckCard):
+            raise diagnostic('CHECK_CARD_NOT_FOUND', '请从连接原目标的验收卡发起', {'card_id': card_id}, status=404, blocks=['check'])
+        _, targets = check_targets(context, card_id)
+        required = {entry.source.card_id for entry in original.materials}
+        if original.joint_products:
+            index = original.items.index(item)
+            required.update(entry.source.card_id for entry in original.joint_products[index:index + 2])
+        if not (required or {original.basis.target_card_id}).issubset(targets):
+            raise diagnostic('INVALID_CHECK_TARGET', '当前验收卡未连接全部原目标，请核对连线',
+                             {'card_id': card_id, 'report_id': original.id}, status=409, blocks=['check'])
+        return context
+
     async def report_row(self, canvas_id: str, card_id: str, report_id: str) -> CanvasCheckReport:
         """原入口或报告固定的生成目标可以操作报告，不跟随验收卡的新连线。"""
         target = CanvasCheckReport.report['basis']['target_card_id'].as_string()

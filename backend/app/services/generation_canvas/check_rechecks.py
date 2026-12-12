@@ -10,13 +10,12 @@ from app.core.contracts.generation import FrozenGenerationConfig
 from app.core.contracts.generation_canvas import OutputIdentity
 from app.core.contracts.task import TaskStatus
 from app.core.integrations.media_provider import ProviderDataError
-from app.models.generation_canvas import CanvasCheckReport
 from app.models.llm import ModelCategoryKey
 from app.models.task import Task
 from app.schemas.canvas_checks import (
     CanvasCheckExecution, CanvasCheckItem, CanvasCheckRecheck, CanvasCheckRecheckRequest, CanvasCheckReportRead,
 )
-from app.schemas.generation_canvas import CanvasDocument, CheckCard, MediaContentCard
+from app.schemas.generation_canvas import MediaContentCard
 from app.services.generation_canvas.check_adoption import ADOPTION_CATEGORY
 from app.services.generation_canvas.check_duration import DURATION_CATEGORY, recheck_duration
 from app.services.generation_canvas.check_media import owned_check_files
@@ -25,13 +24,12 @@ from app.services.generation_canvas.check_product_text import PRODUCT_TEXT_CATEG
 from app.services.generation_canvas.check_product_video import VIDEO_PRODUCT_CHECK, VIDEO_SEQUENCE, unavailable_video_results
 from app.services.generation_canvas.check_product_visual import VISUAL_PRODUCT_CHECK, unavailable_visual_results
 from app.services.generation_canvas.check_reference_media import REFERENCE_CATEGORY, unavailable_reference
-from app.services.generation_canvas.checks import CHECK_REPORT_TARGET, CanvasChecks, check_targets, persist_check_report
+from app.services.generation_canvas.checks import CHECK_REPORT_TARGET, CanvasChecks, persist_check_report
 from app.services.generation_canvas.errors import CanvasDomainError, diagnostic
 from app.services.generation_canvas.execution_basis import digest
 from app.services.generation_canvas.check_sound_capability import SOUND_CAPABILITY_CATEGORY, recheck_sound_capability
 from app.services.generation_canvas.check_text import TEXT_CHECKS
 from app.services.generation_canvas.historical_content import CanvasHistoricalContent
-from app.services.generation_canvas.output_resolution import CanvasOutputContext
 from app.services.llm.task_execution import frozen_model_basis, resolve_task_model_execution
 from app.services.task_service import TaskService
 
@@ -70,10 +68,7 @@ class CanvasCheckRechecks:
                   request: CanvasCheckRecheckRequest) -> CanvasCheckReportRead:
         """Resolve the original completed finding, then admit a distinct linked report."""
         canvas = await self.checks.store.get(canvas_id, lock=True)
-        row = await self.db.scalar(select(CanvasCheckReport).where(
-            CanvasCheckReport.canvas_id == canvas_id, CanvasCheckReport.id == report_id))
-        if not row:
-            raise diagnostic('CHECK_REPORT_NOT_FOUND', '检查报告不存在', {'report_id': report_id}, status=404, blocks=[])
+        row = await self.checks.followup_report(canvas_id, report_id)
         if request.item_id in row.report.get('_retired_items', ()):
             raise diagnostic('CHECK_SOURCE_RETIRED', '原设计卡已退役，可查看历史结论，请按当前输入重新检查。',
                              {'report_id': report_id, 'item_id': request.item_id}, status=409, blocks=['check'])
@@ -89,18 +84,7 @@ class CanvasCheckRechecks:
                 raise _missing_basis(report_id, request.item_id)
             raise diagnostic('CHECK_RECHECK_RESULT_REQUIRED', '请选择原报告中已产生结论的检查项',
                              {'report_id': report_id, 'item_id': request.item_id}, blocks=['check'])
-        context = CanvasOutputContext(CanvasDocument.model_validate(canvas.document))
-        card = context.cards.get(card_id)
-        if not isinstance(card, CheckCard):
-            raise diagnostic('CHECK_CARD_NOT_FOUND', '请从连接原目标的验收卡复核', {'card_id': card_id}, status=404, blocks=['check'])
-        _, targets = check_targets(context, card_id)
-        required = {entry.source.card_id for entry in original.materials}
-        if original.joint_products:
-            index = original.items.index(item)
-            required.update(entry.source.card_id for entry in original.joint_products[index:index + 2])
-        if not (required or {original.basis.target_card_id}).issubset(targets):
-            raise diagnostic('INVALID_CHECK_TARGET', '当前验收卡未连接全部原目标，请核对连线',
-                             {'card_id': card_id, 'report_id': report_id}, status=409, blocks=['check'])
+        context = self.checks.followup_context(canvas, card_id, original, item)
         # 换料后旧文件依项目历史权限读取。仍在原卡上的文件还须有该卡的使用授权。
         sources = [(row.source.card_id, row.file_id) for row in original.materials]
         if original.content:

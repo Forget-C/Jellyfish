@@ -430,6 +430,8 @@ class CanvasAssistant:
                     ]
                 turn.proposal = proposal
                 await withdraw_canvas_edit(self.db, turn)
+                await record_repair(self.db, turn, groups=[group['id'] for group in proposal.get('groups') or ()],
+                                    state='superseded')
             if turn.layout and turn.layout['state'] in ('proposed', 'waiting'):
                 if turn.layout['state'] == 'proposed' and (turn.approval_requests or {}).get('layout'):
                     await decide_assistant_layout(self.db, self.store.project_id, canvas_id, source_id, 'reject')
@@ -1150,6 +1152,7 @@ class CanvasAssistant:
                                                        decision_key='revision:' + command.request_id)
                         revised_proposal.proposal = {**original, 'state': 'pending' if still_pending else 'superseded',
                                                      'groups': original_groups}
+                        await record_repair(self.db, revised_proposal, groups=revisable_ids, state='superseded')
                         if not still_pending:
                             await update_generation_for_decision(self.db, canvas_id, command.revises, 'superseded')
                         publish_events(self.db, session, await self._exchange(revised_proposal), 'proposal.superseded')
