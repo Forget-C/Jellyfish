@@ -91,6 +91,8 @@ async def read_control():
 
 @app.post('/test/image-controls')
 async def set_control(body: dict = Body(...)):
+    if body.get('lose_media'):
+        objects.clear()
     control['fail_next'] = body.get('fail_next', False)
     control['response_delay'] = min(5, max(0, float(body.get('response_delay', 0))))
     return control
