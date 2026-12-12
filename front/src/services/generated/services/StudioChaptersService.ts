@@ -224,7 +224,7 @@ export class StudioChaptersService {
     }
     /**
      * List Chapter Canvases
-     * 每页十张正式画布；可按返回画布的身份定位到所在页。
+     * 按名称过滤本章正式画布，每页十张。支持按返回画布身份定位。
      * @returns ApiResponse_PaginatedData_ChapterCanvasSummary__ Successful Response
      * @throws ApiError
      */
@@ -233,11 +233,13 @@ export class StudioChaptersService {
         projectId,
         page = 1,
         focus,
+        q,
     }: {
         chapterId: string,
         projectId: string,
         page?: number,
         focus?: (string | null),
+        q?: (string | null),
     }): CancelablePromise<ApiResponse_PaginatedData_ChapterCanvasSummary__> {
         return __request(OpenAPI, {
             method: 'GET',
@@ -249,6 +251,7 @@ export class StudioChaptersService {
                 'project_id': projectId,
                 'page': page,
                 'focus': focus,
+                'q': q,
             },
             errors: {
                 422: `Validation Error`,

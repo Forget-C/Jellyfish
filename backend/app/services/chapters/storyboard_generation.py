@@ -62,6 +62,7 @@ async def rename_draft(db: AsyncSession, project_id: str, chapter_id: str, draft
     if row.stage == 'division':
         row.analysis_revision = row.analysis_revision or row.revision
     row.name = name
+    row.record_action()
     row.revision += 1
 
 

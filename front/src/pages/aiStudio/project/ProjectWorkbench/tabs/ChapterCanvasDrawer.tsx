@@ -2,7 +2,7 @@ import { StoryboardGeneration } from './StoryboardGeneration'
 import { ChapterCanvasRow } from './ChapterCanvasRow'
 import { ChapterCanvasList } from './ChapterCanvasList'
 import { ChapterCanvasActions } from './ChapterCanvasActions'
-import { Alert, Button, Dropdown, Modal } from 'antd'
+import { Alert, Button, Dropdown, Input, Modal } from 'antd'
 import { useRef, useState, useEffect } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { ResourceEditorFrame } from '../../../assets/components/ResourceEditorFrame'
@@ -41,6 +41,9 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
     Modal.confirm({ zIndex: 2000, title: uiText("放弃未保存的修改？"), okText: uiText("放弃修改"),
       cancelText: uiText("继续编辑"), onOk: () => { setDirty(false); exit() } })
   }
+  const [search, setSearch] = useState('')
+  const [expanded, setExpanded] = useState(false)
+  const q = search.trim()
   const [refresh, setRefresh] = useState(0)
   const [drafts, setDrafts] = useState<StoryboardDraftSummary[]>([])
   useEffect(() => {
@@ -49,6 +52,13 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
     void request.then(({ data }) => setDrafts(data ?? [])).catch(cause => { if (!request.isCancelled) setError(apiErrorMessage(cause)) })
     return () => request.cancel()
   }, [projectId, chapter.id, draftId, refresh])
+  useEffect(() => {
+    if (draftId || !drafts.length) return
+    const timer = setTimeout(() => setRefresh(value => value + 1), 3000)
+    return () => clearTimeout(timer)
+  }, [draftId, drafts])
+  const matches = q ? drafts.filter(item => item.name.toLowerCase().includes(q.toLowerCase())) : drafts
+  const visible = q || expanded ? matches : matches.slice(0, 3)
   const [draft, setDraft] = useState<DraftRead>()
   const storyboard = () => {
     setMode('storyboard')
@@ -115,24 +125,32 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
         : mode && <Alert type="info" showIcon message={!needsSource ? uiText("章节原文已保存") : uiText("请先保存章节原文")}
           action={!needsSource ? <Button onClick={mode === 'storyboard' ? storyboard : () => void create()}>{mode === 'storyboard' ? uiText("生成分镜") : uiText("直接创建")}</Button>
             : <Button onClick={() => onEdit(mode)}>{uiText("编辑原文")}</Button>} />}
-      {!!drafts.length && <section style={{ maxHeight: '30vh', overflowY: 'auto' }}>
-        <strong>{uiText("创建中")}</strong>
-        {drafts.map(item => <ChapterCanvasRow key={item.id} id={"resume-" + item.id} name={item.name}
-          actions={<ChapterCanvasActions projectId={projectId} chapterId={chapter.id} item={item} draft
-            onChanged={() => setRefresh(value => value + 1)} />}
-          detail={item.progress || (item.analysis_status === 'succeeded' ? uiText("待确认划分")
-            : item.analysis_status === 'queued' || item.analysis_status === 'running' ? uiText("正在智能划分")
-              : item.stage === 'division' ? uiText("划分场次") : uiText("配置分镜"))}
-          onClick={() => {
-            if (item.stage === 'division') navigate(divisionLocation(projectId, chapter.id, item.id))
-            else {
-              const next = new URLSearchParams(params)
-              next.set('draft', item.id)
-              setParams(next)
-            }
-          }} />)}
+      <Input allowClear aria-label={uiText("搜索画布名称")} placeholder={uiText("搜索画布名称")}
+        value={search} onChange={event => setSearch(event.target.value)} />
+      {!!matches.length && <section aria-label={uiText("创建中")} className="chapter-canvas-drafts">
+        <div className="chapter-canvas-heading">
+          <strong>{uiText("创建中")}</strong><span>{matches.length}</span>
+          {!q && matches.length > 3 && <Button type="link" size="small" aria-expanded={expanded}
+            onClick={() => setExpanded(!expanded)}>{expanded ? uiText("收起") : uiText("查看全部")}</Button>}
+        </div>
+        <div className="chapter-canvas-draft-items">
+          {visible.map(item => <ChapterCanvasRow key={item.id} id={"resume-" + item.id} name={item.name}
+            actions={<ChapterCanvasActions projectId={projectId} chapterId={chapter.id} item={item} draft
+              onChanged={() => setRefresh(value => value + 1)} />}
+            detail={item.progress || (item.analysis_status === 'succeeded' ? uiText("待确认划分")
+              : item.analysis_status === 'queued' || item.analysis_status === 'running' ? uiText("正在智能划分")
+                : item.stage === 'division' ? uiText("划分场次") : uiText("配置分镜"))}
+            onClick={() => {
+              if (item.stage === 'division') navigate(divisionLocation(projectId, chapter.id, item.id))
+              else {
+                const next = new URLSearchParams(params)
+                next.set('draft', item.id)
+                setParams(next)
+              }
+            }} />)}
+        </div>
       </section>}
-      <ChapterCanvasList onDeleted={onDeleted} projectId={projectId} chapterId={chapter.id} />
+      <ChapterCanvasList key={q} q={q} onDeleted={onDeleted} projectId={projectId} chapterId={chapter.id} />
     </div>
   </ResourceEditorFrame>
 }
