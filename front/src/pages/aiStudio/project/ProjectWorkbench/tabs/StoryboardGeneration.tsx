@@ -6,7 +6,7 @@ import { CrossSceneObjects } from './CrossSceneObjects'
 import { useStoryboardImpact } from '../../../directing/useStoryboardImpact'
 import { intersects } from '../../../directing/StoryboardNotes'
 import { useStoryboardSubmission } from './useStoryboardSubmission'
-import { ObjectBatchButton, StoryboardRange } from './StoryboardRange'
+import { StoryboardBatchActions, StoryboardRange } from './StoryboardRange'
 import { StoryboardVideoModelDialog, VideoModelInfo } from '../../../directing/StoryboardVideoModel'
 import { xStoryboardWindow } from '../../../directing/storyboardWindow'
 import { Alert, Button, Dropdown, Input, InputNumber, Modal, Select, Space } from 'antd'
@@ -264,8 +264,8 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
                 + (authorized.includes(scene) ? ' · ' + uiText("已授权") : ''), uiText("等待承接") + ' ' + waiting.length)}
             {group(uiText("受阻") + ' ' + blockedScenes.length, blockedScenes, blockedReason)}
           </div>}>
-          <ObjectBatchButton error={error} draft={draft} busy={busy || noteChanged} extract={extract} />
-          <Button disabled={busy || noteChanged || !selected.length} onClick={() => setModelTarget('batch')}>{uiText("目标视频模型")}</Button>
+          <StoryboardBatchActions error={error} draft={draft} busy={busy || noteChanged} extract={extract}
+            changeModel={() => setModelTarget('batch')} />
         </StoryboardRange>}
     </div>
     <WorkspaceScrollPanel key={progress ? current?.scene.id : configured.id}>

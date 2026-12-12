@@ -31,7 +31,7 @@ export function useSceneProgress(draft: DraftRead, selected: DraftScene[], scene
       (waiting && draft.waiting_scene_ids?.includes(scene.id) && runs.get(scene.predecessor_id!)?.review_status === 'passed'))
     const count = run?.shots?.length || run?.history.failure?.shot_count
     const shots = count ? uiText("{{count}} 镜", { count }) : '—'
-    return { scene, run, status, shots, done, todo, failed, issue }
+    return { scene, number: draft.scenes.indexOf(scene) + 1, run, status, shots, done, todo, failed, issue }
   })
   const todos = rows.filter(row => row.todo)
   const current = rows.find(row => row.scene.id === sceneId)
@@ -47,11 +47,11 @@ export function useSceneProgress(draft: DraftRead, selected: DraftScene[], scene
   const navigation = <nav className="storyboard-progress-list" aria-label={uiText("场次进度")}>
     {rows.map(row => <Button key={row.scene.id} type="text" aria-pressed={row === current}
       onClick={() => choose(row.scene.id)}>
-      <strong>{row.scene.title}</strong>
+      <span><span>{row.number}</span> <strong title={row.scene.title}>{row.scene.title}</strong></span>
       <span><Tag color={row.done ? 'success' : row.failed ? 'error' : row.todo ? 'warning' : undefined}>{row.status}</Tag>{row.shots}{row.issue === 'unavailable' && <Tag color="warning">{uiText("模型不可用")}</Tag>}</span>
     </Button>)}
     <Select className="storyboard-scene-picker" aria-label={uiText("查看场次")} value={current?.scene.id}
-      onChange={choose} options={rows.map(row => ({ value: row.scene.id, label: [row.scene.title, row.status, row.shots].join(' · ') }))} />
+      onChange={choose} options={rows.map(row => ({ value: row.scene.id, label: [row.number, row.status, row.shots, row.scene.title].join(' · ') }))} />
   </nav>
   return { current, summary, navigation, completed, nextTodo, todoCount: todos.length }
 }

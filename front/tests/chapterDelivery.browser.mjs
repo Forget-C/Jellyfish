@@ -402,7 +402,7 @@ try {
     assert.equal(await check('转场').isChecked(), false)
     await showScene('雨景').click()
     await button('目标视频模型').click()
-    const modal = page.getByRole('dialog', { name: '应用到所选场次' })
+    const modal = page.getByRole('dialog', { name: '设置目标视频模型' })
     await modal.getByLabel('视频模型', { exact: true }).click()
     await page.getByText('viduq2', { exact: true }).first().click()
     await modal.getByText(/支持比例/).waitFor()
