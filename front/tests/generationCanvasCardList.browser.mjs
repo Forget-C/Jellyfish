@@ -97,7 +97,7 @@ try {
   await page.screenshot({ path: join(output, 'two-level-desktop.png') })
   await list.getByRole('button', { name: '镜头设计卡', exact: true }).click()
   await page.locator('[data-card-id][data-selected="true"]').press('Enter')
-  await page.locator('.wb-details:visible').getByRole('button', { name: '高级设置', exact: true }).waitFor()
+  await page.locator('.wb-details:visible').getByRole('textbox', { name: '可见结果内容', exact: true }).waitFor()
   await page.getByRole('button', { name: '关闭详情', exact: true }).click()
   await categories.getByRole('button', { name: '连续性与约束', exact: true }).click()
   await list.getByRole('button', { name: '验收要求卡', exact: true }).click()

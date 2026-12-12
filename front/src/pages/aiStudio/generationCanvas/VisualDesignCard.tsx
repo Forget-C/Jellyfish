@@ -30,7 +30,7 @@ function DesignSummary({ title, rows, emptyHint, measuring, summaryRef, empty }:
 }
 
 /** 正常摘要决定目标档位。锁高时按原版摘要逐行测量，避免临时省略参与选档。 */
-export function DesignCardBody({ sizing, emptyHint = '选择预设或直接填写设计参数', ...props }: SummaryProps & { sizing?: DesignCardSizing }) {
+export function DesignCardBody({ sizing, emptyHint, ...props }: SummaryProps & { sizing?: DesignCardSizing }) {
   const measureRef = useRef<HTMLElement>(null)
   const lastMeasurement = useRef<{ id: string; height: number }>()
   const [fit, setFit] = useState<{ lines: number[]; hint: boolean }>({ lines: [], hint: true })
