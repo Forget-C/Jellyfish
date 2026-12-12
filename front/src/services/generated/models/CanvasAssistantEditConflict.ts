@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { AcceptanceRequirementEdit } from './AcceptanceRequirementEdit';
 import type { AddCanvasCardTarget } from './AddCanvasCardTarget';
 import type { AdjustShotMovementTarget } from './AdjustShotMovementTarget';
 import type { AdoptFirstFrameTarget } from './AdoptFirstFrameTarget';
@@ -25,7 +26,7 @@ import type { VideoPromptSegmentEdit } from './VideoPromptSegmentEdit';
 export type CanvasAssistantEditConflict = {
     group_id: string;
     card_id: string;
-    target: (VideoPromptSegmentEdit | ModelPromptSegmentEdit | CardTextEdit | CardDisplayTitleEdit | ReferenceNameEdit | DesignTextFieldEdit | MovementFieldEdit | VideoDurationEdit | DeleteCardEdit | ReleaseBindingEdit | DisconnectCardsEdit | AddCanvasCardTarget | AdoptFirstFrameTarget | AdjustShotMovementTarget | ChapterSceneTarget | ConnectCardsTarget | VideoInputTarget);
+    target: (VideoPromptSegmentEdit | ModelPromptSegmentEdit | CardTextEdit | CardDisplayTitleEdit | ReferenceNameEdit | AcceptanceRequirementEdit | DesignTextFieldEdit | MovementFieldEdit | VideoDurationEdit | DeleteCardEdit | ReleaseBindingEdit | DisconnectCardsEdit | AddCanvasCardTarget | AdoptFirstFrameTarget | AdjustShotMovementTarget | ChapterSceneTarget | ConnectCardsTarget | VideoInputTarget);
     current: (string | null);
     original?: (string | null);
     suggested?: (string | null);

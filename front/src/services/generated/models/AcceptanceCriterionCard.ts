@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { AcceptanceRequirement } from './AcceptanceRequirement';
 import type { DesignMediaExample } from './DesignMediaExample';
 import type { DesignScope } from './DesignScope';
 import type { InputBinding } from './InputBinding';
@@ -18,6 +19,7 @@ export type AcceptanceCriterionCard = {
     examples?: Array<DesignMediaExample>;
     name?: string;
     type?: 'direction.criterion';
+    acceptance_requirements?: Array<AcceptanceRequirement>;
     criterion_id?: (string | null);
     standard?: ReferenceDesignField;
 };

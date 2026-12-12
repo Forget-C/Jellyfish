@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.contracts.generation import FrozenGenerationConfig
 from app.core.contracts.task import TERMINAL_TASK_STATUSES, TaskStatus
 from app.models.generation_canvas import CanvasCheckReport, GenerationCanvas
-from app.models.llm import Model, ModelCategoryKey, Provider
+from app.models.llm import Model, ModelCategoryKey, ModelSettings, Provider
 from app.models.task import Task
 from app.schemas.canvas_checks import (
     CanvasCheckBasis, CanvasCheckCategory, CanvasCheckItem, CanvasCheckConfiguration, CanvasCheckExecution, CanvasCheckPreview, CanvasCheckReportRead, CanvasCheckRequest, CanvasCheckResult,
@@ -18,7 +18,7 @@ from app.schemas.canvas_checks import (
 from app.schemas.generation_canvas import CheckCard, CanvasDocument, ModelCard, TextModelCard
 from app.services.generation_canvas.check_duration import DURATION_CATEGORY
 from app.services.generation_canvas.check_media import owned_check_files
-from app.services.generation_canvas.check_models import supports_check_image
+from app.services.generation_canvas.check_models import supports_check_image, supports_check_text
 from app.services.generation_canvas.check_reference_media import REFERENCE_CATEGORY, reference_checks
 from app.services.generation_canvas.check_selection import check_items, describe_category, initial_check_categories, select_check_items
 from app.services.generation_canvas.check_sound_capability import SOUND_CAPABILITY_CATEGORY
@@ -120,8 +120,12 @@ class CanvasChecks:
         return card, await self.current.current_basis(canvas, target_id, outputs,
                                                       lock_config=lock_config, context=context)
 
-    async def check_model(self, card: CheckCard) -> tuple[FrozenGenerationConfig | None, str | None]:
-        """Resolve the explicitly selected text route, keeping credentials server-side."""
+    async def check_model(self, card: CheckCard, override: str | None = None) -> tuple[FrozenGenerationConfig | None, str | None]:
+        """只在本次解析出的检查卡副本上固定单次选择、卡片配置或独立默认值。"""
+        card.check_model_id = override or card.check_model_id
+        if not card.check_model_id:
+            settings = await self.db.get(ModelSettings, 1)
+            card.check_model_id = settings.default_check_model_id if settings else None
         if not card.check_model_id:
             return None, '请选择独立的文字检查模型'
         # One consistent read avoids locking two different models in opposite order across canvases.
@@ -133,7 +137,10 @@ class CanvasChecks:
         if provider is not None:
             try:
                 config = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey.text)
-                return freeze_generation_config(model, provider, config), None
+                frozen = freeze_generation_config(model, provider, config)
+                if not supports_check_text(frozen):
+                    return None, '所选检查模型不支持文字输入或文字结论'
+                return frozen, None
             except (HTTPException, ValidationError):
                 pass
         return None, '所选检查模型的供应商配置不可用'
@@ -170,17 +177,21 @@ class CanvasChecks:
             if reason is None:
                 observations[ref.item_id] = ref.observation()
         categories.append(describe_category(card, REFERENCE_CATEGORY, items, '未采用具备明确关联要求的参考素材'))
+        for item in items:
+            item.estimated_calls = int(item.id in observations and item.availability == 'ready')
         return categories, items, comparisons, observations
 
-    async def preview(self, canvas_id: str, card_id: str) -> CanvasCheckPreview:
+    async def preview(self, canvas_id: str, card_id: str, check_model_id: str | None = None) -> CanvasCheckPreview:
         """读取保存后的当前目标和适用项，不启动模型或写报告。"""
         canvas = await self.store.get(canvas_id)
         card, basis = await self._basis(canvas, card_id)
         if basis is None:
             return CanvasCheckPreview(reason='请连接模型生成卡的生成检查依据')
-        check_model, reason = await self.check_model(card)
+        check_model, reason = await self.check_model(card, check_model_id)
         categories, items, _, _ = await self._items(canvas_id, basis, card, check_model, reason)
-        return CanvasCheckPreview(basis=public_check_basis(basis), categories=categories, items=items)
+        return CanvasCheckPreview(basis=public_check_basis(basis), categories=categories, items=items,
+                                  check_model_id=card.check_model_id,
+                                  estimated_calls=sum(item.estimated_calls for item in items if item.enabled))
 
     async def run(self, canvas_id: str, card_id: str, request: CanvasCheckRequest) -> CanvasCheckReportRead:
         """比较版本后执行本轮所选范围；不同检查拥有不同报告身份。"""
@@ -194,9 +205,11 @@ class CanvasChecks:
         public = public_check_basis(basis)
         if public.basis_hash != request.basis_hash:
             raise diagnostic('CHECK_BASIS_CHANGED', '检查依据已变，请刷新后再检查', target, status=409, blocks=['check'])
-        check_model, reason = await self.check_model(card)
+        check_model, reason = await self.check_model(card, request.check_model_id)
         _, items, comparisons, observations = await self._items(canvas_id, basis, card, check_model, reason, lock_files=True)
         selected, omitted = select_check_items(items, request.item_id)
+        if request.expected_calls is not None and request.expected_calls != sum(item.estimated_calls for item in selected):
+            raise diagnostic('CHECK_ESTIMATE_CHANGED', '预计调用次数已变化，请重新确认', target, status=409, blocks=['check'])
         if not selected:
             unavailable = next((item.reason for item in items if item.id == request.item_id), None)
             raise diagnostic('CHECK_ITEM_UNAVAILABLE', unavailable or '本轮没有所选的可执行检查项', target, blocks=['check'])

@@ -421,6 +421,10 @@ async def update_model_settings(
     提交的字段，避免 Pydantic 的 ``None`` 默认值清空其他模态的已配置模型。
     """
     settings = await get_or_create_settings(db)
+    if body.default_check_model_id:
+        model = await db.get(Model, body.default_check_model_id)
+        if model is None or model.category != ModelCategoryKey.text:
+            raise HTTPException(422, "请选择可用于检查的文本模型")
     patch_model(settings, body.model_dump(exclude_unset=True))
     return await flush_and_refresh(db, settings)
 

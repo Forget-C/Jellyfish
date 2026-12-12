@@ -40,12 +40,14 @@ def test_v110_database_upgrades_to_final_schema(tmp_path):
                 "INSERT INTO tasks (id, created_at, updated_at, kind, title, status, stage, execution_mode, input_snapshot) "
                 "VALUES ('existing', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 'test', 'Old task', 'queued', 'queued', 'direct', '{}')"
             )
+            db.exec_driver_sql("INSERT INTO model_settings (id, api_timeout, log_level) VALUES (1, 45, 'info')")
         run("app.scripts.migrate_database")
         with engine.connect() as db:
             assert db.exec_driver_sql("SELECT version_num FROM alembic_version").scalars().all() == [head]
             assert db.exec_driver_sql(
                 "SELECT title, event_cursor, public_text_field, storyboard_interaction FROM tasks WHERE id='existing'"
             ).one() == ("Old task", 0, None, None)
+            assert db.exec_driver_sql("SELECT default_check_model_id, api_timeout FROM model_settings WHERE id=1").one() == (None, 45)
             schema = sa.inspect(db)
             for table, fields in {
                 "generation_canvases": {"frame_selections"},

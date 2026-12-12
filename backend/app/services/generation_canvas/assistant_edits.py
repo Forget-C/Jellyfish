@@ -21,7 +21,7 @@ from app.schemas.canvas_assistant_structure import (
     AddCanvasCardTarget, AddModelCard, ConnectCardsTarget, VideoInputTarget, VideoTextUse, VideoCharacterUse,
 )
 from app.schemas.canvas_edit_intents import (
-    CardTextEdit, DeleteCardEdit, DesignTextFieldEdit, DisconnectCardsEdit, ModelPromptSegmentEdit,
+    AcceptanceRequirementEdit, CardTextEdit, DeleteCardEdit, DesignTextFieldEdit, DisconnectCardsEdit, ModelPromptSegmentEdit,
     MovementFieldEdit, ReleaseBindingEdit, VideoDurationEdit, VideoPromptSegmentEdit,
 )
 from app.schemas.generation_canvas import (
@@ -527,7 +527,7 @@ def revision_field(proposal: dict, reference: CanvasAssistantFieldRevision):
     if group is None or reference.change_index >= len(group.edits):
         raise HTTPException(409, 'The requested field revision is no longer pending')
     change = group.edits[reference.change_index]
-    if not isinstance(change.target, (CardTextEdit, DesignTextFieldEdit, ModelPromptSegmentEdit, MovementFieldEdit,
+    if not isinstance(change.target, (AcceptanceRequirementEdit, CardTextEdit, DesignTextFieldEdit, ModelPromptSegmentEdit, MovementFieldEdit,
                                       VideoDurationEdit, VideoPromptSegmentEdit)):
         raise HTTPException(422, 'Choose an editable field to revise')
     return current, group, change

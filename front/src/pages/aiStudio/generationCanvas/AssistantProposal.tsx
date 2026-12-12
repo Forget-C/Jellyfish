@@ -401,6 +401,7 @@ function proposalSuggestion(edits: CanvasAssistantChange[], uiText: ReturnType<t
 }
 
 function fieldLabel(target: CanvasAssistantChange['target'], uiText: ReturnType<typeof useUiText>) {
+  if (target.kind === 'acceptance_requirement') return uiText('验收要求')
   if (target.kind === 'card_display_title') return uiText('卡面标题')
   if (target.kind === 'reference_name') return uiText('参考名称')
   if (target.kind === 'video_duration') return uiText('时长（秒）')
@@ -414,6 +415,7 @@ export function currentText(draft: Record<string, unknown>, edit: CanvasAssistan
   const document = draft as CanvasDocument
   const cardId = 'movement_card_id' in target ? target.movement_card_id : edit.card_id
   const card = document.cards?.find(item => item.id === cardId)
+  if ('requirement_id' in target) return card && 'acceptance_requirements' in card ? card.acceptance_requirements?.find(item => item.id === target.requirement_id)?.content || '' : card ? '' : undefined
   if (target.kind === 'card_display_title') return card ? document.display_titles?.[`card:${cardId}`] ?? '' : undefined
   if ('movement_card_id' in target) return card?.type === 'direction.movement' && 'fields' in card
     ? card.fields?.[target.movement_field]?.text : undefined
