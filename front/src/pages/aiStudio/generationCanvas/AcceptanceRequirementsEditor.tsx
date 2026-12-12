@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useState, type RefObject } from 'react'
+import type { PromptEditorHandle } from './PromptEditor'
 import { Checkbox, Flex, Input, Select, Switch } from 'antd'
 import type { AcceptanceCriterionCard, AcceptanceRequirement, ImageModelCard, TextModelCard, VideoModelCard } from '../../../services/generated'
 import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
@@ -7,10 +8,11 @@ import { useUiText } from '../../../uiText'
 import type { CardRendererProps } from './rendererRegistry'
 
 type Props = Pick<CardRendererProps, 'document' | 'disabled' | 'onChange' | 'onAcceptanceToggle'> & {
+  promptEditor?: RefObject<PromptEditorHandle>
   card: AcceptanceCriterionCard | ImageModelCard | TextModelCard | VideoModelCard
 }
 
-export function AcceptanceRequirementsEditor({ card, document, disabled, onChange, onAcceptanceToggle }: Props) {
+export function AcceptanceRequirementsEditor({ card, document, disabled, onChange, onAcceptanceToggle, promptEditor }: Props) {
   const uiText = useUiText()
   const [open, setOpen] = useState(false)
   const items = card.acceptance_requirements || []
@@ -22,6 +24,14 @@ export function AcceptanceRequirementsEditor({ card, document, disabled, onChang
     save(next)
   }
   const close = () => setOpen(false)
+  const insert = (owner: string, item: AcceptanceRequirement) => {
+    if (!promptEditor?.current || !item.content.trim()) return null
+    const action = promptEditor.current.requirementAction(item.content)
+    return <WorkbenchButton size="small" disabled={disabled} aria-label={action + '：' + item.content} onClick={() => {
+      promptEditor.current?.insertRequirement(owner, item)
+      close()
+    }}>{action}</WorkbenchButton>
+  }
   return <>
     <WorkbenchButton size="small" variant="quiet" onClick={() => setOpen(true)}>{uiText('验收要求')}</WorkbenchButton>
     <WorkbenchModal open={open} title={uiText('验收要求')} onCancel={close} footer={<WorkbenchButton variant="primary" onClick={close}>{uiText('完成')}</WorkbenchButton>}>
@@ -32,7 +42,7 @@ export function AcceptanceRequirementsEditor({ card, document, disabled, onChang
             disabled={disabled || !group.name?.trim()} onChange={event => onAcceptanceToggle(group.id, event.target.checked)}>
             {uiText('关联验收要求：{{name}}', { name: group.name || uiText('未命名') })}
           </Checkbox>
-          <ul>{group.acceptance_requirements?.map(item => <li key={item.id}>{item.enabled === false && uiText('已停用')}{item.content}</li>)}</ul>
+          <ul>{group.acceptance_requirements?.map(item => <li key={item.id}>{item.enabled === false && uiText('已停用')}{item.content} {insert(group.id, item)}</li>)}</ul>
         </div>)}
         <strong>{onAcceptanceToggle ? uiText('本卡局部要求') : uiText('共享验收要求')}</strong>
         {items.map((item, index) => {
@@ -47,6 +57,7 @@ export function AcceptanceRequirementsEditor({ card, document, disabled, onChang
               <Select aria-label={uiText('检查阶段')} disabled={disabled} value={item.stage || 'both'} onChange={stage => update({ stage })}
                 options={[{ value: 'both', label: uiText('生成前后') }, { value: 'pre', label: uiText('生成前') }, { value: 'post', label: uiText('生成后') }]} />
               <Switch disabled={disabled} aria-label={uiText('启用')} checked={item.enabled !== false} onChange={enabled => update({ enabled })} />
+              {insert(card.id, item)}
               <WorkbenchButton disabled={disabled || !index} onClick={() => move(index, -1)}>{uiText('上移')}</WorkbenchButton>
               <WorkbenchButton disabled={disabled || index === items.length - 1} onClick={() => move(index, 1)}>{uiText('下移')}</WorkbenchButton>
               <WorkbenchButton disabled={disabled} variant="danger" onClick={() => save(items.filter(other => other.id !== item.id))}>{uiText('删除')}</WorkbenchButton>

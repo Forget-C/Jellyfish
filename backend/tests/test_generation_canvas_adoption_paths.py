@@ -23,8 +23,10 @@ async def test_requirement_paths_release_independently(canvas_client):
             {'id': 'shot', 'input_port': 'text', 'source': source('c')}]}], edges=[
         {'id': 'ab', 'source_card': 'a', 'source_port': 'text', 'target_card': 'b', 'target_port': 'text'},
         {'id': 'bc', 'source_card': 'b', 'source_port': 'criterion', 'target_card': 'c', 'target_port': 'acceptance_basis'},
-        *[{'id': name + 'd', 'source_card': name, 'source_port': 'text', 'target_card': 'd', 'target_port': 'text'} for name in ['b', 'c']]],
-        input_order={'b': {'text': ['ab']}, 'c': {'acceptance_basis': ['bc']}, 'd': {'text': ['bd', 'cd']}})
+        {'id': 'bd', 'source_card': 'b', 'source_port': 'criterion', 'target_card': 'd', 'target_port': 'acceptance_basis'},
+        {'id': 'cd', 'source_card': 'c', 'source_port': 'text', 'target_card': 'd', 'target_port': 'text'}],
+        input_order={'b': {'text': ['ab']}, 'c': {'acceptance_basis': ['bc']},
+                     'd': {'text': ['cd'], 'acceptance_basis': ['bd']}})
     revision = 0
 
     async def save():
@@ -54,7 +56,8 @@ async def test_requirement_paths_release_independently(canvas_client):
     assert [part['id'] for part in doc['cards'][1]['standard']['document']['segments'] if part['kind'] == 'reference'] == ['first', 'second']
     disconnect('bc')
     await save()
-    assert (await used())[0] == {'a', 'b', 'c'}
+    # 单独关联验收要求不能把它的材料附加到生成正文。
+    assert (await used())[0] == {'c'}
     doc['edges'].append({'id': 'bc', 'source_card': 'b', 'source_port': 'criterion', 'target_card': 'c', 'target_port': 'acceptance_basis'})
     doc['input_order']['c']['acceptance_basis'] = ['bc']
     await save()
@@ -82,10 +85,10 @@ async def test_equal_requirement_text_keeps_distinct_sources(canvas_client):
     doc = canvas['document']
     doc.update(cards=[*[
         {'id': name, 'type': 'direction.criterion', 'criterion_id': name, 'name': name,
-         'standard': {'state': 'fact', 'text': '相同标准正文'}} for name in ['first', 'second']],
-        {'id': 'model', 'type': 'model.text'}], edges=[
-        {'id': name, 'source_card': name, 'source_port': 'text', 'target_card': 'model', 'target_port': 'text'} for name in ['first', 'second']],
-        input_order={'model': {'text': ['first', 'second']}})
+         'acceptance_requirements': [{'id': 'one', 'content': '相同标准正文'}]} for name in ['first', 'second']],
+        {'id': 'model', 'type': 'model.text', 'prompt': {'segments': [
+            {'id': name, 'kind': 'requirement', 'card_id': name, 'requirement_id': 'one'} for name in ['first', 'second']
+        ]}}])
     saved = await canvas_client.put(url, json={'request_id': 'save', 'expected_revision': 0, 'document': doc})
     assert saved.status_code == 200, saved.text
     compiled = (await canvas_client.get(url + '/cards/model/compile')).json()['data']
@@ -102,10 +105,13 @@ async def test_missing_effective_source_blocks_only_adopted_standard_and_retains
     doc.update(cards=[{'id': 'a', 'type': 'content.text', 'text': '参考正文'},
         {'id': 'b', 'type': 'direction.criterion', 'criterion_id': 'b', 'name': '标准',
          'standard': {'state': 'fact', 'document': {'segments': [{'id': 'ref', 'kind': 'reference', 'source': source}]}}},
-        {'id': 'd', 'type': 'model.text'}], edges=[
+        {'id': 'shot', 'type': 'direction.shot', 'visible_result': {'state': 'fact', 'text': '画面'}},
+        {'id': 'd', 'type': 'model.text', 'input_bindings': [
+            {'id': 'shot', 'input_port': 'text', 'source': {**source, 'card_id': 'shot'}}]}], edges=[
         {'id': 'ab', 'source_card': 'a', 'source_port': 'text', 'target_card': 'b', 'target_port': 'text'},
-        {'id': 'bd', 'source_card': 'b', 'source_port': 'text', 'target_card': 'd', 'target_port': 'text'}],
-        input_order={'b': {'text': ['ab']}, 'd': {'text': ['bd']}})
+        {'id': 'bs', 'source_card': 'b', 'source_port': 'criterion', 'target_card': 'shot', 'target_port': 'acceptance_basis'},
+        {'id': 'sd', 'source_card': 'shot', 'source_port': 'text', 'target_card': 'd', 'target_port': 'text'}],
+        input_order={'b': {'text': ['ab']}, 'shot': {'acceptance_basis': ['bs']}, 'd': {'text': ['sd']}})
     response = await canvas_client.put(url, json={'request_id': 'initial', 'expected_revision': 0, 'document': doc})
     assert response.status_code == 200, response.text
     doc = (await canvas_client.get(url)).json()['data']['document']
@@ -121,7 +127,7 @@ async def test_missing_effective_source_blocks_only_adopted_standard_and_retains
     response = await canvas_client.put(url, json={'request_id': 'inactive', 'expected_revision': 2, 'document': doc})
     assert response.status_code == 200, response.text
     compiled = (await canvas_client.get(url + '/cards/d/compile')).json()['data']
-    assert {item['source']['card_id'] for item in compiled['used']} == {'b'}
+    assert {item['source']['card_id'] for item in compiled['used']} == {'shot', 'b'}
     assert not [issue for issue in compiled['diagnostics'] if issue['code'] != 'MODEL_REQUIRED'], compiled
     doc['cards'] = doc['cards'][1:]
     doc['edges'] = doc['edges'][1:]

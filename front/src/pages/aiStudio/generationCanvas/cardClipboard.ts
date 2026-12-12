@@ -26,7 +26,7 @@ export function copyRestriction(card: GenerationCard): string | undefined {
     if (!value || typeof value !== 'object') return false
     if (Array.isArray(value)) return value.some(hasReference)
     const record = value as Record<string, unknown>
-    if ('canvas_id' in record && 'card_id' in record || record.kind === 'reference') return true
+    if ('canvas_id' in record && 'card_id' in record || record.kind === 'reference' || record.kind === 'requirement') return true
     return Object.entries(record).some(([key, child]) => key !== 'origin' && hasReference(child))
   }
   return hasReference(card) ? '请先解除卡片的真实引用；失效绑定也需解除' : undefined

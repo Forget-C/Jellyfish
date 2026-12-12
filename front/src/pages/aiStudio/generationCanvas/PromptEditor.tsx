@@ -6,7 +6,7 @@ import { FileTextOutlined, PictureOutlined } from '@ant-design/icons'
 import { buildFileDownloadUrl } from '../assets/utils'
 import { createPortal, flushSync } from 'react-dom'
 import { Button, Input, Popover, Select, Space } from 'antd'
-import type { CanvasDocument, OutputIdentity, PromptText } from '../../../services/generated'
+import type { CanvasDocument, OutputIdentity, PromptRequirement, PromptText, AcceptanceRequirement } from '../../../services/generated'
 import type { GenerationCard } from './graphRules'
 import type { EditorPromptDocument as PromptDocument, EditorPromptReference as PromptReference, EditorPromptInstruction as PromptInstruction } from './inputBindings'
 import { referenceIssue, sourceKey, referencesIn } from './promptRules'
@@ -18,6 +18,7 @@ function validClipboardSegment(segment: unknown): boolean {
   const value = segment as Record<string, unknown>
   if (typeof value.id !== 'string' || !value.id || value.id.length > 128) return false
   if (value.kind === 'text') return typeof value.text === 'string'
+  if (value.kind === 'requirement') return typeof value.card_id === 'string' && !!value.card_id && typeof value.requirement_id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(value.requirement_id)
   if (value.kind === 'reference') {
     const source = value.source as Record<string, unknown> | undefined
     return !!source && ['canvas_id', 'card_id', 'port_id'].every(key => typeof source[key] === 'string' && (source[key] as string).length > 0) && Number.isInteger(source.position) && (source.position as number) >= 0
@@ -30,11 +31,16 @@ function copyClipboardSegment(segment: NonNullable<PromptDocument['segments']>[n
 /** 绑定身份回填不改变编辑内容；避免仅元数据变化时重建 DOM、清空活动光标。 */
 function contentKey(document: PromptDocument) {
   const reference = (item: PromptReference) => ({ id: item.id, kind: item.kind, source: item.source })
-  return JSON.stringify((document.segments || []).map(segment => segment.kind === 'reference' ? reference(segment) : segment.kind === 'instruction' ? { ...segment, references: (segment.references || []).map(reference) } : { id: segment.id, kind: segment.kind, text: segment.text || '', ...(segment.literal ? { literal: true } : {}) }))
+  return JSON.stringify((document.segments || []).map(segment => segment.kind === 'reference' ? reference(segment) : segment.kind === 'requirement' ? segment : segment.kind === 'instruction' ? { ...segment, references: (segment.references || []).map(reference) } : { id: segment.id, kind: segment.kind, text: segment.text || '', ...(segment.literal ? { literal: true } : {}) }))
 }
 
 /** 关联区与正文候选共用引用插入入口；模型通过绑定保存来源，设计宿主通过字段文档保存来源。 */
-export type PromptEditorHandle = { insertReference: (source: OutputIdentity) => void; readVisible: () => PromptDocument }
+export type PromptEditorHandle = {
+  insertReference: (source: OutputIdentity) => void
+  readVisible: () => PromptDocument
+  requirementAction: (content: string) => string
+  insertRequirement: (owner: string, item: AcceptanceRequirement) => void
+}
 
 /** DOM 仅作为输入表面；持久值是有稳定身份的片段，组合输入期间不重建 DOM。 */
 export function PromptEditor({ compact = false, onSubmit, submitDisabled, toolsHost, document, card, value, onChange, onInputActivity, disabled, candidates: incomingCandidates = [], referenceActionsRef, fieldLabel, fieldDescriptionId, fieldPlaceholder, allReferences = false }: { fieldLabel?: string; fieldDescriptionId?: string; fieldPlaceholder?: string; allReferences?: boolean; referenceActionsRef?: Ref<PromptEditorHandle>; compact?: boolean; onSubmit?: () => void; submitDisabled?: boolean; toolsHost?: HTMLElement | null; document: CanvasDocument; card: GenerationCard; value: PromptDocument; onChange: (value: PromptDocument) => void; onInputActivity?: (composing: boolean) => void; disabled?: boolean; candidates?: Candidate[] }) {
@@ -98,13 +104,22 @@ export function PromptEditor({ compact = false, onSubmit, submitDisabled, toolsH
     const candidate = candidates.find(item => sourceKey(item.source) === sourceKey(reference.source))
     return candidate?.displayLabel || candidate?.token || uiText("@缺失({{card_id}}:{{value2}})", { card_id: reference.source.card_id, value2: reference.source.position + 1 })
   }
+  const requirementText = (segment: PromptRequirement) => {
+    const owner = document.cards?.find(row => row.id === segment.card_id)
+    if (!owner || !('acceptance_requirements' in owner) || owner.id !== card.id && owner.type !== 'direction.criterion') return
+    return owner.acceptance_requirements?.find(item => item.id === segment.requirement_id)?.content.trim()
+  }
+  const tokenLabel = (segment: PromptRequirement | PromptReference | PromptInstruction) => {
+    if (segment.kind === 'requirement') return requirementText(segment) || uiText("缺失验收要求")
+    return segment.kind === 'reference' ? label(segment) : `/${segment.command}`
+  }
   const draw = (next: PromptDocument) => {
     if (!root.current) return
     root.current.replaceChildren(...(next.segments || []).map(segment => {
       if (segment.kind === 'text') { const node = window.document.createElement('span'); node.dataset.textId = segment.id; node.dataset.segmentId = segment.id; if (segment.literal) node.dataset.literalText = 'true'; node.textContent = segment.text || ''; return node }
       const node = window.document.createElement('span'); node.contentEditable = 'false'; node.dataset.segment = JSON.stringify(segment); node.dataset.segmentId = segment.id
       node.className = 'generation-prompt-token'
-      node.textContent = segment.kind === 'reference' ? label(segment) : `/${segment.command}`
+      node.textContent = tokenLabel(segment)
       if (segment.kind === 'reference') { node.title = uiText(referenceIssue(document, card, segment.source, candidates)); node.dataset.invalid = String(!!node.title) }
       return node
     }))
@@ -119,6 +134,13 @@ export function PromptEditor({ compact = false, onSubmit, submitDisabled, toolsH
       const segment = segments.get(previous.id) || previous
       node.dataset.segment = JSON.stringify(segment)
       node.dataset.segmentId = segment.id
+      if (segment.kind === 'requirement') {
+        const text = requirementText(segment)
+        const display = text || uiText("缺失验收要求")
+        if (node.textContent !== display) node.textContent = display
+        node.dataset.invalid = String(!text)
+        node.title = uiText("动态引用验收要求")
+      }
       if (segment.kind === 'reference') { const text = label(segment); if (node.textContent !== text) node.textContent = text; node.title = uiText(referenceIssue(document, card, segment.source, candidates)); node.dataset.invalid = String(!!node.title) }
     })
   })
@@ -248,29 +270,54 @@ export function PromptEditor({ compact = false, onSubmit, submitDisabled, toolsH
     rememberSelection()
     return changed
   }
-  const insert = (reference: PromptReference) => {
+  const replacementRange = (content: string) => {
+    const range = savedRange.current
+    if (!root.current || !content.trim()) return
+    if (range && !range.collapsed && root.current.contains(range.commonAncestorContainer) && !range.cloneContents().querySelector('[data-segment]')) return range.cloneRange()
+    const walker = window.document.createTreeWalker(root.current, NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (node.parentElement?.closest('[data-segment]')) continue
+      const start = node.textContent?.indexOf(content) ?? -1
+      if (start < 0) continue
+      const match = window.document.createRange()
+      match.setStart(node, start)
+      match.setEnd(node, start + content.length)
+      return match
+    }
+  }
+  const insert = (reference: PromptReference | PromptRequirement, replacement?: Range) => {
     if (disabled || composing.current) return
     const selection = window.getSelection()
     const current = selection?.rangeCount ? selection.getRangeAt(0) : undefined
     let range = current && root.current?.contains(current.commonAncestorContainer) ? current.cloneRange() : savedRange.current?.cloneRange()
     if (!root.current) return
+    if (reference.kind === 'requirement' && !replacement && range && !range.collapsed) range.collapse(false)
+    if (replacement) range = replacement
     const append = !range || !root.current.contains(range.commonAncestorContainer)
     if (append) { range = window.document.createRange(); range.selectNodeContents(root.current); range.collapse(false) }
     if (!range) return
-    if (query && range.startContainer.nodeType === Node.TEXT_NODE && (range.startContainer.textContent || '').slice(0, range.startOffset).endsWith(query)) range.setStart(range.startContainer, range.startOffset - query.length)
+    if (reference.kind === 'reference' && query && range.startContainer.nodeType === Node.TEXT_NODE && (range.startContainer.textContent || '').slice(0, range.startOffset).endsWith(query)) range.setStart(range.startContainer, range.startOffset - query.length)
     range.deleteContents(); setQuery('')
-    const node = window.document.createElement('span'); node.contentEditable = 'false'; node.dataset.segment = JSON.stringify(reference); node.className = 'generation-prompt-token'; node.textContent = label(reference)
+    const node = window.document.createElement('span'); node.contentEditable = 'false'; node.dataset.segment = JSON.stringify(reference); node.className = 'generation-prompt-token'; node.textContent = tokenLabel(reference)
     range.insertNode(node)
-    const trailing = append && !imageMentions ? window.document.createTextNode(' ') : undefined
+    const trailing = reference.kind === 'reference' && append && !imageMentions ? window.document.createTextNode(' ') : undefined
     if (trailing) node.after(trailing)
     range.setStartAfter(trailing || node); range.collapse(true)
     root.current.focus(); selection?.removeAllRanges(); selection?.addRange(range)
     publish(read()); rememberSelection()
   }
-  useImperativeHandle(referenceActionsRef, () => ({ readVisible: read, insertReference: source => {
-    const candidate = candidates.find(item => sourceKey(item.source) === sourceKey(source))
-    if (candidate?.available && !candidate.disabledReason) insert({ id: crypto.randomUUID(), kind: 'reference', source: candidate.source })
-  } }))
+  useImperativeHandle(referenceActionsRef, () => ({ readVisible: read,
+    requirementAction: content => {
+      const range = replacementRange(content)
+      if (!range) return uiText("引用到正文")
+      return range.toString() === content ? uiText("替换相同正文") : uiText("替换选中文字")
+    },
+    insertRequirement: (owner, item) => insert({ id: crypto.randomUUID(), kind: 'requirement', card_id: owner, requirement_id: item.id }, replacementRange(item.content)),
+    insertReference: source => {
+      const candidate = candidates.find(item => sourceKey(item.source) === sourceKey(source))
+      if (candidate?.available && !candidate.disabledReason) insert({ id: crypto.randomUUID(), kind: 'reference', source: candidate.source })
+    },
+  }))
   const tools = <Space wrap>
       {card.type === 'model.video' && <Select<string> disabled={disabled} aria-label={uiText("系统指令")} placeholder={uiText("添加系统指令")} value={undefined} options={['首帧参考', '尾帧参考', '关键帧参考', '主体参考'].map(command => ({ value: command, label: `/${uiText(command)}` }))}
         onChange={command => { if (command) publish({ segments: [...(read().segments || []), { id: crypto.randomUUID(), kind: 'instruction', command, parameters: {}, references: [] }] }, true) }} />}
@@ -357,12 +404,12 @@ export function PromptEditor({ compact = false, onSubmit, submitDisabled, toolsH
         let segments: NonNullable<PromptDocument['segments']> | undefined
         if (payload && payload.length < 1000000) try {
           const parsed = JSON.parse(payload)
-          if (Array.isArray(parsed.segments) && parsed.segments.length <= 10000 && parsed.segments.every(validClipboardSegment)) segments = parsed.segments.map(copyClipboardSegment)
+          if (Array.isArray(parsed.segments) && parsed.segments.length <= 10000 && parsed.segments.every((segment: unknown) => validClipboardSegment(segment) && ((segment as { kind: string }).kind !== 'requirement' || parsed.canvas_id === document.id && !fieldLabel))) segments = parsed.segments.map(copyClipboardSegment)
         } catch { /* Invalid clipboard data falls back to literal text. */ }
         const selection = window.getSelection(), range = selection?.rangeCount ? selection.getRangeAt(0) : undefined
         if (range && root.current?.contains(range.commonAncestorContainer)) {
           range.deleteContents(); const fragment = window.document.createDocumentFragment()
-          if (segments) for (const segment of segments) { const span = window.document.createElement('span'); if (segment.kind !== 'text') { span.contentEditable = 'false'; span.dataset.segment = JSON.stringify(segment); span.className = 'generation-prompt-token'; span.textContent = segment.kind === 'reference' ? label(segment) : `/${segment.command}` } else { span.textContent = segment.text || ''; if (segment.literal) span.dataset.literalText = 'true' } fragment.append(span) }
+          if (segments) for (const segment of segments) { const span = window.document.createElement('span'); if (segment.kind !== 'text') { span.contentEditable = 'false'; span.dataset.segment = JSON.stringify(segment); span.className = 'generation-prompt-token'; span.textContent = tokenLabel(segment) } else { span.textContent = segment.text || ''; if (segment.literal) span.dataset.literalText = 'true' } fragment.append(span) }
           else fragment.append(window.document.createTextNode(event.clipboardData.getData('text/plain')))
           range.insertNode(fragment); publish(read()); if (!segments) confirm()
         }
