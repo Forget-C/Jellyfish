@@ -147,6 +147,7 @@ async def test_post_check_sends_audio_free_video_and_validates_evidence_ranges(r
             document = (await client.get(url)).json()['data']['document']
             document['cards'][0]['prompt']['segments'][0]['text'] = '修改为先蓝后红'
             document['cards'][0]['acceptance_requirements'] = [
+                {'id': 'steps', 'content': '全程只有脚步声'},
                 {'id': 'change', 'content': '由红转蓝'},
                 {'id': 'empty_space', 'content': '切换前画面中心保持留白'},
                 {'id': 'colors', 'content': '主要颜色可识别', 'scope': '首帧'},
@@ -154,7 +155,10 @@ async def test_post_check_sends_audio_free_video_and_validates_evidence_ranges(r
             await save_canvas(client, url, document, 2)
             preview = (await client.get(inspection)).json()['data']
             assert preview['observation_method'] == 'video_mixed' and preview['estimated_calls'] == 2
-            assert {item['field_id'] for item in preview['items'] if item['field_id'] != 'colors'} == {'prompt:motion:0', 'empty_space', 'change'}
+            steps = next(item for item in preview['items'] if item['field_id'] == 'steps')
+            assert steps['availability'] == 'unavailable' and '音轨未核验' in steps['reason']
+            assert steps['estimated_calls'] == 0
+            assert {item['field_id'] for item in preview['items'] if item['field_id'] not in ('steps', 'colors')} == {'prompt:motion:0', 'empty_space', 'change'}
 
             assert 'native_audio_output' in preview['basis']['parameters'] and 'audio' in preview['basis']['parameters']
             # One request admits just the selected process field.
@@ -219,6 +223,6 @@ async def test_post_check_sends_audio_free_video_and_validates_evidence_ranges(r
             limited = (await client.get(inspection)).json()['data']
             assert limited['observation_method'] == 'video_frame' and limited['estimated_calls'] == 1
             assert all(item['availability'] == 'unavailable' and '视频序列' in item['reason']
-                       for item in limited['items'] if item['field_id'] != 'colors')
+                       for item in limited['items'] if item['field_id'] not in ('steps', 'colors'))
         finally:
             worker.text_pool.shutdown(wait=False)

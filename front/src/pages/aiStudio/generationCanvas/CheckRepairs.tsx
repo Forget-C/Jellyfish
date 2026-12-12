@@ -8,6 +8,7 @@ import { CheckRepairContext } from './PromptEditingContext'
 import { historicalProductOptionLabel } from './HistoricalCheckProduct'
 import type { RecheckContext } from './CheckRecheckForm'
 
+const productKey = (row: CanvasCheckProduct) => JSON.stringify([row.run_id, row.node_id, row.position])
 const states = { pending: '待审批', rejected: '已拒绝', applied: '已应用', conflict: '写入冲突', failed: '写入失败', no_change: '未产生修改', superseded: '已替代' }
 type Props = RecheckContext & { report: CanvasCheckReportRead; itemId: string }
 
@@ -34,11 +35,11 @@ function ReviewProduct({ link, pair, canvasId, projectId, report, onReport, open
   Props & { link: CanvasCheckRepair; pair: CanvasCheckProduct[] }) {
   const uiText = useUiText()
   const [products, setProducts] = useState<CanvasCheckProduct[]>()
-  const [choice, setChoice] = useState<number>()
+  const [choice, setChoice] = useState<string>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [side, setSide] = useState<'left' | 'right'>(pair[0]?.source.card_id === link.target_id ? 'left' : 'right')
-  const product = choice !== undefined && products?.[choice]
+  const product = products?.find(row => productKey(row) === choice)
   const [modelId, setModelId] = useState(report.check_model_id || undefined)
   const model = repairModels?.find(item => item.id === modelId)
   const submit = async () => {
@@ -69,7 +70,7 @@ function ReviewProduct({ link, pair, canvasId, projectId, report, onReport, open
     {products?.length === 0 && <p>{uiText('暂无新产物')}</p>}
     {products?.length ? <>
       <Select aria-label={uiText('选择新产物')} value={choice} onChange={setChoice} disabled={busy}
-        options={products.map((row, value) => ({ value, label: historicalProductOptionLabel(row) }))} />
+        options={products.map(row => ({ value: productKey(row), label: historicalProductOptionLabel(row) }))} />
       {!!pair.length && <Select aria-label={uiText('替换接缝一侧')} value={side} onChange={setSide} disabled={busy}
         options={pair.map((row, i) => ({ value: i ? 'right' : 'left', label: historicalProductOptionLabel(row), disabled: row.source.card_id !== link.target_id }))} />}
       <label>{uiText('本次验收模型')}

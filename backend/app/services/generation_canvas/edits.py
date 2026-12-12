@@ -403,7 +403,9 @@ async def _project_intents(store, canvas, document, group_id: str, intents: list
     from app.services.generation_canvas.assistant_removals import apply_removal, removal_impact
     from app.services.generation_canvas.assistant_structure import apply_structural_change
     from app.services.generation_canvas.assistant_video_inputs import check_video_input
+    from app.services.generation_canvas.current_state import CanvasCurrentState
 
+    outputs = None
     for change in intents:
         current = None
         if isinstance(change.target, VideoInputTarget):
@@ -429,7 +431,9 @@ async def _project_intents(store, canvas, document, group_id: str, intents: list
             if field is not None:
                 current = field.text
                 if current == change.before:
-                    apply_text(card, field, change.target, change.after, document)
+                    if outputs is None and isinstance(change.target, ModelPromptSegmentEdit) and change.target.basis_ids:
+                        outputs = await CanvasCurrentState(store.db, store.project_id).current_outputs(canvas)
+                    apply_text(card, field, change.target, change.after, document, outputs=outputs)
                     continue
         raise diagnostic('EDIT_SOURCE_CHANGED', '改动目标或来源已变化，请重新预演', {'group_id': group_id})
 

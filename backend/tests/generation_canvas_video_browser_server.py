@@ -39,7 +39,7 @@ def provider(request):
         if 'left' in context:
             control.setdefault('seams', []).append([item['type'] for item in content[1:]])
             reply = {'outcome': 'nonconforming', 'message': '接缝处换手', 'suggestion': '下一段改回左手',
-                     'left': {'description': '左手持物', 'start_ms': 2000, 'end_ms': 2900},
+                     'left': {'description': '左手持物', 'start_ms': 2000, 'end_ms': 3000},
                      'right': {'description': '右手持物', 'start_ms': 0, 'end_ms': 800}}
         else:
             reply = {'results': [{'item_id': row['item_id'], 'outcome': 'conforming', 'message': '可见持物',

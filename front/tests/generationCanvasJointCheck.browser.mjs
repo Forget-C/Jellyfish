@@ -95,6 +95,14 @@ try {
   assert.equal(reports.length, 1)
   assert.deepEqual(reports[0].joint_products.map(item => item.run_id), versions)
   assert.deepEqual(reports[0].results[0].observed_media.map(item => item.description), ['左手持物', '右手持物'])
+  await dialog.getByRole('button', { name: '补充说明后重新检查' }).click()
+  await dialog.getByRole('textbox', { name: '本次复核说明' }).fill('核对持物手')
+  await dialog.getByRole('button', { name: '按原报告复核' }).click()
+  await dialog.getByRole('button', { name: '查看最新报告' }).click()
+  await dialog.getByText(/原报告复核 ·/).click()
+  await dialog.getByText(/本次复核说明.*核对持物手/).waitFor()
+  await dialog.getByText('接缝处换手', { exact: true }).waitFor()
+  assert.deepEqual(await controls(), [['video_url', 'video_url'], ['video_url', 'video_url']])
 } catch (error) {
   await page?.screenshot({ path: join(output, 'failure.png') }).catch(() => {})
   throw error

@@ -30,13 +30,15 @@ def _clean_card(card, removed, designs):
         carried = [source for item in card.get('input_bindings', [])
                    for source in designs.get(item['source']['card_id'], [])]
         _filter(card, 'design_media_uses', lambda use: use['source'] in carried)
-    _filter(card.get('prompt') or {}, 'segments', lambda item: _references(item, removed, bindings))
+    prompt = card.get('prompt') or {}
+    expired = {item['id'] for item in prompt.get('segments', []) if not _references(item, removed, bindings)}
+    _filter(prompt, 'segments', lambda item: item['id'] not in expired)
     _filter(card, 'prompt_basis', lambda record: record['card_id'] not in removed)
     for key in ('visible_result', 'narrative_role', 'estimated_duration', 'standard'):
         field = card.get(key)
         if isinstance(field, dict):
             _filter(field.get('document') or {}, 'segments', lambda item: _references(item, removed, bindings))
-    return bindings
+    return bindings, expired
 
 
 def _storyboard(board, removed, bindings):
@@ -49,18 +51,18 @@ def _storyboard(board, removed, bindings):
             if segment['basis_card_id'] in removed:
                 segment['basis_card_id'] = shot['card_id']
             _filter(segment, 'condition_ids', lambda key: key not in conditions)
-    for link in board.get('visual_continuity', {}).values():
+    for card_id, link in board.get('visual_continuity', {}).items():
         saved = link.get('suspended')
         if not saved:
             continue
-        expired = bindings.get(saved['model_id'], set())
+        removed_bindings, expired = bindings.get(card_id, (set(), set()))
         for key in ('input_bindings', 'design_media_uses'):
             for index, item in list(saved.get(key, {}).items()):
                 if item['source']['card_id'] in removed:
-                    expired.add(item['id'])
+                    removed_bindings.add(item['id'])
                     del saved[key][index]
         for index, item in list(saved.get('prompt_segments', {}).items()):
-            if not _references(item, removed, expired):
+            if not _references(item, removed, removed_bindings):
                 del saved['prompt_segments'][index]
                 expired.add(item['id'])
         _filter(saved, 'prompt_order', lambda key: key not in expired)

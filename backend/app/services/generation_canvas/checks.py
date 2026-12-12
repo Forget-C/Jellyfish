@@ -363,8 +363,7 @@ class CanvasChecks:
                         result = results.get(execution.item_id) if isinstance(results, dict) else fact.result
                         if result:
                             report.results.append(CanvasCheckResult.model_validate(result))
-                            if not report.joint_products:
-                                report.recheck_item_ids.append(execution.item_id)
+                            report.recheck_item_ids.append(execution.item_id)
                         else:
                             execution.status, execution.reason = 'failed', '检查模型未返回可解析的本项结论'
             retired = row.report.get('_retired_items', ())

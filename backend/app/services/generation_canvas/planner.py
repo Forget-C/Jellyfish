@@ -23,7 +23,7 @@ async def plan(current_state, canvas, command, *, lock_config=False):
     compiled = basis.compiled
     if not lock_config and basis.card.prompt_basis:
         from app.services.generation_canvas.prompt_basis import review_basis
-        compiled.prompt_basis_status = review_basis(document, basis.card)
+        compiled.prompt_basis_status = review_basis(document, basis.card, outputs)
     nodes = {card_id: {'compiled': compiled, 'basis': basis.public_basis}}
     reused = {item.result_set_id for item in compiled.used if item.result_set_id}
     diagnostics = list(compiled.diagnostics)

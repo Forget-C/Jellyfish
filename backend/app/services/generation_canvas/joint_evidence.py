@@ -10,6 +10,7 @@ from app.schemas.canvas_checks import (
 )
 from app.services.generation_canvas.check_media import load_check_image, load_check_video_frame, load_check_video_sequence
 from app.services.generation_canvas.check_product_video import VIDEO_SAMPLE_FPS
+from app.services.generation_canvas.check_rechecks import recheck_prompt
 from app.services.generation_canvas.joint_checks import BOUNDARIES, SCOPE
 
 _INSTRUCTIONS = (
@@ -17,7 +18,7 @@ _INSTRUCTIONS = (
     '。left 是前段末尾，right 是后段开头，媒体按此顺序附上。只根据看见的双侧证据判断，不推测遮挡或音轨。'
     '仅返回 JSON 对象，含 outcome（conforming、nonconforming、risk、indeterminate）、理由 message、改进建议 suggestion、'
     '两侧证据 left 与 right。两侧分别用 description 描述画面或逐字引用文字。连续视频须给各自片内毫秒区间 start_ms 和 end_ms，'
-    '时间从该段第一帧算起，前段覆盖最后半秒、后段覆盖最初半秒，证据各不少于半秒。没有足够证据填 null，结果 indeterminate。'
+    '时间从该段第一帧算起，前段 end_ms 必须等于 duration_ms，后段 start_ms 必须为 0，证据各不少于半秒。没有足够证据填 null，结果 indeterminate。'
 )
 
 
@@ -69,7 +70,7 @@ def _locate(result, row, side, evidence, media):
         start, end = evidence.start_ms, evidence.end_ms
         if start is None or end is None or not 0 <= start < end <= duration or (end - start) * VIDEO_SAMPLE_FPS < 1000:
             return False
-        if (duration - end if side == 'left' else start) * VIDEO_SAMPLE_FPS > 1000:
+        if (side == 'left' and end != duration) or (side == 'right' and start != 0):
             return False
         media.evidence_range = CanvasCheckMediaInterval(start_ms=bounds.start_ms + start, end_ms=bounds.start_ms + end)
     media.description = evidence.description
@@ -99,9 +100,10 @@ async def observe_joint(sessions, task, model):
         if bounds := observed.video_range:
             context[side]['duration_ms'] = bounds.end_ms - bounds.start_ms
         blocks.append(block)
+    instructions, context = recheck_prompt(_INSTRUCTIONS, context, task.input_snapshot)
     payload = json.dumps(context, ensure_ascii=False)
     content = [{'type': 'text', 'text': payload}, *blocks] if blocks else payload
-    reply = await model.ainvoke([SystemMessage(content=_INSTRUCTIONS), HumanMessage(content=content)])
+    reply = await model.ainvoke([SystemMessage(content=instructions), HumanMessage(content=content)])
     try:
         answer = _Answer.model_validate_json(reply.content)
     except (ValidationError, TypeError):

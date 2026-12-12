@@ -8,14 +8,14 @@ import pytest
 
 from app.models.llm import Model, ModelSettings
 from app.task_worker import TaskWorker
-from tests.chat_events import canvas_chat_action_url, observe_canvas_turn
+from tests.chat_events import canvas_chat_action_url, canvas_chat_url, observe_canvas_turn, wait_for_chat_event
 from tests.test_generation_canvas_checks import save_canvas
 from tests.test_generation_canvas_runs import accept, runtime  # noqa: F401
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('runtime', ['independent'], indirect=True)
-@pytest.mark.parametrize('action', ['reject', 'conflict', 'approve'])
+@pytest.mark.parametrize('action', ['reject', 'conflict', 'approve', 'quality'])
 async def test_rework_requires_actual_edit_and_manual_regeneration(runtime, monkeypatch, action):
     async with runtime.sessions.begin() as db:
         model = await db.get(Model, runtime.model_id)
@@ -28,6 +28,9 @@ async def test_rework_requires_actual_edit_and_manual_regeneration(runtime, monk
     calls, generated, seen = [], [], []
     original = httpx.AsyncClient.send
 
+    quality = action == 'quality'
+    check_request = {}
+
     async def respond(http, request, **kwargs):
         if request.url.host != 'frozen.test':
             return await original(http, request, **kwargs)
@@ -39,6 +42,8 @@ async def test_rework_requires_actual_edit_and_manual_regeneration(runtime, monk
             name = 'preview_canvas_changes' if count else 'read_canvas'
             change = {'card_id': 'm', 'target': {'kind': 'model_prompt_segment', 'segment_id': 'body'}, 'text': '保持右手持伞'}
             args = {'groups': [{'title': '固定右手', 'changes': [{'kind': 'edit_field', 'change': change}]}]} if count else {}
+            if check_request:
+                name, args = 'request_canvas_check', check_request
             message['tool_calls'] = [{'id': name, 'type': 'function', 'function': {'name': name, 'arguments': json.dumps(args)}}]
         return httpx.Response(200, request=request, json={'id': 'answer', 'object': 'chat.completion',
             'created': 1, 'model': body['model'], 'choices': [{'index': 0, 'message': message,
@@ -77,14 +82,27 @@ async def test_rework_requires_actual_edit_and_manual_regeneration(runtime, monk
         await tick()
         old, = await get(checks + '/products')
         path = checks + f"/products/{old['run_id']}/{old['node_id']}/0"
-        plan = await get(path)
-        response = await client.post(path + '/runs', json={'expected_revision': plan['revision'],
-            'basis_hash': plan['basis']['basis_hash'], 'expected_calls': 1})
+        if quality:
+            check_request.update(card_id='m', quality=True, run_id=old['run_id'], node_id=old['node_id'], position=0)
+            current = await get(url)
+            paused = await observe_canvas_turn(client, url, json={'request_id': 'review', 'text': '请专业审看这次结果',
+                'context': {'draft': current['document'], 'revision': current['revision'], 'scope': 'selection', 'card_ids': ['m']}})
+            question = paused.detail['question']
+            session = canvas_chat_url(url)
+            response = await client.post(session + '/turns/review/answer', json={
+                'question_id': question['id'], 'answer': question['options'][0]})
+            await wait_for_chat_event(client, session, 'review', 'turn.completed', 'turn.interrupted')
+            check_request.clear()
+            action = 'approve'
+        else:
+            plan = await get(path)
+            response = await client.post(path + '/runs', json={'expected_revision': plan['revision'],
+                'basis_hash': plan['basis']['basis_hash'], 'expected_calls': 1})
         assert response.is_success, response.text
         await tick()
         report, = await get(checks + '/reports')
         finding, = report['results']
-        assert finding['outcome'] == 'nonconforming'
+        assert finding['outcome'] == ('risk' if quality else 'nonconforming')
         issue = {'report_id': report['id'], 'item_id': finding['item_id']}
         current = await get(url)
         turn = await observe_canvas_turn(client, url, json={'request_id': 'repair', 'text': '修改所选生成卡以处理验收问题，核对原证据并提交可预览的修改建议。',
@@ -125,10 +143,10 @@ async def test_rework_requires_actual_edit_and_manual_regeneration(runtime, monk
         latest, original_report = await get(checks + '/reports')
         assert latest['repair_id'] == link['id'] and latest['product']['run_id'] == new['run_id']
         assert original_report['repairs'][0]['review_ids'] == [latest['id']]
-        assert latest['results'][0]['outcome'] == 'nonconforming'
+        assert latest['results'][0]['outcome'] == ('risk' if quality else 'nonconforming')
         assert latest['results'][0]['submitted_excerpt'] == '仍然换到左手'
         assert original_report['results'][0]['submitted_excerpt'] == '换到左手'
-        assert len(calls) == 2 and '右手持伞' in str(calls[-1]['requirements'])
+        assert len(calls) == 2 and ('中途换手' if quality else '右手持伞') in str(calls[-1]['requirements'])
         assert len(generated) == 2
     finally:
         worker.text_pool.shutdown(wait=False)

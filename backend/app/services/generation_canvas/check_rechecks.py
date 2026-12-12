@@ -127,7 +127,19 @@ class CanvasCheckRechecks:
             elif (snapshot['item_id'] != item.id or not isinstance(observation, dict) or not observation
                   or item.input_stamp != digest(observation)):
                 raise ValueError('item basis mismatch')
-            inputs, unavailable = await self._media_inputs(original, item, category, observation, config)
+            if category == 'joint':
+                index = original.items.index(item)
+                pair = original.joint_products[index:index + 2]
+                if len(pair) != 2 or observation['pair'] != [row.model_dump(mode='json') for row in pair]:
+                    raise ValueError('joint pair mismatch')
+                report.joint_products = pair
+                inputs = [('check_product', i, row.file_id) for i, row in enumerate(pair) if row.file_id]
+                files = await owned_check_files(self.db, self.project_id, {row.file_id for row in pair if row.file_id}, lock=True)
+                if any(row.file_id and (row.file_id not in files or files[row.file_id].type != row.modality) for row in pair):
+                    raise ValueError('missing joint media')
+                unavailable = None
+            else:
+                inputs, unavailable = await self._media_inputs(original, item, category, observation, config)
         except (CanvasDomainError, KeyError, TypeError, ValueError) as error:
             raise _missing_basis(original.id, item.id) from error
         if unavailable is not None:
