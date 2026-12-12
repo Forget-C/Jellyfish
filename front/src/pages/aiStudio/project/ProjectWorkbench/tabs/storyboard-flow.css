@@ -119,3 +119,4 @@
   margin: 0;
   border: 0;
 }
+.storyboard-submission { display: grid; gap: 4px; padding-block: 8px; overflow-y: auto; max-height: 120px; }

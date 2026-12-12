@@ -11,4 +11,6 @@ export type GenerationRequest = {
     continuity?: (SceneContinuity | null);
     scene_id?: (string | null);
     retry_task_id?: (string | null);
+    request_id?: (string | null);
+    scene_ids?: (Array<string> | null);
 };

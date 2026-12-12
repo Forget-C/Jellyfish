@@ -551,7 +551,7 @@ try {
   await check('转场').click()
   await showScene('转场').click()
   const independent = drawer.locator('section section').filter({ hasText: '转场' }).getByRole('button', { name: '生成本场' })
-  await drawer.getByText('立即生成（1 场）· 转场', { exact: true }).waitFor()
+  await drawer.getByText('立即生成（1 场） · 转场', { exact: true }).waitFor()
   await drawer.getByText(/雨景 · 请补充承接说明或补选前场/).waitFor()
   assert.ok(await independent.isEnabled())
   await button('开始生成（1 场）').click()
