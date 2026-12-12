@@ -100,6 +100,11 @@ try {
   assert.deepEqual(withShared.contexts, originalNotes.contexts)
   assert.deepEqual(withShared.scenes, originalNotes.scenes)
   assert.equal(withShared.shooting_notes[0].excerpt, '身。起身')
+  const missingNotes = await fetch(path + '/context' + query, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-Storyboard-Window': editorWindow },
+    body: JSON.stringify({ revision: withShared.revision, scene_id: '1', scope: 'shared_notes' }),
+  })
+  assert.equal(missingNotes.status, 422)
   await manage.press('Enter')
   await button('定位原文').click()
   await page.waitForFunction(node => node.value.slice(node.selectionStart, node.selectionEnd) === '身。起身', await passage.elementHandle())
@@ -110,9 +115,9 @@ try {
   await saveShared.click()
   await manage.waitFor()
   assert.deepEqual((await read()).shooting_notes[0].excluded, ['1'])
-  assert.equal(await page.getByText(/采用解释.*窗外的光线/).count(), 0)
+  assert.equal(await page.getByText(/窗外的光线/).count(), 0)
   await button('查看场次 · 第二场').click()
-  await page.getByText(/采用解释.*窗外的光线/).waitFor()
+  await page.getByText(/窗外的光线/).waitFor()
   await button('查看场次 · 第一场').click()
   await manage.click()
   await button('恢复本场').click()
@@ -129,7 +134,7 @@ try {
   await saveShared.click()
   await manage.and(page.locator(':focus')).waitFor()
   await page.reload()
-  const applied = page.getByText(/采用解释.*晨光落在窗框上/)
+  const applied = page.getByText(/晨光落在窗框上/)
   await applied.waitFor()
   await button('查看场次 · 第二场').click()
   await button('查看场次 · 第三场').click()
