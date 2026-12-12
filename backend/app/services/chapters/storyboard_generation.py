@@ -12,6 +12,7 @@ from app.services.chapters.storyboard_consolidation import conflicts
 from app.core.contracts.directing.common import Contract, Identity, Text
 from app.core.contracts.directing.storyboard_interaction import SceneContinuity, StoryboardAnswer
 from app.models.directing import StoryboardDraft
+from app.services.directing.storyboard_dialogue import storyboard_snapshot
 from app.models.generation_canvas import GenerationCanvas
 from app.models.llm import Model, ModelCategoryKey, Provider
 from app.services.studio.file_usages import upsert_file_usage
@@ -28,7 +29,7 @@ from app.services.generation_canvas.store import CanvasStore, SceneCanvasSeed
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
 from app.services.llm.resolver import get_model_by_category
 from app.services.llm.task_execution import freeze_model_execution
-from app.services.task_service import AWAITING_STORYBOARD_ANSWER, TaskService
+from app.services.task_service import TaskService
 
 
 class GenerationRequest(Contract):
@@ -128,12 +129,13 @@ async def progress(db: AsyncSession, row: StoryboardDraft, project_id: str) -> D
             continue
         scene_id, task_id = scene.id, task_ids[scene.id]
         task = tasks[task_id]
-        pending = task.stage == AWAITING_STORYBOARD_ANSWER
+        _, history = storyboard_snapshot(task)
         candidate = task.result if task.status == 'succeeded' else None
         runs.append(SceneRun(
             scene_id=scene_id, task_id=task_id, context=task.input_snapshot.get('scene_context'), status=task.status, error=task.error_message,
             continuity=task.input_snapshot['run_args'].get('continuity'),
-            question=task.storyboard_interaction['pending'] if pending else None,
+            source_text=task.input_snapshot['run_args']['script_text'], text_model=task.input_snapshot['model_name'],
+            history=history, question=history.pending_question,
             issues=candidate['review']['issues'] if candidate else [],
             descriptions=[(item.get('visible_result') or {}).get('text') or item['excerpt']
                           for item in candidate['review_draft']['shots']] if candidate else [],

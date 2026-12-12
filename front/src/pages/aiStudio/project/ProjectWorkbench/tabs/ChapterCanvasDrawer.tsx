@@ -165,7 +165,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
     const closeContext = (value?: DraftRead) => {
       restore.current = 'context-' + contextId
       if (value) setDraft(value)
-      openDraft(draftId, step, undefined, true)
+      openDraft(draftId, step, undefined, true, contextId)
     }
     const steps = [
       { id: 'division', label: uiText("场次划分"), enabled: true },
@@ -199,12 +199,12 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
               if (id === draftId) setRefresh(value => value + 1)
               openDraft(id, stage, undefined, true)
             }} />
-          : <StoryboardGeneration key={step} autosave={autosave.saveScenes} blocked={autosave.blocked} draft={draft} projectId={projectId} chapterId={chapter.id}
+          : <StoryboardGeneration key={step} sceneId={view.scene} onScene={id => openDraft(draftId, 'progress', undefined, true, id)} autosave={autosave.saveScenes} blocked={autosave.blocked} draft={draft} projectId={projectId} chapterId={chapter.id}
             onDirty={setDirty} progress={step === 'progress'} onBack={() => go(step === 'progress' ? 'configure' : 'division')}
             onContext={id => leave(() => openDraft(draftId, step, id))}
             onUpdate={(value, started) => {
               setDraft(value)
-              if (started || params.has('question') && !value.runs?.some(run => run.question?.id === params.get('question'))) openDraft(draftId, 'progress', undefined, true)
+              if (started || params.has('question') && !value.runs?.some(run => run.question?.id === params.get('question'))) openDraft(draftId, 'progress', undefined, true, view.scene)
             }} />}
       </>}
     </ResourceEditorFrame>

@@ -4,6 +4,7 @@
 /* eslint-disable */
 import type { SceneContext } from './SceneContext';
 import type { SceneContinuity } from './SceneContinuity';
+import type { StoryboardHistory } from './StoryboardHistory';
 import type { StoryboardQuestion } from './StoryboardQuestion';
 import type { StoryboardReviewIssue } from './StoryboardReviewIssue';
 /**
@@ -12,6 +13,9 @@ import type { StoryboardReviewIssue } from './StoryboardReviewIssue';
 export type SceneRun = {
     scene_id: string;
     task_id: string;
+    source_text: string;
+    text_model: string;
+    history: StoryboardHistory;
     context?: (SceneContext | null);
     status: string;
     continuity?: (SceneContinuity | null);
