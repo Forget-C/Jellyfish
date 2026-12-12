@@ -23,7 +23,14 @@ export function checkApplicability(previous: CanvasCheckItem | undefined, curren
 }
 
 /** 历史产物始终固定，只对照该条标准的来源、适用范围和内容。 */
-export function productApplicability(report: CanvasCheckReportRead, item: CanvasCheckItem | undefined, document: CardRendererProps['document']) {
+export function productApplicability(report: CanvasCheckReportRead, item: CanvasCheckItem | undefined, document: CardRendererProps['document'], modelOutputs?: CardRendererProps['modelOutputs']) {
+  if (report.materials?.some(row => {
+    const source = document.cards?.find(card => card.id === row.source.card_id)
+    if (row.result_set_id) return !modelOutputs?.[row.source.card_id]?.some(output =>
+      output.source.position === row.source.position && output.result_set_id === row.result_set_id)
+    return !source || (row.file_id ? !('file_id' in source) || source.file_id !== row.file_id
+      : !('text' in source) || source.text !== row.text)
+  })) return '材料已变化，原结论待复核'
   if (report.content) {
     const source = document.cards?.find(card => card.id === report.content?.card_id)
     const same = source && (report.content.file_id ? 'file_id' in source && source.file_id === report.content.file_id
@@ -41,6 +48,7 @@ export function productApplicability(report: CanvasCheckReportRead, item: Canvas
   const current = linked && source && 'acceptance_requirements' in source
     ? source.acceptance_requirements?.find(entry => entry.id === standard.id) : undefined
   if (!current || current.enabled === false || current.content !== standard.content || current.source !== standard.source
+    || JSON.stringify(current.document?.segments) !== JSON.stringify(standard.document?.segments)
     || current.stage !== standard.stage || current.importance !== standard.importance || current.scope !== standard.scope) {
     return '验收标准已变化，原结论待复核'
   }

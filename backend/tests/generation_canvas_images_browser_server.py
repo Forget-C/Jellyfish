@@ -58,11 +58,13 @@ async def download(*, key):
 async def external(request):
     if request.url.host == 'auto-vision.test':
         body = json.loads(request.content)
-        requirements = json.loads(body['messages'][1]['content'][0]['text'])['requirements']
+        payload = json.loads(body['messages'][1]['content'][0]['text'])
+        requirements = payload['requirements']
+        evidence = {'evidence': [{'token': row['token'], 'description': '背景颜色可见'} for row in payload['materials']]} if 'materials' in payload else {'visible_evidence': '背景颜色可见'}
         control['check_calls'].append(requirements)
         return httpx.Response(200, json={'choices': [{'index': 0, 'finish_reason': 'stop', 'message': {
             'role': 'assistant', 'content': json.dumps({'results': [
-                {'item_id': item['item_id'], 'outcome': 'risk', 'message': '仅核对当前固定图片', 'visible_evidence': '背景颜色可见'}
+                {'item_id': item['item_id'], 'outcome': 'risk', 'message': '仅核对当前固定图片', **evidence}
                 for item in requirements
             ]}),
         }}]})

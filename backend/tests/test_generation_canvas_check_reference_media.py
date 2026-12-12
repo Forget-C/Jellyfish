@@ -256,11 +256,19 @@ async def test_p03_recheck_uses_original_image_and_model_after_replacement_and_c
             path = append_canvas_path(checks, f"/reports/{old['id']}/recheck")
             other_project = path.replace(runtime.project_id, 'wrong-project', 1)
             assert (await client.post(other_project, json=body)).status_code == 404
+            assert (await client.post(path, json=body)).status_code == 404
+            assert (await client.get(url + '/check-reports/archived')).json()['data'] == [old]
+            document['cards'].append({'id': 'replacement', 'type': 'review.check'})
+            document['edges'].append({'id': 'again', 'source_card': 'model', 'source_port': 'check_basis',
+                                      'target_card': 'replacement', 'target_port': 'check_basis'})
+            document['input_order']['replacement'] = {'check_basis': ['again']}
+            await save_canvas(client, url, document, 3)
+            path = path.replace('/checks/check/', '/checks/replacement/')
             response = await client.post(path, json=body)
             assert response.status_code == 200, response.text
             await worker.tick()
             await asyncio.gather(*worker.jobs.values())
-            reviewed, retained = (await client.get((url + f'/check-reports/archived'))).json()['data']
+            reviewed, retained = (await client.get((url + '/checks/replacement/reports'))).json()['data']
             assert reviewed['basis'] == old['basis'] and retained == old
             assert reviewed['id'] != old['id'] and reviewed['recheck']['report_id'] == old['id']
             assert reviewed['results'][0]['observed_media'][0]['file_id'] == 'red'
@@ -271,7 +279,7 @@ async def test_p03_recheck_uses_original_image_and_model_after_replacement_and_c
             assert response.status_code == 200, response.text
             await worker.tick()
             await asyncio.gather(*worker.jobs.values())
-            unavailable, _, retained = (await client.get((url + f'/check-reports/archived'))).json()['data']
+            unavailable, _, retained = (await client.get((url + '/checks/replacement/reports'))).json()['data']
             result, = unavailable['results']
             assert result['outcome'] == 'indeterminate' and not result['observed_media']
             assert '无法读取' in result['message']
