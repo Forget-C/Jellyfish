@@ -262,7 +262,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
                 openDraft(id, stage ?? 'division', undefined, true)
               }} />
             : <StoryboardGeneration onDeliver={editor.deliver} temporary={temporary} key={step} sceneId={contextId ?? view.scene} onScene={(id, configure) => openDraft(draftId, configure ? 'configure' : step, undefined, true, id)} autosave={autosave.saveScenes} blocked={autosave.blocked || editor.readOnly} draft={draft} projectId={projectId} chapterId={chapter.id}
-              referencePanel={context && <StoryboardReferenceEditor key={context.id} onDirty={setReferencesDirty}
+              referencePanel={context && <StoryboardReferenceEditor key={"references-" + context.id} onDirty={setReferencesDirty}
                 readOnly={editor.readOnly || autosave.blocked} projectId={projectId} chapterId={chapter.id}
                 focusId={object.current} draft={draft} scene={context} onStaged={setDraft} onBack={closeContext} />}
               referencesDirty={referencesDirty} detailBack={detailBack} progress={step === 'progress'} actions={editor.verifying ? null : actions}

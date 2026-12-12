@@ -215,7 +215,6 @@ try {
   const note = flow.getByLabel('本场补充', { exact: true })
   const saveBasis = button('保存本场补充')
 
-
   const excerpt = button('添加选段解释')
   const text = flow.getByLabel('解释范围原文')
   await excerpt.press('Enter')
@@ -230,6 +229,7 @@ try {
   await page.context().setOffline(true)
   await saveBasis.press('Enter')
   await flow.getByRole('alert').waitFor()
+  await note.and(page.locator(':focus')).waitFor({ timeout: 2000 })
   assert.equal(await note.inputValue(), '机位保持不动')
   await page.context().setOffline(false)
   await saveBasis.click()

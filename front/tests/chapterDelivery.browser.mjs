@@ -136,7 +136,7 @@ try {
     await page.getByLabel('视频模型', { exact: true }).click()
     await page.getByText('viduq2', { exact: true }).first().click()
     await button('确认应用').click()
-    await button('管理本场对象').waitFor()
+    await drawer.getByRole('region', { name: '目标视频模型' }).getByText('viduq2', { exact: true }).waitFor()
     await drawer.getByText('雨景使用低机位').waitFor()
     await page.reload()
     assert.equal(await drawer.getByLabel('画布名称').inputValue(), '清晨分镜')
@@ -144,10 +144,11 @@ try {
     await button('更换模型').click()
     await button('仅生成分镜设计').click()
     await button('确认应用').click()
+    await drawer.getByRole('region', { name: '目标视频模型' }).getByText('仅生成分镜设计', { exact: true }).waitFor()
     await button('管理本场对象').click()
 
     await button('提取对象').click()
-    await page.getByText('小雨', { exact: true }).waitFor()
+    await page.getByRole('region', { name: '管理本场对象' }).getByText('小雨', { exact: true }).waitFor()
     await page.reload()
 
     await page.getByLabel('小雨的项目参考').click()
@@ -973,7 +974,7 @@ try {
         await page.getByRole('checkbox', { name: '阿青', exact: true }).check()
       }
       await button('确认采用').click()
-      await button('生成分镜（2 场）').waitFor()
+      await button('管理本场对象').waitFor()
     }
     await button('生成分镜（2 场）').click()
     await button('创建画布').waitFor()
@@ -1014,7 +1015,7 @@ try {
       await page.getByLabel('阿青的项目参考').click()
       await page.locator('.ant-select-item-option').filter({ hasText: label }).click()
       await button('确认采用').click()
-      await button('生成分镜（3 场）').waitFor()
+      await button('管理本场对象').waitFor()
     }
   }
   await button('生成分镜（3 场）').click()
@@ -1205,7 +1206,7 @@ try {
     await button('管理本场对象').click()
     await button('提取对象').click()
     await button('确认采用').click()
-    await button('批量提取对象').waitFor()
+    await button('管理本场对象').waitFor()
     const prepared = (await readBatch()).contexts.scene0.objects
     assert.equal(prepared.length, 1)
     await request(api + '/test/runtime-controls', 'POST', { fail_object_text: '阿青离场。' })
@@ -1253,7 +1254,7 @@ try {
     await button('管理本场对象').click()
     await button('放弃候选').click()
     await button('保存对象参考').click()
-    await button('批量提取对象').waitFor()
+    await button('管理本场对象').waitFor()
     const kept = await readBatch()
     assert.equal(kept.runs[0].task_id, unadopted.runs[0].task_id)
     assert.deepEqual(kept.contexts.scene0.objects, prepared)
@@ -1691,8 +1692,8 @@ try {
     await page.getByLabel('选择乙组 · 同名00').check()
     await button('关联为同一身份').click()
     await button('本场对象').press('Escape')
-    await button('继续填写').click()
-    await button('继续填写').waitFor({ state: 'hidden' })
+    await button('取消，继续编辑').click()
+    await button('取消，继续编辑').waitFor({ state: 'hidden' })
     assert.equal((await request(path + query)).revision, before.revision)
     await page.getByLabel('共享项目参考').click()
     await page.locator('.ant-select-item-option').filter({ hasText: '已有角色' }).click()

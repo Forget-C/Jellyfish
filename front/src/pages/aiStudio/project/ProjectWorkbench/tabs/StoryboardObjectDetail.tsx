@@ -77,6 +77,7 @@ export function StoryboardObjectDetail({ target, draft, scene, back, locateConfl
     } catch (cause) { setError(apiErrorMessage(cause)); return [] }
   }
   const candidates = useCandidateEdits(projectId, chapterId, draft, setError)
+  const lastField = useRef<HTMLElement>()
   const save = async (action: 'keep' | 'stage' | 'save' = 'save') => {
     const keep = action === 'keep'
     setBusy(true)
@@ -111,6 +112,7 @@ export function StoryboardObjectDetail({ target, draft, scene, back, locateConfl
     } catch (cause) {
       setError(apiErrorMessage(cause))
       await reloadAssets()
+      requestAnimationFrame(() => { if (document.activeElement === document.body) lastField.current?.focus() })
       return false
     } finally { setBusy(false); setSaving(false) }
   }
@@ -146,7 +148,9 @@ export function StoryboardObjectDetail({ target, draft, scene, back, locateConfl
       description: review ? uiText("保存只暂存候选修改，不会确认采用。") : uiText("保存本场对象后继续？") },
   })
   const related = peers.filter(peer => peer.value === identity)
-  return <section className="storyboard-object-detail" aria-label={uiText("对象详情")}>
+  return <section className="storyboard-object-detail" aria-label={uiText("对象详情")} onFocusCapture={event => {
+    if (event.target.matches('input,textarea')) lastField.current = event.target
+  }}>
     <Space wrap>
       <Button autoFocus disabled={saving} onClick={() => leave(back)}>{uiText("返回分镜配置")}</Button>
       <strong>{adding ? uiText("添加对象") : item.name}</strong>

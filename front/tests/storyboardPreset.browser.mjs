@@ -154,7 +154,7 @@ try {
   await button('仅生成分镜设计').click()
   await page.getByText(/预计时长.*不创建视频生成卡/).waitFor()
   await button('确认应用').click()
-  await button('管理本场对象').waitFor()
+  await modelSection(page).getByText('仅生成分镜设计', { exact: true }).waitFor()
   const both = [...scenes, { id: 'rain', title: '雨景', span: { start: 5, end: 10 } }]
   const configure = { stage: 'configure', source_version, scenes: both }
   const added = await request(path + query, 'PUT', { ...configure, revision: (await read()).revision })

@@ -439,7 +439,7 @@ try {
   await counts('可采用 6 · 已选 6 · 待核对 2')
   await check('花瓶').uncheck()
   await counts('可采用 6 · 已选 5 · 待核对 2')
-  await page.getByLabel('全部类型').click()
+  await page.getByRole('region', { name: '管理本场对象' }).getByLabel('全部类型').click()
   await page.getByText('道具', { exact: true }).last().click()
   await counts('5 个对象')
   await check('全选可采用对象').click()

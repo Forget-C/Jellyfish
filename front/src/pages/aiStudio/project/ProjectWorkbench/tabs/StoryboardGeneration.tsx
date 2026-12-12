@@ -78,6 +78,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   }
   const manageTrigger = useRef<HTMLButtonElement>(null)
   const [sharedNotes, setSharedNotes] = useState<DraftShootingNote[]>()
+  const noteField = useRef<HTMLElement>()
   const noteTrigger = useRef<HTMLButtonElement>(null)
   const [supplement, setSupplement] = useState<string>()
   const [noteError, setNoteError] = useState('')
@@ -86,10 +87,11 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   const configured = draft.scenes.find(scene => scene.id === (sceneId ?? firstScene)) ?? draft.scenes[0]
   const noteChanged = sharedNotes ? JSON.stringify(sharedNotes) !== JSON.stringify(draft.shooting_notes ?? [])
     : supplement !== undefined && supplement.trim() !== (draft.contexts?.[configured.id]?.note ?? '')
-  const localChanged = objectChanged || noteChanged || referencesDirty
-  const continuityChanged = draft.scenes.some(scene => scene.selected !== false && scene.predecessor_id && !scene.continuity_text &&
+  const continuityScene = draft.scenes.find(scene => scene.selected !== false && scene.predecessor_id && !scene.continuity_text &&
       notes[scene.id] && !draft.runs?.some(run => run.scene_id === scene.id))
 
+  const detailChanged = objectChanged || noteChanged || referencesDirty
+  const localChanged = detailChanged || !!continuityScene
   const retrySave = !!draft.delivery_failed && ready
   const draftId = draft.id
   const running = Object.values(draft.object_task_statuses ?? {}).some(status => ['running', 'queued'].includes(status))
@@ -110,7 +112,11 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     setError('')
     try {
       const { data } = await send()
-      if (data) { onUpdate(data, started); return true }
+      if (data) {
+        if (started && continuityScene && data.runs?.some(item => item.scene_id === continuityScene.id)) setNotes({})
+        onUpdate(data, started)
+        return true
+      }
     } catch (cause) { setError(apiErrorMessage(cause)) }
     finally { setBusy(false) }
   }
@@ -123,7 +129,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   }))
   const { current, summary, navigation, completed, nextTodo, todoCount } = useSceneProgress(draft, selected, sceneId, id => onScene(id))
   const run = current?.run
-  const evidence = run ?? (current && draft.comparison_evidence?.[current.scene.id])
+  const basis = run ?? (current && draft.comparison_evidence?.[current.scene.id])
   const affected = new Set(run ? [run.scene_id] : [])
   const downstream = selected.filter(scene => {
     if (!scene.predecessor_id || !affected.has(scene.predecessor_id)) return false
@@ -141,7 +147,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   const starting = [...pending, ...joining]
   const submit = (body: GenerationRequest) => void update(() => send(body), true)
   const generate = (sceneId?: string, retryTaskId?: string, continuity?: GenerationRequest['continuity']) => {
-    if (unknown || localChanged) return
+    if (unknown || detailChanged || (continuityScene && !continuity)) return
     submit({ revision: draft.revision, request_id: crypto.randomUUID(), scene_id: sceneId,
       scene_ids: sceneId ? undefined : starting.map(scene => scene.id), retry_task_id: retryTaskId, continuity })
   }
@@ -168,7 +174,11 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       onUpdate(data)
       closeNote()
       return true
-    } catch (cause) { setNoteError(apiErrorMessage(cause)); return false }
+    } catch (cause) {
+      setNoteError(apiErrorMessage(cause))
+      requestAnimationFrame(() => { if (document.activeElement === document.body) noteField.current?.focus() })
+      return false
+    }
     finally { setBusy(false) }
   }
   const transition = useWorkspaceDraft({
@@ -179,7 +189,9 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       description: uiText("保存拍摄解释或本场补充后继续？") },
   })
   useWorkspaceDraft({
-    name: uiText("场次承接"), dirty: continuityChanged, discard: () => setNotes({}),
+    name: uiText("场次承接"), dirty: !!continuityScene, discard: () => setNotes({}),
+    save: continuityScene && draft.scenes.some(item => item.id === continuityScene.predecessor_id && item.selected === false)
+      ? () => saveContinuity(continuityScene, notes[continuityScene.id].trim()) : undefined,
     exitLabels: { title: uiText("放弃未保存的修改？"), cancel: uiText("继续编辑"), confirm: uiText("放弃修改"),
       description: uiText("切换前请确认承接说明。") },
   })
@@ -201,6 +213,8 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     detailBack.current = object || sharedNotes || supplement !== undefined ? () => leaveNote() : undefined
     return () => { detailBack.current = undefined }
   })
+  const evidence = progress && current && basis && <SceneEvidence key={basis.task_id} basis={basis} draft={draft}
+    scene={current.scene} disabled={busy} configure={id => leaveNote(current.scene.id, id)} />
   const chooseScene = (id: string) => {
     if (progress || referencePanel) onScene(id)
     else if (id !== configured.id) leaveNote(id)
@@ -210,7 +224,13 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     const changed = scenes.filter((scene, i) => scene.predecessor_id !== draft.scenes[i].predecessor_id ||
       scene.continuity_text !== draft.scenes[i].continuity_text ||
       (scene.predecessor_id && scene.continuity_text && toggled.has(scene.predecessor_id)))
-    if (await confirmImpact(changed.map(item => item.id), toggled)) await autosave(scenes, 'configure')
+    if (!await confirmImpact(changed.map(item => item.id), toggled)) return false
+    return autosave(scenes, 'configure')
+  }
+  const saveContinuity = async (scene: DraftScene, text: string) => {
+    if (!text || !await saveScenes(draft.scenes.map(item => item.id === scene.id ? { ...item, continuity_text: text } : item))) return false
+    setNotes({})
+    return true
   }
   const stop = (taskId: string | null) => void update(() => StudioChaptersService.stopChapterStoryboard({
     ...location, requestBody: { revision: draft.revision, task_id: taskId },
@@ -295,7 +315,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   return <WorkspaceLayout className="storyboard-generation">
     {actions && createPortal(<>
       {progress && <StoryboardSecondary actions={[
-          ...(nextTodo && starting.length ? [{ label: generateLabel, disabled: busy || !!unknown, onClick: () => generate() }] : []),
+          ...(nextTodo && starting.length ? [{ label: generateLabel, disabled: busy || localChanged || !!unknown, onClick: () => generate() }] : []),
           ...(authorized.length || draft.runs?.some(item => item.status === 'queued')
             ? [{ label: uiText("停止后续生成"), disabled: busy, onClick: () => stop(null) }] : []),
         ]} />}
@@ -361,7 +381,9 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     </div>
     {referencePanel}
     {sharedNotes && <WorkspaceScrollPanel>
-      <section aria-label={uiText("管理解释")}>
+      <section aria-label={uiText("管理解释")} onFocusCapture={event => {
+        if (event.target.matches('input,textarea')) noteField.current = event.target
+      }}>
         <Space wrap>
           <Button autoFocus disabled={submitting} onClick={() => leaveNote()}>{uiText("返回分镜配置")}</Button>
           <strong>{uiText("管理解释")} · {configured.title}</strong>
@@ -416,9 +438,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
               {draft.comparison_shots[scene.id].map((text, i) => <p key={i}>{i + 1} · {text}</p>)}
             </details>}
           </>}
-          {progress && evidence && <SceneEvidence key={evidence.task_id} basis={evidence} draft={draft} scene={scene}
-            disabled={busy} configure={id => leaveNote(scene.id, id)} />}
-          {progress && evidence && !run && <h4>{uiText("当前配置")}</h4>}
+          {!run && evidence && <>{evidence}<h4>{uiText("当前配置")}</h4></>}
           {(!progress || !run) && <>
             <div className="storyboard-scene-settings">
               <section aria-label={uiText("目标视频模型")}>
@@ -439,12 +459,13 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
                   options={draft.scenes.slice(0, index).map(item => ({ value: item.id, label: item.title }))}
                   onChange={value => saveScenes(draft.scenes.map(item => item.id === scene.id
                     ? { ...item, predecessor_id: value ?? null, continuity_text: null } : item))} />}
+                {continuityScene === scene && <p role="status">{uiText("切换前请确认承接说明。")}</p>}
                 {previous && scene.selected !== false && !draft.runs?.some(item => item.scene_id === scene.id) &&
-                  <ContinuityEditor scene={scene} previous={previous} prior={prior} busy={busy || localChanged || !!unknown || blockedScenes.includes(scene) && previous.selected !== false}
+                  <ContinuityEditor scene={scene} previous={previous} prior={prior} busy={busy || detailChanged || !!unknown || blockedScenes.includes(scene) && previous.selected !== false}
                     note={notes[scene.id] ?? ''} onChange={text => setNotes({ ...notes, [scene.id]: text })}
                     onInclude={() => select(true, previous.id)} onConfirm={text => {
                       if (previous.selected === false) {
-                        saveScenes(draft.scenes.map(item => item.id === scene.id ? { ...item, continuity_text: text } : item))
+                        void saveContinuity(scene, text)
                       } else if (prior) {
                         generate(scene.id, undefined, { scene_id: previous.id, task_id: prior.task_id, text })
                       }
@@ -473,7 +494,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
                   {uiText("编辑本场补充")}
                 </Button>}
               </> : <>
-                <Input.TextArea autoFocus aria-label={uiText("本场补充")} rows={3} maxLength={10000}
+                <Input.TextArea autoFocus onFocus={event => { noteField.current = event.target }} aria-label={uiText("本场补充")} rows={3} maxLength={10000}
                   disabled={busy} value={supplement} onChange={event => setSupplement(event.target.value)} />
                 {noteError && <Alert type="error" message={noteError} />}
                 {noteChanged && <p>{uiText("请先保存或取消本场补充，再发起生成。")}</p>}
@@ -558,6 +579,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
                 ...location, requestBody: { ...change, task_id: run.task_id, revision: draft.revision },
               }))} />
           </>}
+          {evidence}
           <SceneHistory run={run} />
         </section>}
       </>}

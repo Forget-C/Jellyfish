@@ -32,10 +32,6 @@ export function CrossSceneObjects({ actions, blocked, projectId, chapterId, draf
   const [error, setError] = useState('')
   const candidates = useCandidateEdits(projectId, chapterId, draft, setError)
   const [refresh, retry] = useState(0)
-  useWorkspaceDraft({
-    name: uiText("跨场对象"), busy: saving, dirty: !!(Object.keys(stories).length || Object.keys(assets).length),
-    discard: () => { setStories({}); setAssets({}) },
-  })
   const draftId = draft.id
   const tasks = JSON.stringify(draft.object_task_statuses)
   useEffect(() => {
@@ -68,6 +64,7 @@ export function CrossSceneObjects({ actions, blocked, projectId, chapterId, draf
   const options = (item: CrossSceneItem) => review?.assets.filter(row => row.kind === item.candidate.kind && row.main_image_file_id)
     .map(row => ({ value: row.id, label: row.name }))
   const changes = candidateChoices(items, stories, assets, review?.assets ?? [])
+  const canStage = !!changes.length && !items.some(row => row.adopted && (id(row) in stories || id(row) in assets))
   const stage = async () => {
     setSaving(true)
     setError('')
@@ -78,9 +75,15 @@ export function CrossSceneObjects({ actions, blocked, projectId, chapterId, draf
         setAssets({})
         onUpdate(data)
       }
-    } catch (cause) { setError(apiErrorMessage(cause)) }
+      return !!data
+    } catch (cause) { setError(apiErrorMessage(cause)); return false }
     finally { setSaving(false) }
   }
+  useWorkspaceDraft({
+    name: uiText("跨场对象"), busy: saving, dirty: !!(Object.keys(stories).length || Object.keys(assets).length),
+    discard: () => { setStories({}); setAssets({}) },
+    save: canStage && !blocked && !duplicate ? stage : undefined,
+  })
   const prepare = (rows: CrossSceneItem[], safe: boolean) => {
     if (!review) return
     confirm({ revision: review.revision, safe_only: safe, decisions: Object.fromEntries(rows.map(item => {
@@ -125,7 +128,7 @@ export function CrossSceneObjects({ actions, blocked, projectId, chapterId, draf
       </Button>
     </>, actions)}
     <Space wrap>
-      {!!changes.length && !items.some(row => row.adopted && (id(row) in stories || id(row) in assets)) &&
+      {canStage &&
         <Button disabled={saving || blocked || !!duplicate} onClick={() => void stage()}>{uiText("暂存候选修改")}</Button>}
       <Button autoFocus disabled={saving} onClick={back}>{uiText("本场对象")}</Button>
       <span role="status">{uiText("已采用 {{used}} · 待核对 {{count}}", { used: adopted, count: items.length - adopted })}</span>
