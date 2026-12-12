@@ -153,7 +153,7 @@ class CanvasPostChecks:
         preview, requirements = await self.prepare_product(
             node, position, run.revision, canvas.revision, card, model, unavailable,
             standards=[(context.cards[target_id], focus)] if focus else list(
-                applicable_requirements(context.document, context.cards[target_id], 'post')),
+                applicable_requirements(context.document, context.cards[card_id], 'post')),
             focus=focus, lock_files=lock_files)
         return card, preview, requirements, model
 

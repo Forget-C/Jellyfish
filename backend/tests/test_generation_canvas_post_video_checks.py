@@ -146,7 +146,7 @@ async def test_post_check_sends_audio_free_video_and_validates_evidence_ranges(r
             inspection = append_canvas_path(products, f"/{product['run_id']}/{product['node_id']}/{product['position']}")
             document = (await client.get(url)).json()['data']['document']
             document['cards'][0]['prompt']['segments'][0]['text'] = '修改为先蓝后红'
-            document['cards'][0]['acceptance_requirements'] = [
+            document['cards'][1]['acceptance_requirements'] = [
                 {'id': 'steps', 'content': '全程只有脚步声'},
                 {'id': 'change', 'content': '由红转蓝'},
                 {'id': 'empty_space', 'content': '切换前画面中心保持留白'},

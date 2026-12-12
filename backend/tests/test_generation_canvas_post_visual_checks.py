@@ -145,12 +145,12 @@ async def test_post_visual_check_shares_real_media_preserves_evidence_and_leaves
 
             document = (await client.get(url)).json()['data']['document']
             document['cards'][0]['prompt']['segments'][0]['text'] = '能看见蓝色背景'
-            document['cards'][0]['acceptance_requirements'] = [
+            document['cards'][2]['acceptance_requirements'] = [
                 {'id': 'red', 'content': '红色背景', 'scope': '首帧', 'stage': 'post'},
                 {'id': 'voice', 'content': '对白清晰'},
             ]
             if modality == 'video':
-                document['cards'][0]['acceptance_requirements'].append({'id': 'action', 'content': '逐渐变红'})
+                document['cards'][2]['acceptance_requirements'].append({'id': 'action', 'content': '逐渐变红'})
             await save_canvas(client, url, document, 2)
             blocked = (await client.get(inspection + '&check_model_id=text-only')).json()['data']
             assert blocked['check_model_id'] == 'text-only' and blocked['estimated_calls'] == 0
@@ -183,6 +183,7 @@ async def test_post_visual_check_shares_real_media_preserves_evidence_and_leaves
                 assert '原描述' in comparison[0]['text'] and '侧面' in comparison[0]['text'] and '红色背景' not in comparison[0]['text']
                 assert base64.b64decode(comparison[2]['image_url']['url'].split(',')[1]) == green
             standards = [item for item in history['items'] if item.get('standard')]
+            assert {item['source']['card_id'] for item in standards} == {'check'}
             assert {item['field_id'] for item in standards} >= {'red', 'voice'}
             standard, = [item for item in standards if item['availability'] == 'ready']
             assert standard['field_id'] == 'red' and len(history['results']) == 2

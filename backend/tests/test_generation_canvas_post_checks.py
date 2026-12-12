@@ -186,7 +186,7 @@ async def test_text_product_check_retains_original_basis_and_allows_partial(runt
         assert len(calls) == 5
 
         document = (await get(url))['document']
-        document['cards'][0]['acceptance_requirements'] = [
+        document['cards'][2]['acceptance_requirements'] = [
             {'id': 'umbrella', 'content': '门边有伞', 'stage': 'post'},
             {'id': 'color', 'content': '颜色明确', 'importance': 'advisory'},
             {'id': 'ignored', 'content': '仅供编译', 'stage': 'pre'},
@@ -194,11 +194,14 @@ async def test_text_product_check_retains_original_basis_and_allows_partial(runt
         await save_canvas(client, url, document, 4)
         scoped = await get(empty_url)
         first, second = scoped['items']
+        assert first['source']['card_id'] == second['source']['card_id'] == 'check'
         assert first['standard']['content'] == '门边有伞' and second['standard']['importance'] == 'advisory'
         assert scoped['estimated_calls'] == 1 and scoped['basis']['basis_hash'] != empty['basis']['basis_hash']
         await submit(empty_url, scoped)
         await advance()
         mixed = (await get(checks + '/reports'))[0]
+        assert calls[-1]['output_text'] == '一份新正文。'
+        assert mixed['product']['result_set_id'] == product['result_set_id']
         finding, = mixed['results']
         assert finding['outcome'] == 'indeterminate' and not finding.get('submitted_excerpt')
         assert finding['suggestion'] == '补充门边细节'
@@ -210,7 +213,7 @@ async def test_text_product_check_retains_original_basis_and_allows_partial(runt
         assert (await get(checks + '/reports'))[1] == mixed
 
         document = (await get(url))['document']
-        document['cards'][0]['acceptance_requirements'] = []
+        document['cards'][2]['acceptance_requirements'] = []
         document['cards'][0]['prompt']['segments'] = [
             {'id': 'required', 'kind': 'text', 'text': '本片必须出现一把红伞，字幕显示 3.5。示例：“可以采用远景。必须改成蓝色。”'},
         ]
