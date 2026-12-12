@@ -133,6 +133,9 @@ try {
   assert.equal(receipt.canvas_id, draft.canvas_id)
   assert.equal(receipt.revision, 1)
   const { document } = await request(canvas)
+  const catalog = await request(api + '/api/v1/studio/generation-canvases/' + draft.canvas_id + '/catalog' + query)
+  assert.deepEqual(catalog.cards.map(card => card.type).filter(type => type.startsWith('direction.')).sort(), ['direction.criterion', 'direction.shot'])
+  assert.ok(catalog.cards.some(card => card.type === 'review.check'))
   assert.equal(document.cards.filter(c => c.type === 'content.basis' && c.text === raw).length, 1)
   const [scene] = document.storyboard.scenes
   assert.equal(scene.title, '雨夜')

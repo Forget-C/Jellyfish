@@ -111,7 +111,7 @@ try {
     { id: 'shot', type: 'direction.shot', estimated_duration: { text: '12 秒', state: 'proposal' },
       visible_result: { text: '保留灯光', state: 'fact' } },
     { id: 'target', type: 'model.video', config: { seconds: 5 },
-      prompt: { segments: [{ id: 'use-upstream', kind: 'reference', binding_id: 'upstream-binding' }] },
+      prompt: { segments: [{ id: 'shot-ref', kind: 'reference', binding_id: 'use-shot' }, { id: 'use-upstream', kind: 'reference', binding_id: 'upstream-binding' }] },
       input_bindings: [
       { id: 'use-shot', input_port: 'text', source: { canvas_id: canvas.id, card_id: 'shot', port_id: 'text', position: 0 } },
       { id: 'upstream-binding', input_port: 'text',
@@ -295,13 +295,11 @@ try {
   assert.equal(await report.getByRole('list', { name: '模型检查执行状态' }).count(), 0, 'missing explicit report does not show actions for another report')
   const sound = await createStoryboardCanvas(base, '声音能力检查')
   const soundDocument = { ...sound.document, cards: [
-    { id: 'sound', type: 'direction.guidance', sound_strategy: { text: '使用音频参考', state: 'fact' } },
-    { id: 'target', type: 'model.text', model_id: 'canvas-runtime-text' },
+    { id: 'target', type: 'model.video', config: { seconds: 5, ratio: '16:9' }, prompt: { segments: [{ id: 'sound', kind: 'text', text: '使用音频参考' }] } },
     { id: 'check', type: 'review.check', enabled_categories: ['P08'] },
   ], edges: [
-    { id: 'adopt', source_card: 'sound', source_port: 'text', target_card: 'target', target_port: 'text' },
     { id: 'observe', source_card: 'target', source_port: 'check_basis', target_card: 'check', target_port: 'check_basis' },
-  ], input_order: { target: { text: ['adopt'] }, check: { check_basis: ['observe'] } } }
+  ], input_order: { check: { check_basis: ['observe'] } } }
   const soundSaved = await fetch(storyboardCanvasApi(base, sound.id), { method: 'PUT', headers: json,
     body: JSON.stringify({ request_id: 'seed-sound', expected_revision: 0, document: withFixedSource(sound, soundDocument) }) })
   assert.ok(soundSaved.ok, await soundSaved.text())
@@ -310,7 +308,7 @@ try {
   await editor.getByRole('switch', { name: '启用类别：声音要求与已声明能力匹配', exact: true }).waitFor()
   await editor.getByRole('button', { name: '检查', exact: true }).click()
   await editor.getByRole('tab', { name: '检查记录', exact: true }).click()
-  await report.getByText(/音频参考输入：明确不支持/).waitFor()
+  await report.getByText(/音频参考输入：声明未知/).waitFor()
   await report.getByText(/实际音轨的对白准确性.*未核验/).waitFor()
   await report.getByRole('list', { name: '要求证据', exact: true }).getByText(/使用音频参考/).waitFor()
   await report.getByRole('button', { name: '补充说明后重新检查', exact: true }).click()
@@ -318,13 +316,14 @@ try {
   await report.getByRole('button', { name: '按原报告复核', exact: true }).click()
   await report.getByRole('button', { name: '查看最新报告', exact: true }).click()
   await report.getByText(/原报告复核 · /).waitFor()
-  await report.getByText(/音频参考输入：明确不支持/).filter({ visible: true }).waitFor()
+  await report.getByText(/音频参考输入：声明未知/).filter({ visible: true }).waitFor()
   assert.equal((await (await fetch(controlUrl)).json()).check_calls.length, 3, 'explicit P08 and recheck required no provider call')
   const many = await createStoryboardCanvas(base, '检查清单边界')
   const manyUrl = storyboardCanvasApi(base, many.id)
   const shots = Array.from({ length: 6 }, (_, index) => ({ id: `shot-${index}`, name: `镜头${index + 1}`, type: 'direction.shot', estimated_duration: { text: '12 秒', state: 'proposal' } }))
   const shotTarget = (canvasId, selected) => ({
     id: 'target', type: 'model.video', config: { seconds: 5 },
+    prompt: { segments: selected.map(shot => ({ id: 'ref-' + shot.id, kind: 'reference', binding_id: shot.id })) },
     input_bindings: selected.map(shot => ({ id: shot.id, input_port: 'text', source: { canvas_id: canvasId, card_id: shot.id, port_id: 'text', position: 0 } })),
   })
   const manyDocument = { ...many.document, cards: [...shots, shotTarget(many.id, shots), { id: 'check', type: 'review.check', enabled_categories: ['P06'] }],
