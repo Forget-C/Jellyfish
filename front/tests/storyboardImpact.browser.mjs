@@ -178,7 +178,7 @@ try {
   await page.goto(target.href)
   await button('拒绝建议').click()
   await button('确认本场警告').waitFor()
-  assert.ok(await button('创建画布').isDisabled())
+  assert.equal(await button('创建画布').count(), 0)
   assert.deepEqual((await request(solo + query)).runs[0].previous_shots, ['起身。'])
   await button('确认本场警告').click()
   await page.getByText('本场警告已确认').waitFor()

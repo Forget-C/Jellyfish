@@ -135,7 +135,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
   // 保存响应使用无连字符的 UUID。等价地址切换不能释放再抢占同一份草稿的编辑权。
   const editor = useStoryboardEditor(projectId, chapter.id, draftId?.replace(/-/g, '').toLowerCase() ?? null, draft, setDraft)
   const temporary = useStoryboardTemporary(projectId, chapter.id, draft, editor.readOnly, setDraft)
-  const autosave = useStoryboardAutosave(projectId, chapter.id, draft, editor.readOnly, value => {
+  const updateDraft = (value: DraftRead) => {
     setDraft(value)
     if (draftId === 'new') {
       firstSave.current = value.id
@@ -143,7 +143,8 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
       next.set('draft', value.id)
       setParams(next, { replace: true, state: { directingContextSync: true } })
     }
-  }, () => setRefresh(value => value + 1))
+  }
+  const autosave = useStoryboardAutosave(projectId, chapter.id, draft, editor.readOnly, updateDraft, () => setRefresh(value => value + 1))
   useEffect(() => {
     if (draftId && draftId === firstSave.current) {
       firstSave.current = undefined
@@ -247,7 +248,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
           onKeyDownCapture={event => { if (editor.readOnly && event.key !== 'Escape') event.stopPropagation() }}>
           {context ? <StoryboardContextEditor key={context.id} actions={actions} readOnly={editor.readOnly || autosave.blocked} projectId={projectId} chapterId={chapter.id}
             focusId={object.current} draft={draft} scene={context} onBack={closeContext} />
-            : step === 'division' ? <DivisionEditor actions={actions} readOnly={editor.readOnly} initial={draft} initialFocus={view.scene} autosave={autosave.saveScenes} blocked={autosave.blocked} projectId={projectId} chapterId={chapter.id}
+            : step === 'division' ? <DivisionEditor actions={actions} onUpdate={updateDraft} onConfigure={() => go('configure')} readOnly={editor.readOnly} initial={draft} initialFocus={view.scene} autosave={autosave.saveScenes} blocked={autosave.blocked} projectId={projectId} chapterId={chapter.id}
               onEditing={setEditingDivision} onSaved={(id, stage) => {
                 if (stage === 'division') { back(id); return }
                 if (id === draftId) setRefresh(value => value + 1)
