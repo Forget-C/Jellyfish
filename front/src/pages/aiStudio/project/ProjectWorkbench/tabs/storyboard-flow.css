@@ -107,7 +107,12 @@
 
 .storyboard-division-toggle.ant-btn { display: none; }
 .storyboard-division-columns .chapter-source-text [data-current=true] { background: #ffe1a8; }
+.storyboard-division-panel { display: flex; flex-direction: column; }
+.storyboard-division-scenes { overflow-y: auto; min-height: 0; }
 .storyboard-division-summary {
+  flex-shrink: 0;
+  max-height: 55%;
+  overflow-y: auto;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -173,7 +178,7 @@
 @media (max-width: 767px) {
   .storyboard-division-toggle.ant-btn { display: inline-flex; }
   #storyboard-config .storyboard-division-columns.show-list .chapter-source-reader,
-  .storyboard-division-columns.show-source .storyboard-division-scenes { display: none; }
+  .storyboard-division-columns.show-source .storyboard-division-panel { display: none; }
 }
 
 .storyboard-editor-fields {
