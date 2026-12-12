@@ -446,10 +446,6 @@ export function currentText(draft: Record<string, unknown>, edit: CanvasAssistan
   if ('segment_id' in target && card && 'prompt' in card) {
     const part = card.prompt?.segments?.find(item => 'id' in item && item.id === target.segment_id)
     if (!card.prompt?.segments?.length && 'basis_ids' in target && target.basis_ids) return ''
-    if (part?.kind === 'requirement') {
-      const source = document.cards?.find(item => item.id === part.card_id)
-      return source && 'acceptance_requirements' in source ? source.acceptance_requirements?.find(item => item.id === part.requirement_id)?.content : undefined
-    }
     if (part?.kind === 'reference') {
       const binding = card.input_bindings?.find(item => item.id === part.binding_id)
       const source = document.cards?.find(item => item.id === binding?.source.card_id)

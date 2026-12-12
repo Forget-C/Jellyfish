@@ -5,7 +5,7 @@ from app.core.contracts.media import VideoMediaInput
 from app.schemas.generation_canvas import (
     CanvasDocument, CanvasResolvedOutput, CanvasCompiledInput, CanvasDiagnostic,
     DesignTextPayload, ModelCard, NamedImageReferenceCard, NamedImagePayload, CanvasSourceMapping, NamedImageMapping, PromptReference, PromptInstruction,
-    CanvasModelCapability, PromptRequirement, AcceptanceCriterionCard,
+    CanvasModelCapability, MissingPromptRequirement,
 )
 from app.services.generation_canvas.capabilities import canvas_video_mode, effective_video_audio, image_reference_issues, parameter_diagnostics, video_reference_issues
 from app.services.generation_canvas.output_resolution import CanvasOutputContext, identity_key, prompt_references
@@ -60,11 +60,7 @@ def compile_card(document: CanvasDocument, card_id: str, *,
     from app.services.generation_canvas.subject_images import resolve_subject_images
     card, warnings, automatic = resolve_subject_images(context, card, capability, candidates)
     prepared = prepare_inputs(context, card, candidates, model_outputs, capability=capability)
-    owners = {segment.card_id for segment in card.prompt.segments if isinstance(segment, PromptRequirement)}
-    requirements = {(owner.id, item.id): item.content for owner_id in owners
-                    if (owner := context.cards.get(owner_id)) and (owner.id == card_id or isinstance(owner, AcceptanceCriterionCard))
-                    for item in owner.acceptance_requirements if item.content.strip()}
-    result = compile_inputs(document.id, prepared, capability, requirements=requirements, label_sources=include_dependencies)
+    result = compile_inputs(document.id, prepared, capability, label_sources=include_dependencies)
     if card.type == 'model.video':
         edit_ports = {'text', 'base_video', 'reference_image'}
         for binding in card.input_bindings:
@@ -104,7 +100,7 @@ def compile_card(document: CanvasDocument, card_id: str, *,
 
 
 def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability | None = None,
-                   *, requirements=None, label_sources=False) -> CanvasCompiledInput:
+                   *, label_sources=False) -> CanvasCompiledInput:
     """消费单次准备结果，不读取画布或重新选择素材与用途。"""
     card = prepared.card
     card_id = card.id
@@ -178,25 +174,13 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
                             input_port=binding.input_port if binding else None,
                             subject_name=group, purpose_position=ordinal))
     command_counts = {}
-    used_requirements = set()
     for segment in card.prompt.segments:
         if segment.kind == 'text':
             result.text += re.sub(r'\\(?=[@/])', '', segment.text)
             if re.search(r'(?<!\\)@(?:文本|图片|视频|音频)\d*', segment.text):
                 issue('UNCONFIRMED_REFERENCE', '代号尚未确认或不存在，请选择实际输出', segment.id)
-        elif isinstance(segment, PromptRequirement):
-            key = (segment.card_id, segment.requirement_id)
-            content = (requirements or {}).get(key)
-            if content is None:
-                issue('REQUIREMENT_MISSING', '引用的验收要求不存在或内容为空，请替换或删除引用', segment.id)
-                continue
-            result.text += content
-            if key not in used_requirements:
-                used_requirements.add(key)
-                result.used.append(CanvasResolvedOutput(modality='text', text=content, source={
-                    'canvas_id': canvas_id, 'card_id': segment.card_id, 'port_id': 'requirement',
-                    'object_id': segment.requirement_id, 'position': 0,
-                }))
+        elif isinstance(segment, MissingPromptRequirement):
+            issue('REQUIREMENT_MISSING', '旧验收要求无法展开，请在原位置填写正文或删除标记', segment.id)
         elif isinstance(segment, PromptReference):
             binding = next((binding for binding in card.input_bindings if binding.id == segment.binding_id), None)
             port = binding.input_port if binding else segment.source.port_id
