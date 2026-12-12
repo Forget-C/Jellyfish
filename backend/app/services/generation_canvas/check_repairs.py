@@ -39,6 +39,7 @@ async def record_repair(db, turn, *, groups=(), state=None, revision=None):
         return
     links = list(row.report.get('repairs', ()))
     if state is None:
+        created = []
         for group in turn.proposal.get('groups') or ():
             edits = group['edits']
             if not any(edit['card_id'] == issue['target_id'] for edit in edits):
@@ -48,9 +49,12 @@ async def record_repair(db, turn, *, groups=(), state=None, revision=None):
                 target_id=issue['target_id'], group_id=group['id'], suggestion=group.get('suggestion') or group['title'],
                 changes=changes)
             links.append(repair.model_dump(mode='json'))
+            created.append(repair.id)
+        turn.proposal_receipt = {**(turn.proposal_receipt or {}), '_repair_ids': created}
     else:
+        created = (turn.proposal_receipt or {}).get('_repair_ids', ())
         links = [{**link, 'state': state, 'applied_revision': revision if state == 'applied' else None}
-                 if link['turn_id'] == turn.request_id and link['group_id'] in groups and link['state'] == 'pending'
+                 if link['id'] in created and link['group_id'] in groups and link['state'] == 'pending'
                  else link for link in links]
     row.report = {**row.report, 'repairs': links}
 

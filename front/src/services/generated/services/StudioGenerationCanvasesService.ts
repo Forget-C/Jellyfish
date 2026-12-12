@@ -47,6 +47,7 @@ import type { CanvasPostCheckRequest } from '../models/CanvasPostCheckRequest';
 import type { CanvasPrecheckRequest } from '../models/CanvasPrecheckRequest';
 import type { CanvasProcessingRetry } from '../models/CanvasProcessingRetry';
 import type { CanvasRename } from '../models/CanvasRename';
+import type { CanvasRepairReview } from '../models/CanvasRepairReview';
 import type { CanvasRunSubmit } from '../models/CanvasRunSubmit';
 import type { CanvasRuntimeEvent } from '../models/CanvasRuntimeEvent';
 import type { CanvasSave } from '../models/CanvasSave';

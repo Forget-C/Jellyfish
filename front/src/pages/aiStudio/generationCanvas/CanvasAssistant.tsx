@@ -1,3 +1,4 @@
+import type { AskCheckRepair } from './PromptEditingContext'
 import { assistantSkillDetails, AssistantSkillDetails } from './AssistantSkillDetails'
 import { type Ref, useImperativeHandle, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowUpOutlined, CommentOutlined, CloseOutlined, MessageOutlined, StopOutlined } from '@ant-design/icons'
@@ -79,8 +80,9 @@ function assistantSendError(detail: unknown): AssistantSendError {
   }
 }
 
-export function CanvasAssistant({ basisAnalysis, canvasId, projectId, storyboard, cards, cardTitles, localDraft, saveForAssistant, draftPromoting, selectedCards, readDraft, approve, recoverApproval: savedRecovery, onConversationReset, approvalDisabled, applyLayout, openRun, highlight, onHighlight, onLocate, document, assistantUndone }: {
+export function CanvasAssistant({ askRepair, basisAnalysis, canvasId, projectId, storyboard, cards, cardTitles, localDraft, saveForAssistant, draftPromoting, selectedCards, readDraft, approve, recoverApproval: savedRecovery, onConversationReset, approvalDisabled, applyLayout, openRun, highlight, onHighlight, onLocate, document, assistantUndone }: {
   canvasId: string
+  askRepair?: Ref<AskCheckRepair>
   basisAnalysis?: Ref<(cardId: string, sourceId: string) => void>
   assistantUndone: string[]
   document: CanvasDocument
@@ -883,6 +885,12 @@ export function CanvasAssistant({ basisAnalysis, canvasId, projectId, storyboard
       if (graph && card && card.getBoundingClientRect().right > graph.getBoundingClientRect().right) onLocate(cardId)
     })
   }
+  useImperativeHandle(askRepair, () => (cardId, check_issue) => {
+    openDrawer(false)
+    void send({ request_id: crypto.randomUUID(), stream_reply: true,
+      text: uiText('修改所选生成卡以处理验收问题，核对原证据并提交可预览的修改建议。'),
+      context: { ...readDraft(), scope: 'selection', card_ids: [cardId], check_issue } })
+  })
   useImperativeHandle(basisAnalysis, () => (cardId, sourceId) => {
     openDrawer(false)
     addCardReferences([cardId, ...cards.filter(card => card.id === sourceId).map(card => card.id)])

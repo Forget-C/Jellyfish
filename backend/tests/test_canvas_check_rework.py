@@ -87,7 +87,7 @@ async def test_rework_requires_actual_edit_and_manual_regeneration(runtime, monk
         assert finding['outcome'] == 'nonconforming'
         issue = {'report_id': report['id'], 'item_id': finding['item_id']}
         current = await get(url)
-        turn = await observe_canvas_turn(client, url, json={'request_id': 'repair', 'text': '修改所选卡提示词，修正验收问题并提交修改建议',
+        turn = await observe_canvas_turn(client, url, json={'request_id': 'repair', 'text': '修改所选生成卡以处理验收问题，核对原证据并提交可预览的修改建议。',
             'context': {'draft': current['document'], 'revision': current['revision'], 'scope': 'selection',
                         'card_ids': ['m'], 'check_issue': issue}})
         assert turn.detail.get('proposal'), turn.detail
