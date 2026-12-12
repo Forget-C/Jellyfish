@@ -12,6 +12,7 @@ from app.schemas.generation_canvas import (
     AcceptanceCriterionCard, AcceptanceRequirement, CreativeBasisCard, ModelCard, MovementCard, NamedImageReferenceCard, ObjectDescriptionCard, PromptText,
     TextContentCard, VideoModelCard, VideoModelConfig,
 )
+from app.services.generation_canvas.prompt_revision import apply_revision, editable_segment
 from app.services.generation_canvas.catalog import design_fields
 from app.services.generation_canvas.errors import diagnostic
 
@@ -109,8 +110,8 @@ def editable_text(card, target: CanvasEditTarget, document):
         isinstance(target, ModelPromptSegmentEdit)
         or isinstance(card, VideoModelCard) and isinstance(target, VideoPromptSegmentEdit)
     ):
-        if isinstance(target, ModelPromptSegmentEdit) and target.basis_ids is not None and not card.prompt.segments:
-            return PromptText(id=target.segment_id, kind='text')
+        if isinstance(target, ModelPromptSegmentEdit):
+            return editable_segment(document, card, target)
         return next((part for part in card.prompt.segments
                      if isinstance(part, PromptText) and part.id == target.segment_id), None)
     return None
@@ -138,12 +139,10 @@ def normalize_text(target: CanvasEditTarget, text: str) -> str:
 
 def apply_text(card, field, target: CanvasEditTarget, text: str, document) -> None:
     """Update editable text and record manual authorship where applicable."""
-    field.text = normalize_text(target, text)
-    if isinstance(target, ModelPromptSegmentEdit) and target.basis_ids is not None:
-        from app.services.generation_canvas.prompt_basis import capture_basis
-        if not card.prompt.segments:
-            card.prompt.segments.append(field)
-        card.prompt_basis = capture_basis(document, card, target.basis_ids)
+    if isinstance(target, ModelPromptSegmentEdit):
+        apply_revision(document, card, target, text)
+    else:
+        field.text = normalize_text(target, text)
     if isinstance(field, DesignField):
         field.authorship = 'user'
         field.extraction_context = None

@@ -8,7 +8,7 @@ from fastapi import HTTPException
 from app.core.contracts.directing.scene_canvas import SceneCanvasCreate
 from app.core.contracts.directing.workspace import SequenceCreate
 from app.schemas.generation_canvas import (
-    CanvasCreate, CanvasSave, GenerationCanvasEdge, GenerationCanvasGroup, ShotDesignCard, TextContentCard, TextModelCard,
+    CanvasCreate, CanvasSave, GenerationCanvasEdge, GenerationCanvasGroup, ShotDesignCard, ShotProduction, TextContentCard, TextModelCard,
 )
 from app.services.directing.workspace import WorkspaceService
 from app.services.generation_canvas.edits import CanvasEditGroup, CanvasLayoutPoint, canvas_edits
@@ -118,10 +118,10 @@ async def test_editor_save_and_protocol_share_validation_and_field_conflict(tmp_
             link_replay = await edits.submit(link, request_id='existing-design-link')
             assert link_replay.groups[0].state == 'no_change'
             linked = (await lifecycle.read(canvas.id)).document.cards[-1]
-            assert [(binding.id, binding.source.card_id) for binding in linked.input_bindings] == [
-                ('design:design-input', 'shot'),
-            ]
+            assert not linked.input_bindings
         else:
+            # 自由画布允许镜头卡，改用缺失的制作目标验证两种写入路径。
+            design.productions = [ShotProduction(model_card_id='missing', role='text')]
             with pytest.raises(HTTPException) as preview_error:
                 await edits.preview(canvas.id, [CanvasEditGroup(id='design', cards=[design])])
             with pytest.raises(HTTPException) as editor_error:

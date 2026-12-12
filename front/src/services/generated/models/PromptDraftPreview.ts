@@ -11,4 +11,7 @@ export type PromptDraftPreview = {
     parameters: Record<string, (string | number | boolean)>;
     uses: Record<string, Array<string>>;
     diagnostics: Array<string>;
+    shot_card_id?: (string | null);
+    segment_index?: (number | null);
+    segment_count?: (number | null);
 };
