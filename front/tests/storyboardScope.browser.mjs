@@ -89,8 +89,11 @@ try {
   const stack = page.getByRole('button', { name: '查看堆叠 镜头 01 · 设计', exact: true })
   await stack.hover()
   await stack.getByRole('button', { name: '解除堆叠', exact: true }).click()
+  await poll(state => !state.document.groups.some(group => group.kind === 'stack' && group.card_ids.includes(first.card_id)))
   const firstCard = page.locator(`[data-card-id="${first.card_id}"]`)
   const top = () => firstCard.evaluate(element => Number.parseFloat(element.style.top))
+  // 适应全部可能低于编辑器可恢复的最小缩放比例，移动前切回编辑缩放。
+  await page.getByRole('button', { name: '放大', exact: true }).click()
   const before = await top()
   await firstCard.getByRole('button', { name: /^移动布局：/ }).press('ArrowDown')
   const moved = await top()

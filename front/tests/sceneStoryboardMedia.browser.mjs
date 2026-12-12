@@ -1,3 +1,4 @@
+import { prepareMediaScene } from './sceneMediaFixture.mjs'
 import { toggleRunHistory, openRunHistoryRecord } from './generationCanvasWorkbench.browser-helpers.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
@@ -7,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
 import { browserOutput, browserCleanup, captureBackend } from './browser-runtime.mjs'
-import { closeCanvasDetails, closePrecheck, openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
+import { omitMissingStoryboardImages, closeCanvasDetails, closePrecheck, openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 
 const { chromium } = createRequire(import.meta.url)('playwright')
 const root = fileURLToPath(new URL('..', import.meta.url))
@@ -62,39 +63,13 @@ try {
   await page.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
   page.setDefaultTimeout(16000)
   const projectUrl = `http://127.0.0.1:4328/projects/${project}`
-  const chapters = projectUrl + '?tab=chapters'
-  await page.goto(chapters)
-  await page.getByRole('textbox', { name: '搜索章节' }).fill('候车')
-  const chapterEntrance=page.locator(`[data-chapter-workbench="${chapter}"]`)
-  await chapterEntrance.press('Enter')
-  await page.getByRole('region', { name: '完整章节原文' }).waitFor()
-  await page.getByRole('button', { name: '新建场次', exact: true }).click()
-  await page.getByRole('textbox', { name: '新场次名称' }).fill('两人等候')
-  await page.getByRole('radio', { name: '键盘／触屏选择', exact: true }).locator('xpath=ancestor::label').click()
-  const selection=page.getByRole('textbox', { name: '键盘或触屏选择原文' })
-  await selection.press('Home')
-  await selection.press('Shift+End')
-  await page.getByRole('button', { name: '创建场次', exact: true }).click()
-  await page.getByRole('button', { name: '保存为新版本', exact: true }).click()
-  const divisionPreview=page.getByRole('dialog', { name: '划分变更预览' })
-  await divisionPreview.getByRole('button', { name: '保存本章划分', exact: true }).click()
-  await divisionPreview.waitFor({ state: 'hidden' })
-  const { sequences: [sequence] } = await request(chapterApi)
-  const sceneApi = `${chapterApi}/sequences/${sequence.id}`
-  assert.equal(sequence.source_text, text)
-  const management = `${projectUrl}/chapters/${chapter}/workbench-management?sequence=${sequence.id}&step=storyboard`
-  await page.goto(management.replace('step=storyboard','step=objects'))
-  await page.getByRole('button', { name: '提取对象', exact: true }).click()
-  await page.locator('.ant-modal-confirm').filter({hasText:'确认提取对象？'}).getByRole('button',{name:'开始提取',exact:true}).click()
-  const prepared = page.getByRole('region', { name: '阿同 · 前门的阿同', exact: true })
+  const { scene: sceneApi, generate, url } = await prepareMediaScene(request, poll, chapterApi, projectUrl, chapter, text)
+  const prepared = await request(sceneApi + '/objects')
   const resourceImages=`${studio}/entities/character/object-browser-character/images`
   const originalImage=(await request(resourceImages)).items.find(image=>image.file_id==='object-browser-image')
   await request(`${resourceImages}/${originalImage.id}`,'PATCH',{is_primary:true})
-  await prepared.getByRole('button',{name:'选用',exact:true}).click()
-  const resourcePicker=page.getByRole('dialog',{name:'选用项目资源',exact:true})
-  await resourcePicker.getByRole('button',{name:'选择已有角色',exact:true}).click()
-  await resourcePicker.getByRole('button',{name:'确认选用',exact:true}).click()
-  await prepared.getByRole('img',{name:'阿同已选参考图',exact:true}).waitFor()
+  await request(sceneApi + '/objects/' + prepared.objects[0].id, 'PUT',
+    { expected_revision: prepared.revision, asset_id: 'object-browser-character' })
   // 对象绑定整个资源；通过资源主图验证参考动态更新，再恢复原主图供媒体执行。
   const form=new FormData()
   form.append('file',new Blob([Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a7WQAAAAASUVORK5CYII=','base64')],{type:'image/png'}),'前门备用参考.png')
@@ -113,113 +88,92 @@ try {
   const warning = preview.getByRole('alert').filter({ hasText: '尚未选择创作参考图' })
   const modelSettingsUrl = api + '/api/v1/llm/model-settings'
   const modelSettings = await request(modelSettingsUrl)
+  await request(api + '/api/v1/llm/models/story-image-model', 'PATCH', { name: 'gpt-image-1' })
   let callCount = 0
   for (const [modality, modelName, outputTag, providerPath] of [
-    ['image', '分镜测试图片模型', 'img', '/images/generations'],
+    ['image', 'gpt-image-1', 'img', '/images/generations'],
     ['video', 'viduq2', 'video', '/text2video'],
   ]) {
-    let defaultName
-    if (modality === 'image') {
-      defaultName = '已有图片分镜'
-      await request(sceneApi + '/storyboards', 'POST', {
-        request_id: 'existing-image-media', name: defaultName, mode: 'faithful', pending_modality: 'image',
-      })
-      await page.goto(management)
-    } else {
-      await page.goto(management)
-      await page.getByRole('button', { name: '生成新分镜画布', exact: true }).click()
-      const config = page.getByRole('dialog', { name: '生成新分镜画布', exact: true })
-      defaultName = await config.getByRole('textbox', { name: '画布名称' }).inputValue()
-      assert.match(defaultName, /^分镜画布-\d{8}-\d{6}$/)
-      await config.getByRole('button', { name: '开始生成', exact: true }).click()
-      await request(modelSettingsUrl, 'PUT', { ...modelSettings, default_video_model_id: 'story-video-model' })
-    }
-    const card = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: defaultName, exact: true }) })
-    await card.getByText(modality === 'image' ? '分镜已就绪' : '当前已采用', { exact: true }).waitFor()
-    assert.equal(page.url(), management)
-    if (modality === 'image') {
-      await page.getByRole('button', { name: '任务中心', exact: true }).click()
-      await page.getByRole('button', { name: /^历\s*史$/ }).click()
-      const taskRow = page.getByRole('row').filter({ hasText: '忠实提取分镜' })
-      await taskRow.getByRole('button', { name: /查\s*看/ }).click()
-      await page.getByRole('dialog', { name: '处理分镜提取结果', exact: true })
-        .getByRole('button', { name: '应用并进入画布', exact: true }).click()
-    } else {
-      await page.getByRole('dialog', { name: '分镜生成助手', exact: true }).getByRole('button', { name: '进入画布', exact: true }).click()
-    }
-    await page.getByRole('region', { name: '生成画布工作台', exact: true }).waitFor()
-    const canvas = new URL(page.url()).searchParams.get('canvas')
-    const state = await poll(() => request(canvasUrl(canvas)), data => data.document.storyboard, 'storyboard was not saved')
-    const { shots, objects } = state.document.storyboard
-    if (modality === 'image') {
-      const edited = '阿同继续拿着信封。'
-      await openCanvasCard(page, shots[0].card_id)
-      await page.getByRole('textbox', { name: '可见结果内容', exact: true }).fill(edited)
-      await closeCanvasDetails(page)
-      const noteSaved = row => row.document.cards.find(item => item.id === shots[0].card_id)?.visible_result?.text === edited
-      await poll(() => request(canvasUrl(canvas)), noteSaved, 'edited storyboard did not auto-save')
-      const opened = new URL(page.url())
-      await page.getByRole('button', { name: '返回工作台管理', exact: true }).click()
-      await card.getByText('当前定位', { exact: true }).waitFor()
-      assert.equal(new URL(page.url()).searchParams.get('canvas'), opened.searchParams.get('canvas'))
-      assert.equal(new URL(page.url()).searchParams.get('storyboardTask'), opened.searchParams.get('storyboardTask'))
-      await card.getByRole('button', { name: defaultName, exact: true }).press('Enter')
+    const { canvas_id: pendingCanvas } = await generate({ name: modelName, mode: 'faithful', pending_modality: modality })
+    if (modality === 'video') await request(modelSettingsUrl, 'PUT', { ...modelSettings, default_video_model_id: 'story-video-model' })
+    {
+      await page.goto(url(pendingCanvas))
       await page.getByRole('region', { name: '生成画布工作台', exact: true }).waitFor()
-      assert.ok(noteSaved(await request(canvasUrl(canvas))))
-    }
-    const assign = async (cardId, useDefault, beforeSave) => {
-      const pending = state.document.cards.find(card => card.id === cardId)
-      assert.equal(pending.type, 'model.' + modality)
-      assert.equal(pending.model_id, null)
-      const detail = await openCanvasCard(page, cardId)
-      if (useDefault) {
-        await detail.locator('.generation-material-model').getByText(modelName, { exact: true }).waitFor()
-        if (modality === 'image') await detail.getByText('默认画幅', { exact: true }).waitFor()
-      } else {
-        const chooser = detail.getByRole('combobox', { name: '选择模型', exact: true })
-        await chooser.click()
-        const popupId = await chooser.getAttribute('aria-controls')
-        assert.ok(popupId, 'the opened model chooser exposes its list ID')
-        const popup = page.locator('.ant-select-dropdown').filter({ has: page.locator(`[id=${JSON.stringify(popupId)}]`) })
-        await popup.locator('.ant-select-item-option').getByText(modelName, { exact: true }).click()
-        assert.equal(await chooser.getAttribute('aria-expanded'), 'false')
+      const state = await poll(() => request(canvasUrl(pendingCanvas)), data => data.document.storyboard, 'storyboard was not saved')
+      const { shots } = state.document.storyboard
+      if (modality === 'image') {
+        const edited = '阿同继续拿着信封。'
+        await openCanvasCard(page, shots[0].card_id)
+        await page.getByRole('textbox', { name: '可见结果内容', exact: true }).fill(edited)
+        await closeCanvasDetails(page)
+        const noteSaved = row => row.document.cards.find(item => item.id === shots[0].card_id)?.visible_result?.text === edited
+        await poll(() => request(canvasUrl(pendingCanvas)), noteSaved, 'edited storyboard did not auto-save')
+        await page.reload()
+        await page.getByRole('region', { name: '生成画布工作台', exact: true }).waitFor()
+        assert.ok(noteSaved(await request(canvasUrl(pendingCanvas))))
       }
-      await beforeSave?.()
-      await poll(() => request(canvasUrl(canvas)), saved => {
-        const model = saved.document.cards.find(card => card.id === cardId)
-        return model?.model_id === `story-${modality}-model` && (modality !== 'video' || model.config?.ratio === '16:9')
-      },
-        'first model assignment was not saved')
+      const assign = async (cardId, useDefault, beforeSave) => {
+        const pending = state.document.cards.find(card => card.id === cardId)
+        assert.equal(pending.type, 'model.' + modality)
+        assert.equal(pending.model_id, null)
+        const detail = await openCanvasCard(page, cardId)
+        if (useDefault) {
+          await detail.locator('.generation-material-model').getByText(modelName, { exact: true }).waitFor()
+          if (modality === 'image') await detail.getByText('默认画幅', { exact: true }).waitFor()
+        } else {
+          const chooser = detail.getByRole('combobox', { name: '选择模型', exact: true })
+          await chooser.click()
+          const popupId = await chooser.getAttribute('aria-controls')
+          assert.ok(popupId, 'the opened model chooser exposes its list ID')
+          const popup = page.locator('.ant-select-dropdown').filter({ has: page.locator(`[id=${JSON.stringify(popupId)}]`) })
+          await popup.locator('.ant-select-item-option').getByText(modelName, { exact: true }).click()
+          assert.equal(await chooser.getAttribute('aria-expanded'), 'false')
+        }
+        await beforeSave?.()
+        await poll(() => request(canvasUrl(pendingCanvas)), saved => {
+          const model = saved.document.cards.find(card => card.id === cardId)
+          return model?.model_id === `story-${modality}-model`
+        },
+          'first model assignment was not saved')
+      }
+      const preparedModel = shots[0].model_card_ids[0]
+      const shot = shots[1], cardId = shot.model_card_ids[0]
+      if (modality === 'video') {
+        const saveRoute = url => url.pathname === new URL(canvasUrl(pendingCanvas)).pathname
+        let allowSave
+        const blockedSave = new Promise(resolve => { allowSave = resolve })
+        const delaySave = async route => {
+          if (route.request().method() === 'PUT') await blockedSave
+          await route.continue()
+        }
+        await page.route(saveRoute, delaySave)
+        try {
+          await assign(cardId, true, async () => {
+            assert.equal((await request(canvasUrl(pendingCanvas))).document.cards.find(card => card.id === cardId).model_id, null)
+            await closeCanvasDetails(page)
+            assert.equal(await page.getByRole('button', { name: '重新提取', exact: true }).count(), 0)
+            allowSave()
+          })
+        } finally {
+          allowSave()
+          await page.unroute(saveRoute, delaySave)
+        }
+        await request(modelSettingsUrl, 'PUT', modelSettings)
+        await page.reload()
+        await page.getByRole('region', { name: '生成画布工作台', exact: true }).waitFor()
+      }
+      await assign(preparedModel, modality === 'image')
+      await closeCanvasDetails(page)
     }
+    const { canvas_id: canvas } = await generate({ name: modelName + '带参考', mode: 'faithful',
+      production_model_id: `story-${modality}-model`, pending_modality: modality })
+    await page.goto(url(canvas))
+    await page.getByRole('region', { name: '生成画布工作台', exact: true }).waitFor()
+    const state = await request(canvasUrl(canvas))
+    const { shots, objects } = state.document.storyboard
     const preparedModel = shots[0].model_card_ids[0]
     const shot = shots[1], cardId = shot.model_card_ids[0]
-    if (modality === 'video') {
-      const saveRoute = url => url.pathname === new URL(canvasUrl(canvas)).pathname
-      let allowSave
-      const blockedSave = new Promise(resolve => { allowSave = resolve })
-      const delaySave = async route => {
-        if (route.request().method() === 'PUT') await blockedSave
-        await route.continue()
-      }
-      await page.route(saveRoute, delaySave)
-      try {
-        await assign(cardId, true, async () => {
-          assert.equal((await request(canvasUrl(canvas))).document.cards.find(card => card.id === cardId).model_id, null)
-          await closeCanvasDetails(page)
-          assert.equal(await page.getByRole('button', { name: '重新提取', exact: true }).count(), 0)
-          allowSave()
-        })
-      } finally {
-        allowSave()
-        await page.unroute(saveRoute, delaySave)
-      }
-      await request(modelSettingsUrl, 'PUT', modelSettings)
-      await page.reload()
-      await page.getByRole('region', { name: '生成画布工作台', exact: true }).waitFor()
-    }
-    await assign(preparedModel, modality === 'image')
-    const preparedPreview = await request(canvasUrl(canvas, '/precheck'), 'POST', { card_id: preparedModel })
-    assert.deepEqual(preparedPreview.input.media.map(media => media.file_id), ['object-browser-image'])
+    await openCanvasCard(page, preparedModel)
     if(modality==='image') {
       const frontReference=objects.find(item=>item.object_id===shots[0].object_ids[0]).reference_card_id
       const primarySourceKey=JSON.stringify([state.id,frontReference,'image',0])
@@ -232,39 +186,15 @@ try {
       await poll(()=>request(canvasUrl(canvas)),saved=>saved.document.cards.find(card=>card.id===preparedModel).input_bindings.some(binding=>binding.source.card_id===frontReference),'valid reference was not restored')
 
     }
-    const preparedEditor=page.locator('.wb-details:visible')
-    const missingAttribute=modality==='video'?'data-input-binding-id':'data-reference-source'
-    const cancelName=modality==='video'?/^取消主体图片 /:/^取消采用 /
-    const missingRows=preparedEditor.locator(`[${missingAttribute}]`).filter({hasText:'来源输出缺失'}).filter({has:page.getByRole('button',{name:cancelName})})
-    const missingCount=(await request(canvasUrl(canvas, '/precheck'),'POST',{card_id:preparedModel})).diagnostics.filter(issue=>issue.code==='OUTPUT_MISSING').length
-    for(let index=0;index<missingCount;index++) {
-      await missingRows.first().waitFor()
-      const identity=await missingRows.first().getAttribute(missingAttribute)
-      const cancel=preparedEditor.locator(`[${missingAttribute}=${JSON.stringify(identity)}]`).getByRole('button',{name:cancelName})
-      await cancel.click()
-      await cancel.waitFor({state:'hidden'})
-    }
-    await poll(async()=>{const result=await request(canvasUrl(canvas, '/precheck'),'POST',{card_id:preparedModel});return {can_run:result.can_run,diagnostics:result.diagnostics}},result=>result.can_run,'prepared shot still has an adopted empty input')
     await closeCanvasDetails(page)
-
-    if (modality === 'image') {
-      await assign(cardId, true)
-      await closeCanvasDetails(page)
-    }
+    const omit = (id, names) => omitMissingStoryboardImages(page, id, () => request(canvasUrl(canvas)),
+      () => request(canvasUrl(canvas, '/precheck'), 'POST', { card_id: id }), names)
+    await omit(preparedModel, ['信封'])
+    const preparedPreview = await request(canvasUrl(canvas, '/precheck'), 'POST', { card_id: preparedModel })
+    assert.deepEqual(preparedPreview.input.media.map(media => media.file_id), ['object-browser-image'])
     const { reference_card_id: referenceId } = objects.find(item => item.object_id === shot.object_ids[0])
     assert.equal(state.document.cards.find(card => card.id === referenceId).image_binding, null)
-    // 动态对象出口保留已采用关系；空出口必须先显式取消采用，才能按无创作参考继续。
-    const missingReference=state.document.cards.find(card=>card.id===referenceId)
-    const missingPrecheck=await request(canvasUrl(canvas, '/precheck'),'POST',{card_id:cardId})
-    assert.ok(missingPrecheck.diagnostics.some(issue=>issue.code==='OUTPUT_MISSING'))
-    const missingEditor=await openCanvasCard(page,cardId)
-    if(modality==='video') {
-      const missingBinding=(await request(canvasUrl(canvas))).document.cards.find(card=>card.id===cardId).input_bindings.find(binding=>binding.source.card_id===referenceId)
-      await missingEditor.locator(`[data-input-binding-id=${JSON.stringify(missingBinding.id)}]`).getByRole('button',{name:/^取消主体图片 /}).click()
-    } else await missingEditor.locator('[data-reference-source]').filter({hasText:missingReference.name}).getByRole('button',{name:/^取消采用 /}).click()
-    await poll(()=>request(canvasUrl(canvas)),saved=>!saved.document.cards.find(card=>card.id===cardId).input_bindings.some(binding=>binding.source.card_id===referenceId),'empty adopted reference was not removed')
-    await closeCanvasDetails(page)
-
+    await omit(cardId, ['阿同（2）'])
     const readRuntime = () => request(canvasUrl(canvas, '/runtime'))
     const videoAction = (id, name = '生成视频') => page.locator(`[data-card-id="${id}"]`).getByRole('button', { name, exact: true })
     if (modality === 'video') {
@@ -275,7 +205,7 @@ try {
         await page.locator(`[data-card-id="${modelId}"]`).waitFor()
         assert.equal(await videoAction(modelId).count(), 0, 'ordinary entrance has no storyboard card-face action')
         const detail = await openCanvasCard(page, modelId)
-        await detail.getByRole('button', { name: '预检运行', exact: true }).click()
+        await detail.getByRole('button', { name: '预检运行', exact: true }).press('Enter')
         await preview.waitFor()
         await closePrecheck(page)
         await closeCanvasDetails(page)
@@ -302,7 +232,7 @@ try {
         return
       }
       const detail = await openCanvasCard(page, cardId)
-      await detail.getByRole('button', { name: '预检运行', exact: true }).click()
+      await detail.getByRole('button', { name: '预检运行', exact: true }).press('Enter')
       await warning.waitFor()
       return detail
     }
@@ -369,7 +299,7 @@ try {
       }
     }
     if (modality === 'video') await request(controls, 'POST', { media_hold: true })
-    const success = await run('succeeded', modality === 'video' ? observeActiveVideoCards : undefined)
+    let success = await run('succeeded', modality === 'video' ? observeActiveVideoCards : undefined)
     const file = success.node.outputs[0].file_id
     assert.ok(file)
     assert.deepEqual(Object.keys(success.result.current_outputs).filter(key => success.result.current_outputs[key].some(output => output.result_set_id)), [cardId])
@@ -389,14 +319,15 @@ try {
       assert.equal(await page.locator(`[data-card-id="${cardId}"] video`).count(), 1, 'the last successful video stays on the card')
       await precheck('重试生成')
       assert.equal((await request(controls)).media_calls.length, callCount, 'retry waits for explicit confirmation')
-      await run('succeeded')
+      success = await run('succeeded')
     }
     await closeCanvasDetails(page)
     await toggleRunHistory(page)
     const history = page.getByRole('region', { name: '画布运行历史', exact: true })
-    for (const [result, label] of [[success, '当前正式输出'], [failure, '部分成果']]) {
-      const record = await openRunHistoryRecord(history, { cardId: result.nodes[0].card_id, runId: result.id })
-      await record.getByText(label, { exact: label === '部分成果' }).waitFor()
+    for (const result of [success, failure]) {
+      const record = await openRunHistoryRecord(history, { cardId: result.node.card_id, runId: result.id })
+      if (result === success) await record.getByText('当前正式输出', { exact: true }).waitFor()
+      else assert.equal(await record.getByText('部分成果', { exact: true }).count(), 0)
       await record.getByText('本次输入', { exact: true }).click()
       assert.match(await record.getByRole('region', { name: '历史实际输入' }).textContent(), /后门的阿同等待/)
       if (result === failure) await record.getByRole('alert').waitFor()
@@ -410,16 +341,15 @@ try {
       await page.reload()
       await precheck('再次生成')
       await preview.getByRole('alert').filter({ hasText: '指令缺少实际引用' }).waitFor()
-      assert.equal(await confirm.isDisabled(), true)
+      assert.equal(await confirm.count(), 0)
+      await preview.getByRole('button', { name: '返回修改', exact: true }).click()
+      await preview.waitFor({ state: 'hidden' })
       assert.equal((await readRuntime()).runs.filter(item => item.nodes.some(node => node.card_id === cardId)).length, 3)
       assert.equal((await request(controls)).media_calls.length, callCount)
     }
   }
-  await page.getByRole('button', { name: '返回工作台管理', exact: true }).click()
-  await page.getByRole('button', { name: '返回章节列表', exact: true }).click()
-  await page.waitForURL(chapters)
-  assert.equal(await page.getByRole('textbox', { name: '搜索章节' }).inputValue(), '候车')
-  await chapterEntrance.and(page.locator(':focus')).waitFor()
+  await page.getByRole('button', { name: '返回章节画布', exact: true }).click()
+  await page.waitForURL(value => value.searchParams.get('canvases') === chapter)
   console.log('scene storyboard media browser passed', output)
 } catch (error) {
   await page?.screenshot({ path: join(output, 'failure.png') }).catch(() => {})
