@@ -1,4 +1,4 @@
-# 场次工作台体验回归
+# 章节画布与场次媒体回归
 
 从项目根目录运行既有纯行为回归，使用现有 TypeScript 编译器与 Node.js 内置测试工具：
 
@@ -27,7 +27,7 @@ pnpm --dir front run test:browser
 
 `generation-canvas-chrome-baseline` 是保留的导演工作台对照基准，可通过 `pnpm --dir front run test:browser generation-canvas-chrome-baseline` 单独运行。原 ToolsBaseline 除前后端端口外与它全文相同，重复脚本和登记已移除；历史验收记录仍保留当时使用的名称。
 
-现有 CI 的 `test:unit` 阶段检查清单，通过后浏览器阶段运行默认 `all`；`workbench` 已包含 `chapter-list-editor` 和 `scene-canvas-legacy-routes`。无需新增 CI 作业或改变全局时间预算。
+CI 的 `test:unit` 检查清单，浏览器阶段运行默认 `all`。用 `pnpm --dir front run test:browser workbench --list` 查看章节画布和场次媒体用例。
 
 `test:browser` 先调用现有 preflight，再运行清单中的用例；清单是文件、端口与超时的唯一登记处。所有用例串行执行，启动前检查声明端口，端口占用时停止且不终止占用者。端口检查不是系统级端口预留；请勿另外并行启动使用相同端口的脚本。
 
@@ -55,7 +55,7 @@ pnpm --dir front run test:browser -- --list
 
 `.github/workflows/frontend-checks.yml` 在相关 PR 与 merge queue 运行 lint 基线、纯逻辑、typecheck 和清单中注册的浏览器套件，并上传截图／JSON／日志。后端既有 pytest、Pylint CI 继续独立执行。本地通过不等同于 GitHub runner 已执行。
 
-章节列表与编辑器使用 `pnpm --dir front run test:browser chapter-list-editor`（默认 4205 端口），通过隔离接口覆盖分页搜索、滚动恢复、未知画布数量、章节编辑、保存失败、创建及归属校验。工作台管理、划分和旧路由通过 `pnpm --dir front run test:browser workbench` 中的真实浏览器用例验证。`node --test front/tests/sourceSelection.test.mjs` 补充反向范围、空白、越界与半个代理对的异常输入。当前契约见[章节划分架构](../../docs/development/architecture/chapter-division.md)。
+使用 `pnpm --dir front run test:browser chapter-list-editor` 验证分页、搜索、滚动恢复、未知画布数、章节编辑、保存失败、创建及归属校验。
 
 测试替身证明前端交互与请求边界。采用指针、不可变版本和事务规则由 `backend/tests/directing/test_store.py`、`test_continuity.py`、`test_feedback.py` 的现有业务测试验证；没有后端变化时复用已有结果。迟到建议的服务端独立派生由 `backend/tests/directing/test_workspace.py` 验证。浏览器回归仅声明实际执行的 Chromium CSS 视口检查，不代表真实手机硬件或全部浏览器。这些脚本不证明真实模型艺术质量或目标用户理解。A19 五秒用户测试已由用户明确取消，不再作为本次 UX5 门槛。
 
@@ -73,9 +73,15 @@ node front/tests/shellFocus.browser.mjs
 
 `shellFocus.browser.mjs` 临时监听 `127.0.0.1:4185`，验证桌面与手机导航的 Tab 往返、2px 可见焦点及 Escape 关闭；手机导航位于应用壳外的抽屉门户中，因此单独覆盖其焦点样式。
 
-### 章节场次入口与连续划场
+### 章节画布与分镜恢复
 
-`node --test front/tests/chapterNavigation.test.mjs` 验证现行章节与场次管理导航。运行 `pnpm --dir front run test:browser workbench-management`、`workbench-division` 和 `scene-canvas-legacy-routes` 验证管理步骤、划分与历史、窄屏步骤导航与场次选择、现行管理入口、无画布身份的准备链接和保留的后端记录保护。`scene-storyboard-media` 从章节列表贯通划分、对象参考、后台分镜、画布编辑保存和明确单卡执行。
+运行 `pnpm --dir front run test:browser workbench`。单独排查时将最后一个参数换为以下用例名。
+
+- `chapter-canvas` 从章节和项目概览打开画布抽屉，验证直接创建、封面、管理和编辑器返回。
+- `storyboard-draft` 验证手动与智能划分、自动保存、编辑权和恢复。`storyboard-impact` 验证修改依据与交付前确认。
+- `chapter-delivery` 通过隔离后端与真实 Worker 验证对象参考、多场任务、答复、取消、失败恢复、首次交付和返回。
+- `scene-canvas-legacy-routes` 验证旧管理页、场次列表、单场分镜地址不可访问，旧查询参数不会启动制作流程。
+- `scene-canvas-workbench` 等场次媒体回归使用公开接口准备独立场次。单独运行 `independent-canvas` 验证自由画布与项目画布隔离。
 
 ### 生成画布综合验收
 
@@ -233,27 +239,13 @@ UX 回归另覆盖画布局部键盘焦点提示与方向键平移、输入后�
 
 `sound-constraint` 覆盖声音与连续性约束八类共享入口、预设、字段引用、对白版本、原有声音／证据／验收关系与390px布局。
 
-工作台画布管理回归复用 `workbench-canvas-creation`、`workbench-canvas-cards`、`workbench-canvas-rename` 和 `workbench-storyboard-retry`：覆盖更多菜单中的空白创建、提交身份核实、未提交配置保护、候选采用与独立画布打开、失败恢复及更名。卡片用例同时核对双主题与桌面／矮屏／窄屏布局、长任务详情的底部操作和键盘关闭焦点；所有任务使用既有隔离后端，不验证真实供应商生成质量。
+`workbench-canvas-rename` 与 `workbench-canvas-deletion` 验证自由画布编辑器更名及删除前的并发修订保护。章节方案管理在 `chapter-canvas` 验证。
 
 `project-files` 通过真实项目文件页面与隔离HTTP覆盖显式批量模式、退出清空、追加选择保留、筛选重置和迟到响应隔离、图片与有效本地音视频预览、键盘关闭焦点、真实单项／批量下载目标、读取失败重试及空列表。用例使用ffmpeg生成短音视频夹具，沿用既有媒体工具预检；同时检查两种雾蓝主题和四种视口的长名称与横向溢出，不连接真实生成供应商。
 
 文件长列表性能：`PLAYWRIGHT_CHANNEL=chrome node tests/run-browser.mjs project-files-performance`。240／1200／5000条记录，1920×1080栅格图片；输出挂载卡片、加载耗时、强制GC后的JS堆和滚动帧间隔P95。JS堆不包含全部解码图片与进程内存，不作为浏览器总内存证明。基线对比可通过FILE_PERF_ROOT指定旧前端快照并设置BASELINE=1。
 
 管理文件页由file-management回归覆盖六列、渐进检索96条上限／继续检索、筛选重置和刷新保护；managed-files-performance检查240／1200／5000条下的挂载数量及JS堆和帧间隔。与项目文件共享网格和箭头变更时同时运行project-files。JS堆不代表浏览器全部图片或进程内存，元信息仍随加载累积。
-
-工作台管理布局与入口调整由 `workbench-management`、`workbench-canvas-cards`、`scene-object-preparation` 回归：216px步骤导航、正文场次切换与历史分组、组合筛选及保存后焦点、固定划分工具栏、默认封面与真实创建时间、画布名称进入与候选采用区分、列表搜索返回恢复、当前正文复用资产详情及未保存保护。`workbench-division`、`workbench-canvas-creation`、`workbench-storyboard-retry` 补查原有草稿、提交和恢复行为。浏览器使用隔离后端及受控供应商，不代表真实供应商生成质量已验收。
-
-场次划分的 `workbench-division` 使用真实隔离后端与页面操作，覆盖右侧场次辅助区、旧顺序转原文顺序、键盘选区拆分／相邻合并、身份确认、保存离开、历史恢复、原文重新定位及窄屏抽屉。HTTP边界额外注入保存冲突和响应丢失，验证草稿保留与回执恢复，不验证真实供应商生成质量。
-
-工作台导航与选区工具的回归覆盖章节级返回、功能图标导航、三页16px标题、草稿保护、来源场次及画布定位恢复、动态选区操作、输入方式切换保留范围，以及调整划分菜单。回归入口仍为 `workbench-management` 和 `workbench-division`。
-
-`workbench-division` 同时覆盖双图标模式与选区恢复、名称原位编辑/空名/Esc、临时创建与取消、未完成阶段跨场次和整页保护、确认创建后的真实保存，以及窄屏关闭抽屉保留编辑。共享 `WorkspaceDrafts` 的保存阻断字段还需回归工作台导航和画布配置保护。
-
-`manual-split` 为单场拆分的独立闭环回归：先选字后进入拆分，检查入口与断点保留、确认身份、保存新版本和刷新后的两场原文。它复用4386／8386端口，不与 `workbench-division` 或 `workbench-canvas-creation` 并行运行。
-
-`division-assignment` 使用既有隔离后端验证编辑区创建、抽取影响确认与取消、并入、撤销、保存及窄屏输入保留；与 `manual-split`、`workbench-division`、`workbench-canvas-creation` 共用4386／8386端口，必须顺序运行。`divisionOperations.test.mjs` 覆盖连续性、身份、空白残段和多次分配的结果。
-
-`object-asset-selection` 使用隔离后端验证提取只发现对象、取消不创建、共用新建与主体独立复制、场次具体文件稳定及明确复用已有项目对象；纳入 `workbench` 套件。
 
 `resource-editor` 纳入 `management-ui`，通过浏览器验证共用抽屉、草稿预览无写入、设置应用／取消、主体采用、普通生成、局部修改候选与独立入库。`asset-detail` 覆盖保存／离开保护、检测取消、历史追加、只读类型及多视口；项目演员、角色和其他资源回归覆盖新标签页编辑及关联／删除恢复。
 

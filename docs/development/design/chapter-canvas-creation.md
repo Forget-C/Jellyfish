@@ -5,7 +5,7 @@ description: "明确封面列表、宽版分镜抽屉、工作台能力复用、
 
 # 章节画布创建方案
 
-**状态：基础创建与交付能力已实施，本轮交互优化已确认、待实施。** 本文描述优化后的目标。当前实现仍有独立划分页、对象配置页和旧工作台入口。划分归属见 [ADR 0031](../adr/0031-chapter-canvas-storyboard-ownership.md)，创作依据与发起授权见 [ADR 0032](../adr/0032-storyboard-draft-authorization.md)，现行实现见[场次工作台架构](../architecture/directing-foundation.md)和[生成画布架构](../architecture/generation-canvas.md#分镜模式与首次应用)。
+**状态：已实施。** 划分归属见 [ADR 0031](../adr/0031-chapter-canvas-storyboard-ownership.md)，创作依据与发起授权见 [ADR 0032](../adr/0032-storyboard-draft-authorization.md)，现行实现见[场次工作台架构](../architecture/directing-foundation.md)和[生成画布架构](../architecture/generation-canvas.md#分镜模式与首次应用)。
 
 「直接创建」和「生成分镜」各有独立的创建过程，最终交付同一种章节画布。每张画布归属项目和章节，带入本次采用的整章原文，承载一套独立创作方案，使用同一套画布编辑器、卡片规则和保存机制。场次划分是「生成分镜」的第一步，划分结果在交付前归本次流程草稿，交付后随画布保存。一次分镜流程交付一张画布，可容纳多个场次的分镜。同一段原文可以有多张分镜画布，各自管理本方案的划分和分镜。旧场次版本的公开接口已退役。画布保存修订用于可靠保存，固定修订和 Take 用于历史任务及素材追溯。一级菜单的自由画布沿用独立归属。[共同画布设计](shared-canvas-workbench.md) · [旧场次版本接口退役](../adr/0014-retire-scene-version-api.md) · [固定记录与文件保护](../architecture/directing-fixed-records.md) · [独立画布归属](../adr/0010-independent-canvas-ownership.md)
 
@@ -263,7 +263,7 @@ description: "明确封面列表、宽版分镜抽屉、工作台能力复用、
 
 ## 现有工作台功能复用
 
-按功能复用，保留新分镜流程草稿和多场统一交付。现有[工作台管理布局](../standards/project-internal-ui.md#工作台管理的布局与阅读)提供组件和交互参考。旧页面按章节和单场读取数据，不直接嵌入宽版抽屉。
+按功能复用，保留新分镜流程草稿和多场统一交付。现有[分镜抽屉布局](../standards/project-internal-ui.md#分镜抽屉的布局与阅读)提供组件和交互参考。旧页面按章节和单场读取数据，不直接嵌入宽版抽屉。
 
 | 领域 | 可直接复用 | 适配后复用 | 退出新流程的逻辑 |
 | --- | --- | --- | --- |

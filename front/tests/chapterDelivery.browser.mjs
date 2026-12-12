@@ -646,7 +646,7 @@ try {
   assert.equal((await request(solo + query)).canvas_id, null)
   await check('转场').click()
   await showScene('转场').click()
-  const independent = drawer.locator('section section').filter({ hasText: '转场' }).getByRole('button', { name: '生成本场' })
+  const independent = drawer.locator('#storyboard-scene-m').getByRole('button', { name: '生成本场' })
   await drawer.getByText('立即生成（1 场） · 转场', { exact: true }).waitFor()
   await drawer.getByText(/雨景 · 请补充承接说明或补选前场/).waitFor()
   assert.ok(await independent.isEnabled())
@@ -696,7 +696,14 @@ try {
   const checks = (await (await fetch(controls)).json()).storyboard_recheck_calls
   await request(controls, 'POST', { storyboard_recheck_release: true })
   await drawer.getByLabel('雨景镜头 2 描述').fill('低机位收在雨滴上')
+  const reviseResponse = page.waitForResponse(response => response.url().includes('/revise?'))
   await button('保存镜头描述').click()
+  assert.ok((await reviseResponse).ok())
+  for (let attempt = 0; attempt < 120; attempt++) {
+    const run = (await request(solo + query)).runs[0]
+    if (run.review_status === 'passed' && run.descriptions[1] === '低机位收在雨滴上') break
+    await delay(100)
+  }
   await button('创建画布').waitFor()
   assert.equal((await (await fetch(controls)).json()).storyboard_recheck_calls, checks + 1)
   assert.deepEqual((await request(solo + query)).runs[0].descriptions, ['大', '低机位收在雨滴上'])
