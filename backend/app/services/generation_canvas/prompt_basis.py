@@ -35,7 +35,8 @@ def production_scope(document, targets, request):
                 segment = next((seg for seg in record.segments if seg.model_card_id == key), None)
                 if segment:
                     info['coverage'] = segment.model_dump(mode='json', exclude_none=True)
-                    details[segment.basis_card_id] = {'kind': 'segment_basis'}
+                    if segment.basis_card_id != shot.id:
+                        details[segment.basis_card_id] = {'kind': 'segment_basis'}
         if not board or not record:
             continue
         scene = next((item for item in board.scenes if record.shot_id in item.shot_ids), None)
@@ -45,8 +46,11 @@ def production_scope(document, targets, request):
             original = details.setdefault(document.fixed_source.card_id, {'kind': 'original'})
             if scene and document.fixed_source.whole_chapter:
                 original.setdefault('ranges', []).append([scene.start, scene.end])
+        selected_segments = [seg for seg in record.segments if seg.model_card_id in targets]
+        participants = (set(record.object_ids) if shot.id in selected or not selected_segments
+                        else {key for seg in selected_segments for key in seg.object_ids})
         for obj in board.objects:
-            if obj.object_id in record.object_ids:
+            if obj.object_id in participants:
                 details[obj.description_card_id] = {'kind': 'participant'}
         for key, origin in board.origins.items():
             prefix = origin.semantic_key.partition(':')[0]

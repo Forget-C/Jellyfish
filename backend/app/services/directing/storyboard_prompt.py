@@ -2,7 +2,6 @@
 import hashlib
 import json
 import re
-from uuid import uuid4
 
 from app.core.contracts.directing.storyboard_prompt import GeneratedVideoPrompt, StoryboardPromptOutput, StoryboardPromptPlacements
 from app.schemas.generation_canvas import CanvasDocument, PromptDocument, VideoModelCard
@@ -13,34 +12,35 @@ from app.services.directing.storyboard_review import invoke_storyboard_json
 def prompt_units(checkpoint):
     """Public review evidence includes the exact editable text and attachment plan."""
     document = CanvasDocument.model_validate(checkpoint['document'])
-    origins = document.storyboard.origins if document.storyboard else {}
+    notes = checkpoint.get('production_notes', {})
     return [{'card_id': card.id, 'prompt': card.prompt.model_dump(mode='json'),
-             'adopted_design_keys': [origins[row.card_id].semantic_key for row in card.generated_prompt.designs
-                                    if row.card_id in origins],
+             'adopted_design_keys': [row['card']['id'] for row in notes.get(card.id, [])],
              'generated_prompt': card.generated_prompt.model_dump(mode='json'),
-             'inputs': writing_inputs(document, card, {'script_text': '', 'mode': document.storyboard.mode if document.storyboard else 'complete'})}
+             'inputs': writing_inputs(document, card, {'script_text': '', 'mode': document.storyboard.mode if document.storyboard else 'complete'}, notes)}
             for card in document.cards if isinstance(card, VideoModelCard) and card.generated_prompt]
 
 
-
-def writing_inputs(document, card, args):
+def writing_inputs(document, card, args, notes):
     """Offer actual adopted identities, including references awaiting their media output."""
     cards = {row.id: row for row in document.cards}
-    designs, references = [], []
+    designs, references = notes.get(card.id, []), []
     for binding in card.input_bindings:
         source = cards.get(binding.source.card_id)
         if source is None:
             continue
         row = {'binding_id': binding.id, 'card': source.model_dump(mode='json'),
                'input_port': binding.input_port, 'subject_name': binding.subject_name}
-        (designs if source.type.startswith('direction.') else references).append(row)
+        references.append(row)
     unit = next((shot.model_dump(mode='json') for shot in document.storyboard.shots if card.id in shot.model_card_ids), None) if document.storyboard else None
     segment = next((item for item in (unit or {}).get('segments', []) if item['model_card_id'] == card.id), None)
     continuity = {}
+    if unit:
+        shot = cards[unit['card_id']]
+        continuity['shot_intent'] = shot.model_dump(mode='json', include={'visible_result', 'narrative_role', 'estimated_duration'})
     if segment and unit:
         ordered = unit['model_card_ids']
         index = ordered.index(card.id)
-        continuity = {'segment_number': index + 1, 'segment_count': len(ordered)}
+        continuity.update(segment_number=index + 1, segment_count=len(ordered))
         if index and isinstance(previous := cards.get(ordered[index - 1]), VideoModelCard):
             continuity['previous_segment_text'] = '\n'.join(part.text for part in previous.prompt.segments if part.kind == 'text')
         unit['segments'] = [segment]
@@ -104,7 +104,7 @@ def write_video_prompt(llm, inputs, guidance=''):
         '跨镜接触或持物状态以原文和既有设计为准。没有依据指定左右手时沿用“一只手”或“同一只手”，不自行指定。'
         '同镜分段按 segment_number / segment_count 定位。继承 previous_segment_text 的收尾姿态、机位与取景，'
         '按本段 excerpt 安排动作与声音的时点，结合本单元采用的声音设计；已结束的事件不可再演。'
-        'designs 必须逐一列出输入 designs 的 card.id，不重不漏。body 表示已融合到文字，不再追加；reference 表示正文引用整卡且不重复转述；before/after 表示独立附加。'
+        'designs 必须逐一列出输入 designs 的 card.id，不重不漏。body 表示已融合到文字，不再追加；reference 表示按此位置写入设计原文且不重复转述；before/after 表示写入正文开头或结尾。对白、声音和运镜的时点要融入对应动作。'
         '动作、节拍、事件、表演、站位、活动、对白、运镜默认融入正文；整体风格、摄影机、灯光、情境、锚点、叙事、环境默认前置；规则、事实、创作控制、指导、验收默认后置。'
         '具体阶段、动作、目标画面优先于类型，焦点、构图、连续性、声音按实际作用判断；制作片段指导融入正文。保留未定和适用范围。'
         '原文或拍摄说明未限定全部声音时，不自行写“只有这些声音”。保留明确的禁声与静默要求。'
@@ -155,9 +155,28 @@ def write_video_prompt(llm, inputs, guidance=''):
     return result
 
 
-def apply_video_prompt(card, result):
-    """Persist real binding references; display names never become identity keys."""
-    card.prompt = PromptDocument.model_validate({'segments': [
-        {'id': uuid4().hex, 'kind': part.kind, **({'text': part.text} if part.kind == 'text' else {'binding_id': part.binding_id})}
-        for part in result.segments]})
-    card.generated_prompt = GeneratedVideoPrompt(designs=result.designs)
+def apply_video_prompt(card, result, designs):
+    """将本段设计一次性写入可编辑正文，只有真实素材保留动态绑定。"""
+    text = {row['card']['id']: row['card']['text'] for row in designs}
+    bindings = {row['binding_id']: row['card']['text'] for row in designs}
+    placements = {row.card_id: row.placement for row in result.designs}
+    segments = []
+
+    def literal(value):
+        segments.append({'id': f'{card.id}-{len(segments)}', 'kind': 'text', 'text': value})
+
+    for key, value in text.items():
+        if placements[key] == 'before':
+            literal(value + '\n')
+    for part in result.segments:
+        if part.kind == 'text':
+            literal(part.text)
+        elif part.binding_id in bindings:
+            literal(bindings[part.binding_id])
+        else:
+            segments.append({'id': f'{card.id}-{len(segments)}', 'kind': 'reference', 'binding_id': part.binding_id})
+    for key, value in text.items():
+        if placements[key] == 'after':
+            literal('\n' + value)
+    card.prompt = PromptDocument.model_validate({'segments': segments})
+    card.generated_prompt = GeneratedVideoPrompt()

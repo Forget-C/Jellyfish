@@ -277,14 +277,11 @@ async def test_storyboard_repairs_the_invalid_design_subject(tmp_path, monkeypat
         assert len(calls) == 2
         document = ready['candidate']['document']
         assert any(card['type'] == 'reference.place' for card in document['cards'])
-        light = next(card for card in document['cards'] if card['type'] == 'direction.lighting')
-        assert light['fields']['light_direction']['text'] == '用侧光表现门框'
-        card = next(card for card in document['cards'] if card['type'] == card_type)
-        design_fields = card['fields'] if card_type == 'direction.camera' else card
-        assert design_fields[field]['text'] == proposal
+        card = next(card for card in document['cards'] if card['type'] == 'model.image')
+        text = ''.join(part['text'] for part in card['prompt']['segments'])
+        assert '用侧光表现门框' in text and proposal in text
         if card_type == 'direction.blocking':
-            character = next(card for card in document['cards'] if card['type'] == 'content.character')
-            assert any(binding['source']['card_id'] == character['id'] for binding in card['input_bindings'])
+            assert '小雨' in text
 
 
 @pytest.mark.asyncio

@@ -6,12 +6,10 @@ from pydantic import ValidationError
 
 from app.core.contracts.directing.scene_storyboard import StoryboardDesign, StoryboardField
 from app.services.generation_canvas.capabilities import parameter_diagnostics
-from app.services.generation_canvas.catalog import canvas_catalog
+from app.services.directing.storyboard_fields import DESIGN_FIELDS
 from app.schemas.generation_canvas import CanvasModelCapability, VideoModelCard
 
 
-RELATIONS = {'context': ('text', 'text'), 'anchor': ('anchor', 'anchor'),
-             'position': ('anchor', 'position_anchor'), 'event': ('event', 'related_event')}
 SUBJECT_PORTS = {'direction.performance': 'participant', 'direction.situation': 'participant',
                  'direction.activity': 'participant', 'direction.blocking': 'participant',
                  'direction.continuity': 'participant', 'direction.dialogue': 'speaker'}
@@ -176,18 +174,70 @@ class StoryboardDesignPlan:
             raise ValueError('画面目标须指向有内容的运镜阶段')
         return source
 
+    def production_notes(self, shot, phase, objects, conditions, occurrence, prepared_objects):
+        """只展开当前制作范围的字段、明确依赖和指定画面，候选与验收条目不进入正文。"""
+        frames = {self.frame(shot.id, target).key: target.phase_id for target in shot.frame_targets} if phase == 'image' else {}
+        selected = {}
+        subjects = []
+
+        def include(piece, field=None):
+            if piece.design.card_type == 'direction.criterion':
+                return
+            if phase == 'image' and piece.design.card_type in ('direction.sound', 'direction.dialogue'):
+                return
+            notes = selected.setdefault(piece.key, {})
+            for name, note in piece.notes.items():
+                if field and field != name or name in notes or note.purpose == 'background':
+                    continue
+                if piece.key in frames and name != 'phase:' + frames[piece.key]:
+                    continue
+                if note.state in ('fact', 'proposal', 'absent'):
+                    notes[name] = note
+                    for dep in note.dependencies:
+                        if not dep.candidate:
+                            include(self.locate(piece.owner, dep.design_id, dep.field_id), dep.field_id)
+            if notes and piece.design.frame_target and phase == 'image':
+                target = piece.design.frame_target
+                include(self.frame(piece.owner, target), 'phase:' + target.phase_id)
+
+        for piece in self.pieces:
+            if piece.design.adoption != 'model' and piece.key not in frames:
+                continue
+            if not piece.scope.applies(shot.id, phase, conditions, occurrence.id if occurrence else None):
+                continue
+            if piece.design.object_id and piece.design.object_id not in objects and not piece.carries_subject:
+                continue
+            include(piece)
+        rows = []
+        for piece in self.pieces:
+            if not (notes := selected.get(piece.key)):
+                continue
+            design = piece.design
+            if piece.carries_subject:
+                subjects.append(design.object_id)
+            labels = {**DESIGN_FIELDS[design.card_type], **{'phase:' + stage.id: stage.name for stage in design.phases}}
+            lines = [f"{labels[name]}：{note.text or '明确没有'}" for name, note in notes.items()]
+            subject = prepared_objects[design.object_id][0]['name'] if design.object_id else ''
+            rows.append({'binding_id': piece.key, 'input_port': 'text', 'card': {
+                'id': piece.key, 'type': design.card_type, 'text': (subject + ' · ' if subject else '') + '，'.join(lines),
+                'fields': {name: note.model_dump(mode='json', exclude_defaults=True) for name, note in notes.items()}}})
+        return rows, subjects
+
     def validate_relations(self, result):
-        """普通编译会展开整张依赖卡，因此每个实际依赖的范围都必须兼容。"""
-        policies = {(row.source_type, row.source_port, row.target_type, row.target_port): row
-                    for row in canvas_catalog().connection_policies}
+        """核对分镜语义与作用范围，不再借用画布的连线端口。"""
         dependency_graph = {}
         for piece in self.pieces:
             dependencies = set()
             for name, source, relation in self.relations(piece):
-                output, target = RELATIONS[relation.relation]
-                rule = policies.get((source.design.card_type, output, piece.design.card_type, target))
-                if source.key == piece.key or not rule or not relation.candidate and not rule.adoption_allowed:
-                    raise ValueError(f'设计依赖与真实卡片端点不匹配：设计 {self.design_key(piece.owner, piece.design.id)}，字段 {name}')
+                kind, target = source.design.card_type, piece.design.card_type
+                compatible = {
+                    'context': kind != 'direction.criterion',
+                    'anchor': kind == 'direction.anchor',
+                    'position': kind == 'direction.anchor' and target == 'direction.blocking',
+                    'event': kind == 'direction.event' and target in ('direction.beat', 'direction.continuity'),
+                }
+                if source.key == piece.key or not compatible[relation.relation]:
+                    raise ValueError(f'设计依赖类型不匹配：设计 {self.design_key(piece.owner, piece.design.id)}，字段 {name}')
                 if not relation.candidate and (not source.scope.includes(piece.scope)
                         or not self._allows_subject(result, source, piece)):
                     raise ValueError(f'设计依赖不能将其他镜头、阶段、条件或参与对象的字段带入制作：设计 {self.design_key(piece.owner, piece.design.id)}，字段 {name}')

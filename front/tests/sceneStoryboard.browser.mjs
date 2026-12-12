@@ -76,9 +76,9 @@ try {
   const applied = await poll(state => !!state.document.storyboard)
   const { shots, objects } = applied.document.storyboard
   assert.equal(applied.document.storyboard.mode, 'complete')
-  const camera = applied.document.cards.find(card => card.type === 'direction.camera')
-  assert.equal(camera.fields.viewpoint.text, '低机位跟拍')
-  assert.equal(camera.fields.viewpoint.state, 'proposal')
+  const image = applied.document.cards.find(card => card.id === shots[0].model_card_ids[0])
+  assert.match(image.prompt.segments.map(part => part.text).join(''), /低机位跟拍/)
+  assert.ok(image.prompt_basis.some(item => item.card_id === shots[0].card_id))
   assert.equal(shots.length, 2)
   assert.equal(objects.filter(object => object.origin === 'prepared').length, 3)
   const missed = objects.find(object => object.origin === 'missed')
