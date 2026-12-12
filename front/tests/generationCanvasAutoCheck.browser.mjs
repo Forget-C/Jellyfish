@@ -107,6 +107,12 @@ try {
     { id: 'independent', type: 'review.check', check_model_id: 'auto-vision', acceptance_requirements: [{ id: 'red', content: '红色背景' }] })
   saved.document.edges.push({ id: 'link', source_card: 'asset', source_port: 'check_basis', target_card: 'independent', target_port: 'check_basis' })
   saved.document.input_order.independent = { check_basis: ['link'] }
+  saved.document.cards.push({ id: 'multi', type: 'review.check', check_model_id: 'auto-vision',
+    acceptance_requirements: [{ id: 'red', content: '保持红色背景' }] })
+  for (const source of ['m', 'asset']) {
+    saved.document.edges.push({ id: 'multi-' + source, source_card: source, source_port: 'check_basis', target_card: 'multi', target_port: 'check_basis' })
+  }
+  saved.document.input_order.multi = { check_basis: ['multi-m', 'multi-asset'] }
   await request(canvasUrl, 'PUT', { request_id: 'import', expected_revision: saved.revision, document: saved.document })
   await page.reload()
   await openCanvasCard(page, 'independent')
@@ -116,6 +122,21 @@ try {
   const submitContent = page.getByRole('button', { name: '验收内容', exact: true })
   await submitContent.click()
   await page.getByRole('region', { name: '检查报告' }).getByText('已读取图片 · ' + imported).waitFor()
+  await closeCanvasDetails(page)
+  await openCanvasCard(page, 'multi')
+  await page.getByRole('tab', { name: '生成后检查', exact: true }).click()
+  await page.getByRole('button', { name: '批量验收' }).click()
+  const plan = page.getByRole('dialog', { name: '逐份验收', exact: true })
+  await plan.getByText('已选 4 份 · 预计调用 4 次', { exact: true }).waitFor()
+  assert.equal((await request(`${api}/test/image-controls`)).check_calls.length, 2)
+  await plan.getByRole('checkbox').last().uncheck()
+  await plan.getByText('已选 3 份 · 预计调用 3 次', { exact: true }).waitFor()
+  await plan.getByRole('button', { name: '确认逐份验收' }).click()
+  await plan.getByRole('button', { name: '查看报告' }).nth(2).click()
+  await page.getByRole('region', { name: '检查报告' }).getByText('仅核对当前固定图片', { exact: false }).first().waitFor()
+  await page.reload()
+  const reports = await request(storyboardCanvasApi(base, canvas.id, '/checks/multi/reports'))
+  assert.deepEqual(reports.filter(row => row.check_card_id === 'multi').map(row => row.product.position).sort(), [0, 1, 2])
   await request(`${api}/test/image-controls`, 'POST', { lose_media: true })
   await page.reload()
   await openCanvasCard(page, 'independent')
@@ -131,7 +152,7 @@ try {
   await review.click()
   const limited = editor.getByRole('region', { name: '所选产物检查结果' })
   await limited.getByText(/无法判断/).first().waitFor()
-  assert.equal((await request(`${api}/test/image-controls`)).check_calls.length, 2)
+  assert.equal((await request(`${api}/test/image-controls`)).check_calls.length, 5)
   const other = (await request(canvasUrl)).document.cards.find(card => card.id === 'other')
   assert.deepEqual(other.acceptance_requirements.map(item => [item.id, item.enabled]), [['color', false]])
   console.log('three outputs without automatic checks passed')

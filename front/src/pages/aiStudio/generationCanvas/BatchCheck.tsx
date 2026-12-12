@@ -1,0 +1,98 @@
+import { Alert, Checkbox, Flex, Spin } from 'antd'
+import { useRef, useState } from 'react'
+import { WorkbenchButton as Button } from '../../../components/workbench/WorkbenchButton'
+import { WorkbenchDialogActions, WorkbenchModal } from '../../../components/workbench/WorkbenchModal'
+import { ApiError, StudioGenerationCanvasesService as Canvases } from '../../../services/generated'
+import type { CanvasBatchEntry } from '../../../services/generated'
+import { useUiText } from '../../../uiText'
+import { checkExecutions, useCheckCard } from './CheckCardSession'
+import { BasisDetails, FixedContent } from './CheckReportDetails'
+import { HistoricalCheckProduct, historicalProductOptionLabel } from './HistoricalCheckProduct'
+import { observationLabels } from './PostCheckPanel'
+
+export function BatchCheck({ stage }: { stage: 'pre' | 'post' }) {
+  const t = useUiText()
+  const state = useCheckCard()
+  const { projectId, canvasId, cardId, checkModelId, disabled, documentPending, running } = state
+  const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [entries, setEntries] = useState<CanvasBatchEntry[]>([])
+  const [keys, setKeys] = useState<string[]>([])
+  const [reports, setReports] = useState<Map<string, string>>()
+  const [error, setError] = useState('')
+  const submitting = useRef(false)
+  const selected = entries.filter(row => keys.includes(row.key))
+  const calls = selected.reduce((total, row) => total + (row.estimated_calls || 0), 0)
+  const preview = async (refresh = false) => {
+    setOpen(true); setBusy(true); setReports(undefined)
+    if (!refresh) { setError(''); setEntries([]); setKeys([]) }
+    try {
+      const response = await Canvases.canvasCheckBatchPreview({ projectId, canvasId, cardId, checkModelId, stage })
+      const rows = response.data || []
+      setEntries(rows)
+      setKeys(rows.filter(row => !row.reason && (refresh ? keys.includes(row.key) : row.current)).map(row => row.key))
+    } catch {
+      setKeys([]); setError(t("读取检查依据或报告失败，请重试"))
+    } finally { setBusy(false) }
+  }
+  const submit = async () => {
+    if (busy || submitting.current || !selected.length || reports) return
+    submitting.current = true; setBusy(true); setError('')
+    try {
+      const response = await Canvases.canvasCheckBatchRun({ projectId, canvasId, cardId, requestBody: {
+        stage, keys: selected.map(row => row.key), check_model_id: checkModelId, expected_calls: calls,
+      } })
+      const accepted = response.data || []
+      accepted.forEach(state.showReport)
+      setReports(new Map(accepted.map((report, index) => [selected[index].key, report.id])))
+      state.setCheckModelId(undefined)
+    } catch (issue) {
+      if (issue instanceof ApiError && issue.status === 409) {
+        setError(t("检查依据已变，请核对更新后的内容再重查"))
+        await preview(true)
+      } else {
+        setKeys([]); setError(t("本次检查未完成，历史报告保留"))
+        state.refresh()
+      }
+    } finally { submitting.current = false; setBusy(false) }
+  }
+  const close = () => { if (!busy) setOpen(false) }
+  return <>
+    <Button size="small" disabled={disabled || running || documentPending || busy} onClick={() => void preview()}>{t("批量验收")}</Button>
+    <WorkbenchModal open={open} width={720} onCancel={close} title={t("逐份验收")}
+      footer={<WorkbenchDialogActions secondary={<span>{t("已选 {{count}} 份 · 预计调用 {{calls}} 次", { count: selected.length, calls })}</span>}>
+        <Button disabled={busy} onClick={close}>{t(reports ? '关闭' : '取消')}</Button>
+        {!reports && <Button variant="primary" disabled={!selected.length || disabled || documentPending} loading={busy}
+          onClick={() => void submit()}>{t("确认逐份验收")}</Button>}
+      </WorkbenchDialogActions>}>
+      <Flex vertical gap="middle">
+        {error && <Alert type="warning" message={error} />}
+        {busy && <Spin />}
+        {!busy && !entries.length && !error && <p>{t("尚无生成结果")}</p>}
+        {entries.map(row => {
+          const product = row.product
+          const reportId = reports?.get(row.key)
+          const report = state.reports.find(item => item.id === reportId)
+          const target = state.document.display_titles?.[`card:${row.target_card_id}`] || `${state.cardName(row.target_card_id)} · ${row.target_card_id.slice(0, 8)}`
+          return <section key={row.key}>
+            <Checkbox disabled={busy || !!row.reason || !!reports} checked={keys.includes(row.key)}
+              onChange={event => setKeys(previous => event.target.checked ? [...previous, row.key] : previous.filter(key => key !== row.key))}>
+              {target}{product && <> · {t(row.current ? '当前输出' : '历史产物')} · {historicalProductOptionLabel(product)}</>}
+            </Checkbox>
+            {row.reason && <p role="status">{row.reason}</p>}
+            {row.basis && <details>
+              <summary>{state.modelName(row.check_model_id)} · {t(observationLabels[row.observation_method || 'text'])} · {t("{{count}} 次", { count: row.estimated_calls || 0 })}</summary>
+              {product ? <HistoricalCheckProduct product={product} active={open} /> : row.content
+                ? <FixedContent content={row.content} active={open} /> : <BasisDetails basis={row.basis} label={t("生成检查依据")} />}
+              <ul>{row.items?.filter(item => item.enabled).map(item => <li key={item.id}>{item.requirement || state.itemName(item)} {item.reason}</li>)}</ul>
+            </details>}
+            {reportId && <>
+              {Array.from(new Set(report?.executions?.map(item => t(checkExecutions[item.status])))).join(' · ')}
+              <Button size="small" onClick={() => { close(); state.openReport(reportId) }}>{t("查看报告")}</Button>
+            </>}
+          </section>
+        })}
+      </Flex>
+    </WorkbenchModal>
+  </>
+}

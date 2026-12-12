@@ -328,6 +328,26 @@ async def run_canvas_check(canvas_id: str, card_id: str, body: CanvasCheckReques
     return success_response(await canvas_check_runs(db, project_id).run_check(canvas_id, card_id, body))
 
 
+from app.schemas.canvas_checks import CanvasBatchEntry, CanvasBatchRun
+
+
+@router.get('/{canvas_id}/checks/{card_id}/batch', response_model=ApiResponse[list[CanvasBatchEntry]],
+            operation_id='canvas_check_batch_preview')
+async def preview_check_batch(canvas_id: str, card_id: str, stage: str = Query(pattern='^(pre|post)$'),
+                              check_model_id: str | None = Query(None, min_length=1, max_length=64),
+                              project_id: str = '', db: AsyncSession = Depends(get_db, scope='function')):
+    """按阶段列出逐份验收材料、实际依据、可用性与预计调用。"""
+    return success_response(await canvas_check_runs(db, project_id).preview_batch(canvas_id, card_id, stage, check_model_id))
+
+
+@router.post('/{canvas_id}/checks/{card_id}/batch/runs', response_model=ApiResponse[list[CanvasCheckReportRead]],
+             operation_id='canvas_check_batch_run', responses={409: {'model': CanvasError}, 422: {'model': CanvasError}})
+async def run_check_batch(canvas_id: str, card_id: str, body: CanvasBatchRun,
+                          project_id: str = '', db: AsyncSession = Depends(get_db, scope='function')):
+    """按确认顺序逐份受理并返回独立报告。"""
+    return success_response(await canvas_check_runs(db, project_id).run_batch(canvas_id, card_id, body))
+
+
 @router.get('/{canvas_id}/checks/{card_id}/reports', response_model=ApiResponse[list[CanvasCheckReportRead]],
             operation_id='canvas_check_reports')
 async def get_canvas_check_reports(canvas_id: str, card_id: str,

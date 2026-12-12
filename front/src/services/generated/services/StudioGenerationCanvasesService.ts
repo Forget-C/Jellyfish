@@ -29,6 +29,7 @@ import type { ApiResponse_CanvasSaved_ } from '../models/ApiResponse_CanvasSaved
 import type { ApiResponse_CanvasSnapshot_ } from '../models/ApiResponse_CanvasSnapshot_';
 import type { ApiResponse_CanvasStreamConnection_ } from '../models/ApiResponse_CanvasStreamConnection_';
 import type { ApiResponse_ImageContentCard_ } from '../models/ApiResponse_ImageContentCard_';
+import type { ApiResponse_list_CanvasBatchEntry__ } from '../models/ApiResponse_list_CanvasBatchEntry__';
 import type { ApiResponse_list_CanvasCheckProduct__ } from '../models/ApiResponse_list_CanvasCheckProduct__';
 import type { ApiResponse_list_CanvasCheckReportRead__ } from '../models/ApiResponse_list_CanvasCheckReportRead__';
 import type { ApiResponse_NoneType_ } from '../models/ApiResponse_NoneType_';
@@ -36,6 +37,7 @@ import type { ApiResponse_PaginatedData_CanvasSummary__ } from '../models/ApiRes
 import type { ApiResponse_Union_TextContentCard__ImageContentCard__VideoContentCard__ } from '../models/ApiResponse_Union_TextContentCard__ImageContentCard__VideoContentCard__';
 import type { CanvasAssistantApprovalSetting } from '../models/CanvasAssistantApprovalSetting';
 import type { CanvasAssistantModelSelection } from '../models/CanvasAssistantModelSelection';
+import type { CanvasBatchRun } from '../models/CanvasBatchRun';
 import type { CanvasCheckRecheckRequest } from '../models/CanvasCheckRecheckRequest';
 import type { CanvasCheckRequest } from '../models/CanvasCheckRequest';
 import type { CanvasCreate } from '../models/CanvasCreate';
@@ -1094,6 +1096,77 @@ export class StudioGenerationCanvasesService {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/api/v1/studio/generation-canvases/{canvas_id}/checks/{card_id}/runs',
+            path: {
+                'canvas_id': canvasId,
+                'card_id': cardId,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                409: `Conflict`,
+                422: `Unprocessable Entity`,
+            },
+        });
+    }
+    /**
+     * Preview Check Batch
+     * 按阶段列出逐份验收材料、实际依据、可用性与预计调用。
+     * @returns ApiResponse_list_CanvasBatchEntry__ Successful Response
+     * @throws ApiError
+     */
+    public static canvasCheckBatchPreview({
+        canvasId,
+        cardId,
+        stage,
+        checkModelId,
+        projectId = '',
+    }: {
+        canvasId: string,
+        cardId: string,
+        stage: string,
+        checkModelId?: (string | null),
+        projectId?: string,
+    }): CancelablePromise<ApiResponse_list_CanvasBatchEntry__> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/generation-canvases/{canvas_id}/checks/{card_id}/batch',
+            path: {
+                'canvas_id': canvasId,
+                'card_id': cardId,
+            },
+            query: {
+                'stage': stage,
+                'check_model_id': checkModelId,
+                'project_id': projectId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Run Check Batch
+     * 按确认顺序逐份受理并返回独立报告。
+     * @returns ApiResponse_list_CanvasCheckReportRead__ Successful Response
+     * @throws ApiError
+     */
+    public static canvasCheckBatchRun({
+        canvasId,
+        cardId,
+        requestBody,
+        projectId = '',
+    }: {
+        canvasId: string,
+        cardId: string,
+        requestBody: CanvasBatchRun,
+        projectId?: string,
+    }): CancelablePromise<ApiResponse_list_CanvasCheckReportRead__> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/generation-canvases/{canvas_id}/checks/{card_id}/batch/runs',
             path: {
                 'canvas_id': canvasId,
                 'card_id': cardId,
