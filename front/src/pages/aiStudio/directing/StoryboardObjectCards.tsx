@@ -24,21 +24,50 @@ type Props = {
   reloadAssets: () => Promise<AssetSummary[]>
 }
 
-export const objectKinds = { character: '人物', scene: '场景', prop: '道具' }
+export const objectKinds = { character: '人物', scene: '场所', prop: '道具' }
 const filters = {
   kind: { all: '全部类型', ...objectKinds },
   association: { all: '全部关联', linked: '已关联', unlinked: '未关联' },
   image: { all: '全部图片状态', ready: '有参考图', missing: '无参考图', expired: '参考不可用' },
 }
-const defaults = { kind: 'all', association: 'all', image: 'all', page: 1 }
-const pageSize = 6
+export const defaultObjectFilters = { kind: 'all', association: 'all', image: 'all', page: 1 }
+export const pageSize = 6
 
-function readFilters(key: string) {
+export function readFilters(key: string) {
   try {
     const saved = JSON.parse(localStorage.getItem(key) || '{}')
     return Object.keys(filters).every(name => saved[name] in filters[name as keyof typeof filters])
-      && Number.isInteger(saved.page) && saved.page >= 1 ? saved as typeof defaults : defaults
-  } catch { return defaults }
+      && Number.isInteger(saved.page) && saved.page >= 1 ? saved as typeof defaultObjectFilters : defaultObjectFilters
+  } catch { return defaultObjectFilters }
+}
+
+export function objectPage<T extends { item: SceneObjectCandidate; image: string; association: string }>(view: typeof defaultObjectFilters, items: T[]) {
+  const rows = items.filter(row => (view.kind === 'all' || view.kind === row.item.kind) &&
+    (view.association === 'all' || view.association === row.association) && (view.image === 'all' || view.image === row.image))
+  const page = Math.min(view.page, Math.max(1, Math.ceil(rows.length / pageSize)))
+  const visible = rows.slice((page - 1) * pageSize, page * pageSize)
+  return { rows, page, visible }
+}
+
+export function ObjectFilters({ view, setView, count, showCount }: {
+  view: typeof defaultObjectFilters
+  setView: (view: typeof defaultObjectFilters) => void
+  count: number
+  showCount?: boolean
+}) {
+  const uiText = useUiText()
+  return <>
+    <Space wrap>
+      {(Object.keys(filters) as (keyof typeof filters)[]).map(key =>
+        <Select key={key} aria-label={uiText(filters[key].all)} value={view[key]}
+          options={Object.entries(filters[key]).map(([value, label]) => ({ value, label: uiText(label) }))}
+          onChange={value => setView({ ...view, [key]: value, page: 1 })} />)}
+      {showCount && <span role="status">{uiText("{{count}} 个对象", { count })}</span>}
+    </Space>
+    {!count && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={uiText("没有匹配的对象")}>
+      <Button onClick={() => setView(defaultObjectFilters)}>{uiText("清除筛选")}</Button>
+    </Empty>}
+  </>
 }
 
 /** 资源先独立入库，卡片只暂存选择。本场依据由上层的「确认采用」统一提交。 */
@@ -48,7 +77,7 @@ export function StoryboardObjectCards({ focusId, projectId, candidates, review, 
   const compact = !Grid.useBreakpoint().md
   const [view, setView] = useState(() => {
     const index = candidates.findIndex(item => item.id === focusId)
-    return index < 0 ? readFilters(browseKey) : { ...defaults, page: Math.floor(index / pageSize) + 1 }
+    return index < 0 ? readFilters(browseKey) : { ...defaultObjectFilters, page: Math.floor(index / pageSize) + 1 }
   })
   const [picker, setPicker] = useState<{ item: Candidate; same: boolean }>()
   const [editor, setEditor] = useState<{ item: Candidate; assetId?: string }>()
@@ -66,15 +95,13 @@ export function StoryboardObjectCards({ focusId, projectId, candidates, review, 
   useEffect(() => {
     if (locating) document.getElementById('review-' + locating)?.focus()
   }, [locating, view])
-  const rows = candidates.map(item => {
+  const items = candidates.map(item => {
     const id = choices[item.id]
     const asset = assets.find(row => row.kind === item.kind && row.id === id)
     const image = asset?.main_image_file_id ? 'ready' : id && !asset ? 'expired' : 'missing'
     return { item, asset, image, association: id ? 'linked' : 'unlinked' }
-  }).filter(row => (view.kind === 'all' || view.kind === row.item.kind) &&
-    (view.association === 'all' || view.association === row.association) && (view.image === 'all' || view.image === row.image))
-  const page = Math.min(view.page, Math.max(1, Math.ceil(rows.length / pageSize)))
-  const visible = rows.slice((page - 1) * pageSize, page * pageSize)
+  })
+  const { rows, page, visible } = objectPage(view, items)
   const lookup = JSON.stringify(visible.map(({ item }) => [item.id, item.kind, item.name]))
   useEffect(() => {
     let active = true
@@ -113,20 +140,11 @@ export function StoryboardObjectCards({ focusId, projectId, candidates, review, 
       {!!pending.length && <Button onClick={() => {
         const index = pending.findIndex(row => row.candidate.id === locating)
         const id = pending[(index + 1) % pending.length].candidate.id
-        setView({ ...defaults, page: Math.floor(candidates.findIndex(item => item.id === id) / pageSize) + 1 })
+        setView({ ...defaultObjectFilters, page: Math.floor(candidates.findIndex(item => item.id === id) / pageSize) + 1 })
         locate(id)
       }}>{uiText("定位待核对对象")}</Button>}
     </Space>}
-    <Space wrap>
-      {(Object.keys(filters) as (keyof typeof filters)[]).map(key =>
-        <Select key={key} aria-label={uiText(filters[key].all)} value={view[key]}
-          options={Object.entries(filters[key]).map(([value, label]) => ({ value, label: uiText(label) }))}
-          onChange={value => setView({ ...view, [key]: value, page: 1 })} />)}
-      <span role="status">{uiText("{{count}} 个对象", { count: rows.length })}</span>
-    </Space>
-    {!rows.length && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={uiText("没有匹配的对象")}>
-      <Button onClick={() => setView(defaults)}>{uiText("清除筛选")}</Button>
-    </Empty>}
+    <ObjectFilters view={view} setView={setView} count={rows.length} showCount />
     {visible.map(({ item, asset, image }) => {
       const selected = item.id in choices
       const conflict = pending.find(row => row.candidate.id === item.id)

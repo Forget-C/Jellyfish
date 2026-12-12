@@ -952,6 +952,7 @@ try {
       if (n) {
         await page.getByLabel('阿青的故事身份').click()
         await page.locator('.ant-select-item-option').filter({ hasText: '开场 · 阿青' }).click()
+        await page.getByRole('checkbox', { name: '阿青', exact: true }).check()
       }
       await button('确认采用').click()
       await button('生成分镜（2 场）').waitFor()
@@ -990,6 +991,7 @@ try {
       if (sceneIndex) {
         await page.getByLabel('阿青的故事身份').click()
         await page.locator('.ant-select-item-option').filter({ hasText: '开场 · 阿青' }).first().click()
+        await page.getByRole('checkbox', { name: '阿青', exact: true }).check()
       }
       await page.getByLabel('阿青的项目参考').click()
       await page.locator('.ant-select-item-option').filter({ hasText: label }).click()
@@ -1687,7 +1689,9 @@ try {
     assert.deepEqual(chosen.map(item => item.asset_id), ['object-browser-character', 'costume-character'])
     await button('本场对象').click()
     const references = page.getByRole('region', { name: '对象参考', exact: true })
-    await references.getByRole('button', { name: /查看全部/ }).click()
+    await references.getByRole('tab', { name: '已采用 20' }).click()
+    await references.getByLabel('全部图片状态').click()
+    await page.getByText('有参考图', { exact: true }).last().click()
     const adopted = references.getByRole('article', { name: '同名00 · 已采用' })
     await adopted.getByText('人物', { exact: true }).waitFor()
     const portrait = adopted.getByRole('img', { name: '同名00已选参考图' })

@@ -303,11 +303,54 @@
 .storyboard-cross-scene > section { padding: 14px; margin-block: 8px; background: var(--app-surface, #fff); border-radius: 10px; }
 .storyboard-cross-scene > section p { margin-block: 6px; }
 
-.storyboard-references article { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: start; gap: 8px; padding: 4px 0; }
-.storyboard-references article > .anticon { justify-content: center; align-items: center; height: 40px; font-size: 20px; background: var(--app-background); border-radius: 8px; }
+.storyboard-references { container-type: inline-size; }
+.storyboard-reference-grid {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+@container (min-width: 528px) {
+  .storyboard-reference-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container (min-width: 798px) {
+  .storyboard-reference-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+.storyboard-references article {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  position: relative;
+  align-content: center;
+  gap: 12px;
+  padding: 12px;
+  min-height: 128px;
+  border: 1px solid var(--app-border, #e4e8ef);
+  border-radius: 10px;
+}
+.storyboard-references article > .anticon {
+  justify-content: center;
+  align-items: center;
+  height: 84px;
+  font-size: 28px;
+  color: var(--app-muted, #536174);
+  background: var(--app-background, #f4f6fa);
+  border-radius: 8px;
+}
 .storyboard-references img { border-radius: 8px; }
-.storyboard-references details { margin: 0; min-width: 0; }
-.storyboard-references summary { padding-block: 8px; }
-.storyboard-references small { color: var(--app-muted); font-weight: 400; }
+.storyboard-references details { margin: 0; min-width: 0; font-size: 13px; }
+.storyboard-references summary { display: block; font-weight: 400; }
+.storyboard-references summary strong { display: block; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 42px; }
+.storyboard-references summary > span { color: var(--app-warning, #995100); font-size: 12px; margin-left: 6px; }
 .storyboard-references p { margin-block: 4px; }
-.storyboard-references article > .ant-btn { padding-inline: 4px; }
+.storyboard-references details:not([open]) summary p { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.storyboard-references article > .ant-btn { position: absolute; right: 8px; top: 12px; padding-inline: 4px; font-size: 13px; }
+.storyboard-reference-image { position: relative; width: 84px; height: 84px; }
+.storyboard-reference-image .ant-image img { width: 84px; height: 84px; object-fit: cover; }
+.storyboard-reference-image > div > .ant-btn {
+  position: absolute;
+  bottom: 4px;
+  right: 4px;
+  padding-inline: 6px;
+  height: 26px;
+  font-size: 12px;
+}
