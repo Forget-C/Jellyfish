@@ -44,7 +44,7 @@ try {
   const canvas = await json('/api/v1/studio/generation-canvases', 'POST', { name: 'A 紧凑模型编辑卡' })
   const document = { ...canvas.document, cards: [
     { id: 'source', type: 'content.text', text: '雨夜车站，两人重逢。' },
-    ...['text','image','video'].map(kind => ({ id: kind, type: `model.${kind}`, prompt: { segments: [] } })),
+    ...['text','image','video'].map(kind => ({ id: kind, type: `model.${kind}`, prompt: { segments: [] }, ...(kind === 'video' ? { config: { ratio: '16:9' } } : {}) })),
   ], edges: ['text','image','video'].map(kind => ({ id: `edge-${kind}`, source_card: 'source', source_port: 'text', target_card: kind, target_port: 'text' })), input_order: Object.fromEntries(['text','image','video'].map(kind => [kind, { text: [`edge-${kind}`] }])) }
   await json(`/api/v1/studio/generation-canvases/${canvas.id}`, 'PUT', { request_id: 'seed', expected_revision: 0, document })
   const url = `http://127.0.0.1:4533/canvases/${canvas.id}`
@@ -76,11 +76,25 @@ try {
     assert.equal(await editor.locator('.generation-material-adopted').count(), 0, 'connection is only a candidate')
     assert.equal(await editor.getByRole('button', { name: '预检运行', exact: true }).isDisabled(), true, 'empty content and candidates cannot submit')
     await editor.locator('.generation-material-reference').click()
-    const adopt = editor.getByRole('button', { name: kind === 'video' ? '采用 @文本1 为文本' : '采用 @文本1', exact: true })
-    await adopt.click(); await saved()
-    await editor.getByLabel('管理候选与采用', { exact: true }).press('Escape')
-    assert.equal(await editor.locator('.generation-material-adopted').count(), 1)
+    const candidate = page.getByRole('region', { name: '素材候选详情', exact: true })
+    await candidate.getByRole('button', { name: '引用到正文', exact: true }).click()
+    await input.locator('[data-segment]').waitFor()
+    await saved()
+    const inserted = (await read()).document.cards.find(card => card.id === kind)
+    assert.equal(inserted.prompt.segments[0].kind, 'reference')
+    assert.equal(inserted.prompt.segments[0].binding_id, inserted.input_bindings[0].id)
     await input.fill(`雨夜车站 · ${kind}`)
+    await saved()
+    assert.equal((await read()).document.cards.find(card => card.id === kind).input_bindings.length, 0)
+    if (kind === 'text') {
+      await page.getByRole('button', { name: '撤销操作', exact: true }).click()
+      await saved()
+      await page.reload()
+      await open(kind)
+      await input.locator('[data-segment]').waitFor()
+      assert.equal((await read()).document.cards.find(card => card.id === kind).input_bindings[0].source.card_id, 'source')
+      await input.fill(`雨夜车站 · ${kind}`)
+    }
     await input.press('End'); await input.press('Meta+Enter'); await input.press('x')
     assert.match(await input.textContent(), /\nx$/)
     assert.equal(await page.getByRole('dialog', { name: '运行预检', exact: true }).isVisible(), false, 'newline does not submit')
