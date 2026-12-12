@@ -44,7 +44,8 @@ def storyboard_design_fields() -> dict[str, list[str]]:
 def storyboard_design_inputs(args: dict) -> dict:
     """Expose only frozen evidence and the shared design vocabulary to the model."""
     inputs = {'mode': args['mode'], 'script_text': args['script_text'],
-            'objects': [{key: item[key] for key in ('id', 'kind', 'name', 'excerpt')} for item in args['objects']],
+            'objects': [{key: item[key] for key in ('id', 'kind', 'name', 'excerpt', 'story_id', 'description') if key in item}
+                        for item in args['objects']],
             'source_explanations': args.get('source_explanations', []), 'source_start': args.get('source_start'),
             'shooting_notes': args.get('shooting_notes', []), 'supported_design_fields': storyboard_design_fields(),
             'subject_topics': sorted(SUBJECT_TOPICS), 'required_subject_topics': sorted(REQUIRED_SUBJECTS)}

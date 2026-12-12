@@ -222,7 +222,8 @@ async def execution_inputs(db, project_id, draft, scene, context):
     option = await video_option(db, context.model_id) if context.model_id else None
     if context.objects:
         validate_assets(await WorkspaceService(db, project_id).assets(main_only=True), context.objects)
-    objects = [item.model_dump(include={'id', 'kind', 'name', 'excerpt', 'asset_id', 'image_file_id'})
+    objects = [{**item.model_dump(include={'id', 'kind', 'name', 'excerpt', 'description', 'asset_id', 'image_file_id'}),
+                'story_id': item.story_id or item.id}
                for item in context.objects]
     notes = [ShootingNote(id=scene.id, text=context.note, scope=scene.span.model_dump()).model_dump(mode='json')
              ] if context.note else []

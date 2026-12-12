@@ -4,7 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { chapterDeliveryRuntime } from './browser-runtime.mjs'
 
 const { api, studio, origin, device, output, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'jellyfish-object-text-', port: 4713, apiPort: 8713, env: { CANVAS_TEST_CONTEXT: '1' },
+  prefix: 'jellyfish-object-text-', port: 4713, apiPort: 8713, env: { CANVAS_TEST_CONTEXT: '1', CANVAS_BROWSER_STORYBOARD_REEXTRACT: '1' },
 })
 const page = await device()
 try {
@@ -22,12 +22,13 @@ try {
     return (await response.json()).data
   }
   const read = () => send(path + query)
-  const text = '甲组。小张。乙组。小张。老李。'
+  const text = '甲组。小张。乙组。小张。老李。阿青离场。'
   await send(studio + '/chapters', { id: 'costume', project_id: project, title: '换装', index: 0, raw_text: text })
   await send(path + query, { revision: 0, stage: 'configure',
     source_version: createHash('sha256').update(text).digest('hex'),
     scenes: [{ id: 'a', title: '甲组', span: { start: 0, end: 6 } },
-      { id: 'b', title: '乙组', span: { start: 6, end: text.length } }] }, 'PUT')
+      { id: 'b', title: '乙组', span: { start: 6, end: 15 } },
+      { id: 'c', title: '离场', predecessor_id: 'b', continuity_text: '延续乙组的造型', span: { start: 15, end: text.length } }] }, 'PUT')
   const extract = async targets => {
     const state = await read()
     await send(path + '/object-batch' + query, { revision: state.revision, request_id: crypto.randomUUID(),
@@ -46,6 +47,9 @@ try {
   await send(cross, { revision: review.revision, decisions: Object.fromEntries(review.items.map(row => [row.candidate.id,
     { task_id: row.task_id, story_id: review.items[0].candidate.id, asset_id: 'object-browser-character', image_file_id: 'object-browser-image' }])) })
   const initial = await read()
+  const noted = await send(path + '/context' + query, { revision: initial.revision, scene_id: 'b',
+    note: '替身必须出镜', shooting_notes: [{ id: 'shared', choice: 'adopt', text: '全程低机位' }] }, 'PUT')
+  await send(path + '/video-model' + query, { revision: noted.revision, scene_id: 'b', model_id: 'story-video-model' }, 'PUT')
   const repeated = await extract(['b'])
   assert.equal(repeated.object_review_states.b, 'reviewed')
   assert.deepEqual((await send(path + '/objects' + query + '&scene_id=b')).candidates, [])
@@ -112,6 +116,47 @@ try {
   assert.deepEqual(after.contexts.a, initial.contexts.a)
   assert.deepEqual((await send(cross)).items.filter(row => !row.adopted).map(row => row.candidate.name), ['老李'])
   assert.deepEqual(await resource(), originalResource)
+  await send(control, { pause_worker: true })
+  await button('生成分镜（3 场）').click()
+  const until = async (get, ready) => {
+    for (let i = 0; i < 120; i++) {
+      const data = await get()
+      if (ready(data)) return data
+      await delay(150)
+    }
+    console.error(await get())
+    assert.fail('等待分镜任务超时')
+  }
+  const queued = await until(read, state => state.runs.length === 2)
+  assert.deepEqual(queued.waiting_scene_ids, ['c'])
+  const edit = (state, object_description) => send(path + '/context' + query, {
+    revision: state.revision, scene_id: 'b', scope: 'object', object_id: original.id, object_action: 'refresh',
+    object_description, choices: { [original.id]: original.asset_id }, expected_images: { [original.id]: original.image_file_id },
+  }, 'PUT')
+  const unchanged = await edit(queued, '深蓝色外套')
+  assert.deepEqual(unchanged.runs, queued.runs)
+  assert.deepEqual(unchanged.waiting_scene_ids, ['c'])
+  const revised = await edit(unchanged, '白色风衣')
+  assert.deepEqual(revised.runs, [queued.runs[0]])
+  assert.deepEqual(revised.waiting_scene_ids, [])
+  await send(control, { pause_worker: false })
+  const designs = async () => (await (await page.request.get(control)).json()).group_designs || []
+  const received = await until(designs, inputs => inputs.length >= 2)
+  const input = received.find(item => item.script_text === '乙组。小张。老李。')
+  assert.deepEqual(input.objects, [{ id: original.id, name: '小张替身', kind: 'character', excerpt: '小张。',
+    story_id: original.story_id || original.id, description: '深蓝色外套' }])
+  assert.deepEqual(input.shooting_notes.map(item => item.text).sort(), ['全程低机位', '替身必须出镜'])
+  assert.deepEqual(input.prepared_reference_ids, [original.id])
+  assert.ok(input.video_timing)
+  const historical = await until(read, state => state.comparison_shots.b && state.runs[0]?.review_status === 'passed')
+  assert.deepEqual(historical.runs.map(run => run.task_id), [queued.runs[0].task_id])
+  await send(path + '/generate' + query, { revision: historical.revision })
+  const complete = await until(read, state => state.runs.length === 3 && state.runs.every(run => run.review_status === 'passed'))
+  assert.deepEqual((await designs()).filter(item => item.script_text === input.script_text)
+    .map(item => item.objects[0].description), ['深蓝色外套', '白色风衣'])
+  const final = await edit(complete, '绿色披肩')
+  assert.deepEqual(final.runs.map(run => run.task_id), [queued.runs[0].task_id])
+  assert.deepEqual(final.comparison_shots, { b: ['乙组。小张。老李。'], c: ['阿青离场。'] })
   console.log('Scene object description passed')
 } catch (error) {
   console.error(error, await page.locator('body').innerText(), output)
