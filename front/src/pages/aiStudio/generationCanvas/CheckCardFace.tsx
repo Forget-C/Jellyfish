@@ -9,6 +9,12 @@ export function CheckCardFace({ onOpen }: { onOpen: (trigger: HTMLElement) => vo
   const uiText = useUiText()
   const state = useCheckCard()
   const { items, enabledItems, faceItems, itemState, itemName, latest, blocked, ready, reports } = state
+  if (state.contentTarget) return <section className="generation-check-face" aria-label={uiText("产物验收")}>
+    <p>{uiText("文本内容卡")} · {state.contentTarget.id}</p>
+    <p className="generation-check-target">{state.preview?.content?.text}</p>
+    <p>{state.reason || uiText("已启用") + ' ' + enabledItems.length}</p>
+    <Button onClick={event => { state.setTab('post'); onOpen(event.currentTarget) }}>{uiText("产物验收")}</Button>
+  </section>
   const counts = new Map<string, number>()
   enabledItems.forEach(item => counts.set(itemState(item), (counts.get(itemState(item)) || 0) + 1))
   const pending = state.currentPending

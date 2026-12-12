@@ -39,7 +39,7 @@ class TextContentCard(CardDefinition):
     type: Literal['content.text'] = 'content.text'
     text: str = ''
     origin: CanvasContentOrigin | None = Field(default=None, exclude_if=lambda value: value is None)
-    output_ports: ClassVar[tuple[str, ...]] = ('text',)
+    output_ports: ClassVar[tuple[str, ...]] = ('text', 'check_basis')
 
 
 class CreativeBasisCard(CardDefinition):

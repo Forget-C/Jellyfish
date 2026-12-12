@@ -5,7 +5,7 @@ from typing import Protocol
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.directing.scene_storyboard import StoryboardBasis, StoryboardRetryBasis
-from app.schemas.canvas_checks import CanvasCheckPreview, CanvasCheckProduct, CanvasPostCheckPreview
+from app.schemas.canvas_checks import CanvasCheckPreview, CanvasCheckProduct, CanvasContentCheckPreview, CanvasPostCheckPreview
 from app.schemas.generation_canvas import (
     CanvasCompiledInput, CanvasDocument, CanvasModelCapability, CanvasPrecheck, CanvasPrecheckRequest,
     CanvasFrameConfirm, CanvasResolvedOutput, CanvasVideoFrameRequest, ImageContentCard,
@@ -58,6 +58,10 @@ class CanvasGenerationInputs(Protocol):
 
     async def check_products(self, canvas_id: str, card_id: str) -> list[CanvasCheckProduct]:
         """查询适用于选定检查的已保留产出。"""
+        ...
+
+    async def preview_content_check(self, canvas_id: str, card_id: str, target_card_id: str,
+                                    check_model_id: str | None = None) -> CanvasContentCheckPreview:
         ...
 
     async def preview_post_check(
@@ -117,6 +121,11 @@ class _ScopedGenerationInputs:
 
     async def check_products(self, canvas_id: str, card_id: str) -> list[CanvasCheckProduct]:
         return await CanvasPostChecks(self.db, self.project_id).products(canvas_id, card_id)
+
+    async def preview_content_check(self, canvas_id: str, card_id: str, target_card_id: str,
+                                    check_model_id: str | None = None) -> CanvasContentCheckPreview:
+        return await CanvasPostChecks(self.db, self.project_id).preview_content(
+            canvas_id, card_id, target_card_id, check_model_id)
 
     async def preview_post_check(
         self, canvas_id: str, card_id: str, run_id: str, node_id: str, position: int,
