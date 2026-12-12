@@ -6,6 +6,7 @@ from uuid import UUID, uuid5
 from fastapi import HTTPException
 from pydantic import Field
 from sqlalchemy import select
+from sqlalchemy.orm import load_only
 
 from app.core.contracts.directing.common import Contract
 from app.core.contracts.directing.scene_objects import SceneObjectCandidate, SceneObjectExtractionInput
@@ -110,7 +111,7 @@ def extraction_order():
 
 
 async def load_object_statuses(db, project_id, draft) -> dict[str, str]:
-    """投影各场提取进度与核对状态，返回未核对批次。只读首项标识即可判断空结果。"""
+    """投影各场提取进度与核对状态，返回未核对批次。仅为已有采用项的场次对比重提内容。"""
     scenes = {scene_key(draft, scene): scene.id for scene in draft.scenes}
     draft.object_task_ids = {}
     draft.object_task_statuses = {}
@@ -133,12 +134,22 @@ async def load_object_statuses(db, project_id, draft) -> dict[str, str]:
             draft.object_task_ids[key] = task_id
             draft.object_task_statuses[key] = status
             sources[key] = task_id if status == 'succeeded' else fallback
+    compare = {}
     for key, source in sources.items():
         context = draft.contexts.get(key)
         if context and context.reviewed_task and context.reviewed_task in (draft.object_task_ids[key], source):
             draft.object_review_states[key] = 'reviewed'
         elif source:
             draft.object_review_states[key] = 'pending' if source in nonempty else 'empty'
+            if source in nonempty and context and context.objects and context.partial_object_task != source:
+                compare[source] = key
+    if compare:
+        tasks = await db.scalars(select(Task).options(load_only(Task.id, Task.status, Task.result))
+                                 .where(Task.id.in_(compare)))
+        for task in tasks:
+            key = compare[task.id]
+            if not pending_candidates(task, draft.contexts[key]):
+                draft.object_review_states[key] = 'reviewed'
     return {key: source for key, source in sources.items() if draft.object_review_states.get(key) == 'pending'}
 
 
@@ -179,8 +190,11 @@ def pending_candidates(task, context):
     if not task or task.status != 'succeeded' or (context and context.reviewed_task == task.id):
         return []
     candidates = [SceneObjectCandidate.model_validate(item) for item in task.result['objects']]
-    if not context or context.partial_object_task != task.id:
+    if not context:
         return candidates
+    if context.partial_object_task != task.id:
+        content = {item.id: (item.name, item.description) for item in context.objects}
+        return [item for item in candidates if content.get(item.id) != (item.name, item.description)]
     if context.pending_object_ids is None:
         saved = {item.id for item in context.objects}
         return [item for item in candidates if item.id not in saved]
@@ -232,6 +246,12 @@ async def adopt_objects(db, project_id, draft, edit, context):
         if not objects:
             raise HTTPException(409, '请重新核对已采用对象')
         candidates = objects
+        # 固定编辑前仍待核对的范围，避免已略过的相同结果因手改再次出现。
+        if edit.scope == 'object' and options.candidate_task_id and edit.object_id in objects:
+            old = objects[edit.object_id]
+            if ((edit.object_name is not None and edit.object_name.strip() != old.name)
+                    or (edit.object_description is not None and edit.object_description.strip() != old.description)):
+                record_adoption(context, options.candidate_task_id, options.candidates, {})
     else:
         if (not options.candidate_task_id or edit.object_task != options.candidate_task_id
                 or options.status in ('queued', 'running')):
@@ -241,6 +261,10 @@ async def adopt_objects(db, project_id, draft, edit, context):
             return
         candidates = {item.id: item for item in options.candidates}
         record_adoption(context, options.candidate_task_id, options.candidates, edit.choices)
+        if edit.object_action == 'keep':
+            if edit.scope != 'object' or edit.object_id not in candidates or edit.object_id not in objects:
+                raise HTTPException(409, '请重新核对已采用对象')
+            return
     # 故事身份只能来自同一草稿此前已采用的对象，不将项目资产当作身份。
     earlier = draft.scenes[:next(i for i, scene in enumerate(draft.scenes) if scene.id == edit.scene_id)]
     available = {(obj.story_id or obj.id, obj.kind) for scene in earlier if scene.id in draft.contexts
@@ -250,8 +274,13 @@ async def adopt_objects(db, project_id, draft, edit, context):
         if identity not in candidates:
             raise HTTPException(422, '该对象不属于本场候选')
         item = AdoptedObject(**candidates[identity].model_dump(exclude={'asset_id', 'image_file_id', 'story_id'}))
+        if edit.scope == 'object':
+            if edit.object_name is not None:
+                item.name = edit.object_name.strip()
+            if edit.object_description is not None:
+                item.description = edit.object_description.strip()
         story_id = edit.story_ids.get(identity)
-        if edit.scope == 'object' and edit.object_action == 'refresh':
+        if edit.scope == 'object' and identity in objects:
             item.story_id = objects[identity].story_id
         elif story_id and story_id != identity:
             if (story_id, item.kind) not in available or story_id in used:

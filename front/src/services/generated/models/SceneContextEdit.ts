@@ -11,12 +11,14 @@ export type SceneContextEdit = {
     scene_id: string;
     scope?: 'context' | 'note' | 'remove_object' | 'shared_notes' | 'object';
     object_id?: (string | null);
+    object_name?: (string | null);
+    object_description?: (string | null);
     shooting_notes?: (Array<DraftShootingNote> | null);
     note?: string;
     model_id?: (string | null);
     model_changed?: boolean;
     object_task?: (string | null);
-    object_action?: 'saved' | 'skip' | 'adopt' | 'refresh' | 'discard';
+    object_action?: 'saved' | 'skip' | 'adopt' | 'refresh' | 'discard' | 'keep';
     choices?: Record<string, (string | null)>;
     expected_images?: Record<string, string>;
     story_ids?: Record<string, string>;

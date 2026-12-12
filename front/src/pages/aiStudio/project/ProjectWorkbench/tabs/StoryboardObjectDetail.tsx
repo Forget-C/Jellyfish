@@ -1,4 +1,4 @@
-import { Alert, Button, Image, Space } from 'antd'
+import { Alert, Button, Image, Input, Space } from 'antd'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { StudioChaptersService, type AssetSummary, type DraftRead, type DraftScene } from '../../../../../services/generated'
 import { useUiText } from '../../../../../uiText'
@@ -25,15 +25,21 @@ type Props = {
 export function StoryboardObjectDetail({ target, draft, scene, back, projectId, chapterId, busy, setBusy, onDirty, onSaved }: Props) {
   const uiText = useUiText()
   const { item, saved, review } = target
+  const previous = !saved ? draft.contexts?.[scene.id]?.objects?.find(obj => obj.id === item.id) : undefined
+  const current = previous ?? item
   const confirmImpact = useStoryboardImpact(draft)
   const [assets, setAssets] = useState<AssetSummary[]>()
+  const [name, setName] = useState(current.name)
+  const [description, setDescription] = useState(current.description)
   const [assetId, choose] = useState(item.asset_id ?? null)
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const asset = assets?.find(row => row.kind === item.kind && row.id === assetId)
   const image = asset?.main_image_file_id
-  const changed = assetId !== (item.asset_id ?? null) || (!!assets && (image ?? null) !== (item.image_file_id ?? null))
-  useLayoutEffect(() => onDirty(assetId !== (item.asset_id ?? null)), [assetId, item.asset_id, onDirty])
+  const textChanged = name.trim() !== current.name || description.trim() !== current.description
+  const dirty = textChanged || assetId !== (item.asset_id ?? null)
+  const changed = dirty || (!!assets && (image ?? null) !== (item.image_file_id ?? null))
+  useLayoutEffect(() => onDirty(dirty), [dirty, onDirty])
   const location = { projectId, chapterId, draftId: draft.id, sceneId: scene.id }
   useEffect(() => {
     const request = StudioChaptersService.storyboardObjectOptions({ projectId, chapterId, draftId: draft.id, sceneId: scene.id })
@@ -49,16 +55,17 @@ export function StoryboardObjectDetail({ target, draft, scene, back, projectId, 
       return fresh
     } catch (cause) { setError(apiErrorMessage(cause)); return [] }
   }
-  const save = async () => {
+  const save = async (keep = false) => {
     setBusy(true)
     setSaving(true)
     setError('')
     try {
-      if (!await confirmImpact([scene.id])) return
+      if (!keep && !await confirmImpact([scene.id])) return
       const { data } = await StudioChaptersService.saveStoryboardContext({
         projectId, chapterId, draftId: draft.id, xStoryboardWindow,
         requestBody: { revision: draft.revision, scene_id: scene.id, scope: 'object', object_id: item.id,
-          object_action: saved ? 'refresh' : 'adopt', object_task: review?.task_id, choices: { [item.id]: assetId },
+          object_name: name.trim(), object_description: description.trim(),
+          object_action: keep ? 'keep' : saved ? 'refresh' : 'adopt', object_task: review?.task_id, choices: { [item.id]: assetId },
           expected_images: image ? { [item.id]: image } : {},
           story_ids: review?.story_id ? { [item.id]: review.story_id } : {} },
       })
@@ -81,7 +88,7 @@ export function StoryboardObjectDetail({ target, draft, scene, back, projectId, 
     })
   }
   const related = draft.scenes.filter(other => other.id !== scene.id).flatMap(other =>
-    (draft.contexts?.[other.id]?.objects ?? []).filter(obj => (obj.story_id || obj.id) === (item.story_id || item.id))
+    (draft.contexts?.[other.id]?.objects ?? []).filter(obj => (obj.story_id || obj.id) === (current.story_id || current.id))
       .map(obj => ({ scene: other, obj })))
   return <section className="storyboard-object-detail" aria-label={uiText("对象详情")}>
     <Space wrap>
@@ -89,7 +96,21 @@ export function StoryboardObjectDetail({ target, draft, scene, back, projectId, 
       <strong>{item.name}</strong>
       <small>{uiText(objectKinds[item.kind])}</small>
     </Space>
-    <p>{item.description}</p>
+    {previous && <div>
+      <p>{uiText("当前描述")} · {previous.description}</p>
+      <p>{uiText("新描述")} · {item.description}</p>
+      <Space wrap>
+        <Button disabled={busy || dirty} onClick={() => void save(true)}>{uiText("保留当前描述")}</Button>
+        <Button disabled={busy} onClick={() => setDescription(item.description)}>{uiText("采用新描述")}</Button>
+      </Space>
+    </div>}
+    <label>{uiText("本场名称")}
+      <Input maxLength={255} disabled={busy} value={name} onChange={event => setName(event.target.value)} />
+    </label>
+    <label>{uiText("本场描述")}
+      <Input.TextArea rows={3} maxLength={2000} disabled={busy} value={description}
+        onChange={event => setDescription(event.target.value)} />
+    </label>
     <Space wrap>
       <span>{uiText("原文依据")} · {item.excerpt}</span>
       <Button type="link" ref={locateButton} onClick={locate}>{uiText("定位原文")}</Button>
@@ -114,8 +135,8 @@ export function StoryboardObjectDetail({ target, draft, scene, back, projectId, 
       {assetId && <Button disabled={busy} onClick={() => choose(null)}>{uiText("移除关联")}</Button>}
     </Space>}
     <div>
-      <Button type="primary" loading={saving} disabled={busy || !assets || (!!assetId && !image) || (saved && !changed)}
-        onClick={() => void save()}>{saved ? uiText("保存对象参考") : uiText("确认采用")}</Button>
+      <Button type="primary" loading={saving} disabled={busy || !name.trim() || !assets || (!!assetId && !image) || (saved && !changed) || (!!previous && !dirty)}
+        onClick={() => void save()}>{saved ? uiText(textChanged ? "保存本场对象" : "保存对象参考") : uiText("确认采用")}</Button>
     </div>
     {!!related.length && <h4>{uiText("同一身份")}</h4>}
     {related.map(({ scene, obj }) => <div key={scene.id + obj.id}>

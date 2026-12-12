@@ -90,7 +90,7 @@ async def overview(db, project_id, draft):
         if item.adopted or item.reason:
             continue
         if item.story_id:
-            item.reason = '已有对象待核对'
+            item.reason = '有更新'
             continue
         hint = obj.suggested_story_id
         if files[item.image_file_id] > 1:
