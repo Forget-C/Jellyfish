@@ -315,7 +315,7 @@ from app.schemas.canvas_checks import CanvasCheckPreview, CanvasCheckReportRead,
 async def preview_canvas_check(canvas_id: str, card_id: str,
                                check_model_id: str | None = Query(None, min_length=1, max_length=64),
                                project_id: str = '', db: AsyncSession = Depends(get_db, scope='function')):
-    """按生成卡或检查卡入口查看已保存目标的实际输入与可用检查项。"""
+    """按生成卡或验收卡入口查看已保存目标的实际输入与可用检查项。"""
     return success_response(await canvas_generation_inputs(db, project_id).preview_check(canvas_id, card_id, check_model_id))
 
 
@@ -331,7 +331,7 @@ async def run_canvas_check(canvas_id: str, card_id: str, body: CanvasCheckReques
             operation_id='canvas_check_reports')
 async def get_canvas_check_reports(canvas_id: str, card_id: str,
                                    project_id: str = '', db: AsyncSession = Depends(get_db, scope='function')):
-    """在当前画布按生成目标读取报告，检查卡还保留本卡过去发起的报告。"""
+    """在当前画布按生成目标读取报告，验收卡还保留本卡过去发起的报告。"""
     return success_response(await canvas_check_runs(db, project_id).reports(canvas_id, card_id))
 
 

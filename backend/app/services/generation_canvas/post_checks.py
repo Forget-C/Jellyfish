@@ -229,7 +229,7 @@ class CanvasPostChecks:
         canvas = await self.checks.store.get(canvas_id, lock=True)
         target = {'card_id': card_id, 'node_id': node_id, 'position': position}
         if canvas.revision != request.expected_revision:
-            raise diagnostic('CHECK_BASIS_CHANGED', '检查卡修订已变，请重新确认产物', target, status=409, blocks=['check'])
+            raise diagnostic('CHECK_BASIS_CHANGED', '验收卡修订已变，请重新确认产物', target, status=409, blocks=['check'])
         card, preview, requirements, model = await self._prepare(
             canvas, card_id, run_id, node_id, position, check_model_id=request.check_model_id, lock_files=True)
         if preview.basis.basis_hash != request.basis_hash:

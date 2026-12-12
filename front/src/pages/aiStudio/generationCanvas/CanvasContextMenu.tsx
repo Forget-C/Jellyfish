@@ -27,7 +27,7 @@ export function CanvasContextMenu({ x, y, card, actions, catalog, onAdd, onClose
   const rowHeight = window.matchMedia('(pointer: coarse)').matches ? 44 : 40
   const roots: Entry[] = actions.map((action, index) => ({ ...action, reason: action.reason && uiText(action.reason), key: `action:${index}`, dividerAfter: action.submenu === 'cards',
     children: action.submenu === 'cards' ? cardCategories.map(category => ({ key: `category:${category.title}`, label: uiText(category.title), icon: category.icon, reason: action.reason && uiText(action.reason), run: () => {},
-      children: cardCategoryEntries(catalog, category.title).map(entry => ({ key: `node:${entry.type}:${entry.entry || ''}`, label: uiText(entry.title.replace('内容', '')), icon: cardEntryIcon(entry.modality), reason: action.reason && uiText(action.reason), run: () => onAdd(entry.type, entry.entry) })),
+      children: cardCategoryEntries(catalog, category.title).map(entry => ({ key: `node:${entry.type}:${entry.entry || ''}`, label: uiText(entry.title.replace('内容', '')), icon: cardEntryIcon(entry), reason: action.reason && uiText(action.reason), run: () => onAdd(entry.type, entry.entry) })),
     })) : undefined,
   }))
   const find = (key: string, entries = roots): Entry | undefined => {

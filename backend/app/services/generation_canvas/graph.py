@@ -33,7 +33,7 @@ def validate_graph(document: CanvasDocument, previous: CanvasDocument | None = N
                 raise diagnostic('PROCESSOR_SOURCE_LIMIT', '媒体处理卡一次只能处理一个视频来源', target)
         if isinstance(receiver, CheckCard):
             if expected.get(receiver.id):
-                raise diagnostic('CHECK_TARGET_LIMIT', '每张检查卡只连接一张模型生成卡', target)
+                raise diagnostic('CHECK_TARGET_LIMIT', '每张验收卡只连接一张模型生成卡', target)
             if edge.result_scope is not None or edge.order_anchor is not None:
                 raise diagnostic('INVALID_CHECK_CONNECTION', '生成检查依据连接不接受产物位置或排序', target)
         anchor = edge.order_anchor

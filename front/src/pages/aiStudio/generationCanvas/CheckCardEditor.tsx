@@ -224,7 +224,7 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
     </> : <p role="status">{selectedId ? loading ? uiText("正在读取指定报告") : uiText("指定报告暂不可用") : uiText("暂无此范围的检查记录")}</p>}
   </section>
   const targetName = state.cardName(state.targetId)
-  return <ConfigProvider componentDisabled={false}><section ref={owner} className="generation-check-editor" aria-label={uiText("检查卡配置")} onScrollCapture={event => {
+  return <ConfigProvider componentDisabled={false}><section ref={owner} className="generation-check-editor" aria-label={uiText("验收卡配置")} onScrollCapture={event => {
     const page = event.target
     if (page instanceof HTMLElement && page.matches('.ant-tabs-tabpane-active .canvas-editor-tab-page') && page.getClientRects().length) {
       scrollPositions.current[tab] = page.scrollTop

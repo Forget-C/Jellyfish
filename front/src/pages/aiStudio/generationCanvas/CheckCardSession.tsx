@@ -238,6 +238,6 @@ export function CheckCardSession({ children, ...props }: CheckSessionProps & { c
 export function useCheckCard() {
   const uiText = useUiText()
   const state = useContext(CheckContext)
-  if (!state) throw new Error(uiText("检查卡必须位于自己的保留会话中"))
+  if (!state) throw new Error(uiText("验收卡必须位于自己的保留会话中"))
   return state
 }

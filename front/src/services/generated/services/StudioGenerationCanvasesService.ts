@@ -1039,7 +1039,7 @@ export class StudioGenerationCanvasesService {
     }
     /**
      * Preview Canvas Check
-     * 按生成卡或检查卡入口查看已保存目标的实际输入与可用检查项。
+     * 按生成卡或验收卡入口查看已保存目标的实际输入与可用检查项。
      * @returns ApiResponse_CanvasCheckPreview_ Successful Response
      * @throws ApiError
      */
@@ -1107,7 +1107,7 @@ export class StudioGenerationCanvasesService {
     }
     /**
      * Get Canvas Check Reports
-     * 在当前画布按生成目标读取报告，检查卡还保留本卡过去发起的报告。
+     * 在当前画布按生成目标读取报告，验收卡还保留本卡过去发起的报告。
      * @returns ApiResponse_list_CanvasCheckReportRead__ Successful Response
      * @throws ApiError
      */

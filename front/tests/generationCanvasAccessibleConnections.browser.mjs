@@ -104,7 +104,7 @@ try {
   await page.getByRole('button',{name:'取消连接',exact:true}).click()
   const person=page.locator('[data-card-id="person"]')
   await person.getByRole('button',{name:'右侧连接点',exact:true}).press('Enter')
-  await page.getByRole('button',{name:'连接到镜头设计卡 · 卡片 5',exact:true}).click()
+  await page.getByRole('button',{name:'连接到镜头卡 · 卡片 5',exact:true}).click()
   assert.equal(await page.getByRole('menu',{name:'选择连接用途',exact:true}).count(),0)
   await page.getByRole('status').filter({hasText:'连接提供候选'}).waitFor()
   assert.equal(await person.getByRole('button',{name:'右侧连接点',exact:true}).evaluate(element=>element===document.activeElement),true,'connection restores source focus')
