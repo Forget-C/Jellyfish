@@ -89,6 +89,8 @@ class DraftRead(DivisionEdit):
     contexts: dict[str, SceneContext] = Field(default_factory=dict)
     expired_reference_ids: list[str] = Field(default_factory=list)
     stale_scene_ids: list[str] = Field(default_factory=list)
+    analysis_task_id: str | None = None
+    object_task_ids: dict[str, str] = Field(default_factory=dict)
     conflicts: list[ObjectConflict] = Field(default_factory=list)
     runs: list[SceneRun] = Field(default_factory=list)
 

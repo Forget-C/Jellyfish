@@ -9,8 +9,8 @@ import { readSourceSelection, textareaSpan } from './sourceSelection'
 export type SourceMark = { id: string; label: string; span: SourceSpan; candidate?: boolean }
 
 /** 只读原文与原生选区共用真实文本；边界标签用装饰层呈现，不进入复制或偏移。 */
-export function ChapterSourceSelection({ projectId, chapterId, raw, marks, span, pendingSpan, focusId, onSelect, onScene, actions, preserveFocusScroll = false, readOnly = false }: {
-  projectId: string; chapterId: string; raw: string; marks: SourceMark[]; span?: SourceSpan; pendingSpan?: SourceSpan; focusId?: string
+export function ChapterSourceSelection({ projectId, chapterId, browseKey = chapterId, raw, marks, span, pendingSpan, focusId, onSelect, onScene, actions, preserveFocusScroll = false, readOnly = false }: {
+  projectId: string; chapterId: string; browseKey?: string; raw: string; marks: SourceMark[]; span?: SourceSpan; pendingSpan?: SourceSpan; focusId?: string
   onSelect: (span?: SourceSpan) => void; onScene: (id: string) => void
   actions?: ReactNode; preserveFocusScroll?: boolean
   readOnly?: boolean
@@ -27,7 +27,7 @@ export function ChapterSourceSelection({ projectId, chapterId, raw, marks, span,
   const selected = useRef(onSelect)
   selected.current = onSelect
   const chars = Array.from(raw)
-  const scrollTop = useRef(readChapterBrowse(projectId, chapterId).sourceTop || 0)
+  const scrollTop = useRef(readChapterBrowse(projectId, browseKey).sourceTop || 0)
   const lastFocus = useRef(scrollTop.current ? focusId : undefined)
   const cuts = [...new Set([0, chars.length, ...marks.flatMap(mark => [mark.span.start, mark.span.end]),
     ...(span ? [span.start, span.end] : [])])].filter(value => value >= 0 && value <= chars.length).sort((a, b) => a - b)
@@ -74,7 +74,7 @@ export function ChapterSourceSelection({ projectId, chapterId, raw, marks, span,
     }
     previousPending.current = pendingSpan
   }, [pendingSpan])
-  const rememberScroll = (value: number) => { scrollTop.current = value; saveChapterBrowse(projectId, chapterId, { sourceTop: value }) }
+  const rememberScroll = (value: number) => { scrollTop.current = value; saveChapterBrowse(projectId, browseKey, { sourceTop: value }) }
   return <section className="chapter-source-reader" aria-label={uiText("完整章节原文")}>
     <div className="chapter-source-reader-tools">
       <Space wrap><strong>{uiText("章节原文")}</strong>{actions}</Space>
