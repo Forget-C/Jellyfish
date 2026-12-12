@@ -35,6 +35,9 @@ try {
   const canvas = (await (await fetch(base, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: '多图与未完成成果' }) })).json()).data
   const document = { ...canvas.document, cards: [
     { id: 'shared', type: 'direction.criterion', criterion_id: 'criteria', name: '标准', acceptance_requirements: [{ id: 'a', content: '右手握伞' }, { id: 'b', content: '保持中景' }] },
+    { id: 'shot', name: '雨中', type: 'direction.shot', productions: [
+      { model_card_id: 'm', role: 'image' }, { model_card_id: 'consumer', role: 'alternative' },
+    ] },
     { id: 'idea', type: 'content.text', text: '雨中行走' },
     { id: 'm', type: 'model.image', prompt_basis: ['idea', 'missing'].map(card_id => ({ card_id, fingerprint: '0'.repeat(64) })), model_id: 'canvas-image-model', prompt: { segments: [{ id: 'p', kind: 'text', text: '三张右手握伞完整图片' }] }, config: { count: 3, target_ratio: '1:1', resolution_profile: 'standard' } },
     { id: 'consumer', type: 'model.image', model_id: 'canvas-image-model', prompt: { segments: [{ id: 'fixed', kind: 'text', text: '伞在右手' }] }, config: { count: 3 } }],
@@ -43,6 +46,12 @@ try {
   assert.ok(seeded.ok, await seeded.text())
   await page.goto(`http://127.0.0.1:4283/canvases/${canvas.id}`)
   const group = await openCanvasCard(page, 'shared')
+  const batch = group.getByRole('button', { name: '关联到本镜头全部制作' })
+  await group.getByRole('combobox', { name: '选择镜头' }).click()
+  await page.locator('.ant-select-dropdown:visible').getByText('雨中', { exact: true }).click()
+  await batch.click()
+  await group.getByText('关联生成卡 2 张', { exact: true }).waitFor()
+  assert.ok(await batch.isDisabled())
   await group.getByRole('button', { name: '上移' }).last().click()
   await group.getByLabel('要求内容 1').fill('保持中景视角')
   await closeCanvasDetails(page)
@@ -57,7 +66,9 @@ try {
     }
     await page.locator('.wb-details:visible').getByRole('button', { name: '验收要求', exact: true }).click()
     const editor = page.getByRole('dialog', { name: '验收要求', exact: true })
-    await editor.getByRole('checkbox', { name: '关联验收要求：标准' }).check()
+    const association = editor.getByRole('checkbox', { name: '关联验收要求：标准' })
+    assert.ok(await association.isChecked(), 'batch includes alternatives')
+    if (id === 'consumer') await association.uncheck()
     if (id === 'm') {
       await editor.getByRole('button', { name: '添加要求' }).click()
       await editor.getByLabel('要求内容 1').fill('仅本卡')
@@ -70,6 +81,12 @@ try {
     }
     await closeCanvasDetails(page)
   }
+  await openCanvasCard(page, 'shared')
+  await group.getByText('关联生成卡 1 张', { exact: true }).waitFor()
+  await group.getByRole('combobox', { name: '选择镜头' }).click()
+  await page.locator('.ant-select-dropdown:visible').getByText('雨中', { exact: true }).click()
+  await batch.click()
+  await closeCanvasDetails(page)
   await page.getByRole('button', { name: '保存画布', exact: true }).click()
   await page.getByRole('status').filter({ hasText: '已保存' }).waitFor()
   const reopened = (await (await fetch(`${base}/${canvas.id}`)).json()).data.document

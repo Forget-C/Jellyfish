@@ -19,7 +19,7 @@ import './designPresetEditor.css'
 
 const shotFields = ['visible_result', 'narrative_role', 'estimated_duration']
 
-export function DesignCardEditor({ card: raw, document, onChange, disabled, editorOpen, onUndoDesign, onTransferProduction, requirementNameValidationRequested }: CardRendererProps) {
+export function DesignCardEditor({ card: raw, document, onChange, disabled, editorOpen, onUndoDesign, onTransferProduction, onLinkShot, requirementNameValidationRequested }: CardRendererProps) {
   const uiText = useUiText()
   const { cardDefinitions } = useGraphRules()
   const card = raw as AcceptanceCriterionCard | ShotDesignCard
@@ -76,7 +76,7 @@ export function DesignCardEditor({ card: raw, document, onChange, disabled, edit
             purpose="design" value={fields[id]} onChange={value => onChange({ ...card, [id]: value })} />)}
         </div>
         <ShotProductions onTransfer={onTransferProduction} key={String(editorOpen)} shot={card} document={document} disabled={disabled} onChange={productions => onChange({ ...card, productions })} />
-      </> : <AcceptanceRequirementsEditor card={card as AcceptanceCriterionCard} document={document} disabled={disabled} onChange={onChange} />}
+      </> : <AcceptanceRequirementsEditor onLinkShot={onLinkShot} card={card as AcceptanceCriterionCard} document={document} disabled={disabled} onChange={onChange} />}
     </section>
     {references && <div className="design-preset-candidates">{references.renderCandidates()}</div>}
     {footer ? editorOpen && createPortal(actions, footer) : actions}

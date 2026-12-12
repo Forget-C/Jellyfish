@@ -1570,6 +1570,20 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
         {designDestination?.action === '查看卡片' && <div role="status">{uiText("无法定位原位置。问题所指的设计字段或引用已不可用。")}</div>}
         {/* 只读文本仍可聚焦选取；写入由正文readOnly和导入禁用保护。 */}
         {DetailRenderer && <ConfigProvider componentDisabled={detailReadonly}><fieldset disabled={detailReadonly && !(detailCard.type === 'review.check' || detailCard.type === 'content.text' || !!source && detailCard.type === 'content.basis' || detailCard.type?.startsWith('model.') || isReferenceDesign(detailCard))} className="generation-card-body" data-canvas-details={document.id} data-card-details={detailCard.id}><DesignReferenceBoundary onChange={updateCard} onDisconnect={id => { const edge = latest.current.edges?.find(item => item.id === id); if (edge) removeEdge(edge) }} onLocateDesign={(cardId, fieldId) => { setDesignFieldTarget({ cardId, fieldId, serial: Date.now() }); navigateInspection.current(cardId) }} targetField={targetField} card={detailCard} document={document} savedRevision={savedRevision} modelOutputs={runtime?.outputs} sourceActions={sourceStack ? undefined : modelSources(detailCard)} disabled={detailReadonly} editorOpen={detailId === detailCard.id}><DetailRenderer onTransferProduction={target => setProduction({ source: detailCard.id, target })} suppressAutomaticDefaults={!!diagnostic || !!source || detailCard.id !== detailId} requirementNameValidationRequested={invalidRequirementNames.has(detailCard.id)} onLocateDesign={(cardId, fieldId) => { setDesignFieldTarget({ cardId, fieldId, serial: Date.now() }); navigateInspection.current(cardId) }} onUndoDesign={history?.canUndo && !detailReadonly ? history.undo : undefined} editorOpen={detailId === detailCard.id} savedCard={savedDocument?.cards?.find(card => card.id === detailCard.id)} savedRevision={savedRevision} documentPending={!!editingStatus} key={detailCard.id} card={detailCard} document={document} projectId={(document.project_id || '')} onChange={updateCard}
+          onLinkShot={shotId => {
+            const current = latest.current
+            const shot = current.cards?.find(item => item.id === shotId)
+            if (!shot || !('productions' in shot) || detailReadonly) return
+            // 操作时只补齐直接关联，整批校验成功后写入一次撤销历史。
+            let next = current
+            for (const item of shot.productions || []) {
+              const result = operations.connect(next, { id: crypto.randomUUID(), source_card: detailCard.id,
+                source_port: 'criterion', target_card: item.model_card_id, target_port: 'acceptance_basis' })
+              if (!result.document) { setReason(result.reason); return }
+              next = result.document
+            }
+            if (next !== current) edit(next)
+          }}
           onAcceptanceToggle={(sourceId, enabled) => {
             const current = latest.current
             const edge = current.edges?.find(item => item.target_card === detailCard.id && item.source_card === sourceId && item.target_port === 'acceptance_basis')

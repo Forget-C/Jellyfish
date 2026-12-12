@@ -1,20 +1,21 @@
 import { useState, type RefObject } from 'react'
 import type { PromptEditorHandle } from './PromptEditor'
 import { Checkbox, Flex, Input, Select, Switch } from 'antd'
-import type { AcceptanceCriterionCard, AcceptanceRequirement, ImageModelCard, TextModelCard, VideoModelCard } from '../../../services/generated'
+import type { AcceptanceCriterionCard, AcceptanceRequirement, ShotDesignCard, ImageModelCard, TextModelCard, VideoModelCard } from '../../../services/generated'
 import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
 import { WorkbenchModal } from '../../../components/workbench/WorkbenchModal'
 import { useUiText } from '../../../uiText'
 import type { CardRendererProps } from './rendererRegistry'
 
-type Props = Pick<CardRendererProps, 'document' | 'disabled' | 'onChange' | 'onAcceptanceToggle'> & {
+type Props = Pick<CardRendererProps, 'document' | 'disabled' | 'onChange' | 'onAcceptanceToggle' | 'onLinkShot'> & {
   promptEditor?: RefObject<PromptEditorHandle>
   card: AcceptanceCriterionCard | ImageModelCard | TextModelCard | VideoModelCard
 }
 
-export function AcceptanceRequirementsEditor({ card, document, disabled, onChange, onAcceptanceToggle, promptEditor }: Props) {
+export function AcceptanceRequirementsEditor({ card, document, disabled, onChange, onAcceptanceToggle, onLinkShot, promptEditor }: Props) {
   const uiText = useUiText()
   const [open, setOpen] = useState(false)
+  const [shotId, setShotId] = useState<string>()
   const items = card.acceptance_requirements || []
   const groups = document.cards?.filter((group): group is AcceptanceCriterionCard => group.type === 'direction.criterion') || []
   const save = (next: AcceptanceRequirement[]) => onChange({ ...card, acceptance_requirements: next })
@@ -50,6 +51,9 @@ export function AcceptanceRequirementsEditor({ card, document, disabled, onChang
   const linked = new Set(document.edges?.filter(edge => edge.source_card === card.id && edge.target_port === 'acceptance_basis')
     .map(edge => edge.target_card))
   const targets = document.cards?.filter(target => target.type?.startsWith('model.') && linked.has(target.id)) ?? []
+  const shots = document.cards?.filter((item): item is ShotDesignCard => item.type === 'direction.shot') ?? []
+  const shot = shots.find(item => item.id === shotId)
+  const missing = shot?.productions?.some(item => !linked.has(item.model_card_id))
   const editor = <Flex vertical gap="middle" data-design-field="acceptance_requirements">
     {card.type === 'direction.criterion' && <details>
       <summary>{uiText('关联生成卡 {{count}} 张', { count: targets.length })}</summary>
@@ -57,6 +61,14 @@ export function AcceptanceRequirementsEditor({ card, document, disabled, onChang
         {document.display_titles?.[`card:${target.id}`] || target.id}
       </li>)}</ul>
     </details>}
+    {onLinkShot && shots.length > 0 && <Flex wrap gap="small" align="center">
+      <Select aria-label={uiText('选择镜头')} placeholder={uiText('选择镜头')} showSearch optionFilterProp="label"
+        style={{ minWidth: 160, maxWidth: '100%' }} disabled={disabled} value={shot?.id} onChange={setShotId}
+        options={shots.map(item => ({ value: item.id, label: item.name || item.id, disabled: !item.productions?.length }))} />
+      <WorkbenchButton disabled={disabled || !('name' in card && card.name?.trim()) || !missing} onClick={() => shot && onLinkShot(shot.id)}>
+        {uiText('关联到本镜头全部制作')}
+      </WorkbenchButton>
+    </Flex>}
     <span>{uiText('关联验收要求不会修改提示词或自动发起检查。')}</span>
     {onAcceptanceToggle && groups.map(group => <div key={group.id}>
       <Checkbox checked={document.edges?.some(edge => edge.target_card === card.id && edge.target_port === 'acceptance_basis' && edge.source_card === group.id) || false}

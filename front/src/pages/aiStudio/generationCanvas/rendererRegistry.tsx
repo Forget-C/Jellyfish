@@ -17,6 +17,7 @@ export type CardRendererProps = {
   suppressAutomaticDefaults?: boolean
   requirementNameValidationRequested?: boolean; onLocateDesign?: (cardId: string, fieldId: string) => void; editorOpen?: boolean; onUndoDesign?: () => void; onDuplicateDesign?: () => void; initialEntry?: string; savedRevision?: number; documentPending?: boolean; savedCard?: GenerationCard; card: GenerationCard; document: CanvasDocument; projectId: string; onChange: (card: GenerationCard) => void | boolean;
   onTransferProduction?: (id: string) => void
+  onLinkShot?: (shotId: string) => void
   onAcceptanceToggle?: (sourceId: string, enabled: boolean) => void
   onModelSelect?: (id: string, source?: 'system-default') => void; modelName?: string | null; defaultModelReason?: string;
   onPendingVideoDuration?: (cardId: string | undefined) => void;
