@@ -22,6 +22,12 @@ export function referenceProtection(document: CanvasDocument, disconnectPolicy: 
     && source.card_id === sourceCard && (!result || source.port_id === result.port_id && source.position === result.position)
   for (const card of document.cards || []) {
     if (removedConsumers.includes(card.id) || receiverId && card.id !== receiverId) continue
+    // 正文要求引用不依赖验收关联，解除关联不受影响。
+    if (!receiverId && !result && 'prompt' in card) {
+      for (const part of card.prompt?.segments || []) {
+        if (part.kind === 'requirement' && part.card_id === sourceCard) add(card.id, part.id, '删除前请先处理以下正文引用')
+      }
+    }
     for (const { reference, field } of designReferences(card)) if (matches(reference.source)) add(card.id, reference.id, `请先清理 ${card.id} 的参数引用 ${field}`)
     if ('name_binding' in card && matches(card.name_binding)) add(card.id, 'name', '请先取消已采用的名称关联')
     if ('image_binding' in card && matches(card.image_binding?.source)) add(card.id, 'image', '请先取消或替换已采用主图来源')

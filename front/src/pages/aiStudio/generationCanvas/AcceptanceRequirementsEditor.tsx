@@ -32,6 +32,21 @@ export function AcceptanceRequirementsEditor({ card, document, disabled, onChang
       close()
     }}>{action}</WorkbenchButton>
   }
+  const references = document.cards?.flatMap(target => {
+    if (!('prompt' in target) || !target.type?.startsWith('model.')) return []
+    const segments = target.prompt?.segments ?? []
+    return segments.flatMap((segment, index) => {
+      if (segment.kind !== 'requirement' || segment.card_id !== card.id) return []
+      const location = uiText('{{id}} · 正文第 {{index}} 段', { id: target.id, index: index + 1 })
+      const replace = (text?: string) => {
+        const next = segments.slice()
+        if (text === undefined) next.splice(index, 1)
+        else next[index] = { id: segment.id, kind: 'text', text }
+        onChange({ ...target, prompt: { ...target.prompt, segments: next } })
+      }
+      return [{ id: segment.requirement_id, location, replace }]
+    })
+  }) ?? []
   const editor = <Flex vertical gap="middle" data-design-field="acceptance_requirements">
     <span>{uiText('关联验收要求不会修改提示词或自动发起检查。')}</span>
     {onAcceptanceToggle && groups.map(group => <div key={group.id}>
@@ -43,6 +58,7 @@ export function AcceptanceRequirementsEditor({ card, document, disabled, onChang
     </div>)}
     {onAcceptanceToggle && <strong>{uiText('本卡局部要求')}</strong>}
     {items.map((item, index) => {
+      const uses = references.filter(ref => ref.id === item.id)
       const update = (patch: Partial<AcceptanceRequirement>) => save(items.map(other => other.id === item.id ? { ...item, ...patch } : other))
       return <Flex vertical gap="small" key={item.id}>
         <Input.TextArea placeholder={uiText('例如：右手始终握伞')} autoSize={{ minRows: 2, maxRows: 8 }} maxLength={16000} disabled={disabled} aria-label={uiText('要求内容 {{index}}', { index: index + 1 })} value={item.content} onChange={event => update({ content: event.target.value })} />
@@ -57,8 +73,16 @@ export function AcceptanceRequirementsEditor({ card, document, disabled, onChang
           {insert(card.id, item)}
           <WorkbenchButton disabled={disabled || !index} onClick={() => move(index, -1)}>{uiText('上移')}</WorkbenchButton>
           <WorkbenchButton disabled={disabled || index === items.length - 1} onClick={() => move(index, 1)}>{uiText('下移')}</WorkbenchButton>
-          <WorkbenchButton disabled={disabled} variant="danger" onClick={() => save(items.filter(other => other.id !== item.id))}>{uiText('删除')}</WorkbenchButton>
+          <WorkbenchButton disabled={disabled || uses.length > 0} variant="danger" onClick={() => save(items.filter(other => other.id !== item.id))}>{uiText('删除')}</WorkbenchButton>
         </Flex>
+        {uses.length > 0 && <small>{uiText('删除前请先处理以下正文引用')}</small>}
+        {uses.map(({ location, replace }) => <Flex key={location} wrap gap="small" align="center">
+          <span>{location}</span>
+          <WorkbenchButton size="small" disabled={disabled || !item.content.trim()} aria-label={uiText('转为普通文字') + '：' + location}
+            onClick={() => replace(item.content)}>{uiText('转为普通文字')}</WorkbenchButton>
+          <WorkbenchButton size="small" disabled={disabled} aria-label={uiText('移除引用') + '：' + location}
+            onClick={() => replace()}>{uiText('移除引用')}</WorkbenchButton>
+        </Flex>)}
       </Flex>
     })}
     <WorkbenchButton disabled={disabled} onClick={() => save([...items, { id: crypto.randomUUID(), content: '' }])}>{uiText('添加要求')}</WorkbenchButton>

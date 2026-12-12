@@ -1,4 +1,7 @@
 {
+  "{{id}} · 正文第 {{index}} 段": "{{id}} · Prompt segment {{index}}",
+  "删除前请先处理以下正文引用": "Resolve these prompt references before deleting this requirement",
+  "转为普通文字": "Convert to plain text",
   "替换选中文字": "Replace selected text",
   "替换相同正文": "Replace matching text",
   "动态引用验收要求": "Reference a review criterion",

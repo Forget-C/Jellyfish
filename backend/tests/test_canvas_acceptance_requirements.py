@@ -167,13 +167,23 @@ async def test_positioned_requirement_frozen_at_admission_and_checked_against_cu
         segments.insert(1, {**ref, 'card_id': 'm'})
         await save_canvas(client, url, document, 5)
         await execute('local', '开头本卡要求结尾')
+        local = model.pop('acceptance_requirements')
+        blocked = await save_canvas(client, url, document, 6, expected_status=422)
+        assert blocked['detail']['code'] == 'REQUIREMENT_IN_USE'
+        model['acceptance_requirements'] = local
         segments[1] = ref
         group['acceptance_requirements'].remove(hand)
+        blocked = await save_canvas(client, url, document, 6, expected_status=422)
+        assert blocked['detail']['target']['segment_id'] == 'ref'
+        segments[1] = {**ref, 'requirement_id': 'missing'}
         await save_canvas(client, url, document, 6)
         broken = (await client.post(url + '/precheck', json={'card_id': 'm'})).json()['data']
         assert not broken['can_run']
         assert any(issue['target'].get('segment_id') == 'ref' and 'run' in issue['blocks'] for issue in broken['diagnostics'])
         group['acceptance_requirements'].append(hand)
+        document['edges'] = []
+        document['input_order'] = {}
+        segments[1] = ref
         hand['enabled'] = False
         segments.append({**ref, 'id': 'repeat'})
         await save_canvas(client, url, document, 7)

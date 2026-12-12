@@ -182,7 +182,7 @@ export function createCanvasOperations({ connectionReason, sourceOptions, connec
         const protection = referenceProtection(document, connectionPolicy, id, undefined, ids)
         if (protection) {
           const source = document.cards?.find(card => card.id === id)
-          if (source?.type === 'content.text') {
+          if (source?.type === 'content.text' || source?.type === 'direction.criterion') {
             const targets = [...new Set(protection.blockers.map(item => item.cardId))]
             const message = uiText("请先替换或解除以下卡片中的引用：{{targets}}", {
               targets: targets.map(target => document.display_titles?.[`card:${target}`] || cardLabel(target)).join('、'),

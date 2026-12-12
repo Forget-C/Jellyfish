@@ -1,4 +1,4 @@
-import { openCanvasCard, closeCanvasDetails, assertVisibleInDetails } from './generationCanvasWorkbench.browser-helpers.mjs'
+import { prepareCanvasCard, openCanvasCard, closeCanvasDetails, assertVisibleInDetails } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { browserOutput, browserCleanup, captureBackend } from './browser-runtime.mjs'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -83,6 +83,28 @@ try {
   assert.deepEqual(reopened.cards.find(item => item.id === 'consumer').prompt.segments.map(segment => segment.requirement_id), ['a'])
   assert.deepEqual(reopened.cards.find(item => item.id === 'shared').acceptance_requirements.map(item => [item.id, item.content]), [['b', '保持中景视角'], ['a', '右手握伞']])
   await page.reload()
+  await prepareCanvasCard(page, 'shared')
+  const source = page.locator('[data-card-id="shared"]')
+  if (await source.getAttribute('data-selected') !== 'true') await source.click({ modifiers: ['ControlOrMeta'] })
+  assert.equal(await source.getAttribute('data-selected'), 'true')
+  await source.press('Delete')
+  await page.locator('[data-card-details="m"]:visible').waitFor()
+  assert.equal(await page.getByRole('button', { name: '确认删除' }).count(), 0)
+  await closeCanvasDetails(page)
+  const shared = await openCanvasCard(page, 'shared')
+  const hand = shared.getByLabel('要求内容 2')
+  await hand.waitFor()
+  const remove = shared.getByRole('button', { name: '删除', exact: true }).last()
+  assert.ok(await remove.isDisabled(), 'referenced requirement must be protected')
+  await shared.getByText('m · 正文第 2 段').waitFor()
+  await shared.getByRole('button', { name: '转为普通文字：consumer · 正文第 1 段' }).click()
+  assert.ok(await remove.isDisabled(), 'second reference still exists')
+  await closeCanvasDetails(page)
+  await page.getByRole('button', { name: '保存画布', exact: true }).click()
+  await page.getByRole('status').filter({ hasText: '已保存' }).waitFor()
+  const after = (await (await fetch(`${base}/${canvas.id}`)).json()).data.document
+  assert.equal(after.cards.find(item => item.id === 'consumer').prompt.segments[0].text, '右手握伞')
+  assert.equal(after.edges.filter(edge => edge.target_port === 'acceptance_basis').length, 2)
   await openCanvasCard(page, 'm')
   const card = page.locator('.wb-details:visible')
   const preview = page.getByRole('dialog', { name: '运行预检', exact: true })
