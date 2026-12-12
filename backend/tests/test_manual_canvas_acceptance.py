@@ -216,3 +216,59 @@ async def test_empty_or_unlinked_content_cannot_run(runtime):
     })
     assert denied.status_code == 422
     assert not (await client.get(checks + '/reports')).json()['data']
+
+
+@pytest.mark.asyncio
+async def test_preserve_check_references_on_disconnect_rewire_and_delete(runtime):
+    client, url, doc = runtime.client, runtime.url, runtime.document
+    source = {'canvas_id': runtime.canvas_id, 'card_id': 'brief', 'port_id': 'text', 'position': 0}
+    item = {'id': 'hand', 'content': '@文本1 右手握伞', 'enabled': False, 'document': {'segments': [
+        {'id': 'ref', 'kind': 'reference', 'source': source}, {'id': 'words', 'kind': 'text', 'text': ' 右手握伞'}]}}
+    doc.update(cards=[
+        {'id': 'brief', 'type': 'content.text', 'text': '她握伞'},
+        {'id': 'other', 'type': 'content.text', 'text': '她握伞'},
+        {'id': 'check', 'type': 'review.check', 'check_model_id': runtime.model_id,
+         'acceptance_requirements': [item]},
+    ], edges=[], input_order={})
+    connect_check(doc, 'brief')
+    await save_canvas(client, url, doc, 1)
+    doc.update(edges=[], input_order={})
+    for operation in ('disconnect', 'rewire', 'delete'):
+        if operation == 'rewire':
+            connect_check(doc, 'other')
+        if operation == 'delete':
+            doc['cards'].pop(0)
+        denied = await save_canvas(client, url, doc, 2, expected_status=422)
+        assert denied['detail']['code'] == 'REFERENCE_IN_USE'
+        assert denied['detail']['target'] == {'card_id': 'check', 'segment_id': 'ref',
+                                               'path': ['acceptance_requirements', 'hand', 'document', 'segments', 'ref']}
+    # 粘贴的失效位置可保留修复，但不能按同名内容或通用要求执行。
+    source.update(card_id='other', position=3)
+    item['enabled'] = True
+    await save_canvas(client, url, doc, 2)
+    check = url + '/checks/check'
+    preview = (await client.get(check + '/contents/other')).raise_for_status().json()['data']
+    assert preview['estimated_calls'] == 0 and not preview['items']
+    assert not (await client.get(check + '/reports')).json()['data']
+    assert (await client.get(url)).json()['data']['document']['cards'][-1]['acceptance_requirements'][0]['document']['segments'][0]['source'] == source
+    del item['document']
+    item['content'] = '右手握伞'
+    doc.update(edges=[], input_order={})
+    await save_canvas(client, url, doc, 3)
+
+
+@pytest.mark.asyncio
+async def test_unavailable_explicit_output_does_not_expand_to_input(runtime):
+    client, url, doc = runtime.client, runtime.url, runtime.document
+    doc['cards'].append({'id': 'check', 'type': 'review.check', 'check_model_id': runtime.model_id,
+                         'acceptance_requirements': [{'id': 'missing', 'content': '@文本4 右手握伞', 'document': {'segments': [
+                             {'id': 'ref', 'kind': 'reference', 'source': {'canvas_id': runtime.canvas_id,
+                              'card_id': 'm', 'port_id': 'text', 'position': 3}},
+                             {'id': 'body', 'kind': 'text', 'text': ' 右手握伞'},
+                         ]}}]})
+    doc.update(edges=[], input_order={})
+    connect_check(doc, 'm')
+    await save_canvas(client, url, doc, 1)
+    preview = (await client.get(url + '/checks/check')).raise_for_status().json()['data']
+    assert preview['estimated_calls'] == 0
+    assert not any(row.get('standard') and row['availability'] == 'ready' for row in preview['items'])

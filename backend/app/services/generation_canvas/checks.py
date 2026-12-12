@@ -127,6 +127,12 @@ class CanvasChecks:
         if target_id is None or not isinstance(context.cards.get(target_id), ModelCard):
             return card, None, context.document
         outputs = await self.current.current_outputs(canvas, context=context)
+        # 生成前只读取待提交输入，但不可把失效的明确产物引用扩大为整卡要求。
+        available = [row.source for row in outputs.get(target_id, ()) if row.available]
+        card = card.model_copy(update={'acceptance_requirements': [
+            item for item in card.acceptance_requirements if not item.document or all(
+                part.source in available for part in item.document.segments if part.kind == 'reference')
+        ]})
         basis = await self.current.current_basis(canvas, target_id, outputs, lock_config=lock_config, context=context)
         return card, basis, context.document
 

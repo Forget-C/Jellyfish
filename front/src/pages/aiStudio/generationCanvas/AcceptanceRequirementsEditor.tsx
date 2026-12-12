@@ -10,9 +10,11 @@ import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
 import { WorkbenchModal } from '../../../components/workbench/WorkbenchModal'
 import { useUiText } from '../../../uiText'
 import { LinkShotTargets } from './LinkShotTargets'
+import type { CanvasInspectTarget } from './canvasDiagnosticNavigation'
 import type { CardRendererProps } from './rendererRegistry'
 
 type Props = Pick<CardRendererProps, 'document' | 'disabled' | 'onChange' | 'onAcceptanceToggle' | 'onLinkShot'> & {
+  inspect?: CanvasInspectTarget
   candidates?: Candidate[]
   footer?: HTMLElement | null
   sessionOpen?: boolean
@@ -20,7 +22,7 @@ type Props = Pick<CardRendererProps, 'document' | 'disabled' | 'onChange' | 'onA
   card: CheckCard | AcceptanceCriterionCard | ImageModelCard | TextModelCard | VideoModelCard
 }
 
-export function AcceptanceRequirementsEditor({ card, candidates, document, disabled, onChange, onAcceptanceToggle, onLinkShot, sessionOpen, footer, onUndoDesign }: Props) {
+export function AcceptanceRequirementsEditor({ card, inspect, candidates, document, disabled, onChange, onAcceptanceToggle, onLinkShot, sessionOpen, footer, onUndoDesign }: Props) {
   const uiText = useUiText()
   const [open, setOpen] = useState(false)
   const [shotId, setShotId] = useState<string>()
@@ -32,6 +34,8 @@ export function AcceptanceRequirementsEditor({ card, candidates, document, disab
   const list = useRef<HTMLDivElement>(null)
   const fresh = useRef<string>()
   const [focusId, setFocusId] = useState<string>()
+  const [removedReference, setRemovedReference] = useState<string>()
+  const path = inspect?.diagnostic?.path
   useLayoutEffect(() => {
     if (!sessionOpen) fresh.current = undefined
     if (!footer) return
@@ -98,7 +102,12 @@ export function AcceptanceRequirementsEditor({ card, candidates, document, disab
         if (item.id === fresh.current) fresh.current = undefined
         save(items.map(other => other.id === item.id ? { ...item, ...patch } : other))
       }
+      const refs = item.document?.segments?.filter(part => part.kind === 'reference')
       return <Flex vertical gap="small" key={item.id} data-requirement-id={item.id}>
+        {Array.isArray(path) && path[0] === 'acceptance_requirements' && path[1] === item.id && refs?.some(part => part.id === inspect?.diagnostic?.segment_id)
+          && <small role="alert">{uiText('请先替换或移除验收要求中的引用')}</small>}
+        {item.id === removedReference && !refs?.length && item.content.trim() &&
+          <small role="status">{uiText('已移除最后一处引用，此要求将适用于全部关联目标。')}</small>}
         {review ? <PromptEditor compact allReferences document={document} card={card} candidates={candidates} disabled={disabled}
           fieldLabel={uiText('要求内容 {{index}}', { index: index + 1 })} fieldPlaceholder={uiText('例如：右手始终握伞')}
           value={item.document || { segments: [{ id: 'text', kind: 'text', text: item.content }] }}
@@ -106,6 +115,8 @@ export function AcceptanceRequirementsEditor({ card, candidates, document, disab
             const segments = (next.segments || []).filter((segment): segment is DesignFieldReference | DesignFieldText => segment.kind === 'reference' || segment.kind === 'text')
             const content = segments.map(segment => segment.kind === 'text' ? segment.text :
               candidates?.find(candidate => sourceKey(candidate.source) === sourceKey(segment.source))?.token || uiText('@缺失来源')).join('')
+            if (!content.trim() || segments.some(part => part.kind === 'reference')) setRemovedReference(undefined)
+            else if (refs?.length) setRemovedReference(item.id)
             update({ content, document: { segments } })
           }} /> : <Input.TextArea placeholder={uiText('例如：右手始终握伞')} autoSize={{ minRows: 2, maxRows: 8 }} maxLength={16000} disabled={disabled} aria-label={uiText('要求内容 {{index}}', { index: index + 1 })} value={item.content} onChange={event => update({ content: event.target.value })} />}
         <Flex wrap gap="small" align="center">

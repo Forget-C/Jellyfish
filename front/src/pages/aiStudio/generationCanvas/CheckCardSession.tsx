@@ -48,7 +48,7 @@ export function productApplicability(report: CanvasCheckReportRead, item: Canvas
 }
 
 /** 一张卡只有一个保留会话；详情关闭、编组隐藏不影响已受理检查的观察。 */
-type CheckSessionProps = CardRendererProps & { linkShotTargets?: (shotId: string) => Promise<string>; reportTarget?: CanvasInspectTarget; lastTab?: MutableRefObject<string> }
+type CheckSessionProps = CardRendererProps & { disconnectTarget?: (id: string) => void; linkShotTargets?: (shotId: string) => Promise<string>; reportTarget?: CanvasInspectTarget; lastTab?: MutableRefObject<string> }
 
 function useCheckSession(props: CheckSessionProps) {
   const uiText = useUiText()
@@ -100,6 +100,7 @@ function useCheckSession(props: CheckSessionProps) {
     const reportId = reportTarget?.reportId || (typeof target?.report_id === 'string' ? target.report_id : undefined)
     const itemId = typeof target?.item_id === 'string' && target.item_id ? target.item_id : undefined
     if (reportId) { setReportSelection({ id: reportId, itemId }); setReportFilter('all'); setTab('history') }
+    else if (target && Array.isArray(target.path) && target.path[0] === 'acceptance_requirements') setTab('requirements')
     else if (itemId && reportTarget) { setTab('pre'); setItemTarget({ id: itemId, serial: reportTarget.serial }) }
   }, [reportTarget])
   const mergeReports = (history: CanvasCheckReportRead[]) => setReports(previous => orderedReports([

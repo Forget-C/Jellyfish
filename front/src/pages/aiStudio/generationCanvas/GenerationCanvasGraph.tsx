@@ -815,6 +815,12 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
     finally { preparingModelCard.current = undefined; if (mounted.current) setPreparingModel(undefined) }
   }
   const showProtection = (protection: NonNullable<ReturnType<typeof referenceProtection>>) => {
+    const blocker = protection.blockers.find(item => item.requirementId)
+    if (blocker) {
+      navigateInspection.current(blocker.cardId, { cardId: blocker.cardId, serial: Date.now(),
+        diagnostic: { path: ['acceptance_requirements', blocker.requirementId], segment_id: blocker.referenceId } })
+      return
+    }
     setReason(protection.message); setDetailId(protection.cardId)
     const card = window.document.querySelector<HTMLElement>(`[data-card-id="${CSS.escape(protection.cardId)}"]`)
     const segment = card?.querySelector<HTMLElement>(`[data-segment-id="${CSS.escape(protection.segmentId)}"]`)
@@ -1265,7 +1271,8 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
     const members = sourceConnectionEdges(latest.current, edge)
     const result = resultPosition === undefined ? operations.disconnect(latest.current, edge) : operations.disconnectResult(latest.current, edge, resultPosition)
     if (!result.document) {
-      setReason(result.reason)
+      if (result.protection?.requirementId) showProtection(result.protection)
+      else setReason(result.reason)
       return
     }
     edit(result.document)
@@ -2033,6 +2040,10 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
           </CardShell>
           if (card.type !== 'review.check') return cardNode
           return <CheckCardSession key={`${document.id}:${card.id}`} card={card} document={document} projectId={(document.project_id || '')}
+            disconnectTarget={id => {
+              const edge = latest.current.edges?.find(item => item.source_card === id && item.target_card === card.id && item.target_port === 'check_basis')
+              if (!readonly && edge) removeEdge(edge)
+            }}
             linkShotTargets={async shotId => {
               if (readonly || !refreshForLink || !await refreshForLink()) return uiText('请核对最新画布后重新确认')
               const current = latest.current

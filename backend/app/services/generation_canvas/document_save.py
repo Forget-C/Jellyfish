@@ -113,13 +113,19 @@ async def prepare_document(db, project_id: str | None, canvas, raw_document: dic
             (binding.source, binding.id, ['input_bindings', binding.id]) for binding in getattr(receiver, 'input_bindings', [])]
         from app.services.generation_canvas.design_references import design_field_references
         references.extend((ref.source, ref.id, path) for ref, _, path in design_field_references(receiver))
+        if isinstance(receiver, CheckCard):
+            references.extend((ref.source, ref.id, ['acceptance_requirements', item.id, 'document', 'segments', ref.id])
+                              for item in receiver.acceptance_requirements if item.document
+                              for ref in item.document.segments if ref.kind == 'reference')
         if isinstance(receiver, NamedImageReferenceCard) and receiver.name_binding:
             references.append((receiver.name_binding, 'name', ['name_binding']))
         if isinstance(receiver, NamedImageReferenceCard) and receiver.image_binding and receiver.image_binding.source:
             references.append((receiver.image_binding.source, 'image', ['image_binding']))
         for source, reference_id, path in references:
-            def same_source(edge, identity=source, target_id=receiver.id):
-                return edge.source_card == identity.card_id and edge.source_port == identity.port_id and edge.target_card == target_id
+            # 验收要求引用的实际输出与上游卡通过整卡观察端口关联。
+            port = 'check_basis' if isinstance(receiver, CheckCard) else source.port_id
+            def same_source(edge, source_id=source.card_id, source_port=port, target_id=receiver.id):
+                return edge.source_card == source_id and edge.source_port == source_port and edge.target_card == target_id
 
             was_connected = any(same_source(edge) and edge.includes_position(source.position)
                                 for edge in previous_document.edges)
