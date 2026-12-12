@@ -2,6 +2,12 @@
 
 Status: ready-for-agent
 
+Completion: resolved
+
+Integration branch: codex-chapter-canvas-storyboard-refinement
+
+Validated revision: c1d683b7
+
 ## Problem Statement
 
 创作者在章节「画布」里制作多场分镜时，标题、步骤、工具栏和划分提示分别占用整行。智能划分完成后，长提示把正在阅读的内容挤走。场次、原文、对象和生成记录同时铺开，很难快速找到当前场次、下一项操作及真正需要处理的问题。
