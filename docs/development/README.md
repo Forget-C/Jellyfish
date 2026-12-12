@@ -71,7 +71,7 @@
 - [一次性 Agent 的调用与后台任务协议（已实施）](adr/0028-one-shot-agent-task-protocol.md)
 - [画布视频参数提交与参考素材省略（已实施）](adr/0029-canvas-video-parameter-submission.md)
 - [画布视频生成与编辑共用卡片（已实施）](adr/0030-unify-canvas-video-card.md)
-- [场次划分随章节画布交付（待实施）](adr/0031-chapter-canvas-storyboard-ownership.md)
+- [场次划分随章节画布交付](adr/0031-chapter-canvas-storyboard-ownership.md)
 
 ## 开发与维护指南
 
