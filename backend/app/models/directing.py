@@ -319,3 +319,12 @@ class StoryboardDraft(Base, TimestampMixin):
     contexts: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     task_ids: Mapped[dict[str, str] | None] = mapped_column(JSON)
     scenes: Mapped[list[dict[str, Any]]] = mapped_column(JSON)
+
+    last_action_at: Mapped[datetime] = mapped_column(
+        DateTime().with_variant(DATETIME(fsp=6), 'mysql'), default=revision_created_at,
+        server_default=HighPrecisionCurrentTimestamp(),
+    )
+
+    def record_action(self) -> None:
+        """仅记录用户主动操作，后台任务不改变列表顺序。"""
+        self.last_action_at = revision_created_at()
