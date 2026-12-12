@@ -4,7 +4,7 @@ import { StoryboardReferences } from './StoryboardReferences'
 import { StoryboardSecondary } from '../../../directing/StoryboardSecondary'
 import { CrossSceneObjects } from './CrossSceneObjects'
 import { useStoryboardImpact } from '../../../directing/useStoryboardImpact'
-import { intersects } from '../../../directing/StoryboardNotes'
+import { appliedNotes, notesChanged, StoryboardNotes } from '../../../directing/StoryboardNotes'
 import { useStoryboardSubmission } from './useStoryboardSubmission'
 import { StoryboardBatchActions, StoryboardRange } from './StoryboardRange'
 import { StoryboardVideoModelDialog, VideoModelInfo } from '../../../directing/StoryboardVideoModel'
@@ -12,7 +12,7 @@ import { xStoryboardWindow } from '../../../directing/storyboardWindow'
 import { Alert, Button, Dropdown, Input, InputNumber, Modal, Select, Space } from 'antd'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
-import { StudioChaptersService, type DeliveryRequest, type GenerationRequest, type CandidateRevision, type DraftRead, type DraftScene, type SceneRun, type StoryboardAnswer } from '../../../../../services/generated'
+import { StudioChaptersService, type DeliveryRequest, type GenerationRequest, type CandidateRevision, type DraftRead, type DraftScene, type DraftShootingNote, type SceneRun, type StoryboardAnswer } from '../../../../../services/generated'
 import { SceneEvidence, useSceneProgress } from './StoryboardProgress'
 import { useUiText } from '../../../../../uiText'
 import { createPortal } from 'react-dom'
@@ -59,13 +59,16 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   }
   const ready = !draft.expired_reference_ids?.length
     && draft.runs?.every(run => run.review_status === 'passed')
+  const manageTrigger = useRef<HTMLButtonElement>(null)
+  const [sharedNotes, setSharedNotes] = useState<DraftShootingNote[]>()
   const noteTrigger = useRef<HTMLButtonElement>(null)
   const [supplement, setSupplement] = useState<string>()
   const [noteError, setNoteError] = useState('')
   const selected = draft.scenes.filter(scene => scene.selected !== false)
   const [firstScene] = useState(selected[0]?.id)
   const configured = draft.scenes.find(scene => scene.id === (sceneId ?? firstScene)) ?? draft.scenes[0]
-  const noteChanged = supplement !== undefined && supplement.trim() !== (draft.contexts?.[configured.id]?.note ?? '')
+  const noteChanged = sharedNotes ? JSON.stringify(sharedNotes) !== JSON.stringify(draft.shooting_notes ?? [])
+    : supplement !== undefined && supplement.trim() !== (draft.contexts?.[configured.id]?.note ?? '')
   const dirty = noteChanged || draft.scenes.some(scene => scene.selected !== false && scene.predecessor_id && !scene.continuity_text &&
       notes[scene.id] && !draft.runs?.some(run => run.scene_id === scene.id))
   useLayoutEffect(() => { onDirty(dirty) }, [dirty, onDirty])
@@ -124,6 +127,8 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   const confirmImpact = useStoryboardImpact(draft)
   const closeNote = () => {
     if (supplement !== undefined) requestAnimationFrame(() => noteTrigger.current?.focus())
+    if (sharedNotes) requestAnimationFrame(() => manageTrigger.current?.focus({ preventScroll: true }))
+    setSharedNotes(undefined)
     setSupplement(undefined)
     setNoteError('')
   }
@@ -132,9 +137,11 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     setBusy(true)
     setNoteError('')
     try {
-      if (!await confirmImpact([configured.id])) return
+      const affected = sharedNotes ? draft.scenes.filter(item => notesChanged(draft.shooting_notes ?? [], sharedNotes, item)) : [configured]
+      if (!await confirmImpact(affected.map(item => item.id))) return
       const { data } = await StudioChaptersService.saveStoryboardContext({
-        ...location, requestBody: { revision: draft.revision, scene_id: configured.id, scope: 'note', note: supplement },
+        ...location, requestBody: { revision: draft.revision, scene_id: configured.id,
+          scope: sharedNotes ? 'shared_notes' : 'note', note: supplement, shooting_notes: sharedNotes },
       })
       if (!data) throw new Error(uiText("草稿保存失败"))
       onUpdate(data)
@@ -142,13 +149,19 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     } catch (cause) { setNoteError(apiErrorMessage(cause)) }
     finally { setBusy(false) }
   }
-  const chooseScene = (id: string) => {
-    if (progress) { onScene(id); return }
-    if (id === configured.id || submitting) return
-    const switchScene = () => { closeNote(); onScene(id) }
-    if (!noteChanged) { switchScene(); return }
+  const leaveNote = (id?: string) => {
+    if (submitting) return
+    const leave = () => {
+      closeNote()
+      if (id) onScene(id)
+    }
+    if (!noteChanged) { leave(); return }
     Modal.confirm({ zIndex: 2000, title: uiText("放弃未保存的修改？"), okText: uiText("放弃修改"),
-      cancelText: uiText("继续编辑"), onOk: switchScene })
+      cancelText: uiText("继续编辑"), onOk: leave })
+  }
+  const chooseScene = (id: string) => {
+    if (progress) onScene(id)
+    else if (id !== configured.id) leaveNote(id)
   }
   const saveScenes = async (scenes: DraftRead['scenes']) => {
     const toggled = new Set(scenes.filter((scene, i) => scene.selected !== draft.scenes[i].selected).map(scene => scene.id))
@@ -268,7 +281,21 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
             changeModel={() => setModelTarget('batch')} />
         </StoryboardRange>}
     </div>
-    <WorkspaceScrollPanel key={progress ? current?.scene.id : configured.id}>
+    {sharedNotes && <WorkspaceScrollPanel>
+      <section aria-label={uiText("管理解释")}>
+        <Space wrap>
+          <Button autoFocus disabled={submitting} onClick={() => leaveNote()}>{uiText("返回分镜配置")}</Button>
+          <strong>{uiText("管理解释")} · {configured.title}</strong>
+          <Button type="primary" aria-label={uiText("保存共享解释")} loading={submitting} disabled={busy || sharedNotes.some(item => !item.text.trim())}
+            onClick={() => void saveNote()}>{uiText("保存共享解释")}</Button>
+        </Space>
+        {noteError && <Alert type="error" message={noteError} />}
+        <fieldset disabled={busy} style={{ border: 0, margin: 0, padding: '12px 0', minWidth: 0 }}>
+          <StoryboardNotes projectId={projectId} chapterId={chapterId} draft={draft} scene={configured} notes={sharedNotes} onChange={setSharedNotes} />
+        </fieldset>
+      </section>
+    </WorkspaceScrollPanel>}
+    <WorkspaceScrollPanel hidden={!!sharedNotes} key={progress ? current?.scene.id : configured.id}>
       {!selected.length && <Alert type="info" message={uiText("请选择至少一个场次")} />}
       {!progress && submission}
       {progress && !!draft.expired_reference_ids?.length && <Alert type="error"
@@ -283,8 +310,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       {draft.scenes.map((scene, index) => {
         if (scene !== (progress ? current?.scene : configured)) return null
         const context = draft.contexts?.[scene.id]
-        const shared = draft.shooting_notes?.filter(note => intersects(note, scene) &&
-          !note.excluded?.includes(scene.id) && (note.choice === 'adopt' || note.choice === 'delegate'))
+        const shared = appliedNotes(draft.shooting_notes ?? [], scene)
         const previous = draft.scenes.find(item => item.id === scene.predecessor_id)
         const prior = draft.runs?.find(run => run.scene_id === previous?.id)
         return <section className="storyboard-scene-overview" key={scene.id} id={"storyboard-scene-" + scene.id} tabIndex={-1}>
@@ -342,12 +368,16 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
               <CanvasTextPreview lines={3} label={uiText("场次原文")} text={Array.from(draft.raw_text).slice(scene.span.start, scene.span.end).join('')} />
             </section>
             <section>
-              <h4>{uiText("拍摄解释")}</h4>
-              {shared?.map(note => <div key={note.id}>
+              <Space>
+                <h4>{uiText("拍摄解释")}</h4>
+                {!progress && <Button type="link" ref={manageTrigger} disabled={busy || supplement !== undefined}
+                  onClick={() => setSharedNotes(draft.shooting_notes ?? [])}>{uiText("管理解释")}</Button>}
+              </Space>
+              {shared.map(note => <div key={note.id}>
                 <small>{note.scope ? uiText("选段") : uiText("全章")} · {note.choice === 'delegate' ? uiText("交由生成设计") : uiText("采用解释")}</small>
                 <CanvasTextPreview lines={2} label={uiText("拍摄解释")} text={note.text} />
               </div>)}
-              {!shared?.length && <div>{uiText("未指定")}</div>}
+              {!shared.length && <div>{uiText("未指定")}</div>}
               <small>{uiText("本场补充")}</small>
               {supplement === undefined ? <>
                 {context?.note && <CanvasTextPreview lines={2} label={uiText("本场补充")} text={context.note} />}

@@ -10,7 +10,9 @@ from app.core.contracts.directing.scene_objects import SceneObjectCandidate
 from app.core.contracts.directing.workspace import AssetSummary
 from app.models.task import Task
 from app.services.chapters.storyboard_context import SceneContext, invalidate_runs
-from app.services.chapters.storyboard_objects import AdoptedObject, latest_object_tasks, pending_candidates, record_adoption
+from app.services.chapters.storyboard_objects import (
+    AdoptedObject, candidate_task_id, latest_object_tasks, pending_candidates, record_adoption,
+)
 from app.services.directing.workspace import WorkspaceService
 
 
@@ -33,6 +35,7 @@ class CrossSceneItem(Contract):
     task_id: str
     candidate: SceneObjectCandidate
     adopted: bool
+    read_only: bool = False
     story_id: str | None = None
     asset_id: str | None = None
     image_file_id: str | None = None
@@ -52,6 +55,11 @@ async def overview(db, project_id, draft):
     latest = await latest_object_tasks(db, project_id, draft)
     ids = [task_id for task_id, _ in latest.values()]
     tasks = {task.id: task for task in await db.scalars(select(Task).where(Task.id.in_(ids)))}
+    sources = {key: candidate_task_id(tasks.get(task_id), draft.contexts.get(key))
+               for key, (task_id, _) in latest.items()}
+    fallback = {value for value in sources.values() if value and value not in tasks}
+    if fallback:
+        tasks.update({task.id: task for task in await db.scalars(select(Task).where(Task.id.in_(fallback)))})
     assets = await WorkspaceService(db, project_id).assets(main_only=True)
     images = {(asset.kind, asset.id): asset.main_image_file_id for asset in assets}
     confirmed = defaultdict(set)
@@ -61,7 +69,8 @@ async def overview(db, project_id, draft):
         saved = {item.id: item for item in context.objects}
         for item in saved.values():
             confirmed[item.kind, item.name].add(item.story_id or item.id)
-        task = tasks.get(latest.get(scene.id, (None,))[0])
+        task_id, status = latest.get(scene.id, (None, None))
+        task = tasks.get(sources.get(scene.id))
         candidates = {item.id: item for item in pending_candidates(task, context)}
         for candidate in (saved | candidates).values():
             old = saved.get(candidate.id)
@@ -71,7 +80,8 @@ async def overview(db, project_id, draft):
             image = images.get((candidate.kind, asset_id))
             if not old and asset_id:
                 image = task.input_snapshot.get('suggested_images', {}).get(asset_id)
-            items.append(CrossSceneItem(scene_id=scene.id, task_id=task.id if task else context.reviewed_task,
+            items.append(CrossSceneItem(scene_id=scene.id, task_id=task.id if task else task_id or context.reviewed_task,
+                read_only=not adopted and status in ('queued', 'running'),
                 candidate=SceneObjectCandidate.model_validate(candidate.model_dump(exclude={'story_id', 'image_file_id'})),
                 adopted=adopted, story_id=(old.story_id or old.id) if old else None,
                 asset_id=asset_id, image_file_id=old.image_file_id if old else image))
@@ -121,7 +131,7 @@ def adopt(row, draft, review: CrossSceneOverview, body: CrossSceneAdoption):
         for entry in target:
             obj = entry.candidate
             choice = decisions[obj.id]
-            if choice.task_id != entry.task_id or (obj.kind, choice.story_id) not in identities:
+            if entry.read_only or choice.task_id != entry.task_id or (obj.kind, choice.story_id) not in identities:
                 raise HTTPException(409, '请重新核对候选与故事身份')
             if body.safe_only and (entry.adopted or entry.reason or choice.story_id != entry.story_id
                                    or choice.asset_id != entry.asset_id):

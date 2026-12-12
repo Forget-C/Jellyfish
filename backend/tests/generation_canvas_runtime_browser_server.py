@@ -284,6 +284,13 @@ class ControlledModel:
                 {'kind': 'character', 'name': '甲成员07', 'excerpt': '甲成员07。'}]}))
         if args.get('script_text', '').startswith(('甲组。', '乙组。')) and 'mode' not in args:
             text = args['script_text']
+            deadline = monotonic() + 45
+            control['group_waiting'] = True
+            while control.get('hold_reference_update') and monotonic() < deadline:
+                sleep(.03)
+            control['group_waiting'] = False
+            if text == control.get('fail_object_text'):
+                raise RuntimeError('controlled object extraction failure')
             names = control.get('group_members') or text.rstrip('。').split('。')[1:]
             return SimpleNamespace(content=json.dumps({'objects': [
                 {'kind': 'character', 'name': name, 'excerpt': name + '。', 'description': text[0] + '组服装'}

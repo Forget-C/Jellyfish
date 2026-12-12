@@ -51,10 +51,10 @@ export function CrossSceneObjects({ actions, blocked, projectId, chapterId, draf
   const story = (item: CrossSceneItem) => stories[id(item)] ?? item.story_id ?? id(item)
   const asset = (item: CrossSceneItem) => id(item) in assets ? assets[id(item)] : item.asset_id
   const resource = (value?: string | null) => review?.assets.find(row => row.id === value)
-  const chosen = items.filter(item => selected.includes(id(item)))
+  const chosen = items.filter(item => !item.read_only && selected.includes(id(item)))
   const unresolved = (item: CrossSceneItem) => item.reason && (item.reason === '参考图已变化'
     ? !(id(item) in assets) : !(id(item) in stories))
-  const ready = items.filter(item => !item.adopted && !item.reason && item.story_id)
+  const ready = items.filter(item => !item.adopted && !item.read_only && !item.reason && item.story_id)
   const adopted = items.filter(item => item.adopted).length
   const common = chosen.length > 1 && chosen.every(item => item.candidate.kind === chosen[0].candidate.kind)
   const options = (item: CrossSceneItem) => review?.assets.filter(row => row.kind === item.candidate.kind && row.main_image_file_id)
@@ -127,7 +127,7 @@ export function CrossSceneObjects({ actions, blocked, projectId, chapterId, draf
       const reference = resource(asset(item))
       const related = items.filter(other => story(other) === story(item))
       return <section key={value}>
-        <Checkbox aria-label={uiText("选择{{name}}", { name: name(item) })} checked={selected.includes(value)}
+        <Checkbox disabled={item.read_only} aria-label={uiText("选择{{name}}", { name: name(item) })} checked={selected.includes(value)}
           onChange={event => { select(event.target.checked ? [...selected, value] : selected.filter(key => key !== value)); setShared(undefined) }}>
           {name(item)}
         </Checkbox>
@@ -135,7 +135,7 @@ export function CrossSceneObjects({ actions, blocked, projectId, chapterId, draf
         {unresolved(item) && <Tag color="warning">{uiText(item.reason!)}</Tag>}
         <p>{item.candidate.description} · {item.candidate.excerpt}</p>
         {related.length > 1 && <p>{uiText("同一身份")} · {related.map(title).join('、')}</p>}
-        {selected.includes(value) && <Space wrap>
+        {!item.read_only && selected.includes(value) && <Space wrap>
           <Select aria-label={uiText("{{name}}的故事身份", { name: name(item) })} placeholder={uiText("请选择故事身份")}
             value={unresolved(item) && item.reason !== '参考图已变化' ? undefined : story(item)}
             options={[{ label: uiText("独立身份"), value }, ...items.filter(row => (row.adopted || selected.includes(id(row))) && id(row) !== value &&

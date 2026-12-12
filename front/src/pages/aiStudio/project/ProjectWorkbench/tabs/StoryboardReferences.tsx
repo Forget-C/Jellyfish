@@ -26,9 +26,11 @@ export function StoryboardReferences({ projectId, chapterId, draft, sceneId, foc
   const uiText = useUiText()
   const context = draft.contexts?.[sceneId]
   const adopted = context?.objects ?? []
-  const task = draft.object_task_statuses?.[sceneId] === 'succeeded' ? draft.object_task_ids?.[sceneId] : undefined
+  const task = draft.object_task_ids?.[sceneId]
+  const taskStatus = draft.object_task_statuses?.[sceneId]
+  const extracting = taskStatus === 'queued' || taskStatus === 'running'
   const pending = task && task !== context?.reviewed_task
-  const [review, setReview] = useState<CrossSceneItem[]>([])
+  const [review, setReview] = useState<CrossSceneItem[]>()
   const [error, setError] = useState('')
   const browseKey = 'storyboard-references:' + draft.id + ':' + sceneId
   const [view, setView] = useState(() => readFilters(browseKey))
@@ -41,18 +43,18 @@ export function StoryboardReferences({ projectId, chapterId, draft, sceneId, foc
   }, [view, browseKey])
   useEffect(() => {
     setError('')
-    if (!pending && !expired) { setReview([]); return }
+    if (!pending && !expired) { setReview(undefined); return }
     const request = StudioChaptersService.storyboardCrossSceneObjects({ projectId, chapterId, draftId: draft.id })
     void request.then(({ data }) => setReview(data?.items.filter(row => row.scene_id === sceneId) ?? []))
       .catch(cause => { if (!request.isCancelled) setError(apiErrorMessage(cause)) })
     return () => request.cancel()
-  }, [projectId, chapterId, draft.id, draft.revision, sceneId, pending, task, expired])
-  const candidates = pending ? review.filter(row => row.task_id === task && !row.adopted)
+  }, [projectId, chapterId, draft.id, draft.revision, sceneId, pending, task, taskStatus, expired])
+  const candidates = pending && review ? review.filter(row => !row.adopted)
     .map(row => ({ ...row.candidate, asset_id: row.asset_id, image_file_id: row.image_file_id })) : []
   const mixed = adopted.length > 0 && candidates.length > 0
   const saved = mixed ? tab !== 'pending' : adopted.length > 0
   const objects: AdoptedObject[] = saved ? adopted : candidates
-  const reasons = new Map(review.map(row => [row.candidate.id, row.reason]))
+  const reasons = new Map(review?.map(row => [row.candidate.id, row.reason]))
   const { rows, page, visible } = objectPage(view, objects.map(item => {
     const reason = reasons.get(item.id)
     const image = reason === '参考图已变化' ? 'expired' : item.image_file_id ? 'ready' : 'missing'
@@ -60,7 +62,7 @@ export function StoryboardReferences({ projectId, chapterId, draft, sceneId, foc
   }))
   const restore = useRef(true)
   useLayoutEffect(() => {
-    if (!restore.current || (pending && !review.length)) return
+    if (!restore.current || (pending && !review)) return
     restore.current = false
     try {
       const id = localStorage.getItem(browseKey + ':card')
@@ -79,7 +81,7 @@ export function StoryboardReferences({ projectId, chapterId, draft, sceneId, foc
     </div>
       : <Icon role="img" aria-label={kind} />
   }
-  if (!objects.length && !error) return uiText(pending ? "待采用对象" : "未指定")
+  if (!objects.length && !error) return uiText(pending && !review ? "待采用对象" : "未指定")
   return <section className="storyboard-references" aria-label={uiText("对象参考")}>
     {error && <Alert type="error" message={error} />}
     {mixed && <Tabs activeKey={tab} items={[
@@ -114,7 +116,8 @@ export function StoryboardReferences({ projectId, chapterId, draft, sceneId, foc
               {preview(other)} {scene.title} · {other.description}
             </div>)}
           </details>
-          <Button autoFocus={!saved && item.id === focusId} id={'object-' + item.id} type="link" disabled={disabled} onClick={() => edit(sceneId, item.id)}>{uiText("编辑")}</Button>
+          <Button autoFocus={!saved && item.id === focusId} id={'object-' + item.id} type="link" disabled={disabled || (!saved && extracting)}
+            onClick={() => edit(sceneId, item.id)}>{uiText("编辑")}</Button>
         </article>
       })}
     </div>

@@ -32,11 +32,11 @@ class DraftAnalysis(Contract):
 
 
 class SceneContextEdit(Contract):
-    """scope 为 note 时只保存本场补充，remove_object 只移除指定对象。"""
+    """note 只保存本场补充，shared_notes 只保存共享解释，remove_object 只移除指定对象。"""
 
     revision: int
     scene_id: Identity
-    scope: Literal['context', 'note', 'remove_object'] = 'context'
+    scope: Literal['context', 'note', 'remove_object', 'shared_notes'] = 'context'
     object_id: Identity | None = None
     shooting_notes: list[DraftShootingNote] | None = Field(default=None, max_length=100)
     note: str = Field(default='', max_length=10000)
@@ -89,6 +89,13 @@ async def prepare_context(db, project_id, row, draft, edit: SceneContextEdit):
     scene = next((item for item in draft.scenes if item.id == edit.scene_id), None)
     if not scene or row.stage != 'configure' or row.revision != edit.revision:
         raise HTTPException(409, '请刷新后核对当前场次')
+    if edit.scope == 'shared_notes':
+        if edit.shooting_notes is None:
+            raise HTTPException(422, '请提交共享解释')
+        update_notes(row, draft, edit.shooting_notes)
+        row.revision += 1
+        await db.flush()
+        return
     previous = draft.contexts.get(scene.id, SceneContext())
     if edit.scope == 'note':
         context = previous.model_copy(update={'note': edit.note.strip()})

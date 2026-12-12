@@ -1,14 +1,14 @@
 import { useStoryboardImpact } from './useStoryboardImpact'
-import { intersects, StoryboardNotes } from './StoryboardNotes'
+import { notesChanged, StoryboardNotes } from './StoryboardNotes'
 import { StoryboardObjectCards } from './StoryboardObjectCards'
 import { VideoModelPicker } from './StoryboardVideoModel'
 import { xStoryboardWindow } from './storyboardWindow'
-import { Alert, Button, Input, Modal, Space } from 'antd'
+import { Alert, Button, Checkbox, Input, Modal, Space } from 'antd'
 import { useCallback, useEffect, useState } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import { useWorkspaceDraft } from './WorkspaceDrafts'
 import { WorkspaceLayout, WorkspaceScrollPanel } from '../../../components/layout/PageLayout'
-import { StudioChaptersService, type CrossSceneItem, type DraftRead, type DraftScene, type ObjectOptions, type SceneContextEdit } from '../../../services/generated'
+import { FilmService, StudioChaptersService, type CrossSceneItem, type DraftRead, type DraftScene, type ObjectOptions, type SceneContextEdit } from '../../../services/generated'
 import { apiErrorMessage } from '../../../services/apiErrorMessage'
 import { useUiText } from '../../../uiText'
 
@@ -53,21 +53,23 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
   const extracting = references?.status === 'queued' || references?.status === 'running'
   const expired = draft.expired_reference_ids?.includes(scene.id)
   const accepting = action === 'adopt' || action === 'refresh'
-  const pending = references?.task_id && references.task_id !== initial?.reviewed_task
+  const pending = !!references?.candidate_task_id
+  const [cancelling, setCancelling] = useState(false)
   useEffect(() => {
+    if (editingSaved) loadSaved()
     let active = true
     let timer: ReturnType<typeof setTimeout>
-    let seenTask: string | undefined
     const poll = async () => {
       try {
         const { data } = await StudioChaptersService.storyboardObjectOptions({
           projectId, chapterId, draftId: draft.id, sceneId: scene.id,
         })
         if (!active || !data) return
-        if (!editingSaved && data.candidates?.length) {
+        const running = data.status === 'queued' || data.status === 'running'
+        if (!editingSaved && !running && data.candidates?.length) {
           const result = await StudioChaptersService.storyboardCrossSceneObjects({ projectId, chapterId, draftId: draft.id })
           if (!active) return
-          const items = result.data?.items.filter(item => item.scene_id === scene.id && !item.adopted && item.task_id === data.task_id) || []
+          const items = result.data?.items.filter(item => item.scene_id === scene.id && !item.adopted && item.task_id === data.candidate_task_id) || []
           if (items.length !== data.candidates.length) throw new Error(uiText("请刷新并核对最新对象候选"))
           const safe = items.filter(item => !item.reason && item.story_id)
           setReview(items)
@@ -75,13 +77,11 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
           setChoices(Object.fromEntries(safe.map(item => [item.candidate.id, item.asset_id ?? null])))
         }
         setReferences(data)
-        if (editingSaved) { loadSaved(); return }
-        if (data.status === 'queued' || data.status === 'running') timer = setTimeout(poll, 1000)
-        if (data.task_id && data.task_id !== initial?.reviewed_task) {
-          if (data.status === 'succeeded') setAction(value => value ?? 'adopt')
-          if (seenTask !== data.task_id) setAction(data.status === 'succeeded' ? 'adopt' : undefined)
+        if (running) timer = setTimeout(poll, 1000)
+        else if (!editingSaved && data.task_id && data.task_id !== initial?.reviewed_task) {
+          if (data.candidates?.length) setAction('adopt')
+          else setAction(initial?.objects?.length ? 'saved' : undefined)
         }
-        seenTask = data.task_id ?? undefined
       } catch (cause) { if (active) setError(apiErrorMessage(cause)) }
     }
     void poll()
@@ -99,7 +99,6 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
   }
   const editSaved = () => {
     setEditingSaved(true)
-    loadSaved()
     setAction('refresh')
     setChangedObjects(true)
   }
@@ -118,6 +117,14 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
     finally { setLoading(false) }
   }
 
+  const cancelExtraction = async () => {
+    if (!references?.task_id || cancelling) return
+    setCancelling(true)
+    try {
+      await FilmService.cancelTaskApiV1FilmTasksTaskIdCancelPost({ taskId: references.task_id, requestBody: {} })
+    } catch (cause) { setError(apiErrorMessage(cause)) }
+    finally { setCancelling(false) }
+  }
   const skip = () => {
     const count = initial?.objects?.length ?? 0
     if (!count) { setAction('skip'); return }
@@ -142,9 +149,7 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
     try {
       const affected = draft.scenes.filter(item => {
         if (removeId) return item.id === scene.id
-        const applied = (list: typeof notes) => JSON.stringify(list.filter(entry => intersects(entry, item) &&
-          !entry.excluded?.includes(item.id) && entry.choice !== 'skip').map(entry => [entry.id, entry.scope, entry.choice, entry.text]))
-        if (applied(notes) !== applied(draft.shooting_notes || [])) return true
+        if (notesChanged(draft.shooting_notes || [], notes, item)) return true
         if (item.id !== scene.id) return false
         if (note.trim() !== (initial?.note || '') || (model ?? null) !== (initial?.model_id ?? null)) return true
         const old = initial?.objects || []
@@ -162,7 +167,7 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
       const { data } = await StudioChaptersService.saveStoryboardContext({ xStoryboardWindow, projectId, chapterId, draftId: draft.id,
         requestBody: removeId ? { revision: draft.revision, scene_id: scene.id, scope: 'remove_object', object_id: removeId }
           : { revision: draft.revision, scene_id: scene.id, note, shooting_notes: notes, model_id: model ?? null, model_changed: modelChanged,
-          object_action: action, object_task: references?.task_id, choices, expected_images: expectedImages,
+          object_action: action, object_task: references?.candidate_task_id, choices, expected_images: expectedImages,
           story_ids: Object.fromEntries(Object.entries(storyIds).filter(([id, value]) => id in choices && value)) } })
       if (!data) throw new Error(uiText("草稿保存失败"))
       flushSync(() => setLeaving(true))
@@ -191,6 +196,7 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
         <p>{Array.from(draft.raw_text).slice(scene.span.start, scene.span.end).join('')}</p>
         <h3>{uiText("拍摄解释")}</h3>
         <StoryboardNotes {...{ projectId, chapterId, draft, scene, notes }} onChange={setNotes} />
+        <h4>{uiText("本场补充")}</h4>
         <Input.TextArea aria-label={uiText("拍摄解释")} value={note} maxLength={10000} rows={4} onChange={event => setNote(event.target.value)} />
         <h3>{uiText("对象参考")}</h3>
         {expired && <Alert type="warning" message={uiText("「{{name}}」的项目参考已失效", { name: scene.title })}
@@ -205,14 +211,19 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
           <Button aria-label={extracting ? uiText("提取中") : undefined} loading={loading} disabled={extracting || !references} onClick={() => void extract()}>
             {extracting ? uiText("提取中") : references?.task_id ? uiText("更新对象") : uiText("提取对象")}
           </Button>
-          {!!initial?.objects?.length && !extracting && <Button disabled={!references} onClick={editSaved}>
+          {extracting && <Button disabled={readOnly} loading={cancelling} onClick={() => void cancelExtraction()}>{uiText("取消提取")}</Button>}
+          {!!initial?.objects?.length && <Button disabled={!references} onClick={editSaved}>
             {expired ? uiText("更新参考图") : uiText("改选已采用参考")}
           </Button>}
           {!!initial?.objects?.length && <Button type={action === 'saved' ? 'primary' : 'default'} disabled={expired}
             onClick={() => { setEditingSaved(false); setChangedObjects(false); setAction('saved') }}>{uiText("沿用已保存参考")}</Button>}
           <Button type={action === 'skip' ? 'primary' : 'default'} onClick={skip}>{uiText("跳过对象参考")}</Button>
         </Space>
-        {references && (editingSaved || references.status === 'succeeded') && <>
+        {extracting && !editingSaved && !!references?.candidates?.length && <>
+          <p>{uiText("正在重新提取，上一批候选暂时只读")}</p>
+          {references.candidates.map(item => <p key={item.id}><Checkbox disabled>{item.name}</Checkbox> · {item.description}</p>)}
+        </>}
+        {references && (editingSaved || (!extracting && pending)) && <>
           {pending && !editingSaved && (!!initial?.objects?.length || draft.runs?.some(run => run.scene_id === scene.id)) &&
             <Alert type="warning" message={uiText("只采用所选对象，其余候选留待核对。依据发生变化时，本场及依赖它的后场需要重新生成。")} />}
           {pending && !editingSaved && <Space wrap>
