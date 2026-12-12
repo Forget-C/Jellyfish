@@ -266,6 +266,9 @@ class ControlledModel:
                         shots[7]['visible_result'] = {'state': 'undecided', 'text': '谁赢了？奥特曼负伤。'}
                         shots[8]['visible_result'] = {'state': 'proposal', 'text': '奥特曼拖着受伤的腿离场。'}
             return SimpleNamespace(content=json.dumps(result, ensure_ascii=False))
+        if args.get('script_text', '').startswith('甲组。') and 'mode' in args:
+            return SimpleNamespace(content=json.dumps({'shots': [{'id': 'group', 'excerpt': args['script_text'],
+                'object_ids': [args['objects'][0]['id']]}]}))
         if args.get('script_text', '').startswith('丙组。') and 'mode' not in args:
             known = next(item for item in args['confirmed_stories'] if item['name'] == '甲成员06')
             return SimpleNamespace(content=json.dumps({'objects': [
@@ -273,7 +276,7 @@ class ControlledModel:
                 {'kind': 'character', 'name': '甲成员07', 'excerpt': '甲成员07。'}]}))
         if args.get('script_text', '').startswith(('甲组。', '乙组。')) and 'mode' not in args:
             text = args['script_text']
-            names = text.rstrip('。').split('。')[1:]
+            names = control.get('group_members') or text.rstrip('。').split('。')[1:]
             return SimpleNamespace(content=json.dumps({'objects': [
                 {'kind': 'character', 'name': name, 'excerpt': name + '。', 'description': text[0] + '组服装'}
                 for name in names]}))
@@ -559,7 +562,7 @@ async def set_control(body: dict = Body(...)):
         from app.models.generation_canvas import CanvasEvent
         async with sessions.begin() as db:
             await db.execute(delete(CanvasEvent))
-    for key in ('pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
+    for key in ('group_members', 'pause_worker', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
         if key in body:
             control[key] = body[key]
     if storyboard_video_fixture:

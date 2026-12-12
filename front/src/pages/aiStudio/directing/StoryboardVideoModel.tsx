@@ -102,7 +102,7 @@ export function StoryboardVideoModelDialog({ scene, draft, projectId, chapterId,
       onClose()
     } catch (cause) { setError(apiErrorMessage(cause)); setSaving(false) }
   }
-  return <Modal open zIndex={2000} title={scene ? uiText("改选目标视频模型") : uiText("应用到所选场次")} okText={uiText("确认应用")} cancelText={uiText("取消")}
+  return <Modal open zIndex={2000} title={scene ? uiText("改选目标视频模型") : uiText("设置目标视频模型")} okText={uiText("确认应用")} cancelText={uiText("取消")}
     onCancel={() => { if (!saving) onClose() }} confirmLoading={saving} okButtonProps={{ disabled: !targets.length }} onOk={() => void save()}>
     <VideoModelPicker model={model} onChange={setModel} />
     {!scene && <Radio.Group value={overwrite} onChange={event => setOverwrite(event.target.value)}>

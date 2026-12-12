@@ -9,9 +9,9 @@ import { readSourceSelection, textareaSpan } from './sourceSelection'
 export type SourceMark = { id: string; label: string; span: SourceSpan; candidate?: boolean }
 
 /** 只读原文与原生选区共用真实文本；边界标签用装饰层呈现，不进入复制或偏移。 */
-export function ChapterSourceSelection({ projectId, chapterId, browseKey = chapterId, raw, marks, span, pendingSpan, focusId, locate, fontSize, onSelect, onScene, actions, preserveFocusScroll = false, readOnly = false }: {
+export function ChapterSourceSelection({ projectId, chapterId, browseKey = chapterId, raw, marks, span, pendingSpan, focusId, locate, fontSize, onSelect, onScene, onGap, actions, preserveFocusScroll = false, readOnly = false }: {
   projectId: string; chapterId: string; browseKey?: string; raw: string; marks: SourceMark[]; span?: SourceSpan; pendingSpan?: SourceSpan; focusId?: string
-  onSelect: (span?: SourceSpan) => void; onScene: (id: string) => void
+  onSelect: (span?: SourceSpan) => void; onScene: (id: string) => void; onGap: (start: number) => void
   actions?: ReactNode; preserveFocusScroll?: boolean
   locate?: SourceSpan; fontSize?: number
   readOnly?: boolean
@@ -73,19 +73,19 @@ export function ChapterSourceSelection({ projectId, chapterId, browseKey = chapt
     const frame = requestAnimationFrame(() => root.current?.querySelector<HTMLElement>('[data-source-start="' + locate.start + '"]')?.scrollIntoView({ block: 'start' }))
     return () => cancelAnimationFrame(frame)
   }, [locate])
-  const previousPending = useRef(pendingSpan)
+  const previousPending = useRef(pendingSpan ?? span)
   useLayoutEffect(() => {
-    if (!pendingSpan && previousPending.current && plain.current) {
+    if (!pendingSpan && !span && previousPending.current && plain.current) {
       const input = plain.current
       input.setSelectionRange(input.selectionStart, input.selectionStart)
     }
-    previousPending.current = pendingSpan
-  }, [pendingSpan])
+    previousPending.current = pendingSpan ?? span
+  }, [pendingSpan, span])
   const rememberScroll = (value: number) => { scrollTop.current = value; saveChapterBrowse(projectId, browseKey, { sourceTop: value }) }
   return <section className="chapter-source-reader" aria-label={uiText("完整章节原文")}>
     <div className="chapter-source-reader-tools">
-      <Space wrap><strong>{uiText("章节原文")}</strong>{actions}</Space>
-      <Space className="chapter-source-view-tools">
+      {actions}
+      {!span && <Space className="chapter-source-view-tools">
         <span role="radiogroup" aria-label={uiText("原文选择方式")}><Radio.Group name={modeName} className="chapter-selection-method" value={native ? 'native' : 'pointer'} onChange={event => setNative(event.target.value === 'native')}>
           <Tooltip title={uiText("鼠标框选")}><Radio.Button value="pointer" aria-label={uiText("鼠标框选")}><SelectOutlined aria-hidden /></Radio.Button></Tooltip>
           <Tooltip title={uiText("键盘／触屏选择")}><Radio.Button value="native" aria-label={uiText("键盘／触屏选择")}><FontSizeOutlined aria-hidden /></Radio.Button></Tooltip>
@@ -93,7 +93,7 @@ export function ChapterSourceSelection({ projectId, chapterId, browseKey = chapt
         <Popover trigger={['click']} content={<p style={{ maxWidth: 280 }}>{readOnly ? uiText("正在只读查看历史原文和场次范围。") : uiText("选择连续原文后执行操作。浅蓝为已划分，橙色为当前选区，红色表示重叠。键盘选择可使用方向键及 Shift。")}</p>}>
           <Button type="text" icon={<InfoCircleOutlined aria-hidden />} aria-label={uiText("选区说明")} />
         </Popover>
-      </Space>
+      </Space>}
     </div>
     {native ? <>
       <textarea ref={plain} aria-label={uiText("键盘或触屏选择原文")} style={{ fontSize }} className="chapter-source-native" readOnly value={raw} onScroll={event => rememberScroll(event.currentTarget.scrollTop)} onKeyDown={event => {
@@ -120,21 +120,24 @@ export function ChapterSourceSelection({ projectId, chapterId, browseKey = chapt
       }} /></> : <div ref={root} style={{ fontSize }} className="chapter-source-text" onScroll={event => rememberScroll(event.currentTarget.scrollTop)} onPointerDown={() => { dragging.current = true }} onClick={event => {
         if (selectedByPointer.current) { selectedByPointer.current = false; return }
         if (!document.getSelection()?.isCollapsed) return
-        const target = (event.target as HTMLElement).closest<HTMLElement>('[data-mark-id]')
+        const target = (event.target as HTMLElement).closest<HTMLElement>('[data-source-start]')
         if (target?.dataset.markId) onScene(target.dataset.markId)
+        else if (target) onGap(Number(target.dataset.sourceStart))
       }}>{cuts.slice(0, -1).map((start, index) => {
         const end = cuts[index + 1]
         const owners = marks.filter(mark => mark.span.start < end && start < mark.span.end)
         const active = span && span.start < end && start < span.end
         const confirmed = owners.filter(mark => !mark.candidate)
-        const labels = marks.filter(mark => mark.span.start === start).map(mark => uiText("{{label}}开始", { label: mark.label }))
-        const endings = marks.filter(mark => mark.span.end === end).map(mark => uiText("{{label}}结束", { label: mark.label }))
+        const markIndex = marks.findIndex(mark => mark.span.start === start)
+        const mark = marks[markIndex]
         return <span key={start} data-source-start={start} data-current={owners.some(mark => mark.id === focusId) || locate?.start === start || undefined} data-mark-id={owners[0]?.id}
-          className={`${confirmed.length ? 'source-assigned' : ''} ${owners.some(mark => mark.candidate) ? 'source-candidate' : ''} ${confirmed.length > 1 ? 'source-conflict' : ''} ${active ? 'source-selection' : ''}`}
+          className={`${confirmed.length ? 'source-assigned' : ''} ${owners.some(mark => mark.candidate) ? 'source-candidate' : ''} ${confirmed.length > 1 || active && owners.length ? 'source-conflict' : ''} ${active ? 'source-selection' : ''}`}
           title={owners.map(mark => mark.label).join(' / ')}>
-          {!!labels.length && <i aria-hidden="true" className="source-boundary" data-label={labels.join(' · ')} />}
+          {mark && <Tooltip trigger={['hover', 'focus']} title={mark.label}>
+            <button type="button" className="source-boundary" data-label={markIndex + 1} aria-pressed={mark.id === focusId}
+              aria-label={uiText("场次 {{n}}", { n: markIndex + 1 }) + ' · ' + mark.label} />
+          </Tooltip>}
           {chars.slice(start, end).join('')}
-          {!!endings.length && <i aria-hidden="true" className="source-boundary" data-label={endings.join(' · ')} />}
         </span>
       })}</div>}
   </section>

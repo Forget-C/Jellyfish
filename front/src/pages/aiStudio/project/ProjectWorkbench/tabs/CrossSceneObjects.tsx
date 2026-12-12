@@ -8,6 +8,7 @@ import { StudioChaptersService, type CrossSceneAdoption, type CrossSceneItem, ty
 import { useUiText } from '../../../../../uiText'
 import { buildFileDownloadUrl } from '../../../assets/utils'
 import { useWorkspaceDraft } from '../../../directing/WorkspaceDrafts'
+import { useStoryboardImpact } from '../../../directing/useStoryboardImpact'
 import { xStoryboardWindow } from '../../../directing/storyboardWindow'
 
 type Props = {
@@ -19,6 +20,7 @@ type Props = {
 /** 在原文次序中比较同名或同图对象。关联和图片改动只在最终核对后提交。 */
 export function CrossSceneObjects({ actions, blocked, projectId, chapterId, draft, back, onUpdate }: Props) {
   const uiText = useUiText()
+  const confirmImpact = useStoryboardImpact(draft)
   const [review, setReview] = useState<CrossSceneOverview>()
   const [selected, select] = useState<string[]>([])
   const [stories, setStories] = useState<Record<string, string>>({})
@@ -67,6 +69,12 @@ export function CrossSceneObjects({ actions, blocked, projectId, chapterId, draf
     if (!confirmation || saving) return
     setSaving(true)
     try {
+      const changed = items.filter(item => {
+        const choice = confirmation.decisions[id(item)]
+        return choice && (!item.adopted || choice.story_id !== item.story_id ||
+          choice.asset_id !== item.asset_id || (choice.image_file_id ?? null) !== item.image_file_id)
+      })
+      if (!await confirmImpact(changed.map(item => item.scene_id))) return
       const { data } = await StudioChaptersService.adoptCrossSceneObjects({
         projectId, chapterId, draftId, xStoryboardWindow, requestBody: confirmation,
       })

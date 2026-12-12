@@ -120,39 +120,68 @@ async def last_extraction(db, project_id, draft, scene):
         .order_by(Task.created_at.desc(), Task.id.desc()).limit(1))
 
 
+def pending_candidates(task, context):
+    """仅返回本批未处理项。旧草稿分批采用时只记录过批次和已采用对象。"""
+    if not task or task.status != 'succeeded' or (context and context.reviewed_task == task.id):
+        return []
+    candidates = [SceneObjectCandidate.model_validate(item) for item in task.result['objects']]
+    if not context or context.partial_object_task != task.id:
+        return candidates
+    if context.pending_object_ids is None:
+        saved = {item.id for item in context.objects}
+        return [item for item in candidates if item.id not in saved]
+    return [item for item in candidates if item.id in context.pending_object_ids]
+
+
+def record_adoption(context, task_id, candidates, choices):
+    """只结清已确认的候选，重提时同一身份也可能仍待核对。"""
+    remaining = [item.id for item in candidates if item.id not in choices]
+    context.partial_object_task = task_id if remaining else None
+    context.pending_object_ids = remaining or None
+    if not remaining:
+        context.reviewed_task = task_id
+
+
 async def object_options(db, project_id, draft, scene_id):
     """刷新时恢复本场提取任务，不覆盖已有选择。"""
     task = await last_extraction(db, project_id, draft, resolve_scene(draft, scene_id))
     options = ObjectOptions(assets=await WorkspaceService(db, project_id).assets(main_only=True))
     if task:
         options.task_id, options.status, options.error = task.id, task.status, task.error_message
-        if task.status == 'succeeded':
-            options.candidates = [SceneObjectCandidate.model_validate(item) for item in task.result['objects']]
+        options.candidates = pending_candidates(task, draft.contexts.get(scene_id))
     return options
 
 
 async def adopt_objects(db, project_id, draft, edit, context):
     """仅接受服务端候选及可访问、类型相符的项目资产。"""
     options = await object_options(db, project_id, draft, edit.scene_id)
-    context.reviewed_task = options.task_id
+    previous = draft.contexts.get(edit.scene_id)
     if edit.object_action == 'skip':
+        context.reviewed_task = options.task_id
         return
-    if edit.object_action == 'saved':
-        previous = draft.contexts.get(edit.scene_id)
-        if not previous or not previous.objects:
-            raise HTTPException(409, '请等待对象提取或明确跳过')
+    if previous:
         context.objects = previous.objects
+        context.reviewed_task = previous.reviewed_task
+        context.partial_object_task = previous.partial_object_task
+        context.pending_object_ids = previous.pending_object_ids
+    if edit.object_action == 'saved':
+        if not context.objects:
+            raise HTTPException(409, '请等待对象提取或明确跳过')
         validate_assets(options.assets, context.objects)
         return
+    objects = {item.id: item for item in context.objects}
     if edit.object_action == 'refresh':
-        previous = draft.contexts.get(edit.scene_id)
-        if not previous or not previous.objects:
+        if not objects:
             raise HTTPException(409, '请重新核对已采用对象')
-        candidates = {item.id: item for item in previous.objects}
+        candidates = objects
     else:
         if edit.object_task != options.task_id or options.status != 'succeeded':
             raise HTTPException(409, '请刷新并核对最新对象候选')
+        if edit.object_action == 'discard':
+            record_adoption(context, options.task_id, [], {})
+            return
         candidates = {item.id: item for item in options.candidates}
+        record_adoption(context, options.task_id, options.candidates, edit.choices)
     # 故事身份只能来自同一草稿此前已采用的对象，不将项目资产当作身份。
     earlier = draft.scenes[:next(i for i, scene in enumerate(draft.scenes) if scene.id == edit.scene_id)]
     available = {(obj.story_id or obj.id, obj.kind) for scene in earlier if scene.id in draft.contexts
@@ -174,7 +203,10 @@ async def adopt_objects(db, project_id, draft, edit, context):
             if edit.expected_images.get(identity) != asset.main_image_file_id:
                 raise HTTPException(409, '项目参考已变化，请核对最新图片后重试')
             item.asset_id, item.image_file_id = asset.id, asset.main_image_file_id
-        context.objects.append(item)
+        objects[identity] = item
+    context.objects = list(objects.values())
+    if len({(obj.kind, obj.story_id or obj.id) for obj in context.objects}) != len(context.objects):
+        raise HTTPException(409, '同一场次不能重复采用同一故事身份')
 
 
 async def expired_references(db, project_id, draft):

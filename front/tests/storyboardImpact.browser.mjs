@@ -50,21 +50,61 @@ try {
   const query = '?project_id=canvas-project'
   const controls = api + '/test/runtime-controls'
   const button = name => page.getByRole('button', { name, exact: true })
-  const raw = '转身。起身。穿衣。站定。'
+  const raw = '转身。起身。穿衣。站定。出门。'
   await request(chapters, 'POST', { id: 'queue', project_id: 'canvas-project', title: '改稿', index: 1, raw_text: raw })
   const source_version = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw))).toString('hex')
   const scenes = ['第一场', '第二场', '第三场', '第四场'].map((title, i) => ({
     id: String(i + 1), title, span: { start: i * 3, end: i * 3 + 3 }, predecessor_id: i === 2 ? '2' : null,
   }))
-  const create = async () => {
+  const fifth = '第五场' + '长场名'.repeat(20)
+  const create = async (division = false) => {
     const id = crypto.randomUUID()
     const path = chapters + '/queue/storyboard-drafts/' + id
-    await request(path + query, 'PUT', { revision: 0, stage: 'configure', scenes, source_version })
+    await request(path + query, 'PUT', { revision: 0, stage: division ? 'division' : 'configure', source_version,
+      scenes: division ? [...scenes, { id: '5', title: fifth, span: { start: 12, end: 15 } }] : scenes })
     return { id, path }
   }
-  const { id, path } = await create()
+  const { id, path } = await create(true)
   const read = () => request(path + query)
   await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=queue&draft=' + id)
+  const checkRow = async (row, title, number) => {
+    await row.waitFor()
+    const { height } = await row.boundingBox()
+    assert.ok(height >= 60 && height <= 64, '场次行高 ' + height)
+    assert.equal(await row.getByText(title, { exact: true }).evaluate(el => getComputedStyle(el).fontSize), '13px')
+    await row.getByText(String(number), { exact: true }).waitFor()
+    assert.ok(await row.evaluate(el => el.scrollWidth <= el.clientWidth))
+  }
+  await checkRow(page.getByRole('article', { name: '场次 5' }), fifth, 5)
+  await button('确认划分').click()
+  const range = page.getByRole('navigation', { name: '场次范围' })
+  await range.getByText('已选 5/5').waitFor()
+  const tools = [page.getByRole('checkbox', { name: '全选' }), button('批量提取对象'), button('目标视频模型')]
+  const checkTools = async () => {
+    const centers = await Promise.all(tools.map(async tool => {
+      const box = await tool.boundingBox()
+      return box.y + box.height / 2
+    }))
+    assert.ok(Math.max(...centers) - Math.min(...centers) < 3, '全选、提取对象和视频模型同行')
+    assert.ok(await range.evaluate(el => el.scrollWidth <= el.clientWidth))
+  }
+  const width = (await range.boundingBox()).width
+  assert.ok(width >= 288 && width <= 320)
+  await checkTools()
+  await checkRow(range.getByRole('group', { name: '场次 5' }), fifth, 5)
+  await tools[0].click()
+  await range.getByText('已选 0/5').waitFor()
+  for (const tool of tools.slice(1)) assert.ok(await tool.isDisabled())
+  assert.ok(await button('生成分镜（0 场）').isDisabled())
+  await button('查看场次 · ' + fifth).click()
+  await button('跨场对象').click()
+  await button('本场对象').click()
+  await range.getByText('已选 0/5').waitFor()
+  await button('查看场次 · 第一场').click()
+  await tools[0].click()
+  await range.getByText('已选 5/5').waitFor()
+  await page.getByRole('checkbox', { name: fifth }).click()
+  await range.getByText('已选 4/5').waitFor()
   const modelButton = (scene, model, origin) => button('改选 · ' + scene + ' · ' + model + ' · ' + origin)
   const modelPicker = page.getByRole('dialog', { name: '改选目标视频模型' })
   const applyModel = async dialog => {
@@ -86,8 +126,13 @@ try {
   await modelButton('第一场', 'viduq2', '单独设置').waitFor()
   const fourth = page.getByRole('checkbox', { name: '第四场', exact: true })
   await fourth.click()
-  await page.getByText('已选 3/4').waitFor()
-  const batch = page.getByRole('dialog', { name: '应用到所选场次' })
+  await page.getByText('已选 3/5').waitFor()
+  const viewFifth = button('查看场次 · ' + fifth)
+  await viewFifth.press('Enter')
+  assert.equal(await viewFifth.getAttribute('aria-current'), 'true')
+  await range.getByText('已选 3/5').waitFor()
+  await page.screenshot({ path: join(output, 'range-desktop.png') })
+  const batch = page.getByRole('dialog', { name: '设置目标视频模型' })
   await button('目标视频模型').click()
   assert.ok(await batch.getByRole('radio', { name: '仅未单独设置（1 场）' }).isChecked())
   await batch.getByRole('radio', { name: '覆盖全部所选（3 场）' }).waitFor()
@@ -106,9 +151,33 @@ try {
   await applyModel(batch)
   for (const title of ['第一场', '第二场', '第三场']) await modelButton(title, '仅分镜设计', '批量设置').waitFor()
   await modelButton('第四场', '仅分镜设计', '初始预选').waitFor()
+  await page.reload()
+  await range.getByText('已选 3/5').waitFor()
+  for (const title of ['第一场', '第二场', '第三场']) await modelButton(title, '仅分镜设计', '批量设置').waitFor()
+  await modelButton(fifth, '仅分镜设计', '初始预选').waitFor()
+  assert.equal((await read()).contexts['5']?.model_id ?? null, null)
+  await page.setViewportSize({ width: 375, height: 812 })
+  await button('生成范围').click()
+  await checkTools()
+  const currentRow = range.getByRole('group', { name: '场次 5' })
+  const rowBox = await currentRow.boundingBox()
+  const rangeBox = await range.boundingBox()
+  assert.ok(rowBox.y + rowBox.height <= rangeBox.y + rangeBox.height + 1, '展开后当前场次可见')
+  await page.screenshot({ path: join(output, 'range-mobile.png') })
+  await page.setViewportSize({ width: 280, height: 812 })
+  await button('批量操作').click()
+  await page.getByRole('menuitem', { name: '视频模型' }).click()
+  await batch.getByRole('button', { name: /取.*消/ }).click()
+  await page.setViewportSize({ width: 375, height: 812 })
+  await button('查看场次 · 第一场').click()
   await fourth.click()
+  await range.getByText('已选 4/5').waitFor()
+  await page.setViewportSize({ width: 1366, height: 768 })
   await button('生成分镜（4 场）').click()
   await page.getByText('4/4', { exact: true }).waitFor()
+  const progress = page.getByRole('navigation', { name: '场次进度' })
+  await checkRow(progress.getByRole('button').filter({ hasText: '第四场' }), '第四场', 4)
+  await page.screenshot({ path: join(output, 'progress-desktop.png') })
   const prior = await read()
   const priorTasks = prior.runs.map(run => run.task_id)
   await button('分镜配置').click()
@@ -118,10 +187,10 @@ try {
   assert.deepEqual((await read()).runs.map(run => run.task_id), priorTasks)
   const toggle = page.getByRole('checkbox', { name: '第二场', exact: true })
   await toggle.click()
-  await page.getByText('已选 3/4').waitFor()
+  await page.getByText('已选 3/5').waitFor()
   assert.deepEqual((await read()).runs.map(run => run.scene_id), ['1', '4'])
   await toggle.click()
-  await page.getByText('已选 4/4').waitFor()
+  await page.getByText('已选 4/5').waitFor()
   assert.deepEqual((await read()).runs.map(run => run.task_id), priorTasks)
   await button('查看场次 · 第二场').click()
   const editNote = button('编辑本场补充')

@@ -15,7 +15,7 @@ export type SceneContextEdit = {
     model_id?: (string | null);
     model_changed?: boolean;
     object_task?: (string | null);
-    object_action?: 'saved' | 'skip' | 'adopt' | 'refresh';
+    object_action?: 'saved' | 'skip' | 'adopt' | 'refresh' | 'discard';
     choices?: Record<string, (string | null)>;
     expected_images?: Record<string, string>;
     story_ids?: Record<string, string>;

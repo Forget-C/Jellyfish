@@ -10,7 +10,7 @@ from app.core.contracts.directing.scene_objects import SceneObjectCandidate
 from app.core.contracts.directing.workspace import AssetSummary
 from app.models.task import Task
 from app.services.chapters.storyboard_context import SceneContext, invalidate_runs
-from app.services.chapters.storyboard_objects import AdoptedObject, latest_object_tasks
+from app.services.chapters.storyboard_objects import AdoptedObject, latest_object_tasks, pending_candidates, record_adoption
 from app.services.directing.workspace import WorkspaceService
 
 
@@ -62,11 +62,10 @@ async def overview(db, project_id, draft):
         for item in saved.values():
             confirmed[item.kind, item.name].add(item.story_id or item.id)
         task = tasks.get(latest.get(scene.id, (None,))[0])
-        ready = task and task.status == 'succeeded' and task.id != context.reviewed_task
-        candidates = [SceneObjectCandidate.model_validate(value) for value in task.result['objects']] if ready else saved.values()
-        for candidate in candidates:
+        candidates = {item.id: item for item in pending_candidates(task, context)}
+        for candidate in (saved | candidates).values():
             old = saved.get(candidate.id)
-            adopted = bool(old and (not ready or context.partial_object_task == task.id))
+            adopted = candidate.id not in candidates
             asset_id = old.asset_id if old else candidate.suggested_asset_id
             items.append(CrossSceneItem(scene_id=scene.id, task_id=task.id if task else context.reviewed_task,
                 candidate=SceneObjectCandidate.model_validate(candidate.model_dump(exclude={'story_id', 'image_file_id'})),
@@ -129,11 +128,8 @@ def adopt(row, draft, review: CrossSceneOverview, body: CrossSceneAdoption):
         context.objects = list(objects.values())
         if len({(obj.kind, obj.story_id or obj.id) for obj in context.objects}) != len(context.objects):
             raise HTTPException(409, '同一场次不能重复采用同一故事身份')
-        if all(item.adopted or item.candidate.id in decisions for item in entries):
-            context.reviewed_task = target[0].task_id
-            context.partial_object_task = None
-        else:
-            context.partial_object_task = target[0].task_id
+        if any(not item.adopted for item in target):
+            record_adoption(context, target[0].task_id, [item.candidate for item in entries if not item.adopted], decisions)
         if contexts.get(scene.id, {}).get('objects') != context.model_dump(mode='json')['objects']:
             affected.add(scene.id)
         contexts[scene.id] = context.model_dump(mode='json')
