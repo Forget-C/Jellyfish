@@ -46,6 +46,10 @@ export function StoryboardGeneration({ projectId, chapterId, initial }: Props) {
   }
   const location = { projectId, chapterId, draftId }
   const selected = draft.scenes.filter(scene => scene.selected !== false)
+  const pending = selected.filter(scene => !draft.runs?.some(run => run.scene_id === scene.id))
+  const generate = (sceneId?: string, retryTaskId?: string) => void update(() => StudioChaptersService.generateChapterStoryboard({
+    ...location, requestBody: { revision: draft.revision, scene_id: sceneId, retry_task_id: retryTaskId },
+  }))
   const select = (checked: boolean, sceneId?: string) => {
     const scenes = draft.scenes.map(scene => !sceneId || scene.id === sceneId ? { ...scene, selected: checked } : scene)
     void update(() => StudioChaptersService.saveStoryboardDivision({ ...location, requestBody: {
@@ -91,10 +95,13 @@ export function StoryboardGeneration({ projectId, chapterId, initial }: Props) {
       {!draft.canvas_id && <Button disabled={busy} onClick={() => navigate(divisionLocation(projectId, chapterId, draft.id)
         + '?context=' + encodeURIComponent(scene.id))}>{uiText("核对生成依据")}</Button>}
       <p>{Array.from(draft.raw_text).slice(scene.span.start, scene.span.end).join('')}</p>
+      {draft.scenes.length > 1 && pending.includes(scene) && <Space>
+        {draft.canvas_id && <span>{uiText("待生成")}</span>}
+        <Button disabled={busy} onClick={() => generate(scene.id)}>{uiText("生成本场")}</Button>
+      </Space>}
     </section>)}
-    {!draft.canvas_id && <Button disabled={!selected.length} type="primary" loading={busy} onClick={() => void update(() =>
-      StudioChaptersService.generateChapterStoryboard({ ...location, requestBody: { revision: draft.revision } }))}>
-      {draft.scenes.length === 1 ? uiText("开始生成") : uiText("开始生成（{{count}} 场）", { count: selected.length })}
+    {(!draft.canvas_id || pending.length > 0) && <Button disabled={!pending.length} type="primary" loading={busy} onClick={() => generate()}>
+      {draft.scenes.length === 1 ? uiText("开始生成") : uiText("开始生成（{{count}} 场）", { count: pending.length })}
     </Button>}
     {draft.canvas_id && <p>{draft.runs?.filter(run => run.status === 'succeeded').length}/{selected.length}</p>}
     {running && selected.length === 1 && <p role="status">{uiText("生成中")}</p>}
@@ -104,6 +111,8 @@ export function StoryboardGeneration({ projectId, chapterId, initial }: Props) {
         {!run.question && run.status === 'running' && uiText("生成中")}
       </h4>}
       {run.error && <Alert type="error" message={run.error} />}
+      {['failed', 'cancelled'].includes(run.status) &&
+        <Button disabled={busy} onClick={() => generate(run.scene_id, run.task_id)}>{uiText("重试本场")}</Button>}
       {run.question && <>
         <h4>{run.question.question}</h4>
         <p>{run.question.impact}</p>

@@ -162,7 +162,7 @@ async def list_drafts(db: AsyncSession, project_id: str, chapter_id: str) -> lis
             done = sum(task.status == 'succeeded' for task in tasks)
             stage = ('待答复' if any(task.stage == AWAITING_STORYBOARD_ANSWER for task in tasks) else
                      '生成失败' if any(task.status in ('failed', 'cancelled') for task in tasks) else
-                     '待核对' if done == len(selected) else '生成中')
+                     '待核对' if done == len(selected) else '待生成' if done == len(tasks) else '生成中')
             if done == len(selected) and done > 1 and conflicts(tasks):
                 stage = '待整合确认'
             item.progress = f'{stage} · {done}/{len(selected)}'
