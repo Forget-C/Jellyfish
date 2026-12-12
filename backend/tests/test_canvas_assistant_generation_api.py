@@ -60,7 +60,7 @@ async def test_worker_resumes_exact_authorized_versions(runtime, monkeypatch):
     endpoint, _, query = runtime.url.partition('?')
     assistant = endpoint + '/assistant' + ('?' + query if query else '')
     runs = endpoint + '/runtime' + ('?' + query if query else '')
-    command = {'request_id': 'explicit-three', 'text': '生成三版', 'context': {
+    command = {'request_id': 'explicit-three', 'text': '请按当前配置生成三版', 'context': {
         'draft': current['document'], 'revision': current['revision'], 'scope': 'selection', 'card_ids': ['m'],
     }}
     discussion = await observe_canvas_turn(runtime.client, assistant, json={
@@ -68,6 +68,16 @@ async def test_worker_resumes_exact_authorized_versions(runtime, monkeypatch):
     })
     assert discussion.receipt.status_code == 202, discussion.receipt.text
     assert discussion.detail['generation'] is None
+    for request_id, text, prompt in (
+        ('unclear-count', '请生成几版', '请明确生成数量'),
+        ('changed-count', '生成一版，改成三版', '请明确生成数量'),
+        ('model-choice', '帮我选个模型生成一版', '请先确认生成模型'),
+    ):
+        clarification = await observe_canvas_turn(runtime.client, assistant, json={
+            **command, 'request_id': request_id, 'text': text,
+        })
+        assert clarification.detail['generation'] is None
+        assert prompt in clarification.detail['reply']
     stopped_command = {**command, 'request_id': 'stopped-before-admission', 'text': '生成一版'}
     requested = await observe_canvas_turn(runtime.client, assistant, json=stopped_command)
     assert requested.receipt.status_code == 202, requested.receipt.text
@@ -187,7 +197,8 @@ async def test_worker_resumes_exact_authorized_versions(runtime, monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize('scenario, expected_state, expected_runs', [
     ('approve', 'running', 1), ('reject', 'rejected', 0), ('precheck', 'failed', 0), ('edit_only', None, 0),
-    ('partial_group', 'running', 1), ('automatic', 'running', 1),
+    ('ambiguous', None, 0),
+    ('partial_group', 'rejected', 0), ('automatic', 'running', 1),
     ('layout_after_approval', 'running', 1), ('new_input_after_approval', 'reapproval_required', 0),
     ('named_match', 'running', 1), ('named_mismatch', None, 0), ('wrong_direction', None, 0),
     ('named_plain', 'running', 1),
@@ -224,7 +235,7 @@ async def test_generation_waits_for_a_separately_approved_edit(runtime, monkeypa
     assistant = endpoint + '/assistant' + suffix
     decision = canvas_chat_action_url(runtime.url, '/proposals/edit-one')
     runs = endpoint + '/runtime' + suffix
-    if scenario in ('automatic', 'named_match', 'named_mismatch', 'wrong_direction'):
+    if scenario in ('automatic', 'named_match', 'named_mismatch', 'wrong_direction', 'edit_only'):
         preference = await runtime.client.patch(endpoint + '/assistant/approval' + suffix,
                                                 json={'approval_mode': 'automatic'})
         assert preference.status_code == 200, preference.text
@@ -284,13 +295,15 @@ async def test_generation_waits_for_a_separately_approved_edit(runtime, monkeypa
                  'named_plain': '把镜头三的推近放慢并生成一版',
                  'wrong_direction': '把这张卡的推近放慢'}.get(scenario, '把推近放慢，生成一版'),
         'context': {'draft': current['document'], 'revision': current['revision'], 'scope': 'auto' if scenario == 'named_plain' else 'selection',
-                    'card_ids': ['other'] if scenario == 'named_plain' else ['v']},
+                    'card_ids': ['other'] if scenario == 'named_plain' else ['v', 'm'] if scenario == 'ambiguous' else ['v']},
     })
     assert sent.receipt.status_code == 202, sent.receipt.text
     assert sent.detail['proposal']['state'] == 'pending'
-    assert sent.detail['automatic_approval'] is (scenario in ('automatic', 'named_match'))
+    assert sent.detail['automatic_approval'] is (scenario in ('automatic', 'named_match', 'edit_only'))
     generation = sent.detail['generation']
-    if scenario in ('edit_only', 'named_mismatch', 'wrong_direction'):
+    if scenario == 'ambiguous':
+        assert '请选择一张生成卡' in sent.detail['reply']
+    if scenario in ('ambiguous', 'edit_only', 'named_mismatch', 'wrong_direction'):
         assert generation is None
     else:
         assert generation['state'] == 'waiting_approval'
@@ -311,7 +324,7 @@ async def test_generation_waits_for_a_separately_approved_edit(runtime, monkeypa
             assert (await runtime.client.get(runs)).json()['data']['runs'] == []
             action = 'reject' if scenario == 'reject' else 'approve'
             choice = {'action': action, 'expected_revision': current['revision']}
-            if scenario in ('automatic', 'named_match'):
+            if scenario in ('automatic', 'named_match', 'edit_only'):
                 choice['approval_mode'] = 'automatic'
             if scenario in ('partial_group', 'named_plain'):
                 choice['group_ids'] = ['1']
@@ -326,7 +339,7 @@ async def test_generation_waits_for_a_separately_approved_edit(runtime, monkeypa
                     'action': 'reject', 'expected_revision': revision, 'group_ids': ['2'],
                 })
                 assert rejected.status_code == 200, rejected.text
-                assert rejected.json()['data']['generation']['state'] == 'queued'
+                assert rejected.json()['data']['generation']['state'] == 'rejected'
             if scenario in ('layout_after_approval', 'new_input_after_approval'):
                 updated = (await runtime.client.get(runtime.url)).json()['data']
                 if scenario == 'layout_after_approval':
@@ -347,10 +360,7 @@ async def test_generation_waits_for_a_separately_approved_edit(runtime, monkeypa
             assert len(published) == expected_runs
             if published:
                 observed = published[0]['nodes'][0]['basis']['input']['text']
-                if scenario == 'partial_group':
-                    assert '缓慢推近' in observed and '保持构图' in observed
-                else:
-                    assert observed == '缓慢推近'
+                assert observed == '缓慢推近'
             if expected_state in ('failed', 'reapproval_required'):
                 assert generation['error']
             if scenario == 'new_input_after_approval':
