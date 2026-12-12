@@ -14,7 +14,7 @@ import { StoryboardRangeReview, invalidDivision, type RangeEdit } from './Storyb
 import { sameSpan } from './sourceSelection'
 import { ChapterSourceSelection } from './ChapterSourceSelection'
 import './workspace.css'
-import './workbench-management.css'
+import './storyboard-division.css'
 
 /** 新建时暂不持久化，首次保存仍由服务端核对所见版本。 */
 export async function openDivision(projectId: string, chapterId: string, draftId: string): Promise<DraftRead> {

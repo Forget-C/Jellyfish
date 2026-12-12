@@ -1,18 +1,19 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { loadSource } from './directing-fixtures.mjs'
+import { loadFrontendModule } from './load-frontend-module.mjs'
 
-const { readRecentWork } = await loadSource('workspaceContext')
+const { rememberCanvas, storageKey } = await loadFrontendModule('pages/aiStudio/project/ProjectWorkbench/recentCanvas')
 
-test('recent work is project scoped and rejects broken identities or stages', () => {
+test('recent canvases are project scoped and reject broken identities or kinds', t => {
   const data = new Map()
-  data.set('directing-recent:p1', JSON.stringify({ chapterId: 'ch1', sequenceId: 's1', view: 'shoot' }))
-  globalThis.sessionStorage = { getItem: key => data.get(key) }
-  assert.deepEqual(readRecentWork('p1'), { chapterId: 'ch1', sequenceId: 's1', view: 'shoot' })
-  assert.equal(readRecentWork('p2'), undefined)
-  for (const value of ['null', 'bad', '{"chapterId":"ch1","sequenceId":"","view":"shoot"}', '{"chapterId":"ch1","sequenceId":"s1","view":"unknown"}']) {
-    globalThis.sessionStorage = { getItem: () => value }
-    assert.equal(readRecentWork('p1'), undefined)
+  globalThis.localStorage = { getItem: key => data.get(key), setItem: (key, value) => data.set(key, value) }
+  t.after(() => { delete globalThis.localStorage })
+  const opened = { chapterId: 'ch1', id: 'c1', kind: 'canvas' }
+  for (const value of ['null', 'bad', '[{"kind":"canvas"}]', '[{"chapterId":"ch1","id":"s1","kind":"unknown"}]']) {
+    data.set(storageKey('p1'), value)
+    rememberCanvas('p1', opened)
+    rememberCanvas('p1', opened)
+    assert.deepEqual(JSON.parse(data.get(storageKey('p1'))), [opened])
+    assert.equal(data.get(storageKey('p2')), undefined)
   }
-  delete globalThis.sessionStorage
 })

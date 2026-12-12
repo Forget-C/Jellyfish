@@ -339,10 +339,11 @@ try {
     new URL(page.url()).searchParams.get('draft') + '?project_id=canvas-project')).json()).data.scenes
   const selectedText = async (start, end) => {
     await page.getByLabel('键盘／触屏选择').locator('xpath=ancestor::label').click()
-    await page.getByLabel('键盘或触屏选择原文').evaluate((el, [start, end]) => {
-      el.focus()
-      el.setSelectionRange(start, end)
-    }, [start, end])
+    const source = page.getByLabel('键盘或触屏选择原文')
+    await source.press('Meta+Home')
+    if (end === story.length) await source.press('Meta+End')
+    else for (const _ of story.slice(0, start)) await source.press('ArrowRight')
+    for (const _ of story.slice(start, end)) await source.press(end === story.length ? 'Shift+ArrowLeft' : 'Shift+ArrowRight')
   }
   const apply = async label => {
     const saved = page.waitForResponse(response => response.request().method() === 'PUT' && response.url().includes('/storyboard-drafts/'))

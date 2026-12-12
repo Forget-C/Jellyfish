@@ -62,7 +62,7 @@ try {
   })
   const routes = [
     ['home', '/'], ['projects', '/projects'], ['project', '/projects/p1'],
-    ['role', '/projects/p1/roles/a1/edit'], ['chapter', '/projects/p1/chapters/ch1/sequences'],
+    ['role', '/projects/p1/roles/a1/edit'], ['chapter', '/projects/p1?tab=chapters'],
     ['assets', '/assets'], ...['actors', 'scenes', 'props', 'costumes'].map(type => [type, `/assets/${type}/a1/edit`]),
     ['prompts', '/prompts'], ['files', '/files'], ['models', '/models'],
     ['models-models', '/models'], ['agents', '/agents'], ['agent', '/agents/agent1/edit'],
