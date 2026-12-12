@@ -233,7 +233,7 @@ try {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 2), true)
   await page.screenshot({ path: join(output, 'project-overview-mobile.png'), animations: 'disabled' })
   await visit('unknown')
-  await current.getByText('场次数量待核对',{exact:true}).waitFor()
+  await current.getByText('画布数量待核对',{exact:true}).waitFor()
   await current.getByRole('button',{name:'工作台管理',exact:true}).waitFor()
   await scenes.getByText('暂无章节场次',{exact:true}).waitFor()
   await visit('scene-failed')

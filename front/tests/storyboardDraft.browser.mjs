@@ -60,6 +60,10 @@ try {
   }
   await page.getByText('还没有场次').waitFor()
   assert.ok(await button('确认本次划分').isDisabled())
+  const list = chapters + '/chapter-a/canvases?project_id=canvas-project'
+  const direct = await fetch(list + '&request_id=' + crypto.randomUUID(), { method: 'POST' })
+  assert.equal(direct.ok, true)
+  const { data: saved } = await direct.json()
   await page.getByLabel('画布名称').fill('第一套')
   await select()
   await button('确认本次划分').click()
@@ -80,6 +84,12 @@ try {
   await button('确认离开').click()
   await drawer.getByText('创建中', { exact: true }).waitFor()
   await page.reload()
+  await drawer.getByRole('link', { name: saved.document.name }).waitFor()
+  assert.equal(await drawer.getByRole('link').count(), 1)
+  const { data: formal } = await (await fetch(list)).json()
+  assert.equal(formal.pagination.total, 1)
+  assert.equal(formal.items[0].id, saved.id)
+  assert.equal((await (await fetch(chapters + '?project_id=canvas-project')).json()).data.items[0].canvas_count, 1)
   await drawer.getByRole('button', { name: /第二套.*划分场次/ }).click()
   await page.getByText('还没有场次').waitFor()
   assert.equal(await page.getByLabel('画布名称').inputValue(), '第二套')

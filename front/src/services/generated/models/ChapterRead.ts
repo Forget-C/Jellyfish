@@ -36,6 +36,10 @@ export type ChapterRead = {
     status?: ChapterStatus;
     id: string;
     /**
+     * 已交付章节画布数
+     */
+    canvas_count?: (number | null);
+    /**
      * 已确认场次数
      */
     sequence_count?: number;

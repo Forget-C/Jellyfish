@@ -1,4 +1,5 @@
-import { Alert, Button, Dropdown, Empty } from 'antd'
+import { ChapterCanvasList } from './ChapterCanvasList'
+import { Alert, Button, Dropdown } from 'antd'
 import { useRef, useState, useEffect } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { ResourceEditorFrame } from '../../../assets/components/ResourceEditorFrame'
@@ -112,7 +113,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
           }
         }}>{item.name} · {item.stage === 'division' ? uiText("划分场次") : uiText("配置分镜")}</Button>)}
       </section>}
-      <Empty description={uiText("暂无画布")} />
+      <ChapterCanvasList projectId={projectId} chapterId={chapter.id} />
     </div>
   </ResourceEditorFrame>
 }

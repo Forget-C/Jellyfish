@@ -1,0 +1,52 @@
+import { Alert, Button, Empty, Grid, Pagination, Spin } from 'antd'
+import { useEffect, useRef, useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
+import { StudioChaptersService, type PaginatedData_ChapterCanvasSummary_ } from '../../../../../services/generated'
+import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
+import { useUiText } from '../../../../../uiText'
+
+/** 首次返回按画布身份定位，主动翻页后只按页码读取。 */
+export function ChapterCanvasList({ projectId, chapterId }: { projectId: string; chapterId: string }) {
+  const uiText = useUiText()
+  const [params] = useSearchParams()
+  const [query, setQuery] = useState<{ page: number; focus?: string }>({ page: 1, focus: params.get('focusCanvas') || undefined })
+  const [data, setData] = useState<PaginatedData_ChapterCanvasSummary_>()
+  const [error, setError] = useState('')
+  const list = useRef<HTMLUListElement>(null)
+  const target = useRef<HTMLAnchorElement>(null)
+  const wide = Grid.useBreakpoint().md
+  useEffect(() => {
+    setError('')
+    setData(undefined)
+    const request = StudioChaptersService.chapterCanvasList({ projectId, chapterId, ...query })
+    void request.then(response => {
+      if (!response.data) throw new Error(uiText("画布列表读取失败"))
+      setData(response.data)
+    }).catch(cause => { if (!request.isCancelled) setError(apiErrorMessage(cause)) })
+    return () => request.cancel()
+  }, [projectId, chapterId, query, uiText])
+  useEffect(() => {
+    if (target.current) target.current.focus()
+    else list.current?.scrollTo(0, 0)
+  }, [data])
+  const { page, max_page: pages, total } = data?.pagination ?? { page: 1, max_page: 0, total: 0 }
+  const go = (next: number) => setQuery({ page: next })
+  return <>
+    {error ? <Alert type="error" message={error} action={<Button onClick={() => setQuery({ ...query })}>{uiText("重试")}</Button>} />
+      : !data ? <Spin /> : !total ? <Empty description={uiText("暂无画布")} />
+        : <ul className="chapter-canvas-list" ref={list}>
+          {data.items.map(item => <li key={item.id}>
+            <Link ref={query.focus === item.id ? target : undefined} title={item.name}
+              to={`/projects/${encodeURIComponent(projectId)}/chapters/${encodeURIComponent(chapterId)}/canvases/${encodeURIComponent(item.id)}`}>{item.name}</Link>
+            <small><time dateTime={item.updated_at}>{new Date(item.updated_at).toLocaleString()}</time>{item.scene_summary && ' · ' + item.scene_summary}</small>
+          </li>)}
+        </ul>}
+    <footer className="chapter-canvas-pages">
+      {pages > 1 && (wide
+        ? <Pagination size="small" current={page} total={total} pageSize={10} showSizeChanger={false} onChange={go} />
+        : <><Button disabled={page === 1} onClick={() => go(page - 1)}>{uiText("上一页")}</Button>
+          <span>{page} / {pages}</span>
+          <Button disabled={page === pages} onClick={() => go(page + 1)}>{uiText("下一页")}</Button></>)}
+    </footer>
+  </>
+}

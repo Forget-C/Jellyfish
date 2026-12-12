@@ -1308,6 +1308,11 @@ class CanvasSummary(BaseModel):
     updated_at: datetime
 
 
+class ChapterCanvasSummary(CanvasSummary):
+    """章节画布列表上的场次生成摘要。"""
+    scene_summary: str | None = None
+
+
 class CanvasRename(CanvasCreate):
     """以已确认修订重命名，避免覆盖编辑器保存。"""
     name: str = Field(min_length=1, max_length=255)

@@ -41,3 +41,12 @@
   .project-content-toolbar-leading { flex: 1 1 100%; }
   .project-chapter-list .chapter-table .ant-table-cell { padding: 12px 8px; }
 }
+
+#chapter-canvases .resource-editor-drawer-content,
+#chapter-canvases .resource-editor-drawer-content > div { display: flex; flex-direction: column; height: 100%; min-height: 0; gap: 12px; }
+.chapter-canvas-list { flex: 1; min-height: 0; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.chapter-canvas-list li { display: grid; gap: 4px; padding: 12px 4px; border-bottom: 1px solid var(--app-border); }
+.chapter-canvas-list a, .chapter-canvas-list small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.chapter-canvas-list a { font-weight: 600; }
+.chapter-canvas-list small { color: var(--app-text-secondary); }
+.chapter-canvas-pages { display: flex; justify-content: center; align-items: center; gap: 12px; margin-top: auto; min-height: 40px; }

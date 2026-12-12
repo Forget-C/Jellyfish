@@ -89,6 +89,7 @@ class ChapterRead(ChapterBase):
         """当前原文与全部解释的编辑基线。"""
         return chapter_basis_version(self.raw_text, [item.model_dump() for item in self.source_explanations or []])
 
+    canvas_count: int | None = Field(None, description="已交付章节画布数")
     sequence_count: int = Field(0, description="已确认场次数")
 
 

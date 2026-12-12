@@ -48,6 +48,13 @@ async def test_concurrent_direct_creation():
             assert replay['id'] == created['id']
             assert replay['document'] == document
             assert replay['source_changed']
+            listing = (await client.get(path, params={
+                'project_id': project, 'focus': created['id'],
+            })).raise_for_status().json()['data']
+            assert listing['pagination']['total'] == 1
+            assert [item['id'] for item in listing['items']] == [created['id']]
+            chapters = (await client.get('chapters', params={'project_id': project})).raise_for_status().json()['data']
+            assert chapters['items'][0]['canvas_count'] == 1
     finally:
         app.dependency_overrides.pop(get_db)
         await engine.dispose()

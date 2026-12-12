@@ -1,3 +1,4 @@
+import { renameFreeCanvas } from './generationCanvasWorkbench.browser-helpers.mjs'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createRequire } from 'node:module'
@@ -95,6 +96,42 @@ try {
   await page.waitForURL(/projects\/canvas-project\/chapters\/chapter-a\/canvases\/[^/]+$/)
   assert.notEqual(requests[2], requests[0])
   await card.getByText('新的版本。').waitFor()
+  const list = chapters + '/chapter-a/canvases?project_id=canvas-project'
+  const summaries = await fetch(list)
+  assert.equal(summaries.status, 200)
+  const { data } = await summaries.json()
+  assert.equal(data.pagination.total, 2)
+  assert.equal(data.items.length, 2)
+  assert.ok(data.items.every(item => item.name && item.updated_at && !item.document))
+  assert.equal((await fetch(chapters + '/chapter-a/canvases?project_id=another')).status, 404)
+  assert.equal((await (await fetch(chapters + '?project_id=canvas-project')).json()).data.items.find(c => c.id === 'chapter-a').canvas_count, 2)
+  for (let i = 0; i < 9; i++) {
+    const result = await fetch(list + '&request_id=' + crypto.randomUUID(), { method: 'POST' })
+    assert.ok(result.ok)
+  }
+  await page.goto('http://127.0.0.1:4591/projects/canvas-project?tab=dashboard')
+  await page.getByText('11 张画布', { exact: true }).waitFor()
+  await button('画布').click()
+  await drawer.waitFor()
+  const links = drawer.getByRole('link')
+  await links.nth(9).waitFor()
+  assert.equal(await links.count(), 10)
+  await drawer.getByTitle('2', { exact: true }).click()
+  await page.setViewportSize({ width: 380, height: 768 })
+  await drawer.getByText('2 / 2', { exact: true }).waitFor()
+  assert.equal(await links.count(), 1)
+  assert.equal(await drawer.getByRole('button', { name: '下一页', exact: true }).isDisabled(), true)
+  await page.setViewportSize({ width: 1366, height: 768 })
+  const original = await links.first().getAttribute('href')
+  await links.first().click()
+  await renameFreeCanvas(page, '刚更新的方案')
+  await button('返回章节画布').click()
+  await drawer.getByRole('link', { name: '刚更新的方案' }).waitFor()
+  assert.equal(await links.first().getAttribute('href'), original)
+  await page.waitForFunction(() => document.activeElement.textContent === '刚更新的方案')
+  await page.keyboard.press('Escape')
+  await page.getByRole('cell', { name: '11 张画布' }).waitFor()
+  await button('工作台管理').or(button('划分场次')).waitFor()
   assert.deepEqual(errors, [])
   console.log('Chapter canvas journey passed')
 } catch (error) {

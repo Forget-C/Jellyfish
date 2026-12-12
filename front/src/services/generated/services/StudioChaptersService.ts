@@ -7,6 +7,7 @@ import type { ApiResponse_ChapterRead_ } from '../models/ApiResponse_ChapterRead
 import type { ApiResponse_DraftRead_ } from '../models/ApiResponse_DraftRead_';
 import type { ApiResponse_list_StoryboardDraftSummary__ } from '../models/ApiResponse_list_StoryboardDraftSummary__';
 import type { ApiResponse_NoneType_ } from '../models/ApiResponse_NoneType_';
+import type { ApiResponse_PaginatedData_ChapterCanvasSummary__ } from '../models/ApiResponse_PaginatedData_ChapterCanvasSummary__';
 import type { ApiResponse_PaginatedData_ChapterRead__ } from '../models/ApiResponse_PaginatedData_ChapterRead__';
 import type { ApiResponse_TaskCreatedRead_ } from '../models/ApiResponse_TaskCreatedRead_';
 import type { ChapterCreate } from '../models/ChapterCreate';
@@ -205,6 +206,39 @@ export class StudioChaptersService {
             query: {
                 'project_id': projectId,
                 'request_id': requestId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * List Chapter Canvases
+     * 每页十张正式画布；可按返回画布的身份定位到所在页。
+     * @returns ApiResponse_PaginatedData_ChapterCanvasSummary__ Successful Response
+     * @throws ApiError
+     */
+    public static chapterCanvasList({
+        chapterId,
+        projectId,
+        page = 1,
+        focus,
+    }: {
+        chapterId: string,
+        projectId: string,
+        page?: number,
+        focus?: (string | null),
+    }): CancelablePromise<ApiResponse_PaginatedData_ChapterCanvasSummary__> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/{chapter_id}/canvases',
+            path: {
+                'chapter_id': chapterId,
+            },
+            query: {
+                'project_id': projectId,
+                'page': page,
+                'focus': focus,
             },
             errors: {
                 422: `Validation Error`,
