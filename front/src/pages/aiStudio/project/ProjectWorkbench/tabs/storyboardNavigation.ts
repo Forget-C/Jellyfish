@@ -16,7 +16,7 @@ export function currentProgress(draft: DraftRead): View {
   if (draft.stage === 'division' || draft.analysis_task_id) return { step: 'division' }
   if (!draft.canvas_id) {
     const pending = draft.scenes.find(({ id }) => draft.expired_reference_ids?.includes(id) ||
-      draft.object_task_ids?.[id] && draft.object_task_ids[id] !== draft.contexts?.[id]?.reviewed_task)
+      draft.object_task_ids?.[id] && !['empty', 'reviewed'].includes(draft.object_review_states?.[id] ?? ''))
     return { step: 'configure', context: pending?.id }
   }
   const pending = draft.runs?.find(run => run.question || run.error || run.review_status === 'pending' || run.review_status === 'blocked')

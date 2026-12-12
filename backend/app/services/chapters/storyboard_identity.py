@@ -11,7 +11,7 @@ from app.core.contracts.directing.workspace import AssetSummary
 from app.models.task import Task
 from app.services.chapters.storyboard_context import SceneContext, invalidate_runs
 from app.services.chapters.storyboard_objects import (
-    AdoptedObject, candidate_task_id, latest_object_tasks, pending_candidates, record_adoption,
+    AdoptedObject, load_object_statuses, pending_candidates, record_adoption,
 )
 from app.services.directing.workspace import WorkspaceService
 
@@ -52,14 +52,8 @@ async def overview(db, project_id, draft):
     """对象管理覆盖全部场次，勾选范围只约束批量提取和生成。"""
     if draft.stage != 'configure':
         raise HTTPException(409, '请先确认场次划分')
-    latest = await latest_object_tasks(db, project_id, draft)
-    ids = [task_id for task_id, _ in latest.values()]
-    tasks = {task.id: task for task in await db.scalars(select(Task).where(Task.id.in_(ids)))}
-    sources = {key: candidate_task_id(tasks.get(task_id), draft.contexts.get(key))
-               for key, (task_id, _) in latest.items()}
-    fallback = {value for value in sources.values() if value and value not in tasks}
-    if fallback:
-        tasks.update({task.id: task for task in await db.scalars(select(Task).where(Task.id.in_(fallback)))})
+    sources = await load_object_statuses(db, project_id, draft)
+    tasks = {task.id: task for task in await db.scalars(select(Task).where(Task.id.in_(sources.values())))}
     assets = await WorkspaceService(db, project_id).assets(main_only=True)
     images = {(asset.kind, asset.id): asset.main_image_file_id for asset in assets}
     confirmed = defaultdict(set)
@@ -69,7 +63,7 @@ async def overview(db, project_id, draft):
         saved = {item.id: item for item in context.objects}
         for item in saved.values():
             confirmed[item.kind, item.name].add(item.story_id or item.id)
-        task_id, status = latest.get(scene.id, (None, None))
+        task_id, status = draft.object_task_ids.get(scene.id), draft.object_task_statuses.get(scene.id)
         task = tasks.get(sources.get(scene.id))
         candidates = {item.id: item for item in pending_candidates(task, context)}
         for candidate in (saved | candidates).values():

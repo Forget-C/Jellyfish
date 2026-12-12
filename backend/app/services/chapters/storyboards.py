@@ -173,6 +173,7 @@ class DraftRead(DivisionFields):
     comparison_shots: dict[str, list[str]] = Field(default_factory=dict)
     analysis_task_id: str | None = None
     object_task_ids: dict[str, str] = Field(default_factory=dict)
+    object_review_states: dict[str, Literal['empty', 'pending', 'reviewed']] = Field(default_factory=dict)
     object_task_statuses: dict[str, str] = Field(default_factory=dict)
     waiting_scene_ids: list[str] = Field(default_factory=list)
     video_model_issues: dict[str, Literal['unavailable', 'missing']] = Field(default_factory=dict)

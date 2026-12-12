@@ -9,7 +9,7 @@ from app.core.contracts.directing.common import Contract, Identity
 from app.core.contracts.directing.shooting_preparation import (
     ShootingCheckInput, ShootingCheckReport, ShootingNote, ShootingPreparation,
 )
-from app.services.chapters.storyboard_objects import AdoptedObject, adopt_objects, last_extraction, validate_assets
+from app.services.chapters.storyboard_objects import AdoptedObject, adopt_objects, validate_assets
 from app.services.directing.workspace import WorkspaceService
 from app.models.task import Task
 from app.services.one_shot_agents import CHAPTER_SHOOTING_CHECK
@@ -211,9 +211,6 @@ async def latest_analysis(db, project_id, draft):
 async def execution_inputs(db, project_id, draft, scene, context):
     """将实际执行依据固定在任务输入中。"""
     option = await video_option(db, context.model_id) if context.model_id else None
-    extraction = await last_extraction(db, project_id, draft, scene)
-    if extraction and extraction.id != context.reviewed_task and not context.objects:
-        raise HTTPException(409, '请先核对本场对象，等待提取、沿用已保存参考或跳过')
     if context.objects:
         validate_assets(await WorkspaceService(db, project_id).assets(main_only=True), context.objects)
     objects = [item.model_dump(include={'id', 'kind', 'name', 'excerpt', 'asset_id', 'image_file_id'})

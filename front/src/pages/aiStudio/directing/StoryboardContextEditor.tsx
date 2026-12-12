@@ -53,7 +53,7 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
   const extracting = references?.status === 'queued' || references?.status === 'running'
   const expired = draft.expired_reference_ids?.includes(scene.id)
   const accepting = action === 'adopt' || action === 'refresh'
-  const pending = !!references?.candidate_task_id
+  const pending = !!references?.candidates?.length
   const [cancelling, setCancelling] = useState(false)
   useEffect(() => {
     if (editingSaved) loadSaved()
@@ -80,7 +80,7 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
         if (running) timer = setTimeout(poll, 1000)
         else if (!editingSaved && data.task_id && data.task_id !== initial?.reviewed_task) {
           if (data.candidates?.length) setAction('adopt')
-          else setAction(initial?.objects?.length ? 'saved' : undefined)
+          else setAction(initial?.objects?.length || data.status === 'succeeded' ? 'saved' : undefined)
         }
       } catch (cause) { if (active) setError(apiErrorMessage(cause)) }
     }
@@ -201,6 +201,8 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
         <h3>{uiText("对象参考")}</h3>
         {expired && <Alert type="warning" message={uiText("「{{name}}」的项目参考已失效", { name: scene.title })}
           description={uiText("请更新参考图、改选资源或跳过对象参考。")} />}
+        {references?.status === 'succeeded' && !pending && !initial?.objects?.length && references.candidate_task_id &&
+          <p>{uiText("未识别到对象，可直接生成分镜")}</p>}
         {references?.error && <Alert type="error" message={references.error} />}
         {initial?.objects?.map(item => <p key={item.id}>{uiText("已采用")} · {item.name} · {item.excerpt}
           <Button type="link" danger aria-label={uiText("移除对象 · {{name}}", { name: item.name })}

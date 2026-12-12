@@ -57,7 +57,7 @@ export function StoryboardRange({ draft, current, busy, choose, select, extract,
           <strong>{model}</strong><small>{source}{issue}</small>
         </Button>
         <small>{uiText(status || "未提取")}</small>
-        {status === '提取失败' && scene.selected !== false && <Button disabled={busy} type="link"
+        {(status === '提取失败' || status === '对象提取已取消') && scene.selected !== false && <Button disabled={busy} type="link"
           aria-label={uiText("重试提取 · {{scene}}", { scene: scene.title })} onClick={() => extract([scene.id])}>{uiText("重试")}</Button>}
       </div>})}
     </div>
@@ -70,8 +70,9 @@ function extractionStatus(draft: DraftRead, scene: DraftScene) {
   if (context?.skipped_objects && (draft.object_task_ids?.[scene.id] ?? null) === context.reviewed_task) return '已跳过'
   if (!status) return ''
   if (status === 'queued' || status === 'running') return '提取中'
+  if (status === 'cancelled') return '对象提取已取消'
   if (status !== 'succeeded') return '提取失败'
-  if (draft.object_task_ids?.[scene.id] !== context?.reviewed_task) return '待采用'
+  if (draft.object_review_states?.[scene.id] === 'pending') return '待采用'
   return context?.objects?.length ? '已采用' : '无对象'
 }
 

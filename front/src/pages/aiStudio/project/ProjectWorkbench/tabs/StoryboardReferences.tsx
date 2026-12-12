@@ -29,7 +29,7 @@ export function StoryboardReferences({ projectId, chapterId, draft, sceneId, foc
   const task = draft.object_task_ids?.[sceneId]
   const taskStatus = draft.object_task_statuses?.[sceneId]
   const extracting = taskStatus === 'queued' || taskStatus === 'running'
-  const pending = task && task !== context?.reviewed_task
+  const pending = draft.object_review_states?.[sceneId] === 'pending'
   const [review, setReview] = useState<CrossSceneItem[]>()
   const [error, setError] = useState('')
   const browseKey = 'storyboard-references:' + draft.id + ':' + sceneId
@@ -84,6 +84,8 @@ export function StoryboardReferences({ projectId, chapterId, draft, sceneId, foc
   if (!objects.length && !error) return uiText(pending && !review ? "待采用对象" : "未指定")
   return <section className="storyboard-references" aria-label={uiText("对象参考")}>
     {error && <Alert type="error" message={error} />}
+    {!!adopted.length && !expired && (pending || extracting || taskStatus === 'failed' || taskStatus === 'cancelled') &&
+      <p>{uiText("本次生成仅使用已采用对象")}</p>}
     {mixed && <Tabs activeKey={tab} items={[
       { key: 'adopted', label: uiText("已采用") + ' ' + adopted.length },
       { key: 'pending', label: uiText("待采用") + ' ' + candidates.length },

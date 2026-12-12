@@ -399,7 +399,11 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
             </section>
             <section>
               <h4>{uiText("对象参考")}</h4>
-              <StoryboardReferences projectId={projectId} chapterId={chapterId} focusId={focusId} draft={draft} sceneId={scene.id} disabled={busy} edit={onContext} />
+              {draft.object_review_states?.[scene.id] === 'empty' && !context?.objects?.length &&
+                draft.object_task_statuses?.[scene.id] === 'succeeded' ? <Space wrap>
+                <span>{uiText("未识别到对象，可直接生成分镜")}</span>
+                <Button disabled={busy || scene.selected === false} onClick={() => void extract([scene.id])}>{uiText("重新提取")}</Button>
+              </Space> : <StoryboardReferences projectId={projectId} chapterId={chapterId} focusId={focusId} draft={draft} sceneId={scene.id} disabled={busy} edit={onContext} />}
             </section>
             {contextButton(scene)}
           </>}

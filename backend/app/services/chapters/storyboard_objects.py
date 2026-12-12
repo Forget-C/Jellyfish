@@ -86,7 +86,7 @@ async def submit_object_batch(db, project_id, draft, body: ObjectBatch):
     """锁定划分版本和目标，按场次派发独立任务，重复请求沿用同一批次。"""
     if draft.stage != 'configure' or body.revision != draft.revision:
         raise HTTPException(409, '划分已变化，请核对后重试')
-    current = await latest_object_tasks(db, project_id, draft)
+    await load_object_statuses(db, project_id, draft)
     assets = await WorkspaceService(db, project_id).assets(main_only=True)
     payload = body.model_dump(mode='json')
     for scene_id, previous in body.targets.items():
@@ -94,7 +94,7 @@ async def submit_object_batch(db, project_id, draft, body: ObjectBatch):
         if not scene.selected:
             raise HTTPException(409, '请先勾选要提取的场次')
         request_id = uuid5(body.request_id, scene_id)
-        if current.get(scene_id, (None,))[0] != previous:
+        if draft.object_task_ids.get(scene_id) != previous:
             repeated = await find_one_shot_request(
                 db, operation=SCENE_OBJECT_EXTRACTION, request_id=request_id.hex,
                 request_payload=payload, target_type='storyboard_objects', target_id=scene_key(draft, scene))
@@ -109,19 +109,53 @@ def extraction_order():
     return Task.created_at.desc(), Task.input_snapshot['object_order'].as_string().desc(), Task.id.desc()
 
 
-async def latest_object_tasks(db, project_id, draft) -> dict[str, tuple[str, str]]:
-    """恢复入口一次查询各场次当前范围内的最新任务，不加载候选及资源库。"""
+async def load_object_statuses(db, project_id, draft) -> dict[str, str]:
+    """投影各场提取进度与核对状态，返回未核对批次。只读首项标识即可判断空结果。"""
     scenes = {scene_key(draft, scene): scene.id for scene in draft.scenes}
+    draft.object_task_ids = {}
+    draft.object_task_statuses = {}
+    draft.object_review_states = {}
     if not scenes:
         return {}
-    rows = await db.execute(select(Task.target_id, Task.id, Task.status).where(
+    rows = await db.execute(select(
+        Task.target_id, Task.id, Task.status, Task.result['objects'][0]['id'].as_string(),
+        Task.input_snapshot['fallback_object_task'].as_string()).where(
         Task.kind == SCENE_OBJECT_EXTRACTION.key, Task.target_type == 'storyboard_objects',
         Task.project_id == project_id, Task.target_id.in_(scenes))
         .order_by(*extraction_order()))
-    tasks = {}
-    for target, task_id, status in rows:
-        tasks.setdefault(scenes[target], (task_id, status))
-    return tasks
+    nonempty = set()
+    sources = {}
+    for target, task_id, status, first, fallback in rows:
+        if first:
+            nonempty.add(task_id)
+        key = scenes[target]
+        if key not in draft.object_task_ids:
+            draft.object_task_ids[key] = task_id
+            draft.object_task_statuses[key] = status
+            sources[key] = task_id if status == 'succeeded' else fallback
+    for key, source in sources.items():
+        context = draft.contexts.get(key)
+        if context and context.reviewed_task and context.reviewed_task in (draft.object_task_ids[key], source):
+            draft.object_review_states[key] = 'reviewed'
+        elif source:
+            draft.object_review_states[key] = 'pending' if source in nonempty else 'empty'
+    return {key: source for key, source in sources.items() if draft.object_review_states.get(key) == 'pending'}
+
+
+def object_blocker(draft, scene_id):
+    """有有效采用依据、主动跳过或核对完毕时，不受提取进度影响。"""
+    status = draft.object_task_statuses.get(scene_id)
+    review = draft.object_review_states.get(scene_id)
+    context = draft.contexts.get(scene_id)
+    if not status or review in ('empty', 'reviewed') or (context and (context.objects or context.skipped_objects)):
+        return None
+    if status in ('queued', 'running'):
+        return '正在提取对象，请等待或跳过对象参考'
+    if review == 'pending':
+        return '请核对对象参考，或明确跳过'
+    if status == 'cancelled':
+        return '对象提取已取消，请重试或跳过对象参考'
+    return '对象提取失败，请重试或跳过对象参考'
 
 
 async def last_extraction(db, project_id, draft, scene):
