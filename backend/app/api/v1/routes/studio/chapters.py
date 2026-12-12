@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -345,11 +345,22 @@ async def apply_storyboard_video_model(chapter_id: str, project_id: str, draft_i
     return success_response(await storyboard_generation.apply_video_model(db, project_id, chapter_id, draft_id, body))
 
 
-@router.get('/{chapter_id}/storyboard-drafts/{draft_id}/notes', operation_id='storyboard_scene_notes')
-async def storyboard_scene_notes(chapter_id: str, project_id: str, draft_id: UUID, scene_id: str,
-        db: AsyncSession = Depends(get_db)) -> ApiResponse[list[str]]:
-    """读取当前版本及范围内可供采用的拍摄解释。"""
-    return success_response(await storyboard_generation.scene_notes(db, project_id, chapter_id, draft_id, scene_id))
+@router.get('/{chapter_id}/storyboard-drafts/{draft_id}/notes', operation_id='storyboard_note_analysis')
+async def storyboard_note_analysis(chapter_id: str, project_id: str, draft_id: UUID,
+        db: AsyncSession = Depends(get_db)) -> ApiResponse[storyboard_context.DraftAnalysis]:
+    """读取当前草稿的拍摄分析。"""
+    row = await storyboards.load_draft(db, project_id, chapter_id, draft_id)
+    return success_response(await storyboard_context.latest_analysis(db, project_id, storyboards.read_draft(row)))
+
+
+@router.post('/{chapter_id}/storyboard-drafts/{draft_id}/notes', operation_id='analyze_storyboard_notes')
+async def analyze_storyboard_notes(chapter_id: str, project_id: str, draft_id: UUID, request_id: UUID,
+        revision: int, db: AsyncSession = Depends(editing_db)) -> ApiResponse[TaskCreatedRead]:
+    """分析本草稿采用的整章原文。"""
+    row = await storyboard_generation.lock_draft(db, project_id, chapter_id, draft_id)
+    if row.stage != 'configure' or row.revision != revision:
+        raise HTTPException(409, '请刷新后核对当前划分')
+    return success_response(await storyboard_context.analyze_notes(db, project_id, storyboards.read_draft(row), request_id))
 
 
 @router.get('/{chapter_id}/storyboard-drafts/{draft_id}/objects', operation_id='storyboard_object_options')

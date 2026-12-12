@@ -14,7 +14,7 @@ from app.core.contracts.directing.workspace import SourceSpan
 from app.core.contracts.directing.storyboard_interaction import SceneContinuity, StoryboardQuestion
 from app.core.contracts.directing.scene_storyboard import StoryboardReviewIssue
 from app.models.directing import StoryboardDraft
-from app.services.chapters.storyboard_context import SceneContext, invalidate_runs
+from app.services.chapters.storyboard_context import DraftShootingNote, SceneContext, invalidate_runs
 from app.models.task import Task
 from app.schemas.storyboard_interaction import StoryboardHistory
 from app.services.task_service import AWAITING_STORYBOARD_ANSWER
@@ -112,6 +112,7 @@ class DraftRead(DivisionEdit):
     raw_text: str
     canvas_id: str | None = None
     delivered: bool = False
+    shooting_notes: list[DraftShootingNote] = Field(default_factory=list)
     contexts: dict[str, SceneContext] = Field(default_factory=dict)
     expired_reference_ids: list[str] = Field(default_factory=list)
     stale_scene_ids: list[str] = Field(default_factory=list)
@@ -157,8 +158,9 @@ def read_draft(row: StoryboardDraft) -> DraftRead:
     if row.stage == 'delivered':
         return DraftRead(id=row.id, canvas_id=row.canvas_id, delivered=True, revision=row.revision,
                          name=row.name, raw_text='', source_version='', scenes=[], stage='configure')
-    return DraftRead(id=row.id, canvas_id=row.canvas_id, waiting_scene_ids=row.waiting_authorizations or [],
-                     raw_text=row.raw_text, contexts=row.contexts or {}, source_version=sha256(row.raw_text.encode()).hexdigest(),
+    return DraftRead(id=row.id, canvas_id=row.canvas_id, raw_text=row.raw_text, shooting_notes=row.shooting_notes or [],
+                     contexts=row.contexts or {}, source_version=sha256(row.raw_text.encode()).hexdigest(),
+                     waiting_scene_ids=row.waiting_authorizations or [],
                      revision=row.revision, name=row.name, scenes=row.scenes, stage=row.stage)
 
 
@@ -198,6 +200,7 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
             and edit.source_version != sha256(row.raw_text.encode()).hexdigest()
             and edit.source_version == sha256(chapter.raw_text.encode()).hexdigest()):
         row.raw_text = chapter.raw_text
+        row.shooting_notes = None
     raw = row.raw_text
     if not raw.strip() or sha256(raw.encode()).hexdigest() != edit.source_version:
         raise HTTPException(409, '章节原文已变化，请刷新后重新划分')
@@ -233,6 +236,10 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
             return read_draft(row)
         raise HTTPException(409, '草稿已更新，请刷新后继续')
     previous = {scene['id']: scene['span'] for scene in row.scenes or []}
+    if row.shooting_notes:
+        retained = {item.id for item in scenes if previous.get(item.id) == item.span.model_dump()}
+        row.shooting_notes = [dict(note, excluded=[key for key in note['excluded'] if key in retained])
+                              for note in row.shooting_notes]
     row.contexts = {scene.id: row.contexts[scene.id] for scene in scenes if scene.id in (row.contexts or {})
                     and previous.get(scene.id) == scene.span.model_dump()}
     if row.task_ids or row.waiting_authorizations:

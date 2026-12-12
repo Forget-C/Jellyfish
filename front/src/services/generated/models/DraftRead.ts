@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { DraftScene } from './DraftScene';
+import type { DraftShootingNote } from './DraftShootingNote';
 import type { ObjectConflict } from './ObjectConflict';
 import type { SceneContext } from './SceneContext';
 import type { SceneRun } from './SceneRun';
@@ -20,6 +21,7 @@ export type DraftRead = {
     raw_text: string;
     canvas_id?: (string | null);
     delivered?: boolean;
+    shooting_notes?: Array<DraftShootingNote>;
     contexts?: Record<string, SceneContext>;
     expired_reference_ids?: Array<string>;
     stale_scene_ids?: Array<string>;

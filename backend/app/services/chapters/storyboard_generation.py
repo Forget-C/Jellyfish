@@ -121,13 +121,6 @@ async def apply_video_model(db, project_id, chapter_id, draft_id, body):
     return await progress(db, row, project_id)
 
 
-async def scene_notes(db, project_id, chapter_id, draft_id, scene_id):
-    """消失的场次不提供拍摄解释。"""
-    draft = read_draft(await storyboards.load_draft(db, project_id, chapter_id, draft_id))
-    scene = next((item for item in draft.scenes if item.id == scene_id), None)
-    return await storyboard_context.available_notes(db, chapter_id, draft.source_version, scene) if scene else []
-
-
 async def object_options(db, project_id, chapter_id, draft_id, scene_id):
     """按当前场次范围定位候选。"""
     draft = read_draft(await storyboards.load_draft(db, project_id, chapter_id, draft_id))

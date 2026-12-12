@@ -5,10 +5,10 @@
 import type { ApiResponse_CanvasRead_ } from '../models/ApiResponse_CanvasRead_';
 import type { ApiResponse_CanvasSaved_ } from '../models/ApiResponse_CanvasSaved_';
 import type { ApiResponse_ChapterRead_ } from '../models/ApiResponse_ChapterRead_';
+import type { ApiResponse_DraftAnalysis_ } from '../models/ApiResponse_DraftAnalysis_';
 import type { ApiResponse_DraftRead_ } from '../models/ApiResponse_DraftRead_';
 import type { ApiResponse_EditorAccess_ } from '../models/ApiResponse_EditorAccess_';
 import type { ApiResponse_list_StoryboardDraftSummary__ } from '../models/ApiResponse_list_StoryboardDraftSummary__';
-import type { ApiResponse_list_str__ } from '../models/ApiResponse_list_str__';
 import type { ApiResponse_NoneType_ } from '../models/ApiResponse_NoneType_';
 import type { ApiResponse_ObjectOptions_ } from '../models/ApiResponse_ObjectOptions_';
 import type { ApiResponse_PaginatedData_ChapterCanvasSummary__ } from '../models/ApiResponse_PaginatedData_ChapterCanvasSummary__';
@@ -850,22 +850,20 @@ export class StudioChaptersService {
         });
     }
     /**
-     * Storyboard Scene Notes
-     * 读取当前版本及范围内可供采用的拍摄解释。
-     * @returns ApiResponse_list_str__ Successful Response
+     * Storyboard Note Analysis
+     * 读取当前草稿的拍摄分析。
+     * @returns ApiResponse_DraftAnalysis_ Successful Response
      * @throws ApiError
      */
-    public static storyboardSceneNotes({
+    public static storyboardNoteAnalysis({
         chapterId,
         draftId,
         projectId,
-        sceneId,
     }: {
         chapterId: string,
         draftId: string,
         projectId: string,
-        sceneId: string,
-    }): CancelablePromise<ApiResponse_list_str__> {
+    }): CancelablePromise<ApiResponse_DraftAnalysis_> {
         return __request(OpenAPI, {
             method: 'GET',
             url: '/api/v1/studio/chapters/{chapter_id}/storyboard-drafts/{draft_id}/notes',
@@ -875,7 +873,47 @@ export class StudioChaptersService {
             },
             query: {
                 'project_id': projectId,
-                'scene_id': sceneId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Analyze Storyboard Notes
+     * 分析本草稿采用的整章原文。
+     * @returns ApiResponse_TaskCreatedRead_ Successful Response
+     * @throws ApiError
+     */
+    public static analyzeStoryboardNotes({
+        chapterId,
+        draftId,
+        projectId,
+        requestId,
+        revision,
+        xStoryboardWindow,
+    }: {
+        chapterId: string,
+        draftId: string,
+        projectId: string,
+        requestId: string,
+        revision: number,
+        xStoryboardWindow?: (string | null),
+    }): CancelablePromise<ApiResponse_TaskCreatedRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/storyboard-drafts/{draft_id}/notes',
+            path: {
+                'chapter_id': chapterId,
+                'draft_id': draftId,
+            },
+            headers: {
+                'x-storyboard-window': xStoryboardWindow,
+            },
+            query: {
+                'project_id': projectId,
+                'request_id': requestId,
+                'revision': revision,
             },
             errors: {
                 422: `Validation Error`,
