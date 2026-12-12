@@ -659,14 +659,29 @@
 .chapter-division-list .ant-card { margin-bottom: 12px; }
 .chapter-source-reader { background: #fafcff; border: 1px solid #dbe4ef; border-radius: 8px; padding: 16px; }
 .chapter-source-reader > p { font-size: 12px; margin: 10px 0; }
-.chapter-source-text, .chapter-source-native { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 16px; line-height: 2.4; height: calc(100dvh - 340px); min-height: 260px; overflow: auto; padding: 16px; width: 100%; background: white; color: #263244; }
+.chapter-source-text, .chapter-source-native { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 16px; line-height: 1.8; height: calc(100dvh - 340px); min-height: 260px; overflow: auto; padding: 16px; width: 100%; background: white; color: #263244; }
 .chapter-source-native { resize: vertical; border: 1px solid #b9c9dd; border-radius: 4px; }
 .source-assigned { background: #eaf3ff; }
 .source-candidate { border-bottom: 2px dashed #5e70b7; }
 .source-conflict { background: #ffe4e5; text-decoration: underline wavy #cf3b43; }
 .source-selection { background: #ffe5b4; }
-.source-boundary { user-select: none; font-style: normal; }
-.source-boundary::before { content: '【' attr(data-label) '】'; color: #406897; font-size: 11px; font-weight: 600; }
+.source-boundary {
+  user-select: none;
+  margin-inline: 2px 4px;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  min-width: 21px;
+  padding: 0 4px;
+  background: var(--app-surface, #fff);
+  color: var(--app-accent, #245fc5);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  vertical-align: middle;
+  cursor: pointer;
+}
+.source-boundary::before { content: attr(data-label); }
+.source-boundary[aria-pressed=true] { background: var(--app-accent, #245fc5); color: white; }
 .chapter-division-mobile { display: none; }
 @media (max-width: 1100px) {
   .chapter-division-layout { grid-template-columns: minmax(140px, 170px) minmax(0, 1fr) minmax(180px, 220px); gap: 12px; }

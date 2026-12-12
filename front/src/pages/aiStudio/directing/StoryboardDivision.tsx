@@ -6,11 +6,11 @@ import { createPortal, flushSync } from 'react-dom'
 import type { SaveDraftScenes } from '../project/ProjectWorkbench/tabs/useStoryboardAutosave'
 import { useWorkspaceDraft } from './WorkspaceDrafts'
 import { useEffect, useState } from 'react'
-import { PageToolbar, WorkspaceLayout, WorkspaceScrollPanel } from '../../../components/layout/PageLayout'
+import { WorkspaceLayout, WorkspaceScrollPanel } from '../../../components/layout/PageLayout'
 import { ApiError, StudioChaptersService, type DraftRead, type DivisionAnalysis, type SourceSpan } from '../../../services/generated'
 import { apiErrorMessage } from '../../../services/apiErrorMessage'
 import { useUiText } from '../../../uiText'
-import { MoreOutlined } from '@ant-design/icons'
+import { MoreOutlined, PartitionOutlined } from '@ant-design/icons'
 import { StoryboardRangeReview, invalidDivision, type RangeEdit } from './StoryboardRangeReview'
 import { sameSpan } from './sourceSelection'
 import { ChapterSourceSelection } from './ChapterSourceSelection'
@@ -311,12 +311,6 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
         {primary()}
       </Button>
     </>, actions)}
-    <PageToolbar className="management-division-heading">
-      {manual && !scenes.length && !span
-        ? <span role="status">{uiText("选择连续原文后，点击「添加场次」。")}</span>
-        : reason && !!scenes.length && <span role="status">{reason}</span>}
-      <Button className="storyboard-division-toggle" onClick={() => showList(!list)}>{list ? uiText("查看原文") : uiText("场次列表")}</Button>
-    </PageToolbar>
     <WorkspaceScrollPanel className="management-division">
       {error && <Alert type="error" message={error} />}
       {latestVersion && <Alert type="info" message={uiText("章节原文已更新，当前仍沿用原版本")}
@@ -332,7 +326,13 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
       <div className={list ? 'storyboard-division-columns show-list' : 'storyboard-division-columns show-source'}>
         <ChapterSourceSelection projectId={projectId} chapterId={chapterId} browseKey={JSON.stringify([chapterId, initial.id.replace(/-/g, '')])} raw={initial.raw_text}
           marks={scenes.map(scene => ({ ...scene, label: scene.title }))} span={span} focusId={focus}
-          readOnly={readOnly} fontSize={fontSize} locate={locate} preserveFocusScroll={!!locate} onSelect={select} onScene={showScene} actions={<>
+          readOnly={readOnly} fontSize={fontSize} locate={locate} preserveFocusScroll={!!locate || list} onSelect={select} onScene={showScene}
+          onGap={start => {
+            const gap = gaps.find(item => item.start <= start && start < item.end)
+            if (gap && scenes.length) showSource(gap)
+          }} actions={<>
+            <Button className="storyboard-division-toggle" onClick={() => showList(true)}>{uiText("场次列表")}</Button>
+            {manual && !scenes.length && !span && <span role="status">{uiText("选择连续原文后，点击「添加场次」。")}</span>}
             <Select aria-label={uiText("原文字号")} value={fontSize} onChange={setFontSize}
               options={[14, 16, 18, 20, 24].map(value => ({ value, label: uiText("{{value}} 号", { value }) }))} />
             <Button disabled={saving || !span || overlap || !chars.slice(span.start, span.end).join('').trim()}
@@ -354,9 +354,11 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
               {overlap && <span>{uiText("选区与已有场次重叠")}</span>}
             </>}
           </>} />
-        <div className="storyboard-division-panel">
+        <section className="storyboard-division-panel" aria-label={uiText("场次列表")}>
           <div className="storyboard-division-summary">
             <span role="status">{summary()}</span>
+            <Button className="storyboard-division-toggle" onClick={() => showList(false)}>{uiText("查看原文")}</Button>
+            {reason && !!scenes.length && <span role="status">{reason}</span>}
             {initial.stage === 'configure' && changed.size > 0 && <>
               <span>{uiText("{{count}} 场变化", { count: changed.size })}</span>
               <Button type="link" aria-expanded={showImpact} onClick={() => setShowImpact(!showImpact)}>{uiText("查看影响范围")}</Button>
@@ -374,7 +376,11 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
             </div>}
           </div>
           <div className="storyboard-division-scenes">
-            {!scenes.length && !running && !failed && <p>{uiText("还没有场次")}</p>}
+            {!scenes.length && !running && !failed && <div className="storyboard-division-empty">
+              <PartitionOutlined aria-hidden />
+              <strong>{uiText("还没有场次")}</strong>
+              <span>{uiText("可使用智能划分，或在原文中手动选段添加场次。")}</span>
+            </div>}
             {scenes.map((scene, i) => <article key={scene.id} id={'division-row-' + scene.id}
               aria-label={uiText("场次 {{n}}", { n: i + 1 })} data-active={focus === scene.id}>
               {renaming === scene.id ? (
@@ -411,7 +417,7 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
               </Dropdown>
             </article>)}
           </div>
-        </div>
+        </section>
       </div>
       {edit && <StoryboardRangeReview readOnly={readOnly} scenes={scenes} raw={initial.raw_text} edit={edit} onCancel={() => setEdit(undefined)}
         onApply={values => {

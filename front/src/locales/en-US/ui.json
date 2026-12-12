@@ -183,6 +183,7 @@
   "添加场次": "Add scene",
   "保存进度": "Save progress",
   "离开将放弃未保存的修改": "Leaving discards unsaved changes.",
+  "可使用智能划分，或在原文中手动选段添加场次。": "Use smart division or select a passage manually to add a scene.",
   "还没有场次": "No scenes yet",
   "正在智能划分": "Analyzing scenes",
   "待确认划分": "Review scene division",
