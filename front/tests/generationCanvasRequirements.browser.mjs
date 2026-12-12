@@ -112,6 +112,17 @@ try {
   await dialog.getByRole('button', { name: '重试保存' }).click()
   await page.getByLabel('画布保存状态').getByText('已保存', { exact: true }).waitFor()
   assert.equal((await (await fetch(url)).json()).data.document.cards[0].acceptance_requirements[1].content, '重试后保留')
+  const legacy = (await (await fetch(base, { method: 'POST', headers: json, body: JSON.stringify({ name: '旧要求' }) })).json()).data
+  const imported = await fetch(api + '/test/history/criterion/' + legacy.id, { method: 'POST' })
+  assert.ok(imported.ok, await imported.text())
+  await page.goto('http://127.0.0.1:4817/canvases/' + legacy.id)
+  const reopened = await openCanvasCard(page, 'legacy')
+  await reopened.getByRole('tab', { name: '验收要求' }).click()
+  assert.equal(await row(1).inputValue(), '@视频1 左手握伞')
+  await reopened.getByText('旧卡限制与来源（仅供回看，不参与验收）').click()
+  await reopened.getByText(/夜间有效/).waitFor()
+  await reopened.getByText(/第三章原文/).waitFor()
+  assert.equal(await reopened.locator('input[value=夜间有效], textarea:has-text("夜间有效")').count(), 0)
 } catch (error) {
   await page?.screenshot({ path: join(output, 'failure.png') }).catch(() => {})
   throw error

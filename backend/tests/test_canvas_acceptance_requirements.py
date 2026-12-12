@@ -196,3 +196,58 @@ async def test_requirement_source_must_resolve_to_own_or_shared_content(runtime,
     issue = next(issue for issue in preview['diagnostics'] if issue['code'] == 'REQUIREMENT_MISSING')
     assert issue['target']['path'] == ['prompt', 'segments', 'problem']
     assert preview['input']['text'] == 'Frozen prompt'
+
+
+@pytest.mark.asyncio
+async def test_shared_criteria_upgrade_keeps_exact_targets_and_read_only_history(runtime):
+    doc, client, url = runtime.document, runtime.client, runtime.url
+    scope = {'description': '旧整卡限制', 'condition': '仅雨天', 'phase': '生成前'}
+    shared = {'id': 'shared', 'type': 'direction.criterion', 'criterion_id': 'cid', 'name': '同名',
+              'source_locator': '原文第 3 段', 'scope': scope, 'acceptance_requirements': [
+                  {'id': 'a', 'content': '@视频1 保持安静', 'importance': 'advisory', 'stage': 'pre', 'source': '台词'},
+                  {'id': 'b', 'content': '不使用', 'enabled': False}, {'id': 'c', 'content': '  '}]}
+    existing = {'id': 'check', 'type': 'review.check', 'name': '同名', 'enabled_categories': [],
+                'post_check_categories': ['R01'], 'check_model_id': runtime.model_id, 'disabled_items': ['a']}
+    doc['cards'].extend([
+        shared, {**shared, 'id': 'alone', 'criterion_id': 'other'},
+        {'id': 'second', 'type': 'model.text', 'model_id': runtime.model_id,
+         'prompt': {'segments': [{'id': 'body', 'kind': 'text', 'text': 'Second prompt'}]}},
+        {'id': 'third', 'type': 'model.image'},
+        {'id': 'shot', 'type': 'direction.shot', 'scope': scope, 'productions': [
+            {'model_card_id': 'm', 'role': 'text'}, {'model_card_id': 'third', 'role': 'alternative'}]},
+        existing])
+    doc['edges'] = [{'id': key, 'source_card': 'shared', 'source_port': 'criterion', 'target_card': key,
+                     'target_port': 'acceptance_basis'} for key in ('m', 'second')]
+    doc['input_order'] = {key: {'acceptance_basis': [key]} for key in ('m', 'second')}
+    doc['edges'].append({'id': 'keep', 'source_card': 'm', 'source_port': 'check_basis',
+                         'target_card': 'check', 'target_port': 'check_basis'})
+    doc['input_order']['check'] = {'check_basis': ['keep']}
+    upgraded = await upgrade_prompt(runtime, doc)
+    assert upgraded['revision'] == 2
+    saved = upgraded['document']
+    cards = {card['id']: card for card in saved['cards']}
+    assert len(cards) == len(saved['cards']) == 7
+    assert existing.items() <= cards['check'].items() and cards['shot']['scope'] == scope
+    assert saved['input_order'] == {'shared': {'check_basis': ['m', 'second']}, 'check': {'check_basis': ['keep']}}
+    assert [(edge['source_card'], edge['target_card']) for edge in saved['edges']] == [
+        ('m', 'shared'), ('second', 'shared'), ('m', 'check')]
+    for key in ('shared', 'alone'):
+        card = cards[key]
+        assert card['type'] == 'review.check' and card['name'] == '同名'
+        assert card['legacy_criterion']['scope'] == scope and card['legacy_criterion']['source_locator'] == '原文第 3 段'
+        assert [item['id'] for item in card['acceptance_requirements']] == ['a', 'b', 'c']
+        for original, item in zip(shared['acceptance_requirements'], card['acceptance_requirements'], strict=True):
+            assert original.items() <= item.items() and not item['scope']
+    await save_canvas(client, url, saved, 2)
+    for target, text in [('m', 'Frozen prompt'), ('second', 'Second prompt')]:
+        response = await client.get(url + '/checks/shared' + f'&target_card_id={target}')
+        preview = response.raise_for_status().json()['data']
+        assert preview['basis']['input']['text'] == text and '旧整卡限制' not in response.text
+        item, = [row for row in preview['items'] if row.get('standard')]
+        assert item['enabled'] and item['requirement'] == '@视频1 保持安静'
+    assert (await client.get(url + '/checks/shared' + '&target_card_id=third')).status_code == 422
+    assert (await client.get(url + '/checks/alone' + '&target_card_id=m')).status_code == 422
+    cards['shared']['legacy_criterion']['scope']['condition'] = '已篡改'
+    response = await client.put(url, json={'expected_revision': 3, 'request_id': 'forge', 'document': saved})
+    assert response.status_code == 422
+    assert (await client.get(url)).json()['data']['revision'] == 3
