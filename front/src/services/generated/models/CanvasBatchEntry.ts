@@ -5,6 +5,7 @@
 import type { CanvasCheckBasis } from './CanvasCheckBasis';
 import type { CanvasCheckContent } from './CanvasCheckContent';
 import type { CanvasCheckItem } from './CanvasCheckItem';
+import type { CanvasCheckMaterial } from './CanvasCheckMaterial';
 import type { CanvasCheckProduct } from './CanvasCheckProduct';
 /**
  * 一份可核对的材料。没有实际产物时仅返回目标和原因。
@@ -16,6 +17,7 @@ export type CanvasBatchEntry = {
     revision: number;
     basis?: (CanvasCheckBasis | null);
     product?: (CanvasCheckProduct | null);
+    materials?: Array<CanvasCheckMaterial>;
     content?: (CanvasCheckContent | null);
     check_model_id?: (string | null);
     items?: Array<CanvasCheckItem>;

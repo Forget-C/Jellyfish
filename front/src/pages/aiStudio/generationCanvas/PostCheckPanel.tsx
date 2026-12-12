@@ -20,7 +20,7 @@ const qualityCategories: Record<NonNullable<CanvasCheckProduct['modality']>, Qua
 }
 
 export const observationLabels: Record<string, string> = {
-  text: '文字模型检查', image: '图片模型检查', video_frame: '视频静帧检查',
+  materials: '多材料验收', text: '文字模型检查', image: '图片模型检查', video_frame: '视频静帧检查',
   video_sequence: '视频序列检查', video_mixed: '视频序列与静帧检查',
 }
 const productKey = (product: CanvasCheckProduct) => `${product.run_id}:${product.node_id}:${product.position}`

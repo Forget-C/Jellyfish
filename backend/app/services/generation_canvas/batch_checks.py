@@ -6,6 +6,7 @@ from app.schemas.generation_canvas import CanvasDocument, CheckCard, ModelCard
 from app.services.generation_canvas.checks import check_targets
 from app.services.generation_canvas.errors import diagnostic
 from app.services.generation_canvas.execution_basis import digest
+from app.services.generation_canvas.material_checks import material_entries, submit_materials
 from app.services.generation_canvas.output_resolution import CanvasOutputContext
 from app.services.generation_canvas.post_checks import CanvasPostChecks
 
@@ -24,6 +25,7 @@ class CanvasBatchChecks:
         _, targets = check_targets(context, card_id)
         products = defaultdict(list)
         current = set()
+        outputs = {}
         if stage == 'post' and targets:
             outputs = await self.checks.current.current_outputs(canvas, context=context)
             current = {(key, row.result_set_id, row.source.position) for key in targets
@@ -62,6 +64,8 @@ class CanvasBatchChecks:
                     add(target, preview, active=active)
                 if not has_current:
                     add(target)
+        if stage == 'post':
+            entries.extend(await material_entries(self.checks, context, canvas, card_id, outputs, check_model_id, lock))
         return entries
 
     async def run(self, canvas_id, card_id, body):
@@ -80,6 +84,8 @@ class CanvasBatchChecks:
                           expected_calls=row.estimated_calls, check_model_id=row.check_model_id)
             if body.stage == 'pre':
                 report = await self.checks.run(canvas_id, card_id, CanvasCheckRequest(target_card_id=row.target_card_id, **values))
+            elif row.materials:
+                report = await submit_materials(self.checks, canvas_id, card_id, row)
             elif row.content:
                 report = await self.post.run_content(canvas_id, card_id, row.target_card_id, CanvasPostCheckRequest(**values))
             else:

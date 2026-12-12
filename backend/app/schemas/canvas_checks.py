@@ -274,6 +274,17 @@ class CanvasCheckRepair(BaseModel):
     review_ids: list[str] = Field(default_factory=list)
 
 
+class CanvasCheckMaterial(BaseModel):
+    """本次问题中代号、稳定来源和实际版本的对应关系。"""
+    token: str
+    source: OutputIdentity
+    modality: Literal['text', 'image', 'video']
+    result_set_id: str | None = None
+    file_id: str | None = None
+    text: str | None = None
+    duration_ms: int | None = None
+
+
 class CanvasCheckReportRead(BaseModel):
     """固定本轮目标、依据、所选项目与结果；重查形成新身份。"""
     id: str
@@ -290,6 +301,7 @@ class CanvasCheckReportRead(BaseModel):
     executions: list[CanvasCheckExecution] = Field(default_factory=list)
     enabled_item_ids: list[str] | None = Field(default=None, description='执行时启用的项目；可与本轮实际执行范围不同。')
     product: CanvasCheckProduct | None = None
+    materials: list[CanvasCheckMaterial] = Field(default_factory=list, exclude_if=lambda value: not value)
     content: CanvasCheckContent | None = Field(default=None, exclude_if=lambda value: value is None)
     repair_id: str | None = Field(None, exclude_if=lambda value: value is None)
     repairs: list[CanvasCheckRepair] = Field(default_factory=list, exclude_if=lambda value: not value)
@@ -306,6 +318,7 @@ class CanvasBatchEntry(BaseModel):
     revision: int
     basis: CanvasCheckBasis | None = None
     product: CanvasCheckProduct | None = None
+    materials: list[CanvasCheckMaterial] = Field(default_factory=list, exclude_if=lambda value: not value)
     content: CanvasCheckContent | None = None
     check_model_id: str | None = None
     items: list[CanvasCheckItem] = Field(default_factory=list)

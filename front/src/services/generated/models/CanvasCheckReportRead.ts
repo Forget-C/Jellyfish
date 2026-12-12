@@ -7,6 +7,7 @@ import type { CanvasCheckConfiguration } from './CanvasCheckConfiguration';
 import type { CanvasCheckContent } from './CanvasCheckContent';
 import type { CanvasCheckExecution } from './CanvasCheckExecution';
 import type { CanvasCheckItem } from './CanvasCheckItem';
+import type { CanvasCheckMaterial } from './CanvasCheckMaterial';
 import type { CanvasCheckOmission } from './CanvasCheckOmission';
 import type { CanvasCheckProduct } from './CanvasCheckProduct';
 import type { CanvasCheckRecheck } from './CanvasCheckRecheck';
@@ -33,6 +34,7 @@ export type CanvasCheckReportRead = {
      */
     enabled_item_ids?: (Array<string> | null);
     product?: (CanvasCheckProduct | null);
+    materials?: Array<CanvasCheckMaterial>;
     content?: (CanvasCheckContent | null);
     repair_id?: (string | null);
     repairs?: Array<CanvasCheckRepair>;
