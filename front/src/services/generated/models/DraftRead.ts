@@ -28,6 +28,7 @@ export type DraftRead = {
     analysis_task_id?: (string | null);
     object_task_ids?: Record<string, string>;
     object_task_statuses?: Record<string, string>;
+    waiting_scene_ids?: Array<string>;
     blocked_scenes?: Record<string, string>;
     conflicts?: Array<ObjectConflict>;
     runs?: Array<SceneRun>;

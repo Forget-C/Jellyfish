@@ -72,6 +72,9 @@ def invalidate_runs(row, scenes, affected):
     for scene in scenes:
         if scene.predecessor_id in selected and scene.predecessor_id in affected:
             affected.add(scene.id)
+    if row.waiting_authorizations:
+        row.waiting_authorizations = [scene.id for scene in scenes if scene.id in row.waiting_authorizations
+                                      and scene.selected and scene.predecessor_id in selected and scene.id not in affected]
     row.task_ids = {key: task for key, task in (row.task_ids or {}).items() if key not in affected}
 
 

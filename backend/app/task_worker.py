@@ -781,7 +781,10 @@ class TaskWorker:
                 'structure_history': checkpoint.get('structure_history')}
             if checkpoint.get('decision_reason'):
                 result['decision_reason'] = checkpoint['decision_reason']
-            if harness and task.target_type != 'storyboard_draft':
+            if task.target_type == 'storyboard_draft':
+                from app.services.chapters.storyboard_generation import finish_draft_task
+                await finish_draft_task(db, task, result)
+            elif harness:
                 from app.services.directing.scene_storyboard import SceneStoryboardService
                 await SceneStoryboardService(db, task.project_id).finish_interactive_storyboard(
                     task, {**result, 'skills': harness.skills})
