@@ -181,7 +181,7 @@ async def test_assistant_reads_filtered_summaries_before_preview(canvas_client, 
             return await original_send(client, request, **kwargs)
         body = json.loads(request.content)
         tool_schema = next(tool['function']['parameters'] for tool in body['tools'] if tool['function']['name'] == 'read_canvas')
-        assert set(tool_schema['properties']) == {'offset', 'limit', 'card_type', 'card_ids', 'query', 'view', 'read_reference'}
+        assert set(tool_schema['properties']) == {'offset', 'limit', 'card_type', 'card_ids', 'query', 'view', 'read_reference', 'include_history'}
         receipts = {item['tool_call_id']: item['content'] for item in body['messages'] if item['role'] == 'tool'}
         if 'second' in receipts:
             second = json.loads(receipts['second'])
@@ -385,7 +385,8 @@ async def test_assistant_switches_model_without_losing_visible_card_scope(canvas
     assistant = append_canvas_path(url, '/assistant')
     draft = dict(canvas['document'], cards=[
         {'id': 'target', 'type': 'model.video', 'model_id': 'original-generator',
-         'prompt': {'segments': [{'id': 'text', 'kind': 'text', 'text': '只在编辑器可见'}]},
+         'prompt': {'segments': [{'id': 'text', 'kind': 'text', 'text': '只在编辑器可见'},
+                                 {'id': 'source', 'kind': 'reference', 'binding_id': 'basis'}]},
          'input_bindings': [{'id': 'basis', 'source': {'canvas_id': canvas['id'], 'card_id': 'basis',
                                                       'port_id': 'text', 'position': 0}, 'input_port': 'text'}]},
         {'id': 'basis', 'type': 'content.text', 'text': '实际采用'},

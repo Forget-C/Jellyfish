@@ -54,8 +54,11 @@ def resolve_assistant_context(canvas: GenerationCanvas, request: CanvasAssistant
             priority.update(selection)
             targets = sorted(cards, key=lambda card_id: card_id not in priority)
 
+    from app.services.generation_canvas.prompt_basis import production_scope, scoped_original
+    production = production_scope(draft, targets, intent)
     adopted = dict.fromkeys(sorted(targets, key=lambda card_id: card_id not in priority))
-    pending = list(targets)
+    adopted.update(dict.fromkeys(production))
+    pending = list(adopted)
     while pending:
         card = cards[pending.pop()]
         for binding in getattr(card, 'input_bindings', ()):
@@ -63,9 +66,14 @@ def resolve_assistant_context(canvas: GenerationCanvas, request: CanvasAssistant
             if source.canvas_id == canvas.id and source.card_id in cards and source.card_id not in adopted:
                 adopted[source.card_id] = None
                 pending.append(source.card_id)
+    visible = [cards[card_id].model_dump(mode='json') for card_id in adopted]
+    for item in visible:
+        info = production.get(item['id'], {})
+        if info.get('ranges') and item['id'] not in targets and 'text' in item:
+            item['text'] = scoped_original(item['text'], info)
     return CanvasAssistantReadContext(
-        revision=request.revision, scope=scope, target_card_ids=targets,
-        cards=[cards[card_id].model_dump(mode='json') for card_id in adopted],
+        revision=request.revision, scope=scope, target_card_ids=targets, production_context=production,
+        cards=visible,
         display_titles={card_id: title for card_id in adopted
                         if (title := draft.display_titles.get(f'card:{card_id}'))},
         edges=[edge.model_dump(mode='json', exclude_none=True) for edge in draft.edges
@@ -126,6 +134,7 @@ class CanvasReadOptions(BaseModel):
         default=None, min_length=1, max_length=CANVAS_PAGE_SIZE, description='已知卡片 ID，只匹配本轮可见范围。')
     query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)] | None = Field(
         default=None, description='按显示名称做不区分大小写的字面子串匹配。')
+    include_history: bool = Field(default=False, description='按需查看当前制作目标的近期历史产物和验收报告。')
     view: Literal['summary', 'detail'] = Field(default='detail', description='summary 只返回 ID、类型和名称；detail 包含正文及关系。')
 
     def filters(self) -> dict:
@@ -189,6 +198,8 @@ def context_page(context: CanvasAssistantReadContext, cards: list[dict], *, offs
             payload['cards'] = [{'id': card['id'], 'type': card['type'],
                                  'name': visible_card_name(card, context.display_titles.get(card['id']))} for card in page]
             return payload
+    if context.production_context:
+        payload['production_context'] = {key: value for key, value in context.production_context.items() if key in ids}
     if context.layout_positions is not None:
         payload['layout_positions'] = {key: value.model_dump(mode='json')
                                        for key, value in context.layout_positions.items() if key in ids}

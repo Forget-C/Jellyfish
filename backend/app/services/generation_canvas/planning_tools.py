@@ -13,10 +13,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.schemas.canvas_assistant import CanvasAssistantReadContext
 from app.schemas.canvas_assistant_edit import (
-    CanvasAssistantEditGroup, CanvasAssistantProposal, CanvasAssistantProposalIssue, ProposedCanvasBatchGroup,
+    CanvasAssistantEditGroup, CanvasAssistantProposal, CanvasAssistantProposalIssue, PromptDraftPreview, ProposedCanvasBatchGroup,
 )
 from app.schemas.canvas_assistant_structure import AddCanvasCardTarget, AddModelCard
-from app.schemas.canvas_edit_intents import CanvasEditIntent, VideoDurationEdit
+from app.schemas.canvas_edit_intents import CanvasEditIntent, ModelPromptSegmentEdit, VideoDurationEdit
 from app.schemas.generation_canvas import CanvasCompiledInput, CanvasDocument, CanvasRead, VideoModelCard
 from app.services.chat.execution_budget import AttemptBudget, AttemptUsage
 from app.services.generation_canvas.assistant_context import (
@@ -103,6 +103,31 @@ class CanvasPlanningTools:
             else:
                 await canvas_lifecycle(db, self.project_id).ensure_access(self.canvas_id)
 
+    async def production_details(self, cards, options: CanvasReadOptions):
+        """只读取当前制作目标的公开模型能力。"""
+        from app.services.generation_canvas.checks import CanvasChecks
+        from app.services.generation_canvas.runtime import CanvasRuntime
+        enriched = []
+        async with self.sessions() as db:
+            snapshot = None
+            if options.include_history and not self.draft:
+                snapshot = await CanvasRuntime(db, self.project_id).snapshot(self.canvas_id)
+            for card in cards:
+                if self.context.production_context.get(card['id'], {}).get('kind') == 'production' and card.get('model_id'):
+                    option = await get_canvas_model_option(db, card['model_id'])
+                    card = {**card, 'production_model': option.model_dump(mode='json', exclude_none=True)}
+                if snapshot and self.context.production_context.get(card['id'], {}).get('kind') == 'production':
+                    runs = [{'run_id': run.id, 'status': node.status, 'result_set_id': node.result_set_id,
+                             'outputs': [output.model_dump(mode='json', include={'source', 'file_id', 'text', 'modality'})
+                                         for output in node.outputs]}
+                            for run in reversed(snapshot.runs) for node in run.nodes if node.card_id == card['id']]
+                    reports = await CanvasChecks(db, self.project_id).reports(self.canvas_id, card['id'])
+                    card = {**card, 'recent_runs': runs[:3], 'recent_reports': [
+                        {'report_id': report.id, 'results': [item.model_dump(include={'outcome', 'message', 'boundary'})
+                                                            for item in report.results]} for report in reports[:3]]}
+                enriched.append(card)
+        return enriched
+
     async def read(self, options: CanvasReadOptions | None = None) -> dict:
         """Read the filtered snapshot and the catalog for this canvas kind."""
         await self.check_read_access()
@@ -111,6 +136,10 @@ class CanvasPlanningTools:
         ordered = prioritize_context_cards(self.context, self.planner.user_request)
         cards = filter_context_cards(ordered, self.context.display_titles, **options.filters())
         page = context_page(self.context, cards, offset=options.offset, limit=options.limit, options=options)
+        if options.view == 'detail':
+            self.planner.observed_basis_ids.update(card['id'] for card in page['cards'])
+            if self.context.production_context:
+                page['cards'] = await self.production_details(page['cards'], options)
         return {**page, 'catalog': [{'type': card.type, 'title': card.title} for card in catalog.cards]}
 
     async def restore_question_preview(self) -> None:
@@ -267,6 +296,21 @@ class CanvasPlanningTools:
 
         if any(isinstance(edit.target, VideoDurationEdit) for edit in group.edits):
             await self._validate_durations(db, project_canvas_edit_group(current.document, checked), group)
+        for edit in group.edits:
+            if not isinstance(edit.target, ModelPromptSegmentEdit) or edit.target.basis_ids is None:
+                continue
+            candidate = project_canvas_edit_group(current.document, checked)
+            card = next(item for item in candidate.cards if item.id == edit.card_id)
+            compiled = await canvas_generation_inputs(db, self.project_id).compile_document(
+                candidate, card.id, draft=self.draft, expected_revision=current.revision)
+            uses = {}
+            for binding in card.input_bindings:
+                if any(output.source == binding.source for output in compiled.media):
+                    uses.setdefault(binding.source.card_id, []).append(binding.input_port)
+            edit.prompt_preview = PromptDraftPreview(
+                text=compiled.text, model_id=card.model_id, parameters=card.config.model_dump(exclude_none=True),
+                uses=uses, diagnostics=[issue.message for issue in compiled.diagnostics],
+            )
         return checked
 
     async def _validate_durations(self, db, document, group):

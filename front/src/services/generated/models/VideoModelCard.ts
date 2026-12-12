@@ -7,6 +7,7 @@ import type { CanvasDetachedResult } from './CanvasDetachedResult';
 import type { DesignMediaUse } from './DesignMediaUse';
 import type { GeneratedVideoPrompt } from './GeneratedVideoPrompt';
 import type { InputBinding } from './InputBinding';
+import type { PromptBasis } from './PromptBasis';
 import type { PromptDocument } from './PromptDocument';
 import type { VideoModelConfig } from './VideoModelConfig';
 /**
@@ -15,6 +16,7 @@ import type { VideoModelConfig } from './VideoModelConfig';
 export type VideoModelCard = {
     id: string;
     type_version?: number;
+    prompt_basis?: Array<PromptBasis>;
     acceptance_requirements?: Array<AcceptanceRequirement>;
     model_id?: (string | null);
     /**
