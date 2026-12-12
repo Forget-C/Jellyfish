@@ -268,7 +268,7 @@ class ControlledModel:
             return SimpleNamespace(content=json.dumps(result, ensure_ascii=False))
         if args.get('script_text', '').startswith('甲组。') and 'mode' in args:
             return SimpleNamespace(content=json.dumps({'shots': [{'id': 'group', 'excerpt': args['script_text'],
-                'object_ids': [args['objects'][0]['id']]}]}))
+                'object_ids': [obj['id'] for obj in args['objects'][:1]]}]}))
         if args.get('script_text', '').startswith('丁组。') and 'mode' not in args:
             known = next(item for item in args['confirmed_stories'] if item['name'] == '甲成员06')
             return SimpleNamespace(content=json.dumps({'objects': [

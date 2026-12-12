@@ -177,9 +177,7 @@ async def check_scene_inputs(db, project_id, draft: DraftRead, admitted: dict[st
     draft.expired_reference_ids = await expired_references(db, project_id, draft)
     if draft.stage != 'configure':
         return
-    object_tasks = await storyboard_objects.latest_object_tasks(db, project_id, draft)
-    draft.object_task_ids = {key: task_id for key, (task_id, _) in object_tasks.items()}
-    draft.object_task_statuses = {key: status for key, (_, status) in object_tasks.items()}
+    await storyboard_objects.load_object_statuses(db, project_id, draft)
     selected = {scene.id for scene in draft.scenes if scene.selected}
     options = {}
     for scene in draft.scenes:
@@ -194,13 +192,12 @@ async def check_scene_inputs(db, project_id, draft: DraftRead, admitted: dict[st
                 draft.video_model_issues[scene.id] = 'unavailable'
         if scene.id not in selected:
             continue
-        extraction = draft.object_task_ids.get(scene.id)
         if scene.id in draft.expired_reference_ids:
             draft.blocked_scenes[scene.id] = '请更新失效的对象参考'
         elif scene.predecessor_id in draft.blocked_scenes:
             draft.blocked_scenes[scene.id] = '请先核对前场生成依据'
-        elif extraction and extraction != context.reviewed_task and not context.objects:
-            draft.blocked_scenes[scene.id] = '请核对对象参考，或明确跳过'
+        elif reason := storyboard_objects.object_blocker(draft, scene.id):
+            draft.blocked_scenes[scene.id] = reason
         elif scene.predecessor_id and scene.predecessor_id not in selected and not scene.continuity_text:
             draft.blocked_scenes[scene.id] = '请补充承接说明或补选前场'
         # 受理后的停用不使既有成果或其承接失效。重试时已从 admitted 移除原任务。
@@ -758,6 +755,9 @@ async def revise(db: AsyncSession, project_id: str, chapter_id: str, draft_id: U
         return await restore_candidate(db, row, task, project_id)
     if not task or task.status != 'succeeded' or task.target_id != draft.id:
         raise HTTPException(409, '该场候选尚未就绪')
+    await storyboard_objects.load_object_statuses(db, project_id, draft)
+    if reason := storyboard_objects.object_blocker(draft, scene.id):
+        raise HTTPException(409, reason)
     args = task.input_snapshot['run_args']
     revision = _revision_inputs(task, body)
     if body.action == 'describe':
