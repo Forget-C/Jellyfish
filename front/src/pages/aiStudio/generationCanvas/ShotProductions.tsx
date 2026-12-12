@@ -30,35 +30,42 @@ function RoleSelector({ choices, label, role, disabled, onChange }: {
 }
 
 /** 拖线与点线编辑同一制作项。取消或未选择图片用途时不提交。 */
-export function ProductionDialog({ shot, model, modelName, shotName, onCancel, onChange }: {
-  shot: ShotDesignCard; model: { id: string; type?: string }; modelName: string; shotName: string;
+export function ProductionDialog({ shot, model, modelName, shotName, previous, document, onCancel, onChange }: {
+  shot: ShotDesignCard; document: CanvasDocument; previous?: { name: string; role: Role }; model: NonNullable<CanvasDocument['cards']>[number]; modelName: string; shotName: string;
   onCancel: () => void; onChange: (items: ShotProduction[]) => void
 }) {
   const t = useUiText()
   const items = shot.productions || []
   const existing = items.find(item => item.model_card_id === model.id)
   const choices = productionRoles[model.type || '']
-  const [role, setRole] = useState<Role | undefined>(existing?.role || (model.type === 'model.image' ? undefined : choices[0]))
+  const [role, setRole] = useState<Role | undefined>(existing?.role || previous?.role || (model.type === 'model.image' ? undefined : choices[0]))
+  const links = document.edges?.filter(edge => edge.target_card === model.id && edge.target_port === 'acceptance_basis') || []
+  const local = 'acceptance_requirements' in model ? model.acceptance_requirements?.length || 0 : 0
+  const automatic = 'automatic_check' in model && model.automatic_check?.enabled
   const save = () => {
     if (!role || !choices.includes(role)) return
     const item = { model_card_id: model.id, role }
     onChange(existing ? items.map(value => value === existing ? item : value) : [...items, item])
   }
-  return <WorkbenchModal open width={480} title={t(existing ? '编辑制作归属' : '关联制作')} onCancel={onCancel}
+  return <WorkbenchModal open width={480} title={t(previous ? '转移制作归属' : existing ? '编辑制作归属' : '关联制作')} onCancel={onCancel}
     footer={<WorkbenchDialogActions secondary={existing && <WorkbenchButton variant="danger" onClick={() => onChange(items.filter(item => item !== existing))}>{t('解除制作归属')}</WorkbenchButton>}>
       <WorkbenchButton onClick={onCancel}>{t('取消')}</WorkbenchButton>
-      <WorkbenchButton variant="primary" disabled={!role || existing?.role === role} onClick={save}>{t(existing ? '保存用途' : '确认关联')}</WorkbenchButton>
+      <WorkbenchButton variant="primary" disabled={!role || existing?.role === role} onClick={save}>{t(previous ? '确认转移' : existing ? '保存用途' : '确认关联')}</WorkbenchButton>
     </WorkbenchDialogActions>}>
     <Flex vertical gap="small">
-      <strong>{shotName} → {modelName}</strong>
+      {previous ? <>
+        <strong>{previous.name} → {shotName}</strong>
+        <span>{modelName} · {t(productionLabels[previous.role])}</span>
+        <span>{t('保留局部要求 {{count}} 条、直接验收关联 {{links}} 项', { count: local, links: links.length })} · {t(automatic ? '自动验收开启' : '自动验收关闭')}</span>
+      </> : <strong>{shotName} → {modelName}</strong>}
       <RoleSelector choices={choices} label={t('制作用途')} role={role} onChange={setRole} />
     </Flex>
   </WorkbenchModal>
 }
 
 /** 归属在镜头一侧维护。片段调序只交换连续片段，不移动其他制作项。 */
-export function ShotProductions({ shot, document, disabled, onChange }: {
-  shot: ShotDesignCard; document: CanvasDocument; disabled?: boolean; onChange: (items: ShotProduction[]) => void
+export function ShotProductions({ shot, document, disabled, onTransfer, onChange }: {
+  shot: ShotDesignCard; document: CanvasDocument; disabled?: boolean; onTransfer?: (id: string) => void; onChange: (items: ShotProduction[]) => void
 }) {
   const t = useUiText()
   const { cardTitles } = useGraphRules()
@@ -80,9 +87,14 @@ export function ShotProductions({ shot, document, disabled, onChange }: {
     const duplicate = name && models.some(other => other.id !== card.id && title(other.id) === name)
     return [card.id, name && !duplicate ? name : (name || cardTitles[card.type || '']) + ' · ' + card.id.slice(0, 8)]
   }))
-  const options = models.filter(card => !assigned.has(card.id)).map(card => ({ value: card.id, label: names.get(card.id) }))
+  const options = models.filter(card => !items.some(item => item.model_card_id === card.id)).map(card => ({ value: card.id, label: names.get(card.id) }))
   const available = (id: string) => productionRoles[models.find(card => card.id === id)?.type || ''] || []
   const choose = (id: string) => {
+    if (assigned.has(id)) {
+      close()
+      onTransfer?.(id)
+      return
+    }
     const choices = available(id)
     const item = { model_card_id: id, role: choices[0] }
     if (choices.length > 1) setDraft(item)

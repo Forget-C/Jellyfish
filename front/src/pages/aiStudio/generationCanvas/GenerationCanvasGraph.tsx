@@ -223,6 +223,8 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
   const [production, setProduction] = useState<{ source: string; target: string }>()
   const productionShot = production && cards.find(card => card.id === production.source && card.type === 'direction.shot') as ShotDesignCard | undefined
   const productionModel = production && cards.find(card => card.id === production.target && productionRoles[card.type || ''])
+  const previousShot = production && cards.find((card): card is ShotDesignCard => 'productions' in card && card.id !== production.source && !!card.productions?.some(item => item.model_card_id === production.target))
+  const previousRole = previousShot?.productions?.find(item => item.model_card_id === production?.target)?.role
   const [showAllProductions, setShowAllProductions] = useState(false)
   const [minimapOpen, setMinimapOpen] = useState(false)
   const [reason, setReason] = useState('')
@@ -1187,7 +1189,6 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
     if (readonly) return
     const shot = cards.find(card => card.id === source) as ShotDesignCard
     const owner = cards.find(card => 'productions' in card && card.productions?.some(item => item.model_card_id === target))
-    if (owner && owner.id !== source) { setReason(uiText('该生成卡已归属其他镜头')); return }
     setSelected([source])
     setSelectedEdgeId(undefined)
     setReason('')
@@ -1568,7 +1569,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
         {control?.action === '查看卡片' && <div role="status">{uiText("无法定位原位置。问题所指的正文片段已不可用。")}</div>}
         {designDestination?.action === '查看卡片' && <div role="status">{uiText("无法定位原位置。问题所指的设计字段或引用已不可用。")}</div>}
         {/* 只读文本仍可聚焦选取；写入由正文readOnly和导入禁用保护。 */}
-        {DetailRenderer && <ConfigProvider componentDisabled={detailReadonly}><fieldset disabled={detailReadonly && !(detailCard.type === 'review.check' || detailCard.type === 'content.text' || !!source && detailCard.type === 'content.basis' || detailCard.type?.startsWith('model.') || isReferenceDesign(detailCard))} className="generation-card-body" data-canvas-details={document.id} data-card-details={detailCard.id}><DesignReferenceBoundary onChange={updateCard} onDisconnect={id => { const edge = latest.current.edges?.find(item => item.id === id); if (edge) removeEdge(edge) }} onLocateDesign={(cardId, fieldId) => { setDesignFieldTarget({ cardId, fieldId, serial: Date.now() }); navigateInspection.current(cardId) }} targetField={targetField} card={detailCard} document={document} savedRevision={savedRevision} modelOutputs={runtime?.outputs} sourceActions={sourceStack ? undefined : modelSources(detailCard)} disabled={detailReadonly} editorOpen={detailId === detailCard.id}><DetailRenderer suppressAutomaticDefaults={!!diagnostic || !!source || detailCard.id !== detailId} requirementNameValidationRequested={invalidRequirementNames.has(detailCard.id)} onLocateDesign={(cardId, fieldId) => { setDesignFieldTarget({ cardId, fieldId, serial: Date.now() }); navigateInspection.current(cardId) }} onUndoDesign={history?.canUndo && !detailReadonly ? history.undo : undefined} editorOpen={detailId === detailCard.id} savedCard={savedDocument?.cards?.find(card => card.id === detailCard.id)} savedRevision={savedRevision} documentPending={!!editingStatus} key={detailCard.id} card={detailCard} document={document} projectId={(document.project_id || '')} onChange={updateCard}
+        {DetailRenderer && <ConfigProvider componentDisabled={detailReadonly}><fieldset disabled={detailReadonly && !(detailCard.type === 'review.check' || detailCard.type === 'content.text' || !!source && detailCard.type === 'content.basis' || detailCard.type?.startsWith('model.') || isReferenceDesign(detailCard))} className="generation-card-body" data-canvas-details={document.id} data-card-details={detailCard.id}><DesignReferenceBoundary onChange={updateCard} onDisconnect={id => { const edge = latest.current.edges?.find(item => item.id === id); if (edge) removeEdge(edge) }} onLocateDesign={(cardId, fieldId) => { setDesignFieldTarget({ cardId, fieldId, serial: Date.now() }); navigateInspection.current(cardId) }} targetField={targetField} card={detailCard} document={document} savedRevision={savedRevision} modelOutputs={runtime?.outputs} sourceActions={sourceStack ? undefined : modelSources(detailCard)} disabled={detailReadonly} editorOpen={detailId === detailCard.id}><DetailRenderer onTransferProduction={target => setProduction({ source: detailCard.id, target })} suppressAutomaticDefaults={!!diagnostic || !!source || detailCard.id !== detailId} requirementNameValidationRequested={invalidRequirementNames.has(detailCard.id)} onLocateDesign={(cardId, fieldId) => { setDesignFieldTarget({ cardId, fieldId, serial: Date.now() }); navigateInspection.current(cardId) }} onUndoDesign={history?.canUndo && !detailReadonly ? history.undo : undefined} editorOpen={detailId === detailCard.id} savedCard={savedDocument?.cards?.find(card => card.id === detailCard.id)} savedRevision={savedRevision} documentPending={!!editingStatus} key={detailCard.id} card={detailCard} document={document} projectId={(document.project_id || '')} onChange={updateCard}
           onAcceptanceToggle={(sourceId, enabled) => {
             const current = latest.current
             const edge = current.edges?.find(item => item.target_card === detailCard.id && item.source_card === sourceId && item.target_port === 'acceptance_basis')
@@ -1629,9 +1630,17 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
       setContextMenu(undefined)
     }} />}
     {!readonly && productionShot && productionModel && <ProductionDialog
+      document={document} previous={previousShot && previousRole ? { name: stackMemberTitle(previousShot.id), role: previousRole } : undefined}
       shot={productionShot} model={productionModel} shotName={stackMemberTitle(productionShot.id)} modelName={stackMemberTitle(productionModel.id)}
       onCancel={() => setProduction(undefined)} onChange={productions => {
-        if (updateCard({ ...productionShot, productions })) setProduction(undefined)
+        if (previousShot) {
+          const removed = updateStoryboardReference(latest.current, { ...previousShot, productions: previousShot.productions?.filter(item => item.model_card_id !== productionModel.id) }, operations, capability)
+          if (!removed.document) { setReason(removed.reason); return }
+          const added = updateStoryboardReference(removed.document, { ...productionShot, productions }, operations, capability)
+          if (!added.document) { setReason(added.reason); return }
+          edit(added.document)
+        } else if (!updateCard({ ...productionShot, productions })) return
+        setProduction(undefined)
       }} />}
     <WorkbenchModal title={uiText("替换视频来源？")} open={!!processorReplacement} onCancel={() => setProcessorReplacement(undefined)}
       footer={<WorkbenchDialogActions secondary={<Button onClick={() => setProcessorReplacement(undefined)}>{uiText("取消")}</Button>}>

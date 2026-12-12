@@ -40,10 +40,10 @@ try {
   assert.ok(uploaded.ok,await uploaded.clone().text());const file=(await uploaded.json()).data.id
   const identity=id=>({canvas_id:canvas.id,card_id:id,port_id:id==='reference'?'image':'text',position:0})
   const document={...canvas.document,cards:[{id:'reference',type:'content.image',file_id:file},
-    {id:'second',type:'direction.shot',productions:[{model_card_id:'v1',role:'segment'},{model_card_id:'alt',role:'alternative'},{model_card_id:'v2',role:'segment'}]},
+    {id:'second',name:'出发',type:'direction.shot',productions:[{model_card_id:'v1',role:'segment'},{model_card_id:'alt',role:'alternative'},{model_card_id:'v2',role:'segment'}]},
     ...['v1','v2','alt'].map(id=>({id,type:'model.video'})),
     {id:'shot',type:'direction.shot',productions:[{model_card_id:'image',role:'start_frame'}],visible_result:{state:'proposal',document:{segments:[{id:'before',kind:'text',text:'参考人物：'},{id:'image',kind:'reference',source:identity('reference')}]}}},
-    {id:'image',type:'model.image',model_id:'canvas-image-model',prompt:{segments:[{id:'description',kind:'reference',binding_id:'use-shot'}]},input_bindings:[{id:'use-shot',input_port:'text',source:identity('shot')},{id:'direct-image',input_port:'image',prompt_owned:false,source:identity('reference')}]}],
+    {id:'image',type:'model.image',model_id:'canvas-image-model',acceptance_requirements:[{id:'local',content:'色调一致'}],automatic_check:{enabled:false},prompt:{segments:[{id:'description',kind:'reference',binding_id:'use-shot'}]},input_bindings:[{id:'use-shot',input_port:'text',source:identity('shot')},{id:'direct-image',input_port:'image',prompt_owned:false,source:identity('reference')}]}],
     edges:[{id:'ref',source_card:'reference',source_port:'image',target_card:'shot',target_port:'image'}, {id:'design',source_card:'shot',source_port:'text',target_card:'image',target_port:'text'},
       {id:'direct-image-edge',source_card:'reference',source_port:'image',target_card:'image',target_port:'image'}],
     input_order:{shot:{image:['ref']},image:{text:['design'],image:['direct-image-edge']}}}
@@ -69,6 +69,30 @@ try {
     const to = page.locator(`[data-card-id="${target}"] [data-connection-side="left"]`)
     await from.dragTo(to)
   }
+  const owner = id => state => state.document.cards.filter(card => card.productions?.some(item => item.model_card_id === 'image')).map(card => card.id).join() === id
+  const original = (await read()).document
+  const transfer = page.getByRole('dialog', { name: '转移制作归属' })
+  await dragProduction('second', 'image')
+  await transfer.getByText(/镜头卡.*出发/).waitFor()
+  await transfer.getByText(/局部要求 1 条.*自动验收关闭/).waitFor()
+  await transfer.getByRole('button', { name: '取消' }).click()
+  assert.ok(owner('shot')(await read()))
+  await dragProduction('second', 'image')
+  await transfer.getByRole('button', { name: '确认转移' }).click()
+  await poll(owner('second'))
+  const undo = page.getByRole('button', { name: '撤销操作', exact: true })
+  await undo.click()
+  await poll(owner('shot'))
+  await page.getByRole('button', { name: '重做操作', exact: true }).click()
+  await poll(owner('second'))
+  await page.reload()
+  await fit.click()
+  const moved = (await read()).document
+  assert.deepEqual(moved.cards.find(card => card.id === 'image'), original.cards.find(card => card.id === 'image'))
+  assert.deepEqual(moved.edges, original.edges)
+  await dragProduction('shot', 'image')
+  await transfer.getByRole('button', { name: '确认转移' }).click()
+  await poll(owner('shot'))
   await dragProduction('shot', 'image')
   const editor = page.getByRole('dialog', { name: '编辑制作归属', exact: true })
   await editor.getByRole('button', { name: '取消' }).click()
