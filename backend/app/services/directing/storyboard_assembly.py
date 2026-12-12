@@ -473,6 +473,8 @@ class StoryboardAssembly:
                 'segments': segments, 'reference_uses': uses, 'estimated_seconds': shot.estimated_seconds,
             })
         self._explanations(result)
+        # 保留镜头索引中的稳定身份，单卡不需要可视外壳。
+        self.document['groups'] = [group for group in self.document['groups'] if len(group['card_ids']) > 1]
         document = CanvasDocument.model_validate(self.document)
         record_production_basis(document)
         return document

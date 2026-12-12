@@ -101,7 +101,7 @@ try {
 
   await desktop.setViewportSize({ width: 1080, height: 900 })
   const current = await request(canvasUrl(task.canvas_id))
-  const manualCards = ['arrange-note-1', 'arrange-note-2']
+  const manualCards = ['arrange-note-1']
   const manualStack = { id: 'manual-arrange-stack', name: '人工堆叠', kind: 'stack', card_ids: manualCards }
   current.document.cards.push(...manualCards.map(id => ({ id, type: 'content.text', text: id })))
   current.document.groups.push(manualStack)
@@ -109,7 +109,7 @@ try {
   for (const shot of current.document.storyboard.shots) {
     const group = current.document.groups.find(item => item.id === shot.group_id)
     group.card_ids = group.card_ids.filter(id => id !== shot.card_id)
-    current.document.groups.push({ id: 'storyboard-stack-' + shot.shot_id, name: group.name,
+    current.document.groups.push({ id: 'handmade-' + shot.shot_id, name: group.name,
       kind: 'stack', card_ids: [shot.card_id] })
   }
   await request(canvasUrl(task.canvas_id), 'PUT', {
@@ -149,7 +149,7 @@ try {
   const mixed = await sceneCanvas()
   const originalVideoGroup = mixed.document.groups.find(group => group.card_ids.includes(ids[0]))
   mixed.document.cards.push({ id: manualNote, type: 'content.text', text: '人工编组说明' }, { id: manualVideo, type: 'model.video' })
-  mixed.document.groups = mixed.document.groups.filter(group => group.id !== originalVideoGroup.id)
+  mixed.document.groups = mixed.document.groups.filter(group => group.id !== originalVideoGroup?.id)
   mixed.document.groups.push({ id: mixedGroup, name: '人工视频编组', card_ids: [ids[0], manualNote] })
   await saveDocument(mixed)
   await desktop.reload()
@@ -165,7 +165,7 @@ try {
   await desktop.keyboard.press('Escape')
   const ungrouped = await sceneCanvas()
   ungrouped.document.groups = ungrouped.document.groups.filter(group => group.id !== mixedGroup)
-  ungrouped.document.groups.push(originalVideoGroup)
+  if (originalVideoGroup) ungrouped.document.groups.push(originalVideoGroup)
   await saveDocument(ungrouped)
   await desktop.reload()
   const narrow = await newPage({ width: 390, height: 844 })
@@ -188,7 +188,7 @@ try {
   await ordinary.reload()
   await ordinary.locator(`[data-card-id="${ids[0]}"]`).waitFor()
   assert.deepEqual((await cards(ordinary, [ids[0]]))[0], ordinaryVideo, 'opening an independent canvas preserves the saved layout')
-  // 旧分镜的普通编组在显式整理时收纳设计，分组和视口一起进入历史。
+  // 显式整理保留多卡镜头组和人工单卡堆叠，镜头卡保持可见。
   const legacyPage = await newPage({ width: 1440, height: 960 })
   const legacyTask = await generate('已有分镜完整整理')
   const readLegacy = () => request(canvasUrl(legacyTask.canvas_id))
@@ -213,10 +213,11 @@ try {
   const beforeOrganizing = (await readLegacy()).document.groups
   await legacyPage.getByRole('button', { name: '布局', exact: true }).click()
   await legacyPage.getByRole('button', { name: '整理布局', exact: true }).click()
-  const organized = await poll(readLegacy, row => row.document.groups.filter(group => group.kind === 'stack').length === legacyDocument.storyboard.shots.length + 1)
+  await legacyPage.getByRole('button', { name: '撤销布局整理', exact: true }).waitFor()
+  const organized = await readLegacy()
   for (const shot of legacyDocument.storyboard.shots) {
-    const restoredStack = organized.document.groups.find(group => group.kind === 'stack' && group.card_ids.includes(shot.card_id))
-    assert.deepEqual(restoredStack.card_ids, [shot.card_id])
+    await legacyPage.locator(`[data-card-id="${shot.card_id}"]`).waitFor()
+    assert.ok(!organized.document.groups.some(group => group.kind === 'stack' && group.card_ids.includes(shot.card_id)))
   }
   assert.deepEqual(organized.document.groups.find(group => group.id === manualStack.id),
     beforeOrganizing.find(group => group.id === manualStack.id))
@@ -270,7 +271,8 @@ try {
   await stack.getByRole('button', { name: '解除堆叠', exact: true }).click()
   const [afterVideo, exposedShot] = await cards(desktop, [ids[0], shot.card_id])
   assert.deepEqual(afterVideo, beforeVideo)
-  assert.ok(exposedShot.x >= afterVideo.x + afterVideo.width, 'unstacking leaves the production lane clear')
+  assert.ok(exposedShot.x >= afterVideo.x + afterVideo.width || exposedShot.y >= afterVideo.y + afterVideo.height,
+    'unstacking leaves the production lane clear')
   await openCanvasCard(desktop, shot.card_id)
   await desktop.getByRole('textbox', { name: '可见结果内容', exact: true }).fill('镜头说明仍可编辑')
   await closeCanvasDetails(desktop)

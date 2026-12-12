@@ -144,7 +144,7 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
     if (!ownership.canEdit() || !s.document || s.recovery || s.initialBefore || s.scope !== key) return
     const proposed = typeof next === 'function' ? next(s.document) : next
     const value = markStoryboardEdits(s.document, proposed)
-    if (same(value, s.document)) return
+    if (!arrangement && same(value, s.document)) return
     history.current = { scope: key, past: [...history.current.past.slice(-49), { document: s.document, arrangement }], future: [] }
     s.document = value
     arrangement?.redo(); setDocument(s.document); persist()
