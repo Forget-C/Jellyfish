@@ -41,13 +41,13 @@ async def test_frame_and_process_standards_use_their_own_evidence(runtime, image
     client, url = runtime.client, runtime.url
     doc = runtime.document
     doc['cards'][0].update(id='video', type='model.video', config={'ratio': '16:9', 'seconds': 5})
-    doc['cards'][0]['acceptance_requirements'] = [
+    doc['cards'].append({'id': 'check', 'type': 'review.check', 'check_model_id': 'video-check'})
+    doc['cards'][1]['acceptance_requirements'] = [
         {'id': 'movement_start', 'scope': '首帧', 'content': '开头取红色区域'},
         {'id': 'end_frame', 'scope': '尾帧', 'content': '结尾取红色区域'},
         {'id': 'movement_path', 'content': '中途一直沿红色区域移动'},
         {'id': 'change', 'content': '由红转蓝再回到红色'},
     ]
-    doc['cards'].append({'id': 'check', 'type': 'review.check', 'check_model_id': 'video-check'})
     connect_check(doc, source='video')
     await save_canvas(client, url, doc, 1)
     calls = []
