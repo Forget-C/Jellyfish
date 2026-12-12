@@ -534,6 +534,7 @@ export type { PromptDraftPreview } from './models/PromptDraftPreview';
 export type { PromptInstruction } from './models/PromptInstruction';
 export type { PromptReference } from './models/PromptReference';
 export type { PromptRendererName } from './models/PromptRendererName';
+export type { PromptRequirement } from './models/PromptRequirement';
 export type { PromptTemplateCreate } from './models/PromptTemplateCreate';
 export type { PromptTemplateRead } from './models/PromptTemplateRead';
 export type { PromptTemplateSummary } from './models/PromptTemplateSummary';
