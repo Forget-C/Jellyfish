@@ -157,6 +157,7 @@ export type { AssetViewAngle } from './models/AssetViewAngle';
 export type { AudioCapability } from './models/AudioCapability';
 export type { AudioContentCard } from './models/AudioContentCard';
 export type { AudioTrackCard } from './models/AudioTrackCard';
+export type { AutomaticCheck } from './models/AutomaticCheck';
 export type { BasisTextOutputPayload } from './models/BasisTextOutputPayload';
 export type { BlockingDesignFields } from './models/BlockingDesignFields';
 export type { BlockingDirectionCard } from './models/BlockingDirectionCard';

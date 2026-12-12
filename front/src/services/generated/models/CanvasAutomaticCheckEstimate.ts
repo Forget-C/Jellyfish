@@ -3,9 +3,10 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * One linked check card's planned post-generation coverage.
+ * 生成卡计划执行的自动验收。
  */
 export type CanvasAutomaticCheckEstimate = {
+    categories: Array<string>;
     check_card_id: string;
     target_card_id: string;
     product_count: number;

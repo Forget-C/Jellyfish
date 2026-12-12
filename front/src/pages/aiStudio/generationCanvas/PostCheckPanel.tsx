@@ -1,3 +1,4 @@
+import { postCategories } from './postCheckCategories'
 import { useUiText } from '../../../uiText'
 import { WorkbenchDialogActions } from '../../../components/workbench/WorkbenchModal'
 import { createPortal } from 'react-dom'
@@ -11,14 +12,6 @@ import type { CanvasCheckProduct, CanvasCheckReportRead, CanvasPostCheckPreview,
 import { WorkbenchButton as Button } from '../../../components/workbench/WorkbenchButton'
 import { HistoricalCheckProduct, historicalProductOptionLabel } from './HistoricalCheckProduct'
 
-const postCategories = [
-  { id: 'R01', label: '明确内容与结果落实' },
-  { id: 'R02', label: '对象与外观落实' },
-  { id: 'R03', label: '静态摄影与风格落实' },
-  { id: 'R04', label: '表演、行动与调度落实' },
-  { id: 'R05', label: '运镜过程与落幅落实' },
-  { id: 'R06', label: '片段内连续性落实' },
-]
 const observationLabels = {
   text: '文字模型检查', image: '图片模型检查', video_frame: '视频静帧检查',
   video_sequence: '视频序列检查', video_mixed: '视频序列与静帧检查',
@@ -117,10 +110,7 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
   const pending = reports.find(row => row.product && productKey(row.product) === selected && reportPending(row))
   const selectedCategories = card.post_check_categories ?? postCategories.map(item => item.id)
   return <section className="canvas-editor-tab-page generation-check-page generation-check-report" aria-label={uiText("生成后检查")}>
-    <label className="generation-check-category-toggle">{uiText("完整交付后自动检查")}<Switch aria-label={uiText("完整交付后自动检查")} checked={!!card.auto_post_check} disabled={configDisabled || running}
-      onChange={checked => updateCard({ ...card, auto_post_check: checked })} /></label>
     {automaticWaitExpired && <p role="status">{uiText("自动检查报告尚未到达，请刷新历史产物和报告。此状态不代表检查已完成。")}</p>}
-    <p>{uiText("自动检查仅适用于启用后提交且完整交付的生成。项目范围用于整份产物检查和自动检查。")}</p>
     <fieldset className="generation-check-post-scope" aria-label={uiText("生成后检查项目范围")}>{postCategories.map(category => <label key={category.id}>{uiText(category.label)}<Switch size="small" aria-label={uiText(category.label)} checked={selectedCategories.includes(category.id)} disabled={configDisabled || running}
       onChange={checked => updateCard({ ...card, post_check_categories: checked ? [...new Set([...selectedCategories, category.id])] : selectedCategories.filter(id => id !== category.id) })} /></label>)}</fieldset>
     <p>{uiText("选择历史产物，按当前启用的标准和原生成依据检查。")}</p>
