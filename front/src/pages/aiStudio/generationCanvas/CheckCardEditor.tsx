@@ -11,7 +11,6 @@ import { WorkbenchButton as Button } from '../../../components/workbench/Workben
 import { WorkbenchDialogActions } from '../../../components/workbench/WorkbenchModal'
 import { CanvasEditorFooter, CanvasEditorTitle } from './CanvasCardEditor'
 import { CanvasEditorTabs } from './CanvasEditorTabs'
-import { JointCheckPanel } from './JointCheckPanel'
 import { PostCheckPanel } from './PostCheckPanel'
 import { BasisDetails, CheckReportDetails, FixedContent, StandardScope } from './CheckReportDetails'
 import { checkApplicability, productApplicability, reportPending, useCheckCard } from './CheckCardSession'
@@ -19,7 +18,7 @@ import './checkCard.css'
 
 export function checkReportLabel(report: CanvasCheckReportRead) {
   const time = new Date(report.created_at).toLocaleString(currentLanguage(), { hour12: false })
-  if (report.joint_products?.length) return `${time} · ${uiText("联合验收")} · ${report.joint_products.map(row => row.source.card_id).join(' → ')}`
+  if (report.joint_products?.length) return `${time} · ${uiText("衔接检查")} · ${report.joint_products.map(row => row.source.card_id).join(' → ')}`
   if (report.content) return `${time} · ${uiText("产物验收")} · ${report.content.card_id} · ${uiText("修订")} ${report.basis.revision}`
   const subject = report.product ? uiText("产物 {{position}} · 运行 {{run}}", { position: report.product.position + 1, run: report.product.run_id.slice(0, 8) }) : uiText("目标 {{id}}", { id: report.basis.target_card_id.slice(0, 8) })
   return `${time} · ${uiText(report.automatic ? '自动生成后' : report.product ? '生成后' : '生成前')} · ${uiText(report.recheck ? '复核' : report.scope === 'item' ? '单项' : '整卡')} · ${subject}`
@@ -275,9 +274,7 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
             }}
             card={card} updateCard={onChange} configDisabled={!!disabled || cancelling}
             targetReportId={state.postTarget?.reportId} targetSerial={state.postTarget?.serial} onOpenReport={state.openReport} onCancel={cancel} cancelling={cancelling}
-            onRefreshReports={state.refresh} /> },
-          { key: 'joint', label: uiText("联合验收"), children: editorOpen &&
-            <JointCheckPanel key={state.targetId} /> }],
+            onRefreshReports={state.refresh} /> }],
           { key: 'history', label: uiText("检查记录"), forceRender: true, children: history },
         ]} />
       </CanvasEditorFooter.Provider>

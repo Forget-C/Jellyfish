@@ -105,7 +105,7 @@ try {
       const title = dialog.locator(direct ? '.ant-modal-title' : 'h2').first()
       const regions = [dialog, title, tabs, dialog.locator('footer')]
       const measure = async () => Promise.all(regions.map(region => region.boundingBox()))
-      const labels = ['生成前检查', '检查记录', '生成后检查', '联合验收', '生成前检查']
+      const labels = ['生成前检查', '检查记录', '生成后检查', '生成前检查']
       let initial
       for (const name of labels) {
         const tab = dialog.getByRole('tab', { name, exact: true })
@@ -116,9 +116,9 @@ try {
         const boxes = await measure()
         initial ??= boxes
         assert.deepEqual(boxes, initial, width + ' ' + name + ' keeps dialog, tabs and footer fixed')
-        if (name === '联合验收') {
+        if (name === '生成后检查') {
           assert.ok(boxes[3] && boxes[3].y + boxes[3].height <= page.viewportSize().height)
-          await dialog.locator('footer').getByRole('button', { name: '核对联合验收' }).waitFor()
+          assert.equal(await dialog.getByRole('tab', { name: '联合验收' }).count(), 0)
           await page.keyboard.press('Tab')
           assert.ok(await dialog.evaluate(node => node.contains(document.activeElement)))
         }
