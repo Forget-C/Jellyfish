@@ -1,5 +1,5 @@
 import { useUiText } from '../../../uiText'
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
 import { ApiError, StudioGenerationCanvasesService as Canvases } from '../../../services/generated'
 import type { CanvasCheckItem, CanvasCheckPreview, CanvasCheckReportRead, CheckCard } from '../../../services/generated'
 import type { CardRendererProps } from './rendererRegistry'
@@ -41,7 +41,7 @@ export function productApplicability(report: CanvasCheckReportRead, item: Canvas
 }
 
 /** 一张卡只有一个保留会话；详情关闭、编组隐藏不影响已受理检查的观察。 */
-type CheckSessionProps = CardRendererProps & { reportTarget?: CanvasInspectTarget }
+type CheckSessionProps = CardRendererProps & { reportTarget?: CanvasInspectTarget; lastTab?: MutableRefObject<string> }
 
 function useCheckSession(props: CheckSessionProps) {
   const uiText = useUiText()
@@ -51,12 +51,13 @@ function useCheckSession(props: CheckSessionProps) {
   const { cardTitles, cardDefinitions } = useGraphRules()
   const [preview, setPreview] = useState<CanvasCheckPreview>()
   const [checkModelId, setCheckModelId] = useState<string>()
-  useEffect(() => { if (!editorOpen) setCheckModelId(undefined) }, [editorOpen])
   const [reports, setReports] = useState<CanvasCheckReportRead[]>([])
   const [reportSelection, setReportSelection] = useState<{ id: string; itemId?: string }>()
   const selectedReportId = reportSelection?.id
   const setSelectedReportId = useCallback((id?: string) => setReportSelection(id ? { id } : undefined), [])
-  const [tab, setTab] = useState('pre')
+  const { lastTab } = props
+  const [tab, setTab] = useState(lastTab?.current ?? 'pre')
+  useEffect(() => { if (lastTab) lastTab.current = tab }, [tab, lastTab])
   const [reportFilter, setReportFilter] = useState('all')
   const [itemTarget, setItemTarget] = useState<{ id: string; serial: number }>()
   const [postTarget, setPostTarget] = useState<{ reportId: string; serial: number }>()
@@ -109,6 +110,11 @@ function useCheckSession(props: CheckSessionProps) {
 
   const checking = reports.some(reportPending)
   const targetId = direct ? cardId : document.edges?.find(edge => edge.target_card === card.id && edge.target_port === 'check_basis')?.source_card
+  // 仅保留浏览位置，临时模型和指定产物只属于本次打开的目标。
+  useEffect(() => {
+    setCheckModelId(undefined)
+    if (!editorOpen) setPostTarget(undefined)
+  }, [editorOpen, targetId])
   const expectedProducts = Math.max(1, targetId ? modelOutputs?.[targetId]?.length || 0 : 0)
   // 等待本轮全部产物的自动报告，避免第一份报告完成后漏掉其余产物。
   const awaitingAutomatic = !!automaticCheckRunId && new Set(reports.filter(entry => entry.automatic && entry.product?.run_id === automaticCheckRunId).map(entry => entry.product!.position)).size < expectedProducts

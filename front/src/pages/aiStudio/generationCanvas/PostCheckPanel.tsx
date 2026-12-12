@@ -71,7 +71,7 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
   useEffect(() => {
     if (!targetReportId || handledTarget.current === targetSerial || !products) return
     const report = reports.find(row => row.id === targetReportId)
-    if (report?.product) { setSelected(productKey(report.product)); handledTarget.current = targetSerial }
+    if (report?.product && products.some(row => productKey(row) === productKey(report.product!))) { setSelected(productKey(report.product)); handledTarget.current = targetSerial }
   }, [targetReportId, targetSerial, reports, products])
   const product = products?.find(row => productKey(row) === selected)
   const runId = product?.run_id

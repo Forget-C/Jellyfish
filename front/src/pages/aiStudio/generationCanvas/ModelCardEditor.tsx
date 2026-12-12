@@ -49,6 +49,7 @@ function audioCapabilityStatus(capability?: AudioCapability) {
 export function ModelRenderer({ card: raw, models, savedCard, savedRevision, documentPending, document, disabled, onChange, onAcceptanceToggle, onModelSelect, onPendingVideoDuration, modelName, defaultModelReason, capability, capabilityError, references, modelOutputs, node, busy, checking, runDisabled, onPrecheck, sourceActions, defaultModelId, onLocateDesign, editorOpen, suppressAutomaticDefaults }: CardRendererProps) {
   const uiText = useUiText()
   const { token } = theme.useToken()
+  const lastCheckTab = useRef('pre')
   const [checkOpen, setCheckOpen] = useState(false)
   const promptEditor = useRef<PromptEditorHandle>(null)
   const management = useRef<HTMLDetailsElement>(null)
@@ -427,7 +428,7 @@ export function ModelRenderer({ card: raw, models, savedCard, savedRevision, doc
     submit={<WorkbenchIconButton className="generation-material-submit" variant="primary" label={busy ? uiText("运行中") : editVideo ? uiText("编辑视频") : uiText("预检运行")} tooltip={editSubmitIssue} icon={<ArrowUpOutlined />} loading={checking} disabled={submitDisabled} onClick={submit} />}>
     {checkOpen && editorOpen && <WorkbenchModal title={uiText("生成检查")} open footer={null}
       styles={{ body: { display: 'flex', height: 'min(640px, 100dvh - 160px)' } }} onCancel={() => setCheckOpen(false)}>
-      <CheckCardSession card={raw}
+      <CheckCardSession card={raw} lastTab={lastCheckTab}
         automaticCheckRunId={node?.status === 'succeeded' && node.automatic_check_card_ids?.includes(card.id) ? node.run_id : undefined} document={document} savedCard={savedCard} savedRevision={savedRevision}
         projectId={document.project_id || ''} documentPending={documentPending || editingPrompt} editorOpen
         models={models} modelOutputs={modelOutputs} disabled={disabled} onChange={onChange}>
