@@ -239,6 +239,12 @@ class ControlledModel:
                         shots[7]['visible_result'] = {'state': 'undecided', 'text': '谁赢了？奥特曼负伤。'}
                         shots[8]['visible_result'] = {'state': 'proposal', 'text': '奥特曼拖着受伤的腿离场。'}
             return SimpleNamespace(content=json.dumps(result, ensure_ascii=False))
+        if args.get('script_text', '').startswith(('甲组。', '乙组。')) and 'mode' not in args:
+            text = args['script_text']
+            names = text.rstrip('。').split('。')[1:]
+            return SimpleNamespace(content=json.dumps({'objects': [
+                {'kind': 'character', 'name': name, 'excerpt': name + '。', 'description': text[0] + '组服装'}
+                for name in names]}))
         if control.get('fail_object_text') and args.get('script_text') == control['fail_object_text'] and 'mode' not in args:
             raise RuntimeError('controlled object extraction failure')
         if args.get('script_text') in ('阿青进门。', '阿青换装。', '阿青离场。'):
