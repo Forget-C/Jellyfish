@@ -30,9 +30,7 @@ type Props = {
   card: CheckCard
   updateCard: (card: CheckCard) => void
   configDisabled: boolean
-  automaticCheckRunId?: string
   onRefreshReports: () => void
-  automaticWaitExpired: boolean
   targetReportId?: string
   targetSerial?: number
   onOpenReport: (id: string) => void
@@ -43,7 +41,7 @@ type Props = {
 }
 
 /** Preview the chosen product before any provider work, with the call count visible. */
-export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, cardId, savedRevision, active, disabled, reports, onReport, card, updateCard, configDisabled, automaticCheckRunId, onRefreshReports, automaticWaitExpired, targetReportId, targetSerial, onOpenReport, onCancel, cancelling }: Props) {
+export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, cardId, savedRevision, active, disabled, reports, onReport, card, updateCard, configDisabled, onRefreshReports, targetReportId, targetSerial, onOpenReport, onCancel, cancelling }: Props) {
   const uiText = useUiText()
   const { direct, document } = useCheckCard()
   const footer = useContext(CanvasEditorFooter)
@@ -65,7 +63,7 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
       if (current) { setProducts(undefined); setError(uiText("读取历史产物失败")) }
     })
     return () => { current = false }
-  }, [uiText, projectId, canvasId, cardId, savedRevision, refresh, active, automaticCheckRunId])
+  }, [uiText, projectId, canvasId, cardId, savedRevision, refresh, active])
 
   const handledTarget = useRef<number>()
   useEffect(() => {
@@ -116,7 +114,6 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
         : <Button variant="primary" disabled={disabled || running || !fixed} loading={running} onClick={() => void submit()}>{fixed && !fixed.estimated_calls ? uiText("记录未执行原因") : alreadyChecked ? uiText("重新检查所选产物") : uiText("检查所选产物")}</Button>}
     </WorkbenchDialogActions>
   return <section className="canvas-editor-tab-page generation-check-page generation-check-report" aria-label={uiText("生成后检查")}>
-    {automaticWaitExpired && <p role="status">{uiText("自动检查报告尚未到达，请刷新历史产物和报告。此状态不代表检查已完成。")}</p>}
     {!direct && <fieldset className="generation-check-post-scope" aria-label={uiText("生成后检查项目范围")}>{postCategories.map(category => <label key={category.id}>{uiText(category.label)}<Switch size="small" aria-label={uiText(category.label)} checked={selectedCategories.includes(category.id)} disabled={configDisabled || running}
       onChange={checked => updateCard({ ...card, post_check_categories: checked ? [...new Set([...selectedCategories, category.id])] : selectedCategories.filter(id => id !== category.id) })} /></label>)}</fieldset>}
     <p>{uiText("选择历史产物，按当前启用的标准和原生成依据检查。")}</p>

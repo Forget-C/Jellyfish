@@ -106,10 +106,13 @@ async def test_post_check_sends_audio_free_video_and_validates_evidence_ranges(r
         try:
             compiled = (await client.post(url + '/precheck', json={'card_id': 'video'})).json()['data']
             assert compiled['can_run'], compiled
+            assert 'automatic_checks' not in compiled
             generation = await client.post(url + '/runs', json={'request_id': 'sequence-generation', 'preview_token': compiled['preview_token']})
             assert generation.status_code == 200, generation.text
             await advance()
             await advance()
+            assert calls == []
+            assert (await client.get(url + '/checks/check/reports')).json()['data'] == []
             products = url + '/checks/check/products'
             product, = (await client.get(products)).json()['data']
             if check_model == 'qwen3-vl-plus':

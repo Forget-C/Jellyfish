@@ -56,13 +56,13 @@ def public_check_basis(basis: CanvasBasis) -> CanvasCheckBasis:
     return CanvasCheckBasis(**data, basis_hash=digest(data))
 
 
-def check_configuration(card: CheckCard, *, product: bool = False, automatic: bool = False) -> CanvasCheckConfiguration:
+def check_configuration(card: CheckCard, *, product: bool = False) -> CanvasCheckConfiguration:
     """Freeze the public scope controls independently of the observation and model route."""
     return CanvasCheckConfiguration(
         categories=card.post_check_categories if product else card.enabled_categories,
         disabled_items=[item for item in card.disabled_items if item.startswith('R') == product],
         scope_notes={} if product else card.scope_notes,
-        auto_post_check=automatic if product else None,
+        auto_post_check=False if product else None,
     )
 
 

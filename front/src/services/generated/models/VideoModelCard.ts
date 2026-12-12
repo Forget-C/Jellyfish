@@ -3,7 +3,6 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { AcceptanceRequirement } from './AcceptanceRequirement';
-import type { AutomaticCheck } from './AutomaticCheck';
 import type { CanvasDetachedResult } from './CanvasDetachedResult';
 import type { DesignMediaUse } from './DesignMediaUse';
 import type { GeneratedVideoPrompt } from './GeneratedVideoPrompt';
@@ -17,7 +16,6 @@ import type { VideoModelConfig } from './VideoModelConfig';
 export type VideoModelCard = {
     id: string;
     type_version?: number;
-    automatic_check?: (AutomaticCheck | null);
     prompt_basis?: Array<PromptBasis>;
     acceptance_requirements?: Array<AcceptanceRequirement>;
     model_id?: (string | null);

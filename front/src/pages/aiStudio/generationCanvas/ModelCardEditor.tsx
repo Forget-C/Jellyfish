@@ -426,7 +426,7 @@ export function ModelRenderer({ card: raw, models, savedCard, savedRevision, doc
     {checkOpen && editorOpen && <WorkbenchModal title={uiText("生成检查")} open footer={null}
       styles={{ body: { display: 'flex', height: 'min(640px, 100dvh - 160px)' } }} onCancel={() => setCheckOpen(false)}>
       <CheckCardSession card={raw} lastTab={lastCheckTab}
-        automaticCheckRunId={node?.status === 'succeeded' && node.automatic_check_card_ids?.includes(card.id) ? node.run_id : undefined} document={document} savedCard={savedCard} savedRevision={savedRevision}
+        document={document} savedCard={savedCard} savedRevision={savedRevision}
         projectId={document.project_id || ''} documentPending={documentPending || editingPrompt} editorOpen
         models={models} modelOutputs={modelOutputs} disabled={disabled} onChange={onChange}>
         <CheckCardEditor onAskRepair={() => setCheckOpen(false)} />

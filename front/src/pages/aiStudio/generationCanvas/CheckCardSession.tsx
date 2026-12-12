@@ -45,7 +45,7 @@ type CheckSessionProps = CardRendererProps & { reportTarget?: CanvasInspectTarge
 
 function useCheckSession(props: CheckSessionProps) {
   const uiText = useUiText()
-  const { card: raw, document, savedRevision, documentPending, disabled, modelOutputs, automaticCheckRunId, reportTarget, editorOpen } = props
+  const { card: raw, document, savedRevision, documentPending, disabled, modelOutputs, reportTarget, editorOpen } = props
   const direct = raw.type?.startsWith('model.') === true
   const card: CheckCard = direct ? { id: raw.id } : raw as CheckCard
   const { cardTitles, cardDefinitions } = useGraphRules()
@@ -66,7 +66,6 @@ function useCheckSession(props: CheckSessionProps) {
   const [loading, setLoading] = useState(true)
   const [refresh, setRefresh] = useState(0)
   const [error, setError] = useState('')
-  const [automaticWaitExpired, setAutomaticWaitExpired] = useState(false)
   const submitting = useRef(false)
   const { id: canvasId } = document
   const projectId = document.project_id || ''
@@ -115,14 +114,9 @@ function useCheckSession(props: CheckSessionProps) {
     setCheckModelId(undefined)
     if (!editorOpen) setPostTarget(undefined)
   }, [editorOpen, targetId])
-  const expectedProducts = Math.max(1, targetId ? modelOutputs?.[targetId]?.length || 0 : 0)
-  // 等待本轮全部产物的自动报告，避免第一份报告完成后漏掉其余产物。
-  const awaitingAutomatic = !!automaticCheckRunId && new Set(reports.filter(entry => entry.automatic && entry.product?.run_id === automaticCheckRunId).map(entry => entry.product!.position)).size < expectedProducts
   useEffect(() => {
-    setAutomaticWaitExpired(false)
-    if (!saved || cancelling || (!checking && !awaitingAutomatic)) return
+    if (!saved || cancelling || !checking) return
     let active = true
-    let attempts = 0
     let timer: ReturnType<typeof setTimeout>
     const poll = async () => {
       try {
@@ -130,15 +124,12 @@ function useCheckSession(props: CheckSessionProps) {
         if (active && response.data) mergeReports(response.data)
       } catch { /* 保留已有报告，下一轮恢复读取。 */ }
       finally {
-        if (active) {
-          if (checking || ++attempts < 24) timer = setTimeout(() => void poll(), 1200)
-          else setAutomaticWaitExpired(true)
-        }
+        if (active) timer = setTimeout(() => void poll(), 1200)
       }
     }
     timer = setTimeout(() => void poll(), 1200)
     return () => { active = false; clearTimeout(timer) }
-  }, [projectId, canvasId, cardId, saved, checking, awaitingAutomatic, automaticCheckRunId, cancelling, refresh])
+  }, [projectId, canvasId, cardId, saved, checking, cancelling, refresh])
 
   const modelName = (id?: string | null) => props.models?.find(model => model.id === id)?.name || id || uiText("未选择验收模型")
   const basis = preview?.basis
@@ -233,7 +224,7 @@ function useCheckSession(props: CheckSessionProps) {
   return { ...props, direct, raw, modelName, checkModelId, setCheckModelId, card, projectId, canvasId, cardId, preview, basis, reports, report, items, categories, selectedCategories,
     enabledItems, included, comparable, blocked, ready, reason, running, cancelling, checking, loading, error, run, cancel, showReport,
     refresh: () => setRefresh(value => value + 1), tab, setTab, itemTarget, openItem, postTarget, setPostTarget,
-    selectedReportId, reportSelection, setSelectedReportId, automaticWaitExpired, currentPending, itemChecking, reportFilter, setReportFilter, latest, itemState, faceItems, cardName, itemName, targetId, openReport, canLocateSource }
+    selectedReportId, reportSelection, setSelectedReportId, currentPending, itemChecking, reportFilter, setReportFilter, latest, itemState, faceItems, cardName, itemName, targetId, openReport, canLocateSource }
 }
 
 const CheckContext = createContext<ReturnType<typeof useCheckSession> | undefined>(undefined)

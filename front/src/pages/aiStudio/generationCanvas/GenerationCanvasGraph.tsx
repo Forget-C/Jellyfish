@@ -1549,12 +1549,6 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
         : source?.fieldId ? { fieldId: source.fieldId, serial: source.serial } : designFieldTarget?.cardId === detailCard.id ? designFieldTarget : undefined
       const EditorContainer = CanvasCardEditor
       const DetailRenderer = rendererRegistry[detailCard.type || 'content.text']
-      const observedTarget = detailCard.type === 'review.check'
-        ? document.edges?.find(edge => edge.target_card === detailCard.id && edge.target_port === 'check_basis')?.source_card
-        : undefined
-      const observedNode = observedTarget && runtime?.nodes[observedTarget]
-      const automaticCheckRunId = observedNode && observedNode.status === 'succeeded'
-        && observedNode.automatic_check_card_ids?.includes(observedNode.card_id) ? observedNode.run_id : undefined
       // 新卡先完成测量和创建视口恢复，避免覆盖首次让位（尤其是减少动态效果模式）。
       const isCheck = detailCard.type === 'review.check'
       const defaultModelId = detailCard.type === 'model.text' ? modelDefaults?.default_text_model_id
@@ -1594,7 +1588,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
           models={checkModels} onPendingVideoDuration={setPendingVideoDurationCard}
           defaultModelReason={defaultModelId ? modelIssue(detailCard, defaultModelId) : undefined}
           modelName={selectedModelId ? modelDetails.get(selectedModelId)?.option?.name : undefined} capability={capability(detailCard)}
-          automaticCheckRunId={automaticCheckRunId} capabilityError={selectedModelId ? modelIssue(detailCard, selectedModelId) : undefined} references={sourceStack ? undefined : references(detailCard)} disabled={detailReadonly} modelOutputs={runtime?.outputs} node={runtime?.nodes[detailCard.id]} busy={runtime?.busyCards.has(detailCard.id)} checking={runtime?.checking === detailCard.id}
+          capabilityError={selectedModelId ? modelIssue(detailCard, selectedModelId) : undefined} references={sourceStack ? undefined : references(detailCard)} disabled={detailReadonly} modelOutputs={runtime?.outputs} node={runtime?.nodes[detailCard.id]} busy={runtime?.busyCards.has(detailCard.id)} checking={runtime?.checking === detailCard.id}
           runDisabled={sourceStack || runtime?.disabled || pendingModelAssignments.current.has(detailCard.id)}
           onPrecheck={sourceStack ? undefined : () => { if (!pendingModelAssignments.current.has(detailCard.id)) runtime?.precheck(detailCard.id) }}
           sourceActions={sourceStack ? undefined : modelSources(detailCard)} /></DesignReferenceBoundary></fieldset></ConfigProvider>}
@@ -1972,7 +1966,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
         })}
         {cards.map(card => {
           const showCard = isCardVisible(card.id)
-          // 隐藏的检查卡仍保留会话，接收自动检查事件。
+          // 隐藏的检查卡仍保留会话，跟踪已受理的检查。
           if (!showCard && card.type !== 'review.check') return null
           const size = cardSizes[card.id]
           const designSizing = designHeightBands(card.type) ? designSizes.sizing(card.id) : undefined
@@ -2038,14 +2032,11 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
                 precheck: trigger => void precheckFromCard(card.id, trigger) })} />}
           </CardShell>
           if (card.type !== 'review.check') return cardNode
-          const observedTarget = edges.find(edge => edge.target_card === card.id && edge.target_port === 'check_basis')?.source_card
-          const observedNode = observedTarget ? runtime?.nodes[observedTarget] : undefined
           return <CheckCardSession key={`${document.id}:${card.id}`} card={card} document={document} projectId={(document.project_id || '')}
             onChange={updateCard} savedCard={savedDocument?.cards?.find(row => row.id === card.id)} savedRevision={savedRevision}
             documentPending={!!editingStatus} disabled={readonly} editorOpen={detailId === card.id} models={checkModels} modelOutputs={runtime?.outputs}
             reportTarget={diagnosticTarget?.cardId === card.id ? diagnosticTarget : undefined}
-            onLocateDesign={(cardId, fieldId) => { setDesignFieldTarget({ cardId, fieldId, serial: Date.now() }); navigateInspection.current(cardId) }}
-            automaticCheckRunId={observedNode?.status === 'succeeded' && observedNode.automatic_check_card_ids?.includes(observedNode.card_id) ? observedNode.run_id : undefined}>
+            onLocateDesign={(cardId, fieldId) => { setDesignFieldTarget({ cardId, fieldId, serial: Date.now() }); navigateInspection.current(cardId) }}>
             {cardNode}{renderEditor(card)}
           </CheckCardSession>
         })}

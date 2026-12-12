@@ -97,22 +97,6 @@ def _visual_capability_reasons(model, unavailable, modality):
     return image, sequence
 
 
-def estimate_product_calls(compiled, modality, card, model, unavailable, *, generation, canvas_id, standards=()):
-    """Estimate per-product work before a result exists, using the same observation grouping."""
-    if modality == 'text':
-        items, _ = text_product_items(compiled, unavailable=unavailable, generation=generation, canvas_id=canvas_id, standards=standards)
-        select_product_scope(card, items)
-        return 'text', int(any(item.enabled and item.availability == 'ready' for item in items)), unavailable
-    image, sequence = _visual_capability_reasons(model, unavailable, modality)
-    items, observations = visual_product_items(compiled, modality, image, sequence_unavailable=sequence,
-                                               generation=generation, canvas_id=canvas_id, standards=standards)
-    select_product_scope(card, items)
-    selected, _ = select_check_items(items, None)
-    method, calls = _visual_method(modality, selected, observations)
-    reason = next((item.reason for item in items if item.enabled and item.reason), None)
-    return method, calls, unavailable or (reason if not calls else None)
-
-
 class CanvasPostChecks:
     """Observe historical outputs without recomputing the active target or updating generation."""
 
@@ -242,7 +226,7 @@ class CanvasPostChecks:
             raise diagnostic('CHECK_ESTIMATE_CHANGED', '预计调用次数已变化，请重新确认', target, status=409, blocks=['check'])
         return await self.write_product_report(canvas_id, card, preview, requirements, model, item_id=request.item_id)
 
-    async def write_product_report(self, canvas_id, card, preview, requirements, model, *, item_id=None, report_id=None, automatic=False, repair_id=None):
+    async def write_product_report(self, canvas_id, card, preview, requirements, model, *, item_id=None, report_id=None, repair_id=None):
         """Create a fixed product report and admit its grouped tasks atomically."""
         selected, omitted = select_check_items(preview.items, item_id)
         if not preview.items:
@@ -252,13 +236,13 @@ class CanvasPostChecks:
         report = CanvasCheckReportRead(id=report_id or uuid4().hex, check_card_id=card.id, repair_id=repair_id, created_at=datetime.now(UTC),
             scope='item' if item_id is not None else 'all', basis=preview.basis, product=preview.product,
             items=selected if item_id else selected + retained, results=[], omitted=omitted, check_model_id=card.check_model_id,
-            configuration=check_configuration(card, product=True, automatic=automatic),
-            enabled_item_ids=[item.id for item in preview.items if item.enabled], automatic=automatic)
+            configuration=check_configuration(card, product=True),
+            enabled_item_ids=[item.id for item in preview.items if item.enabled])
         tasks = {}
         if selected and model and preview.product.modality == 'text':
             task = await TaskService(self.db).submit(kind='canvas_check', project_id=self.project_id,
                 target_type=CHECK_REPORT_TARGET, target_id=report.id, title=PRODUCT_TEXT_LABEL,
-                provider_id=None if automatic else model.provider_id, expected_target_version=preview.revision, snapshot={
+                provider_id=model.provider_id, expected_target_version=preview.revision, snapshot={
                     'check_category': PRODUCT_TEXT_CATEGORY, 'execution_config': model.model_dump(mode='json'),
                     'observation': {
                         'requirements': [requirements[item.id] for item in selected],
@@ -290,7 +274,7 @@ class CanvasPostChecks:
                 observation['sampling_fps'] = VIDEO_SAMPLE_FPS
             task = await TaskService(self.db).submit(kind='canvas_check', project_id=self.project_id,
                 target_type=CHECK_REPORT_TARGET, target_id=report.id, title=title,
-                provider_id=None if report.automatic else model.provider_id, expected_target_version=revision, snapshot={
+                provider_id=model.provider_id, expected_target_version=revision, snapshot={
                     'check_category': category, 'execution_config': model.model_dump(mode='json'),
                     'observation': observation,
                 }, inputs=inputs)

@@ -1,12 +1,11 @@
 import { AcceptanceRequirementsEditor } from './AcceptanceRequirementsEditor'
-import { postCategories } from './postCheckCategories'
 import { currentLanguage } from '../../../i18n'
 import { uiText, useUiText } from '../../../uiText'
 import { CheckStatus } from './CheckStatus'
 import { CaretRightOutlined } from '@ant-design/icons'
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Alert, ConfigProvider, Input, Select, Switch, Tooltip, theme } from 'antd'
-import type { AutomaticCheck, TextModelCard, ImageModelCard, VideoModelCard, CanvasCheckItem, CanvasCheckReportRead, CheckCard } from '../../../services/generated'
+import type { CanvasCheckItem, CanvasCheckReportRead, CheckCard } from '../../../services/generated'
 import { WorkbenchButton as Button } from '../../../components/workbench/WorkbenchButton'
 import { WorkbenchDialogActions } from '../../../components/workbench/WorkbenchModal'
 import { CanvasEditorFooter, CanvasEditorTitle } from './CanvasCardEditor'
@@ -44,48 +43,13 @@ function ReportChanges({ report }: { report: CanvasCheckReportRead }) {
   </>
 }
 
-type AutomaticTarget = TextModelCard | ImageModelCard | VideoModelCard
-
-function AutomaticCheckSettings({ target }: { target: AutomaticTarget }) {
-  const uiText = useUiText()
-  const { document, disabled, onChange, models, cardName } = useCheckCard()
-  const settings = target.automatic_check ?? {}
-  const selected = settings.post_check_categories ?? postCategories.map(category => category.id)
-  const update = (patch: AutomaticCheck) => onChange({ ...target, automatic_check: { ...settings, ...patch } })
-  const linked = new Set(document.edges?.filter(edge => edge.source_card === target.id && edge.target_port === 'check_basis').map(edge => edge.target_card))
-  const profiles = document.cards?.filter((card): card is CheckCard => linked.has(card.id) && card.type === 'review.check')
-  const options = (models || []).filter(model => model.category === 'text').map(model => ({ value: model.id, label: model.name }))
-  if (settings.check_model_id && !options.some(option => option.value === settings.check_model_id)) {
-    options.push({ value: settings.check_model_id, label: uiText("已保存的模型暂不可用") })
-  }
-  return <section className="canvas-editor-tab-page generation-check-page generation-check-report" aria-label={uiText("自动验收")}>
-    <label className="generation-check-category-toggle">{uiText("完整交付后自动检查")}
-      <Switch aria-label={uiText("完整交付后自动检查")} checked={!!settings.enabled} disabled={disabled}
-        onChange={enabled => update({ enabled })} /></label>
-    {profiles?.map(profile => <Button key={profile.id} disabled={disabled} onClick={() => update({
-      check_model_id: profile.check_model_id ?? null,
-      post_check_categories: postCategories.filter(category => profile.post_check_categories?.includes(category.id) ?? true).map(category => category.id),
-      disabled_items: profile.disabled_items ?? [],
-    })}>{uiText("复制检查配置")} · {cardName(profile.id)}</Button>)}
-    <label>{uiText("自动验收模型")}<Select aria-label={uiText("自动验收模型")} placeholder={uiText("沿用默认验收模型")}
-      allowClear disabled={disabled} value={settings.check_model_id ?? undefined} options={options}
-      onChange={value => update({ check_model_id: value ?? null })} /></label>
-    <fieldset className="generation-check-post-scope" aria-label={uiText("生成后检查项目范围")}>
-      {postCategories.map(category => <label key={category.id}>{uiText(category.label)}
-        <Switch size="small" aria-label={uiText(category.label)} checked={selected.includes(category.id)} disabled={disabled}
-          onChange={checked => update({ post_check_categories: checked ? [...selected, category.id] : selected.filter(id => id !== category.id) })} />
-      </label>)}
-    </fieldset>
-  </section>
-}
-
 /** 单会话的详情投影；页签浏览不会提交任务或替换正在阅读的报告。 */
 export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
   const uiText = useUiText()
   const state = useCheckCard()
   const { direct, card, items, categories, reports, basis, selectedCategories, included, disabled, running, cancelling,
     loading, blocked, ready, comparable, projectId, canvasId, cardId, savedRevision, editorOpen, documentPending,
-    automaticCheckRunId, onChange, run, cancel, showReport, itemName, itemState, latest, tab, setTab } = state
+    onChange, run, cancel, showReport, itemName, itemState, latest, tab, setTab } = state
   const [footer, setFooter] = useState<HTMLDivElement | null>(null)
   const visible = useContext(CanvasEditorTitle)?.open ?? !!editorOpen
   const { token } = theme.useToken()
@@ -245,7 +209,6 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
               <AcceptanceRequirementsEditor card={card} document={state.document} disabled={disabled} onChange={onChange} />
             </section> }],
           { key: 'pre', label: uiText("生成前检查"), forceRender: true, children: pre },
-          ...direct ? [{ key: 'automatic', label: uiText("自动验收"), children: <AutomaticCheckSettings target={state.raw as AutomaticTarget} /> }] : [],
           { key: 'post', label: uiText("生成后检查"), forceRender: true, children: editorOpen && <PostCheckPanel key={state.targetId} checkModelId={state.checkModelId} modelName={state.modelName}
             projectId={projectId} canvasId={canvasId} cardId={cardId} savedRevision={savedRevision}
             active={!!editorOpen && tab === 'post'} disabled={!!disabled || !!documentPending || cancelling} reports={reports} onReport={accepted => {
@@ -253,8 +216,8 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
               state.setCheckModelId(undefined)
               if (direct) state.openReport(accepted.id)
             }}
-            card={card} updateCard={onChange} configDisabled={!!disabled || cancelling} automaticCheckRunId={automaticCheckRunId}
-            automaticWaitExpired={state.automaticWaitExpired} targetReportId={state.postTarget?.reportId} targetSerial={state.postTarget?.serial} onOpenReport={state.openReport} onCancel={cancel} cancelling={cancelling}
+            card={card} updateCard={onChange} configDisabled={!!disabled || cancelling}
+            targetReportId={state.postTarget?.reportId} targetSerial={state.postTarget?.serial} onOpenReport={state.openReport} onCancel={cancel} cancelling={cancelling}
             onRefreshReports={state.refresh} /> },
           { key: 'joint', label: uiText("联合验收"), children: editorOpen &&
             <JointCheckPanel key={state.targetId} /> },
@@ -264,7 +227,7 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
     </ConfigProvider>
     {state.error && <Alert type="warning" showIcon message={state.error} action={<Button size="small" onClick={state.refresh}>{uiText("刷新")}</Button>} />}
     <footer className="generation-check-footer">
-      {tab !== 'history' && tab !== 'automatic' && tab !== 'requirements' && <label>{uiText("本次验收模型")}
+      {tab !== 'history' && tab !== 'requirements' && <label>{uiText("本次验收模型")}
         <Select aria-label={uiText("本次验收模型")} allowClear disabled={disabled || running}
           value={state.checkModelId} placeholder={state.modelName(state.preview?.check_model_id)}
           options={modelOptions} onChange={state.setCheckModelId} />
@@ -272,7 +235,6 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
       <div ref={setFooter}>
         {tab === 'pre' && action}
         {tab === 'history' && <Button variant="quiet" disabled={loading} onClick={state.refresh}>{uiText("刷新")}</Button>}
-        {tab === 'automatic' && <p>{uiText("设置只影响之后提交的生成。联合验收和临时专项需要手动发起。")}</p>}
       </div>
     </footer>
   </section></ConfigProvider>
