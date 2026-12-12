@@ -428,7 +428,7 @@ async def extract_storyboard_object_batch(chapter_id: str, project_id: str, draf
 @router.get('/{chapter_id}/storyboard-drafts/{draft_id}/cross-scene-objects', operation_id='storyboard_cross_scene_objects')
 async def storyboard_cross_scene_objects(chapter_id: str, project_id: str, draft_id: UUID,
         db: AsyncSession = Depends(get_db)) -> ApiResponse[storyboard_identity.CrossSceneOverview]:
-    """核对本方案已选场次的对象和参考。"""
+    """核对本方案全部场次的对象和参考。"""
     return success_response(await storyboard_generation.cross_scene_objects(db, project_id, chapter_id, draft_id))
 
 

@@ -1,3 +1,6 @@
+import { CanvasTextPreview } from '../../../../../components/workbench/CanvasTextPreview'
+import '../../../../../components/workbench/workbenchUi.css'
+import { StoryboardReferences } from './StoryboardReferences'
 import { StoryboardSecondary } from '../../../directing/StoryboardSecondary'
 import { CrossSceneObjects } from './CrossSceneObjects'
 import { useStoryboardImpact } from '../../../directing/useStoryboardImpact'
@@ -32,11 +35,12 @@ type Props = {
   onUpdate: (value: DraftRead, started?: boolean) => void
   cross?: boolean
   onCross: (open: boolean) => void
-  onContext: (id: string) => void
+  focusId?: string
+  onContext: (id: string, objectId?: string) => void
   actions: HTMLDivElement | null
 }
 
-export function StoryboardGeneration({ temporary, projectId, chapterId, draft, progress, onDeliver, onDirty, onUpdate, onContext, cross, onCross, actions, autosave, blocked, sceneId, onScene }: Props) {
+export function StoryboardGeneration({ temporary, projectId, chapterId, draft, progress, onDeliver, onDirty, onUpdate, onContext, focusId, cross, onCross, actions, autosave, blocked, sceneId, onScene }: Props) {
   const uiText = useUiText()
   const [batch, setBatch] = useState(false)
   const [submitting, setBusy] = useState(false)
@@ -239,13 +243,15 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
           </>}
           {progress && run ? <SceneEvidence key={run.task_id} run={run} previous={previous} /> : <>
           <dl>
-            <dt>{uiText("场次原文")}</dt><dd>{Array.from(draft.raw_text).slice(scene.span.start, scene.span.end).join('')}</dd>
+            <dt>{uiText("场次原文")}</dt>
+            <dd><CanvasTextPreview lines={3} label={uiText("场次原文")} text={Array.from(draft.raw_text).slice(scene.span.start, scene.span.end).join('')} /></dd>
             <dt>{uiText("拍摄解释")}</dt>
-            {shared?.map(note => <dd key={note.id}>{note.choice === 'delegate' ? uiText("交由生成设计") : uiText("采用解释")} · {note.text}</dd>)}
-            {(context?.note || !shared?.length) && <dd>{context?.note || uiText("未指定")}</dd>}
+            {shared?.map(note => <dd key={note.id}><CanvasTextPreview lines={2} label={uiText("拍摄解释")}
+              text={(note.choice === 'delegate' ? uiText("交由生成设计") : uiText("采用解释")) + ' · ' + note.text} /></dd>)}
+            {context?.note && <dd><CanvasTextPreview lines={2} label={uiText("拍摄解释")} text={context.note} /></dd>}
+            {!context?.note && !shared?.length && <dd>{uiText("未指定")}</dd>}
             <dt>{uiText("对象参考")}</dt>
-            {!context?.objects?.length && <dd>{uiText("未指定")}</dd>}
-            {context?.objects?.map(item => <dd key={item.id}>{item.name} · {item.excerpt}</dd>)}
+            <dd><StoryboardReferences projectId={projectId} chapterId={chapterId} focusId={focusId} draft={draft} sceneId={scene.id} disabled={busy} edit={onContext} /></dd>
             <dt>{uiText("目标视频模型")}</dt><dd>{context?.model_name || uiText("仅生成分镜设计")}</dd>
             <dd><VideoModelInfo model={context?.model_id} /></dd>
             {context?.individual_model && <dd>{uiText("已单独配置")}</dd>}

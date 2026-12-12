@@ -11,6 +11,7 @@ import { ObjectAssociationEditor } from './ObjectAssociationEditor'
 type Candidate = SceneObjectCandidate
 type Props = {
   projectId: string
+  focusId?: string
   browseKey: string
   candidates: Candidate[]
   assets: AssetSummary[]
@@ -22,9 +23,9 @@ type Props = {
   reloadAssets: () => Promise<AssetSummary[]>
 }
 
-const kinds = { character: '人物', scene: '场景', prop: '道具' }
+export const objectKinds = { character: '人物', scene: '场景', prop: '道具' }
 const filters = {
-  kind: { all: '全部类型', ...kinds },
+  kind: { all: '全部类型', ...objectKinds },
   association: { all: '全部关联', linked: '已关联', unlinked: '未关联' },
   image: { all: '全部图片状态', ready: '有参考图', missing: '无参考图', expired: '参考不可用' },
 }
@@ -40,11 +41,14 @@ function readFilters(key: string) {
 }
 
 /** 资源先独立入库，卡片只暂存选择。本场依据由上层的「确认采用」统一提交。 */
-export function StoryboardObjectCards({ projectId, candidates, assets, earlier, storyIds, choices, onChoices,
+export function StoryboardObjectCards({ focusId, projectId, candidates, assets, earlier, storyIds, choices, onChoices,
   onStoryIds, browseKey, reloadAssets }: Props) {
   const uiText = useUiText()
   const compact = !Grid.useBreakpoint().md
-  const [view, setView] = useState(() => readFilters(browseKey))
+  const [view, setView] = useState(() => {
+    const index = candidates.findIndex(item => item.id === focusId)
+    return index < 0 ? readFilters(browseKey) : { ...defaults, page: Math.floor(index / pageSize) + 1 }
+  })
   const [picker, setPicker] = useState<{ item: Candidate; same: boolean }>()
   const [editor, setEditor] = useState<{ item: Candidate; assetId?: string }>()
   const seed = useMemo(() => editor && { name: editor.item.name, description: editor.item.description }, [editor])
@@ -110,13 +114,13 @@ export function StoryboardObjectCards({ projectId, candidates, assets, earlier, 
           {asset?.main_image_file_id && <Image width={84} height={84} style={{ objectFit: 'contain' }}
             alt={uiText("{{name}}已选参考图", { name: item.name })} src={buildFileDownloadUrl(asset.main_image_file_id)} />}
           <div>
-            <Checkbox checked={selected} onChange={event => {
+            <Checkbox autoFocus={item.id === focusId} checked={selected} onChange={event => {
               const next = { ...choices }
               if (event.target.checked) next[item.id] = null
               else delete next[item.id]
               onChoices(next)
             }}>{item.name}</Checkbox>
-            <Tag>{uiText(kinds[item.kind])}</Tag>
+            <Tag>{uiText(objectKinds[item.kind])}</Tag>
             <p>{item.description || uiText("未填写描述")}</p>
             <small>{uiText("原文依据")} · {item.excerpt}</small>
           </div>

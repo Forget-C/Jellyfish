@@ -46,18 +46,17 @@ class CrossSceneOverview(Contract):
 
 
 async def overview(db, project_id, draft):
-    """只取已选场次的当前提取结果。名字、图片只用于提示，不决定故事身份。"""
+    """对象管理覆盖全部场次，勾选范围只约束批量提取和生成。"""
     if draft.stage != 'configure':
         raise HTTPException(409, '请先确认场次划分')
     latest = await latest_object_tasks(db, project_id, draft)
-    selected = [scene for scene in draft.scenes if scene.selected]
-    ids = [latest[scene.id][0] for scene in selected if scene.id in latest]
+    ids = [task_id for task_id, _ in latest.values()]
     tasks = {task.id: task for task in await db.scalars(select(Task).where(Task.id.in_(ids)))}
     assets = await WorkspaceService(db, project_id).assets(main_only=True)
     images = {(asset.kind, asset.id): asset.main_image_file_id for asset in assets}
     confirmed = defaultdict(set)
     items = []
-    for scene in selected:
+    for scene in draft.scenes:
         context = draft.contexts.get(scene.id, SceneContext())
         saved = {item.id: item for item in context.objects}
         for item in saved.values():

@@ -207,3 +207,12 @@
 .storyboard-cross-scene .ant-select { width: 196px; max-width: 100%; }
 .storyboard-cross-scene > section { padding: 14px; margin-block: 8px; background: var(--app-surface, #fff); border-radius: 10px; }
 .storyboard-cross-scene > section p { margin-block: 6px; }
+
+.storyboard-references article { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: start; gap: 8px; padding: 4px 0; }
+.storyboard-references article > .anticon { justify-content: center; align-items: center; height: 40px; font-size: 20px; background: var(--app-background); border-radius: 8px; }
+.storyboard-references img { border-radius: 8px; }
+.storyboard-references details { margin: 0; min-width: 0; }
+.storyboard-references summary { padding-block: 8px; }
+.storyboard-references small { color: var(--app-muted); font-weight: 400; }
+.storyboard-references p { margin-block: 4px; }
+.storyboard-references article > .ant-btn { padding-inline: 4px; }
