@@ -6,26 +6,26 @@ import { useUiText } from '../../../../../uiText'
 import { buildFileDownloadUrl } from '../../../assets/utils'
 import { StoryboardFailureSections } from '../../../directing/StoryboardFailureSections'
 
-export function useSceneProgress(draft: DraftRead, selected: DraftScene[], accepted: boolean, sceneId: string | undefined, choose: (id: string) => void) {
+export function useSceneProgress(draft: DraftRead, selected: DraftScene[], sceneId: string | undefined, choose: (id: string) => void) {
   const uiText = useUiText()
   const runs = new Map(draft.runs?.map(item => [item.scene_id, item]))
   const rows = selected.map(scene => {
     const run = runs.get(scene.id)
     const expired = draft.expired_reference_ids?.includes(scene.id)
     const stale = draft.stale_scene_ids?.includes(scene.id)
-    const review = !!run?.issues?.length && !accepted
+    const review = run?.review_status === 'pending' || run?.review_status === 'blocked'
     const failed = run?.status === 'failed' || run?.status === 'cancelled'
     const waiting = !run && scene.predecessor_id && !scene.continuity_text
     const done = run?.status === 'succeeded' && !review && !expired && !stale
     const status = run?.cancel_requested ? uiText("取消中") : expired ? uiText("参考已失效") : stale ? uiText("需重新生成")
-      : run?.question ? uiText("待答复") : review ? uiText("待核对")
+      : run?.question ? uiText("待答复") : run?.review_status === 'blocked' ? uiText("待修正") : review ? uiText("待核对")
         : failed ? (run.status === 'failed' ? uiText("生成失败") : uiText("已取消"))
           : done ? uiText("已完成") : run?.status === 'queued' ? uiText("排队中")
             : run ? uiText("生成中") : draft.blocked_scenes?.[scene.id] ? uiText("配置受阻")
-            : draft.waiting_scene_ids?.includes(scene.id) && runs.get(scene.predecessor_id!)?.status !== 'succeeded'
+            : draft.waiting_scene_ids?.includes(scene.id) && runs.get(scene.predecessor_id!)?.review_status !== 'passed'
               ? uiText("已授权等待") : waiting ? uiText("待承接") : uiText("待生成")
     const todo = !!(expired || stale || run?.question || review || failed ||
-      (waiting && (!runs.has(scene.predecessor_id!) || runs.get(scene.predecessor_id!)?.status === 'succeeded')))
+      (waiting && (!runs.has(scene.predecessor_id!) || runs.get(scene.predecessor_id!)?.review_status === 'passed')))
     const count = run?.shots?.length || run?.history.failure?.shot_count
     const shots = count ? uiText("{{count}} 镜", { count }) : '—'
     return { scene, run, status, shots, done, todo, failed }

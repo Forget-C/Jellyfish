@@ -1,5 +1,6 @@
 """独立分镜草稿。用户确认前的划分不写入章节的历史场次。"""
 from hashlib import sha256
+from json import dumps
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -64,6 +65,26 @@ class DivisionEdit(Contract):
     stage: Literal['division', 'configure']
 
 
+def candidate_revision(task):
+    """警告决定只属于当前任务中的这一版镜头和核对意见。"""
+    result = task.result or {}
+    basis = [task.id, result.get('review_draft'), result.get('review'), result.get('review_state')]
+    return sha256(dumps(basis, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def review_status(task):
+    """任务完成并不意味着已通过结构检查和必要的创作确认。"""
+    if task.status != 'succeeded':
+        return None
+    result = task.result or {}
+    if (result.get('review_state') not in ('passed', 'warning', 'conflict') or result.get('unresolved_replan')
+            or result.get('structure_issues') or result.get('production_conflicts') or not result.get('document')):
+        return 'blocked'
+    if result['review_state'] == 'passed' or result.get('confirmed_candidate') == candidate_revision(task):
+        return 'passed'
+    return 'pending'
+
+
 class SceneRun(Contract):
     """草稿当前采用的场次任务。"""
 
@@ -71,6 +92,8 @@ class SceneRun(Contract):
     task_id: str
     source_text: str
     text_model: str
+    review_status: Literal["passed", "pending", "blocked"] | None = None
+    candidate_revision: str | None = None
     history: StoryboardHistory
     context: SceneContext | None = None
     status: str
@@ -301,12 +324,13 @@ async def list_drafts(db: AsyncSession, project_id: str, chapter_id: str) -> lis
         selected = [scene['id'] for scene in row.scenes if scene.get('selected', True)]
         tasks = [states[row.task_ids[key]] for key in selected if key in (row.task_ids or {})]
         if tasks and not item.analysis_status:
-            done = sum(task.status == 'succeeded' for task in tasks)
-            ready = {key for key, value in row.task_ids.items() if states[value].status == 'succeeded'}
+            done = sum(review_status(task) == 'passed' for task in tasks)
+            ready = {key for key, value in row.task_ids.items() if review_status(states[value]) == 'passed'}
             waiting = any(scene['id'] in selected and scene['id'] not in row.task_ids
                           and scene.get('predecessor_id') in ready for scene in row.scenes)
             stage = ('待答复' if any(task.stage == AWAITING_STORYBOARD_ANSWER for task in tasks) else
                      '生成失败' if any(task.status in ('failed', 'cancelled') for task in tasks) else
+                     '待核对' if any(review_status(task) in ('pending', 'blocked') for task in tasks) else
                      '待确认承接' if waiting else
                      '待核对' if done == len(selected) else '待生成' if done == len(tasks) else '生成中')
             if done == len(selected) and done > 1 and conflicts(tasks):

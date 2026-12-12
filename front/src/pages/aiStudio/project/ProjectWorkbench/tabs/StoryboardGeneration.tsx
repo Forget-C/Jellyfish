@@ -3,7 +3,7 @@ import { useStoryboardSubmission } from './useStoryboardSubmission'
 import { ObjectBatchButton, StoryboardRange } from './StoryboardRange'
 import { BatchVideoModelDialog } from '../../../directing/StoryboardVideoModel'
 import { xStoryboardWindow } from '../../../directing/storyboardWindow'
-import { Alert, Button, Checkbox, Input, InputNumber, Select, Space } from 'antd'
+import { Alert, Button, Input, InputNumber, Select, Space } from 'antd'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
@@ -39,13 +39,11 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   const [error, setError] = useState('')
   const { opinions, descriptions: edits, choices } = temporary.inputs
   const [notes, setNotes] = useState<Record<string, string>>({})
-  const [accepted, setAccepted] = useState(false)
   const unsavedShots = draft.runs?.some(run => run.shots?.some((shot, i) => {
     const value = edits[run.task_id]?.[i]
     return value !== undefined && value !== (run.descriptions?.[i] ?? shot)
   }))
-  const dirty = accepted ||
-    draft.scenes.some(scene => scene.selected !== false && scene.predecessor_id && !scene.continuity_text &&
+  const dirty = draft.scenes.some(scene => scene.selected !== false && scene.predecessor_id && !scene.continuity_text &&
       notes[scene.id] && !draft.runs?.some(run => run.scene_id === scene.id))
   useLayoutEffect(() => { onDirty(dirty) }, [dirty, onDirty])
   const [retrySave, setRetrySave] = useState(false)
@@ -69,7 +67,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     setError('')
     try {
       const { data } = await send()
-      if (data) { onUpdate(data, started); setAccepted(false); setRetrySave(false) }
+      if (data) { onUpdate(data, started); setRetrySave(false) }
     } catch (cause) { setError(apiErrorMessage(cause)) }
     finally { setBusy(false) }
   }
@@ -81,7 +79,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   const selected = draft.scenes.filter(scene => scene.selected !== false)
   const [firstScene] = useState(selected[0]?.id)
   const configured = draft.scenes.find(scene => scene.id === (sceneId ?? firstScene)) ?? draft.scenes[0]
-  const { current, summary, navigation } = useSceneProgress(draft, selected, accepted, sceneId, onScene)
+  const { current, summary, navigation } = useSceneProgress(draft, selected, sceneId, onScene)
   const run = current?.run
   const { unknown, send } = useStoryboardSubmission(projectId, chapterId, draftId)
   const unstarted = selected.filter(scene => !draft.runs?.some(run => run.scene_id === scene.id))
@@ -111,7 +109,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     setError('')
     try {
       const { data } = await StudioChaptersService.deliverChapterStoryboard({
-        ...location, requestBody: { revision: draft.revision, task_ids: draft.runs.map(run => run.task_id), accept_issues: accepted, choices },
+        ...location, requestBody: { revision: draft.revision, task_ids: draft.runs.map(run => run.task_id), choices },
       })
       if (!data) throw new Error(uiText("保存结果未知"))
       navigate(canvasPath(data.canvas_id), { replace: true })
@@ -144,10 +142,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
         {generateLabel}
       </Button>}
       {progress && !!draft.runs?.length && draft.runs.length === selected.length && draft.runs.every(run => run.status === 'succeeded') && <Space wrap>
-        {draft.runs.some(run => run.issues?.length) && <Checkbox checked={accepted} onChange={event => setAccepted(event.target.checked)}>
-          {uiText("已核对以上问题，仍采用本次分镜")}
-        </Checkbox>}
-        <Button type="primary" aria-label={retrySave ? uiText("重试保存") : undefined} loading={busy} disabled={unsavedShots || !!draft.expired_reference_ids?.length || draft.conflicts?.some(item => !choices[item.current.card_id]) || (!accepted && draft.runs.some(run => run.issues?.length))}
+        <Button type="primary" aria-label={retrySave ? uiText("重试保存") : undefined} loading={busy} disabled={unsavedShots || !!draft.expired_reference_ids?.length || draft.conflicts?.some(item => !choices[item.current.card_id]) || draft.runs.some(run => run.review_status !== 'passed')}
           onClick={() => void deliver()}>{retrySave ? uiText("重试保存") : uiText("确认并生成画布")}</Button>
       </Space>}
     </PageToolbar>
@@ -226,6 +221,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
           {run.question && <>
             <h4>{run.question.question}</h4>
             <p>{run.question.impact}</p>
+            <p>{uiText("影响镜头")} · {run.question.shot_ids.join('、')}</p>
             <p>{run.question.suggestion}</p>
             <Space wrap>
               <Button disabled={busy} onClick={() => answer(run, 'agree')}>{uiText("同意建议")}</Button>
@@ -245,7 +241,14 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
               onRevise={change => void update(() => StudioChaptersService.reviseChapterStoryboard({
                 ...location, requestBody: { ...change, task_id: run.task_id, revision: draft.revision },
               }))} />
-            {run.issues?.map((issue, i) => <Alert key={i} type="warning" message={issue.requirements} description={issue.suggestion} />)}
+            {run.issues?.map((issue, i) => <Alert key={i} type="warning" message={issue.requirements}
+              description={<>{issue.suggestion}<p>{uiText("影响镜头")} · {issue.shot_ids.join('、')}</p></>} />)}
+            {run.review_status === 'pending' && <Button disabled={busy}
+              onClick={() => void update(() => StudioChaptersService.confirmStoryboardReview({
+                ...location, taskId: run.task_id, candidate: run.candidate_revision!,
+              }))}>{uiText("确认本场警告")}</Button>}
+            {run.review_status === 'blocked' && <Alert type="error" message={uiText("请先修正结构错误或重做本场")} />}
+            {run.review_status === 'passed' && !!run.issues?.length && <p>{uiText("本场警告已确认")}</p>}
           </>}
         </section>}
         {!!draft.conflicts?.length && <ObjectReview conflicts={draft.conflicts} scenes={draft.scenes}
@@ -384,7 +387,7 @@ function ContinuityEditor({ scene, previous, prior, busy, note, onChange, onIncl
 }) {
   const uiText = useUiText()
   const manual = previous.selected === false
-  if (!manual && prior?.status !== 'succeeded') {
+  if (!manual && prior?.review_status !== 'passed') {
     return <p>{uiText("等待「{{scene}}」确认承接", { scene: previous.title })}</p>
   }
   return <Space wrap>
