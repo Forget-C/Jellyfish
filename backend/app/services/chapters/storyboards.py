@@ -19,6 +19,8 @@ from app.services.chapters.storyboard_context import DraftShootingNote, SceneCon
 from app.services.chapters.storyboard_objects import has_expired_asset
 from app.services.directing.workspace import WorkspaceService
 from app.models.task import Task
+from app.schemas.source_explanations import SourceExplanation
+from app.core.contracts.directing.shooting_preparation import ShootingNote
 from app.schemas.storyboard_interaction import StoryboardHistory
 from app.services.task_service import AWAITING_STORYBOARD_ANSWER
 from app.models.studio import Chapter
@@ -106,20 +108,30 @@ class StoryboardShotTiming(Contract):
     segment_seconds: list[int | None]
 
 
-class SceneRun(Contract):
-    """草稿当前采用的场次任务。"""
+class SceneTaskEvidence(Contract):
+    """仅使用受理快照，缺失的历史字段不能用当前配置补全。"""
 
     scene_id: str
     task_id: str
     source_text: str
     text_model: str
+    context: SceneContext | None = None
+    continuity: SceneContinuity | None = None
+    predecessor_title: str | None = None
+    source_explanations: list[SourceExplanation] | None = None
+    shooting_notes: list[ShootingNote] | None = None
+    description_ids: list[str] | None = None
+    prepared_reference_ids: list[str] | None = None
+
+
+class SceneRun(SceneTaskEvidence):
+    """草稿当前采用的场次任务。"""
+
     review_status: Literal["passed", "pending", "blocked"] | None = None
     candidate_revision: str | None = None
     history: StoryboardHistory
-    context: SceneContext | None = None
     status: str
     cancel_requested: bool = False
-    continuity: SceneContinuity | None = None
     error: str | None = None
     question: StoryboardQuestion | None = None
     issues: list[StoryboardReviewIssue] = Field(default_factory=list)
@@ -172,6 +184,8 @@ class DraftRead(DivisionFields):
     contexts: dict[str, SceneContext] = Field(default_factory=dict)
     expired_reference_ids: list[str] = Field(default_factory=list)
     stale_scene_ids: list[str] = Field(default_factory=list)
+    current_explanations: list[SourceExplanation] = Field(default_factory=list)
+    comparison_evidence: dict[str, SceneTaskEvidence] = Field(default_factory=dict)
     comparison_shots: dict[str, list[str]] = Field(default_factory=dict)
     analysis_task_id: str | None = None
     object_task_ids: dict[str, str] = Field(default_factory=dict)

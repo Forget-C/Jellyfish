@@ -7,6 +7,8 @@ import type { DraftScene } from './DraftScene';
 import type { DraftShootingNote } from './DraftShootingNote';
 import type { SceneContext } from './SceneContext';
 import type { SceneRun } from './SceneRun';
+import type { SceneTaskEvidence } from './SceneTaskEvidence';
+import type { SourceExplanation } from './SourceExplanation';
 import type { TemporaryInputs } from './TemporaryInputs';
 /**
  * 本次流程采用的整章正文与场次范围。
@@ -30,6 +32,8 @@ export type DraftRead = {
     contexts?: Record<string, SceneContext>;
     expired_reference_ids?: Array<string>;
     stale_scene_ids?: Array<string>;
+    current_explanations?: Array<SourceExplanation>;
+    comparison_evidence?: Record<string, SceneTaskEvidence>;
     comparison_shots?: Record<string, Array<string>>;
     analysis_task_id?: (string | null);
     object_task_ids?: Record<string, string>;
