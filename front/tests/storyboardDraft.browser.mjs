@@ -29,6 +29,8 @@ try {
   browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL || 'chrome' })
   page = await (await browser.newContext({ viewport: { width: 1366, height: 768 } })).newPage()
   page.setDefaultTimeout(12000)
+  let editorWindow
+  page.on('request', request => { editorWindow = request.headers()['x-storyboard-window'] || editorWindow })
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
   await page.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
@@ -146,7 +148,7 @@ try {
   assert.equal(await page.getByLabel('画布名称').inputValue(), '第二套')
   const second = (await latest()).find(row => row.name === '第二套')
   const editorHeaders = { 'Content-Type': 'application/json',
-    'X-Storyboard-Window': await page.evaluate(() => sessionStorage.getItem('storyboard-window')) }
+    'X-Storyboard-Window': editorWindow }
   const concurrent = await fetch(chapters + '/chapter-a/storyboard-drafts/' + second.id + '/name?project_id=canvas-project', {
     method: 'PATCH', headers: editorHeaders,
     body: JSON.stringify({ name: '第二套更新', expected_revision: second.revision }),

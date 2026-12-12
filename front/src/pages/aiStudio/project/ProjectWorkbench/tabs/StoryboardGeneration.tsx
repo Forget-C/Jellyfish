@@ -111,7 +111,7 @@ export function StoryboardGeneration({ projectId, chapterId, draft, progress, on
         {draft.runs.some(run => run.issues?.length) && <Checkbox checked={accepted} onChange={event => setAccepted(event.target.checked)}>
           {uiText("已核对以上问题，仍采用本次分镜")}
         </Checkbox>}
-        <Button type="primary" loading={busy} disabled={unsavedShots || !!draft.expired_reference_ids?.length || draft.conflicts?.some(item => !choices[item.current.card_id]) || (!accepted && draft.runs.some(run => run.issues?.length))}
+        <Button type="primary" aria-label={retrySave ? uiText("重试保存") : undefined} loading={busy} disabled={unsavedShots || !!draft.expired_reference_ids?.length || draft.conflicts?.some(item => !choices[item.current.card_id]) || (!accepted && draft.runs.some(run => run.issues?.length))}
           onClick={() => void deliver()}>{retrySave ? uiText("重试保存") : uiText("确认并生成画布")}</Button>
       </Space>}
     </PageToolbar>

@@ -31,6 +31,8 @@ try {
   browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL || 'chrome' })
   page = await browser.newPage({ viewport: { width: 1366, height: 768 } })
   page.setDefaultTimeout(12000)
+  let editorWindow
+  page.on('request', request => { editorWindow = request.headers()['x-storyboard-window'] || editorWindow })
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
   await page.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
@@ -38,7 +40,7 @@ try {
   const request = async (url, method = 'GET', body) => {
     const headers = { 'Content-Type': 'application/json' }
     if (method === 'POST' && url.includes('/storyboard-drafts/')) {
-      headers['X-Storyboard-Window'] = await page.evaluate(() => sessionStorage.getItem('storyboard-window'))
+      headers['X-Storyboard-Window'] = editorWindow
     }
     const response = await fetch(url, { method, headers, body: body && JSON.stringify(body) })
     assert.ok(response.ok, await response.clone().text())

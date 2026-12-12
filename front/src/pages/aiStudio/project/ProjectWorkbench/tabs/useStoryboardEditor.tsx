@@ -39,6 +39,10 @@ export function useStoryboardEditor(projectId: string, chapterId: string, draftI
         if (disposed || !data) return
         if (current?.editable && !data.editable) transferred = true
         current = data
+        if (!data.editable) {
+          setAccess(previous => previous?.epoch === data.epoch && previous.editable === data.editable ? previous : data)
+          setLost(transferred)
+        }
         if (action === 'take' || !data.editable || (action === 'open' && data.revision !== revision.current)) {
           const { data: latest } = await StudioChaptersService.storyboardDraft(scope)
           if (disposed || !latest) return
@@ -47,8 +51,10 @@ export function useStoryboardEditor(projectId: string, chapterId: string, draftI
           }
         }
         if (action === 'take') transferred = false
-        setAccess(data)
-        setLost(transferred)
+        if (data.editable) {
+          setAccess(previous => previous?.epoch === data.epoch && previous.editable === data.editable ? previous : data)
+          setLost(false)
+        }
         setError('')
       } catch (cause) {
         if (!disposed) setError(apiErrorMessage(cause))

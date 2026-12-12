@@ -129,7 +129,7 @@ export function StoryboardContextEditor({ projectId, chapterId, draft, scene, on
         {references?.error && <Alert type="error" message={references.error} />}
         {initial?.objects?.map(item => <p key={item.id}>{uiText("已采用")} · {item.name} · {item.excerpt}</p>)}
         <Space wrap>
-          <Button loading={loading} disabled={extracting || !references} onClick={() => void extract()}>
+          <Button aria-label={extracting ? uiText("提取中") : undefined} loading={loading} disabled={extracting || !references} onClick={() => void extract()}>
             {extracting ? uiText("提取中") : references?.task_id ? uiText("更新对象") : uiText("提取对象")}
           </Button>
           {!!initial?.objects?.length && <Button type={action === 'saved' ? 'primary' : 'default'}
