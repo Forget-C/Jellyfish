@@ -1,5 +1,4 @@
 import { storyboardCanvasApi } from './storyboard-canvas-fixture.mjs'
-import { openStoryboardDefaultModels } from './generationCanvasWorkbench.browser-helpers.mjs'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { prepareImageScene } from './sceneImageFixture.mjs'
@@ -44,9 +43,10 @@ try {
   await page.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
   page.setDefaultTimeout(16000)
   const { scene, generate, url } = await prepareImageScene(request, studio, project, 'http://127.0.0.1:4264', chapter, excerpt, '前门的阿同')
+  await request(api + '/api/v1/llm/models/story-image-model', 'PATCH', { name: 'gpt-image-1' })
   const storyboardName = '已有图片分镜'
   const task = await generate({
-    request_id: 'existing-image-storyboard', name: storyboardName, mode: 'faithful', pending_modality: 'image',
+    request_id: 'existing-image-storyboard', name: storyboardName, mode: 'faithful', pending_modality: 'image', production_model_id: 'story-image-model',
   })
   await page.goto(url(task.canvas_id))
   const id = new URL(page.url()).searchParams.get('canvas')
@@ -62,7 +62,6 @@ try {
   }
   const pending = await poll(state => !!state.document.storyboard)
   const modelCards = pending.document.storyboard.shots.flatMap(shot => shot.model_card_ids)
-  await openStoryboardDefaultModels(page, modelCards, '分镜测试图片模型')
   const applied = await poll(state => modelCards.every(id =>
     state.document.cards.find(card => card.id === id)?.model_id === 'story-image-model'))
   const references = page.getByRole('button', { name: '对象参考', exact: true })

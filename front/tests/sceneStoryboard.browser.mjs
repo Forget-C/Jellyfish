@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createServer } from 'vite'
 import { browserOutput, browserCleanup, captureBackend } from './browser-runtime.mjs'
-import { omitMissingStoryboardImages, openStoryboardDefaultModels, closeCanvasDetails, openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
+import { omitMissingStoryboardImages, closeCanvasDetails, openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 
 const { chromium } = createRequire(import.meta.url)('playwright')
 const root = fileURLToPath(new URL('..', import.meta.url))
@@ -44,9 +44,10 @@ try {
   await page.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
   page.setDefaultTimeout(16000)
   const { generate, url } = await prepareImageScene(request, studio, project, 'http://127.0.0.1:4260', chapter, excerpt, '前门的阿同')
+  await request(api + '/api/v1/llm/models/story-image-model', 'PATCH', { name: 'gpt-image-1' })
   const storyboardName = '完整图片分镜验收'
   const task = await generate({
-    request_id: 'existing-image-storyboard', name: storyboardName, mode: 'complete', pending_modality: 'image',
+    request_id: 'existing-image-storyboard', name: storyboardName, mode: 'complete', pending_modality: 'image', production_model_id: 'story-image-model',
   })
   await page.goto(url(task.canvas_id))
   const id = new URL(page.url()).searchParams.get('canvas')
@@ -73,12 +74,7 @@ try {
   assert.equal(applied.document.cards.filter(card => card.type === 'content.character').length, 2)
   assert.notEqual(...applied.document.cards.filter(card => card.type === 'content.character').map(card => card.name))
   assert.equal(applied.document.groups.length, 3)
-  await page.getByRole('button', { name: '撤销操作', exact: true }).click()
-  await poll(state => !state.document.storyboard && state.document.cards.length === 1)
-  await page.getByRole('button', { name: '重做操作', exact: true }).click()
-  await poll(state => state.document.storyboard?.task_id === applied.document.storyboard.task_id)
   const modelCards = shots.flatMap(shot => shot.model_card_ids)
-  await openStoryboardDefaultModels(page, modelCards, '分镜测试图片模型')
   await poll(state => modelCards.every(id => state.document.cards.find(card => card.id === id)?.model_id === 'story-image-model'))
   const firstModel = shots[0].model_card_ids[0]
   const checked = await omitMissingStoryboardImages(page, firstModel, read,

@@ -331,60 +331,6 @@ export async function selectCanvasReferenceImage(page, label) {
   await picker.waitFor({ state: 'hidden' })
 }
 
-/** 生成成功后留在管理页，明确打开指定候选画布。 */
-export async function openReadyStoryboard(page, name) {
-  const cards = page.getByRole('list', { name: '本场画布', exact: true })
-  const card = cards.getByRole('listitem').filter({ has: page.getByRole('heading', { name, exact: true }) })
-  const candidate=card.getByRole('button',{name:/^(查看并采用分镜|核对分镜)$/})
-  const existing=card.getByRole('button',{name,exact:true})
-  await Promise.race([candidate.waitFor(),existing.waitFor()])
-  if(await candidate.isVisible()) await candidate.click()
-  else await existing.click()
-  await enterStoryboardCanvas(page)
-  await page.getByRole('region', { name: '生成画布工作台', exact: true }).waitFor()
-}
-
-/** 首次候选如经过纠错，须在管理页明确应用；普通成功可直接进入。 */
-export async function enterStoryboardCanvas(page) {
-  const workspace = page.getByRole('region', { name: '生成画布工作台', exact: true })
-  const apply = page.getByRole('dialog', { name: '处理分镜提取结果', exact: true })
-    .getByRole('button', { name: '应用并进入画布', exact: true })
-    .and(page.locator(':enabled'))
-  await Promise.race([workspace.waitFor(), apply.waitFor()])
-  if (await workspace.isVisible()) return
-  try {
-    await apply.click()
-  } catch (error) {
-    // A successful automatic application can close the drawer during the click.
-    if (!await workspace.isVisible()) throw error
-  }
-  await workspace.waitFor()
-}
-
-/** 重新提取完成后进入管理页的同一候选处理抽屉。 */
-export async function openStoryboardReview(page) {
-  const drawer = page.getByRole('dialog', { name: '处理分镜提取结果', exact: true })
-  if (!await drawer.isVisible()) {
-    const reextract = page.getByRole('dialog', { name: '重新提取', exact: true })
-    const back = page.getByRole('button', { name: '返回工作台管理', exact: true })
-    const url = new URL(page.url())
-    const linkedReview = url.pathname.endsWith('/workbench-management') && url.searchParams.has('storyboardTask')
-    if (linkedReview || await reextract.isVisible()) await drawer.waitFor()
-    else {
-      if (await back.isVisible()) {
-        await back.click()
-        await page.waitForURL(url => url.pathname.endsWith('/workbench-management'))
-        const url = new URL(page.url())
-        url.searchParams.delete('storyboardTask')
-        await page.goto(url.href)
-      }
-      await page.getByRole('button', { name: '核对分镜', exact: true }).click()
-    }
-  }
-  await drawer.getByRole('button', { name: '应用并进入画布', exact: true }).waitFor()
-  return drawer
-}
-
 /** 通过独立编辑器的更多菜单打开画布设置。 */
 export async function canvasSettingsAction(page) {
   const menu = page.getByRole('button', { name: '更多操作', exact: true })
