@@ -26,15 +26,13 @@ def design_field_references(card, *, effective=False):
                 yield segment, key, path + ['document', 'segments', segment.id]
 
 
-def resolve_design_card(context, card, *, model_outputs, allow_reference_drafts=False, reference_tokens=None, field_ids=None, paused_media=None):
+def resolve_design_card(context, card, *, model_outputs, allow_reference_drafts=False, reference_tokens=None, paused_media=None):
     """Render each active field once; missing sources remain attributable placeholders."""
     candidates = context.resolve_outputs(card.id, model_outputs=model_outputs, allow_reference_drafts=allow_reference_drafts)
     by_source = {identity_key(item.source): item for item in candidates}
     media, issues, fields, seen_media = [], [], {}, set()
     basis_current = True
     for key, value, _ in design_fields(card):
-        if field_ids is not None and key not in field_ids:
-            continue
         if not value.document:
             continue
         effective = value.state not in ('empty', 'not_applicable')

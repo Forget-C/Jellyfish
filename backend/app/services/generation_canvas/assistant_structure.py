@@ -101,7 +101,7 @@ def _replaceable_first_frame(card: VideoModelCard):
     return binding
 
 
-def structural_preview_tool(draft, kind: str, sources):
+def structural_preview_tool(draft, sources):
     """Expose one read-only preview over the catalog and attached reference files."""
     source = draft.visible_document.fixed_source
 
