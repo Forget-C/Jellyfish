@@ -66,11 +66,13 @@ export function StoryboardRange({ draft, current, busy, choose, select, extract,
 
 function extractionStatus(draft: DraftRead, scene: DraftScene) {
   const status = draft.object_task_statuses?.[scene.id]
+  const context = draft.contexts?.[scene.id]
+  if (context?.skipped_objects && (draft.object_task_ids?.[scene.id] ?? null) === context.reviewed_task) return '已跳过'
   if (!status) return ''
   if (status === 'queued' || status === 'running') return '提取中'
   if (status !== 'succeeded') return '提取失败'
-  if (draft.object_task_ids?.[scene.id] !== draft.contexts?.[scene.id]?.reviewed_task) return '待采用'
-  return draft.contexts?.[scene.id]?.objects?.length ? '已采用' : '已跳过'
+  if (draft.object_task_ids?.[scene.id] !== context?.reviewed_task) return '待采用'
+  return context?.objects?.length ? '已采用' : '无对象'
 }
 
 /** 默认只勾选从未提取的场次，已确认和待采用的结果均须明确选择重提。 */

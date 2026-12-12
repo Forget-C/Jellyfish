@@ -72,6 +72,7 @@ async def extract_objects(db, project_id, draft, scene_id, request_id, *, assets
     return await submit_one_shot_task(
         db, operation=SCENE_OBJECT_EXTRACTION, request_id=request_id.hex, inputs=inputs,
         target_type='storyboard_objects', target_id=key, project_id=project_id, reject_active=True,
+        snapshot_metadata={'suggested_images': {a.id: a.main_image_file_id for a in assets[:120]}},
         title='提取场次对象', request_payload=payload, metadata={'draft_id': draft.id, 'scene_id': scene.id})
 
 
@@ -158,15 +159,15 @@ async def adopt_objects(db, project_id, draft, edit, context):
     previous = draft.contexts.get(edit.scene_id)
     if edit.object_action == 'skip':
         context.reviewed_task = options.task_id
+        context.skipped_objects = True
         return
     if previous:
         context.objects = previous.objects
+        context.skipped_objects = previous.skipped_objects
         context.reviewed_task = previous.reviewed_task
         context.partial_object_task = previous.partial_object_task
         context.pending_object_ids = previous.pending_object_ids
     if edit.object_action == 'saved':
-        if not context.objects:
-            raise HTTPException(409, '请等待对象提取或明确跳过')
         validate_assets(options.assets, context.objects)
         return
     objects = {item.id: item for item in context.objects}
@@ -191,7 +192,8 @@ async def adopt_objects(db, project_id, draft, edit, context):
         if identity not in candidates:
             raise HTTPException(422, '该对象不属于本场候选')
         item = AdoptedObject(**candidates[identity].model_dump(exclude={'asset_id', 'image_file_id', 'story_id'}))
-        if story_id := edit.story_ids.get(identity):
+        story_id = edit.story_ids.get(identity)
+        if story_id and story_id != identity:
             if (story_id, item.kind) not in available or story_id in used:
                 raise HTTPException(422, '请重新核对本场对象的故事身份')
             used.add(story_id)
@@ -205,6 +207,8 @@ async def adopt_objects(db, project_id, draft, edit, context):
             item.asset_id, item.image_file_id = asset.id, asset.main_image_file_id
         objects[identity] = item
     context.objects = list(objects.values())
+    if context.objects:
+        context.skipped_objects = False
     if len({(obj.kind, obj.story_id or obj.id) for obj in context.objects}) != len(context.objects):
         raise HTTPException(409, '同一场次不能重复采用同一故事身份')
 

@@ -116,7 +116,14 @@ async def save_context(db, project_id, chapter_id, draft_id, body):
     """在同一草稿锁内保存依据并读取受影响的场次。"""
     row = await lock_draft(db, project_id, chapter_id, draft_id)
     row.record_action()
-    await storyboard_context.prepare_context(db, project_id, row, read_draft(row), body)
+    draft = read_draft(row)
+    if body.scope == 'context' and body.object_action == 'adopt':
+        review = await storyboard_identity.overview(db, project_id, draft)
+        for item in review.items:
+            key = item.candidate.id
+            if key in body.choices and item.reason and key not in body.story_ids:
+                raise HTTPException(409, '请逐项核对存在冲突的对象')
+    await storyboard_context.prepare_context(db, project_id, row, draft, body)
     return await progress(db, row, project_id)
 
 
