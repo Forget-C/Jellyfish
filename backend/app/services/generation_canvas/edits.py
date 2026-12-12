@@ -12,7 +12,7 @@ from app.models.generation_canvas import GenerationCanvas
 from app.schemas.canvas_assistant_structure import (
     AddCanvasCardTarget, AdoptFirstFrameTarget, ChapterSceneTarget, ConnectCardsTarget, VideoInputTarget,
 )
-from app.schemas.canvas_edit_intents import CanvasEditIntent, DeleteCardEdit, DisconnectCardsEdit, ModelPromptSegmentEdit, ReleaseBindingEdit
+from app.schemas.canvas_edit_intents import AcceptanceRequirementEdit, CanvasEditIntent, DeleteCardEdit, DisconnectCardsEdit, ModelPromptSegmentEdit, ReleaseBindingEdit
 from app.schemas.generation_canvas import (
     CanvasCard, CanvasDiagnostic, CanvasDocument, CanvasRead, CanvasSave, CanvasStoryboard, GenerationCanvasEdge, GenerationCanvasGroup,
 )
@@ -359,6 +359,8 @@ def _group_from_candidate(before: CanvasDocument, after: CanvasDocument, group_i
             sources.add(edit.card_id)
         if isinstance(edit.target, ConnectCardsTarget):
             sources.update((edit.target.source_card, edit.target.target_card))
+        if isinstance(edit.target, AcceptanceRequirementEdit):
+            sources.update(source.card_id for source in edit.target.sources)
         if isinstance(edit.target, ModelPromptSegmentEdit):
             sources.update(edit.target.basis_ids or ())
             if edit.target.text_source_id and edit.target.text_source_id != edit.card_id:
@@ -429,7 +431,8 @@ async def _project_intents(store, canvas, document, group_id: str, intents: list
             if field is not None:
                 current = field.text
                 if current == change.before:
-                    if outputs is None and isinstance(change.target, ModelPromptSegmentEdit) and change.target.basis_ids:
+                    if outputs is None and ((isinstance(change.target, ModelPromptSegmentEdit) and change.target.basis_ids)
+                                            or (isinstance(change.target, AcceptanceRequirementEdit) and change.target.sources)):
                         outputs = await CanvasCurrentState(store.db, store.project_id).current_outputs(canvas)
                     apply_text(card, field, change.target, change.after, document, outputs=outputs)
                     continue

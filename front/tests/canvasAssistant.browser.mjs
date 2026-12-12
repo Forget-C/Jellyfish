@@ -331,7 +331,15 @@ const provider = createHttpServer(async (request, response) => {
     const editChange = change => ({ kind: 'edit_field', change })
     const preview = groups => ({ name: 'preview_canvas_changes', arguments: JSON.stringify({ groups }) })
     let answer = { role: 'assistant', content: requestEdit ? '已给出修改建议' : useSkill ? '建议保持景别，再选择机位。' : '找到原先的草稿' }
-    if (result && process.env.CANVAS_ASSISTANT_CHECK_ONLY) {
+    if (result && process.env.CANVAS_ASSISTANT_PREPARE_ONLY) {
+      const review = draft.cards.find(card => card.id === 'check')
+      const requirement = (requirement_id, text, sources) => editChange({ card_id: review.id, text,
+        target: { kind: 'acceptance_requirement', requirement_id, sources } })
+      answer = proposed ? { role: 'assistant', content: '请核对验收要求' }
+        : { role: 'assistant', tool_calls: [{ id: 'proposal', type: 'function', function: preview([{
+          title: '准备验收', changes: [requirement('general', '保持构图'), requirement('hand', '右手握伞', [review.check_candidates[0].source])],
+        }]) }] }
+    } else if (result && process.env.CANVAS_ASSISTANT_CHECK_ONLY) {
       answer = messages.some(item => item.tool_call_id === 'once') ? { role: 'assistant', content: '收到' }
         : { role: 'assistant', tool_calls: [{ id: 'once', type: 'function', function: {
           name: 'request_canvas_check', arguments: JSON.stringify({ card_id: 'target', focus: '换手',
@@ -1000,7 +1008,44 @@ try {
     await attachment.waitFor()
     assert.equal(await panel.getByRole('button', { name: '发送消息' }).isEnabled(), true)
   }
-  if (process.env.CANVAS_ASSISTANT_CHECK_ONLY) {
+  if (process.env.CANVAS_ASSISTANT_PREPARE_ONLY) {
+    const url = canvasApi + '/' + free.id
+    const headers = { 'Content-Type': 'application/json' }
+    const saved = await fetch(url, { method: 'PUT', headers, body: JSON.stringify({
+      request_id: 'prepare', expected_revision: free.revision, document: { ...free.document,
+        cards: [{ id: 'brief', type: 'content.text', text: '人物右手持伞' }, { id: 'check', type: 'review.check' }],
+        display_titles: { 'card:brief': '雨夜' },
+        edges: [{ id: 'observe', source_card: 'brief', source_port: 'check_basis', target_card: 'check', target_port: 'check_basis' }],
+        input_order: { check: { check_basis: ['observe'] } },
+      },
+    }) })
+    assert.ok(saved.ok, await saved.clone().text())
+    const model = await fetch(url + '/assistant/model', { method: 'PATCH', headers,
+      body: JSON.stringify({ model_id: 'browser-tool-model' }) })
+    assert.ok(model.ok, await model.clone().text())
+    await page.reload()
+    await open()
+    await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill('只准备验收要求，不执行')
+    await panel.getByRole('button', { name: '发送消息' }).click()
+    const proposal = activeDecision(approvalTitle)
+    await proposal.getByText(/适用于全部关联目标.*雨夜.*brief/).waitFor({ timeout: 10000 })
+    await proposal.getByText(/已指定材料.*雨夜.*brief.*输出 1/).waitFor()
+    const applied = page.waitForResponse(response => response.request().method() === 'POST' && response.url().includes('/proposals/'))
+    await proposal.getByRole('button', { name: '同意', exact: true }).click()
+    const response = await applied
+    assert.ok(response.ok(), await response.text())
+    await page.reload()
+    const document = (await (await fetch(url)).json()).data.document
+    assert.deepEqual(document.edges.map(edge => [edge.source_card, edge.target_card]), [['brief', 'check']])
+    assert.equal(document.cards.find(card => card.id === 'check').acceptance_requirements[1].document.segments[0].source.card_id, 'brief')
+    assert.deepEqual((await (await fetch(url + '/runtime')).json()).data.runs, [])
+    assert.deepEqual((await (await fetch(url + '/checks/check/reports')).json()).data, [])
+    await openCanvasCard(page, 'check')
+    await page.getByRole('tab', { name: '验收要求' }).click()
+    const explicit = page.getByRole('textbox', { name: '要求内容 2' })
+    assert.match(await explicit.textContent(), /右手握伞/)
+    assert.equal(await explicit.isEditable(), true)
+  } else if (process.env.CANVAS_ASSISTANT_CHECK_ONLY) {
     const url = canvasApi + '/' + free.id
     const headers = { 'Content-Type': 'application/json' }
     const saved = await fetch(url, { method: 'PUT', headers, body: JSON.stringify({

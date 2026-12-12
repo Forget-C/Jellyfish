@@ -28,7 +28,7 @@ async def video_input_context(db, canvas, document, ids):
             if error.status_code != 404:
                 raise
     outputs = {}
-    if videos or any(c.type == 'reference.character' and c.id in ids for c in document.cards):
+    if videos or any(c.type in ('reference.character', 'model.text', 'model.image') and c.id in ids for c in document.cards):
         outputs = await CanvasCurrentState(db, canvas.project_id).current_outputs(canvas, context=CanvasOutputContext(document))
     return outputs, capabilities
 

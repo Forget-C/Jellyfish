@@ -106,17 +106,24 @@ class CanvasPlanningTools:
     async def production_details(self, cards, options: CanvasReadOptions):
         """只读取当前制作目标的公开模型能力。"""
         from app.services.generation_canvas.checks import CanvasChecks
+        from app.services.generation_canvas.output_resolution import CanvasOutputContext
         from app.services.generation_canvas.runtime import CanvasRuntime
         enriched = []
         async with self.sessions() as db:
             snapshot = None
-            if options.include_history and not self.draft:
+            checks = any(card['type'] == 'review.check' for card in cards)
+            context = CanvasOutputContext(self.planner.visible_document) if checks else None
+            if (options.include_history or checks) and not self.draft:
                 snapshot = await CanvasRuntime(db, self.project_id).snapshot(self.canvas_id)
             for card in cards:
                 if self.context.production_context.get(card['id'], {}).get('kind') == 'production' and card.get('model_id'):
                     option = await get_canvas_model_option(db, card['model_id'])
                     card = {**card, 'production_model': option.model_dump(mode='json', exclude_none=True)}
-                if snapshot and card['type'].startswith('model.') and card['id'] in self.context.target_card_ids:
+                if card['type'] == 'review.check':
+                    outputs = context.resolve_outputs(card['id'], model_outputs=snapshot.current_outputs if snapshot else {})
+                    card = {**card, 'check_candidates': [row.model_dump(mode='json', include={'source', 'token', 'available'})
+                                                          for row in outputs if row.source.card_id in self.planner.readable_card_ids]}
+                if snapshot and options.include_history and card['type'].startswith('model.') and card['id'] in self.context.target_card_ids:
                     runs = [{'run_id': run.id, 'node_id': node.id, 'status': node.status, 'result_set_id': node.result_set_id,
                              'outputs': [dict(position=index, **output.model_dump(
                                  mode='json', include={'source', 'file_id', 'text', 'modality'}))
@@ -141,7 +148,7 @@ class CanvasPlanningTools:
         page = context_page(self.context, cards, offset=options.offset, limit=options.limit, options=options)
         if options.view == 'detail':
             self.planner.observed_basis_ids.update(card['id'] for card in page['cards'])
-            if self.context.production_context:
+            if self.context.production_context or options.include_history or any(card['type'] == 'review.check' for card in page['cards']):
                 page['cards'] = await self.production_details(page['cards'], options)
         return {**page, 'catalog': [{'type': card.type, 'title': card.title} for card in catalog.cards]}
 
