@@ -18,7 +18,8 @@ export function invalidDivision(scenes: DraftScene[], chars: string[]) {
 }
 
 /** 字序从 1 开始，提交时转回同版 Unicode 字符的左闭右开区间。 */
-export function StoryboardRangeReview({ scenes, raw, edit, onCancel, onApply }: {
+export function StoryboardRangeReview({ scenes, raw, edit, onCancel, onApply, readOnly }: {
+  readOnly: boolean
   scenes: DraftScene[]
   raw: string
   edit: RangeEdit
@@ -71,12 +72,12 @@ export function StoryboardRangeReview({ scenes, raw, edit, onCancel, onApply }: 
     <strong>{item.title} · {item.span.start + 1}–{item.span.end}</strong> {sourceSlice(raw, item.span)}
   </p>)
   return <Modal open title={uiText(title)} onCancel={onCancel} cancelText={uiText("取消操作")}
-    okText={uiText("确认应用")} okButtonProps={{ disabled: !!error }} onOk={() => onApply(values)}>
+    okText={uiText("确认应用")} okButtonProps={{ disabled: readOnly || !!error }} onOk={() => onApply(values)}>
     {action === 'range' && <Space wrap>
-      <label>{uiText("起始字序")} <InputNumber precision={0} value={first} onChange={setFirst} /></label>
-      <label>{uiText("结束字序")} <InputNumber precision={0} value={last} onChange={setLast} /></label>
+      <label>{uiText("起始字序")} <InputNumber disabled={readOnly} precision={0} value={first} onChange={setFirst} /></label>
+      <label>{uiText("结束字序")} <InputNumber disabled={readOnly} precision={0} value={last} onChange={setLast} /></label>
     </Space>}
-    {action === 'split' && <label>{uiText("后场起始字序")} <InputNumber precision={0} value={cut} onChange={setCut} /></label>}
+    {action === 'split' && <label>{uiText("后场起始字序")} <InputNumber disabled={readOnly} precision={0} value={cut} onChange={setCut} /></label>}
     <div className="storyboard-range-preview">
       <h4>{uiText("原范围")}</h4>
       {preview(scenes.slice(index, index + (action === 'merge' ? 2 : 1)))}

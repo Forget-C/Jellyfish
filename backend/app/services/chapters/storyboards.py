@@ -21,6 +21,28 @@ from app.services.task_service import AWAITING_STORYBOARD_ANSWER
 from app.models.studio import Chapter
 
 
+class EditorCommand(Contract):
+    """打开及接管可改变编辑者，刷新只做核对。"""
+
+    action: Literal['open', 'check', 'take', 'release']
+    epoch: int | None = Field(default=None, ge=0)
+
+
+class EditorAccess(Contract):
+    """不向旁观窗口泄露当前写入凭据。"""
+
+    editable: bool
+    epoch: int
+    revision: int
+
+
+def check_editor(db: AsyncSession, row: StoryboardDraft) -> None:
+    """在业务写入所持的同一行锁内核实窗口，未启用窗口的接口草稿仍按修订校验。"""
+    if ('storyboard_window' in db.info and row.editor_epoch and row.stage != 'delivered'
+            and row.editor_window != db.info['storyboard_window']):
+        raise HTTPException(409, '当前窗口只读，请先接管编辑')
+
+
 class DraftScene(Contract):
     """稳定场次身份和按 Unicode 字符定位的原文范围。"""
 
@@ -110,6 +132,10 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
         raise HTTPException(404, '未找到该分镜草稿')
     if not row:
         row = StoryboardDraft(id=draft_id.hex, chapter_id=chapter.id, revision=0, raw_text=chapter.raw_text)
+        if window := db.info.get('storyboard_window'):
+            row.editor_window = window
+            row.editor_epoch = 1
+    check_editor(db, row)
     if row.stage == 'delivered':
         raise HTTPException(409, '画布已经交付')
     # 唯一允许换版的请求是显式退回空划分。旧范围不得直接套用新版。

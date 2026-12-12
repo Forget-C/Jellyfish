@@ -1,3 +1,4 @@
+import { xStoryboardWindow } from './storyboardWindow'
 import { Alert, Button, Dropdown, Input, Modal, Select, Space } from 'antd'
 import { Navigate, useParams } from 'react-router-dom'
 import { flushSync } from 'react-dom'
@@ -43,11 +44,12 @@ type DivisionProps = {
   onSaved: (id: string, stage?: DraftRead['stage']) => void
   onEditing: (editing: boolean) => void
   autosave: SaveDraftScenes
+  readOnly: boolean
   blocked: boolean
 }
 
 /** 所有位置统一使用 Unicode 字符索引，原文只读。 */
-export function DivisionEditor({ initial, initialFocus, projectId, chapterId, onSaved, onEditing, autosave, blocked }: DivisionProps) {
+export function DivisionEditor({ initial, initialFocus, projectId, chapterId, onSaved, onEditing, autosave, readOnly, blocked }: DivisionProps) {
   const uiText = useUiText()
   const [latestVersion, setLatestVersion] = useState<string>()
   const [switching, setSwitching] = useState(false)
@@ -107,7 +109,7 @@ export function DivisionEditor({ initial, initialFocus, projectId, chapterId, on
   const analyze = async () => {
     setSaving(true)
     setError('')
-    const request = { projectId, chapterId, draftId: initial.id,
+    const request = { xStoryboardWindow, projectId, chapterId, draftId: initial.id,
       requestBody: { revision: initial.revision, source_version: initial.source_version, name: submittedName, scenes, stage: 'division' as const } }
     try {
       try {
@@ -167,7 +169,7 @@ export function DivisionEditor({ initial, initialFocus, projectId, chapterId, on
     setSaving(true)
     setError('')
     try {
-      const { data } = await StudioChaptersService.saveStoryboardDivision({ projectId, chapterId, draftId: initial.id,
+      const { data } = await StudioChaptersService.saveStoryboardDivision({ xStoryboardWindow, projectId, chapterId, draftId: initial.id,
         requestBody: { revision: initial.revision, source_version: initial.source_version, name: submittedName, scenes, stage } })
       if (!data) throw new Error(uiText("草稿保存失败"))
       saved(data.id, stage)
@@ -178,7 +180,7 @@ export function DivisionEditor({ initial, initialFocus, projectId, chapterId, on
     if (!latestVersion) return
     setSaving(true)
     try {
-      await StudioChaptersService.saveStoryboardDivision({ projectId, chapterId, draftId: initial.id,
+      await StudioChaptersService.saveStoryboardDivision({ xStoryboardWindow, projectId, chapterId, draftId: initial.id,
         requestBody: { revision: initial.revision, source_version: latestVersion, name, scenes: [], stage: 'division' } })
       saved(initial.id)
     } catch (cause) { setError(apiErrorMessage(cause)) }
@@ -212,7 +214,7 @@ export function DivisionEditor({ initial, initialFocus, projectId, chapterId, on
       {latestVersion && <Alert type="info" message={uiText("章节原文已更新，当前仍沿用原版本")}
         action={<Button disabled={saving} onClick={() => setSwitching(true)}>{uiText("改用最新原文")}</Button>} />}
       <Modal open={switching} title={uiText("改用最新原文")} onCancel={() => setSwitching(false)}
-        confirmLoading={saving} okText={uiText("确认切换并重新划分")} onOk={() => void switchSource()}>
+        confirmLoading={saving} okButtonProps={{ disabled: readOnly }} okText={uiText("确认切换并重新划分")} onOk={() => void switchSource()}>
         {uiText("切换后将清空本次划分、参考选择和生成结果。原任务仍保留。")}
       </Modal>
       {analysis && <Alert type={running || analysis.status === 'succeeded' ? 'info' : 'warning'}
@@ -221,7 +223,7 @@ export function DivisionEditor({ initial, initialFocus, projectId, chapterId, on
       <div className={list ? 'storyboard-division-columns show-list' : 'storyboard-division-columns show-source'}>
         <ChapterSourceSelection projectId={projectId} chapterId={chapterId} browseKey={JSON.stringify([chapterId, initial.id.replace(/-/g, '')])} raw={initial.raw_text}
           marks={scenes.map(scene => ({ ...scene, label: scene.title }))} span={span} focusId={focus}
-          fontSize={fontSize} locate={locate} onSelect={select} onScene={showScene} actions={<>
+          readOnly={readOnly} fontSize={fontSize} locate={locate} onSelect={select} onScene={showScene} actions={<>
             <Select aria-label={uiText("原文字号")} value={fontSize} onChange={setFontSize}
               options={[14, 16, 18, 20, 24].map(value => ({ value, label: uiText("{{value}} 号", { value }) }))} />
             <Button disabled={saving || running || !span || overlap || !chars.slice(span.start, span.end).join('').trim()}
@@ -271,7 +273,7 @@ export function DivisionEditor({ initial, initialFocus, projectId, chapterId, on
           </article>)}
         </div>
       </div>
-      {edit && <StoryboardRangeReview scenes={scenes} raw={initial.raw_text} edit={edit} onCancel={() => setEdit(undefined)}
+      {edit && <StoryboardRangeReview readOnly={readOnly} scenes={scenes} raw={initial.raw_text} edit={edit} onCancel={() => setEdit(undefined)}
         onApply={values => {
           persist(values)
           setEdit(undefined)
@@ -280,7 +282,7 @@ export function DivisionEditor({ initial, initialFocus, projectId, chapterId, on
         }} />}
     </WorkspaceScrollPanel>
     <Modal open={!!confirmStage} title={uiText("离开划分")} okText={uiText("确认离开")}
-      cancelText={uiText("继续划分")} okButtonProps={{ disabled: saving }}
+      cancelText={uiText("继续划分")} okButtonProps={{ disabled: saving || readOnly }}
       onCancel={() => setConfirmStage(undefined)}
       onOk={() => {
         setConfirmStage(undefined)

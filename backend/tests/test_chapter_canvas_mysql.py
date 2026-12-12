@@ -98,6 +98,25 @@ async def test_concurrent_direct_creation():
             assert (await client.get(draft_path, params=query)).json()['data']['scenes'] == []
             listing = (await client.get(path, params=query)).json()['data']['items']
             assert [item['id'] for item in listing if item['name'] == '同名'] == [created['id']]
+            editor = draft_path + '/editor'
+            windows = [{'X-Storyboard-Window': str(uuid4())} for _ in range(3)]
+            opened = await client.post(editor, params=query, headers=windows[0], json={'action': 'open'})
+            access = opened.raise_for_status().json()['data']
+            assert access['editable']
+            read = await client.post(editor, params=query, headers=windows[1], json={'action': 'open'})
+            assert not read.raise_for_status().json()['data']['editable']
+            take = {'action': 'take', 'epoch': access['epoch']}
+            claims = await asyncio.gather(*(client.post(editor, params=query, headers=window, json=take)
+                                            for window in windows[1:]))
+            assert sorted(response.status_code for response in claims) == [200, 409]
+            winner = windows[1 + next(i for i, response in enumerate(claims) if response.is_success)]
+            payload = {**autosave, 'revision': emptied.json()['data']['revision']}
+            for invalid in [windows[0], {}]:
+                stale = await client.put(draft_path, params=query, headers=invalid, json=payload)
+                assert stale.status_code == 409
+            updated = await client.put(draft_path, params=query, headers=winner, json=payload)
+            assert updated.raise_for_status().json()['data']['scenes'][0]['title'] == '进门'
+            assert (await client.put(draft_path, params=query, headers=winner, json=edit)).status_code == 409
     finally:
         app.dependency_overrides.pop(get_db)
         await engine.dispose()

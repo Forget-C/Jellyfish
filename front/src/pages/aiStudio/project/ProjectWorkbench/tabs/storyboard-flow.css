@@ -94,3 +94,14 @@
   #storyboard-config .storyboard-division-columns.show-list .chapter-source-reader,
   .storyboard-division-columns.show-source .storyboard-division-scenes { display: none; }
 }
+
+.storyboard-editor-fields {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
