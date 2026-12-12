@@ -46,7 +46,7 @@ def _request_error(context, user, card_id, focus, quality, run_id, node_id, posi
     return _invalid_scope(context, card_id, focus, quality, run_id, node_id, position, joint)
 
 
-def assistant_check_tool(planning, turn_id):
+def assistant_check_tool(planning, turn_id, checkpoint):
     """只在已保存的画布上为当前选区提供验收工具。"""
     @tool(return_direct=True)
     async def request_canvas_check(runtime: ToolRuntime, card_id: str,
@@ -61,7 +61,7 @@ def assistant_check_tool(planning, turn_id):
         if reason := _request_error(context, user, card_id, focus, quality, run_id, node_id, position, joint, keys, target_card_id):
             return reason
         canvas_id = planning.canvas_id
-        async with planning.sessions.begin() as db:
+        async with planning.sessions() as db:
             checks = CanvasChecks(db, planning.project_id)
             canvas = await checks.store.get(canvas_id, lock=True)
             session = await db.get(CanvasAssistantSession, canvas_id, with_for_update=True)
@@ -85,7 +85,8 @@ def assistant_check_tool(planning, turn_id):
                     result = await _review(checks, canvas, card_id, report_id, receipt, focus, quality,
                                            run_id, node_id, position, check_model_id, target_card_id)
                 else:
-                    result = await _batch(checks, canvas, card_id, report_id, stage, keys, check_model_id, user)
+                    result = await _batch(checks, canvas, card_id, report_id, stage, keys, check_model_id, user, session, checkpoint)
+                await db.commit()
                 return result
             except CanvasDomainError as error:
                 await db.rollback()
@@ -184,7 +185,7 @@ def describe_entry(row):
     return ' · '.join(filter(None, (target, _METHODS.get(row.observation_method), items)))
 
 
-async def _batch(checks, canvas, card_id, request_id, stage, keys, check_model_id, user):
+async def _batch(checks, canvas, card_id, request_id, stage, keys, check_model_id, user, session, checkpoint):
     runs = canvas_check_runs(checks.db, checks.project_id)
     available = await runs.preview_batch(canvas.id, card_id, stage, check_model_id)
     by_key = {row.key: row for row in available if not row.reason and row.basis}
@@ -193,12 +194,13 @@ async def _batch(checks, canvas, card_id, request_id, stage, keys, check_model_i
     rows = [by_key[key] for key in keys]
     card = CheckCard.model_validate(next(card for card in canvas.document['cards'] if card['id'] == card_id))
     model, reason = await checks.check_model(card, check_model_id)
-    if not model:
-        return reason
     calls = sum(row.estimated_calls for row in rows)
+    if calls and not model:
+        return reason
+    method = f'验收模型 {model.model_name}' if calls else '仅执行确定性规则，无需验收模型'
     body = CanvasBatchRun(request_id=request_id, stage=stage, keys=keys, expected_calls=calls, check_model_id=check_model_id)
     summary = ('验收卡 ' + card_id + ' · ' + ('生成前检查' if stage == 'pre' else '产物验收') + ' · '
-               + '；'.join(map(describe_entry, rows)) + f'。验收模型 {model.model_name}，预计调用 {calls} 次。')
+               + '；'.join(map(describe_entry, rows)) + f'。{method}，预计调用 {calls} 次。')
     command = (rf'(?:请|帮我)?(?:使用|用)验收卡\s*{re.escape(card_id)}\s*按(?:已有|当前|现有)配置'
                rf'验收\s*{re.escape(rows[0].target_card_id)}\s*的生成前输入[。！!]?')
     if not (stage == 'pre' and len(rows) == 1 and calls <= 1 and not check_model_id
@@ -207,5 +209,13 @@ async def _batch(checks, canvas, card_id, request_id, stage, keys, check_model_i
         answer = interrupt({'text': summary + '是否提交？', 'options': ['确认验收', '暂不验收'], 'check_signature': signature})
         if answer != {'answer': '确认验收', 'check_signature': signature}:
             return '未确认当前验收范围，未提交任务。'
+    else:
+        token, canvas_id = session.pending_token, canvas.id
+        await checks.db.rollback()
+        await checkpoint.report_progress(reply=summary)
+        canvas = await checks.store.get(canvas_id, lock=True)
+        await checks.db.refresh(session, with_for_update=True)
+        if session.pending_token != token or (session.pending_request or {}).get('instructions'):
+            return '本轮已变化，未提交验收。'
     reports = await runs.run_batch(canvas.id, card_id, body)
     return summary + '已提交，可在该验收卡的检查记录查看报告 ' + '、'.join(report.id for report in reports)

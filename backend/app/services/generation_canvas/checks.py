@@ -292,7 +292,7 @@ class CanvasChecks:
     async def archived_reports(self, canvas_id: str) -> list[CanvasCheckReportRead]:
         """List reports whose original check card is absent from the saved canvas."""
         canvas = await self.store.get(canvas_id)
-        live = [key for key, kind in canvas.card_types.items() if kind == 'review.check']
+        live = [card['id'] for card in canvas.document['cards'] if card['type'] == 'review.check']
         rows = await self.db.scalars(select(CanvasCheckReport).where(
             CanvasCheckReport.canvas_id == canvas_id, CanvasCheckReport.check_card_id.not_in(live),
         ).order_by(CanvasCheckReport.created_at.desc(), CanvasCheckReport.id.desc()))

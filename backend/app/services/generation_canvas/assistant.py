@@ -1676,7 +1676,7 @@ class CanvasAssistant:
                 tools.extend(entry for entry in model_adapter.native_tools() if entry.name != 'read_canvas')
                 if checkpoint and not model_adapter.planning.draft and any(
                         card['type'] == 'review.check' and card['id'] in context.target_card_ids for card in context.cards):
-                    tools.append(assistant_check_tool(model_adapter.planning, turn_id))
+                    tools.append(assistant_check_tool(model_adapter.planning, turn_id, checkpoint))
                     guidance += ('只有用户主动要求验收时，先 read_canvas(view="detail", include_history=true) 查看真实验收卡和 check_plans。'
                                  'request_canvas_check 的 card_id 必须是该验收卡 ID。常规检查传 stage 和选定的 keys，顺序即验收顺序。'
                                  '代选模型时读取计划和执行都传相同的 check_model_id。无验收卡时只准备建卡连线提案。生成后验收须等待实际结果并重新确认。单次专项传 target_card_id 和 focus，'

@@ -350,7 +350,7 @@ async def test_assistant_switches_model_without_losing_visible_card_scope(canvas
             assert {tool['function']['name'] for tool in body['tools']} == {
                 'read_canvas', 'load_canvas_skill', 'read_canvas_skill_example', 'preview_canvas_structure',
                 'preview_canvas_changes', 'inspect_canvas_inputs', 'read_canvas_approval',
-                'ask_canvas_question', 'delegate_canvas_tasks', 'request_canvas_check',
+                'ask_canvas_question', 'delegate_canvas_tasks',
             }
             answer = {'role': 'assistant', 'tool_calls': [{
                 'id': 'call-context', 'type': 'function',

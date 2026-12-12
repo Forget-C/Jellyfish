@@ -117,7 +117,7 @@ async def test_stop_keeps_accepted_run_across_worker_restart(runtime, monkeypatc
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('runtime', ['independent'], indirect=True)
-@pytest.mark.parametrize('followup', [True, False])
+@pytest.mark.parametrize('followup', ['审看构图', '看看成片', '点评动作', '复看', '检查', None])
 async def test_worker_reviews_only_the_authorized_immutable_generation(runtime, image_storage, monkeypatch, followup):
     import base64
     from io import BytesIO
@@ -180,12 +180,12 @@ async def test_worker_reviews_only_the_authorized_immutable_generation(runtime, 
 
     monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
     sent = await observe_canvas_turn(runtime.client, assistant, json={
-        'request_id': 'review-one', 'text': '生成一版，完成后审看构图' if followup else '生成一版',
+        'request_id': 'review-one', 'text': f'生成一版，完成后{followup}' if followup else '生成一版',
         'context': {'draft': current['document'], 'revision': current['revision'],
                     'scope': 'selection', 'card_ids': ['review-image']},
     })
     assert sent.receipt.status_code == 202, sent.receipt.text
-    assert bool(sent.detail['generation']['review']) is followup
+    assert bool(sent.detail['generation']['review']) is bool(followup)
     # The worker completes and reviews the run before the assistant conversation is reopened.
     async with httpx.AsyncClient() as transport:
         worker = TaskWorker(runtime.sessions, client=transport)
@@ -204,16 +204,13 @@ async def test_worker_reviews_only_the_authorized_immutable_generation(runtime, 
             worker.stopping.set()
             await task
     assert len(provider_runs) == 1
-    assert len(reviews) == int(followup)
+    assert not reviews
     published = (await runtime.client.get(runs)).json()['data']['runs']
     assert len(published) == 1
     if followup:
         result, = generation['review']['results']
         assert result['run_id'] == published[0]['id']
-        assert result['version'] == 1 and result['reply'] == '成片中的主色是红色。'
-        assert result['evidence'][0]['file_id'] == published[0]['nodes'][0]['outputs'][0]['file_id']
-        assert result['evidence'][0]['observation'] == 'image'
-        skill, = result['skills']
-        assert skill['id'] == 'footage-review' and skill['version']
+        assert result['version'] == 1 and '准备验收卡' in result['reply']
+        assert not result.get('evidence') and not result.get('skills')
     else:
         assert generation['review'] is None

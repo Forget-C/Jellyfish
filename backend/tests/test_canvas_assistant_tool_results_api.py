@@ -301,7 +301,7 @@ async def test_large_canvas_result_before_model_context_and_scoped_reread(canvas
 @pytest.mark.asyncio
 async def test_parallel_canvas_reads_share_remaining_context_and_keep_ordinary_results(canvas_client, monkeypatch):
     provider_requests = []
-    window = 16900
+    window = 17400
     real_send = httpx.AsyncClient.send
 
     async def respond(client, request, **kwargs):
@@ -344,7 +344,7 @@ async def test_parallel_canvas_reads_share_remaining_context_and_keep_ordinary_r
     assert sorted(results) == list(range(0, 16, 2))
     assert len(results[0]['cards']) == 2
     sizes = [len(page['cards']) for page in results.values()]
-    assert 1 in sizes, sizes
+    assert 1 in sizes and 0 in sizes, sizes
     assert any(page.get('context_limited') for page in results.values())
     observed = []
     for offset, page in sorted(results.items()):
