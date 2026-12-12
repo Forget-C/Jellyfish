@@ -52,6 +52,8 @@ export function CrossSceneObjects({ actions, blocked, projectId, chapterId, draf
   const asset = (item: CrossSceneItem) => id(item) in assets ? assets[id(item)] : item.asset_id
   const resource = (value?: string | null) => review?.assets.find(row => row.id === value)
   const chosen = items.filter(item => selected.includes(id(item)))
+  const unresolved = (item: CrossSceneItem) => item.reason && (item.reason === '参考图已变化'
+    ? !(id(item) in assets) : !(id(item) in stories))
   const ready = items.filter(item => !item.adopted && !item.reason && item.story_id)
   const adopted = items.filter(item => item.adopted).length
   const common = chosen.length > 1 && chosen.every(item => item.candidate.kind === chosen[0].candidate.kind)
@@ -94,7 +96,7 @@ export function CrossSceneObjects({ actions, blocked, projectId, chapterId, draf
         label: uiText("采用全部无冲突对象（{{count}}）", { count: ready.length }),
         disabled: blocked || saving || !ready.length, onClick: () => prepare(ready, true),
       }]} />}
-      <Button type="primary" disabled={blocked || saving || (!chosen.length && !ready.length)}
+      <Button type="primary" disabled={blocked || saving || chosen.some(unresolved) || (!chosen.length && !ready.length)}
         onClick={() => chosen.length ? prepare(chosen, false) : prepare(ready, true)}>
         {chosen.length ? uiText("采用所选对象（{{count}}）", { count: chosen.length })
           : uiText("采用全部无冲突对象（{{count}}）", { count: ready.length })}
@@ -130,14 +132,17 @@ export function CrossSceneObjects({ actions, blocked, projectId, chapterId, draf
           {name(item)}
         </Checkbox>
         {item.adopted && <Tag color="success">{uiText("已采用")}</Tag>}
-        {item.reason && <Tag color="warning">{uiText(item.reason)}</Tag>}
+        {unresolved(item) && <Tag color="warning">{uiText(item.reason!)}</Tag>}
         <p>{item.candidate.description} · {item.candidate.excerpt}</p>
         {related.length > 1 && <p>{uiText("同一身份")} · {related.map(title).join('、')}</p>}
         {selected.includes(value) && <Space wrap>
-          <Select aria-label={uiText("{{name}}的故事身份", { name: name(item) })} value={story(item)}
+          <Select aria-label={uiText("{{name}}的故事身份", { name: name(item) })} placeholder={uiText("请选择故事身份")}
+            value={unresolved(item) && item.reason !== '参考图已变化' ? undefined : story(item)}
             options={[{ label: uiText("独立身份"), value }, ...items.filter(row => (row.adopted || selected.includes(id(row))) && id(row) !== value &&
               row.candidate.kind === item.candidate.kind && story(row) === id(row)).map(row => ({ label: name(row), value: id(row) }))]}
             onChange={next => setStories({ ...stories, [value]: next })} />
+          {unresolved(item) && item.reason === '参考图已变化' && <Button
+            onClick={() => setAssets({ ...assets, [value]: null })}>{uiText("仅用文字")}</Button>}
           <Select allowClear aria-label={uiText("{{name}}的本场参考", { name: name(item) })} placeholder={uiText("纯文字")}
             value={asset(item) ?? undefined} options={options(item)}
             onChange={next => setAssets({ ...assets, [value]: next ?? null })} />

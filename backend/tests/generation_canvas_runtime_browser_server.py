@@ -269,6 +269,14 @@ class ControlledModel:
         if args.get('script_text', '').startswith('甲组。') and 'mode' in args:
             return SimpleNamespace(content=json.dumps({'shots': [{'id': 'group', 'excerpt': args['script_text'],
                 'object_ids': [args['objects'][0]['id']]}]}))
+        if args.get('script_text', '').startswith('丁组。') and 'mode' not in args:
+            known = next(item for item in args['confirmed_stories'] if item['name'] == '甲成员06')
+            return SimpleNamespace(content=json.dumps({'objects': [
+                {'kind': 'character', 'name': '甲成员06', 'excerpt': '甲成员06。', 'story_id': known['id']},
+                {'kind': 'character', 'name': '甲成员07', 'excerpt': '甲成员07。'},
+                *[{'kind': 'prop', 'name': name, 'excerpt': name + '。', 'description': '展柜道具'}
+                  for name in ('花瓶', '铜灯', '茶杯', '砚台', '木盒')],
+                {'kind': 'character', 'name': '游客', 'excerpt': '游客。', 'asset_id': 'object-browser-character'}]}))
         if args.get('script_text', '').startswith('丙组。') and 'mode' not in args:
             known = next(item for item in args['confirmed_stories'] if item['name'] == '甲成员06')
             return SimpleNamespace(content=json.dumps({'objects': [

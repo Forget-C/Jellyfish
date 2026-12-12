@@ -32,17 +32,18 @@ class DraftAnalysis(Contract):
 
 
 class SceneContextEdit(Contract):
-    """scope 为 note 时只保存本场补充，为 shared_notes 时只保存共享解释。"""
+    """note 只保存本场补充，shared_notes 只保存共享解释，remove_object 只移除指定对象。"""
 
     revision: int
     scene_id: Identity
-    scope: Literal['context', 'note', 'shared_notes'] = 'context'
+    scope: Literal['context', 'note', 'remove_object', 'shared_notes'] = 'context'
+    object_id: Identity | None = None
     shooting_notes: list[DraftShootingNote] | None = Field(default=None, max_length=100)
     note: str = Field(default='', max_length=10000)
     model_id: Identity | None = None
     model_changed: bool = False
     object_task: str | None = None
-    object_action: Literal['saved', 'skip', 'adopt', 'refresh', 'discard'] = 'skip'
+    object_action: Literal['saved', 'skip', 'adopt', 'refresh', 'discard'] = 'saved'
     choices: dict[str, str | None] = Field(default_factory=dict)
     expected_images: dict[str, Identity] = Field(default_factory=dict)
     story_ids: dict[str, Identity] = Field(default_factory=dict)
@@ -57,6 +58,7 @@ class SceneContext(Contract):
     individual_model: bool = False
     batch_model: bool = False
     objects: list[AdoptedObject] = Field(default_factory=list)
+    skipped_objects: bool = False
     reviewed_task: str | None = None
     partial_object_task: str | None = None
     pending_object_ids: list[Identity] | None = None
@@ -97,6 +99,11 @@ async def prepare_context(db, project_id, row, draft, edit: SceneContextEdit):
     previous = draft.contexts.get(scene.id, SceneContext())
     if edit.scope == 'note':
         context = previous.model_copy(update={'note': edit.note.strip()})
+    elif edit.scope == 'remove_object':
+        objects = [item for item in previous.objects if item.id != edit.object_id]
+        if len(objects) == len(previous.objects):
+            raise HTTPException(409, '请重新核对已采用对象')
+        context = previous.model_copy(update={'objects': objects})
     else:
         option = await video_option(db, edit.model_id) if edit.model_id else None
         context = SceneContext(note=edit.note.strip(), model_id=edit.model_id, model_name=option.name if option else None)

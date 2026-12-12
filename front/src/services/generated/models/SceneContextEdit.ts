@@ -4,12 +4,13 @@
 /* eslint-disable */
 import type { DraftShootingNote } from './DraftShootingNote';
 /**
- * scope 为 note 时只保存本场补充，为 shared_notes 时只保存共享解释。
+ * note 只保存本场补充，shared_notes 只保存共享解释，remove_object 只移除指定对象。
  */
 export type SceneContextEdit = {
     revision: number;
     scene_id: string;
-    scope?: 'context' | 'note' | 'shared_notes';
+    scope?: 'context' | 'note' | 'remove_object' | 'shared_notes';
+    object_id?: (string | null);
     shooting_notes?: (Array<DraftShootingNote> | null);
     note?: string;
     model_id?: (string | null);

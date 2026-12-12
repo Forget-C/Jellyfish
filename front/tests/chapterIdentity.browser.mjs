@@ -56,6 +56,97 @@ try {
     }
     assert.fail('等待任务超时 ' + url)
   }
+  // 跳过是场次决定；放弃候选和移除对象均不代替跳过。
+  {
+    const text = '阿青进门。甲组。甲一。甲二。乙组。乙一。乙二。'
+    await request(studio + '/chapters', 'POST', { id: 'skip', project_id: project, index: 1, title: '跳过', raw_text: text })
+    const id = crypto.randomUUID()
+    const path = studio + '/chapters/skip/storyboard-drafts/' + id
+    const read = () => request(path + query)
+    const draft = { stage: 'configure', source_version: createHash('sha256').update(text).digest('hex'),
+      scenes: [{ id: 'door', title: '开门', span: { start: 0, end: 5 } },
+        { id: 'a', title: '甲组', span: { start: 5, end: 14 } },
+        { id: 'b', title: '乙组', span: { start: 14, end: text.length } }] }
+    await request(path + query, 'PUT', { ...draft, revision: 0 })
+    await page.goto(origin + '/projects/' + project + '?tab=chapters&canvases=skip&draft=' + id)
+    const button = name => page.getByRole('button', { name, exact: true })
+    const edit = button('核对生成依据')
+    const save = button('保存生成依据')
+    const generate = button('生成本场分镜')
+    const range = page.getByRole('navigation', { name: '场次范围' })
+    await edit.click()
+    await button('跳过对象参考').click()
+    await save.click()
+    await edit.waitFor()
+    await page.reload()
+    await edit.waitFor()
+    assert.equal((await read()).contexts.door.skipped_objects, true)
+    await range.getByText('已跳过', { exact: true }).waitFor()
+    await button('批量提取对象').click()
+    await button('提取所选（2 场）').click()
+    await range.getByText('待采用', { exact: true }).nth(1).waitFor()
+    assert.deepEqual(Object.keys((await read()).object_task_ids).sort(), ['a', 'b'])
+    await button('查看场次 · 甲组').click()
+    await edit.click()
+    await button('确认采用').click()
+    await edit.waitFor()
+    const confirmed = await read()
+    await edit.click()
+    await button('跳过对象参考').click()
+    const skip = page.getByRole('dialog', { name: '跳过本场对象参考' })
+    await skip.getByText(/清除.*2.*重新生成/).waitFor()
+    await skip.getByRole('button', { name: /取.*消/ }).click()
+    assert.equal((await read()).revision, confirmed.revision)
+    await button('更新对象').click()
+    await button('放弃候选').click()
+    await save.click()
+    await edit.waitFor()
+    const kept = await read()
+    assert.deepEqual(kept.contexts.a.objects, confirmed.contexts.a.objects)
+    assert.equal(kept.contexts.a.skipped_objects, false)
+    const remove = async name => {
+      await edit.click()
+      await button('移除对象 · ' + name).click()
+      await button('确认移除').click()
+      await edit.waitFor()
+    }
+    await remove('甲二')
+    assert.deepEqual((await read()).contexts.a.objects, [confirmed.contexts.a.objects[0]])
+    await remove('甲一')
+    await page.reload()
+    await generate.waitFor()
+    assert.equal((await read()).contexts.a.skipped_objects, false)
+    await button('查看场次 · 乙组').click()
+    await edit.click()
+    await page.getByRole('checkbox', { name: '乙二' }).uncheck()
+    await button('确认采用').click()
+    await edit.waitFor()
+    await remove('乙一')
+    await page.reload()
+    await edit.waitFor()
+    const blocked = await read()
+    assert.equal(blocked.contexts.b.skipped_objects, false)
+    assert.ok(blocked.blocked_scenes.b)
+    assert.equal(await generate.count(), 0)
+    await edit.click()
+    await button('跳过对象参考').click()
+    const saving = page.waitForRequest(req => req.method() === 'PUT' && req.url().includes('/context?'))
+    await save.click()
+    await generate.waitFor()
+    const skipped = await read()
+    assert.equal(skipped.contexts.b.skipped_objects, true)
+    const headers = { 'X-Storyboard-Window': (await saving).headers()['x-storyboard-window'] }
+    const invalid = await page.request.put(path + '/context' + query, { headers, data: {
+      revision: skipped.revision, scene_id: 'a', scope: 'remove_object', object_id: confirmed.contexts.a.objects[0].id,
+    } })
+    assert.equal(invalid.status(), 409)
+    const changed = await page.request.put(path + query, { headers, data: { ...draft, revision: skipped.revision,
+      scenes: [{ ...draft.scenes[0], span: { start: 0, end: 4 } }, ...draft.scenes.slice(1)] } })
+    assert.ok(changed.ok())
+    await page.reload()
+    await range.getByRole('group', { name: '场次 1' }).getByText('未提取', { exact: true }).waitFor()
+    await range.getByRole('group', { name: '场次 3' }).getByText('已跳过', { exact: true }).waitFor()
+  }
   for (const batch of [false, true]) {
     const id = crypto.randomUUID()
     const path = base + '/storyboard-drafts/' + id
@@ -241,6 +332,74 @@ try {
   assert.equal(updated.contexts.group.objects[7].name, '甲成员04')
   assert.equal(updated.runs.length, 0)
   assert.deepEqual(await remaining(), [])
+  // 已有身份、同名异人、纯文字和更换过主图的项目参考混排。
+  const firstGroup = '甲组。甲成员06。甲成员07。'
+  const secondGroup = '丁组。甲成员06。甲成员07。花瓶。铜灯。茶杯。砚台。木盒。游客。'
+  await request(api + '/test/runtime-controls', 'POST', { group_members: [] })
+  await request(base, 'PATCH', { raw_text: firstGroup + secondGroup })
+  const safeId = crypto.randomUUID()
+  const safePath = base + '/storyboard-drafts/' + safeId
+  const readSafe = () => request(safePath + query)
+  const safeReview = safePath + '/cross-scene-objects' + query
+  const safeDraft = await request(safePath + query, 'PUT', { revision: 0, name: '安全勾选', stage: 'configure',
+    source_version: createHash('sha256').update(firstGroup + secondGroup).digest('hex'),
+    scenes: [{ id: 'a', title: '甲组', span: { start: 0, end: firstGroup.length } },
+      { id: 'd', title: '丁组', span: { start: firstGroup.length, end: firstGroup.length + secondGroup.length } }] })
+  await request(safePath + '/object-batch' + query, 'POST', { revision: safeDraft.revision, request_id: crypto.randomUUID(), targets: { a: null } })
+  const known = await until(safeReview, data => data.items.length === 2)
+  const linked = await request(safeReview, 'POST', { revision: known.revision, safe_only: true,
+    decisions: Object.fromEntries(known.items.map(item => [item.candidate.id, { task_id: item.task_id, story_id: item.story_id }])) })
+  await request(safePath + '/object-batch' + query, 'POST', { revision: linked.revision, request_id: crypto.randomUUID(), targets: { d: null } })
+  await until(safeReview, data => data.items.length === 10)
+  const photos = studio + '/entities/character/object-browser-character/images'
+  await request(photos + '/' + (await request(photos)).items[0].id, 'PATCH', { file_id: 'costume-image' })
+  await page.goto(origin + '/projects/' + project + '?tab=chapters&canvases=' + chapter + '&draft=' + safeId + '&step=configure')
+  await button('查看场次 · 丁组').click()
+  await button('核对生成依据').click()
+  await check('甲成员07').waitFor()
+  assert.ok(!await check('甲成员07').isChecked())
+  assert.ok(await check('甲成员06').isChecked())
+  const counts = text => page.getByText(text, { exact: true }).waitFor()
+  await counts('可采用 6 · 已选 6 · 待核对 2')
+  await check('花瓶').uncheck()
+  await counts('可采用 6 · 已选 5 · 待核对 2')
+  await page.getByLabel('全部类型').click()
+  await page.getByText('道具', { exact: true }).last().click()
+  await counts('5 个对象')
+  await check('全选可采用对象').click()
+  await counts('可采用 6 · 已选 6 · 待核对 2')
+  await button('确认采用').click()
+  await button('核对生成依据').waitFor()
+  const partial = (await readSafe()).contexts.d.objects
+  assert.deepEqual(partial.map(item => item.name), ['甲成员06', '花瓶', '铜灯', '茶杯', '砚台', '木盒'])
+  assert.equal(partial[0].story_id, known.items[0].candidate.id)
+  assert.deepEqual((await request(safeReview)).items.filter(item => !item.adopted).map(item => item.candidate.name), ['甲成员07', '游客'])
+  await page.reload()
+  await button('跨场对象').click()
+  await check('选择丁组 · 甲成员07').check()
+  assert.ok(await button('采用所选对象（1）').isDisabled())
+  await check('选择丁组 · 甲成员07').uncheck()
+  await check('选择丁组 · 游客').check()
+  assert.ok(await button('采用所选对象（1）').isDisabled())
+  await button('本场对象').click()
+  await button('核对生成依据').click()
+  await counts('可采用 0 · 已选 0 · 待核对 2')
+  assert.ok(await button('确认采用').isDisabled())
+  await button('定位待核对对象').click()
+  await button('甲成员07独立身份').click()
+  await check('甲成员07').check()
+  await counts('可采用 1 · 已选 1 · 待核对 1')
+  await button('定位待核对对象').click()
+  await button('游客仅用文字').click()
+  await check('游客').check()
+  await button('确认采用').click()
+  await button('核对生成依据').waitFor()
+  const resolved = (await readSafe()).contexts.d.objects
+  assert.deepEqual(resolved.slice(0, 6), partial)
+  assert.notEqual(resolved[6].id, known.items[1].candidate.id)
+  assert.equal(resolved[6].story_id, null)
+  assert.equal(resolved[7].asset_id, null)
+  assert.ok((await request(safeReview)).items.every(item => item.adopted))
   console.log('Chapter identity passed')
 } catch (error) {
   console.error(output)
