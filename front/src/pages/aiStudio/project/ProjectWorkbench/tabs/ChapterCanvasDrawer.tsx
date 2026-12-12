@@ -13,6 +13,7 @@ import { useUiText } from '../../../../../uiText'
 
 import { DivisionEditor, openDivision } from '../../../directing/StoryboardDivisionPage'
 import { StoryboardContextEditor } from '../../../directing/StoryboardContextEditor'
+import { useStoryboardEditor } from './useStoryboardEditor'
 import { useStoryboardAutosave } from './useStoryboardAutosave'
 import './storyboard-flow.css'
 
@@ -114,7 +115,8 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
     setParams(next, { replace })
   }
   const firstSave = useRef<string>()
-  const autosave = useStoryboardAutosave(projectId, chapter.id, draft, value => {
+  const editor = useStoryboardEditor(projectId, chapter.id, draftId, draft, setDraft)
+  const autosave = useStoryboardAutosave(projectId, chapter.id, draft, editor.readOnly, value => {
     setDraft(value)
     if (draftId === 'new') {
       firstSave.current = value.id
@@ -177,6 +179,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
       titleExtra={view && autosave.heading}
       onClose={() => context ? closeContext() : leave(back)}>
       {error && <Alert type="error" message={error} />}
+      {editor.notice}
       {autosave.feedback}
       {draft && !draft.delivered && !view && <Alert type="warning" message={params.has('question')
         ? uiText("指定问题已答复或已不属于当前任务") : params.has('task')
@@ -191,21 +194,26 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
             {uiText("查看待答复问题")}
           </Button>}
         </nav>
-        {context ? <StoryboardContextEditor key={context.id} projectId={projectId} chapterId={chapter.id}
-          draft={draft} scene={context} onBack={closeContext} />
-          : step === 'division' ? <DivisionEditor initial={draft} initialFocus={view.scene} autosave={autosave.saveScenes} blocked={autosave.blocked} projectId={projectId} chapterId={chapter.id}
-            onEditing={setEditingDivision} onSaved={(id, stage) => {
-              if (stage === 'division') { back(id); return }
-              if (id === draftId) setRefresh(value => value + 1)
-              openDraft(id, stage, undefined, true)
-            }} />
-          : <StoryboardGeneration key={step} sceneId={view.scene} onScene={id => openDraft(draftId, step, undefined, true, id)} autosave={autosave.saveScenes} blocked={autosave.blocked} draft={draft} projectId={projectId} chapterId={chapter.id}
-            onDirty={setDirty} progress={step === 'progress'} onBack={() => go(step === 'progress' ? 'configure' : 'division')}
-            onContext={id => leave(() => openDraft(draftId, step, id))}
-            onUpdate={(value, started) => {
-              setDraft(value)
-              if (started || params.has('question') && !value.runs?.some(run => run.question?.id === params.get('question'))) openDraft(draftId, 'progress', undefined, true, view.scene)
-            }} />}
+        <fieldset disabled={editor.readOnly} style={{ display: 'contents' }}
+          onMouseDownCapture={event => { if (editor.readOnly) event.stopPropagation() }}
+          onClickCapture={event => { if (editor.readOnly) event.stopPropagation() }}
+          onKeyDownCapture={event => { if (editor.readOnly && event.key !== 'Escape') event.stopPropagation() }}>
+          {context ? <StoryboardContextEditor key={context.id} projectId={projectId} chapterId={chapter.id}
+            draft={draft} scene={context} onBack={closeContext} />
+            : step === 'division' ? <DivisionEditor initial={draft} initialFocus={view.scene} autosave={autosave.saveScenes} blocked={autosave.blocked} projectId={projectId} chapterId={chapter.id}
+              onEditing={setEditingDivision} onSaved={(id, stage) => {
+                if (stage === 'division') { back(id); return }
+                if (id === draftId) setRefresh(value => value + 1)
+                openDraft(id, stage, undefined, true)
+              }} />
+            : <StoryboardGeneration key={step} sceneId={view.scene} onScene={id => openDraft(draftId, step, undefined, true, id)} autosave={autosave.saveScenes} blocked={autosave.blocked} draft={draft} projectId={projectId} chapterId={chapter.id}
+              onDirty={setDirty} progress={step === 'progress'} onBack={() => go(step === 'progress' ? 'configure' : 'division')}
+              onContext={id => leave(() => openDraft(draftId, step, id))}
+              onUpdate={(value, started) => {
+                setDraft(value)
+                if (started || params.has('question') && !value.runs?.some(run => run.question?.id === params.get('question'))) openDraft(draftId, 'progress', undefined, true, view.scene)
+              }} />}
+        </fieldset>
       </>}
     </ResourceEditorFrame>
   }

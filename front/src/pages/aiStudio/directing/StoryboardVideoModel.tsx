@@ -1,3 +1,4 @@
+import { xStoryboardWindow } from './storyboardWindow'
 import { Alert, Button, Modal, Radio, Select, Space } from 'antd'
 import { useEffect, useState } from 'react'
 import { StudioGenerationCanvasesService, StudioChaptersService, type CanvasModelOption, type DraftRead } from '../../../services/generated'
@@ -68,7 +69,7 @@ export function BatchVideoModelDialog({ draft, projectId, chapterId, onClose, on
   const save = async () => {
     setSaving(true)
     try {
-      const { data } = await StudioChaptersService.applyStoryboardVideoModel({ projectId, chapterId, draftId: draft.id,
+      const { data } = await StudioChaptersService.applyStoryboardVideoModel({ xStoryboardWindow, projectId, chapterId, draftId: draft.id,
         requestBody: { revision: draft.revision, model_id: model, overwrite } })
       if (!data) throw new Error(uiText("草稿保存失败"))
       onSaved(data)

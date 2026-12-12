@@ -27,8 +27,10 @@ try {
   server = await createServer({ root, cacheDir: join(output, 'vite-cache'), server: { host: '127.0.0.1', port: 4593, strictPort: true, open: false, proxy: { '/api': api } } })
   await server.listen()
   browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL || 'chrome' })
-  page = await browser.newPage({ viewport: { width: 1366, height: 768 } })
+  page = await (await browser.newContext({ viewport: { width: 1366, height: 768 } })).newPage()
   page.setDefaultTimeout(12000)
+  let editorWindow
+  page.on('request', request => { editorWindow = request.headers()['x-storyboard-window'] || editorWindow })
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
   await page.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
@@ -145,8 +147,10 @@ try {
   await page.getByText('还没有场次').waitFor()
   assert.equal(await page.getByLabel('画布名称').inputValue(), '第二套')
   const second = (await latest()).find(row => row.name === '第二套')
+  const editorHeaders = { 'Content-Type': 'application/json',
+    'X-Storyboard-Window': editorWindow }
   const concurrent = await fetch(chapters + '/chapter-a/storyboard-drafts/' + second.id + '/name?project_id=canvas-project', {
-    method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+    method: 'PATCH', headers: editorHeaders,
     body: JSON.stringify({ name: '第二套更新', expected_revision: second.revision }),
   })
   assert.ok(concurrent.ok)
@@ -168,7 +172,7 @@ try {
   assert.equal((await fetch(address.replace('canvas-project', 'other-project'))).status, 404)
   const [scene] = payload.scenes
   for (const scenes of [[], [scene, { ...scene, id: 'duplicate' }], [{ ...scene, span: { start: 0, end: 6 } }]]) {
-    const response = await fetch(address, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    const response = await fetch(address, { method: 'PUT', headers: editorHeaders,
       body: JSON.stringify({ ...payload, scenes }) })
     assert.equal(response.status, 422)
   }
@@ -223,6 +227,33 @@ try {
   await button('返回').click()
   await drawer.getByRole('button', { name: /第二套.*划分场次/ }).click()
   await page.getByText('还没有场次').waitFor()
+  const viewer = await page.context().newPage()
+  await viewer.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
+  viewer.setDefaultTimeout(12000)
+  await viewer.goto(page.url())
+  const take = viewer.getByRole('button', { name: '接管编辑', exact: true })
+  const otherName = viewer.getByLabel('画布名称', { exact: true })
+  await take.waitFor()
+  assert.ok(await otherName.isDisabled())
+  await name.fill('修改已保存')
+  await name.press('Enter')
+  await viewer.waitForFunction(() => document.querySelector('input[aria-label="画布名称"]')?.value === '修改已保存')
+  await name.fill('本地未提交的文字')
+  await take.click()
+  await page.getByText('编辑权已转移，当前窗口只读，未保存的输入仍在此处。').waitFor()
+  assert.equal(await name.inputValue(), '本地未提交的文字')
+  assert.ok(await name.isDisabled())
+  await otherName.fill('接管后的方案')
+  await otherName.press('Enter')
+  await viewer.getByText('已保存', { exact: true }).waitFor()
+  await viewer.reload()
+  await otherName.waitFor()
+  await viewer.waitForFunction(() => !document.querySelector('input[aria-label="画布名称"]')?.disabled)
+  assert.equal(await otherName.inputValue(), '接管后的方案')
+  assert.equal(await name.inputValue(), '本地未提交的文字')
+  await viewer.close()
+  await page.reload()
+  await button('接管编辑').waitFor()
   await button('返回').click()
   await drawer.waitFor()
   await page.goto('http://127.0.0.1:4593/projects/canvas-project?tab=dashboard')

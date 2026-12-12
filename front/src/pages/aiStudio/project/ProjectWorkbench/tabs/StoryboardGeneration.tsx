@@ -1,5 +1,6 @@
 import { StoryboardRange } from './StoryboardRange'
 import { BatchVideoModelDialog } from '../../../directing/StoryboardVideoModel'
+import { xStoryboardWindow } from '../../../directing/storyboardWindow'
 import { Alert, Button, Checkbox, Input, InputNumber, Select, Space } from 'antd'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -70,7 +71,7 @@ export function StoryboardGeneration({ projectId, chapterId, draft, progress, on
     } catch (cause) { setError(apiErrorMessage(cause)) }
     finally { setBusy(false) }
   }
-  const location = { projectId, chapterId, draftId }
+  const location = { xStoryboardWindow, projectId, chapterId, draftId }
   const selected = draft.scenes.filter(scene => scene.selected !== false)
   const [firstScene] = useState(selected[0]?.id)
   const configured = draft.scenes.find(scene => scene.id === (sceneId ?? firstScene)) ?? draft.scenes[0]
@@ -122,7 +123,7 @@ export function StoryboardGeneration({ projectId, chapterId, draft, progress, on
         {draft.runs.some(run => run.issues?.length) && <Checkbox checked={accepted} onChange={event => setAccepted(event.target.checked)}>
           {uiText("已核对以上问题，仍采用本次分镜")}
         </Checkbox>}
-        <Button type="primary" loading={busy} disabled={unsavedShots || !!draft.expired_reference_ids?.length || draft.conflicts?.some(item => !choices[item.current.card_id]) || (!accepted && draft.runs.some(run => run.issues?.length))}
+        <Button type="primary" aria-label={retrySave ? uiText("重试保存") : undefined} loading={busy} disabled={unsavedShots || !!draft.expired_reference_ids?.length || draft.conflicts?.some(item => !choices[item.current.card_id]) || (!accepted && draft.runs.some(run => run.issues?.length))}
           onClick={() => void deliver()}>{retrySave ? uiText("重试保存") : uiText("确认并生成画布")}</Button>
       </Space>}
     </PageToolbar>

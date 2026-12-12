@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Header, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -231,9 +231,25 @@ async def delete_chapter_canvas(chapter_id: str, project_id: str, canvas_id: str
     return empty_response()
 
 
+async def editing_db(x_storyboard_window: UUID | None = Header(default=None),
+                     db: AsyncSession = Depends(get_db, scope='function')) -> AsyncSession:
+    """把当前请求的窗口身份交给持有草稿行锁的写入服务。"""
+    db.info['storyboard_window'] = x_storyboard_window.hex if x_storyboard_window else None
+    return db
+
+
+@router.post('/{chapter_id}/storyboard-drafts/{draft_id}/editor', operation_id='storyboard_editor')
+async def storyboard_editor(chapter_id: str, project_id: str, draft_id: UUID, body: storyboards.EditorCommand,
+                            x_storyboard_window: UUID = Header(),
+                            db: AsyncSession = Depends(get_db, scope='function')) -> ApiResponse[storyboards.EditorAccess]:
+    """检查、接管或释放单份分镜草稿的编辑权，不改变业务修订。"""
+    return success_response(await storyboard_generation.editor_access(
+        db, project_id, chapter_id, draft_id, x_storyboard_window, body))
+
+
 @router.patch('/{chapter_id}/storyboard-drafts/{draft_id}/name', operation_id='storyboard_draft_rename')
 async def rename_storyboard_draft(chapter_id: str, project_id: str, draft_id: UUID, body: CanvasRename,
-                                  db: AsyncSession = Depends(get_db, scope='function')) -> ApiResponse[None]:
+                                  db: AsyncSession = Depends(editing_db)) -> ApiResponse[None]:
     """在列表重命名本次未交付方案。"""
     await storyboard_generation.rename_draft(db, project_id, chapter_id, draft_id, body.name.strip(), body.expected_revision)
     return empty_response()
@@ -249,7 +265,7 @@ async def storyboard_draft(chapter_id: str, project_id: str, draft_id: UUID,
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/revise', operation_id='revise_chapter_storyboard')
 async def revise_chapter_storyboard(chapter_id: str, project_id: str, draft_id: UUID,
                                     body: storyboard_generation.CandidateRevision,
-                                    db: AsyncSession = Depends(get_db, scope='function')) -> ApiResponse[storyboards.DraftRead]:
+                                    db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboards.DraftRead]:
     """修订本次分镜候选，重新检查受影响的场次。"""
     return success_response(await storyboard_generation.revise(db, project_id, chapter_id, draft_id, body))
 
@@ -257,14 +273,14 @@ async def revise_chapter_storyboard(chapter_id: str, project_id: str, draft_id: 
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/generate', operation_id='generate_chapter_storyboard')
 async def generate_chapter_storyboard(chapter_id: str, project_id: str, draft_id: UUID,
                                       body: storyboard_generation.GenerationRequest,
-                                      db: AsyncSession = Depends(get_db, scope='function')) -> ApiResponse[storyboards.DraftRead]:
+                                      db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboards.DraftRead]:
     """为已确认的场次启动可恢复的分镜任务。"""
     return success_response(await storyboard_generation.generate(db, project_id, chapter_id, draft_id, body))
 
 
 @router.put('/{chapter_id}/storyboard-drafts/{draft_id}', operation_id='save_storyboard_division')
 async def save_storyboard_division(chapter_id: str, project_id: str, draft_id: UUID, body: storyboards.DivisionEdit,
-                                   db: AsyncSession = Depends(get_db, scope='function')) -> ApiResponse[storyboards.DraftRead]:
+                                   db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboards.DraftRead]:
     """保存划分进度或确认本次划分。"""
     return success_response(await storyboard_generation.save_division(db, project_id, chapter_id, draft_id, body))
 
@@ -278,7 +294,7 @@ async def list_storyboard_drafts(chapter_id: str, project_id: str,
 
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/tasks/{task_id}/answer', operation_id='answer_chapter_storyboard')
 async def answer_chapter_storyboard(chapter_id: str, project_id: str, draft_id: UUID, task_id: str, body: StoryboardAnswer,
-                                    db: AsyncSession = Depends(get_db, scope='function')) -> ApiResponse[storyboards.DraftRead]:
+                                    db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboards.DraftRead]:
     """答复当前场次问题并继续执行。"""
     return success_response(await storyboard_generation.answer(db, project_id, chapter_id, draft_id, task_id, body))
 
@@ -286,14 +302,14 @@ async def answer_chapter_storyboard(chapter_id: str, project_id: str, draft_id: 
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/deliver', operation_id='deliver_chapter_storyboard')
 async def deliver_chapter_storyboard(chapter_id: str, project_id: str, draft_id: UUID,
                                      body: storyboard_delivery.DeliveryRequest,
-                                     db: AsyncSession = Depends(get_db, scope='function')) -> ApiResponse[CanvasSaved]:
+                                     db: AsyncSession = Depends(editing_db)) -> ApiResponse[CanvasSaved]:
     """确认当前候选并首次写入正式画布。"""
     return success_response(await storyboard_delivery.deliver(db, project_id, chapter_id, draft_id, body))
 
 
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/analysis', operation_id='submit_storyboard_division_analysis')
 async def submit_storyboard_division_analysis(chapter_id: str, project_id: str, draft_id: UUID,
-        body: storyboards.DivisionEdit, db: AsyncSession = Depends(get_db, scope='function')) -> ApiResponse[TaskCreatedRead]:
+        body: storyboards.DivisionEdit, db: AsyncSession = Depends(editing_db)) -> ApiResponse[TaskCreatedRead]:
     """受理本次草稿的智能划分。"""
     return success_response(await draft_analysis.submit_analysis(db, project_id, chapter_id, draft_id, body))
 
@@ -308,7 +324,7 @@ async def storyboard_division_analysis(chapter_id: str, project_id: str, draft_i
 @router.put('/{chapter_id}/storyboard-drafts/{draft_id}/context', operation_id='save_storyboard_context')
 async def save_storyboard_context(chapter_id: str, project_id: str, draft_id: UUID,
         body: storyboard_context.SceneContextEdit,
-        db: AsyncSession = Depends(get_db, scope='function')) -> ApiResponse[storyboards.DraftRead]:
+        db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboards.DraftRead]:
     """确认本场拍摄解释、对象与模型。"""
     return success_response(await storyboard_generation.save_context(db, project_id, chapter_id, draft_id, body))
 
@@ -316,7 +332,7 @@ async def save_storyboard_context(chapter_id: str, project_id: str, draft_id: UU
 @router.put('/{chapter_id}/storyboard-drafts/{draft_id}/video-model', operation_id='apply_storyboard_video_model')
 async def apply_storyboard_video_model(chapter_id: str, project_id: str, draft_id: UUID,
         body: storyboard_context.BatchVideoModel,
-        db: AsyncSession = Depends(get_db, scope='function')) -> ApiResponse[storyboards.DraftRead]:
+        db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboards.DraftRead]:
     """将视频模型应用到当前所选场次。"""
     return success_response(await storyboard_generation.apply_video_model(db, project_id, chapter_id, draft_id, body))
 
@@ -337,6 +353,6 @@ async def storyboard_object_options(chapter_id: str, project_id: str, draft_id: 
 
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/objects', operation_id='extract_storyboard_objects')
 async def extract_storyboard_objects(chapter_id: str, project_id: str, draft_id: UUID, scene_id: str, request_id: UUID,
-        db: AsyncSession = Depends(get_db, scope='function')) -> ApiResponse[TaskCreatedRead]:
+        db: AsyncSession = Depends(editing_db)) -> ApiResponse[TaskCreatedRead]:
     """提取当前场次的对象候选。"""
     return success_response(await storyboard_generation.extract_objects(db, project_id, chapter_id, draft_id, scene_id, request_id))

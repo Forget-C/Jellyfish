@@ -1,3 +1,4 @@
+import { xStoryboardWindow } from './storyboardWindow'
 import { Alert, Button, Input, Modal, Space } from 'antd'
 import { Navigate, useParams } from 'react-router-dom'
 import { flushSync } from 'react-dom'
@@ -101,7 +102,7 @@ export function DivisionEditor({ initial, initialFocus, projectId, chapterId, on
   const analyze = async () => {
     setSaving(true)
     setError('')
-    const request = { projectId, chapterId, draftId: initial.id,
+    const request = { xStoryboardWindow, projectId, chapterId, draftId: initial.id,
       requestBody: { revision: initial.revision, source_version: initial.source_version, name: submittedName, scenes, stage: 'division' as const } }
     try {
       try {
@@ -143,7 +144,7 @@ export function DivisionEditor({ initial, initialFocus, projectId, chapterId, on
     setSaving(true)
     setError('')
     try {
-      const { data } = await StudioChaptersService.saveStoryboardDivision({ projectId, chapterId, draftId: initial.id,
+      const { data } = await StudioChaptersService.saveStoryboardDivision({ xStoryboardWindow, projectId, chapterId, draftId: initial.id,
         requestBody: { revision: initial.revision, source_version: initial.source_version, name: submittedName, scenes, stage } })
       if (!data) throw new Error(uiText("草稿保存失败"))
       saved(data.id, stage)
@@ -154,7 +155,7 @@ export function DivisionEditor({ initial, initialFocus, projectId, chapterId, on
     if (!latestVersion) return
     setSaving(true)
     try {
-      await StudioChaptersService.saveStoryboardDivision({ projectId, chapterId, draftId: initial.id,
+      await StudioChaptersService.saveStoryboardDivision({ xStoryboardWindow, projectId, chapterId, draftId: initial.id,
         requestBody: { revision: initial.revision, source_version: latestVersion, name, scenes: [], stage: 'division' } })
       saved(initial.id)
     } catch (cause) { setError(apiErrorMessage(cause)) }

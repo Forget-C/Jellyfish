@@ -1,4 +1,5 @@
 import { VideoModelPicker } from './StoryboardVideoModel'
+import { xStoryboardWindow } from './storyboardWindow'
 import { Alert, Button, Checkbox, Input, Select, Space } from 'antd'
 import { useEffect, useState } from 'react'
 import { flushSync } from 'react-dom'
@@ -69,6 +70,7 @@ export function StoryboardContextEditor({ projectId, chapterId, draft, scene, on
     setLoading(true)
     try {
       await StudioChaptersService.extractStoryboardObjects({
+        xStoryboardWindow,
         projectId, chapterId, draftId: draft.id, sceneId: scene.id, requestId: crypto.randomUUID(),
       })
       setReferences(undefined)
@@ -90,7 +92,7 @@ export function StoryboardContextEditor({ projectId, chapterId, draft, scene, on
   const save = async () => {
     setSaving(true)
     try {
-      const { data } = await StudioChaptersService.saveStoryboardContext({ projectId, chapterId, draftId: draft.id,
+      const { data } = await StudioChaptersService.saveStoryboardContext({ xStoryboardWindow, projectId, chapterId, draftId: draft.id,
         requestBody: { revision: draft.revision, scene_id: scene.id, note, model_id: model ?? null, model_changed: modelChanged,
           object_action: action, object_task: references?.task_id, choices,
           story_ids: Object.fromEntries(Object.entries(storyIds).filter(([id, value]) => id in choices && value)) } })
@@ -119,7 +121,7 @@ export function StoryboardContextEditor({ projectId, chapterId, draft, scene, on
         {references?.error && <Alert type="error" message={references.error} />}
         {initial?.objects?.map(item => <p key={item.id}>{uiText("已采用")} · {item.name} · {item.excerpt}</p>)}
         <Space wrap>
-          <Button loading={loading} disabled={extracting || !references} onClick={() => void extract()}>
+          <Button aria-label={extracting ? uiText("提取中") : undefined} loading={loading} disabled={extracting || !references} onClick={() => void extract()}>
             {extracting ? uiText("提取中") : references?.task_id ? uiText("更新对象") : uiText("提取对象")}
           </Button>
           {!!initial?.objects?.length && <Button type={action === 'saved' ? 'primary' : 'default'}
