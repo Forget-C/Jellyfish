@@ -193,7 +193,8 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
     if row.stage == 'delivered':
         raise HTTPException(409, '画布已经交付')
     # 唯一允许换版的请求是显式退回空划分。旧范围不得直接套用新版。
-    if (not analyzing and row.revision == edit.revision and edit.stage == 'division' and not edit.scenes
+    reset = not analyzing and edit.stage == 'division' and not edit.scenes
+    if (reset and row.revision == edit.revision
             and edit.source_version != sha256(row.raw_text.encode()).hexdigest()
             and edit.source_version == sha256(chapter.raw_text.encode()).hexdigest()):
         row.raw_text = chapter.raw_text
@@ -225,9 +226,10 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
             raise HTTPException(409, '场次已变更，请先保存本次划分')
         stage = row.stage
     if row.revision != edit.revision:
+        same_name = edit.name is None or row.name == edit.name
+        same_analysis = not analyzing or row.analysis_revision == row.revision
         if (row.revision == edit.revision + 1 and row.scenes == content
-                and (edit.name is None or row.name == edit.name) and row.stage == stage
-                and (not analyzing or row.analysis_revision == row.revision)):
+                and same_name and row.stage == stage and same_analysis):
             return read_draft(row)
         raise HTTPException(409, '草稿已更新，请刷新后继续')
     previous = {scene['id']: scene['span'] for scene in row.scenes or []}

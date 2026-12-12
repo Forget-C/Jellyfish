@@ -379,12 +379,17 @@ def _ending(scene, prior):
         return None
     final = shots[-1]
     visible = final.get('visible_result') or {}
+    if final.get('condition_ids') or visible.get('state') in ('proposal', 'undecided'):
+        return None
+    segments = [plan['segments'][-1] for plan in result.get('review_production', [])
+                if plan['id'] == final['id'] and plan['segments']]
+    if len(segments) == 1 and (state := segments[0].get('end_state')):
+        description = '，'.join(state[key] for key in ('position', 'facing', 'held_objects', 'motion', 'sound'))
+        return description if len(description) <= 2000 else None
     text = visible.get('text', '').strip()
     source = prior.input_snapshot['run_args']['script_text']
-    if (visible.get('state') == 'fact' and text and len(text) <= 2000 and text == visible.get('excerpt')
-            and text in final['excerpt'] and source.count(text) == 1 and not final.get('condition_ids')):
-        return text
-    return None
+    fact = visible.get('state') == 'fact' and text == visible.get('excerpt')
+    return text if fact and 0 < len(text) <= 2000 and text in final['excerpt'] and source.count(text) == 1 else None
 
 
 async def start_waiting(db, project_id, row):
