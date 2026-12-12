@@ -21,11 +21,24 @@
 .generation-check-face-reason { font-size: 11px; color: var(--wb-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .generation-check-post-link.wb-action { width: 100%; justify-content: flex-start; font-size: 11px; overflow: hidden; }
 .generation-check-post-link.wb-action > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.generation-check-editor { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; gap: 12px; }
+.generation-card-editor:has(.generation-check-editor) .wb-details-header h2 { font-size: 16px; font-weight: 600; }
+.generation-check-editor { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; gap: 8px; font-size: 14px; }
 .generation-check-editor .canvas-editor-tabs .ant-tabs-body { height: 100%; min-height: 0; }
 .generation-check-settings { flex: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center; gap: 8px 24px; }
 .generation-check-settings p, .generation-check-settings label { display: flex; align-items: center; gap: 8px; font-size: 12px; }
-.generation-check-settings p { margin: 0; white-space: nowrap; }
+.generation-check-settings p { margin: 0; white-space: nowrap; min-width: 0; }
+.generation-check-settings :is(p, label) { height: 36px; }
+.generation-check-editor :is(.canvas-editor-tabs .ant-tabs-tab, label, .wb-action.ant-btn, .ant-select) { font-size: 13px; }
+.generation-check-editor :is(.generation-check-intro, .generation-check-item-heading > span, small) { font-size: 12px; }
+.generation-check-editor :is(.ant-input, .ant-select, .wb-action.ant-btn) { min-height: 34px; }
+.generation-check-editor .wb-action.ant-btn[data-size="small"] { min-height: 32px; }
+.generation-check-editor :is(button, summary, [tabindex]):focus-visible { outline: 2px solid var(--wb-focus); outline-offset: -2px; }
+@media (max-width: 700px), (pointer: coarse) {
+  .generation-check-settings :is(p, label) { height: 40px; }
+  .generation-check-editor :is(.ant-input, .ant-select, .canvas-editor-tabs .ant-tabs-tab, .wb-action.ant-btn, .wb-action.ant-btn[data-size="small"]) { min-height: 40px; }
+  .generation-check-editor .generation-check-page .ant-switch { position: relative; }
+  .generation-check-editor .generation-check-page .ant-switch::after { position: absolute; content: ''; inset: -12px -4px; }
+}
 .generation-check-settings p span { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--wb-muted); }
 .generation-check-settings .ant-select { flex: 1; min-width: 0; }
 .generation-check-page { overflow-x: hidden; display: flex; flex-direction: column; gap: 12px; padding-bottom: 16px; }

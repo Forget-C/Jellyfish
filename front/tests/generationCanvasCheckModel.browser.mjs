@@ -113,6 +113,7 @@ try {
       if (!direct) {
         assert.deepEqual(await tabs.getByRole('tab').allTextContents(), labels)
         regions.push(dialog.getByRole('region', { name: '关联来源' }))
+        assert.deepEqual(await title.evaluate(node => [getComputedStyle(node).fontSize, getComputedStyle(node).fontWeight]), ['16px', '600'])
       }
       let initial
       for (const name of [...labels, '生成前检查']) {

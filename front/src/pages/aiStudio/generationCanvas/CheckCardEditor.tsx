@@ -1,3 +1,4 @@
+import { AcceptanceCandidates } from './AcceptanceCandidates'
 import { BatchCheck } from './BatchCheck'
 import { designPhaseLabel } from './designScope'
 import { AcceptanceRequirementsEditor } from './AcceptanceRequirementsEditor'
@@ -219,24 +220,30 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
   </section>
   const legacy = card.legacy_criterion
   const targetName = state.cardName(state.targetId)
+  const generationTarget = state.targets.find(id => state.document.cards?.some(row => row.id === id && row.type?.startsWith('model.')))
   return <ConfigProvider componentDisabled={false}><section ref={owner} className="generation-check-editor" aria-label={uiText("验收卡配置")} onScrollCapture={event => {
     const page = event.target
     if (page instanceof HTMLElement && page.matches('.ant-tabs-tabpane-active .canvas-editor-tab-page') && page.getClientRects().length) {
       scrollPositions.current[tab] = page.scrollTop
     }
   }}>
+    {!direct && <AcceptanceCandidates />}
     <div className="generation-check-settings">
-      {state.targets.length > 1 ? <label>{uiText(contentTarget ? "验收目标" : "生成目标")}
+      {tab === 'history' ? <p>{report && <span>{uiText("验收目标")} · {report.basis.target_card_id}</span>}</p>
+        : state.targets.length > 1 ? <label>{uiText(contentTarget ? "验收目标" : "生成目标")}
         <Select aria-label={uiText(contentTarget ? "验收目标" : "生成目标")} value={state.targetId} onChange={state.setTargetId} disabled={running}
           options={state.targets.map(id => ({ value: id, label: state.document.display_titles?.[`card:${id}`] || `${state.cardName(id)} · ${id.slice(0, 8)}` }))} />
       </label> : <p>{uiText(contentTarget ? "验收目标" : "生成目标")} <Tooltip title={targetName} trigger={['hover', 'focus', 'click']}><span tabIndex={0}>{targetName}</span></Tooltip></p>}
       {!direct && (tab === 'history'
-        ? <p style={{ height: token.controlHeight }}>{report && <span>{uiText("检查模型")} · {state.modelName(report.check_model_id)}</span>}</p>
-        : <label>{uiText("本卡默认模型")}<Select aria-label={uiText("本卡默认模型")} placeholder={uiText("沿用默认验收模型")} allowClear disabled={disabled || running} value={card.check_model_id ?? undefined} options={modelOptions} onChange={value => onChange({ ...card, check_model_id: value ?? null })} /></label>)}
+        ? <p>{report && <span>{uiText("检查模型")} · {state.modelName(report.check_model_id)}</span>}</p>
+        : <label>{uiText("本卡默认模型")}<Select aria-label={uiText("本卡默认模型")} showSearch={{ optionFilterProp: 'label' }} placeholder={uiText("沿用默认验收模型")} allowClear disabled={disabled || running} value={card.check_model_id ?? undefined} options={modelOptions} onChange={value => onChange({ ...card, check_model_id: value ?? null })} /></label>)}
     </div>
     <ConfigProvider theme={{ components: { Switch: { colorPrimary: token.colorTextSecondary, colorPrimaryHover: token.colorText } } }}>
       <CanvasEditorFooter.Provider value={footer}>
-        <CanvasEditorTabs activeKey={tab} onChange={setTab} items={[
+        <CanvasEditorTabs activeKey={tab} onChange={key => {
+          if (key === 'pre' && contentTarget) state.setTargetId(generationTarget)
+          setTab(key)
+        }} items={[
           ...direct ? [] : [{ key: 'requirements', label: uiText("验收要求"), children:
             <section className="canvas-editor-tab-page generation-check-page">
               {legacy && (legacy.scope?.description || legacy.scope?.phase || legacy.scope?.condition || legacy.source_locator) && <details>
@@ -249,6 +256,7 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
               <AcceptanceRequirementsEditor footer={tab === 'requirements' && visible ? footer : null}
                 onUndoDesign={state.onUndoDesign} card={card} document={state.document} disabled={disabled} onChange={onChange} />
             </section> }],
+          ...contentTarget && !generationTarget ? [] : [{ key: 'pre', label: uiText("生成前检查"), forceRender: true, children: pre }],
           ...contentTarget ? [{ key: 'post', label: uiText("产物验收"), children:
             <section className="canvas-editor-tab-page generation-check-page">
               <strong>{targetName} · {contentTarget.id}</strong>
@@ -265,8 +273,7 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
                   onClick={() => void run(item.id)}>{uiText("检查此项")}</Button>
               </div>)}
             </section> }] : [
-          { key: 'pre', label: uiText("生成前检查"), forceRender: true, children: pre },
-          { key: 'post', label: uiText("生成后检查"), forceRender: true, children: editorOpen && <PostCheckPanel key={state.targetId} checkModelId={state.checkModelId} modelName={state.modelName}
+          { key: 'post', label: uiText(direct ? "生成后检查" : "产物验收"), forceRender: true, children: editorOpen && <PostCheckPanel key={state.targetId} checkModelId={state.checkModelId} modelName={state.modelName}
             projectId={projectId} canvasId={canvasId} cardId={cardId} savedRevision={savedRevision}
             active={!!editorOpen && tab === 'post'} disabled={!!disabled || !!documentPending || cancelling} reports={reports} onReport={accepted => {
               showReport(accepted)
@@ -284,7 +291,7 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
     <footer className="generation-check-footer">
       {tab !== 'history' && tab !== 'requirements' && <div className="check-model-picker">
         <label>{uiText("本次验收模型")}
-        <Select aria-label={uiText("本次验收模型")} allowClear disabled={disabled || running}
+        <Select aria-label={uiText("本次验收模型")} showSearch={{ optionFilterProp: 'label' }} allowClear disabled={disabled || running}
           value={state.checkModelId} placeholder={state.modelName(state.preview?.check_model_id)}
           options={modelOptions} onChange={state.setCheckModelId} />
         </label>

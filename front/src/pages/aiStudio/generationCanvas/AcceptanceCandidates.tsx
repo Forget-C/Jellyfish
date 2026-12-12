@@ -27,9 +27,9 @@ export function AcceptanceTargetCount() {
 }
 
 /** 使用标记只表达要求的覆盖范围，和执行选择、历史结论相互独立。 */
-export function AcceptanceCandidates({ used }: { used: boolean }) {
+export function AcceptanceCandidates() {
   const uiText = useUiText()
-  const { document, projectId, canvasId, cardId, savedRevision, modelOutputs, editorOpen } = useCheckCard()
+  const { card, document, projectId, canvasId, cardId, savedRevision, modelOutputs, editorOpen } = useCheckCard()
   const linked = useLinkedTargets()
   const resolved = useCardCandidates(projectId, canvasId, cardId, savedRevision, modelOutputs, false)
   const sources = resolved.candidates.filter(item => linked.has(item.source.card_id))
@@ -44,6 +44,7 @@ export function AcceptanceCandidates({ used }: { used: boolean }) {
     sources.push(...(modelOutputs?.[id]?.length ? modelOutputs[id] : [placeholder]))
   }
   if (!linked.size) return null
+  const used = !!card.acceptance_requirements?.some(item => item.enabled !== false && item.content.trim())
   const status = uiText(used ? '使用中' : '候选')
   const entries = associationSources(document, cardId, sources).map(entry => {
     const output = entry.outputs[0]

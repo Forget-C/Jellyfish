@@ -1,4 +1,4 @@
-import { AcceptanceCandidates, AcceptanceTargetCount } from './AcceptanceCandidates'
+import { AcceptanceTargetCount } from './AcceptanceCandidates'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { MoreOutlined } from '@ant-design/icons'
@@ -63,7 +63,6 @@ export function AcceptanceRequirementsEditor({ card, document, disabled, onChang
   const shot = shots.find(item => item.id === shotId)
   const missing = shot?.productions?.some(item => !linked.has(item.model_card_id))
   const editor = <Flex ref={list} vertical gap="middle" data-design-field="acceptance_requirements">
-    {review && <AcceptanceCandidates used={active.length > 0} />}
     {review && <label>{uiText('验收卡名称')}<Input aria-label={uiText('验收卡名称')} disabled={disabled}
       value={(card as CheckCard).name} onChange={event => onChange({ ...card as CheckCard, name: event.target.value })} /></label>}
     {card.type === 'direction.criterion' && <details>
