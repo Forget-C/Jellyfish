@@ -128,6 +128,7 @@ try {
   await button('场次划分').click()
   await button('确认本次划分').waitFor()
   await button('分镜生成').click()
+  await button('确认离开').click()
   await drawer.getByText('生成中', { exact: true }).waitFor()
   assert.equal((await request(address + query)).revision, draft.revision)
   const replay = await request(address + '/generate' + query, 'POST', { revision: draft.revision })
