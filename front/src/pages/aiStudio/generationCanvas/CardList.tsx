@@ -1,7 +1,7 @@
 import { useUiText } from '../../../uiText'
 import { useRef, useState } from 'react'
 import { Input } from 'antd'
-import { AppstoreOutlined, ScissorOutlined, CloseOutlined, IdcardOutlined, ThunderboltOutlined, VideoCameraOutlined, SafetyCertificateOutlined, FileTextOutlined, PictureOutlined, PlaySquareOutlined, FileSearchOutlined } from '@ant-design/icons'
+import { SoundOutlined, AppstoreOutlined, ScissorOutlined, CloseOutlined, IdcardOutlined, ThunderboltOutlined, VideoCameraOutlined, SafetyCertificateOutlined, FileTextOutlined, PictureOutlined, PlaySquareOutlined, FileSearchOutlined } from '@ant-design/icons'
 import type { CanvasCatalog } from '../../../services/generated'
 import { WorkbenchButton, WorkbenchIconButton } from '../../../components/workbench/WorkbenchButton'
 

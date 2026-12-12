@@ -136,8 +136,8 @@ export function cleanConnectionDocument(original: CanvasDocument, rules: Pick<Re
   document.edges = document.edges.filter(edge => {
     if (edge.target_port !== 'acceptance_basis') return true
     const target = document.cards?.find(card => card.id === edge.target_card)
-    return target?.type !== 'direction.shot' || !!target.input_bindings?.some(binding =>
-      binding.input_port === edge.target_port && binding.source.card_id === edge.source_card)
+    return target?.type !== 'direction.shot' || ('input_bindings' in target && !!target.input_bindings?.some(binding =>
+      binding.input_port === edge.target_port && binding.source.card_id === edge.source_card))
   })
   const byId = new Map(document.edges.map(edge => [edge.id, edge]))
   document.edges = document.edges.map(edge => edge.order_anchor && !byId.has(edge.order_anchor.edge_id)
