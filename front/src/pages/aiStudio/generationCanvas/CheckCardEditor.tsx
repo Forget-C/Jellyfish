@@ -1,3 +1,4 @@
+import { designPhaseLabel } from './designScope'
 import { AcceptanceRequirementsEditor } from './AcceptanceRequirementsEditor'
 import { currentLanguage } from '../../../i18n'
 import { uiText, useUiText } from '../../../uiText'
@@ -190,6 +191,7 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
       {reports[0] && report.id !== reports[0].id && <Button variant="quiet" onClick={() => { setFilter('all'); state.openReport(reports[0].id) }}>{uiText("查看最新报告")}</Button>}
     </> : <p role="status">{selectedId ? loading ? uiText("正在读取指定报告") : uiText("指定报告暂不可用") : uiText("暂无此范围的检查记录")}</p>}
   </section>
+  const legacy = card.legacy_criterion
   const targetName = state.cardName(state.targetId)
   return <ConfigProvider componentDisabled={false}><section ref={owner} className="generation-check-editor" aria-label={uiText("验收卡配置")} onScrollCapture={event => {
     const page = event.target
@@ -211,6 +213,13 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
         <CanvasEditorTabs activeKey={tab} onChange={setTab} items={[
           ...direct ? [] : [{ key: 'requirements', label: uiText("验收要求"), children:
             <section className="canvas-editor-tab-page generation-check-page">
+              {legacy && (legacy.scope?.description || legacy.scope?.phase || legacy.scope?.condition || legacy.source_locator) && <details>
+                <summary>{uiText("旧卡限制与来源（仅供回看，不参与验收）")}</summary>
+                {legacy.scope?.description && <p>{uiText("适用范围：")}{legacy.scope.description}</p>}
+                {legacy.scope?.phase && <p>{uiText("制作阶段：")}{uiText(designPhaseLabel(legacy.scope.phase))}</p>}
+                {legacy.scope?.condition && <p>{uiText("适用条件：")}{legacy.scope.condition}</p>}
+                {legacy.source_locator && <p>{uiText("卡片原始来源")} · {legacy.source_locator}</p>}
+              </details>}
               <AcceptanceRequirementsEditor footer={tab === 'requirements' && visible ? footer : null}
                 onUndoDesign={state.onUndoDesign} card={card} document={state.document} disabled={disabled} onChange={onChange} />
             </section> }],

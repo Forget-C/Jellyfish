@@ -66,7 +66,7 @@ async def prepare_document(db, project_id: str | None, canvas, raw_document: dic
     previous_cards = {card['id']: card for card in canvas.document.get('cards', [])}
     object_names = {}
     object_ids = set()
-    from app.schemas.generation_canvas import ObjectDescriptionCard, NamedImageReferenceCard
+    from app.schemas.generation_canvas import LegacyCriterion, ObjectDescriptionCard, NamedImageReferenceCard
     for card in document.cards:
         if not isinstance(card, ObjectDescriptionCard):
             continue
@@ -87,6 +87,10 @@ async def prepare_document(db, project_id: str | None, canvas, raw_document: dic
     history = CanvasHistoricalContent(db, project_id)
     for card in document.cards:
         previous = previous_cards.get(card.id)
+        if isinstance(card, CheckCard):
+            old = (previous or {}).get('legacy_criterion')
+            if card.legacy_criterion != (LegacyCriterion.model_validate(old) if old is not None else None):
+                raise diagnostic('IMMUTABLE_CRITERION_HISTORY', '旧验收要求卡来源与限制只供回看', {'card_id': card.id})
         await history.validate_origin(canvas_id, card, previous, (canvas.detached_proofs or {}).get(card.id))
         validate_video_frame_origin(canvas_id, card, previous)
     validate_graph(document, previous_document)

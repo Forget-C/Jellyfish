@@ -53,6 +53,9 @@ async def test_check_own_requirements_before_generation(runtime, chapter, monkey
     reopened = (await client.get(url)).json()['data']['document']
     assert {(edge['source_card'], edge['target_card']) for edge in reopened['edges']} == {
         ('m', 'check'), ('second', 'check'), ('still', 'check'), ('clip', 'check'), ('m', 'other')}
+    candidates = (await client.get(url + '/cards/check/outputs')).raise_for_status().json()['data']['candidates']
+    assert [(item['source']['card_id'], item['available']) for item in candidates] == [
+        ('second', False), ('m', False), ('still', False), ('clip', False)]
     saved = next(card for card in reopened['cards'] if card['id'] == 'check')
     assert saved['name'] == '动作'
     assert hand.items() <= saved['acceptance_requirements'][0].items()
@@ -144,6 +147,9 @@ async def test_check_content_without_generation_pins_text_and_evidence(runtime, 
     connect_check(document, 'brief')
     await save_canvas(client, url, document, 1)
     checks = url + '/checks/check'
+    candidate, = (await client.get(url + '/cards/check/outputs')).raise_for_status().json()['data']['candidates']
+    assert candidate['source']['card_id'] == 'brief'
+    assert candidate['token'] == '@文本1' and candidate['text'] == text['text']
     content = checks + '/contents/brief'
     calls = []
 
