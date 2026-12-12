@@ -38,7 +38,7 @@ def conflicts(tasks) -> list[ObjectConflict]:
 
 
 def _match_objects(tasks):
-    """名称与素材只是提示。相同故事身份且采用一致时才无需人工核对。"""
+    """名称与素材只是提示。已确认的相同故事身份不因描述或参考不同而再次核对。"""
     previous = []
     automatic = {}
     result = []
@@ -66,8 +66,7 @@ def _match_objects(tasks):
                            or (evidence.file_id and evidence.file_id == other.file_id))]
             same = [other for key, other in related if key == story]
             matches = same or [other for _, other in related]
-            if same and all((other.name, other.description, other.file_id)
-                            == (evidence.name, evidence.description, evidence.file_id) for other in same):
+            if same and identity in confirmed:
                 automatic[evidence.card_id] = ObjectChoice(action='merge', target=same[0].card_id)
             elif matches:
                 result.append(ObjectConflict(current=evidence, previous=matches))
@@ -92,6 +91,8 @@ def _rebind(document, cards, identities):
     for edge in document.edges:
         edge.source_card = cards.get(edge.source_card, edge.source_card)
     for card in document.cards:
+        if getattr(card, 'excluded_subject_card_ids', None):
+            card.excluded_subject_card_ids = [cards.get(key, key) for key in card.excluded_subject_card_ids]
         sources = [binding.source for binding in getattr(card, 'input_bindings', [])]
         if getattr(card, 'name_binding', None):
             sources.append(card.name_binding)
@@ -114,7 +115,7 @@ def _local_description(document, scene, description, shared_id):
     shots = [shot.shot_id for shot in index.shots if shot.shot_id in scene.shot_ids
              and description.object_id in shot.object_ids]
     index.origins[note.id] = CanvasStoryboardOrigin(
-        semantic_key=f'scene-object:{scene.scene_id}:{shared_id}', sources=index.origins[description.id].sources,
+        semantic_key=f'scene-object:{scene.scene_id}:{shared_id}', sources=list(index.origins[description.id].sources),
         applicability=CanvasStoryboardApplicability(fields=['text'], shot_ids=shots, phase='all', occurrence_ids=[]))
 
 
@@ -123,6 +124,7 @@ def consolidate(document: CanvasDocument, choices: dict[str, ObjectChoice]):
     index = document.storyboard
     cards = {card.id: card for card in document.cards}
     canonical, identities, redirects, by_id = {}, {}, {}, {}
+    references, descriptions = {}, {}
     kept = []
     names = set()
     for item in index.objects:
@@ -130,8 +132,16 @@ def consolidate(document: CanvasDocument, choices: dict[str, ObjectChoice]):
         choice = choices.get(key)
         root = canonical.get(choice.target) if choice and choice.action != 'separate' else by_id.get(item.object_id)
         canonical[key] = root or item
+        description = cards[key]
+        reference = cards[item.reference_card_id]
+        file = reference.image_binding
+        shared = canonical[key]
+        scene = next(scene for scene in index.scenes
+                     if scene.start <= index.origins[key].sources[0].start < scene.end)
+        descriptions.setdefault(shared.description_card_id, []).append((scene, description))
+        purpose = (shared.object_id, reference.type, reference.angle, file.file_id if file else None)
+        target = references.setdefault(purpose, reference)
         if not root:
-            description = cards[key]
             name, count = description.name, 1
             while (description.type, description.name) in names:
                 count += 1
@@ -142,23 +152,23 @@ def consolidate(document: CanvasDocument, choices: dict[str, ObjectChoice]):
             continue
         identities[item.object_id] = root.object_id
         redirects[key] = root.description_card_id
-        reference, default = cards[item.reference_card_id], cards[root.reference_card_id]
-        file = reference.image_binding
-        other = default.image_binding
-        if (choice and choice.action == 'local') or (file and file.file_id) != (other and other.file_id):
-            for number, scene in enumerate(index.scenes, 1):
-                if index.origins[key].sources[0].start in range(scene.start, scene.end):
-                    if choice and choice.action == 'local':
-                        _local_description(document, scene, cards[key], root.object_id)
-                    reference.angle = f'第{number}场 · {reference.angle}'
-                    for shot in index.shots:
-                        if shot.shot_id in scene.shot_ids and item.object_id in shot.object_ids:
-                            shot.reference_overrides[root.object_id] = reference.id
-                    break
-        else:
-            redirects[reference.id] = default.id
-            if file and other:
-                redirects[file.source.card_id] = other.source.card_id
+        if reference is not target:
+            redirects[reference.id] = target.id
+            if file:
+                redirects[file.source.card_id] = target.image_binding.source.card_id
+        elif reference.id != root.reference_card_id:
+            reference.angle = f'第{index.scenes.index(scene) + 1}场 · {reference.angle}'
+        if target.id != root.reference_card_id:
+            for shot in index.shots:
+                if shot.shot_id in scene.shot_ids and item.object_id in shot.object_ids:
+                    shot.reference_overrides[root.object_id] = target.id
+    # 仅将一致的正文作为共享描述。不同的状态（包括首场）按原文和镜头范围保留。
+    for key, entries in descriptions.items():
+        shared = cards[key]
+        if len({(card.name, card.text) for _, card in entries}) > 1:
+            for scene, description in entries:
+                _local_description(document, scene, description, shared.object_id)
+            shared.text = shared.name
     index.objects = kept
     for source, target in redirects.items():
         index.origins[target].sources.extend(index.origins.pop(source).sources)

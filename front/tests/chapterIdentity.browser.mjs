@@ -1,0 +1,122 @@
+import { createHash } from 'node:crypto'
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { createRequire } from 'node:module'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { setTimeout as delay } from 'node:timers/promises'
+import { createServer } from 'vite'
+import { browserOutput, browserCleanup, captureBackend } from './browser-runtime.mjs'
+
+const { chromium } = createRequire(import.meta.url)('playwright')
+const root = fileURLToPath(new URL('..', import.meta.url))
+const output = await browserOutput('jellyfish-identity-')
+const api = 'http://127.0.0.1:8714', studio = `${api}/api/v1/studio`, origin = 'http://127.0.0.1:4714'
+const project = 'canvas-project', chapter = 'identity-chapter'
+const excerpt = '阿青进门。阿青换装。阿青离场。'
+const backend = spawn(process.env.CANVAS_TEST_PYTHON || 'python3', ['-m', 'tests.generation_canvas_runtime_browser_server'], {
+  cwd: join(root, '../backend'), env: { ...process.env, PYTHONPATH: join(root, '../backend'),
+    CANVAS_TEST_CONTEXT: '1', CANVAS_BROWSER_STORYBOARD_REEXTRACT: '1', CANVAS_BROWSER_SCENE_OBJECTS: '1', CANVAS_BROWSER_MEDIA_STORAGE: join(output, 'media'),
+    CANVAS_BROWSER_DATABASE: join(output, 'browser.sqlite'), CANVAS_BROWSER_PORT: '8714' }, stdio: ['ignore', 'pipe', 'pipe'],
+})
+captureBackend(backend, output)
+let server, browser
+const cleanup = browserCleanup(() => ({ browser, server, backend }))
+const request = async (url, method = 'GET', body) => {
+  const response = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) })
+  assert.ok(response.ok, await response.clone().text())
+  return (await response.json()).data
+}
+try {
+  let ready = false
+  for (let attempt = 0; attempt < 80; attempt++) {
+    if (backend.exitCode !== null) throw new Error('isolated backend exited')
+    try { if ((await fetch(`${studio}/generation-canvases`)).ok) { ready = true; break } } catch {}
+    await delay(250)
+  }
+  assert.ok(ready)
+  await request(`${studio}/chapters`, 'POST', { id: chapter, project_id: project, index: 0, title: '码头', raw_text: excerpt })
+  server = await createServer({ root, cacheDir: join(output, 'vite-cache'), server: { host: '127.0.0.1', port: 4714, strictPort: true, proxy: { '/api': api } } })
+  await server.listen()
+  browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL || 'chrome' })
+  const page = await browser.newPage()
+  page.setDefaultTimeout(15000)
+  await page.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
+  const base = studio + '/chapters/' + chapter
+  const query = '?project_id=' + project
+  const create = page.getByRole('button', { name: '创建画布', exact: true })
+  const scenes = ['开场', '转场', '离场'].map((title, i) => ({
+    id: 'scene-' + i, title, span: { start: i * 5, end: i * 5 + 5 },
+  }))
+  const until = async (url, ready) => {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const data = await request(url)
+      if (ready(data)) return data
+      await delay(150)
+    }
+    assert.fail('等待任务超时 ' + url)
+  }
+  for (const batch of [false, true]) {
+    const id = crypto.randomUUID()
+    const path = base + '/storyboard-drafts/' + id
+    const draft = await request(path + query, 'PUT', { revision: 0, name: batch ? '批量' : '逐场',
+      stage: 'configure', source_version: createHash('sha256').update(excerpt).digest('hex'), scenes })
+    await request(path + '/object-batch' + query, 'POST', { revision: draft.revision, request_id: crypto.randomUUID(),
+      targets: Object.fromEntries(scenes.map(scene => [scene.id, null])) })
+    const review = path + '/cross-scene-objects' + query
+    const { items, revision } = await until(review, data => data.items.length === 3)
+    const decisions = Object.fromEntries(items.map(({ task_id, candidate }, i) => [candidate.id, {
+      task_id, story_id: items[0].candidate.id, asset_id: i === 1 ? 'costume-character' : 'object-browser-character',
+      image_file_id: i === 1 ? 'costume-image' : 'object-browser-image',
+    }]))
+    await request(review, 'POST', { revision, decisions })
+    await request(path + '/video-model' + query, 'PUT', {
+      revision: (await request(path + query)).revision, model_id: 'story-video-model',
+    })
+    await page.goto(origin + '/api/v1/studio/generation-canvases')
+    for (const scene of batch ? [null] : scenes.toReversed()) {
+      const current = await request(path + query)
+      const status = await page.evaluate(async ({ url, revision, scene_id }) => {
+        const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ revision, scene_id }) })
+        return response.status
+      }, { url: path.replace(api, origin) + '/generate' + query, revision: current.revision, scene_id: scene?.id })
+      assert.equal(status, 200)
+      await until(path + query, data => data.runs.every(run => run.status === 'succeeded'))
+    }
+    const state = await request(path + query)
+    assert.equal(state.runs.length, 3)
+    await page.goto(origin + '/projects/' + project + '?tab=chapters&canvases=' + chapter + '&draft=' + id)
+    assert.equal(state.conflicts?.length ?? 0, 0)
+    await create.click()
+    await page.waitForURL('**/canvases/' + state.canvas_id)
+    const { document } = await request(studio + '/generation-canvases/' + state.canvas_id + query)
+    const { storyboard, cards, display_titles } = document
+    const card = key => cards.find(c => c.id === key)
+    assert.equal(storyboard.shots.length, 3)
+    assert.equal(storyboard.objects.length, 1)
+    assert.equal(cards.filter(c => c.type === 'content.character').length, 1)
+    const [shared] = storyboard.objects
+    assert.deepEqual(storyboard.origins[shared.description_card_id].sources.map(s => s.start), [0, 5, 10])
+    assert.equal(cards.filter(c => c.type === 'reference.character').length, 2)
+    assert.equal(cards.filter(c => c.type === 'content.image').length, 2)
+    for (const [i, shot] of storyboard.shots.entries()) {
+      assert.deepEqual(shot.object_ids, [shared.object_id])
+      assert.deepEqual(shot.segments.map(segment => segment.object_ids), [[shared.object_id]])
+      assert.deepEqual(shot.reference_uses.map(use => use.object_id), [shared.object_id])
+      const binding = card(shot.card_id).input_bindings.find(b => b.input_port === 'participant')
+      assert.equal(binding.source.card_id, shared.description_card_id)
+      const ref = card(shot.reference_overrides?.[shared.object_id] || shared.reference_card_id)
+      assert.equal(ref.name_binding.card_id, shared.description_card_id)
+      assert.equal(card(ref.image_binding.source.card_id).file_id, i === 1 ? 'costume-image' : 'object-browser-image')
+      const note = cards.find(c => display_titles['card:' + c.id] === scenes[i].title + ' · 阿青')
+      assert.equal(note?.text, ['阿青进门。', '阿青换装。', '受伤的阿青'][i])
+      assert.deepEqual(storyboard.origins[note.id].applicability.shot_ids, [shot.shot_id])
+      assert.deepEqual(storyboard.origins[note.id].sources.map(s => s.start), [i * 5])
+    }
+  }
+  console.log('Chapter identity passed')
+} catch (error) {
+  console.error(output)
+  throw error
+} finally { await cleanup() }

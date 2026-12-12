@@ -13,6 +13,7 @@
     "task-historical-results": { "file": "taskHistoricalResults.browser.mjs", "ports": [4890], "timeoutMs": 90000 },
     "task-center-locale": { "file": "taskCenterLocale.browser.mjs", "ports": [4889], "timeoutMs": 90000 },
     "chapter-canvas": { "file": "chapterCanvas.browser.mjs", "ports": [4591, 8591], "timeoutMs": 180000 },
+    "chapter-identity": { "file": "chapterIdentity.browser.mjs", "ports": [4714, 8714], "timeoutMs": 90000 },
     "chapter-delivery-progress": { "file": "chapterDeliveryProgress.browser.mjs", "ports": [4616, 8616], "timeoutMs": 90000 },
     "chapter-delivery": { "file": "chapterDelivery.browser.mjs", "ports": [4595, 8595], "timeoutMs": 300000 },
     "storyboard-preset": { "file": "storyboardPreset.browser.mjs", "ports": [4788, 8788], "timeoutMs": 180000 },

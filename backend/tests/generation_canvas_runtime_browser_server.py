@@ -274,8 +274,10 @@ class ControlledModel:
                     {'name': '阿青', 'kind': 'character', 'excerpt': text,
                      'description': '受伤的阿青' if text == '阿青离场。' else ''}]}))
             if args.get('objects'):
-                return SimpleNamespace(content=json.dumps({'shots': [
-                    {'id': 'enter', 'excerpt': text, 'object_ids': [args['objects'][0]['id']]}]}))
+                shot = {'id': 'enter', 'excerpt': text, 'object_ids': [args['objects'][0]['id']]}
+                if 'video_timing' in args:
+                    shot['estimated_seconds'] = 5
+                return SimpleNamespace(content=json.dumps({'shots': [shot]}))
             return SimpleNamespace(content=json.dumps({
                 'missed_objects': [{'id': 'qing', 'kind': 'character', 'name': '阿青', 'excerpt': text}],
                 'shots': [{'id': 'enter', 'excerpt': text, 'object_ids': ['qing']}]}))
