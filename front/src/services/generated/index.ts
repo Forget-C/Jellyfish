@@ -232,6 +232,7 @@ export type { CanvasCheckContent } from './models/CanvasCheckContent';
 export type { CanvasCheckExecution } from './models/CanvasCheckExecution';
 export type { CanvasCheckIssue } from './models/CanvasCheckIssue';
 export type { CanvasCheckItem } from './models/CanvasCheckItem';
+export type { CanvasCheckMaterial } from './models/CanvasCheckMaterial';
 export type { CanvasCheckMediaInterval } from './models/CanvasCheckMediaInterval';
 export type { CanvasCheckMediaObservation } from './models/CanvasCheckMediaObservation';
 export type { CanvasCheckOmission } from './models/CanvasCheckOmission';

@@ -1,7 +1,7 @@
 import { MediaPreview, PlaybackContent } from './MediaContentEditor'
 import { useUiText } from '../../../uiText'
 import type { ReactNode } from 'react'
-import type { CanvasCheckBasis, CanvasCheckContent, CanvasCheckItem, CanvasCheckReportRead, ModelRead } from '../../../services/generated'
+import type { CanvasCheckBasis, CanvasCheckContent, CanvasCheckMaterial, CanvasCheckItem, CanvasCheckReportRead, ModelRead } from '../../../services/generated'
 import { CheckRepairs } from './CheckRepairs'
 import { CheckRecheckForm } from './CheckRecheckForm'
 import type { RecheckContext } from './CheckRecheckForm'
@@ -124,6 +124,7 @@ export function CheckReportDetails({ report, applicability, retry, recheck, item
         {result.submitted_excerpt && <blockquote aria-label={report.product || report.content ? uiText("产物片段") : uiText("提交片段")}>{result.submitted_excerpt}</blockquote>}
         {!!result.observed_media?.length && <ul aria-label={uiText("本轮观察素材")}>
           {result.observed_media.map((media, index) => <li key={index}>
+            {report.materials?.filter(row => row.file_id)[index]?.token}{' '}
             {media.video_range ? uiText("提交视频区间 {{start_ms}}–{{end_ms}} 毫秒 · 请求 {{sampling_fps}} 帧/秒", { start_ms: media.video_range.start_ms, end_ms: media.video_range.end_ms, sampling_fps: media.video_range.sampling_fps })
               : media.frame_at_ms !== null && media.frame_at_ms !== undefined ? uiText("视频静帧 {{frame_at_ms}} 毫秒", { frame_at_ms: media.frame_at_ms })
                 : media.modality === 'image' ? uiText("已读取图片") : uiText("已读取视频")} · {media.file_id}
@@ -145,11 +146,12 @@ export function CheckReportDetails({ report, applicability, retry, recheck, item
     {!!report.omitted?.length && <ul aria-label={uiText("本轮未执行")}>
       {report.omitted.filter(item => !itemId || item.item_id === itemId).map(item => <li key={item.item_id}>{item.label} · {item.source_card_id} · {report.items.find(entry => entry.id === item.item_id)?.requirement} {item.reason}</li>)}
     </ul>}
+    {showContext && !!report.materials?.length && <MaterialList materials={report.materials} active={active} />}
     {showContext && report.content && <details>
       <summary>{uiText("本报告固定依据")} · {report.content.card_id}</summary>
       <FixedContent content={report.content} active={active} />
     </details>}
-    {showContext && !report.content && !report.joint_products?.length && <BasisDetails basis={report.basis} label={uiText("本报告固定依据")} />}
+    {showContext && !report.content && !report.materials?.length && !report.joint_products?.length && <BasisDetails basis={report.basis} label={uiText("本报告固定依据")} />}
   </>
 }
 
@@ -162,4 +164,17 @@ export function FixedContent({ content, active }: { content: CanvasCheckContent;
       ? <PlaybackContent key={content.file_id} fileId={content.file_id} type="video" />
       : <MediaPreview key={content.file_id} fileId={content.file_id} type="image" />)}
   </div>
+}
+
+export function MaterialList({ materials, active }: { materials: CanvasCheckMaterial[]; active?: boolean }) {
+  const t = useUiText()
+  return <ol aria-label={t("对照材料")}>{materials.map(row => <li key={row.token}>
+    <details>
+      <summary>{row.token} · {row.source.card_id} · {t("位置 {{position}}", { position: row.source.position + 1 })}
+        {row.result_set_id && <> · {row.result_set_id.slice(0, 8)}</>}
+        {row.duration_ms && <> · {row.duration_ms} {t("毫秒")}</>}
+      </summary>
+      <FixedContent content={{ ...row, card_id: row.source.card_id }} active={active} />
+    </details>
+  </li>)}</ol>
 }

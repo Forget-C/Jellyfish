@@ -6,7 +6,7 @@ import { ApiError, StudioGenerationCanvasesService as Canvases } from '../../../
 import type { CanvasBatchEntry } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
 import { checkExecutions, useCheckCard } from './CheckCardSession'
-import { BasisDetails, FixedContent } from './CheckReportDetails'
+import { BasisDetails, FixedContent, MaterialList } from './CheckReportDetails'
 import { HistoricalCheckProduct, historicalProductOptionLabel } from './HistoricalCheckProduct'
 import { observationLabels } from './PostCheckPanel'
 
@@ -77,13 +77,14 @@ export function BatchCheck({ stage }: { stage: 'pre' | 'post' }) {
           return <section key={row.key}>
             <Checkbox disabled={busy || !!row.reason || !!reports} checked={keys.includes(row.key)}
               onChange={event => setKeys(previous => event.target.checked ? [...previous, row.key] : previous.filter(key => key !== row.key))}>
-              {target}{product && <> · {t(row.current ? '当前输出' : '历史产物')} · {historicalProductOptionLabel(product)}</>}
+              {row.materials?.length ? row.items?.map(item => item.requirement).join(' · ') : target}{product && <> · {t(row.current ? '当前输出' : '历史产物')} · {historicalProductOptionLabel(product)}</>}
             </Checkbox>
+            {!!row.materials?.length && <MaterialList materials={row.materials} active={open} />}
             {row.reason && <p role="status">{row.reason}</p>}
             {row.basis && <details>
               <summary>{state.modelName(row.check_model_id)} · {t(observationLabels[row.observation_method || 'text'])} · {t("{{count}} 次", { count: row.estimated_calls || 0 })}</summary>
-              {product ? <HistoricalCheckProduct product={product} active={open} /> : row.content
-                ? <FixedContent content={row.content} active={open} /> : <BasisDetails basis={row.basis} label={t("生成检查依据")} />}
+              {!row.materials?.length && (product ? <HistoricalCheckProduct product={product} active={open} /> : row.content
+                ? <FixedContent content={row.content} active={open} /> : <BasisDetails basis={row.basis} label={t("生成检查依据")} />)}
               <ul>{row.items?.filter(item => item.enabled).map(item => <li key={item.id}>{item.requirement || state.itemName(item)} {item.reason}</li>)}</ul>
             </details>}
             {reportId && <>
