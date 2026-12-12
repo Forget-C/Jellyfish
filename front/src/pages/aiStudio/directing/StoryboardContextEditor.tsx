@@ -218,6 +218,7 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
       await reloadAssets()
     } finally { setSaving(false) }
   }
+  const extractionLabel = extracting ? uiText("提取中") : references?.task_id ? uiText("更新对象") : uiText("提取对象")
   const saveLabel = accepting ? uiText("确认采用") : uiText("保存生成依据")
   return <WorkspaceLayout className="management-workspace">
     {actions && createPortal(
@@ -250,8 +251,8 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
             onClick={() => remove(item.id, item.name)}>{uiText("移除对象")}</Button>
         </p>)}
         <Space wrap>
-          <Button aria-label={extracting ? uiText("提取中") : undefined} loading={loading} disabled={extracting || !references} onClick={() => void extract()}>
-            {extracting ? uiText("提取中") : references?.task_id ? uiText("更新对象") : uiText("提取对象")}
+          <Button aria-label={extractionLabel} loading={loading} disabled={extracting || !references} onClick={() => void extract()}>
+            {extractionLabel}
           </Button>
           {extracting && <Button disabled={readOnly} loading={cancelling} onClick={() => void cancelExtraction()}>{uiText("取消提取")}</Button>}
           {!!initial?.objects?.length && <Button disabled={!references} onClick={editSaved}>
