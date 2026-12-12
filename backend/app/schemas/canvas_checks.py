@@ -166,6 +166,41 @@ class CanvasCheckProduct(BaseModel):
     file_id: str | None = None
 
 
+class CanvasJointChoices(BaseModel):
+    """只提供可选历史产物和当前镜头已明确标记的连续片段顺序。"""
+    products: list[CanvasCheckProduct]
+    segment_order: list[str]
+
+
+class CanvasJointProduct(BaseModel):
+    model_config = ConfigDict(extra='forbid', frozen=True)
+    run_id: str = Field(min_length=1, max_length=64)
+    node_id: str = Field(min_length=1, max_length=64)
+    position: int = Field(ge=0, strict=True)
+
+
+class CanvasJointRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    products: list[CanvasJointProduct] = Field(min_length=2)
+    check_model_id: str | None = Field(default=None, min_length=1, max_length=64)
+
+
+class CanvasJointRun(CanvasJointRequest):
+    basis_hash: str = Field(pattern=r'^[0-9a-f]{64}$')
+    expected_calls: int = Field(ge=1, strict=True)
+
+
+class CanvasJointPreview(BaseModel):
+    basis_hash: str
+    products: list[CanvasCheckProduct]
+    check_model_id: str | None
+    check_model_name: str | None
+    method: Literal['sequence', 'frames', 'text', 'image']
+    scope: str
+    estimated_calls: int
+    reason: str | None = None
+
+
 class CanvasPostCheckPreview(BaseModel):
     """分别显示当前检查卡修订及历史生成依据，执行由用户明确触发。"""
     revision: int
@@ -202,5 +237,6 @@ class CanvasCheckReportRead(BaseModel):
     executions: list[CanvasCheckExecution] = Field(default_factory=list)
     enabled_item_ids: list[str] | None = Field(default=None, description='执行时启用的项目；可与本轮实际执行范围不同。')
     product: CanvasCheckProduct | None = None
+    joint_products: list[CanvasCheckProduct] = Field(default_factory=list, exclude_if=lambda value: not value)
     recheck: CanvasCheckRecheck | None = None
     automatic: bool = False
