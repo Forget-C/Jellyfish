@@ -1127,6 +1127,7 @@ try {
     assert.equal((await request(secondScheme + query)).contexts.door.objects[0].image_file_id, 'object-browser-image')
     await button('核对生成依据').click()
     await button('跳过对象参考').click()
+    await button('确认跳过').click()
     await button('保存生成依据').click()
     await button('核对生成依据').waitFor()
     assert.deepEqual((await request(secondScheme + query)).contexts.door.objects, [])
