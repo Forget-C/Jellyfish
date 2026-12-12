@@ -23,6 +23,7 @@ import AgentEdit from './pages/aiStudio/agents/AgentEdit.tsx'
 import ModelManagement from './pages/aiStudio/models/ModelManagement'
 import ExperimentLabPage from './pages/aiStudio/experiment/ExperimentLabPage'
 import ChapterSequencesPage from './pages/aiStudio/directing/ChapterSequencesPage'
+import { StoryboardDivisionPage } from "./pages/aiStudio/directing/StoryboardDivisionPage"
 import { WorkbenchManagementPage } from './pages/aiStudio/directing/WorkbenchManagementPage'
 import { chapterCompositionRetired, legacyChapterManagementLocation } from './pages/aiStudio/directing/chapterNavigation'
 import { SceneCanvasWorkbench } from './pages/aiStudio/directing/SceneCanvasWorkbench'
@@ -61,6 +62,7 @@ const router = createBrowserRouter(createRoutesFromElements(
           <Route path="projects/:projectId/chapters/:chapterId/canvases/:canvasId" element={<GenerationCanvasPage />} />
           <Route path="canvases" element={<CanvasListPage />} />
           <Route path="canvases/:canvasId" element={<GenerationCanvasPage />} />
+          <Route path="projects/:projectId/chapters/:chapterId/storyboards/:draftId" element={<StoryboardDivisionPage />} />
           <Route path="projects/:projectId/chapters/:chapterId/workbench-management" element={<WorkbenchManagementPage />} />
           <Route path="projects/:projectId/chapters/:chapterId/sequences/:sequenceId/canvas-workbench" element={<SceneCanvasWorkbench />} />
           <Route element={<ManagementLayout />}>

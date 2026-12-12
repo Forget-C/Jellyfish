@@ -1,0 +1,17 @@
+/* generated using openapi-typescript-codegen -- do not edit */
+/* istanbul ignore file */
+/* tslint:disable */
+/* eslint-disable */
+import type { DraftScene } from './DraftScene';
+/**
+ * 本次流程采用的整章正文与场次范围。
+ */
+export type DraftRead = {
+    revision: number;
+    source_version: string;
+    name: string;
+    scenes: Array<DraftScene>;
+    stage: 'division' | 'configure';
+    id: string;
+    raw_text: string;
+};

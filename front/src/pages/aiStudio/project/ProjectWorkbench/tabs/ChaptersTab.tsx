@@ -161,15 +161,15 @@ function ChaptersContent() {
           ]} />}
     </div>
     {canvasChapter && !editingId && <ChapterCanvasDrawer key={canvasChapter.id} projectId={projectId} chapter={canvasChapter}
-      resumeDirect={params.get('mode') === 'direct'}
-      onEdit={() => setParams({ tab: 'chapters', edit: canvasChapter.id, canvases: canvasChapter.id, mode: 'direct' }, { replace: true })}
+      resumeMode={params.get('mode')}
+      onEdit={mode => setParams({ tab: 'chapters', edit: canvasChapter.id, canvases: canvasChapter.id, mode }, { replace: true })}
       onClose={() => setParams({ tab: 'chapters' }, { replace: true })} />}
     {editingId && <ChapterRawTextEditorDrawer key={editingId} open chapterId={editingId} projectId={projectId} onClose={closeEditor}
       onReviewSequences={() => navigate(workbenchManagementLocation(projectId, editingId, undefined, 'division'), { replace: true })}
       onSaved={({ rawText }) => {
         void refresh()
         if (rawText?.trim() && canvasChapter?.id === editingId) {
-          setParams({ tab: 'chapters', canvases: editingId, mode: 'direct' }, { replace: true })
+          setParams({ tab: 'chapters', canvases: editingId, mode: params.get('mode') || 'direct' }, { replace: true })
         }
       }} />}
     {creating && <ChapterRawTextEditorDrawer open projectId={projectId} onClose={() => setCreating(false)} onCreate={create} />}

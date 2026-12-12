@@ -1,0 +1,107 @@
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { createRequire } from 'node:module'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { setTimeout as delay } from 'node:timers/promises'
+import { createServer } from 'vite'
+import { browserOutput, browserCleanup, captureBackend } from './browser-runtime.mjs'
+const { chromium } = createRequire(import.meta.url)('playwright')
+const root = fileURLToPath(new URL('..', import.meta.url))
+const output = await browserOutput('jellyfish-chapter-canvas-')
+const api = 'http://127.0.0.1:8593'
+const backend = spawn(process.env.CANVAS_TEST_PYTHON || 'python3', ['-m', 'tests.generation_canvas_browser_server'], {
+  cwd: join(root, '../backend'), env: { ...process.env, PYTHONPATH: join(root, '../backend'), CANVAS_BROWSER_DATABASE: join(output, 'browser.sqlite'), CANVAS_BROWSER_PORT: '8593' }, stdio: ['ignore', 'pipe', 'pipe'],
+})
+captureBackend(backend, output)
+let server, browser, page
+const cleanup = browserCleanup(() => ({ browser, server, backend }))
+try {
+  let ready = false
+  for (let i = 0; i < 80; i++) {
+    if (backend.exitCode !== null) throw new Error('isolated backend exited: ' + output)
+    try { if ((await fetch(`${api}/health`)).ok) { ready = true; break } } catch {}
+    await delay(250)
+  }
+  assert.ok(ready)
+  server = await createServer({ root, cacheDir: join(output, 'vite-cache'), server: { host: '127.0.0.1', port: 4593, strictPort: true, open: false, proxy: { '/api': api } } })
+  await server.listen()
+  browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL || 'chrome' })
+  page = await browser.newPage({ viewport: { width: 1366, height: 768 } })
+  page.setDefaultTimeout(12000)
+  const errors = []
+  page.on('pageerror', error => errors.push(error.message))
+  await page.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
+  const chapters = api + '/api/v1/studio/chapters'
+  const chapter = { id: 'chapter-a', project_id: 'canvas-project', title: '清晨', index: 1, raw_text: '' }
+  const create = await fetch(chapters, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(chapter) })
+  assert.ok(create.ok, await create.text())
+  await page.goto('http://127.0.0.1:4593/projects/canvas-project?tab=chapters')
+  const button = name => page.getByRole('button', { name, exact: true })
+  await button('画布').click()
+  const drawer = page.getByRole('dialog').filter({ hasText: '新建画布' })
+  const start = async () => {
+    await button('新建画布').click()
+    await page.getByRole('menuitem', { name: '生成分镜' }).click()
+  }
+  await start()
+  await drawer.getByRole('button', { name: '编辑原文' }).click()
+  const source = '🌧雨。晴。'
+  await page.getByLabel('章节原文', { exact: true }).fill(source)
+  await button('保存').click()
+  await drawer.getByRole('button', { name: '生成分镜' }).click()
+  const select = async () => {
+    await page.getByLabel('键盘／触屏选择').locator('xpath=ancestor::label').click()
+    const input = page.getByLabel('键盘或触屏选择原文')
+    assert.equal(await input.inputValue(), source)
+    await input.press('Home')
+    for (let i = 0; i < 3; i++) await input.press('Shift+ArrowRight')
+    await button('添加场次').click()
+  }
+  await page.getByText('还没有场次').waitFor()
+  assert.ok(await button('确认本次划分').isDisabled())
+  await page.getByLabel('画布名称').fill('第一套')
+  await select()
+  await button('确认本次划分').click()
+  await page.getByText(/未覆盖.*晴。/).waitFor()
+  await button('继续划分').click()
+  await button('确认本次划分').click()
+  await button('确认离开').click()
+  await page.getByRole('dialog').getByText('🌧雨。', { exact: true }).waitFor()
+  await page.reload()
+  await page.getByRole('dialog').getByText('🌧雨。', { exact: true }).waitFor()
+  const first = new URL(page.url()).searchParams.get('draft')
+  assert.ok(first)
+  await button('返回').click()
+  await start()
+  await page.getByText('还没有场次').waitFor()
+  await page.getByLabel('画布名称').fill('第二套')
+  await button('保存进度').click()
+  await button('确认离开').click()
+  await drawer.getByText('创建中', { exact: true }).waitFor()
+  await page.reload()
+  await drawer.getByRole('button', { name: /第二套.*划分场次/ }).click()
+  await page.getByText('还没有场次').waitFor()
+  assert.equal(await page.getByLabel('画布名称').inputValue(), '第二套')
+  await button('返回画布').click()
+  await button('确认离开').click()
+  await drawer.getByRole('button', { name: /第一套.*配置分镜/ }).click()
+  await page.getByRole('dialog').getByText('🌧雨。', { exact: true }).waitFor()
+  assert.equal(new URL(page.url()).searchParams.get('draft'), first)
+  const address = chapters + '/chapter-a/storyboard-drafts/' + first + '?project_id=canvas-project'
+  const { data: { raw_text, id, ...payload } } = await (await fetch(address)).json()
+  assert.equal(raw_text, source)
+  assert.equal(id, first)
+  assert.equal((await fetch(address.replace('canvas-project', 'other-project'))).status, 404)
+  const [scene] = payload.scenes
+  for (const scenes of [[], [scene, { ...scene, id: 'duplicate' }], [{ ...scene, span: { start: 0, end: 6 } }]]) {
+    const response = await fetch(address, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...payload, scenes }) })
+    assert.equal(response.status, 422)
+  }
+  assert.deepEqual(errors, [])
+  console.log('Storyboard draft passed')
+} catch (error) {
+  console.log(await page?.locator('body').innerText(), output)
+  throw error
+} finally { await cleanup() }

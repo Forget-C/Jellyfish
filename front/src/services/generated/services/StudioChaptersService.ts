@@ -4,11 +4,14 @@
 /* eslint-disable */
 import type { ApiResponse_CanvasRead_ } from '../models/ApiResponse_CanvasRead_';
 import type { ApiResponse_ChapterRead_ } from '../models/ApiResponse_ChapterRead_';
+import type { ApiResponse_DraftRead_ } from '../models/ApiResponse_DraftRead_';
+import type { ApiResponse_list_StoryboardDraftSummary__ } from '../models/ApiResponse_list_StoryboardDraftSummary__';
 import type { ApiResponse_NoneType_ } from '../models/ApiResponse_NoneType_';
 import type { ApiResponse_PaginatedData_ChapterRead__ } from '../models/ApiResponse_PaginatedData_ChapterRead__';
 import type { ApiResponse_TaskCreatedRead_ } from '../models/ApiResponse_TaskCreatedRead_';
 import type { ChapterCreate } from '../models/ChapterCreate';
 import type { ChapterUpdate } from '../models/ChapterUpdate';
+import type { DivisionEdit } from '../models/DivisionEdit';
 import type { TaskRetryRequest } from '../models/TaskRetryRequest';
 import type { CancelablePromise } from '../core/CancelablePromise';
 import { OpenAPI } from '../core/OpenAPI';
@@ -202,6 +205,97 @@ export class StudioChaptersService {
             query: {
                 'project_id': projectId,
                 'request_id': requestId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Storyboard Draft
+     * 读取同章指定的独立分镜草稿。
+     * @returns ApiResponse_DraftRead_ Successful Response
+     * @throws ApiError
+     */
+    public static storyboardDraft({
+        chapterId,
+        draftId,
+        projectId,
+    }: {
+        chapterId: string,
+        draftId: string,
+        projectId: string,
+    }): CancelablePromise<ApiResponse_DraftRead_> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/{chapter_id}/storyboard-drafts/{draft_id}',
+            path: {
+                'chapter_id': chapterId,
+                'draft_id': draftId,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Save Storyboard Division
+     * 保存划分进度或确认本次划分。
+     * @returns ApiResponse_DraftRead_ Successful Response
+     * @throws ApiError
+     */
+    public static saveStoryboardDivision({
+        chapterId,
+        draftId,
+        projectId,
+        requestBody,
+    }: {
+        chapterId: string,
+        draftId: string,
+        projectId: string,
+        requestBody: DivisionEdit,
+    }): CancelablePromise<ApiResponse_DraftRead_> {
+        return __request(OpenAPI, {
+            method: 'PUT',
+            url: '/api/v1/studio/chapters/{chapter_id}/storyboard-drafts/{draft_id}',
+            path: {
+                'chapter_id': chapterId,
+                'draft_id': draftId,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * List Storyboard Drafts
+     * 按项目和章节返回创建中条目。
+     * @returns ApiResponse_list_StoryboardDraftSummary__ Successful Response
+     * @throws ApiError
+     */
+    public static listStoryboardDrafts({
+        chapterId,
+        projectId,
+    }: {
+        chapterId: string,
+        projectId: string,
+    }): CancelablePromise<ApiResponse_list_StoryboardDraftSummary__> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/{chapter_id}/storyboard-drafts',
+            path: {
+                'chapter_id': chapterId,
+            },
+            query: {
+                'project_id': projectId,
             },
             errors: {
                 422: `Validation Error`,

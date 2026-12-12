@@ -29,6 +29,7 @@ from app.schemas.studio.projects import ChapterCreate, ChapterRead, ChapterUpdat
 from app.schemas.task import TaskCreatedRead, TaskRetryRequest
 from app.schemas.generation_canvas import CanvasRead
 from app.services.chapters.canvases import create_chapter_canvas
+from app.services.chapters import storyboards
 from app.services.chapters import tasks as chapter_tasks
 
 router = APIRouter()
@@ -193,3 +194,24 @@ async def direct_create_canvas(
 ) -> ApiResponse[CanvasRead]:
     """从本章已保存原文直接创建画布，重复请求返回同一画布。"""
     return created_response(await create_chapter_canvas(db, project_id, chapter_id, request_id))
+
+
+@router.get('/{chapter_id}/storyboard-drafts/{draft_id}', operation_id='storyboard_draft')
+async def storyboard_draft(chapter_id: str, project_id: str, draft_id: UUID,
+                           db: AsyncSession = Depends(get_db)) -> ApiResponse[storyboards.DraftRead]:
+    """读取同章指定的独立分镜草稿。"""
+    return success_response(storyboards.read_draft(await storyboards.load_draft(db, project_id, chapter_id, draft_id)))
+
+
+@router.put('/{chapter_id}/storyboard-drafts/{draft_id}', operation_id='save_storyboard_division')
+async def save_storyboard_division(chapter_id: str, project_id: str, draft_id: UUID, body: storyboards.DivisionEdit,
+                                   db: AsyncSession = Depends(get_db, scope='function')) -> ApiResponse[storyboards.DraftRead]:
+    """保存划分进度或确认本次划分。"""
+    return success_response(await storyboards.save_division(db, project_id, chapter_id, draft_id, body))
+
+
+@router.get('/{chapter_id}/storyboard-drafts', operation_id='list_storyboard_drafts')
+async def list_storyboard_drafts(chapter_id: str, project_id: str,
+                                 db: AsyncSession = Depends(get_db)) -> ApiResponse[list[storyboards.StoryboardDraftSummary]]:
+    """按项目和章节返回创建中条目。"""
+    return success_response(await storyboards.list_drafts(db, project_id, chapter_id))

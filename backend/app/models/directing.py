@@ -301,3 +301,17 @@ class RepairPlanLink(Base):
 
     repair_revision_id: Mapped[str] = mapped_column(ForeignKey('directing_revisions.id', ondelete='RESTRICT'), primary_key=True)
     plan_revision_id: Mapped[str] = mapped_column(ForeignKey('directing_revisions.id', ondelete='RESTRICT'), primary_key=True, unique=True)
+
+
+class StoryboardDraft(Base, TimestampMixin):
+    """一份未交付的分镜流程，整章正文和场次范围使用同一版依据。"""
+
+    __tablename__ = 'storyboard_drafts'
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    chapter_id: Mapped[str] = mapped_column(ForeignKey('chapters.id', ondelete='CASCADE'), index=True)
+    revision: Mapped[int] = mapped_column(Integer)
+    stage: Mapped[str] = mapped_column(String(32))
+    name: Mapped[str] = mapped_column(String(255))
+    raw_text: Mapped[str] = mapped_column(Text().with_variant(MEDIUMTEXT(), 'mysql'))
+    scenes: Mapped[list[dict[str, Any]]] = mapped_column(JSON)

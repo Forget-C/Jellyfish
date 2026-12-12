@@ -1,0 +1,12 @@
+/* generated using openapi-typescript-codegen -- do not edit */
+/* istanbul ignore file */
+/* tslint:disable */
+/* eslint-disable */
+/**
+ * 未交付流程的恢复入口，不在列表中返回整章正文。
+ */
+export type StoryboardDraftSummary = {
+    id: string;
+    name: string;
+    stage: 'division' | 'configure';
+};
