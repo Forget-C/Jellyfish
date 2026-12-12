@@ -276,7 +276,7 @@ class CanvasStore:
         canvas_id = canvas.id
         if canvas.revision != command.expected_revision:
             raise diagnostic('REVISION_CONFLICT', '服务端已有新修订，请重新读取', {'canvas_id': canvas_id}, status=409)
-        from app.services.generation_canvas.checks import CanvasChecks, changed_check_connections
+        from app.services.generation_canvas.checks import changed_check_connections
         from app.services.generation_canvas.document_save import prepare_document
         from app.services.generation_canvas.saved_media import replace_canvas_content_usages
         if evidence:
@@ -306,7 +306,6 @@ class CanvasStore:
             raise diagnostic('REVISION_CONFLICT', '服务端已有新修订，请重新读取', {'canvas_id': canvas_id}, status=409)
         from app.services.generation_canvas.media_processing import enqueue_processing
         await enqueue_processing(self.db, self.project_id, prepared.document)
-        await CanvasChecks(self.db, self.project_id).cancel_changed_targets(canvas_id, changed)
         response = {'request_id': command.request_id, 'canvas_id': canvas_id, 'revision': command.expected_revision + 1}
         if include_document:
             response['document'] = prepared.document.model_dump(mode='json')
