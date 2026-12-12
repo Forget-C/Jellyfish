@@ -1,0 +1,222 @@
+"""在停写升级事务内先排查活动任务，再阻断已退役结构的恢复与写回。"""
+from datetime import UTC, datetime
+
+from sqlalchemy import MetaData, Table, select
+from sqlalchemy.engine import Connection
+
+RETIRED_TYPES = frozenset('direction.' + name for name in (
+    'activity', 'anchor', 'beat', 'blocking', 'camera', 'composition', 'continuity', 'creative_control', 'dialogue',
+    'environment', 'event', 'fact', 'focus', 'guidance', 'lighting', 'movement', 'narrative', 'performance',
+    'performance_rule', 'situation', 'sound', 'space_rule', 'style',
+))
+EXPIRED_REASON = '原设计卡已退役，此操作已失效，请重新生成或提出修改。'
+RETIRED_STAGE = 'retired_canvas_design'
+_STORYBOARD = {'directing_storyboard', 'directing_storyboard_check'}
+_WRITERS = _STORYBOARD | {'canvas_media_processing', 'canvas_check', 'canvas_auto_check', 'text_chat',
+                          'image_generation', 'video_generation'}
+
+
+def _affected(value, ids):
+    """只检查结构化类型和身份，不搜索用户输入的正文。"""
+    if isinstance(value, list):
+        return any(_affected(item, ids) for item in value)
+    if not isinstance(value, dict):
+        return False
+    for key, item in value.items():
+        if isinstance(item, str):
+            if key in ('type', 'card_type') and item in RETIRED_TYPES:
+                return True
+            if key in ('card_id', 'source_card', 'target_card', 'movement_card_id', 'copy_of') and item in ids:
+                return True
+            if key == 'kind' and item in ('add_movement_card', 'adjust_shot_movement', 'movement_field'):
+                return True
+        if key == 'path' and isinstance(item, list) and len(item) >= 2 and item[0] == 'cards' and item[1] in ids:
+            return True
+        if _affected(item, ids):
+            return True
+    return False
+
+
+class _Upgrade:
+    def __init__(self, connection):
+        self.db = connection
+        self.metadata = MetaData()
+        canvases = self.table('generation_canvases')
+        self.removed = {}
+        for key, document in self.db.execute(select(canvases.c.id, canvases.c.document).with_for_update()):
+            ids = {card['id'] for card in document.get('cards', ()) if card.get('type') in RETIRED_TYPES}
+            if ids:
+                self.removed[key] = ids
+
+    def table(self, name):
+        return Table(name, self.metadata, autoload_with=self.db, resolve_fks=False)
+
+    def tasks(self):
+        tasks = self.table('tasks')
+        nodes = self.table('generation_canvas_run_nodes')
+        reports = self.table('generation_canvas_check_reports')
+        sessions = self.table('canvas_assistant_sessions')
+        active = []
+        candidates = set()
+        for node in self.db.execute(select(nodes.c.canvas_id, nodes.c.id, nodes.c.task_id).where(
+                nodes.c.canvas_id.in_(self.removed), nodes.c.status.in_(['queued', 'running']))):
+            active.append(f'{node.canvas_id}/{node.task_id or node.id}')
+        checks = dict(self.db.execute(select(reports.c.id, reports.c.canvas_id).where(
+            reports.c.canvas_id.in_(self.removed))).all())
+        for row in self.db.execute(select(tasks.c.id, tasks.c.kind, tasks.c.status, tasks.c.target_id,
+                                          tasks.c.input_snapshot, tasks.c.result, tasks.c.stage).where(
+                tasks.c.kind.in_(_WRITERS), (tasks.c.status.in_(['queued', 'running']) | tasks.c.kind.in_(_STORYBOARD))
+        ).with_for_update()):
+            snapshot = row.input_snapshot or {}
+            key = snapshot.get('canvas_id') or checks.get(row.target_id)
+            ids = self.removed.get(key, set())
+            if row.status in ('queued', 'running'):
+                if ids or row.kind in _STORYBOARD or _affected(snapshot, ids):
+                    active.append(f'{key or row.target_id}/{row.id}')
+            elif row.stage == RETIRED_STAGE or _affected(row.result, ids) or _affected(snapshot, ids):
+                candidates.add(row.id)
+        now = datetime.now(UTC).replace(tzinfo=None)
+        interrupted = {}
+        for row in self.db.execute(select(sessions.c.canvas_id, sessions.c.pending_request, sessions.c.pending_token,
+                                          sessions.c.pending_until, sessions.c.sequence).with_for_update()):
+            pending = row.pending_request or {}
+            key = row.canvas_id
+            old = _affected(pending, self.removed.get(key, set()))
+            if row.pending_token and (not row.pending_until or row.pending_until > now) and (key in self.removed or old):
+                active.append(f"{key}/{pending.get('command', {}).get('request_id', 'assistant')}")
+            elif old:
+                interrupted[key] = row
+        queue = self.table('canvas_assistant_queue')
+        for row in self.db.execute(select(queue).where(queue.c.state == 'admitted').with_for_update()):
+            if row.canvas_id not in interrupted and (row.canvas_id in self.removed or _affected(row.command, set())):
+                active.append(f'{row.canvas_id}/{row.request_id}')
+        if active:
+            raise RuntimeError('请先结束以下画布任务，再重试升级：' + '、'.join(sorted(set(active))))
+        for key, row in interrupted.items():
+            pending = row.pending_request
+            command = pending.get('command') or {}
+            source_id = command.get('request_id')
+            sequence = row.sequence
+            if source_id:
+                turns = self.table('canvas_assistant_turns')
+                sequence += 1
+                self.db.execute(turns.insert().values(canvas_id=key, request_id=source_id, sequence=sequence,
+                                text=command.get('text', ''), model_id=pending.get('model_id') or 'retired',
+                                reply=EXPIRED_REASON, stopped=True))
+                self.db.execute(queue.update().where(queue.c.canvas_id == key, queue.c.turn_id == source_id,
+                                queue.c.state == 'admitted').values(state='removed'))
+            self.db.execute(sessions.update().where(sessions.c.canvas_id == key).values(
+                sequence=sequence, pending_request=None, pending_token=None, pending_until=None, pending_checkpoint=None))
+        if candidates:
+            self.db.execute(tasks.update().where(tasks.c.id.in_(candidates), tasks.c.stage != RETIRED_STAGE)
+                            .values(stage=RETIRED_STAGE, error_message=EXPIRED_REASON))
+            drafts = self.table('storyboard_drafts')
+            for row in self.db.execute(select(drafts.c.id, drafts.c.task_ids).where(drafts.c.stage != 'delivered')):
+                if candidates.intersection((row.task_ids or {}).values()):
+                    kept = {key: value for key, value in row.task_ids.items() if value not in candidates}
+                    self.db.execute(drafts.update().where(drafts.c.id == row.id)
+                                    .values(task_ids=kept, revision=drafts.c.revision + 1))
+
+    def edits(self):
+        requests = self.table('approval_requests')
+        plans = self.table('canvas_edit_approval_snapshots')
+        executions = self.table('canvas_edit_approval_executions')
+        expired = {}
+        for row in self.db.execute(select(plans.c.request_id, plans.c.canvas_id, plans.c.plan,
+                                          requests.c.group_states).join(requests, requests.c.id == plans.c.request_id)
+                                   .where(plans.c.next_scan_at.is_not(None)).with_for_update()):
+            ids = self.removed.get(row.canvas_id, set())
+            stale = set()
+            for group in row.plan['groups']:
+                if _affected(group, ids) or stale.intersection(group.get('depends_on', ())):
+                    stale.add(group['id'])
+            if stale:
+                handled = set(self.db.scalars(select(executions.c.group_id).where(executions.c.request_id == row.request_id)))
+                if any(row.group_states.get(key) == 'approved' for key in stale - handled):
+                    raise RuntimeError(f'请先完成已批准的画布编辑：{row.canvas_id}/{row.request_id}')
+                expired[row.request_id] = stale
+                states = {key: 'expired' if key in stale and state == 'pending' else state
+                          for key, state in row.group_states.items()}
+                if states != row.group_states:
+                    self.db.execute(requests.update().where(requests.c.id == row.request_id).values(group_states=states))
+        turns = self.table('canvas_assistant_turns')
+        events = self.table('canvas_assistant_events')
+        for row in self.db.execute(select(turns.c.canvas_id, turns.c.request_id, turns.c.proposal,
+                                          turns.c.approval_requests, turns.c.expired_approval_kinds, turns.c.proposal_issues)):
+            plan = row.proposal
+            if not plan or plan.get('state') != 'pending':
+                continue
+            ids = self.removed.get(row.canvas_id, set())
+            stale = expired.get((row.approval_requests or {}).get('edit'), set())
+            affected = [group for group in plan.get('groups') or () if group.get('state') == 'pending'
+                        and (group['id'] in stale or _affected(group, ids))]
+            if not affected and (plan.get('groups') or not _affected(plan, ids)):
+                continue
+            for group in affected:
+                group['state'] = 'superseded'
+            updates = {'proposal': plan, 'proposal_issues': [*(row.proposal_issues or ()), {'message': EXPIRED_REASON}]}
+            if not any(group.get('state') == 'pending' for group in plan.get('groups') or ()):
+                plan['state'] = 'superseded'
+                updates.update(expired_approval_kinds=sorted(set(row.expired_approval_kinds or ()) | {'edit'}),
+                               approval_checkpoint=None)
+            self.db.execute(turns.update().where(turns.c.canvas_id == row.canvas_id,
+                            turns.c.request_id == row.request_id).values(**updates))
+            match = (events.c.canvas_id == row.canvas_id, events.c.source_id == row.request_id)
+            for cursor, payload in self.db.execute(select(events.c.cursor, events.c.payload).where(*match)):
+                if payload.get('proposal'):
+                    self.db.execute(events.update().where(*match, events.c.cursor == cursor).values(
+                        payload={**payload, 'proposal': plan, 'proposal_issues': updates['proposal_issues'], 'automatic_approval': False}))
+
+
+    def pending(self):
+        previews = self.table('canvas_assistant_previews')
+        for key, canvas_id, snapshot in self.db.execute(select(previews.c.id, previews.c.canvas_id, previews.c.snapshot)
+                                                         .where(previews.c.submitted_source.is_(None))):
+            if _affected(snapshot, self.removed.get(canvas_id, set())):
+                self.db.execute(previews.delete().where(previews.c.id == key))
+        queue = self.table('canvas_assistant_queue')
+        for row in self.db.execute(select(queue).where(queue.c.state == 'queued')):
+            if _affected(row.command, self.removed.get(row.canvas_id, set())):
+                self.db.execute(queue.update().where(queue.c.canvas_id == row.canvas_id,
+                                queue.c.request_id == row.request_id).values(state='removed'))
+        approvals = self.table('canvas_generation_approvals')
+        requests = self.table('approval_requests')
+        stopped = set()
+        for row in self.db.execute(select(approvals).where(approvals.c.state == 'pending').with_for_update()):
+            if row.admission or row.task_id or not _affected(row.preview, self.removed.get(row.canvas_id, set())):
+                continue
+            stopped.add(row.request_id)
+            diagnostic = {'code': 'DESIGN_RETIRED', 'severity': 'error', 'target': {'card_id': row.card_id},
+                          'message': EXPIRED_REASON, 'blocks': ['run']}
+            self.db.execute(approvals.update().where(approvals.c.request_id == row.request_id)
+                            .values(state='failed', diagnostic=diagnostic, next_scan_at=None))
+            self.db.execute(requests.update().where(requests.c.id == row.request_id)
+                            .values(group_states={row.group_id: 'expired'}))
+        generations = self.table('canvas_assistant_generations')
+        for row in self.db.execute(select(generations).where(
+                generations.c.state.in_(['queued', 'waiting_approval', 'reapproval_required']))):
+            approval = row.input_approval or {}
+            versions = approval.get('versioned', {})
+            if any(item.get('request_id') in stopped for item in versions.values()) or _affected(
+                    approval, self.removed.get(row.canvas_id, set())):
+                self.db.execute(generations.update().where(generations.c.canvas_id == row.canvas_id,
+                                generations.c.source_id == row.source_id).values(state='stopped', error=EXPIRED_REASON))
+
+    def reports(self):
+        # 已冻结到报告的文字和结果保留。失去专用检查依据的项目单独停止复核。
+        reports = self.table('generation_canvas_check_reports')
+        for key, canvas_id, report in self.db.execute(select(reports.c.id, reports.c.canvas_id, reports.c.report)
+                                                       .where(reports.c.canvas_id.in_(self.removed))):
+            stale = [item['id'] for item in report.get('items', ()) if _affected(item, self.removed[canvas_id])
+                     and not item.get('standard') and not report.get('product')]
+            if stale and stale != report.get('_retired_items'):
+                self.db.execute(reports.update().where(reports.c.id == key).values(report={**report, '_retired_items': stale}))
+
+
+def protect_retired_writes(connection: Connection) -> None:
+    """由文档清理迁移在同一事务、清理前调用。"""
+    upgrade = _Upgrade(connection)
+    upgrade.tasks()
+    upgrade.edits()
+    upgrade.pending()
+    upgrade.reports()

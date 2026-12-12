@@ -363,5 +363,11 @@ class CanvasChecks:
                             report.recheck_item_ids.append(execution.item_id)
                         else:
                             execution.status, execution.reason = 'failed', '检查模型未返回可解析的本项结论'
+            retired = row.report.get('_retired_items', ())
+            if retired:
+                report.recheck_item_ids = [key for key in report.recheck_item_ids if key not in retired]
+                for item in report.items:
+                    if item.id in retired:
+                        item.availability, item.reason = 'unavailable', '原设计卡已退役，仅可查看历史结论。'
             reports.append(report)
         return reports
