@@ -2,6 +2,12 @@
 
 Status: ready-for-agent
 
+Completion: resolved
+
+Integration branch: codex-chapter-canvas-storyboard-configuration
+
+Validated revision: fbcbb642
+
 ## Problem Statement
 
 创作者在章节「画布」中划分场次时，标题下有一行空白，原文里的起止标签打断阅读。切到分镜配置后，场次名称比操作按钮醒目，批量操作会换行。勾过的场次在提取对象时还要再选一次。每当后台更新，长提示又把正在操作的内容挤走。
