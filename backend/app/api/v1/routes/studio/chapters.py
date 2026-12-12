@@ -278,6 +278,14 @@ async def revise_chapter_storyboard(chapter_id: str, project_id: str, draft_id: 
     return success_response(await storyboard_generation.revise(db, project_id, chapter_id, draft_id, body))
 
 
+@router.post('/{chapter_id}/storyboard-drafts/{draft_id}/stop', operation_id='stop_chapter_storyboard')
+async def stop_chapter_storyboard(chapter_id: str, project_id: str, draft_id: UUID,
+                                  body: storyboard_generation.StopGeneration,
+                                  db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboards.DraftRead]:
+    """停止后续生成或请求取消单场任务。"""
+    return success_response(await storyboard_generation.stop(db, project_id, chapter_id, draft_id, body))
+
+
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/generate', operation_id='generate_chapter_storyboard')
 async def generate_chapter_storyboard(chapter_id: str, project_id: str, draft_id: UUID,
                                       body: storyboard_generation.GenerationRequest,

@@ -74,6 +74,7 @@ class SceneRun(Contract):
     history: StoryboardHistory
     context: SceneContext | None = None
     status: str
+    cancel_requested: bool = False
     continuity: SceneContinuity | None = None
     error: str | None = None
     question: StoryboardQuestion | None = None

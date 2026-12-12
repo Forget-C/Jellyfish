@@ -185,6 +185,7 @@ async def progress(db: AsyncSession, row: StoryboardDraft, project_id: str) -> D
         candidate = task.result if task.status == 'succeeded' else None
         runs.append(SceneRun(
             scene_id=scene_id, task_id=task_id, context=task.input_snapshot.get('scene_context'), status=task.status, error=task.error_message,
+            cancel_requested=task.status == 'running' and task.cancel_requested_at is not None,
             continuity=task.input_snapshot['run_args'].get('continuity'),
             source_text=task.input_snapshot['run_args']['script_text'], text_model=task.input_snapshot['model_name'],
             history=history, question=history.pending_question,
@@ -198,7 +199,7 @@ async def progress(db: AsyncSession, row: StoryboardDraft, project_id: str) -> D
         # 仅查询缺少当前结果的场次历史身份，不加载旧候选或正文。
         identity = Task.input_snapshot['scene_id'].as_string()
         draft.stale_scene_ids = list((await db.scalars(select(identity).distinct().where(
-            Task.target_type == 'storyboard_draft', Task.target_id == draft.id, identity.in_(missing)))).all())
+            Task.target_type == 'storyboard_draft', Task.target_id == draft.id, Task.status != 'cancelled', identity.in_(missing)))).all())
     if len(runs) > 1 and len(runs) == sum(scene.selected for scene in draft.scenes) and all(
             run.status == 'succeeded' for run in runs):
         draft.conflicts = conflicts([tasks[run.task_id] for run in runs])
@@ -266,6 +267,36 @@ async def submit_scene(db: AsyncSession, draft: DraftRead, scene: DraftScene, ca
                   'interactive_initial_revision': canvas.revision, 'run_args': args,
                   'model_id': model.id, 'model_name': model.name, 'provider_key': config.provider_key,
                   'model_execution_basis': freeze_model_execution(model, provider, config).model_dump(mode='json')})
+
+
+class StopGeneration(Contract):
+    """单场取消携带任务身份，批量停止仅取消尚未开工的场次。"""
+
+    revision: int
+    task_id: Identity | None
+
+
+async def stop(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUID, body: StopGeneration) -> DraftRead:
+    """按草稿、任务顺序加锁，防止把已经开始执行的任务当作排队项取消。"""
+    row = await lock_draft(db, project_id, chapter_id, draft_id)
+    if row.revision != body.revision or row.stage != 'configure':
+        raise HTTPException(409, '请核对当前场次划分')
+    tasks = row.task_ids or {}
+    service = TaskService(db)
+    if body.task_id:
+        if body.task_id not in tasks.values():
+            raise HTTPException(409, '请核对当前场次任务')
+        await service.request_cancel(body.task_id)
+    else:
+        row.waiting_authorizations = []
+        queued = set(await db.scalars(select(Task.id).where(
+            Task.id.in_(tasks.values()), Task.status == 'queued').order_by(Task.id).with_for_update()))
+        for task_id in sorted(queued):
+            await service.request_cancel(task_id)
+        row.task_ids = {key: value for key, value in tasks.items() if value not in queued}
+    row.record_action()
+    await db.flush()
+    return await progress(db, row, project_id)
 
 
 async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUID,
