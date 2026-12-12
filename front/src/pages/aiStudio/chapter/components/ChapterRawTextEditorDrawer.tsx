@@ -68,14 +68,14 @@ export function ChapterRawTextEditorDrawer({
   projectId,
   onSaved,
   onCreate,
-  onReviewSequences,
+  onReviewCanvases,
 }: {
   open: boolean
   onClose: () => void
   chapterId?: string
   projectId: string
   onSaved?: (next: { title?: string; rawText?: string; condensedText?: string }) => void
-  onReviewSequences?: () => void
+  onReviewCanvases?: () => void
   onCreate?: (draft: ChapterDraft, enter: boolean) => Promise<void>
 }) {
   const uiText = useUiText()
@@ -110,7 +110,7 @@ export function ChapterRawTextEditorDrawer({
   const focusSourceAfterCheck = useRef(false)
   const [chapterTitle, setChapterTitle] = useState('')
   const [savedTitle, setSavedTitle] = useState('')
-  const [sequenceCount, setSequenceCount] = useState<number>()
+  const [canvasCount, setCanvasCount] = useState<number>()
   const [loadError, setLoadError] = useState('')
   const [saveError, setSaveError] = useState('')
   const [retry, setRetry] = useState(0)
@@ -521,14 +521,13 @@ export function ChapterRawTextEditorDrawer({
     let active = true
     if (!open) return
     if (!chapterId) return
-    setLoading(true); setLoadError(''); setSequenceCount(undefined)
+    setLoading(true); setLoadError(''); setCanvasCount(undefined)
     StudioChaptersService.getChapterApiV1StudioChaptersChapterIdGet({ chapterId })
       .then((res) => {
         const data = res.data
         if (!data || data.project_id !== projectId) throw new Error(uiText("章节不存在或不属于当前项目"))
         if (!active) return
-        if (!Number.isInteger(data.sequence_count) || data.sequence_count! < 0) throw new Error(uiText("场次数量读取失败，请重试"))
-        setSequenceCount(data.sequence_count)
+        setCanvasCount(data.canvas_count ?? 0)
         setChapterTitle(data.title); setSavedTitle(data.title)
         const nextRaw = data?.raw_text ?? ''
         const nextCondensed = data?.condensed_text ?? ''
@@ -813,14 +812,14 @@ export function ChapterRawTextEditorDrawer({
 
   const rawChanged = rawText !== savedRawText
   const hasUnsavedChanges = JSON.stringify(explanations) !== JSON.stringify(savedExplanations) || chapterTitle.trim() !== savedTitle || rawChanged || condensedText !== savedCondensedText
-  const impact = rawChanged && !!sequenceCount
-    ? uiText("修改章节原文不会自动更新已有场次的划分和原文范围。本章已有 {{count}} 个场次，保存后需要重新核对。已有设计和素材保留，继续试拍前还需核对相关设计与计划依据。", { count: sequenceCount })
+  const impact = rawChanged && !!canvasCount
+    ? uiText("修改章节原文不会更新本章已有的 {{count}} 张画布。", { count: canvasCount })
     : undefined
   useEffect(() => { setConfirmRaw(undefined) }, [rawText])
 
-  /** 所有视图共用变更判断；离开确认会展示同一影响说明，保存不会更新任何场次。 */
+  /** 所有视图共用变更判断；离开确认会展示同一影响说明，保存不会更新已有画布。 */
   const handleSave = async (confirmed = false): Promise<boolean> => {
-    if (!chapterId || actionsLoading || sequenceCount === undefined) return false
+    if (!chapterId || actionsLoading || canvasCount === undefined) return false
     if (!hasUnsavedChanges) return true
     if (!chapterTitle.trim()) { setSaveError(uiText("请输入章节名称")); return false }
     if (impact && !confirmed) { setConfirmRaw(rawText); return false }
@@ -840,7 +839,7 @@ export function ChapterRawTextEditorDrawer({
         setBasisVersion(saved.data?.basis_version)
         setSavedExplanations(explanations)
         setConfirmRaw(undefined); setSaving(false)
-        if (rawChanged && sequenceCount > 0) setNeedsReview(true)
+        if (rawChanged && canvasCount > 0) setNeedsReview(true)
       })
       onSaved?.({ title: chapterTitle.trim(), rawText: rawText, condensedText: condensedText })
       message.success(uiText("章节已保存"))
@@ -891,7 +890,7 @@ export function ChapterRawTextEditorDrawer({
     <>
       <ResourceEditorFrame id={drawerId} open={open} drawer className="chapter-editor-drawer" onBodyReady={setDrawerBody}
         title={creating ? uiText("新建章节") : savedTitle ? uiText("编辑章节 · {{savedTitle}}", { savedTitle }) : uiText("编辑章节")}
-        titleExtra={!!sequenceCount && <span className="chapter-editor-title-note">{uiText("修改原文不会同步已有场次")}</span>}
+        titleExtra={!!canvasCount && <span className="chapter-editor-title-note">{uiText("修改原文不会同步已有画布")}</span>}
         backLabel={uiText("返回")} onClose={checkOpen ? () => setCheckOpen(false) : simplifyOpen ? () => setSimplifyOpen(false) : historyOpen ? () => setHistoryOpen(false) : handleRequestClose}
         actions={creating
           ? <Button aria-label={uiText("创建并继续")} type="primary" loading={saving} disabled={actionsLoading}
@@ -943,7 +942,7 @@ export function ChapterRawTextEditorDrawer({
             <Button aria-label={uiText("确认保存原文")} type="primary" loading={saving}
               onClick={() => void handleSave(true)}>{uiText("确认保存原文")}</Button>
           </Space>} style={{ marginBottom: 12 }} />}
-          {needsReview && <Alert type="warning" message={uiText("原文已保存，请逐场核对原文范围及设计与计划依据。")} action={<Button onClick={() => onReviewSequences && guard(onReviewSequences)}>{uiText("查看本章场次并核对")}</Button>} style={{ marginBottom: 12 }} />}
+          {needsReview && <Alert type="warning" message={uiText("原文已保存，已有画布保留创建时的原文。")} action={<Button onClick={() => onReviewCanvases && guard(onReviewCanvases)}>{uiText("查看本章画布")}</Button>} style={{ marginBottom: 12 }} />}
         </div>
         {loading ? (
           <div className="flex justify-center items-center py-10"><Spin /></div>

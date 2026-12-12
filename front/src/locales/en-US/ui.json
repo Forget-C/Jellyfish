@@ -5086,5 +5086,10 @@
   "临时编辑未保存": "Temporary changes not saved",
   "正在保存临时编辑…": "Saving temporary changes…",
   "临时编辑已保存": "Temporary changes saved",
-  "部分临时编辑的依据已变化，请重新核对。": "Some temporary changes are based on outdated inputs. Review them again."
+  "部分临时编辑的依据已变化，请重新核对。": "Some temporary changes are based on outdated inputs. Review them again.",
+  "添加第一章，开始创作": "Add your first chapter to start creating",
+  "修改原文不会同步已有画布": "Source edits do not change existing canvases",
+  "修改章节原文不会更新本章已有的 {{count}} 张画布。": "Editing this chapter will not update its existing canvases ({{count}}).",
+  "原文已保存，已有画布保留创建时的原文。": "Chapter saved. Existing canvases keep the source text they were created with.",
+  "查看本章画布": "View chapter canvases"
 }
