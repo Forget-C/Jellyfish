@@ -87,5 +87,13 @@ async def test_chapter_requirement_ids_unique_within_card(canvas_client):
     doc['cards'][-1]['acceptance_requirements'].append({'id': 'one', 'content': '重复'})
     invalid = await client.put(url, json={'request_id': 'bad', 'expected_revision': canvas['revision'] + 1, 'document': doc})
     assert invalid.status_code == 422
+    doc['cards'][-1]['acceptance_requirements'].pop()
+    doc['cards'][-2]['input_bindings'] = [{
+        'id': 'forged', 'input_port': 'acceptance_basis',
+        'source': {'canvas_id': canvas['id'], 'card_id': 'group', 'port_id': 'criterion',
+                   'position': 0, 'object_id': 'criteria'},
+    }]
+    forged = await client.put(url, json={'request_id': 'forged', 'expected_revision': canvas['revision'] + 1, 'document': doc})
+    assert forged.status_code == 422
     reopened = (await client.get(url)).json()['data']['document']
     assert [card['acceptance_requirements'][0]['content'] for card in reopened['cards'][-2:]] == ['局部', '全程']

@@ -180,6 +180,8 @@ class ModelCard(CardDefinition):
         positions = [result.position for result in self.detached_results]
         if len(positions) != len(set(positions)):
             raise ValueError('同一输出位置只能保留最后一次固定记录')
+        if any(binding.input_port == 'acceptance_basis' for binding in self.input_bindings):
+            raise ValueError('生成卡验收关联只使用验收连线，不能作为模型输入绑定')
         bindings = {binding.id: binding for binding in self.input_bindings}
         if len(bindings) != len(self.input_bindings):
             raise ValueError('输入绑定身份必须唯一')

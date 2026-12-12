@@ -41,6 +41,13 @@ try {
   const seeded = await fetch(`${base}/${canvas.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ request_id: 'seed', expected_revision: 0, document }) })
   assert.ok(seeded.ok, await seeded.text())
   await page.goto(`http://127.0.0.1:4283/canvases/${canvas.id}`)
+  await openCanvasCard(page, 'shared')
+  await page.locator('.wb-details:visible').getByRole('button', { name: '验收要求', exact: true }).click()
+  const group = page.getByRole('dialog', { name: '验收要求', exact: true })
+  await group.getByRole('button', { name: '上移' }).last().click()
+  await group.getByLabel('要求内容 1').fill('光线柔和')
+  await group.getByRole('button', { name: '完成' }).click()
+  await closeCanvasDetails(page)
   for (const id of ['m', 'consumer']) {
     await openCanvasCard(page, id)
     await page.locator('.wb-details:visible').getByRole('button', { name: '验收要求', exact: true }).click()
@@ -58,7 +65,8 @@ try {
   const reopened = (await (await fetch(`${base}/${canvas.id}`)).json()).data.document
   assert.deepEqual(reopened.edges.filter(edge => edge.target_port === 'acceptance_basis').map(edge => edge.target_card).sort(), ['consumer', 'm'])
   assert.equal(reopened.cards.find(item => item.id === 'm').acceptance_requirements[0].content, '仅本卡')
-  assert.equal(reopened.cards.find(item => item.id === 'consumer').acceptance_requirements.length, 0)
+  assert.equal(reopened.cards.find(item => item.id === 'consumer').acceptance_requirements?.length || 0, 0)
+  assert.deepEqual(reopened.cards.find(item => item.id === 'shared').acceptance_requirements.map(item => [item.id, item.content]), [['b', '光线柔和'], ['a', '构图稳定']])
   await page.reload()
   await openCanvasCard(page, 'm')
   const card = page.locator('.wb-details:visible')
