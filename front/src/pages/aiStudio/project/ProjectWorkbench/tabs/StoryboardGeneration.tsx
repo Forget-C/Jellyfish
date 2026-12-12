@@ -1,3 +1,4 @@
+import { intersects } from '../../../directing/StoryboardNotes'
 import { useStoryboardSubmission } from './useStoryboardSubmission'
 import { StoryboardRange } from './StoryboardRange'
 import { BatchVideoModelDialog } from '../../../directing/StoryboardVideoModel'
@@ -154,6 +155,8 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       {draft.scenes.map((scene, index) => {
         if (scene !== (progress ? current?.scene : configured)) return null
         const context = draft.contexts?.[scene.id]
+        const shared = draft.shooting_notes?.filter(note => intersects(note, scene) &&
+          !note.excluded?.includes(scene.id) && (note.choice === 'adopt' || note.choice === 'delegate'))
         const previous = draft.scenes.find(item => item.id === scene.predecessor_id)
         const prior = draft.runs?.find(run => run.scene_id === previous?.id)
         return <section key={scene.id} id={"storyboard-scene-" + scene.id} tabIndex={-1}>
@@ -163,7 +166,9 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
           {progress && run ? <SceneEvidence key={run.task_id} run={run} previous={previous} /> : <>
           <dl>
             <dt>{uiText("场次原文")}</dt><dd>{Array.from(draft.raw_text).slice(scene.span.start, scene.span.end).join('')}</dd>
-            <dt>{uiText("拍摄解释")}</dt><dd>{context?.note || uiText("未指定")}</dd>
+            <dt>{uiText("拍摄解释")}</dt>
+            {shared?.map(note => <dd key={note.id}>{note.choice === 'delegate' ? uiText("交由生成设计") : uiText("采用解释")} · {note.text}</dd>)}
+            {(context?.note || !shared?.length) && <dd>{context?.note || uiText("未指定")}</dd>}
             <dt>{uiText("对象参考")}</dt>
             {!context?.objects?.length && <dd>{uiText("未指定")}</dd>}
             {context?.objects?.map(item => <dd key={item.id}>{item.name} · {item.excerpt}</dd>)}
