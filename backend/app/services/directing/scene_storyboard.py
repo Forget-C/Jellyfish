@@ -997,9 +997,8 @@ class SceneStoryboardService(SceneObjectService):
         """Use identical preservation and adoption rules for review and application."""
         previous = await self.db.get(Task, current.storyboard.task_id) if current.storyboard else None
         prior = None
-        if (previous and previous.kind == STORYBOARD_KIND and previous.target_id == task.target_id
-                and previous.project_id == self.project_id and previous.status == TaskStatus.succeeded
-                and previous.stage != RETIRED_STAGE):
+        if (previous and previous.stage != RETIRED_STAGE and previous.status == TaskStatus.succeeded
+                and (previous.kind, previous.target_id, previous.project_id) == (STORYBOARD_KIND, task.target_id, self.project_id)):
             prior = StoryboardCandidate.from_task_result(previous.result).document
         return plan_application(current, candidate, body, prior=prior,
                                 production_capability=storyboard_run_args(task).get('production_capability'))
