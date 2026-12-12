@@ -141,6 +141,7 @@
     "generation-canvas-history": { "file": "generationCanvasHistory.browser.mjs", "ports": [4277, 8277], "timeoutMs": 180000 },
     "generation-canvas-auto-check": { "file": "generationCanvasAutoCheck.browser.mjs", "ports": [4324, 8324], "timeoutMs": 180000 },
     "generation-canvas-post-check": { "file": "generationCanvasPostCheck.browser.mjs", "ports": [4317, 8317], "timeoutMs": 180000 },
+    "generation-canvas-requirements": { "file": "generationCanvasRequirements.browser.mjs", "ports": [4817, 8817], "timeoutMs": 120000 },
     "generation-canvas-check-model": { "file": "generationCanvasCheckModel.browser.mjs", "ports": [4311, 8311], "timeoutMs": 180000 },
     "generation-canvas-runtime": { "file": "generationCanvasRuntime.browser.mjs", "ports": [4276, 8276], "timeoutMs": 180000 },
     "generation-canvas-composer": { "file": "generationCanvasComposer.browser.mjs", "ports": [4275, 8275], "timeoutMs": 180000 },
@@ -162,7 +163,7 @@
     "home-project-layout": ["appearance-preferences", "home-activity", "project-lobby", "project-overview", "project-chapters-ui", "project-actors", "project-roles", "project-resources", "project-files", "project-settings", "management-navigation", "lab-navigation", "legacy-labs"],
 
     "lab-ui": ["lab-multimodal-chat", "lab-chat-reset", "lab-composer", "lab-navigation", "lab-template-configuration", "lab-image-references", "lab-video-references", "lab-results", "lab-submission-recovery", "lab-draft-guard"],
-    "canvas-design": ["generation-canvas-design-focus", "generation-canvas-associations", "generation-canvas-design-names", "generation-canvas-carried-video", "generation-canvas-carried-images", "generation-canvas-design-references"],
+    "canvas-design": ["generation-canvas-requirements", "generation-canvas-design-focus", "generation-canvas-associations", "generation-canvas-design-names", "generation-canvas-carried-video", "generation-canvas-carried-images", "generation-canvas-design-references"],
     "canvas-interaction": [
       "generation-canvas-editor-reveal",
       "generation-canvas-interaction-combinations","generation-canvas-interaction", "generation-canvas-interaction-rules", "generation-canvas-image-fit", "generation-canvas-model-card-shell", "generation-canvas-anchored-editor", "generation-canvas-stacks", "generation-canvas-organization", "generation-canvas-tools"],

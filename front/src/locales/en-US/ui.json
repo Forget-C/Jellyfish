@@ -96,6 +96,8 @@
   "例如：右手始终握伞": "For example, hold the umbrella in the right hand throughout",
   "启用 {{count}} 条": "{{count}} enabled",
   "全部停用": "All disabled",
+  "启用 {{enabled}} 条 · 共 {{total}} 条": "{{enabled}} enabled · {{total}} total",
+  "关联目标 {{count}} 张": "{{count}} linked targets",
   "添加要求": "Add requirement",
   "要求内容 {{index}}": "Requirement {{index}}",
   "共享验收要求": "Shared acceptance requirements",
