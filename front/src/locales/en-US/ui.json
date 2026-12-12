@@ -162,6 +162,7 @@
   "只移除本场对象及其关联，保留项目资源与待核对候选。": "Remove only this scene’s object and its links. Keep project assets and pending candidates.",
   "跳过对象参考": "Skip references",
   "待采用对象": "Objects to review",
+  "请在待采用对象详情中核对新旧描述": "Open the pending object details to compare the current and proposed descriptions.",
   "{{name}}的项目参考": "Project reference for {{name}}",
   "不关联项目图片": "No project image",
   "采用本次对象": "Use selected objects",
