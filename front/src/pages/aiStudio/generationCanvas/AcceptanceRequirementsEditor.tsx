@@ -1,9 +1,11 @@
+import { PromptEditor } from './PromptEditor'
+import { sourceKey, type Candidate } from './promptRules'
 import { AcceptanceTargetCount } from './AcceptanceCandidates'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { MoreOutlined } from '@ant-design/icons'
 import { Checkbox, Dropdown, Flex, Input, Select, Switch } from 'antd'
-import type { CheckCard, AcceptanceCriterionCard, AcceptanceRequirement, ShotDesignCard, ImageModelCard, TextModelCard, VideoModelCard } from '../../../services/generated'
+import type { DesignFieldReference, DesignFieldText, CheckCard, AcceptanceCriterionCard, AcceptanceRequirement, ShotDesignCard, ImageModelCard, TextModelCard, VideoModelCard } from '../../../services/generated'
 import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
 import { WorkbenchModal } from '../../../components/workbench/WorkbenchModal'
 import { useUiText } from '../../../uiText'
@@ -11,12 +13,14 @@ import { LinkShotTargets } from './LinkShotTargets'
 import type { CardRendererProps } from './rendererRegistry'
 
 type Props = Pick<CardRendererProps, 'document' | 'disabled' | 'onChange' | 'onAcceptanceToggle' | 'onLinkShot'> & {
+  candidates?: Candidate[]
   footer?: HTMLElement | null
+  sessionOpen?: boolean
   onUndoDesign?: () => void
   card: CheckCard | AcceptanceCriterionCard | ImageModelCard | TextModelCard | VideoModelCard
 }
 
-export function AcceptanceRequirementsEditor({ card, document, disabled, onChange, onAcceptanceToggle, onLinkShot, footer, onUndoDesign }: Props) {
+export function AcceptanceRequirementsEditor({ card, candidates, document, disabled, onChange, onAcceptanceToggle, onLinkShot, sessionOpen, footer, onUndoDesign }: Props) {
   const uiText = useUiText()
   const [open, setOpen] = useState(false)
   const [shotId, setShotId] = useState<string>()
@@ -29,13 +33,14 @@ export function AcceptanceRequirementsEditor({ card, document, disabled, onChang
   const fresh = useRef<string>()
   const [focusId, setFocusId] = useState<string>()
   useLayoutEffect(() => {
-    if (!footer) { fresh.current = undefined; return }
+    if (!sessionOpen) fresh.current = undefined
+    if (!footer) return
     if (!focusId) return
-    const input = list.current?.querySelector<HTMLTextAreaElement>(`[data-requirement-id="${CSS.escape(focusId)}"] textarea`)
+    const input = list.current?.querySelector<HTMLElement>(`[data-requirement-id="${CSS.escape(focusId)}"] [role="textbox"]`)
     input?.scrollIntoView({ block: 'nearest' })
     input?.focus({ preventScroll: true })
     setFocusId(undefined)
-  }, [focusId, footer])
+  }, [focusId, footer, sessionOpen])
   const add = () => {
     // 只有本次打开后新建且从未改过的空行可复用，旧空行保留独立身份。
     const empty = items.find(item => item.id === fresh.current)
@@ -94,7 +99,15 @@ export function AcceptanceRequirementsEditor({ card, document, disabled, onChang
         save(items.map(other => other.id === item.id ? { ...item, ...patch } : other))
       }
       return <Flex vertical gap="small" key={item.id} data-requirement-id={item.id}>
-        <Input.TextArea placeholder={uiText('例如：右手始终握伞')} autoSize={{ minRows: review ? 1 : 2, maxRows: 8 }} maxLength={16000} disabled={disabled} aria-label={uiText('要求内容 {{index}}', { index: index + 1 })} value={item.content} onChange={event => update({ content: event.target.value })} />
+        {review ? <PromptEditor compact allReferences document={document} card={card} candidates={candidates} disabled={disabled}
+          fieldLabel={uiText('要求内容 {{index}}', { index: index + 1 })} fieldPlaceholder={uiText('例如：右手始终握伞')}
+          value={item.document || { segments: [{ id: 'text', kind: 'text', text: item.content }] }}
+          onChange={next => {
+            const segments = (next.segments || []).filter((segment): segment is DesignFieldReference | DesignFieldText => segment.kind === 'reference' || segment.kind === 'text')
+            const content = segments.map(segment => segment.kind === 'text' ? segment.text :
+              candidates?.find(candidate => sourceKey(candidate.source) === sourceKey(segment.source))?.token || uiText('@缺失来源')).join('')
+            update({ content, document: { segments } })
+          }} /> : <Input.TextArea placeholder={uiText('例如：右手始终握伞')} autoSize={{ minRows: 2, maxRows: 8 }} maxLength={16000} disabled={disabled} aria-label={uiText('要求内容 {{index}}', { index: index + 1 })} value={item.content} onChange={event => update({ content: event.target.value })} />}
         <Flex wrap gap="small" align="center">
           {!review && <Input style={{ width: 160 }} disabled={disabled} maxLength={1000} aria-label={uiText('适用范围')} placeholder={uiText('适用范围')} value={item.scope} onChange={event => update({ scope: event.target.value })} />}
           {!review && <Input style={{ width: 160 }} disabled={disabled} maxLength={1000} aria-label={uiText('来源')} placeholder={uiText('来源')} value={item.source} onChange={event => update({ source: event.target.value })} />}

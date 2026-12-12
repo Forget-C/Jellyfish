@@ -97,5 +97,29 @@ async def test_batch_check_counts_one_input_four_outputs_and_one_import(runtime,
             assert by_id[first['id']]['executions'][0]['status'] == 'cancelled'
             assert by_id[second['id']]['executions'][0]['status'] == 'succeeded'
             assert len(calls) == 7 and calls[-1] == images[1]
+
+            # 按位置跟随重新生成，仍可明确选择同一位置的旧版，不随当前预览改写已受理记录。
+            candidate = (await client.get(url + '/cards/check/outputs')).json()['data']['candidates'][1]
+            assert candidate['source']['card_id'] == 'image' and candidate['source']['position'] == 1
+            requirement = document['cards'][-1]['acceptance_requirements'][0]
+            requirement.update(content='@图片2 画面为红色', document={'segments': [
+                {'kind': 'reference', 'id': 'chosen', 'source': candidate['source']},
+                {'kind': 'text', 'id': 'words', 'text': ' 画面为红色'},
+            ]})
+            await save_canvas(client, url, document, 3)
+            previous = images[1]
+            images[1] = solid_png((90, 10, 10))
+            await accept(runtime, 'regenerate')
+            await advance()
+            versions = (await client.get(batch + '&stage=post')).raise_for_status().json()['data']
+            available = [row for row in versions if not row.get('reason')]
+            assert len(available) == 2, [(row['target_card_id'], row.get('reason')) for row in versions]
+            assert all(row['product']['position'] == 1 and row['target_card_id'] == 'image' for row in available)
+            for row in sorted(available, key=lambda entry: entry['current']):
+                chosen = {**body, 'keys': [row['key']], 'expected_calls': 1}
+                report, = (await client.post(batch + '/runs', json=chosen)).raise_for_status().json()['data']
+                assert report['product']['file_id'] == row['product']['file_id']
+                await advance()
+            assert calls[7:] == [previous, images[1]]
         finally:
             worker.text_pool.shutdown(wait=False)

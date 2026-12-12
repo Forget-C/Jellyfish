@@ -23,7 +23,7 @@ def standard_rows(standards, canvas_id, target_id, category, unavailable):
         priority = '必须' if standard.importance == 'required' else '建议'
         key = category + ':' + digest([source.id, standard.id])
         requirement = dict(item_id=key, origin=origin, source_card_id=source.id, field_id=standard.id, text=standard.content,
-                           **standard.model_dump(mode='json', exclude={'content'}))
+                           **standard.model_dump(mode='json', exclude={'content', 'document'}))
         yield CanvasCheckItem(
             id=key, category=category, label=f'{origin}要求 · {priority}',
             source={'canvas_id': canvas_id, 'card_id': source.id,
@@ -39,7 +39,7 @@ def requirement_items(document, target, card, basis, unavailable, *, focus=None)
     items, observations = [], {}
     compiled = basis.input
     owner = target if card.id == target.id else card
-    standards = [(target, focus)] if focus else list(applicable_requirements(document, owner, 'pre'))
+    standards = [(target, focus)] if focus else list(applicable_requirements(document, owner, 'pre', target_id=target.id))
     if not standards:
         return items, observations
     context = {

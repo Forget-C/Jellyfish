@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react'
+import { sourceKey, type Candidate } from './promptRules'
 import { Popover } from 'antd'
 import { CanvasTextPreview } from '../../../components/workbench/CanvasTextPreview'
 import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
@@ -27,11 +29,12 @@ export function AcceptanceTargetCount() {
 }
 
 /** 使用标记只表达要求的覆盖范围，和执行选择、历史结论相互独立。 */
-export function AcceptanceCandidates() {
+export function AcceptanceCandidates({ children }: { children: (candidates: Candidate[]) => ReactNode }) {
   const uiText = useUiText()
-  const { card, document, projectId, canvasId, cardId, savedRevision, modelOutputs, editorOpen } = useCheckCard()
+  const { direct, card, document, projectId, canvasId, cardId, savedRevision, modelOutputs, editorOpen } = useCheckCard()
   const linked = useLinkedTargets()
-  const resolved = useCardCandidates(projectId, canvasId, cardId, savedRevision, modelOutputs, false)
+  const resolved = useCardCandidates(projectId, canvasId, cardId, direct ? -1 : savedRevision, modelOutputs, false)
+  if (direct) return children([])
   const sources = resolved.candidates.filter(item => linked.has(item.source.card_id))
   // 保存期间尚无新连线的候选响应，先使用当前已发布结果或保留整卡入口。
   for (const id of linked.keys()) {
@@ -43,24 +46,37 @@ export function AcceptanceCandidates() {
     }
     sources.push(...(modelOutputs?.[id]?.length ? modelOutputs[id] : [placeholder]))
   }
-  if (!linked.size) return null
-  const used = !!card.acceptance_requirements?.some(item => item.enabled !== false && item.content.trim())
-  const status = uiText(used ? '使用中' : '候选')
+  const selected = new Set<string>()
+  let general = false
+  for (const item of card.acceptance_requirements || []) {
+    if (item.enabled === false || !item.content.trim()) continue
+    const refs = item.document?.segments?.flatMap(segment => segment.kind === 'reference' ? [segment.source] : [])
+    if (!refs?.length) general = true
+    else refs.forEach(source => selected.add(sourceKey(source)))
+  }
+  const candidates: Candidate[] = []
   const entries = associationSources(document, cardId, sources).map(entry => {
     const output = entry.outputs[0]
     const name = linked.get(output.source.card_id)!
     const label = output.token || name
     const issue = materialCandidateSourceIssue(output, entry.cardType, false, resolved.loading)
+    const used = general || selected.has(sourceKey(output.source))
+    const status = uiText(used ? '使用中' : '候选')
+    candidates.push({ source: output.source, name, token: label, available: output.available !== false,
+      fileId: output.modality === 'image' ? output.file_id : undefined, adopted: used,
+      disabledReason: output.available === false ? issue : undefined })
     const description = [uiText('候选'), name, output.token, status, issue].filter(Boolean).join(' · ')
     return { ...entry, label, description, used, issue }
   })
-  return <CanvasAssociations entries={entries} sessionKey={`${cardId}:${editorOpen}`} loading={resolved.loading} error={resolved.error}
-    renderDetails={({ outputs: [output], issue }) => <>
+  return <>{linked.size > 0 && <CanvasAssociations entries={entries} sessionKey={`${cardId}:${editorOpen}`} loading={resolved.loading} error={resolved.error}
+    renderDetails={({ outputs: [output], issue, used }) => <>
       <strong>{linked.get(output.source.card_id)} {output.token}</strong>
-      <p>{status}</p>
+      <p>{uiText(used ? '使用中' : '候选')}</p>
       {issue && <p>{issue}</p>}
       {output.file_id && output.modality !== 'text' && output.available !== false
         ? <MediaPreview fileId={output.file_id} type={output.modality} />
         : output.text && <CanvasTextPreview text={output.text} label={uiText('来源内容')} lines={6} />}
-    </>} />
+    </>} />}
+    {children(candidates)}
+  </>
 }

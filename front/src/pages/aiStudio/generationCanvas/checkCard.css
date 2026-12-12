@@ -117,6 +117,8 @@
   .check-requirement-actions .wb-action.ant-btn { min-height: 40px; padding-inline: 8px; }
 }
 .generation-check-page [data-requirement-id] { gap: 6px; padding-bottom: 12px; border-bottom: 1px solid var(--wb-border); }
+.generation-check-page [data-requirement-id] .generation-prompt-editor { position: relative; font-size: 14px; line-height: 1.6; min-height: 40px; max-height: 196px; overflow-y: auto; overflow-wrap: anywhere; }
+.generation-check-page [data-requirement-id] .generation-prompt-editor[data-empty="true"]::before { content: attr(data-placeholder); color: var(--wb-muted); position: absolute; pointer-events: none; }
 .generation-check-page [data-requirement-id] .ant-input { font-size: 14px; min-height: 34px; }
 .generation-check-page [data-requirement-id] .ant-select { font-size: 13px; height: 32px; }
 .generation-check-page [data-requirement-id] .wb-action { margin-inline-start: auto; }

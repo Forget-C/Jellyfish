@@ -220,18 +220,21 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
   </section>
   const legacy = card.legacy_criterion
   const targetName = state.cardName(state.targetId)
-  const generationTarget = state.targets.find(id => state.document.cards?.some(row => row.id === id && row.type?.startsWith('model.')))
   return <ConfigProvider componentDisabled={false}><section ref={owner} className="generation-check-editor" aria-label={uiText("验收卡配置")} onScrollCapture={event => {
     const page = event.target
     if (page instanceof HTMLElement && page.matches('.ant-tabs-tabpane-active .canvas-editor-tab-page') && page.getClientRects().length) {
       scrollPositions.current[tab] = page.scrollTop
     }
   }}>
-    {!direct && <AcceptanceCandidates />}
+    <AcceptanceCandidates>{candidates => <>
     <div className="generation-check-settings">
       {tab === 'history' ? <p>{report && <span>{uiText("验收目标")} · {report.basis.target_card_id}</span>}</p>
         : state.targets.length > 1 ? <label>{uiText(contentTarget ? "验收目标" : "生成目标")}
-        <Select aria-label={uiText(contentTarget ? "验收目标" : "生成目标")} value={state.targetId} onChange={state.setTargetId} disabled={running}
+        <Select aria-label={uiText(contentTarget ? "验收目标" : "生成目标")} value={state.targetId} disabled={running}
+          onChange={id => {
+            if (tab === 'pre' && !state.generationTargets.includes(id)) setTab('post')
+            state.setTargetId(id)
+          }}
           options={state.targets.map(id => ({ value: id, label: state.document.display_titles?.[`card:${id}`] || `${state.cardName(id)} · ${id.slice(0, 8)}` }))} />
       </label> : <p>{uiText(contentTarget ? "验收目标" : "生成目标")} <Tooltip title={targetName} trigger={['hover', 'focus', 'click']}><span tabIndex={0}>{targetName}</span></Tooltip></p>}
       {!direct && (tab === 'history'
@@ -240,10 +243,7 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
     </div>
     <ConfigProvider theme={{ components: { Switch: { colorPrimary: token.colorTextSecondary, colorPrimaryHover: token.colorText } } }}>
       <CanvasEditorFooter.Provider value={footer}>
-        <CanvasEditorTabs activeKey={tab} onChange={key => {
-          if (key === 'pre' && contentTarget) state.setTargetId(generationTarget)
-          setTab(key)
-        }} items={[
+        <CanvasEditorTabs activeKey={tab} onChange={setTab} items={[
           ...direct ? [] : [{ key: 'requirements', label: uiText("验收要求"), children:
             <section className="canvas-editor-tab-page generation-check-page">
               {legacy && (legacy.scope?.description || legacy.scope?.phase || legacy.scope?.condition || legacy.source_locator) && <details>
@@ -253,10 +253,10 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
                 {legacy.scope?.condition && <p>{uiText("适用条件：")}{legacy.scope.condition}</p>}
                 {legacy.source_locator && <p>{uiText("卡片原始来源")} · {legacy.source_locator}</p>}
               </details>}
-              <AcceptanceRequirementsEditor footer={tab === 'requirements' && visible ? footer : null}
+              <AcceptanceRequirementsEditor sessionOpen={visible} candidates={candidates} footer={tab === 'requirements' && visible ? footer : null}
                 onUndoDesign={state.onUndoDesign} card={card} document={state.document} disabled={disabled} onChange={onChange} />
             </section> }],
-          ...contentTarget && !generationTarget ? [] : [{ key: 'pre', label: uiText("生成前检查"), forceRender: true, children: pre }],
+          ...contentTarget && !state.generationTargets.length ? [] : [{ key: 'pre', label: uiText("生成前检查"), forceRender: true, children: pre }],
           ...contentTarget ? [{ key: 'post', label: uiText("产物验收"), children:
             <section className="canvas-editor-tab-page generation-check-page">
               <strong>{targetName} · {contentTarget.id}</strong>
@@ -287,6 +287,7 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
         ]} />
       </CanvasEditorFooter.Provider>
     </ConfigProvider>
+    </>}</AcceptanceCandidates>
     {state.error && <Alert type="warning" showIcon message={state.error} action={<Button size="small" onClick={state.refresh}>{uiText("刷新")}</Button>} />}
     <footer className="generation-check-footer">
       {tab !== 'history' && tab !== 'requirements' && <div className="check-model-picker">
