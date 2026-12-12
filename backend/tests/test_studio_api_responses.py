@@ -266,6 +266,7 @@ def test_create_chapter_returns_created_envelope(client: TestClient) -> None:
     body = response.json()
     assert body["code"] == 201
     assert body["data"]["id"] == "ch-create"
+    assert body["data"]["next_canvas_name"] == "第一章 · 画布 01"
     assert body["data"]["project_id"] == "proj-chapter"
 
 
