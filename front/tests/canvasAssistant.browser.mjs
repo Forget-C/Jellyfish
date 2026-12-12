@@ -322,7 +322,6 @@ const provider = createHttpServer(async (request, response) => {
     const draftText = Array.isArray(turns.at(-1)) ? turns.at(-1)[0]?.text : turns.at(-1)
     const requestDraftCard = draftText?.startsWith('新增潮水文本卡')
     const requestEdit = turns.at(-1) === '把这张卡的推近放慢'
-    const requestLocalMovement = turns.at(-1) === '只把 target 的推近放慢'
     const reference = Array.isArray(turns.at(-1)) && turns.at(-1).find(block => block.text?.startsWith('参考素材 1 '))
     const layoutRequest = typeof turns.at(-1) === 'string' && turns.at(-1).startsWith('把布局卡')
     const useSkill = ['只从摄影角度看', '/shot-staging 只从摄影角度看'].includes(turns.at(-1))
@@ -544,12 +543,7 @@ const provider = createHttpServer(async (request, response) => {
       }] }
     } else if (combined && !proposed) {
       const card_id = draft.target_card_ids[0]
-      const adopted = draft.cards.some(card => card.type === 'direction.movement')
-      answer = { role: 'assistant', tool_calls: [{ id: 'proposal', type: 'function', function: adopted ? {
-        name: 'preview_canvas_structure', arguments: JSON.stringify({
-          change: { kind: 'adjust_shot_movement', card_id, field: 'movement_speed', text: '缓慢推近' },
-        }),
-      } : preview([{ title: '推近速度', changes: [editChange({
+      answer = { role: 'assistant', tool_calls: [{ id: 'proposal', type: 'function', function: preview([{ title: '推近速度', changes: [editChange({
         card_id, target: { kind: 'video_prompt_segment', segment_id: 'text' }, text: '缓慢推近',
       })] }]) }] }
     } else if (combined && !proposedLayout && draft.layout_positions?.target) {
@@ -564,7 +558,7 @@ const provider = createHttpServer(async (request, response) => {
       answer = { role: 'assistant', tool_calls: [{
         id: 'proposal', type: 'function', function: preview([
           { title: '只修订路径', changes: [editChange({
-            card_id: draft.target_card_ids[0], target: { kind: 'movement_field', field: 'movement_path' }, text: '弧线',
+            card_id: draft.target_card_ids[0], target: { kind: 'video_prompt_segment', segment_id: 'path' }, text: '弧线',
           })] },
         ]),
       }] }
@@ -575,27 +569,19 @@ const provider = createHttpServer(async (request, response) => {
       ]) }] }
     } else if (requestEdit && !proposed) {
       const card = draft.cards.find(item => item.id === draft.target_card_ids[0])
-      const target = card.type === 'direction.movement'
-        ? { kind: 'movement_field', field: 'movement_speed' }
-        : { kind: 'video_prompt_segment', segment_id: 'text' }
+      const target = { kind: 'video_prompt_segment', segment_id: 'text' }
       const edit = { card_id: card.id, target, text: '缓慢推近' }
-      const operation = preview(card.type === 'direction.movement' ? [
+      const operation = preview(card.prompt?.segments?.some(segment => segment.id === 'path') ? [
         { title: '推进轨迹', changes: [editChange(edit), editChange({ card_id: card.id,
-          target: { kind: 'movement_field', field: 'movement_path' }, text: '直线' })] },
+          target: { kind: 'video_prompt_segment', segment_id: 'path' }, text: '直线' })] },
         { title: '起点', changes: [editChange({ card_id: card.id,
-          target: { kind: 'movement_field', field: 'movement_start' }, text: '走廊入口' })] },
+          target: { kind: 'video_prompt_segment', segment_id: 'start' }, text: '走廊入口' })] },
       ] : [{ title: '推近速度', changes: [editChange(edit)] }])
       answer = { role: 'assistant', tool_calls: [{ id: 'proposal', type: 'function', function: operation }] }
     } else if (requestDraftCard && !proposed) {
       answer = { role: 'assistant', tool_calls: [{ id: 'proposal', type: 'function', function: preview([
         { title: '新建文本', changes: [{ kind: 'add_card', reference: 'tide', card: { kind: 'add_text_card', text: '潮水涌入' } }] },
       ]) }] }
-    } else if (requestLocalMovement && !proposed) {
-      answer = { role: 'assistant', tool_calls: [{ id: 'proposal', type: 'function', function: {
-        name: 'preview_canvas_structure', arguments: JSON.stringify({
-          change: { kind: 'adjust_shot_movement', card_id: draft.target_card_ids[0], field: 'movement_speed', text: '缓慢推近' },
-        }),
-      } }] }
     } else if (reference && !proposed) {
       const file = JSON.parse(reference.text.slice('参考素材 1 '.length))
       answer = { role: 'assistant', tool_calls: [{ id: 'proposal', type: 'function', function: {
@@ -603,7 +589,7 @@ const provider = createHttpServer(async (request, response) => {
           change: { kind: 'adopt_first_frame', card_id: draft.target_card_ids[0], file_id: file.file_id },
         }),
       } }] }
-    } else if (!requestEdit && !requestLocalMovement && !reference && !layoutRequest) {
+    } else if (!requestEdit && !reference && !layoutRequest) {
       observed.push(draft)
     }
     if (stream) {
@@ -2409,19 +2395,13 @@ try {
     const card = (id, text, generated = false) => ({
       id, type: 'model.video', model_id: 'original-video-generator',
       prompt: { segments: [{ id: 'text', kind: 'text', text }] }, config: { ratio: '16:9' },
-      ...(generated ? { generated_prompt: { version: 1, designs: [], edit_confirmed: true } } : {}),
+      ...(generated ? { generated_prompt: { version: 1, edit_confirmed: true } } : {}),
     })
     const document = { ...saved.document, cards: [...(saved.document.cards || []),
-      card('target', '已保存正文', true), card('other', '另一个同名模型卡'),
-      ...(canvas.project_id ? [{ id: 'camera-movement', type: 'direction.movement',
-        fields: { movement_speed: { text: '快速推近' } } }] : [])] }
+      card('target', '已保存正文', true), card('other', '另一个同名模型卡')] }
     if (canvas.project_id) {
-      for (const shot of ['target', 'other']) {
-        const edgeId = 'shared-movement-' + shot
-        document.edges.push({ id: edgeId, source_card: 'camera-movement', source_port: 'text',
-          target_card: shot, target_port: 'text' })
-        document.input_order[shot] = { text: [edgeId] }
-      }
+      document.cards.find(item => item.id === 'target').prompt.segments.push(
+        { id: 'path', kind: 'text', text: '沿走廊' }, { id: 'start', kind: 'text', text: '从窗边开始' })
     }
     const seeded = await fetch(url, {
       method: 'PUT', headers: { 'Content-Type': 'application/json' },
@@ -2505,10 +2485,9 @@ try {
     await open()
     await panel.getByText('browser-tool-model', { exact: true }).waitFor()
     await panel.getByRole('button', { name: '关闭画布助手' }).click()
-    const target = canvas.project_id ? 'camera-movement' : 'target'
+    const target = 'target'
     await page.getByRole('button', { name: '适应全部', exact: true }).click()
     await page.locator('[data-card-id="' + target + '"]').click()
-    if (canvas.project_id) await page.getByRole('button', { name: '关闭详情', exact: true }).click()
     await page.locator('[data-card-id="' + target + '"]').focus()
     await page.keyboard.press('Control+c')
     const copied = await page.waitForFunction(async id => {
@@ -2536,7 +2515,7 @@ try {
     const proposal = await openDecision()
     await showProposalDetails(proposal)
     await proposal.getByText('缓慢推近', { exact: true }).waitFor()
-    const original = canvas.project_id ? '快速推近' : '已保存正文'
+    const original = '已保存正文'
     await proposal.getByText(original, { exact: true }).waitFor()
     const markedCard = page.locator('[data-card-id="' + target + '"]')
     const originalSelection = await markedCard.getAttribute('data-selected')
@@ -2554,7 +2533,7 @@ try {
     const storedText = async () => {
       const current = (await (await fetch(url)).json()).data
       const edited = current.document.cards.find(item => item.id === target)
-      return canvas.project_id ? edited.fields.movement_speed.text : edited.prompt.segments[0].text
+      return edited.prompt.segments[0].text
     }
     assert.equal(await storedText(), original)
     const confirmation = panel.getByRole('textbox', { name: '给画布助手发消息' })
@@ -2605,8 +2584,8 @@ try {
     assert.equal(approvalRequests.length, 1)
     page.off('request', trackApproval)
     assert.equal(await storedText(), '缓慢推近')
-    const storedMovement = async () => (await (await fetch(url)).json()).data.document.cards
-      .find(item => item.id === target).fields
+    const storedSegment = async id => (await (await fetch(url)).json()).data.document.cards
+      .find(item => item.id === target).prompt.segments.find(segment => segment.id === id).text
     if (canvas.project_id) {
       await page.setViewportSize({ width: 375, height: 460 })
       const conversationLog = panel.getByRole('log')
@@ -2632,9 +2611,8 @@ try {
         color.remove()
         return getComputedStyle(composer).borderTopColor === expected
       }), true)
-      const fields = await storedMovement()
-      assert.equal(fields.movement_path.text, '弧线')
-      assert.notEqual(fields.movement_start.text, '走廊入口')
+      assert.equal(await storedSegment('path'), '弧线')
+      assert.equal(await storedSegment('start'), '从窗边开始')
     }
     await page.screenshot({ path: join(output, canvas.project_id ? 'assistant-scene-edit.png' : 'assistant-free-edit.png') })
     await panel.getByRole('button', { name: '关闭画布助手' }).click()
@@ -2642,32 +2620,8 @@ try {
     for (let attempt = 0; attempt < 40 && await storedText() !== original; attempt++) await delay(150)
     assert.equal(await storedText(), original, 'one undo restores the saved field')
     if (canvas.project_id) {
-      assert.notEqual((await storedMovement()).movement_path.text, '弧线')
-      await page.getByRole('button', { name: '适应全部', exact: true }).click()
-      await page.locator('[data-card-id="target"]').click()
-      await open()
-      await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill('只把 target 的推近放慢')
-      await panel.getByRole('button', { name: '发送消息' }).click()
-      const isolated = await openDecision()
-      await showProposalDetails(isolated)
-      await isolated.getByText('新建专属运镜', { exact: true }).waitFor()
-      await isolated.getByText('保留原运镜的卡片', { exact: true }).waitFor()
-      await isolated.getByText('other', { exact: true }).waitFor()
-      await isolated.getByRole('checkbox', { name: '只修改所选镜头的运镜' }).check()
-      await decideProposal(isolated, '写入所选 1 组')
-      await panel.getByRole('status', { name: '画布执行结果' }).last().getByText(/已写入 [1-9]/).waitFor()
-      const shotBindings = async () => {
-        const current = (await (await fetch(url)).json()).data.document
-        return ['target', 'other'].map(id => current.cards.find(card => card.id === id).input_bindings[0].source.card_id)
-      }
-      const [selectedMovement, otherMovement] = await shotBindings()
-      assert.notEqual(selectedMovement, 'camera-movement')
-      assert.equal(otherMovement, 'camera-movement')
-      await page.screenshot({ path: join(output, 'assistant-shared-movement.png') })
-      await panel.getByRole('button', { name: '关闭画布助手' }).click()
-      await page.getByRole('button', { name: '撤销操作', exact: true }).click()
-      for (let attempt = 0; attempt < 40 && (await shotBindings())[0] !== 'camera-movement'; attempt++) await delay(150)
-      assert.deepEqual(await shotBindings(), ['camera-movement', 'camera-movement'])
+      assert.equal(await storedSegment('path'), '沿走廊')
+      assert.equal((await (await fetch(url)).json()).data.document.cards.find(card => card.id === 'other').prompt.segments[0].text, '另一个同名模型卡')
     } else {
       await open()
       const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAwAAAAMCAIAAADZF8uwAAAAF0lEQVR4nGP8z0AYMBGhhmFUEQOdgwAAz+ABFyTybdUAAAAASUVORK5CYII=', 'base64')
@@ -2881,7 +2835,6 @@ try {
     const read = async (resource = '') => (await (await fetch(url.split('?')[0] + resource + extra)).json()).data
     const before = await read()
     const mirror = before.document.cards.find(card => card.id === 'other')
-    const originalMovement = before.document.cards.find(card => card.id === 'camera-movement')
     const target = before.document.cards.find(card => card.id === 'target')
     target.config.seconds = 4
     before.document.groups.push({ id: 'ticket-17-shot-three', name: '镜头三', card_ids: ['target'] },
@@ -2907,13 +2860,8 @@ try {
     await proposal.getByText('缓慢推近', { exact: true }).waitFor()
     await panel.getByText('已授权生成版本数 1 · 批准修改后生成', { exact: true }).waitFor()
     assert.equal((await read('/runtime')).runs.length, originalRuns.length, 'no admission before approval')
-    if (canvas.project_id) {
-      await proposal.getByText('other', { exact: true }).waitFor()
-      await proposal.getByRole('checkbox', { name: '只修改所选镜头的运镜' }).check()
-    } else {
-      await proposal.getByText(target.prompt.segments[0].text, { exact: true }).waitFor()
-      await proposal.getByRole('checkbox', { name: '推近速度' }).check()
-    }
+    await proposal.getByText(target.prompt.segments[0].text, { exact: true }).waitFor()
+    await proposal.getByRole('checkbox', { name: '推近速度' }).check()
     const actions = panel.getByRole('region', { name: '本轮执行摘要' }).last()
     await actions.getByRole('checkbox', { name: '一并批准布局' }).check()
     await actions.getByRole('button', { name: '批准所选动作' }).click()
@@ -2923,15 +2871,8 @@ try {
     const after = (await read()).document
     const afterTarget = after.cards.find(card => card.id === 'target')
     assert.deepEqual(after.cards.find(card => card.id === 'other'), mirror)
-    if (canvas.project_id) {
-      assert.deepEqual(after.cards.find(card => card.id === 'camera-movement'), originalMovement)
-      const movement = afterTarget.input_bindings[0].source.card_id
-      assert.notEqual(movement, originalMovement.id)
-      assert.equal(after.cards.find(card => card.id === movement).fields.movement_speed.text, '缓慢推近')
-    } else {
-      assert.equal(afterTarget.prompt.segments[0].text, '缓慢推近')
-      assert.ok(after.cards.every(card => !card.type.startsWith('direction.')))
-    }
+    assert.equal(afterTarget.prompt.segments[0].text, '缓慢推近')
+    assert.ok(after.cards.every(card => !card.type.startsWith('direction.')))
     const [turn] = (await readCanvasChat(canvas.id, extra)).turns.filter(turn => turn.text === journey)
     const added = (await read('/runtime')).runs.filter(run => !originalRuns.some(original => original.id === run.id))
     assert.equal(added.length, 1)

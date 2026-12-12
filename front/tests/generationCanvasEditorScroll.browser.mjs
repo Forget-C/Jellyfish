@@ -42,7 +42,7 @@ try {
   })
   const canvas = await createStoryboardCanvas(base, '编辑卡滚动样式')
   const catalog = (await (await fetch(storyboardCanvasApi(base, canvas.id, `/catalog`))).json()).data
-  const cards = catalog.cards.map(({ type }, index) => ({ id: `card-${index}`, type, ...(type === 'direction.dialogue' ? { dialogue_id: 'dialogue' } : {}) }))
+  const cards = catalog.cards.map(({ type }, index) => ({ id: `card-${index}`, type }))
   const document = { ...canvas.document, cards, edges: [], input_order: {} }
   const seed = await fetch(storyboardCanvasApi(base, canvas.id), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ request_id: 'seed', expected_revision: 0, document: withFixedSource(canvas, document) }) })
   assert.ok(seed.ok, await seed.clone().text())

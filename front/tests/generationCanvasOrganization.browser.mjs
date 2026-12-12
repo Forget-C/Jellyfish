@@ -248,7 +248,7 @@ try {
   const ordinary = [
     { id: 'lock', type: 'direction.criterion', criterion_id: 'layout-rule', name: '当前帧', standard: { text: '钥匙可见', authorship: 'user' }, scope: { description: '片段结尾' } },
     { id: 'audio', type: 'content.audio' },
-    { id: 'fact', type: 'direction.fact', fact: { text: '钥匙在左手', authorship: 'user' } },
+    { id: 'fact', type: 'direction.shot', visible_result: { text: '钥匙在左手', authorship: 'user' } },
     { id: 'text', type: 'content.text', text: '使用画布整理' },
     { id: 'video-model', type: 'model.video' },
   ]
@@ -305,7 +305,7 @@ try {
   await page.setViewportSize({ width: 1440, height: 960 })
   const mixedCards = [
     { id: 'member-a', type: 'content.text', text: '开放编组成员' },
-    { id: 'member-b', type: 'direction.fact', fact: { text: '保留相对位置', authorship: 'user' } },
+    { id: 'member-b', type: 'direction.shot', visible_result: { text: '保留相对位置', authorship: 'user' } },
     { id: 'collapsed-a', type: 'model.video' }, { id: 'collapsed-b', type: 'content.text' },
     { id: 'hidden-check', type: 'review.check' },
     { id: 'stack-a', type: 'content.text' }, { id: 'stack-b', type: 'model.video' },

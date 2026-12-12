@@ -41,7 +41,7 @@ try {
   imageForm.append('project_id', 'canvas-project'); imageForm.append('usage_kind', 'generation_upload')
   const fileId = (await (await fetch(`${api}/api/v1/studio/files/upload`, {method:'POST',body:imageForm})).json()).data.id
   const document={...canvas.document,cards:[{id:'source',type:'content.text',text:'被隐藏但明确采用的内容'},
-    {id:'model',type:'model.text',model_id:'canvas-runtime-text',prompt:{segments:[]},config:{}},{id:'dense',type:'direction.performance',input_bindings:[],examples:[],scope:{}},{id:'person',type:'content.character',object_id:'actor',name:'张三',text:'人物描述'},{id:'photo',type:'direction.focus',input_bindings:[],examples:[],scope:{}},{id:'other',type:'model.text',model_id:'canvas-runtime-text',prompt:{segments:[]},config:{}},{id:'image',type:'content.image',file_id:fileId},{id:'unknown',type:'model.text',model_id:null,prompt:{segments:[]},config:{}}],
+    {id:'model',type:'model.text',model_id:'canvas-runtime-text',prompt:{segments:[]},config:{}},{id:'dense',type:'direction.shot',input_bindings:[],scope:{}},{id:'person',type:'content.character',object_id:'actor',name:'张三',text:'人物描述'},{id:'photo',type:'direction.shot',input_bindings:[],scope:{}},{id:'other',type:'model.text',model_id:'canvas-runtime-text',prompt:{segments:[]},config:{}},{id:'image',type:'content.image',file_id:fileId},{id:'unknown',type:'model.text',model_id:null,prompt:{segments:[]},config:{}}],
     edges:[],input_order:{}}
   const seed=await fetch(storyboardCanvasApi(base, canvas.id),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({request_id:'seed',expected_revision:0,document: withFixedSource(canvas, document)})})
   assert.ok(seed.ok,await seed.clone().text())
@@ -120,20 +120,20 @@ try {
   const person=page.locator('[data-card-id="person"]'), photo=page.locator('[data-card-id="photo"]')
   await drag(person,'left',photo,'right')
   assert.equal(await page.getByRole('menu',{name:'选择连接用途',exact:true}).count(),0)
-  await savedEdges(6)
+  await savedEdges(4)
   assert.equal(await page.getByLabel('正在连接候选',{exact:true}).count(),0)
   assert.equal((await read()).document.cards.find(card=>card.id==='photo').input_bindings.length,0)
   await drag(page.locator('[data-card-id="image"]'),'right',photo,'left')
-  await savedEdges(7)
+  await savedEdges(5)
   assert.equal((await read()).document.edges.find(edge=>edge.source_card==='image').target_port,'image')
-  assert.equal((await read()).document.cards.find(card=>card.id==='photo').examples.length,0,'material link is still only a candidate')
+  assert.equal((await read()).document.cards.find(card=>card.id==='photo').input_bindings.length,0,'material link is still only a candidate')
   await drag(sourceCard,'right',page.locator('[data-card-id="unknown"]'),'left')
   await page.getByRole('status').filter({hasText:'模型能力尚未核实'}).waitFor()
   // Cancel a free drag without changing content, layout or relationships.
   const from=await side('source','right').boundingBox()
   await page.mouse.move(from.x+from.width/2,from.y+from.height/2);await page.mouse.down();await page.mouse.move(1000,850,{steps:3});await page.mouse.up()
   assert.equal(await page.getByLabel('正在连接候选',{exact:true}).count(),0)
-  assert.equal((await read()).document.edges.length,7)
+  assert.equal((await read()).document.edges.length,5)
   await page.screenshot({path:join(output,'ports-desktop.png'),animations:'disabled'})
   const initialPath=await page.locator('.generation-edge-adopted .canvas-edge-line').getAttribute('d')
   await modelCard.getByRole('button',{name:/移动布局/}).press('ArrowRight')
