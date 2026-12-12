@@ -1,4 +1,4 @@
-import { hasCandidateChanges } from '../../../directing/useCandidateEdits'
+import { candidateChanged, hasCandidateChanges } from '../../../directing/useCandidateEdits'
 import { CanvasTextPreview } from '../../../../../components/workbench/CanvasTextPreview'
 import '../../../../../components/workbench/workbenchUi.css'
 import { StoryboardObjectDetail } from './StoryboardObjectDetail'
@@ -14,7 +14,7 @@ import { xStoryboardWindow } from '../../../directing/storyboardWindow'
 import { Alert, Button, Dropdown, Input, InputNumber, Modal, Select, Space } from 'antd'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
-import { StudioChaptersService, type DeliveryRequest, type GenerationRequest, type CandidateRevision, type DraftRead, type DraftScene, type DraftShootingNote, type SceneRun, type StoryboardAnswer } from '../../../../../services/generated'
+import { StudioChaptersService, type DeliveryRequest, type CrossSceneItem, type GenerationRequest, type CandidateRevision, type DraftRead, type DraftScene, type DraftShootingNote, type SceneRun, type StoryboardAnswer } from '../../../../../services/generated'
 import { SceneEvidence, useSceneProgress } from './StoryboardProgress'
 import { useUiText } from '../../../../../uiText'
 import { createPortal } from 'react-dom'
@@ -50,7 +50,8 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   const [error, setError] = useState('')
   const { opinions, descriptions: edits } = temporary.inputs
   const [notes, setNotes] = useState<Record<string, string>>({})
-  const [discardOpen, setDiscardOpen] = useState(false)
+  const [discard, setDiscard] = useState<{ request: DeliveryRequest; objects: CrossSceneItem[] }>()
+  const hasObjects = !!discard?.objects.length
   const unsavedShots = draft.runs?.flatMap(run => run.shots?.flatMap((shot, i) => {
     const value = edits[run.task_id]?.[i]
     return value !== undefined && value !== (run.descriptions?.[i] ?? shot)
@@ -196,14 +197,28 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   const select = (checked: boolean, sceneId?: string) => {
     saveScenes(draft.scenes.map(scene => !sceneId || scene.id === sceneId ? { ...scene, selected: checked } : scene))
   }
-  const deliver = async () => {
+  const deliver = async (confirmed?: DeliveryRequest) => {
     if (busy || !draft.runs) return
     setBusy(true)
     setError('')
-    setDiscardOpen(false)
+    setDiscard(undefined)
     try {
-      await onDeliver({ revision: draft.revision, task_ids: draft.runs.map(run => run.task_id),
-        defer: true, canvas_id: draft.canvas_id, discard_edits_version: discardOpen ? temporary.inputs.version : undefined })
+      if (confirmed) return await onDeliver(confirmed)
+      const request = { revision: draft.revision, task_ids: draft.runs.map(run => run.task_id),
+        defer: true, canvas_id: draft.canvas_id }
+      let objects: CrossSceneItem[] = []
+      if (hasCandidateChanges(draft)) {
+        const { data } = await StudioChaptersService.storyboardCrossSceneObjects({ projectId, chapterId, draftId })
+        if (!data || data.revision !== draft.revision) throw new Error(uiText("请刷新并核对最新对象候选"))
+        objects = data.items.filter(row => {
+          const batch = draft.candidate_edits?.[row.scene_id]
+          return !row.adopted && batch?.task_id === row.task_id && candidateChanged(batch.items[row.candidate.id])
+        })
+      }
+      if (objects.length || unsavedShots.length) {
+        setDiscard({ objects, request: { ...request, discard_edits_version: temporary.inputs.version,
+          discard_candidate_edits: [...new Set(objects.map(row => row.scene_id))] } })
+      } else await onDeliver(request)
     } catch (cause) {
       setError(apiErrorMessage(cause))
     } finally { setBusy(false) }
@@ -278,19 +293,32 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
         {ready && !retrySave && !draft.delivering && <span role="status">{uiText("待创建画布")}</span>}
         <Button type="primary" aria-label={retrySave ? uiText("重试创建") : uiText("创建画布")}
           loading={submitting || draft.delivering} disabled={busy || !ready}
-          onClick={() => unsavedShots.length ? setDiscardOpen(true) : void deliver()}>
+          onClick={() => void deliver()}>
           {retrySave ? uiText("重试创建") : uiText("创建画布")}
         </Button>
       </Space>}
     </>, actions)}
-    <Modal open={discardOpen} title={uiText("尚未应用的镜头描述")}
-      cancelText={uiText("返回处理")} okText={uiText("放弃这些修改并创建画布")}
-      okButtonProps={{ disabled: busy || !ready, danger: true }} onOk={() => void deliver()}
-      onCancel={() => { setDiscardOpen(false); if (unsavedShots[0]) onScene(unsavedShots[0].scene, !!draft.unselected_edits?.[unsavedShots[0].scene]) }}>
+    <Modal open={!!discard} title={hasObjects ? uiText("尚未采用的修改") : uiText("尚未应用的镜头描述")}
+      cancelText={uiText("返回处理")} okText={hasObjects ? uiText("放弃未采用修改并创建画布") : uiText("放弃这些修改并创建画布")}
+      okButtonProps={{ disabled: busy || !ready, danger: true }} onOk={() => void deliver(discard?.request)}
+      onCancel={() => {
+        setDiscard(undefined)
+        const first = discard?.objects[0]
+        if (first) onContext(first.scene_id, first.candidate.id)
+        else if (unsavedShots[0]) onScene(unsavedShots[0].scene, !!draft.unselected_edits?.[unsavedShots[0].scene])
+      }}>
+      {hasObjects && <p>{uiText("创建画布会放弃下列修改。选择场次或对象可返回处理。")}</p>}
+      {discard?.objects.map(row => <div key={row.scene_id + ':' + row.candidate.id}>
+        <Button type="link" onClick={() => { setDiscard(undefined); onContext(row.scene_id, row.candidate.id) }}>
+          {draft.scenes.find(scene => scene.id === row.scene_id)?.title} · {row.candidate.name}
+        </Button>
+      </div>)}
       {!!Object.keys(draft.unselected_edits ?? {}).length && <p>{uiText("未勾选场次仍有修改，重新勾选后可继续处理。")}</p>}
-      {unsavedShots.map(item => <p key={item.scene + ':' + item.number}>
-        {draft.scenes.find(scene => scene.id === item.scene)?.title} · {item.number ? uiText("镜头") + ' ' + item.number : uiText("未发送意见")}
-      </p>)}
+      {unsavedShots.map(item => <div key={item.scene + ':' + item.number}>
+        <Button type="link" onClick={() => { setDiscard(undefined); onScene(item.scene, !!draft.unselected_edits?.[item.scene]) }}>
+          {draft.scenes.find(scene => scene.id === item.scene)?.title} · {item.number ? uiText("镜头") + ' ' + item.number : uiText("未发送意见")}
+        </Button>
+      </div>)}
     </Modal>
     {modelTarget && <StoryboardVideoModelDialog scene={modelTarget === 'batch' ? undefined : modelTarget} draft={draft} chapterId={chapterId} projectId={projectId}
       onSaved={onUpdate} onClose={() => setModelTarget(undefined)} />}

@@ -16,6 +16,10 @@ class CandidateEdit(Contract):
     asset_id: Identity | None = None
     image_file_id: Identity | None = None
 
+    def changed(self) -> bool:
+        """仅调整勾选不属于待保护的修改。"""
+        return self.name is not None or self.description is not None or self.story_id is not None or self.reference_changed
+
 
 class CandidateBatch(Contract):
     """批次变化后不将旧输入套到同名对象上。"""
@@ -44,6 +48,13 @@ def restore(draft, sources):
         if batch.items:
             edits[key] = batch
     draft.candidate_edits = edits
+
+
+def confirm_loss(draft, targets, confirmed):
+    """在当前草稿修订内只核对本次将替换的有效批次。"""
+    if any(scene in targets and scene not in confirmed and any(item.changed() for item in batch.items.values())
+           for scene, batch in draft.candidate_edits.items()):
+        raise HTTPException(409, '有未采用修改，请核对将清除的场次')
 
 
 def apply_text(candidate, change):
