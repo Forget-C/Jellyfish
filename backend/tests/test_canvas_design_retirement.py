@@ -16,6 +16,7 @@ from app.services.generation_canvas.retirement_upgrade import RETIRED_TYPES
 from app.task_worker import TaskWorker
 from tests.canvas_urls import canvas_url, seed_scene_canvas
 from tests.test_generation_canvas_api import canvas_client, canvas_file_store  # noqa: F401
+from tests.test_generation_canvas_images import image_storage  # noqa: F401
 from tests.test_generation_canvas_runs import accept, runtime  # noqa: F401
 
 
@@ -152,3 +153,56 @@ async def test_same_catalog_and_rejection_after_upgrade(canvas_client):
         opened['document']['cards'].append({'id': 'again', 'type': 'direction.movement'})
         denied = await client.put(url, json={'request_id': 'restore', 'expected_revision': 0, 'document': opened['document']})
         assert denied.status_code == 422, denied.text
+
+
+@pytest.mark.asyncio
+async def test_video_subject_preserves_real_media_when_design_use_expires(runtime, image_storage):
+    import base64
+    import httpx
+    from sqlalchemy import select
+    from app.models.studio_file_usages import FileUsage
+    from tests.test_generation_canvas_video import instruction, ref, save_video_inputs
+
+    await save_video_inputs(runtime, 'vidu', [
+        {'kind': 'text', 'id': 'before', 'text': '让 '}, ref('a', 'body'),
+        {'kind': 'text', 'id': 'after', 'text': ' 转身。'},
+        instruction('主体参考', ['a'], '张三'), instruction('主体参考', ['b'], '张三', 'same')])
+    old_ref = runtime.canvas_id + ':old:example'
+    async with runtime.sessions.begin() as db:
+        row = await db.get(GenerationCanvas, runtime.canvas_id)
+        doc = deepcopy(row.document)
+        video = doc['cards'][-1]
+        source = {'canvas_id': runtime.canvas_id, 'card_id': 'a', 'port_id': 'image', 'position': 0}
+        file_id = doc['cards'][0]['file_id']
+        doc['cards'].append({'id': 'old', 'type': 'direction.performance',
+                             'examples': [{'id': 'example', 'source': source, 'file_id': file_id}]})
+        video['input_bindings'].append({'id': 'old-binding', 'input_port': 'text',
+                                        'source': {**source, 'card_id': 'old', 'port_id': 'text'}})
+        video['design_media_uses'] = [{'id': 'extra', 'input_port': 'first_frame', 'source': source}]
+        row.document = doc
+        db.add(FileUsage(file_id=file_id, project_id=runtime.project_id, usage_kind='canvas_content', source_ref=old_ref))
+    await migrate(runtime.sessions)
+    async with runtime.sessions() as db:
+        refs = set(await db.scalars(select(FileUsage.source_ref).where(FileUsage.file_id == file_id)))
+        assert old_ref not in refs and runtime.canvas_id + ':a' in refs
+    opened = (await runtime.client.get(runtime.url)).raise_for_status().json()['data']
+    assert not opened['document']['cards'][-1].get('design_media_uses')
+    preview = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'v'})).json()['data']
+    (await runtime.client.post(runtime.url + '/runs', json={
+        'request_id': 'after-upgrade', 'preview_token': preview['preview_token']})).raise_for_status()
+    calls = []
+
+    def send(request):
+        calls.append(json.loads(request.content))
+        return httpx.Response(200, json={'task_id': 'mock'})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(send)) as client:
+        worker = TaskWorker(runtime.sessions, client=client)
+        try:
+            await worker.tick()
+            await asyncio.gather(*worker.jobs.values())
+        finally:
+            worker.text_pool.shutdown(wait=True)
+    assert calls[0]['prompt'] == '让 @张三 转身。'
+    assert [(subject['name'], [base64.b64decode(image.split(',')[1]) for image in subject['images']])
+            for subject in calls[0]['subjects']] == [('张三', [b'first-image', b'last-image'])]
