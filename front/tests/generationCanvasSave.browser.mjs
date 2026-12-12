@@ -32,7 +32,7 @@ async function verifyDerivedCardHeight() {
   const short = '确认钥匙在左手'
   const long = '从门口到窗边的连续镜头中，确认钥匙始终留在人物左手。'.repeat(16)
   const document = { ...canvas.document, cards: [
-    { id: 'criterion', type: 'direction.criterion', name: '钥匙验收', standard: { state: 'fact', text: short }, scope: { description: '核对镜头末尾' } },
+    { id: 'criterion', type: 'direction.criterion', name: '钥匙验收', acceptance_requirements: [{ id: 'key', content: short }], scope: { description: '核对镜头末尾' } },
     { id: 'source', type: 'content.text', text: '镜头内有一把钥匙' },
   ], edges: [{ id: 'basis', source_card: 'source', source_port: 'text', target_card: 'criterion', target_port: 'text' }],
   input_order: { criterion: { text: ['basis'] } }, groups: [{ id: 'requirements', name: '验收依据', card_ids: ['source', 'criterion'] }] }
@@ -81,7 +81,7 @@ async function verifyDerivedCardHeight() {
   const redo = page.getByRole('button', { name: '重做操作', exact: true })
   const saveButton = page.getByRole('button', { name: '保存画布', exact: true })
   const saved = page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' })
-  const field = async () => (await openCanvasCard(page, 'criterion')).getByRole('textbox', { name: '可观察判断标准内容', exact: true })
+  const field = async () => (await openCanvasCard(page, 'criterion')).getByRole('textbox', { name: '要求内容 1', exact: true })
   const size = async height => {
     await page.waitForFunction(height => document.querySelector('[data-card-id="criterion"]').offsetHeight === height, height)
     const edge = await page.locator('[data-generation-edge-id="basis"] .canvas-edge-line').evaluate(path => {
@@ -154,7 +154,7 @@ async function verifyDerivedCardHeight() {
   await size(128)
   release()
   await page.getByRole('alert').getByText('HEIGHT_SAVE_FAILURE: 测试保存失败', { exact: true }).waitFor()
-  assert.equal((await read()).document.cards.find(card => card.id === 'criterion').standard.text, long + '保留末尾近景')
+  assert.equal((await read()).document.cards.find(card => card.id === 'criterion').acceptance_requirements[0].content, long + '保留末尾近景')
   await summary.filter({ hasText: short }).waitFor({ state: 'attached' })
   await size(128)
   assert.deepEqual(await placement(), originalPlacement)

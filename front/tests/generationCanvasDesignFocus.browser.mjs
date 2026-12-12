@@ -36,7 +36,7 @@ try {
   const canvas = await createStoryboardCanvas(base, '全部设计卡焦点轮廓检查')
   const definitions = (await (await fetch(storyboardCanvasApi(base, canvas.id, `/catalog`))).json()).data.cards.filter(card => card.type.startsWith('direction.'))
   assert.deepEqual(definitions.map(card => card.type).sort(), ['direction.criterion', 'direction.shot'])
-  const document = { ...canvas.document, cards: definitions.map(({ type }) => ({ id: type.split('.')[1], type })) }
+  const document = { ...canvas.document, cards: definitions.map(({ type }) => ({ id: type.split('.')[1], type, ...(type === 'direction.criterion' ? { acceptance_requirements: [{ id: 'key', content: '钥匙可见' }] } : {}) })) }
   const seeded = await fetch(storyboardCanvasApi(base, canvas.id), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ request_id: 'seed', expected_revision: 0, document: withFixedSource(canvas, document) }) })
   assert.ok(seeded.ok, await seeded.text())
   await page.goto(`http://127.0.0.1:4694${storyboardCanvasPath(canvas)}`)

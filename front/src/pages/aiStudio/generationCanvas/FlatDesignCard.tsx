@@ -38,14 +38,17 @@ export function FlatDesignCardBody({ card, document, outputs, sizing }: { card: 
   ].flatMap(row => row.text ? [{ ...row, text: row.text }] : [])
 
   rows.push(...relations, ...scope)
-  const priorities = card.type === 'direction.shot' ? ['visible_result', 'narrative_role', 'estimated_duration'] : ['standard', 'scope', 'condition']
+  const priorities = card.type === 'direction.shot' ? ['visible_result', 'narrative_role', 'estimated_duration'] : ['scope', 'condition']
   const summary = priorities.flatMap(id => {
     const row = rows.find(candidate => candidate.id === id && candidate.text)
-    return row ? [{ ...row, lines: id === 'standard' ? 4 : 2 }] : []
+    return row ? [{ ...row, lines: 2 }] : []
   })
   if (card.type === 'direction.criterion') {
-    const active = card.acceptance_requirements?.filter(item => item.enabled !== false && item.content.trim()) || []
-    if (active.length) summary.unshift({ id: 'requirements', label: uiText("验收要求"), text: active.map(item => item.content).join('、'), lines: 3 })
+    const items = card.acceptance_requirements || []
+    const active = items.filter(item => item.enabled !== false && item.content.trim())
+    const empty = items.length && items.every(item => item.enabled === false) ? uiText('全部停用') : uiText('尚未填写')
+    summary.unshift({ id: 'requirements', label: uiText('启用 {{count}} 条', { count: active.length }),
+      text: active.map(item => item.content).join('、') || empty, lines: 4 })
   }
   const auxiliary = rows.find(row => row.text)
   if (!summary.length && auxiliary) summary.push({ ...auxiliary, lines: 2 })

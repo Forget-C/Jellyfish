@@ -246,7 +246,7 @@ try {
   const view = () => page.locator('.generation-world').getAttribute('style')
   await page.setViewportSize({ width: 1440, height: 960 })
   const ordinary = [
-    { id: 'lock', type: 'direction.criterion', criterion_id: 'layout-rule', name: '当前帧', standard: { text: '钥匙可见', authorship: 'user' }, scope: { description: '片段结尾' } },
+    { id: 'lock', type: 'direction.criterion', criterion_id: 'layout-rule', name: '当前帧', acceptance_requirements: [{ id: 'key', content: '钥匙可见' }], scope: { description: '片段结尾' } },
     { id: 'audio', type: 'content.audio' },
     { id: 'fact', type: 'direction.shot', visible_result: { text: '钥匙在左手', authorship: 'user' } },
     { id: 'text', type: 'content.text', text: '使用画布整理' },
@@ -278,7 +278,7 @@ try {
     assert.equal(await detail.getAttribute('aria-modal'), 'true')
     const beforeLayout = positions(await frames()), beforeView = await view()
     const locked = await arrangeFrame(card('lock'))
-    const edit = detail.getByRole('textbox', { name: '可观察判断标准内容', exact: true })
+    const edit = detail.getByRole('textbox', { name: '要求内容 1', exact: true })
     const next = width === 1440 ? '钥匙仍在人物的左手，拍到完整的动作并保持画面边缘干净。'.repeat(10) : '钥匙可见'
     await edit.fill(next)
     assert.equal((await arrangeFrame(card('lock'))).height, locked.height)
@@ -286,7 +286,7 @@ try {
     assert.equal(await action.count(), 1, 'locked detail has its own arrange action')
     await action.click()
     assert.equal(await detail.isVisible(), true, 'organizing keeps the detail session open')
-    assert.equal(await edit.innerText(), next)
+    assert.equal(await edit.inputValue(), next)
     const arranged = await frames()
     assert.equal(arranged[0].height, locked.height)
     assert.equal(arranged[3].y - arranged[0].y - Math.max(...arranged.slice(0, 3).map(item => item.height)), 64)

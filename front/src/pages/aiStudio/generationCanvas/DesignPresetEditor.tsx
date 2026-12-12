@@ -90,8 +90,8 @@ export function DesignPresetEditor({ fields, labels, presets, children, scopeToo
     return JSON.stringify(before || {}) === JSON.stringify(after) ? [] : [{ key, populated: isDesignFieldConfigured(before, defaults[key]), label: uiText(labels[key]), beforeText: describe(before, defaults[key]), afterText: describe(after, defaults[key]) }]
   }) : []
   const overwritten = changes.filter(change => change.populated).length
-  const mode = <ConfigProvider componentDisabled={false}><Button ref={modeButton} variant="quiet" icon={advanced ? <ArrowLeftOutlined /> : <SettingOutlined />} onClick={() => { setSessionMode(!advanced); references?.changeMode(); modeButton.current?.focus({ preventScroll: true }) }}>{advanced ? uiText("返回预设") : uiText("高级设置")}</Button></ConfigProvider>
-  const actions = <ConfigProvider componentDisabled={false}><WorkbenchDialogActions className="design-preset-actions" secondary={<><Button variant="quiet" icon={<UndoOutlined />} disabled={disabled || !onUndo} onClick={() => { onUndo?.(); setNotice(uiText("已撤销上一次修改")) }}>{uiText("撤销")}</Button><span role="status" className="design-preset-status">{disabled ? uiText("只读 · 可以预览与对比") : notice || (advanced ? uiText("编辑沿用画布自动保存") : matched ? uiText("匹配预设 · {{name}}", { name: uiText(matched.name) }) : configured ? uiText("自定义配置") : uiText("选择一个预设开始"))}</span></>}>
+  const mode = presets.length > 0 && <ConfigProvider componentDisabled={false}><Button ref={modeButton} variant="quiet" icon={advanced ? <ArrowLeftOutlined /> : <SettingOutlined />} onClick={() => { setSessionMode(!advanced); references?.changeMode(); modeButton.current?.focus({ preventScroll: true }) }}>{advanced ? uiText("返回预设") : uiText("高级设置")}</Button></ConfigProvider>
+  const actions = <ConfigProvider componentDisabled={false}><WorkbenchDialogActions className="design-preset-actions" secondary={<><Button variant="quiet" icon={<UndoOutlined />} disabled={disabled || !onUndo} onClick={() => { onUndo?.(); setNotice(uiText("已撤销上一次修改")) }}>{uiText("撤销")}</Button><span role="status" className="design-preset-status">{disabled ? uiText(presets.length ? "只读 · 可以预览与对比" : "只读") : notice || (advanced ? uiText("编辑沿用画布自动保存") : matched ? uiText("匹配预设 · {{name}}", { name: uiText(matched.name) }) : configured ? uiText("自定义配置") : uiText("选择一个预设开始"))}</span></>}>
     {references?.savedRevision !== undefined && <small className="design-preset-revision">revision {references.savedRevision}</small>}
     {!advanced && <Button variant="primary" disabled={disabled || !preview || !changes.length} onClick={() => { if (preview && onApply(preview) !== false) setNotice(uiText("已应用「{{name}}」", { name: uiText(preview.name) })) }}>{uiText("应用")}</Button>}
   </WorkbenchDialogActions></ConfigProvider>
@@ -99,7 +99,7 @@ export function DesignPresetEditor({ fields, labels, presets, children, scopeToo
     {header ? editorOpen && createPortal(mode, header) : mode}
     {references && <div className="design-preset-candidates">{references.renderCandidates(advanced)}</div>}
     {relations && <div className="design-preset-relations">{relations}</div>}
-    <div className="design-preset-layout" hidden={advanced}>
+    {!advanced && <div className="design-preset-layout">
       <section className="design-preset-library"><h3>{uiText("选择预设")} <small>{presets.length} {uiText("个方案")}</small></h3><ConfigProvider componentDisabled={false}><div className="design-preset-grid">{presets.map(preset => <article key={preset.id} data-selected={preview?.id === preset.id}>
         <button type="button" className="design-preset-choice" aria-label={uiText("预览 {{name}}", { name: uiText(preset.name) })} aria-pressed={preview?.id === preset.id} onClick={() => { setSelected(preset); if (compare?.id === preset.id) setCompare(undefined); setNotice('') }}><PresetIllustration preset={preset} /><strong>{uiText(preset.name)}{preview?.id === preset.id && <span aria-hidden="true"> ✓</span>}</strong><small>{uiText(preset.explanation)}</small></button>
         <Button variant="quiet" size="small" aria-label={uiText("对比 {{name}}", { name: uiText(preset.name) })} aria-pressed={compare?.id === preset.id} onClick={() => { if (!preview) setSelected(preset); else if (preview.id !== preset.id) setCompare(previous => previous?.id === preset.id ? undefined : preset) }}>{compare?.id === preset.id ? uiText("取消对比") : uiText("加入对比")}</Button>
@@ -109,8 +109,8 @@ export function DesignPresetEditor({ fields, labels, presets, children, scopeToo
         <small className="design-preset-disclaimer">{uiText("用途示意，不代表实际生成效果")}</small>
         <details className="design-preset-changes" aria-label={uiText("预设变更清单")}><summary>{changes.length ? uiText("将填写 {{value1}} 项 · 覆盖 {{overwritten}} 项", { value1: changes.length - overwritten, overwritten }) : uiText("与当前参数一致，无需重复应用")}</summary>{changes.map(change => <details key={change.key}><summary>{change.populated ? uiText("将覆盖") : uiText("将填写")} · {change.label}</summary><p>{uiText("原值：")}{change.beforeText}</p><p>{uiText("新值：")}{change.afterText}</p></details>)}</details>
       </> : <div className="design-preset-empty"><CanvasTextPreview text={current || uiText("选择一个预设查看效果与详情，或进入高级设置填写参数。")} label={uiText("当前设计")} lines={4} /></div>}</aside>
-    </div>
-    <div className="design-preset-advanced-heading" hidden={!advanced}><h3>{uiText("设计参数")}</h3>{scopeTools}</div>
+    </div>}
+    <div className="design-preset-advanced-heading" hidden={!advanced}><h3>{uiText(presets.length ? "设计参数" : "共享验收要求")}</h3>{scopeTools}</div>
     <section className="design-preset-advanced" hidden={!advanced}>{children}</section>
     {footer ? editorOpen && createPortal(actions, footer) : actions}
   </div>

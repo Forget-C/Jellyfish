@@ -42,13 +42,12 @@ try {
   const seeded = await fetch(`${base}/${canvas.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ request_id: 'seed', expected_revision: 0, document }) })
   assert.ok(seeded.ok, await seeded.text())
   await page.goto(`http://127.0.0.1:4283/canvases/${canvas.id}`)
-  await openCanvasCard(page, 'shared')
-  await page.locator('.wb-details:visible').getByRole('button', { name: '验收要求', exact: true }).click()
-  const group = page.getByRole('dialog', { name: '验收要求', exact: true })
+  const group = await openCanvasCard(page, 'shared')
   await group.getByRole('button', { name: '上移' }).last().click()
   await group.getByLabel('要求内容 1').fill('保持中景视角')
-  await group.getByRole('button', { name: '完成' }).click()
   await closeCanvasDetails(page)
+  const summary = page.locator('[data-card-id="shared"]').getByRole('definition')
+  assert.equal(await summary.getAttribute('aria-label'), '启用 2 条：保持中景视角、右手握伞')
   for (const id of ['m', 'consumer']) {
     await openCanvasCard(page, id)
     if (id === 'consumer') {
