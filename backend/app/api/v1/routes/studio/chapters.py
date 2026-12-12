@@ -32,7 +32,7 @@ from app.schemas.generation_canvas import CanvasRead, CanvasRename, CanvasSaved,
 from app.services.chapters.canvases import PAGE_SIZE, canvas_counts, chapter_canvas_page, create_chapter_canvas, delivered_store
 from app.services.chapters.storyboard_abandonment import Abandonment, abandonment
 from app.services.chapters import draft_analysis, storyboard_context, storyboard_delivery, storyboard_generation, storyboard_objects, storyboards
-from app.services.chapters import tasks as chapter_tasks
+from app.services.chapters import tasks as chapter_tasks, storyboard_identity
 
 router = APIRouter()
 
@@ -415,3 +415,17 @@ async def extract_storyboard_object_batch(chapter_id: str, project_id: str, draf
                                           db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboards.DraftRead]:
     """按选定的场次分别提取对象，不替换已采用的对象。"""
     return success_response(await storyboard_generation.extract_batch(db, project_id, chapter_id, draft_id, body))
+
+
+@router.get('/{chapter_id}/storyboard-drafts/{draft_id}/cross-scene-objects', operation_id='storyboard_cross_scene_objects')
+async def storyboard_cross_scene_objects(chapter_id: str, project_id: str, draft_id: UUID,
+        db: AsyncSession = Depends(get_db)) -> ApiResponse[storyboard_identity.CrossSceneOverview]:
+    """核对本方案已选场次的对象和参考。"""
+    return success_response(await storyboard_generation.cross_scene_objects(db, project_id, chapter_id, draft_id))
+
+
+@router.post('/{chapter_id}/storyboard-drafts/{draft_id}/cross-scene-objects', operation_id='adopt_cross_scene_objects')
+async def adopt_cross_scene_objects(chapter_id: str, project_id: str, draft_id: UUID,
+        body: storyboard_identity.CrossSceneAdoption, db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboards.DraftRead]:
+    """只采用核对后的本批对象。"""
+    return success_response(await storyboard_generation.adopt_cross_scene_objects(db, project_id, chapter_id, draft_id, body))

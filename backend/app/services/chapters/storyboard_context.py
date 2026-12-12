@@ -56,6 +56,7 @@ class SceneContext(Contract):
     individual_model: bool = False
     objects: list[AdoptedObject] = Field(default_factory=list)
     reviewed_task: str | None = None
+    partial_object_task: str | None = None
 
 
 async def video_option(db, model_id):
