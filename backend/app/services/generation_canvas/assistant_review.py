@@ -7,7 +7,7 @@ from uuid import uuid4
 from sqlalchemy import and_, or_, select, tuple_, update
 
 from app.models.canvas_assistant import CanvasAssistantGeneration
-from app.models.generation_canvas import CanvasRunNode, GenerationCanvas
+from app.models.generation_canvas import GenerationCanvas
 from app.schemas.canvas_assistant_generation import CanvasAssistantReviewResult
 from app.services.generation_canvas.assistant_generation import read_generation
 from app.services.generation_canvas.assistant_checks import describe_entry
@@ -69,19 +69,23 @@ async def _acceptance_plan(db, project_id, entry, result):
     runs = canvas_check_runs(db, project_id)
     targets = {edge.target_card for edge in document.edges
                if edge.source_card == entry.card_id and edge.target_port == 'check_basis'}
-    result_set_id = await db.scalar(select(CanvasRunNode.result_set_id).where(
-        CanvasRunNode.canvas_id == canvas.id, CanvasRunNode.run_id == result.run_id,
-        CanvasRunNode.card_id == entry.card_id))
     plans = []
     for card in document.cards:
         if card.id not in targets or card.type != 'review.check':
             continue
         rows = await runs.preview_batch(canvas.id, card.id, 'post', None)
+        products = [row for row in rows if row.product and row.product.run_id == result.run_id
+                    and row.target_card_id == entry.card_id]
+        older = [row.key for row in products if not row.current]
+        if older and any(row.materials for row in rows):
+            rows = await runs.preview_batch(canvas.id, card.id, 'post', None, version_keys=older)
         model, reason = await checks.check_model(card)
         for row in rows:
             product = row.product and row.product.run_id == result.run_id and row.target_card_id == entry.card_id
-            included = result_set_id and any(material.source.card_id == entry.card_id
-                                              and material.result_set_id == result_set_id for material in row.materials)
+            included = any(material.source == candidate.product.source
+                           and material.result_set_id == candidate.product.result_set_id
+                           and (material.result_set_id or (material.file_id, material.text) == (candidate.product.file_id, candidate.product.text))
+                           for material in row.materials for candidate in products)
             if product or included:
                 if row.reason or reason:
                     plans.append(f'验收卡 {card.id} · {row.reason or reason}')

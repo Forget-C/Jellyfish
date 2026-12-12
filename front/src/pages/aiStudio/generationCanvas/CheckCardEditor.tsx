@@ -13,10 +13,14 @@ import { WorkbenchButton as Button } from '../../../components/workbench/Workben
 import { WorkbenchDialogActions } from '../../../components/workbench/WorkbenchModal'
 import { CanvasEditorFooter, CanvasEditorTitle } from './CanvasCardEditor'
 import { CanvasEditorTabs } from './CanvasEditorTabs'
-import { PostCheckPanel } from './PostCheckPanel'
+import { PostCheckPanel, QualityChoices } from './PostCheckPanel'
 import { BasisDetails, CheckReportDetails, FixedContent, StandardScope } from './CheckReportDetails'
 import { checkApplicability, productApplicability, reportPending, useCheckCard } from './CheckCardSession'
 import './checkCard.css'
+
+function isPostReport(report: CanvasCheckReportRead) {
+  return !!(report.product || report.content || report.materials?.length)
+}
 
 export function checkReportLabel(report: CanvasCheckReportRead) {
   const time = new Date(report.created_at).toLocaleString(currentLanguage(), { hour12: false })
@@ -34,7 +38,7 @@ function ReportChanges({ report }: { report: CanvasCheckReportRead }) {
   const saved = !report.automatic && savedCard?.type === 'review.check' ? savedCard as CheckCard : undefined
   const config = report.configuration
   const sorted = (values?: string[]) => JSON.stringify([...(values || [])].sort())
-  const post = !!(report.product || report.content || report.materials?.length)
+  const post = isPostReport(report)
   const rangeChanged = saved && config && (sorted(config.categories) !== sorted(post ? saved.post_check_categories : saved.enabled_categories)
     || sorted(config.disabled_items) !== sorted(saved.disabled_items?.filter(id => id.startsWith('R') === post))
     || !post && JSON.stringify(Object.entries(config.scope_notes).sort()) !== JSON.stringify(Object.entries(saved.scope_notes || {}).sort()))
@@ -67,7 +71,7 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
   const models = (state.models || []).filter(model => model.category === 'text')
   const modelOptions = models.map(model => ({ value: model.id, label: model.name }))
   if (card.check_model_id && !models.some(model => model.id === card.check_model_id)) modelOptions.push({ value: card.check_model_id, label: uiText("已保存的模型暂不可用") })
-  const visibleReports = reports.filter(report => filter === 'all' || (filter === 'post') === !!(report.product || report.content || report.materials?.length))
+  const visibleReports = reports.filter(report => filter === 'all' || (filter === 'post') === isPostReport(report))
   const selectedId = state.selectedReportId
   const { reportSelection } = state
   const selectedItemId = reportSelection?.itemId
@@ -129,7 +133,7 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
   }
   const action = <WorkbenchDialogActions className="generation-check-actions" secondary={<div role="status">{state.reason || uiText("本次已启用 {{length}} 项 · 预计调用 {{calls}} 次", { length: state.enabledItems.length, calls: state.preview?.estimated_calls || 0 })}{pending && <small>{uiText("本轮完成")} {pending.executions?.filter(row => !['queued', 'running'].includes(row.status)).length || 0}／{pending.executions?.length || 0} {uiText("项模型检查")}</small>}</div>}>
     {pending ? <Button loading={cancelling} disabled={disabled || cancelling || pending.executions?.every(row => !['queued', 'running'].includes(row.status) || row.cancel_requested)} onClick={() => void cancel(pending.id)}>{uiText("取消本轮检查")}</Button>
-      : <Button variant="primary" loading={running} disabled={blocked || !ready} onClick={() => void run()}>{contentTarget ? uiText("验收内容") : reports.some(row => !row.product) ? uiText("重新检查") : uiText("检查")}</Button>}
+      : <Button variant="primary" loading={running} disabled={blocked || !ready} onClick={() => void run()}>{contentTarget ? uiText(state.postSelection.quality ? "开始审看" : "验收内容") : reports.some(row => !isPostReport(row)) ? uiText("重新检查") : uiText("检查")}</Button>}
   </WorkbenchDialogActions>
   const groups = categories.map(category => {
     const children = items.filter(item => item.category === category.id)
@@ -198,7 +202,7 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
     </details>}
   </section>
   const history = <section className="canvas-editor-tab-page generation-check-page generation-check-report" aria-label={uiText("检查报告")}>
-    <label>{uiText("记录范围")}<Select aria-label={uiText("检查记录筛选")} value={filter} onChange={value => { setFilter(value); state.setSelectedReportId(reports.find(row => value === 'all' || (value === 'post') === !!(row.product || row.content || row.materials?.length))?.id) }} options={[{ value: 'all', label: uiText("全部") }, { value: 'pre', label: uiText("生成前") }, { value: 'post', label: uiText("生成后") }]} /></label>
+    <label>{uiText("记录范围")}<Select aria-label={uiText("检查记录筛选")} value={filter} onChange={value => { setFilter(value); state.setSelectedReportId(reports.find(row => value === 'all' || (value === 'post') === isPostReport(row))?.id) }} options={[{ value: 'all', label: uiText("全部") }, { value: 'pre', label: uiText("生成前") }, { value: 'post', label: uiText("生成后") }]} /></label>
     {visibleReports.length > 0 && <label>{uiText("检查报告")}<Select aria-label={uiText("选择检查报告")} placeholder={uiText("请选择检查报告")} value={report?.id} onChange={selectReport} options={visibleReports.map(entry => ({ value: entry.id, label: checkReportLabel(entry) }))} /></label>}
     {report ? <>
       <ReportChanges report={report} />
@@ -209,16 +213,16 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
         onClick={() => { state.setTargetId(report.basis.target_card_id); state.setPostTarget({ reportId: report.id, serial: Date.now() }); setTab('post') }}>
         {uiText("按当前标准重验此产物")}
       </Button>}
-      {hasReportItem ? <CheckReportDetails report={report} itemId={selectedItemId} showContext active={visible && tab === 'history'} models={state.models} applicability={report.product || report.content || report.materials?.length ? item => productApplicability(report, item, state.document, state.modelOutputs) : applicability(report)} recheck={connected ? recheck : undefined}
+      {hasReportItem ? <CheckReportDetails report={report} itemId={selectedItemId} showContext active={visible && tab === 'history'} models={state.models} applicability={isPostReport(report) ? item => productApplicability(report, item, state.document, state.modelOutputs) : applicability(report)} recheck={connected ? recheck : undefined}
         sourceAction={item => <>
-          {!report.product && !report.content && !report.materials?.length && state.targets.includes(report.basis.target_card_id) &&
+          {!isPostReport(report) && state.targets.includes(report.basis.target_card_id) &&
             <Button size="small" variant="quiet" onClick={() => {
               state.setTargetId(report.basis.target_card_id)
               state.openItem(item.id)
             }}>{uiText("定位检查项")}</Button>}
           {!item.standard && sourceAction(item, true)}
         </>}
-        retry={id => !report.product && !report.content && !report.materials?.length && items.some(item => item.id === id && item.availability === 'ready') && <Button size="small" disabled={blocked} onClick={() => void run(id)}>{uiText("重新检查此项")}</Button>} />
+        retry={id => !isPostReport(report) && items.some(item => item.id === id && item.availability === 'ready') && <Button size="small" disabled={blocked} onClick={() => void run(id)}>{uiText("重新检查此项")}</Button>} />
         : <p role="status">{uiText("指定报告条目暂不可用")}</p>}
       {selectedItemId && <Button variant="quiet" onClick={() => selectReport(report.id)}>{uiText("查看整份报告")}</Button>}
       {reports[0] && report.id !== reports[0].id && <Button variant="quiet" onClick={() => { setFilter('all'); state.openReport(reports[0].id) }}>{uiText("查看最新报告")}</Button>}
@@ -266,6 +270,12 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
           ...contentTarget ? [{ key: 'post', label: uiText("产物验收"), children:
             <section className="canvas-editor-tab-page generation-check-page">
               <strong>{targetName} · {contentTarget.id}</strong>
+              {contentTarget.type !== 'content.text' && <fieldset className="generation-check-post-scope">
+                <legend>{uiText("专业质量审看")}</legend>
+                <QualityChoices modality={contentTarget.type === 'content.video' ? 'video' : 'image'} running={running}
+                  quality={state.postSelection.quality} chooseMode={quality => state.updateSelection({ quality })} />
+                {state.postSelection.quality && <p>{uiText("专业审看只提供风险和改进建议，不改变验收要求。")}</p>}
+              </fieldset>}
               {state.preview?.content?.file_id
                 ? <FixedContent content={state.preview.content} active={visible && tab === 'post'} />
                 : <p style={{ whiteSpace: 'pre-wrap' }}>{state.preview?.content?.text}</p>}

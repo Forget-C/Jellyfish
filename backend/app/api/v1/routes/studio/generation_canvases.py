@@ -335,9 +335,10 @@ from app.schemas.canvas_checks import CanvasBatchEntry, CanvasBatchRun
             operation_id='canvas_check_batch_preview')
 async def preview_check_batch(canvas_id: str, card_id: str, stage: str = Query(pattern='^(pre|post)$'),
                               check_model_id: str | None = Query(None, min_length=1, max_length=64),
+                              version_keys: list[str] | None = Query(None),
                               project_id: str = '', db: AsyncSession = Depends(get_db, scope='function')):
     """按阶段列出逐份验收材料、实际依据、可用性与预计调用。"""
-    return success_response(await canvas_check_runs(db, project_id).preview_batch(canvas_id, card_id, stage, check_model_id))
+    return success_response(await canvas_check_runs(db, project_id).preview_batch(canvas_id, card_id, stage, check_model_id, version_keys))
 
 
 @router.post('/{canvas_id}/checks/{card_id}/batch/runs', response_model=ApiResponse[list[CanvasCheckReportRead]],
@@ -386,10 +387,11 @@ async def canvas_joint_run(canvas_id: str, card_id: str, body: CanvasJointRun,
             response_model=ApiResponse[CanvasContentCheckPreview], operation_id='canvas_content_check_preview')
 async def canvas_content_check_preview(canvas_id: str, card_id: str, target_card_id: str,
                                        check_model_id: str | None = Query(None, min_length=1, max_length=64),
+                                       quality: CanvasQualityCategory | None = None,
                                        project_id: str = '', db: AsyncSession = Depends(get_db, scope='function')):
     """核对本卡直连内容、适用要求和预计调用。"""
     return success_response(await canvas_generation_inputs(db, project_id).preview_content_check(
-        canvas_id, card_id, target_card_id, check_model_id))
+        canvas_id, card_id, target_card_id, check_model_id, quality))
 
 
 @router.post('/{canvas_id}/checks/{card_id}/contents/{target_card_id}/runs',

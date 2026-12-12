@@ -10,5 +10,7 @@ export type CanvasBatchRun = {
     stage: 'pre' | 'post';
     check_model_id?: (string | null);
     keys: Array<string>;
+    version_keys?: Array<string>;
+    item_ids?: Record<string, string>;
     expected_calls: number;
 };

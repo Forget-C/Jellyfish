@@ -7,7 +7,7 @@ import { createPortal } from 'react-dom'
 import { CanvasEditorFooter } from './CanvasCardEditor'
 import { CheckReportDetails, StandardScope, VideoAudioBasis } from './CheckReportDetails'
 import { productApplicability, reportPending, useCheckCard } from './CheckCardSession'
-import { useContext, useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useState } from 'react'
 import { Alert, Switch, Select } from 'antd'
 import { ApiError, StudioGenerationCanvasesService as Canvases } from '../../../services/generated'
 import type { CanvasCheckProduct, CanvasCheckReportRead, CanvasPostCheckPreview, CanvasPostCheckRequest, CheckCard } from '../../../services/generated'
@@ -18,6 +18,17 @@ type Quality = NonNullable<CanvasPostCheckRequest['quality']>
 const qualityLabels = { artifacts: '画面异常', continuity: '穿帮', motion: '动作自然度', consistency: '文字一致性' }
 const qualityCategories: Record<NonNullable<CanvasCheckProduct['modality']>, Quality[]> = {
   text: ['consistency'], image: ['artifacts', 'continuity'], video: ['artifacts', 'continuity', 'motion'],
+}
+
+export function QualityChoices({ modality, quality, running, chooseMode }: {
+  modality: NonNullable<CanvasCheckProduct['modality']>; quality?: Quality; running: boolean; chooseMode: (value?: Quality) => void
+}) {
+  const uiText = useUiText()
+  return <>{[undefined, ...qualityCategories[modality]].map(mode =>
+    <Button key={mode ?? 'standard'} size="small" variant={quality === mode ? 'secondary' : 'quiet'}
+      aria-pressed={quality === mode} disabled={running} onClick={() => { if (mode !== quality) chooseMode(mode) }}>
+      {mode ? uiText(qualityLabels[mode]) : uiText("按要求验收")}
+    </Button>)}</>
 }
 
 export const observationLabels: Record<string, string> = {
@@ -51,15 +62,13 @@ type Props = {
 /** Preview the chosen product before any provider work, with the call count visible. */
 export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, cardId, savedRevision, active, disabled, reports, onReport, card, updateCard, configDisabled, onRefreshReports, targetReportId, targetSerial, onOpenReport, onCancel, cancelling }: Props) {
   const uiText = useUiText()
-  const { document, targetId, modelOutputs, models } = useCheckCard()
+  const { document, targetId, modelOutputs, models, postSelection: { product: selection, quality },
+    updateSelection, joint, setJoint, setPostTarget } = useCheckCard()
   const footer = useContext(CanvasEditorFooter)
   const [products, setProducts] = useState<CanvasCheckProduct[]>()
-  const [selection, setSelected] = useState<CanvasCheckProduct>()
   const selected = selection && productKey(selection)
-  const [joint, setJoint] = useState(false)
-  const [quality, setQuality] = useState<Quality>()
   const chooseMode = (value?: Quality) => {
-    setQuality(value)
+    updateSelection({ quality: value })
     setPreview(undefined)
     setError('')
   }
@@ -80,11 +89,13 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
     return () => { current = false }
   }, [uiText, projectId, canvasId, cardId, savedRevision, refresh, active, targetId])
 
-  const handledTarget = useRef<number>()
   useEffect(() => {
-    if (!targetReportId || handledTarget.current === targetSerial || !products) return
+    if (!targetReportId || !products) return
     const report = reports.find(row => row.id === targetReportId)
-    if (report?.product) { setJoint(false); setQuality(undefined); setSelected(report.product); handledTarget.current = targetSerial }
+    if (report?.product?.source.card_id === targetId) {
+      setJoint(false); updateSelection({ product: report.product, quality: undefined })
+      setPostTarget(undefined)
+    }
   }, [targetReportId, targetSerial, reports, products])
   const currentOutputs = targetId ? modelOutputs?.[targetId] : undefined
   const productLabel = (row: CanvasCheckProduct) => {
@@ -143,7 +154,7 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
     {error && <Alert type="warning" showIcon message={error} />}
     <label>{uiText("历史产物")}
       <Select aria-label={uiText("历史产物")} placeholder={uiText("请选择要检查的具体产物")} value={unavailable ? historicalProductOptionLabel(selection) : selected} allowClear
-        disabled={running} onChange={value => { setSelected(products?.find(row => productKey(row) === value)); chooseMode() }}
+        disabled={running} onChange={value => { updateSelection({ product: products?.find(row => productKey(row) === value) }); chooseMode() }}
         options={products?.map(row => ({ value: productKey(row),
           label: productLabel(row) }))} />
     </label>
@@ -151,11 +162,7 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
       onClick={() => { setPreview(undefined); setError(''); setRefresh(value => value + 1); onRefreshReports() }}>{uiText("刷新历史产物和报告")}</Button>
     <fieldset className="generation-check-post-scope">
       <legend>{uiText("专业质量审看")}</legend>
-      {product && [undefined, ...qualityCategories[product.modality ?? 'text']].map(mode =>
-        <Button key={mode ?? 'standard'} size="small" variant={quality === mode ? 'primary' : 'secondary'}
-          aria-pressed={quality === mode} disabled={running} onClick={() => { if (mode !== quality) chooseMode(mode) }}>
-          {mode ? uiText(qualityLabels[mode]) : uiText("按要求验收")}
-        </Button>)}
+      {product && <QualityChoices modality={product.modality ?? 'text'} quality={quality} running={running} chooseMode={chooseMode} />}
       <Button size="small" disabled={running} onClick={() => setJoint(true)}>{uiText("衔接检查")}</Button>
     </fieldset>
     {quality && <p>{uiText("专业审看只提供风险和改进建议，不改变验收要求。")}</p>}

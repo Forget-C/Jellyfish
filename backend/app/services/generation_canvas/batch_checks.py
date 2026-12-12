@@ -7,7 +7,7 @@ from app.services.generation_canvas.checks import check_targets
 from app.services.generation_canvas.errors import diagnostic
 from app.services.generation_canvas.execution_basis import digest
 from app.services.generation_canvas.material_checks import material_entries, submit_materials
-from app.services.generation_canvas.output_resolution import CanvasOutputContext
+from app.services.generation_canvas.output_resolution import CanvasOutputContext, identity_key
 from app.services.generation_canvas.post_checks import CanvasPostChecks
 
 
@@ -16,7 +16,7 @@ class CanvasBatchChecks:
         self.post = CanvasPostChecks(db, project_id)
         self.checks = self.post.checks
 
-    async def preview(self, canvas_id, card_id, stage, check_model_id=None, *, lock=False):
+    async def preview(self, canvas_id, card_id, stage, check_model_id=None, *, lock=False, version_keys=None):
         """生成前每张生成卡一次，产物验收逐份返回当前、历史和独立内容。"""
         canvas = await self.checks.store.get(canvas_id, lock=lock)
         context = CanvasOutputContext(CanvasDocument.model_validate(canvas.document))
@@ -64,8 +64,13 @@ class CanvasBatchChecks:
                     add(target, preview, active=active)
                 if not has_current:
                     add(target)
+        versions = {identity_key(row.product.source): row.product for row in entries
+                    if row.product and row.key in (version_keys or ())}
+        if len(versions) != len(version_keys or ()):
+            raise diagnostic('CHECK_BASIS_CHANGED', '所选版本不可用或同一位置重复选择，请重新核对',
+                             {'card_id': card_id}, status=409, blocks=['check'])
         if stage == 'post':
-            entries.extend(await material_entries(self.checks, context, canvas, card_id, outputs, check_model_id, lock))
+            entries.extend(await material_entries(self.checks, context, canvas, card_id, outputs, check_model_id, lock, versions))
         return entries
 
     async def run(self, canvas_id, card_id, body):
@@ -73,19 +78,27 @@ class CanvasBatchChecks:
         target = {'card_id': card_id}
         if len(set(body.keys)) != len(body.keys):
             raise diagnostic('DUPLICATE_CHECK_TARGET', '同一份材料不可重复选择', target, blocks=['check'])
-        entries = await self.preview(canvas_id, card_id, body.stage, body.check_model_id, lock=True)
+        entries = await self.preview(canvas_id, card_id, body.stage, body.check_model_id, lock=True, version_keys=body.version_keys)
         available = {entry.key: entry for entry in entries if not entry.reason and entry.basis}
         selected = [available[key] for key in body.keys if key in available]
         if len(selected) != len(body.keys) or sum(row.estimated_calls for row in selected) != body.expected_calls:
             raise diagnostic('CHECK_BASIS_CHANGED', '材料、模型或调用次数已变化，请重新核对', target, status=409, blocks=['check'])
+        if not set(body.item_ids).issubset(body.keys):
+            raise diagnostic('CHECK_BASIS_CHANGED', '请核对所选验收要求', target, status=409, blocks=['check'])
         reports = []
         for row in selected:
+            if row.key in body.item_ids:
+                chosen = [item for item in row.items if item.id == body.item_ids[row.key] and item.enabled
+                          and item.availability == 'ready']
+                if not row.materials or len(chosen) != 1:
+                    raise diagnostic('CHECK_BASIS_CHANGED', '所选要求不可执行，请重新核对', target, status=409, blocks=['check'])
+                row.items = chosen
             values = dict(request_id=body.request_id, expected_revision=row.revision, basis_hash=row.basis.basis_hash,
                           expected_calls=row.estimated_calls, check_model_id=row.check_model_id)
             if body.stage == 'pre':
                 report = await self.checks.run(canvas_id, card_id, CanvasCheckRequest(target_card_id=row.target_card_id, **values))
             elif row.materials:
-                report = await submit_materials(self.checks, canvas_id, card_id, row)
+                report = await submit_materials(self.checks, canvas_id, card_id, row, single=row.key in body.item_ids)
             elif row.content:
                 report = await self.post.run_content(canvas_id, card_id, row.target_card_id, CanvasPostCheckRequest(**values))
             else:

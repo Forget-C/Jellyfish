@@ -338,4 +338,6 @@ class CanvasBatchRun(BaseModel):
     stage: Literal['pre', 'post']
     check_model_id: str | None = Field(default=None, min_length=1, max_length=64)
     keys: list[Annotated[str, StringConstraints(pattern=r'^[a-f0-9]{64}$')]] = Field(min_length=1)
+    version_keys: list[Annotated[str, StringConstraints(pattern=r'^[a-f0-9]{64}$')]] = Field(default_factory=list, exclude_if=lambda value: not value)
+    item_ids: dict[str, str] = Field(default_factory=dict, exclude_if=lambda value: not value)
     expected_calls: int = Field(ge=0, strict=True)

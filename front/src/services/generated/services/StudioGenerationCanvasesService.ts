@@ -1122,12 +1122,14 @@ export class StudioGenerationCanvasesService {
         cardId,
         stage,
         checkModelId,
+        versionKeys,
         projectId = '',
     }: {
         canvasId: string,
         cardId: string,
         stage: string,
         checkModelId?: (string | null),
+        versionKeys?: (Array<string> | null),
         projectId?: string,
     }): CancelablePromise<ApiResponse_list_CanvasBatchEntry__> {
         return __request(OpenAPI, {
@@ -1140,6 +1142,7 @@ export class StudioGenerationCanvasesService {
             query: {
                 'stage': stage,
                 'check_model_id': checkModelId,
+                'version_keys': versionKeys,
                 'project_id': projectId,
             },
             errors: {
@@ -1321,12 +1324,14 @@ export class StudioGenerationCanvasesService {
         cardId,
         targetCardId,
         checkModelId,
+        quality,
         projectId = '',
     }: {
         canvasId: string,
         cardId: string,
         targetCardId: string,
         checkModelId?: (string | null),
+        quality?: ('artifacts' | 'continuity' | 'motion' | 'consistency' | null),
         projectId?: string,
     }): CancelablePromise<ApiResponse_CanvasContentCheckPreview_> {
         return __request(OpenAPI, {
@@ -1339,6 +1344,7 @@ export class StudioGenerationCanvasesService {
             },
             query: {
                 'check_model_id': checkModelId,
+                'quality': quality,
                 'project_id': projectId,
             },
             errors: {

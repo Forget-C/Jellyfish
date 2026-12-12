@@ -291,7 +291,8 @@ async def test_post_visual_check_shares_real_media_preserves_evidence_and_leaves
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('modality', ['image', 'video'])
-async def test_independent_media_checks_uploaded_bytes_and_pins_file(runtime, image_storage, tmp_path, modality):
+@pytest.mark.parametrize('quality', [False, True])
+async def test_independent_media_checks_uploaded_bytes_and_pins_file(runtime, image_storage, tmp_path, modality, quality):
     from app.api.v1.routes.studio.files import router
     runtime.app.include_router(router, prefix="/files")
     client, url, document = runtime.client, runtime.url, runtime.document
@@ -317,7 +318,7 @@ async def test_independent_media_checks_uploaded_bytes_and_pins_file(runtime, im
         files.append(result.raise_for_status().json()['data']['id'])
     source = {'id': 'asset', 'type': f'content.{modality}', 'file_id': files[0]}
     document.update(cards=[source, {'id': 'check', 'type': 'review.check', 'check_model_id': 'vision',
-        'acceptance_requirements': [{'id': 'red', 'content': '画面可见红色区域'}]}], edges=[], input_order={})
+        'acceptance_requirements': [] if quality else [{'id': 'red', 'content': '画面可见红色区域'}]}], edges=[], input_order={})
     connect_check(document, 'asset')
     await save_canvas(client, url, document, 1)
     checks = url + '/checks/check'
@@ -345,6 +346,21 @@ async def test_independent_media_checks_uploaded_bytes_and_pins_file(runtime, im
     async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as transport:
         worker = TaskWorker(runtime.sessions, client=transport)
         try:
+            if quality:
+                mode = 'motion' if modality == 'video' else 'artifacts'
+                preview = (await client.get(inspect + f'&quality={mode}')).raise_for_status().json()['data']
+                assert preview['estimated_calls'] == 1 and not calls
+                body = {'request_id': 'quality', 'expected_revision': preview['revision'],
+                        'basis_hash': preview['basis']['basis_hash'], 'expected_calls': 1, 'quality': mode}
+                assert (await client.post(inspect + '/runs', json={**body, 'quality': None})).status_code == 409
+                (await client.post(inspect + '/runs', json=body)).raise_for_status()
+                await worker.tick()
+                await asyncio.gather(*worker.jobs.values())
+                report, = (await client.get(checks + '/reports')).json()['data']
+                assert len(calls) == 1 and calls[0]['type'] == modality + '_url'
+                assert report['items'][0]['label'] == '专业审看' and not report['items'][0].get('standard')
+                assert report['results'][0]['outcome'] == 'indeterminate'
+                return
             (await client.post(inspect + '/runs', json=await submit())).raise_for_status()
             source['file_id'] = files[1]
             await save_canvas(client, url, document, 2)

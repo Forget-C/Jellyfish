@@ -127,7 +127,7 @@ async def test_one_time_assistant_check(runtime, monkeypatch, mode):
     if mode == 'rules':
         text = '请用验收卡 check 按已有配置验收 model 的生成前输入'
     if mode in ('after', 'after_materials'):
-        received = await observe_canvas_turn(client, url, json={'request_id': 'produce', 'text': '生成一版，完成后验收',
+        received = await observe_canvas_turn(client, url, json={'request_id': 'produce', 'text': '生成两版，完成后验收' if mode == 'after_materials' else '生成一版，完成后验收',
             'context': {'draft': current['document'], 'revision': current['revision'], 'scope': 'selection', 'card_ids': ['model' if mode == 'rules' else 'm', 'check']}})
         assert received.detail['generation'], received.detail
         task = asyncio.create_task(worker.run())
@@ -143,9 +143,14 @@ async def test_one_time_assistant_check(runtime, monkeypatch, mode):
             worker.stopping.set()
             await task
         assert not calls and not (await client.get(url + '/checks/check/reports')).json()['data']
-        result, = generation['review']['results']
-        assert all(word in result['reply'] for word in ['固定文字产物', 'check', '长期要求', '确认', '预计调用 1 次'])
-        assert len((await client.get(url + '/runtime')).json()['data']['runs']) == 1
+        runs = (await client.get(url + '/runtime')).json()['data']['runs']
+        results = generation['review']['results']
+        assert len(results) == len(runs) == (2 if mode == 'after_materials' else 1)
+        for result in results:
+            assert all(word in result['reply'] for word in ['固定文字产物', 'check', '长期要求', '确认', '预计调用 1 次'])
+            if mode == 'after_materials':
+                node = next(run for run in runs if run['id'] == result['run_id'])['nodes'][0]
+                assert node['result_set_id'] in result['reply'] and '动作参考' in result['reply']
         worker = TaskWorker(runtime.sessions)
         text = '请验收刚才的生成结果'
         plan = (await client.get(url + '/checks/check/batch?stage=post')).json()['data']

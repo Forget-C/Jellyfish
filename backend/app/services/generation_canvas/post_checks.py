@@ -44,6 +44,22 @@ _QUALITY_TOPICS = {
 _RETAINED_STATUSES = ('succeeded', 'failed', 'cancelled')
 
 
+def _quality_scope(card, modality, quality):
+    modalities, topic = _QUALITY_TOPICS[quality]
+    if modality not in modalities:
+        raise diagnostic('INVALID_QUALITY_REVIEW', '请在验收卡选择适用于该产物的审看类别', {'card_id': card.id}, blocks=['check'])
+    focus = AcceptanceRequirement(id=quality, content=topic, source=QUALITY_REVIEW, stage='post', importance='advisory')
+    return card.model_copy(update={'post_check_categories': [PRODUCT_TEXT_CATEGORY], 'disabled_items': []}), focus
+
+
+def _mark_quality(items, requirements, modality):
+    item, = items
+    row = requirements[item.id] if modality == 'text' else requirements[item.id]['requirement']
+    item.label = row['origin'] = QUALITY_REVIEW
+    row['quality_review'] = True
+    item.standard = None
+
+
 def _product(node, output: dict, position: int, revision: int, *, include_text: bool = False) -> CanvasCheckProduct:
     return CanvasCheckProduct(run_id=node.run_id, node_id=node.id, position=position, source=output['source'],
                               generation_status=node.status, result_set_id=node.result_set_id, revision=revision,
@@ -149,7 +165,7 @@ class CanvasPostChecks:
         self.checks = CanvasChecks(db, project_id)
         self.history = CanvasHistoricalContent(db, project_id)
 
-    async def _content(self, canvas_id, card_id, target_id, check_model_id, *, lock=False):
+    async def _content(self, canvas_id, card_id, target_id, check_model_id, *, quality=None, lock=False):
         canvas = await self.checks.store.get(canvas_id, lock=lock)
         context = CanvasOutputContext(CanvasDocument.model_validate(canvas.document))
         card, source = context.cards.get(card_id), context.cards.get(target_id)
@@ -168,7 +184,11 @@ class CanvasPostChecks:
             if source.uploading or not source.file_id:
                 reason = '内容卡素材尚未上传完成'
         compiled = CanvasCompiledInput(card_id=source.id, revision=canvas.revision)
-        standards = list(applicable_requirements(context.document, card, 'post', target_id=source.id))
+        if quality:
+            card, focus = _quality_scope(card, content.modality, quality)
+            standards = [(source, focus)]
+        else:
+            standards = list(applicable_requirements(context.document, card, 'post', target_id=source.id))
         if not standards:
             reason = '没有适用于内容验收的要求'
         basis = CanvasCheckBasis(target_card_id=target_id, revision=canvas.revision, model_id=None,
@@ -178,21 +198,23 @@ class CanvasPostChecks:
         else:
             items, requirements, reason = await self._visual_items(compiled, content, model, reason, generation=None,
                 canvas_id=canvas_id, standards=standards, lock_files=lock)
+        if quality:
+            _mark_quality(items, requirements, content.modality)
         method, calls = _product_plan(content, card, items, requirements, model)
         bind_check_plan(basis, card, model, items)
         preview = CanvasContentCheckPreview(revision=canvas.revision, content=content, basis=basis, items=items,
             check_model_id=card.check_model_id, estimated_calls=calls, observation_method=method, reason=reason)
         return card, preview, requirements, model
 
-    async def preview_content(self, canvas_id, card_id, target_id, check_model_id=None):
+    async def preview_content(self, canvas_id, card_id, target_id, check_model_id=None, quality=None):
         """仅返回当前可观察的内容及预计调用，不触发任务。"""
-        _, preview, _, _ = await self._content(canvas_id, card_id, target_id, check_model_id)
+        _, preview, _, _ = await self._content(canvas_id, card_id, target_id, check_model_id, quality=quality)
         return preview
 
     async def run_content(self, canvas_id, card_id, target_id, request):
         """锁定画布后重读正文，复用产物验收的分组任务与报告。"""
         card, preview, requirements, model = await self._content(
-            canvas_id, card_id, target_id, request.check_model_id, lock=True)
+            canvas_id, card_id, target_id, request.check_model_id, quality=request.quality, lock=True)
         if (preview.revision != request.expected_revision or preview.basis.basis_hash != request.basis_hash
                 or request.expected_calls != (1 if request.item_id else preview.estimated_calls)):
             raise diagnostic('CHECK_BASIS_CHANGED', '内容或验收配置已变，请重新确认',
@@ -229,12 +251,7 @@ class CanvasPostChecks:
             raise diagnostic('CHECK_PRODUCT_UNAVAILABLE', '请选择当前连接目标的固定产物',
                              {'card_id': card_id, 'node_id': node_id, 'position': position}, blocks=['check'])
         if quality:
-            modalities, topic = _QUALITY_TOPICS[quality]
-            if not isinstance(context.cards[card_id], CheckCard) or output['modality'] not in modalities:
-                raise diagnostic('INVALID_QUALITY_REVIEW', '请在验收卡选择适用于该产物的审看类别', {'card_id': card_id}, blocks=['check'])
-            focus = AcceptanceRequirement(id=quality, content=topic, source=QUALITY_REVIEW, stage='post', importance='advisory')
-            # 本次专业审看独立于按要求验收的类别开关，保留原卡配置。
-            card = card.model_copy(update={'post_check_categories': [PRODUCT_TEXT_CATEGORY], 'disabled_items': []})
+            card, focus = _quality_scope(card, output['modality'], quality)
         run = await self.db.get(CanvasRun, run_id)
         model, unavailable = await self.checks.check_model(card, check_model_id)
         preview, requirements = await self.prepare_product(
@@ -263,13 +280,12 @@ class CanvasPostChecks:
             items, requirements, reason = await self._visual_items(observation_input, product, model, unavailable,
                                                                  generation=generation, canvas_id=node.canvas_id, standards=standards,
                                                                  lock_files=lock_files)
-        if focus:
+        if focus and focus.source == QUALITY_REVIEW:
+            _mark_quality(items, requirements, product.modality)
+        elif focus:
             item, = items
             row = requirements[item.id] if product.modality == 'text' else requirements[item.id]['requirement']
             item.label = row['origin'] = focus.source
-            if focus.source == QUALITY_REVIEW:
-                row['quality_review'] = True
-                item.standard = None
         method, calls = _product_plan(product, card, items, requirements, model)
         bind_check_plan(basis, card, model, items)
         preview = CanvasPostCheckPreview(check_model_id=card.check_model_id, revision=check_revision, product=product, basis=basis, items=items,
