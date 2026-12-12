@@ -212,4 +212,63 @@ async def test_check_item_applicability_is_independent_of_revision_and_enabled_s
     assert retargeted['basis']['target_card_id'] == 'second-model'
     assert [item['id'] for item in retargeted['items'] if item['category'] == 'P06'] == [second_item['id']]
     reports = (await client.get((url + f'/checks/check/reports'))).json()['data']
-    assert reports == [checked_again, single, first]
+    assert reports == [checked_again, single, second, first]
+    assert (await client.get(url + '/checks/model/reports')).json()['data'] == [checked_again, single, first]
+
+
+@pytest.mark.asyncio
+async def test_free_canvas_generation_card_checks_with_no_observer(canvas_client):
+    client = canvas_client
+    canvas = (await client.post('/canvases', json={'name': '独立检查'})).json()['data']
+    url = f"/canvases/{canvas['id']}"
+    doc = canvas['document']
+    doc['cards'] = [{'id': 'model', 'type': 'model.text'}, {'id': 'second', 'type': 'model.image'}]
+    await save_canvas(client, url, doc, 0)
+    endpoint = url + '/checks/model'
+    preview = (await client.get(endpoint)).raise_for_status().json()['data']
+    basis = preview['basis']
+    response = await client.post(endpoint + '/runs', json={
+        'expected_revision': basis['revision'], 'basis_hash': basis['basis_hash'],
+    })
+    report = response.raise_for_status().json()['data']
+    assert report['basis']['target_card_id'] == 'model'
+    assert report['results'][0]['outcome'] == 'risk'
+    assert (await client.get(endpoint + '/reports')).json()['data'] == [report]
+    assert (await client.get(url + '/checks/second/reports')).json()['data'] == []
+    assert (await client.get(url + '/check-reports/archived')).json()['data'] == []
+    assert (await client.get(endpoint + '/reports?project_id=p')).status_code == 404
+    assert (await client.get(url)).json()['data']['revision'] == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('kind', ['free', 'scene', 'chapter'])
+async def test_reports_follow_target_across_check_entry_points(canvas_client, kind):
+    from uuid import uuid4
+    client = canvas_client
+    if kind == 'chapter':
+        (await client.post('/chapters', json={'id': 'chapter', 'project_id': 'p', 'title': '落日',
+                                             'index': 1, 'raw_text': '她关上门。'})).raise_for_status()
+        canvas = (await client.post('/chapters/chapter/canvases',
+                                    params={'project_id': 'p', 'request_id': str(uuid4())})).raise_for_status().json()['data']
+    elif kind == 'scene':
+        canvas = (await seed_scene_canvas(client, '/canvases/p', json={'name': '检查'})).json()['data']
+    else:
+        canvas = (await client.post('/canvases', json={'name': '检查'})).json()['data']
+    url = canvas_url(f"/canvases/p/{canvas['id']}") if kind != 'free' else f"/canvases/{canvas['id']}"
+    doc = canvas['document']
+    doc.setdefault('cards', []).append({'id': 'model', 'type': 'model.video', 'config': {'seconds': 5}})
+    await save_canvas(client, url, doc, canvas['revision'])
+    endpoint = url + '/checks/model'
+    basis = (await client.get(endpoint)).raise_for_status().json()['data']['basis']
+    report = (await client.post(endpoint + '/runs', json={
+        'expected_revision': basis['revision'], 'basis_hash': basis['basis_hash'],
+    })).raise_for_status().json()['data']
+    observed = deepcopy(doc)
+    observed['cards'].append({'id': 'check', 'type': 'review.check'})
+    observed.setdefault('input_order', {})
+    observed.setdefault('edges', [])
+    connect_check(observed)
+    await save_canvas(client, url, observed, basis['revision'])
+    assert (await client.get(url + '/checks/check/reports')).json()['data'] == [report]
+    await save_canvas(client, url, doc, basis['revision'] + 1)
+    assert (await client.get(endpoint + '/reports')).json()['data'] == [report]

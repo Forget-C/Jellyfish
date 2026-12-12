@@ -57,7 +57,9 @@ url: "/docs/guide/generation-canvas/"
 
 上传及生成的媒体直接进入「文件管理」，可在其他画布中继续选用。文本保存在画布和运行历史中，不会自动生成文本文件。删除画布会清理其专属运行记录，媒体文件继续保留；仍被画布当前内容或历史引用的文件不能删除。画布有运行中任务时，需要等待任务结束后再删除。
 
-<span id="按需使用检查卡"></span>自由画布保留「基础卡」「参考卡」「媒体处理」「模型生成」四类。设计与检查六类卡片属于分镜画布，需从项目的场次工作台使用；两类画布通过文件管理复用媒体，不提供整图转换或跨画布动态引用。
+<span id="按需使用检查卡"></span>在自由、场次或章节画布中，打开生成卡并选择「生成检查」，保存修改后点击「检查」，即可核对实际输入。在「检查记录」查看当时的输入和结论。检查不会启动生成。
+
+需要选择检查项目或检查模型时，可以添加检查卡并连接生成目标。删除检查卡后，原报告仍可从同一张生成卡查阅。跨画布复用媒体请通过文件管理。
 
 技术契约见[生成画布架构与执行边界](https://github.com/Forget-C/Jellyfish/blob/main/docs/development/architecture/generation-canvas.md)，已确认设计范围见[首版检查项目录](https://github.com/Forget-C/Jellyfish/blob/main/docs/development/design/generation-canvas-check-catalog.md)。
 

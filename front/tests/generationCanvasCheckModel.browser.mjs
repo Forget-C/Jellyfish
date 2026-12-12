@@ -38,6 +38,42 @@ try {
   page = await context.newPage()
   page.setDefaultTimeout(12000)
   await context.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
+  const free = (await (await fetch(base, { method: 'POST', headers: json, body: JSON.stringify({ name: '直接检查' }) })).json()).data
+  const freeUrl = base + '/' + free.id
+  const saved = await fetch(freeUrl, { method: 'PUT', headers: json, body: JSON.stringify({
+    request_id: 'direct', expected_revision: free.revision,
+    document: { ...free.document, cards: [{ id: 'direct', type: 'model.text', model_id: 'canvas-runtime-text' }] },
+  }) })
+  assert.ok(saved.ok, await saved.text())
+  await page.goto('http://127.0.0.1:4311/canvases/' + free.id)
+  const directDialog = page.getByRole('dialog', { name: '生成检查', exact: true })
+  for (const first of [true, false]) {
+    await openCanvasCard(page, 'direct')
+    await page.getByRole('button', { name: '生成检查', exact: true }).click()
+    if (first) await directDialog.getByRole('button', { name: '检查', exact: true }).click()
+    await directDialog.getByRole('tab', { name: '检查记录' }).click()
+    await directDialog.getByRole('tabpanel', { name: '检查记录' }).getByText(/仅核对已保存输入的编译诊断/).waitFor()
+    if (first) {
+      const before = (await (await fetch(freeUrl)).json()).data
+      const linked = { ...before.document, cards: [...before.document.cards, { id: 'optional', type: 'review.check' }],
+        edges: [{ id: 'link', source_card: 'direct', source_port: 'check_basis', target_card: 'optional', target_port: 'check_basis' }],
+        input_order: { optional: { check_basis: ['link'] } } }
+      const update = async (id, revision, document) => {
+        const response = await fetch(freeUrl, { method: 'PUT', headers: json, body: JSON.stringify({ request_id: id, expected_revision: revision, document }) })
+        assert.ok(response.ok, await response.text())
+      }
+      await update('link', before.revision, linked)
+      await page.reload()
+      await openCanvasCard(page, 'optional')
+      const observer = page.getByRole('dialog', { name: '检查卡', exact: true })
+      await observer.getByRole('combobox', { name: '文字检查模型' }).waitFor()
+      await observer.getByRole('tab', { name: '检查记录' }).click()
+      await observer.getByRole('tabpanel', { name: '检查记录' }).getByText(/仅核对已保存输入的编译诊断/).waitFor()
+      await update('detach', before.revision + 1, before.document)
+    }
+    await page.reload()
+  }
+  assert.equal((await (await fetch(freeUrl + '/checks/direct/reports')).json()).data.length, 1)
   const canvas = await createStoryboardCanvas(base, '独立文字检查')
   const canvasUrl = storyboardCanvasApi(base, canvas.id)
   const document = { ...canvas.document, cards: [
