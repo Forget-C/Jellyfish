@@ -181,8 +181,27 @@ class PromptBasis(BaseModel):
     fingerprint: str = Field(pattern=r'^[0-9a-f]{64}$')
 
 
+class AutomaticCheck(BaseModel):
+    """生成卡唯一的自动验收设置。"""
+    model_config = ConfigDict(extra='forbid')
+    enabled: bool = Field(default=False, strict=True)
+    check_model_id: str | None = Field(default=None, min_length=1, max_length=255)
+    post_check_categories: list[Literal['R01', 'R02', 'R03', 'R04', 'R05', 'R06']] = Field(
+        default_factory=lambda: ['R01', 'R02', 'R03', 'R04', 'R05', 'R06'], max_length=6)
+    disabled_items: list[str] = Field(default_factory=list)
+
+    @field_validator('post_check_categories')
+    @classmethod
+    def unique_categories(cls, values: list[str]) -> list[str]:
+        """同一类别在本次自动验收中只能选择一次。"""
+        if len(set(values)) != len(values):
+            raise ValueError('自动验收范围不可重复')
+        return values
+
+
 class ModelCard(CardDefinition):
     """模型切换只替换模型身份；未完成配置也可持久保存。"""
+    automatic_check: AutomaticCheck | None = Field(default=None, exclude_if=lambda value: value is None)
     prompt_basis: list[PromptBasis] = Field(default_factory=list, exclude_if=lambda value: not value)
     acceptance_requirements: AcceptanceRequirements = Field(default_factory=list, exclude_if=lambda value: not value)
     model_id: str | None = None
@@ -910,7 +929,6 @@ class CheckCard(CardDefinition):
     type: Literal['review.check'] = 'review.check'
     # Read pre-category documents with their original selection; new cards are initialized on save.
     enabled_categories: list[str] = Field(default_factory=lambda: ['P06'], max_length=64)
-    auto_post_check: bool = Field(default=False, exclude_if=lambda value: not value)
     post_check_categories: list[str] = Field(default_factory=lambda: ['R01', 'R02', 'R03', 'R04', 'R05', 'R06'], max_length=64)
     check_model_id: str | None = Field(default=None, min_length=1, max_length=255, exclude_if=lambda value: value is None)
     disabled_items: list[str] = Field(default_factory=list)
@@ -1304,7 +1322,8 @@ class CanvasPrecheckRequest(BaseModel):
 
 
 class CanvasAutomaticCheckEstimate(BaseModel):
-    """One linked check card's planned post-generation coverage."""
+    """生成卡计划执行的自动验收。"""
+    categories: list[str]
     check_card_id: str
     target_card_id: str
     product_count: int

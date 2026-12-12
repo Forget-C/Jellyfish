@@ -56,13 +56,13 @@ def public_check_basis(basis: CanvasBasis) -> CanvasCheckBasis:
     return CanvasCheckBasis(**data, basis_hash=digest(data))
 
 
-def check_configuration(card: CheckCard, *, product: bool = False) -> CanvasCheckConfiguration:
+def check_configuration(card: CheckCard, *, product: bool = False, automatic: bool = False) -> CanvasCheckConfiguration:
     """Freeze the public scope controls independently of the observation and model route."""
     return CanvasCheckConfiguration(
         categories=card.post_check_categories if product else card.enabled_categories,
         disabled_items=[item for item in card.disabled_items if item.startswith('R') == product],
         scope_notes={} if product else card.scope_notes,
-        auto_post_check=card.auto_post_check if product else None,
+        auto_post_check=automatic if product else None,
     )
 
 
@@ -366,5 +366,11 @@ class CanvasChecks:
                                 report.recheck_item_ids.append(execution.item_id)
                         else:
                             execution.status, execution.reason = 'failed', '检查模型未返回可解析的本项结论'
+            retired = row.report.get('_retired_items', ())
+            if retired:
+                report.recheck_item_ids = [key for key in report.recheck_item_ids if key not in retired]
+                for item in report.items:
+                    if item.id in retired:
+                        item.availability, item.reason = 'unavailable', '原设计卡已退役，仅可查看历史结论。'
             reports.append(report)
         return reports

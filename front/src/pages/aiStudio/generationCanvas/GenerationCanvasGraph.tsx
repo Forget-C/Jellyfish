@@ -1512,7 +1512,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
         : undefined
       const observedNode = observedTarget && runtime?.nodes[observedTarget]
       const automaticCheckRunId = observedNode && observedNode.status === 'succeeded'
-        && observedNode.automatic_check_card_ids?.includes(detailCard.id) ? observedNode.run_id : undefined
+        && observedNode.automatic_check_card_ids?.includes(observedNode.card_id) ? observedNode.run_id : undefined
       // 新卡先完成测量和创建视口恢复，避免覆盖首次让位（尤其是减少动态效果模式）。
       const isCheck = detailCard.type === 'review.check'
       const defaultModelId = detailCard.type === 'model.text' ? modelDefaults?.default_text_model_id
@@ -1976,7 +1976,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
             documentPending={!!editingStatus} disabled={readonly} editorOpen={detailId === card.id} models={checkModels} modelOutputs={runtime?.outputs}
             reportTarget={diagnosticTarget?.cardId === card.id ? diagnosticTarget : undefined}
             onLocateDesign={(cardId, fieldId) => { setDesignFieldTarget({ cardId, fieldId, serial: Date.now() }); navigateInspection.current(cardId) }}
-            automaticCheckRunId={observedNode?.status === 'succeeded' && observedNode.automatic_check_card_ids?.includes(card.id) ? observedNode.run_id : undefined}>
+            automaticCheckRunId={observedNode?.status === 'succeeded' && observedNode.automatic_check_card_ids?.includes(observedNode.card_id) ? observedNode.run_id : undefined}>
             {cardNode}{renderEditor(card)}
           </CheckCardSession>
         })}

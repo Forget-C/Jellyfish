@@ -8,7 +8,7 @@ import './checkCard.css'
 export function CheckCardFace({ onOpen }: { onOpen: (trigger: HTMLElement) => void }) {
   const uiText = useUiText()
   const state = useCheckCard()
-  const { card, items, enabledItems, faceItems, itemState, itemName, latest, blocked, ready, reports } = state
+  const { items, enabledItems, faceItems, itemState, itemName, latest, blocked, ready, reports } = state
   const counts = new Map<string, number>()
   enabledItems.forEach(item => counts.set(itemState(item), (counts.get(itemState(item)) || 0) + 1))
   const pending = state.currentPending
@@ -45,6 +45,6 @@ export function CheckCardFace({ onOpen }: { onOpen: (trigger: HTMLElement) => vo
       if (post && (post.joint_products?.length || post.basis.target_card_id !== state.targetId)) state.openReport(post.id)
       else { state.setTab('post'); if (post) state.setPostTarget({ reportId: post.id, serial: Date.now() }) }
       onOpen(event.currentTarget)
-    }}>{uiText("自动检查：")}{card.auto_post_check ? uiText("已开启") : uiText("已关闭")}{state.automaticWaitExpired ? uiText(" · 自动报告待刷新") : ''}{post ? uiText(" · {{value1}}产物 {{value2}}：{{postStatus}}", { value1: post.basis.target_card_id !== state.targetId ? '原目标' : '', value2: post.product!.position + 1, postStatus: uiText(postStatus || '') }) : ''}</Button>
+    }}>{uiText("生成后检查")}{state.automaticWaitExpired ? uiText(" · 自动报告待刷新") : ''}{post ? uiText(" · {{value1}}产物 {{value2}}：{{postStatus}}", { value1: post.basis.target_card_id !== state.targetId ? '原目标' : '', value2: post.product!.position + 1, postStatus: uiText(postStatus || '') }) : ''}</Button>
   </section>
 }

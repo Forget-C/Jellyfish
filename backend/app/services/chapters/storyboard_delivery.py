@@ -132,6 +132,11 @@ async def deliver(db: AsyncSession, project_id: str, chapter_id: str, draft_id: 
                   body: DeliveryRequest) -> CanvasSaved:
     """核实请求时只读首次保存回执，不读取已被继续编辑的画布修订。"""
     row = await lock_draft(db, project_id, chapter_id, draft_id)
+    from app.services.generation_canvas.retirement_upgrade import EXPIRED_REASON, RETIRED_STAGE
+    if row.stage != 'delivered' and await db.scalar(select(Task.id).where(
+            Task.id.in_(body.task_ids), Task.target_type == 'storyboard_draft', Task.target_id == row.id,
+            Task.stage == RETIRED_STAGE).limit(1)):
+        raise HTTPException(409, EXPIRED_REASON)
     active = row.task_ids or {}
     if row.stage != 'delivered':
         active = {item['id']: active[item['id']] for item in row.scenes

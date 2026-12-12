@@ -1,3 +1,4 @@
+import { postCategories } from './postCheckCategories'
 import { currentLanguage } from '../../../i18n'
 import { uiText, useUiText } from '../../../uiText'
 import { CheckStatus } from './CheckStatus'
@@ -5,7 +6,7 @@ import { CaretRightOutlined } from '@ant-design/icons'
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Alert, ConfigProvider, Input, Select, Switch, Tooltip, theme } from 'antd'
-import type { CanvasCheckItem, CanvasCheckReportRead, CheckCard } from '../../../services/generated'
+import type { AutomaticCheck, TextModelCard, ImageModelCard, VideoModelCard, CanvasCheckItem, CanvasCheckReportRead, CheckCard } from '../../../services/generated'
 import { WorkbenchButton as Button } from '../../../components/workbench/WorkbenchButton'
 import { WorkbenchDialogActions } from '../../../components/workbench/WorkbenchModal'
 import { CanvasEditorFooter, CanvasEditorTitle } from './CanvasCardEditor'
@@ -27,7 +28,7 @@ export function checkReportLabel(report: CanvasCheckReportRead) {
 function ReportChanges({ report }: { report: CanvasCheckReportRead }) {
   const uiText = useUiText()
   const { savedCard, comparable, basis, items, preview } = useCheckCard()
-  const saved = savedCard?.type === 'review.check' ? savedCard as CheckCard : undefined
+  const saved = !report.automatic && savedCard?.type === 'review.check' ? savedCard as CheckCard : undefined
   const config = report.configuration
   const sorted = (values?: string[]) => JSON.stringify([...(values || [])].sort())
   const rangeChanged = saved && config && (sorted(config.categories) !== sorted(report.product ? saved.post_check_categories : saved.enabled_categories)
@@ -38,10 +39,45 @@ function ReportChanges({ report }: { report: CanvasCheckReportRead }) {
     && (enabled.length !== report.enabled_item_ids.length || report.enabled_item_ids.some(id => !enabled.includes(id)))
   return <>
     {selectionChanged && !rangeChanged && <p role="status">{uiText("当前启用项目与报告生成时不同。此报告只覆盖当时执行的项目。")}</p>}
-    {comparable && (preview?.check_model_id ?? null) !== (report.check_model_id ?? null) && <p role="status">{uiText("当前检查模型与本报告使用的模型不同。")}</p>}
+    {!report.automatic && comparable && (preview?.check_model_id ?? null) !== (report.check_model_id ?? null) && <p role="status">{uiText("当前检查模型与本报告使用的模型不同。")}</p>}
     {rangeChanged && <p role="status">{uiText("当前检查范围设置与本报告不同。")}</p>}
-    {saved && config && report.product && !!saved.auto_post_check !== !!config.auto_post_check && <p role="status">{uiText("当前自动检查开关与本报告的配置不同。")}</p>}
   </>
+}
+
+type AutomaticTarget = TextModelCard | ImageModelCard | VideoModelCard
+
+function AutomaticCheckSettings({ target }: { target: AutomaticTarget }) {
+  const uiText = useUiText()
+  const { document, disabled, onChange, models, cardName } = useCheckCard()
+  const settings = target.automatic_check ?? {}
+  const selected = settings.post_check_categories ?? postCategories.map(category => category.id)
+  const update = (patch: AutomaticCheck) => onChange({ ...target, automatic_check: { ...settings, ...patch } })
+  const linked = new Set(document.edges?.filter(edge => edge.source_card === target.id && edge.target_port === 'check_basis').map(edge => edge.target_card))
+  const profiles = document.cards?.filter((card): card is CheckCard => linked.has(card.id) && card.type === 'review.check')
+  const options = (models || []).filter(model => model.category === 'text').map(model => ({ value: model.id, label: model.name }))
+  if (settings.check_model_id && !options.some(option => option.value === settings.check_model_id)) {
+    options.push({ value: settings.check_model_id, label: uiText("已保存的模型暂不可用") })
+  }
+  return <section className="canvas-editor-tab-page generation-check-page generation-check-report" aria-label={uiText("自动验收")}>
+    <label className="generation-check-category-toggle">{uiText("完整交付后自动检查")}
+      <Switch aria-label={uiText("完整交付后自动检查")} checked={!!settings.enabled} disabled={disabled}
+        onChange={enabled => update({ enabled })} /></label>
+    <p>{uiText("设置只影响之后提交的生成。联合验收和临时专项需要手动发起。")}</p>
+    {profiles?.map(profile => <Button key={profile.id} disabled={disabled} onClick={() => update({
+      check_model_id: profile.check_model_id ?? null,
+      post_check_categories: postCategories.filter(category => profile.post_check_categories?.includes(category.id) ?? true).map(category => category.id),
+      disabled_items: profile.disabled_items ?? [],
+    })}>{uiText("复制检查配置")} · {cardName(profile.id)}</Button>)}
+    <label>{uiText("自动验收模型")}<Select aria-label={uiText("自动验收模型")} placeholder={uiText("沿用默认验收模型")}
+      allowClear disabled={disabled} value={settings.check_model_id ?? undefined} options={options}
+      onChange={value => update({ check_model_id: value ?? null })} /></label>
+    <fieldset className="generation-check-post-scope" aria-label={uiText("生成后检查项目范围")}>
+      {postCategories.map(category => <label key={category.id}>{uiText(category.label)}
+        <Switch size="small" aria-label={uiText(category.label)} checked={selected.includes(category.id)} disabled={disabled}
+          onChange={checked => update({ post_check_categories: checked ? [...selected, category.id] : selected.filter(id => id !== category.id) })} />
+      </label>)}
+    </fieldset>
+  </section>
 }
 
 /** 单会话的详情投影；页签浏览不会提交任务或替换正在阅读的报告。 */
@@ -195,7 +231,7 @@ export function CheckCardEditor() {
     <div className="generation-check-settings">
       <p>{uiText("生成目标")} <Tooltip title={targetName} trigger={['hover', 'focus', 'click']}><span tabIndex={0}>{targetName}</span></Tooltip></p>
       {!direct && <label>{uiText("检查模型")}<Select aria-label={uiText("文字检查模型")} placeholder={uiText("沿用默认验收模型")} allowClear disabled={disabled || running} value={card.check_model_id ?? undefined} options={modelOptions} onChange={value => onChange({ ...card, check_model_id: value ?? null })} /></label>}
-      {tab !== 'history' && <label>{uiText("本次验收模型")}
+      {tab !== 'history' && tab !== 'automatic' && <label>{uiText("本次验收模型")}
         <Select aria-label={uiText("本次验收模型")} allowClear disabled={disabled || running}
           value={state.checkModelId} placeholder={state.modelName(state.preview?.check_model_id)}
           options={modelOptions} onChange={state.setCheckModelId} />
@@ -205,6 +241,7 @@ export function CheckCardEditor() {
     <ConfigProvider theme={{ components: { Switch: { colorPrimary: token.colorTextSecondary, colorPrimaryHover: token.colorText } } }}>
       <CanvasEditorTabs activeKey={tab} onChange={setTab} items={[
         { key: 'pre', label: uiText("生成前检查"), forceRender: true, children: pre },
+        ...direct ? [{ key: 'automatic', label: uiText("自动验收"), children: <AutomaticCheckSettings target={state.raw as AutomaticTarget} /> }] : [],
         ...direct ? [] : [{ key: 'post', label: uiText("生成后检查"), forceRender: true, children: <PostCheckPanel checkModelId={state.checkModelId} modelName={state.modelName}
           projectId={projectId} canvasId={canvasId} cardId={cardId} savedRevision={savedRevision}
           active={!!editorOpen && tab === 'post'} disabled={!!disabled || !!documentPending || cancelling} reports={reports} onReport={accepted => { showReport(accepted); state.setCheckModelId(undefined) }}

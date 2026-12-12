@@ -29,6 +29,7 @@ from app.services.directing.store import RevisionConflict
 from app.services.directing.storyboard_application import plan_application
 from app.services.directing.storyboard_dialogue import storyboard_source_matches
 from app.services.directing.storyboard_stack_review import review_stack_changes
+from app.services.generation_canvas.retirement_upgrade import EXPIRED_REASON, RETIRED_STAGE
 from app.services.generation_canvas.errors import diagnostic
 from app.services.directing.storyboard_assembly import STORYBOARD_KIND, StoryboardAssembly
 from app.services.directing.storyboard_replan import storyboard_run_args
@@ -811,7 +812,7 @@ class SceneStoryboardService(SceneObjectService):
         tasks = [by_id[identity] for identity in ids if identity in by_id]
         saved = set(await self.db.scalars(select(CanvasSaveReceipt.request_id).where(
             CanvasSaveReceipt.request_id.in_(['storyboard:' + task.id for task in tasks if task.status == TaskStatus.succeeded]))))
-        return [self._storyboard_summary(task, task.canvas_id, task.status == TaskStatus.succeeded and 'storyboard:' + task.id not in saved)
+        return [self._storyboard_summary(task, task.canvas_id, task.stage != RETIRED_STAGE and task.status == TaskStatus.succeeded and 'storyboard:' + task.id not in saved)
                 for task in tasks]
 
     def _storyboard_summary(self, task, canvas_id: str, candidate_available: bool) -> StoryboardTaskSummary:
@@ -838,7 +839,7 @@ class SceneStoryboardService(SceneObjectService):
             task = await self.db.scalar(self._storyboards(sequence_id).where(
                 Task.input_snapshot['chapter_id'].as_string() == chapter_id,
                 Task.input_snapshot['canvas_id'].as_string() == canvas_id,
-                Task.status == TaskStatus.succeeded,
+                Task.status == TaskStatus.succeeded, Task.stage != RETIRED_STAGE,
             ).order_by(SCENE_TASK_ORDER.desc(), Task.created_at.desc(), Task.id.desc()).limit(1))
         if task is None or task.status != TaskStatus.succeeded:
             return None
@@ -854,6 +855,8 @@ class SceneStoryboardService(SceneObjectService):
         task = await self.db.scalar(self._scene_tasks(sequence_id).where(Task.id == task_id))
         if task is None or task.input_snapshot.get('chapter_id') != chapter_id:
             raise HTTPException(404, 'Storyboard task not found in scene')
+        if task.stage == RETIRED_STAGE:
+            raise HTTPException(409, EXPIRED_REASON)
         return task
 
     async def apply_storyboard(self, chapter_id: str, sequence_id: str, task_id: str,
@@ -994,7 +997,8 @@ class SceneStoryboardService(SceneObjectService):
         """Use identical preservation and adoption rules for review and application."""
         previous = await self.db.get(Task, current.storyboard.task_id) if current.storyboard else None
         prior = None
-        if previous and previous.kind == STORYBOARD_KIND and previous.target_id == task.target_id and previous.project_id == self.project_id and previous.status == TaskStatus.succeeded:
+        if (previous and previous.stage != RETIRED_STAGE and previous.status == TaskStatus.succeeded
+                and (previous.kind, previous.target_id, previous.project_id) == (STORYBOARD_KIND, task.target_id, self.project_id)):
             prior = StoryboardCandidate.from_task_result(previous.result).document
         return plan_application(current, candidate, body, prior=prior,
                                 production_capability=storyboard_run_args(task).get('production_capability'))

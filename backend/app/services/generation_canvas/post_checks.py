@@ -96,15 +96,15 @@ def _visual_capability_reasons(model, unavailable, modality):
     return image, sequence
 
 
-def estimate_product_calls(compiled, modality, card, model, unavailable, *, generation, canvas_id):
+def estimate_product_calls(compiled, modality, card, model, unavailable, *, generation, canvas_id, standards=()):
     """Estimate per-product work before a result exists, using the same observation grouping."""
     if modality == 'text':
-        items, _ = text_product_items(compiled, unavailable=unavailable, generation=generation, canvas_id=canvas_id)
+        items, _ = text_product_items(compiled, unavailable=unavailable, generation=generation, canvas_id=canvas_id, standards=standards)
         select_product_scope(card, items)
         return 'text', int(any(item.enabled and item.availability == 'ready' for item in items)), unavailable
     image, sequence = _visual_capability_reasons(model, unavailable, modality)
     items, observations = visual_product_items(compiled, modality, image, sequence_unavailable=sequence,
-                                               generation=generation, canvas_id=canvas_id)
+                                               generation=generation, canvas_id=canvas_id, standards=standards)
     select_product_scope(card, items)
     selected, _ = select_check_items(items, None)
     method, calls = _visual_method(modality, selected, observations)
@@ -251,7 +251,7 @@ class CanvasPostChecks:
         report = CanvasCheckReportRead(id=report_id or uuid4().hex, check_card_id=card.id, created_at=datetime.now(UTC),
             scope='item' if item_id is not None else 'all', basis=preview.basis, product=preview.product,
             items=selected if item_id else selected + retained, results=[], omitted=omitted, check_model_id=card.check_model_id,
-            configuration=check_configuration(card, product=True),
+            configuration=check_configuration(card, product=True, automatic=automatic),
             enabled_item_ids=[item.id for item in preview.items if item.enabled], automatic=automatic)
         tasks = {}
         if selected and model and preview.product.modality == 'text':
