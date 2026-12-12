@@ -72,7 +72,7 @@ export function SceneEvidence({ run, previous }: { run: SceneRun; previous?: Dra
         <dt>{uiText("对象参考")}</dt>
         {!context?.objects?.length && <dd>{uiText("未指定")}</dd>}
         {context?.objects?.map(item => <dd key={item.id}>
-          <strong>{item.name}</strong> · {item.excerpt}<p>{item.description}</p>
+          <strong>{item.name}</strong> · {item.excerpt || uiText("未关联原文")}<p>{item.description}</p>
           {item.image_file_id && <Image width={88} alt={uiText("{{name}}的参考图", { name: item.name })}
             src={buildFileDownloadUrl(item.image_file_id)} />}
         </dd>)}

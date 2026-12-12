@@ -4,13 +4,13 @@ from time import time_ns
 from uuid import UUID, uuid4, uuid5
 
 from fastapi import HTTPException
-from pydantic import Field
+from pydantic import Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import load_only
 
 from app.core.contracts.directing.common import Contract
 from app.core.contracts.directing.scene_objects import SceneObjectCandidate, SceneObjectExtractionInput
-from app.core.contracts.directing.workspace import AssetSummary
+from app.core.contracts.directing.workspace import AssetSummary, SourceSpan
 from app.models.task import Task
 from app.services.chapters import storyboard_candidates
 from app.services.directing.workspace import WorkspaceService
@@ -21,9 +21,20 @@ from app.services.one_shot_tasks import find_one_shot_request, submit_one_shot_t
 class AdoptedObject(SceneObjectCandidate):
     """经用户确认的项目主图身份。"""
 
+    span: SourceSpan | None
     manual_scene_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     image_file_id: str | None = None
     story_id: str | None = None
+
+    @model_validator(mode='after')
+    def validate_source(self):
+        """仅手动对象可同时省略选段和摘录。"""
+        if self.span is None:
+            if not self.manual_scene_id or self.excerpt:
+                raise ValueError('无选段的对象必须标明手动添加的场次且不含摘录')
+        elif not self.excerpt.strip():
+            raise ValueError('有选段的对象必须保留原文摘录')
+        return self
 
 
 class ObjectBatch(Contract):
@@ -237,13 +248,13 @@ async def object_options(db, project_id, draft, scene_id):
 
 def manual_object(draft, edit):
     """只从当前草稿的场次原文取摘录，保留用户选中的具体位置。"""
-    if edit.scope != 'object' or not edit.object_kind or not edit.object_name or not edit.object_span:
-        raise HTTPException(422, '请填写对象类型、名称并关联本场原文')
+    if edit.scope != 'object' or not edit.object_kind or not edit.object_name:
+        raise HTTPException(422, '请填写对象类型和名称')
     scene = resolve_scene(draft, edit.scene_id)
     raw = draft.raw_text[scene.span.start:scene.span.end]
     span = edit.object_span
-    excerpt = raw[span.start:span.end]
-    if span.end > len(raw) or not excerpt.strip() or len(excerpt) > 1500:
+    excerpt = raw[span.start:span.end] if span else ''
+    if span and (span.end > len(raw) or not excerpt.strip() or len(excerpt) > 1500):
         raise HTTPException(422, '请核对本场对象的原文选段')
     return AdoptedObject(id=uuid4().hex, manual_scene_id=scene.id, kind=edit.object_kind,
                          name=edit.object_name.strip(), description=(edit.object_description or '').strip(),

@@ -5228,6 +5228,7 @@
   "本场的{{name}}已采用该身份": "{{name}} already uses this identity in this scene",
   "定位{{name}}": "Locate {{name}}",
   "添加对象": "Add object",
+  "未关联原文": "No source passage linked",
   "手动添加": "Added manually",
   "本场原文": "Scene source",
   "请选择不超过 1500 字的本场原文": "Select up to 1,500 characters from this scene.",

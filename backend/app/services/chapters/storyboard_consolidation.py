@@ -36,6 +36,7 @@ def _local_description(document, scene, description, shared_id):
              and description.object_id in shot.object_ids]
     index.origins[note.id] = CanvasStoryboardOrigin(
         semantic_key=f'scene-object:{scene.scene_id}:{shared_id}', sources=list(index.origins[description.id].sources),
+        manual_scene_ids=list(index.origins[description.id].manual_scene_ids),
         applicability=CanvasStoryboardApplicability(fields=['text'], shot_ids=shots, phase='all', occurrence_ids=[]))
 
 
@@ -55,8 +56,11 @@ def consolidate(document: CanvasDocument, tasks):
         description = cards[key]
         reference = cards[item.reference_card_id]
         file = reference.image_binding
-        scene = next(scene for scene in index.scenes
-                     if scene.start <= index.origins[key].sources[0].start < scene.end)
+        origin = index.origins[key]
+        if origin.manual_scene_ids:
+            scene = next(scene for scene in index.scenes if scene.scene_id == origin.manual_scene_ids[0])
+        else:
+            scene = next(scene for scene in index.scenes if scene.start <= origin.sources[0].start < scene.end)
         story = confirmed.get((scene.task_id, item.object_id))
         shared = canonical.setdefault((description.type, story), item) if story else item
         descriptions.setdefault(shared.description_card_id, []).append((scene, description))
@@ -91,7 +95,9 @@ def consolidate(document: CanvasDocument, tasks):
             shared.text = shared.name
     index.objects = kept
     for source, target in redirects.items():
-        index.origins[target].sources.extend(index.origins.pop(source).sources)
+        previous = index.origins.pop(source)
+        index.origins[target].sources.extend(previous.sources)
+        index.origins[target].manual_scene_ids.extend(previous.manual_scene_ids)
         document.input_order.pop(source, None)
         document.display_titles.pop(f'card:{source}', None)
     document.cards = [card for card in document.cards if card.id not in redirects]

@@ -56,7 +56,6 @@ try {
   await page.getByText('道具', { exact: true }).last().click()
   await name.fill('侧门')
   await description.fill('木门挂着锁')
-  assert.ok(await confirm.isDisabled())
   await select(3, 2)
   await confirm.click()
   await button('查看侧门详情').click()
