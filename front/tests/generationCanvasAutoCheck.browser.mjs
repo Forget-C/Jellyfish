@@ -154,6 +154,43 @@ try {
   page.off('request', recordNavigationWrite)
   await page.unroute(reportUrl, observeIssues)
 
+  const saved = await request(canvasUrl)
+  const updated = saved.document.cards.find(card => card.id === 'm')
+  updated.acceptance_requirements[0].content = '确认蓝色背景'
+  updated.prompt.segments[0].text = '蓝色背景'
+  await request(canvasUrl, 'PUT', { request_id: 'change-standard', expected_revision: saved.revision, document: saved.document })
+  await page.reload()
+  await openCanvasCard(page, 'm')
+  await page.getByRole('button', { name: '生成检查', exact: true }).click()
+  await dialog.getByRole('tab', { name: '检查记录', exact: true }).click()
+  await report.getByText('验收标准已变化，原结论待复核', { exact: true }).waitFor()
+  await report.getByText(/本报告要求.*保持红色背景/).waitFor()
+  await report.getByRole('button', { name: '按当前标准重验此产物' }).click()
+  await editor.getByText('确认蓝色背景', { exact: true }).first().waitFor()
+  await dialog.getByRole('combobox', { name: '本次验收模型' }).click()
+  await page.locator('.ant-select-dropdown:visible').getByText('qwen3-vl-plus', { exact: true }).click()
+  await editor.getByText(/产物 1 份.*预计调用 1 次/).first().waitFor()
+  const targetReports = storyboardCanvasApi(base, canvas.id, '/checks/m/reports')
+  const before = await request(targetReports)
+  assert.equal(before.length, 4, 'reviewing new scope is free')
+  await dialog.getByRole('button', { name: '重新检查所选产物', exact: true }).click()
+  for (let attempt = 0; ; attempt++) {
+    const after = await request(targetReports)
+    if (after.length === 5 && after[0].results.length) {
+      assert.deepEqual(after[0].product, before[0].product)
+      assert.equal(after[0].items.find(item => item.standard).standard.content, '确认蓝色背景')
+      assert.deepEqual(after.slice(1), before)
+      break
+    }
+    assert.ok(attempt < 60, 'one new report and intact history')
+    await delay(200)
+  }
+  await report.getByText(/本报告要求.*确认蓝色背景/).waitFor()
+  assert.equal(await report.getByText('验收标准已变化，原结论待复核').count(), 0)
+  await dialog.locator('button.ant-modal-close').click()
+  await dialog.waitFor({ state: 'hidden' })
+  await closeCanvasDetails(page)
+
   const skipped = await createStoryboardCanvas(base, '受理后重连检查卡')
   const skippedUrl = storyboardCanvasApi(base, skipped.id)
   const skippedDocument = withFixedSource(skipped, { ...skipped.document, cards: document.cards.map(card => card.id === 'm' ? { ...card, automatic_check: { enabled: true, check_model_id: 'auto-vision' } } : card), edges: document.edges, input_order: document.input_order })
