@@ -94,7 +94,7 @@
 }
 
 .check-requirement-actions { display: flex; align-items: center; gap: 8px; }
-.check-requirement-actions > div { display: flex; flex-wrap: wrap; gap: 4px 16px; flex: 1; color: var(--wb-muted); font-size: 12px; }
+.check-requirement-actions > div { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px; flex: 1; color: var(--wb-muted); font-size: 12px; }
 .check-requirement-actions > div span { white-space: nowrap; }
 .check-requirement-actions .wb-action.ant-btn { font-size: 13px; min-height: 34px; }
 @media (max-width: 700px) {

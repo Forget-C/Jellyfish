@@ -95,9 +95,15 @@ class CanvasOutputContext:
             for edge_id in order:
                 edge = edges[edge_id]
                 source = cards[edge.source_card]
+                # 观察连线指向整张卡；候选仍沿用卡片的实际出口和结果位置。
+                observed = edge.target_port == 'check_basis'
+                source_port = source.output_ports[0] if observed else edge.source_port
                 outputs = [item for item in self.published_outputs(source.id, model_outputs=model_outputs,
                     allow_reference_drafts=allow_reference_drafts, distinguish_characters=receiver.type == 'model.video' and edge.source_port == 'image')
-                    if item.source.port_id == edge.source_port]
+                    if item.source.port_id == source_port]
+                if observed and not outputs:
+                    outputs = [CanvasResolvedOutput(source=OutputIdentity(canvas_id=document.id, card_id=source.id,
+                        port_id=source_port, position=0), modality=source_port, available=False)]
                 positions = {item.source.position for item in outputs}
                 outputs = list(outputs) + [CanvasResolvedOutput(source=ref, modality=edge.source_port if edge.source_port in ('image', 'video', 'audio') else 'text', available=False)
                     for ref in retained if ref.canvas_id == document.id and ref.card_id == source.id and ref.port_id == edge.source_port and ref.position not in positions]
