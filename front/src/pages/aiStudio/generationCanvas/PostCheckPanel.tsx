@@ -110,7 +110,7 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
   const report = reports.find(row => !row.joint_products?.length && row.product && productKey(row.product) === selected)
   const pending = reports.find(row => !row.joint_products?.length && row.product && productKey(row.product) === selected && reportPending(row))
   const selectedCategories = card.post_check_categories ?? postCategories.map(item => item.id)
-  const action = <WorkbenchDialogActions className="generation-check-actions" secondary={<div role="status">{pending ? uiText("正在检查所选产物") : fixed ? uiText("产物 1 份 · {{value1}} · 预计调用 {{estimated_calls}} 次", { value1: uiText(observationLabels[fixed.observation_method ?? 'text']), estimated_calls: fixed.estimated_calls }) : uiText("请选择具体产物")}{fixed?.reason && <small>{fixed.reason}</small>}</div>}>
+  const action = <WorkbenchDialogActions className="generation-check-actions" secondary={<div role="status">{pending ? uiText("正在检查所选产物") : fixed ? <>{modelName(fixed.check_model_id)} · {uiText("产物 1 份 · {{value1}} · 预计调用 {{estimated_calls}} 次", { value1: uiText(observationLabels[fixed.observation_method ?? 'text']), estimated_calls: fixed.estimated_calls })}</> : uiText("请选择具体产物")}{fixed?.reason && <small>{fixed.reason}</small>}</div>}>
       {pending ? <Button loading={cancelling} disabled={configDisabled || cancelling || pending.executions?.every(row => !['queued', 'running'].includes(row.status) || row.cancel_requested)} onClick={() => void onCancel(pending.id)}>{uiText("取消本轮检查")}</Button>
         : <Button variant="primary" disabled={disabled || running || !fixed} loading={running} onClick={() => void submit()}>{fixed && !fixed.estimated_calls ? uiText("记录未执行原因") : alreadyChecked ? uiText("重新检查所选产物") : uiText("检查所选产物")}</Button>}
     </WorkbenchDialogActions>
@@ -132,7 +132,6 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
     {selected && !fixed && !error && <p role="status">{uiText("正在读取所选产物")}</p>}
     {fixed && <>
       <HistoricalCheckProduct product={fixed.product} active={active} />
-      <p>{modelName(fixed.check_model_id)} · {uiText("产物 1 份 ·")} {uiText(observationLabels[fixed.observation_method ?? 'text'])} {uiText("· 预计调用")} {fixed.estimated_calls} {uiText("次")}</p>
       {fixed.observation_method === 'video_frame' && <p>{uiText("只观察实际解码的静帧。其他时刻、动作过程和音轨未核验。")}</p>}
       {(fixed.observation_method === 'video_sequence' || fixed.observation_method === 'video_mixed')
         && <p>{uiText("视频序列按采样画面核对可见过程，证据时间为模型估计。音轨和声画同步未核验。")}</p>}

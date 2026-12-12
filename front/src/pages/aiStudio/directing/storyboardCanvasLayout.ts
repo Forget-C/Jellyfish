@@ -132,6 +132,8 @@ function organizeStoryboardDesigns(document: CanvasDocument) {
     const shot = shots.find(item => item.card_id === card.id ||
       item.segments?.some(segment => segment.basis_card_id === card.id) ||
       item.key && source.semantic_key.startsWith(item.key + ':'))
+    const currentGroup = originalShotGroup.get(card.id)
+    if (currentGroup && currentGroup !== shot?.group_id) continue
     const sceneDesign = source.semantic_key.startsWith('scene:design:')
     if (!shot && !sceneDesign) continue
     const declared = source.applicability?.shot_ids || []
@@ -152,22 +154,24 @@ function organizeStoryboardDesigns(document: CanvasDocument) {
       designBuckets.set(id, bucket)
     }
     bucket.cardIds.push(card.id)
-    moved.add(card.id)
   }
-  if (!moved.size) return
   const replaced = new Set<string>()
-  const stacks = Array.from(designBuckets.values(), (bucket): GenerationCanvasGroup => {
+  const stacks: GenerationCanvasGroup[] = []
+  for (const bucket of designBuckets.values()) {
     const existing = groups.find(group => group.kind === 'stack' && belongsToDesignStack(group.id, bucket.id))
+    if (bucket.cardIds.length + (existing?.card_ids?.length || 0) < 2) continue
+    bucket.cardIds.forEach(id => moved.add(id))
     if (existing) replaced.add(existing.id)
     // 更换收纳后的身份，沿用共同保存的显式解除及新建堆叠规则。
-    return { id: `${bucket.id}-${crypto.randomUUID().slice(0, 8)}`, kind: 'stack',
-      name: existing?.name ?? bucket.name, card_ids: [...(existing?.card_ids || []), ...bucket.cardIds] }
-  })
+    stacks.push({ id: `${bucket.id}-${crypto.randomUUID().slice(0, 8)}`, kind: 'stack',
+      name: existing?.name ?? bucket.name, card_ids: [...(existing?.card_ids || []), ...bucket.cardIds] })
+  }
+  if (!stacks.length) return
   const kept = groups.flatMap(group => {
     if (replaced.has(group.id)) return []
     if (!group.card_ids?.some(id => moved.has(id))) return [group]
     const card_ids = group.card_ids.filter(id => !moved.has(id))
-    return card_ids.length ? [{ ...group, card_ids }] : []
+    return card_ids.length > 1 ? [{ ...group, card_ids }] : []
   })
   return { groups: [...kept, ...stacks], newStacks: new Set(stacks.map(stack => stack.id)) }
 }
@@ -212,6 +216,18 @@ export function storyboardCanvasLayout(document: CanvasDocument, beforeApplicati
           if (!sizes[id]) continue
           stackedPoints[id] = { x, y: 0 }
           x += (x === 0 ? Math.max(sizes[id].width, 400) : sizes[id].width) + gap
+        }
+      }
+      // 自动镜头组将镜头卡放在本组视频下方，避免跨越相邻制作列。
+      for (const shot of storyboard.shots) {
+        const group = groupFor.get(shot.card_id)
+        if (group?.id !== shot.group_id || group.kind === 'stack' || group.collapsed) continue
+        const members = group.card_ids?.filter(id => id !== shot.card_id) || []
+        if (!members.length || !members.every(id => preferred[id])) continue
+        for (const id of members) stackedPoints[id] = preferred[id]
+        stackedPoints[shot.card_id] = {
+          x: Math.min(...members.map(id => preferred[id].x)),
+          y: Math.max(...members.map(id => preferred[id].y + sizes[id].height)) + gap,
         }
       }
       const point = (id: string) => stackedPoints[id] ?? previous[id] ?? preferred[id] ?? { x: 0, y: 0 }

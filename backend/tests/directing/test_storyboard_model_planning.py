@@ -303,6 +303,7 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
                 [draft_shot] = design['document']['storyboard']['shots']
                 assert draft_shot['estimated_seconds'] == 10
                 assert not draft_shot['model_card_ids']
+                assert not any(len(group['card_ids']) == 1 for group in design['document']['groups'])
                 assert not any(card['type'].startswith('model.') for card in design['document']['cards'])
                 assert not any('organization_inputs' in request for request in calls)
                 if scenario == 'changed_design':
@@ -417,6 +418,8 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
             [shot] = document['storyboard']['shots']
             assert shot['estimated_seconds'] == 10
             if design_only:
+                group = next(group for group in document['groups'] if group['id'] == shot['group_id'])
+                assert group['card_ids'] == [shot['card_id'], *shot['model_card_ids']]
                 assert shot['shot_id'] == draft_shot['shot_id'] and document['id'] == design['document']['id']
             assert [(segment['seconds'], segment['resolution'], segment['mode']) for segment in shot['segments']] == [
                 (5, '720p', 'text_to_video'), (5, '720p', 'first_frame')]

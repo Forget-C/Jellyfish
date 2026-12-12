@@ -94,11 +94,11 @@ export function JointCheckPanel() {
     </ol>
     {plan && <>
       <p>{plan.scope}</p>
-      <p>{plan.check_model_name || uiText("未选择验收模型")} · {uiText("预计调用 {{count}} 次", { count: plan.estimated_calls })}</p>
       {plan.reason && <Alert type="warning" showIcon message={plan.reason} />}
     </>}
     {state.tab === 'joint' && footer && createPortal(<WorkbenchDialogActions className="generation-check-actions" secondary={plan &&
-      <Button disabled={busy} onClick={() => setPlan(undefined)}>{uiText("取消确认")}</Button>}>
+      <p>{plan.check_model_name || uiText("未选择验收模型")} · {uiText("预计调用 {{count}} 次", { count: plan.estimated_calls })}</p>}>
+      {plan && <Button disabled={busy} onClick={() => setPlan(undefined)}>{uiText("取消确认")}</Button>}
       {plan
         ? <Button variant="primary" loading={busy} disabled={state.blocked || !plan.estimated_calls} onClick={() => void review()}>{uiText("确认联合验收")}</Button>
         : <Button variant="primary" loading={busy} disabled={state.blocked || selected.length < 2 || !includesTarget}

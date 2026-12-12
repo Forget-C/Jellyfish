@@ -86,9 +86,6 @@ try {
     assert.equal(checked.input.text.includes('铜匣出画后仍保持打开'), index === 1)
     assert.deepEqual(checked.input.media.map(item => item.file_id), ['object-browser-image'])
   }
-  const stack = page.getByRole('button', { name: '查看堆叠 镜头 01 · 设计', exact: true })
-  await stack.hover()
-  await stack.getByRole('button', { name: '解除堆叠', exact: true }).click()
   await poll(state => !state.document.groups.some(group => group.kind === 'stack' && group.card_ids.includes(first.card_id)))
   const firstCard = page.locator(`[data-card-id="${first.card_id}"]`)
   const top = () => firstCard.evaluate(element => Number.parseFloat(element.style.top))
