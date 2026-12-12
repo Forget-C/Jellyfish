@@ -2180,6 +2180,8 @@
   "重试本场": "Retry this scene",
   "生成本场": "Generate this scene",
   "待生成": "Not started",
+  "处理待办（{{count}}）": "Resolve pending items ({{count}})",
+  "分镜生成进度 {{done}}/{{total}}": "Storyboard progress {{done}}/{{total}}",
   "生成分镜（{{count}} 场）": "Generate storyboards ({{count}} scenes)",
   "生成剩余分镜（{{count}} 场）": "Generate remaining storyboards ({{count}} scenes)",
   "生成本场分镜": "Generate storyboard for this scene",
