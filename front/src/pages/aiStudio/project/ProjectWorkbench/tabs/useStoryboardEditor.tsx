@@ -71,6 +71,7 @@ export function useStoryboardEditor(projectId: string, chapterId: string, draftI
     let disposed = false
     let current: EditorAccess | undefined
     let transferred = false
+    let reviewRequired = false
     let timer: ReturnType<typeof setTimeout>
     let pending = false
     const sync = async (action: EditorCommand['action']) => {
@@ -94,22 +95,25 @@ export function useStoryboardEditor(projectId: string, chapterId: string, draftI
         const { data } = await request({ action, epoch: current?.epoch })
         if (disposed || !data) return
         if (current?.editable && !data.editable) transferred = true
+        // 接管后的草稿读取可能失败。下一轮须先补读，再开放编辑。
+        if (action === 'take' || (action === 'open' && data.revision !== latestDraft.current?.revision)) reviewRequired = true
         current = data
         if (!data.editable) {
           setAccess(previous => previous?.epoch === data.epoch && previous.editable === data.editable ? previous : data)
           setLost(transferred)
         }
-        if (action === 'take' || !data.editable || (action === 'open' && data.revision !== latestDraft.current?.revision)) {
+        if (reviewRequired || !data.editable) {
           const { data: latest } = await StudioChaptersService.storyboardDraft(scope)
           if (disposed || !latest) return
-          if (latest.delivered || latest.delivering || latest.delivery_failed !== latestDraft.current?.delivery_failed || action === 'take' || (!transferred && (
+          if (latest.delivered || latest.delivering || latest.delivery_failed !== latestDraft.current?.delivery_failed || reviewRequired || (!transferred && (
             latestDraft.current?.revision !== latest.revision ||
             latestDraft.current?.temporary_edits?.version !== latest.temporary_edits?.version))) {
             update(latest)
           }
         }
-        if (action === 'take') transferred = false
+        reviewRequired = false
         if (data.editable) {
+          transferred = false
           setAccess(previous => previous?.epoch === data.epoch && previous.editable === data.editable ? previous : data)
           setLost(false)
         }
@@ -142,14 +146,16 @@ export function useStoryboardEditor(projectId: string, chapterId: string, draftI
     return () => clearTimeout(timer)
   }, [draft?.id, delivering])
   const readOnly = !!active && (!access?.editable || delivering)
-  const notice = active && <>
+  const canTake = active && !delivering && access && !access.editable
+  const failed = !delivering && draft?.delivery_failed && !draft.expired_reference_ids?.length
+  const status = verifying ? uiText("正在确认画布创建结果") : delivering && showProgress ? uiText("正在创建画布…")
+    : canTake ? uiText("只读") : failed ? uiText("创建失败") : error ? uiText("连接异常") : undefined
+  const notice = active && (canTake || failed || error) && <>
     {error && <Alert type="warning" message={error} />}
-    {!delivering && draft?.delivery_failed && !draft.expired_reference_ids?.length && <Alert type="error" showIcon message={uiText("创建画布失败，分镜成果已保留。")} />}
-    {verifying && <Alert type="info" showIcon message={uiText("正在确认画布创建结果")} />}
-    {!verifying && delivering && showProgress && <Alert type="info" showIcon message={uiText("正在创建画布…")} />}
-    {!delivering && access && !access.editable && <Alert showIcon type="info"
-      message={lost ? uiText("编辑权已转移，当前窗口只读，未保存的输入仍在此处。") : uiText("另一窗口正在编辑，当前窗口只读。")}
-      action={<Button onClick={() => take.current?.()}>{uiText("接管编辑")}</Button>} />}
+    {failed && <Alert type="error" showIcon message={uiText("创建画布失败，分镜成果已保留。")} />}
+    {canTake && <Alert showIcon type="info"
+      message={lost ? uiText("编辑权已转移，当前窗口只读，未保存的输入仍在此处。") : uiText("另一窗口正在编辑，当前窗口只读。")} />}
   </>
-  return { readOnly, notice, deliver, verifying }
+  const takeover = canTake && <Button type="link" onClick={() => take.current?.()}>{uiText("接管编辑")}</Button>
+  return { readOnly, status, notice, takeover, deliver, verifying }
 }

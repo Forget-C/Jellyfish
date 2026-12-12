@@ -234,7 +234,9 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
           ...(authorized.length || draft.runs?.some(item => item.status === 'queued')
             ? [{ label: uiText("停止后续生成"), disabled: busy, onClick: () => stop(null) }] : []),
         ]} />
-      {progress && nextTodo
+      {unknown ? <Button type="primary" disabled={busy} title={uiText("发起结果未知，请核实原请求")}
+        onClick={() => submit(unknown)}>{uiText("核实发起结果")}</Button>
+        : progress && nextTodo
         ? <Button type="primary" onClick={() => onScene(nextTodo.scene.id)}>{uiText("处理待办（{{count}}）", { count: todoCount })}</Button>
         : !starting.length && blockedScenes.length
         ? group(uiText("处理受阻（{{count}} 场）", { count: blockedScenes.length }), blockedScenes, blockedReason, undefined, true)
@@ -243,7 +245,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       </Button>}
       {progress && !nextTodo && !starting.length && !blockedScenes.length && completed < selected.length &&
         <span role="status">{uiText("分镜生成进度 {{done}}/{{total}}", { done: completed, total: selected.length })}</span>}
-      {progress && !!selected.length && completed === selected.length && ready && <Space wrap>
+      {!unknown && progress && !!selected.length && completed === selected.length && ready && <Space wrap>
         {ready && !retrySave && !draft.delivering && <span role="status">{uiText("待创建画布")}</span>}
         <Button type="primary" aria-label={retrySave ? uiText("重试创建") : uiText("创建画布")}
           loading={submitting || draft.delivering} disabled={busy || !ready}
@@ -261,8 +263,6 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
         {draft.scenes.find(scene => scene.id === item.scene)?.title} · {item.number ? uiText("镜头") + ' ' + item.number : uiText("未发送意见")}
       </p>)}
     </Modal>
-    {unknown && <Alert type="warning" message={uiText("发起结果未知，请核实原请求")} action={
-      <Button disabled={busy} onClick={() => submit(unknown)}>{uiText("核实发起结果")}</Button>} />}
     {modelTarget && <StoryboardVideoModelDialog scene={modelTarget === 'batch' ? undefined : modelTarget} draft={draft} chapterId={chapterId} projectId={projectId}
       onSaved={onUpdate} onClose={() => setModelTarget(undefined)} />}
     <div className="storyboard-progress">

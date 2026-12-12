@@ -52,16 +52,17 @@ export function useStoryboardTemporary(projectId: string, chapterId: string, dra
     } finally { setSaving(false) }
   }
   useEffect(() => {
+    if (pending && readOnly && !failure) setFailure(uiText("重新取得编辑权后，请先核对临时编辑。"))
     if (!pending || readOnly || saving || failure) return
     const timer = setTimeout(() => void save(), 300)
     return () => clearTimeout(timer)
   }, [pending, readOnly, saving, failure, draft?.id, draft?.revision])
   useWorkspaceDraft({ name: uiText("分镜临时编辑"), busy: saving, dirty: !!pending, discard,
     save: readOnly ? undefined : save, saveWarning: failure })
-  const status = <span role="status">{failure ? uiText("临时编辑保存失败")
+  const status = failure ? uiText("临时编辑保存失败")
     : pending ? readOnly ? uiText("临时编辑未保存") : uiText("正在保存临时编辑…")
-      : saved ? uiText("临时编辑已保存") : null}</span>
-  const feedback = <>
+      : saved ? uiText("临时编辑已保存") : draft?.outdated_edits ? uiText("请重新核对") : undefined
+  const feedback = (failure || draft?.outdated_edits) && <>
     {draft?.outdated_edits && <Alert type="warning" message={uiText("部分临时编辑的依据已变化，请重新核对。")} />}
     {failure && <Alert type="error" message={failure} action={<Space wrap>
       {!readOnly && <Button disabled={saving} onClick={() => void save()}>{uiText("重试保存")}</Button>}
