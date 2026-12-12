@@ -68,6 +68,12 @@ async def progress(db: AsyncSession, row: StoryboardDraft) -> DraftRead:
             issues=candidate['review']['issues'] if candidate else [],
             shots=[item['excerpt'] for item in candidate['review_draft']['shots']] if candidate else [],
         ))
+    missing = {scene.id for scene in draft.scenes if scene.selected and scene.id not in task_ids}
+    if missing and draft.canvas_id:
+        # 仅查询缺少当前结果的场次历史身份，不加载旧候选或正文。
+        identity = Task.input_snapshot['scene_id'].as_string()
+        draft.stale_scene_ids = list((await db.scalars(select(identity).distinct().where(
+            Task.target_type == 'storyboard_draft', Task.target_id == draft.id, identity.in_(missing)))).all())
     draft.runs = runs
     return draft
 

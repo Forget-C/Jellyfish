@@ -42,14 +42,26 @@ async def video_option(db, model_id):
     return option
 
 
+def invalidate_runs(row, scenes, affected):
+    """按原文顺序传递依赖变化。仅移除草稿指针，历史任务仍可追溯。"""
+    selected = {scene.id for scene in scenes if scene.selected}
+    for scene in scenes:
+        if scene.predecessor_id in selected and scene.predecessor_id in affected:
+            affected.add(scene.id)
+    row.task_ids = {key: task for key, task in (row.task_ids or {}).items() if key not in affected}
+
+
 async def prepare_context(db, project_id, row, draft, edit: SceneContextEdit):
     """仅更新当前场次，使用已确认划分修订防止并发覆盖。"""
     scene = next((item for item in draft.scenes if item.id == edit.scene_id), None)
-    if not scene or row.canvas_id or row.stage != 'configure' or row.revision != edit.revision:
+    if not scene or row.stage != 'configure' or row.revision != edit.revision:
         raise HTTPException(409, '请刷新后核对当前场次')
     option = await video_option(db, edit.model_id) if edit.model_id else None
     context = SceneContext(note=edit.note.strip(), model_id=edit.model_id, model_name=option.name if option else None)
     await adopt_objects(db, project_id, draft, edit, context)
+    previous = draft.contexts.get(scene.id, SceneContext())
+    if (previous.note, previous.model_id, previous.objects) != (context.note, context.model_id, context.objects):
+        invalidate_runs(row, draft.scenes, {scene.id})
     row.contexts = {**(row.contexts or {}), scene.id: context.model_dump(mode='json')}
     row.revision += 1
     await db.flush()

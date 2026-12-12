@@ -233,7 +233,9 @@ async def generate_chapter_storyboard(chapter_id: str, project_id: str, draft_id
 async def save_storyboard_division(chapter_id: str, project_id: str, draft_id: UUID, body: storyboards.DivisionEdit,
                                    db: AsyncSession = Depends(get_db, scope='function')) -> ApiResponse[storyboards.DraftRead]:
     """保存划分进度或确认本次划分。"""
-    return success_response(await storyboards.save_division(db, project_id, chapter_id, draft_id, body))
+    await storyboards.save_division(db, project_id, chapter_id, draft_id, body)
+    row = await storyboards.load_draft(db, project_id, chapter_id, draft_id)
+    return success_response(await storyboard_generation.progress(db, row))
 
 
 @router.get('/{chapter_id}/storyboard-drafts', operation_id='list_storyboard_drafts')
