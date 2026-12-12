@@ -140,7 +140,7 @@ export function CheckReportDetails({ report, applicability, retry, recheck, item
         <small>{result.boundary}</small>
         {recheck && result.outcome !== 'conforming' && <CheckRepairs key={`repairs-${report.id}`} report={report} itemId={result.item_id} {...recheck} />}
         {recheck && report.recheck_item_ids?.includes(result.item_id)
-          && <CheckRecheckForm key={report.id} {...recheck} cardId={report.check_card_id} reportId={report.id} itemId={result.item_id} />}
+          && <CheckRecheckForm key={report.id} {...recheck} reportId={report.id} itemId={result.item_id} />}
       </article>
     })}
     {!!report.omitted?.length && <ul aria-label={uiText("本轮未执行")}>

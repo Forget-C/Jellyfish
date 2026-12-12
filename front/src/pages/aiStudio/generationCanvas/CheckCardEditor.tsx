@@ -80,7 +80,10 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
   useEffect(() => {
     if (tab === 'history' && !selectedId && firstVisibleId) selectReport(firstVisibleId)
   }, [tab, selectedId, firstVisibleId, selectReport])
-  const recheck = { projectId, canvasId, disabled: disabled || cancelling, onReport: showReport,
+  const connected = report && (report.materials?.length ? report.materials.every(row => state.targets.includes(row.source.card_id))
+    : report.joint_products?.length ? report.joint_products.every(row => state.targets.includes(row.source.card_id))
+    : state.targets.includes(report.basis.target_card_id))
+  const recheck = direct ? undefined : { projectId, canvasId, cardId, disabled: disabled || cancelling || documentPending, onReport: showReport,
     onAskRepair, reports, openReview: state.openReport, repairModels: models }
   // The retained editor may be display:none while another card is open.
   useLayoutEffect(() => {
@@ -200,11 +203,13 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
     {report ? <>
       <ReportChanges report={report} />
       {reportPending(report) && <Button size="small" loading={cancelling} disabled={disabled || cancelling} onClick={() => void cancel(report.id)}>{uiText("取消本轮检查")}</Button>}
-      {report.product && !report.joint_products?.length && report.basis.target_card_id === state.targetId && <Button size="small" disabled={!!documentPending}
-        onClick={() => { state.setPostTarget({ reportId: report.id, serial: Date.now() }); setTab('post') }}>
+      {!connected && <p role="status">{uiText("请在连接全部原目标的验收卡中复核。")}</p>}
+      {!direct && connected && (!!report.materials?.length || report.content) && <BatchCheck key={report.id} stage="post" original={report} />}
+      {!direct && connected && report.product && !report.joint_products?.length && <Button size="small" disabled={!!documentPending}
+        onClick={() => { state.setTargetId(report.basis.target_card_id); state.setPostTarget({ reportId: report.id, serial: Date.now() }); setTab('post') }}>
         {uiText("按当前标准重验此产物")}
       </Button>}
-      {hasReportItem ? <CheckReportDetails report={report} itemId={selectedItemId} showContext active={visible && tab === 'history'} models={state.models} applicability={report.product || report.content || report.materials?.length ? item => productApplicability(report, item, state.document) : applicability(report)} recheck={recheck}
+      {hasReportItem ? <CheckReportDetails report={report} itemId={selectedItemId} showContext active={visible && tab === 'history'} models={state.models} applicability={report.product || report.content || report.materials?.length ? item => productApplicability(report, item, state.document, state.modelOutputs) : applicability(report)} recheck={connected ? recheck : undefined}
         sourceAction={item => <>
           {!report.product && !report.content && !report.materials?.length && state.targets.includes(report.basis.target_card_id) &&
             <Button size="small" variant="quiet" onClick={() => {

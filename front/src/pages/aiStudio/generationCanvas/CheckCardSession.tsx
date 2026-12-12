@@ -1,3 +1,4 @@
+import { submitCheck } from './submitCheck'
 import { useUiText } from '../../../uiText'
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
 import { ApiError, StudioGenerationCanvasesService as Canvases } from '../../../services/generated'
@@ -23,7 +24,14 @@ export function checkApplicability(previous: CanvasCheckItem | undefined, curren
 }
 
 /** 历史产物始终固定，只对照该条标准的来源、适用范围和内容。 */
-export function productApplicability(report: CanvasCheckReportRead, item: CanvasCheckItem | undefined, document: CardRendererProps['document']) {
+export function productApplicability(report: CanvasCheckReportRead, item: CanvasCheckItem | undefined, document: CardRendererProps['document'], modelOutputs?: CardRendererProps['modelOutputs']) {
+  if (report.materials?.some(row => {
+    const source = document.cards?.find(card => card.id === row.source.card_id)
+    if (row.result_set_id) return !modelOutputs?.[row.source.card_id]?.some(output =>
+      output.source.position === row.source.position && output.result_set_id === row.result_set_id)
+    return !source || (row.file_id ? !('file_id' in source) || source.file_id !== row.file_id
+      : !('text' in source) || source.text !== row.text)
+  })) return '材料已变化，原结论待复核'
   if (report.content) {
     const source = document.cards?.find(card => card.id === report.content?.card_id)
     const same = source && (report.content.file_id ? 'file_id' in source && source.file_id === report.content.file_id
@@ -41,6 +49,7 @@ export function productApplicability(report: CanvasCheckReportRead, item: Canvas
   const current = linked && source && 'acceptance_requirements' in source
     ? source.acceptance_requirements?.find(entry => entry.id === standard.id) : undefined
   if (!current || current.enabled === false || current.content !== standard.content || current.source !== standard.source
+    || JSON.stringify(current.document?.segments) !== JSON.stringify(standard.document?.segments)
     || current.stage !== standard.stage || current.importance !== standard.importance || current.scope !== standard.scope) {
     return '验收标准已变化，原结论待复核'
   }
@@ -174,8 +183,8 @@ function useCheckSession(props: CheckSessionProps) {
         expected_calls: (itemId ? items.find(item => item.id === itemId)?.estimated_calls : preview?.estimated_calls) || 0,
       }
       const response = contentTarget
-        ? await Canvases.canvasContentCheckRun({ projectId, canvasId, cardId, targetCardId: contentTarget.id, requestBody })
-        : await Canvases.canvasCheckRun({ projectId, canvasId, cardId, requestBody: { ...requestBody, target_card_id: targetId } })
+        ? await submitCheck(Canvases.canvasContentCheckRun, { projectId, canvasId, cardId, targetCardId: contentTarget.id, requestBody })
+        : await submitCheck(Canvases.canvasCheckRun, { projectId, canvasId, cardId, requestBody: { ...requestBody, target_card_id: targetId } })
       if (response.data) {
         showReport(response.data)
         setCheckModelId(undefined)

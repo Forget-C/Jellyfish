@@ -29,14 +29,14 @@ async def test_product_reassessment_keeps_fixed_evidence(runtime, image_storage)
     client, url = runtime.client, runtime.url
     document = runtime.document
     target = document['cards'][0]
-    target.update(id='image', type='model.image', config={'count': 1}, prompt={'segments': [{'id': 'scene', 'kind': 'text', 'text': '红伞'}]},
-                  acceptance_requirements=[{'id': 'color', 'content': '伞为红色', 'stage': 'post'}])
-    document['cards'].append({'id': 'check', 'type': 'review.check', 'check_model_id': 'vision'})
+    target.update(id='image', type='model.image', config={'count': 1}, prompt={'segments': [{'id': 'scene', 'kind': 'text', 'text': '红伞'}]})
+    document['cards'].append({'id': 'check', 'type': 'review.check', 'check_model_id': 'vision',
+                              'acceptance_requirements': [{'id': 'color', 'content': '伞为红色', 'stage': 'post'}]})
     document['edges'].append({'id': 'observe', 'source_card': 'image', 'source_port': 'check_basis',
                               'target_card': 'check', 'target_port': 'check_basis'})
     document['input_order']['check'] = {'check_basis': ['observe']}
     await save_canvas(client, url, document, 1)
-    checks = url + '/checks/image'
+    checks = url + '/checks/check'
     calls = []
     red = solid_png((255, 0, 0))
     blue = solid_png((0, 0, 255))
@@ -98,10 +98,9 @@ async def test_product_reassessment_keeps_fixed_evidence(runtime, image_storage)
             assert calls[0][1] == red and original['results'][0]['observed_media'][0]['file_id'] == product['file_id']
 
             document = (await get(url))['document']
-            document.update(cards=document['cards'][:1], edges=[], input_order={})
             target = document['cards'][0]
             target['prompt']['segments'][0]['text'] = '蓝伞'
-            target['acceptance_requirements'][0]['content'] = '伞为蓝色'
+            document['cards'][1]['acceptance_requirements'][0]['content'] = '伞为蓝色'
             await save_canvas(client, url, document, 2)
             await generate('blue')
             current, historical = await get(checks + '/products')
@@ -110,6 +109,7 @@ async def test_product_reassessment_keeps_fixed_evidence(runtime, image_storage)
             saved = await get(url)
             recheck = checks + f"/reports/{original['id']}/recheck"
             payload = {'item_id': original['items'][0]['id'], 'clarification': '请看伞面'}
+            assert (await client.post(recheck.replace('/checks/check/', '/checks/image/'), json=payload)).status_code == 404
             await execute(recheck, payload)
             repeated, retained = await get(checks + '/reports')
             assert retained == original and repeated['product'] == original['product']

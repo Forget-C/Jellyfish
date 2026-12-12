@@ -1,3 +1,4 @@
+import { submitCheck } from './submitCheck'
 import { useUiText } from '../../../uiText'
 import { useState } from 'react'
 import { Alert, Input } from 'antd'
@@ -10,6 +11,7 @@ export type RecheckContext = {
   reports?: CanvasCheckReportRead[]
   openReview?: (id: string) => void
   repairModels?: ModelRead[]
+  cardId: string
   projectId: string
   canvasId: string
   disabled?: boolean
@@ -18,7 +20,7 @@ export type RecheckContext = {
 
 /** Ask for a one-time lead and submit only the original report and item identities. */
 export function CheckRecheckForm({ projectId, canvasId, disabled, onReport, cardId, reportId, itemId }: RecheckContext & {
-  cardId: string; reportId: string; itemId: string
+  reportId: string; itemId: string
 }) {
   const uiText = useUiText()
   const [open, setOpen] = useState(false)
@@ -31,7 +33,7 @@ export function CheckRecheckForm({ projectId, canvasId, disabled, onReport, card
     setRunning(true)
     setError('')
     try {
-      const response = await Canvases.canvasCheckRecheck({ projectId, canvasId, cardId, reportId,
+      const response = await submitCheck(Canvases.canvasCheckRecheck, { projectId, canvasId, cardId, reportId,
         requestBody: { item_id: itemId, clarification: lead } })
       if (response.data) {
         setOpen(false)
@@ -39,7 +41,7 @@ export function CheckRecheckForm({ projectId, canvasId, disabled, onReport, card
         onReport(response.data)
       }
     } catch (issue) {
-      setError(issue instanceof ApiError && issue.body?.data?.message || uiText("复核未受理，请刷新原报告后重试"))
+      setError(issue instanceof ApiError && (issue.body?.detail?.message || issue.body?.data?.message) || uiText("复核未受理，请刷新原报告后重试"))
     } finally {
       setRunning(false)
     }

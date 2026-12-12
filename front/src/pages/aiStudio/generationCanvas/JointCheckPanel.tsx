@@ -1,3 +1,4 @@
+import { submitCheck } from './submitCheck'
 import { useContext, useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { CanvasEditorFooter } from './CanvasCardEditor'
@@ -66,7 +67,7 @@ export function JointCheckPanel({ onBack }: { onBack: () => void }) {
           if (!data.estimated_calls) setRefresh(value => value + 1)
         }
       } else {
-        const { data } = await Canvases.canvasJointRun({ ...options, requestBody: {
+        const { data } = await submitCheck(Canvases.canvasJointRun, { ...options, requestBody: {
           products, check_model_id: checkModelId, expected_calls: plan.estimated_calls, basis_hash: plan.basis_hash,
         } })
         if (data) {

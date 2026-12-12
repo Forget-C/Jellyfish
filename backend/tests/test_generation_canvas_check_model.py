@@ -290,14 +290,17 @@ async def test_independent_check_default_and_one_off_direct_override(runtime, mo
     assert any('文字' in (item['reason'] or '') for item in blocked['items'] if item['category'] == 'P01')
     basis = preview['basis']
     request = {'expected_revision': basis['revision'], 'basis_hash': basis['basis_hash']}
-    rules = (await client.post(checks + '/runs', json={**request, 'check_model_id': 'no-text', 'expected_calls': 0})).json()['data']
+    changed = await client.post(checks + '/runs', json={**request, 'check_model_id': runtime.model_id,
+                                                        'expected_calls': preview['estimated_calls']})
+    assert changed.status_code == 409
+    rules = (await client.post(checks + '/runs', json={**request, 'basis_hash': blocked['basis']['basis_hash'], 'check_model_id': 'no-text', 'expected_calls': 0})).json()['data']
     assert rules['results'] and not rules['executions']
     once = (await client.get(checks + f'&check_model_id={runtime.model_id}')).json()['data']
     assert once['check_model_id'] == runtime.model_id
     item = next(item for item in once['items'] if item['category'] == 'P01')
     default = (await client.post(checks + '/runs', json={**request, 'item_id': item['id'], 'expected_calls': 1})).json()['data']
     assert default['check_model_id'] == 'check'
-    request.update(item_id=item['id'], check_model_id=runtime.model_id, expected_calls=0)
+    request.update(basis_hash=once['basis']['basis_hash'], item_id=item['id'], check_model_id=runtime.model_id, expected_calls=0)
     assert (await client.post(checks + '/runs', json=request)).status_code == 409
     request['expected_calls'] = 1
     report = (await client.post(checks + '/runs', json=request)).json()['data']

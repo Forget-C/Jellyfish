@@ -16,18 +16,18 @@ from app.services.generation_canvas.acceptance import applicable_requirements
 from app.services.generation_canvas.check_media import (
     load_private_image, load_private_video_frame, load_private_video_sequence, owned_check_files,
 )
-from app.services.generation_canvas.check_models import supports_check_image, supports_check_video
+from app.services.generation_canvas.check_models import fits_check_context, supports_check_image, supports_check_video
 from app.services.generation_canvas.check_product_text import (
-    PRODUCT_TEXT_CATEGORY, PRODUCT_TEXT_LABEL, text_product_items,
+    PRODUCT_TEXT_CATEGORY, PRODUCT_TEXT_LABEL, PRODUCT_TEXT_INSTRUCTIONS, text_product_items,
 )
 from app.services.generation_canvas.check_product_video import (
-    VIDEO_PRODUCT_CHECK, VIDEO_PRODUCT_LABEL, VIDEO_SAMPLE_FPS, VIDEO_SEQUENCE,
+    VIDEO_PRODUCT_CHECK, VIDEO_PRODUCT_INSTRUCTIONS, VIDEO_PRODUCT_LABEL, VIDEO_SAMPLE_FPS, VIDEO_SEQUENCE,
 )
 from app.services.generation_canvas.check_product_visual import (
-    VISUAL_PRODUCT_CHECK, VISUAL_PRODUCT_LABEL, visual_check_groups, visual_product_items,
+    VISUAL_PRODUCT_CHECK, VISUAL_PRODUCT_INSTRUCTIONS, VISUAL_PRODUCT_LABEL, visual_check_groups, visual_product_items,
 )
 from app.services.generation_canvas.check_selection import select_check_items
-from app.services.generation_canvas.checks import CHECK_REPORT_TARGET, CanvasChecks, check_configuration, check_target, check_targets, persist_check_report
+from app.services.generation_canvas.checks import CHECK_REPORT_TARGET, CanvasChecks, bind_check_plan, check_configuration, check_target, check_targets, persist_check_report
 from app.services.generation_canvas.errors import diagnostic
 from app.services.generation_canvas.execution_basis import digest
 from app.services.generation_canvas.historical_content import CanvasHistoricalContent
@@ -88,13 +88,49 @@ def select_product_scope(card: CheckCard, items: list[CanvasCheckItem]) -> None:
         item.enabled = item.category in card.post_check_categories and item.id not in card.disabled_items
 
 
-def _visual_method(modality, selected, observations):
-    groups = visual_check_groups(selected, observations)
-    if (VIDEO_SEQUENCE, None) in groups:
-        method = 'video_mixed' if len(groups) > 1 else 'video_sequence'
-    else:
-        method = 'image' if modality == 'image' else 'video_frame'
-    return method, len(groups)
+def _fits_product(model, product, rows, edge=None, reference=None):
+    if product.modality == 'text':
+        return fits_check_context(model, PRODUCT_TEXT_INSTRUCTIONS, {'requirements': rows, 'output_text': product.text}, 0)
+    instructions = VIDEO_PRODUCT_INSTRUCTIONS if edge == VIDEO_SEQUENCE else VISUAL_PRODUCT_INSTRUCTIONS
+    return fits_check_context(model, instructions, {'requirements': rows}, 1 + int(bool(reference)))
+
+
+def _product_groups(product, selected, observations, model):
+    """先按实际观察方式与对照图片分组，再在完整问题之间划分输入窗口。"""
+    if not selected or not model:
+        return []
+    text = product.modality == 'text'
+    groups = ({('text', None): [observations[item.id] for item in selected]} if text
+              else visual_check_groups(selected, observations))
+    batches = []
+    for (edge, reference), rows in groups.items():
+        part = []
+        for row in rows:
+            if part and model.capability_profile and not _fits_product(model, product, [*part, row], edge, reference):
+                batches.append(((edge, reference), part))
+                part = []
+            part.append(row)
+        batches.append(((edge, reference), part))
+    return batches
+
+
+def _product_plan(product, card, items, observations, model):
+    select_product_scope(card, items)
+    for item in items:
+        if item.availability == 'ready' and model and model.capability_profile:
+            row = observations[item.id]
+            fits = (_fits_product(model, product, [row]) if product.modality == 'text'
+                    else _fits_product(model, product, [row['requirement']], row['frame_edge'], row['reference_file_id']))
+            if not fits:
+                item.availability, item.reason = 'unavailable', '本项超过模型输入容量，请调整材料或要求'
+        item.estimated_calls = int(item.availability == 'ready')
+    selected, _ = select_check_items(items, None)
+    batches = _product_groups(product, selected, observations, model)
+    if product.modality != 'video':
+        return product.modality, len(batches)
+    edges = {edge for (edge, _), _ in batches}
+    method = 'video_frame' if VIDEO_SEQUENCE not in edges else 'video_mixed' if len(edges) > 1 else 'video_sequence'
+    return method, len(batches)
 
 
 def _visual_capability_reasons(model, unavailable, modality):
@@ -142,12 +178,8 @@ class CanvasPostChecks:
         else:
             items, requirements, reason = await self._visual_items(compiled, content, model, reason, generation=None,
                 canvas_id=canvas_id, standards=standards, lock_files=lock)
-        for item in items:
-            item.estimated_calls = int(item.availability == 'ready')
-        select_product_scope(card, items)
-        selected, _ = select_check_items(items, None)
-        method, calls = (('text', int(bool(selected))) if content.modality == 'text'
-                         else _visual_method(content.modality, selected, requirements))
+        method, calls = _product_plan(content, card, items, requirements, model)
+        bind_check_plan(basis, card, model, items)
         preview = CanvasContentCheckPreview(revision=canvas.revision, content=content, basis=basis, items=items,
             check_model_id=card.check_model_id, estimated_calls=calls, observation_method=method, reason=reason)
         return card, preview, requirements, model
@@ -227,16 +259,10 @@ class CanvasPostChecks:
             items, requirements = text_product_items(observation_input, unavailable=unavailable, generation=generation,
                                                       canvas_id=node.canvas_id, standards=standards)
             reason = unavailable if items else '依据缺失：原生成依据未保留可用的明确文字要求'
-            select_product_scope(card, items)
-            selected, _ = select_check_items(items, None)
-            method, calls = 'text', int(bool(selected and model))
         else:
             items, requirements, reason = await self._visual_items(observation_input, product, model, unavailable,
                                                                  generation=generation, canvas_id=node.canvas_id, standards=standards,
                                                                  lock_files=lock_files)
-            select_product_scope(card, items)
-            selected, _ = select_check_items(items, None)
-            method, calls = _visual_method(product.modality, selected, requirements)
         if focus:
             item, = items
             row = requirements[item.id] if product.modality == 'text' else requirements[item.id]['requirement']
@@ -244,8 +270,8 @@ class CanvasPostChecks:
             if focus.source == QUALITY_REVIEW:
                 row['quality_review'] = True
                 item.standard = None
-        for item in items:
-            item.estimated_calls = int(item.availability == 'ready')
+        method, calls = _product_plan(product, card, items, requirements, model)
+        bind_check_plan(basis, card, model, items)
         preview = CanvasPostCheckPreview(check_model_id=card.check_model_id, revision=check_revision, product=product, basis=basis, items=items,
                                          estimated_calls=calls, observation_method=method, reason=reason)
         return preview, requirements
@@ -336,17 +362,18 @@ class CanvasPostChecks:
             enabled_item_ids=[item.id for item in preview.items if item.enabled])
         tasks = {}
         if selected and model and (content or product).modality == 'text':
-            task = await TaskService(self.db).submit(kind='canvas_check', project_id=self.project_id,
-                target_type=CHECK_REPORT_TARGET, target_id=report.id, title=PRODUCT_TEXT_LABEL,
-                provider_id=model.provider_id, expected_target_version=preview.revision, snapshot={
-                    'check_category': PRODUCT_TEXT_CATEGORY, 'execution_config': model.model_dump(mode='json'),
-                    'observation': {
-                        'requirements': [requirements[item.id] for item in selected],
-                        'output_text': content.text if content else product.text,
-                        'incomplete': product is not None and product.generation_status != 'succeeded',
-                    },
-                })
-            tasks = {item.id: task.id for item in selected}
+            for _, group in _product_groups(content or product, selected, requirements, model):
+                task = await TaskService(self.db).submit(kind='canvas_check', project_id=self.project_id,
+                    target_type=CHECK_REPORT_TARGET, target_id=report.id, title=PRODUCT_TEXT_LABEL,
+                    provider_id=model.provider_id, expected_target_version=preview.revision, snapshot={
+                        'check_category': PRODUCT_TEXT_CATEGORY, 'execution_config': model.model_dump(mode='json'),
+                        'observation': {
+                            'requirements': group,
+                            'output_text': content.text if content else product.text,
+                            'incomplete': product is not None and product.generation_status != 'succeeded',
+                        },
+                    })
+                tasks.update((row['item_id'], task.id) for row in group)
         elif selected and model:
             tasks = await self._submit_visual(report, selected, requirements, model, preview.revision)
         report.executions = [CanvasCheckExecution(item_id=item.id, status='queued') for item in selected if item.id in tasks]
@@ -357,7 +384,7 @@ class CanvasPostChecks:
         """Store actual file identities and a private model route before Worker reads bytes."""
         product = report.content or report.product
         tasks = {}
-        for (edge, reference_id), requirements in visual_check_groups(selected, observations).items():
+        for (edge, reference_id), requirements in _product_groups(product, selected, observations, model):
             inputs = [('check_product', 0, product.file_id)]
             if reference_id:
                 inputs.append(('check_reference', 0, reference_id))

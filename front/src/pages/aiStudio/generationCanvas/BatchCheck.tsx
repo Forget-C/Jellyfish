@@ -1,16 +1,22 @@
+import { submitCheck } from './submitCheck'
 import { Alert, Checkbox, Flex, Spin } from 'antd'
 import { useRef, useState } from 'react'
 import { WorkbenchButton as Button } from '../../../components/workbench/WorkbenchButton'
 import { WorkbenchDialogActions, WorkbenchModal } from '../../../components/workbench/WorkbenchModal'
 import { ApiError, StudioGenerationCanvasesService as Canvases } from '../../../services/generated'
-import type { CanvasBatchEntry } from '../../../services/generated'
+import type { CanvasBatchEntry, CanvasCheckReportRead } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
 import { checkExecutions, useCheckCard } from './CheckCardSession'
 import { BasisDetails, FixedContent, MaterialList } from './CheckReportDetails'
 import { HistoricalCheckProduct, historicalProductOptionLabel } from './HistoricalCheckProduct'
 import { observationLabels } from './PostCheckPanel'
 
-export function BatchCheck({ stage }: { stage: 'pre' | 'post' }) {
+function selectionIdentity(row: CanvasBatchEntry) {
+  return JSON.stringify([row.target_card_id, row.product, row.content, row.materials, row.check_model_id,
+    row.items?.filter(item => item.enabled).map(item => [item.id, item.requirement]), row.estimated_calls])
+}
+
+export function BatchCheck({ stage, original }: { stage: 'pre' | 'post'; original?: CanvasCheckReportRead }) {
   const t = useUiText()
   const state = useCheckCard()
   const { projectId, canvasId, cardId, checkModelId, disabled, documentPending, running } = state
@@ -28,9 +34,24 @@ export function BatchCheck({ stage }: { stage: 'pre' | 'post' }) {
     if (!refresh) { setError(''); setEntries([]); setKeys([]) }
     try {
       const response = await Canvases.canvasCheckBatchPreview({ projectId, canvasId, cardId, checkModelId, stage })
-      const rows = response.data || []
+      const rows = (response.data || []).filter(row => {
+        if (!original) return true
+        if (original.content) return original.content.card_id === row.content?.card_id
+        const before = original.materials || []
+        return !!row.materials?.length && before.length === row.materials.length && before.every(({ source }) =>
+          row.materials?.some(current => current.source.card_id === source.card_id &&
+            current.source.position === source.position && current.source.port_id === source.port_id))
+      })
       setEntries(rows)
-      setKeys(rows.filter(row => !row.reason && (refresh ? keys.includes(row.key) : row.current)).map(row => row.key))
+      const previous = new Set(selected.map(selectionIdentity))
+      const kept = rows.filter(row => !row.reason && (refresh ? previous.has(selectionIdentity(row)) : !original && row.current))
+      setKeys(kept.map(row => row.key))
+      if (refresh) {
+        const removed = selected.filter(old => !kept.some(row => selectionIdentity(row) === selectionIdentity(old)))
+        const targets = removed.map(row => row.materials?.map(material => material.token).join(' · ')
+          || (row.product && historicalProductOptionLabel(row.product)) || state.cardName(row.target_card_id))
+        setError([t("检查依据已变，请核对更新后的内容再重查"), ...targets].join(' · '))
+      }
     } catch {
       setKeys([]); setError(t("读取检查依据或报告失败，请重试"))
     } finally { setBusy(false) }
@@ -39,7 +60,7 @@ export function BatchCheck({ stage }: { stage: 'pre' | 'post' }) {
     if (busy || submitting.current || !selected.length || reports) return
     submitting.current = true; setBusy(true); setError('')
     try {
-      const response = await Canvases.canvasCheckBatchRun({ projectId, canvasId, cardId, requestBody: {
+      const response = await submitCheck(Canvases.canvasCheckBatchRun, { projectId, canvasId, cardId, requestBody: {
         stage, keys: selected.map(row => row.key), check_model_id: checkModelId, expected_calls: calls,
       } })
       const accepted = response.data || []
@@ -51,14 +72,14 @@ export function BatchCheck({ stage }: { stage: 'pre' | 'post' }) {
         setError(t("检查依据已变，请核对更新后的内容再重查"))
         await preview(true)
       } else {
-        setKeys([]); setError(t("本次检查未完成，历史报告保留"))
+        setError(t("本次检查未完成，历史报告保留"))
         state.refresh()
       }
     } finally { submitting.current = false; setBusy(false) }
   }
   const close = () => { if (!busy) setOpen(false) }
   return <>
-    <Button size="small" disabled={disabled || running || documentPending || busy} onClick={() => void preview()}>{t("批量验收")}</Button>
+    <Button size="small" disabled={disabled || running || documentPending || busy} onClick={() => void preview()}>{t(original ? "按当前要求选择材料重验" : "批量验收")}</Button>
     <WorkbenchModal open={open} width={720} onCancel={close} title={t("逐份验收")}
       footer={<WorkbenchDialogActions secondary={<span>{t("已选 {{count}} 份 · 预计调用 {{calls}} 次", { count: selected.length, calls })}</span>}>
         <Button disabled={busy} onClick={close}>{t(reports ? '关闭' : '取消')}</Button>
@@ -68,8 +89,8 @@ export function BatchCheck({ stage }: { stage: 'pre' | 'post' }) {
       <Flex vertical gap="middle">
         {error && <Alert type="warning" message={error} />}
         {busy && <Spin />}
-        {!busy && !entries.length && !error && <p>{t("尚无生成结果")}</p>}
-        {entries.map(row => {
+        {!busy && !entries.length && !error && <p>{t(original ? "当前没有适用于原材料的要求，请核对连线和引用。" : "尚无生成结果")}</p>}
+        {entries.map((row, index) => {
           const product = row.product
           const reportId = reports?.get(row.key)
           const report = state.reports.find(item => item.id === reportId)
@@ -77,11 +98,11 @@ export function BatchCheck({ stage }: { stage: 'pre' | 'post' }) {
           return <section key={row.key}>
             <Checkbox disabled={busy || !!row.reason || !!reports} checked={keys.includes(row.key)}
               onChange={event => setKeys(previous => event.target.checked ? [...previous, row.key] : previous.filter(key => key !== row.key))}>
-              {row.materials?.length ? row.items?.map(item => item.requirement).join(' · ') : target}{product && <> · {t(row.current ? '当前输出' : '历史产物')} · {historicalProductOptionLabel(product)}</>}
+              {index + 1}. {row.materials?.length ? row.items?.map(item => item.requirement).join(' · ') : target}{product && <> · {t(row.current ? '当前输出' : '历史产物')} · {historicalProductOptionLabel(product)}</>}
             </Checkbox>
             {!!row.materials?.length && <MaterialList materials={row.materials} active={open} />}
             {row.reason && <p role="status">{row.reason}</p>}
-            {row.basis && <details>
+            {row.basis && <details open={original ? true : undefined}>
               <summary>{state.modelName(row.check_model_id)} · {t(observationLabels[row.observation_method || 'text'])} · {t("{{count}} 次", { count: row.estimated_calls || 0 })}</summary>
               {!row.materials?.length && (product ? <HistoricalCheckProduct product={product} active={open} /> : row.content
                 ? <FixedContent content={row.content} active={open} /> : <BasisDetails basis={row.basis} label={t("生成检查依据")} />)}

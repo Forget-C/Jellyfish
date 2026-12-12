@@ -58,9 +58,20 @@ async def test_rule_recheck_uses_original_duration_after_edit_and_card_deletion(
     del document['input_order']['check']
     await save_canvas(client, url, document, 2)
     response = await client.post(path, json=payload)
-    assert response.status_code == 200, response.text
+    assert response.status_code == 404
     archived = (await client.get((url + f'/check-reports/archived'))).json()['data']
-    assert archived[0] == response.json()['data']
+    assert archived[0] == current
+    document['cards'].append({'id': 'replacement', 'type': 'review.check'})
+    await save_canvas(client, url, document, 3)
+    path = path.replace('/checks/check/', '/checks/replacement/')
+    assert (await client.post(path, json=payload)).status_code == 409
+    connect_check(document)
+    document['edges'][-1]['target_card'] = 'replacement'
+    document['input_order']['replacement'] = document['input_order'].pop('check')
+    await save_canvas(client, url, document, 4)
+    replay = (await client.post(path, json=payload)).raise_for_status().json()['data']
+    assert replay['check_card_id'] == 'replacement' and replay['results'] == original['results']
+    assert replay['basis'] == original['basis']
     assert archived[-1] == original
 
     async with canvas_file_store['sessions'].begin() as db:
