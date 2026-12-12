@@ -14,9 +14,9 @@ from app.core.contracts.directing.workspace import SourceSpan
 from app.core.contracts.directing.storyboard_interaction import SceneContinuity, StoryboardQuestion
 from app.core.contracts.directing.scene_storyboard import StoryboardReviewIssue
 from app.models.directing import StoryboardAbandonment, StoryboardDraft
-from app.services.chapters.storyboard_candidates import CandidateBatch
+from app.services.chapters.storyboard_candidates import CandidateBatch, confirm_loss
 from app.services.chapters.storyboard_context import DraftShootingNote, SceneContext, invalidate_runs
-from app.services.chapters.storyboard_objects import has_expired_asset
+from app.services.chapters.storyboard_objects import has_expired_asset, load_object_statuses
 from app.services.directing.workspace import WorkspaceService
 from app.models.task import Task
 from app.schemas.storyboard_interaction import StoryboardHistory
@@ -77,6 +77,7 @@ class DivisionEdit(DivisionFields):
     """合并时按新场次指定沿用哪个原场次的目标视频模型，服务端核对原范围和选择。"""
 
     merge_model_sources: dict[str, Identity] = Field(default_factory=dict)
+    discard_candidate_scenes: list[Identity] = Field(default_factory=list)
 
 
 def candidate_revision(task):
@@ -310,6 +311,7 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
     check_editor(db, row)
     if row.stage == 'delivered':
         raise HTTPException(409, '画布已经交付')
+    before = read_draft(row) if row.candidate_edits and not analyzing else None
     # 唯一允许换版的请求是显式退回空划分。旧范围不得直接套用新版。
     reset = not analyzing and edit.stage == 'division' and not edit.scenes
     if (reset and row.revision == edit.revision
@@ -361,8 +363,12 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
             return read_draft(row)
         raise HTTPException(409, '草稿已更新，请刷新后继续')
     previous = {scene['id']: scene['span'] for scene in row.scenes or []}
+    retained = {item.id for item in scenes if previous.get(item.id) == item.span.model_dump()}
+    if before and (lost := before.candidate_edits.keys() - retained):
+        await load_object_statuses(db, project_id, before)
+        confirm_loss(before, lost, edit.discard_candidate_scenes)
+        row.candidate_edits = {key: batch for key, batch in row.candidate_edits.items() if key in retained}
     if row.shooting_notes:
-        retained = {item.id for item in scenes if previous.get(item.id) == item.span.model_dump()}
         row.shooting_notes = [dict(note, excluded=[key for key in note['excluded'] if key in retained])
                               for note in row.shooting_notes]
     contexts = _division_contexts(row, scenes, previous, edit.merge_model_sources.copy())

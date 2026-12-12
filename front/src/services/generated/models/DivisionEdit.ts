@@ -13,4 +13,5 @@ export type DivisionEdit = {
     scenes: Array<DraftScene>;
     stage: 'division' | 'configure';
     merge_model_sources?: Record<string, string>;
+    discard_candidate_scenes?: Array<string>;
 };

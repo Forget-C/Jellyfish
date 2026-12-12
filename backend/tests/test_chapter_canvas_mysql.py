@@ -321,7 +321,11 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
     from langchain_core.language_models.chat_models import BaseChatModel
     from langchain_core.messages import AIMessage
     from langchain_core.outputs import ChatGeneration, ChatResult
+    from threading import Event
     from app import task_worker
+
+    started, release = Event(), Event()
+    release.set()
 
     class ExternalModel(BaseChatModel):
         @property
@@ -329,6 +333,8 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             return 'object-test'
 
         def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            started.set()
+            assert release.wait(15)
             result = '{"objects":[{"name":"小雨","kind":"character","excerpt":"小雨。","description":"蓝衣"}]}'
             return ChatResult(generations=[ChatGeneration(message=AIMessage(content=result))])
 
@@ -363,9 +369,9 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             async def read():
                 return (await client.get(path, params=query)).raise_for_status().json()['data']
 
-            async def extract(window):
+            async def extract(window, **confirmation):
                 (await client.post(path + '/objects', headers=window, params={
-                    **query, 'scene_id': 'a', 'request_id': str(uuid4())})).raise_for_status()
+                    **query, **confirmation, 'scene_id': 'a', 'request_id': str(uuid4())})).raise_for_status()
                 for _ in range(100):
                     await worker.tick()
                     state = await read()
@@ -398,7 +404,42 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             assert not (await client.get(other, params=query)).json()['data']['candidate_edits']
             assert restored['contexts'] == original['contexts']
             assert (await stage(new, rev, task, name='旧修订')).status_code == 409
-            latest = await extract(new)
+            params = {**query, 'scene_id': 'a', 'request_id': str(uuid4())}
+            assert (await client.post(path + '/objects', headers=new, params=params)).status_code == 409
+            replacement = {'revision': restored['revision'], 'request_id': str(uuid4()), 'targets': {'a': task}}
+            assert (await client.post(path + '/object-batch', params=query, headers=new, json=replacement)).status_code == 409
+            lost = {**edit, 'revision': restored['revision'], 'scenes': edit['scenes'][1:]}
+            assert (await client.put(path, params=query, headers=new, json=lost)).status_code == 409
+            assert (await read())['candidate_edits'] == restored['candidate_edits']
+
+            # 已确认重提正在调用外部模型，取消后到达的结果不能覆盖后续修订。
+            started.clear()
+            release.clear()
+            params['discard_candidate_revision'] = restored['revision']
+            (await client.post(path + '/objects', headers=new, params=params)).raise_for_status()
+            await worker.tick()
+            assert await asyncio.to_thread(started.wait, 5)
+            running = (await read())['object_task_ids']['a']
+            assert (await stage(new, restored['revision'], task, name='旧候选')).status_code == 409
+            (await client.post(f'http://test/api/v1/film/tasks/{running}/cancel', json={})).raise_for_status()
+            rename = {'expected_revision': restored['revision'], 'name': '保留这份修订'}
+            (await client.patch(path + '/name', params=query, headers=new, json=rename)).raise_for_status()
+            release.set()
+            for _ in range(100):
+                await worker.tick()
+                cancelled = await read()
+                if cancelled['object_task_statuses']['a'] == 'cancelled':
+                    break
+                await asyncio.sleep(.05)
+            assert cancelled['object_task_statuses']['a'] == 'cancelled'
+            assert cancelled['candidate_edits'] == restored['candidate_edits']
+            assert cancelled['name'] == '保留这份修订'
+            (await stage(new, cancelled['revision'], task, name='雨儿新装')).raise_for_status()
+            assert (await client.post(path + '/objects', headers=new,
+                                      params={**params, 'request_id': str(uuid4())})).status_code == 409
+            restored = await read()
+            assert restored['candidate_edits']['a']['items'][key]['name'] == '雨儿新装'
+            latest = await extract(new, discard_candidate_revision=restored['revision'])
             assert (await stage(new, restored['revision'], task, name='旧批次')).status_code == 409
             assert not (await read())['candidate_edits']
             (await stage(new, restored['revision'], latest, name='雨儿', description='红衣')).raise_for_status()
@@ -419,6 +460,7 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             assert not final['candidate_edits']
             assert (await stage(new, final['revision'], latest, name='已处理')).status_code == 409
     finally:
+        release.set()
         app.dependency_overrides.pop(get_db, None)
         worker.text_pool.shutdown(wait=True)
         await engine.dispose()

@@ -9,4 +9,5 @@ export type ObjectBatch = {
     request_id: string;
     revision: number;
     targets: Record<string, (string | null)>;
+    discard_candidate_scenes?: Array<string>;
 };

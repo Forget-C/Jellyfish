@@ -1,3 +1,4 @@
+import { useCandidateLoss } from '../../../directing/useCandidateEdits'
 import { Button, Checkbox, Modal, Radio, Select, Space } from 'antd'
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 import { StoryboardMenu } from '../../../directing/StoryboardSecondary'
@@ -24,6 +25,13 @@ export function StoryboardRange({ draft, current, busy, choose, select, extract,
   const toggle = () => {
     setExpanded(!expanded)
     try { localStorage.setItem(key, expanded ? '' : 'open') } catch { /* 仍可在当前视图切换。 */ }
+  }
+  const loss = useCandidateLoss(draft)
+  const retry = (scene: DraftScene) => {
+    const { message } = loss([scene.id], true)
+    if (!message) return extract([scene.id])
+    Modal.confirm({ title: uiText("更新对象"), content: message, okText: uiText("确认提取"),
+      cancelText: uiText("取消"), onOk: () => extract([scene.id]) })
   }
   const scenes = draft.scenes
   const count = scenes.filter(scene => scene.selected !== false).length
@@ -58,7 +66,7 @@ export function StoryboardRange({ draft, current, busy, choose, select, extract,
         </Button>
         <small>{uiText(status || "未提取")}</small>
         {(status === '提取失败' || status === '对象提取已取消') && scene.selected !== false && <Button disabled={busy} type="link"
-          aria-label={uiText("重试提取 · {{scene}}", { scene: scene.title })} onClick={() => extract([scene.id])}>{uiText("重试")}</Button>}
+          aria-label={uiText("重试提取 · {{scene}}", { scene: scene.title })} onClick={() => retry(scene)}>{uiText("重试")}</Button>}
       </div>})}
     </div>
   </nav>
@@ -103,6 +111,7 @@ export function StoryboardBatchActions({ draft, busy, extract, error, changeMode
   const repeat = mode === 'all'
   const targets = [...unfinished, ...(repeat ? completed : []), ...(includeSkipped ? skipped : [])]
   const count = targets.length
+  const { message } = useCandidateLoss(draft)(targets.map(item => item.id), true)
   const disabled = busy || !selected.length
   const allRunning = !!selected.length && !unfinished.length && !completed.length && !skipped.length
   const open = () => {
@@ -132,6 +141,7 @@ export function StoryboardBatchActions({ draft, busy, extract, error, changeMode
       {error && <p role="alert">{error}</p>}
       <p>{uiText("将为 {{count}} 场各创建一个提取任务。", { count })}</p>
       <p>{uiText("仅生成候选，确认采用前保留现有对象与分镜。")}</p>
+      {message && <p role="alert">{message}</p>}
       {!!completed.length && !!unfinished.length && <Radio.Group value={mode} disabled={busy} onChange={event => setMode(event.target.value)}>
         <Space direction="vertical">
           <Radio value="unfinished">{uiText("仅提取未完成场次")}</Radio>

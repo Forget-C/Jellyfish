@@ -1,4 +1,4 @@
-import { candidateChoices, useCandidateEdits } from './useCandidateEdits'
+import { candidateChoices, useCandidateEdits, useCandidateLoss } from './useCandidateEdits'
 import { useStoryboardImpact } from './useStoryboardImpact'
 import { notesChanged, StoryboardNotes } from './StoryboardNotes'
 import { StoryboardObjectCards } from './StoryboardObjectCards'
@@ -56,6 +56,15 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
   const expired = draft.expired_reference_ids?.includes(scene.id)
   const accepting = action === 'adopt' || action === 'refresh'
   const pending = !!references?.candidates?.length
+  const loss = useCandidateLoss(draft)
+  const affected = references?.candidate_task_id === draft.candidate_edits?.[scene.id]?.task_id ? [scene.id] : []
+  const discard = () => {
+    const apply = () => { setChangedObjects(false); setAction('discard') }
+    const { message } = loss(affected)
+    if (!message) return apply()
+    Modal.confirm({ title: uiText("放弃候选"), content: message, okText: uiText("确认放弃"),
+      cancelText: uiText("取消"), onOk: apply })
+  }
   const [cancelling, setCancelling] = useState(false)
   useEffect(() => {
     if (editingSaved) loadSaved()
@@ -68,6 +77,12 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
         })
         if (!active || !data) return
         const running = data.status === 'queued' || data.status === 'running'
+        if (data.task_id && (data.task_id !== draft.object_task_ids?.[scene.id] ||
+            data.status !== draft.object_task_statuses?.[scene.id])) {
+          const latest = await StudioChaptersService.storyboardDraft({ projectId, chapterId, draftId: draft.id })
+          if (!active) return
+          if (latest.data) onStaged(latest.data)
+        }
         if (!editingSaved && !running && data.candidates?.length) {
           const result = await StudioChaptersService.storyboardCrossSceneObjects({ projectId, chapterId, draftId: draft.id })
           if (!active) return
@@ -88,7 +103,7 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
     }
     void poll()
     return () => { active = false; clearTimeout(timer) }
-  }, [projectId, chapterId, draft.id, scene.id, initial, reload, editingSaved, loadSaved])
+  }, [projectId, chapterId, draft.id, draft.object_task_ids, draft.object_task_statuses, scene.id, initial, reload, editingSaved, loadSaved, onStaged])
   const reloadAssets = async () => {
     try {
       const { data } = await StudioChaptersService.storyboardObjectOptions({
@@ -104,12 +119,18 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
     setAction('refresh')
     setChangedObjects(true)
   }
-  const extract = async () => {
+  const extract = () => {
+    const { message } = loss(affected, true)
+    if (!message) return runExtraction()
+    Modal.confirm({ title: uiText("更新对象"), content: message, okText: uiText("确认提取"),
+      cancelText: uiText("取消"), onOk: () => runExtraction(draft.revision) })
+  }
+  const runExtraction = async (discardCandidateRevision?: number) => {
     setEditingSaved(false)
     setLoading(true)
     try {
       await StudioChaptersService.extractStoryboardObjects({
-        xStoryboardWindow,
+        xStoryboardWindow, discardCandidateRevision,
         projectId, chapterId, draftId: draft.id, sceneId: scene.id, requestId: crypto.randomUUID(),
       })
       setReferences(undefined)
@@ -129,10 +150,12 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
   }
   const skip = () => {
     const count = initial?.objects?.length ?? 0
-    if (!count) { setAction('skip'); return }
+    const { message } = loss(affected)
+    if (!count && !message) { setAction('skip'); return }
     Modal.confirm({
       title: uiText("跳过本场对象参考"), okText: uiText("确认跳过"), cancelText: uiText("取消"),
-      content: uiText("将清除本场已采用的 {{count}} 个对象及其参考。本场和依赖它的后场需要重新生成。", { count }),
+      content: <>{message && <p>{message}</p>}
+        {!!count && uiText("将清除本场已采用的 {{count}} 个对象及其参考。本场和依赖它的后场需要重新生成。", { count })}</>,
       onOk: () => setAction('skip'),
     })
   }
@@ -249,7 +272,7 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
           {pending && !editingSaved && <Space wrap>
             {uiText("待采用对象")}
             {!!changes.length && <Button disabled={saving || readOnly} onClick={() => void stage()}>{uiText("暂存候选修改")}</Button>}
-            <Button onClick={() => { setChangedObjects(false); setAction('discard') }}>
+            <Button onClick={discard}>
               {uiText("放弃候选")}
             </Button>
           </Space>}

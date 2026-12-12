@@ -1204,6 +1204,7 @@ export class StudioChaptersService {
         projectId,
         sceneId,
         requestId,
+        discardCandidateRevision,
         xStoryboardWindow,
     }: {
         chapterId: string,
@@ -1211,6 +1212,7 @@ export class StudioChaptersService {
         projectId: string,
         sceneId: string,
         requestId: string,
+        discardCandidateRevision?: (number | null),
         xStoryboardWindow?: (string | null),
     }): CancelablePromise<ApiResponse_TaskCreatedRead_> {
         return __request(OpenAPI, {
@@ -1227,6 +1229,7 @@ export class StudioChaptersService {
                 'project_id': projectId,
                 'scene_id': sceneId,
                 'request_id': requestId,
+                'discard_candidate_revision': discardCandidateRevision,
             },
             errors: {
                 422: `Validation Error`,

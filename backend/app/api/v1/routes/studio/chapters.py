@@ -420,9 +420,11 @@ async def storyboard_object_options(chapter_id: str, project_id: str, draft_id: 
 
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/objects', operation_id='extract_storyboard_objects')
 async def extract_storyboard_objects(chapter_id: str, project_id: str, draft_id: UUID, scene_id: str, request_id: UUID,
+        discard_candidate_revision: int | None = Query(default=None, ge=0),
         db: AsyncSession = Depends(editing_db)) -> ApiResponse[TaskCreatedRead]:
     """提取当前场次的对象候选。"""
-    return success_response(await storyboard_generation.extract_objects(db, project_id, chapter_id, draft_id, scene_id, request_id))
+    return success_response(await storyboard_generation.extract_objects(
+        db, project_id, chapter_id, draft_id, scene_id, request_id, discard_candidate_revision))
 
 
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/object-batch', operation_id='extract_storyboard_object_batch')
