@@ -90,6 +90,18 @@ try {
   }
   await choose(/修订 1.*完整交付/)
   await editor.locator('footer').getByText('controlled-text · 产物 1 份 · 文字模型检查 · 预计调用 1 次', { exact: true }).waitFor()
+  await editor.getByRole('tab', { name: '检查记录' }).click()
+  await page.route(/checks\/check\/products(?:\?|$)/, async route => {
+    const response = await route.fetch()
+    const payload = await response.json()
+    payload.data = payload.data.filter(row => row.run_id !== original.run_id)
+    await route.fulfill({ response, json: payload })
+  }, { times: 1 })
+  await editor.getByRole('tab', { name: '生成后检查' }).click()
+  await panel.getByText('所选产物已失效，请重新选择').waitFor()
+  assert.ok(await editor.getByRole('button', { name: '检查所选产物', exact: true }).isDisabled())
+  await editor.getByRole('tab', { name: '检查记录' }).click()
+  await editor.getByRole('tab', { name: '生成后检查' }).click()
   await panel.locator('summary').filter({ hasText: '保留红伞' }).click()
   await panel.getByText(/适用范围 第一段开头/).waitFor()
   const check = editor.getByRole('button', { name: '检查所选产物', exact: true })

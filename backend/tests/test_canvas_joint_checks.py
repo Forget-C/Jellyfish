@@ -107,6 +107,8 @@ async def test_joint_check_pins_both_sides(runtime, image_storage, tmp_path, mon
             approved = {**request, 'basis_hash': plan['basis_hash'], 'expected_calls': 1}
             assert (await client.post(endpoint + '/runs', json={**approved, 'products': selected[::-1]})).status_code == 409
             assert (await client.post(endpoint + '/runs', json={**approved, 'expected_calls': 2})).status_code == 409
+            assert (await client.post(endpoint + '/runs', json={**approved, 'check_model_id': 'frames'})).status_code == 409
+            assert not calls and (await client.get(url + '/checks/a/reports')).json()['data'] == []
             assert (await client.post(endpoint + '/preview', json={**request, 'products': [selected[0]] * 2})).status_code == 422
             response = await client.post(endpoint + '/runs', json=approved)
             assert response.is_success, response.text
