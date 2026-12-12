@@ -25,7 +25,9 @@ def test_shared_design_sources_keep_order_and_do_not_expand_candidate_only_input
 
 def test_sequential_output_views_keep_identity_availability_and_freshness():
     doc = CanvasDocument(id='c', project_id='p', name='test', cards=[{'id': 'source', 'type': 'model.text'},
-        {'id': 'target', 'type': 'model.text', 'input_bindings': [{'id': 'ref', 'input_port': 'text',
+        {'id': 'target', 'type': 'model.text',
+         'prompt': {'segments': [{'id': 'ref1', 'kind': 'reference', 'binding_id': 'ref'}]},
+         'input_bindings': [{'id': 'ref', 'input_port': 'text',
          'source': {'canvas_id': 'c', 'card_id': 'source', 'port_id': 'text', 'position': 1}}]}],
         edges=[{'id': 'edge', 'source_card': 'source', 'source_port': 'text', 'target_card': 'target', 'target_port': 'text'}],
         input_order={'target': {'text': ['edge']}})
