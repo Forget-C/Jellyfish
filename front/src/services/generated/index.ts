@@ -135,6 +135,7 @@ export type { ApiResponse_TaskOutputPageRead_ } from './models/ApiResponse_TaskO
 export type { ApiResponse_TaskPageRead_ } from './models/ApiResponse_TaskPageRead_';
 export type { ApiResponse_TaskResultRead_ } from './models/ApiResponse_TaskResultRead_';
 export type { ApiResponse_TaskStatusRead_ } from './models/ApiResponse_TaskStatusRead_';
+export type { ApiResponse_TemporaryInputs_ } from './models/ApiResponse_TemporaryInputs_';
 export type { ApiResponse_TextLabRunStatus_ } from './models/ApiResponse_TextLabRunStatus_';
 export type { ApiResponse_Union_ActorImageParametersRead__NoneType__ } from './models/ApiResponse_Union_ActorImageParametersRead__NoneType__';
 export type { ApiResponse_Union_DivisionAnalysis__NoneType__ } from './models/ApiResponse_Union_DivisionAnalysis__NoneType__';
@@ -669,6 +670,9 @@ export type { TaskSourceRead } from './models/TaskSourceRead';
 export type { TaskStatus } from './models/TaskStatus';
 export type { TaskStatusRead } from './models/TaskStatusRead';
 export type { TaskUpdate } from './models/TaskUpdate';
+export type { TemporaryInputs } from './models/TemporaryInputs';
+export type { TemporaryOpinion } from './models/TemporaryOpinion';
+export type { TemporarySave } from './models/TemporarySave';
 export type { TextChatInput } from './models/TextChatInput';
 export type { TextChatMessage } from './models/TextChatMessage';
 export type { TextContentCard } from './models/TextContentCard';

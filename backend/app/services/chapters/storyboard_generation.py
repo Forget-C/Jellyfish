@@ -212,7 +212,29 @@ async def progress(db: AsyncSession, row: StoryboardDraft, project_id: str) -> D
             run.status == 'succeeded' for run in runs):
         draft.conflicts = conflicts([tasks[run.task_id] for run in runs])
     draft.runs = runs
+    if row.temporary_edits:
+        saved = storyboards.TemporaryInputs.model_validate(row.temporary_edits['inputs'])
+        draft.temporary_edits = storyboards.applicable_inputs(draft, saved, row.temporary_edits['tasks'])
+        draft.outdated_edits = draft.temporary_edits != saved
     return draft
+
+
+async def save_temporary_edits(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUID,
+                               body: storyboards.TemporarySave) -> storyboards.TemporaryInputs:
+    """独立校验临时编辑版本，保存不改变业务修订或启动任务。"""
+    row = await lock_draft(db, project_id, chapter_id, draft_id)
+    if row.stage != 'configure' or row.revision != body.revision:
+        raise HTTPException(409, '草稿已变化，请核对后再保存临时编辑')
+    draft = await progress(db, row, project_id)
+    version = draft.temporary_edits.version if draft.temporary_edits else 0
+    saved = body.inputs.model_copy(update={'version': body.inputs.version + 1})
+    if saved == draft.temporary_edits:
+        return saved
+    if body.inputs.version != version or storyboards.applicable_inputs(draft, body.inputs, row.task_ids or {}) != body.inputs:
+        raise HTTPException(409, '临时编辑或候选已变化，请核对后再保存')
+    row.temporary_edits = {'inputs': saved.model_dump(mode='json'), 'tasks': dict(row.task_ids or {})}
+    row.record_action()
+    return saved
 
 
 async def submit_scene(db: AsyncSession, draft: DraftRead, scene: DraftScene, canvas: CanvasRead,
@@ -359,6 +381,24 @@ async def generation_target(db: AsyncSession, project_id: str, chapter_id: str, 
     return CanvasRead(id=canvas.id, project_id=project_id, revision=canvas.revision, document=canvas.document)
 
 
+def _consume_input(row: StoryboardDraft, task_id: str, shot: int | None = None) -> None:
+    """主动答复或采用描述后只移除已处理的输入，其他旧候选仍提示核对。"""
+    if not row.temporary_edits:
+        return
+    inputs = storyboards.TemporaryInputs.model_validate(row.temporary_edits['inputs'])
+    if shot is None:
+        if inputs.opinions.pop(task_id, None) is None:
+            return
+    else:
+        edits = inputs.descriptions.get(task_id)
+        if not edits or edits.pop(str(shot), None) is None:
+            return
+        if not edits:
+            del inputs.descriptions[task_id]
+    inputs.version += 1
+    row.temporary_edits = {**row.temporary_edits, 'inputs': inputs.model_dump(mode='json')}
+
+
 async def answer(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUID,
                  task_id: str, body: StoryboardAnswer) -> DraftRead:
     """只有当前草稿正在采用的任务可以继续处理答复。"""
@@ -367,6 +407,7 @@ async def answer(db: AsyncSession, project_id: str, chapter_id: str, draft_id: U
         raise HTTPException(409, '问题已变化，请刷新后继续')
     row.record_action()
     await TaskService(db).answer_storyboard_question(task_id, body, current_scene=True)
+    _consume_input(row, task_id)
     return await progress(db, row, project_id)
 
 
@@ -445,6 +486,8 @@ async def revise(db: AsyncSession, project_id: str, chapter_id: str, draft_id: U
         raise HTTPException(409, '该场候选尚未就绪')
     args = task.input_snapshot['run_args']
     revision = _revision_inputs(task, body)
+    if body.action == 'describe':
+        _consume_input(row, task.id, body.number - 1)
     continuity = SceneContinuity.model_validate(args['continuity']) if args.get('continuity') else None
     canvas = await generation_target(db, project_id, chapter_id, row, draft)
     updated = await submit_scene(db, draft, scene, canvas, continuity, revision=revision)

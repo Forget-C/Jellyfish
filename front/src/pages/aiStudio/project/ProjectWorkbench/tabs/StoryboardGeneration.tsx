@@ -10,9 +10,11 @@ import { StudioChaptersService, type GenerationRequest, type CandidateRevision, 
 import { SceneEvidence, useSceneProgress } from './StoryboardProgress'
 import { useUiText } from '../../../../../uiText'
 import { PageToolbar, WorkspaceLayout, WorkspaceScrollPanel } from '../../../../../components/layout/PageLayout'
+import type { useStoryboardTemporary } from './useStoryboardTemporary'
 import type { SaveDraftScenes } from './useStoryboardAutosave'
 
 type Props = {
+  temporary: ReturnType<typeof useStoryboardTemporary>
   sceneId?: string
   onScene: (id: string) => void
   autosave: SaveDraftScenes
@@ -27,24 +29,21 @@ type Props = {
   onBack: () => void
 }
 
-export function StoryboardGeneration({ projectId, chapterId, draft, progress, onDirty, onUpdate, onContext, onBack, autosave, blocked, sceneId, onScene }: Props) {
+export function StoryboardGeneration({ temporary, projectId, chapterId, draft, progress, onDirty, onUpdate, onContext, onBack, autosave, blocked, sceneId, onScene }: Props) {
   const uiText = useUiText()
   const navigate = useNavigate()
   const [batch, setBatch] = useState(false)
   const [submitting, setBusy] = useState(false)
-  const busy = submitting || blocked
+  const busy = submitting || blocked || temporary.pending
   const [error, setError] = useState('')
-  const [opinions, setOpinions] = useState<Record<string, string>>({})
+  const { opinions, descriptions: edits, choices } = temporary.inputs
   const [notes, setNotes] = useState<Record<string, string>>({})
   const [accepted, setAccepted] = useState(false)
-  const [choices, setChoices] = useState<Record<string, ObjectChoice>>({})
-  const [edits, setEdits] = useState<Record<string, Record<number, string>>>({})
   const unsavedShots = draft.runs?.some(run => run.shots?.some((shot, i) => {
     const value = edits[run.task_id]?.[i]
     return value !== undefined && value !== (run.descriptions?.[i] ?? shot)
   }))
-  const dirty = !!unsavedShots || accepted || Object.keys(choices).length > 0 ||
-    draft.runs?.some(run => run.question && opinions[run.question.id]) ||
+  const dirty = accepted ||
     draft.scenes.some(scene => scene.selected !== false && scene.predecessor_id && !scene.continuity_text &&
       notes[scene.id] && !draft.runs?.some(run => run.scene_id === scene.id))
   useLayoutEffect(() => { onDirty(dirty) }, [dirty, onDirty])
@@ -68,7 +67,7 @@ export function StoryboardGeneration({ projectId, chapterId, draft, progress, on
     setError('')
     try {
       const { data } = await send()
-      if (data) { onUpdate(data, started); setAccepted(false); setRetrySave(false); setChoices({}) }
+      if (data) { onUpdate(data, started); setAccepted(false); setRetrySave(false) }
     } catch (cause) { setError(apiErrorMessage(cause)) }
     finally { setBusy(false) }
   }
@@ -114,7 +113,7 @@ export function StoryboardGeneration({ projectId, chapterId, draft, progress, on
     if (!question) return
     void update(() => StudioChaptersService.answerChapterStoryboard({ ...location, taskId: run.task_id,
       requestBody: { action, question_id: question.id, draft_revision: question.draft_revision,
-        opinion: action === 'opinion' ? opinions[question.id] : null },
+        opinion: action === 'opinion' ? opinions[run.task_id]?.text : null },
     }))
   }
   const generateLabel = draft.scenes.length === 1 ? uiText("开始生成")
@@ -206,13 +205,17 @@ export function StoryboardGeneration({ projectId, chapterId, draft, progress, on
             <Space wrap>
               <Button disabled={busy} onClick={() => answer(run, 'agree')}>{uiText("同意建议")}</Button>
               <Button disabled={busy} onClick={() => answer(run, 'reject')}>{uiText("拒绝建议")}</Button>
-              <Input value={opinions[run.question.id] || ''} aria-label={uiText("其他意见")} onChange={event => setOpinions({ ...opinions, [run.question!.id]: event.target.value })} />
-              <Button disabled={busy || !opinions[run.question.id]?.trim()} onClick={() => answer(run, 'opinion')}>{uiText("提交意见")}</Button>
+              <Input value={opinions[run.task_id]?.text ?? ''} maxLength={16000} aria-label={uiText("其他意见")}
+                onChange={event => temporary.change({ opinions: { ...opinions, [run.task_id]: {
+                  question_id: run.question!.id, draft_revision: run.question!.draft_revision, text: event.target.value,
+                } } })} />
+              <Button disabled={busy || !opinions[run.task_id]?.text.trim()} onClick={() => answer(run, 'opinion')}>{uiText("提交意见")}</Button>
             </Space>
           </>}
           {run.status === 'succeeded' && <>
             <h4>{uiText("镜头草案")}</h4>
-            <CandidateShots edited={edits[run.task_id] ?? {}} setEdited={value => setEdits({ ...edits, [run.task_id]: value })}
+            <CandidateShots edited={edits[run.task_id] ?? {}} setEdited={value => temporary.change({ descriptions: { ...edits, [run.task_id]: value } })}
+              inputDisabled={submitting || blocked}
               run={run} busy={busy} title={draft.scenes.find(item => item.id === run.scene_id)!.title}
               onRevise={change => void update(() => StudioChaptersService.reviseChapterStoryboard({
                 ...location, requestBody: { ...change, task_id: run.task_id, revision: draft.revision },
@@ -221,7 +224,7 @@ export function StoryboardGeneration({ projectId, chapterId, draft, progress, on
           </>}
         </section>}
         {!!draft.conflicts?.length && <ObjectReview conflicts={draft.conflicts} scenes={draft.scenes}
-          choices={choices} setChoices={setChoices} busy={busy} />}
+          choices={choices} setChoices={value => temporary.change({ choices: value })} busy={busy} />}
       </>}
     </WorkspaceScrollPanel>
     </div>
@@ -229,7 +232,8 @@ export function StoryboardGeneration({ projectId, chapterId, draft, progress, on
 }
 
 
-function CandidateShots({ run, title, busy, onRevise, edited, setEdited }: {
+function CandidateShots({ run, title, busy, inputDisabled, onRevise, edited, setEdited }: {
+  inputDisabled: boolean
   edited: Record<number, string>
   setEdited: (value: Record<number, string>) => void
   run: SceneRun
@@ -249,7 +253,7 @@ function CandidateShots({ run, title, busy, onRevise, edited, setEdited }: {
     return <div key={i}>
       <p>{uiText("镜头")} {i + 1} · {shot}</p>
       <Input.TextArea aria-label={uiText("{{scene}}镜头 {{number}} 描述", { scene: title, number: i + 1 })}
-        disabled={busy} maxLength={4000} autoSize={{ minRows: 1, maxRows: 5 }} value={value}
+        disabled={inputDisabled} maxLength={4000} autoSize={{ minRows: 1, maxRows: 5 }} value={value}
         onChange={event => setEdited({ ...edited, [i]: event.target.value })} />
       {value !== description && <Button disabled={busy || !value.trim()}
         onClick={() => onRevise({ action: 'describe', number: i + 1, description: value.trim() })}>{uiText("保存镜头描述")}</Button>}

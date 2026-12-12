@@ -6,6 +6,7 @@ import type { DraftScene } from './DraftScene';
 import type { ObjectConflict } from './ObjectConflict';
 import type { SceneContext } from './SceneContext';
 import type { SceneRun } from './SceneRun';
+import type { TemporaryInputs } from './TemporaryInputs';
 /**
  * 本次流程采用的整章正文与场次范围。
  */
@@ -27,4 +28,6 @@ export type DraftRead = {
     blocked_scenes?: Record<string, string>;
     conflicts?: Array<ObjectConflict>;
     runs?: Array<SceneRun>;
+    temporary_edits?: (TemporaryInputs | null);
+    outdated_edits?: boolean;
 };

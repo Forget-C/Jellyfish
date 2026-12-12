@@ -14,6 +14,7 @@ import type { ApiResponse_ObjectOptions_ } from '../models/ApiResponse_ObjectOpt
 import type { ApiResponse_PaginatedData_ChapterCanvasSummary__ } from '../models/ApiResponse_PaginatedData_ChapterCanvasSummary__';
 import type { ApiResponse_PaginatedData_ChapterRead__ } from '../models/ApiResponse_PaginatedData_ChapterRead__';
 import type { ApiResponse_TaskCreatedRead_ } from '../models/ApiResponse_TaskCreatedRead_';
+import type { ApiResponse_TemporaryInputs_ } from '../models/ApiResponse_TemporaryInputs_';
 import type { ApiResponse_Union_DivisionAnalysis__NoneType__ } from '../models/ApiResponse_Union_DivisionAnalysis__NoneType__';
 import type { BatchVideoModel } from '../models/BatchVideoModel';
 import type { CandidateRevision } from '../models/CandidateRevision';
@@ -27,6 +28,7 @@ import type { GenerationRequest } from '../models/GenerationRequest';
 import type { SceneContextEdit } from '../models/SceneContextEdit';
 import type { StoryboardAnswer } from '../models/StoryboardAnswer';
 import type { TaskRetryRequest } from '../models/TaskRetryRequest';
+import type { TemporarySave } from '../models/TemporarySave';
 import type { CancelablePromise } from '../core/CancelablePromise';
 import { OpenAPI } from '../core/OpenAPI';
 import { request as __request } from '../core/request';
@@ -350,6 +352,45 @@ export class StudioChaptersService {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/api/v1/studio/chapters/{chapter_id}/storyboard-drafts/{draft_id}/editor',
+            path: {
+                'chapter_id': chapterId,
+                'draft_id': draftId,
+            },
+            headers: {
+                'x-storyboard-window': xStoryboardWindow,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Save Storyboard Temporary Edits
+     * 只保存未提交的意见、描述和整合选择。
+     * @returns ApiResponse_TemporaryInputs_ Successful Response
+     * @throws ApiError
+     */
+    public static saveStoryboardTemporaryEdits({
+        chapterId,
+        draftId,
+        projectId,
+        requestBody,
+        xStoryboardWindow,
+    }: {
+        chapterId: string,
+        draftId: string,
+        projectId: string,
+        requestBody: TemporarySave,
+        xStoryboardWindow?: (string | null),
+    }): CancelablePromise<ApiResponse_TemporaryInputs_> {
+        return __request(OpenAPI, {
+            method: 'PUT',
+            url: '/api/v1/studio/chapters/{chapter_id}/storyboard-drafts/{draft_id}/temporary-edits',
             path: {
                 'chapter_id': chapterId,
                 'draft_id': draftId,
