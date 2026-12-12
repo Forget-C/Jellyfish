@@ -1035,12 +1035,14 @@ async def test_auto_approval_follows_user_words_and_preserves_conflicts(canvas_c
     if conflict or write_conflict:
         action = 'edit'
     if action == 'release':
-        draft['cards'].append({'id': 'reference', 'type': 'content.text', 'text': '原文'})
-        draft['edges'] = [{'id': 'linked', 'source_card': 'reference', 'source_port': 'text',
-                           'target_card': 'target', 'target_port': 'text'}]
-        draft['input_order'] = {'target': {'text': ['linked']}}
-        card['input_bindings'] = [{'id': 'selected-text', 'input_port': 'text', 'source': {
-            'canvas_id': canvas['id'], 'card_id': 'reference', 'port_id': 'text', 'position': 0,
+        # 独立素材绑定可单独解除，不涉及删除提示词正文片段。
+        card['type'] = 'model.image'
+        draft['cards'].append({'id': 'reference', 'type': 'model.image'})
+        draft['edges'] = [{'id': 'linked', 'source_card': 'reference', 'source_port': 'image',
+                           'target_card': 'target', 'target_port': 'image'}]
+        draft['input_order'] = {'target': {'image': ['linked']}}
+        card['input_bindings'] = [{'id': 'selected-image', 'input_port': 'image', 'source': {
+            'canvas_id': canvas['id'], 'card_id': 'reference', 'port_id': 'image', 'position': 0,
         }}]
     saved = await canvas_client.put(url, json={'request_id': 'initial', 'expected_revision': 0, 'document': draft})
     assert saved.status_code == 200, saved.text
@@ -1052,7 +1054,7 @@ async def test_auto_approval_follows_user_words_and_preserves_conflicts(canvas_c
     name = 'preview_canvas_changes'
     target = {'edit': {'kind': 'video_prompt_segment', 'segment_id': 'first'},
               'delete': {'kind': 'delete_card'},
-              'release': {'kind': 'release_binding', 'binding_id': 'selected-text'}}[action]
+              'release': {'kind': 'release_binding', 'binding_id': 'selected-image'}}[action]
     original_send = httpx.AsyncClient.send
 
     async def respond(client, request, **kwargs):
