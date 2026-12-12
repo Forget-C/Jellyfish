@@ -11,7 +11,7 @@ from tests.test_generation_canvas_checks import save_canvas, shot_binding
 from tests.test_generation_canvas_runs import runtime  # noqa: F401
 
 
-async def save_requirements(runtime, cards, prompt='', criterion=None):
+async def save_requirements(runtime, cards, prompt=''):
     model = {'id': 'model', 'type': 'model.video', 'config': {'seconds': 5},
              'input_bindings': [shot_binding(runtime.document, card['id']) for card in cards if card['type'] == 'direction.shot'],
              'prompt': {'segments': [{'id': 'brief', 'kind': 'text', 'text': prompt}]}}
@@ -24,11 +24,6 @@ async def save_requirements(runtime, cards, prompt='', criterion=None):
         'id': 'observe', 'source_card': 'model', 'source_port': 'check_basis',
         'target_card': 'check', 'target_port': 'check_basis',
     }], 'input_order': {'model': {'text': [edge['id'] for edge in edges]}, 'check': {'check_basis': ['observe']}}}
-    if criterion:
-        document['cards'].append(criterion)
-        document['edges'].append({'id': 'criterion-link', 'source_card': criterion['id'], 'source_port': 'criterion',
-                                  'target_card': 'shot', 'target_port': 'acceptance_basis'})
-        document['input_order']['shot'] = {'acceptance_basis': ['criterion-link']}
     await save_canvas(runtime.client, runtime.url, document, 1)
     return (runtime.url + f'/checks/check')
 
@@ -118,9 +113,7 @@ async def test_consistency_requires_two_real_requirements_with_common_scope(runt
     ('画面要高级', {'outcome': 'risk', 'missing_basis': 'observable_result', 'requirement_excerpt': '机位卡缺失'}, 'indeterminate'),
 ])
 @pytest.mark.asyncio
-async def test_reviewability_is_anchored_to_adopted_criterion_and_actual_prompt(runtime, monkeypatch, standard, reply, outcome):
-    criterion = {'id': 'criterion', 'type': 'direction.criterion', 'criterion_id': 'result',
-                 'name': '已采用验收要求', 'standard': {'state': 'fact', 'text': standard}}
+async def test_reviewability_is_anchored_to_adopted_shot_and_actual_prompt(runtime, monkeypatch, standard, reply, outcome):
     prompt = '门打开后双手始终完整可见，固定机位正对人物。'
 
     class Model:
@@ -129,21 +122,21 @@ async def test_reviewability_is_anchored_to_adopted_criterion_and_actual_prompt(
 
         async def ainvoke(self, messages):
             body = json.loads(messages[1].content)
-            assert body['requirement']['source']['card_id'] == 'criterion'
+            assert body['requirement']['source']['card_id'] == 'shot'
             assert prompt in body['submitted_text']
             return SimpleNamespace(content=json.dumps({
                 'message': '核对当前实际依据', 'requirement_excerpt': standard, **reply,
             }))
 
     monkeypatch.setattr('app.task_worker.build_langchain_chat', Model)
-    shot = {'id': 'shot', 'type': 'direction.shot', 'estimated_duration': {'text': '5 秒', 'state': 'fact'}}
-    checks = await save_requirements(runtime, [shot], prompt=prompt, criterion=criterion)
+    shot = {'id': 'shot', 'type': 'direction.shot', 'visible_result': {'state': 'fact', 'text': standard}}
+    checks = await save_requirements(runtime, [shot], prompt=prompt)
     result = await check_category(runtime, checks, 'P09', recheck=outcome == 'conforming')
     assert result['outcome'] == outcome
     assert '机位卡' not in result['message']
     if outcome in ('conforming', 'risk'):
         evidence, = result['text_evidence']
-        assert evidence['source']['card_id'] == 'criterion' and evidence['excerpt'] == standard
+        assert evidence['source']['card_id'] == 'shot' and evidence['excerpt'] == standard
     if outcome == 'risk':
         assert '可观察结果' in result['message']
 

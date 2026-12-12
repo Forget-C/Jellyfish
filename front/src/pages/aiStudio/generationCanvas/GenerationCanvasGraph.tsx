@@ -920,7 +920,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
     const card = (type === 'content.text' || type === 'content.basis') ? { id: crypto.randomUUID(), type, type_version: 1, text: '' }
       : ['content.character', 'content.prop', 'content.costume', 'content.place'].includes(type) ? { id: crypto.randomUUID(), type, type_version: 1, object_id: null, name: '', category: type.split('.')[1], text: '', source_locator: '' }
       : type === 'direction.shot' ? { id: crypto.randomUUID(), type, shot_id: crypto.randomUUID(), name: '', input_bindings: [], scope: {} }
-      : type === 'direction.criterion' ? { id: crypto.randomUUID(), type, criterion_id: crypto.randomUUID(), name: '', input_bindings: [], scope: {} }
+      : type === 'direction.criterion' ? { id: crypto.randomUUID(), type, criterion_id: crypto.randomUUID(), name: '', scope: {} }
       : type.startsWith('reference.') ? { id: crypto.randomUUID(), type, type_version: 2, name: '', angle: '正面' }
       : type.startsWith('processor.') ? { id: crypto.randomUUID(), type, type_version: 1 }
       : type === 'review.check' ? { id: crypto.randomUUID(), type, type_version: 1, disabled_items: [] }
@@ -1502,7 +1502,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
   }
   const [uploadText, setUploadText] = useState<string>()
   const [uploadLibrary, setUploadLibrary] = useState(false)
-  const sourcePorts = (card: GenerationCard) => isReferenceDesign(card) ? inputPorts(card).filter(port => ['text', 'image', 'video', 'participant', 'acceptance_basis'].includes(port))
+  const sourcePorts = (card: GenerationCard) => isReferenceDesign(card) ? inputPorts(card).filter(port => ['text', 'image', 'video', 'participant'].includes(port))
     : [...(capability(card)?.input_ports || []), ...(card.type === 'model.video' ? ['video'] : [])]
   const modelSources = (card: GenerationCard) => <Dropdown trigger={['click']} placement="topRight" overlayStyle={{ minWidth: 200 }} disabled={readonly} menu={{ items: [
     { key: 'upload', label: uiText("上传参考素材"), children: [
@@ -1570,6 +1570,20 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
         {designDestination?.action === '查看卡片' && <div role="status">{uiText("无法定位原位置。问题所指的设计字段或引用已不可用。")}</div>}
         {/* 只读文本仍可聚焦选取；写入由正文readOnly和导入禁用保护。 */}
         {DetailRenderer && <ConfigProvider componentDisabled={detailReadonly}><fieldset disabled={detailReadonly && !(detailCard.type === 'review.check' || detailCard.type === 'content.text' || !!source && detailCard.type === 'content.basis' || detailCard.type?.startsWith('model.') || isReferenceDesign(detailCard))} className="generation-card-body" data-canvas-details={document.id} data-card-details={detailCard.id}><DesignReferenceBoundary onChange={updateCard} onDisconnect={id => { const edge = latest.current.edges?.find(item => item.id === id); if (edge) removeEdge(edge) }} onLocateDesign={(cardId, fieldId) => { setDesignFieldTarget({ cardId, fieldId, serial: Date.now() }); navigateInspection.current(cardId) }} targetField={targetField} card={detailCard} document={document} savedRevision={savedRevision} modelOutputs={runtime?.outputs} sourceActions={sourceStack ? undefined : modelSources(detailCard)} disabled={detailReadonly} editorOpen={detailId === detailCard.id}><DetailRenderer onTransferProduction={target => setProduction({ source: detailCard.id, target })} suppressAutomaticDefaults={!!diagnostic || !!source || detailCard.id !== detailId} requirementNameValidationRequested={invalidRequirementNames.has(detailCard.id)} onLocateDesign={(cardId, fieldId) => { setDesignFieldTarget({ cardId, fieldId, serial: Date.now() }); navigateInspection.current(cardId) }} onUndoDesign={history?.canUndo && !detailReadonly ? history.undo : undefined} editorOpen={detailId === detailCard.id} savedCard={savedDocument?.cards?.find(card => card.id === detailCard.id)} savedRevision={savedRevision} documentPending={!!editingStatus} key={detailCard.id} card={detailCard} document={document} projectId={(document.project_id || '')} onChange={updateCard}
+          onLinkShot={shotId => {
+            const current = latest.current
+            const shot = current.cards?.find(item => item.id === shotId)
+            if (!shot || !('productions' in shot) || detailReadonly) return
+            // 操作时只补齐直接关联，整批校验成功后写入一次撤销历史。
+            let next = current
+            for (const item of shot.productions || []) {
+              const result = operations.connect(next, { id: crypto.randomUUID(), source_card: detailCard.id,
+                source_port: 'criterion', target_card: item.model_card_id, target_port: 'acceptance_basis' })
+              if (!result.document) { setReason(result.reason); return }
+              next = result.document
+            }
+            if (next !== current) edit(next)
+          }}
           onAcceptanceToggle={(sourceId, enabled) => {
             const current = latest.current
             const edge = current.edges?.find(item => item.target_card === detailCard.id && item.source_card === sourceId && item.target_port === 'acceptance_basis')
@@ -1652,7 +1666,6 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
     <WorkbenchModal title={uiText("删除 {{value1}} 张卡片？", { value1: pendingDeletion?.length || 0 })} open={!!pendingDeletion} width={480} onCancel={() => setPendingDeletion(undefined)} footer={<WorkbenchDialogActions secondary={<Button onClick={() => setPendingDeletion(undefined)}>{uiText("取消")}</Button>}><Button variant="danger" onClick={() => { const ids = pendingDeletion; setPendingDeletion(undefined); if (ids) removeCards(ids, true) }}>{uiText("确认删除")}</Button></WorkbenchDialogActions>}>
       {uiText("相关连线将一并移除，可撤销恢复；已生成的媒体文件保留。")}
       {cards.some(card => card.type?.startsWith('model.') && pendingDeletion?.includes(card.id)) && <p>{uiText("关联结果卡会随生成卡一并移除，已独立的内容卡按本次选择处理。")}</p>}
-      {cards.filter(card => 'input_bindings' in card && card.input_bindings?.some(binding => binding.input_port === 'acceptance_basis' && pendingDeletion?.includes(binding.source.card_id)) && !pendingDeletion?.includes(card.id)).map(card => <p key={card.id}>{uiText("将解除")} {cardLabel(card.id)} {uiText("的验收关联，后续生成不再自动带入该要求。")}</p>)}
     </WorkbenchModal>
     <Modal title={uiText("堆叠内容（只读）")} open={!!stacks.find(group => group.id === viewStackId)} onCancel={() => setViewStackId(undefined)} footer={null} width={1100} maskClosable destroyOnHidden>
       <div className="generation-stack-reading" onClick={event => { if (event.target === event.currentTarget) setViewStackId(undefined) }}>

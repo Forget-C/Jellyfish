@@ -36,12 +36,11 @@ def connection_policies(cards):
                        if output.value_kind in port.accepts
                        and not (target.type.startswith('processor.') and source.type not in ('content.video', 'model.video'))
                        and not (target.type.startswith('reference.') and port.id == 'image_source' and source.type != 'content.image')
-                       and not (target.type.startswith('reference.') and port.id == 'name' and source.type != target.type.replace('reference.', 'content.'))
-                       and not (source.type == 'direction.criterion' and target.type.startswith(('direction.', 'model.')) and output.id == 'text')]
+                       and not (target.type.startswith('reference.') and port.id == 'name' and source.type != target.type.replace('reference.', 'content.'))]
             for output, port in options:
                 mode = 'candidate'
                 if len(options) == 1:
-                    if source.type == 'direction.criterion' and target.type.startswith(('direction.', 'model.')) and output == 'criterion' and port == 'acceptance_basis':
+                    if source.type == 'direction.criterion' and target.type.startswith('model.') and output == 'criterion' and port == 'acceptance_basis':
                         mode = 'associate_acceptance'
                 policies.append(CanvasConnectionPolicy(source_type=source.type, source_port=output, target_type=target.type, target_port=port,
                     adoption_allowed=adoption_allowed(source.type, output, port), connect=mode, cancel='keep_connection' if mode == 'candidate' else 'remove_connection',

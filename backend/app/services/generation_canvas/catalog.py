@@ -3,7 +3,7 @@ from typing import get_args
 from app.core.contracts.canvas_catalog import CanvasCatalog, CanvasCardTypeDefinition, CanvasInputPortDefinition, CanvasOutputPortDefinition, CanvasDesignFieldDefinition
 from app.core.contracts.generation_canvas import DesignField, ReferenceDesignField
 from app.schemas.generation_canvas import CanvasDocument, ImageContentCard, VideoContentCard, AudioContentCard, NamedImageReferenceCard, ImageModelCard, VideoModelCard
-from app.services.generation_canvas import narrative, guidance
+from app.services.generation_canvas import narrative
 
 CARD_TITLES = {'processor.pick_frame': '选帧为图片', 'processor.audio_track': '提取音轨', 'processor.first_frame': '提取首帧', 'processor.last_frame': '提取尾帧', 'review.check': '验收卡', 'direction.criterion': '验收要求卡', 'direction.shot': '镜头卡', 'reference.character': '角色参考卡', 'reference.place': '场所参考卡', 'reference.prop': '道具参考卡', 'reference.costume': '服装参考卡', 'content.character': '人物描述卡', 'content.prop': '道具描述卡', 'content.costume': '服装描述卡', 'content.place': '场所描述卡', 'content.text': '文本内容卡', 'content.basis': '原文／创作依据卡', 'content.image': '图片内容卡', 'content.video': '视频内容卡', 'content.audio': '音频内容卡', 'model.text': '文本生成卡', 'model.image': '图片生成卡', 'model.video': '视频生成卡'}
 
@@ -26,14 +26,12 @@ def input_definition(card_type, port):
 
 def ports_compatible(source_port, receiver_type, target_port, source_type=None):
     """只判断声明的值种类；具体对象类别和实际采用仍由接收业务校验。"""
-    if source_type == 'direction.criterion' and receiver_type.startswith('direction.') and source_port == 'text':
-        return False
     return VALUE_KINDS[source_port] in input_definition(receiver_type, target_port).accepts
 
 
 def design_fields(card_model):
     """目录声明具体卡片可定位的设计字段，不将它们变为独立采用项。"""
-    labels = narrative.FIELD_LABELS | guidance.FIELD_LABELS
+    labels = narrative.FIELD_LABELS
     names = [name for name, field in card_model.model_fields.items() if field.annotation is ReferenceDesignField]
     owner = card_model
     definitions = []

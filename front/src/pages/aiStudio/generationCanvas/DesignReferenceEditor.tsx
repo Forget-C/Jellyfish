@@ -1,7 +1,6 @@
 import { useUiText } from '../../../uiText'
 import { CanvasAssociations, type AssociationEntry, type AssociationDetailContext } from './CanvasAssociations'
 import { associationSources, includeConnectedSources, associationIssues } from './associationSources'
-import type { AcceptanceCriterionCard } from '../../../services/generated'
 import { DesignCandidateRelations } from './DesignCandidateRelations'
 import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
 import { createContext, useContext, useEffect, useId, useRef, type ComponentProps, type ReactNode } from 'react'
@@ -18,7 +17,6 @@ import { useGraphRules } from './CanvasCatalogContext'
 import { useCardCandidates } from './useCardCandidates'
 import { referenceLabels } from './referenceLabels'
 import { MediaPreview } from './MediaContentEditor'
-import { AcceptanceBasisDetails } from './AcceptanceBasisDetails'
 import { CanvasTextPreview } from '../../../components/workbench/CanvasTextPreview'
 
 type TargetField = { fieldId: string; segmentId?: string; serial: number }
@@ -83,8 +81,6 @@ export function DesignReferenceEditor({ card, document, savedRevision, modelOutp
     }
   })
   const renderDetails = (entry: AssociationEntry, { close }: AssociationDetailContext) => {
-    const source = document.cards?.find(value => value.id === entry.outputs[0].source.card_id)
-    if (source?.type === 'direction.criterion') return <AcceptanceBasisDetails current={source as AcceptanceCriterionCard} receiverId={card.id} document={document} disabled={disabled} onDisconnect={onDisconnect} onLocateDesign={onLocateDesign} onClose={close} />
     return <>{entry.outputs.map(item => {
       const key = sourceKey(item.source), candidate = candidates.find(value => sourceKey(value.source) === key)
       if (!candidate) return null

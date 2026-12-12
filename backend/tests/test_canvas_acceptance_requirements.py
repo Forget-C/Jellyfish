@@ -38,12 +38,19 @@ async def test_criteria_are_not_generation_instructions(runtime, monkeypatch):
         shared = {'id': 'group', 'type': 'direction.criterion', 'name': '标准', 'criterion_id': 'criteria',
                   'acceptance_requirements': [{'id': 'hand', 'content': '右手握伞', 'source': '原文', 'importance': 'required'},
                                               {'id': 'shot', 'content': '保持中景', 'scope': '全程', 'stage': 'post', 'importance': 'advisory'}]}
-        doc['cards'].extend([shared, {'id': 'second', 'type': 'model.image'}])
+        shot = {'id': 'shot', 'type': 'direction.shot', 'productions': [
+            {'model_card_id': 'm', 'role': 'text'}, {'model_card_id': 'second', 'role': 'alternative'}]}
+        doc['cards'].extend([shared, {'id': 'second', 'type': 'model.image'}, shot])
         doc['edges'] = [{'id': target, 'source_card': 'group', 'source_port': 'criterion', 'target_card': target,
                          'target_port': 'acceptance_basis'} for target in ('m', 'second')]
         doc['input_order'] = {key: {'acceptance_basis': [key]} for key in ('m', 'second')}
         await save_canvas(client, url, doc, 1)
         await generate('associated')
+        moved = shot['productions'].pop(0)
+        doc['cards'].append({'id': 'other', 'type': 'direction.shot', 'productions': [moved]})
+        doc['cards'].append({'id': 'new', 'type': 'model.text', 'model_id': runtime.model_id,
+                             'prompt': doc['cards'][0]['prompt']})
+        shot['productions'].append({'model_card_id': 'new', 'role': 'text'})
         shared['name'] = '新标准'
         shared['acceptance_requirements'].reverse()
         shared['acceptance_requirements'][0].update(enabled=False, content='检查背景')
@@ -56,6 +63,9 @@ async def test_criteria_are_not_generation_instructions(runtime, monkeypatch):
         assert first['id'] == 'shot' and not first['enabled'] and first['content'] == '检查背景'
         assert second['id'] == 'hand' and second['source'] == '原文'
         assert {edge['target_card'] for edge in reopened['edges']} == {'m', 'second'}
+        for target, expected in [('m', ['只检查开头', '右手握伞']), ('new', [])]:
+            preview = (await client.get(url + '/checks/' + target)).json()['data']
+            assert [item['requirement'] for item in preview['items'] if item.get('standard')] == expected
         await generate('updated')
         assert len(sent) == 3 and sent[0] == sent[1] == sent[2]
         assert sent[0][0] == ['Frozen prompt']
@@ -167,13 +177,23 @@ async def test_positioned_requirement_frozen_at_admission_and_checked_against_cu
         segments.insert(1, {**ref, 'card_id': 'm'})
         await save_canvas(client, url, document, 5)
         await execute('local', '开头本卡要求结尾')
+        local = model.pop('acceptance_requirements')
+        blocked = await save_canvas(client, url, document, 6, expected_status=422)
+        assert blocked['detail']['code'] == 'REQUIREMENT_IN_USE'
+        model['acceptance_requirements'] = local
         segments[1] = ref
         group['acceptance_requirements'].remove(hand)
+        blocked = await save_canvas(client, url, document, 6, expected_status=422)
+        assert blocked['detail']['target']['segment_id'] == 'ref'
+        segments[1] = {**ref, 'requirement_id': 'missing'}
         await save_canvas(client, url, document, 6)
         broken = (await client.post(url + '/precheck', json={'card_id': 'm'})).json()['data']
         assert not broken['can_run']
         assert any(issue['target'].get('segment_id') == 'ref' and 'run' in issue['blocks'] for issue in broken['diagnostics'])
         group['acceptance_requirements'].append(hand)
+        document['edges'] = []
+        document['input_order'] = {}
+        segments[1] = ref
         hand['enabled'] = False
         segments.append({**ref, 'id': 'repeat'})
         await save_canvas(client, url, document, 7)

@@ -538,8 +538,6 @@ class DesignCard(CardDefinition):
     name: str = ''
     scope: DesignScope = Field(default_factory=DesignScope)
     source_locator: str = ''
-    input_bindings: list[InputBinding] = Field(default_factory=list)
-    output_ports: ClassVar[tuple[str, ...]] = ('text',)
 
 
 class AcceptanceCriterionCard(DesignCard):
@@ -547,10 +545,7 @@ class AcceptanceCriterionCard(DesignCard):
     type: Literal['direction.criterion'] = Field(default='direction.criterion', json_schema_extra={'enum': ['direction.criterion']})
     acceptance_requirements: AcceptanceRequirements = Field(default_factory=list, exclude_if=lambda value: not value)
     criterion_id: str | None = Field(default=None, min_length=1, max_length=64)
-    standard: ReferenceDesignField = Field(default_factory=lambda: ReferenceDesignField(purpose='constraint'))
-    output_ports: ClassVar[tuple[str, ...]] = ('text', 'criterion')
-
-    input_ports: ClassVar[tuple[str, ...]] = ('text', 'image', 'video')
+    output_ports: ClassVar[tuple[str, ...]] = ('criterion',)
 
 
 class ShotProduction(BaseModel):
@@ -568,7 +563,8 @@ class ShotDesignCard(DesignCard):
     narrative_role: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
     visible_result: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
     estimated_duration: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
-    input_ports: ClassVar[tuple[str, ...]] = ('participant', 'acceptance_basis', 'text', 'image', 'video')
+    input_bindings: list[InputBinding] = Field(default_factory=list)
+    input_ports: ClassVar[tuple[str, ...]] = ('participant', 'text', 'image', 'video')
     output_ports: ClassVar[tuple[str, ...]] = ('text', 'shot')
 
     @model_validator(mode='after')

@@ -30,7 +30,7 @@ export function createCanvasOperations({ connectionReason, sourceOptions, connec
     let changed = connect(document, edge)
     // 同一来源的静态用途随连接一并开放。
     for (const option of sourceOptions(document, edge.source_card, edge.target_card)) {
-      if (!findConnection(changed, option)) changed = connect(changed, { ...option, id: crypto.randomUUID(), result_scope: sameResultConnection(edge, option) ? edge.result_scope : undefined }, false)
+      if (!findConnection(changed, option)) changed = connect(changed, { ...option, id: crypto.randomUUID(), result_scope: sameResultConnection(edge, option) ? edge.result_scope : undefined })
     }
     return { document: changed }
   }
@@ -91,7 +91,7 @@ export function createCanvasOperations({ connectionReason, sourceOptions, connec
           target_card: edge.target_card, target_port: edge.target_port,
           ...(survives ? { order_anchor: { edge_id: edge.id, position: source.position } } : {}) }
         if (!connectionPolicy(next, replacement)) return { reason: '下游的原用途无法接收此固定内容' }
-        next = connect(next, replacement, false)
+        next = connect(next, replacement)
         const priorOrder = document.input_order?.[edge.target_card]?.[edge.target_port] || []
         const siblings = (document.edges || []).filter(item => item.order_anchor?.edge_id === edge.id)
         const siblingIds = new Set(siblings.map(item => item.id))
@@ -126,7 +126,6 @@ export function createCanvasOperations({ connectionReason, sourceOptions, connec
       }
       let changed: CanvasDocument = { ...document, cards: document.cards?.map(card => card.id === next.id ? next : card) }
       if ('input_bindings' in next) {
-        for (const edge of document.edges || []) if (edge.target_card === next.id && !(edge.target_port === 'acceptance_basis' && next.type?.startsWith('model.')) && connectionPolicy(document, edge)?.cancel === 'remove_connection' && !next.input_bindings?.some(binding => binding.source.card_id === edge.source_card && binding.source.port_id === edge.source_port && binding.input_port === edge.target_port)) changed = disconnect(changed, edge.id)
       }
       // 已明确选择内容与用途时，一次更新同时补足直接来源边。
       if ('input_bindings' in next) for (const binding of next.input_bindings || []) {
@@ -182,7 +181,7 @@ export function createCanvasOperations({ connectionReason, sourceOptions, connec
         const protection = referenceProtection(document, connectionPolicy, id, undefined, ids)
         if (protection) {
           const source = document.cards?.find(card => card.id === id)
-          if (source?.type === 'content.text') {
+          if (source?.type === 'content.text' || source?.type === 'direction.criterion') {
             const targets = [...new Set(protection.blockers.map(item => item.cardId))]
             const message = uiText("请先替换或解除以下卡片中的引用：{{targets}}", {
               targets: targets.map(target => document.display_titles?.[`card:${target}`] || cardLabel(target)).join('、'),

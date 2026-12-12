@@ -63,7 +63,6 @@ class CanvasBasis:
     _outputs: dict[str, list[CanvasResolvedOutput]] = field(repr=False)
     _model_context: CanvasModelContext = field(repr=False)
     _actual: dict = field(repr=False)
-    _include_acceptance: bool = field(default=True, repr=False)
     _include_dependencies: bool = field(default=True, repr=False)
 
     @property
@@ -170,7 +169,6 @@ class CanvasBasis:
                 used_sources.update(ref.source.card_id for ref, _, _ in design_field_references(cards[source_id], effective=True))
         context = self._model_context
         return {'document': self._document.model_dump(), 'revision': self.compiled.revision,
-            'include_acceptance': self._include_acceptance,
             'include_dependencies': self._include_dependencies,
             'outputs': {key: [item.model_dump() for item in values] for key, values in self._outputs.items() if key in used_sources},
             'execution_config': context.execution_config,
@@ -210,13 +208,13 @@ def _video_parameters(config: dict, compiled: CanvasCompiledInput, capability: C
 
 def build_basis(document: CanvasDocument, card_id: str, outputs: dict[str, list[CanvasResolvedOutput]],
                 *, revision: int, model_context: CanvasModelContext, context: CanvasOutputContext | None = None,
-                include_acceptance: bool = True, include_dependencies: bool = True) -> CanvasBasis:
+                include_dependencies: bool = True) -> CanvasBasis:
     """使用已取得的配置编译，并以同一输入产生公开依据和私有配置参与的哈希。"""
     context = context or CanvasOutputContext(document, whole_designs=include_dependencies)
     card = context.cards.get(card_id)
     if not isinstance(card, ModelCard):
         raise HTTPException(404, 'Model card not found')
-    compiled = compile_card(document, card_id, model_outputs=outputs, capability=model_context.capability, context=context, include_acceptance=include_acceptance, include_dependencies=include_dependencies)
+    compiled = compile_card(document, card_id, model_outputs=outputs, capability=model_context.capability, context=context, include_dependencies=include_dependencies)
     compiled.revision = revision
     issues = list(model_context.diagnostics)
     if not compiled.text.strip() and not (card.type == 'model.video' and compiled.media):
@@ -288,4 +286,4 @@ def build_basis(document: CanvasDocument, card_id: str, outputs: dict[str, list[
     if card.type == 'model.video':
         actual['video_media'] = compiled.video_media.model_dump()
     return CanvasBasis(card, compiled, public, digest({'basis': actual, 'execution': model_context.execution_config}),
-                       document, outputs, model_context, actual, include_acceptance, include_dependencies)
+                       document, outputs, model_context, actual, include_dependencies)

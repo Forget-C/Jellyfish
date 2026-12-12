@@ -25,7 +25,6 @@ _ENGLISH_CLAUSE = re.compile(r'^(?:(?:the )?(?:output|video|clip|shot|frame)\s+)
 
 _REQUIRED_FIELDS = {
     'direction.shot': ('visible_result',),
-    'direction.criterion': ('standard',),
 }
 
 PRODUCT_TEXT_INSTRUCTIONS = (

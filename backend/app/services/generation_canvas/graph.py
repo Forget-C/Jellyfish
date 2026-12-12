@@ -1,13 +1,36 @@
 """候选图结构校验与目标端口语义；不将候选误当实际运行依赖。"""
-from app.schemas.generation_canvas import CanvasDocument, CheckCard, ModelCard, ObjectDescriptionCard, NamedImageReferenceCard
+from app.schemas.generation_canvas import (
+    AcceptanceCriterionCard, CanvasDocument, CheckCard, ModelCard, NamedImageReferenceCard, ObjectDescriptionCard,
+    PromptRequirement,
+)
 from app.services.generation_canvas.errors import diagnostic
 
 from app.services.generation_canvas.catalog import ports_compatible
 
 
+def _protect_requirements(previous: CanvasDocument, document: CanvasDocument) -> None:
+    """保留未完成的草稿，但删除已有条目时必须同步处理所有引用。"""
+    def identities(source):
+        return {(card.id, item.id) for card in source.cards if isinstance(card, (ModelCard, AcceptanceCriterionCard))
+                for item in card.acceptance_requirements}
+
+    removed = identities(previous) - identities(document)
+    if not removed:
+        return
+    for card in document.cards:
+        if not isinstance(card, ModelCard):
+            continue
+        for part in card.prompt.segments:
+            if isinstance(part, PromptRequirement) and (part.card_id, part.requirement_id) in removed:
+                raise diagnostic('REQUIREMENT_IN_USE', '请先替换或解除提示词中引用的验收要求',
+                                 {'card_id': card.id, 'segment_id': part.id})
+
+
 def validate_graph(document: CanvasDocument, previous: CanvasDocument | None = None) -> None:
     """校验图的端点、输入用途、顺序与依赖关系。"""
     cards = {card.id: card for card in document.cards}
+    if previous:
+        _protect_requirements(previous, document)
     previous_edges = {edge.id: edge for edge in previous.edges} if previous else {}
     by_edge = {edge.id: edge for edge in document.edges}
     edge_ids, endpoints = set(), set()

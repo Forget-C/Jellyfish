@@ -39,7 +39,9 @@ async def test_catalog_exposes_type_specific_design_field_defaults(canvas_client
     response = await canvas_client.get(canvas_url(f"/canvases/p/{canvas['id']}/catalog"))
     cards = {card['type']: card for card in response.json()['data']['cards']}
     fields = lambda kind: {field['id']: field['default_value'] for field in cards[kind]['fields']}
-    assert fields('direction.criterion')['standard']['purpose'] == 'constraint'
+    assert not fields('direction.criterion')
+    assert not cards['direction.criterion']['inputs']
+    assert [port['id'] for port in cards['direction.criterion']['outputs']] == ['criterion']
     assert set(fields('direction.shot')) == {'narrative_role', 'visible_result', 'estimated_duration'}
     assert {name for name in cards if name.startswith('direction.')} == {'direction.shot', 'direction.criterion'}
-    assert {port['id'] for port in cards['direction.shot']['inputs']} == {'participant', 'acceptance_basis', 'text', 'image', 'video'}
+    assert {port['id'] for port in cards['direction.shot']['inputs']} == {'participant', 'text', 'image', 'video'}

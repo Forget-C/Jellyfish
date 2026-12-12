@@ -133,12 +133,6 @@ export function cleanConnectionDocument(original: CanvasDocument, rules: Pick<Re
       add({ canvas_id: document.id, card_id: option.source_card, port_id: option.source_port, position: 0 }, target, option.target_port)
     }
   }
-  document.edges = document.edges.filter(edge => {
-    if (edge.target_port !== 'acceptance_basis') return true
-    const target = document.cards?.find(card => card.id === edge.target_card)
-    return target?.type !== 'direction.shot' || ('input_bindings' in target && !!target.input_bindings?.some(binding =>
-      binding.input_port === edge.target_port && binding.source.card_id === edge.source_card))
-  })
   const byId = new Map(document.edges.map(edge => [edge.id, edge]))
   document.edges = document.edges.map(edge => edge.order_anchor && !byId.has(edge.order_anchor.edge_id)
     ? { ...edge, order_anchor: undefined } : edge)

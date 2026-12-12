@@ -291,7 +291,6 @@ export function ModelRenderer({ card: raw, models, savedCard, savedRevision, doc
     disabled={disabled} value={card.model_id || undefined} onChange={id => { if (id) onModelSelect?.(id) }} />{videoCard && <span className="generation-video-subject-warning">{subjectWarning}</span>}{parameters}</>
   const resultDisplay = <label className="generation-result-display"><Switch size="small" aria-label={uiText("显示结果卡")} checked={!!card.show_result_cards} disabled={disabled}
     onChange={checked => onChange({ ...card, show_result_cards: checked })} />{uiText("结果卡")}</label>
-  const compiledCriteria = resolved.compiled?.used?.filter(item => item.payload && 'design_type' in item.payload && item.payload.design_type === 'direction.criterion') || []
   const carriedInputs = (sourceId: string, close: AssociationDetailContext['close']) => {
     const media = resolved.compiled?.media?.filter(item => item.design_sources?.some(origin => origin.source.card_id === sourceId)) || []
     return !!media.length && <section className="generation-design-carried" aria-label={uiText("随设计携带的素材")}><strong>{uiText("随设计携带的素材")}</strong><small>{uiText("来源由设计中的有效引用决定，无需补连素材")}</small>
@@ -405,7 +404,6 @@ export function ModelRenderer({ card: raw, models, savedCard, savedRevision, doc
       onLocateSource={design && entry.outputs[0].source.canvas_id === document.id && onLocateDesign ? () => { context.close(false); onLocateDesign(sourceId, '') } : undefined}
       onLocateReference={() => context.close(false)} />
     const used = entry.outputs.some(output => bindings.some(binding => sourceKey(binding.source) === sourceKey(output.source)))
-    const criteria = used && design && 'input_bindings' in design ? compiledCriteria.filter(criterion => design.input_bindings?.some(binding => binding.input_port === 'acceptance_basis' && binding.source.card_id === criterion.source.card_id)) : []
     const keys = new Set(entry.outputs.map(output => sourceKey(output.source)))
     return <>
       {entry.outputs.map(output => directInput(output, context))}
@@ -415,7 +413,6 @@ export function ModelRenderer({ card: raw, models, savedCard, savedRevision, doc
         promptEditor.current?.insertReference(output.source)
       }}>{uiText("引用到正文")} {displayLabel(output)}</WorkbenchButton>)}
       {used && carriedInputs(sourceId, context.close)}
-      {!!criteria.length && <section aria-label={uiText("随设计采用的验收要求")}><strong>{uiText("随设计采用的验收要求")}</strong>{criteria.map(item => <div key={sourceKey(item.source)}><CanvasTextPreview text={item.text || ''} label={uiText("验收要求")} />{adopted.some(binding => binding.source.card_id === item.source.card_id) && <small>{uiText("此验收要求也由本卡直接采用")}</small>}<WorkbenchButton variant="quiet" onClick={() => { context.close(false); onLocateDesign?.(item.source.card_id, 'standard') }}>{uiText("查看验收要求")}</WorkbenchButton></div>)}</section>}
     </>
   }
   const associations = <CanvasAssociations entries={entries} sourceActions={sourceActions} sessionKey={`${card.id}:${editorOpen}`} loading={resolved.loading} error={resolved.error} renderDetails={renderDetails} onLocateSource={onLocateDesign}

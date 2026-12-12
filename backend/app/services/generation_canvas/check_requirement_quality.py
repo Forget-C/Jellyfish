@@ -166,11 +166,11 @@ _MISSING_BASIS = {'object': '判断对象', 'condition': '适用条件', 'observ
 
 
 def reviewability_checks(basis: CanvasBasis, card: CheckCard, unavailable: str | None):
-    """Only derive observations for an adopted criterion, explicit constraint or visible result."""
+    """Only derive observations for adopted constraints or visible results."""
     items, observations = [], {}
     for identity, design, field_id, _, field in adopted_design_fields(basis):
         if field.state not in ('fact', 'proposal') or not (
-            field_id in ('standard', 'visible_result') or field.purpose == 'constraint'
+            field_id == 'visible_result' or field.purpose == 'constraint'
         ):
             continue
         requirement = design_requirement(identity, design, field_id, field)

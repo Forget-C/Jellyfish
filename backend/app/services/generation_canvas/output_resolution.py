@@ -1,7 +1,7 @@
 """单次解析操作的结构上下文；动态出口、文件状态与诊断不缓存。"""
 from app.schemas.generation_canvas import (
     CanvasDocument, CanvasResolvedOutput, ModelCard, OutputIdentity, PromptReference, PromptInstruction,
-    NamedImageReferenceCard, DesignCard, ObjectDescriptionCard,
+    NamedImageReferenceCard, ShotDesignCard, ObjectDescriptionCard,
 )
 from app.services.generation_canvas.outputs import card_outputs
 from app.services.generation_canvas.reference_rules import reference_name_issue
@@ -51,7 +51,7 @@ class CanvasOutputContext:
             if not allow_reference_drafts or issue[0] not in ('DUPLICATE_REFERENCE_NAME', 'REFERENCE_NAME_REQUIRED'):
                 return []
         adopted = []
-        if isinstance(card, DesignCard):
+        if isinstance(card, ShotDesignCard):
             for binding in card.input_bindings:
                 if any(edge.source_card == binding.source.card_id and edge.source_port == binding.source.port_id
                        and edge.target_port == binding.input_port and edge.includes_position(binding.source.position)

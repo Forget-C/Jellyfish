@@ -7,14 +7,14 @@ from app.services.generation_canvas.execution_basis import build_basis, CanvasMo
 from tests.test_generation_canvas_video import document, instruction
 
 
-@pytest.mark.parametrize('acceptance,dependencies', [(True, True), (True, False), (False, False)])
-def test_video_preparation_keeps_orders_and_does_not_mutate_inputs(acceptance, dependencies):
+@pytest.mark.parametrize('dependencies', [True, False])
+def test_video_preparation_keeps_orders_and_does_not_mutate_inputs(dependencies):
     doc = document([instruction('关键帧参考', ['a', 'b'])])
     bindings = doc.cards[-1].input_bindings
     bindings.insert(1, bindings[0].model_copy(update={'id': 'repeat-a'}))
     before = deepcopy(doc.model_dump())
     context = CanvasOutputContext(doc, whole_designs=dependencies)
-    options = {'context': context, 'include_acceptance': acceptance, 'include_dependencies': dependencies}
+    options = {'context': context, 'include_dependencies': dependencies}
     first = compile_card(doc, 'v', **options)
     assert [item.file_id for item in first.media] == ['b', 'a']
     assert [(item.file_id, item.ordinal) for item in first.video_media.frames.keys] == [('a', 0), ('a', 1), ('b', 2)]
@@ -24,7 +24,6 @@ def test_video_preparation_keeps_orders_and_does_not_mutate_inputs(acceptance, d
     basis = build_basis(doc, 'v', {}, revision=1, model_context=CanvasModelContext(), **options)
     assert basis.compiled.media == first.media
     assert basis.to_snapshot()['include_dependencies'] == dependencies
-    assert basis.to_snapshot()['include_acceptance'] == acceptance
 
 
 def mixed_document(kind):
@@ -60,16 +59,16 @@ def mixed_document(kind):
 
 
 @pytest.mark.parametrize('kind', ['model.image', 'model.video'])
-@pytest.mark.parametrize('acceptance,dependencies', [(True, True), (True, False), (False, False)])
-def test_mixed_design_compilation_preserves_recorded_output_and_basis(kind, acceptance, dependencies):
+@pytest.mark.parametrize('dependencies', [True, False])
+def test_mixed_design_compilation_preserves_recorded_output_and_basis(kind, dependencies):
     doc = mixed_document(kind)
     before = deepcopy(doc.model_dump())
     basis = build_basis(doc, 'v', {}, revision=1, model_context=CanvasModelContext(),
-                        include_acceptance=acceptance, include_dependencies=dependencies)
+                        include_dependencies=dependencies)
     assert [entry.source.card_id for entry in basis.compiled.used if entry.source.port_id == 'text'] == ['design0', 'design1']
     assert {entry.source.card_id for entry in basis.compiled.media} == {'a', 'b', 'unused'}
     repeated = build_basis(doc, 'v', {}, revision=2, model_context=CanvasModelContext(),
-                           include_acceptance=acceptance, include_dependencies=dependencies)
+                           include_dependencies=dependencies)
     assert repeated.basis_hash == basis.basis_hash and repeated.compiled.text == basis.compiled.text
     assert doc.model_dump() == before
 
@@ -104,12 +103,8 @@ def test_direct_and_carried_subjects_merge_casefolded_names_without_losing_body_
     assert doc.model_dump() == before
 
 
-@pytest.mark.parametrize('acceptance,dependencies,expected', [
-    (True, True, {'design0', 'criterion', 'source'}),
-    (True, False, {'design0', 'criterion'}),
-    (False, False, {'design0'}),
-])
-def test_acceptance_modes_keep_real_requirement_and_its_dependency_separate(acceptance, dependencies, expected):
+@pytest.mark.parametrize('dependencies', [True, False])
+def test_direct_acceptance_link_never_expands_standard_into_shot(dependencies):
     from app.schemas.generation_canvas import CanvasDocument
     from app.services.generation_canvas.graph import validate_graph
     raw = {'id': 'c', 'project_id': 'p', 'name': '验收模式', 'cards': [
@@ -118,25 +113,17 @@ def test_acceptance_modes_keep_real_requirement_and_its_dependency_separate(acce
          'source': {'canvas_id': 'c', 'card_id': 'design0', 'port_id': 'text', 'position': 0}}]}],
         'edges': [{'id': 'design', 'source_card': 'design0', 'source_port': 'text', 'target_card': 'v', 'target_port': 'text'}],
         'input_order': {'v': {'text': ['design']}, 'design0': {}}}
-    source = {'canvas_id': 'c', 'card_id': 'source', 'port_id': 'text', 'position': 0}
-    raw['cards'].extend([
-        {'id': 'source', 'type': 'content.text', 'text': '验收来源正文'},
-        {'id': 'criterion', 'type': 'direction.criterion', 'criterion_id': 'criterion-id', 'name': '验收标准',
-         'standard': {'state': 'fact', 'document': {'segments': [{'id': 'requirement', 'kind': 'reference', 'source': source}]}}}])
-    design = next(card for card in raw['cards'] if card['id'] == 'design0')
-    design['input_bindings'].append({'id': 'accept', 'input_port': 'acceptance_basis', 'source': {
-        'canvas_id': 'c', 'card_id': 'criterion', 'port_id': 'criterion', 'position': 0, 'object_id': 'criterion-id'}})
-    raw['edges'].extend([
-        {'id': 'accept', 'source_card': 'criterion', 'source_port': 'criterion', 'target_card': 'design0', 'target_port': 'acceptance_basis'},
-        {'id': 'source', 'source_card': 'source', 'source_port': 'text', 'target_card': 'criterion', 'target_port': 'text'}])
-    raw['input_order']['design0']['acceptance_basis'] = ['accept']
-    raw['input_order']['criterion'] = {'text': ['source']}
+    raw['cards'].append({'id': 'criterion', 'type': 'direction.criterion', 'criterion_id': 'criterion-id', 'name': '验收标准',
+                         'acceptance_requirements': [{'id': 'one', 'content': '验收来源正文'}]})
+    raw['edges'].append({'id': 'accept', 'source_card': 'criterion', 'source_port': 'criterion',
+                         'target_card': 'v', 'target_port': 'acceptance_basis'})
+    raw['input_order']['v']['acceptance_basis'] = ['accept']
     doc = CanvasDocument.model_validate(raw)
     validate_graph(doc)
     before = deepcopy(doc.model_dump())
     basis = build_basis(doc, 'v', {}, revision=1, model_context=CanvasModelContext(),
-                        include_acceptance=acceptance, include_dependencies=dependencies)
-    assert {item.source.card_id for item in basis.compiled.used if item.modality == 'text'} == expected
-    assert ('验收来源正文' in basis.compiled.text) == acceptance
+                        include_dependencies=dependencies)
+    assert {item.source.card_id for item in basis.compiled.used if item.modality == 'text'} == {'design0'}
+    assert '验收来源正文' not in basis.compiled.text
     assert basis.compiled.diagnostics == []
     assert doc.model_dump() == before
