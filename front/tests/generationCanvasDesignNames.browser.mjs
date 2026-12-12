@@ -58,8 +58,8 @@ try {
     assert.ok(placeholder?.startsWith('例如：'))
     assert.equal(await detail.getByText(placeholder, { exact: true }).count(), 0)
     await input.fill('已命名-' + id)
-    const saved = await poll(state => state.document.cards.find(card => card.id === id).name === '已命名-' + id)
-    await detail.getByText(`revision ${saved.revision}`, { exact: true }).waitFor()
+    await poll(state => state.document.cards.find(card => card.id === id).name === '已命名-' + id)
+    assert.equal(await detail.getByText(/revision \d+/).count(), 0)
     if (id === 'shot') {
       await input.dispatchEvent('keydown', { key: 'Enter', isComposing: true })
       assert.equal(await input.isVisible(), true, 'IME confirmation does not exit name editing')
@@ -115,8 +115,8 @@ try {
       await edit.click()
       await input.fill('已命名-' + id)
       await input.press('Enter')
-      const saved = await poll(state => state.document.cards.find(card => card.id === id).name === '已命名-' + id)
-      await detail.getByText(`revision ${saved.revision}`, { exact: true }).waitFor()
+      await poll(state => state.document.cards.find(card => card.id === id).name === '已命名-' + id)
+      assert.equal(await detail.getByText(/revision \d+/).count(), 0)
       await page.setViewportSize({ width: 1440, height: 1000 })
     }
     await edit.click()
@@ -162,7 +162,7 @@ try {
   await observer.getByText('此画布当前只读', { exact: true }).waitFor()
   for (const [id, label] of Object.entries(labels)) {
     const detail = await openCanvasCard(observer, id)
-    await detail.locator('.design-preset-revision').getByText(`revision ${(await read()).revision}`, { exact: true }).waitFor()
+    await detail.getByRole('status').filter({ hasText: '只读' }).waitFor()
     const input = detail.getByRole('textbox', { name: label, exact: true })
     await detail.getByRole('heading', { name: '已命名-' + id, exact: true }).waitFor()
     assert.equal(await input.count(), 0)
@@ -182,19 +182,29 @@ try {
   await failedDetail.getByRole('button', { name: '编辑' + labels.shot, exact: true }).click()
   const failedInput = failedDetail.getByRole('textbox', { name: labels.shot, exact: true })
   const saveUrl = url => url.pathname.endsWith(`/generation-canvases/${canvas.id}`)
-  await page.route(saveUrl, route => {
-    if (route.request().method() === 'PUT') return route.fulfill({ status: 503, contentType: 'application/json', body: '{}' })
-    return route.continue()
+  let release
+  const delaySave = new Promise(resolve => { release = resolve })
+  await page.route(saveUrl, async route => {
+    if (route.request().method() !== 'PUT') return route.continue()
+    await delaySave
+    return route.fulfill({ status: 503, contentType: 'application/json', body: '{}' })
   })
   const savedRevision = (await read()).revision
-  await failedDetail.getByText(`revision ${savedRevision}`, { exact: true }).waitFor()
   const rejected = page.waitForResponse(response => saveUrl(new URL(response.url())) && response.request().method() === 'PUT' && response.status() === 503)
   await failedInput.fill('网络失败保留的名称')
+  await failedDetail.getByRole('status').filter({ hasText: '保存中' }).waitFor()
+  release()
   await rejected
-  assert.equal(await failedDetail.getByText(`revision ${savedRevision}`, { exact: true }).count(), 1, 'failed save retains confirmed revision')
+  assert.equal((await read()).revision, savedRevision)
+  await failedDetail.getByText(/保存失败|请求结果未知/).waitFor()
   await failedInput.press('Enter')
   await failedDetail.getByRole('heading', { name: '网络失败保留的名称', exact: true }).waitFor()
   assert.equal(await failedDetail.getByRole('alert').count(), 0, 'network failure is not a name validation error')
   await page.unroute(saveUrl)
+  await failedDetail.getByRole('button', { name: '重试保存' }).click()
+  await poll(state => state.document.cards.find(card => card.id === 'shot').name === '网络失败保留的名称')
+  await closeCanvasDetails(page)
+  await openCanvasCard(page, 'shot')
+  await failedDetail.getByRole('heading', { name: '网络失败保留的名称' }).waitFor()
   console.log('PASS shot and criterion: visible label, persistent name, placeholder only, full width and readonly')
 } finally { await cleanup() }

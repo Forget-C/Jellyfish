@@ -1,6 +1,5 @@
 .design-preset-editor { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .design-preset-editor [hidden] { display: none; }
-.design-preset-status { color: var(--wb-muted); font-size: 12px; overflow-wrap: anywhere; }
 .design-preset-editor h3 { margin: 0 0 12px; font-size: 14px; font-weight: 550; }
 /* Keep the 3px outer focus ring inside the scroll viewport without shifting field alignment. */
 .design-preset-advanced { flex: 1; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; min-height: 0; padding: 0 6px 4px 4px; margin-left: -4px; }
@@ -12,7 +11,6 @@
 .design-preset-fields section > strong, .design-preset-advanced [data-design-field="standard"] section > strong { display: block; color: var(--wb-muted); font-size: 12px; margin-bottom: 8px; font-weight: 400; }
 @media (max-width: 700px) {
   .design-preset-fields { grid-template-columns: minmax(0, 1fr); }
-  .design-preset-status { max-width: 110px; font-size: 10px; }
   .design-preset-editor .wb-action { min-height: 36px; }
 }
 
@@ -70,9 +68,6 @@
 .design-preset-advanced :is([data-design-field], [aria-readonly="true"][role="textbox"], .generation-prompt-token):focus { outline: 2px solid var(--wb-focus); outline-offset: 2px; }
 .design-preset-advanced .generation-prompt-token { scroll-margin: 8px; }
 
-.design-preset-actions > div:last-child { margin-left: auto; justify-content: flex-end; }
-.design-preset-revision { color: var(--wb-muted); font-size: 12px; white-space: nowrap; flex-shrink: 0; }
-
 /* Input typography is scoped to design editors; titles and reading surfaces retain their hierarchy. */
 .design-preset-editor :is(.generation-prompt-editor, .ant-input, .ant-select, .ant-select-content-value, .ant-select-placeholder, .ant-input-number, .ant-input-number-input) { font-family: var(--design-input-font); font-size: 14px; font-weight: 400; }
 .design-preset-editor :is(.generation-prompt-editor, textarea.ant-input) { line-height: 1.8; }
@@ -90,7 +85,7 @@
 .generation-card-editor[data-card-type="direction.shot"] :is(.wb-details-body, .generation-card-body, .design-preset-editor, .design-preset-advanced) { flex: 0 1 auto; }
 .generation-card-editor[data-card-type="direction.shot"] .design-preset-advanced-heading { justify-content: flex-end; }
 .generation-card-editor[data-card-type="direction.shot"] .design-title-heading { font-size: 16px; font-weight: 600; }
-.generation-card-editor[data-card-type="direction.shot"] :is(.design-preset-status, .design-field-metadata, .design-reference-hint) { font-size: 12px; }
+.generation-card-editor[data-card-type="direction.shot"] :is(.design-field-metadata, .design-reference-hint) { font-size: 12px; }
 .generation-card-editor[data-card-type="direction.shot"] .wb-action.ant-btn { font-size: 13px; }
 .design-preset-fields-compact { row-gap: 12px; }
 .design-preset-fields-compact section > strong { font-size: 13px; line-height: 18px; }
