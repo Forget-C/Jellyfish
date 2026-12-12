@@ -63,6 +63,12 @@ try {
   const drawer = page.getByRole('dialog')
   await button('核对生成依据').waitFor()
   await drawer.getByText('窗外大雨。', { exact: true }).waitFor()
+  const onlyScene = drawer.getByRole('checkbox', { name: '雨夜', exact: true })
+  await onlyScene.click()
+  await drawer.getByText('已选 0/1', { exact: true }).waitFor()
+  assert.ok(await button('开始生成').isDisabled())
+  await onlyScene.click()
+  await drawer.getByText('已选 1/1', { exact: true }).waitFor()
   await button('核对生成依据').click()
   await button('保存生成依据').waitFor()
   await page.keyboard.press('Escape')
@@ -298,7 +304,7 @@ try {
     await button('核对生成依据').click()
     await button('仅生成分镜设计').click()
     await button('保存生成依据').click()
-    await button('应用到所选场次').click()
+    await button('批量选模').click()
     const modal = page.getByRole('dialog', { name: '应用到所选场次' })
     await modal.getByLabel('视频模型', { exact: true }).click()
     await page.getByText('viduq2', { exact: true }).first().click()
@@ -311,6 +317,10 @@ try {
     assert.equal(configured.contexts.z.model_id, 'story-video-model')
     assert.equal(configured.contexts.a.model_id, null)
     assert.equal(configured.contexts.m, undefined)
+    await assert.rejects(request(next + '/video-model' + query, 'PUT', {
+      revision: configured.revision - 1, overwrite: true, model_id: null,
+    }), /409/)
+    assert.equal((await request(next + query)).contexts.z.model_id, 'story-video-model')
   }
   const { revision } = await request(next + query)
   await request(api + '/test/runtime-controls', 'POST', { storyboard_review_release: 1 })

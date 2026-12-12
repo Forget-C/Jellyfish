@@ -69,9 +69,11 @@
 .storyboard-range-items { overflow-y: auto; padding: 4px; }
 .storyboard-range-items > div { display: flex; gap: 8px; align-items: center; min-height: 44px; justify-content: space-between; }
 .storyboard-range-items .ant-btn { min-width: 0; flex: 1; justify-content: start; height: 40px; }
-.storyboard-range-items .ant-btn[aria-current=true] { color: var(--app-accent); background: var(--app-selected); }
+.storyboard-range-items .ant-btn[aria-current=true] { color: var(--app-accent, #245fc5); background: var(--app-selected, #e4edfb); }
 .storyboard-range-items strong { overflow: hidden; text-overflow: ellipsis; }
 .storyboard-range-mobile { display: none; }
+.storyboard-generation .app-workspace-scroll > section > h4 { margin-block: 16px 8px; }
+.storyboard-generation .app-workspace-scroll > section > .ant-select { margin: 0 8px 8px 0; max-width: 100%; }
 @media (max-width: 767px) {
   .storyboard-range-mobile { display: flex; gap: 8px; }
   .storyboard-range-mobile .ant-select { flex: 1; min-width: 0; }

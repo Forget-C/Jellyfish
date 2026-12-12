@@ -72,7 +72,8 @@ export function StoryboardGeneration({ projectId, chapterId, draft, progress, on
   }
   const location = { projectId, chapterId, draftId }
   const selected = draft.scenes.filter(scene => scene.selected !== false)
-  const configured = draft.scenes.find(scene => scene.id === sceneId) ?? selected[0] ?? draft.scenes[0]
+  const [firstScene] = useState(selected[0]?.id)
+  const configured = draft.scenes.find(scene => scene.id === (sceneId ?? firstScene)) ?? draft.scenes[0]
   const { current, summary, navigation } = useSceneProgress(draft, selected, accepted, sceneId, onScene)
   const run = current?.run
   const missingContinuity = (item: DraftRead['scenes'][number]) => Boolean(item.predecessor_id && !item.continuity_text &&
@@ -112,9 +113,9 @@ export function StoryboardGeneration({ projectId, chapterId, draft, progress, on
   return <WorkspaceLayout className="storyboard-generation">
     <PageToolbar>
       {progress && summary}
-      {!progress && <Button disabled={busy || !selected.length} onClick={() => setBatch(true)}>{uiText("应用到所选场次")}</Button>}
+      {!progress && <Button disabled={busy || !selected.length} onClick={() => setBatch(true)}>{uiText("批量选模")}</Button>}
       <Button disabled={busy} onClick={onBack}>{progress ? uiText("修改配置") : uiText("上一步")}</Button>
-      {(!draft.canvas_id || pending.length > 0 || !selected.length) && <Button disabled={pending.some(missingContinuity) || !pending.length} type="primary" loading={busy} onClick={() => generate()}>
+      {(!draft.canvas_id || pending.length > 0 || !selected.length) && <Button disabled={busy || pending.some(missingContinuity) || !pending.length} type="primary" loading={submitting} onClick={() => generate()}>
         {draft.scenes.length === 1 ? uiText("开始生成") : uiText("开始生成（{{count}} 场）", { count: pending.length })}
       </Button>}
       {progress && !!draft.runs?.length && draft.runs.length === selected.length && draft.runs.every(run => run.status === 'succeeded') && <Space wrap>
@@ -340,7 +341,7 @@ function ContinuityEditor({ scene, previous, prior, busy, note, onChange, onIncl
     return <p>{uiText("等待「{{scene}}」确认承接", { scene: previous.title })}</p>
   }
   return <Space wrap>
-    {prior?.descriptions?.length && <p>{uiText("前场末镜")} · {prior.descriptions[prior.descriptions.length - 1]}</p>}
+    {!!prior?.descriptions?.length && <p>{uiText("前场末镜")} · {prior.descriptions[prior.descriptions.length - 1]}</p>}
     {manual && <Button disabled={busy} onClick={onInclude}>
       {uiText("补选「{{scene}}」", { scene: previous.title })}
     </Button>}
