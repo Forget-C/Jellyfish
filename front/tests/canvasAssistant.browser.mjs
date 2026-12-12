@@ -348,7 +348,7 @@ const provider = createHttpServer(async (request, response) => {
     } else if (result && process.env.CANVAS_ASSISTANT_CHECK_ONLY) {
       answer = messages.some(item => item.tool_call_id === 'once') ? { role: 'assistant', content: '收到' }
         : { role: 'assistant', tool_calls: [{ id: 'once', type: 'function', function: {
-          name: 'request_canvas_check', arguments: JSON.stringify({ card_id: 'target', focus: '换手',
+          name: 'request_canvas_check', arguments: JSON.stringify({ card_id: 'check', target_card_id: 'target', focus: '换手',
             check_model_id: 'browser-assistant-model' }),
         } }] }
     } else if (result && draftText === '再加一个重复的场次') {
@@ -1064,8 +1064,9 @@ try {
       request_id: 'focus', expected_revision: free.revision, document: { ...free.document, cards: [{
         id: 'target', type: 'model.text', model_id: 'browser-assistant-model',
         prompt: { segments: [{ id: 'body', kind: 'text', text: '左手持伞' }] },
-        acceptance_requirements: [{ id: 'permanent', content: '保持构图' }],
-      }] },
+      }, { id: 'check', type: 'review.check', acceptance_requirements: [{ id: 'permanent', content: '保持构图' }] }],
+      edges: [{ id: 'observe', source_card: 'target', source_port: 'check_basis', target_card: 'check', target_port: 'check_basis' }],
+      input_order: { check: { check_basis: ['observe'] } } },
     }) })
     assert.ok(saved.ok, await saved.clone().text())
     const model = await fetch(url + '/assistant/model', { method: 'PATCH', headers,
@@ -1081,7 +1082,7 @@ try {
     await question.getByRole('button', { name: '确认验收' }).click()
     await panel.getByText(/已提交单次验收/).waitFor()
     await panel.getByRole('button', { name: '关闭画布助手' }).click()
-    const reports = async () => (await (await fetch(url + '/checks/target/reports')).json()).data
+    const reports = async () => (await (await fetch(url + '/checks/check/reports')).json()).data
     const [queued] = await reports()
     assert.equal(queued.executions[0].status, 'queued')
     startWorker()
@@ -1091,12 +1092,11 @@ try {
     await open()
     await panel.getByText(new RegExp(queued.id)).waitFor()
     await panel.getByRole('button', { name: '关闭画布助手' }).click()
-    await openCanvasCard(page, 'target')
-    await page.getByRole('button', { name: '生成检查', exact: true }).click()
-    const dialog = page.getByRole('dialog', { name: '生成检查' })
+    await openCanvasCard(page, 'check')
+    const dialog = page.getByRole('dialog')
     await dialog.getByRole('tab', { name: '检查记录' }).click()
     await dialog.getByText('左手持伞需复核', { exact: true }).waitFor()
-    const next = (await (await fetch(url + '/checks/target')).json()).data
+    const next = (await (await fetch(url + '/checks/check')).json()).data
     assert.deepEqual(next.items.filter(item => item.standard).map(item => item.requirement), ['保持构图'])
   } else if (process.env.CANVAS_ASSISTANT_CHAPTER_ONLY) {
     startWorker()

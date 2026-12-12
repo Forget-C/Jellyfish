@@ -181,7 +181,7 @@ async def test_assistant_reads_filtered_summaries_before_preview(canvas_client, 
             return await original_send(client, request, **kwargs)
         body = json.loads(request.content)
         tool_schema = next(tool['function']['parameters'] for tool in body['tools'] if tool['function']['name'] == 'read_canvas')
-        assert set(tool_schema['properties']) == {'offset', 'limit', 'card_type', 'card_ids', 'query', 'view', 'read_reference', 'include_history'}
+        assert set(tool_schema['properties']) == {'offset', 'limit', 'card_type', 'card_ids', 'query', 'view', 'read_reference', 'include_history', 'check_model_id'}
         receipts = {item['tool_call_id']: item['content'] for item in body['messages'] if item['role'] == 'tool'}
         if 'second' in receipts:
             second = json.loads(receipts['second'])
