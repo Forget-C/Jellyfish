@@ -334,3 +334,12 @@ class StoryboardDraft(Base, TimestampMixin):
     def record_action(self) -> None:
         """仅记录用户主动操作，后台任务不改变列表顺序。"""
         self.last_action_at = revision_created_at()
+
+
+class StoryboardAbandonment(Base):
+    """仅保留流程身份，防止首次保存重放恢复已放弃的草稿。"""
+
+    __tablename__ = 'storyboard_abandonments'
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    chapter_id: Mapped[str] = mapped_column(ForeignKey('chapters.id', ondelete='CASCADE'))
