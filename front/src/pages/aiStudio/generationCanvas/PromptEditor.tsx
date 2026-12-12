@@ -11,6 +11,19 @@ import type { GenerationCard } from './graphRules'
 import type { EditorPromptDocument as PromptDocument, EditorPromptReference as PromptReference, EditorPromptInstruction as PromptInstruction } from './inputBindings'
 import { referenceIssue, sourceKey, referencesIn } from './promptRules'
 import type { Candidate } from './promptRules'
+import { photographyPresets, stylePresets } from './visualPresets'
+import { performancePresets } from './performancePresets'
+import { narrativePresets } from './narrativePresets'
+import { soundPresetGroup } from './soundConstraintPresets'
+
+const promptPresets = [
+  ...stylePresets, ...Object.values(photographyPresets).flat(), ...Object.values(performancePresets).flat(),
+  ...Object.values(narrativePresets).flat(),
+  ...['sound', 'space_rule', 'continuity', 'creative_control', 'guidance'].flatMap(kind => soundPresetGroup('direction.' + kind)),
+].map(preset => ({
+  label: preset.name, value: preset.id,
+  text: Object.values(preset.fields).map(field => field?.text?.trim()).filter(Boolean).join('，') + '。',
+}))
 
 const MIME = 'application/x-jellyfish-prompt+json'
 function validClipboardSegment(segment: unknown): boolean {
@@ -285,7 +298,7 @@ export function PromptEditor({ compact = false, onSubmit, submitDisabled, toolsH
       return match
     }
   }
-  const insert = (reference: PromptReference | PromptRequirement, replacement?: Range) => {
+  const insert = (reference: PromptReference | PromptRequirement | PromptText, replacement?: Range) => {
     if (disabled || composing.current) return
     const selection = window.getSelection()
     const current = selection?.rangeCount ? selection.getRangeAt(0) : undefined
@@ -298,7 +311,13 @@ export function PromptEditor({ compact = false, onSubmit, submitDisabled, toolsH
     if (!range) return
     if (reference.kind === 'reference' && query && range.startContainer.nodeType === Node.TEXT_NODE && (range.startContainer.textContent || '').slice(0, range.startOffset).endsWith(query)) range.setStart(range.startContainer, range.startOffset - query.length)
     range.deleteContents(); setQuery('')
-    const node = window.document.createElement('span'); node.contentEditable = 'false'; node.dataset.segment = JSON.stringify(reference); node.className = 'generation-prompt-token'; node.textContent = tokenLabel(reference)
+    const node = reference.kind === 'text' ? window.document.createTextNode(reference.text || '') : window.document.createElement('span')
+    if (node instanceof HTMLElement && reference.kind !== 'text') {
+      node.contentEditable = 'false'
+      node.dataset.segment = JSON.stringify(reference)
+      node.className = 'generation-prompt-token'
+      node.textContent = tokenLabel(reference)
+    }
     range.insertNode(node)
     const trailing = reference.kind === 'reference' && append && !imageMentions ? window.document.createTextNode(' ') : undefined
     if (trailing) node.after(trailing)
@@ -318,6 +337,11 @@ export function PromptEditor({ compact = false, onSubmit, submitDisabled, toolsH
       if (candidate?.available && !candidate.disabledReason) insert({ id: crypto.randomUUID(), kind: 'reference', source: candidate.source })
     },
   }))
+  const presets = compact && (card.type === 'model.image' || card.type === 'model.video') &&
+    <Select size="small" aria-label={uiText("专业预设")} placeholder={uiText("插入专业预设")} disabled={disabled} showSearch
+      style={{ width: 150 }} popupMatchSelectWidth={220} optionFilterProp="label" value={null}
+      options={promptPresets.map(item => ({ ...item, label: uiText(item.label) }))}
+      onSelect={(_, option) => insert({ kind: 'text', id: crypto.randomUUID(), text: option.text })} />
   const tools = <Space wrap>
       {card.type === 'model.video' && <Select<string> disabled={disabled} aria-label={uiText("系统指令")} placeholder={uiText("添加系统指令")} value={undefined} options={['首帧参考', '尾帧参考', '关键帧参考', '主体参考'].map(command => ({ value: command, label: `/${uiText(command)}` }))}
         onChange={command => { if (command) publish({ segments: [...(read().segments || []), { id: crypto.randomUUID(), kind: 'instruction', command, parameters: {}, references: [] }] }, true) }} />}
@@ -332,6 +356,7 @@ export function PromptEditor({ compact = false, onSubmit, submitDisabled, toolsH
       {!matches.length && <small>{imageMentions ? uiText("没有匹配候选，将保留为普通文本") : uiText("没有匹配的实际输出；可切换引用分类")}</small>}
     </div>
   return <>
+    {presets}
     {compact ? toolsHost && createPortal(<details className="generation-material-reference-tools"><summary>{uiText("＠ 引用与指令")}</summary>{tools}</details>, toolsHost) : tools}
     {(value.segments || []).filter((segment): segment is PromptInstruction => segment.kind === 'instruction').map(instruction => <section key={instruction.id} aria-label={uiText("指令 {{command}}", { command: instruction.command })} data-instruction-id={instruction.id} data-segment-id={instruction.id}>
       <strong>/{instruction.command}</strong>
