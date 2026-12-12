@@ -193,7 +193,7 @@ async def test_check_model_uses_frozen_item_inputs_and_preserves_partial_results
 @pytest.mark.asyncio
 async def test_adoption_check_does_not_enforce_tentative_content(runtime, monkeypatch, state):
     from tests.test_generation_canvas_check_consistency import check_category, save_requirements
-    from tests.test_generation_canvas_check_sequence import text_provider
+    from tests.test_generation_canvas_check_pacing import text_provider
 
     statement = '可考虑让红伞留在门边'
     checks = await save_requirements(runtime, [{'id': 'shot', 'type': 'direction.shot',
@@ -213,10 +213,10 @@ async def test_check_and_recheck_use_current_key_and_original_report_basis(runti
 
     scope = {'phase': '正式拍摄', 'description': '进门后五秒', 'condition': '门保持打开'}
     checks = await save_requirements(runtime, [
-        {'id': 'camera', 'type': 'direction.camera', 'scope': scope,
-         'fields': {'position': {'text': '固定机位，不移动', 'state': 'fact'}}},
-        {'id': 'movement', 'type': 'direction.movement', 'scope': scope,
-         'fields': {'movement_path': {'text': '机位持续绕人物移动', 'state': 'fact'}}},
+        {'id': 'camera', 'type': 'direction.shot', 'scope': scope,
+         'visible_result': {'text': '固定机位，不移动', 'state': 'fact'}},
+        {'id': 'movement', 'type': 'direction.shot', 'scope': scope,
+         'visible_result': {'text': '机位持续绕人物移动', 'state': 'fact'}},
     ])
     client = runtime.client
     preview = (await client.get(checks)).json()['data']

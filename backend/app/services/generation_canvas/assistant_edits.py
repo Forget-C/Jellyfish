@@ -22,7 +22,7 @@ from app.schemas.canvas_assistant_structure import (
 )
 from app.schemas.canvas_edit_intents import (
     AcceptanceRequirementEdit, CardTextEdit, DeleteCardEdit, DesignTextFieldEdit, DisconnectCardsEdit, ModelPromptSegmentEdit,
-    MovementFieldEdit, ReleaseBindingEdit, VideoDurationEdit, VideoPromptSegmentEdit,
+    ReleaseBindingEdit, VideoDurationEdit, VideoPromptSegmentEdit,
 )
 from app.schemas.generation_canvas import (
     CanvasDocument, GenerationCanvasEdge, ModelCard, PromptReference, PromptText,
@@ -30,7 +30,6 @@ from app.schemas.generation_canvas import (
 )
 from app.services.generation_canvas.catalog import CARD_TITLES
 from app.services.generation_canvas.editable_fields import apply_text, editable_text, normalize_text
-from app.services.generation_canvas.allowed_cards import ALLOWED_CARD_TYPES
 from app.services.generation_canvas.assistant_removals import apply_removal, removal_impact
 from app.services.generation_canvas.assistant_structure import (
     append_candidate_edge, assistant_card_configuration, assistant_card_copy, preview_assistant_connection,
@@ -463,7 +462,7 @@ class CanvasAssistantEditDraft:
             try:
                 card, text = assistant_card_configuration(operation.card, uuid4().hex)
             except ValueError as exc:
-                raise ToolException('Choose a card available in the catalog') from exc
+                raise ToolException('当前画布不允许创建此卡，请从目录重新选择') from exc
             if isinstance(card, VideoModelCard):
                 card.model_id = self.default_video_model_id
             copy_of = operation.copy_of
@@ -486,8 +485,6 @@ class CanvasAssistantEditDraft:
                 source = self.saved_cards.get(copy_of)
                 if source is None or source.type != card.type:
                     raise ToolException('请选择当前范围内同类型的原卡来新建副本。')
-            if card.type not in ALLOWED_CARD_TYPES:
-                raise ToolException(f'当前画布不允许创建 {CARD_TITLES[card.type]}')
             if copy_of:
                 source = type(source).model_validate(self.cards[source.id])
                 card, basis = assistant_card_copy(source, card.id)
@@ -543,7 +540,7 @@ def revision_field(proposal: dict, reference: CanvasAssistantFieldRevision):
     if group is None or reference.change_index >= len(group.edits):
         raise HTTPException(409, 'The requested field revision is no longer pending')
     change = group.edits[reference.change_index]
-    if not isinstance(change.target, (AcceptanceRequirementEdit, CardTextEdit, DesignTextFieldEdit, ModelPromptSegmentEdit, MovementFieldEdit,
+    if not isinstance(change.target, (AcceptanceRequirementEdit, CardTextEdit, DesignTextFieldEdit, ModelPromptSegmentEdit,
                                       VideoDurationEdit, VideoPromptSegmentEdit)):
         raise HTTPException(422, 'Choose an editable field to revise')
     return current, group, change

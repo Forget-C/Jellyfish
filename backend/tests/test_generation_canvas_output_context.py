@@ -6,8 +6,8 @@ from app.services.generation_canvas.compiler import compile_card, resolve_output
 def test_shared_design_sources_keep_order_and_do_not_expand_candidate_only_inputs():
     doc = CanvasDocument(id='c', project_id='p', name='test', cards=[
         {'id': 'person', 'type': 'reference.character', 'name': 'Alice', 'object_id': 'alice'},
-        *[{'id': f'act{i}', 'type': 'direction.performance',
-           'objective': {'state': 'proposal', 'purpose': 'design', 'text': f'action{i}'},
+        *[{'id': f'act{i}', 'type': 'direction.shot',
+           'narrative_role': {'state': 'proposal', 'purpose': 'design', 'text': f'action{i}'},
            'input_bindings': [{'id': 'person', 'input_port': 'participant',
                'source': {'canvas_id': 'c', 'card_id': 'person', 'port_id': 'object', 'position': 0, 'object_id': 'alice'}}]} for i in range(3)],
         {'id': 'target', 'type': 'model.text', 'input_bindings': [

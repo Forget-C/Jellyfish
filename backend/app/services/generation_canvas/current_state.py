@@ -126,7 +126,7 @@ class CanvasCurrentState:
                 if source_id in stored:
                     await resolve(source_id)
                 else:
-                    pending.extend(source.card_id for source in dependency_sources(cards[source_id], document.id))
+                    pending.extend(source.card_id for source in dependency_sources(cards[source_id]))
             stored_result = stored[card_id]
             # 已发布视频按结果集消费，卡片参数只用于下一次生成。
             is_current = True
@@ -150,4 +150,3 @@ class CanvasCurrentState:
         for card_id in stored:
             await resolve(card_id)
         return result
-

@@ -653,8 +653,8 @@ async def assistant_edit_model(canvas_client):
     ({'id': 'target', 'type': 'model.image', 'prompt': {'segments': [
         {'kind': 'text', 'id': 'prompt', 'text': '旧正文'},
     ]}}, {'kind': 'model_prompt_segment', 'segment_id': 'prompt'}, ('prompt', 'segments', 0, 'text')),
-    ({'id': 'target', 'type': 'direction.camera', 'fields': {'position': {'text': '旧正文'}}},
-     {'kind': 'design_text_field', 'field_name': 'position'}, ('fields', 'position', 'text')),
+    ({'id': 'target', 'type': 'direction.shot', 'visible_result': {'text': '旧正文'}},
+     {'kind': 'design_text_field', 'field_name': 'visible_result'}, ('visible_result', 'text')),
 ])
 async def test_assistant_edits_catalog_text_fields(canvas_client, monkeypatch, card, target, path):
     if card['type'].startswith('direction.'):
@@ -724,8 +724,8 @@ async def test_assistant_edit_requires_approval_and_replays_original_save(canvas
     if scene_owned is True:
         canvas = (await seed_scene_canvas(canvas_client, '/canvases/p', json={'name': '分镜画布'})).json()['data']
         url = canvas_url(f"/canvases/p/{canvas['id']}")
-        card = {'id': 'target', 'type': 'direction.movement', 'fields': {'movement_speed': {'text': '快速推近'}}}
-        target = {'kind': 'movement_field', 'field': 'movement_speed'}
+        card = {'id': 'target', 'type': 'direction.shot', 'visible_result': {'text': '快速推近'}}
+        target = {'kind': 'design_text_field', 'field_name': 'visible_result'}
     else:
         canvas = (await canvas_client.post('/canvases', json={'name': '自由画布'})).json()['data']
         url = f"/canvases/{canvas['id']}"
@@ -919,7 +919,7 @@ async def test_assistant_edit_requires_approval_and_replays_original_save(canvas
     reopened = (await canvas_client.get(url)).json()['data']
     actual = next(c for c in reopened['document']['cards'] if c['id'] == 'target')
     if scene_owned is True:
-        assert actual['fields']['movement_speed']['text'] == '缓慢推近'
+        assert actual['visible_result']['text'] == '缓慢推近'
     else:
         assert [part['text'] for part in actual['prompt']['segments']] == ['缓慢推近', '午夜蓝光']
     assert (await canvas_client.get(append_canvas_path(url, '/runtime'))).json()['data']['runs'] == []

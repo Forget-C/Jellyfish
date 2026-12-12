@@ -228,7 +228,7 @@ def test_current_openapi_excludes_retired_designs():
 
     schema = app.openapi()
     public = json.dumps(schema, ensure_ascii=False)
-    assert set(RETIRED_TYPES).isdisjoint(name for name in RETIRED_TYPES if name in public)
+    assert not any(name in public for name in RETIRED_TYPES)
     assert 'add_movement_card' not in public
     assert 'movement_field' not in public
     assert 'frame_targets' not in public

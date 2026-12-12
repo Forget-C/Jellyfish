@@ -6,19 +6,13 @@ from app.core.contracts.canvas_catalog import CanvasConnectionPolicy
 
 SINGLE_SOURCE_PORTS = {
     'processor.pick_frame': ('video',), 'processor.audio_track': ('video',), 'processor.first_frame': ('video',), 'processor.last_frame': ('video',),
-    'situation': ('participant', 'beat', 'shot'), 'performance': ('participant', 'beat', 'shot'),
-    'anchor': ('space', 'participant', 'area_anchor', 'change_event', 'trigger_event'),
-    'blocking': ('space', 'participant', 'area_anchor', 'change_event', 'trigger_event'),
-    'activity': ('space', 'participant', 'area_anchor', 'change_event', 'trigger_event'),
-    'space_rule': ('space', 'participant', 'related_event'), 'continuity': ('space', 'participant', 'related_event'),
     'model.video': ('first_frame', 'last_frame'), 'review.check': ('check_basis',),
-    'dialogue': ('speaker',), 'camera': ('shot',), 'lighting': ('shot',), 'focus': ('shot',), 'movement': ('shot',), 'composition': ('shot',),
 }
 
 
 def single_source_port(card_type, port):
     """单值用途冲突不能按顺序猜选；编辑器明确替换，清理时全部撤回。"""
-    return port in SINGLE_SOURCE_PORTS.get(card_type.removeprefix('direction.'), ())
+    return port in SINGLE_SOURCE_PORTS.get(card_type, ())
 
 
 def adoption_allowed(source_type, source_port, target_port):
@@ -28,12 +22,8 @@ def adoption_allowed(source_type, source_port, target_port):
     if source_port != 'object':
         return True
     category = source_type.split('.')[-1]
-    if target_port == 'space':
-        return category == 'place'
-    if target_port in ('participant', 'attention_object', 'focus_object'):
+    if target_port == 'participant':
         return category in ('character', 'prop', 'costume')
-    if target_port == 'speaker':
-        return category in ('character', 'prop')
     return True
 
 
@@ -51,16 +41,12 @@ def connection_policies(cards):
             for output, port in options:
                 mode = 'candidate'
                 if len(options) == 1:
-                    if (source.type.startswith('direction.') and source.type != 'direction.shot'
-                            and target.type.startswith('model.') and output == port == 'text'):
-                        mode = 'adopt_design'
-                    elif source.type == 'direction.criterion' and target.type.startswith(('direction.', 'model.')) and output == 'criterion' and port == 'acceptance_basis':
+                    if source.type == 'direction.criterion' and target.type.startswith(('direction.', 'model.')) and output == 'criterion' and port == 'acceptance_basis':
                         mode = 'associate_acceptance'
-                frame = source.type == 'direction.movement' and target.type == 'direction.composition'
                 policies.append(CanvasConnectionPolicy(source_type=source.type, source_port=output, target_type=target.type, target_port=port,
                     adoption_allowed=adoption_allowed(source.type, output, port), connect=mode, cancel='keep_connection' if mode == 'candidate' else 'remove_connection',
-                    disconnect='release' if port == 'check_basis' else 'confirm_frame' if frame else 'release' if mode != 'candidate' else 'protect',
-                    message='已连接生成检查依据' if port == 'check_basis' else {'candidate': '连接提供候选，请明确选择内容和用途', 'adopt_design': '连接即采用完整设计', 'associate_acceptance': '连接即关联验收要求'}[mode]))
+                    disconnect='release' if port == 'check_basis' or mode != 'candidate' else 'protect',
+                    message='已连接生成检查依据' if port == 'check_basis' else {'candidate': '连接提供候选，请明确选择内容和用途', 'associate_acceptance': '连接即关联验收要求'}[mode]))
     return policies
 
 

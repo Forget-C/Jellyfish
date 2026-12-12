@@ -13,12 +13,11 @@ from app.schemas.canvas_assistant_edit import (
     CanvasAssistantApprovalAudit, CanvasAssistantEditConflict, CanvasAssistantIndependentReview,
     CanvasAssistantProposal, CanvasAssistantProposalIssue, CanvasAssistantProposalResult,
 )
-from app.schemas.canvas_assistant_structure import AddCanvasCardTarget, AdjustShotMovementTarget, ConnectCardsTarget
+from app.schemas.canvas_assistant_structure import AddCanvasCardTarget, ConnectCardsTarget
 from app.schemas.canvas_edit_intents import CardDisplayTitleEdit, DisconnectCardsEdit
 from app.schemas.generation_canvas import CanvasDocument, CanvasRead, CanvasSaved
 from app.services.approval import ApprovalDecisionView
 from app.services.generation_canvas.assistant_events import publish_events
-from app.services.generation_canvas.assistant_movement import movement_basis_matches
 
 if TYPE_CHECKING:
     from app.services.generation_canvas.approved_edits import CanvasEditExecutionReceipt
@@ -29,18 +28,6 @@ async def approval_source(db, canvas_id: str, request_id: str):
     return (await db.execute(select(CanvasAssistantTurn.request_id, CanvasAssistantTurn.proposal).where(
         CanvasAssistantTurn.canvas_id == canvas_id, CanvasAssistantTurn.approval_requests['edit'].as_string() == request_id,
     ))).one_or_none()
-
-
-def movement_basis_changed(proposal, group_id: str, document: CanvasDocument) -> bool:
-    """Shared-source isolation must use the adopted graph as it exists at execution."""
-    if not proposal:
-        return False
-    for group in CanvasAssistantProposal.model_validate(proposal).groups or ():
-        if group.id == group_id:
-            return any(isinstance(edit.target, AdjustShotMovementTarget)
-                       and not movement_basis_matches(document, edit.card_id, edit.target)
-                       for edit in group.edits)
-    return False
 
 
 async def creation_conflicts(db, canvas_id: str, executing, group_id: str, revision: int,

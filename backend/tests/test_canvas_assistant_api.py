@@ -332,7 +332,7 @@ async def test_assistant_switches_model_without_losing_visible_card_scope(canvas
                     assert '只在编辑器可见' in supplied and '实际采用' in supplied
                     assert '另一个同名模型卡' not in supplied
                 assert '当前画布支持的卡片' in supplied
-                assert ('direction.movement（' in supplied) == scene_owned
+                assert 'direction.movement（' not in supplied
                 if '补读画布最后一条' in supplied:
                     assert '最后一张的实际内容' not in supplied
                     answer['content'] = json.dumps({'canvas_read': {'card_ids': ['camera-note']}})

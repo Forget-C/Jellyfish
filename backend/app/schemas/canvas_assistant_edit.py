@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, StringConstraint
 
 from app.schemas.canvas_assistant_generation import CanvasAssistantGenerationRead
 from app.schemas.canvas_assistant_structure import (
-    AddCanvasCardTarget, AddCatalogCard, AddModelCard, AddMovementCard, AddTextCard,
+    AddCanvasCardTarget, AddCatalogCard, AddModelCard, AddTextCard,
     ConnectCards, VideoTextUse, VideoCharacterUse,
 )
 from app.schemas.generation_canvas import CanvasRead, CanvasSaved
@@ -255,7 +255,7 @@ class ProposedBatchModelCard(AddModelCard):
 class ProposedBatchCard(AddCanvasCardTarget):
     """Name a new card within an approval group so subsequent changes can connect it."""
     kind: Literal['add_card']
-    card: Annotated[AddTextCard | ProposedBatchModelCard | AddMovementCard | AddCatalogCard, Field(discriminator='kind')]
+    card: Annotated[AddTextCard | ProposedBatchModelCard | AddCatalogCard, Field(discriminator='kind')]
     copy_of: str | None = Field(default=None, description='Existing source card ID. Use only for an explicitly requested additional copy.')
     reference: Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=r'^[A-Za-z0-9_-]+$')]
 

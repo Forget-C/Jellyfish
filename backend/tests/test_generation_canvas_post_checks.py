@@ -15,11 +15,11 @@ from tests.test_generation_canvas_runs import accept, runtime  # noqa: F401
 async def test_text_product_check_retains_original_basis_and_allows_partial(runtime, monkeypatch):
     client, url = runtime.client, runtime.url
     document = runtime.document
-    document['cards'][0]['input_bindings'] = [shot_binding(document)]
+    document['cards'][0]['input_bindings'] = [shot_binding(document), shot_binding(document, 'fact')]
     document['cards'].extend([
         {'id': 'shot', 'type': 'direction.shot', 'visible_result': {'text': '红伞留在门边', 'state': 'fact'}},
         {'id': 'check', 'type': 'review.check', 'check_model_id': runtime.model_id},
-        {'id': 'fact', 'type': 'direction.fact', 'fact': {'text': '有一把伞', 'state': 'fact'}},
+        {'id': 'fact', 'type': 'direction.shot', 'visible_result': {'text': '有一把伞', 'state': 'fact'}},
     ])
     document['edges'] = [
         {'id': 'adopt', 'source_card': 'shot', 'source_port': 'text', 'target_card': 'm', 'target_port': 'text'},
@@ -91,7 +91,7 @@ async def test_text_product_check_retains_original_basis_and_allows_partial(runt
         prepared = await get(old_url)
         assert prepared['estimated_calls'] == 1 and prepared['product']['text'] == '门边放着一把红伞。'
         assert {item['category'] for item in prepared['items']} == {'R01'}
-        assert {item['field_id'] for item in prepared['items']} == {'visible_result', 'fact'} and not calls
+        assert {item['field_id'] for item in prepared['items']} == {'visible_result'} and not calls
 
         document = (await get(url))['document']
         document['cards'][1]['visible_result']['text'] = '蓝伞留在门边'
@@ -168,7 +168,7 @@ async def test_text_product_check_retains_original_basis_and_allows_partial(runt
 
         document = (await get(url))['document']
         document['cards'][1]['visible_result'] = {'text': '仅供背景', 'state': 'fact', 'purpose': 'background'}
-        document['cards'][3]['fact'] = {'text': '仅供背景', 'state': 'fact', 'purpose': 'background'}
+        document['cards'][3]['visible_result'] = {'text': '仅供背景', 'state': 'fact', 'purpose': 'background'}
         await save_canvas(client, url, document, 3)
         no_requirement, _ = await accept(runtime, 'no-requirement')
         await advance()

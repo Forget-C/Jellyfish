@@ -1,7 +1,7 @@
 """单次解析操作的结构上下文；动态出口、文件状态与诊断不缓存。"""
 from app.schemas.generation_canvas import (
     CanvasDocument, CanvasResolvedOutput, ModelCard, OutputIdentity, PromptReference, PromptInstruction,
-    NamedImageReferenceCard, PerformanceDirectionCard, SoundDirectionCard, ObjectDescriptionCard,
+    NamedImageReferenceCard, DesignCard, ObjectDescriptionCard,
 )
 from app.services.generation_canvas.outputs import card_outputs
 from app.services.generation_canvas.reference_rules import reference_name_issue
@@ -51,7 +51,7 @@ class CanvasOutputContext:
             if not allow_reference_drafts or issue[0] not in ('DUPLICATE_REFERENCE_NAME', 'REFERENCE_NAME_REQUIRED'):
                 return []
         adopted = []
-        if isinstance(card, (PerformanceDirectionCard, SoundDirectionCard)):
+        if isinstance(card, DesignCard):
             for binding in card.input_bindings:
                 if any(edge.source_card == binding.source.card_id and edge.source_port == binding.source.port_id
                        and edge.target_port == binding.input_port and edge.includes_position(binding.source.position)
@@ -69,12 +69,6 @@ class CanvasOutputContext:
                 output.basis_current = reference_current
                 output.payload.material_references = media
                 output.payload.reference_issues = issues
-        from app.schemas.generation_canvas import CompositionCard
-        if isinstance(card, CompositionCard) and card.frame_target:
-            from app.services.generation_canvas.composition import resolve_frame_target
-            target = resolve_frame_target(card, self, model_outputs=model_outputs, allow_reference_drafts=allow_reference_drafts)
-            outputs = [item.model_copy(update={'basis_current': item.basis_current and all(ref.basis_current for ref in target.dependencies),
-                'payload': item.payload.model_copy(update={'frame_target_state': target})}) for item in outputs]
         if isinstance(card, ObjectDescriptionCard) and not card.name.strip() and not allow_reference_drafts:
             return [item for item in outputs if item.source.port_id != 'object']
         return outputs

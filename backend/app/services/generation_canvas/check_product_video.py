@@ -3,34 +3,16 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.core.contracts.generation_canvas import DesignField, DesignTextPayload
-from app.schemas.canvas_checks import CanvasCheckItem, CanvasCheckMediaInterval, CanvasCheckMediaObservation, CanvasCheckResult
+from app.schemas.canvas_checks import CanvasCheckMediaInterval, CanvasCheckMediaObservation, CanvasCheckResult
 from app.schemas.canvas_checks import CanvasCheckVideoMoment, CanvasCheckVideoRange
 from app.services.generation_canvas.check_group_reply import parse_product_reply
-from app.services.generation_canvas.formatting import PURPOSE_LABELS, STATE_LABELS
+from app.services.generation_canvas.formatting import STATE_LABELS
 
 VIDEO_PRODUCT_CHECK = 'product_video'
 VIDEO_PRODUCT_LABEL = '产物视频序列检查'
 VIDEO_SEQUENCE = 'sequence'
 VIDEO_SAMPLE_FPS = 2
-_VIDEO_CATEGORY = 'R04'
-_VIDEO_LABEL = '行动、表演与镜内活动落实'
-_CAMERA_CATEGORY, _CAMERA_LABEL = 'R05', '运镜过程与落幅落实'
-_CONTINUITY_CATEGORY, _CONTINUITY_LABEL = 'R06', '片段内连续性落实'
 _VIDEO_BOUNDARY = '仅核对所提交视频区间中按请求频率采样的可见过程。证据区间由模型估计。音轨未核验，声画同步未核验。'
-
-_CAMERA_FIELDS = {
-    'movement_start': '起幅', 'movement_type': '运镜类型', 'movement_trigger': '运镜触发',
-    'movement_path': '运镜路径', 'movement_speed': '运镜速度', 'end_frame': '落幅',
-}
-_CONTINUITY_FIELDS = {'before': '前态', 'change': '变化', 'after': '后态', 'following_constraints': '保持或后续约束'}
-_PROCESS_FIELDS = {
-    'direction.performance': {'physical_action', 'gaze', 'weight', 'hands', 'reaction_order', 'exit_state', 'avoid'},
-    'direction.blocking': {'path', 'initiative'},
-    'direction.activity': {'task', 'attention', 'path', 'delay_basis', 'entry_exit', 'exit_state', 'intensity'},
-    'direction.environment': {'activity', 'empty_space'},
-    'direction.event': {'action_change'},
-}
 
 VIDEO_PRODUCT_INSTRUCTIONS = (
     'quality_review 为 true 的条目只审看质量风险，必须给出证据与改进建议，结果仅限 risk 或 indeterminate。'
@@ -52,90 +34,6 @@ VIDEO_PRODUCT_INSTRUCTIONS = (
     '{"phase":"before","at_ms":500,"description":"前态"},{"phase":"during","at_ms":1500,"description":"过程"},'
     '{"phase":"after","at_ms":2500,"description":"后态"}]}。'
 )
-
-
-def _field_text(field):
-    if (not isinstance(field, DesignField) or field.state not in ('fact', 'proposal', 'absent')
-            or field.purpose == 'background'):
-        return ''
-    return field.text.strip() or ('明确没有' if field.state == 'absent' else '')
-
-
-def _item_row(source, category, label, field_id, text, edge, requirement):
-    item_id = f'{category}:{source.source.card_id}:{field_id}'
-    item = CanvasCheckItem(id=item_id, category=category, label=label, source=source.source,
-                           field_id=field_id, requirement=text, enabled=True)
-    context = {'item_id': item_id, 'source_card_id': source.source.card_id, 'field_id': field_id,
-               'text': text, 'scope': source.payload.scope.model_dump(exclude_defaults=True), **requirement}
-    return item, context, edge, None, None
-
-
-def _field_context(field, design):
-    return {'state': STATE_LABELS[field.state], 'purpose': PURPOSE_LABELS[field.purpose],
-            'source_locator': field.source_locator or design.source_locator}
-
-
-def _camera_items(source):
-    design = source.payload
-    fields = [(key, label, getattr(design.fields, key)) for key, label in _CAMERA_FIELDS.items()]
-    fields.extend((f'phase:{phase.id}', phase.name or '运镜阶段', phase.frame) for phase in design.movement_phases)
-    for field_id, name, field in fields:
-        text = _field_text(field)
-        if not text:
-            continue
-        edge = {'movement_start': 'start', 'end_frame': 'end'}.get(field_id, VIDEO_SEQUENCE)
-        context = {'name': name, **_field_context(field, design)}
-        if edge == VIDEO_SEQUENCE:
-            context['evidence_kind'] = 'camera_path'
-        else:
-            context['frame_role'] = edge
-        yield _item_row(source, _CAMERA_CATEGORY, f'{_CAMERA_LABEL} · {name}', field_id, text, edge, context)
-
-
-def _continuity_items(source):
-    design = source.payload
-    fields = {}
-    for key, label in _CONTINUITY_FIELDS.items():
-        field = getattr(design.fields, key)
-        if text := _field_text(field):
-            fields[key] = {'name': label, 'text': text, **_field_context(field, design)}
-    if not fields:
-        return
-    text = ' · '.join(f"{field['name']} {field['text']}" for field in fields.values())
-    # A single item keeps the state relationship together and never links across outputs.
-    state = STATE_LABELS['proposal'] if all(field['state'] == STATE_LABELS['proposal'] for field in fields.values()) else STATE_LABELS['fact']
-    context = {'evidence_kind': 'continuity', 'continuity': fields, 'state': state,
-               'objects': [obj.model_dump() for obj in design.objects],
-               'events': [relation.reference.model_dump() for relation in design.narrative_relations if relation.input_port == 'related_event']}
-    yield _item_row(source, _CONTINUITY_CATEGORY, _CONTINUITY_LABEL, 'continuity', text, VIDEO_SEQUENCE, context)
-
-
-def process_items(compiled):
-    """Derive scoped visual rows and use static frames only for explicit endpoint requirements."""
-    for source in compiled.used:
-        design = source.payload
-        if not source.available or not isinstance(design, DesignTextPayload):
-            continue
-        if design.design_type == 'direction.movement':
-            yield from _camera_items(source)
-            continue
-        if design.design_type == 'direction.continuity':
-            yield from _continuity_items(source)
-            continue
-        allowed = _PROCESS_FIELDS.get(design.design_type, ())
-        for field_id, field in design.fields:
-            if field_id not in allowed or not (text := _field_text(field)):
-                continue
-            requirement = _field_context(field, design)
-            if design.participant_id:
-                requirement['participant_id'] = design.participant_id
-                subject = next((obj for obj in design.objects if obj.object_id == design.participant_id), None)
-                if subject:
-                    requirement['participant_name'] = subject.name
-            if field_id == 'delay_basis' and getattr(design.fields, 'delay_ms', None) is not None:
-                requirement['delay_ms'] = design.fields.delay_ms
-            edge = 'end' if field_id == 'exit_state' else VIDEO_SEQUENCE
-            yield _item_row(source, _VIDEO_CATEGORY, _VIDEO_LABEL, field_id, text, edge, requirement)
 
 
 class _VideoAnswer(BaseModel):

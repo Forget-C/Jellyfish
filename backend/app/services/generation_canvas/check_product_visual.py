@@ -6,34 +6,23 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.contracts.generation_canvas import (
-    CompositionFramingField, DescriptionTextPayload, DesignField, DesignTextPayload, NamedImageMapping, SoundDesignFields,
+    DescriptionTextPayload, NamedImageMapping,
 )
 from app.schemas.canvas_checks import CanvasCheckItem, CanvasCheckMediaObservation, CanvasCheckResult
 from app.services.generation_canvas.check_group_reply import parse_product_reply
-from app.services.generation_canvas.check_product_text import PRODUCT_TEXT_CATEGORY, PRODUCT_TEXT_LABEL, text_product_items
-from app.services.generation_canvas.check_product_video import VIDEO_SEQUENCE, process_items
-from app.services.generation_canvas.composition import SHOT_SIZE_LABELS
-from app.services.generation_canvas.formatting import PURPOSE_LABELS, STATE_LABELS
+from app.services.generation_canvas.check_product_text import text_product_items
+from app.services.generation_canvas.check_product_video import VIDEO_SEQUENCE
+from app.services.generation_canvas.formatting import STATE_LABELS
 
 VISUAL_PRODUCT_CHECK = 'product_visual'
 VISUAL_PRODUCT_LABEL = '产物静态画面检查'
 _OBJECT = 'R02'
-_STYLE = 'R03'
-_LABELS = {_OBJECT: '对象与外观落实', _STYLE: '静态摄影与风格落实'}
+_LABELS = {_OBJECT: '对象与外观落实'}
 _AUDIO_UNVERIFIED = '音轨未核验，声画同步未核验'
 _AUDIO_REQUIRED = re.compile(
     r'音轨|声音|声画|对白|台词|发音|音乐|音效|配音|旁白|人声|语音|口型同步|听见|听到|静音|配乐|环境声'
     r'|\b(audio|sound|speech|dialogue|voice|music|lip.sync)\b', re.I,
 )
-_STATIC_FIELDS = {
-    'direction.composition': None,
-    'direction.camera': {'viewpoint', 'position', 'height_angle', 'lens_effect'},
-    'direction.lighting': None,
-    'direction.focus': {'depth_focus', 'optical_effects'},
-    'direction.style': {'direction', 'visual_features', 'materials', 'colors'},
-}
-_EDGE_BY_STATE = {'field:movement_start': 'start', 'field:end_frame': 'end'}
-
 VISUAL_PRODUCT_INSTRUCTIONS = (
     'quality_review 为 true 的条目只审看质量风险，必须给出证据与改进建议，结果仅限 risk 或 indeterminate。'
     '对照每条原生成要求与第一张图片中的真实产物画面。其余图片是该组要求的明确参考。'
@@ -45,52 +34,6 @@ VISUAL_PRODUCT_INSTRUCTIONS = (
     '每项输出 item_id、outcome（conforming、nonconforming、risk 或 indeterminate）、简短理由 message、改进建议 suggestion、'
     '取自第一张图片的具体可见特征 visible_evidence（无法观察时填 null）。只返回一个 JSON 对象，results 包含每项一次。'
 )
-
-
-def _design_field_text(field):
-    if (not isinstance(field, DesignField) or field.state not in ('fact', 'absent', 'proposal') or field.purpose == 'background'):
-        return ''
-    text = field.text.strip()
-    if isinstance(field, CompositionFramingField) and field.size:
-        text = ' · '.join(filter(None, (SHOT_SIZE_LABELS[field.size], text)))
-    return text or ('明确没有' if field.state == 'absent' else '')
-
-
-def _frame_for_design(design, field, modality):
-    if modality != 'video':
-        return None, None
-    frame = design.frame_target_state
-    state_id = getattr(field, 'state_id', None) or (frame.target.state_id if frame else None)
-    if state_id:
-        edge = _EDGE_BY_STATE.get(state_id)
-        return edge, None if edge else '原要求的画面阶段没有可验证的视频时间定位'
-    return 'start', None
-
-
-def _design_items(compiled, modality):
-    for source in compiled.used:
-        design = source.payload
-        if not source.available or not isinstance(design, DesignTextPayload):
-            continue
-        audio = isinstance(design.fields, SoundDesignFields)
-        if not audio and design.design_type not in _STATIC_FIELDS:
-            continue
-        fields = _STATIC_FIELDS.get(design.design_type)
-        for field_id, field in design.fields:
-            text = _design_field_text(field)
-            if not text or fields is not None and field_id not in fields:
-                continue
-            category = PRODUCT_TEXT_CATEGORY if audio else _STYLE
-            label = PRODUCT_TEXT_LABEL if audio else _LABELS[category]
-            item_id = f'{category}:{source.source.card_id}:{field_id}'
-            edge, reason = _frame_for_design(design, field, modality)
-            item = CanvasCheckItem(id=item_id, category=category, label=label, source=source.source,
-                                   field_id=field_id, requirement=text, enabled=True)
-            requirement = {'item_id': item_id, 'source_card_id': source.source.card_id, 'field_id': field_id,
-                           'text': text, 'state': STATE_LABELS[field.state], 'purpose': PURPOSE_LABELS[field.purpose],
-                           'scope': design.scope.model_dump(exclude_defaults=True),
-                           'source_locator': field.source_locator or design.source_locator}
-            yield item, requirement, edge, None, _AUDIO_UNVERIFIED if audio else reason
 
 
 def _object_items(compiled, modality):
@@ -146,8 +89,7 @@ def visual_product_items(compiled, modality, unavailable, *, sequence_unavailabl
             if edge != VIDEO_SEQUENCE:
                 requirement['frame_role'] = edge
         text_rows.append((item, requirement, edge, None, reason))
-    video_rows = process_items(compiled) if modality == 'video' else ()
-    for rows in (text_rows, _design_items(compiled, modality), _object_items(compiled, modality), video_rows):
+    for rows in (text_rows, _object_items(compiled, modality)):
         for item, requirement, edge, reference_id, reason in rows:
             if item.id in items:
                 continue

@@ -86,7 +86,7 @@ async def test_scene_canvas_is_not_listed_or_readable_as_free(canvas_client):
     assert (await canvas_client.get('/canvases/' + canvas['id'])).status_code == 404
     assert (await canvas_client.get('/canvases')).json()['data']['pagination']['total'] == 0
     catalog = (await canvas_client.get(canvas_url('/canvases/p/' + canvas['id'] + '/catalog'))).json()['data']
-    assert any(card['type'] == 'direction.style' for card in catalog['cards'])
+    assert not any(card['type'] == 'direction.style' for card in catalog['cards'])
 
 
 from tests.test_generation_canvas_runs import runtime, accept

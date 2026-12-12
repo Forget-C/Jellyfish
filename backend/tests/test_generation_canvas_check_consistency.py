@@ -76,12 +76,12 @@ async def check_category(runtime, checks, category, *, recheck=False, source_car
 @pytest.mark.asyncio
 async def test_consistency_requires_two_real_requirements_with_common_scope(runtime, monkeypatch, difference, outcome):
     scope = {'phase': '正式拍摄', 'description': '人物进入门口的前五秒', 'condition': '门保持打开'}
-    camera = {'id': 'camera', 'type': 'direction.camera', 'scope': scope,
-              'fields': {'position': {'text': '固定机位，不移动', 'state': 'fact'}}}
-    movement = {'id': 'movement', 'type': 'direction.movement', 'scope': dict(scope),
-                'fields': {'movement_path': {'text': '机位持续绕人物移动', 'state': 'fact'}}}
+    camera = {'id': 'camera', 'type': 'direction.shot', 'scope': scope,
+              'visible_result': {'text': '固定机位，不移动', 'state': 'fact'}}
+    movement = {'id': 'movement', 'type': 'direction.shot', 'scope': dict(scope),
+                'visible_result': {'text': '机位持续绕人物移动', 'state': 'fact'}}
     if difference in ('proposal', 'undecided'):
-        movement['fields']['movement_path']['state'] = difference
+        movement['visible_result']['state'] = difference
     if difference == 'phase':
         movement['scope']['phase'] = '试拍'
     if difference == 'condition':
@@ -107,7 +107,7 @@ async def test_consistency_requires_two_real_requirements_with_common_scope(runt
     assert result['outcome'] == outcome
     if difference is None:
         assert [(entry['source']['card_id'], entry['field_id'], entry['excerpt']) for entry in result['text_evidence']] == [
-            ('camera', 'position', '固定机位，不移动'), ('movement', 'movement_path', '机位持续绕人物移动'),
+            ('camera', 'visible_result', '固定机位，不移动'), ('movement', 'visible_result', '机位持续绕人物移动'),
         ]
         assert scope['description'] in result['message']
 

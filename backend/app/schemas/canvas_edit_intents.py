@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.canvas_assistant_structure import (
-    AddCanvasCardTarget, AdoptFirstFrameTarget, AdjustShotMovementTarget, ChapterSceneTarget, ConnectCardsTarget, MovementFieldName, VideoInputTarget,
+    AddCanvasCardTarget, AdoptFirstFrameTarget, ChapterSceneTarget, ConnectCardsTarget, VideoInputTarget,
 )
 
 
@@ -67,14 +67,6 @@ class DesignTextFieldEdit(BaseModel):
     field_name: str = Field(min_length=1, max_length=64)
 
 
-class MovementFieldEdit(BaseModel):
-    """Edit the text of an existing camera movement field."""
-
-    model_config = ConfigDict(extra='forbid')
-    kind: Literal['movement_field']
-    field: MovementFieldName
-
-
 class VideoDurationEdit(BaseModel):
     """Set the duration in seconds for one video model card."""
 
@@ -107,15 +99,15 @@ class DisconnectCardsEdit(BaseModel):
 
 CanvasFieldTarget = Annotated[
     VideoPromptSegmentEdit | ModelPromptSegmentEdit | CardTextEdit | CardDisplayTitleEdit | ReferenceNameEdit
-    | AcceptanceRequirementEdit | DesignTextFieldEdit | MovementFieldEdit | VideoDurationEdit,
+    | AcceptanceRequirementEdit | DesignTextFieldEdit | VideoDurationEdit,
     Field(discriminator='kind'),
 ]
 CanvasRemovalTarget = Annotated[DeleteCardEdit | ReleaseBindingEdit | DisconnectCardsEdit, Field(discriminator='kind')]
 CanvasEditTarget = Annotated[
     VideoPromptSegmentEdit | ModelPromptSegmentEdit | CardTextEdit | CardDisplayTitleEdit | ReferenceNameEdit
-    | AcceptanceRequirementEdit | DesignTextFieldEdit | MovementFieldEdit | VideoDurationEdit
+    | AcceptanceRequirementEdit | DesignTextFieldEdit | VideoDurationEdit
     | DeleteCardEdit | ReleaseBindingEdit | DisconnectCardsEdit | AddCanvasCardTarget | AdoptFirstFrameTarget
-    | AdjustShotMovementTarget | ChapterSceneTarget | ConnectCardsTarget | VideoInputTarget,
+    | ChapterSceneTarget | ConnectCardsTarget | VideoInputTarget,
     Field(discriminator='kind'),
 ]
 

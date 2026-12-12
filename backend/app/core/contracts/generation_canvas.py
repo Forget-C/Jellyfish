@@ -260,116 +260,6 @@ class DesignScope(BaseModel):
     condition: str = ''
 
 
-class PerformanceDesignFields(BaseModel):
-    """导演表演的具体业务字段；字段编辑不开放局部采用。"""
-    model_config = ConfigDict(extra='forbid')
-    situation: ReferenceDesignField | None = None
-    relationship: ReferenceDesignField | None = None
-    objective: ReferenceDesignField | None = None
-    obstacle: ReferenceDesignField | None = None
-    subtext: ReferenceDesignField | None = None
-    attention: ReferenceDesignField | None = None
-    internal_adjustment: ReferenceDesignField | None = None
-    physical_action: ReferenceDesignField | None = None
-    gaze: ReferenceDesignField | None = None
-    breath: ReferenceDesignField | None = None
-    weight: ReferenceDesignField | None = None
-    hands: ReferenceDesignField | None = None
-    voice: ReferenceDesignField | None = None
-    delivery: ReferenceDesignField | None = None
-    reaction_order: ReferenceDesignField | None = None
-    exit_state: ReferenceDesignField | None = None
-    avoid: ReferenceDesignField | None = None
-    applicability: ReferenceDesignField | None = None
-
-
-class AnchorDesignFields(BaseModel):
-    """可引用空间位置的完整设计。"""
-    model_config = ConfigDict(extra='forbid')
-    position: ReferenceDesignField
-    orientation: ReferenceDesignField
-    spatial_relation: ReferenceDesignField
-    scale: ReferenceDesignField
-
-
-class BlockingDesignFields(BaseModel):
-    """调度状态与切换依据，完整采用。"""
-    model_config = ConfigDict(extra='forbid')
-    position: ReferenceDesignField
-    orientation: ReferenceDesignField
-    initiative: ReferenceDesignField
-    path: ReferenceDesignField
-    transition_reason: ReferenceDesignField
-
-
-class ActivityDesignFields(BaseModel):
-    """镜内活动完整过程和明确时序。"""
-    model_config = ConfigDict(extra='forbid')
-    task: ReferenceDesignField
-    attention: ReferenceDesignField
-    main_action_effect: ReferenceDesignField
-    path: ReferenceDesignField
-    delay_basis: ReferenceDesignField
-    delay_ms: int | None = Field(default=None, ge=0)
-    entry_exit: ReferenceDesignField
-    exit_state: ReferenceDesignField
-    depth: ReferenceDesignField
-    intensity: ReferenceDesignField
-
-
-class EnvironmentDesignFields(BaseModel):
-    """环境活动与刻意留白分别表达。"""
-    model_config = ConfigDict(extra='forbid')
-    activity: ReferenceDesignField
-    empty_space: ReferenceDesignField
-    reason: ReferenceDesignField
-
-
-class SpatialReferencePayload(BaseModel):
-    """空间对象只提供稳定身份和名称，不带设计正文或祖先。"""
-    model_config = ConfigDict(extra='forbid')
-    kind: Literal['spatial_reference'] = Field(default='spatial_reference', json_schema_extra={'enum': ['spatial_reference']})
-    category: Literal['anchor', 'blocking']
-    reference_id: str
-    name: str
-
-
-class SpatialDesignRelations(BaseModel):
-    """各空间关系用途保持独立；名称不授予读取正文的许可。"""
-    model_config = ConfigDict(extra='forbid')
-    space_id: str | None = None
-    participant_id: str | None = None
-    effect_object_ids: list[str] = Field(default_factory=list)
-    position_anchor_ids: list[str] = Field(default_factory=list)
-    area_anchor_id: str | None = None
-    change_event_id: str | None = None
-    trigger_event_id: str | None = None
-
-class SoundDesignFields(BaseModel):
-    """对白与声音安排的具体设计字段。"""
-    model_config = ConfigDict(extra='forbid')
-    content: ReferenceDesignField | None = None
-    language_pronunciation: ReferenceDesignField | None = Field(default=None, exclude_if=lambda value: value is None)
-    audiovisual_relation: ReferenceDesignField | None = Field(default=None, exclude_if=lambda value: value is None)
-    source_description: ReferenceDesignField | None = None
-    environment: ReferenceDesignField | None = None
-    action_sound: ReferenceDesignField | None = None
-    music: ReferenceDesignField | None = None
-    hierarchy: ReferenceDesignField | None = None
-
-
-class DialogueBasis(BaseModel):
-    """表演明确采用的对白依据；不携带参考素材或祖先内容。"""
-    model_config = ConfigDict(extra='forbid')
-    dialogue_id: str
-    speaker: ObjectReferencePayload | None = None
-
-
-class DialogueReferencePayload(DialogueBasis):
-    """对白关系出口只声明身份与说话对象。"""
-    kind: Literal['dialogue_reference'] = Field(default='dialogue_reference', json_schema_extra={'enum': ['dialogue_reference']})
-
-
 class CriterionReferencePayload(BaseModel):
     """验收依据只提供稳定要求身份与名称，不包含标准正文或示例。"""
     model_config = ConfigDict(extra='forbid')
@@ -378,53 +268,10 @@ class CriterionReferencePayload(BaseModel):
     name: str
 
 
-class CreativeControlFields(BaseModel):
-    """可发挥、保持和待定内容分别保留状态，不推断创作程度。"""
-    model_config = ConfigDict(extra='forbid')
-    freedom: ReferenceDesignField
-    allowed_range: ReferenceDesignField
-    keep: ReferenceDesignField
-    undecided: ReferenceDesignField
-
-
-class GenerationGuidanceFields(BaseModel):
-    """生成优先级和参考要求仅作为设计，不自动采用媒体。"""
-    model_config = ConfigDict(extra='forbid')
-    priority: ReferenceDesignField
-    reference_requirements: ReferenceDesignField
-    sound_strategy: ReferenceDesignField
-    prohibitions: ReferenceDesignField
-
-
 class AcceptanceCriterionFields(BaseModel):
     """可观察的判断标准不代表结果已经通过验收。"""
     model_config = ConfigDict(extra='forbid')
     standard: ReferenceDesignField
-
-
-class NarrativeOverviewFields(BaseModel):
-    """本卡强类型完整叙事字段，保留显式状态。"""
-    model_config = ConfigDict(extra='forbid')
-    viewpoint: ReferenceDesignField
-    information_change: ReferenceDesignField
-    relationship_change: ReferenceDesignField
-    turning_point: ReferenceDesignField
-    open_questions: ReferenceDesignField
-
-
-class NarrativeBeatFields(BaseModel):
-    """本卡强类型完整叙事字段，保留显式状态。"""
-    model_config = ConfigDict(extra='forbid')
-    objective: ReferenceDesignField
-    obstacle: ReferenceDesignField
-    expected_change: ReferenceDesignField
-    audience_must_see: ReferenceDesignField
-
-
-class NarrativeEventFields(BaseModel):
-    """本卡强类型完整叙事字段，保留显式状态。"""
-    model_config = ConfigDict(extra='forbid')
-    action_change: ReferenceDesignField
 
 
 class ShotDesignFields(BaseModel):
@@ -436,10 +283,10 @@ class ShotDesignFields(BaseModel):
 
 
 class NarrativeReferencePayload(BaseModel):
-    """稳定节拍、事件或镜头身份；不携带关联正文或媒体。"""
+    """稳定镜头身份；不携带关联正文或媒体。"""
     model_config = ConfigDict(extra='forbid')
     kind: Literal['narrative_reference'] = Field(default='narrative_reference', json_schema_extra={'enum': ['narrative_reference']})
-    category: Literal['beat', 'event', 'shot']
+    category: Literal['shot']
     reference_id: str
     name: str
 
@@ -447,166 +294,22 @@ class NarrativeReferencePayload(BaseModel):
 class NarrativeDesignRelation(BaseModel):
     """直接采用的用途与必要身份，保留多个不同用途。"""
     model_config = ConfigDict(extra='forbid')
-    input_port: Literal['participant', 'effect_object', 'covered_beat', 'related_event', 'blocking_basis', 'beat', 'received_event', 'change_event', 'trigger_event', 'shot', 'space', 'position_anchor', 'area_anchor']
-    reference: ObjectReferencePayload | SpatialReferencePayload | NarrativeReferencePayload
-
-
-class SpaceRuleFields(BaseModel):
-    """空间规则是设计要求，不校验自然语言的几何真实性。"""
-    model_config = ConfigDict(extra='forbid')
-    spatial_basis: ReferenceDesignField = Field(default_factory=lambda: ReferenceDesignField(purpose='background'))
-    shootable_area: ReferenceDesignField = Field(default_factory=lambda: ReferenceDesignField(purpose='constraint'))
-    axis: ReferenceDesignField = Field(default_factory=lambda: ReferenceDesignField(purpose='constraint'))
-    scale: ReferenceDesignField = Field(default_factory=lambda: ReferenceDesignField(purpose='constraint'))
-
-
-class ContinuityFields(BaseModel):
-    """明确前后态是可定位状态，变化仍完整保留。"""
-    model_config = ConfigDict(extra='forbid')
-    before: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
-    change: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
-    after: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
-    following_constraints: ReferenceDesignField = Field(default_factory=lambda: ReferenceDesignField(purpose='constraint'))
-
-
-class ImmutableFactFields(BaseModel):
-    """事实由创作者表述；来源定位不授权祖先正文读取。"""
-    model_config = ConfigDict(extra='forbid')
-    fact: ReferenceDesignField = Field(default_factory=lambda: ReferenceDesignField(purpose='constraint'))
-    source_basis: ReferenceDesignField = Field(default_factory=lambda: ReferenceDesignField(purpose='background'))
-
-
-class FrameState(BaseModel):
-    """导演明确提供的画面状态，图片仅定位其稳定身份。"""
-    model_config = ConfigDict(extra='forbid')
-    id: str
-    label: str
-
-
-class StyleDesignFields(BaseModel):
-    """风格只保留可编辑创作意图；示例文件不属于设计输出。"""
-    model_config = ConfigDict(extra='forbid')
-    direction: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
-    visual_features: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
-    materials: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
-    colors: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
-    notes: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
-
-
-class DesignFrameTarget(BaseModel):
-    """构图显式定位同画布运镜的画面，不构成正文或媒体采用。"""
-    model_config = ConfigDict(extra='forbid')
-    card_id: str = Field(min_length=1, max_length=64)
-    state_id: str = Field(default='', max_length=128)
-
-
-class DesignFrameDependency(BaseModel):
-    """目标画面引用的固定来源事实；不是接收模型采用的媒体。"""
-    model_config = ConfigDict(extra='forbid')
-    source: OutputIdentity
-    file_id: str | None = None
-    result_set_id: str | None = None
-    available: bool
-    basis_current: bool = True
-
-
-class ResolvedDesignFrameTarget(BaseModel):
-    """只解析目标画面元信息，用于诊断和固定执行依据。"""
-    model_config = ConfigDict(extra='forbid')
-    target: DesignFrameTarget
-    available: bool
-    label: str = ''
-    frame: DesignField | None = None
-    dependencies: list[DesignFrameDependency] = Field(default_factory=list)
-
-
-class CameraDesignFields(BaseModel):
-    """Camera owns only its declared design parameters."""
-    model_config = ConfigDict(extra='forbid')
-    viewpoint: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
-    position: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
-    height_angle: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
-    lens_effect: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
-    support: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
-
-
-class LightingDesignFields(BaseModel):
-    """Lighting owns only its declared design parameters."""
-    model_config = ConfigDict(extra='forbid')
-    light_sources: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
-    light_direction: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
-    light_regions: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
-    exposure_color: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
-    color_relationship: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
-
-
-class FocusDesignFields(BaseModel):
-    """Focus owns only its declared design parameters."""
-    model_config = ConfigDict(extra='forbid')
-    depth_focus: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
-    focus_change: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
-    optical_effects: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
-    motion_texture: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
-    technical_parameters: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
-    adjacent_requirements: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
-    prohibitions: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
-
-class CompositionFramingField(ReferenceDesignField):
-    """构图的结构化景别；跨卡画面定位另由显式关系表达。"""
-    size: Literal['extreme_close_up', 'close_up', 'medium', 'full', 'wide', 'extreme_wide'] | None = None
-    target_id: str = ''
-    state_id: str | None = None
-
-
-class CompositionDesignFields(BaseModel):
-    """构图独立拥有所属字段，不包含其他摄影分区。"""
-    model_config = ConfigDict(extra='forbid')
-    shot_size: CompositionFramingField = Field(default_factory=CompositionFramingField)
-    composition: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
-    frame_position: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
-    depth_layers: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
-    negative_space: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
-    composition_requirements: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
-class MovementDesignFields(BaseModel):
-    """独立运镜字段；其他摄影区域不属于本卡。"""
-    model_config = ConfigDict(extra='forbid')
-    movement_type: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
-    movement_start: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
-    movement_trigger: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
-    movement_path: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
-    movement_speed: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
-    end_frame: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
-
-
-class MovementPhase(BaseModel):
-    """明确画面阶段的稳定身份，不随名称和排序改变。"""
-    model_config = ConfigDict(extra='forbid')
-    id: str = Field(min_length=1, max_length=64, pattern=r'^[A-Za-z0-9_-]+$')
-    name: str = ''
-    frame: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
+    input_port: Literal['participant']
+    reference: ObjectReferencePayload
 
 
 class DesignTextPayload(BaseModel):
     """本卡完整设计及直接采用的必要对象，不包含祖先正文或示例媒体。"""
     model_config = ConfigDict(extra='forbid')
     kind: Literal['design'] = Field(default='design', json_schema_extra={'enum': ['design']})
-    design_type: Literal['direction.movement', 'direction.composition', 'direction.camera', 'direction.lighting', 'direction.focus', 'direction.style', 'direction.space_rule', 'direction.continuity', 'direction.fact', 'direction.creative_control', 'direction.guidance', 'direction.criterion', 'direction.situation', 'direction.performance', 'direction.performance_rule', 'direction.anchor', 'direction.blocking', 'direction.activity', 'direction.environment', 'direction.narrative', 'direction.beat', 'direction.event', 'direction.shot', 'direction.dialogue', 'direction.sound']
+    design_type: Literal['direction.criterion', 'direction.shot']
     material_references: list[DesignMediaReference] = Field(default_factory=list, exclude_if=lambda value: not value)
     reference_issues: list[DesignReferenceIssue] = Field(default_factory=list, exclude_if=lambda value: not value)
     adoption: Literal['whole_card'] = Field(default='whole_card', json_schema_extra={'enum': ['whole_card']})
     text: str
-    frame_target_state: ResolvedDesignFrameTarget | None = Field(default=None, exclude_if=lambda value: value is None)
-    movement_phases: list[MovementPhase] = Field(default_factory=list, exclude_if=lambda value: not value)
-    frame_states: list[FrameState] = Field(default_factory=list, exclude_if=lambda value: not value)
-    requires_frame_target: bool = Field(default=False, exclude_if=lambda value: not value)
-    fields: MovementDesignFields | CompositionDesignFields | CameraDesignFields | LightingDesignFields | FocusDesignFields | StyleDesignFields | SpaceRuleFields | ContinuityFields | ImmutableFactFields | CreativeControlFields | GenerationGuidanceFields | AcceptanceCriterionFields | NarrativeOverviewFields | NarrativeBeatFields | NarrativeEventFields | ShotDesignFields | PerformanceDesignFields | AnchorDesignFields | BlockingDesignFields | ActivityDesignFields | EnvironmentDesignFields | SoundDesignFields
+    fields: AcceptanceCriterionFields | ShotDesignFields
     scope: DesignScope
     objects: list[ObjectReferencePayload] = Field(default_factory=list)
-    spatial_relations: SpatialDesignRelations | None = Field(default=None, exclude_if=lambda value: value is None)
-    references: list[SpatialReferencePayload | NarrativeReferencePayload] = Field(default_factory=list, exclude_if=lambda value: not value)
     narrative_relations: list[NarrativeDesignRelation] = Field(default_factory=list, exclude_if=lambda value: not value)
-    participant_id: str | None = None
-    dialogue_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     source_locator: str = ''
     acceptance_basis: list[CriterionReferencePayload] = Field(default_factory=list, exclude_if=lambda value: not value)
-    dialogue_basis: list[DialogueBasis] = Field(default_factory=list, exclude_if=lambda value: not value)

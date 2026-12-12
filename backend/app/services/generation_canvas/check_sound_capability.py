@@ -4,11 +4,10 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from app.core.contracts.generation_canvas import DesignField, DesignTextPayload
+from app.core.contracts.generation_canvas import OutputIdentity
 from app.core.contracts.video_generation import AudioCapability
 from app.schemas.canvas_checks import CanvasCheckBasis, CanvasCheckItem, CanvasCheckResult, CanvasCheckTextEvidence
-from app.schemas.generation_canvas import CheckCard
-from app.services.generation_canvas.check_adoption import adopted_design_fields
+from app.schemas.generation_canvas import CheckCard, VideoModelCard
 from app.services.generation_canvas.execution_basis import CanvasBasis, digest
 
 SOUND_CAPABILITY_CATEGORY = 'P08'
@@ -53,8 +52,6 @@ def _explicit_needs(requirement: dict) -> tuple[tuple[str, ...], str | None]:
         return (), '本项明确为后期声音处理。'
     if text == '不使用音频参考':
         return (), '本项明确不采用音频参考。'
-    if requirement['design_type'] == 'direction.dialogue' and requirement['field_id'] == 'content':
-        return (('native_audio_output',), None) if phase in _NATIVE_PHASES else ((), '已采用对白正文，制作方式仍未明确。')
     if need := _EXPLICIT_NEEDS.get(text):
         return (need,), None
     if phase in _NATIVE_PHASES:
@@ -104,42 +101,34 @@ class SoundCapabilityCheck:
         return _evaluate(self.item_id, self.observation, self.needs, self.note, self.observation['requirement']['text'])
 
 
-def _sound_observation(identity, design, field_id, field, capability, model_id):
-    """Use the same scope and capability projection for admission and historical replay."""
+def _sound_observation(identity, text, capability, model_id):
+    """P08 读取本次提交文字，不解析旧卡或推断音轨内容。"""
     requirement = {
-        'source': identity.model_dump(mode='json'), 'design_type': design.design_type, 'field_id': field_id,
-        'text': field.text.strip(), 'state': field.state, 'purpose': field.purpose,
-        'scope': design.scope.model_dump(exclude_defaults=True),
-        'source_locator': field.source_locator or design.source_locator,
+        'source': identity.model_dump(mode='json'), 'field_id': 'prompt',
+        'text': text, 'state': 'fact', 'scope': {},
     }
     capabilities = {key: (getattr(capability, key) if capability else AudioCapability()).model_dump() for key in _CAPABILITY_NAMES}
     return {'requirement': requirement, 'target_model_id': model_id, 'capabilities': capabilities}
 
 
 def sound_capability_checks(basis: CanvasBasis, card: CheckCard, model_unavailable: str | None):
-    """Derive findings only from effective adopted sound/dialogue fields and sound strategies."""
-    items, rules, observations = [], {}, {}
-    for identity, design, field_id, _, field in adopted_design_fields(basis):
-        if design.design_type not in ('direction.sound', 'direction.dialogue') and not (
-                design.design_type == 'direction.guidance' and field_id == 'sound_strategy'):
-            continue
-        suffix = '' if identity.position == 0 and identity.port_id == 'text' and identity.object_id is None else ':' + digest(identity.model_dump())[:16]
-        item_id = f'{SOUND_CAPABILITY_CATEGORY}:{identity.card_id}:{field_id}{suffix}'
-        if item_id in rules or item_id in observations:
-            continue
-        observation = _sound_observation(identity, design, field_id, field, basis.capability, basis.card.model_id)
-        requirement = observation['requirement']
-        needs, note = _explicit_needs(requirement)
-        if needs or note or model_unavailable:
-            rules[item_id] = SoundCapabilityCheck(item_id, observation, needs,
-                note or (f'现有文字无法可靠分类。{model_unavailable}。' if model_unavailable and not needs else None))
-        else:
-            observations[item_id] = observation
-        items.append(CanvasCheckItem(id=item_id, category=SOUND_CAPABILITY_CATEGORY, label=SOUND_CAPABILITY_LABEL,
-                                     source=identity, field_id=field_id, requirement=requirement['text'] or '明确没有',
-                                     enabled=SOUND_CAPABILITY_CATEGORY in card.enabled_categories and item_id not in card.disabled_items,
-                                     input_stamp=digest(observation)))
-    return items, rules, observations
+    """只核对视频请求中明确写出的声音要求。"""
+    from app.services.generation_canvas.compiler import requests_sound
+    text = basis.compiled.text
+    if not isinstance(basis.card, VideoModelCard) or not (requests_sound(text) or text.rstrip('。') in _EXPLICIT_NEEDS):
+        return [], {}, {}
+    identity = OutputIdentity(canvas_id=basis.canvas_id, card_id=basis.card.id, port_id='check_basis', position=0)
+    item_id = f'{SOUND_CAPABILITY_CATEGORY}:{identity.card_id}:prompt'
+    observation = _sound_observation(identity, text, basis.capability, basis.card.model_id)
+    needs, note = _explicit_needs(observation['requirement'])
+    item = CanvasCheckItem(id=item_id, category=SOUND_CAPABILITY_CATEGORY, label=SOUND_CAPABILITY_LABEL,
+                           source=identity, field_id='prompt', requirement=text,
+                           enabled=SOUND_CAPABILITY_CATEGORY in card.enabled_categories and item_id not in card.disabled_items,
+                           input_stamp=digest(observation))
+    if needs or note or model_unavailable:
+        return [item], {item_id: SoundCapabilityCheck(item_id, observation, needs, note or (
+            f'现有文字无法可靠分类。{model_unavailable}。' if model_unavailable and not needs else None))}, {}
+    return [item], {}, {item_id: observation}
 
 
 class _SoundClassification(BaseModel):
@@ -165,12 +154,7 @@ def parse_sound_capability(item_id: str, observation: dict, content: object) -> 
 
 def recheck_sound_capability(basis: CanvasCheckBasis, item: CanvasCheckItem) -> CanvasCheckResult | None:
     """Replay the original metadata-only P08 rule from its archived item and model capability."""
-    design = next((source.payload for source in basis.input.used if source.available and source.source == item.source
-                   and isinstance(source.payload, DesignTextPayload)), None)
-    field = getattr(design.fields, item.field_id, None) if design else None
-    if not isinstance(field, DesignField):
-        return None
-    observation = _sound_observation(item.source, design, item.field_id, field, basis.capability, basis.model_id)
+    observation = _sound_observation(item.source, basis.input.text, basis.capability, basis.model_id)
     if item.input_stamp != digest(observation):
         return None
     needs, note = _explicit_needs(observation['requirement'])

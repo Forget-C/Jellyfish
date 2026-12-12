@@ -514,12 +514,10 @@ async def test_approve_reference_as_first_frame(recorded_media_storage, monkeypa
 @pytest.mark.parametrize('scene,change,expected', [
     (False, {'kind': 'add_text_card', 'text': '红船'}, 'content.text'),
     (False, {'kind': 'add_model_card', 'modality': 'image', 'prompt': '安静湖面'}, 'model.image'),
-    (False, {'kind': 'add_movement_card', 'movement_speed': '慢推'}, None),
-    (True, {'kind': 'add_movement_card', 'movement_speed': '慢推'}, 'direction.movement'),
     (False, {'kind': 'add_catalog_card', 'card_type': 'direction.shot'}, 'direction.shot'),
     (True, {'kind': 'add_catalog_card', 'card_type': 'direction.shot'}, 'direction.shot'),
     (False, {'kind': 'add_catalog_card', 'card_type': 'direction.camera'}, None),
-    (True, {'kind': 'add_catalog_card', 'card_type': 'direction.camera'}, 'direction.camera'),
+    (True, {'kind': 'add_catalog_card', 'card_type': 'direction.camera'}, None),
 ])
 async def test_catalog_limits_assistant_card_creation(canvas_client, monkeypatch, scene, change, expected):
     if scene:
@@ -534,8 +532,7 @@ async def test_catalog_limits_assistant_card_creation(canvas_client, monkeypatch
     proposal = exchange['proposal']
     if expected is None:
         assert proposal is None
-        name = '机位与视角卡' if change['kind'] == 'add_catalog_card' else '运镜卡'
-        assert exchange['reply'] == f'当前画布不允许创建 {name}'
+        assert exchange['reply'] == '当前画布不允许创建此卡，请从目录重新选择'
         return
     approval = await approve_structure(canvas_client, url, canvas, proposal)
     assert approval.status_code == 200, approval.text
@@ -544,8 +541,6 @@ async def test_catalog_limits_assistant_card_creation(canvas_client, monkeypatch
     assert created['type'] == expected
     if expected == 'direction.shot':
         assert created['shot_id']
-    if expected == 'direction.movement':
-        assert created['fields']['movement_speed']['text'] == '慢推'
 
 
 @pytest.mark.asyncio
