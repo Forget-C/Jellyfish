@@ -61,6 +61,11 @@ try {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 })
     await page.locator(`.generation-card-editor:visible[data-narrow="${width === 390}"]`).waitFor()
     const position = await add.boundingBox()
+    await list.evaluate(node => { node.scrollTop = 120 })
+    await page.waitForFunction(() => document.querySelector('.ant-tabs-tabpane-active .canvas-editor-tab-page')?.scrollTop === 120)
+    await dialog.getByRole('tab', { name: '检查记录' }).click()
+    await dialog.getByRole('tab', { name: '验收要求' }).click()
+    assert.equal(await list.evaluate(node => node.scrollTop), 120)
     for (const ratio of [0, .5, 1]) {
       await list.evaluate((node, fraction) => { node.scrollTop = node.scrollHeight * fraction }, ratio)
       assert.deepEqual(await add.boundingBox(), position)

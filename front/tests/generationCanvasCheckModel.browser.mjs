@@ -83,8 +83,12 @@ try {
   await review.getByText('第二镜放下雨伞', { exact: true }).first().waitFor()
   await chooseTarget(0)
   await review.getByText('人物左手持伞', { exact: true }).first().waitFor()
-  await review.getByRole('combobox', { name: '本次验收模型' }).click()
+  const temporaryModel = review.getByRole('combobox', { name: '本次验收模型' })
+  await temporaryModel.fill('controlled')
   await page.locator('.ant-select-dropdown:visible').getByText('controlled-text', { exact: true }).click()
+  await review.getByRole('tab', { name: '产物验收' }).click()
+  await review.locator('footer').getByText('controlled-text', { exact: true }).waitFor()
+  await review.getByRole('tab', { name: '生成前检查' }).click()
   await review.locator('footer').getByText(/预计调用 1 次/).waitFor()
   await review.locator('footer').getByRole('button', { name: '检查', exact: true }).click()
   await review.getByRole('tab', { name: '检查记录' }).click()
@@ -99,15 +103,19 @@ try {
   await page.goto('http://127.0.0.1:4311/canvases/' + free.id)
   const directDialog = page.getByRole('dialog', { name: '生成检查', exact: true })
   async function checkTabLayout(dialog, direct) {
-    for (const width of [390, 1440]) {
-      await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 })
+    for (const [width, height] of [[390, 844], [1440, 520], [1440, 1000]]) {
+      await page.setViewportSize({ width, height })
       const tabs = dialog.getByRole('tablist')
       const title = dialog.locator(direct ? '.ant-modal-title' : 'h2').first()
       const regions = [dialog, title, tabs, dialog.locator('footer')]
       const measure = async () => Promise.all(regions.map(region => region.boundingBox()))
-      const labels = ['生成前检查', '检查记录', '生成后检查', '生成前检查']
+      const labels = direct ? ['生成前检查', '生成后检查', '检查记录'] : ['验收要求', '生成前检查', '产物验收', '检查记录']
+      if (!direct) {
+        assert.deepEqual(await tabs.getByRole('tab').allTextContents(), labels)
+        regions.push(dialog.getByRole('region', { name: '关联来源' }))
+      }
       let initial
-      for (const name of labels) {
+      for (const name of [...labels, '生成前检查']) {
         const tab = dialog.getByRole('tab', { name, exact: true })
         if (width === 390) await tab.tap()
         else await tab.click()
@@ -116,7 +124,19 @@ try {
         const boxes = await measure()
         initial ??= boxes
         assert.deepEqual(boxes, initial, width + ' ' + name + ' keeps dialog, tabs and footer fixed')
-        if (name === '生成后检查') {
+        if (!direct) {
+          assert.ok(boxes.every(Boolean), 'candidate strip and shared controls stay visible')
+          const pageSize = await dialog.getByRole('tabpanel', { name }).locator('.canvas-editor-tab-page').boundingBox()
+          assert.ok(pageSize.height > 76 && pageSize.y + pageSize.height <= boxes[3].y + 1)
+          if (name === '检查记录') {
+            assert.equal(await dialog.getByRole('combobox', { name: /本次验收模型|本卡默认模型|生成目标/ }).count(), 0)
+          } else if (name !== '验收要求') {
+            const model = dialog.getByRole('combobox', { name: '本次验收模型' })
+            assert.ok(await model.isEditable())
+            assert.ok((await dialog.locator('footer .ant-select').boundingBox()).height >= 40)
+          }
+        }
+        if (name === '生成后检查' || name === '产物验收') {
           assert.ok(boxes[3] && boxes[3].y + boxes[3].height <= page.viewportSize().height)
           assert.equal(await dialog.getByRole('tab', { name: '联合验收' }).count(), 0)
           await page.keyboard.press('Tab')
