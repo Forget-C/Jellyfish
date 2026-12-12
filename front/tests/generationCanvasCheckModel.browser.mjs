@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createServer } from 'vite'
 import { browserOutput, browserCleanup, captureBackend } from './browser-runtime.mjs'
-import { toggleRunHistory, openCanvasCard, closeCanvasDetails, prepareCanvasCard, assertControlReachable } from './generationCanvasWorkbench.browser-helpers.mjs'
+import { connectCanvasCards, toggleRunHistory, openCanvasCard, closeCanvasDetails, prepareCanvasCard, assertControlReachable } from './generationCanvasWorkbench.browser-helpers.mjs'
 
 const { chromium } = createRequire(import.meta.url)('playwright')
 const root = fileURLToPath(new URL('..', import.meta.url))
@@ -46,11 +46,17 @@ try {
       { id: 'model', type: 'model.text', model_id: 'canvas-runtime-text',
         prompt: { segments: [{ kind: 'text', id: 'prompt', text: '人物左手持伞' }] } },
       { id: 'review', type: 'review.check' },
+      { id: 'another', type: 'model.text', model_id: 'canvas-runtime-text',
+        prompt: { segments: [{ kind: 'text', id: 'prompt', text: '第二镜放下雨伞' }] } },
     ], edges: [{ id: 'link', source_card: 'model', source_port: 'check_basis', target_card: 'review', target_port: 'check_basis' }],
     input_order: { review: { check_basis: ['link'] } } },
   }) })
   assert.ok(manualSeed.ok, await manualSeed.text())
   await page.goto('http://127.0.0.1:4311/canvases/' + manual.id)
+  await connectCanvasCards(page, 'another', 'review')
+  await page.getByRole('button', { name: '保存画布', exact: true }).click()
+  await page.getByLabel('画布保存状态').getByText('已保存', { exact: true }).waitFor()
+  assert.equal((await (await fetch(manualUrl)).json()).data.document.edges.length, 2)
   await openCanvasCard(page, 'review')
   const review = page.getByRole('dialog')
   await review.getByRole('tab', { name: '验收要求' }).click()
@@ -68,7 +74,14 @@ try {
   assert.equal(await review.getByRole('textbox', { name: '验收卡名称' }).inputValue(), '手部动作')
   assert.equal(await review.getByRole('textbox', { name: '要求内容 1' }).inputValue(), '右手握伞')
   await review.getByRole('tab', { name: '生成前检查' }).click()
-  await review.getByText('生成检查依据', { exact: true }).click()
+  const chooseTarget = async index => {
+    await review.getByRole('combobox', { name: '生成目标', exact: true }).click()
+    await page.locator('.ant-select-dropdown:visible .ant-select-item-option').nth(index).click()
+    await review.getByText('生成检查依据', { exact: true }).click()
+  }
+  await chooseTarget(1)
+  await review.getByText('第二镜放下雨伞', { exact: true }).first().waitFor()
+  await chooseTarget(0)
   await review.getByText('人物左手持伞', { exact: true }).first().waitFor()
   await review.getByRole('combobox', { name: '本次验收模型' }).click()
   await page.locator('.ant-select-dropdown:visible').getByText('controlled-text', { exact: true }).click()

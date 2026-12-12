@@ -66,7 +66,7 @@ class CanvasCheckPreview(BaseModel):
     reason: str | None = None
 
 
-class CanvasCheckRequest(BaseModel):
+class _CheckRequest(BaseModel):
     """检查当前显示的依据；单项执行必须明确指定其身份。"""
     model_config = ConfigDict(extra='forbid')
     expected_revision: int = Field(ge=0)
@@ -74,6 +74,11 @@ class CanvasCheckRequest(BaseModel):
     check_model_id: str | None = Field(default=None, min_length=1, max_length=64)
     expected_calls: int | None = Field(default=None, ge=0)
     item_id: str | None = Field(default=None, min_length=1, max_length=256)
+
+
+class CanvasCheckRequest(_CheckRequest):
+    """生成前检查指定当前直连目标，仅单目标时可省略。"""
+    target_card_id: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 class CanvasCheckRecheckRequest(BaseModel):
@@ -120,7 +125,7 @@ class CanvasCheckMediaObservation(BaseModel):
     moments: list[CanvasCheckVideoMoment] = Field(default_factory=list, exclude_if=lambda value: not value)
 
 
-class CanvasPostCheckRequest(CanvasCheckRequest):
+class CanvasPostCheckRequest(_CheckRequest):
     """Require acknowledgement of the call estimate for the selected product."""
     expected_calls: int = Field(ge=0)
 

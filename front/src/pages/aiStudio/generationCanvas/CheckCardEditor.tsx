@@ -196,7 +196,10 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
     }
   }}>
     <div className="generation-check-settings">
-      <p>{uiText("生成目标")} <Tooltip title={targetName} trigger={['hover', 'focus', 'click']}><span tabIndex={0}>{targetName}</span></Tooltip></p>
+      {state.targets.length > 1 ? <label>{uiText("生成目标")}
+        <Select aria-label={uiText("生成目标")} value={state.targetId} onChange={state.setTargetId} disabled={running}
+          options={state.targets.map(id => ({ value: id, label: state.document.display_titles?.[`card:${id}`] || `${state.cardName(id)} · ${id.slice(0, 8)}` }))} />
+      </label> : <p>{uiText("生成目标")} <Tooltip title={targetName} trigger={['hover', 'focus', 'click']}><span tabIndex={0}>{targetName}</span></Tooltip></p>}
       {!direct && (tab === 'history'
         ? <p style={{ height: token.controlHeight }}>{report && <span>{uiText("检查模型")} · {state.modelName(report.check_model_id)}</span>}</p>
         : <label>{uiText("本卡默认模型")}<Select aria-label={uiText("本卡默认模型")} placeholder={uiText("沿用默认验收模型")} allowClear disabled={disabled || running} value={card.check_model_id ?? undefined} options={modelOptions} onChange={value => onChange({ ...card, check_model_id: value ?? null })} /></label>)}

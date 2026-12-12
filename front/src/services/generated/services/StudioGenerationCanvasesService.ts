@@ -1046,11 +1046,13 @@ export class StudioGenerationCanvasesService {
     public static canvasCheckPreview({
         canvasId,
         cardId,
+        targetCardId,
         checkModelId,
         projectId = '',
     }: {
         canvasId: string,
         cardId: string,
+        targetCardId?: (string | null),
         checkModelId?: (string | null),
         projectId?: string,
     }): CancelablePromise<ApiResponse_CanvasCheckPreview_> {
@@ -1062,6 +1064,7 @@ export class StudioGenerationCanvasesService {
                 'card_id': cardId,
             },
             query: {
+                'target_card_id': targetCardId,
                 'check_model_id': checkModelId,
                 'project_id': projectId,
             },
