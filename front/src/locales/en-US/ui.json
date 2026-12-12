@@ -8,6 +8,7 @@
   "填写叙事作用和可见结果": "Describe the narrative role and visible result",
   "未选择验收模型": "No review model selected",
   "预计调用 {{calls}} 次": "{{calls}} estimated calls",
+  "所选产物已失效，请重新选择": "The selected output is no longer available. Choose another output.",
   "本卡默认模型": "Card default model",
   "本次验收模型": "Model for this review",
   "{{count}} 次": "{{count}} calls",

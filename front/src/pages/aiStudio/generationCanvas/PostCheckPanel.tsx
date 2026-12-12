@@ -16,7 +16,7 @@ const observationLabels = {
   text: '文字模型检查', image: '图片模型检查', video_frame: '视频静帧检查',
   video_sequence: '视频序列检查', video_mixed: '视频序列与静帧检查',
 }
-const productKey = (product: CanvasCheckProduct) => `${product.node_id}:${product.position}`
+const productKey = (product: CanvasCheckProduct) => `${product.run_id}:${product.node_id}:${product.position}`
 
 type Props = {
   checkModelId?: string
@@ -48,7 +48,8 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
   const { direct, document } = useCheckCard()
   const footer = useContext(CanvasEditorFooter)
   const [products, setProducts] = useState<CanvasCheckProduct[]>()
-  const [selected, setSelected] = useState<string>()
+  const [selection, setSelected] = useState<CanvasCheckProduct>()
+  const selected = selection && productKey(selection)
   const [preview, setPreview] = useState<CanvasPostCheckPreview>()
   const [refresh, setRefresh] = useState(0)
   const [running, setRunning] = useState(false)
@@ -60,7 +61,6 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
       if (!current) return
       const rows = response.data || []
       setProducts(rows)
-      setSelected(previous => rows.some(row => productKey(row) === previous) ? previous : undefined)
     }).catch(() => {
       if (current) { setProducts(undefined); setError(uiText("读取历史产物失败")) }
     })
@@ -71,9 +71,10 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
   useEffect(() => {
     if (!targetReportId || handledTarget.current === targetSerial || !products) return
     const report = reports.find(row => row.id === targetReportId)
-    if (report?.product && products.some(row => productKey(row) === productKey(report.product!))) { setSelected(productKey(report.product)); handledTarget.current = targetSerial }
+    if (report?.product) { setSelected(report.product); handledTarget.current = targetSerial }
   }, [targetReportId, targetSerial, reports, products])
   const product = products?.find(row => productKey(row) === selected)
+  const unavailable = !!selection && !!products && !product
   const runId = product?.run_id
   const nodeId = product?.node_id
   const position = product?.position
@@ -86,7 +87,7 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
     }).catch(() => { if (current) setError(uiText("读取所选历史产物失败")) })
     return () => { current = false }
   }, [uiText, projectId, canvasId, cardId, savedRevision, runId, nodeId, position, refresh, active, checkModelId])
-  const fixed = preview && preview.revision === savedRevision && productKey(preview.product) === selected ? preview : undefined
+  const fixed = product && preview && preview.revision === savedRevision && productKey(preview.product) === selected ? preview : undefined
   const alreadyChecked = reports.some(report => report.product && productKey(report.product) === selected)
   const submit = async (itemId?: string) => {
     if (disabled || running || !fixed) return
@@ -121,15 +122,16 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
     <p>{uiText("选择历史产物，按当前启用的标准和原生成依据检查。")}</p>
     {error && <Alert type="warning" showIcon message={error} />}
     <label>{uiText("历史产物")}
-      <Select aria-label={uiText("历史产物")} placeholder={uiText("请选择要检查的具体产物")} value={selected} allowClear
-        disabled={running} onChange={value => { setSelected(value); setPreview(undefined); setError('') }}
+      <Select aria-label={uiText("历史产物")} placeholder={uiText("请选择要检查的具体产物")} value={unavailable ? historicalProductOptionLabel(selection) : selected} allowClear
+        disabled={running} onChange={value => { setSelected(products?.find(row => productKey(row) === value)); setPreview(undefined); setError('') }}
         options={products?.map(row => ({ value: productKey(row),
           label: historicalProductOptionLabel(row) }))} />
     </label>
     <Button size="small" variant="quiet" disabled={running}
       onClick={() => { setPreview(undefined); setError(''); setRefresh(value => value + 1); onRefreshReports() }}>{uiText("刷新历史产物和报告")}</Button>
     {products?.length === 0 && <p>{uiText("暂无此生成目标的历史产物")}</p>}
-    {selected && !fixed && !error && <p role="status">{uiText("正在读取所选产物")}</p>}
+    {unavailable && <p role="alert">{uiText("所选产物已失效，请重新选择")}</p>}
+    {selected && !unavailable && !fixed && !error && <p role="status">{uiText("正在读取所选产物")}</p>}
     {fixed && <>
       <HistoricalCheckProduct product={fixed.product} active={active} />
       {fixed.observation_method === 'video_frame' && <p>{uiText("只观察实际解码的静帧。其他时刻、动作过程和音轨未核验。")}</p>}

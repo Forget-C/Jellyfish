@@ -10,7 +10,7 @@ import type { CanvasCheckProduct, CanvasJointChoices, CanvasJointPreview } from 
 import { useCheckCard } from './CheckCardSession'
 import { historicalProductOptionLabel } from './HistoricalCheckProduct'
 
-const identity = (item: CanvasCheckProduct) => `${item.node_id}:${item.position}`
+const identity = (item: CanvasCheckProduct) => `${item.run_id}:${item.node_id}:${item.position}`
 
 export function JointCheckPanel() {
   const uiText = useUiText()
@@ -19,18 +19,31 @@ export function JointCheckPanel() {
   const { projectId, canvasId, cardId, checkModelId, targetId, cardName } = state
   const [choices, setChoices] = useState<CanvasJointChoices>()
   const [selected, setSelected] = useState<CanvasCheckProduct[]>([])
-  const [plan, setPlan] = useState<CanvasJointPreview>()
+  const [preview, setPlan] = useState<{ basis: string; data: CanvasJointPreview }>()
+  const basis = JSON.stringify([state.savedRevision, checkModelId, selected.map(identity)])
+  const active = state.tab === 'joint'
+  const available = choices?.products ?? []
+  const availableIds = new Set(available.map(identity))
+  const missing = selected.some(row => !availableIds.has(identity(row)))
+  const plan = preview?.basis === basis && !(choices && missing) ? preview.data : undefined
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   useEffect(() => {
+    if (preview && !plan) {
+      setPlan(undefined)
+      setError(uiText("检查依据或预计调用已变化，请重新确认"))
+    }
+  }, [preview, plan, uiText])
+  useEffect(() => {
+    if (!active) return
     let current = true
+    setChoices(undefined)
     Canvases.canvasJointChoices({ projectId, canvasId, cardId }).then(response => {
       if (current && response.data) setChoices(response.data)
     }).catch(() => { if (current) setError(uiText("读取历史产物失败")) })
     return () => { current = false }
-  }, [projectId, canvasId, cardId, uiText])
+  }, [projectId, canvasId, cardId, uiText, active, state.savedRevision, checkModelId])
 
-  const available = choices?.products ?? []
   const suggestions = choices?.segment_order.map(id => available.find(row =>
     row.source.card_id === id && row.generation_status === 'succeeded')) ?? []
   const label = (row: CanvasCheckProduct) => `${cardName(row.source.card_id)} · ${historicalProductOptionLabel(row)}`
@@ -47,7 +60,7 @@ export function JointCheckPanel() {
     try {
       if (!plan) {
         const { data } = await Canvases.canvasJointPreview({ ...options, requestBody: { products, check_model_id: checkModelId } })
-        if (data) setPlan(data)
+        if (data) setPlan({ basis, data })
       } else {
         const { data } = await Canvases.canvasJointRun({ ...options, requestBody: {
           products, check_model_id: checkModelId, expected_calls: plan.estimated_calls, basis_hash: plan.basis_hash,
@@ -73,7 +86,7 @@ export function JointCheckPanel() {
       <label>{uiText("添加历史产物")}
         <Select aria-label={uiText("添加历史产物")} showSearch optionFilterProp="label" value={null}
           disabled={busy} loading={!choices && !error} placeholder={uiText("请选择要检查的具体产物")}
-          options={available.filter(row => !selected.includes(row)).map(row => ({ value: identity(row), label: label(row) }))}
+          options={available.filter(row => !selected.some(item => identity(item) === identity(row))).map(row => ({ value: identity(row), label: label(row) }))}
           onChange={key => {
             const row = available.find(item => identity(item) === key)
             if (row) setSelected([...selected, row])
@@ -85,6 +98,7 @@ export function JointCheckPanel() {
     <ol aria-label={uiText("接缝顺序")}>
       {selected.map((row, index) => <li key={identity(row)} className="generation-check-item">
         <span>{index + 1} · {label(row)}</span>
+        {choices && !availableIds.has(identity(row)) && <p role="alert">{uiText("所选产物已失效，请重新选择")}</p>}
         {!plan && <div>
           <Button size="small" variant="quiet" disabled={busy || !index} onClick={() => move(index, -1)}>{uiText("上移")}</Button>
           <Button size="small" variant="quiet" disabled={busy || index === selected.length - 1} onClick={() => move(index, 1)}>{uiText("下移")}</Button>
@@ -96,12 +110,12 @@ export function JointCheckPanel() {
       <p>{plan.scope}</p>
       {plan.reason && <Alert type="warning" showIcon message={plan.reason} />}
     </>}
-    {state.tab === 'joint' && footer && createPortal(<WorkbenchDialogActions className="generation-check-actions" secondary={plan &&
+    {active && footer && createPortal(<WorkbenchDialogActions className="generation-check-actions" secondary={plan &&
       <p>{plan.check_model_name || uiText("未选择验收模型")} · {uiText("预计调用 {{count}} 次", { count: plan.estimated_calls })}</p>}>
       {plan && <Button disabled={busy} onClick={() => setPlan(undefined)}>{uiText("取消确认")}</Button>}
       {plan
-        ? <Button variant="primary" loading={busy} disabled={state.blocked || !plan.estimated_calls} onClick={() => void review()}>{uiText("确认联合验收")}</Button>
-        : <Button variant="primary" loading={busy} disabled={state.blocked || selected.length < 2 || !includesTarget}
+        ? <Button variant="primary" loading={busy} disabled={state.blocked || !choices || !plan.estimated_calls} onClick={() => void review()}>{uiText("确认联合验收")}</Button>
+        : <Button variant="primary" loading={busy} disabled={state.blocked || missing || selected.length < 2 || !includesTarget}
           onClick={() => void review()}>{uiText("核对联合验收")}</Button>}
     </WorkbenchDialogActions>, footer)}
   </section>

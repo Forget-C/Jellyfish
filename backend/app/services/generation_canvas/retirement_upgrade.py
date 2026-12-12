@@ -1,6 +1,7 @@
 """在停写升级事务内先排查活动任务，再阻断已退役结构的恢复与写回。"""
 from copy import deepcopy
 from datetime import UTC, datetime
+from functools import partial
 
 from sqlalchemy import MetaData, Table, select
 from sqlalchemy.engine import Connection
@@ -17,12 +18,14 @@ _WRITERS = _STORYBOARD | {'canvas_media_processing', 'canvas_check', 'canvas_aut
                           'image_generation', 'video_generation'}
 
 
-def _affected(value, ids):
+def _affected(value, ids, *, standards=False):
     """只检查结构化类型和身份，不搜索用户输入的正文。"""
     if isinstance(value, list):
-        return any(_affected(item, ids) for item in value)
+        return any(_affected(item, ids, standards=standards) for item in value)
     if not isinstance(value, dict):
         return False
+    if standards and value.get('type') == 'direction.criterion' and 'standard' in value:
+        return True
     for key, item in value.items():
         if isinstance(item, str):
             if key in ('type', 'card_type') and item in RETIRED_TYPES:
@@ -33,7 +36,7 @@ def _affected(value, ids):
                 return True
         if key == 'path' and isinstance(item, list) and len(item) >= 2 and item[0] == 'cards' and item[1] in ids:
             return True
-        if _affected(item, ids):
+        if _affected(item, ids, standards=standards):
             return True
     return False
 
@@ -61,9 +64,13 @@ def _upgrade_report_input(compiled: dict, retired: set[str]) -> None:
 
 
 class _Upgrade:
-    def __init__(self, connection):
+    def __init__(self, connection, affected=None):
         self.db = connection
         self.metadata = MetaData()
+        self.affected = partial(_affected, standards=affected is not None)
+        if affected is not None:
+            self.removed = affected
+            return
         canvases = self.table('generation_canvases')
         self.removed = {}
         for key, document in self.db.execute(select(canvases.c.id, canvases.c.document).with_for_update()):
@@ -94,9 +101,9 @@ class _Upgrade:
             key = snapshot.get('canvas_id') or checks.get(row.target_id)
             ids = self.removed.get(key, set())
             if row.status in ('queued', 'running'):
-                if ids or row.kind in _STORYBOARD or _affected(snapshot, ids):
+                if ids or row.kind in _STORYBOARD or self.affected(snapshot, ids):
                     active.append(f'{key or row.target_id}/{row.id}')
-            elif row.stage == RETIRED_STAGE or _affected(row.result, ids) or _affected(snapshot, ids):
+            elif row.stage == RETIRED_STAGE or self.affected(row.result, ids) or self.affected(snapshot, ids):
                 candidates.add(row.id)
         now = datetime.now(UTC).replace(tzinfo=None)
         interrupted = {}
@@ -104,14 +111,14 @@ class _Upgrade:
                                           sessions.c.pending_until, sessions.c.sequence).with_for_update()):
             pending = row.pending_request or {}
             key = row.canvas_id
-            old = _affected(pending, self.removed.get(key, set()))
+            old = self.affected(pending, self.removed.get(key, set()))
             if row.pending_token and (not row.pending_until or row.pending_until > now) and (key in self.removed or old):
                 active.append(f"{key}/{pending.get('command', {}).get('request_id', 'assistant')}")
             elif old:
                 interrupted[key] = row
         queue = self.table('canvas_assistant_queue')
         for row in self.db.execute(select(queue).where(queue.c.state == 'admitted').with_for_update()):
-            if row.canvas_id not in interrupted and (row.canvas_id in self.removed or _affected(row.command, set())):
+            if row.canvas_id not in interrupted and (row.canvas_id in self.removed or self.affected(row.command, set())):
                 active.append(f'{row.canvas_id}/{row.request_id}')
         if active:
             raise RuntimeError('请先结束以下画布任务，再重试升级：' + '、'.join(sorted(set(active))))
@@ -151,7 +158,7 @@ class _Upgrade:
             ids = self.removed.get(row.canvas_id, set())
             stale = set()
             for group in row.plan['groups']:
-                if _affected(group, ids) or stale.intersection(group.get('depends_on', ())):
+                if self.affected(group, ids) or stale.intersection(group.get('depends_on', ())):
                     stale.add(group['id'])
             if stale:
                 handled = set(self.db.scalars(select(executions.c.group_id).where(executions.c.request_id == row.request_id)))
@@ -172,8 +179,8 @@ class _Upgrade:
             ids = self.removed.get(row.canvas_id, set())
             stale = expired.get((row.approval_requests or {}).get('edit'), set())
             affected = [group for group in plan.get('groups') or () if group.get('state') == 'pending'
-                        and (group['id'] in stale or _affected(group, ids))]
-            if not affected and (plan.get('groups') or not _affected(plan, ids)):
+                        and (group['id'] in stale or self.affected(group, ids))]
+            if not affected and (plan.get('groups') or not self.affected(plan, ids)):
                 continue
             for group in affected:
                 group['state'] = 'superseded'
@@ -195,18 +202,18 @@ class _Upgrade:
         previews = self.table('canvas_assistant_previews')
         for key, canvas_id, snapshot in self.db.execute(select(previews.c.id, previews.c.canvas_id, previews.c.snapshot)
                                                          .where(previews.c.submitted_source.is_(None))):
-            if _affected(snapshot, self.removed.get(canvas_id, set())):
+            if self.affected(snapshot, self.removed.get(canvas_id, set())):
                 self.db.execute(previews.delete().where(previews.c.id == key))
         queue = self.table('canvas_assistant_queue')
         for row in self.db.execute(select(queue).where(queue.c.state == 'queued')):
-            if _affected(row.command, self.removed.get(row.canvas_id, set())):
+            if self.affected(row.command, self.removed.get(row.canvas_id, set())):
                 self.db.execute(queue.update().where(queue.c.canvas_id == row.canvas_id,
                                 queue.c.request_id == row.request_id).values(state='removed'))
         approvals = self.table('canvas_generation_approvals')
         requests = self.table('approval_requests')
         stopped = set()
         for row in self.db.execute(select(approvals).where(approvals.c.state == 'pending').with_for_update()):
-            if row.admission or row.task_id or not _affected(row.preview, self.removed.get(row.canvas_id, set())):
+            if row.admission or row.task_id or not self.affected(row.preview, self.removed.get(row.canvas_id, set())):
                 continue
             stopped.add(row.request_id)
             diagnostic = {'code': 'DESIGN_RETIRED', 'severity': 'error', 'target': {'card_id': row.card_id},
@@ -220,7 +227,7 @@ class _Upgrade:
                 generations.c.state.in_(['queued', 'waiting_approval', 'reapproval_required']))):
             approval = row.input_approval or {}
             versions = approval.get('versioned', {})
-            if any(item.get('request_id') in stopped for item in versions.values()) or _affected(
+            if any(item.get('request_id') in stopped for item in versions.values()) or self.affected(
                     approval, self.removed.get(row.canvas_id, set())):
                 self.db.execute(generations.update().where(generations.c.canvas_id == row.canvas_id,
                                 generations.c.source_id == row.source_id).values(state='stopped', error=EXPIRED_REASON))
@@ -240,10 +247,11 @@ class _Upgrade:
                 self.db.execute(reports.update().where(reports.c.id == key).values(report=updated))
 
 
-def protect_retired_writes(connection: Connection) -> None:
+def protect_retired_writes(connection: Connection, *, affected: dict[str, set[str]] | None = None) -> None:
     """由文档清理迁移在同一事务、清理前调用。"""
-    upgrade = _Upgrade(connection)
+    upgrade = _Upgrade(connection, affected)
     upgrade.tasks()
     upgrade.edits()
     upgrade.pending()
-    upgrade.reports()
+    if affected is None:
+        upgrade.reports()

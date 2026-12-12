@@ -70,12 +70,22 @@ async def test_guard_all_writers_before_expiring_affected_turns(canvas_client):
 
 
 @pytest.mark.asyncio
-async def test_chapter_delivery_refuses_only_expired_candidates(canvas_client):
+@pytest.mark.parametrize('legacy_standard', [False, True])
+async def test_chapter_delivery_refuses_only_expired_candidates(canvas_client, legacy_standard):
+    async def migrate_candidate():
+        if legacy_standard:
+            from tests.test_canvas_standard_upgrade import upgrade as convert
+            await convert(client.canvas_sessions)
+        else:
+            await upgrade(client)
+
     client = canvas_client
     draft_id = uuid4().hex
     await client.post('/chapters', json={'id': 'ch', 'project_id': 'p', 'title': '雨', 'index': 1, 'raw_text': '下雨'})
     snapshot = {'canvas_id': 'new-canvas', 'scene_id': 'scene', 'run_args': {}}
     result = {'document': {'project_id': 'p', 'cards': [{'type': 'direction.composition', 'id': 'old'}]}}
+    if legacy_standard:
+        result['document']['cards'] = [{'type': 'direction.criterion', 'id': 'shared', 'standard': {'text': '左手'}}]
     async with client.canvas_sessions.begin() as db:
         db.add(StoryboardDraft(id=draft_id, chapter_id='ch', name='草稿', revision=2, raw_text='下雨',
                                canvas_id='new-canvas', stage='configure', task_ids={'scene': 'candidate'},
@@ -83,12 +93,12 @@ async def test_chapter_delivery_refuses_only_expired_candidates(canvas_client):
         db.add(Task(id='candidate', target_type='storyboard_draft', target_id=draft_id, kind='directing_storyboard',
                     status='running', project_id='p', input_snapshot=snapshot))
     with pytest.raises(RuntimeError, match='candidate'):
-        await upgrade(client)
+        await migrate_candidate()
     async with client.canvas_sessions.begin() as db:
         task = await db.get(Task, 'candidate')
         task.status, task.result = 'succeeded', result
-    await upgrade(client)
-    await upgrade(client)
+    await migrate_candidate()
+    await migrate_candidate()
     base = '/chapters/ch/storyboard-drafts/' + draft_id
     response = await client.post(base + '/deliver?project_id=p', json={'revision': 2, 'task_ids': ['candidate']})
     assert response.status_code == 409 and '失效' in response.text, response.text
