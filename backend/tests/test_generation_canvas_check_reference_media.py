@@ -186,6 +186,7 @@ async def test_p03_uses_explicit_object_mapping_and_text_reference_and_keeps_uns
         {'id': 'portrait-input', 'input_port': 'image', 'source': source('portrait', 'image')},
         {'id': 'unrelated', 'input_port': 'image', 'source': source('green', 'image')}]
     model['prompt'] = {'segments': [
+        {'id': 'person-description', 'kind': 'reference', 'binding_id': 'describe'},
         {'id': 'reference', 'kind': 'reference', 'binding_id': 'unrelated'},
         {'id': 'text', 'kind': 'text', 'text': '应以绿色为主。与前述参考无关。'},
     ]}
