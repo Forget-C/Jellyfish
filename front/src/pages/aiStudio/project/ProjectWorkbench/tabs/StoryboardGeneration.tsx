@@ -1,3 +1,5 @@
+import { StoryboardRange } from './StoryboardRange'
+import { BatchVideoModelDialog } from '../../../directing/StoryboardVideoModel'
 import { Alert, Button, Checkbox, Input, InputNumber, Select, Space } from 'antd'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -26,6 +28,7 @@ type Props = {
 export function StoryboardGeneration({ projectId, chapterId, draft, progress, onDirty, onUpdate, onContext, onBack, autosave, blocked, sceneId, onScene }: Props) {
   const uiText = useUiText()
   const navigate = useNavigate()
+  const [batch, setBatch] = useState(false)
   const [submitting, setBusy] = useState(false)
   const busy = submitting || blocked
   const [error, setError] = useState('')
@@ -69,6 +72,7 @@ export function StoryboardGeneration({ projectId, chapterId, draft, progress, on
   }
   const location = { projectId, chapterId, draftId }
   const selected = draft.scenes.filter(scene => scene.selected !== false)
+  const configured = draft.scenes.find(scene => scene.id === sceneId) ?? selected[0] ?? draft.scenes[0]
   const { current, summary, navigation } = useSceneProgress(draft, selected, accepted, sceneId, onScene)
   const run = current?.run
   const missingContinuity = (item: DraftRead['scenes'][number]) => Boolean(item.predecessor_id && !item.continuity_text &&
@@ -108,8 +112,9 @@ export function StoryboardGeneration({ projectId, chapterId, draft, progress, on
   return <WorkspaceLayout className="storyboard-generation">
     <PageToolbar>
       {progress && summary}
+      {!progress && <Button disabled={busy || !selected.length} onClick={() => setBatch(true)}>{uiText("应用到所选场次")}</Button>}
       <Button disabled={busy} onClick={onBack}>{progress ? uiText("修改配置") : uiText("上一步")}</Button>
-      {(!draft.canvas_id || pending.length > 0) && <Button disabled={pending.some(missingContinuity) || !pending.length} type="primary" loading={busy} onClick={() => generate()}>
+      {(!draft.canvas_id || pending.length > 0 || !selected.length) && <Button disabled={pending.some(missingContinuity) || !pending.length} type="primary" loading={busy} onClick={() => generate()}>
         {draft.scenes.length === 1 ? uiText("开始生成") : uiText("开始生成（{{count}} 场）", { count: pending.length })}
       </Button>}
       {progress && !!draft.runs?.length && draft.runs.length === selected.length && draft.runs.every(run => run.status === 'succeeded') && <Space wrap>
@@ -120,29 +125,34 @@ export function StoryboardGeneration({ projectId, chapterId, draft, progress, on
           onClick={() => void deliver()}>{retrySave ? uiText("重试保存") : uiText("确认并生成画布")}</Button>
       </Space>}
     </PageToolbar>
-    <div className={progress ? 'storyboard-progress' : 'storyboard-configure'}>
-    {progress && navigation}
-    <WorkspaceScrollPanel key={progress ? current?.scene.id : undefined}>
+    {batch && <BatchVideoModelDialog draft={draft} chapterId={chapterId} projectId={projectId}
+      onSaved={onUpdate} onClose={() => setBatch(false)} />}
+    <div className="storyboard-progress">
+    {progress ? navigation : <StoryboardRange scenes={draft.scenes} current={configured} busy={busy} choose={onScene} select={select} />}
+    <WorkspaceScrollPanel key={progress ? current?.scene.id : configured.id}>
       {error && <Alert type="error" message={error} action={<Button onClick={() => void update(() => StudioChaptersService.storyboardDraft(location))}>{uiText("刷新")}</Button>} />}
-      {!progress && draft.scenes.length > 1 && <Checkbox disabled={busy}
-        checked={selected.length === draft.scenes.length} indeterminate={!!selected.length && selected.length < draft.scenes.length}
-        onChange={event => select(event.target.checked)}>{uiText("全选")}</Checkbox>}
       {draft.scenes.map((scene, index) => {
-        if (progress && scene !== current?.scene) return null
+        if (scene !== (progress ? current?.scene : configured)) return null
+        const context = draft.contexts?.[scene.id]
         const previous = draft.scenes.find(item => item.id === scene.predecessor_id)
         const prior = draft.runs?.find(run => run.scene_id === previous?.id)
         return <section key={scene.id} id={"storyboard-scene-" + scene.id} tabIndex={-1}>
-          {progress ? <strong>{scene.title}</strong> : <Checkbox disabled={busy} checked={scene.selected !== false}
-            onChange={event => select(event.target.checked, scene.id)}>{scene.title}</Checkbox>}
+          <strong>{scene.title}</strong>
           {draft.expired_reference_ids?.includes(scene.id) && <Alert type="error" message={uiText("项目参考已失效，请更新对象参考")} />}
           {draft.stale_scene_ids?.includes(scene.id) && <Alert type="warning" message={uiText("依据已变化，请重新生成")} />}
           {progress && run ? <SceneEvidence key={run.task_id} run={run} previous={previous} /> : <>
-          <p>{draft.contexts?.[scene.id]?.note}</p>
-          <p>{draft.contexts?.[scene.id]?.model_name}</p>
-          {draft.contexts?.[scene.id]?.objects?.map(item => <p key={item.id}>{item.name} · {item.excerpt}</p>)}
-          <p>{Array.from(draft.raw_text).slice(scene.span.start, scene.span.end).join('')}</p>
+          <dl>
+            <dt>{uiText("场次原文")}</dt><dd>{Array.from(draft.raw_text).slice(scene.span.start, scene.span.end).join('')}</dd>
+            <dt>{uiText("拍摄解释")}</dt><dd>{context?.note || uiText("未指定")}</dd>
+            <dt>{uiText("对象参考")}</dt>
+            {!context?.objects?.length && <dd>{uiText("未指定")}</dd>}
+            {context?.objects?.map(item => <dd key={item.id}>{item.name} · {item.excerpt}</dd>)}
+            <dt>{uiText("视频模型")}</dt><dd>{context?.model_name || uiText("仅生成分镜设计")}</dd>
+            {context?.individual_model && <dd>{uiText("已单独配置")}</dd>}
+          </dl>
           </>}
           <Button disabled={busy} id={'context-' + scene.id} onClick={() => onContext(scene.id)}>{uiText("核对生成依据")}</Button>
+          {!progress && index > 0 && <h4>{uiText("场次承接")}</h4>}
           {!progress && index > 0 && <Select disabled={busy} allowClear
             aria-label={uiText("{{scene}}承接场次", { scene: scene.title })} placeholder={uiText("独立生成")}
             value={scene.predecessor_id ?? undefined}
@@ -330,6 +340,7 @@ function ContinuityEditor({ scene, previous, prior, busy, note, onChange, onIncl
     return <p>{uiText("等待「{{scene}}」确认承接", { scene: previous.title })}</p>
   }
   return <Space wrap>
+    {prior?.descriptions?.length && <p>{uiText("前场末镜")} · {prior.descriptions[prior.descriptions.length - 1]}</p>}
     {manual && <Button disabled={busy} onClick={onInclude}>
       {uiText("补选「{{scene}}」", { scene: previous.title })}
     </Button>}

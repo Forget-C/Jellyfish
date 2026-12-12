@@ -156,7 +156,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
       const current = currentProgress(draft)
       openDraft(draftId, current.step, current.context, true, current.scene)
     }
-    const go = (target: string) => leave(() => openDraft(draftId, target))
+    const go = (target: string) => leave(() => openDraft(draftId, target, undefined, false, target === 'division' ? undefined : view?.scene))
     const back = (id = draftId) => {
       restore.current = id === 'new' ? 'chapter-new-canvas' : 'resume-' + id.replace(/-/g, '')
       setDrafts([])
@@ -199,7 +199,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
               if (id === draftId) setRefresh(value => value + 1)
               openDraft(id, stage, undefined, true)
             }} />
-          : <StoryboardGeneration key={step} sceneId={view.scene} onScene={id => openDraft(draftId, 'progress', undefined, true, id)} autosave={autosave.saveScenes} blocked={autosave.blocked} draft={draft} projectId={projectId} chapterId={chapter.id}
+          : <StoryboardGeneration key={step} sceneId={view.scene} onScene={id => openDraft(draftId, step, undefined, true, id)} autosave={autosave.saveScenes} blocked={autosave.blocked} draft={draft} projectId={projectId} chapterId={chapter.id}
             onDirty={setDirty} progress={step === 'progress'} onBack={() => go(step === 'progress' ? 'configure' : 'division')}
             onContext={id => leave(() => openDraft(draftId, step, id))}
             onUpdate={(value, started) => {

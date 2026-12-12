@@ -327,7 +327,7 @@ try {
   assert.equal(batch.runs.length, 2)
   if (context) assert.deepEqual(batch.runs.map(run => run.context.model_id), ['story-video-model', null])
   await button('修改配置').waitFor()
-  assert.equal(await showScene('雨景').getAttribute('aria-current'), 'true')
+  await drawer.getByRole('navigation', { name: '场次进度' }).getByRole('button', { pressed: true }).filter({ hasText: '雨景' }).waitFor()
   await button('修改配置').click()
   await button('上一步').waitFor()
   assert.equal(await showScene('雨景').getAttribute('aria-current'), 'true')
@@ -442,6 +442,7 @@ try {
   const continuity = chapters + '/chapter-a/storyboard-drafts/' + continuityId
   await request(continuity + query, 'PUT', { ...division, name: '承接测试' })
   await page.goto('http://127.0.0.1:4595/projects/canvas-project?tab=chapters&canvases=chapter-a&draft=' + continuityId)
+  await showScene('雨景').click()
   await drawer.getByRole('combobox', { name: '雨景承接场次' }).click()
   await page.getByText('开场', { exact: true }).last().click()
   await drawer.getByText('等待「开场」确认承接').waitFor()
@@ -512,6 +513,7 @@ try {
   await assert.rejects(request(solo + '/generate' + query, 'POST', { revision: saved.revision }), /422/)
   assert.equal((await request(solo + query)).canvas_id, null)
   await check('转场').click()
+  await showScene('转场').click()
   const independent = drawer.locator('section section').filter({ hasText: '转场' }).getByRole('button', { name: '生成本场' })
   await drawer.getByRole('button', { name: /开始生成（2 场）$/ }).waitFor()
   assert.ok(await independent.isEnabled())
@@ -709,7 +711,8 @@ try {
       scenes: scenes.slice(0, 2).map((scene, i) => ({ ...scene, span: { start: i * 5, end: i * 5 + 5 } })) })
     await page.goto('http://127.0.0.1:4595/projects/canvas-project?tab=chapters&canvases=chapter-a&draft=' + knownId)
     for (const n of [0, 1]) {
-      await button('核对生成依据').nth(n).click()
+      await showScene(scenes[n].title).click()
+      await button('核对生成依据').click()
       await button('提取对象').click()
       await button('采用本次对象').waitFor()
       if (n) {
@@ -736,7 +739,8 @@ try {
   await page.goto('http://127.0.0.1:4595/projects/canvas-project?tab=chapters&canvases=chapter-a&draft=' + id)
   if (context) {
     for (const [sceneIndex, label] of ['已有角色', '换装参考', '已有角色'].entries()) {
-      await button('核对生成依据').nth(sceneIndex).click()
+      await showScene(scenes[sceneIndex].title).click()
+      await button('核对生成依据').click()
       await button('提取对象').click()
       await page.getByLabel('阿青的项目参考').click()
       await page.locator('.ant-select-item-option').filter({ hasText: label }).click()

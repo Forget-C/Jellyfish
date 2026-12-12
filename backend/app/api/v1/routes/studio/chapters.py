@@ -313,6 +313,14 @@ async def save_storyboard_context(chapter_id: str, project_id: str, draft_id: UU
     return success_response(await storyboard_generation.save_context(db, project_id, chapter_id, draft_id, body))
 
 
+@router.put('/{chapter_id}/storyboard-drafts/{draft_id}/video-model', operation_id='apply_storyboard_video_model')
+async def apply_storyboard_video_model(chapter_id: str, project_id: str, draft_id: UUID,
+        body: storyboard_context.BatchVideoModel,
+        db: AsyncSession = Depends(get_db, scope='function')) -> ApiResponse[storyboards.DraftRead]:
+    """将视频模型应用到当前所选场次。"""
+    return success_response(await storyboard_generation.apply_video_model(db, project_id, chapter_id, draft_id, body))
+
+
 @router.get('/{chapter_id}/storyboard-drafts/{draft_id}/notes', operation_id='storyboard_scene_notes')
 async def storyboard_scene_notes(chapter_id: str, project_id: str, draft_id: UUID, scene_id: str,
         db: AsyncSession = Depends(get_db)) -> ApiResponse[list[str]]:

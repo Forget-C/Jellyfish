@@ -1,9 +1,10 @@
+import { VideoModelPicker } from './StoryboardVideoModel'
 import { Alert, Button, Checkbox, Input, Select, Space } from 'antd'
 import { useEffect, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { useWorkspaceDraft } from './WorkspaceDrafts'
 import { PageToolbar, WorkspaceLayout, WorkspaceScrollPanel } from '../../../components/layout/PageLayout'
-import { StudioChaptersService, StudioGenerationCanvasesService, type CanvasModelOption, type DraftRead, type DraftScene, type ObjectOptions, type SceneContextEdit } from '../../../services/generated'
+import { StudioChaptersService, type DraftRead, type DraftScene, type ObjectOptions, type SceneContextEdit } from '../../../services/generated'
 import { apiErrorMessage } from '../../../services/apiErrorMessage'
 import { useUiText } from '../../../uiText'
 
@@ -15,7 +16,7 @@ export function StoryboardContextEditor({ projectId, chapterId, draft, scene, on
   const initial = draft.contexts?.[scene.id]
   const [note, setNote] = useState(initial?.note || '')
   const [model, setModel] = useState(initial?.model_id)
-  const [models, setModels] = useState<CanvasModelOption[]>([])
+  const [modelChanged, setModelChanged] = useState(false)
   const [notes, setNotes] = useState<string[]>([])
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
@@ -26,7 +27,7 @@ export function StoryboardContextEditor({ projectId, chapterId, draft, scene, on
   const [leaving, setLeaving] = useState(false)
   useWorkspaceDraft({
     name: uiText("生成依据"), busy: !leaving && saving,
-    dirty: !leaving && (note !== (initial?.note || '') || (model ?? null) !== (initial?.model_id ?? null) ||
+    dirty: !leaving && (note !== (initial?.note || '') || modelChanged ||
       changedObjects || action === 'adopt' || (action === 'skip' && !!initial?.objects?.length)),
     discard: () => setLeaving(true),
   })
@@ -82,15 +83,6 @@ export function StoryboardContextEditor({ projectId, chapterId, draft, scene, on
     const load = async () => {
       const result = await StudioChaptersService.storyboardSceneNotes({ projectId, chapterId, draftId: draft.id, sceneId: scene.id })
       if (active) setNotes(result.data || [])
-      let cursor
-      const options: CanvasModelOption[] = []
-      do {
-        const { data } = await StudioGenerationCanvasesService.canvasModelOptions({ category: 'video', cursor })
-        if (!active) return
-        options.push(...data?.items || [])
-        cursor = data?.next_cursor
-      } while (cursor)
-      setModels(options)
     }
     void load().catch(cause => { if (active) setError(apiErrorMessage(cause)) })
     return () => { active = false }
@@ -99,7 +91,7 @@ export function StoryboardContextEditor({ projectId, chapterId, draft, scene, on
     setSaving(true)
     try {
       const { data } = await StudioChaptersService.saveStoryboardContext({ projectId, chapterId, draftId: draft.id,
-        requestBody: { revision: draft.revision, scene_id: scene.id, note, model_id: model ?? null,
+        requestBody: { revision: draft.revision, scene_id: scene.id, note, model_id: model ?? null, model_changed: modelChanged,
           object_action: action, object_task: references?.task_id, choices,
           story_ids: Object.fromEntries(Object.entries(storyIds).filter(([id, value]) => id in choices && value)) } })
       if (!data) throw new Error(uiText("草稿保存失败"))
@@ -165,12 +157,7 @@ export function StoryboardContextEditor({ projectId, chapterId, draft, scene, on
           <Button type={action === 'adopt' ? 'primary' : 'default'} onClick={() => setAction('adopt')}>{uiText("采用本次对象")}</Button>
         </>}
         <h3>{uiText("视频模型")}</h3>
-        <Space wrap>
-          <Select aria-label={uiText("视频模型")} style={{ width: 230 }} value={model || undefined}
-            placeholder={uiText("稍后配置生产模型")} onChange={setModel}
-            options={models.map(item => ({ value: item.id, label: item.name, disabled: item.disabled }))} />
-          <Button onClick={() => setModel(null)}>{uiText("仅生成分镜设计")}</Button>
-        </Space>
+        <VideoModelPicker model={model} onChange={value => { setModelChanged(true); setModel(value) }} />
       </div>
     </WorkspaceScrollPanel>
   </WorkspaceLayout>
