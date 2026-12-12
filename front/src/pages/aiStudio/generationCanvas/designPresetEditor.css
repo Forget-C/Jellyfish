@@ -103,6 +103,9 @@
 .generation-card-editor[data-narrow="true"] .generation-editor-heading[data-name-editor="true"] { flex-basis: 100%; }
 
 .design-preset-relations:empty { display: none; }
+.shot-productions { width: 100%; }
+.shot-production-row { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+.shot-production-row > span[title] { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 @media (max-width: 360px) {
   .design-title-row { flex-wrap: wrap; gap: 4px 12px; }

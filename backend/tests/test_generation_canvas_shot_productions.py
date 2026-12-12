@@ -1,0 +1,96 @@
+"""镜头制作关系通过真实画布接口保存，生成与复用另行授权。"""
+import pytest
+from tests.test_generation_canvas_runs import runtime  # noqa: F401
+
+
+async def save(runtime, document, revision, request_id):
+    return await runtime.client.put(runtime.url, json={'request_id': request_id,
+        'expected_revision': revision, 'document': document})
+
+
+@pytest.mark.asyncio
+async def test_shot_productions_roundtrip_without_changing_generation(runtime):
+    document = runtime.document
+    document['cards'].extend([
+        {'id': 'shot', 'type': 'direction.shot', 'visible_result': {'text': '未写入正文', 'state': 'fact'},
+         'productions': [{'model_card_id': 'm', 'role': 'text'}, {'model_card_id': 'still', 'role': 'start_frame'},
+                         {'model_card_id': 'b', 'role': 'segment'}, {'model_card_id': 'alt', 'role': 'alternative'},
+                         {'model_card_id': 'a', 'role': 'segment'}]},
+        {'id': 'still', 'type': 'model.image'},
+        *[{'id': key, 'type': 'model.video'} for key in ('a', 'b', 'alt')],
+    ])
+    response = await save(runtime, document, 1, 'assign')
+    assert response.is_success, response.text
+    loaded = (await runtime.client.get(runtime.url)).json()['data']['document']
+    assert loaded['cards'][1]['productions'] == document['cards'][1]['productions']
+    preview = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'm'})).json()['data']
+    assert preview['input']['text'] == 'Frozen prompt'
+    assert not preview['input']['used']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('model_id,role,code', [
+    ('m', 'text', 'DUPLICATE_SHOT_PRODUCTION'),
+    ('missing', 'segment', 'INVALID_SHOT_PRODUCTION'),
+    ('one', 'image', 'INVALID_SHOT_PRODUCTION'),
+    ('video', 'start_frame', 'INVALID_SHOT_PRODUCTION'),
+])
+async def test_shot_requires_available_model_with_matching_role(runtime, model_id, role, code):
+    document = runtime.document
+    document['cards'].extend([
+        {'id': 'one', 'type': 'direction.shot', 'productions': [{'model_card_id': 'm', 'role': 'text'}]},
+        {'id': 'two', 'type': 'direction.shot', 'productions': [{'model_card_id': model_id, 'role': role}]},
+        {'id': 'video', 'type': 'model.video'},
+    ])
+    response = await save(runtime, document, 1, 'invalid')
+    assert response.status_code == 422
+    assert response.json()['detail']['code'] == code
+    assert response.json()['detail']['target']['card_id'] == 'two'
+    assert (await runtime.client.get(runtime.url)).json()['data']['revision'] == 1
+
+
+@pytest.mark.asyncio
+async def test_other_shot_reuses_result_after_original_shot_removed(runtime):
+    import asyncio
+    import json
+    import httpx
+    from app.task_worker import TaskWorker
+    from tests.test_generation_canvas_runs import accept
+    document = runtime.document
+    owner = {'id': 'origin', 'type': 'direction.shot', 'productions': [{'model_card_id': 'm', 'role': 'text'}]}
+    document['cards'].append(owner)
+    assert (await save(runtime, document, 1, 'owner')).is_success
+    await accept(runtime)
+
+    def reply(_request):
+        chunk = {'choices': [{'index': 0, 'delta': {'content': '独立结果'}, 'finish_reason': None}]}
+        return httpx.Response(200, text=f'data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n',
+                              headers={'Content-Type': 'text/event-stream'})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as transport:
+        worker = TaskWorker(runtime.sessions, client=transport)
+        try:
+            await worker.tick()
+            await asyncio.gather(*worker.jobs.values())
+        finally:
+            worker.text_pool.shutdown(wait=False)
+    document['cards'].extend([
+        {'id': 'next', 'type': 'direction.shot', 'productions': [{'model_card_id': 'reuse', 'role': 'text'}]},
+        {'id': 'reuse', 'type': 'model.text', 'input_bindings': [{'id': 'source', 'input_port': 'text',
+          'source': {'canvas_id': runtime.canvas_id, 'card_id': 'm', 'port_id': 'text', 'position': 0}}],
+         'prompt': {'segments': [{'kind': 'reference', 'id': 'ref', 'binding_id': 'source'}]}},
+    ])
+    document['edges'] = [{'id': 'edge', 'source_card': 'm', 'source_port': 'text', 'target_card': 'reuse', 'target_port': 'text'}]
+    document['input_order'] = {'reuse': {'text': ['edge']}}
+    response = await save(runtime, document, 2, 'reuse')
+    assert response.is_success, response.text
+    loaded = (await runtime.client.get(runtime.url)).json()['data']['document']
+    assert loaded['cards'][1]['productions'] == owner['productions']
+    document['cards'].remove(owner)
+    assert (await save(runtime, document, 3, 'detach')).is_success
+    compiled = (await runtime.client.get(runtime.url + '/cards/reuse/compile')).json()['data']
+    assert '独立结果' in compiled['text']
+    snapshot = (await runtime.client.get(runtime.url + '/runtime')).json()['data']
+    assert snapshot['runs'][0]['nodes'][0]['text'] == '独立结果'
+    preview = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'm'})).json()['data']
+    assert preview['can_run'] and preview['input']['text'] == 'Frozen prompt'

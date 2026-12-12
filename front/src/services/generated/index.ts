@@ -593,6 +593,7 @@ export type { ShootingPreparation_Output } from './models/ShootingPreparation_Ou
 export type { ShootingScope } from './models/ShootingScope';
 export type { ShotDesignCard } from './models/ShotDesignCard';
 export type { ShotDesignFields } from './models/ShotDesignFields';
+export type { ShotProduction } from './models/ShotProduction';
 export type { SoundArrangementCard } from './models/SoundArrangementCard';
 export type { SoundDesignFields } from './models/SoundDesignFields';
 export type { Source } from './models/Source';
