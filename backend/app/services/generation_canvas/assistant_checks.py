@@ -36,6 +36,16 @@ def _invalid_scope(context, card_id, focus, quality, run_id, node_id, position, 
     return None
 
 
+def _request_error(context, user, card_id, focus, quality, run_id, node_id, position, joint, keys, target_card_id):
+    if explicit_generation_quantity(user):
+        return '请等待生成完成，核对实际结果后再确认验收。'
+    if re.search(r'只(?:分析|建议|准备|讨论)|不(?:要|用|必)?(?:执行|提交|验收)|暂不', user):
+        return '请在需要执行时明确发起验收，本轮仅提供建议。'
+    if keys is not None and (joint or focus or quality or target_card_id):
+        return '请分别指定本轮所选计划或专项验收。'
+    return _invalid_scope(context, card_id, focus, quality, run_id, node_id, position, joint)
+
+
 def assistant_check_tool(planning, turn_id):
     """只在已保存的画布上为当前选区提供验收工具。"""
     @tool(return_direct=True)
@@ -47,14 +57,8 @@ def assistant_check_tool(planning, turn_id):
                                    stage: Literal['pre', 'post'] = 'pre', keys: list[str] | None = None) -> str:
         """选择真实验收卡。常规检查传 stage 和 check_plans 中按顺序选择的 keys。专项填 focus 和 target_card_id，产物需运行、节点、位置。专业审看用 quality，衔接用 joint。"""
         user = planning.planner.user_request.strip()
-        if explicit_generation_quantity(user):
-            return '请等待生成完成，核对实际结果后再确认验收。'
-        if re.search(r'只(?:分析|建议|准备|讨论)|不(?:要|用|必)?(?:执行|提交|验收)|暂不', user):
-            return '请在需要执行时明确发起验收，本轮仅提供建议。'
-        if keys is not None and (joint or focus or quality or target_card_id):
-            return '请分别指定本轮所选计划或专项验收。'
         context = planning.context
-        if reason := _invalid_scope(context, card_id, focus, quality, run_id, node_id, position, joint):
+        if reason := _request_error(context, user, card_id, focus, quality, run_id, node_id, position, joint, keys, target_card_id):
             return reason
         canvas_id = planning.canvas_id
         async with planning.sessions.begin() as db:
@@ -68,21 +72,21 @@ def assistant_check_tool(planning, turn_id):
             receipt = f'已提交{kind}，可在验收卡 {card_id} 的检查记录查看报告 {report_id}。'
             if await db.get(CanvasCheckReport, report_id):
                 return receipt
-            card_type = canvas.card_types.get(card_id, '')
-            if canvas.revision != context.revision or card_type != 'review.check':
-                return '画布已变化，请按已保存版本重新发起验收。'
             saved = CanvasDocument.model_validate(canvas.document)
             draft = planning.planner.visible_document
-            if (draft.cards != saved.cards or draft.edges != saved.edges or draft.input_order != saved.input_order
-                    or session.pending_request.get('instructions')):
+            changed = draft.cards != saved.cards or draft.edges != saved.edges or draft.input_order != saved.input_order
+            if (canvas.revision != context.revision or canvas.card_types.get(card_id) != 'review.check'
+                    or changed or session.pending_request.get('instructions')):
                 return '请先核对并保存最新输入，按本轮范围重新发起验收。'
             try:
                 if joint:
-                    return await _joint_review(checks, canvas_id, card_id, report_id, receipt, check_model_id)
-                if focus or quality:
-                    return await _review(checks, canvas, card_id, report_id, receipt, focus, quality,
-                                         run_id, node_id, position, check_model_id, target_card_id)
-                return await _batch(checks, canvas, card_id, report_id, stage, keys, check_model_id, user)
+                    result = await _joint_review(checks, canvas_id, card_id, report_id, receipt, check_model_id)
+                elif focus or quality:
+                    result = await _review(checks, canvas, card_id, report_id, receipt, focus, quality,
+                                           run_id, node_id, position, check_model_id, target_card_id)
+                else:
+                    result = await _batch(checks, canvas, card_id, report_id, stage, keys, check_model_id, user)
+                return result
             except CanvasDomainError as error:
                 await db.rollback()
                 return error.detail['message']
@@ -97,12 +101,9 @@ async def _review(checks, canvas, card_id, report_id, receipt, focus, quality, r
         importance='advisory' if quality else 'required')
     if product:
         service = CanvasPostChecks(checks.db, checks.project_id)
-        try:
-            card, preview, observations, model = await service._prepare(
-                canvas, card_id, run_id, node_id, position, check_model_id=check_model_id,
-                focus=standard, lock_files=True)
-        except CanvasDomainError as error:
-            return error.detail['message']
+        card, preview, observations, model = await service._prepare(
+            canvas, card_id, run_id, node_id, position, check_model_id=check_model_id,
+            focus=standard, lock_files=True)
         if not preview.estimated_calls:
             return preview.items[0].reason or '没有可执行的观察项目。'
         if target_card_id and target_card_id != preview.product.source.card_id:
