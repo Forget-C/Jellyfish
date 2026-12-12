@@ -1662,7 +1662,7 @@ try {
     const longNote = '现场使用柔光。'.repeat(50)
     await page.getByLabel('本场补充', { exact: true }).fill(longNote)
     await button('保存本场补充').click()
-    await button('管理本场对象').waitFor()
+    await button('编辑本场补充').waitFor()
     const preview = page.getByText(longNote, { exact: true })
     await preview.waitFor()
     assert.ok((await preview.boundingBox()).height < 100)
