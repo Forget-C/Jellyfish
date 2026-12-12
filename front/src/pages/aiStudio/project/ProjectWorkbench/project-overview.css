@@ -17,7 +17,7 @@
   background: #fff;
 }
 .overview-panel { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 8px; }
-.overview-panel:has(#project-overview-sequences) { height: var(--overview-scenes-height); }
+.overview-panel:has(#project-overview-chapters) { height: var(--overview-scenes-height); }
 .overview-panel:has(#project-overview-resources) { height: var(--overview-resources-height); }
 .overview-project-header {
   display: grid;
@@ -185,3 +185,6 @@
   .overview-recent-resources ul { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
   .overview-resource-thumb, .overview-recent-resources .ant-skeleton-avatar { width: 88px; height: 64px; }
 }
+
+.overview-edit-chapter { background: none; border: 0; padding: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.overview-edit-chapter:hover { color: var(--ant-color-primary); }

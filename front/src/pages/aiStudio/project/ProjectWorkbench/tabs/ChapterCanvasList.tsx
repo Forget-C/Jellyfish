@@ -11,7 +11,7 @@ import { useUiText } from '../../../../../uiText'
 export function ChapterCanvasList({ projectId, chapterId, q, onDeleted }: { q: string; projectId: string; chapterId: string; onDeleted: () => void }) {
   const uiText = useUiText()
   const [params] = useSearchParams()
-  const [query, setQuery] = useState<{ page: number; focus?: string }>({ page: 1, focus: !q && params.get('focusCanvas') || undefined })
+  const [query, setQuery] = useState<{ page: number; focus?: string }>({ page: 1, focus: q === (params.get('canvasSearch') || '') ? params.get('focusCanvas') ?? undefined : undefined })
   const [data, setData] = useState<PaginatedData_ChapterCanvasSummary_>()
   const [error, setError] = useState('')
   const list = useRef<HTMLUListElement>(null)
@@ -39,7 +39,7 @@ export function ChapterCanvasList({ projectId, chapterId, q, onDeleted }: { q: s
       : !data ? <Spin /> : !total ? <Empty description={uiText("暂无画布")} />
         : <ul className="chapter-canvas-list" ref={list}>
           {data.items.map(item => <li key={item.id}>
-            <ChapterCanvasRow name={item.name} cover={item.cover_file_id} linkRef={query.focus === item.id ? target : undefined}
+            <ChapterCanvasRow name={item.name} search={q} cover={item.cover_file_id} linkRef={query.focus === item.id ? target : undefined}
               to={`/projects/${encodeURIComponent(projectId)}/chapters/${encodeURIComponent(chapterId)}/canvases/${encodeURIComponent(item.id)}`}
               actions={<ChapterCanvasActions projectId={projectId} chapterId={chapterId} item={item}
                 onChanged={deleted => {

@@ -26,7 +26,7 @@ let lastChapterOneCheck = previousCheckStartedAt
 let holdSimplify = false, holdCheck = false
 let holdCheckResult, releaseCheckResult
 let failCreate = false
-let sourceChanged = false, failSave = false, failRead = false, holdSave = false, releaseSave
+let failSave = false, failRead = false, holdSave = false, releaseSave
 let browser, page
 const cleanup = browserCleanup(() => ({ browser, server }))
 try {
@@ -109,26 +109,8 @@ try {
       if (url.searchParams.get('is_desc') === 'true') matching = [...matching].reverse()
       return respond({ items: matching.slice((pageNumber - 1) * size, pageNumber * size), pagination: { page: pageNumber, page_size: size, total: matching.length, max_page: Math.ceil(matching.length / size) } })
     }
-    if (/\/directing\/chapters\/ch1\/sequences\/s[12]\/objects$/.test(path)) {
-      return respond({ revision: 0, source_changed: sourceChanged, objects: [], assets: [] })
-    }
-    const directingChapter = path.match(/\/projects\/p1\/directing\/chapters\/([^/]+)(?:\/(workbench-management|division\/history))?$/)
-    if (directingChapter) {
-      const [, id, resource] = directingChapter
-      const chapter = chapters.find(ch => ch.id === id)
-      if (!chapter) return route.fulfill({ status: 404, json: { detail: '章节不属于当前项目' } })
-      if (resource === 'division/history') return respond({ items: [], total: 0, active_task_ids: [] })
-      return respond({
-        chapter_id: id, title: chapter.title, raw_text: chapter.raw_text,
-        source_version: 'v1', has_source: true, historical_sequences: [],
-        sequences: id === 'ch1' ? [1, 2].map(i => ({
-          id: `s${i}`, position: i - 1, title: `场次 ${i}`, version: 1,
-          source_excerpt: '她推开门。', source_text: '她推开门。', source_changed: sourceChanged,
-        })) : [],
-      })
-    }
-    const overview = path.match(/\/directing\/chapters\/(ch\d+)\/overview$/)
-    if (overview) return respond({ chapter_id: overview[1], title: chapters.find(ch => ch.id === overview[1]).title, source_version: 'v1', sequences: overview[1] === 'ch1' ? [1, 2].map(i => ({ id: `s${i}`, position: i - 1, title: `场次 ${i}`, source_excerpt: '她推开门。', source_changed: sourceChanged, design_count: 0, confirmed_design_count: 0, plan_count: 0, confirmed_plan_count: 0, take_count: 0, unreviewed_take_count: 0, active_cut_revision_id: null })) : [] })
+    if (path.endsWith('/storyboard-drafts')) return respond([])
+    if (path.endsWith('/canvases')) return respond({ items: [], pagination: { total: 0, page: 1, max_page: 0 } })
     const chapterRead = path.match(/\/studio\/chapters\/([^/]+)$/)
     if (chapterRead) {
       const chapter = chapterRead[1] === 'foreign' ? { ...chapters[0], id: 'foreign', project_id: 'p2' } : chapters.find(ch => ch.id === chapterRead[1])
@@ -137,7 +119,6 @@ try {
         const body = req.postDataJSON(); writes.push(body)
         if (holdSave) await new Promise(resolve => { releaseSave = resolve })
         if (failSave) return route.fulfill({ status: 409, json: { detail: '章节保存冲突' } })
-        if (body.raw_text !== undefined && body.raw_text !== chapter.raw_text) sourceChanged = true
         Object.assign(chapter, body)
         const { sequence_count, canvas_count, ...withoutCount } = chapter
         return respond(withoutCount)
@@ -176,9 +157,9 @@ try {
   assert.deepEqual(await page.getByRole('columnheader').allTextContents(), ['章节名称', '原文预览', '原文字数', '画布数', '操作'])
   assert.equal(requests.some(row => /overview|assembly|sequences/.test(row.path)), false)
   const row = title => page.locator('.ant-table-row').filter({ has: page.getByRole('button', { name: title, exact: true }) })
-  await row('1. 章节 1 · 编辑章节').getByRole('button', { name: '工作台管理', exact: true }).waitFor()
-  await row('2. 章节 2 · 编辑章节').getByRole('button', { name: '划分场次', exact: true }).waitFor()
-  await row('3. 章节 3 · 编辑章节').getByRole('button', { name: '编辑原文', exact: true }).waitFor()
+  await row('1. 章节 1 · 编辑章节').getByRole('button', { name: '画布', exact: true }).waitFor()
+  await row('2. 章节 2 · 编辑章节').getByRole('button', { name: '画布', exact: true }).waitFor()
+  await row('3. 章节 3 · 编辑章节').getByRole('button', { name: '画布', exact: true }).waitFor()
   assert.equal(await page.locator('.ant-drawer-open').count(), 0)
   await page.getByRole('button', { name: '用户与语言设置' }).click()
   await page.getByRole('menuitem', { name: 'English', exact: true }).click()
@@ -204,6 +185,7 @@ try {
   await page.goto(base)
   await page.getByRole('button', { name: 'User and language settings' }).click()
   await page.getByRole('menuitem', { name: '简体中文', exact: true }).click()
+  await page.setViewportSize({ width: 1440, height: 440 })
   await page.getByRole('button', { name: '10. 章节 10 · 编辑章节', exact: true }).scrollIntoViewIfNeeded()
   const tableTop = await page.locator('.app-workspace-scroll').evaluate(element => element.scrollTop)
   assert.ok(tableTop > 100)
@@ -211,6 +193,7 @@ try {
   await page.reload()
   await page.getByRole('button', { name: '10. 章节 10 · 编辑章节', exact: true }).waitFor()
   await page.waitForFunction(top => Math.abs(document.querySelector('.app-workspace-scroll').scrollTop - top) < 2, tableTop)
+  await page.setViewportSize({ width: 1440, height: 900 })
   await page.locator('.ant-pagination-item-11').click()
   await page.getByRole('button', { name: '105. 章节 105 · 编辑章节', exact: true }).waitFor()
   const unknownCount = row('105. 章节 105 · 编辑章节')
@@ -223,7 +206,7 @@ try {
   assert.equal(await page.locator('.ant-table-tbody .ant-table-row').count(), 1)
   await page.getByRole('searchbox', { name: '搜索章节', exact: true }).fill('读取失败')
   await page.getByText('章节列表读取失败，请重试', { exact: true }).waitFor()
-  assert.equal(await page.getByText('添加第一章，开始划分场次', { exact: true }).count(), 0)
+  assert.equal(await page.getByText('添加第一章，开始创作', { exact: true }).count(), 0)
   await page.getByRole('searchbox', { name: '搜索章节', exact: true }).fill('章节 1')
   await page.getByRole('button', { name: '1. 章节 1 · 编辑章节', exact: true }).click()
   await editor.getByRole('textbox', { name: '章节名称', exact: true }).waitFor()
@@ -296,7 +279,7 @@ try {
   assert.equal(await editor.getByRole('button', { name: /^保\s*存$/ }).isDisabled(), true)
   while (!releaseSave) await new Promise(resolve => setTimeout(resolve, 10))
   holdSave = false; releaseSave()
-  await editor.getByRole('button', { name: '查看本章场次并核对', exact: true }).waitFor()
+  await editor.getByRole('button', { name: '查看本章画布', exact: true }).waitFor()
   assert.deepEqual(writes.at(-1), { raw_text: '她推开门？' })
   await editor.getByText('上次检查 2026/11/18 14:44', { exact: true }).waitFor()
   await editor.getByRole('button', { name: '原文一致性检查', exact: true }).click()
@@ -358,7 +341,7 @@ try {
   await currentRaw.fill('她推开门。新的一天！')
   await editor.getByRole('button', { name: '返回', exact: true }).click()
   const guard = page.getByRole('dialog', { name: '有未保存的修改', exact: true })
-  await guard.getByText(/本章已有 2 个场次/).waitFor()
+  await guard.getByText(/本章已有的 3 张画布/).waitFor()
   await guard.getByRole('button', { name: '取消，继续编辑', exact: true }).click()
   assert.equal(await currentRaw.inputValue(), '她推开门。新的一天！')
   await editor.getByRole('button', { name: '返回', exact: true }).click()
@@ -389,7 +372,7 @@ try {
   await page.getByRole('searchbox', { name: '搜索章节', exact: true }).fill('')
   const firstChapter = row('1. 第一章重命名 · 编辑章节')
   await firstChapter.getByRole('cell', { name: '3 张画布', exact: true }).waitFor()
-  await firstChapter.getByRole('button', { name: '工作台管理', exact: true }).click()
+  await firstChapter.getByRole('button', { name: '画布', exact: true }).click()
   await page.getByText('章节原文已变化，仍使用本场已确认摘录。', { exact: true }).waitFor()
   await page.getByRole('button', { name: '返回章节列表', exact: true }).click()
   await page.getByRole('button', { name: '2. 章节 2 · 编辑章节', exact: true }).click()
@@ -421,7 +404,7 @@ try {
     assert.equal(await saveButton.evaluate(button => getComputedStyle(button).fontSize), '13px')
     assert.ok((await saveButton.boundingBox()).height >= (width < 768 ? 36 : 32))
     assert.equal(await editor.getByRole('textbox', { name: '章节原文', exact: true }).evaluate(text => getComputedStyle(text).lineHeight), '23.8px')
-    assert.equal(await editor.getByText('修改原文不会同步已有场次', { exact: true }).evaluate(hint => getComputedStyle(hint).fontSize), '12px')
+    assert.equal(await editor.getByText('修改原文不会同步已有画布', { exact: true }).evaluate(hint => getComputedStyle(hint).fontSize), '12px')
     const spacing = await editor.evaluate(dialog => {
       const back = dialog.querySelector('button[aria-label="返回"]')
       const name = dialog.querySelector('input[aria-label="章节名称"]')
@@ -530,16 +513,12 @@ try {
 
   await editor.getByRole('button', { name: '返回', exact: true }).click()
   await page.goto(`${base}&edit=ch105`)
-  await editor.getByText('场次数量读取失败，请重试', { exact: true }).waitFor()
-  assert.equal(await editor.getByRole('button', { name: /^保\s*存$/ }).isDisabled(), true)
+  await editor.getByRole('textbox', { name: '章节原文', exact: true }).waitFor()
   await editor.getByRole('button', { name: '返回', exact: true }).click()
   await page.goto(`${base}&edit=foreign`)
   await editor.getByText('章节不存在或不属于当前项目', { exact: true }).waitFor()
   assert.equal(await editor.getByRole('button', { name: /^保\s*存$/ }).isDisabled(), true)
   await editor.getByRole('button', { name: '返回', exact: true }).click()
-  await page.goto(`${base}&chapter=foreign`)
-  await page.getByText('章节不属于当前项目', { exact: true }).waitFor()
-  assert.match(new URL(page.url()).pathname, /\/chapters\/foreign\/workbench-management$/)
   await page.goto(base)
   await page.getByRole('button', { name: /新建章节/ }).click()
   await create.getByRole('textbox', { name: '章节名称', exact: true }).fill('核对后的新章节')
@@ -604,7 +583,7 @@ try {
   assert.equal(await source.inputValue(), '她推开门。')
   failCreate = false
   await create.getByRole('button', { name: '创建并继续', exact: true }).click()
-  await page.waitForURL(/workbench-management/)
+  await page.waitForURL(url => url.searchParams.get('canvases') === writes.at(-1).id)
   assert.equal(writes.length, beforeCreate + 1)
   assert.equal(writes.at(-1).condensed_text, '她开门。')
   assert.equal(writes.at(-1).raw_text, '她推开门。')

@@ -48,7 +48,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
     Modal.confirm({ zIndex: 2000, title: uiText("放弃未保存的修改？"), okText: uiText("放弃修改"),
       cancelText: uiText("继续编辑"), onOk: () => { setDirty(false); exit() } })
   }
-  const [search, setSearch] = useState('')
+  const [search, setSearch] = useState(params.get('canvasSearch') || '')
   const [expanded, setExpanded] = useState(false)
   const q = search.trim()
   const [refresh, setRefresh] = useState(0)
