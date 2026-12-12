@@ -173,6 +173,18 @@ async def test_post_visual_check_shares_real_media_preserves_evidence_and_leaves
                 assert [(item['id'], item['enabled']) for item in saved.get('acceptance_requirements', [])] == (
                     [('off', False)] if with_reference else [])
                 assert (await client.get(products)).json()['data'] == outputs
+                denied = await client.post(inspection + '/runs', json={**request, 'quality': 'artifacts',
+                    'check_model_id': 'text-only', 'expected_calls': 0, 'basis_hash': blocked['basis']['basis_hash']})
+                denied.raise_for_status()
+                limited = denied.json()['data']
+                assert limited['items'][0]['requirement'] == item['requirement'] and limited['omitted'][0]['reason']
+                image_storage.clear()
+                response = await client.post(inspection + '/runs', json={**request, 'quality': 'artifacts'})
+                response.raise_for_status()
+                await advance()
+                failed = (await client.get(url + '/checks/check/reports')).json()['data'][0]
+                assert len(calls) == 1
+                assert failed['results'][0]['outcome'] == 'indeterminate' and failed['results'][0]['message']
                 return
             document = (await client.get(url)).json()['data']['document']
             document['cards'][0]['prompt']['segments'][0]['text'] = '能看见蓝色背景'

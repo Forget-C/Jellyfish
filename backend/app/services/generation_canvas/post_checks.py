@@ -34,10 +34,10 @@ from app.services.task_service import TaskService
 
 QUALITY_REVIEW = '专业审看'
 _QUALITY_TOPICS = {
-    'artifacts': ('image video', '画面异常：检查变形、画面破损或不合理的遮挡。'),
-    'continuity': ('image video', '穿帮：检查画面中的人物、道具、服装或环境是否出现矛盾。'),
-    'motion': ('video', '动作自然度：根据视频中的连续动作检查姿态、重心与运动轨迹。'),
-    'consistency': ('text', '文字一致性：检查人物、事件顺序与叙述是否前后矛盾。'),
+    'artifacts': (('image', 'video'), '画面异常：检查变形、画面破损或不合理的遮挡。'),
+    'continuity': (('image', 'video'), '穿帮：检查画面中的人物、道具、服装或环境是否出现矛盾。'),
+    'motion': (('video',), '动作自然度：根据视频中的连续动作检查姿态、重心与运动轨迹。'),
+    'consistency': (('text',), '文字一致性：检查人物、事件顺序与叙述是否前后矛盾。'),
 }
 _RETAINED_STATUSES = ('succeeded', 'failed', 'cancelled')
 
@@ -183,7 +183,7 @@ class CanvasPostChecks:
                              {'card_id': card_id, 'node_id': node_id, 'position': position}, blocks=['check'])
         if quality:
             modalities, topic = _QUALITY_TOPICS[quality]
-            if not isinstance(context.cards[card_id], CheckCard) or output['modality'] not in modalities.split():
+            if not isinstance(context.cards[card_id], CheckCard) or output['modality'] not in modalities:
                 raise diagnostic('INVALID_QUALITY_REVIEW', '请在验收卡选择适用于该产物的审看类别', {'card_id': card_id}, blocks=['check'])
             focus = AcceptanceRequirement(id=quality, content=topic, source=QUALITY_REVIEW, stage='post', importance='advisory')
             # 本次专业审看独立于按要求验收的类别开关，保留原卡配置。
@@ -288,7 +288,8 @@ class CanvasPostChecks:
         if not preview.items:
             omitted.append(CanvasCheckOmission(item_id=PRODUCT_TEXT_CATEGORY, label=PRODUCT_TEXT_LABEL,
                 source_card_id=preview.basis.target_card_id, status='unavailable', reason=preview.reason))
-        retained = [item for item in preview.items if item.standard and item.enabled and item.availability == 'unavailable']
+        retained = [item for item in preview.items if (item.standard or item.label == QUALITY_REVIEW)
+                    and item.enabled and item.availability == 'unavailable']
         content = preview.content if isinstance(preview, CanvasContentCheckPreview) else None
         product = None if content else preview.product
         report = CanvasCheckReportRead(id=report_id or uuid4().hex, check_card_id=card.id, repair_id=repair_id, created_at=datetime.now(UTC),

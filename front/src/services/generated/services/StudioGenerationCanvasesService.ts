@@ -1354,6 +1354,7 @@ export class StudioGenerationCanvasesService {
         nodeId,
         position,
         checkModelId,
+        quality,
         projectId = '',
     }: {
         canvasId: string,
@@ -1362,6 +1363,7 @@ export class StudioGenerationCanvasesService {
         nodeId: string,
         position: number,
         checkModelId?: (string | null),
+        quality?: ('artifacts' | 'continuity' | 'motion' | 'consistency' | null),
         projectId?: string,
     }): CancelablePromise<ApiResponse_CanvasPostCheckPreview_> {
         return __request(OpenAPI, {
@@ -1376,6 +1378,7 @@ export class StudioGenerationCanvasesService {
             },
             query: {
                 'check_model_id': checkModelId,
+                'quality': quality,
                 'project_id': projectId,
             },
             errors: {
