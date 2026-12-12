@@ -1,7 +1,8 @@
 import { ChapterCanvasActions } from './ChapterCanvasActions'
 import { Alert, Button, Empty, Grid, Pagination, Spin } from 'antd'
 import { useEffect, useRef, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { ChapterCanvasRow } from './ChapterCanvasRow'
+import { useSearchParams } from 'react-router-dom'
 import { StudioChaptersService, type PaginatedData_ChapterCanvasSummary_ } from '../../../../../services/generated'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../../uiText'
@@ -37,14 +38,14 @@ export function ChapterCanvasList({ projectId, chapterId, onDeleted }: { project
       : !data ? <Spin /> : !total ? <Empty description={uiText("暂无画布")} />
         : <ul className="chapter-canvas-list" ref={list}>
           {data.items.map(item => <li key={item.id}>
-            <Link ref={query.focus === item.id ? target : undefined} title={item.name}
-              to={`/projects/${encodeURIComponent(projectId)}/chapters/${encodeURIComponent(chapterId)}/canvases/${encodeURIComponent(item.id)}`}>{item.name}</Link>
-            <small><time dateTime={item.updated_at}>{new Date(item.updated_at).toLocaleString()}</time>{item.scene_summary && ' · ' + item.scene_summary}</small>
-            <ChapterCanvasActions projectId={projectId} chapterId={chapterId} item={item}
-              onChanged={deleted => {
-                if (deleted) onDeleted()
-                setQuery({ page, focus: deleted ? undefined : item.id })
-              }} />
+            <ChapterCanvasRow name={item.name} cover={item.cover_file_id} linkRef={query.focus === item.id ? target : undefined}
+              to={`/projects/${encodeURIComponent(projectId)}/chapters/${encodeURIComponent(chapterId)}/canvases/${encodeURIComponent(item.id)}`}
+              actions={<ChapterCanvasActions projectId={projectId} chapterId={chapterId} item={item}
+                onChanged={deleted => {
+                  if (deleted) onDeleted()
+                  setQuery({ page, focus: deleted ? undefined : item.id })
+                }} />}
+              detail={<><time dateTime={item.updated_at}>{new Date(item.updated_at).toLocaleString()}</time>{item.scene_summary && ' · ' + item.scene_summary}</>} />
           </li>)}
         </ul>}
     <footer className="chapter-canvas-pages">
