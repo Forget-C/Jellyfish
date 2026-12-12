@@ -44,6 +44,8 @@ try {
   const read = async () => (await (await fetch(storyboardCanvasApi(base, canvas.id))).json()).data
   const poll = async predicate => { for (let i = 0; i < 80; i++) { const state = await read(); if (predicate(state)) return state; await delay(100) } throw Error('name save timeout') }
   await page.goto(`http://127.0.0.1:4692${storyboardCanvasPath(canvas)}`)
+  const requirementSummary = page.locator('[data-card-id="criterion"]').getByRole('definition')
+  await requirementSummary.filter({ hasText: '尚未填写' }).waitFor()
   for (const [id, label] of Object.entries(labels)) {
     const detail = await openCanvasCard(page, id)
     const input = detail.getByRole('textbox', { name: label, exact: true })
@@ -71,6 +73,30 @@ try {
     assert.ok(typeBox.y >= headingBox.y && typeBox.y < headingBox.y + headingBox.height, 'type and rename accompany the name on one line')
     assert.equal(await edit.innerText(), '重命名')
     if (id === 'criterion') {
+      assert.equal(await detail.getByRole('button', { name: /预设|高级设置|对比|应用/ }).count(), 0)
+      const add = detail.getByRole('button', { name: '添加要求' })
+      await add.click()
+      const first = detail.getByRole('textbox', { name: '要求内容 1' })
+      assert.equal(await first.inputValue(), '')
+      await first.fill('右手握伞')
+      const requirements = state => state.document.cards.find(card => card.id === id).acceptance_requirements
+      const firstState = await poll(state => requirements(state)?.[0]?.content === '右手握伞')
+      const firstId = requirements(firstState)[0].id
+      const toggle = detail.getByRole('switch', { name: '启用' })
+      await toggle.click()
+      await requirementSummary.filter({ hasText: '全部停用' }).waitFor({ state: 'attached' })
+      await toggle.click()
+      await add.click()
+      await detail.getByRole('button', { name: '删除', exact: true }).last().click()
+      assert.equal(await detail.getByRole('textbox', { name: /要求内容/ }).count(), 1)
+      await page.setViewportSize({ width: 390, height: 844 })
+      await add.click()
+      await detail.getByRole('textbox', { name: '要求内容 2' }).fill('人物朝东')
+      await detail.getByRole('button', { name: '上移' }).last().click()
+      assert.equal(await first.inputValue(), '人物朝东')
+      await detail.getByRole('switch', { name: '启用' }).first().click()
+      await poll(state => requirements(state)[1]?.id === firstId && requirements(state)[0].enabled === false)
+      await page.setViewportSize({ width: 1440, height: 1000 })
       await edit.click()
       await input.fill('啊')
       await input.press('Enter')
@@ -98,12 +124,6 @@ try {
     assert.equal(await detail.isVisible(), true, 'Escape ends name editing before closing modal')
     assert.equal(await input.count(), 0)
     await edit.click()
-    const advanced = detail.getByRole('button', { name: '高级设置', exact: true })
-    if (await advanced.count()) {
-      await advanced.click()
-      assert.equal(await input.count(), 0, 'mode button blur ends editing')
-      await detail.getByRole('button', { name: '编辑' + label, exact: true }).click()
-    }
     assert.equal(await input.isVisible(), true)
     await input.press('Escape')
     await page.setViewportSize({ width: 390, height: 844 })
@@ -133,6 +153,7 @@ try {
   await closeCanvasDetails(page)
   const reopened = await openCanvasCard(page, 'criterion')
   assert.equal(await reopened.getByRole('textbox', { name: labels.criterion, exact: true }).count(), 0, 'reopen resets edit session')
+  assert.equal(await reopened.getByRole('textbox', { name: '要求内容 2' }).inputValue(), '右手握伞')
   await closeCanvasDetails(page)
   await page.reload()
   const observer = await context.newPage()
@@ -147,8 +168,11 @@ try {
     assert.equal(await input.count(), 0)
     assert.equal(await detail.getByRole('button', { name: '编辑' + label, exact: true }).count(), 0)
     assert.equal(await detail.locator('.design-title-tools > span').count(), 0, 'readonly hides the action separator')
-    const advanced = detail.getByRole('button', {name:'高级设置',exact:true})
-    if (await advanced.count()) await advanced.click()
+    if (id === 'criterion') {
+      const first = detail.getByRole('textbox', { name: '要求内容 1' })
+      assert.equal(await first.inputValue(), '人物朝东')
+      assert.equal(await first.isDisabled(), true)
+    }
     const fonts = await detail.locator('.design-preset-advanced .generation-prompt-editor, .design-preset-advanced input').evaluateAll(nodes => nodes.map(node => { const style = getComputedStyle(node); return [style.fontSize, style.fontWeight] }))
     assert.ok(fonts.length && fonts.every(([size, weight]) => size === '14px' && weight === '400'), 'readonly input typography matches editable content')
     await closeCanvasDetails(observer)

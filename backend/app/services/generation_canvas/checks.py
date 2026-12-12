@@ -77,10 +77,10 @@ def check_target(context: CanvasOutputContext, card_id: str) -> tuple[CheckCard,
     """Resolve the saved observation connection without reading the current generation input."""
     card = context.cards.get(card_id)
     if isinstance(card, ModelCard):
-        # 直接检查复用默认选择，入口身份就是生成目标，不向画布写入检查卡。
+        # 直接检查复用默认选择，入口身份就是生成目标，不向画布写入验收卡。
         return CheckCard(id=card.id, enabled_categories=['input', *initial_check_categories()]), card.id
     if not isinstance(card, CheckCard):
-        raise diagnostic('CHECK_CARD_NOT_FOUND', '检查卡不存在', {'card_id': card_id}, status=404, blocks=['check'])
+        raise diagnostic('CHECK_CARD_NOT_FOUND', '验收卡不存在', {'card_id': card_id}, status=404, blocks=['check'])
     relation = next((edge for edge in context.incoming.get(card_id, ()) if edge.target_port == 'check_basis'), None)
     return card, relation.source_card if relation else None
 
@@ -124,7 +124,7 @@ class CanvasChecks:
         return card, basis, context.document
 
     async def check_model(self, card: CheckCard, override: str | None = None) -> tuple[FrozenGenerationConfig | None, str | None]:
-        """只在本次解析出的检查卡副本上固定单次选择、卡片配置或独立默认值。"""
+        """只在本次解析出的验收卡副本上固定单次选择、卡片配置或独立默认值。"""
         card.check_model_id = override or card.check_model_id
         if not card.check_model_id:
             settings = await self.db.get(ModelSettings, 1)
@@ -265,7 +265,7 @@ class CanvasChecks:
         return await persist_check_report(self.db, canvas_id, report, tasks)
 
     async def reports(self, canvas_id: str, card_id: str) -> list[CanvasCheckReportRead]:
-        """按固定生成目标读取报告，检查卡入口还可回看本卡断线前的历史。"""
+        """按固定生成目标读取报告，验收卡入口还可回看本卡断线前的历史。"""
         canvas = await self.store.get(canvas_id)
         target = CanvasCheckReport.report['basis']['target_card_id'].as_string()
         if canvas.card_types.get(card_id, '').startswith('model.'):
@@ -277,7 +277,7 @@ class CanvasChecks:
             if observer:
                 match |= (target == observer) | CanvasCheckReport.report['_joint_targets'][observer].as_boolean().is_(True)
         else:
-            raise diagnostic('CHECK_CARD_NOT_FOUND', '检查卡不存在', {'card_id': card_id}, status=404, blocks=[])
+            raise diagnostic('CHECK_CARD_NOT_FOUND', '验收卡不存在', {'card_id': card_id}, status=404, blocks=[])
         rows = await self.db.scalars(select(CanvasCheckReport).where(
             CanvasCheckReport.canvas_id == canvas_id, match
         ).order_by(CanvasCheckReport.created_at.desc(), CanvasCheckReport.id.desc()))
@@ -312,7 +312,7 @@ class CanvasChecks:
         return (await self.read_reports([row]))[0]
 
     async def report_row(self, canvas_id: str, card_id: str, report_id: str) -> CanvasCheckReport:
-        """原入口或报告固定的生成目标可以操作报告，不跟随检查卡的新连线。"""
+        """原入口或报告固定的生成目标可以操作报告，不跟随验收卡的新连线。"""
         target = CanvasCheckReport.report['basis']['target_card_id'].as_string()
         row = await self.db.scalar(select(CanvasCheckReport).where(
             CanvasCheckReport.canvas_id == canvas_id, CanvasCheckReport.id == report_id,

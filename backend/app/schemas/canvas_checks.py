@@ -1,4 +1,4 @@
-"""检查卡的公开输入投影及独立报告契约。"""
+"""验收卡的公开输入投影及独立报告契约。"""
 from datetime import datetime
 from typing import Annotated, Literal
 
@@ -202,7 +202,7 @@ class CanvasJointPreview(BaseModel):
 
 
 class CanvasPostCheckPreview(BaseModel):
-    """分别显示当前检查卡修订及历史生成依据，执行由用户明确触发。"""
+    """分别显示当前验收卡修订及历史生成依据，执行由用户明确触发。"""
     revision: int
     product: CanvasCheckProduct
     basis: CanvasCheckBasis

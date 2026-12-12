@@ -42,13 +42,13 @@ try {
   await page.getByRole('alert').filter({ hasText: '卡片目录读取失败' }).waitFor()
   await page.unroute('**/catalog?project_id=*')
   await page.getByRole('button', { name: '重试卡片目录', exact: true }).click()
-  await openCardList(page, '叙事与镜头')
-  await page.getByRole('button', { name: '镜头设计卡', exact: true }).waitFor()
+  await openCardList(page, '设计与验收')
+  await page.getByRole('button', { name: '镜头卡', exact: true }).waitFor()
   const catalog=(await (await fetch(storyboardCanvasApi(base, canvas.id, `/catalog`))).json()).data
   writeFileSync(join(output,'catalog.json'),JSON.stringify(catalog,null,2))
   const catalogEntryCount = catalog.cards.reduce((count, card) => count + (card.entries.length || 1), 0)
   let entryCount = 0
-  for (const category of ['基础卡', '参考卡', '媒体处理', '模型生成', '叙事与镜头', '连续性与约束', '检查']) {
+  for (const category of ['基础卡', '参考卡', '媒体处理', '模型生成', '设计与验收']) {
     await openCardList(page, category)
     entryCount += await page.getByRole('navigation', { name: '添加卡片', exact: true }).locator('button[draggable]').count()
   }

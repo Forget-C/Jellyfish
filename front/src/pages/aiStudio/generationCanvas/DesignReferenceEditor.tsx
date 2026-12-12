@@ -27,8 +27,7 @@ interface ReferenceContext {
   savedRevision?: number; targetField?: TargetField; issues: DesignReferenceIssue[];
   document: CanvasDocument; card: GenerationCard; candidates: Candidate[]; disabled?: boolean;
   focus: (handle: React.RefObject<PromptEditorHandle>, label: string) => void;
-  changeMode: () => void;
-  renderCandidates: (advanced: boolean) => ReactNode;
+  renderCandidates: () => ReactNode;
 }
 export const DesignReferenceContext = createContext<ReferenceContext | undefined>(undefined)
 
@@ -69,7 +68,6 @@ export function DesignReferenceEditor({ card, document, savedRevision, modelOutp
     })
     return [...new Set([...roles, ...fields])]
   }
-  const changeMode = () => { focused.current = undefined; focusedLabel.current = undefined }
   const entries: AssociationEntry[] = associationSources(document, card.id, sources).map(entry => {
     const source = document.cards?.find(value => value.id === entry.outputs[0].source.card_id)
     const candidate = candidates.find(value => sourceKey(value.source) === sourceKey(entry.outputs[0].source))
@@ -84,7 +82,7 @@ export function DesignReferenceEditor({ card, document, savedRevision, modelOutp
       used: inUse, issue,
     }
   })
-  const renderDetails = (entry: AssociationEntry, advanced: boolean, { close }: AssociationDetailContext) => {
+  const renderDetails = (entry: AssociationEntry, { close }: AssociationDetailContext) => {
     const source = document.cards?.find(value => value.id === entry.outputs[0].source.card_id)
     if (source?.type === 'direction.criterion') return <AcceptanceBasisDetails current={source as AcceptanceCriterionCard} receiverId={card.id} document={document} disabled={disabled} onDisconnect={onDisconnect} onLocateDesign={onLocateDesign} onClose={close} />
     return <>{entry.outputs.map(item => {
@@ -92,7 +90,7 @@ export function DesignReferenceEditor({ card, document, savedRevision, modelOutp
       if (!candidate) return null
       const usages = usageFor(key)
       const state = usages.length ? usages.join('；') : uiText("候选")
-      const reference = <WorkbenchButton disabled={disabled || !advanced || !focused.current?.current || !candidate.available} onClick={() => {
+      const reference = <WorkbenchButton disabled={disabled || !focused.current?.current || !candidate.available} onClick={() => {
         close(false)
         focused.current?.current?.insertReference(item.source)
       }}>{uiText("引用当前字段")}{focusedLabel.current ? `「${focusedLabel.current}」` : uiText("（请先选择字段）")}</WorkbenchButton>
@@ -110,8 +108,8 @@ export function DesignReferenceEditor({ card, document, savedRevision, modelOutp
       {onDisconnect && document.edges?.filter(edge => edge.source_card === entry.outputs[0].source.card_id && edge.target_card === card.id).slice(0, 1).map(edge => <WorkbenchButton key={edge.id} variant="quiet" disabled={disabled} onClick={() => { onDisconnect(edge.id); close() }}>{uiText("断开候选连接")}</WorkbenchButton>)}
     </>
   }
-  const renderCandidates = (advanced: boolean) => <CanvasAssociations entries={entries} sourceActions={sourceActions} loading={resolved.loading} error={resolved.error} sessionKey={`${card.id}:${editorOpen}:${advanced}`} onLocateSource={onLocateDesign} renderDetails={(entry, context) => renderDetails(entry, advanced, context)} />
-  return <DesignReferenceContext.Provider value={{ referenceText, card, document, savedRevision, candidates, disabled, targetField, issues: resolved.outputs.flatMap(output => output.payload && 'reference_issues' in output.payload ? output.payload.reference_issues || [] : []), focus: (handle, label) => { focused.current = handle; focusedLabel.current = label }, changeMode, renderCandidates }}><div className="design-reference-owner">{children}</div></DesignReferenceContext.Provider>
+  const renderCandidates = () => <CanvasAssociations entries={entries} sourceActions={sourceActions} loading={resolved.loading} error={resolved.error} sessionKey={`${card.id}:${editorOpen}`} onLocateSource={onLocateDesign} renderDetails={renderDetails} />
+  return <DesignReferenceContext.Provider value={{ referenceText, card, document, savedRevision, candidates, disabled, targetField, issues: resolved.outputs.flatMap(output => output.payload && 'reference_issues' in output.payload ? output.payload.reference_issues || [] : []), focus: (handle, label) => { focused.current = handle; focusedLabel.current = label }, renderCandidates }}><div className="design-reference-owner">{children}</div></DesignReferenceContext.Provider>
 }
 
 /** Reuse the model's editing surface; field source identities are persisted directly. */

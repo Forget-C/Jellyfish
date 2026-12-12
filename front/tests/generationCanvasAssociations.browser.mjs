@@ -44,20 +44,19 @@ try {
     { id: 'diagnostic-model', type: 'model.text', prompt: { segments: [{ id: 'prompt', kind: 'text', text: '诊断导航验证' }] } },
     ...Array.from({ length: 12 }, (_, index) => ({ id: `text-${index}`, type: 'content.text', text: `参考文本 ${index}` })),
     { id: 'person', type: 'content.character', object_id: 'actor', name: '林夏', text: '街角停步' },
-    ...Array.from({ length: 5 }, (_, index) => ({ id: `design-${index}`, type: 'direction.criterion', name: `标准${index}`, criterion_id: `clear-${index}`, standard: { text: `标准 ${index}`, state: 'proposal' } })),
-    { id: 'criterion', type: 'direction.criterion', criterion_id: 'clear', name: '主体清晰', standard: { text: '人物表情可辨认' } },
+    ...Array.from({ length: 5 }, (_, index) => ({ id: `design-${index}`, type: 'direction.criterion', name: `标准${index}`, criterion_id: `clear-${index}`, acceptance_requirements: [{ id: 'item', content: `标准 ${index}` }] })),
+    { id: 'criterion', type: 'direction.criterion', criterion_id: 'clear', name: '主体清晰', acceptance_requirements: [{ id: 'face', content: '人物表情可辨认' }] },
     { id: 'missing', type: 'content.image', file_id: null },
-    { id: 'broken-criterion', type: 'direction.criterion', name: '检查参考图', criterion_id: 'missing-image', standard: { state: 'proposal', document: { segments: [{ id: 'bad-ref', kind: 'reference', source: { canvas_id: canvas.id, card_id: 'missing', port_id: 'image', position: 0 } }] } } },
+    { id: 'broken-shot', type: 'direction.shot', name: '检查参考图', visible_result: { state: 'proposal', document: { segments: [{ id: 'bad-ref', kind: 'reference', source: { canvas_id: canvas.id, card_id: 'missing', port_id: 'image', position: 0 } }] } } },
   ], edges: [], input_order: {}, groups: [{ id: 'diagnostic-stack', name: '阅读堆叠', kind: 'stack', card_ids: ['stack-source', 'stack-mate'] }] }
   const link = (source_card, source_port, target_card, target_port) => ({ id: `${source_card}-${target_card}-${source_port}`, source_card, source_port, target_card, target_port })
   document.edges = [
     ...Array.from({ length: 12 }, (_, index) => link(`text-${index}`, 'text', 'movement', 'text')),
     link('person', 'text', 'movement', 'text'), link('person', 'object', 'movement', 'participant'),
     link('missing', 'image', 'movement', 'image'),
-    link('missing', 'image', 'broken-criterion', 'image'),
+    link('missing', 'image', 'broken-shot', 'image'),
     ...Array.from({ length: 5 }, (_, index) => link(`design-${index}`, 'criterion', 'movement', 'acceptance_basis')),
     link('criterion', 'criterion', 'movement', 'acceptance_basis'),
-    link('broken-criterion', 'criterion', 'movement', 'acceptance_basis'),
     link('text-0', 'text', 'diagnostic-model', 'text'),
   ]
   for (const edge of document.edges) {
@@ -69,12 +68,11 @@ try {
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
   await page.goto(`http://127.0.0.1:4291${storyboardCanvasPath(canvas)}`)
-  await page.locator('[data-card-id="broken-criterion"]').getByText(/失效来源/).waitFor({ state: 'attached' })
+  await page.locator('[data-card-id="broken-shot"]').getByText(/失效来源/).waitFor({ state: 'attached' })
   const detail = page.locator('.wb-details:visible')
   const strip = detail.getByRole('region', { name: '关联来源', exact: true })
   await page.locator('[data-card-id="empty"]').press('Enter')
   await strip.waitFor()
-  await detail.getByRole('button', { name: '高级设置', exact: true }).click()
   const heading = detail.getByText('设计参数', { exact: true })
   await delay(300)
   const before = await heading.boundingBox()

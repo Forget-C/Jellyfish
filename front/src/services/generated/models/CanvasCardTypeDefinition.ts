@@ -13,7 +13,7 @@ export type CanvasCardTypeDefinition = {
     type_version?: number;
     title: string;
     group: '基础内容' | '媒体处理' | '模型生成' | '导演工具箱';
-    category?: ('叙事与镜头' | '连续性与约束' | '检查' | null);
+    category?: ('设计与验收' | null);
     modality: 'text' | 'image' | 'video' | 'audio';
     inputs: Array<CanvasInputPortDefinition>;
     outputs: Array<CanvasOutputPortDefinition>;

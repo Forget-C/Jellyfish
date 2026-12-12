@@ -1,7 +1,7 @@
 import { useUiText } from '../../../uiText'
 import { useRef, useState } from 'react'
 import { Input } from 'antd'
-import { SoundOutlined, AppstoreOutlined, ScissorOutlined, CloseOutlined, IdcardOutlined, ThunderboltOutlined, VideoCameraOutlined, SafetyCertificateOutlined, FileTextOutlined, PictureOutlined, PlaySquareOutlined, FileSearchOutlined } from '@ant-design/icons'
+import { SoundOutlined, AppstoreOutlined, ScissorOutlined, CloseOutlined, IdcardOutlined, ThunderboltOutlined, VideoCameraOutlined, CheckSquareOutlined, FileTextOutlined, PictureOutlined, PlaySquareOutlined, FileSearchOutlined } from '@ant-design/icons'
 import type { CanvasCatalog } from '../../../services/generated'
 import { WorkbenchButton, WorkbenchIconButton } from '../../../components/workbench/WorkbenchButton'
 
@@ -12,8 +12,7 @@ export const cardDragEntry = 'application/x-jellyfish-card-entry'
 export const cardCategories = [
   { title: '基础卡', icon: <AppstoreOutlined /> }, { title: '参考卡', icon: <IdcardOutlined /> },
   { title: '媒体处理', icon: <ScissorOutlined /> }, { title: '模型生成', icon: <ThunderboltOutlined /> },
-  { title: '叙事与镜头', icon: <VideoCameraOutlined /> },
-  { title: '连续性与约束', icon: <SafetyCertificateOutlined /> }, { title: '检查', icon: <FileSearchOutlined /> },
+  { title: '设计与验收', icon: <VideoCameraOutlined /> },
 ]
 
 export function cardCategoryEntries(catalog: CanvasCatalog, category?: string): CardEntry[] {
@@ -21,7 +20,12 @@ export function cardCategoryEntries(catalog: CanvasCatalog, category?: string): 
   const entries: CardEntry[] = cards.map(card => ({ type: card.type, title: card.title, entry: undefined, modality: card.modality }))
   return category === '基础卡' ? [...entries.filter(entry => entry.modality === 'text'), ...entries.filter(entry => entry.modality !== 'text')] : entries
 }
-export const cardEntryIcon = (modality: string) => modality === 'image' ? <PictureOutlined /> : modality === 'video' ? <PlaySquareOutlined /> : modality === 'audio' ? <SoundOutlined /> : <FileTextOutlined />
+export const cardEntryIcon = ({ type, modality }: CardEntry) => {
+  if (type === 'direction.shot') return <VideoCameraOutlined />
+  if (type === 'direction.criterion') return <CheckSquareOutlined />
+  if (type === 'review.check') return <FileSearchOutlined />
+  return modality === 'image' ? <PictureOutlined /> : modality === 'video' ? <PlaySquareOutlined /> : modality === 'audio' ? <SoundOutlined /> : <FileTextOutlined />
+}
 
 export function CardList({ catalog, readonly, onAdd, active, onActiveChange: setActive }: { catalog: CanvasCatalog; readonly: boolean; onAdd: (type: string, entry?: string) => void; active?: string; onActiveChange: (category?: string) => void }) {
   const uiText = useUiText()
@@ -29,10 +33,11 @@ export function CardList({ catalog, readonly, onAdd, active, onActiveChange: set
   const triggers = useRef<Record<string, HTMLElement | null>>({})
   const close = () => { setActive(undefined); if (active) triggers.current[active]?.focus() }
   const entries = cardCategoryEntries(catalog, active)
+  const compact = active === '设计与验收'
   const search = query.trim().toLocaleLowerCase()
-  const visible = entries.filter(entry => uiText(entry.title.replace('内容', '')).toLocaleLowerCase().includes(search) || entry.title.includes(query.trim()))
+  const visible = compact ? entries : entries.filter(entry => uiText(entry.title.replace('内容', '')).toLocaleLowerCase().includes(search) || entry.title.includes(query.trim()))
   const add = (type: string, entry?: string) => { onAdd(type, entry); setActive(undefined) }
-  const renderEntry = (entry: CardEntry) => <WorkbenchButton key={`${entry.type}:${entry.entry || ''}`} variant="quiet" icon={<span aria-hidden>{cardEntryIcon(entry.modality)}</span>} disabled={readonly} draggable={!readonly} onDragStart={event => {
+  const renderEntry = (entry: CardEntry) => <WorkbenchButton key={`${entry.type}:${entry.entry || ''}`} autoFocus={compact && entry === visible[0]} variant="quiet" icon={<span aria-hidden>{cardEntryIcon(entry)}</span>} disabled={readonly} draggable={!readonly} onDragStart={event => {
     event.dataTransfer.setData(cardDragType, entry.type)
     if (entry.entry) event.dataTransfer.setData(cardDragEntry, entry.entry)
     event.dataTransfer.effectAllowed = 'copy'
@@ -43,7 +48,7 @@ export function CardList({ catalog, readonly, onAdd, active, onActiveChange: set
     </div>
     {active && <nav className="generation-card-list" aria-label={uiText("添加卡片")}>
       <header><h2>{uiText(active)}</h2><WorkbenchIconButton label={uiText("关闭卡片列表")} icon={<CloseOutlined />} onClick={close} /></header>
-      <Input autoFocus type="search" aria-label={uiText("搜索卡片")} placeholder={uiText("搜索卡片")} value={query} allowClear onChange={event => setQuery(event.target.value)} />
+      {!compact && <Input autoFocus type="search" aria-label={uiText("搜索卡片")} placeholder={uiText("搜索卡片")} value={query} allowClear onChange={event => setQuery(event.target.value)} />}
       {active === '基础卡' ? <>{(['text', 'media'] as const).map(section => <section key={section}><h3>{section === 'text' ? uiText("文本描述") : uiText("媒体内容")}</h3>{visible.filter(entry => section === 'text' ? entry.modality === 'text' : entry.modality !== 'text').map(renderEntry)}</section>)}</> : <section>{visible.map(renderEntry)}</section>}
       {!visible.length && <p>{uiText("没有匹配的卡片")}</p>}
       {readonly && <p role="status">{uiText("当前只读，不能添加卡片")}</p>}

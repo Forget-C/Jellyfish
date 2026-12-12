@@ -5,13 +5,13 @@ from app.core.contracts.generation_canvas import DesignField, ReferenceDesignFie
 from app.schemas.generation_canvas import CanvasDocument, ImageContentCard, VideoContentCard, AudioContentCard, NamedImageReferenceCard, ImageModelCard, VideoModelCard
 from app.services.generation_canvas import narrative, guidance
 
-CARD_TITLES = {'processor.pick_frame': '选帧为图片', 'processor.audio_track': '提取音轨', 'processor.first_frame': '提取首帧', 'processor.last_frame': '提取尾帧', 'review.check': '检查卡', 'direction.criterion': '验收要求卡', 'direction.shot': '镜头设计卡', 'reference.character': '角色参考卡', 'reference.place': '场所参考卡', 'reference.prop': '道具参考卡', 'reference.costume': '服装参考卡', 'content.character': '人物描述卡', 'content.prop': '道具描述卡', 'content.costume': '服装描述卡', 'content.place': '场所描述卡', 'content.text': '文本内容卡', 'content.basis': '原文／创作依据卡', 'content.image': '图片内容卡', 'content.video': '视频内容卡', 'content.audio': '音频内容卡', 'model.text': '文本生成卡', 'model.image': '图片生成卡', 'model.video': '视频生成卡'}
+CARD_TITLES = {'processor.pick_frame': '选帧为图片', 'processor.audio_track': '提取音轨', 'processor.first_frame': '提取首帧', 'processor.last_frame': '提取尾帧', 'review.check': '验收卡', 'direction.criterion': '验收要求卡', 'direction.shot': '镜头卡', 'reference.character': '角色参考卡', 'reference.place': '场所参考卡', 'reference.prop': '道具参考卡', 'reference.costume': '服装参考卡', 'content.character': '人物描述卡', 'content.prop': '道具描述卡', 'content.costume': '服装描述卡', 'content.place': '场所描述卡', 'content.text': '文本内容卡', 'content.basis': '原文／创作依据卡', 'content.image': '图片内容卡', 'content.video': '视频内容卡', 'content.audio': '音频内容卡', 'model.text': '文本生成卡', 'model.image': '图片生成卡', 'model.video': '视频生成卡'}
 
 PORT_LABELS = {'check_basis': '生成检查依据', 'criterion': '验收要求', 'shot': '镜头对象', 'participant': '参与对象', 'acceptance_basis': '验收依据', 'name': '名称关联', 'image_source': '图片来源', 'object': '对象引用', 'text': '文本', 'image': '参考图片', 'video': '视频', 'audio': '音频', 'first_frame': '首帧', 'last_frame': '尾帧', 'reference_image': '普通参考图片', 'key_frame': '关键帧', 'subject_image': '主体图片', 'reference_video': '特征参考视频', 'base_video': '待编辑原片', 'subject_video': '主体视频'}
 
 VALUE_KINDS = {'check_basis': 'check_basis', 'criterion': 'criterion', 'shot': 'shot', 'participant': 'object_reference', 'acceptance_basis': 'criterion', 'name': 'object_reference', 'image_source': 'image', 'object': 'object_reference', 'text': 'text', 'image': 'image', 'video': 'video', 'audio': 'audio', 'first_frame': 'image', 'last_frame': 'image', 'reference_image': 'image', 'key_frame': 'image', 'subject_image': 'image', 'reference_video': 'video', 'base_video': 'video', 'subject_video': 'video'}
 
-CATEGORIES = {'检查': ('review.check',), '叙事与镜头': ('direction.shot',), '连续性与约束': ('direction.criterion',)}
+CATEGORIES = {'设计与验收': ('direction.shot', 'direction.criterion', 'review.check')}
 
 
 def input_definition(card_type, port):

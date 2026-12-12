@@ -647,6 +647,8 @@ async def assistant_edit_model(canvas_client):
 @pytest.mark.asyncio
 @pytest.mark.usefixtures('assistant_edit_model')
 @pytest.mark.parametrize(('card', 'target', 'path'), [
+    ({'id': 'target', 'type': 'direction.criterion', 'name': '共享要求'},
+     {'kind': 'acceptance_requirement', 'requirement_id': 'proposed'}, ('acceptance_requirements', 0, 'content')),
     ({'id': 'target', 'type': 'model.text'}, {'kind': 'acceptance_requirement', 'requirement_id': 'proposed'},
      ('acceptance_requirements', 0, 'content')),
     ({'id': 'target', 'type': 'content.text', 'text': '旧正文'}, {'kind': 'card_text'}, ('text',)),
@@ -702,7 +704,8 @@ async def test_assistant_edits_catalog_text_fields(canvas_client, monkeypatch, c
     assert response.receipt.status_code == 202, response.receipt.text
     if target['kind'] == 'acceptance_requirement':
         assert response.detail['proposal']['before'] == ''
-        assert not (await canvas_client.get(url)).json()['data']['document']['cards'][0].get('acceptance_requirements')
+        cards = (await canvas_client.get(url)).json()['data']['document']['cards']
+        assert not next(item for item in cards if item['id'] == 'target').get('acceptance_requirements')
     else:
         assert response.detail['proposal']['before'] == '旧正文'
         assert value((await canvas_client.get(url)).json()['data']['document']) == '旧正文'

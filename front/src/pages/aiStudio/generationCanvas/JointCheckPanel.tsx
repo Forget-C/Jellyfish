@@ -1,4 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useContext, useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { CanvasEditorFooter } from './CanvasCardEditor'
+import { WorkbenchDialogActions } from '../../../components/workbench/WorkbenchModal'
 import { Alert, Select } from 'antd'
 import { useUiText } from '../../../uiText'
 import { WorkbenchButton as Button } from '../../../components/workbench/WorkbenchButton'
@@ -12,6 +15,7 @@ const identity = (item: CanvasCheckProduct) => `${item.node_id}:${item.position}
 export function JointCheckPanel() {
   const uiText = useUiText()
   const state = useCheckCard()
+  const footer = useContext(CanvasEditorFooter)
   const { projectId, canvasId, cardId, checkModelId, targetId, cardName } = state
   const [choices, setChoices] = useState<CanvasJointChoices>()
   const [selected, setSelected] = useState<CanvasCheckProduct[]>([])
@@ -88,13 +92,17 @@ export function JointCheckPanel() {
         </div>}
       </li>)}
     </ol>
-    {plan ? <>
+    {plan && <>
       <p>{plan.scope}</p>
       <p>{plan.check_model_name || uiText("未选择验收模型")} · {uiText("预计调用 {{count}} 次", { count: plan.estimated_calls })}</p>
       {plan.reason && <Alert type="warning" showIcon message={plan.reason} />}
-      <Button disabled={busy} onClick={() => setPlan(undefined)}>{uiText("取消确认")}</Button>
-      <Button variant="primary" loading={busy} disabled={state.blocked || !plan.estimated_calls} onClick={() => void review()}>{uiText("确认联合验收")}</Button>
-    </> : <Button variant="primary" loading={busy} disabled={state.blocked || selected.length < 2 || !includesTarget}
-      onClick={() => void review()}>{uiText("核对联合验收")}</Button>}
+    </>}
+    {state.tab === 'joint' && footer && createPortal(<WorkbenchDialogActions className="generation-check-actions" secondary={plan &&
+      <Button disabled={busy} onClick={() => setPlan(undefined)}>{uiText("取消确认")}</Button>}>
+      {plan
+        ? <Button variant="primary" loading={busy} disabled={state.blocked || !plan.estimated_calls} onClick={() => void review()}>{uiText("确认联合验收")}</Button>
+        : <Button variant="primary" loading={busy} disabled={state.blocked || selected.length < 2 || !includesTarget}
+          onClick={() => void review()}>{uiText("核对联合验收")}</Button>}
+    </WorkbenchDialogActions>, footer)}
   </section>
 }

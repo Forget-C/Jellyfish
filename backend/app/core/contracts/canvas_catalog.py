@@ -1,5 +1,5 @@
 """生成画布静态目录：值种类与内容模态分开，运行能力由模型接口提供。"""
-from typing import Literal
+from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.contracts.generation_canvas import DesignField
@@ -41,7 +41,7 @@ class CanvasCardTypeDefinition(BaseModel):
     type_version: Literal[1] = 1
     title: str
     group: Literal['基础内容', '媒体处理', '模型生成', '导演工具箱']
-    category: Literal['叙事与镜头', '连续性与约束', '检查'] | None = None
+    category: Annotated[Literal['设计与验收'], Field(json_schema_extra={'enum': ['设计与验收']})] | None = None
     modality: Literal['text', 'image', 'video', 'audio']
     inputs: list[CanvasInputPortDefinition]
     outputs: list[CanvasOutputPortDefinition]
