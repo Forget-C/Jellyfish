@@ -35,3 +35,34 @@
   #storyboard-config .ant-space-item { max-width: 100%; }
   #storyboard-config .chapter-source-reader-tools { flex-wrap: wrap; }
 }
+
+.storyboard-configure { display: contents; }
+.storyboard-progress {
+  display: grid;
+  grid-template-columns: minmax(180px, 26%) minmax(0, 1fr);
+  min-height: 0;
+  gap: 16px;
+}
+.storyboard-progress-list { display: flex; flex-direction: column; gap: 6px; overflow-y: auto; }
+.storyboard-progress-list .ant-btn {
+  flex: none;
+  height: auto;
+  padding: 12px;
+  display: grid;
+  justify-items: start;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+.storyboard-progress-list .ant-btn strong { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.storyboard-progress-list .ant-btn[aria-pressed=true] { background: var(--app-selected); color: var(--app-accent); }
+.storyboard-progress-list .storyboard-scene-picker { display: none; }
+.storyboard-progress details { margin-block: 12px; }
+.storyboard-progress summary { cursor: pointer; font-weight: 600; }
+.storyboard-progress dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 16px; margin-block: 12px; }
+.storyboard-progress dt { color: var(--app-text-secondary); }
+.storyboard-progress dd { grid-column: 2; margin: 0; white-space: pre-wrap; }
+@media (max-width: 767px) {
+  .storyboard-progress { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 4px; }
+  .storyboard-progress-list .ant-btn { display: none; }
+  .storyboard-progress-list .storyboard-scene-picker { display: flex; }
+}

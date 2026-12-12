@@ -98,6 +98,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
   const openDraft = (id: string | null, step?: string, detail?: string, replace = false) => {
     const next = new URLSearchParams(params)
     next.delete('mode')
+    if (id !== draftId) for (const key of ['scene', 'task', 'question']) next.delete(key)
     for (const [key, value] of Object.entries({ draft: id, step, context: detail })) {
       if (value) next.set(key, value)
       else next.delete(key)

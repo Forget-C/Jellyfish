@@ -16,6 +16,7 @@ from app.core.contracts.directing.scene_storyboard import StoryboardReviewIssue
 from app.models.directing import StoryboardDraft
 from app.services.chapters.storyboard_context import SceneContext, invalidate_runs
 from app.models.task import Task
+from app.schemas.storyboard_interaction import StoryboardHistory
 from app.services.task_service import AWAITING_STORYBOARD_ANSWER
 from app.models.studio import Chapter
 
@@ -46,6 +47,9 @@ class SceneRun(Contract):
 
     scene_id: str
     task_id: str
+    source_text: str
+    text_model: str
+    history: StoryboardHistory
     context: SceneContext | None = None
     status: str
     continuity: SceneContinuity | None = None
