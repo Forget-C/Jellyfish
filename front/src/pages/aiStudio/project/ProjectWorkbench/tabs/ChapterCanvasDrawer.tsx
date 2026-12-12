@@ -1,10 +1,12 @@
 import { chapterCanvasLocation } from '../../../directing/chapterNavigation'
 import { rememberCanvas } from '../recentCanvas'
 import { currentProgress, useStoryboardLocation } from './storyboardNavigation'
+import { StoryboardMenu } from '../../../directing/StoryboardSecondary'
 import { StoryboardGeneration } from './StoryboardGeneration'
 import { ChapterCanvasRow } from './ChapterCanvasRow'
 import { ChapterCanvasList } from './ChapterCanvasList'
 import { ChapterCanvasActions } from './ChapterCanvasActions'
+import { CloseOutlined } from '@ant-design/icons'
 import { Alert, Button, Dropdown, Input, Modal } from 'antd'
 import { useRef, useState, useEffect } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
@@ -50,6 +52,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
       cancelText: uiText("继续编辑"), onOk: () => { setDirty(false); exit() } })
   }
   const [search, setSearch] = useState(params.get('canvasSearch') || '')
+  const [canvasPage, setCanvasPage] = useState<number>()
   const [expanded, setExpanded] = useState(false)
   const q = search.trim()
   const [refresh, setRefresh] = useState(0)
@@ -78,6 +81,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
   }
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const [actions, setActions] = useState<HTMLDivElement | null>(null)
   const frame = useRef<HTMLDivElement>(null)
   const create = async () => {
     if (saving) return
@@ -188,7 +192,25 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
       { id: 'configure', label: uiText("分镜配置"), enabled: confirmed },
       { id: 'progress', label: uiText("分镜生成"), enabled: confirmed && !!draft?.canvas_id },
     ]
-    return <ResourceEditorFrame id="storyboard-config" actions={null} open drawer
+    const current = steps.findIndex(item => item.id === step)
+    return <ResourceEditorFrame id="storyboard-config" actions={<>
+      {view && <nav className="storyboard-steps" aria-label={uiText("生成分镜步骤")}>
+        {steps.map(({ id, label, enabled }, index) => <Button key={id} type="text" aria-label={label}
+          aria-current={step === id ? 'step' : undefined} disabled={!enabled || !!context}
+          onClick={() => { if (id !== step) go(id) }}><span>{index + 1}</span>{label}</Button>)}
+        <StoryboardMenu menu={{
+          selectedKeys: [view.step],
+          items: steps.map(({ id, label, enabled }) => ({ key: id, label, disabled: !enabled || !!context })),
+          onClick: ({ key }) => { if (key !== step) go(key) },
+        }}>
+          <Button className="storyboard-step-menu" aria-label={`${current + 1}/3 ${steps[current].label}`}>
+            {current + 1}/3 {steps[current].label}
+          </Button>
+        </StoryboardMenu>
+      </nav>}
+      <div className="storyboard-actions" ref={setActions} />
+      <Button type="text" icon={<CloseOutlined />} aria-label={uiText("关闭")} onClick={() => leave(onClose)} />
+    </>} open drawer
       title={uiText("生成分镜 · {{title}}", { title: chapter.title })} backLabel={uiText("返回")}
       titleExtra={view && <>{autosave.heading}{temporary.status}</>}
       onClose={() => context ? closeContext() : leave(back)}>
@@ -204,28 +226,24 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
           ? uiText("指定任务已被替换或不属于当前场次") : uiText("指定场次已移除或已重新划分")}
         action={<Button onClick={resume}>{uiText("返回当前进度")}</Button>} />}
       {draft && view && <>
-        <nav className="storyboard-steps" aria-label={uiText("生成分镜步骤")}>
-          {steps.map(({ id, label, enabled }, index) => <Button key={id} type="text" aria-label={label}
-            aria-current={step === id ? 'step' : undefined} disabled={!enabled || !!context}
-            onClick={() => { if (id !== step) go(id) }}><span>{index + 1}</span>{label}</Button>)}
-          {pending && step !== 'progress' && <Button onClick={() => leave(() => openDraft(draftId, 'progress', undefined, false, pending.scene_id))}>
-            {uiText("查看待答复问题")}
-          </Button>}
-        </nav>
+        {confirmed && pending && step !== 'progress' && <Button onClick={() => leave(() => openDraft(draftId, 'progress', undefined, false, pending.scene_id))}>
+          {uiText("查看待答复问题")}
+        </Button>}
+
         <fieldset disabled={editor.readOnly} className="storyboard-editor-fields"
           onMouseDownCapture={event => { if (editor.readOnly) event.stopPropagation() }}
           onClickCapture={event => { if (editor.readOnly) event.stopPropagation() }}
           onKeyDownCapture={event => { if (editor.readOnly && event.key !== 'Escape') event.stopPropagation() }}>
           {context ? <StoryboardContextEditor key={context.id} projectId={projectId} chapterId={chapter.id}
             draft={draft} scene={context} onBack={closeContext} />
-            : step === 'division' ? <DivisionEditor readOnly={editor.readOnly} initial={draft} initialFocus={view.scene} autosave={autosave.saveScenes} blocked={autosave.blocked} projectId={projectId} chapterId={chapter.id}
+            : step === 'division' ? <DivisionEditor actions={actions} readOnly={editor.readOnly} initial={draft} initialFocus={view.scene} autosave={autosave.saveScenes} blocked={autosave.blocked} projectId={projectId} chapterId={chapter.id}
               onEditing={setEditingDivision} onSaved={(id, stage) => {
                 if (stage === 'division') { back(id); return }
                 if (id === draftId) setRefresh(value => value + 1)
                 openDraft(id, stage ?? 'division', undefined, true)
               }} />
-            : <StoryboardGeneration temporary={temporary} key={step} sceneId={view.scene} onScene={id => openDraft(draftId, step, undefined, true, id)} autosave={autosave.saveScenes} blocked={autosave.blocked} draft={draft} projectId={projectId} chapterId={chapter.id}
-              onDirty={setDirty} progress={step === 'progress'} onBack={() => go(step === 'progress' ? 'configure' : 'division')}
+            : <StoryboardGeneration temporary={temporary} key={step} sceneId={view.scene} onScene={id => openDraft(draftId, step, undefined, true, id)} autosave={autosave.saveScenes} blocked={autosave.blocked || editor.readOnly} draft={draft} projectId={projectId} chapterId={chapter.id}
+              onDirty={setDirty} progress={step === 'progress'} actions={actions}
               onContext={id => leave(() => openDraft(draftId, step, id))}
               onUpdate={(value, started) => {
                 setDraft(value)
@@ -252,7 +270,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
           action={!needsSource ? <Button onClick={mode === 'storyboard' ? storyboard : () => void create()}>{mode === 'storyboard' ? uiText("生成分镜") : uiText("直接创建")}</Button>
             : <Button onClick={() => onEdit(mode)}>{uiText("编辑原文")}</Button>} />}
       <Input allowClear aria-label={uiText("搜索画布名称")} placeholder={uiText("搜索画布名称")}
-        value={search} onChange={event => setSearch(event.target.value)} />
+        value={search} onChange={event => { setSearch(event.target.value); setCanvasPage(undefined) }} />
       {!!matches.length && <section aria-label={uiText("创建中")} className="chapter-canvas-drafts">
         <div className="chapter-canvas-heading">
           <strong>{uiText("创建中")}</strong><span>{matches.length}</span>
@@ -270,7 +288,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
             onClick={() => openDraft(item.id)} />)}
         </div>
       </section>}
-      <ChapterCanvasList key={q} q={q} onDeleted={onDeleted} projectId={projectId} chapterId={chapter.id} />
+      <ChapterCanvasList initialPage={canvasPage} onPage={setCanvasPage} key={q} q={q} onDeleted={onDeleted} projectId={projectId} chapterId={chapter.id} />
     </div>
   </ResourceEditorFrame>
 }
