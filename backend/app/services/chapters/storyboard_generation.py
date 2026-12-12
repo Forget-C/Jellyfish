@@ -39,7 +39,7 @@ class GenerationRequest(Contract):
     continuity: SceneContinuity | None = None
     scene_id: Identity | None = None
     retry_task_id: Identity | None = None
-    request_id: UUID | None = None
+    request_id: UUID | None = Field(default=None, strict=False)
     scene_ids: list[Identity] | None = Field(default=None, min_length=1)
 
 
