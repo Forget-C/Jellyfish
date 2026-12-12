@@ -83,7 +83,7 @@ async def _readable(checks, context, material, model, lock):
     return bool(clip)
 
 
-async def material_entries(checks, context, canvas, card_id, outputs, check_model_id, lock):
+async def material_entries(checks, context, canvas, card_id, outputs, check_model_id, lock, versions):
     """仅明确引用多个不同位置的问题进入此分支。缺失位置不能回退到一份材料。"""
     card = context.cards[card_id]
     entries = []
@@ -112,12 +112,14 @@ async def material_entries(checks, context, canvas, card_id, outputs, check_mode
             row = candidates.get(key)
             token = row.token if row and row.token else f'@{source.card_id}[{source.position + 1}]'
             tokens[key] = token
-            material = CanvasCheckMaterial(source=source, token=token, modality=row.modality if row else 'text',
-                text=row.text if row else None, file_id=row.file_id if row else None, result_set_id=row.result_set_id if row else None)
+            value = versions.get(key, row)
+            material = CanvasCheckMaterial(source=source, token=token, modality=value.modality if value else 'text',
+                text=value.text if value else None, file_id=value.file_id if value else None,
+                result_set_id=value.result_set_id if value else None)
             materials.append(material)
             if not reason:
                 if key not in resolved:
-                    readable = row and row.available and await _readable(checks, context, material, model, lock)
+                    readable = (key in versions or row and row.available) and await _readable(checks, context, material, model, lock)
                     resolved[key] = material.duration_ms, readable
                 material.duration_ms, readable = resolved[key]
                 if not readable:
@@ -128,8 +130,8 @@ async def material_entries(checks, context, canvas, card_id, outputs, check_mode
         item.estimated_calls = int(not reason)
         if reason:
             item.availability, item.reason = 'unavailable', reason
-        versions = [row.model_dump(mode='json') for row in materials]
-        signature = digest([canvas.id, card_id, canvas.revision, versions, model.model_dump(mode='json') if model else None])
+        snapshots = [row.model_dump(mode='json') for row in materials]
+        signature = digest([canvas.id, card_id, canvas.revision, snapshots, model.model_dump(mode='json') if model else None])
         group = None if reason else next((row for row in groups[signature]
                                           if fits_capacity(model, materials, [*row.items, item])), None)
         if group is None:
@@ -179,18 +181,18 @@ async def review_materials(post, canvas, context, card_id, original, item, link,
     return await _submit(checks, canvas.id, card, model, entry, repair_id=link.id)
 
 
-async def submit_materials(checks, canvas_id, card_id, row):
+async def submit_materials(checks, canvas_id, card_id, row, *, single=False):
     canvas = await checks.store.get(canvas_id, lock=True)
     card = next(card for card in CanvasDocument.model_validate(canvas.document).cards if card.id == card_id)
     model, reason = await checks.check_model(card, row.check_model_id)
     if not model:
         raise diagnostic('CHECK_BASIS_CHANGED', reason, {'card_id': card_id}, status=409, blocks=['check'])
-    return await _submit(checks, canvas_id, card, model, row)
+    return await _submit(checks, canvas_id, card, model, row, single=single)
 
 
-async def _submit(checks, canvas_id, card, model, row, *, repair_id=None):
+async def _submit(checks, canvas_id, card, model, row, *, repair_id=None, single=False):
     report = CanvasCheckReportRead(id=uuid4().hex, check_card_id=card.id, created_at=datetime.now(UTC),
-        scope='item' if repair_id else 'all', repair_id=repair_id,
+        scope='item' if single or repair_id else 'all', repair_id=repair_id,
         basis=row.basis, materials=row.materials, items=row.items, results=[], check_model_id=row.check_model_id,
         configuration=check_configuration(card, product=True))
     task = await TaskService(checks.db).submit(kind='canvas_check', project_id=checks.project_id,

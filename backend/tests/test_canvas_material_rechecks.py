@@ -9,7 +9,7 @@ import pytest
 from app.models.llm import Model
 from app.task_worker import TaskWorker
 from tests.test_generation_canvas_checks import connect_check, save_canvas
-from tests.test_generation_canvas_runs import runtime  # noqa: F401
+from tests.test_generation_canvas_runs import accept, runtime  # noqa: F401
 
 
 @pytest.mark.asyncio
@@ -91,3 +91,66 @@ async def test_recheck_keeps_original_materials_and_reassessment_uses_selected_v
         worker.text_pool.shutdown(wait=True)
         if worker.client:
             await worker.client.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('runtime', ['independent'], indirect=True)
+async def test_choose_older_material_and_one_question_from_shared_plan(runtime, monkeypatch):
+    doc, client = runtime.document, runtime.client
+    standards = [{'id': key, 'content': key, 'document': {'segments': [
+        *[{'kind': 'reference', 'id': source, 'source': {'canvas_id': runtime.canvas_id, 'card_id': source,
+          'position': 0, 'port_id': 'text'}} for source in ['asset', 'm']],
+        {'id': 'body', 'kind': 'text', 'text': key}]}} for key in ['构图', '动作']]
+    for index, standard in enumerate(standards):
+        standard['id'] = str(index)
+    doc['cards'].extend([{'id': 'asset', 'type': 'content.text', 'text': '参考'},
+                         {'id': 'check', 'type': 'review.check', 'check_model_id': runtime.model_id,
+                          'acceptance_requirements': standards}])
+    connect_check(doc, 'asset')
+    connect_check(doc, 'm', edge_id='second')
+    await save_canvas(client, runtime.url, doc, 1)
+    calls = []
+
+    class ControlledModel:
+        def __init__(self, **_params):
+            pass
+
+        async def astream(self, messages):
+            yield SimpleNamespace(content=version)
+
+        async def ainvoke(self, messages):
+            data = json.loads(messages[1].content)
+            calls.append(data)
+            return SimpleNamespace(content=json.dumps({'results': [{'item_id': data['requirements'][0]['item_id'],
+                'outcome': 'indeterminate', 'message': '复核'}]}))
+
+    monkeypatch.setattr('app.task_worker.build_langchain_chat', ControlledModel)
+    worker = TaskWorker(runtime.sessions)
+    path = runtime.url + '/checks/check/batch'
+    try:
+        for version in ['旧版', '新版']:
+            await accept(runtime, version)
+            await worker.tick()
+            await asyncio.gather(*worker.jobs.values())
+        rows = (await client.get(path + '?stage=post')).raise_for_status().json()['data']
+        old, = [r for r in rows if r.get('product') and not r['current']]
+        group, = [r for r in rows if r.get('materials')]
+        assert group['materials'][1]['text'] == '新版'
+        rows = (await client.get(path + '?stage=post&version_keys=' + old['key'])).raise_for_status().json()['data']
+        chosen, = [r for r in rows if r.get('materials')]
+        assert chosen['materials'][1]['text'] == '旧版' and chosen['key'] != group['key']
+        item_id = chosen['items'][1]['id']
+        body = {'request_id': 'version', 'stage': 'post', 'keys': [chosen['key']], 'version_keys': [old['key']],
+                'item_ids': {chosen['key']: item_id}, 'expected_calls': 1}
+        assert (await client.post(path + '/runs', json={**body, 'version_keys': []})).status_code == 409
+        assert (await client.post(path + '/runs', json={**body, 'item_ids': {chosen['key']: 'unknown'}})).status_code == 409
+        report, = (await client.post(path + '/runs', json=body)).raise_for_status().json()['data']
+        assert report['scope'] == 'item' and [i['id'] for i in report['items']] == [item_id]
+        assert report['materials'] == chosen['materials']
+        await worker.tick()
+        await asyncio.gather(*worker.jobs.values())
+        payload, = calls
+        assert [m['text'] for m in payload['materials']] == ['参考', '旧版']
+        assert [i['item_id'] for i in payload['requirements']] == [item_id]
+    finally:
+        worker.text_pool.shutdown(wait=False)

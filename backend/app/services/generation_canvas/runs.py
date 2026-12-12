@@ -76,7 +76,8 @@ class CanvasRuns(Protocol):
 class CanvasCheckRuns(Protocol):
     """在画布当前生成依据或历史成果上明确执行检查。"""
 
-    async def preview_batch(self, canvas_id: str, card_id: str, stage: str, check_model_id: str | None) -> list[CanvasBatchEntry]:
+    async def preview_batch(self, canvas_id: str, card_id: str, stage: str, check_model_id: str | None,
+                            version_keys: list[str] | None = None) -> list[CanvasBatchEntry]:
         ...
 
     async def run_batch(self, canvas_id: str, card_id: str, body: CanvasBatchRun) -> list[CanvasCheckReportRead]:
@@ -239,8 +240,9 @@ class _ScopedCanvasCheckRuns:
         await db.flush()
         return result
 
-    async def preview_batch(self, canvas_id: str, card_id: str, stage: str, check_model_id: str | None) -> list[CanvasBatchEntry]:
-        return await self.batch.preview(canvas_id, card_id, stage, check_model_id)
+    async def preview_batch(self, canvas_id: str, card_id: str, stage: str, check_model_id: str | None,
+                            version_keys: list[str] | None = None) -> list[CanvasBatchEntry]:
+        return await self.batch.preview(canvas_id, card_id, stage, check_model_id, version_keys=version_keys)
 
     async def run_batch(self, canvas_id: str, card_id: str, body: CanvasBatchRun) -> list[CanvasCheckReportRead]:
         return await self._submit(self.batch.run, canvas_id, card_id, body)

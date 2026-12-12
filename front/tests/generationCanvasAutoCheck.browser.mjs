@@ -109,6 +109,12 @@ try {
         { kind: 'reference', id: 'first', source: { canvas_id: canvas.id, card_id: 'm', port_id: 'image', position: 0 } },
         { kind: 'text', id: 'question', text: ' 对照颜色' },
       ] } }] })
+  const standards = saved.document.cards.at(-1).acceptance_requirements
+  const secondQuestion = structuredClone(standards[1])
+  secondQuestion.id = 'shape'
+  secondQuestion.content = '@图片3 与 @图片1 对照形状'
+  secondQuestion.document.segments.at(-1).text = ' 对照形状'
+  standards.push(secondQuestion)
   for (const source of ['m', 'asset']) {
     saved.document.edges.push({ id: 'multi-' + source, source_card: source, source_port: 'check_basis', target_card: 'multi', target_port: 'check_basis' })
   }
@@ -120,6 +126,9 @@ try {
   await page.getByRole('tab', { name: '产物验收' }).click()
   await page.getByRole('tabpanel', { name: '产物验收' }).getByText(imported, { exact: true }).waitFor()
   const submitContent = page.getByRole('button', { name: '验收内容', exact: true })
+  await page.getByRole('button', { name: '画面异常', exact: true }).click()
+  await page.getByRole('button', { name: '开始审看', exact: true }).waitFor()
+  await page.getByRole('button', { name: '按要求验收', exact: true }).click()
   await submitContent.click()
   await page.getByRole('region', { name: '检查报告' }).getByText('已读取图片 · ' + imported).waitFor()
   await closeCanvasDetails(page)
@@ -176,8 +185,14 @@ try {
   await page.getByRole('button', { name: '批量验收' }).click()
   await plan.getByText('已选 5 份 · 预计调用 5 次', { exact: true }).waitFor()
   for (let index = 0; index < 4; index++) await plan.getByRole('checkbox').nth(index).uncheck()
+  await plan.getByRole('combobox', { name: '选择验收要求' }).click()
+  await page.locator('.ant-select-dropdown:visible').getByText(/对照颜色/).click()
   await plan.getByRole('button', { name: '确认逐份验收' }).click()
   await plan.getByRole('button', { name: '查看报告' }).click()
+  const selectedQuestion = (await request(storyboardCanvasApi(base, canvas.id, '/checks/multi/reports'))).find(row => row.materials?.length)
+  assert.equal(selectedQuestion.scope, 'item')
+  assert.equal(selectedQuestion.items.length, 1)
+  assert.match(selectedQuestion.items[0].requirement, /对照颜色/)
   const history = page.getByRole('region', { name: '检查报告' })
   await history.getByRole('button', { name: '补充说明后重新检查' }).click()
   await history.getByRole('textbox', { name: '本次复核说明' }).fill('请看两张图片的背景')
@@ -185,10 +200,21 @@ try {
   await history.getByRole('button', { name: '查看最新报告' }).click()
   await history.getByText(/原报告复核 ·/).waitFor()
   await history.getByText('仅核对当前固定图片', { exact: true }).filter({ visible: true }).waitFor()
+  const nextPreview = await request(storyboardCanvasApi(base, canvas.id, '/precheck'), 'POST', { card_id: 'm' })
+  const nextRun = await request(storyboardCanvasApi(base, canvas.id, '/runs'), 'POST', { request_id: 'next-version', preview_token: nextPreview.preview_token })
+  for (let attempt = 0; ; attempt++) {
+    const state = await request(storyboardCanvasApi(base, canvas.id, '/runtime'))
+    if (state.runs.find(run => run.id === nextRun.run_id)?.nodes[0]?.status === 'succeeded') break
+    assert.ok(attempt < 90, 'second image version')
+    await delay(300)
+  }
   await history.getByRole('button', { name: '按当前要求选择材料重验' }).click()
   await plan.getByText('已选 0 份 · 预计调用 0 次').waitFor()
   await comparison.waitFor()
   assert.equal(await plan.getByRole('checkbox').count(), 1)
+  await plan.getByRole('combobox', { name: /图片3.*材料版本/ }).click()
+  await page.locator('.ant-select-dropdown:visible').getByText(/位置 3$/).click()
+  await plan.getByText(/位置 3$/).first().waitFor()
   await comparison.check()
   await plan.getByText('已选 1 份 · 预计调用 1 次').waitFor()
   await plan.getByRole('button', { name: '取消' }).click()
@@ -202,7 +228,7 @@ try {
   await openCanvasCard(page, 'other')
   await page.getByRole('tab', { name: '产物验收', exact: true }).click()
   await editor.locator('.ant-select').click()
-  await page.locator('.ant-select-dropdown:visible').getByText(/位置 1$/).click()
+  await page.locator('.ant-select-dropdown:visible').getByText(/位置 1$/).first().click()
   await editor.getByRole('button', { name: '穿帮', exact: true }).click()
   await review.click()
   const limited = editor.getByRole('region', { name: '所选产物检查结果' })

@@ -176,3 +176,45 @@ async def test_input_check_uses_effective_video_parameters_not_omitted_preferenc
     assert ready['basis']['parameters']['resolution'] is None
     assert ready['estimated_calls'] == 0
     assert next(item for item in ready['items'] if item.get('standard'))['availability'] == 'unavailable'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('runtime', ['independent'], indirect=True)
+async def test_precheck_splits_complete_requirements_at_model_capacity(runtime, monkeypatch):
+    from app.models.llm import Model
+    async with runtime.sessions.begin() as db:
+        (await db.get(Model, runtime.model_id)).capability_profile = {'max_input_tokens': 3000}
+    doc = runtime.document
+    doc['cards'].append({'id': 'check', 'type': 'review.check', 'check_model_id': runtime.model_id,
+                         'acceptance_requirements': [{'id': str(i), 'content': str(i) * size}
+                                                      for i, size in enumerate([3000, 3000, 8000])]})
+    connect_check(doc, 'm')
+    await save_canvas(runtime.client, runtime.url, doc, 1)
+    endpoint = runtime.url + '/checks/check'
+    plan = (await runtime.client.get(endpoint)).raise_for_status().json()['data']
+    assert plan['estimated_calls'] == 2, [(i['category'], i['estimated_calls'], i['reason']) for i in plan['items']]
+    assert '容量' in plan['items'][-1]['reason']
+    calls = []
+
+    class Inspect:
+        def __init__(self, **_params):
+            pass
+
+        async def ainvoke(self, messages):
+            row, = json.loads(messages[1].content)['requirements']
+            calls.append(row['field_id'])
+            return SimpleNamespace(content=json.dumps({'results': [{'item_id': row['item_id'], 'outcome': 'risk',
+                'message': '核对', 'suggestion': '重查'}]}))
+
+    monkeypatch.setattr('app.task_worker.build_langchain_chat', Inspect)
+    body = {'request_id': 'capacity', 'expected_revision': 2, 'basis_hash': plan['basis']['basis_hash'], 'expected_calls': 2}
+    assert (await runtime.client.post(endpoint + '/runs', json={**body, 'expected_calls': 1})).status_code == 409
+    (await runtime.client.post(endpoint + '/runs', json=body)).raise_for_status()
+    worker = TaskWorker(runtime.sessions)
+    try:
+        for _ in range(2):
+            await worker.tick()
+            await asyncio.gather(*worker.jobs.values())
+        assert sorted(calls) == ['0', '1']
+    finally:
+        worker.text_pool.shutdown(wait=False)

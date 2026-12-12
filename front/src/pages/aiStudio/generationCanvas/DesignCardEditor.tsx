@@ -54,7 +54,7 @@ export function DesignCardEditor({ card: raw, document, onChange, disabled, edit
     <WorkbenchButton variant="quiet" icon={<UndoOutlined />} disabled={disabled || !onUndoDesign} onClick={onUndoDesign}>{uiText('撤销')}</WorkbenchButton>
   </ConfigProvider>
   return <div ref={owner} className="design-preset-editor" style={{ '--design-input-font': token.fontFamily } as CSSProperties }>
-    <DesignNameField label={uiText('镜头名称')} placeholder="例如：手部取钥匙特写"
+    <DesignNameField label={uiText('镜头名称')} placeholder={uiText("例如：手部取钥匙特写")}
       value={card.name} disabled={disabled}
       onChange={name => onChange({ ...card, name })} />
     <div className="design-preset-advanced-heading">

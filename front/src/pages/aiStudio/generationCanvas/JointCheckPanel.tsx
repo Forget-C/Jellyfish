@@ -20,7 +20,7 @@ export function JointCheckPanel({ onBack }: { onBack: () => void }) {
   const { projectId, canvasId, cardId, checkModelId, cardName } = state
   const [choices, setChoices] = useState<CanvasJointChoices>()
   const [refresh, setRefresh] = useState(0)
-  const [selected, setSelected] = useState<CanvasCheckProduct[]>([])
+  const { jointSelection: selected, setJointSelection: setSelected } = state
   const [preview, setPlan] = useState<{ basis: string; data: CanvasJointPreview }>()
   const basis = JSON.stringify([state.savedRevision, checkModelId, selected.map(identity)])
   const active = state.tab === 'post'

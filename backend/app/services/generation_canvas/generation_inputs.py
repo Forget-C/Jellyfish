@@ -61,7 +61,7 @@ class CanvasGenerationInputs(Protocol):
         ...
 
     async def preview_content_check(self, canvas_id: str, card_id: str, target_card_id: str,
-                                    check_model_id: str | None = None) -> CanvasContentCheckPreview:
+                                    check_model_id: str | None = None, quality: CanvasQualityCategory | None = None) -> CanvasContentCheckPreview:
         ...
 
     async def preview_post_check(
@@ -123,9 +123,9 @@ class _ScopedGenerationInputs:
         return await CanvasPostChecks(self.db, self.project_id).products(canvas_id, card_id)
 
     async def preview_content_check(self, canvas_id: str, card_id: str, target_card_id: str,
-                                    check_model_id: str | None = None) -> CanvasContentCheckPreview:
+                                    check_model_id: str | None = None, quality: CanvasQualityCategory | None = None) -> CanvasContentCheckPreview:
         return await CanvasPostChecks(self.db, self.project_id).preview_content(
-            canvas_id, card_id, target_card_id, check_model_id)
+            canvas_id, card_id, target_card_id, check_model_id, quality)
 
     async def preview_post_check(
         self, canvas_id: str, card_id: str, run_id: str, node_id: str, position: int,

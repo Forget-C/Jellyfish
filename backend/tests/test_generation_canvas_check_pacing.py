@@ -73,7 +73,7 @@ async def test_clear_duration_keeps_one_rule_result_when_check_model_is_configur
     preview = (await client.get(checks)).json()['data']
     item, = (item for item in preview['items'] if item['category'] == 'P06')
     response = await client.post(append_canvas_path(checks, f'/runs'), json={
-        'expected_revision': preview['basis']['revision'], 'basis_hash': preview['basis']['basis_hash'],
+        'request_id': 'duration-rule', 'expected_revision': preview['basis']['revision'], 'basis_hash': preview['basis']['basis_hash'],
         'item_id': item['id'],
     })
     assert response.status_code == 200, response.text

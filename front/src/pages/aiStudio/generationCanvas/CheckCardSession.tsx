@@ -2,7 +2,7 @@ import { submitCheck } from './submitCheck'
 import { useUiText } from '../../../uiText'
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
 import { ApiError, StudioGenerationCanvasesService as Canvases } from '../../../services/generated'
-import type { CanvasContentCheckPreview, CanvasCheckItem, CanvasCheckPreview, CanvasCheckReportRead, CheckCard } from '../../../services/generated'
+import type { CanvasCheckProduct, CanvasPostCheckRequest, CanvasContentCheckPreview, CanvasCheckItem, CanvasCheckPreview, CanvasCheckReportRead, CheckCard } from '../../../services/generated'
 import type { CardRendererProps } from './rendererRegistry'
 import { useGraphRules } from './CanvasCatalogContext'
 import { designFieldEntries, isReferenceDesign } from './designFieldReferences'
@@ -91,6 +91,15 @@ function useCheckSession(props: CheckSessionProps) {
   const selected = selectedTarget && targets.includes(selectedTarget) ? selectedTarget : targets[0]
   const targetId = tab === 'pre' && generationTargets.length && !generationTargets.includes(selected) ? generationTargets[0] : selected
   const contentTarget = document.cards?.find(row => row.id === targetId && ['content.text', 'content.image', 'content.video'].includes(row.type || ''))
+  type Selection = { product?: CanvasCheckProduct; quality?: NonNullable<CanvasPostCheckRequest['quality']> }
+  const [postSelections, setPostSelections] = useState<Record<string, Selection>>({})
+  const postSelection = postSelections[targetId] || {}
+  const updateSelection = (change: Selection) => setPostSelections(previous => ({
+    ...previous, [targetId]: { ...previous[targetId], ...change },
+  }))
+  const contentQuality = contentTarget ? postSelection.quality : undefined
+  const [joint, setJoint] = useState(false)
+  const [jointSelection, setJointSelection] = useState<CanvasCheckProduct[]>([])
   const saved = props.savedCard?.type === raw.type && props.savedCard?.id === cardId
   const observedIds = preview?.basis?.observed_model_inputs || []
   const observedKey = JSON.stringify(observedIds)
@@ -118,7 +127,7 @@ function useCheckSession(props: CheckSessionProps) {
     let active = true
     setLoading(true)
     const request = contentTarget
-      ? Canvases.canvasContentCheckPreview({ projectId, canvasId, cardId, targetCardId: contentTarget.id, checkModelId })
+      ? Canvases.canvasContentCheckPreview({ projectId, canvasId, cardId, targetCardId: contentTarget.id, checkModelId, quality: contentQuality })
       : Canvases.canvasCheckPreview({ projectId, canvasId, cardId, checkModelId, targetCardId: targetId })
     Promise.all([request, Canvases.canvasCheckReports({ projectId, canvasId, cardId })])
       .then(([basis, history]) => {
@@ -130,13 +139,16 @@ function useCheckSession(props: CheckSessionProps) {
       .catch(() => { if (active) { setPreview(undefined); setError(uiText("读取检查依据或报告失败，请重试")) } })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
-  }, [uiText, projectId, canvasId, cardId, savedRevision, saved, refresh, editorOpen, checkModelId, targetId])
+  }, [uiText, projectId, canvasId, cardId, savedRevision, saved, refresh, editorOpen, checkModelId, targetId, contentQuality])
 
   const checking = reports.some(reportPending)
   // 仅保留浏览位置，临时模型和指定产物只属于本次打开的会话。
   useEffect(() => {
     setCheckModelId(undefined)
-    if (!editorOpen) { setPostTarget(undefined); setTargetId(undefined) }
+    if (!editorOpen) {
+      setPostTarget(undefined); setTargetId(undefined); setPostSelections({})
+      setJoint(false); setJointSelection([])
+    }
   }, [editorOpen])
   useEffect(() => {
     if (!saved || cancelling || !checking) return
@@ -181,7 +193,7 @@ function useCheckSession(props: CheckSessionProps) {
         expected_calls: (itemId ? items.find(item => item.id === itemId)?.estimated_calls : preview?.estimated_calls) || 0,
       }
       const response = contentTarget
-        ? await submitCheck(Canvases.canvasContentCheckRun, { projectId, canvasId, cardId, targetCardId: contentTarget.id, requestBody })
+        ? await submitCheck(Canvases.canvasContentCheckRun, { projectId, canvasId, cardId, targetCardId: contentTarget.id, requestBody: { ...requestBody, quality: contentQuality } })
         : await submitCheck(Canvases.canvasCheckRun, { projectId, canvasId, cardId, requestBody: { ...requestBody, target_card_id: targetId } })
       if (response.data) {
         showReport(response.data)
@@ -249,7 +261,8 @@ function useCheckSession(props: CheckSessionProps) {
   const openItem = (id: string) => { setTab('pre'); setItemTarget({ id, serial: Date.now() }) }
   const openReport = (id: string, itemId?: string) => { setReportFilter('all'); setReportSelection({ id, itemId }); setTab('history') }
   const report = reports.find(row => row.id === selectedReportId) || reports[0]
-  return { ...props, contentTarget, raw, modelName, checkModelId, setCheckModelId, card, projectId, canvasId, cardId, preview, basis, reports, report, items, categories, selectedCategories,
+  return { ...props, contentTarget, postSelection, updateSelection, joint, setJoint, jointSelection, setJointSelection,
+    raw, modelName, checkModelId, setCheckModelId, card, projectId, canvasId, cardId, preview, basis, reports, report, items, categories, selectedCategories,
     enabledItems, included, comparable, blocked, ready, reason, running, cancelling, checking, loading, error, run, cancel, showReport,
     refresh: () => setRefresh(value => value + 1), tab: contentTarget && tab === 'pre' ? 'post' : tab, setTab, itemTarget, openItem, postTarget, setPostTarget,
     selectedReportId, reportSelection, setSelectedReportId, currentPending, itemChecking, reportFilter, setReportFilter, latest, itemState, faceItems, cardName, itemName, targets, generationTargets, targetId, setTargetId, openReport, canLocateSource }
