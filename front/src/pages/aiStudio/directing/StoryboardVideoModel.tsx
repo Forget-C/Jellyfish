@@ -5,13 +5,13 @@ import { useEffect, useState } from 'react'
 import { StudioGenerationCanvasesService, StudioChaptersService, type CanvasModelOption, type DraftRead } from '../../../services/generated'
 import { apiErrorMessage } from '../../../services/apiErrorMessage'
 import { useUiText } from '../../../uiText'
+import { VIDEO_MODES } from '../models/MediaCapabilityFields'
 import { useCanvasModelDetails } from '../generationCanvas/useCanvasModelDetails'
 
 export function VideoModelPicker({ model, onChange }: { model?: string | null; onChange: (id: string | null) => void }) {
   const uiText = useUiText()
   const [models, setModels] = useState<CanvasModelOption[]>([])
   const [error, setError] = useState('')
-  const { details, read } = useCanvasModelDetails()
   useEffect(() => {
     let active = true
     const load = async () => {
@@ -28,12 +28,6 @@ export function VideoModelPicker({ model, onChange }: { model?: string | null; o
     void load().catch(cause => { if (active) setError(apiErrorMessage(cause)) })
     return () => { active = false }
   }, [])
-  useEffect(() => { if (model) void read(model) }, [model, read])
-  const detail = model ? details.get(model) : undefined
-  const capability = detail?.option?.capability
-  const modes = Object.values(capability?.video_modes ?? {}).filter(mode => mode.supported !== false)
-  const ratios = [...new Set([...(capability?.ratios ?? []), ...modes.flatMap(mode => mode.ratios ?? [])])]
-  const resolutions = [...new Set(modes.flatMap(mode => Object.keys(mode.duration_by_resolution ?? {})))]
   return <>
     <Space wrap>
       <Select aria-label={uiText("视频模型")} style={{ width: 230 }} value={model || undefined}
@@ -42,11 +36,35 @@ export function VideoModelPicker({ model, onChange }: { model?: string | null; o
       <Button onClick={() => onChange(null)}>{uiText("仅生成分镜设计")}</Button>
     </Space>
     {error && <Alert type="error" message={error} />}
+    <VideoModelInfo model={model} />
+  </>
+}
+
+export function VideoModelInfo({ model }: { model?: string | null }) {
+  const uiText = useUiText()
+  const { details, read } = useCanvasModelDetails()
+  useEffect(() => { if (model) void read(model) }, [model, read])
+  const detail = model ? details.get(model) : undefined
+  const capability = detail?.option?.capability
+  const modes = VIDEO_MODES.filter(([key]) => capability?.video_modes?.[key]?.supported)
+  const ratios = [...new Set([...(capability?.ratios ?? []), ...modes.flatMap(([key]) => capability?.video_modes?.[key]?.ratios ?? [])])]
+  if (!model) return <p>{uiText("保留镜头和预计时长，不创建视频生成卡。")}</p>
+  return <>
+    <p>{uiText("按目标模型规划分镜并预设视频生成卡，本步不会生成视频。")}</p>
     {detail && !capability && <Alert type="warning" message={uiText("模型能力不可用，请重新选择")} />}
-    {capability && <p>{uiText("支持比例")} {ratios.join('、') || uiText("未声明")}
-      {!!resolutions.length && <> · {uiText("分辨率")} {resolutions.join('、')}</>}
-      {capability.min_seconds != null && capability.max_seconds != null && <> · {capability.min_seconds}–{capability.max_seconds} {uiText("秒")}</>}
-    </p>}
+    {capability && <>
+      <div>{uiText("支持比例")} {ratios.join('、') || uiText("未声明")}</div>
+      <div>{modes.map(([, label]) => uiText(label)).join('、')}
+        {capability.min_seconds != null && capability.max_seconds != null && <> · {capability.min_seconds}–{capability.max_seconds} {uiText("秒")}</>}
+      </div>
+      {modes.map(([key, label]) => {
+        const timings = Object.entries(capability.video_modes?.[key]?.duration_by_resolution ?? {}).map(([resolution, duration]) => {
+          const seconds = Array.isArray(duration) ? duration.join('、') : duration.min_seconds + '–' + duration.max_seconds
+          return resolution + ' ' + seconds + ' ' + uiText("秒")
+        })
+        return timings.length ? <div key={key}>{uiText(label)} · {timings.join(' / ')}</div> : null
+      })}
+    </>}
   </>
 }
 
