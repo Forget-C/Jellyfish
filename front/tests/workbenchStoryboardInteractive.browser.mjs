@@ -560,8 +560,9 @@ try {
   await control({ design_subject_case: 'redundant' })
   const expressedSubject = await launchAdditionalStoryboard('多字段保留已写明的照明对象')
   await assistant.getByRole('button', { name: '进入画布', exact: true }).waitFor()
-  assert.ok(prompt((await data(canvas(expressedSubject.canvas_id))).document).includes('金光仅照亮前门的阿同'))
-  assert.equal(expressedLight.fields.exposure_color.text, '使用青色')
+  const expressedPrompt = prompt((await data(canvas(expressedSubject.canvas_id))).document)
+  assert.ok(expressedPrompt.includes('金光仅照亮前门的阿同'))
+  assert.ok(expressedPrompt.includes('使用青色'))
   await closeAssistant()
   await control({ design_subject_case: '' })
   const battleChapter = 'draft-findings'
@@ -669,7 +670,7 @@ try {
     }
     assert.match(prompt(document, 4), /分身从四面围攻/)
     const target = document.cards.find(card => card.id === shots[4].model_card_ids[0])
-    assert.ok(target.prompt_basis.some(item => item.card_id === (independent ? clones[0] : actor).description_card_id))
+    assert.ok(target.prompt_basis.some(item => item.card_id === (independent ? clones[0] : actor).id))
     await assistant.getByText(independent ? /已按独立角色管理“分身”/ : /已将“分身”作为孙悟空的动作效果/).waitFor()
     assert.ok(JSON.stringify(document.cards.find(c => c.id === shots[4].card_id)).includes('围攻'))
     assert.ok(JSON.stringify(document.cards.find(c => c.id === shots[5].card_id)).includes('击破'))

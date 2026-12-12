@@ -13,6 +13,20 @@ from app.services.generation_canvas.reference_rules import reference_name_issue,
 
 COMMAND_PORTS = {'首帧参考': 'first_frame', '尾帧参考': 'last_frame', '关键帧参考': 'key_frame', '主体参考': 'subject_image'}
 
+_AUDIO_TERMS = r'声音|对白|台词|旁白|音乐|音效|配音|环境声|动作声|脚步声|风声|雨声|雷声|铃声'
+_AUDIO_EXCLUSION = re.compile(
+    rf'后期(?:制作|配音|混音|添加)|后配|静音|无声|(?:不需要|不要|不含|没有|取消|关闭|无)(?:任何|背景)?(?:{_AUDIO_TERMS})'
+    r'|\b(?:silent|muted?|no audio)\b', re.I)
+_AUDIO_REQUEST = re.compile(
+    rf'{_AUDIO_TERMS}|响起|听到|听见|[说喊问答][:：“「‘"]|\b(?:dialogue|voiceover|sound effects?|says|speaks)\b', re.I)
+
+
+def _requests_sound(text: str) -> bool:
+    """逐句核对声音要求，避免否定某个声源时忽略后续的其他声音。"""
+    return any(_AUDIO_REQUEST.search(part) and not _AUDIO_EXCLUSION.search(part)
+               for part in re.split(r'[。，！？；\n.,!?;]', text))
+
+
 def published_card_outputs(document, card_id, model_outputs=None, *, allow_reference_drafts=False):
     """独立解析入口；操作内复用时直接使用 CanvasOutputContext。"""
     return CanvasOutputContext(document).published_outputs(card_id, model_outputs=model_outputs,
@@ -130,27 +144,6 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
     generated = getattr(card, 'generated_prompt', None)
     placements = {row.card_id: row.placement for row in generated.designs} if generated else {}
     primary_designs = [item for item in result.used if isinstance(item.payload, DesignTextPayload) and item.payload.design_type in REFERENCE_DESIGN_TYPES]
-    if video_mode and capability:
-        rule = capability.video_modes.get(video_mode)
-        audio = capability.native_audio_output
-        native_audio = rule.supported and rule.native_audio_output if rule else audio.connected
-        if rule and rule.supported and rule.audio_switch:
-            native_audio = effective_video_audio(capability, video_mode, card.config.audio)
-        if native_audio is False and any(isinstance(item.payload, DesignTextPayload)
-                                       and item.payload.design_type in ('direction.dialogue', 'direction.sound')
-                                       and item.available and item.text for item in result.used):
-            detail = {
-                'supported': '模型声明支持原生声音输出，当前适配器未接入该能力',
-                'unsupported': '当前模型不支持原生声音输出',
-                'unknown': '当前模型的原生声音输出能力未知',
-            }[audio.declaration]
-            if rule and rule.supported and rule.audio_switch:
-                detail = '本次生成已关闭声音，可在高级设置中打开'
-            elif audio.connected or any(
-                mode.supported and mode.native_audio_output for mode in capability.video_modes.values()
-            ):
-                detail = '当前视频模式不支持原生声音输出'
-            issue('NATIVE_AUDIO_OUTPUT_UNAVAILABLE', f'已采用声音设计：{detail}。', None, ['model_id'], warning=True)
     rendered_designs = set()
     def design_text(item):
         if item in primary_designs:
@@ -308,6 +301,27 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
         result.text = '导演设计 · 主要依据\n' + '\n'.join(('设计卡：' + item.source.card_id + '\n' if label_sources else '') + item.text + ('\n' + sound_note if sound_note and item.payload.design_type in ('direction.dialogue', 'direction.sound') else '') for item in primary_designs)
         if supplementary:
             result.text += '\n\n模型正文 · 补充说明\n' + supplementary
+
+    if video_mode and capability and (_requests_sound(result.text) or any(
+            isinstance(item.payload, DesignTextPayload) and item.payload.design_type in ('direction.dialogue', 'direction.sound')
+            and item.available and item.text for item in result.used)):
+        rule = capability.video_modes.get(video_mode)
+        audio = capability.native_audio_output
+        supported = rule.supported and rule.native_audio_output if rule else audio.connected
+        enabled = effective_video_audio(capability, video_mode, card.config.audio) if rule and rule.audio_switch else None
+        if not supported or enabled is False:
+            if supported:
+                detail = '当前模式支持原生声音，本次生成已关闭声音，可在高级设置中打开'
+            elif audio.connected or any(mode.supported and mode.native_audio_output for mode in capability.video_modes.values()):
+                detail = '当前视频模式不支持原生声音输出'
+            else:
+                detail = {
+                    'supported': '模型声明支持原生声音输出，当前适配器未接入该能力',
+                    'unsupported': '当前模型不支持原生声音输出',
+                    'unknown': '当前模型的原生声音输出能力未知',
+                }[audio.declaration]
+            issue('NATIVE_AUDIO_OUTPUT_UNAVAILABLE', f'{detail}。实际音轨尚未核验。', None,
+                  ['config', 'audio'] if supported else ['model_id'], warning=True)
 
     if card.type in ('model.image', 'model.video'):
         def mapping_line(entry):
