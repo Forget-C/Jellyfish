@@ -10,7 +10,14 @@ export function StoryboardRange({ draft, current, busy, choose, select, extract,
   choose: (id: string) => void; select: (checked: boolean, scene?: string) => void
 }) {
   const uiText = useUiText()
-  const [expanded, setExpanded] = useState(false)
+  const key = 'storyboard-range:' + draft.id
+  const [expanded, setExpanded] = useState(() => {
+    try { return localStorage.getItem(key) === 'open' } catch { return false }
+  })
+  const toggle = () => {
+    setExpanded(!expanded)
+    try { localStorage.setItem(key, expanded ? '' : 'open') } catch { /* 仍可在当前视图切换。 */ }
+  }
   const scenes = draft.scenes
   const count = scenes.filter(scene => scene.selected !== false).length
   return <nav className="storyboard-range" aria-label={uiText("场次范围")}>
@@ -23,7 +30,7 @@ export function StoryboardRange({ draft, current, busy, choose, select, extract,
     <div className="storyboard-range-mobile">
       <Select aria-label={uiText("当前场次")} value={current.id} onChange={choose}
         options={scenes.map(scene => ({ value: scene.id, label: scene.title }))} />
-      <Button aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{uiText("生成范围")}</Button>
+      <Button aria-expanded={expanded} onClick={toggle}>{uiText("生成范围")}</Button>
     </div>
     <div className="storyboard-range-items" data-expanded={expanded}>
       {scenes.map((scene, index) => {

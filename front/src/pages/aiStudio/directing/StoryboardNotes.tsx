@@ -16,6 +16,16 @@ export function StoryboardNotes({ projectId, chapterId, draft, scene, notes, onC
   const uiText = useUiText()
   const source = useRef<HTMLTextAreaElement>(null)
   const [reading, setReading] = useState(false)
+  const opener = useRef<HTMLElement>()
+  const read = (button: HTMLElement) => {
+    opener.current = button
+    setReading(true)
+    source.current?.focus()
+  }
+  const closeReader = () => {
+    setReading(false)
+    opener.current?.focus()
+  }
   const [reload, setReload] = useState(0)
   const [analysis, setAnalysis] = useState<DraftAnalysis>()
   const [error, setError] = useState('')
@@ -55,10 +65,10 @@ export function StoryboardNotes({ projectId, chapterId, draft, scene, notes, onC
     const offset = (index: number) => Array.from(input.value.slice(0, index)).length
     add('', { start: offset(input.selectionStart), end: offset(input.selectionEnd) })
     setError('')
-    setReading(false)
+    closeReader()
   }
-  const locate = (scope: DraftShootingNote['scope']) => {
-    setReading(true)
+  const locate = (button: HTMLElement, scope: DraftShootingNote['scope']) => {
+    read(button)
     requestAnimationFrame(() => {
       const input = source.current
       if (!input) return
@@ -71,7 +81,7 @@ export function StoryboardNotes({ projectId, chapterId, draft, scene, notes, onC
     <Space wrap>
       <Button loading={busy} onClick={() => void analyze()}>{uiText("分析全章解释")}</Button>
       <Button onClick={() => add()}>{uiText("添加全章解释")}</Button>
-      <Button onClick={() => setReading(true)}>{uiText("添加选段解释")}</Button>
+      <Button onClick={event => read(event.currentTarget)}>{uiText("添加选段解释")}</Button>
       <span>{uiText("可跳过")}</span>
     </Space>
     {(error || analysis?.error) && <Alert type="error" message={error || analysis?.error} />}
@@ -79,12 +89,16 @@ export function StoryboardNotes({ projectId, chapterId, draft, scene, notes, onC
       {issue.suggestion && <Button disabled={notes.some(item => item.text === issue.suggestion)}
         onClick={() => add(issue.suggestion)}>{uiText("添加建议")} · {issue.suggestion}</Button>}</p>)}
     {analysis?.report && !analysis.report.issues?.length && <p>{uiText("暂无建议")}</p>}
-    {reading && <>
-      <textarea ref={source} readOnly style={{ width: '100%', color: 'inherit', background: 'transparent' }}
+    {reading && <div onKeyDown={event => {
+      if (event.key !== 'Escape') return
+      event.stopPropagation()
+      closeReader()
+    }}>
+      <textarea autoFocus ref={source} readOnly style={{ width: '100%', color: 'inherit', background: 'transparent' }}
         aria-label={uiText("解释范围原文")} rows={5} value={draft.raw_text} />
       <Space><Button onClick={select}>{uiText("确定选段")}</Button>
-        <Button onClick={() => setReading(false)}>{uiText("收起原文")}</Button></Space>
-    </>}
+        <Button onClick={closeReader}>{uiText("收起原文")}</Button></Space>
+    </div>}
     {notes.map(note => {
       const update = (change: Partial<DraftShootingNote>) => onChange(notes.map(item => item === note ? { ...item, ...change } : item))
       const excluded = note.excluded || []
@@ -92,7 +106,7 @@ export function StoryboardNotes({ projectId, chapterId, draft, scene, notes, onC
       return <div key={note.id} style={{ marginBlock: 12 }}>
         <Space wrap>
           {note.scope ? Array.from(draft.raw_text).slice(note.scope.start, note.scope.end).join('') : uiText("全章")}
-          <Button type="link" onClick={() => locate(note.scope)}>{uiText("定位原文")}</Button>
+          <Button type="link" onClick={event => locate(event.currentTarget, note.scope)}>{uiText("定位原文")}</Button>
           <Button type="text" danger onClick={() => onChange(notes.filter(item => item !== note))}>{uiText("移除解释")}</Button>
         </Space>
         <Input.TextArea aria-label={uiText("解释内容")} rows={2} maxLength={10000} value={note.text}

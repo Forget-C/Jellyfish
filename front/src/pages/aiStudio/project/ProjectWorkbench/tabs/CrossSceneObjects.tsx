@@ -1,19 +1,23 @@
 import { Alert, Button, Checkbox, Empty, Image, Modal, Select, Space, Spin, Tag } from 'antd'
+import { createPortal } from 'react-dom'
+import { StoryboardSecondary } from '../../../directing/StoryboardSecondary'
 import { useEffect, useState } from 'react'
 import { WorkspaceScrollPanel } from '../../../../../components/layout/PageLayout'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { StudioChaptersService, type CrossSceneAdoption, type CrossSceneItem, type CrossSceneOverview, type DraftRead } from '../../../../../services/generated'
 import { useUiText } from '../../../../../uiText'
 import { buildFileDownloadUrl } from '../../../assets/utils'
+import { useWorkspaceDraft } from '../../../directing/WorkspaceDrafts'
 import { xStoryboardWindow } from '../../../directing/storyboardWindow'
 
 type Props = {
+  actions: HTMLDivElement | null; blocked: boolean
   projectId: string; chapterId: string; draft: DraftRead
   back: () => void; onUpdate: (draft: DraftRead) => void
 }
 
 /** 在原文次序中比较同名或同图对象。关联和图片改动只在最终核对后提交。 */
-export function CrossSceneObjects({ projectId, chapterId, draft, back, onUpdate }: Props) {
+export function CrossSceneObjects({ actions, blocked, projectId, chapterId, draft, back, onUpdate }: Props) {
   const uiText = useUiText()
   const [review, setReview] = useState<CrossSceneOverview>()
   const [selected, select] = useState<string[]>([])
@@ -24,6 +28,10 @@ export function CrossSceneObjects({ projectId, chapterId, draft, back, onUpdate 
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [refresh, retry] = useState(0)
+  useWorkspaceDraft({
+    name: uiText("跨场对象"), busy: saving, dirty: !!(Object.keys(stories).length || Object.keys(assets).length),
+    discard: () => { setStories({}); setAssets({}) },
+  })
   const draftId = draft.id
   const tasks = JSON.stringify(draft.object_task_statuses)
   useEffect(() => {
@@ -73,15 +81,20 @@ export function CrossSceneObjects({ projectId, chapterId, draft, back, onUpdate 
     finally { setSaving(false); confirm(undefined) }
   }
   return <WorkspaceScrollPanel className="storyboard-cross-scene">
+    {actions && createPortal(<>
+      {!!chosen.length && <StoryboardSecondary actions={[{
+        label: uiText("采用全部无冲突对象（{{count}}）", { count: ready.length }),
+        disabled: blocked || saving || !ready.length, onClick: () => prepare(ready, true),
+      }]} />}
+      <Button type="primary" disabled={blocked || saving || (!chosen.length && !ready.length)}
+        onClick={() => chosen.length ? prepare(chosen, false) : prepare(ready, true)}>
+        {chosen.length ? uiText("采用所选对象（{{count}}）", { count: chosen.length })
+          : uiText("采用全部无冲突对象（{{count}}）", { count: ready.length })}
+      </Button>
+    </>, actions)}
     <Space wrap>
-      <Button onClick={back}>{uiText("本场对象")}</Button>
+      <Button autoFocus onClick={back}>{uiText("本场对象")}</Button>
       <span role="status">{uiText("已采用 {{used}} · 待核对 {{count}}", { used: adopted, count: items.length - adopted })}</span>
-      <Button type="primary" disabled={!ready.length} onClick={() => prepare(ready, true)}>
-        {uiText("采用全部无冲突对象（{{count}}）", { count: ready.length })}
-      </Button>
-      <Button disabled={!chosen.length} onClick={() => prepare(chosen, false)}>
-        {uiText("采用所选对象（{{count}}）", { count: chosen.length })}
-      </Button>
     </Space>
     {error && <Alert type="error" message={error} action={<Button onClick={() => retry(value => value + 1)}>{uiText("刷新")}</Button>} />}
     {!review && !error && <Spin />}
