@@ -182,8 +182,12 @@ try {
     await other.getByRole('navigation', { name: '场次进度' }).waitFor()
     await page.getByRole('button', { name: '返回', exact: true }).click()
     await entry.waitFor()
+    await request(base + '/storyboard-drafts/' + crypto.randomUUID() + query, 'PUT', {
+      revision: 0, name: '新建方案', stage: 'configure', source_version: draft.source_version, scenes: draft.scenes,
+    })
     await request(control, 'POST', { pause_worker: false })
     await other.waitForURL(canvas)
+    await page.getByRole('button', { name: /新建方案/ }).first().waitFor()
     await page.getByRole('link', { name, exact: true }).waitFor()
     assert.equal((await request(base + '/canvases' + query)).pagination.total, 2)
     await page.goto(address + '&task=' + state.runs[0].task_id)

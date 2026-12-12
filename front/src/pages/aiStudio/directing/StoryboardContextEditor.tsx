@@ -4,7 +4,7 @@ import { StoryboardObjectCards } from './StoryboardObjectCards'
 import { VideoModelPicker } from './StoryboardVideoModel'
 import { xStoryboardWindow } from './storyboardWindow'
 import { Alert, Button, Input, Space } from 'antd'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import { useWorkspaceDraft } from './WorkspaceDrafts'
 import { WorkspaceLayout, WorkspaceScrollPanel } from '../../../components/layout/PageLayout'
@@ -39,10 +39,10 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
   })
   const [choices, setChoices] = useState<Record<string, string | null>>({})
   const [storyIds, setStoryIds] = useState<Record<string, string>>({})
-  const loadSaved = () => {
+  const loadSaved = useCallback(() => {
     setChoices(Object.fromEntries((initial?.objects ?? []).map(item => [item.id, item.asset_id ?? null])))
     setStoryIds(Object.fromEntries((initial?.objects ?? []).map(item => [item.id, item.story_id ?? ''])))
-  }
+  }, [initial])
   const earlier = draft.scenes.slice(0, draft.scenes.findIndex(item => item.id === scene.id))
     .flatMap(item => (draft.contexts?.[item.id]?.objects ?? []).map(obj => ({
       kind: obj.kind, label: [item.title, obj.name, obj.excerpt].join(' · '), value: obj.story_id || obj.id,
@@ -80,7 +80,7 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
     }
     void poll()
     return () => { active = false; clearTimeout(timer) }
-  }, [projectId, chapterId, draft.id, scene.id, initial, reload])
+  }, [projectId, chapterId, draft.id, scene.id, initial, reload, editingSaved, loadSaved])
   const reloadAssets = async () => {
     try {
       const { data } = await StudioChaptersService.storyboardObjectOptions({

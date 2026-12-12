@@ -186,7 +186,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
     }
     const closeContext = (value?: DraftRead) => {
       const exists = contextId && (value ?? draft)?.contexts?.[contextId]?.objects?.some(item => item.id === object.current)
-      restore.current = exists ? 'object-' + object.current : 'context-' + contextId
+      if (value || !restore.current) restore.current = exists ? 'object-' + object.current : 'context-' + contextId
       if (value) setDraft(value)
       openDraft(draftId, step, undefined, true, contextId)
     }
@@ -257,7 +257,8 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
             : <StoryboardGeneration onDeliver={editor.deliver} temporary={temporary} key={step} sceneId={view.scene} onScene={(id, configure) => openDraft(draftId, configure ? 'configure' : step, undefined, true, id)} autosave={autosave.saveScenes} blocked={autosave.blocked || editor.readOnly} draft={draft} projectId={projectId} chapterId={chapter.id}
               onDirty={setDirty} progress={step === 'progress'} actions={editor.verifying ? null : actions}
               cross={view.cross} onCross={open => open ? leave(() => openDraft(draftId, 'configure', undefined, false, view.scene, true)) : closeCross()}
-              focusId={object.current} onContext={(id, objectId) => leave(() => {
+              focusId={object.current} onContext={(id, objectId, triggerId) => leave(() => {
+                restore.current = triggerId
                 object.current = objectId
                 openDraft(draftId, step, id)
               })}
@@ -304,7 +305,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
             onClick={() => openDraft(item.id)} />)}
         </div>
       </section>}
-      <ChapterCanvasList draftCount={drafts.length} initialPage={canvasPage} onPage={setCanvasPage} key={q} q={q} onDeleted={onDeleted} projectId={projectId} chapterId={chapter.id} />
+      <ChapterCanvasList draftIds={drafts.map(item => item.id).sort().join(',')} initialPage={canvasPage} onPage={setCanvasPage} key={q} q={q} onDeleted={onDeleted} projectId={projectId} chapterId={chapter.id} />
     </div>
   </ResourceEditorFrame>
 }

@@ -36,7 +36,7 @@ type Props = {
   cross?: boolean
   onCross: (open: boolean) => void
   focusId?: string
-  onContext: (id: string, objectId?: string) => void
+  onContext: (id: string, objectId?: string, triggerId?: string) => void
   actions: HTMLDivElement | null
 }
 
@@ -242,7 +242,8 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       {progress && !!draft.expired_reference_ids?.length && <Alert type="error"
         message={uiText("项目参考已失效，请更新对象参考")} action={<Space wrap>
           {selected.filter(scene => draft.expired_reference_ids?.includes(scene.id)).map(scene =>
-            <Button key={scene.id} disabled={busy} onClick={() => onContext(scene.id)}>
+            <Button key={scene.id} id={'update-reference-' + scene.id} disabled={busy}
+              onClick={event => onContext(scene.id, undefined, event.currentTarget.id)}>
               {uiText("更新「{{scene}}」的对象参考", { scene: scene.title })}
             </Button>)}
         </Space>} />}
