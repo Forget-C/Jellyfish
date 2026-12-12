@@ -172,7 +172,8 @@ async def list_drafts(db: AsyncSession, project_id: str, chapter_id: str) -> lis
                           and scene.get('predecessor_id') in ready for scene in row.scenes)
             stage = ('待答复' if any(task.stage == AWAITING_STORYBOARD_ANSWER for task in tasks) else
                      '生成失败' if any(task.status in ('failed', 'cancelled') for task in tasks) else
-                     '待确认承接' if waiting else '待核对' if done == len(selected) else '生成中')
+                     '待确认承接' if waiting else
+                     '待核对' if done == len(selected) else '待生成' if done == len(tasks) else '生成中')
             item.progress = f'{stage} · {done}/{len(selected)}'
         summaries.append(item)
     return summaries

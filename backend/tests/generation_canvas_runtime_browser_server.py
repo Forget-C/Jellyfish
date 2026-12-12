@@ -228,7 +228,7 @@ class ControlledModel:
             assert args['shooting_notes'][0]['text'] == '雨景使用低机位'
             return SimpleNamespace(content=json.dumps({'shots': [{'id': 'rain', 'excerpt': '窗外大雨。',
                 'object_ids': [args['objects'][0]['id']]}]}))
-        if args.get('script_text') in ('窗外大雨。', '序。', '大雨。', '窗外') and 'mode' in args:
+        if args.get('script_text') in ('窗外大雨。', '序。', '窗外', '大雨。') and 'mode' in args:
             return SimpleNamespace(content=json.dumps({'shots': [{'id': 'rain', 'excerpt': args['script_text']}]}))
         assert '前门的阿同' in args['script_text']
         if os.environ.get('CANVAS_BROWSER_STORYBOARD_REEXTRACT') == '1' and '放下信封' in args['script_text']:
