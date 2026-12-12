@@ -1,0 +1,15 @@
+/* generated using openapi-typescript-codegen -- do not edit */
+/* istanbul ignore file */
+/* tslint:disable */
+/* eslint-disable */
+import type { SceneObjectCandidate } from './SceneObjectCandidate';
+export type CrossSceneItem = {
+    scene_id: string;
+    task_id: string;
+    candidate: SceneObjectCandidate;
+    adopted: boolean;
+    story_id?: (string | null);
+    asset_id?: (string | null);
+    image_file_id?: (string | null);
+    reason?: (string | null);
+};

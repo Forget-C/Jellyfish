@@ -1235,6 +1235,63 @@ try {
   await assert.rejects(request(brokenPath + '/deliver' + query, 'POST', {
     revision: broken.revision, task_ids: [broken.runs[0].task_id],
   }), /409/)
+  if (context) {
+    const groups = ['甲', '乙'].map(label => label + '组。' + Array.from({ length: 25 }, (_, i) =>
+      (i < 6 ? '同名' : label + '成员') + String(i).padStart(2, '0') + '。').join(''))
+    groups.push('丙组。甲成员06。甲成员07。')
+    const text = groups.join('')
+    await request(chapters + '/chapter-a', 'PATCH', { raw_text: text })
+    const groupId = crypto.randomUUID()
+    const path = chapters + '/chapter-a/storyboard-drafts/' + groupId
+    await request(path + query, 'PUT', { revision: 0, stage: 'configure',
+      source_version: Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))).toString('hex'),
+      scenes: groups.map((group, i) => ({ id: 'group' + i, title: group.slice(0, 2), selected: i !== 2,
+        span: { start: i * groups[0].length, end: i * groups[0].length + group.length } })) })
+    await page.goto(new URL('/projects/canvas-project?tab=chapters&canvases=chapter-a&draft=' + groupId, page.url()).href)
+    await button('批量提取对象').click()
+    await button('提取所选（2 场）').click()
+    await page.getByText('待采用', { exact: true }).nth(1).waitFor()
+    await button('跨场对象').click()
+    await button('采用全部无冲突对象（38）').click()
+    await button('确认采用').click()
+    await page.getByText('已采用 38 · 待核对 12', { exact: true }).waitFor()
+    const before = await request(path + query)
+    assert.deepEqual(Object.values(before.contexts).map(value => value.objects.length), [19, 19])
+    await page.reload()
+    await page.getByText('已采用 38 · 待核对 12', { exact: true }).waitFor()
+    await page.getByLabel('选择甲组 · 同名00').check()
+    await page.getByLabel('选择乙组 · 同名00').check()
+    await button('关联为同一身份').click()
+    await page.getByLabel('共享项目参考').click()
+    await page.locator('.ant-select-item-option').filter({ hasText: '已有角色' }).click()
+    await button('应用共享参考').click()
+    await page.getByLabel('乙组 · 同名00的本场参考').click()
+    await page.locator('.ant-select-dropdown:visible .ant-select-item-option').filter({ hasText: '换装参考' }).last().click()
+    await button('采用所选对象（2）').click()
+    assert.equal((await request(path + query)).revision, before.revision)
+    await button('确认采用').click()
+    await page.getByText('已采用 40 · 待核对 10', { exact: true }).waitFor()
+    await page.reload()
+    await page.getByText('已采用 40 · 待核对 10', { exact: true }).waitFor()
+    const grouped = await request(path + query)
+    const chosen = ['group0', 'group1'].map(key => grouped.contexts[key].objects.find(item => item.name === '同名00'))
+    assert.equal(chosen[0].id, chosen[1].story_id)
+    assert.deepEqual(chosen.map(item => item.description), ['甲组服装', '乙组服装'])
+    assert.deepEqual(chosen.map(item => item.asset_id), ['object-browser-character', 'costume-character'])
+    await button('本场对象').click()
+    await page.getByRole('checkbox', { name: '丙组' }).click()
+    await page.getByText('已选 3/3', { exact: true }).waitFor()
+    await button('批量提取对象').click()
+    await button('提取所选（1 场）').click()
+    await page.getByText('待采用', { exact: true }).nth(2).waitFor()
+    await button('跨场对象').click()
+    await button('采用全部无冲突对象（1）').click()
+    await button('确认采用').click()
+    await page.getByText('已采用 41 · 待核对 11', { exact: true }).waitFor()
+    const hinted = (await request(path + query)).contexts.group2.objects
+    assert.deepEqual(hinted.map(row => row.name), ['甲成员06'])
+    assert.equal(hinted[0].story_id, grouped.contexts.group0.objects.find(row => row.name === '甲成员06').id)
+  }
   assert.deepEqual(errors, [])
   console.log('Chapter storyboard delivery passed')
 } catch (error) {

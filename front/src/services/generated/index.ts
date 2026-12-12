@@ -58,6 +58,7 @@ export type { ApiResponse_ChapterSequences_ } from './models/ApiResponse_Chapter
 export type { ApiResponse_ChapterWorkbenchManagement_ } from './models/ApiResponse_ChapterWorkbenchManagement_';
 export type { ApiResponse_ChatSessionSnapshot_ } from './models/ApiResponse_ChatSessionSnapshot_';
 export type { ApiResponse_ChatTurnReceipt_ } from './models/ApiResponse_ChatTurnReceipt_';
+export type { ApiResponse_CrossSceneOverview_ } from './models/ApiResponse_CrossSceneOverview_';
 export type { ApiResponse_dict_ } from './models/ApiResponse_dict_';
 export type { ApiResponse_dict_str__Any__ } from './models/ApiResponse_dict_str__Any__';
 export type { ApiResponse_DivisionAnalysisDetail_ } from './models/ApiResponse_DivisionAnalysisDetail_';
@@ -352,6 +353,10 @@ export type { CreativeBasisCard } from './models/CreativeBasisCard';
 export type { CreativeControlCard } from './models/CreativeControlCard';
 export type { CreativeControlFields } from './models/CreativeControlFields';
 export type { CriterionReferencePayload } from './models/CriterionReferencePayload';
+export type { CrossSceneAdoption } from './models/CrossSceneAdoption';
+export type { CrossSceneDecision } from './models/CrossSceneDecision';
+export type { CrossSceneItem } from './models/CrossSceneItem';
+export type { CrossSceneOverview } from './models/CrossSceneOverview';
 export type { DeleteCardEdit } from './models/DeleteCardEdit';
 export type { DeliveredArtifact } from './models/DeliveredArtifact';
 export type { DeliveredArtifactPublishState } from './models/DeliveredArtifactPublishState';

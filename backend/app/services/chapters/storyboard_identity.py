@@ -1,0 +1,144 @@
+"""对比各场已确认身份与待采用候选。故事身份与本场图片分别处理。"""
+from collections import Counter, defaultdict
+
+from fastapi import HTTPException
+from pydantic import Field
+from sqlalchemy import select
+
+from app.core.contracts.directing.common import Contract, Identity
+from app.core.contracts.directing.scene_objects import SceneObjectCandidate
+from app.core.contracts.directing.workspace import AssetSummary
+from app.models.task import Task
+from app.services.chapters.storyboard_context import SceneContext, invalidate_runs
+from app.services.chapters.storyboard_objects import AdoptedObject, latest_object_tasks
+from app.services.directing.workspace import WorkspaceService
+
+
+class CrossSceneDecision(Contract):
+    """正式采用时再次核对用户所见的候选与参考图。"""
+    task_id: Identity
+    story_id: Identity
+    asset_id: Identity | None = None
+    image_file_id: Identity | None = None
+
+
+class CrossSceneAdoption(Contract):
+    revision: int
+    safe_only: bool = False
+    decisions: dict[Identity, CrossSceneDecision] = Field(min_length=1)
+
+
+class CrossSceneItem(Contract):
+    scene_id: str
+    task_id: str
+    candidate: SceneObjectCandidate
+    adopted: bool
+    story_id: str | None = None
+    asset_id: str | None = None
+    image_file_id: str | None = None
+    reason: str | None = None
+
+
+class CrossSceneOverview(Contract):
+    revision: int
+    items: list[CrossSceneItem]
+    assets: list[AssetSummary]
+
+
+async def overview(db, project_id, draft):
+    """只取已选场次的当前提取结果。名字、图片只用于提示，不决定故事身份。"""
+    if draft.stage != 'configure':
+        raise HTTPException(409, '请先确认场次划分')
+    latest = await latest_object_tasks(db, project_id, draft)
+    selected = [scene for scene in draft.scenes if scene.selected]
+    ids = [latest[scene.id][0] for scene in selected if scene.id in latest]
+    tasks = {task.id: task for task in await db.scalars(select(Task).where(Task.id.in_(ids)))}
+    assets = await WorkspaceService(db, project_id).assets(main_only=True)
+    images = {(asset.kind, asset.id): asset.main_image_file_id for asset in assets}
+    confirmed = defaultdict(set)
+    items = []
+    for scene in selected:
+        context = draft.contexts.get(scene.id, SceneContext())
+        saved = {item.id: item for item in context.objects}
+        for item in saved.values():
+            confirmed[item.kind, item.name].add(item.story_id or item.id)
+        task = tasks.get(latest.get(scene.id, (None,))[0])
+        ready = task and task.status == 'succeeded' and task.id != context.reviewed_task
+        candidates = [SceneObjectCandidate.model_validate(value) for value in task.result['objects']] if ready else saved.values()
+        for candidate in candidates:
+            old = saved.get(candidate.id)
+            adopted = bool(old and (not ready or context.partial_object_task == task.id))
+            asset_id = old.asset_id if old else candidate.suggested_asset_id
+            items.append(CrossSceneItem(scene_id=scene.id, task_id=task.id if task else context.reviewed_task,
+                candidate=SceneObjectCandidate.model_validate(candidate.model_dump(exclude={'story_id', 'image_file_id'})),
+                adopted=adopted, story_id=(old.story_id or old.id) if old else None,
+                asset_id=asset_id, image_file_id=old.image_file_id if old else images.get((candidate.kind, asset_id))))
+    names = Counter((item.candidate.kind, item.candidate.name) for item in items)
+    local_names = Counter((item.scene_id, item.candidate.kind, item.candidate.name) for item in items)
+    files = Counter(item.image_file_id for item in items if item.image_file_id)
+    for item in items:
+        obj = item.candidate
+        key = obj.kind, obj.name
+        if item.asset_id and (not item.image_file_id or item.image_file_id != images.get((obj.kind, item.asset_id))):
+            item.reason = '参考图已变化'
+        if item.adopted:
+            continue
+        hint = obj.suggested_story_id
+        if hint and local_names[item.scene_id, *key] == 1 and confirmed[key] == {hint} and obj.name in obj.excerpt:
+            item.story_id = hint
+        elif names[key] > 1 or confirmed[key] or hint:
+            item.reason = '同名或身份待核对'
+        elif files[item.image_file_id] > 1:
+            item.reason = '共用参考图待核对'
+        else:
+            item.story_id = obj.id
+    return CrossSceneOverview(revision=draft.revision, items=items, assets=assets)
+
+
+def adopt(row, draft, review: CrossSceneOverview, body: CrossSceneAdoption):
+    """按故事身份校验各场选择；保留未选对象与各场原文、描述和专用参考。"""
+    decisions = body.decisions
+    items = {item.candidate.id: item for item in review.items}
+    if row.revision != body.revision or not decisions.keys() <= items.keys():
+        raise HTTPException(409, '对象已变化，请重新核对')
+    assets = {(asset.kind, asset.id): asset.main_image_file_id for asset in review.assets}
+    identities = {(item.candidate.kind, item.story_id) for item in review.items if item.adopted}
+    identities.update((items[key].candidate.kind, key) for key, choice in decisions.items() if choice.story_id == key)
+    contexts = dict(row.contexts or {})
+    affected = set()
+    for scene in draft.scenes:
+        entries = [item for item in review.items if item.scene_id == scene.id]
+        target = [item for item in entries if item.candidate.id in decisions]
+        if not target:
+            continue
+        context = draft.contexts.get(scene.id, SceneContext()).model_copy(deep=True)
+        objects = {item.id: item for item in context.objects}
+        for entry in target:
+            obj = entry.candidate
+            choice = decisions[obj.id]
+            if choice.task_id != entry.task_id or (obj.kind, choice.story_id) not in identities:
+                raise HTTPException(409, '请重新核对候选与故事身份')
+            if body.safe_only and (entry.adopted or entry.reason or choice.story_id != entry.story_id
+                                   or choice.asset_id != entry.asset_id):
+                raise HTTPException(409, '请逐项核对存在冲突的对象')
+            if choice.asset_id and (not choice.image_file_id or assets.get((obj.kind, choice.asset_id)) != choice.image_file_id):
+                raise HTTPException(409, '请更新失效的项目参考')
+            value = AdoptedObject(**obj.model_dump(exclude={'asset_id'}), asset_id=choice.asset_id,
+                story_id=choice.story_id if choice.story_id != obj.id else None,
+                image_file_id=choice.image_file_id if choice.asset_id else None)
+            objects[obj.id] = value
+        context.objects = list(objects.values())
+        if len({(obj.kind, obj.story_id or obj.id) for obj in context.objects}) != len(context.objects):
+            raise HTTPException(409, '同一场次不能重复采用同一故事身份')
+        if all(item.adopted or item.candidate.id in decisions for item in entries):
+            context.reviewed_task = target[0].task_id
+            context.partial_object_task = None
+        else:
+            context.partial_object_task = target[0].task_id
+        if contexts.get(scene.id, {}).get('objects') != context.model_dump(mode='json')['objects']:
+            affected.add(scene.id)
+        contexts[scene.id] = context.model_dump(mode='json')
+    invalidate_runs(row, draft.scenes, affected)
+    row.contexts = contexts
+    row.revision += 1
+    row.record_action()

@@ -134,3 +134,9 @@
 
 .storyboard-range-items small { color: var(--app-text-secondary); white-space: nowrap; }
 .storyboard-range-items .ant-btn-link { flex: none; padding-inline: 4px; }
+
+.storyboard-cross-scene { padding: 16px; overflow-wrap: anywhere; }
+.storyboard-cross-scene > .ant-space { margin-bottom: 12px; }
+.storyboard-cross-scene .ant-select { width: 196px; max-width: 100%; }
+.storyboard-cross-scene > section { padding: 14px; margin-block: 8px; background: var(--app-surface, #fff); border-radius: 10px; }
+.storyboard-cross-scene > section p { margin-block: 6px; }

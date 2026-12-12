@@ -1,3 +1,4 @@
+import { CrossSceneObjects } from './CrossSceneObjects'
 import { useStoryboardImpact } from '../../../directing/useStoryboardImpact'
 import { intersects } from '../../../directing/StoryboardNotes'
 import { useStoryboardSubmission } from './useStoryboardSubmission'
@@ -34,6 +35,14 @@ type Props = {
 export function StoryboardGeneration({ temporary, projectId, chapterId, draft, progress, onDirty, onUpdate, onContext, onBack, autosave, blocked, sceneId, onScene }: Props) {
   const uiText = useUiText()
   const navigate = useNavigate()
+  const browseKey = 'storyboard-cross-objects:' + JSON.stringify([projectId, chapterId, draft.id])
+  const [cross, setCross] = useState(() => {
+    try { return !progress && localStorage.getItem(browseKey) === 'open' } catch { return false }
+  })
+  const showCross = (value: boolean) => {
+    setCross(value)
+    try { localStorage.setItem(browseKey, value ? 'open' : '') } catch { /* 浏览位置仅保存在本机。 */ }
+  }
   const [batch, setBatch] = useState(false)
   const [submitting, setBusy] = useState(false)
   const busy = submitting || blocked || temporary.pending
@@ -142,9 +151,14 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     : !pending.length && joining.length ? uiText("加入生成队列（{{count}} 场）", { count: joining.length })
     : draft.canvas_id ? uiText("生成剩余（{{count}} 场）", { count: starting.length })
       : uiText("开始生成（{{count}} 场）", { count: starting.length })
+  if (cross && !progress) return <WorkspaceLayout className="storyboard-generation">
+    <CrossSceneObjects projectId={projectId} chapterId={chapterId} draft={draft} onUpdate={onUpdate}
+      back={() => showCross(false)} />
+  </WorkspaceLayout>
   return <WorkspaceLayout className="storyboard-generation">
     <PageToolbar>
       {progress && summary}
+      {!progress && <Button disabled={busy} onClick={() => showCross(true)}>{uiText("跨场对象")}</Button>}
       {!progress && <ObjectBatchButton draft={draft} busy={busy} extract={extract} />}
       {!progress && <Button disabled={busy || !selected.length} onClick={() => setBatch(true)}>{uiText("批量选模")}</Button>}
       <Button disabled={busy} onClick={onBack}>{progress ? uiText("修改配置") : uiText("上一步")}</Button>

@@ -13,4 +13,5 @@ export type SceneContext = {
     individual_model?: boolean;
     objects?: Array<AdoptedObject>;
     reviewed_task?: (string | null);
+    partial_object_task?: (string | null);
 };
