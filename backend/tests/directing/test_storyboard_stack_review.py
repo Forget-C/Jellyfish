@@ -77,9 +77,16 @@ async def test_storyboard_stack_changes_require_exact_review_and_restore_as_one_
             'expected_revision': 0, 'document': initial_document}))
         current = await data(await client.get(canvas))
         document = current['document']
-        edited = next(card for card in document['cards'] if card['type'] == 'direction.lighting')
-        edited['fields']['light_direction'].update(text='人工布光', authorship='user')
         first_shot, second_shot, third_shot = document['storyboard']['shots']
+        edited = next(card for card in document['cards'] if card['id'] == first_shot['card_id'])
+        edited['visible_result'].update(text='人工布光', authorship='user')
+        for shot in document['storyboard']['shots']:
+            group = next(item for item in document['groups'] if item['id'] == shot['group_id'])
+            group['card_ids'].remove(shot['card_id'])
+            member = 'note-' + shot['shot_id']
+            document['cards'].append({'type': 'content.text', 'id': member, 'text': '分镜补充说明'})
+            document['groups'].append({'kind': 'stack', 'id': 'storyboard-stack-' + shot['shot_id'],
+                                       'name': '分镜堆叠', 'card_ids': [shot['card_id'], member]})
 
         def stack_for(shot):
             return next(group for group in document['groups'] if group['kind'] == 'stack' and shot['card_id'] in group['card_ids'])
@@ -130,6 +137,7 @@ async def test_storyboard_stack_changes_require_exact_review_and_restore_as_one_
         applied = await data(await client.post(application + '/apply', json={**choice, **confirmed}))
         assert applied['revision'] == before['revision'] + 1
         assert automatic['id'] not in {group['id'] for group in applied['document']['groups']}
+        unchanged = next(group for group in before['document']['groups'] if group['id'] == unchanged['id'])
         assert unchanged in applied['document']['groups']
         assert await data(await client.post(application + '/apply', json={**choice, **confirmed})) == applied
         restored = await data(await client.post(application + '/restore', json={'request_id': 'undo',

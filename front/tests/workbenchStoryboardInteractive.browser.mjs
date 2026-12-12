@@ -86,6 +86,9 @@ try {
   page.setDefaultTimeout(12000)
   const location = 'http://127.0.0.1:' + frontendPort + '/projects/' + project + '/chapters/' + chapter + '/workbench-management?sequence=' + sequence.id + '&step=storyboard'
   const list = page.getByRole('list', { name: '本场画布' })
+  const prompt = (document, index = 0) => document.storyboard.shots[index].model_card_ids.map(id =>
+    document.cards.find(card => card.id === id).prompt.segments.map(part => part.text).join('')
+  ).join('\n')
   const card = name => list.getByRole('listitem').filter({ has: page.getByRole('heading', { name, exact: true }) })
   await control({ storyboard_release: 100, legacy_storyboard_disabled: true, storyboard_review_release: 0 })
   await page.goto(location)
@@ -117,8 +120,7 @@ try {
     assert.equal(persisted.document.storyboard.task_id, accepted.task_id)
     assert.equal(persisted.document.cards.filter(card => card.type === 'direction.shot').length, 2)
     if (expectedViewpoint) {
-      const camera = persisted.document.cards.find(card => card.type === 'direction.camera')
-      assert.equal(camera.fields.viewpoint.text, expectedViewpoint)
+      assert.ok(prompt(persisted.document).includes(expectedViewpoint))
     }
     const finished = await data(storyboard(accepted.task_id))
     assert.equal(finished.status, 'succeeded')
@@ -148,7 +150,7 @@ try {
   const normalBefore = await data(canvas(interactive.canvas_id))
   assert.ok(!normalBefore.document.storyboard, 'the reviewed design is still a draft')
   await control({ storyboard_review_release: 100 })
-  await assistant.getByText('分镜已通过审查并保存。', { exact: true }).waitFor()
+  await assistant.getByText(/^分镜已通过审查并保存。/).waitFor()
   await page.screenshot({ path: join(output, 'interactive-storyboard-saved.png'), animations: 'disabled' })
   const normal = await enterSavedCanvas(interactive, normalBefore, 'interactive-storyboard-canvas.png')
   const normalCalls = await request(api + '/test/runtime-controls')
@@ -261,7 +263,7 @@ try {
   await assistant.getByRole('status').getByText('正在复核分镜连续性', { exact: true }).waitFor()
   assert.equal((await data(storyboard(questioned.task_id))).stage, 'rechecking_storyboard')
   await control({ storyboard_recheck_release: true })
-  await assistant.getByText('分镜已通过复查并写入画布。', { exact: true }).waitFor()
+  await assistant.getByText(/^分镜已通过复查并写入画布。/).waitFor()
   await assistant.getByText(/已复查镜头 .*及相邻承接。/).waitFor()
   await assistant.getByText('修正已完成并通过复查。', { exact: true }).waitFor()
   await assistant.getByRole('button', { name: '进入画布', exact: true }).waitFor()
@@ -285,7 +287,7 @@ try {
   await replayConnection
   await assistant.getByText('正在重新连接分镜助手。', { exact: true }).waitFor({ state: 'hidden' })
   assert.equal(await assistant.getByText('「前门的镜头使用固定机位吗？」：其他意见。 保持原地，固定机位切近', { exact: true }).count(), 1)
-  assert.equal(await assistant.getByText('分镜已通过复查并写入画布。', { exact: true }).count(), 1)
+  assert.equal(await assistant.getByText(/^分镜已通过复查并写入画布。/).count(), 1)
   assert.equal(await assistant.getByText('分镜正在生成，关闭助手后会继续。', { exact: true }).count(), 0)
   const answeredQuestion = assistant.getByText('查看已处理问题', { exact: true })
   await answeredQuestion.click()
@@ -325,10 +327,8 @@ try {
   const groundedSaved = await data(canvas(grounded.canvas_id))
   assert.deepEqual(groundedSaved.document.storyboard.shots.map(shot => shot.object_ids.length), [3, 1])
 
-  const groundedLight = groundedSaved.document.cards.find(item => item.type === 'direction.lighting')
-  assert.equal(groundedLight.fields.light_direction.text, '侧光从左方照入。照明对象：前门的阿同。')
-  const groundedMovement = groundedSaved.document.cards.find(item => item.type === 'direction.movement')
-  assert.equal(groundedMovement.fields.movement_path.text, '镜头跟随前门的阿同')
+  assert.match(prompt(groundedSaved.document), /侧光从左方照入。照明对象：前门的阿同。/)
+  assert.match(prompt(groundedSaved.document), /镜头跟随前门的阿同/)
 
   await writeFile(join(output, 'harness-cutover.json'), JSON.stringify({
     legacyDisabled: finalCalls.legacy_storyboard_disabled,
@@ -460,10 +460,9 @@ try {
   assert.equal(ambiguitySaved.document.storyboard.task_id, ambiguous.task_id)
   const savedStoryboard = ambiguitySaved.document.storyboard
   assert.deepEqual(savedStoryboard.shots.map(shot => shot.object_ids.length), [3, 1])
-  const sharedDesign = ambiguitySaved.document.cards.find(item => item.type === 'direction.blocking')
-  assert.equal(sharedDesign.position.text, '靠门停留')
-  assert.equal(ambiguitySaved.document.cards.filter(item => item.type === 'direction.camera' && item.fields.viewpoint.text === '固定机位').length, 2)
-  assert.deepEqual(savedStoryboard.origins[sharedDesign.id].applicability.shot_ids, [savedStoryboard.shots[0].shot_id])
+  assert.match(prompt(ambiguitySaved.document), /靠门停留/)
+  assert.doesNotMatch(prompt(ambiguitySaved.document, 1), /靠门停留/)
+  for (const index of [0, 1]) assert.match(prompt(ambiguitySaved.document, index), /固定机位/)
   assert.equal((await request(api + '/test/runtime-controls')).storyboard_calls, ambiguityCall)
   // A wider opinion replaces the visible card without making the Worker runnable.
   const expandedReviewCall = (await request(api + '/test/runtime-controls')).storyboard_review_calls + 1
@@ -545,16 +544,14 @@ try {
   assert.ok(!(await data(canvas(unknownSubject.canvas_id))).document.storyboard)
   await submitIdentityOpinion('请把照明对象改为前门的阿同')
   await assistant.getByRole('button', { name: '进入画布', exact: true }).waitFor()
-  const confirmedLight = (await data(canvas(unknownSubject.canvas_id))).document.cards.find(item => item.type === 'direction.lighting')
-  assert.equal(confirmedLight.fields.light_direction.text, '侧光从左方照入。照明对象：前门的阿同。')
+  assert.ok(prompt((await data(canvas(unknownSubject.canvas_id))).document).includes('侧光从左方照入。照明对象：前门的阿同。'))
   await closeAssistant()
   await control({ design_subject_case: 'conflict' })
   const lightConflict = await launchAdditionalStoryboard('正文和照明对象冲突')
   await question.getByText(/照明对象.*冲突/).first().waitFor()
   await question.getByRole('button', { name: '同意', exact: true }).click()
   await assistant.getByRole('button', { name: '进入画布', exact: true }).waitFor()
-  const conflictLight = (await data(canvas(lightConflict.canvas_id))).document.cards.find(item => item.type === 'direction.lighting')
-  assert.equal(conflictLight.fields.light_direction.text, '金光仅照亮信封')
+  assert.ok(prompt((await data(canvas(lightConflict.canvas_id))).document).includes('金光仅照亮信封'))
   await closeAssistant()
   await control({ design_subject_case: 'negative' })
   await launchAdditionalStoryboard('保留照明否定要求')
@@ -563,8 +560,7 @@ try {
   await control({ design_subject_case: 'redundant' })
   const expressedSubject = await launchAdditionalStoryboard('多字段保留已写明的照明对象')
   await assistant.getByRole('button', { name: '进入画布', exact: true }).waitFor()
-  const expressedLight = (await data(canvas(expressedSubject.canvas_id))).document.cards.find(item => item.type === 'direction.lighting')
-  assert.equal(expressedLight.fields.light_direction.text, '金光仅照亮前门的阿同')
+  assert.ok(prompt((await data(canvas(expressedSubject.canvas_id))).document).includes('金光仅照亮前门的阿同'))
   assert.equal(expressedLight.fields.exposure_color.text, '使用青色')
   await closeAssistant()
   await control({ design_subject_case: '' })
@@ -618,7 +614,7 @@ try {
     '孙悟空施展七十二变，化作千只分身围攻。', '奥特曼击破分身。', '金光冲天。', '银光迎击。',
   ])
   assert.equal(recoveredShots[8].visible_result.extraction_reason, '白芒之后谁胜谁负？')
-  assert.ok(recovered.cards.find(c => c.type === 'direction.lighting').fields.light_direction.text.includes('一束窄金光照亮孙悟空的脸'))
+  assert.ok(prompt(recovered).includes('一束窄金光照亮孙悟空的脸'))
   assert.equal(recovered.cards.filter(c => c.type === 'content.character' && c.name.includes('分身')).length, 0)
   const battleTasks = battleApi + '/sequences/' + battle.id + '/storyboards/'
   assert.equal((await data(battleTasks + mixed.task_id)).status, 'failed')
@@ -671,8 +667,9 @@ try {
       if (active) expected.push(clones[0].object_id)
       assert.deepEqual(new Set(shot.object_ids), new Set(expected))
     }
-    const design = document.cards.find(c => c.type === 'direction.performance' && c.physical_action?.text === '分身从四面围攻')
-    assert.equal(design.input_bindings.find(binding => binding.input_port === 'participant').source.object_id, independent ? clones[0].object_id : actor.object_id)
+    assert.match(prompt(document, 4), /分身从四面围攻/)
+    const target = document.cards.find(card => card.id === shots[4].model_card_ids[0])
+    assert.ok(target.prompt_basis.some(item => item.card_id === (independent ? clones[0] : actor).description_card_id))
     await assistant.getByText(independent ? /已按独立角色管理“分身”/ : /已将“分身”作为孙悟空的动作效果/).waitFor()
     assert.ok(JSON.stringify(document.cards.find(c => c.id === shots[4].card_id)).includes('围攻'))
     assert.ok(JSON.stringify(document.cards.find(c => c.id === shots[5].card_id)).includes('击破'))

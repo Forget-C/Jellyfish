@@ -111,6 +111,13 @@ try {
   const manualStack = { id: 'manual-arrange-stack', name: '人工堆叠', kind: 'stack', card_ids: manualCards }
   current.document.cards.push(...manualCards.map(id => ({ id, type: 'content.text', text: id })))
   current.document.groups.push(manualStack)
+  assert.ok(!document.groups.some(group => group.kind === 'stack'))
+  for (const shot of current.document.storyboard.shots) {
+    const group = current.document.groups.find(item => item.id === shot.group_id)
+    group.card_ids = group.card_ids.filter(id => id !== shot.card_id)
+    current.document.groups.push({ id: 'storyboard-stack-' + shot.shot_id, name: group.name,
+      kind: 'stack', card_ids: [shot.card_id] })
+  }
   await request(canvasUrl(task.canvas_id), 'PUT', {
     request_id: randomUUID(), expected_revision: current.revision, document: current.document,
   })
@@ -194,26 +201,15 @@ try {
   const readLegacy = () => request(canvasUrl(legacyTask.canvas_id))
   const savedLegacy = await readLegacy()
   const legacyDocument = savedLegacy.document
-  const originalStacks = legacyDocument.groups.filter(group => group.kind === 'stack')
-  const partial = originalStacks.find(group => group.card_ids.length > 1)
-  assert.ok(partial, 'fixture has an automatic stack with multiple design cards')
-  const retainedMember = partial.card_ids[0]
-  legacyDocument.groups = legacyDocument.groups.filter(group => group.kind !== 'stack')
-  for (const originalStack of originalStacks) {
-    const owner = legacyDocument.storyboard.shots.find(shot => originalStack.card_ids.includes(shot.card_id))
-    const originalGroup = owner ? legacyDocument.groups.find(group => group.id === owner.group_id) : legacyDocument.groups[0]
-    originalGroup.card_ids.push(...originalStack.card_ids.filter(id => id !== retainedMember))
-  }
-  const legacyShot = legacyDocument.storyboard.shots.find(shot => !partial.card_ids.includes(shot.card_id))
+  const [legacyShot] = legacyDocument.storyboard.shots
   legacyDocument.groups.find(group => group.id === legacyShot.group_id).name = '长'.repeat(255)
-  legacyDocument.groups.push({ ...partial, id: partial.id + '-abcd0123', card_ids: [retainedMember] })
   legacyDocument.cards.push(...manualCards.map(id => ({ id, type: 'content.text', text: id })))
   legacyDocument.groups.push(manualStack)
   await request(canvasUrl(legacyTask.canvas_id), 'PUT', {
     request_id: randomUUID(), expected_revision: savedLegacy.revision, document: legacyDocument,
   })
   await legacyPage.reload()
-  const exposedId = partial.card_ids[1]
+  const exposedId = legacyShot.card_id
   await legacyPage.locator(`[data-card-id="${exposedId}"]`).waitFor()
   await legacyPage.getByRole('button', { name: '适应全部', exact: true }).click()
   const originalView = await cards(legacyPage, [legacy.ids[0], exposedId])
@@ -223,11 +219,10 @@ try {
   const beforeOrganizing = (await readLegacy()).document.groups
   await legacyPage.getByRole('button', { name: '布局', exact: true }).click()
   await legacyPage.getByRole('button', { name: '整理布局', exact: true }).click()
-  const organized = await poll(readLegacy, row => row.document.groups.filter(group => group.kind === 'stack').length === originalStacks.length + 1)
-  for (const originalStack of originalStacks) {
-    const restoredStack = organized.document.groups.find(group => group.kind === 'stack' && group.card_ids.includes(originalStack.card_ids[0]))
-    assert.ok(restoredStack)
-    assert.deepEqual(new Set(restoredStack.card_ids), new Set(originalStack.card_ids))
+  const organized = await poll(readLegacy, row => row.document.groups.filter(group => group.kind === 'stack').length === legacyDocument.storyboard.shots.length + 1)
+  for (const shot of legacyDocument.storyboard.shots) {
+    const restoredStack = organized.document.groups.find(group => group.kind === 'stack' && group.card_ids.includes(shot.card_id))
+    assert.deepEqual(restoredStack.card_ids, [shot.card_id])
   }
   assert.deepEqual(organized.document.groups.find(group => group.id === manualStack.id),
     beforeOrganizing.find(group => group.id === manualStack.id))
@@ -250,12 +245,9 @@ try {
   await desktop.setViewportSize({ width: 1440, height: 960 })
   const savedCanvas = () => request(canvasUrl(task.canvas_id))
   const [shot] = document.storyboard.shots
-  const stacks = document.groups.filter(group => group.kind === 'stack')
-  assert.equal(stacks.length, 4)
+  const stacks = stackedDocument.groups.filter(group => group.kind === 'stack')
   const own = stacks.find(group => group.card_ids.includes(shot.card_id))
-  const shared = stacks.find(group => group.name === '共享设计')
-  const sharedDesign = document.cards.find(card => card.type === 'direction.lighting')
-  assert.deepEqual(shared.card_ids, [sharedDesign.id])
+  assert.equal(stacks.length, 4)
   assert.ok(!stacks.some(group => group.card_ids.some(id => ids.includes(id))))
   const standalone = document.cards.filter(card => card.type.startsWith('content.') || card.type.startsWith('reference.'))
   assert.ok(standalone.every(card => !stacks.some(group => group.card_ids.includes(card.id))))
@@ -277,7 +269,8 @@ try {
   const reading = desktop.getByRole('dialog', { name: '堆叠内容（只读）', exact: true })
   await reading.waitFor()
   assert.equal(await reading.getByRole('article', { name: /^只读成员/ }).count(), own.card_ids.length)
-  await reading.getByRole('button', { name: 'Close', exact: true }).click()
+  await desktop.keyboard.press('Escape')
+  await reading.waitFor({ state: 'hidden' })
   const [beforeVideo] = await cards(desktop, [ids[0]])
   await stack.hover()
   await stack.getByRole('button', { name: '解除堆叠', exact: true }).click()
@@ -289,7 +282,7 @@ try {
   await closeCanvasDetails(desktop)
   const edited = await poll(savedCanvas, row => row.document.cards.find(card => card.id === shot.card_id)?.visible_result.text === '镜头说明仍可编辑')
   assert.ok(!edited.document.groups.some(group => group.id === own.id))
-  assert.ok(edited.document.edges.some(edge => edge.source_card === sharedDesign.id && edge.target_card === ids[0]))
+  assert.ok(edited.document.cards.find(card => card.id === ids[0]).prompt.segments.some(part => part.text?.includes('保持柔和侧光')))
   for (let i = 0; i < 30; i++) {
     await moveCard(desktop, ids[2]).press('Shift+ArrowRight')
     await moveCard(desktop, manualVideo).press('Shift+ArrowDown')
@@ -311,8 +304,8 @@ try {
   const finished = await poll(() => request(rerunUrl), result => ['succeeded', 'failed'].includes(result.status))
   assert.equal(finished.status, 'succeeded', JSON.stringify(finished))
   const diff = await request(rerunUrl + '/diff', 'POST', { expected_revision: edited.revision })
-  const newDesigns = diff.added.filter(card => card.type === 'direction.focus')
-  assert.equal(newDesigns.length, 2)
+  assert.equal(diff.added.filter(card => card.type === 'direction.shot').length, 1)
+  assert.ok(!diff.added.some(card => card.type === 'direction.focus'))
   await desktop.goto(url.replace(task.task_id, rerun.task_id))
   await openStoryboardReview(desktop)
   const review = desktop.getByRole('dialog', { name: '处理分镜提取结果', exact: true })
@@ -330,16 +323,14 @@ try {
   const applied = await poll(savedCanvas, row => row.document.storyboard.task_id === rerun.task_id)
   assert.ok(!applied.document.groups.some(group => group.id === own.id), 'the released design stack stays released')
   assert.deepEqual(applied.document.groups.find(group => group.id === untouched.id).card_ids, untouched.card_ids)
-  assert.ok(newDesigns.every(card => !applied.document.groups.some(group => group.card_ids.includes(card.id))))
   const newShot = applied.document.storyboard.shots.at(-1)
-  assert.ok(applied.document.groups.some(group => group.kind === 'stack' && group.card_ids.includes(newShot.card_id)))
-  assert.equal(applied.document.cards.filter(card => card.id === sharedDesign.id).length, 1)
+  assert.ok(applied.document.groups.some(group => group.id === newShot.group_id && group.card_ids.includes(newShot.card_id)))
   await review.waitFor({ state: 'hidden' })
   assert.deepEqual(await positions(), previousPositions)
   assert.deepEqual(await untouchedStack.boundingBox(), previousStack)
-  const [newVideo, ...newCards] = await cards(desktop, [...newShot.model_card_ids, ...newDesigns.map(card => card.id)])
+  const [newVideo, ...newCards] = await cards(desktop, [...newShot.model_card_ids, newShot.card_id])
   assert.ok(newVideo.y >= Math.max(...previousPositions.slice(0, ids.length).map(box => box.y + box.height)))
-  assert.ok(newCards.every(box => box && box.x < previousPositions[2].x), 'new designs stay by their owners when another shot has moved far to the right')
+  assert.ok(newCards.every(box => box && box.x < previousPositions[2].x), 'new shots stay by their productions when another shot has moved far to the right')
   assert.ok(newVideo.y < previousPositions.at(-1).y, 'unmapped video cards do not set the production lane tail')
   assert.ok(Math.abs(newVideo.x - previousPositions[0].x) < 1, 'a recovered application uses the existing production lane')
   assert.equal(applyRequests.length, 2)
@@ -351,7 +342,7 @@ try {
   await poll(savedCanvas, row => row.document.storyboard.task_id === rerun.task_id)
   await desktop.reload()
   await desktop.locator(`[data-card-id="${newShot.model_card_ids[0]}"]`).waitFor()
-  assert.deepEqual(await cards(desktop, [...newShot.model_card_ids, ...newDesigns.map(card => card.id)]), [newVideo, ...newCards])
+  assert.deepEqual(await cards(desktop, [...newShot.model_card_ids, newShot.card_id]), [newVideo, ...newCards])
   console.log(output)
 } finally {
   await cleanup()

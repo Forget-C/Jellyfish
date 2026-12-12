@@ -456,7 +456,11 @@ try {
   await request(controls, 'POST', { storyboard_review_release: 100 })
   const renumberId = crypto.randomUUID()
   const renumber = chapters + '/chapter-a/storyboard-drafts/' + renumberId
-  const three = await request(renumber + query, 'PUT', division)
+  let three = await request(renumber + query, 'PUT', division)
+  for (const scene_id of ['m', 'a']) {
+    await request(renumber + '/context' + query, 'PUT', { scene_id, revision: three.revision, model_id: 'story-video-model' })
+    three = await request(renumber + query)
+  }
   const keep = await request(renumber + '/generate' + query, 'POST', { revision: three.revision, scene_id: 'm' })
   const two = await request(renumber + query, 'PUT', { ...division, scenes: scenes.slice(1), revision: three.revision })
   await request(renumber + '/generate' + query, 'POST', { revision: two.revision })
@@ -465,9 +469,19 @@ try {
   const reordered = await request(renumber + query)
   assert.equal(reordered.runs[0].task_id, keep.runs[0].task_id)
   await request(renumber + '/deliver' + query, 'POST', { revision: two.revision, task_ids: reordered.runs.map(run => run.task_id) })
+  await page.reload()
   const renumbered = await request(api + '/api/v1/studio/generation-canvases/' + keep.canvas_id + query)
   assert.deepEqual(renumbered.document.cards.filter(card => card.type === 'direction.shot').map(card => card.name),
     ['第1场 · 镜头 01', '第2场 · 镜头 01'])
+  for (const shot of renumbered.document.storyboard.shots) {
+    const owner = renumbered.document.cards.find(card => card.id === shot.card_id)
+    assert.equal(owner.productions.length, 1)
+    assert.deepEqual(owner.productions, shot.model_card_ids.map(model_card_id => ({ model_card_id, role: 'segment' })))
+    const video = renumbered.document.cards.find(card => card.id === shot.model_card_ids[0])
+    assert.equal(video.model_id, 'story-video-model')
+    assert.ok(video.prompt.segments.some(part => part.text))
+    assert.ok(video.config.seconds > 0)
+  }
   const remainingId = crypto.randomUUID()
   const remaining = chapters + '/chapter-a/storyboard-drafts/' + remainingId
   const only = { ...scenes[1], selected: false }
