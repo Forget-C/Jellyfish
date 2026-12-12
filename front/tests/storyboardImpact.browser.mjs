@@ -10,10 +10,10 @@ const { chromium } = createRequire(import.meta.url)('playwright')
 const root = fileURLToPath(new URL('..', import.meta.url))
 const output = await browserOutput('jellyfish-chapter-canvas-')
 const context = process.env.CANVAS_TEST_CONTEXT !== '0'
-const api = 'http://127.0.0.1:8598'
+const api = 'http://127.0.0.1:8807'
 const backend = spawn(process.env.CANVAS_TEST_PYTHON || 'python3', ['-m', 'tests.generation_canvas_runtime_browser_server'], {
   cwd: join(root, '../backend'), env: { ...process.env, CANVAS_BROWSER_SCENE_OBJECTS: '1', CANVAS_BROWSER_STORYBOARD_REEXTRACT: '1', CANVAS_TEST_CONTEXT: context ? '1' : '0', CANVAS_BROWSER_STORYBOARD_RECOVERY: '1',
-    CANVAS_BROWSER_MEDIA_STORAGE: join(output, 'media'), PYTHONPATH: join(root, '../backend'), CANVAS_BROWSER_DATABASE: join(output, 'browser.sqlite'), CANVAS_BROWSER_PORT: '8598' }, stdio: ['ignore', 'pipe', 'pipe'],
+    CANVAS_BROWSER_MEDIA_STORAGE: join(output, 'media'), PYTHONPATH: join(root, '../backend'), CANVAS_BROWSER_DATABASE: join(output, 'browser.sqlite'), CANVAS_BROWSER_PORT: '8807' }, stdio: ['ignore', 'pipe', 'pipe'],
 })
 captureBackend(backend, output)
 let server, browser, page
@@ -26,7 +26,7 @@ try {
     await delay(250)
   }
   assert.ok(ready)
-  server = await createServer({ root, cacheDir: join(output, 'vite-cache'), server: { host: '127.0.0.1', port: 4598, strictPort: true, open: false, proxy: { '/api': api } } })
+  server = await createServer({ root, cacheDir: join(output, 'vite-cache'), server: { host: '127.0.0.1', port: 4607, strictPort: true, open: false, proxy: { '/api': api } } })
   await server.listen()
   browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL || 'chrome' })
   page = await browser.newPage({ viewport: { width: 1366, height: 768 } })
@@ -46,7 +46,7 @@ try {
     assert.ok(response.ok, await response.clone().text())
     return (await response.json()).data
   }
-  const origin = 'http://127.0.0.1:4598'
+  const origin = 'http://127.0.0.1:4607'
   const query = '?project_id=canvas-project'
   const controls = api + '/test/runtime-controls'
   const button = name => page.getByRole('button', { name, exact: true })
@@ -79,6 +79,70 @@ try {
   await button('确认划分').click()
   const range = page.getByRole('navigation', { name: '场次范围' })
   await range.getByText('已选 5/5').waitFor()
+  const manage = button('管理解释')
+  const saveShared = button('保存共享解释')
+  const explanation = page.getByRole('textbox', { name: '解释内容', exact: true })
+  const originalNotes = await read()
+  await manage.click()
+  await range.getByText('已选 5/5').waitFor()
+  await button('添加选段解释').click()
+  const passage = page.getByRole('textbox', { name: '解释范围原文' })
+  assert.equal(await passage.inputValue(), raw)
+  await passage.press('Home')
+  await passage.press('ArrowRight')
+  for (let i = 0; i < 4; i++) await passage.press('Shift+ArrowRight')
+  await button('确定选段').click()
+  await page.getByText('适用场次 · 第一场、第二场', { exact: true }).waitFor()
+  await explanation.fill('窗外的光线逐渐变暗')
+  await saveShared.click()
+  await manage.and(page.locator(':focus')).waitFor()
+  const withShared = await read()
+  assert.deepEqual(withShared.contexts, originalNotes.contexts)
+  assert.deepEqual(withShared.scenes, originalNotes.scenes)
+  assert.equal(withShared.shooting_notes[0].excerpt, '身。起身')
+  await manage.press('Enter')
+  await button('定位原文').click()
+  await page.waitForFunction(node => node.value.slice(node.selectionStart, node.selectionEnd) === '身。起身', await passage.elementHandle())
+  await passage.press('Escape')
+  await button('定位原文').and(page.locator(':focus')).waitFor()
+  await button('本场排除').click()
+  await page.getByText('适用场次 · 第二场', { exact: true }).waitFor()
+  await saveShared.click()
+  await manage.waitFor()
+  assert.deepEqual((await read()).shooting_notes[0].excluded, ['1'])
+  assert.equal(await page.getByText(/采用解释.*窗外的光线/).count(), 0)
+  await button('查看场次 · 第二场').click()
+  await page.getByText(/采用解释.*窗外的光线/).waitFor()
+  await button('查看场次 · 第一场').click()
+  await manage.click()
+  await button('恢复本场').click()
+  await explanation.fill('晨光落在窗框上')
+  await button('返回分镜配置').click()
+  await button('继续编辑').click()
+  await button('继续编辑').waitFor({ state: 'hidden' })
+  assert.equal(await explanation.inputValue(), '晨光落在窗框上')
+  await page.context().setOffline(true)
+  await saveShared.click()
+  await page.getByRole('region', { name: '管理解释' }).getByRole('alert').waitFor()
+  assert.equal(await explanation.inputValue(), '晨光落在窗框上')
+  await page.context().setOffline(false)
+  await saveShared.click()
+  await manage.and(page.locator(':focus')).waitFor()
+  await page.reload()
+  const applied = page.getByText(/采用解释.*晨光落在窗框上/)
+  await applied.waitFor()
+  await button('查看场次 · 第二场').click()
+  await button('查看场次 · 第三场').click()
+  await applied.waitFor({ state: 'hidden' })
+  await button('查看场次 · 第二场').click()
+  await applied.waitFor()
+  await manage.click()
+  await button('添加全章解释').click()
+  await page.getByText(/适用场次 · 第一场、第二场、第三场、第四场、第五场/).waitFor()
+  await page.screenshot({ path: join(output, 'shared-notes.png') })
+  await button('移除解释').last().click()
+  await button('返回分镜配置').click()
+  await button('查看场次 · 第一场').click()
   const tools = [page.getByRole('checkbox', { name: '全选' }), button('批量提取对象'), button('目标视频模型')]
   const checkTools = async () => {
     const centers = await Promise.all(tools.map(async tool => {

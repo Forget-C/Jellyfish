@@ -1,5 +1,5 @@
 import { useStoryboardImpact } from './useStoryboardImpact'
-import { intersects, StoryboardNotes } from './StoryboardNotes'
+import { notesChanged, StoryboardNotes } from './StoryboardNotes'
 import { StoryboardObjectCards } from './StoryboardObjectCards'
 import { VideoModelPicker } from './StoryboardVideoModel'
 import { xStoryboardWindow } from './storyboardWindow'
@@ -121,9 +121,7 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
     }))
     try {
       const affected = draft.scenes.filter(item => {
-        const applied = (list: typeof notes) => JSON.stringify(list.filter(entry => intersects(entry, item) &&
-          !entry.excluded?.includes(item.id) && entry.choice !== 'skip').map(entry => [entry.id, entry.scope, entry.choice, entry.text]))
-        if (applied(notes) !== applied(draft.shooting_notes || [])) return true
+        if (notesChanged(draft.shooting_notes || [], notes, item)) return true
         if (item.id !== scene.id) return false
         if (note.trim() !== (initial?.note || '') || (model ?? null) !== (initial?.model_id ?? null)) return true
         const old = initial?.objects || []
@@ -169,6 +167,7 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
         <p>{Array.from(draft.raw_text).slice(scene.span.start, scene.span.end).join('')}</p>
         <h3>{uiText("拍摄解释")}</h3>
         <StoryboardNotes {...{ projectId, chapterId, draft, scene, notes }} onChange={setNotes} />
+        <h4>{uiText("本场补充")}</h4>
         <Input.TextArea aria-label={uiText("拍摄解释")} value={note} maxLength={10000} rows={4} onChange={event => setNote(event.target.value)} />
         <h3>{uiText("对象参考")}</h3>
         {expired && <Alert type="warning" message={uiText("「{{name}}」的项目参考已失效", { name: scene.title })}
