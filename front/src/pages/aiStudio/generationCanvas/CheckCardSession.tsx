@@ -1,7 +1,7 @@
 import { useUiText } from '../../../uiText'
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
 import { ApiError, StudioGenerationCanvasesService as Canvases } from '../../../services/generated'
-import type { CanvasCheckContent, CanvasCheckItem, CanvasCheckPreview, CanvasCheckReportRead, CheckCard } from '../../../services/generated'
+import type { CanvasContentCheckPreview, CanvasCheckItem, CanvasCheckPreview, CanvasCheckReportRead, CheckCard } from '../../../services/generated'
 import type { CardRendererProps } from './rendererRegistry'
 import { useGraphRules } from './CanvasCatalogContext'
 import { designFieldEntries, isReferenceDesign } from './designFieldReferences'
@@ -26,7 +26,9 @@ export function checkApplicability(previous: CanvasCheckItem | undefined, curren
 export function productApplicability(report: CanvasCheckReportRead, item: CanvasCheckItem | undefined, document: CardRendererProps['document']) {
   if (report.content) {
     const source = document.cards?.find(card => card.id === report.content?.card_id)
-    if (!source || !('text' in source) || source.text !== report.content.text) return '内容已变化，原结论待复核'
+    const same = source && (report.content.file_id ? 'file_id' in source && source.file_id === report.content.file_id
+      : 'text' in source && source.text === report.content.text)
+    if (!same) return '内容已变化，原结论待复核'
   }
   const standard = item?.standard
   if (!standard || !item || standard.id === report.id || standard.id === report.recheck?.report_id) return ''
@@ -54,7 +56,7 @@ function useCheckSession(props: CheckSessionProps) {
   const direct = raw.type?.startsWith('model.') === true
   const card: CheckCard = direct ? { id: raw.id } : raw as CheckCard
   const { cardTitles, cardDefinitions } = useGraphRules()
-  const [preview, setPreview] = useState<CanvasCheckPreview & { content?: CanvasCheckContent }>()
+  const [preview, setPreview] = useState<CanvasCheckPreview & Partial<Pick<CanvasContentCheckPreview, 'content' | 'observation_method'>>>()
   const [checkModelId, setCheckModelId] = useState<string>()
   const [reports, setReports] = useState<CanvasCheckReportRead[]>([])
   const [reportSelection, setReportSelection] = useState<{ id: string; itemId?: string }>()
@@ -79,7 +81,7 @@ function useCheckSession(props: CheckSessionProps) {
     .filter(edge => edge.target_card === cardId && edge.target_port === 'check_basis').map(edge => edge.source_card)
   const [selectedTarget, setTargetId] = useState<string>()
   const targetId = selectedTarget && targets.includes(selectedTarget) ? selectedTarget : targets[0]
-  const contentTarget = document.cards?.find(row => row.id === targetId && row.type === 'content.text')
+  const contentTarget = document.cards?.find(row => row.id === targetId && ['content.text', 'content.image', 'content.video'].includes(row.type || ''))
   const saved = props.savedCard?.type === raw.type && props.savedCard?.id === cardId
   const observedIds = preview?.basis?.observed_model_inputs || []
   const observedKey = JSON.stringify(observedIds)

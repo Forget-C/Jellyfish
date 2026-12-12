@@ -475,13 +475,13 @@ class ImageContentCard(MediaContentCard):
     """图片内容卡只有一个图片输出位置。"""
     type: Literal['content.image'] = 'content.image'
     frame_origin: CanvasVideoFrameOrigin | None = Field(default=None, exclude_if=lambda value: value is None)
-    output_ports: ClassVar[tuple[str, ...]] = ('image',)
+    output_ports: ClassVar[tuple[str, ...]] = ('image', 'check_basis')
 
 
 class VideoContentCard(MediaContentCard):
     """视频内容保留完整文件及自带音轨。"""
     type: Literal['content.video'] = 'content.video'
-    output_ports: ClassVar[tuple[str, ...]] = ('video',)
+    output_ports: ClassVar[tuple[str, ...]] = ('video', 'check_basis')
 
 
 class AudioContentCard(MediaContentCard):
@@ -556,11 +556,20 @@ class ShotDesignCard(DesignCard):
         return self
 
 
+class LegacyCriterion(BaseModel):
+    """升级前整卡身份、来源与限制仅供回看，不参与验收。"""
+    model_config = ConfigDict(extra='forbid')
+    criterion_id: str | None = None
+    source_locator: str = ''
+    scope: DesignScope = Field(default_factory=DesignScope)
+
+
 class CheckCard(CardDefinition):
-    """观察单一模型生成目标。目标身份来自专用连线，报告不属于编辑文档。"""
+    """通过专用连线观察多张直连的生成卡和内容卡，报告不属于编辑文档。"""
     type: Literal['review.check'] = 'review.check'
     name: str = ''
     acceptance_requirements: AcceptanceRequirements = Field(default_factory=list, exclude_if=lambda value: not value)
+    legacy_criterion: LegacyCriterion | None = Field(default=None, exclude_if=lambda value: value is None)
     # Read pre-category documents with their original selection; new cards are initialized on save.
     enabled_categories: list[str] = Field(default_factory=lambda: ['P06'], max_length=64)
     post_check_categories: list[str] = Field(default_factory=lambda: ['R01', 'R02', 'R03', 'R04', 'R05', 'R06'], max_length=64)

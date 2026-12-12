@@ -1,3 +1,4 @@
+import { designPhaseLabel } from './designScope'
 import { AcceptanceRequirementsEditor } from './AcceptanceRequirementsEditor'
 import { currentLanguage } from '../../../i18n'
 import { uiText, useUiText } from '../../../uiText'
@@ -11,7 +12,7 @@ import { WorkbenchDialogActions } from '../../../components/workbench/WorkbenchM
 import { CanvasEditorFooter, CanvasEditorTitle } from './CanvasCardEditor'
 import { CanvasEditorTabs } from './CanvasEditorTabs'
 import { PostCheckPanel } from './PostCheckPanel'
-import { BasisDetails, CheckReportDetails, StandardScope } from './CheckReportDetails'
+import { BasisDetails, CheckReportDetails, FixedContent, StandardScope } from './CheckReportDetails'
 import { checkApplicability, productApplicability, reportPending, useCheckCard } from './CheckCardSession'
 import './checkCard.css'
 
@@ -189,6 +190,7 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
       {reports[0] && report.id !== reports[0].id && <Button variant="quiet" onClick={() => { setFilter('all'); state.openReport(reports[0].id) }}>{uiText("查看最新报告")}</Button>}
     </> : <p role="status">{selectedId ? loading ? uiText("正在读取指定报告") : uiText("指定报告暂不可用") : uiText("暂无此范围的检查记录")}</p>}
   </section>
+  const legacy = card.legacy_criterion
   const targetName = state.cardName(state.targetId)
   return <ConfigProvider componentDisabled={false}><section ref={owner} className="generation-check-editor" aria-label={uiText("验收卡配置")} onScrollCapture={event => {
     const page = event.target
@@ -210,13 +212,25 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
         <CanvasEditorTabs activeKey={tab} onChange={setTab} items={[
           ...direct ? [] : [{ key: 'requirements', label: uiText("验收要求"), children:
             <section className="canvas-editor-tab-page generation-check-page">
+              {legacy && (legacy.scope?.description || legacy.scope?.phase || legacy.scope?.condition || legacy.source_locator) && <details>
+                <summary>{uiText("旧卡限制与来源（仅供回看，不参与验收）")}</summary>
+                {legacy.scope?.description && <p>{uiText("适用范围：")}{legacy.scope.description}</p>}
+                {legacy.scope?.phase && <p>{uiText("制作阶段：")}{uiText(designPhaseLabel(legacy.scope.phase))}</p>}
+                {legacy.scope?.condition && <p>{uiText("适用条件：")}{legacy.scope.condition}</p>}
+                {legacy.source_locator && <p>{uiText("卡片原始来源")} · {legacy.source_locator}</p>}
+              </details>}
               <AcceptanceRequirementsEditor footer={tab === 'requirements' && visible ? footer : null}
                 onUndoDesign={state.onUndoDesign} card={card} document={state.document} disabled={disabled} onChange={onChange} />
             </section> }],
           ...contentTarget ? [{ key: 'post', label: uiText("产物验收"), children:
             <section className="canvas-editor-tab-page generation-check-page">
-              <strong>{uiText("文本内容卡")} · {contentTarget.id}</strong>
-              <p style={{ whiteSpace: 'pre-wrap' }}>{state.preview?.content?.text}</p>
+              <strong>{targetName} · {contentTarget.id}</strong>
+              {state.preview?.content?.file_id
+                ? <FixedContent content={state.preview.content} active={visible && tab === 'post'} />
+                : <p style={{ whiteSpace: 'pre-wrap' }}>{state.preview?.content?.text}</p>}
+              {state.preview?.observation_method === 'video_frame' && <p>{uiText("只观察实际解码的静帧。其他时刻、动作过程和音轨未核验。")}</p>}
+              {(state.preview?.observation_method === 'video_sequence' || state.preview?.observation_method === 'video_mixed')
+                && <p>{uiText("视频序列按采样画面核对可见过程，证据时间为模型估计。音轨和声画同步未核验。")}</p>}
               {items.map(item => <div className="generation-check-item" key={item.id}>
                 <span>{itemName(item)}</span>
                 {item.reason && <p>{item.reason}</p>}

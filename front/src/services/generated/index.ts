@@ -441,6 +441,7 @@ export type { LabChatSnapshot } from './models/LabChatSnapshot';
 export type { LabModels } from './models/LabModels';
 export type { LabRecordedMessage } from './models/LabRecordedMessage';
 export type { LastFrameCard } from './models/LastFrameCard';
+export type { LegacyCriterion } from './models/LegacyCriterion';
 export type { LibraryCopyRequest } from './models/LibraryCopyRequest';
 export type { LogLevel } from './models/LogLevel';
 export type { MediaArtifactRead } from './models/MediaArtifactRead';

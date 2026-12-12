@@ -88,7 +88,7 @@ try {
   await dialog.getByText('来源：原文第1行', { exact: true }).waitFor()
   const height = (await row(2).boundingBox()).height
   await row(2).fill('沿墙慢慢前行。'.repeat(40))
-  assert.ok((await row(2).boundingBox()).height > height)
+  await page.waitForFunction(previous => document.querySelector('[aria-label="要求内容 2"]').getBoundingClientRect().height > previous, height)
   await dialog.getByRole('button', { name: '更多操作：要求内容 2', exact: true }).click()
   await page.getByRole('menuitem', { name: '删除' }).click()
   assert.equal(await row(2).inputValue(), '第3处动作')
@@ -112,6 +112,97 @@ try {
   await dialog.getByRole('button', { name: '重试保存' }).click()
   await page.getByLabel('画布保存状态').getByText('已保存', { exact: true }).waitFor()
   assert.equal((await (await fetch(url)).json()).data.document.cards[0].acceptance_requirements[1].content, '重试后保留')
+  const legacy = (await (await fetch(base, { method: 'POST', headers: json, body: JSON.stringify({ name: '旧要求' }) })).json()).data
+  const imported = await fetch(api + '/test/history/criterion/' + legacy.id, { method: 'POST' })
+  assert.ok(imported.ok, await imported.text())
+  await page.goto('http://127.0.0.1:4817/canvases/' + legacy.id)
+  const reopened = await openCanvasCard(page, 'legacy')
+  await reopened.getByRole('tab', { name: '验收要求' }).click()
+  assert.equal(await row(1).inputValue(), '@视频1 左手握伞')
+  await reopened.getByText('旧卡限制与来源（仅供回看，不参与验收）').click()
+  await reopened.getByText(/夜间有效/).waitFor()
+  await reopened.getByText(/第三章原文/).waitFor()
+  assert.equal(await reopened.locator('input[value=夜间有效], textarea:has-text("夜间有效")').count(), 0)
+  const sample = (await (await fetch(base, { method: 'POST', headers: json, body: JSON.stringify({ name: '候选覆盖' }) })).json()).data
+  const sampleUrl = base + '/' + sample.id
+  const cards = [{ id: 'review', type: 'review.check' }, { id: 'images', type: 'model.image' },
+    ...Array.from({ length: 18 }, (_, index) => ({ id: 'clip' + index, type: 'model.video' }))]
+  const connect = async count => {
+    const { document, revision } = (await (await fetch(sampleUrl)).json()).data
+    const edges = cards.slice(1, count + 1).map(source => ({
+      id: 'edge-' + source.id, source_card: source.id, source_port: 'check_basis', target_card: 'review', target_port: 'check_basis',
+    }))
+    const saved = await fetch(sampleUrl, { method: 'PUT', headers: json, body: JSON.stringify({
+      request_id: 'connect-' + revision, expected_revision: revision, document: { ...document, cards: revision ? document.cards : cards,
+        display_titles: { 'card:images': '雨夜' }, edges, input_order: { review: { check_basis: edges.map(edge => edge.id) } } },
+    }) })
+    assert.ok(saved.ok, await saved.text())
+  }
+  await connect(1)
+  const submissions = []
+  page.on('request', request => {
+    if (request.method() === 'POST' && /checks|analysis|runs/.test(request.url())) submissions.push(request.url())
+  })
+  await page.route('**/studio/files/image-*/download*', route => route.fulfill({
+    contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"></svg>',
+  }))
+  await page.route('**/' + sample.id + '/cards/review/outputs*', async route => {
+    const response = await route.fetch()
+    const body = await response.json()
+    const outputs = Array.from({ length: 4 }, (_, position) => ({
+      source: { canvas_id: sample.id, card_id: 'images', port_id: 'image', position },
+      token: '@图片' + (position + 1), modality: 'image', available: position !== 1, file_id: 'image-' + position,
+    }))
+    body.data.candidates.splice(0, 1, ...outputs)
+    await route.fulfill({ response, json: body })
+  })
+  const openReview = async () => {
+    await page.goto('http://127.0.0.1:4817/canvases/' + sample.id)
+    await openCanvasCard(page, 'review')
+    await dialog.getByRole('tab', { name: '验收要求' }).click()
+    await dialog.getByRole('button', { name: /雨夜.*@图片1/ }).waitFor()
+  }
+  await openReview()
+  const strip = dialog.getByRole('region', { name: '关联来源' })
+  const used = strip.locator('.generation-material-adopted')
+  assert.equal(await used.count(), 0)
+  await add.click()
+  await row(1).fill('  ')
+  assert.equal(await used.count(), 0)
+  await row(1).fill('检查雨夜的光线')
+  assert.equal(await used.count(), 4)
+  const broken = strip.getByRole('button', { name: /@图片2/ })
+  const issue = await broken.locator('.generation-material-reference-issue').boundingBox()
+  const mark = await broken.locator('.generation-material-adopted').boundingBox()
+  assert.ok(issue.x + issue.width < mark.x)
+  await dialog.getByRole('button', { name: '关联目标 1 张' }).click()
+  await page.getByRole('list', { name: '关联目标' }).getByText('雨夜').waitFor()
+  await row(1).click()
+  await page.getByLabel('画布保存状态').getByText('已保存', { exact: true }).waitFor()
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 })
+    await connect(19)
+    await openReview()
+    const toggle = dialog.getByRole('switch', { name: '启用', exact: true }).first()
+    await toggle.click()
+    assert.equal(await used.count(), 0)
+    await toggle.click()
+    assert.ok(await used.count() > 0)
+    await strip.getByRole('button', { name: /素材更多/ }).click()
+    const entries = page.locator('.canvas-association-list-item:visible')
+    await entries.last().waitFor()
+    assert.equal(await entries.count(), 22)
+    assert.match(await entries.last().innerText(), /使用中.*尚无生成结果/s)
+    await entries.last().click()
+    await page.locator('.canvas-association-inspect:visible').getByText('尚无生成结果').waitFor()
+    await page.keyboard.press('Escape')
+    await page.getByLabel('画布保存状态').getByText('已保存', { exact: true }).waitFor()
+    await connect(1)
+    await openReview()
+    await dialog.getByRole('button', { name: '关联目标 1 张' }).waitFor()
+    assert.equal(await used.count(), 4)
+  }
+  assert.deepEqual(submissions, [])
 } catch (error) {
   await page?.screenshot({ path: join(output, 'failure.png') }).catch(() => {})
   throw error
