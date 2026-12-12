@@ -35,13 +35,21 @@ def generation_authorization(turn: CanvasAssistantTurn, document: CanvasDocument
     """Freeze the selected model card and quantity without interpreting model output as permission."""
     authority = explicit_generation_quantity(turn.text)
     context = turn.context
-    if authority is None or turn.revises or not context or context['scope'] != 'selection':
+    if turn.revises or not context:
+        return None
+    if authority is None:
+        request = turn.text.strip()
+        if re.fullmatch(r'(?:请|帮我|给我)?(?:再)?生成(?:几版|一些|多个版本|[^，,。？！?]+版[，,]改(?:成|为).+版)?[。！!]?', request):
+            turn.reply += '\n\n请明确生成数量，例如「生成两版」。本次未提交生成。'
+        elif re.fullmatch(r'(?:请|帮我)?(?:选择|挑选|选)(?:一个|个)?模型(?:后|并|再)?生成[^？?]*', request):
+            turn.reply += '\n\n请先确认生成模型，在生成卡上保存配置后再指定生成数量。本次未提交生成。'
         return None
     count, waits_for_edit, review = authority
     target_ids = set(context['target_card_ids'])
     model_cards = [card for card in document.cards if card.id in target_ids and card.type.startswith('model.')
                    and shot_request_matches(turn.text, document, card.id)]
-    if len(model_cards) != 1:
+    if context['scope'] != 'selection' or len(model_cards) != 1:
+        turn.reply += '\n\n请选择一张生成卡，核对当前配置后再指定生成数量。本次未提交生成。'
         return None
     card_id = model_cards[0].id
     state, error = ('waiting_approval', None) if waits_for_edit else ('queued', None)
@@ -77,9 +85,8 @@ async def update_generation_for_decision(db: AsyncSession, canvas_id: str, sourc
                 entry.expected_revision = max(entry.expected_revision, revision)
             if any(group.state == 'pending' for group in relevant):
                 return
-            applied = any(group.state == 'applied' for group in relevant)
-            superseded = any(group.state == 'superseded' for group in relevant)
-            proposal_state = 'applied' if applied and not superseded else 'rejected'
+            applied = relevant and all(group.state == 'applied' for group in relevant)
+            proposal_state = 'applied' if applied else 'rejected'
             revision = entry.expected_revision
         elif proposal.card_id not in input_cards:
             proposal_state = 'rejected'

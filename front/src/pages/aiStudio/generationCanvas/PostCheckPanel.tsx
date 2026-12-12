@@ -43,7 +43,7 @@ type Props = {
 /** Preview the chosen product before any provider work, with the call count visible. */
 export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, cardId, savedRevision, active, disabled, reports, onReport, card, updateCard, configDisabled, onRefreshReports, targetReportId, targetSerial, onOpenReport, onCancel, cancelling }: Props) {
   const uiText = useUiText()
-  const { direct, document } = useCheckCard()
+  const { direct, document, targetId, modelOutputs } = useCheckCard()
   const footer = useContext(CanvasEditorFooter)
   const [products, setProducts] = useState<CanvasCheckProduct[]>()
   const [selection, setSelected] = useState<CanvasCheckProduct>()
@@ -57,13 +57,13 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
     let current = true
     Canvases.canvasCheckProducts({ projectId, canvasId, cardId }).then(response => {
       if (!current) return
-      const rows = response.data || []
+      const rows = (response.data || []).filter(row => row.source.card_id === targetId)
       setProducts(rows)
     }).catch(() => {
       if (current) { setProducts(undefined); setError(uiText("读取历史产物失败")) }
     })
     return () => { current = false }
-  }, [uiText, projectId, canvasId, cardId, savedRevision, refresh, active])
+  }, [uiText, projectId, canvasId, cardId, savedRevision, refresh, active, targetId])
 
   const handledTarget = useRef<number>()
   useEffect(() => {
@@ -71,6 +71,12 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
     const report = reports.find(row => row.id === targetReportId)
     if (report?.product) { setSelected(report.product); handledTarget.current = targetSerial }
   }, [targetReportId, targetSerial, reports, products])
+  const currentOutputs = targetId ? modelOutputs?.[targetId] : undefined
+  const productLabel = (row: CanvasCheckProduct) => {
+    const current = row.result_set_id && currentOutputs?.some(output =>
+      output.result_set_id === row.result_set_id && output.source.position === row.source.position)
+    return (current ? uiText('当前输出') + ' · ' : '') + historicalProductOptionLabel(row)
+  }
   const product = products?.find(row => productKey(row) === selected)
   const unavailable = !!selection && !!products && !product
   const runId = product?.run_id
@@ -122,11 +128,11 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
       <Select aria-label={uiText("历史产物")} placeholder={uiText("请选择要检查的具体产物")} value={unavailable ? historicalProductOptionLabel(selection) : selected} allowClear
         disabled={running} onChange={value => { setSelected(products?.find(row => productKey(row) === value)); setPreview(undefined); setError('') }}
         options={products?.map(row => ({ value: productKey(row),
-          label: historicalProductOptionLabel(row) }))} />
+          label: productLabel(row) }))} />
     </label>
     <Button size="small" variant="quiet" disabled={running}
       onClick={() => { setPreview(undefined); setError(''); setRefresh(value => value + 1); onRefreshReports() }}>{uiText("刷新历史产物和报告")}</Button>
-    {products?.length === 0 && <p>{uiText("暂无此生成目标的历史产物")}</p>}
+    {products?.length === 0 && <p>{uiText("尚无生成结果")}</p>}
     {unavailable && <p role="alert">{uiText("所选产物已失效，请重新选择")}</p>}
     {selected && !unavailable && !fixed && !error && <p role="status">{uiText("正在读取所选产物")}</p>}
     {fixed && <>

@@ -36,6 +36,7 @@ try {
   browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL })
   page = await browser.newPage({ viewport: { width: 1440, height: 1000 } })
   page.setDefaultTimeout(12000)
+  page.setDefaultNavigationTimeout(60000)
   await page.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
   const request = async (url, method = 'GET', body) => {
     const response = await fetch(url, { method, headers: json, body: body ? JSON.stringify(body) : undefined })
@@ -71,9 +72,15 @@ try {
     }
     throw new Error('generation did not finish')
   }
+  await page.goto(`http://127.0.0.1:4317/projects/canvas-project/chapters/${chapter.id}/canvases/${canvas.id}`)
+  await openCanvasCard(page, 'check')
+  await page.getByRole('tab', { name: '生成后检查', exact: true }).click()
+  await page.getByText('尚无生成结果', { exact: true }).waitFor()
+  assert.ok(await page.getByRole('button', { name: '检查所选产物', exact: true }).isDisabled())
+  await page.goto('about:blank')
   const original = await run('first')
   document.cards[0].prompt.segments[0].text = '换成蓝伞'
-  document.cards[0].acceptance_requirements = [{ id: 'red', stage: 'post', scope: '第一段开头', content: '保留红伞' }]
+  document.cards[1].acceptance_requirements = [{ id: 'red', stage: 'post', scope: '第一段开头', content: '保留红伞' }]
   await request(canvasUrl, 'PUT', { request_id: 'edit', expected_revision: 1, document: withFixedSource(canvas, document) })
   await run('partial', true)
   assert.deepEqual((await request(controlUrl)).check_calls, [])
@@ -88,7 +95,8 @@ try {
     await panel.locator('.ant-select').click()
     await page.locator('.ant-select-dropdown:visible').getByText(label).click()
   }
-  await choose(/修订 1.*完整交付/)
+  const currentBefore = (await request(storyboardCanvasApi(base, canvas.id, '/runtime'))).current_outputs
+  await choose(/当前输出.*修订 1.*完整交付/)
   await editor.locator('footer').getByText('controlled-text · 产物 1 份 · 文字模型检查 · 预计调用 1 次', { exact: true }).waitFor()
   await editor.getByRole('tab', { name: '检查记录' }).click()
   await page.route(/checks\/check\/products(?:\?|$)/, async route => {
@@ -110,6 +118,7 @@ try {
   const report = page.getByRole('region', { name: '检查报告', exact: true })
   await report.getByText('此结论仅适用于固定历史产物', { exact: true }).waitFor()
   await report.getByText('第一段第二段第三段', { exact: true }).filter({ visible: true }).waitFor()
+  assert.equal(await report.getByText('验收标准已变化，原结论待复核', { exact: true }).count(), 0)
   const history = await request(storyboardCanvasApi(base, canvas.id, `/checks/check/reports`))
   assert.equal(history[0].product.run_id, original.run_id)
   const tasks = await request(`${api}/api/v1/film/tasks?project_id=canvas-project`)
@@ -119,6 +128,7 @@ try {
   await editor.getByRole('tab', { name: '生成后检查', exact: true }).click()
   await choose(/修订 2.*生成失败/)
   await panel.getByText(/固定文字产物.*保留片段/).waitFor()
+  assert.deepEqual((await request(storyboardCanvasApi(base, canvas.id, '/runtime'))).current_outputs, currentBefore)
   assert.equal((await request(controlUrl)).check_calls.length, 1, 'changing selection does not call the model')
   await editor.getByRole('tab', { name: '检查记录', exact: true }).click()
   await report.getByRole('button', { name: '补充说明后重新检查', exact: true }).click()
@@ -138,6 +148,11 @@ try {
   await panel.getByRole('button', { name: '查看对应报告', exact: true }).last().click()
   await report.getByText(/本次仅保留部分产物/).waitFor()
   assert.equal((await request(controlUrl)).check_calls.length, 3)
+  await page.reload()
+  await openCanvasCard(page, 'check')
+  await editor.getByRole('tab', { name: '检查记录', exact: true }).click()
+  await report.getByText(/固定文字产物.*保留片段/).click()
+  await report.getByText(new RegExp('节点 ' + (await request(storyboardCanvasApi(base, canvas.id, '/checks/check/reports')))[0].product.node_id)).waitFor()
   console.log('historical text, one-shot pinned recheck, and retained partial text passed')
 } catch (error) {
   await page?.screenshot({ path: join(output, 'failure.png') }).catch(() => {})

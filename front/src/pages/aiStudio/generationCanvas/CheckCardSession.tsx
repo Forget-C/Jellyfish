@@ -28,8 +28,9 @@ export function productApplicability(report: CanvasCheckReportRead, item: Canvas
   if (!standard || !item || standard.id === report.id || standard.id === report.recheck?.report_id) return ''
   const target = report.basis.target_card_id
   const owner = item.source.card_id
-  const linked = target === owner || document.edges?.some(edge => edge.source_card === owner
-    && edge.target_card === target && edge.target_port === 'acceptance_basis')
+  const linked = target === owner || document.edges?.some(edge =>
+    (edge.source_card === target && edge.target_card === owner && edge.target_port === 'check_basis')
+    || (edge.source_card === owner && edge.target_card === target && edge.target_port === 'acceptance_basis'))
   const source = document.cards?.find(card => card.id === owner)
   const current = linked && source && 'acceptance_requirements' in source
     ? source.acceptance_requirements?.find(entry => entry.id === standard.id) : undefined
