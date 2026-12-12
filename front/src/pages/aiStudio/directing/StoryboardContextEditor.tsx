@@ -12,10 +12,10 @@ import { StudioChaptersService, type DraftRead, type DraftScene, type ObjectOpti
 import { apiErrorMessage } from '../../../services/apiErrorMessage'
 import { useUiText } from '../../../uiText'
 
-type Props = { actions: HTMLDivElement | null; readOnly: boolean; projectId: string; chapterId: string; draft: DraftRead; scene: DraftScene; onBack: (value?: DraftRead) => void }
+type Props = { focusId?: string; actions: HTMLDivElement | null; readOnly: boolean; projectId: string; chapterId: string; draft: DraftRead; scene: DraftScene; onBack: (value?: DraftRead) => void }
 
 /** 只在保存时采用本场输入，返回同一个创建抽屉。 */
-export function StoryboardContextEditor({ actions, readOnly, projectId, chapterId, draft, scene, onBack }: Props) {
+export function StoryboardContextEditor({ focusId, actions, readOnly, projectId, chapterId, draft, scene, onBack }: Props) {
   const uiText = useUiText()
   const confirmImpact = useStoryboardImpact(draft)
   const initial = draft.contexts?.[scene.id]
@@ -28,7 +28,7 @@ export function StoryboardContextEditor({ actions, readOnly, projectId, chapterI
   const [references, setReferences] = useState<ObjectOptions>()
   const [loading, setLoading] = useState(false)
   const [action, setAction] = useState<SceneContextEdit['object_action']>(initial?.objects?.length ? 'saved' : 'skip')
-  const [editingSaved, setEditingSaved] = useState(false)
+  const [editingSaved, setEditingSaved] = useState(!!initial?.objects?.some(item => item.id === focusId))
   const [changedObjects, setChangedObjects] = useState(false)
   const [leaving, setLeaving] = useState(false)
   useWorkspaceDraft({
@@ -39,6 +39,10 @@ export function StoryboardContextEditor({ actions, readOnly, projectId, chapterI
   })
   const [choices, setChoices] = useState<Record<string, string | null>>({})
   const [storyIds, setStoryIds] = useState<Record<string, string>>({})
+  const loadSaved = () => {
+    setChoices(Object.fromEntries((initial?.objects ?? []).map(item => [item.id, item.asset_id ?? null])))
+    setStoryIds(Object.fromEntries((initial?.objects ?? []).map(item => [item.id, item.story_id ?? ''])))
+  }
   const earlier = draft.scenes.slice(0, draft.scenes.findIndex(item => item.id === scene.id))
     .flatMap(item => (draft.contexts?.[item.id]?.objects ?? []).map(obj => ({
       kind: obj.kind, label: [item.title, obj.name, obj.excerpt].join(' · '), value: obj.story_id || obj.id,
@@ -59,6 +63,7 @@ export function StoryboardContextEditor({ actions, readOnly, projectId, chapterI
         })
         if (!active || !data) return
         setReferences(data)
+        if (editingSaved) { loadSaved(); return }
         if (data.status === 'queued' || data.status === 'running') timer = setTimeout(poll, 1000)
         else if (data.status === 'succeeded') {
           setStoryIds(Object.fromEntries((initial?.objects ?? []).flatMap(item =>
@@ -88,8 +93,7 @@ export function StoryboardContextEditor({ actions, readOnly, projectId, chapterI
   }
   const editSaved = () => {
     setEditingSaved(true)
-    setChoices(Object.fromEntries((initial?.objects ?? []).map(item => [item.id, item.asset_id ?? null])))
-    setStoryIds(Object.fromEntries((initial?.objects ?? []).map(item => [item.id, item.story_id ?? ''])))
+    loadSaved()
     setAction('refresh')
     setChangedObjects(true)
   }
@@ -187,7 +191,7 @@ export function StoryboardContextEditor({ actions, readOnly, projectId, chapterI
               {uiText("放弃候选")}
             </Button>
           </Space>}
-          <StoryboardObjectCards projectId={projectId}
+          <StoryboardObjectCards projectId={projectId} focusId={focusId}
             browseKey={'storyboard-objects:' + JSON.stringify([projectId, chapterId, draft.id, scene.id])}
             candidates={(editingSaved ? initial?.objects : references.candidates) ?? []}
             assets={references.assets ?? []} earlier={earlier} storyIds={storyIds} choices={choices}

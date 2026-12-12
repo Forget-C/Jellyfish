@@ -4,7 +4,8 @@ import type { DraftRead, DraftScene } from '../../../../../services/generated'
 import { useUiText } from '../../../../../uiText'
 
 /** 浏览不改变勾选，移动端也能展开完整范围。 */
-export function StoryboardRange({ draft, current, busy, choose, select, extract, summary, children }: {
+export function StoryboardRange({ draft, current, busy, choose, select, extract, changeModel, summary, children }: {
+  changeModel: (scene: DraftScene) => void
   summary: ReactNode
   children: ReactNode
   draft: DraftRead; current: DraftScene; busy: boolean; extract: (ids: string[]) => void
@@ -36,12 +37,19 @@ export function StoryboardRange({ draft, current, busy, choose, select, extract,
     <div className="storyboard-range-items" data-expanded={expanded}>
       {scenes.map((scene, index) => {
         const status = extractionStatus(draft, scene)
+        const context = draft.contexts?.[scene.id]
+        const issue = draft.video_model_issues?.[scene.id] ? ' · ' + uiText("模型不可用") : ''
+        const model = context?.model_name || uiText("仅分镜设计")
+        const source = context?.individual_model ? uiText("单独设置") : context?.batch_model ? uiText("批量设置") : uiText("初始预选")
         return <div key={scene.id}>
         <Checkbox disabled={busy} checked={scene.selected !== false} aria-label={scene.title}
           onChange={event => select(event.target.checked, scene.id)} />
         <Button type="text" aria-current={current === scene} aria-label={uiText("查看场次 · {{title}}", { title: scene.title })}
           onClick={() => choose(scene.id)}><span>{index + 1}</span><strong>{scene.title}</strong></Button>
-        {draft.video_model_issues?.[scene.id] && <small>{uiText("模型不可用")}</small>}
+        <Button className="storyboard-model-choice" type="link" disabled={busy} onClick={() => changeModel(scene)}
+          aria-label={uiText("改选") + ' · ' + scene.title + ' · ' + model + ' · ' + source + issue} title={model}>
+          <strong>{model}</strong><small>{source}{issue}</small>
+        </Button>
         {status && <small>{uiText(status)}</small>}
         {status === '提取失败' && scene.selected !== false && <Button disabled={busy} type="link"
           aria-label={uiText("重试提取 · {{scene}}", { scene: scene.title })} onClick={() => extract([scene.id])}>{uiText("重试")}</Button>}

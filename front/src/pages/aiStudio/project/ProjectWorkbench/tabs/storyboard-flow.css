@@ -91,7 +91,7 @@
 .storyboard-range-summary { display: flex; justify-content: space-between; }
 .storyboard-range-summary .ant-btn { padding-inline: 2px; font-size: 13px; }
 .storyboard-range-items { overflow-y: auto; padding: 4px; }
-.storyboard-range-items > div { display: flex; gap: 8px; align-items: center; min-height: 44px; justify-content: space-between; }
+.storyboard-range-items > div { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; column-gap: 8px; align-items: center; }
 .storyboard-range-items .ant-btn { min-width: 0; flex: 1; justify-content: start; height: 40px; }
 .storyboard-range-items .ant-btn[aria-current=true] { color: var(--app-accent, #245fc5); background: var(--app-selected, #e4edfb); }
 .storyboard-range-items strong { overflow: hidden; text-overflow: ellipsis; }
@@ -206,9 +206,20 @@
 
 .storyboard-range-items small { color: var(--app-text-secondary); white-space: nowrap; }
 .storyboard-range-items .ant-btn-link { flex: none; padding-inline: 4px; }
+.storyboard-range-items .storyboard-model-choice { grid-area: 2 / 2 / 3 / -1; height: 28px; padding-block: 0; }
+.storyboard-range-items .storyboard-model-choice strong { font-size: 12px; font-weight: 400; }
 
 .storyboard-cross-scene { padding: 16px; overflow-wrap: anywhere; }
 .storyboard-cross-scene > .ant-space { margin-bottom: 12px; }
 .storyboard-cross-scene .ant-select { width: 196px; max-width: 100%; }
 .storyboard-cross-scene > section { padding: 14px; margin-block: 8px; background: var(--app-surface, #fff); border-radius: 10px; }
 .storyboard-cross-scene > section p { margin-block: 6px; }
+
+.storyboard-references article { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: start; gap: 8px; padding: 4px 0; }
+.storyboard-references article > .anticon { justify-content: center; align-items: center; height: 40px; font-size: 20px; background: var(--app-background); border-radius: 8px; }
+.storyboard-references img { border-radius: 8px; }
+.storyboard-references details { margin: 0; min-width: 0; }
+.storyboard-references summary { padding-block: 8px; }
+.storyboard-references small { color: var(--app-muted); font-weight: 400; }
+.storyboard-references p { margin-block: 4px; }
+.storyboard-references article > .ant-btn { padding-inline: 4px; }

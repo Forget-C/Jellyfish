@@ -80,7 +80,7 @@ try {
   other.setDefaultTimeout(12000)
   await other.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
   await other.goto(url)
-  await other.getByText('viduq2', { exact: true }).waitFor()
+  await other.getByRole('definition').filter({ hasText: 'viduq2' }).waitFor()
   await other.close()
   await page.getByRole('term').filter({ hasText: '目标视频模型' }).waitFor()
   await page.getByText(/首帧.*720p.*秒/).first().waitFor()
@@ -124,7 +124,7 @@ try {
     await request(endpoint, 'PUT', { ...configure, scenes, revision: 0 })
     await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=queue&draft=' + id)
     await button('核对生成依据').waitFor()
-    await page.getByText(expected, { exact: true }).waitFor()
+    await page.getByRole('definition').filter({ hasText: expected }).waitFor()
     return endpoint
   }
   await confirmAnother('viduq2-pro')
@@ -187,7 +187,7 @@ try {
   await button('采用所选模型').click()
   await button('核对生成依据').waitFor()
   await page.reload()
-  await page.getByText('viduq2', { exact: true }).waitFor()
+  await page.getByRole('definition').filter({ hasText: 'viduq2' }).waitFor()
   const merged = await readDivision()
   assert.equal(merged.scenes.length, 1)
   assert.equal(merged.contexts.opening.model_id, 'story-video-model')

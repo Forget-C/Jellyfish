@@ -1011,7 +1011,7 @@ export class StudioChaptersService {
     }
     /**
      * Apply Storyboard Video Model
-     * 将视频模型应用到当前所选场次。
+     * 设置指定场次的目标视频模型，或批量应用到勾选场次。
      * @returns ApiResponse_DraftRead_ Successful Response
      * @throws ApiError
      */
@@ -1234,7 +1234,7 @@ export class StudioChaptersService {
     }
     /**
      * Storyboard Cross Scene Objects
-     * 核对本方案已选场次的对象和参考。
+     * 核对本方案全部场次的对象和参考。
      * @returns ApiResponse_CrossSceneOverview_ Successful Response
      * @throws ApiError
      */

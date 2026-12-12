@@ -249,8 +249,10 @@ def _division_contexts(row, scenes, previous, choices):
             model = sources[selected]
         else:
             model = next(iter(sources.values()))
+        individual = conflict or any(item.get('individual_model') for item in sources.values())
         contexts[scene.id] = {'model_id': model.get('model_id'), 'model_name': model.get('model_name'),
-                              'individual_model': conflict or any(item.get('individual_model') for item in sources.values())}
+                              'individual_model': individual,
+                              'batch_model': not individual and any(item.get('batch_model') for item in sources.values())}
     if choices:
         raise HTTPException(422, '目标视频模型选择与合并范围不符')
     return contexts

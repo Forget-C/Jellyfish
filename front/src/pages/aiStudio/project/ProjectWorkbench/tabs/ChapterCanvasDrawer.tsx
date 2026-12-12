@@ -46,6 +46,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
   const draftId = params.get('draft')
   const [dirty, setDirty] = useState(false)
   const restore = useRef<string>()
+  const object = useRef<string>()
   const leave = (exit: () => void) => {
     if (!dirty) { exit(); return }
     Modal.confirm({ zIndex: 2000, title: uiText("放弃未保存的修改？"), okText: uiText("放弃修改"),
@@ -184,7 +185,8 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
       openDraft(null, undefined, undefined, true)
     }
     const closeContext = (value?: DraftRead) => {
-      restore.current = 'context-' + contextId
+      const exists = contextId && (value ?? draft)?.contexts?.[contextId]?.objects?.some(item => item.id === object.current)
+      restore.current = exists ? 'object-' + object.current : 'context-' + contextId
       if (value) setDraft(value)
       openDraft(draftId, step, undefined, true, contextId)
     }
@@ -245,7 +247,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
           onClickCapture={event => { if (editor.readOnly) event.stopPropagation() }}
           onKeyDownCapture={event => { if (editor.readOnly && event.key !== 'Escape') event.stopPropagation() }}>
           {context ? <StoryboardContextEditor key={context.id} actions={actions} readOnly={editor.readOnly || autosave.blocked} projectId={projectId} chapterId={chapter.id}
-            draft={draft} scene={context} onBack={closeContext} />
+            focusId={object.current} draft={draft} scene={context} onBack={closeContext} />
             : step === 'division' ? <DivisionEditor actions={actions} onUpdate={updateDraft} onConfigure={() => go('configure')} readOnly={editor.readOnly} initial={draft} initialFocus={view.scene} autosave={autosave.saveScenes} blocked={autosave.blocked} projectId={projectId} chapterId={chapter.id}
               onEditing={setEditingDivision} onSaved={(id, stage) => {
                 if (stage === 'division') { back(id); return }
@@ -255,7 +257,10 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
             : <StoryboardGeneration onDeliver={editor.deliver} temporary={temporary} key={step} sceneId={view.scene} onScene={id => openDraft(draftId, step, undefined, true, id)} autosave={autosave.saveScenes} blocked={autosave.blocked || editor.readOnly} draft={draft} projectId={projectId} chapterId={chapter.id}
               onDirty={setDirty} progress={step === 'progress'} actions={editor.verifying ? null : actions}
               cross={view.cross} onCross={open => open ? leave(() => openDraft(draftId, 'configure', undefined, false, view.scene, true)) : closeCross()}
-              onContext={id => leave(() => openDraft(draftId, step, id))}
+              focusId={object.current} onContext={(id, objectId) => leave(() => {
+                object.current = objectId
+                openDraft(draftId, step, id)
+              })}
               onUpdate={(value, started) => {
                 setDraft(value)
                 const replaced = requestedTask && !value.runs?.some(run => run.task_id === requestedTask)
