@@ -166,7 +166,7 @@ async def test_post_check_sends_audio_free_video_and_validates_evidence_ranges(r
             assert 'native_audio_output' in preview['basis']['parameters'] and 'audio' in preview['basis']['parameters']
             # One request admits just the selected process field.
             activity = next(item for item in preview['items'] if item['field_id'] == field)
-            response = await client.post(inspection + '/runs', json={'expected_revision': preview['revision'],
+            response = await client.post(inspection + '/runs', json={'request_id': 'first', 'expected_revision': preview['revision'],
                 'basis_hash': preview['basis']['basis_hash'], 'expected_calls': 1, 'item_id': activity['id']})
             assert response.status_code == 200, response.text
             await advance()
@@ -183,7 +183,7 @@ async def test_post_check_sends_audio_free_video_and_validates_evidence_ranges(r
             assert 'vision-secret' not in str(report) and 'base64' not in str(report)
 
             leave_blank = next(item for item in preview['items'] if item['field_id'] == 'empty_space')
-            response = await client.post(inspection + '/runs', json={'expected_revision': preview['revision'],
+            response = await client.post(inspection + '/runs', json={'request_id': 'second', 'expected_revision': preview['revision'],
                 'basis_hash': preview['basis']['basis_hash'], 'expected_calls': 1, 'item_id': leave_blank['id']})
             assert response.status_code == 200, response.text
             await advance()
@@ -193,7 +193,7 @@ async def test_post_check_sends_audio_free_video_and_validates_evidence_ranges(r
 
             recheck_path = (url + f"/checks/check/reports/{report['id']}/recheck")
             clarification = {'item_id': activity['id'], 'clarification': '请复看红色转蓝色的原区间'}
-            response = await client.post(recheck_path, json=clarification)
+            response = await client.post(recheck_path, json={**clarification, 'request_id': 'recheck'})
             assert response.status_code == 200, response.text
             await advance()
             reviewed, _, retained = (await client.get(url + '/checks/check/reports')).json()['data']
@@ -204,7 +204,7 @@ async def test_post_check_sends_audio_free_video_and_validates_evidence_ranges(r
             assert calls[-1][0]['recheck']['clarification'] == clarification['clarification']
 
             image_storage.clear()
-            response = await client.post(inspection + '/runs', json={'expected_revision': preview['revision'],
+            response = await client.post(inspection + '/runs', json={'request_id': 'unreadable', 'expected_revision': preview['revision'],
                 'basis_hash': preview['basis']['basis_hash'], 'expected_calls': 1, 'item_id': activity['id']})
             assert response.status_code == 200, response.text
             await advance()
@@ -212,7 +212,7 @@ async def test_post_check_sends_audio_free_video_and_validates_evidence_ranges(r
             result, = unreadable['results']
             assert result['outcome'] == 'indeterminate' and not result['observed_media'] and len(calls) == 3
 
-            response = await client.post(recheck_path, json=clarification)
+            response = await client.post(recheck_path, json={**clarification, 'request_id': 'unavailable'})
             assert response.status_code == 200, response.text
             await advance()
             unavailable, *_ = (await client.get(url + '/checks/check/reports')).json()['data']

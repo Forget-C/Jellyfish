@@ -126,8 +126,8 @@ async def test_joint_check_pins_both_sides(runtime, image_storage, tmp_path, mon
             blocked = (await client.post(endpoint + '/preview', json=request)).json()['data']
             assert blocked['estimated_calls'] == 0 and '2' in blocked['reason']
             image_storage[key] = missing
-            assert (await client.post(endpoint + '/runs', json=request)).status_code == 422
-            approved = {**request, 'basis_hash': plan['basis_hash'], 'expected_calls': 1}
+            assert (await client.post(endpoint + '/runs', json={**request, 'request_id': 'incomplete'})).status_code == 422
+            approved = {'request_id': 'joint', **request, 'basis_hash': plan['basis_hash'], 'expected_calls': 1}
             assert (await client.post(endpoint + '/runs', json={**approved, 'products': selected[::-1]})).status_code == 409
             assert (await client.post(endpoint + '/runs', json={**approved, 'expected_calls': 2})).status_code == 409
             assert (await client.post(endpoint + '/runs', json={**approved, 'check_model_id': 'frames'})).status_code == 409
@@ -151,7 +151,7 @@ async def test_joint_check_pins_both_sides(runtime, image_storage, tmp_path, mon
                 selected_model = {**request, 'check_model_id': model_id}
                 plan = (await client.post(endpoint + '/preview', json=selected_model)).json()['data']
                 assert plan['method'] == method
-                response = await client.post(endpoint + '/runs', json={**selected_model, 'expected_calls': 1,
+                response = await client.post(endpoint + '/runs', json={'request_id': f'method-{model_id}', **selected_model, 'expected_calls': 1,
                     'basis_hash': plan['basis_hash']})
                 assert response.is_success, response.text
                 await advance()
@@ -164,7 +164,7 @@ async def test_joint_check_pins_both_sides(runtime, image_storage, tmp_path, mon
                     assert not finding['observed_media']
 
             assert report['recheck_item_ids'] == ['joint:0']
-            clarification = {'item_id': 'joint:0', 'clarification': '核对持物手'}
+            clarification = {'request_id': 'recheck', 'item_id': 'joint:0', 'clarification': '核对持物手'}
             review = await client.post(url + f"/checks/review/reports/{report['id']}/recheck", json=clarification)
             assert review.is_success, review.text
             await advance()
@@ -177,7 +177,7 @@ async def test_joint_check_pins_both_sides(runtime, image_storage, tmp_path, mon
             triple = {**request, 'products': [*selected, {key: current[key] for key in selected[0]}]}
             plan = (await client.post(endpoint + '/preview', json=triple)).raise_for_status().json()['data']
             assert plan['estimated_calls'] == 2
-            accepted = await client.post(endpoint + '/runs', json={**triple, 'basis_hash': plan['basis_hash'], 'expected_calls': 2})
+            accepted = await client.post(endpoint + '/runs', json={'request_id': 'triple', **triple, 'basis_hash': plan['basis_hash'], 'expected_calls': 2})
             accepted.raise_for_status()
             await advance()
             await advance()

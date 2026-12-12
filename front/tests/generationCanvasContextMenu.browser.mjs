@@ -436,7 +436,7 @@ try {
   const categoryOffset = await smallMenu.evaluate(el => el.scrollTop)
   await smallMenu.getByRole('menuitem',{name:'设计与验收',exact:true}).tap()
   await smallMenu.getByRole('menuitem',{name:'验收卡',exact:true}).waitFor()
-  assert.deepEqual(await smallMenu.getByRole('menuitem').evaluateAll(items => items.map(item => item.getAttribute('aria-label'))), ['镜头卡', '验收要求卡', '验收卡'])
+  assert.deepEqual(await smallMenu.getByRole('menuitem').evaluateAll(items => items.map(item => item.getAttribute('aria-label'))), ['镜头卡', '验收卡'])
   await small.getByRole('button',{name:'返回上一级',exact:true}).tap()
   await smallMenu.getByRole('menuitem',{name:'设计与验收',exact:true}).waitFor()
   assert.equal(await smallMenu.evaluate(el=>el.scrollTop),categoryOffset,'return preserves category scroll position')

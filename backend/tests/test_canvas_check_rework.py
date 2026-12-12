@@ -108,13 +108,13 @@ async def test_rework_requires_actual_edit_and_manual_regeneration(runtime, monk
         if action == 'joint':
             request = {'products': [{k: row[k] for k in ('run_id', 'node_id', 'position')} for row in (other, old)]}
             plan = (await client.post(checks + '/joint/preview', json=request)).raise_for_status().json()['data']
-            response = await client.post(checks + '/joint/runs', json={**request, 'basis_hash': plan['basis_hash'], 'expected_calls': 1})
+            response = await client.post(checks + '/joint/runs', json={'request_id': 'joint', **request, 'basis_hash': plan['basis_hash'], 'expected_calls': 1})
         elif action == 'materials':
             row, = [row for row in await get(checks + '/batch?stage=post') if row.get('materials')]
-            response = await client.post(checks + '/batch/runs', json={'stage': 'post', 'keys': [row['key']], 'expected_calls': 1})
+            response = await client.post(checks + '/batch/runs', json={'request_id': 'batch', 'stage': 'post', 'keys': [row['key']], 'expected_calls': 1})
         else:
             plan = await get(path + ('?quality=consistency' if quality else ''))
-            response = await client.post(path + '/runs', json={'expected_revision': plan['revision'],
+            response = await client.post(path + '/runs', json={'request_id': 'product', 'expected_revision': plan['revision'],
                 'basis_hash': plan['basis']['basis_hash'], 'expected_calls': 1, **({'quality': 'consistency'} if quality else {})})
         assert response.is_success, response.text
         await tick()

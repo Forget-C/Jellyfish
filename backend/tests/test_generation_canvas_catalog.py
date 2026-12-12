@@ -21,7 +21,7 @@ async def test_canvas_catalog_exposes_real_ports_groups_and_adoption(canvas_clie
                 canvas_url(f"/canvases/p/{canvas['id']}/catalog")]:
         entries = (await client.get(url)).raise_for_status().json()['data']['cards']
         assert [(item['type'], item['title']) for item in entries if item.get('category') == '设计与验收'] == [
-            ('direction.shot', '镜头卡'), ('direction.criterion', '验收要求卡'), ('review.check', '验收卡'),
+            ('direction.shot', '镜头卡'), ('review.check', '验收卡'),
         ]
     assert {'review.check', 'processor.audio_track', 'model.text', 'model.image', 'model.video'} <= cards.keys()
     assert (await client.get(canvas_url('/canvases/p/missing/catalog'))).status_code == 404
@@ -39,9 +39,38 @@ async def test_catalog_exposes_type_specific_design_field_defaults(canvas_client
     response = await canvas_client.get(canvas_url(f"/canvases/p/{canvas['id']}/catalog"))
     cards = {card['type']: card for card in response.json()['data']['cards']}
     fields = lambda kind: {field['id']: field['default_value'] for field in cards[kind]['fields']}
-    assert not fields('direction.criterion')
-    assert not cards['direction.criterion']['inputs']
-    assert [port['id'] for port in cards['direction.criterion']['outputs']] == ['criterion']
     assert set(fields('direction.shot')) == {'narrative_role', 'visible_result', 'estimated_duration'}
-    assert {name for name in cards if name.startswith('direction.')} == {'direction.shot', 'direction.criterion'}
+    assert {name for name in cards if name.startswith('direction.')} == {'direction.shot'}
     assert {port['id'] for port in cards['direction.shot']['inputs']} == {'participant', 'text', 'image', 'video'}
+
+
+@pytest.mark.asyncio
+async def test_retired_check_writes_and_non_check_entry_are_rejected(canvas_client):
+    client = canvas_client
+    canvas = (await client.post('/canvases', json={'name': '唯一入口'})).raise_for_status().json()['data']
+    url = f"/canvases/{canvas['id']}"
+    document = canvas['document']
+    model = {'type': 'model.text', 'id': 'm'}
+    for index, card in enumerate([
+        {'id': 'criteria', 'type': 'direction.criterion', 'name': '过期'},
+        {**model, 'acceptance_requirements': [{'id': 'old', 'content': '旧要求'}]},
+        {**model, 'automatic_check': {'enabled': True}},
+        {'type': 'review.check', 'id': 'check', 'auto_post_check': True},
+    ]):
+        response = await client.put(url, json={'request_id': f'stale-{index}', 'expected_revision': 0,
+                                               'document': {**document, 'cards': [card]}})
+        assert response.status_code == 422, response.text
+    document['cards'] = [model, {'type': 'content.text', 'id': 'text', 'text': '材料'}, {'id': 'check', 'type': 'review.check'}]
+    document['edges'] = [{'id': 'observe', 'source_card': 'm', 'source_port': 'check_basis', 'target_card': 'check', 'target_port': 'check_basis'}]
+    document['input_order'] = {'check': {'check_basis': ['observe']}}
+    (await client.put(url, json={'request_id': 'valid', 'expected_revision': 0, 'document': document})).raise_for_status()
+    path = url + '/checks/check'
+    plan = (await client.get(path)).raise_for_status().json()['data']
+    body = {'basis_hash': plan['basis']['basis_hash'], 'expected_revision': 1, 'expected_calls': 0}
+    missing = await client.post(path + '/runs', json=body)
+    assert missing.status_code == 422 and 'request_id' in missing.text
+    for source in ('m', 'text'):
+        endpoint = url + '/checks/' + source
+        assert (await client.get(endpoint)).status_code == 404
+        assert (await client.post(endpoint + '/runs', json={**body, 'request_id': source})).status_code == 404
+    assert (await client.get(path + '/reports')).raise_for_status().json()['data'] == []

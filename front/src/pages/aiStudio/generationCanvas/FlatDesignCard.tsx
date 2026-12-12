@@ -28,7 +28,7 @@ export function FlatDesignCardBody({ card, document, outputs, sizing }: { card: 
     return [{ id, label, text: field.state === 'empty' ? '未填写（保留内容）' : [states[field.state || ''], text || field.source_locator].filter(Boolean).join('：') }]
   })
   const kind = card.type!.split('.')[1]
-  const emptyHint = card.type === 'direction.shot' ? uiText("填写叙事作用和可见结果") : uiText("填写验收要求")
+  const emptyHint = uiText("填写叙事作用和可见结果")
   const relations = ('input_bindings' in card && card.input_bindings || []).map(binding => ({ id: binding.input_port, label: portLabels[binding.input_port] || uiText("关联关系"), text: sourceName(binding.source) }))
   const scope = [
     { id: 'scope', label: uiText("内容适用范围"), text: card.scope?.description?.trim() },
@@ -38,18 +38,11 @@ export function FlatDesignCardBody({ card, document, outputs, sizing }: { card: 
   ].flatMap(row => row.text ? [{ ...row, text: row.text }] : [])
 
   rows.push(...relations, ...scope)
-  const priorities = card.type === 'direction.shot' ? ['visible_result', 'narrative_role', 'estimated_duration'] : ['scope', 'condition']
+  const priorities = ['visible_result', 'narrative_role', 'estimated_duration']
   const summary = priorities.flatMap(id => {
     const row = rows.find(candidate => candidate.id === id && candidate.text)
     return row ? [{ ...row, lines: 2 }] : []
   })
-  if (card.type === 'direction.criterion') {
-    const items = card.acceptance_requirements || []
-    const active = items.filter(item => item.enabled !== false && item.content.trim())
-    const empty = items.length && items.every(item => item.enabled === false) ? uiText('全部停用') : uiText('尚未填写')
-    summary.unshift({ id: 'requirements', label: uiText('启用 {{count}} 条', { count: active.length }),
-      text: active.map(item => item.content).join('、') || empty, lines: 4 })
-  }
   const auxiliary = rows.find(row => row.text)
   if (!summary.length && auxiliary) summary.push({ ...auxiliary, lines: 2 })
   return <DesignCardBody kind={kind} title={title} rows={summary.slice(0, 3)} summaryOnly emptyHint={emptyHint} sizing={sizing} />

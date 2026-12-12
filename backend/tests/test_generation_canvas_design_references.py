@@ -101,7 +101,7 @@ async def test_criterion_rejects_legacy_standard_references(canvas_client):
     document['cards'] = [{'id': 'brief', 'type': 'content.text', 'text': '张三'},
                          {'id': 'design', 'type': 'direction.criterion', 'standard': referenced(canvas['id'])}]
     denied = await canvas_client.put(url, json={'request_id': 'save', 'expected_revision': 0, 'document': document})
-    assert denied.status_code == 422 and denied.json()['detail']['code'] == 'INVALID_DOCUMENT'
+    assert denied.status_code == 422 and denied.json()['detail']['code'] == 'CARD_TYPE_NOT_ALLOWED'
 
 
 @pytest.mark.asyncio

@@ -1,4 +1,5 @@
 """Cancellation and original report ownership through canvas HTTP and the real Worker."""
+from uuid import uuid4
 from tests.canvas_urls import append_canvas_path
 import asyncio
 import json
@@ -25,6 +26,7 @@ async def start_check(client, checks):
     preview = response.json()['data']
     item = next(item for item in preview['items'] if item['category'] == 'P01')
     response = await client.post(append_canvas_path(checks, f'/runs'), json={
+        'request_id': uuid4().hex,
         'expected_revision': preview['basis']['revision'], 'basis_hash': preview['basis']['basis_hash'],
         'item_id': item['id'],
     })
@@ -106,6 +108,7 @@ async def test_save_preserves_accepted_checks_when_original_target_is_removed(ru
     preview = (await client.get(checks)).json()['data']
     item = next(item for item in preview['items'] if item['category'] == 'P06')
     response = await client.post(append_canvas_path(checks, f'/runs'), json={
+        'request_id': uuid4().hex,
         'expected_revision': preview['basis']['revision'], 'basis_hash': preview['basis']['basis_hash'],
         'item_id': item['id'],
     })

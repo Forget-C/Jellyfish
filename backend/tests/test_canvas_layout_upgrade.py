@@ -98,7 +98,7 @@ async def test_shared_design_release_keeps_video_references(runtime, image_stora
     async with runtime.sessions.begin() as db:
         row = await db.get(GenerationCanvas, runtime.canvas_id)
         doc = deepcopy(row.document)
-        doc['cards'].append({'id': 'design', 'type': 'direction.criterion', 'name': '验收'})
+        doc['cards'].append({'id': 'design', 'type': 'review.check', 'name': '验收'})
         doc['storyboard'] = {'task_id': None, 'mode': 'faithful', 'source_version': 'v', 'objects': [], 'shots': [],
                              'origins': {'design': {'semantic_key': 'scene:design:shared'}}}
         doc['groups'] = [{'id': 'storyboard-stack-shared', 'name': '共享设计', 'kind': 'stack', 'card_ids': ['design']}]

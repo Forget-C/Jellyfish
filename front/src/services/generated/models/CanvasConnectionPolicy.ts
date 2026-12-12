@@ -11,8 +11,8 @@ export type CanvasConnectionPolicy = {
     target_type: string;
     target_port: string;
     adoption_allowed: boolean;
-    connect: 'candidate' | 'associate_acceptance';
-    cancel: 'keep_connection' | 'remove_connection';
+    connect: string;
+    cancel: string;
     disconnect: 'protect' | 'release';
     message: string;
 };

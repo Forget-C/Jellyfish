@@ -85,7 +85,7 @@ try {
   await page.setViewportSize({ width: 1440, height: 1000 })
   const canvas = (await (await fetch(base, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: '多图与未完成成果' }) })).json()).data
   const document = { ...canvas.document, cards: [
-    { id: 'shared', type: 'direction.criterion', criterion_id: 'criteria', name: '标准', acceptance_requirements: [{ id: 'a', content: '右手握伞' }, { id: 'b', content: '保持中景' }] },
+    { id: 'shared', type: 'review.check', name: '标准', acceptance_requirements: [{ id: 'a', content: '右手握伞' }, { id: 'b', content: '保持中景' }] },
     { id: 'shot', name: '雨中', type: 'direction.shot', productions: [
       { model_card_id: 'm', role: 'image' }, { model_card_id: 'consumer', role: 'alternative' },
     ] },
@@ -97,17 +97,17 @@ try {
   assert.ok(seeded.ok, await seeded.text())
   await page.goto(`http://127.0.0.1:4283/canvases/${canvas.id}`)
   const group = await openCanvasCard(page, 'shared')
-  const batch = group.getByRole('button', { name: '关联到本镜头全部制作' })
-  await group.getByRole('combobox', { name: '选择镜头' }).click()
+  await group.getByRole('tab', { name: '验收要求' }).click()
+  await group.getByRole('button', { name: '按镜头关联' }).click()
+  const batch = page.getByRole('dialog', { name: '按镜头关联' })
+  await batch.getByRole('combobox', { name: '选择镜头' }).click()
   await page.locator('.ant-select-dropdown:visible').getByText('雨中', { exact: true }).click()
-  await batch.click()
-  await group.getByText('关联生成卡 2 张', { exact: true }).waitFor()
-  assert.ok(await batch.isDisabled())
-  await group.getByRole('button', { name: '上移' }).last().click()
-  await group.getByLabel('要求内容 1').fill('保持中景视角')
+  await batch.getByRole('button', { name: '确认补齐' }).click()
+  await batch.waitFor({ state: 'hidden' })
+  await group.getByRole('button', { name: '更多操作：要求内容 2' }).click()
+  await page.getByRole('menuitem', { name: '上移' }).click()
+  await group.getByRole('textbox', { name: '要求内容 1', exact: true }).fill('保持中景视角')
   await closeCanvasDetails(page)
-  const summary = page.locator('[data-card-id="shared"]').getByRole('definition')
-  assert.equal(await summary.getAttribute('aria-label'), '启用 2 条：保持中景视角、右手握伞')
   for (const id of ['m', 'consumer']) {
     await openCanvasCard(page, id)
     if (id === 'consumer') {
@@ -115,52 +115,36 @@ try {
       await prompt.focus()
       await prompt.press('ControlOrMeta+a')
     }
-    await page.locator('.wb-details:visible').getByRole('button', { name: '验收要求', exact: true }).click()
-    const editor = page.getByRole('dialog', { name: '验收要求', exact: true })
-    const association = editor.getByRole('checkbox', { name: '关联验收要求：标准' })
-    assert.ok(await association.isChecked(), 'batch includes alternatives')
-    if (id === 'consumer') await association.uncheck()
-    if (id === 'm') {
-      await editor.getByRole('button', { name: '添加要求' }).click()
-      await editor.getByLabel('要求内容 1').fill('仅本卡')
-    }
-    assert.equal(await editor.getByRole('button', { name: /替换相同正文|替换选中文字|引用到正文/ }).count(), 0)
-    await editor.getByRole('button', { name: '完成', exact: true }).click()
-    await editor.waitFor({ state: 'hidden' })
+    const details = page.locator('.wb-details:visible')
+    assert.equal(await details.getByRole('button', { name: /验收要求|生成检查|引用到正文|替换选中文字/ }).count(), 0)
+    await details.getByRole('button', { name: '预检运行', exact: true }).waitFor()
     await closeCanvasDetails(page)
   }
-  await openCanvasCard(page, 'shared')
-  await group.getByText('关联生成卡 1 张', { exact: true }).waitFor()
-  await group.getByRole('combobox', { name: '选择镜头' }).click()
-  await page.locator('.ant-select-dropdown:visible').getByText('雨中', { exact: true }).click()
-  await batch.click()
-  await closeCanvasDetails(page)
   await page.getByRole('button', { name: '保存画布', exact: true }).click()
   await page.getByRole('status').filter({ hasText: '已保存' }).waitFor()
   const reopened = (await (await fetch(`${base}/${canvas.id}`)).json()).data.document
-  assert.deepEqual(reopened.edges.filter(edge => edge.target_port === 'acceptance_basis').map(edge => edge.target_card).sort(), ['consumer', 'm'])
+  assert.deepEqual(reopened.edges.filter(edge => edge.target_port === 'check_basis' && edge.target_card === 'shared').map(edge => edge.source_card).sort(), ['consumer', 'm'])
   const promptSegments = reopened.cards.find(item => item.id === 'm').prompt.segments
   assert.deepEqual(promptSegments.map(segment => segment.text), ['三张右手握伞完整图片'])
   const compiled = (await (await fetch(`${base}/${canvas.id}/cards/m/compile`)).json()).data
   assert.equal(compiled.text, '三张右手握伞完整图片')
-  assert.equal(reopened.cards.find(item => item.id === 'm').acceptance_requirements[0].content, '仅本卡')
-  assert.equal(reopened.cards.find(item => item.id === 'consumer').acceptance_requirements?.length || 0, 0)
+  for (const target of reopened.cards.filter(row => row.type === 'model.image')) assert.equal('acceptance_requirements' in target, false)
   assert.deepEqual(reopened.cards.find(item => item.id === 'consumer').prompt.segments.map(segment => segment.text), ['伞在右手'])
   assert.deepEqual(reopened.cards.find(item => item.id === 'shared').acceptance_requirements.map(item => [item.id, item.content]), [['b', '保持中景视角'], ['a', '右手握伞']])
   await page.reload()
   await prepareCanvasCard(page, 'shared')
   const shared = await openCanvasCard(page, 'shared')
-  const hand = shared.getByLabel('要求内容 2')
-  await hand.waitFor()
-  const remove = shared.getByRole('button', { name: '删除', exact: true }).last()
-  await remove.click()
+  await shared.getByRole('tab', { name: '验收要求' }).click()
+  await shared.getByRole('button', { name: '更多操作：要求内容 2' }).click()
+  await page.getByRole('menuitem', { name: '删除' }).click()
   await closeCanvasDetails(page)
   await page.getByRole('button', { name: '保存画布', exact: true }).click()
   await page.getByRole('status').filter({ hasText: '已保存' }).waitFor()
   const after = (await (await fetch(`${base}/${canvas.id}`)).json()).data.document
   assert.equal(after.cards.find(item => item.id === 'consumer').prompt.segments[0].text, '伞在右手')
   assert.equal(after.cards.find(item => item.id === 'm').prompt.segments[0].text, '三张右手握伞完整图片')
-  assert.equal(after.edges.filter(edge => edge.target_port === 'acceptance_basis').length, 2)
+  assert.equal(after.edges.filter(edge => edge.target_port === 'check_basis').length, 2)
+  assert.deepEqual(after.cards.find(item => item.id === 'shared').acceptance_requirements.map(item => item.id), ['b'])
   await openCanvasCard(page, 'm')
   const card = page.locator('.wb-details:visible')
   const preview = page.getByRole('dialog', { name: '运行预检', exact: true })

@@ -48,7 +48,7 @@ export function DesignReferenceEditor({ card, document, savedRevision, modelOutp
   const sourceText = (item: CanvasResolvedOutput) => item.token ? labels.get(sourceKey(item.source)) || item.token : cardDefinitions[document.cards?.find(source => source.id === item.source.card_id)?.type || '']?.title || '@缺失来源'
   const referenceText = new Map(sources.map(item => [sourceKey(item.source), sourceText(item)]))
   const labelFor = (item: CanvasResolvedOutput) => item.token ? sourceText(item) : uiText(sourceText(item))
-  const candidates: Candidate[] = sources.filter(item => document.cards?.find(source => source.id === item.source.card_id)?.type !== 'direction.criterion').map(item => {
+  const candidates: Candidate[] = sources.map(item => {
     const source = document.cards?.find(value => value.id === item.source.card_id)
     const connected = item.source.canvas_id === document.id && document.edges?.some(edge => edge.target_card === card.id && edge.source_card === item.source.card_id && edge.source_port === item.source.port_id)
     const reason = ['text', 'image', 'video'].includes(item.source.port_id) ? undefined : uiText("请明确选择关联用途")

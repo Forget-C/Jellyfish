@@ -42,9 +42,8 @@ export function productApplicability(report: CanvasCheckReportRead, item: Canvas
   if (!standard || !item || standard.id === report.id || standard.id === report.recheck?.report_id) return ''
   const target = report.basis.target_card_id
   const owner = item.source.card_id
-  const linked = target === owner || document.edges?.some(edge =>
-    (edge.source_card === target && edge.target_card === owner && edge.target_port === 'check_basis')
-    || (edge.source_card === owner && edge.target_card === target && edge.target_port === 'acceptance_basis'))
+  const linked = document.edges?.some(edge =>
+    edge.source_card === target && edge.target_card === owner && edge.target_port === 'check_basis')
   const source = document.cards?.find(card => card.id === owner)
   const current = linked && source && 'acceptance_requirements' in source
     ? source.acceptance_requirements?.find(entry => entry.id === standard.id) : undefined
@@ -62,8 +61,7 @@ type CheckSessionProps = CardRendererProps & { disconnectTarget?: (id: string) =
 function useCheckSession(props: CheckSessionProps) {
   const uiText = useUiText()
   const { card: raw, document, savedRevision, documentPending, disabled, modelOutputs, reportTarget, editorOpen } = props
-  const direct = raw.type?.startsWith('model.') === true
-  const card: CheckCard = direct ? { id: raw.id } : raw as CheckCard
+  const card: CheckCard = raw as CheckCard
   const { cardTitles, cardDefinitions } = useGraphRules()
   const [preview, setPreview] = useState<CanvasCheckPreview & Partial<Pick<CanvasContentCheckPreview, 'content' | 'observation_method'>>>()
   const [checkModelId, setCheckModelId] = useState<string>()
@@ -86,7 +84,7 @@ function useCheckSession(props: CheckSessionProps) {
   const { id: canvasId } = document
   const projectId = document.project_id || ''
   const cardId = card.id
-  const targets = direct ? [cardId] : (document.edges || [])
+  const targets = (document.edges || [])
     .filter(edge => edge.target_card === cardId && edge.target_port === 'check_basis').map(edge => edge.source_card)
   const [selectedTarget, setTargetId] = useState<string>()
   const generationTargets = targets.filter(id => document.cards?.some(row => row.id === id && row.type?.startsWith('model.')))
@@ -188,7 +186,7 @@ function useCheckSession(props: CheckSessionProps) {
       if (response.data) {
         showReport(response.data)
         setCheckModelId(undefined)
-        if (direct || contentTarget) openReport(response.data.id)
+        if (contentTarget) openReport(response.data.id)
       }
     } catch (issue) {
       setError(issue instanceof ApiError && issue.status === 409 ? uiText("检查依据已变，请核对更新后的内容再重查") : uiText("本次检查未完成，历史报告保留"))
@@ -251,7 +249,7 @@ function useCheckSession(props: CheckSessionProps) {
   const openItem = (id: string) => { setTab('pre'); setItemTarget({ id, serial: Date.now() }) }
   const openReport = (id: string, itemId?: string) => { setReportFilter('all'); setReportSelection({ id, itemId }); setTab('history') }
   const report = reports.find(row => row.id === selectedReportId) || reports[0]
-  return { ...props, direct, contentTarget, raw, modelName, checkModelId, setCheckModelId, card, projectId, canvasId, cardId, preview, basis, reports, report, items, categories, selectedCategories,
+  return { ...props, contentTarget, raw, modelName, checkModelId, setCheckModelId, card, projectId, canvasId, cardId, preview, basis, reports, report, items, categories, selectedCategories,
     enabledItems, included, comparable, blocked, ready, reason, running, cancelling, checking, loading, error, run, cancel, showReport,
     refresh: () => setRefresh(value => value + 1), tab: contentTarget && tab === 'pre' ? 'post' : tab, setTab, itemTarget, openItem, postTarget, setPostTarget,
     selectedReportId, reportSelection, setSelectedReportId, currentPending, itemChecking, reportFilter, setReportFilter, latest, itemState, faceItems, cardName, itemName, targets, generationTargets, targetId, setTargetId, openReport, canLocateSource }

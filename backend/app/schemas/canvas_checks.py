@@ -69,7 +69,7 @@ class CanvasCheckPreview(BaseModel):
 class _CheckRequest(BaseModel):
     """检查当前显示的依据；单项执行必须明确指定其身份。"""
     model_config = ConfigDict(extra='forbid')
-    request_id: str | None = Field(default=None, min_length=1, max_length=64)
+    request_id: str = Field(min_length=1, max_length=64)
     expected_revision: int = Field(ge=0)
     basis_hash: str = Field(pattern=r'^[a-f0-9]{64}$')
     check_model_id: str | None = Field(default=None, min_length=1, max_length=64)
@@ -85,7 +85,7 @@ class CanvasCheckRequest(_CheckRequest):
 class CanvasCheckRecheckRequest(BaseModel):
     """One supplemental lead for one completed result in a pinned report."""
     model_config = ConfigDict(extra='forbid')
-    request_id: str | None = Field(default=None, min_length=1, max_length=64)
+    request_id: str = Field(min_length=1, max_length=64)
     item_id: str = Field(min_length=1, max_length=256)
     clarification: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
 
@@ -197,7 +197,7 @@ class CanvasJointRequest(BaseModel):
 
 
 class CanvasJointRun(CanvasJointRequest):
-    request_id: str | None = Field(default=None, min_length=1, max_length=64)
+    request_id: str = Field(min_length=1, max_length=64)
     basis_hash: str = Field(pattern=r'^[0-9a-f]{64}$')
     expected_calls: int = Field(ge=1, strict=True)
 
@@ -334,7 +334,7 @@ class CanvasBatchEntry(BaseModel):
 class CanvasBatchRun(BaseModel):
     """核对指定顺序的材料摘要，拒绝重复选择。"""
     model_config = ConfigDict(extra='forbid')
-    request_id: str | None = Field(default=None, min_length=1, max_length=64)
+    request_id: str = Field(min_length=1, max_length=64)
     stage: Literal['pre', 'post']
     check_model_id: str | None = Field(default=None, min_length=1, max_length=64)
     keys: list[Annotated[str, StringConstraints(pattern=r'^[a-f0-9]{64}$')]] = Field(min_length=1)

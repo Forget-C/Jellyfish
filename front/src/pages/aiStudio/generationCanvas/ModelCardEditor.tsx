@@ -1,6 +1,5 @@
 import type { VideoCard } from './videoCardOptions'
 import { PromptBasisEditor } from './PromptBasisEditor'
-import { AcceptanceRequirementsEditor } from './AcceptanceRequirementsEditor'
 import { useUiText } from '../../../uiText'
 import { CanvasAssociations, type AssociationEntry, type AssociationDetailContext } from './CanvasAssociations'
 import { associationSources, includeConnectedSources, pendingOutputLabel, associationIssues } from './associationSources'
@@ -33,8 +32,6 @@ import { activeNode, canvasNodeStageLabels, canvasNodeStatusLabels, resultOnlyIn
 import { PromptDraftContext, PromptEditingContext } from './PromptEditingContext'
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { CheckCardSession } from './CheckCardSession'
-import { CheckCardEditor } from './CheckCardEditor'
 import { CardComposer } from './CardComposer'
 import { compiledVideoReferences, isEditCapabilityIssue, videoAudioCapabilities, videoOutputChoices, videoRatios, videoReferenceIssue, videoReferenceMode, videoReferenceUses } from './videoCardOptions'
 import { CanvasModelSelect } from './CanvasModelSelect'
@@ -46,11 +43,9 @@ function audioCapabilityStatus(capability?: AudioCapability) {
 }
 
 /** 模型卡共享受控 Composer 布局，参数由各模态组件表达。 */
-export function ModelRenderer({ card: raw, models, savedCard, savedRevision, documentPending, document, disabled, onChange, onAcceptanceToggle, onModelSelect, onPendingVideoDuration, modelName, defaultModelReason, capability, capabilityError, references, modelOutputs, node, busy, checking, runDisabled, onPrecheck, sourceActions, defaultModelId, onLocateDesign, editorOpen, suppressAutomaticDefaults }: CardRendererProps) {
+export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPending, document, disabled, onChange, onModelSelect, onPendingVideoDuration, modelName, defaultModelReason, capability, capabilityError, references, modelOutputs, node, busy, checking, runDisabled, onPrecheck, sourceActions, defaultModelId, onLocateDesign, editorOpen, suppressAutomaticDefaults }: CardRendererProps) {
   const uiText = useUiText()
   const { token } = theme.useToken()
-  const lastCheckTab = useRef('pre')
-  const [checkOpen, setCheckOpen] = useState(false)
   const promptEditor = useRef<PromptEditorHandle>(null)
   const management = useRef<HTMLDetailsElement>(null)
   const attemptedDefault = useRef<string | undefined>(undefined)
@@ -420,18 +415,8 @@ export function ModelRenderer({ card: raw, models, savedCard, savedRevision, doc
   return <CardComposer associations={associations} parameters={modelParameters} parameterAction={<>{resultDisplay}
     <PromptBasisEditor card={card} document={document} onChange={onChange} disabled={disabled || documentPending || resolved.loading || editingPrompt}
       status={resolved.compiled?.prompt_basis_status} onLocateDesign={onLocateDesign} />
-    <AcceptanceRequirementsEditor card={card} document={document} disabled={disabled} onChange={onChange} onAcceptanceToggle={onAcceptanceToggle} />
-    <WorkbenchButton variant="quiet" size="small" onClick={() => setCheckOpen(true)}>{uiText("生成检查")}</WorkbenchButton></>} status={status}
+</>} status={status}
     submit={<WorkbenchIconButton className="generation-material-submit" variant="primary" label={busy ? uiText("运行中") : editVideo ? uiText("编辑视频") : uiText("预检运行")} tooltip={editSubmitIssue} icon={<ArrowUpOutlined />} loading={checking} disabled={submitDisabled} onClick={submit} />}>
-    {checkOpen && editorOpen && <WorkbenchModal title={uiText("生成检查")} open footer={null}
-      styles={{ body: { display: 'flex', height: 'min(640px, 100dvh - 160px)' } }} onCancel={() => setCheckOpen(false)}>
-      <CheckCardSession card={raw} lastTab={lastCheckTab}
-        document={document} savedCard={savedCard} savedRevision={savedRevision}
-        projectId={document.project_id || ''} documentPending={documentPending || editingPrompt} editorOpen
-        models={models} modelOutputs={modelOutputs} disabled={disabled} onChange={onChange}>
-        <CheckCardEditor onAskRepair={() => setCheckOpen(false)} />
-      </CheckCardSession>
-    </WorkbenchModal>}
     {intentChange && intentChange.after.id === card.id && <WorkbenchModal title={uiText("切换视频模式")} open onCancel={() => setIntentChange(undefined)}
       footer={<Space><WorkbenchButton onClick={() => setIntentChange(undefined)}>{uiText("取消")}</WorkbenchButton>
         <WorkbenchButton variant="primary" disabled={disabled || busy || intentChange.before !== videoCard || leavingBindings(intentChange.after).some(binding => bindingReferences(card, binding.id).length > 0)}

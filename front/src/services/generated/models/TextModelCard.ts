@@ -2,7 +2,6 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
-import type { AcceptanceRequirement } from './AcceptanceRequirement';
 import type { CanvasDetachedResult } from './CanvasDetachedResult';
 import type { InputBinding } from './InputBinding';
 import type { PromptBasis } from './PromptBasis';
@@ -15,7 +14,6 @@ export type TextModelCard = {
     id: string;
     type_version?: number;
     prompt_basis?: Array<PromptBasis>;
-    acceptance_requirements?: Array<AcceptanceRequirement>;
     model_id?: (string | null);
     /**
      * 在画布展开正式结果，仅控制显示

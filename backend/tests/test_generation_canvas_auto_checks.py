@@ -50,8 +50,7 @@ async def test_upgraded_canvas_never_dispatches_checks_on_delivery_or_retry(runt
     client, url = runtime.client, runtime.url
     checks = url + '/checks/image'
     document = runtime.document
-    document['cards'][0].update(id='image', type='model.image', config={'count': 3},
-        acceptance_requirements=[{'id': 'style', 'content': '暖色风格'}])
+    document['cards'][0].update(id='image', type='model.image', config={'count': 3})
     for key in ('check', 'other'):
         document['cards'].append({'id': key, 'type': 'review.check', 'check_model_id': 'vision',
                                   'post_check_categories': ['R01', 'R03']})
@@ -59,6 +58,7 @@ async def test_upgraded_canvas_never_dispatches_checks_on_delivery_or_retry(runt
                                   'target_card': key, 'target_port': 'check_basis'})
         document['input_order'][key] = {'check_basis': [key]}
     await save_canvas(client, url, document, 1)
+    document['cards'][0]['acceptance_requirements'] = [{'id': 'style', 'content': '暖色风格'}]
     document['cards'][0]['automatic_check'] = {'enabled': True, 'check_model_id': 'vision'}
     async with runtime.sessions.begin() as db:
         row = await db.get(GenerationCanvas, runtime.canvas_id)

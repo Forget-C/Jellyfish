@@ -76,6 +76,7 @@ async def test_precheck_observes_only_enabled_requirements_and_compiled_input(ru
 
     try:
         response = await client.post(endpoint + '/runs', json={
+            'request_id': 'initial',
             'expected_revision': 2, 'basis_hash': ready['basis']['basis_hash'],
             'check_model_id': runtime.model_id, 'expected_calls': 1,
         })
@@ -102,6 +103,7 @@ async def test_precheck_observes_only_enabled_requirements_and_compiled_input(ru
             if item.get('standard'):
                 assert (item['input_stamp'] != latest[item['id']]['input_stamp']) == (item['requirement'] == '右手握伞')
         recheck = await client.post(endpoint + f"/reports/{report['id']}/recheck", json={
+            'request_id': 'recheck',
             'item_id': items['右手握伞']['id'], 'clarification': '只核对握伞的手',
         })
         assert recheck.is_success, recheck.text
@@ -119,9 +121,11 @@ async def test_precheck_observes_only_enabled_requirements_and_compiled_input(ru
 @pytest.mark.asyncio
 async def test_input_check_forged_excerpt_is_execution_failure_not_artwork_failure(runtime, monkeypatch):
     client, url, document = runtime.client, runtime.url, runtime.document
-    document['cards'][0]['acceptance_requirements'] = [{'id': 'one', 'content': '右手握伞'}]
+    document['cards'].append({'id': 'check', 'type': 'review.check', 'check_model_id': runtime.model_id,
+                              'acceptance_requirements': [{'id': 'one', 'content': '右手握伞'}]})
+    connect_check(document, 'm')
     await save_canvas(client, url, document, 1)
-    path = url + '/checks/m'
+    path = url + '/checks/check'
     basis = (await client.get(path)).json()['data']['basis']
 
     class InvalidModel:
@@ -137,7 +141,7 @@ async def test_input_check_forged_excerpt_is_execution_failure_not_artwork_failu
 
     monkeypatch.setattr('app.task_worker.build_langchain_chat', InvalidModel)
     response = await client.post(path + '/runs', json={
-        'expected_revision': 2, 'basis_hash': basis['basis_hash'], 'check_model_id': runtime.model_id,
+        'request_id': 'forged', 'expected_revision': 2, 'basis_hash': basis['basis_hash'], 'check_model_id': runtime.model_id,
     })
     assert response.is_success, response.text
     worker = TaskWorker(runtime.sessions)
@@ -146,7 +150,7 @@ async def test_input_check_forged_excerpt_is_execution_failure_not_artwork_failu
         await asyncio.gather(*worker.jobs.values())
         [report] = (await client.get(path + '/reports')).json()['data']
         assert report['executions'][0]['status'] == 'failed'
-        assert [result['item_id'] for result in report['results']] == ['input']
+        assert report['results'] == []
     finally:
         worker.text_pool.shutdown(wait=True)
         if worker.client:
@@ -162,10 +166,12 @@ async def test_input_check_uses_effective_video_parameters_not_omitted_preferenc
         await db.flush()
         db.add(Model(id='video-model', name='doubao-seedance', category='video', provider_id='video'))
     target = runtime.document['cards'][0]
-    target.update(id='v', type='model.video', model_id='video-model', config={'seconds': 5, 'resolution': '1080p'},
-                  acceptance_requirements=[{'id': 'length', 'content': '时长为五秒'}])
+    target.update(id='v', type='model.video', model_id='video-model', config={'seconds': 5, 'resolution': '1080p'})
+    runtime.document['cards'].append({'id': 'check', 'type': 'review.check',
+                                      'acceptance_requirements': [{'id': 'length', 'content': '时长为五秒'}]})
+    connect_check(runtime.document, 'v')
     await save_canvas(runtime.client, runtime.url, runtime.document, 1)
-    ready = (await runtime.client.get(runtime.url + '/checks/v')).raise_for_status().json()['data']
+    ready = (await runtime.client.get(runtime.url + '/checks/check')).raise_for_status().json()['data']
     assert ready['basis']['parameters']['seconds'] == 5
     assert ready['basis']['parameters']['resolution'] is None
     assert ready['estimated_calls'] == 0

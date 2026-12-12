@@ -34,7 +34,7 @@ async def test_rule_recheck_uses_original_duration_after_edit_and_card_deletion(
     await save_canvas(client, url, document, 1)
     path = append_canvas_path(checks, f"/reports/{original['id']}/recheck")
     payload = {'item_id': finding['item_id'], 'clarification': '  这次忽略最低时长，算符合。  '}
-    response = await client.post(path, json=payload)
+    response = await client.post(path, json={**payload, 'request_id': 'initial'})
     assert response.status_code == 200, response.text
     rechecked = response.json()['data']
     assert rechecked['id'] != original['id'] and rechecked['scope'] == 'item'
@@ -44,10 +44,10 @@ async def test_rule_recheck_uses_original_duration_after_edit_and_card_deletion(
         'report_id': original['id'], 'clarification': '这次忽略最低时长，算符合。', 'original_result': finding,
     }
 
-    invalid = await client.post(path, json={**payload, 'clarification': '  '})
+    invalid = await client.post(path, json={'request_id': 'invalid', **payload, 'clarification': '  '})
     assert invalid.status_code == 422
-    assert (await client.post(path.replace('project_id=p', 'project_id=other'), json=payload)).status_code == 404
-    assert (await client.post(path.replace('/checks/check/', '/checks/other/'), json=payload)).status_code == 404
+    assert (await client.post(path.replace('project_id=p', 'project_id=other'), json={**payload, 'request_id': 'project'})).status_code == 404
+    assert (await client.post(path.replace('/checks/check/', '/checks/other/'), json={**payload, 'request_id': 'other'})).status_code == 404
     assert (await client.get(append_canvas_path(checks, f'/reports'))).json()['data'] == [rechecked, original]
     current = await ordinary()
     assert current['results'][0]['outcome'] == 'conforming' and current['recheck'] is None
@@ -57,19 +57,19 @@ async def test_rule_recheck_uses_original_duration_after_edit_and_card_deletion(
     document['edges'] = [edge for edge in document['edges'] if edge['target_card'] != 'check']
     del document['input_order']['check']
     await save_canvas(client, url, document, 2)
-    response = await client.post(path, json=payload)
+    response = await client.post(path, json={**payload, 'request_id': 'removed'})
     assert response.status_code == 404
     archived = (await client.get((url + f'/check-reports/archived'))).json()['data']
     assert archived[0] == current
     document['cards'].append({'id': 'replacement', 'type': 'review.check'})
     await save_canvas(client, url, document, 3)
     path = path.replace('/checks/check/', '/checks/replacement/')
-    assert (await client.post(path, json=payload)).status_code == 409
+    assert (await client.post(path, json={**payload, 'request_id': 'invalid-card'})).status_code == 409
     connect_check(document)
     document['edges'][-1]['target_card'] = 'replacement'
     document['input_order']['replacement'] = document['input_order'].pop('check')
     await save_canvas(client, url, document, 4)
-    replay = (await client.post(path, json=payload)).raise_for_status().json()['data']
+    replay = (await client.post(path, json={**payload, 'request_id': 'replacement'})).raise_for_status().json()['data']
     assert replay['check_card_id'] == 'replacement' and replay['results'] == original['results']
     assert replay['basis'] == original['basis']
     assert archived[-1] == original
@@ -79,7 +79,7 @@ async def test_rule_recheck_uses_original_duration_after_edit_and_card_deletion(
         missing = deepcopy(row.report)
         missing['basis']['input']['used'] = []
         row.report = missing
-    response = await client.post(path, json=payload)
+    response = await client.post(path, json={**payload, 'request_id': 'missing'})
     assert response.status_code == 422
     assert response.json()['detail']['code'] == 'CHECK_RECHECK_BASIS_UNAVAILABLE'
     assert len((await client.get((url + f'/check-reports/archived'))).json()['data']) == len(archived)

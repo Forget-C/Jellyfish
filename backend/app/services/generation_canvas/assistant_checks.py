@@ -130,7 +130,7 @@ async def _review(checks, canvas, card_id, report_id, receipt, focus, quality, r
         await service.write_product_report(canvas_id, card, preview, observations, model,
                                            item_id=preview.items[0].id, report_id=report_id)
     else:
-        request = CanvasCheckRequest(expected_revision=canvas.revision, basis_hash=public.basis_hash,
+        request = CanvasCheckRequest(request_id=report_id, expected_revision=canvas.revision, basis_hash=public.basis_hash,
                                      check_model_id=card.check_model_id, expected_calls=1, target_card_id=public.target_card_id)
         await checks.run(canvas_id, card_id, request, focus=standard, report_id=report_id)
     return receipt
@@ -154,7 +154,7 @@ async def _joint_review(checks, canvas_id, card_id, report_id, receipt, check_mo
                         'options': ['确认衔接检查', '暂不验收'], 'check_signature': preview.basis_hash})
     if answer != {'answer': '确认衔接检查', 'check_signature': preview.basis_hash}:
         return '未确认当前衔接检查范围，未提交任务。'
-    await service.run_joint(canvas_id, card_id, CanvasJointRun(products=refs, check_model_id=check_model_id,
+    await service.run_joint(canvas_id, card_id, CanvasJointRun(request_id=report_id, products=refs, check_model_id=check_model_id,
         basis_hash=preview.basis_hash, expected_calls=preview.estimated_calls), report_id=report_id)
     return receipt
 

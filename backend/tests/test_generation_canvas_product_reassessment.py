@@ -1,4 +1,5 @@
 """同一历史图片分别按原始证据复核、按新标准重验，且不能代用当前预览。"""
+from uuid import uuid4
 import asyncio
 import base64
 import json
@@ -82,7 +83,7 @@ async def test_product_reassessment_keeps_fixed_evidence(runtime, image_storage)
     async def review(path, preview):
         assert preview['estimated_calls'] == 1
         standard, = [item for item in preview['items'] if item.get('standard')]
-        await execute(path + '/runs', {'expected_revision': preview['revision'], 'expected_calls': 1,
+        await execute(path + '/runs', {'request_id': uuid4().hex, 'expected_revision': preview['revision'], 'expected_calls': 1,
                                       'basis_hash': preview['basis']['basis_hash'], 'item_id': standard['id'],
                                       'check_model_id': 'vision'})
         return (await get(checks + '/reports'))[0]
@@ -109,8 +110,8 @@ async def test_product_reassessment_keeps_fixed_evidence(runtime, image_storage)
             saved = await get(url)
             recheck = checks + f"/reports/{original['id']}/recheck"
             payload = {'item_id': original['items'][0]['id'], 'clarification': '请看伞面'}
-            assert (await client.post(recheck.replace('/checks/check/', '/checks/image/'), json=payload)).status_code == 404
-            await execute(recheck, payload)
+            assert (await client.post(recheck.replace('/checks/check/', '/checks/image/'), json={**payload, 'request_id': 'other'})).status_code == 404
+            await execute(recheck, {**payload, 'request_id': 'repeat'})
             repeated, retained = await get(checks + '/reports')
             assert retained == original and repeated['product'] == original['product']
             assert repeated['basis'] == original['basis'] and repeated['items'] == original['items']
@@ -132,7 +133,7 @@ async def test_product_reassessment_keeps_fixed_evidence(runtime, image_storage)
                 file = await db.get(FileItem, product['file_id'])
                 key = file.storage_key
                 original_image = image_storage.pop(key)
-            await execute(recheck, payload)
+            await execute(recheck, {**payload, 'request_id': 'missing'})
             missing = (await get(checks + '/reports'))[0]
             assert missing['results'][0]['outcome'] == 'indeterminate'
             assert not missing['results'][0].get('observed_media') and len(calls) == 3
@@ -140,7 +141,7 @@ async def test_product_reassessment_keeps_fixed_evidence(runtime, image_storage)
             image_storage[key] = original_image
             async with runtime.sessions.begin() as db:
                 await db.execute(delete(FileUsage).where(FileUsage.file_id == product['file_id']))
-            restricted = await execute(recheck, payload)
+            restricted = await execute(recheck, {**payload, 'request_id': 'restricted'})
             assert restricted['results'][0]['outcome'] == 'indeterminate'
             assert '未观察原媒体' in restricted['results'][0]['message']
             assert not restricted['results'][0].get('observed_media') and len(calls) == 3

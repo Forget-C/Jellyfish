@@ -1,3 +1,4 @@
+import { retiredAcceptance } from './cardClipboard'
 import { rememberCanvas } from '../project/ProjectWorkbench/recentCanvas'
 import { useUiText } from '../../../uiText'
 import { createGraphRules } from './graphRules'
@@ -83,7 +84,7 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
     const clean = createCanvasOperations(createGraphRules(catalog)).clean
     const allowed = new Set(catalog.cards.map(card => card.type))
     cleaner.current = value => {
-      if (value.cards?.some(card => !allowed.has(card.type || ''))) throw new Error(uiText("本地文档包含当前画布不支持的卡片"))
+      if (value.cards?.some(card => !allowed.has(card.type || '') || retiredAcceptance(card))) throw new Error(uiText("本地文档包含当前画布不支持的卡片"))
       return clean(value)
     }
   }, [uiText])

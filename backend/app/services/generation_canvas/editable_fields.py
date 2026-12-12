@@ -9,7 +9,7 @@ from app.schemas.canvas_edit_intents import (
     VideoDurationEdit, VideoPromptSegmentEdit,
 )
 from app.schemas.generation_canvas import (
-    AcceptanceCriterionCard, AcceptanceRequirement, CheckCard, CreativeBasisCard, ModelCard, NamedImageReferenceCard, ObjectDescriptionCard, PromptText,
+    AcceptanceRequirement, CheckCard, CreativeBasisCard, ModelCard, NamedImageReferenceCard, ObjectDescriptionCard, PromptText,
     TextContentCard, VideoModelCard, VideoModelConfig,
 )
 from app.services.generation_canvas.prompt_revision import apply_revision, editable_segment
@@ -22,7 +22,7 @@ EDITABLE_CONTENT_TYPES = (TextContentCard, CreativeBasisCard, ObjectDescriptionC
 
 @dataclass
 class _Requirement:
-    card: CheckCard | ModelCard | AcceptanceCriterionCard
+    card: CheckCard
     requirement_id: str
 
     @property
@@ -86,7 +86,7 @@ class _DisplayTitle:
 
 def editable_text(card, target: CanvasEditTarget, document):
     """Find a plain-text field that can be edited without replacing its references."""
-    if isinstance(target, AcceptanceRequirementEdit) and isinstance(card, (CheckCard, ModelCard, AcceptanceCriterionCard)):
+    if isinstance(target, AcceptanceRequirementEdit) and isinstance(card, CheckCard):
         return _Requirement(card, target.requirement_id)
     if isinstance(target, CardDisplayTitleEdit) and card is not None:
         return _DisplayTitle(document.display_titles, f'card:{card.id}')

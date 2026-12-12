@@ -1,4 +1,5 @@
 """检查卡开关和范围按来源稳定保留，通过保存、预览和执行验证。"""
+from uuid import uuid4
 from tests.canvas_urls import append_canvas_path, canvas_url, seed_scene_canvas
 import pytest
 
@@ -8,7 +9,7 @@ from tests.test_generation_canvas_checks import connect_check, duration_canvas, 
 
 def run_request(preview, **selection):
     basis = preview['basis']
-    return {'expected_revision': basis['revision'], 'basis_hash': basis['basis_hash'], **selection}
+    return {'request_id': uuid4().hex, 'expected_revision': basis['revision'], 'basis_hash': basis['basis_hash'], **selection}
 
 
 @pytest.mark.asyncio

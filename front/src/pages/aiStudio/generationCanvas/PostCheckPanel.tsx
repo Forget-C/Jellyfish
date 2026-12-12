@@ -51,7 +51,7 @@ type Props = {
 /** Preview the chosen product before any provider work, with the call count visible. */
 export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, cardId, savedRevision, active, disabled, reports, onReport, card, updateCard, configDisabled, onRefreshReports, targetReportId, targetSerial, onOpenReport, onCancel, cancelling }: Props) {
   const uiText = useUiText()
-  const { direct, document, targetId, modelOutputs, models } = useCheckCard()
+  const { document, targetId, modelOutputs, models } = useCheckCard()
   const footer = useContext(CanvasEditorFooter)
   const [products, setProducts] = useState<CanvasCheckProduct[]>()
   const [selection, setSelected] = useState<CanvasCheckProduct>()
@@ -136,8 +136,8 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
         : <Button variant="primary" disabled={disabled || running || !fixed} loading={running} onClick={() => void submit()}>{fixed && !fixed.estimated_calls ? uiText("记录未执行原因") : quality ? uiText("开始审看") : alreadyChecked ? uiText("重新检查所选产物") : uiText("检查所选产物")}</Button>}
     </WorkbenchDialogActions>
   if (joint) return <JointCheckPanel onBack={() => setJoint(false)} />
-  return <section className="canvas-editor-tab-page generation-check-page generation-check-report" aria-label={uiText(direct ? "生成后检查" : "产物验收")}>
-    {!direct && !quality && <fieldset className="generation-check-post-scope" aria-label={uiText("生成后检查项目范围")}>{postCategories.map(category => <label key={category.id}>{uiText(category.label)}<Switch size="small" aria-label={uiText(category.label)} checked={selectedCategories.includes(category.id)} disabled={configDisabled || running}
+  return <section className="canvas-editor-tab-page generation-check-page generation-check-report" aria-label={uiText("产物验收")}>
+    {!quality && <fieldset className="generation-check-post-scope" aria-label={uiText("生成后检查项目范围")}>{postCategories.map(category => <label key={category.id}>{uiText(category.label)}<Switch size="small" aria-label={uiText(category.label)} checked={selectedCategories.includes(category.id)} disabled={configDisabled || running}
       onChange={checked => updateCard({ ...card, post_check_categories: checked ? [...new Set([...selectedCategories, category.id])] : selectedCategories.filter(id => id !== category.id) })} /></label>)}</fieldset>}
     <p>{uiText("选择历史产物，按当前启用的标准和原生成依据检查。")}</p>
     {error && <Alert type="warning" showIcon message={error} />}
@@ -149,7 +149,7 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
     </label>
     <Button size="small" variant="quiet" disabled={running}
       onClick={() => { setPreview(undefined); setError(''); setRefresh(value => value + 1); onRefreshReports() }}>{uiText("刷新历史产物和报告")}</Button>
-    {!direct && <fieldset className="generation-check-post-scope">
+    <fieldset className="generation-check-post-scope">
       <legend>{uiText("专业质量审看")}</legend>
       {product && [undefined, ...qualityCategories[product.modality ?? 'text']].map(mode =>
         <Button key={mode ?? 'standard'} size="small" variant={quality === mode ? 'primary' : 'secondary'}
@@ -157,7 +157,7 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
           {mode ? uiText(qualityLabels[mode]) : uiText("按要求验收")}
         </Button>)}
       <Button size="small" disabled={running} onClick={() => setJoint(true)}>{uiText("衔接检查")}</Button>
-    </fieldset>}
+    </fieldset>
     {quality && <p>{uiText("专业审看只提供风险和改进建议，不改变验收要求。")}</p>}
     {products?.length === 0 && <p>{uiText("尚无生成结果")}</p>}
     {unavailable && <p role="alert">{uiText("所选产物已失效，请重新选择")}</p>}
@@ -171,12 +171,12 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
       {fixed.reason && <p>{fixed.reason}</p>}
       {quality ? fixed.items.map(item => <p key={item.id}>{item.requirement} {item.reason !== fixed.reason && item.reason}</p>)
         : fixed.items.map(item => <div className="generation-check-item" key={item.id}>
-        <div className="generation-check-item-heading">{!direct && <Switch size="small" aria-label={uiText("纳入生成后检查：{{card_id}}/{{field_id}}", { card_id: item.source.card_id, field_id: item.field_id })} checked={!card.disabled_items?.includes(item.id)} disabled={configDisabled || running}
-          onChange={checked => updateCard({ ...card, disabled_items: checked ? (card.disabled_items || []).filter(id => id !== item.id) : [...(card.disabled_items || []), item.id] })} />}<span>{item.label}</span></div>
+        <div className="generation-check-item-heading"><Switch size="small" aria-label={uiText("纳入生成后检查：{{card_id}}/{{field_id}}", { card_id: item.source.card_id, field_id: item.field_id })} checked={!card.disabled_items?.includes(item.id)} disabled={configDisabled || running}
+          onChange={checked => updateCard({ ...card, disabled_items: checked ? (card.disabled_items || []).filter(id => id !== item.id) : [...(card.disabled_items || []), item.id] })} /><span>{item.label}</span></div>
         <details><summary>{item.requirement}</summary><StandardScope item={item} /><p>{uiText("原要求：")}{item.requirement}</p><details><summary>{uiText("历史来源身份")}</summary><p>{item.source.card_id} / {item.field_id}</p></details>
         {(() => {
           const latest = reports.find(row => !row.joint_products?.length && row.product && productKey(row.product) === selected && (row.results.some(result => result.item_id === item.id) || row.executions?.some(execution => execution.item_id === item.id)))
-          return latest && <><CheckReportDetails report={latest} itemId={item.id} applicability={previous => productApplicability(latest, previous, document)} recheck={direct ? undefined : { projectId, canvasId, cardId, disabled: disabled || configDisabled || cancelling, onReport, reports, openReview: onOpenReport, repairModels: models?.filter(model => model.category === 'text') }} /><Button variant="quiet" size="small" onClick={() => onOpenReport(latest.id)}>{uiText("查看对应报告")}</Button></>
+          return latest && <><CheckReportDetails report={latest} itemId={item.id} applicability={previous => productApplicability(latest, previous, document)} recheck={{ projectId, canvasId, cardId, disabled: disabled || configDisabled || cancelling, onReport, reports, openReview: onOpenReport, repairModels: models?.filter(model => model.category === 'text') }} /><Button variant="quiet" size="small" onClick={() => onOpenReport(latest.id)}>{uiText("查看对应报告")}</Button></>
         })()}</details>
         {!item.enabled && <p>{uiText("未纳入整份产物检查，可单项执行")}</p>}
         {item.availability === 'ready' ? <small>{uiText("单项预计调用 1 次")}</small> : <p>{uiText("无法判断 ·")} {item.reason}</p>}

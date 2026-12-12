@@ -8,6 +8,7 @@ import pytest
 from app.models.generation_canvas import GenerationCanvas
 from app.services.generation_canvas.retirement_upgrade import upgrade_manual_acceptance
 from app.task_worker import TaskWorker
+from tests.canvas_urls import canvas_params
 from tests.test_generation_canvas_api import canvas_client, canvas_file_store  # noqa: F401
 from tests.test_generation_canvas_checks import save_canvas
 from tests.test_generation_canvas_runs import accept, runtime  # noqa: F401
@@ -37,16 +38,17 @@ async def test_criteria_are_not_generation_instructions(runtime, monkeypatch):
     try:
         await generate('before')
         client, url, doc = runtime.client, runtime.url, runtime.document
-        doc['cards'][0]['acceptance_requirements'] = [{'id': 'local', 'content': '只检查开头'}]
-        shared = {'id': 'group', 'type': 'direction.criterion', 'name': '标准', 'criterion_id': 'criteria',
+        doc['cards'].append({'id': 'local', 'type': 'review.check', 'acceptance_requirements': [{'id': 'local', 'content': '只检查开头'}]})
+        shared = {'id': 'group', 'type': 'review.check', 'name': '标准',
                   'acceptance_requirements': [{'id': 'hand', 'content': '右手握伞', 'source': '原文', 'importance': 'required'},
                                               {'id': 'shot', 'content': '保持中景', 'scope': '全程', 'stage': 'post', 'importance': 'advisory'}]}
         shot = {'id': 'shot', 'type': 'direction.shot', 'productions': [
             {'model_card_id': 'm', 'role': 'text'}, {'model_card_id': 'second', 'role': 'alternative'}]}
         doc['cards'].extend([shared, {'id': 'second', 'type': 'model.image'}, shot])
-        doc['edges'] = [{'id': target, 'source_card': 'group', 'source_port': 'criterion', 'target_card': target,
-                         'target_port': 'acceptance_basis'} for target in ('m', 'second')]
-        doc['input_order'] = {key: {'acceptance_basis': [key]} for key in ('m', 'second')}
+        doc['edges'] = [{'id': target, 'source_card': target, 'source_port': 'check_basis', 'target_card': 'group',
+                         'target_port': 'check_basis'} for target in ('m', 'second')]
+        doc['edges'].append({**doc['edges'][0], 'id': 'own', 'target_card': 'local'})
+        doc['input_order'] = {'group': {'check_basis': ['m', 'second']}, 'local': {'check_basis': ['own']}}
         await save_canvas(client, url, doc, 1)
         await generate('associated')
         moved = shot['productions'].pop(0)
@@ -60,14 +62,14 @@ async def test_criteria_are_not_generation_instructions(runtime, monkeypatch):
         await save_canvas(client, url, doc, 2)
         reopened = (await client.get(url)).json()['data']['document']
         cards = {card['id']: card for card in reopened['cards']}
-        assert cards['m']['acceptance_requirements'][0]['content'] == '只检查开头'
+        assert cards['local']['acceptance_requirements'][0]['content'] == '只检查开头'
         assert not cards['second'].get('acceptance_requirements')
         first, second = cards['group']['acceptance_requirements']
         assert first['id'] == 'shot' and not first['enabled'] and first['content'] == '检查背景'
         assert second['id'] == 'hand' and second['source'] == '原文'
-        assert {edge['target_card'] for edge in reopened['edges']} == {'m', 'second'}
-        for target, expected in [('m', ['只检查开头', '右手握伞']), ('new', [])]:
-            preview = (await client.get(url + '/checks/' + target)).json()['data']
+        assert {edge['source_card'] for edge in reopened['edges']} == {'m', 'second'}
+        for target, expected in [('local', ['只检查开头']), ('group', ['右手握伞'])]:
+            preview = (await client.get(url + '/checks/' + target, params={'target_card_id': 'm', **canvas_params(url)})).json()['data']
             assert [item['requirement'] for item in preview['items'] if item.get('standard')] == expected
         await generate('updated')
         assert len(sent) == 3 and sent[0] == sent[1] == sent[2]
@@ -89,19 +91,17 @@ async def test_chapter_requirement_ids_unique_within_card(canvas_client):
     url = canvas_url(f"/canvases/p/{canvas['id']}")
     doc = canvas['document']
     doc.setdefault('cards', []).extend([
-        {'id': 'model', 'type': 'model.video', 'acceptance_requirements': [{'id': 'one', 'content': '局部'}]},
-        {'id': 'group', 'type': 'direction.criterion', 'name': '共享', 'criterion_id': 'criteria',
+        {'id': 'model', 'type': 'model.video'},
+        {'id': 'own', 'type': 'review.check', 'acceptance_requirements': [{'id': 'one', 'content': '局部'}]},
+        {'id': 'group', 'type': 'review.check', 'name': '共享',
          'acceptance_requirements': [{'id': 'one', 'content': '全程'}]},
     ])
-    doc.setdefault('edges', []).append({'id': 'link', 'source_card': 'group', 'source_port': 'criterion',
-                                        'target_card': 'model', 'target_port': 'acceptance_basis'})
-    doc.setdefault('input_order', {})['model'] = {'acceptance_basis': ['link']}
     await save_canvas(client, url, doc, canvas['revision'])
     doc['cards'][-1]['acceptance_requirements'].append({'id': 'one', 'content': '重复'})
     invalid = await client.put(url, json={'request_id': 'bad', 'expected_revision': canvas['revision'] + 1, 'document': doc})
     assert invalid.status_code == 422
     doc['cards'][-1]['acceptance_requirements'].pop()
-    doc['cards'][-2]['input_bindings'] = [{
+    doc['cards'][-3]['input_bindings'] = [{
         'id': 'forged', 'input_port': 'acceptance_basis',
         'source': {'canvas_id': canvas['id'], 'card_id': 'group', 'port_id': 'criterion',
                    'position': 0, 'object_id': 'criteria'},
@@ -319,7 +319,7 @@ async def test_local_requirements_upgrade_isolates_each_target(runtime, monkeypa
             assert (await client.get(endpoint + '&target_card_id=none')).status_code == 422
             preview = (await client.get(endpoint + f'&check_model_id={runtime.model_id}')).raise_for_status().json()['data']
             assert preview['estimated_calls'] == 1 and preview['basis']['target_card_id'] == key
-            response = await client.post(endpoint + '/runs', json={'target_card_id': key, 'expected_revision': 3,
+            response = await client.post(endpoint + '/runs', json={'request_id': key, 'target_card_id': key, 'expected_revision': 3,
                 'basis_hash': preview['basis']['basis_hash'], 'expected_calls': 1, 'check_model_id': runtime.model_id})
             response.raise_for_status()
             await worker.tick()

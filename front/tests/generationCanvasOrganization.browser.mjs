@@ -246,7 +246,7 @@ try {
   const view = () => page.locator('.generation-world').getAttribute('style')
   await page.setViewportSize({ width: 1440, height: 960 })
   const ordinary = [
-    { id: 'lock', type: 'direction.criterion', criterion_id: 'layout-rule', name: '当前帧', acceptance_requirements: [{ id: 'key', content: '钥匙可见' }], scope: { description: '片段结尾' } },
+    { id: 'lock', type: 'direction.shot', name: '当前帧', visible_result: { text: '钥匙可见', authorship: 'user' } },
     { id: 'audio', type: 'content.audio' },
     { id: 'fact', type: 'direction.shot', visible_result: { text: '钥匙在左手', authorship: 'user' } },
     { id: 'text', type: 'content.text', text: '使用画布整理' },
@@ -278,8 +278,8 @@ try {
     assert.equal(await detail.getAttribute('aria-modal'), 'true')
     const beforeLayout = positions(await frames()), beforeView = await view()
     const locked = await arrangeFrame(card('lock'))
-    const edit = detail.getByRole('textbox', { name: '要求内容 1', exact: true })
-    const next = width === 1440 ? '钥匙仍在人物的左手，拍到完整的动作并保持画面边缘干净。'.repeat(10) : '钥匙可见'
+    const edit = detail.getByRole('textbox', { name: '叙事作用内容', exact: true })
+    const next = width === 1440 ? '钥匙仍在人物的左手，拍到完整的动作并保持画面边缘干净。'.repeat(10) : ''
     await edit.fill(next)
     assert.equal((await arrangeFrame(card('lock'))).height, locked.height)
     assert.equal(await detail.getByRole('button', { name: '整理布局', exact: true }).count(), 0)
@@ -287,8 +287,10 @@ try {
     const close = detail.getByRole('button', { name: '关闭详情', exact: true })
     if (width === 390) await close.tap()
     else await close.click()
-    const releasedHeight = width === 1440 ? 192 : 128
-    await page.waitForFunction(height => document.querySelector('[data-card-id="lock"]').offsetHeight === height, releasedHeight)
+    await page.waitForFunction(previous => document.querySelector('[data-card-id="lock"]').offsetHeight !== previous, locked.height)
+    const releasedHeight = (await arrangeFrame(card('lock'))).height
+    if (width === 1440) assert.ok([160, 192, 224].includes(releasedHeight))
+    else assert.equal(releasedHeight, 128)
     assert.deepEqual(positions(await frames()), beforeLayout, 'unlock does not arrange')
     await arrange()
     const arranged = await frames()

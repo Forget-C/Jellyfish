@@ -68,7 +68,7 @@ async def test_batch_check_counts_one_input_four_outputs_and_one_import(runtime,
             selected = [row['key'] for row in outputs if not row.get('reason')]
             assert len(selected) == 5
             body = {'stage': 'post', 'keys': selected, 'expected_calls': 5}
-            invalid = await client.post(batch + '/runs', json={**body, 'keys': selected + [selected[0]]})
+            invalid = await client.post(batch + '/runs', json={'request_id': 'duplicate', **body, 'keys': selected + [selected[0]]})
             assert invalid.status_code == 422
             body['request_id'] = 'one-confirmation'
             wrong = await client.post(batch + '/runs', json={**body, 'expected_calls': 4})
@@ -88,16 +88,16 @@ async def test_batch_check_counts_one_input_four_outputs_and_one_import(runtime,
             assert len(reports) == 5
             for row in reports:
                 assert row['results'][0]['observed_media'][0]['file_id'] == (row.get('product') or row['content'])['file_id']
-            single = {**body, 'keys': [selected[2]], 'expected_calls': 1}
+            single = {'request_id': 'single', **body, 'keys': [selected[2]], 'expected_calls': 1}
             report, = (await client.post(batch + '/runs', json=single)).raise_for_status().json()['data']
             assert report['product']['position'] == 2
             await advance()
             assert len(calls) == 6 and calls[-1] == images[2]
-            pre = {'stage': 'pre', 'keys': [inputs[0]['key']], 'expected_calls': inputs[0]['estimated_calls']}
+            pre = {'request_id': 'pre', 'stage': 'pre', 'keys': [inputs[0]['key']], 'expected_calls': inputs[0]['estimated_calls']}
             input_report, = (await client.post(batch + '/runs', json=pre)).raise_for_status().json()['data']
             assert not input_report.get('product') and input_report['basis']['target_card_id'] == 'image'
             (await client.post(checks + f"/reports/{input_report['id']}/cancel")).raise_for_status()
-            pair = {**body, 'keys': selected[:2], 'expected_calls': 2}
+            pair = {'request_id': 'pair', **body, 'keys': selected[:2], 'expected_calls': 2}
             first, second = (await client.post(batch + '/runs', json=pair)).raise_for_status().json()['data']
             (await client.post(checks + f"/reports/{first['id']}/cancel")).raise_for_status()
             await advance()
@@ -124,7 +124,7 @@ async def test_batch_check_counts_one_input_four_outputs_and_one_import(runtime,
             assert len(available) == 2, [(row['target_card_id'], row.get('reason')) for row in versions]
             assert all(row['product']['position'] == 1 and row['target_card_id'] == 'image' for row in available)
             for row in sorted(available, key=lambda entry: entry['current']):
-                chosen = {**body, 'keys': [row['key']], 'expected_calls': 1}
+                chosen = {'request_id': row['key'], **body, 'keys': [row['key']], 'expected_calls': 1}
                 report, = (await client.post(batch + '/runs', json=chosen)).raise_for_status().json()['data']
                 assert report['product']['file_id'] == row['product']['file_id']
                 await advance()

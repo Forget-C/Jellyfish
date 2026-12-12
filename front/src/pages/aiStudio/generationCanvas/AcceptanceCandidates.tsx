@@ -31,10 +31,9 @@ export function AcceptanceTargetCount() {
 /** 使用标记只表达要求的覆盖范围，和执行选择、历史结论相互独立。 */
 export function AcceptanceCandidates({ children }: { children: (candidates: Candidate[]) => ReactNode }) {
   const uiText = useUiText()
-  const { direct, disabled, disconnectTarget, card, document, projectId, canvasId, cardId, savedRevision, modelOutputs, editorOpen } = useCheckCard()
+  const { disabled, disconnectTarget, card, document, projectId, canvasId, cardId, savedRevision, modelOutputs, editorOpen } = useCheckCard()
   const linked = useLinkedTargets()
-  const resolved = useCardCandidates(projectId, canvasId, cardId, direct ? -1 : savedRevision, modelOutputs, false)
-  if (direct) return children([])
+  const resolved = useCardCandidates(projectId, canvasId, cardId, savedRevision, modelOutputs, false)
   const sources = resolved.candidates.filter(item => linked.has(item.source.card_id))
   // 保存期间尚无新连线的候选响应，先使用当前已发布结果或保留整卡入口。
   for (const id of linked.keys()) {

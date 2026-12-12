@@ -94,7 +94,7 @@ async def review_repair(service, canvas_id, card_id, report_id, repair_id, body)
         refs[side] = CanvasJointProduct(run_id=body.run_id, node_id=body.node_id, position=body.position)
         request = CanvasJointRequest(products=refs, check_model_id=body.check_model_id)
         preview = await service.joint.preview_joint(canvas_id, card_id, request)
-        review = await service.joint.run_joint(canvas_id, card_id, CanvasJointRun(**request.model_dump(),
+        review = await service.joint.run_joint(canvas_id, card_id, CanvasJointRun(request_id=body.request_id, **request.model_dump(),
             basis_hash=preview.basis_hash, expected_calls=body.expected_calls), repair_id=link.id)
     else:
         if body.joint_side:

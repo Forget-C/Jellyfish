@@ -93,28 +93,18 @@ try {
   await review.locator('footer').getByRole('button', { name: '检查', exact: true }).click()
   await review.getByRole('tab', { name: '检查记录' }).click()
   await review.getByRole('tabpanel', { name: '检查记录' }).getByText('改为右手握伞', { exact: true }).waitFor()
-  const free = (await (await fetch(base, { method: 'POST', headers: json, body: JSON.stringify({ name: '直接检查' }) })).json()).data
-  const freeUrl = base + '/' + free.id
-  const saved = await fetch(freeUrl, { method: 'PUT', headers: json, body: JSON.stringify({
-    request_id: 'direct', expected_revision: free.revision,
-    document: { ...free.document, cards: [{ id: 'direct', type: 'model.text', model_id: 'canvas-runtime-text' }] },
-  }) })
-  assert.ok(saved.ok, await saved.text())
-  await page.goto('http://127.0.0.1:4311/canvases/' + free.id)
-  const directDialog = page.getByRole('dialog', { name: '生成检查', exact: true })
-  async function checkTabLayout(dialog, direct) {
+  await recordsAfterChange()
+  async function checkTabLayout(dialog) {
     for (const [width, height] of [[390, 844], [1440, 520], [1440, 1000]]) {
       await page.setViewportSize({ width, height })
       const tabs = dialog.getByRole('tablist')
-      const title = dialog.locator(direct ? '.ant-modal-title' : 'h2').first()
+      const title = dialog.locator('h2').first()
       const regions = [dialog, title, tabs, dialog.locator('footer')]
       const measure = async () => Promise.all(regions.map(region => region.boundingBox()))
-      const labels = direct ? ['生成前检查', '生成后检查', '检查记录'] : ['验收要求', '生成前检查', '产物验收', '检查记录']
-      if (!direct) {
-        assert.deepEqual(await tabs.getByRole('tab').allTextContents(), labels)
-        regions.push(dialog.getByRole('region', { name: '关联来源' }))
-        assert.deepEqual(await title.evaluate(node => [getComputedStyle(node).fontSize, getComputedStyle(node).fontWeight]), ['16px', '600'])
-      }
+      const labels = ['验收要求', '生成前检查', '产物验收', '检查记录']
+      assert.deepEqual(await tabs.getByRole('tab').allTextContents(), labels)
+      regions.push(dialog.getByRole('region', { name: '关联来源' }))
+      assert.deepEqual(await title.evaluate(node => [getComputedStyle(node).fontSize, getComputedStyle(node).fontWeight]), ['16px', '600'])
       let initial
       for (const name of [...labels, '生成前检查']) {
         const tab = dialog.getByRole('tab', { name, exact: true })
@@ -125,19 +115,17 @@ try {
         const boxes = await measure()
         initial ??= boxes
         assert.deepEqual(boxes, initial, width + ' ' + name + ' keeps dialog, tabs and footer fixed')
-        if (!direct) {
-          assert.ok(boxes.every(Boolean), 'candidate strip and shared controls stay visible')
-          const pageSize = await dialog.getByRole('tabpanel', { name }).locator('.canvas-editor-tab-page').boundingBox()
-          assert.ok(pageSize.height > 76 && pageSize.y + pageSize.height <= boxes[3].y + 1)
-          if (name === '检查记录') {
-            assert.equal(await dialog.getByRole('combobox', { name: /本次验收模型|本卡默认模型|生成目标/ }).count(), 0)
-          } else if (name !== '验收要求') {
-            const model = dialog.getByRole('combobox', { name: '本次验收模型' })
-            assert.ok(await model.isEditable())
-            assert.ok((await dialog.locator('footer .ant-select').boundingBox()).height >= 40)
-          }
+        assert.ok(boxes.every(Boolean), 'candidate strip and shared controls stay visible')
+        const pageSize = await dialog.getByRole('tabpanel', { name }).locator('.canvas-editor-tab-page').boundingBox()
+        assert.ok(pageSize.height > 76 && pageSize.y + pageSize.height <= boxes[3].y + 1)
+        if (name === '检查记录') {
+          assert.equal(await dialog.getByRole('combobox', { name: /本次验收模型|本卡默认模型|生成目标/ }).count(), 0)
+        } else if (name !== '验收要求') {
+          const model = dialog.getByRole('combobox', { name: '本次验收模型' })
+          assert.ok(await model.isEditable())
+          assert.ok((await dialog.locator('footer .ant-select').boundingBox()).height >= 40)
         }
-        if (name === '生成后检查' || name === '产物验收') {
+        if (name === '产物验收') {
           assert.ok(boxes[3] && boxes[3].y + boxes[3].height <= page.viewportSize().height)
           assert.equal(await dialog.getByRole('tab', { name: '联合验收' }).count(), 0)
           await page.keyboard.press('Tab')
@@ -146,67 +134,29 @@ try {
       }
     }
   }
-  for (const first of [true, false]) {
-    await openCanvasCard(page, 'direct')
-    await page.getByRole('button', { name: '生成检查', exact: true }).click()
-    if (first) {
-      await checkTabLayout(directDialog, true)
-      await directDialog.getByRole('combobox', { name: '本次验收模型' }).click()
-      await page.locator('.ant-select-dropdown:visible').getByText('controlled-text', { exact: true }).click()
-      await directDialog.locator('footer').getByText(/预计调用 0 次/).waitFor()
-      await directDialog.getByRole('button', { name: '检查', exact: true }).click()
-    }
-    await directDialog.getByRole('tab', { name: '检查记录' }).click()
-    await directDialog.getByRole('tabpanel', { name: '检查记录' }).getByText(/仅核对已保存输入的编译诊断/).waitFor()
-    if (first) {
-      const before = (await (await fetch(freeUrl)).json()).data
-      const linked = { ...before.document, cards: [...before.document.cards, { id: 'optional', type: 'review.check' }],
-        edges: [{ id: 'link', source_card: 'direct', source_port: 'check_basis', target_card: 'optional', target_port: 'check_basis' }],
-        input_order: { optional: { check_basis: ['link'] } } }
-      const update = async (id, revision, document) => {
-        const response = await fetch(freeUrl, { method: 'PUT', headers: json, body: JSON.stringify({ request_id: id, expected_revision: revision, document }) })
-        assert.ok(response.ok, await response.text())
-      }
-      await update('link', before.revision, linked)
-      await page.reload()
-      await openCanvasCard(page, 'optional')
-      const observer = page.getByRole('dialog', { name: '验收卡', exact: true })
-      await observer.getByRole('combobox', { name: '本卡默认模型' }).waitFor()
-      await checkTabLayout(observer, false)
-      await observer.getByRole('tab', { name: '检查记录' }).click()
-      assert.equal(await observer.getByRole('combobox', { name: /本次验收模型|本卡默认模型/ }).count(), 0)
-      await observer.getByRole('tabpanel', { name: '检查记录' }).getByText(/仅核对已保存输入的编译诊断/).waitFor()
-      await update('detach', before.revision + 1, before.document)
-    }
-    await page.reload()
-  }
-  assert.equal((await (await fetch(freeUrl + '/checks/direct/reports')).json()).data.length, 1)
-  const checkStandard = async (id, content) => {
-    const before = (await (await fetch(freeUrl)).json()).data
-    const target = before.document.cards[0]
-    target.prompt = { segments: [{ kind: 'text', id: 'prompt', text: '人物左手持伞' }] }
-    target.acceptance_requirements = [{ id: 'hand', content, scope: '开场', source: '原文' }]
-    const updated = await fetch(freeUrl, { method: 'PUT', headers: json, body: JSON.stringify({
-      request_id: id, expected_revision: before.revision, document: before.document,
+  async function recordsAfterChange() {
+    const before = (await (await fetch(manualUrl)).json()).data
+    const updated = before.document.cards.find(card => card.id === 'review').acceptance_requirements[0]
+    updated.content = '左手握伞'
+    updated.document = { segments: [{ kind: 'text', text: updated.content, id: 'changed' }] }
+    const saved = await fetch(manualUrl, { method: 'PUT', headers: json, body: JSON.stringify({
+      request_id: 'changed', expected_revision: before.revision, document: before.document,
     }) })
-    assert.ok(updated.ok, await updated.text())
+    assert.ok(saved.ok, await saved.text())
     await page.reload()
-    await openCanvasCard(page, 'direct')
-    await page.getByRole('button', { name: '生成检查', exact: true }).click()
+    const target = await openCanvasCard(page, 'model')
+    assert.equal(await target.getByRole('button', { name: /验收要求|生成检查|自动验收/ }).count(), 0)
+    await target.getByRole('button', { name: '预检运行' }).waitFor()
+    await closeCanvasDetails(page)
+    await openCanvasCard(page, 'review')
+    await checkTabLayout(review)
+    await chooseTarget(0)
+    await review.getByRole('tab', { name: '检查记录' }).click()
+    const records = review.getByRole('tabpanel', { name: '检查记录' })
+    await records.getByText('验收要求或输入已变化，待复核', { exact: true }).waitFor()
+    await records.getByText('改为右手握伞', { exact: true }).waitFor()
+    await records.getByText('左手持伞', { exact: true }).waitFor()
   }
-  await checkStandard('initial', '右手握伞')
-  await directDialog.getByRole('combobox', { name: '本次验收模型' }).click()
-  await page.locator('.ant-select-dropdown:visible').getByText('controlled-text', { exact: true }).click()
-  await directDialog.locator('footer').getByText(/预计调用 1 次/).waitFor()
-  await directDialog.getByRole('button', { name: '重新检查', exact: true }).click()
-  await directDialog.getByRole('tab', { name: '检查记录' }).click()
-  const records = directDialog.getByRole('tabpanel', { name: '检查记录' })
-  await records.getByText('改为右手握伞', { exact: true }).waitFor()
-  await records.getByText('左手持伞', { exact: true }).waitFor()
-  await checkStandard('changed', '左手握伞')
-  await directDialog.getByRole('tab', { name: '检查记录' }).click()
-  await records.getByText('验收要求或输入已变化，待复核', { exact: true }).waitFor()
-  await records.getByText('改为右手握伞', { exact: true }).waitFor()
   const canvas = await createStoryboardCanvas(base, '独立文字检查')
   const canvasUrl = storyboardCanvasApi(base, canvas.id)
   const document = { ...canvas.document, cards: [

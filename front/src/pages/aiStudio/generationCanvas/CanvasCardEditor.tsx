@@ -29,7 +29,7 @@ export function CanvasCardEditor({ title, editableTitle = false, typeLabel = tit
 }) {
   const uiText = useUiText()
   const desktop = useWorkbenchDesktop()
-  const visualDesign = cardType === 'direction.shot' || cardType === 'direction.criterion'
+  const visualDesign = cardType === 'direction.shot'
   const formLayout = visualDesign || longForm
   const slot = useWorkbenchDetailsSlot(), slotId = useId(), selectSlot = slot?.select
   const slotSelected = !slot || slot.active === slotId
