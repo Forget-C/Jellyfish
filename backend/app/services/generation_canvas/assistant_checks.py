@@ -1,4 +1,4 @@
-"""助手可提出单次或联合验收，用户确认后按原范围受理为独立任务。"""
+"""助手可提出单次或衔接检查，用户确认后按原范围受理为独立任务。"""
 from typing import Annotated
 
 from langchain.tools import ToolRuntime, tool
@@ -24,12 +24,12 @@ def _invalid_scope(context, card_id, focus, quality, run_id, node_id, position, 
     if product and not (run_id and node_id and position is not None and position >= 0):
         return '请指定完整的运行、节点和从零开始的输出位置。'
     if joint and (product or quality or focus):
-        return '镜头联合验收请仅指定片段生成卡和验收模型。'
+        return '镜头衔接检查请仅指定验收卡和验收模型。'
     if not joint and (quality == bool(focus) or quality and not product):
         return '请指定单次要求，或为一个具体产物选择专业审看。'
-    if not any(card['id'] == card_id and card['type'].startswith('model.') for card in context.cards
+    if not any(card['id'] == card_id and (card['type'] == 'review.check' if joint else card['type'].startswith('model.')) for card in context.cards
                if card['id'] in context.target_card_ids):
-        return '请选择范围内的一张生成卡。'
+        return '请选择范围内的一张验收卡。' if joint else '请选择范围内的一张生成卡。'
     return None
 
 
@@ -41,7 +41,7 @@ def assistant_check_tool(planning, turn_id):
                                    quality: bool = False, run_id: str | None = None, node_id: str | None = None,
                                    position: int | None = None, joint: bool = False,
                                    check_model_id: str | None = None) -> str:
-        """单次验收已保存输入，若指定运行、节点和输出位置则验收对应产物。只填本次 focus 或对产物用 quality 请求专业审看。joint 仅按同镜头片段顺序预填联合验收。"""
+        """单次验收已保存输入，若指定运行、节点和输出位置则验收对应产物。只填本次 focus 或对产物用 quality 请求专业审看。joint 仅按同镜头片段顺序预填衔接检查。"""
         context = planning.context
         if reason := _invalid_scope(context, card_id, focus, quality, run_id, node_id, position, joint):
             return reason
@@ -53,11 +53,13 @@ def assistant_check_tool(planning, turn_id):
             if not session or (session.pending_request or {}).get('command', {}).get('request_id') != turn_id or not session.pending_token:
                 return '本轮已结束，未提交验收。'
             report_id = digest([canvas_id, session.conversation_generation, turn_id, runtime.tool_call_id])[:32]
-            kind = '联合' if joint else '单次'
-            receipt = f'已提交{kind}验收，可在生成卡 {card_id} 的检查记录查看报告 {report_id}。'
+            kind = '衔接检查' if joint else '单次验收'
+            owner = '验收卡' if joint else '生成卡'
+            receipt = f'已提交{kind}，可在{owner} {card_id} 的检查记录查看报告 {report_id}。'
             if await db.get(CanvasCheckReport, report_id):
                 return receipt
-            if canvas.revision != context.revision or not canvas.card_types.get(card_id, '').startswith('model.'):
+            card_type = canvas.card_types.get(card_id, '')
+            if canvas.revision != context.revision or not (card_type == 'review.check' if joint else card_type.startswith('model.')):
                 return '画布已变化，请按已保存版本重新发起验收。'
             if joint:
                 return await _joint_review(checks, canvas_id, card_id, report_id, receipt, check_model_id)
@@ -112,7 +114,7 @@ async def _joint_review(checks, canvas_id, card_id, report_id, receipt, check_mo
     service = CanvasJointChecks(checks.db, checks.project_id)
     choices = await service.choices(canvas_id, card_id)
     if len(choices.segment_order) < 2:
-        return '当前镜头没有可预填的连续片段，请在生成卡的联合验收中手动选择产物。'
+        return '当前镜头没有可预填的连续片段，请在验收卡的专业质量审看中手动选择产物。'
     products = [next(row for row in choices.products if row.source.card_id == key) for key in choices.segment_order]
     refs = [CanvasJointProduct(run_id=row.run_id, node_id=row.node_id, position=row.position) for row in products]
     preview = await service.preview_joint(canvas_id, card_id, CanvasJointRequest(
@@ -121,11 +123,11 @@ async def _joint_review(checks, canvas_id, card_id, report_id, receipt, check_mo
         return preview.reason
     order = ' → '.join(f'{row.source.card_id}（修订 {row.revision}，运行 {row.run_id}，位置 {row.position + 1}）'
                        for row in products)
-    answer = interrupt({'text': f'联合验收顺序 {order}。{preview.scope}验收模型 {preview.check_model_name}，'
-                                f'预计调用 {preview.estimated_calls} 次。可在生成卡的联合验收中调整顺序和版本。是否提交？',
-                        'options': ['确认联合验收', '暂不验收'], 'check_signature': preview.basis_hash})
-    if answer != {'answer': '确认联合验收', 'check_signature': preview.basis_hash}:
-        return '未确认当前联合验收范围，未提交任务。'
+    answer = interrupt({'text': f'衔接检查顺序 {order}。{preview.scope}验收模型 {preview.check_model_name}，'
+                                f'预计调用 {preview.estimated_calls} 次。可在验收卡的专业质量审看中调整顺序和版本。是否提交？',
+                        'options': ['确认衔接检查', '暂不验收'], 'check_signature': preview.basis_hash})
+    if answer != {'answer': '确认衔接检查', 'check_signature': preview.basis_hash}:
+        return '未确认当前衔接检查范围，未提交任务。'
     await service.run_joint(canvas_id, card_id, CanvasJointRun(products=refs, check_model_id=check_model_id,
         basis_hash=preview.basis_hash, expected_calls=preview.estimated_calls), report_id=report_id)
     return receipt
