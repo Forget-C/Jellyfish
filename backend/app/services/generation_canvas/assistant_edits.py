@@ -177,6 +177,9 @@ class CanvasAssistantEditDraft:
         if isinstance(target, ModelPromptSegmentEdit) and target.basis_ids:
             if card_id in target.basis_ids or not set(target.basis_ids).issubset(self.observed_basis_ids & self.readable_card_ids):
                 raise _PreviewFieldIssue('change.target', '请先读取本轮实际使用的创作依据正文。')
+        if isinstance(target, AcceptanceRequirementEdit) and any(
+                source.card_id not in self.readable_card_ids for source in target.sources):
+            raise _PreviewFieldIssue('change.target', '请选择当前范围内的验收候选。')
         field = editable_text(card, target, self.visible_document)
         if field is None:
             raise _PreviewFieldIssue('change.target', '请选择支持该编辑的现有字段。')
@@ -201,7 +204,8 @@ class CanvasAssistantEditDraft:
                 normalized = source_text(self.visible_document, target.text_source_id)
                 if not normalized:
                     raise _PreviewFieldIssue('change.target', '请选择有内容的文本卡。')
-        if field.text == normalized and not (isinstance(target, ModelPromptSegmentEdit) and target.text_source_id):
+        if (field.text == normalized and not (isinstance(target, ModelPromptSegmentEdit) and target.text_source_id)
+                and not (isinstance(target, AcceptanceRequirementEdit) and target.sources)):
             return None
         if isinstance(target, VideoDurationEdit) and not self._supports_duration(card, int(normalized)):
             raise _PreviewFieldIssue('change.text', self._duration_feedback(card, text, '时长超出模型允许范围。'))
@@ -448,7 +452,7 @@ class CanvasAssistantEditDraft:
             else:
                 card = next(item for item in local.visible_document.cards if item.id == card_id)
                 local.saved_cards[card_id] = card
-                apply_text(card, editable_text(card, edit.target, local.visible_document), change.target, change.after, local.visible_document)
+                apply_text(card, editable_text(card, edit.target, local.visible_document), change.target, change.after, local.visible_document, outputs=self.video_inputs[0])
                 local.cards[card_id] = card.model_dump(mode='json')
             return change
         if isinstance(operation, ProposedBatchRemoval):

@@ -147,7 +147,10 @@ CANVAS_PRODUCTION_GUIDANCE = (
     '用 preview_canvas_changes 或文本 groups 新建视频模型卡时，若已确定单次生成时长，在 add_model_card 中与 prompt 同级填写正整数 seconds。'
     '用户需要验收要求时，根据有权读取的原文、镜头与当前提示词提出可核对的候选标准。'
     '用 edit_field 的 acceptance_requirement 目标，requirement_id 为卡内稳定标识。每条独立成组，供用户选择。'
-    '局部要求写在生成卡，共享要求写在验收要求卡，连接 criterion 到生成卡 acceptance_basis，不改提示词。'
+    '先用 read_canvas 的 detail 查看 review.check 和 check_candidates。优先复用目标匹配的验收卡。'
+    '缺少时同组 add_card 创建 review.check，再用 connect_cards 从生成卡或内容卡的 check_basis 接到验收卡 check_basis。'
+    '只将要求写入验收卡；指定材料时把可用候选的完整 source 依次填入 target.sources，text 只填自然语言。'
+    '通用要求省略 sources，说明适用于全部直连目标。只分析或准备时不得调用执行工具，不修改提示词。'
     '修改已有视频卡的生成时长用 video_duration。镜内动作、时间点和节奏留在 prompt，整段生成时长单独填参数。'
     '现有卡用 edit_field 的 card_display_title 修改卡面标题，除非用户要求改名，否则沿用已有人工命名。'
     '若已确认将正文中的镜号标题移到卡面，将改名和移除重复标题放在同一审批组。生成正文保留机位、动作、画面与节奏。'
@@ -1523,7 +1526,8 @@ class CanvasAssistant:
                         candidates = [*candidates[:start], *[
                             {**card, 'video_timing': timing_models.get(card.get('model_id'))}
                             if card.get('type') == 'model.video' else card for card in visible], *candidates[end:]]
-                    if model_adapter and (context.production_context or options.include_history) and options.view == 'detail':
+                    if model_adapter and options.view == 'detail' and (context.production_context or options.include_history
+                            or any(card['type'] == 'review.check' for card in candidates[options.offset:options.offset + min(options.limit, page_size)])):
                         start = options.offset
                         end = start + min(options.limit, page_size)
                         candidates[start:end] = await model_adapter.planning.production_details(candidates[start:end], options)

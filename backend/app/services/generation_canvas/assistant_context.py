@@ -70,7 +70,7 @@ def resolve_assistant_context(canvas: GenerationCanvas, request: CanvasAssistant
     adopted = dict.fromkeys(sorted(targets, key=lambda card_id: card_id not in priority))
     adopted.update(dict.fromkeys(production))
     adopted.update(dict.fromkeys(edge.source_card for edge in draft.edges
-                                  if edge.target_card in targets and edge.target_port == 'acceptance_basis' and edge.source_card in cards))
+                                  if edge.target_card in targets and edge.target_port in ('acceptance_basis', 'check_basis') and edge.source_card in cards))
     pending = list(adopted)
     while pending:
         card = cards[pending.pop()]

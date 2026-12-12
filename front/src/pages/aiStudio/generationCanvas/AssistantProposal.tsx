@@ -25,16 +25,29 @@ const draftLabels: Record<string, string> = {
   subject_image: '主体图片', subject_video: '主体视频', reference_video: '参考视频', base_video: '原视频',
 }
 
-function DraftPreview({ edit, document }: { edit: CanvasAssistantChange; document: CanvasDocument }) {
+function DraftPreview({ edit, document, changes = [] }: {
+  edit: CanvasAssistantChange; document: CanvasDocument; changes?: CanvasAssistantChange[]
+}) {
   const uiText = useUiText()
   const preview = edit.prompt_preview
-  if (edit.target.kind !== 'model_prompt_segment' || !('segment_id' in edit.target)) return null
   const target = edit.target
   const label = (key: string) => uiText(draftLabels[key] || key)
   const sourceName = (id: string) => {
     const card = document.cards?.find(item => item.id === id)
     return document.display_titles?.[`card:${id}`] || (card && 'name' in card && card.name) || id
   }
+  if (target.kind === 'acceptance_requirement' && 'requirement_id' in target) {
+    const name = (id: string) => sourceName(id) === id ? id : sourceName(id) + ' · ' + id
+    const removed = new Set(changes.flatMap(({ target }) => 'edge_id' in target ? [target.edge_id] : []))
+    const linked = [...(document.edges || []).filter(edge => !removed.has(edge.id)),
+      ...changes.flatMap(({ target }) => 'source_card' in target ? [target] : [])]
+      .filter(edge => edge.target_port === 'check_basis' && edge.target_card === edit.card_id)
+    return <p>{edit.after} · {'sources' in target && target.sources?.length
+      ? [uiText('已指定材料'), ...target.sources.map(source => name(source.card_id) + ' · ' +
+        uiText('输出 {{position}}', { position: source.position + 1 }))].join(' · ')
+      : [uiText('适用于全部关联目标'), ...new Set(linked.map(edge => name(edge.source_card)))].join(' · ')}</p>
+  }
+  if (target.kind !== 'model_prompt_segment' || !('segment_id' in target)) return null
   return <>
     {preview?.shot_card_id && <p>{sourceName(preview.shot_card_id)}{preview.segment_index && ' · ' + uiText('第 {{index}} / {{total}} 段', {
       index: preview.segment_index, total: preview.segment_count,
@@ -340,7 +353,7 @@ export function AssistantEditGroups({ groups, undone, current, editDisabled, pla
               {changed && <><dt>{uiText('当前值')}</dt><dd>{currentValue ?? '—'}</dd></>}
               {!removal && <><dt>{uiText('拟议值')}</dt><dd>{edit.after}</dd></>}
             </dl>
-            <DraftPreview edit={edit} document={document} />
+            <DraftPreview edit={edit} document={document} changes={group.edits} />
           </div>
         })}
       </details>
@@ -368,8 +381,8 @@ export function AssistantEditGroups({ groups, undone, current, editDisabled, pla
         <p className={activeGroups.some(group => group.edits.some(edit => edit.target.kind === 'chapter_scene'))
           ? undefined : 'canvas-assistant-confirmation-summary'}>{activeGroups.find(group => group.suggestion)?.suggestion
           || proposalSuggestion(activeGroups.flatMap(group => group.edits), uiText)}</p>
-        {activeGroups.flatMap(group => group.edits).filter(edit => edit.card_id === activeReview[0] && edit.target.kind === 'model_prompt_segment')
-          .map(edit => <DraftPreview key={JSON.stringify(edit.target)} edit={edit} document={document} />)}
+        {activeGroups.flatMap(group => group.edits).filter(edit => edit.card_id === activeReview[0] && ['model_prompt_segment', 'acceptance_requirement'].includes(edit.target.kind))
+          .map(edit => <DraftPreview key={JSON.stringify(edit.target)} edit={edit} document={document} changes={activeGroups.flatMap(group => group.edits)} />)}
         {activeGroups.flatMap(group => group.edits).map(edit => 'affected_shots' in edit.target &&
           edit.target.affected_shots.length > 0 && <details key={edit.card_id}>
             <summary>{uiText('核对受影响的镜头')}</summary>

@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.core.contracts.generation_canvas import OutputIdentity
 from app.schemas.canvas_assistant_structure import (
     AddCanvasCardTarget, AdoptFirstFrameTarget, ChapterSceneTarget, ConnectCardsTarget, VideoInputTarget,
 )
@@ -36,6 +37,8 @@ class AcceptanceRequirementEdit(BaseModel):
     model_config = ConfigDict(extra='forbid')
     kind: Literal['acceptance_requirement'] = Field(json_schema_extra={'enum': ['acceptance_requirement']})
     requirement_id: str = Field(min_length=1, max_length=64, pattern=r'^[A-Za-z0-9_-]+$')
+    sources: list[OutputIdentity] = Field(default_factory=list, exclude_if=lambda value: not value,
+                                          description='验收卡直连候选的 source，按正文顺序。空列表表示通用要求。')
 
 
 class CardTextEdit(BaseModel):
