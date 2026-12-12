@@ -92,3 +92,22 @@
 @media (max-width: 450px) {
   .generation-check-editor .canvas-editor-tabs .ant-tabs-tab + .ant-tabs-tab { margin-inline-start: 8px !important; }
 }
+
+.check-requirement-actions { display: flex; align-items: center; gap: 8px; }
+.check-requirement-actions > div { display: flex; flex-wrap: wrap; gap: 4px 16px; flex: 1; color: var(--wb-muted); font-size: 12px; }
+.check-requirement-actions > div span { white-space: nowrap; }
+.check-requirement-actions .wb-action.ant-btn { font-size: 13px; min-height: 34px; }
+@media (max-width: 700px) {
+  .check-requirement-actions .wb-action.ant-btn { min-height: 40px; padding-inline: 8px; }
+}
+.generation-check-page [data-requirement-id] { gap: 6px; padding-bottom: 12px; border-bottom: 1px solid var(--wb-border); }
+.generation-check-page [data-requirement-id] .ant-input { font-size: 14px; min-height: 34px; }
+.generation-check-page [data-requirement-id] .ant-select { font-size: 13px; height: 32px; }
+.generation-check-page [data-requirement-id] .wb-action { margin-inline-start: auto; }
+.check-requirement-source { color: var(--wb-muted); font-size: 12px; overflow-wrap: anywhere; }
+@media (max-width: 700px) {
+  .generation-check-page [data-requirement-id] :is(.wb-action, .ant-select, .ant-input) { min-width: 40px; min-height: 40px; }
+  .generation-check-page [data-requirement-id] textarea.ant-input { padding-block: 8px; }
+  .generation-check-page [data-requirement-id] .ant-switch { position: relative; }
+  .generation-check-page [data-requirement-id] .ant-switch::after { position: absolute; content: ''; inset: -9px 0; }
+}
