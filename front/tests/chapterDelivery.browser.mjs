@@ -559,7 +559,7 @@ try {
   await drawer.getByText('等待「开场」确认承接').waitFor()
   await request(api + '/test/runtime-controls', 'POST', { storyboard_review_release: 0 })
   // 保存承接关系后 Ant 的加载图标仍可能短暂参与按钮的无障碍名称。
-  await drawer.getByRole('button', { name: /开始生成（2 场）$/ }).click()
+  await drawer.getByRole('button', { name: /开始生成（3 场）$/ }).click()
   await drawer.getByText('0/3', { exact: true }).waitFor()
   await chooseScene('雨景')
   await page.reload()
@@ -1038,6 +1038,117 @@ try {
     assert.deepEqual((await request(secondScheme + query)).contexts.door.objects, [])
     assert.deepEqual((await request(firstScheme + query)).contexts.door.objects, before)
   }
+  if (context) {
+    const text = '阿青进门。阿青换装。阿青离场。阿青进门。'
+    await request(chapters + '/chapter-a', 'PATCH', { raw_text: text })
+    const batchId = crypto.randomUUID()
+    const draftPath = chapters + '/chapter-a/storyboard-drafts/' + batchId
+    const readBatch = () => request(draftPath + query)
+    await request(draftPath + query, 'PUT', { revision: 0, stage: 'configure',
+      source_version: Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))).toString('hex'),
+      scenes: ['入场', '换装', '离场', '未选'].map((title, i) => ({ id: 'scene' + i, title, selected: i !== 3,
+        span: { start: i * 5, end: i * 5 + 5 } })) })
+    await page.goto(new URL('/projects/canvas-project?tab=chapters&canvases=chapter-a&draft=' + batchId, page.url()).href)
+    await button('核对生成依据').click()
+    await button('提取对象').click()
+    await button('确认采用').click()
+    await button('批量提取对象').waitFor()
+    const prepared = (await readBatch()).contexts.scene0.objects
+    assert.equal(prepared.length, 1)
+    await request(api + '/test/runtime-controls', 'POST', { fail_object_text: '阿青离场。' })
+    await button('批量提取对象').click()
+    const submission = page.waitForRequest(req => req.method() === 'POST' && req.url().includes('/object-batch?'))
+    await button('提取所选（2 场）').click()
+    const objectBatch = (await submission).postDataJSON()
+    assert.deepEqual(objectBatch.targets, { scene1: null, scene2: null })
+    const endpoint = draftPath + '/object-batch' + query
+    await assert.rejects(request(endpoint, 'POST', {
+      ...objectBatch, request_id: crypto.randomUUID(), targets: { scene3: null },
+    }), /409/)
+    await page.getByText('提取失败', { exact: true }).waitFor()
+    await page.getByText('待采用', { exact: true }).waitFor()
+    await page.reload()
+    await page.getByText('提取失败', { exact: true }).waitFor()
+    const failedBatch = await readBatch()
+    assert.equal(failedBatch.object_task_ids.scene0, failedBatch.contexts.scene0.reviewed_task)
+    assert.ok(!failedBatch.object_task_ids.scene3)
+    assert.deepEqual((await request(endpoint, 'POST', objectBatch)).object_task_ids, failedBatch.object_task_ids)
+    assert.ok(!failedBatch.contexts.scene1)
+    await request(api + '/test/runtime-controls', 'POST', { fail_object_text: '' })
+    await button('重试提取 · 离场').click()
+    await page.getByText('待采用', { exact: true }).nth(1).waitFor()
+    const retriedBatch = await readBatch()
+    assert.notEqual(retriedBatch.object_task_ids.scene2, failedBatch.object_task_ids.scene2)
+    assert.equal(retriedBatch.object_task_ids.scene1, failedBatch.object_task_ids.scene1)
+    await button('生成本场').click()
+    await button('修改配置').click()
+    await button('批量提取对象').click()
+    await page.getByLabel('重新提取 · 入场').check()
+    await button('提取所选（1 场）').click()
+    await page.getByText('待采用', { exact: true }).nth(2).waitFor()
+    const unadopted = await readBatch()
+    assert.deepEqual(unadopted.contexts.scene0.objects, prepared)
+    assert.equal(unadopted.runs[0].context.objects.length, 1)
+    await button('核对生成依据').click()
+    await button('放弃候选').click()
+    await button('保存生成依据').click()
+    await button('批量提取对象').waitFor()
+    const kept = await readBatch()
+    assert.equal(kept.runs[0].task_id, unadopted.runs[0].task_id)
+    assert.deepEqual(kept.contexts.scene0.objects, prepared)
+  }
+  // 独立场次先做，等待授权不占任务，当前场次完成后按确认依据自动承接。
+  const queueRaw = '门外。起身。转身。站定。穿衣。出门。挥手。入场。落座。'
+  await request(chapters, 'POST', { id: 'queue', project_id: 'canvas-project', title: '承接队列', index: 4, raw_text: queueRaw })
+  const queueSource = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(queueRaw))).toString('hex')
+  const queueScenes = [null, null, null, null, '1', '4', '0', '0', '0'].map((predecessor_id, i) => ({
+    id: String(i), title: '第' + i + '场', span: { start: i * 3, end: i * 3 + 3 }, selected: !!i, predecessor_id,
+  }))
+  const openQueue = async scenes => {
+    const id = crypto.randomUUID()
+    const path = chapters + '/queue/storyboard-drafts/' + id
+    await request(path + query, 'PUT', { revision: 0, stage: 'configure', scenes, source_version: queueSource })
+    await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=queue&draft=' + id)
+    return path + query
+  }
+  await request(controls, 'POST', { storyboard_review_release: 0 })
+  const eight = await openQueue(queueScenes)
+  await drawer.getByText('立即生成（3 场） · 第1场、第2场、第3场').waitFor()
+  await drawer.getByText('授权等待（2 场） · 第4场、第5场').waitFor()
+  await drawer.getByText('暂不生成（3 场）').waitFor()
+  const batchRequest = page.waitForRequest(req => req.url().includes('/generate?'))
+  await button('开始生成（5 场）').click()
+  const authorized = (await batchRequest).postDataJSON()
+  await button('修改配置').waitFor()
+  const eightState = await request(eight)
+  assert.deepEqual(eightState.runs.map(run => run.scene_id), ['1', '2', '3'])
+  assert.deepEqual(eightState.waiting_scene_ids, ['4', '5'])
+  await page.reload()
+  await drawer.getByText('已授权等待（2 场） · 第4场、第5场').waitFor()
+  await button('修改配置').click()
+  await check('第4场').click()
+  await drawer.getByText('已选 7/9').waitFor()
+  await check('第4场').click()
+  await drawer.getByText('已选 8/9').waitFor()
+  assert.deepEqual((await request(eight)).waiting_scene_ids, [])
+  const replayEight = await request(eight.replace('?', '/generate?'), 'POST', authorized)
+  assert.deepEqual(replayEight.waiting_scene_ids, [])
+  const chain = [queueScenes[1], queueScenes[4], queueScenes[5]]
+  const threeQueued = await openQueue(chain)
+  await button('生成本场').click()
+  await button('加入生成队列（2 场）').waitFor()
+  assert.deepEqual((await request(threeQueued)).waiting_scene_ids, [])
+  await button('加入生成队列（2 场）').click()
+  await drawer.getByText('已授权等待（2 场） · 第4场、第5场').waitFor()
+  assert.equal((await request(threeQueued)).runs.length, 1)
+  await button('返回').click()
+  await request(controls, 'POST', { storyboard_review_release: 1000 })
+  for (let i = 0; i < 100 && (await request(threeQueued)).runs.length < 3; i++) await delay(150)
+  const chained = await request(threeQueued)
+  assert.deepEqual(chained.runs.map(run => run.scene_id), ['1', '4', '5'])
+  assert.deepEqual(chained.runs.slice(1).map(run => run.continuity.text), ['起身。', '穿衣。'])
+  assert.deepEqual(chained.waiting_scene_ids, [])
+  assert.equal((await request(eight)).runs.length, 3)
   const brokenId = crypto.randomUUID()
   const brokenPath = chapters + '/broken/storyboard-drafts/' + brokenId
   const malformed = '空镜。'

@@ -1,6 +1,6 @@
 import { intersects } from '../../../directing/StoryboardNotes'
 import { useStoryboardSubmission } from './useStoryboardSubmission'
-import { StoryboardRange } from './StoryboardRange'
+import { ObjectBatchButton, StoryboardRange } from './StoryboardRange'
 import { BatchVideoModelDialog } from '../../../directing/StoryboardVideoModel'
 import { xStoryboardWindow } from '../../../directing/storyboardWindow'
 import { Alert, Button, Input, InputNumber, Select, Space } from 'antd'
@@ -49,7 +49,8 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   const [retrySave, setRetrySave] = useState(false)
   const draftId = draft.id
   const canvasPath = (id: string) => `/projects/${encodeURIComponent(projectId)}/chapters/${encodeURIComponent(chapterId)}/canvases/${encodeURIComponent(id)}`
-  const running = draft.runs?.some(item => !item.question && ['running', 'queued'].includes(item.status))
+  const running = Object.values(draft.object_task_statuses ?? {}).some(status => ['running', 'queued'].includes(status))
+    || draft.runs?.some(item => !item.question && ['running', 'queued'].includes(item.status))
   useEffect(() => {
     if (!running || busy) return
     let active = true
@@ -71,6 +72,10 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     finally { setBusy(false) }
   }
   const location = { xStoryboardWindow, projectId, chapterId, draftId }
+  const extract = (ids: string[]) => void update(() => StudioChaptersService.extractStoryboardObjectBatch({
+    ...location, requestBody: { revision: draft.revision, request_id: crypto.randomUUID(),
+      targets: Object.fromEntries(ids.map(id => [id, draft.object_task_ids?.[id] ?? null])) },
+  }))
   const selected = draft.scenes.filter(scene => scene.selected !== false)
   const [firstScene] = useState(selected[0]?.id)
   const configured = draft.scenes.find(scene => scene.id === (sceneId ?? firstScene)) ?? draft.scenes[0]
@@ -82,11 +87,14 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   const waiting = unstarted.filter(scene => !draft.blocked_scenes?.[scene.id]
     && selected.some(previous => previous.id === scene.predecessor_id))
   const pending = unstarted.filter(scene => !blockedScenes.includes(scene) && !waiting.includes(scene))
+  const authorized = waiting.filter(scene => draft.waiting_scene_ids?.includes(scene.id))
+  const joining = waiting.filter(scene => !authorized.includes(scene))
+  const starting = [...pending, ...joining]
   const submit = (body: GenerationRequest) => void update(() => send(body), true)
   const generate = (sceneId?: string, retryTaskId?: string, continuity?: GenerationRequest['continuity']) => {
     if (unknown) return
     submit({ revision: draft.revision, request_id: crypto.randomUUID(), scene_id: sceneId,
-      scene_ids: sceneId ? undefined : pending.map(scene => scene.id), retry_task_id: retryTaskId, continuity })
+      scene_ids: sceneId ? undefined : starting.map(scene => scene.id), retry_task_id: retryTaskId, continuity })
   }
   const saveScenes = (scenes: DraftRead['scenes']) => void autosave(scenes, 'configure')
   const select = (checked: boolean, sceneId?: string) => {
@@ -116,14 +124,16 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     }))
   }
   const generateLabel = draft.scenes.length === 1 ? uiText("开始生成")
-    : draft.canvas_id ? uiText("生成剩余（{{count}} 场）", { count: pending.length })
-      : uiText("开始生成（{{count}} 场）", { count: pending.length })
+    : !pending.length && joining.length ? uiText("加入生成队列（{{count}} 场）", { count: joining.length })
+    : draft.canvas_id ? uiText("生成剩余（{{count}} 场）", { count: starting.length })
+      : uiText("开始生成（{{count}} 场）", { count: starting.length })
   return <WorkspaceLayout className="storyboard-generation">
     <PageToolbar>
       {progress && summary}
+      {!progress && <ObjectBatchButton draft={draft} busy={busy} extract={extract} />}
       {!progress && <Button disabled={busy || !selected.length} onClick={() => setBatch(true)}>{uiText("批量选模")}</Button>}
       <Button disabled={busy} onClick={onBack}>{progress ? uiText("修改配置") : uiText("上一步")}</Button>
-      {(!draft.canvas_id || unstarted.length > 0 || !selected.length) && <Button aria-label={generateLabel} disabled={busy || !!unknown || !pending.length} type="primary" loading={submitting} onClick={() => generate()}>
+      {(!draft.canvas_id || unstarted.length > 0 || !selected.length) && <Button aria-label={generateLabel} disabled={busy || !!unknown || !starting.length} type="primary" loading={submitting} onClick={() => generate()}>
         {generateLabel}
       </Button>}
       {progress && !!draft.runs?.length && draft.runs.length === selected.length && draft.runs.every(run => run.status === 'succeeded') && <Space wrap>
@@ -136,12 +146,13 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     {batch && <BatchVideoModelDialog draft={draft} chapterId={chapterId} projectId={projectId}
       onSaved={onUpdate} onClose={() => setBatch(false)} />}
     <div className="storyboard-progress">
-    {progress ? navigation : <StoryboardRange scenes={draft.scenes} current={configured} busy={busy} choose={onScene} select={select} />}
+    {progress ? navigation : <StoryboardRange draft={draft} extract={extract} current={configured} busy={busy} choose={onScene} select={select} />}
     <WorkspaceScrollPanel key={progress ? current?.scene.id : configured.id}>
       {!selected.length && <Alert type="info" message={uiText("请选择至少一个场次")} />}
       {!!unstarted.length && draft.scenes.length > 1 && <div className="storyboard-submission">
         <span>{uiText("立即生成（{{count}} 场）", { count: pending.length })} · {pending.map(scene => scene.title).join('、') || uiText("无")}</span>
-        {!!waiting.length && <span>{uiText("等待承接（{{count}} 场）", { count: waiting.length })} · {waiting.map(scene => scene.title).join('、')}</span>}
+        {!!joining.length && <span>{uiText("授权等待（{{count}} 场）", { count: joining.length })} · {joining.map(scene => scene.title).join('、')}</span>}
+        {!!authorized.length && <span>{uiText("已授权等待（{{count}} 场）", { count: authorized.length })} · {authorized.map(scene => scene.title).join('、')}</span>}
       </div>}
       {!!blockedScenes.length && <Alert type="warning" message={uiText("暂不生成（{{count}} 场）", { count: blockedScenes.length })}
         description={<>{blockedScenes.map(scene => <div key={scene.id}>{scene.title} · {draft.blocked_scenes?.[scene.id]}</div>)}
@@ -367,7 +378,7 @@ function ContinuityEditor({ scene, previous, prior, busy, note, onChange, onIncl
 }) {
   const uiText = useUiText()
   const manual = previous.selected === false
-  if (!manual && prior?.status !== 'succeeded') {
+  if (!manual && prior?.review_status !== 'passed') {
     return <p>{uiText("等待「{{scene}}」确认承接", { scene: previous.title })}</p>
   }
   return <Space wrap>

@@ -311,6 +311,8 @@ class StoryboardDraft(Base, TimestampMixin):
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     chapter_id: Mapped[str] = mapped_column(ForeignKey('chapters.id', ondelete='CASCADE'), index=True)
     revision: Mapped[int] = mapped_column(Integer)
+    waiting_authorizations: Mapped[list[str] | None] = mapped_column(JSON)
+    authorization_receipts: Mapped[dict[str, str] | None] = mapped_column(JSON)
     shooting_notes: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
     temporary_edits: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     editor_window: Mapped[str | None] = mapped_column(String(32))

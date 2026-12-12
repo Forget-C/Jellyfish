@@ -131,3 +131,6 @@
 .storyboard-object-summary .ant-image { flex: none; cursor: zoom-in; }
 .storyboard-object-summary p { margin-block: 6px; }
 .storyboard-object-summary small { color: var(--app-text-secondary); }
+
+.storyboard-range-items small { color: var(--app-text-secondary); white-space: nowrap; }
+.storyboard-range-items .ant-btn-link { flex: none; padding-inline: 4px; }

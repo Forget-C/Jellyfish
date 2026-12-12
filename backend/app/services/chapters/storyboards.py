@@ -141,6 +141,8 @@ class DraftRead(DivisionEdit):
     stale_scene_ids: list[str] = Field(default_factory=list)
     analysis_task_id: str | None = None
     object_task_ids: dict[str, str] = Field(default_factory=dict)
+    object_task_statuses: dict[str, str] = Field(default_factory=dict)
+    waiting_scene_ids: list[str] = Field(default_factory=list)
     blocked_scenes: dict[str, str] = Field(default_factory=dict)
     conflicts: list[ObjectConflict] = Field(default_factory=list)
     runs: list[SceneRun] = Field(default_factory=list)
@@ -182,6 +184,7 @@ def read_draft(row: StoryboardDraft) -> DraftRead:
                          name=row.name, raw_text='', source_version='', scenes=[], stage='configure')
     return DraftRead(id=row.id, canvas_id=row.canvas_id, raw_text=row.raw_text, shooting_notes=row.shooting_notes or [],
                      contexts=row.contexts or {}, source_version=sha256(row.raw_text.encode()).hexdigest(),
+                     waiting_scene_ids=row.waiting_authorizations or [],
                      revision=row.revision, name=row.name, scenes=row.scenes, stage=row.stage)
 
 
@@ -216,7 +219,8 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
     if row.stage == 'delivered':
         raise HTTPException(409, '画布已经交付')
     # 唯一允许换版的请求是显式退回空划分。旧范围不得直接套用新版。
-    if (not analyzing and row.revision == edit.revision and edit.stage == 'division' and not edit.scenes
+    reset = not analyzing and edit.stage == 'division' and not edit.scenes
+    if (reset and row.revision == edit.revision
             and edit.source_version != sha256(row.raw_text.encode()).hexdigest()
             and edit.source_version == sha256(chapter.raw_text.encode()).hexdigest()):
         row.raw_text = chapter.raw_text
@@ -249,9 +253,10 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
             raise HTTPException(409, '场次已变更，请先保存本次划分')
         stage = row.stage
     if row.revision != edit.revision:
+        same_name = edit.name is None or row.name == edit.name
+        same_analysis = not analyzing or row.analysis_revision == row.revision
         if (row.revision == edit.revision + 1 and row.scenes == content
-                and (edit.name is None or row.name == edit.name) and row.stage == stage
-                and (not analyzing or row.analysis_revision == row.revision)):
+                and same_name and row.stage == stage and same_analysis):
             return read_draft(row)
         raise HTTPException(409, '草稿已更新，请刷新后继续')
     previous = {scene['id']: scene['span'] for scene in row.scenes or []}
@@ -261,7 +266,7 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
                               for note in row.shooting_notes]
     row.contexts = {scene.id: row.contexts[scene.id] for scene in scenes if scene.id in (row.contexts or {})
                     and previous.get(scene.id) == scene.span.model_dump()}
-    if row.task_ids:
+    if row.task_ids or row.waiting_authorizations:
         old = {item['id']: DraftScene.model_validate(item) for item in row.scenes}
         chosen = {item.id for item in scenes if item.selected}
         affected = {item.id for item in scenes if item.id not in old or item.span != old[item.id].span
@@ -269,7 +274,8 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
                     or (item.predecessor_id and (
                         old[item.predecessor_id].selected != (item.predecessor_id in chosen)
                         or (item.predecessor_id not in chosen and item.continuity_text != old[item.id].continuity_text)))}
-        row.task_ids = {item.id: row.task_ids[item.id] for item in scenes if item.id in row.task_ids}
+        row.task_ids = {item.id: row.task_ids[item.id] for item in scenes if item.id in (row.task_ids or {})}
+        affected.update(item.id for item in scenes if item.id in old and item.continuity_text != old[item.id].continuity_text)
         invalidate_runs(row, scenes, affected)
     if not row.revision:
         row.name = chapter.allocate_canvas_name()

@@ -72,6 +72,9 @@ def invalidate_runs(row, scenes, affected):
     for scene in scenes:
         if scene.predecessor_id in selected and scene.predecessor_id in affected:
             affected.add(scene.id)
+    if row.waiting_authorizations:
+        row.waiting_authorizations = [scene.id for scene in scenes if scene.id in row.waiting_authorizations
+                                      and scene.selected and scene.predecessor_id in selected and scene.id not in affected]
     row.task_ids = {key: task for key, task in (row.task_ids or {}).items() if key not in affected}
 
 
@@ -182,7 +185,7 @@ async def execution_inputs(db, project_id, draft, scene, context):
     """将实际执行依据固定在任务输入中。"""
     option = await video_option(db, context.model_id) if context.model_id else None
     extraction = await last_extraction(db, project_id, draft, scene)
-    if extraction and extraction.id != context.reviewed_task:
+    if extraction and extraction.id != context.reviewed_task and not context.objects:
         raise HTTPException(409, '请先核对本场对象，等待提取、沿用已保存参考或跳过')
     if context.objects:
         validate_assets(await WorkspaceService(db, project_id).assets(main_only=True), context.objects)

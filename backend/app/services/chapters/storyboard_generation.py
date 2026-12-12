@@ -1,4 +1,5 @@
 """章节分镜从草稿提交任务，继续使用现有分镜 Worker 和检查流程。"""
+from hashlib import sha256
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -133,12 +134,22 @@ async def extract_objects(db, project_id, chapter_id, draft_id, scene_id, reques
     return await storyboard_objects.extract_objects(db, project_id, read_draft(row), scene_id, request_id)
 
 
+async def extract_batch(db, project_id, chapter_id, draft_id, body):
+    """只创建对象提取任务，沿用已确认的依据和现有分镜。"""
+    row = await lock_draft(db, project_id, chapter_id, draft_id)
+    await storyboard_objects.submit_object_batch(db, project_id, read_draft(row), body)
+    row.record_action()
+    return await progress(db, row, project_id)
+
+
 async def check_scene_inputs(db, project_id, draft: DraftRead):
     """配置、进度和实际受理都重新核对当前范围；不自动采用提取结果。"""
     draft.expired_reference_ids = await expired_references(db, project_id, draft)
     if draft.stage != 'configure':
         return
-    draft.object_task_ids = await storyboard_objects.latest_object_tasks(db, project_id, draft)
+    object_tasks = await storyboard_objects.latest_object_tasks(db, project_id, draft)
+    draft.object_task_ids = {key: task_id for key, (task_id, _) in object_tasks.items()}
+    draft.object_task_statuses = {key: status for key, (_, status) in object_tasks.items()}
     selected = {scene.id for scene in draft.scenes if scene.selected}
     available = {}
     for scene in draft.scenes:
@@ -148,7 +159,7 @@ async def check_scene_inputs(db, project_id, draft: DraftRead):
         extraction = draft.object_task_ids.get(scene.id)
         if scene.id in draft.expired_reference_ids:
             draft.blocked_scenes[scene.id] = '请更新失效的对象参考'
-        elif extraction and extraction != context.reviewed_task:
+        elif extraction and extraction != context.reviewed_task and not context.objects:
             draft.blocked_scenes[scene.id] = '请核对对象参考，或明确跳过'
         elif scene.predecessor_id and scene.predecessor_id not in selected and not scene.continuity_text:
             draft.blocked_scenes[scene.id] = '请补充承接说明或补选前场'
@@ -273,6 +284,12 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
     """任务受理和预建目标共用一次事务，重复提交只返回已有进度。"""
     row = await lock_draft(db, project_id, chapter_id, draft_id)
     if body.request_id:
+        fingerprint = sha256(body.model_dump_json().encode()).hexdigest()
+        receipt = (row.authorization_receipts or {}).get(body.request_id.hex)
+        if receipt:
+            if receipt != fingerprint:
+                raise HTTPException(409, '该请求已用于另一组生成参数')
+            return await progress(db, row, project_id)
         # 受理回执与任务同事务落库。迟到的原请求不能启动之后才补齐的场次。
         prior = await db.scalar(select(Task.input_snapshot['chapter_request']).where(
             Task.project_id == project_id, Task.target_type == 'storyboard_draft', Task.target_id == row.id,
@@ -320,17 +337,22 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
         if link.scene_id not in selected_ids or tasks.get(link.scene_id) != link.task_id or not link.task_id:
             raise HTTPException(409, '前场任务已变化')
         upstream = await db.get(Task, link.task_id)
-        if not upstream or upstream.status != 'succeeded':
+        if not upstream or storyboards.review_status(upstream) != 'passed':
             raise HTTPException(409, '请先完成前场分镜')
-    else:
-        pending = [scene for scene in pending if scene.predecessor_id not in selected_ids]
     if pending:
         await check_scene_inputs(db, project_id, draft)
         ready = [scene for scene in pending if scene.id not in draft.blocked_scenes]
         if not ready:
             scene = pending[0]
             raise HTTPException(422, f'「{scene.title}」{draft.blocked_scenes[scene.id]}')
-        target = await generation_target(db, project_id, chapter_id, row, draft)
+        waiting = set(row.waiting_authorizations or [])
+        if not link:
+            if not body.scene_id:
+                waiting.update(scene.id for scene in ready if scene.predecessor_id in selected_ids)
+            ready = [scene for scene in ready if scene.predecessor_id not in selected_ids]
+        if waiting != set(row.waiting_authorizations or []) and body.request_id:
+            row.authorization_receipts = {**(row.authorization_receipts or {}), body.request_id.hex: fingerprint}
+        target = await generation_target(db, project_id, chapter_id, row, draft) if ready else None
         if body.request_id:
             retry_revision = {**(retry_revision or {}), 'chapter_request': body.model_dump(mode='json')}
         for scene in ready:
@@ -339,10 +361,83 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
                 basis = SceneContinuity(scene_id=scene.predecessor_id, text=scene.continuity_text)
             task = await submit_scene(db, draft, scene, target, basis, revision=retry_revision)
             tasks[scene.id] = task.id
+            waiting.discard(scene.id)
+        row.waiting_authorizations = [scene.id for scene in draft.scenes if scene.id in waiting]
         row.record_action()
         row.task_ids = tasks
         await db.flush()
+        if row.waiting_authorizations:
+            await start_waiting(db, project_id, row)
     return await progress(db, row, project_id)
+
+
+def _ending(scene, prior):
+    """只承接已核实的手工说明或末镜有原文出处的唯一事实，创作取舍留给用户。"""
+    result = prior.result or {}
+    if storyboards.review_status(prior) != 'passed':
+        return None
+    if scene.continuity_text:
+        return scene.continuity_text
+    shots = (result.get('review_draft') or {}).get('shots') or []
+    if not shots:
+        return None
+    final = shots[-1]
+    visible = final.get('visible_result') or {}
+    if final.get('condition_ids') or visible.get('state') in ('proposal', 'undecided'):
+        return None
+    segments = [plan['segments'][-1] for plan in result.get('review_production', [])
+                if plan['id'] == final['id'] and plan['segments']]
+    if len(segments) == 1 and (state := segments[0].get('end_state')):
+        description = '，'.join(state[key] for key in ('position', 'facing', 'held_objects', 'motion', 'sound'))
+        return description if len(description) <= 2000 else None
+    text = visible.get('text', '').strip()
+    source = prior.input_snapshot['run_args']['script_text']
+    fact = visible.get('state') == 'fact' and text == visible.get('excerpt')
+    return text if fact and 0 < len(text) <= 2000 and text in final['excerpt'] and source.count(text) == 1 else None
+
+
+async def start_waiting(db, project_id, row):
+    """调用者已锁定草稿。只处理尚获授权且前场仍为当前结果的依赖。"""
+    if row.stage != 'configure' or not row.waiting_authorizations:
+        return
+    draft = read_draft(row)
+    await check_scene_inputs(db, project_id, draft)
+    tasks = dict(row.task_ids or {})
+    selected = {scene.id for scene in draft.scenes if scene.selected}
+    waiting = []
+    for scene in draft.scenes:
+        if (scene.id not in row.waiting_authorizations or scene.id in tasks or not scene.selected
+                or scene.predecessor_id not in selected or scene.id in draft.blocked_scenes):
+            continue
+        previous = tasks.get(scene.predecessor_id)
+        prior = await db.get(Task, previous) if previous else None
+        text = _ending(scene, prior) if prior else None
+        if not text:
+            waiting.append(scene.id)
+            continue
+        link = SceneContinuity(scene_id=scene.predecessor_id, task_id=previous, text=text)
+        target = await generation_target(db, project_id, row.chapter_id, row, draft)
+        try:
+            async with db.begin_nested():
+                task = await submit_scene(db, draft, scene, target, link)
+        except HTTPException:
+            # 执行期间依据失效不得把上游的成功结果回滚，也不得自动重试。
+            continue
+        tasks[scene.id] = task.id
+    row.task_ids = tasks
+    row.waiting_authorizations = waiting
+    await db.flush()
+
+
+async def finish_draft_task(db, task, result):
+    """完成与撤权都按草稿、任务的顺序加锁，取消或旧任务不触发后场。"""
+    if db.get_bind().dialect.name == 'sqlite':
+        await db.execute(update(StoryboardDraft).where(StoryboardDraft.id == task.target_id)
+                         .values(updated_at=StoryboardDraft.updated_at))
+    row = await db.get(StoryboardDraft, task.target_id, with_for_update=True)
+    finished = await TaskService(db).finish(task.id, result=result)
+    if row and finished and finished.status == 'succeeded' and task.id in (row.task_ids or {}).values():
+        await start_waiting(db, task.project_id, row)
 
 
 async def generation_target(db: AsyncSession, project_id: str, chapter_id: str, row: StoryboardDraft,
@@ -415,6 +510,7 @@ async def confirm_review(db, project_id, chapter_id, draft_id, task_id, candidat
         task.result = {**task.result, 'confirmed_candidate': candidate}
         row.record_action()
         await db.flush()
+        await start_waiting(db, project_id, row)
     return await progress(db, row, project_id)
 
 
