@@ -159,7 +159,6 @@ export type { AssetViewAngle } from './models/AssetViewAngle';
 export type { AudioCapability } from './models/AudioCapability';
 export type { AudioContentCard } from './models/AudioContentCard';
 export type { AudioTrackCard } from './models/AudioTrackCard';
-export type { AutomaticCheck } from './models/AutomaticCheck';
 export type { BasisTextOutputPayload } from './models/BasisTextOutputPayload';
 export type { BatchVideoModel } from './models/BatchVideoModel';
 export type { Body_update_project_with_cover_upload_api_v1_studio_projects__project_id__cover_upload_patch } from './models/Body_update_project_with_cover_upload_api_v1_studio_projects__project_id__cover_upload_patch';
@@ -219,7 +218,6 @@ export type { CanvasAssistantSkillLoad } from './models/CanvasAssistantSkillLoad
 export type { CanvasAssistantSkillUse } from './models/CanvasAssistantSkillUse';
 export type { CanvasAssistantSubtask } from './models/CanvasAssistantSubtask';
 export type { CanvasAssistantVersionConfirmationChoice } from './models/CanvasAssistantVersionConfirmationChoice';
-export type { CanvasAutomaticCheckEstimate } from './models/CanvasAutomaticCheckEstimate';
 export type { CanvasCardOutputs } from './models/CanvasCardOutputs';
 export type { CanvasCardTypeDefinition } from './models/CanvasCardTypeDefinition';
 export type { CanvasCatalog } from './models/CanvasCatalog';

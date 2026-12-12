@@ -26,7 +26,7 @@ def _affected(value, ids, *, standards=False, manual=False):
         return False
     if manual and (
         value.get('type') == 'direction.criterion' or value.get('card_type') == 'direction.criterion'
-        or value.get('automatic_check') is not None or value.get('automatic_checks')
+        or 'automatic_check' in value or 'auto_post_check' in value or value.get('automatic_checks')
         or value.get('target_port') == 'acceptance_basis'
         or value.get('kind') in ('requirement', 'acceptance_requirement') or value.get('requirement_id') and value.get('text_source_id')
         or (value.get('acceptance_requirements') and str(value.get('type', '')).startswith('model.'))
@@ -310,3 +310,19 @@ def protect_manual_acceptance_writes(connection: Connection) -> None:
     upgrade.tasks()
     upgrade.edits()
     upgrade.pending()
+
+
+def retire_automatic_checks(connection: Connection) -> None:
+    """同一停写事务内清除画布自动检查配置，保留历史任务、快照和报告。"""
+    protect_manual_acceptance_writes(connection)
+    canvases = Table('generation_canvases', MetaData(), autoload_with=connection, resolve_fks=False)
+    for key, document in connection.execute(select(canvases.c.id, canvases.c.document).with_for_update()):
+        changed = False
+        for card in document['cards']:
+            field = 'auto_post_check' if card['type'] == 'review.check' else 'automatic_check'
+            if field in card:
+                del card[field]
+                changed = True
+        if changed:
+            connection.execute(canvases.update().where(canvases.c.id == key).values(
+                document=document, revision=canvases.c.revision + 1))
