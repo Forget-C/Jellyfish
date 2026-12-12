@@ -1,10 +1,11 @@
 import { Alert, Button, Input, Modal, Space } from 'antd'
-import { useBeforeUnload, useBlocker, useNavigate, useParams } from 'react-router-dom'
+import { useSearchParams, useBeforeUnload, useBlocker, useNavigate, useParams } from 'react-router-dom'
 import { useEffect, useRef, useState } from 'react'
 import { PageToolbar, WorkspaceLayout, WorkspaceScrollPanel } from '../../../components/layout/PageLayout'
 import { ApiError, StudioChaptersService, type DraftRead, type DivisionAnalysis, type SourceSpan } from '../../../services/generated'
 import { apiErrorMessage } from '../../../services/apiErrorMessage'
 import { useUiText } from '../../../uiText'
+import { StoryboardContextEditor } from './StoryboardContextEditor'
 import { ChapterSourceSelection } from './ChapterSourceSelection'
 import { chapterLocation } from './chapterNavigation'
 import './workspace.css'
@@ -31,6 +32,7 @@ async function openDivision(projectId: string, chapterId: string, draftId: strin
 
 export function StoryboardDivisionPage() {
   const { projectId = '', chapterId = '', draftId = '' } = useParams()
+  const [params] = useSearchParams()
   const [refresh, setRefresh] = useState(0)
   const [draft, setDraft] = useState<DraftRead>()
   const [error, setError] = useState('')
@@ -44,6 +46,8 @@ export function StoryboardDivisionPage() {
     return () => { active = false }
   }, [projectId, chapterId, draftId, refresh])
   if (error) return <Alert type="error" message={error} />
+  const scene = draft?.scenes.find(item => item.id === params.get('context'))
+  if (draft && scene) return <StoryboardContextEditor key={scene.id} projectId={projectId} chapterId={chapterId} draft={draft} scene={scene} />
   return draft ? <DivisionEditor key={draft.id} initial={draft} reload={() => setRefresh(value => value + 1)} projectId={projectId} chapterId={chapterId} /> : null
 }
 

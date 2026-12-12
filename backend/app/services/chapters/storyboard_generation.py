@@ -9,10 +9,12 @@ from app.core.contracts.directing.common import Contract, Identity
 from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
 from app.models.directing import StoryboardDraft
 from app.models.generation_canvas import GenerationCanvas
-from app.models.llm import ModelCategoryKey, Provider
+from app.models.llm import Model, ModelCategoryKey, Provider
+from app.services.studio.file_usages import upsert_file_usage
 from app.models.studio import Chapter
 from app.models.task import Task
 from app.schemas.generation_canvas import CanvasFixedSource, CanvasRead, CreativeBasisCard
+from app.services.chapters.storyboard_context import SceneContext, execution_inputs
 from app.services.chapters.storyboards import DraftRead, DraftScene, SceneRun, read_draft
 from app.services.directing.storyboard_assembly import STORYBOARD_KIND
 from app.services.generation_canvas.store import CanvasStore, SceneCanvasSeed
@@ -59,7 +61,7 @@ async def progress(db: AsyncSession, row: StoryboardDraft) -> DraftRead:
         pending = task.stage == AWAITING_STORYBOARD_ANSWER
         candidate = task.result if task.status == 'succeeded' else None
         runs.append(SceneRun(
-            scene_id=scene_id, task_id=task_id, status=task.status, error=task.error_message,
+            scene_id=scene_id, task_id=task_id, context=task.input_snapshot.get('scene_context'), status=task.status, error=task.error_message,
             question=task.storyboard_interaction['pending'] if pending else None,
             issues=candidate['review']['issues'] if candidate else [],
             shots=[item['excerpt'] for item in candidate['review_draft']['shots']] if candidate else [],
@@ -73,18 +75,31 @@ async def submit_scene(db: AsyncSession, draft: DraftRead, scene: DraftScene, ca
     model = await get_model_by_category(db, ModelCategoryKey.text)
     provider = await db.get(Provider, model.provider_id)
     config = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey.text)
+    context = draft.contexts.get(scene.id, SceneContext())
     args = {
         'scene_number': draft.scenes.index(scene) + 1 if len(draft.scenes) > 1 else None,
         'mode': 'complete', 'script_text': draft.raw_text[scene.span.start:scene.span.end],
         'source_version': draft.source_version, 'source_start': scene.span.start, 'source_explanations': [],
-        'shooting_notes': [], 'objects': [], 'production_model_id': None, 'pending_modality': 'image',
-        'production_capability': None, 'model_aware_production': True, 'production_model_name': None,
+        'model_aware_production': True, **await execution_inputs(db, canvas.project_id, draft, scene, context),
     }
+    production = None
+    if context.model_id:
+        video = await db.get(Model, context.model_id)
+        route = await db.get(Provider, video.provider_id)
+        settings = resolve_provider_config_from_provider(provider=route, category=ModelCategoryKey.video)
+        production = {'category': 'video', 'model': freeze_model_execution(video, route, settings).model_dump(mode='json')}
+    files = sorted({item.image_file_id for item in context.objects if item.image_file_id})
+    for file_id in files:
+        await upsert_file_usage(db, file_id=file_id, project_id=canvas.project_id,
+            chapter_id=canvas.document.fixed_source.chapter_id, usage_kind='canvas_storyboard_source',
+            source_ref=f'{canvas.id}:{file_id}')
     return await TaskService(db).submit(
+        inputs=[('prepared-reference', index, file_id) for index, file_id in enumerate(files)],
         kind=STORYBOARD_KIND, title=f'生成分镜 · {scene.title}', target_type='storyboard_draft',
         target_id=draft.id, project_id=canvas.project_id, provider_id=provider.id,
-        snapshot={'canvas_id': canvas.id, 'chapter_id': canvas.document.fixed_source.chapter_id,
-                  'scene_id': scene.id, 'storyboard_request': {'interactive': True},
+        snapshot={'production_execution_basis': production, 'canvas_id': canvas.id, 'chapter_id': canvas.document.fixed_source.chapter_id,
+                  'scene_id': scene.id, 'scene_context': context.model_dump(mode='json'),
+                  'storyboard_request': {'interactive': True},
                   'interactive_initial_revision': canvas.revision, 'run_args': args,
                   'model_id': model.id, 'model_name': model.name, 'provider_key': config.provider_key,
                   'model_execution_basis': freeze_model_execution(model, provider, config).model_dump(mode='json')})

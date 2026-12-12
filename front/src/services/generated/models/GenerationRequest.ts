@@ -3,8 +3,10 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * 核对页面所见的划分修订。
+ * 核对划分修订，指定场次时仅发起该场，不改变生成范围。
  */
 export type GenerationRequest = {
     revision: number;
+    scene_id?: (string | null);
+    retry_task_id?: (string | null);
 };

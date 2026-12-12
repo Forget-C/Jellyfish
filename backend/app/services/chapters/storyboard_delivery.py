@@ -48,6 +48,13 @@ def scene_document(draft: DraftRead, scene: DraftScene, task: Task, accept_issue
     if (document.id != draft.canvas_id or not index or index.task_id != task.id
             or index.source_version != draft.source_version):
         raise HTTPException(409, '分镜候选不属于当前画布')
+    source = CanvasSourceIndex(card_id=document.fixed_source.card_id, start=start, end=end,
+                               excerpt=excerpt, source_version=draft.source_version)
+    for note in args.get('shooting_notes', []):
+        explanation = TextContentCard(id=uuid4().hex, text=note['text'])
+        document.cards.insert(2, explanation)
+        document.display_titles[f'card:{explanation.id}'] = f'拍摄解释 · {scene.title}'
+        index.origins[explanation.id] = CanvasStoryboardOrigin(semantic_key=f'note:{scene.id}', sources=[source])
     return document
 
 
@@ -127,6 +134,7 @@ async def deliver(db: AsyncSession, project_id: str, chapter_id: str, draft_id: 
     await db.flush()
     receipt = await store.save(canvas.id, CanvasSave(request_id=DELIVERY_RECEIPT,
                                expected_revision=canvas.revision, document=document.model_dump()))
+    row.contexts = None
     row.stage, row.raw_text, row.scenes = 'delivered', '', []
     await db.flush()
     return CanvasSaved.model_validate(receipt)
