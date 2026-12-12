@@ -133,6 +133,7 @@ export type { ApiResponse_TaskResultRead_ } from './models/ApiResponse_TaskResul
 export type { ApiResponse_TaskStatusRead_ } from './models/ApiResponse_TaskStatusRead_';
 export type { ApiResponse_TextLabRunStatus_ } from './models/ApiResponse_TextLabRunStatus_';
 export type { ApiResponse_Union_ActorImageParametersRead__NoneType__ } from './models/ApiResponse_Union_ActorImageParametersRead__NoneType__';
+export type { ApiResponse_Union_DivisionAnalysis__NoneType__ } from './models/ApiResponse_Union_DivisionAnalysis__NoneType__';
 export type { ApiResponse_Union_DivisionSaved__NoneType__ } from './models/ApiResponse_Union_DivisionSaved__NoneType__';
 export type { ApiResponse_Union_ShootingCheckRead__NoneType__ } from './models/ApiResponse_Union_ShootingCheckRead__NoneType__';
 export type { ApiResponse_Union_TextContentCard__ImageContentCard__VideoContentCard__ } from './models/ApiResponse_Union_TextContentCard__ImageContentCard__VideoContentCard__';
@@ -363,6 +364,7 @@ export type { DialogueBasis } from './models/DialogueBasis';
 export type { DialogueCard } from './models/DialogueCard';
 export type { DialogueReferencePayload } from './models/DialogueReferencePayload';
 export type { DisconnectCardsEdit } from './models/DisconnectCardsEdit';
+export type { DivisionAnalysis } from './models/DivisionAnalysis';
 export type { DivisionAnalysisDetail } from './models/DivisionAnalysisDetail';
 export type { DivisionBaseline } from './models/DivisionBaseline';
 export type { DivisionDraft } from './models/DivisionDraft';

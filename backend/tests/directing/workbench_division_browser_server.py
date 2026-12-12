@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import time
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
@@ -39,6 +40,7 @@ class ControlledTextModel:
             assert arguments['script_text'] == '前厅点灯。'
             payload = {'objects': [{'kind': 'scene', 'name': '前厅', 'description': '灯光亮起', 'excerpt': '前厅'}]}
         else:
+            time.sleep(float(os.environ.get('DIVISION_FIXTURE_DELAY', '0')))
             assert arguments['script_text'] == '前厅点灯。后院下雨。'
             payload = {'scenes': [
                 {'title': 'AI 前厅', 'excerpt': '前厅点灯。', 'purpose': '室内点灯'},

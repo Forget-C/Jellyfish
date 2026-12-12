@@ -111,7 +111,9 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
             next.set('draft', item.id)
             setParams(next)
           }
-        }}>{item.name} · {item.stage === 'division' ? uiText("划分场次") : uiText("配置分镜")}</Button>)}
+        }}>{item.name} · {item.analysis_status === 'succeeded' ? uiText("待确认划分")
+          : item.analysis_status === 'queued' || item.analysis_status === 'running' ? uiText("正在智能划分")
+            : item.stage === 'division' ? uiText("划分场次") : uiText("配置分镜")}</Button>)}
       </section>}
       <ChapterCanvasList projectId={projectId} chapterId={chapter.id} />
     </div>

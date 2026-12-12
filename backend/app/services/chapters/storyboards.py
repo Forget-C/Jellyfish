@@ -12,6 +12,7 @@ from app.core.contracts.directing.common import Contract, Identity, Text
 from app.core.contracts.directing.workspace import SourceSpan
 from app.models.directing import StoryboardDraft
 from app.models.studio import Chapter
+from app.models.task import Task
 
 
 class DraftScene(Contract):
@@ -100,10 +101,18 @@ class StoryboardDraftSummary(Contract):
     name: str
     stage: Literal['division', 'configure']
 
+    analysis_status: str | None = None
+
 
 async def list_drafts(db: AsyncSession, project_id: str, chapter_id: str) -> list[StoryboardDraftSummary]:
     """只列本章的可恢复流程，独立于正式画布分页。"""
-    rows = await db.execute(select(StoryboardDraft.id, StoryboardDraft.name, StoryboardDraft.stage).join(Chapter)
+    rows = await db.execute(select(StoryboardDraft.id, StoryboardDraft.name, StoryboardDraft.stage, StoryboardDraft.revision).join(Chapter)
                             .where(Chapter.id == chapter_id, Chapter.project_id == project_id)
                             .order_by(StoryboardDraft.updated_at.desc(), StoryboardDraft.id))
-    return [StoryboardDraftSummary(id=row.id, name=row.name, stage=row.stage) for row in rows]
+    drafts = rows.all()
+    targets = [f'{row.id}:{row.revision}' for row in drafts if row.stage == 'division']
+    statuses = dict((await db.execute(select(Task.target_id, Task.status).where(
+        Task.project_id == project_id, Task.target_type == 'storyboard_division',
+        Task.target_id.in_(targets)))).all()) if targets else {}
+    return [StoryboardDraftSummary(id=row.id, name=row.name, stage=row.stage,
+                                   analysis_status=statuses.get(f'{row.id}:{row.revision}')) for row in drafts]
