@@ -213,6 +213,8 @@
 .generation-connection-point:focus-visible i { outline: 1px solid var(--wb-focus); outline-offset: 2px; }
 .generation-temporary-connection { position: absolute; inset: 0; pointer-events: none; z-index: 10; overflow: visible; }
 .generation-connection-menu { position: fixed; z-index: 80; width: 320px; max-height: min(300px, calc(100dvh - 16px)); overflow: auto; display: grid; gap: 8px; padding: 12px; box-sizing: border-box; background: var(--wb-surface); color: var(--wb-text); border: 1px solid var(--wb-border); border-radius: var(--wb-radius); }
+.generation-production-edge .canvas-edge-line { stroke-dasharray: 3 6; opacity: .6; }
+.generation-production-edge text { fill: var(--wb-muted); stroke: var(--wb-canvas); stroke-width: 4px; paint-order: stroke; }
 .generation-edge-candidate .canvas-edge-line { stroke-dasharray: 5 4; }
 .generation-edge-adopted .canvas-edge-line { stroke-width: 2.5px; }
 
