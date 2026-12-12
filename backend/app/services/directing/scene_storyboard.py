@@ -1142,7 +1142,7 @@ class SceneStoryboardService(SceneObjectService):
                 or not await storyboard_source_matches(self.db, task, sequence, chapter)):
             raise RevisionConflict('画布或分镜依据已变化，已保留草案。')
 
-    async def complete_storyboard(self, task: Task, result: SceneStoryboard, *, args: dict | None = None) -> StoryboardCandidate:
+    async def complete_storyboard(self, task: Task, result: SceneStoryboard, *, args: dict | None = None) -> tuple[StoryboardCandidate, dict]:
         """在冻结基线上校验真实共同文档，迟到结果仍可作为待应用候选。"""
         snapshot = task.input_snapshot
         if task.target_type == 'storyboard_draft':
@@ -1157,11 +1157,12 @@ class SceneStoryboardService(SceneObjectService):
                 raise ValueError('目标画布已不属于原场次')
             baseline = CanvasDocument.model_validate(snapshot['baseline']['document'])
             revision = snapshot['baseline']['revision']
-        assembled = StoryboardAssembly(args if args is not None else storyboard_run_args(task), task.id, baseline).build(result)
+        assembly = StoryboardAssembly(args if args is not None else storyboard_run_args(task), task.id, baseline)
+        assembled = assembly.build(result)
         frozen_canvas = SimpleNamespace(id=canvas.id, kind='scene', document=baseline.model_dump(), detached_proofs=None,
                                         card_types={card.id: card.type for card in baseline.cards})
         prepared = await prepare_document(self.db, self.project_id, frozen_canvas, assembled.model_dump())
-        return StoryboardCandidate(base_revision=revision, document=prepared.document)
+        return StoryboardCandidate(base_revision=revision, document=prepared.document), assembly.production_notes
 
     async def storyboard_repair_protections(self, canvas_id: str, sequence_id: str, *, lock: bool = False) -> set[str]:
         """Track manually changed generated designs at admission and before applying any repair."""

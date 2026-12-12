@@ -269,11 +269,14 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
                     cards = {card['id']: card for card in published['document']['cards']}
                     if scenario == 'accepted_change':
                         assert [cards[shot['card_id']]['visible_result']['text'] for shot in shots] == [first, second]
-                        frame = next(card for card in cards.values() if card['type'] == 'direction.composition')
-                        scope = published['document']['storyboard']['origins'][frame['id']]['applicability']
-                        assert set(scope['shot_ids']) == {shot['shot_id'] for shot in shots}
-                        assert any(cards[edge['source_card']]['type'] == 'direction.movement'
-                                   for edge in published['document']['edges'] if edge['target_card'] == frame['id'])
+                        for shot in shots:
+                            video = cards[shot['model_card_ids'][0]]
+                            text = ''.join(part['text'] for part in video['prompt']['segments'])
+                            assert '从桌旁观察' not in text and '桌边留出视线空间' not in text
+                        reviewed = next(call['storyboard_draft'] for call in reversed(calls) if 'storyboard_draft' in call)
+                        movement, framing = reviewed['designs']
+                        assert framing['frame_target']['design_id'] == movement['id']
+                        assert framing['fields']['composition']['scope']['shot_ids'] == [s['id'] for s in reviewed['shots']]
                     else:
                         [original_shot] = shots
                         model = cards[original_shot['model_card_ids'][0]]
@@ -355,11 +358,9 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
             assert [video['config']['seconds'] for video in videos] == timing_cases[scenario]
             if misfiled:
                 assert sum('supported_design_fields' in call for call in calls) == 1
-                assert any(c['type'] == 'direction.composition' and c['fields']['shot_size']['text'] == '门把特写'
-                           for c in cards.values())
-                assert any(c['type'] == 'direction.camera' and c['fields']['support']['text'] == '固定支撑'
-                           for c in cards.values())
-            assert all(action in ''.join(v['prompt']['segments'][0]['text'] for v in videos) for action in ACTIONS)
+                text = ''.join(part['text'] for v in videos for part in v['prompt']['segments'])
+                assert '门把特写' in text and '固定支撑' in text
+            assert all(action in ''.join(part['text'] for v in videos for part in v['prompt']['segments']) for action in ACTIONS)
             return
         if scenario == 'split':
             initial = next(row for row in calls if 'supported_design_fields' in row)

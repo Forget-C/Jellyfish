@@ -766,7 +766,8 @@ class TaskWorker:
         async with self.sessions() as db:
             candidate = {key: checkpoint[key] for key in ('base_revision', 'document')}
             if harness or review.state == 'conflict' or task.input_snapshot.get('reextract_canvas_id'):
-                candidate.update({key: checkpoint[key] for key in ('review_draft', 'review_production')})
+                candidate.update({key: checkpoint[key] for key in (
+                    'review_draft', 'review_production', 'production_notes', 'prompt_drafts') if key in checkpoint})
             for key in ('reviewed_plan_fingerprint', 'approved_change_question', 'approved_production', 'unresolved_replan'):
                 if key in checkpoint:
                     candidate[key] = checkpoint[key]
@@ -1146,19 +1147,20 @@ class TaskWorker:
         document = CanvasDocument.model_validate(checkpoint['document'])
         saved_cards = {card['id']: card for card in prior.get('document', {}).get('cards', [])}
         identities = dict(prior.get('prompt_inputs', {}))
+        from app.core.contracts.directing.storyboard_prompt import StoryboardPromptOutput
         checkpoint['prompt_inputs'] = {}
+        checkpoint['prompt_drafts'] = dict(prior.get('prompt_drafts', {}))
         write_prompt = partial(write_video_prompt, guidance=llm.video_instructions) if isinstance(llm, StoryboardHarness) else write_video_prompt
         for card in document.cards:
             if not isinstance(card, VideoModelCard):
                 continue
-            inputs = writing_inputs(document, card, task.input_snapshot['run_args'])
+            inputs = writing_inputs(document, card, task.input_snapshot['run_args'], checkpoint.get('production_notes', {}))
             if findings := checkpoint.get('prompt_repair', {}).get(card.id):
                 inputs['review_findings'] = {**findings, **(repair_guidance or {}).get(card.id, {})}
             previous = saved_cards.get(card.id, {})
-            identity = input_identity(inputs, previous.get('generated_prompt'))
-            if identities.get(card.id) == identity and previous.get('generated_prompt'):
-                card.prompt = VideoModelCard.model_validate(previous).prompt
-                card.generated_prompt = VideoModelCard.model_validate(previous).generated_prompt
+            draft = checkpoint['prompt_drafts'].get(card.id)
+            if draft and identities.get(card.id) == input_identity(inputs, draft):
+                apply_video_prompt(card, StoryboardPromptOutput.model_validate(draft), inputs['designs'])
             elif not card.generated_prompt or card.id in identities:
                 checkpoint['prompt_state'] = 'pending'
                 checkpoint['document'] = document.model_dump(mode='json')
@@ -1172,8 +1174,9 @@ class TaskWorker:
                     if segments:
                         writer_inputs = {**inputs, 'current_prompt': segments}
                 result = await self._run_script(task, llm, writer_inputs, stopped, execute=write_prompt)
-                apply_video_prompt(card, result)
-            checkpoint['prompt_inputs'][card.id] = input_identity(inputs, card.generated_prompt.model_dump(mode='json'))
+                apply_video_prompt(card, result, inputs['designs'])
+                checkpoint['prompt_drafts'][card.id] = result.model_dump(mode='json')
+            checkpoint['prompt_inputs'][card.id] = input_identity(inputs, checkpoint['prompt_drafts'].get(card.id))
             checkpoint['document'] = document.model_dump(mode='json')
             async with self.sessions() as db:
                 if not await self._save_storyboard_checkpoint(db, task, checkpoint, 'writing_video_prompts'):
@@ -1272,7 +1275,7 @@ class TaskWorker:
 
         service = SceneStoryboardService(db, task.project_id)
         try:
-            candidate = await service.complete_storyboard(task, generated, args=args)
+            candidate, production_notes = await service.complete_storyboard(task, generated, args=args)
             saved = task.input_snapshot.get('review_current_document')
             planned = None
             if saved:
@@ -1283,7 +1286,7 @@ class TaskWorker:
             detail = getattr(error, 'detail', None)
             message = detail.get('message') if isinstance(detail, dict) else detail
             raise DirectingOutputError(message or '分镜结果无法建立有效画布') from error
-        return {**candidate.model_dump(mode='json'), 'review_state': 'pending',
+        return {**candidate.model_dump(mode='json'), 'review_state': 'pending', 'production_notes': production_notes,
                 **({'effective_canvas': canvas_review_evidence(planned),
                     'reviewed_plan_fingerprint': canvas_review_fingerprint(planned)} if planned else {}),
                 **TaskWorker._storyboard_draft_data(generated), 'review_repair': repair}
