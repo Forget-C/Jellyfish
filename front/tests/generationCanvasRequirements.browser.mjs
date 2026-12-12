@@ -231,6 +231,25 @@ try {
   const savedItems = (await (await fetch(sampleUrl)).json()).data.document.cards[0].acceptance_requirements
   assert.deepEqual(savedItems[0].document.segments.filter(part => part.kind === 'reference').map(part => part.source.position), [1, 1])
   assert.equal(await used.count(), 1)
+  await add.click()
+  await row(3).evaluate(destination => {
+    const selection = window.getSelection(), range = document.createRange(), clipboardData = new DataTransfer()
+    const source = document.querySelector('[aria-label="要求内容 1"]')
+    range.selectNodeContents(source)
+    selection.removeAllRanges()
+    selection.addRange(range)
+    source.dispatchEvent(new ClipboardEvent('copy', { clipboardData, bubbles: true }))
+    destination.focus()
+    range.selectNodeContents(destination)
+    selection.removeAllRanges()
+    selection.addRange(range)
+    destination.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true }))
+  })
+  assert.equal(await row(3).locator('.generation-prompt-token').count(), 2)
+  assert.equal(await used.count(), 1)
+  await page.getByLabel('画布保存状态').getByText('已保存', { exact: true }).waitFor()
+  const pasted = (await (await fetch(sampleUrl)).json()).data.document.cards[0].acceptance_requirements[2]
+  assert.deepEqual(pasted.document.segments.filter(part => part.kind === 'reference').map(part => part.source.position), [1, 1])
   assert.deepEqual(submissions, [])
 } catch (error) {
   await page?.screenshot({ path: join(output, 'failure.png') }).catch(() => {})
