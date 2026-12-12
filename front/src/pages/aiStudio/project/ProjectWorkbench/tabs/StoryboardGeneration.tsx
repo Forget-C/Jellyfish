@@ -103,6 +103,9 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       scene.continuity_text !== draft.scenes[i].continuity_text)
     if (await confirmImpact(changed.map(item => item.id))) await autosave(scenes, 'configure')
   }
+  const stop = (taskId: string | null) => void update(() => StudioChaptersService.stopChapterStoryboard({
+    ...location, requestBody: { revision: draft.revision, task_id: taskId },
+  }))
   const select = (checked: boolean, sceneId?: string) => {
     saveScenes(draft.scenes.map(scene => !sceneId || scene.id === sceneId ? { ...scene, selected: checked } : scene))
   }
@@ -139,6 +142,8 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       {!progress && <ObjectBatchButton draft={draft} busy={busy} extract={extract} />}
       {!progress && <Button disabled={busy || !selected.length} onClick={() => setBatch(true)}>{uiText("批量选模")}</Button>}
       <Button disabled={busy} onClick={onBack}>{progress ? uiText("修改配置") : uiText("上一步")}</Button>
+      {progress && (!!authorized.length || draft.runs?.some(item => item.status === 'queued')) &&
+        <Button disabled={busy} onClick={() => stop(null)}>{uiText("停止后续生成")}</Button>}
       {(!draft.canvas_id || unstarted.length > 0 || !selected.length) && <Button aria-label={generateLabel} disabled={busy || !!unknown || !starting.length} type="primary" loading={submitting} onClick={() => generate()}>
         {generateLabel}
       </Button>}
@@ -218,6 +223,10 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
       </section>})}
       {progress && <>
         {run && <section key={run.task_id} id={"storyboard-run-" + run.scene_id} tabIndex={-1}>
+          {['running', 'queued'].includes(run.status) &&
+            <Button disabled={busy || run.cancel_requested} onClick={() => stop(run.task_id)}>
+              {run.cancel_requested ? uiText("取消中") : uiText("取消任务")}
+            </Button>}
           {run.error && !run.history.failure && <Alert type="error" message={run.error} />}
           {['failed', 'cancelled'].includes(run.status) &&
             <Button disabled={busy || !!unknown} onClick={() => generate(run.scene_id, run.task_id)}>{uiText("重试本场")}</Button>}

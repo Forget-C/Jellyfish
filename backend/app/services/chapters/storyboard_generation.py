@@ -199,6 +199,7 @@ async def progress(db: AsyncSession, row: StoryboardDraft, project_id: str) -> D
         candidate = task.result if task.status == 'succeeded' else None
         runs.append(SceneRun(
             scene_id=scene_id, task_id=task_id, context=task.input_snapshot.get('scene_context'), status=task.status, error=task.error_message,
+            cancel_requested=task.status == 'running' and task.cancel_requested_at is not None,
             continuity=task.input_snapshot['run_args'].get('continuity'),
             source_text=task.input_snapshot['run_args']['script_text'], text_model=task.input_snapshot['model_name'],
             history=history, question=history.pending_question, review_status=storyboards.review_status(task),
@@ -213,7 +214,7 @@ async def progress(db: AsyncSession, row: StoryboardDraft, project_id: str) -> D
         # 每场取最近一次成功候选供对照，不把迟到的旧结果恢复为可交付任务。
         identity = Task.input_snapshot['scene_id'].as_string()
         prior = await db.execute(select(identity, Task.status, Task.result['review_draft']['shots']).where(
-            Task.target_type == 'storyboard_draft', Task.target_id == draft.id, identity.in_(missing))
+            Task.target_type == 'storyboard_draft', Task.target_id == draft.id, Task.status != 'cancelled', identity.in_(missing))
             .order_by(Task.created_at.desc(), Task.id.desc()))
         for scene_id, status, shots in prior:
             if scene_id not in draft.stale_scene_ids:
@@ -288,6 +289,36 @@ async def submit_scene(db: AsyncSession, draft: DraftRead, scene: DraftScene, ca
                   'interactive_initial_revision': canvas.revision, 'run_args': args,
                   'model_id': model.id, 'model_name': model.name, 'provider_key': config.provider_key,
                   'model_execution_basis': freeze_model_execution(model, provider, config).model_dump(mode='json')})
+
+
+class StopGeneration(Contract):
+    """单场取消携带任务身份，批量停止仅取消尚未开工的场次。"""
+
+    revision: int
+    task_id: Identity | None
+
+
+async def stop(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUID, body: StopGeneration) -> DraftRead:
+    """按草稿、任务顺序加锁，防止把已经开始执行的任务当作排队项取消。"""
+    row = await lock_draft(db, project_id, chapter_id, draft_id)
+    if row.revision != body.revision or row.stage != 'configure':
+        raise HTTPException(409, '请核对当前场次划分')
+    tasks = row.task_ids or {}
+    service = TaskService(db)
+    if body.task_id:
+        if body.task_id not in tasks.values():
+            raise HTTPException(409, '请核对当前场次任务')
+        await service.request_cancel(body.task_id)
+    else:
+        row.waiting_authorizations = []
+        queued = set(await db.scalars(select(Task.id).where(
+            Task.id.in_(tasks.values()), Task.status == 'queued').order_by(Task.id).with_for_update()))
+        for task_id in sorted(queued):
+            await service.request_cancel(task_id)
+        row.task_ids = {key: value for key, value in tasks.items() if value not in queued}
+    row.record_action()
+    await db.flush()
+    return await progress(db, row, project_id)
 
 
 async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUID,
@@ -497,11 +528,18 @@ def _consume_input(row: StoryboardDraft, task_id: str, shot: int | None = None) 
     row.temporary_edits = {**row.temporary_edits, 'inputs': inputs.model_dump(mode='json')}
 
 
+def active_candidate(row, task_id):
+    """暂时移出范围或缺少承接的候选不接受新决定。"""
+    missing = storyboards.missing_continuity(row.scenes)
+    return any(scene.get('selected', True) and scene['id'] not in missing
+               and (row.task_ids or {}).get(scene['id']) == task_id for scene in row.scenes)
+
+
 async def answer(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUID,
                  task_id: str, body: StoryboardAnswer) -> DraftRead:
     """只有当前草稿正在采用的任务可以继续处理答复。"""
     row = await lock_draft(db, project_id, chapter_id, draft_id)
-    if row.stage != 'configure' or task_id not in (row.task_ids or {}).values():
+    if row.stage != 'configure' or not active_candidate(row, task_id):
         raise HTTPException(409, '问题已变化，请刷新后继续')
     row.record_action()
     await TaskService(db).answer_storyboard_question(task_id, body, current_scene=True)
@@ -512,7 +550,7 @@ async def answer(db: AsyncSession, project_id: str, chapter_id: str, draft_id: U
 async def confirm_review(db, project_id, chapter_id, draft_id, task_id, candidate):
     """在草稿锁内一次确认本场本修订，其他候选和整合选择保持不变。"""
     row = await lock_draft(db, project_id, chapter_id, draft_id)
-    if row.stage != 'configure' or task_id not in (row.task_ids or {}).values():
+    if row.stage != 'configure' or not active_candidate(row, task_id):
         raise HTTPException(409, '请刷新后核对当前候选')
     task = await db.get(Task, task_id, with_for_update=True)
     if (not task or task.target_id != row.id or storyboards.candidate_revision(task) != candidate
@@ -594,7 +632,7 @@ async def revise(db: AsyncSession, project_id: str, chapter_id: str, draft_id: U
     draft = read_draft(row)
     scene = next((item for item in draft.scenes if item.selected
                   and (row.task_ids or {}).get(item.id) == body.task_id), None)
-    if row.stage != 'configure' or draft.revision != body.revision or not scene:
+    if row.stage != 'configure' or draft.revision != body.revision or not scene or not active_candidate(row, body.task_id):
         raise HTTPException(409, '请刷新后核对当前候选')
     task = await db.get(Task, body.task_id)
     if not task or task.status != 'succeeded' or task.target_id != draft.id:
