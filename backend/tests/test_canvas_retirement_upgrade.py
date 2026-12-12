@@ -48,7 +48,10 @@ async def test_guard_all_writers_before_expiring_affected_turns(canvas_client):
         for kind in writers:
             (await db.get(Task, kind)).status = 'succeeded'
         session = await db.get(CanvasAssistantSession, key)
-        session.pending_token = session.pending_request = None
+        session.pending_token = None
+        session.sequence = 2
+        session.pending_request = {'command': {'request_id': 'interrupted', 'text': '暂停的改稿'},
+                                   'model_id': 'assistant', 'context': {'cards': [old]}}
     await upgrade(client)
     await upgrade(client)
     url = '/canvases/' + key
@@ -56,7 +59,8 @@ async def test_guard_all_writers_before_expiring_affected_turns(canvas_client):
         'action': 'approve', 'group_ids': ['second'], 'expected_revision': 0, 'decision_id': 'held'})
     assert response.status_code == 409 and '失效' in response.text, response.text
     history = (await read_canvas_chat_snapshot(client, url)).raise_for_status().json()['data']['history']
-    old_turn, current = history['turns']
+    old_turn, current, interrupted = history['turns']
+    assert interrupted['stopped'] and '退役' in interrupted['reply']
     assert old_turn['reply'] == '回复保留' and old_turn['proposal']['groups'][0]['state'] == 'applied'
     assert old_turn['proposal']['groups'][1]['state'] == 'superseded'
     assert current['proposal']['state'] == 'pending'
@@ -94,3 +98,44 @@ async def test_chapter_delivery_refuses_only_expired_candidates(canvas_client):
     async with client.canvas_sessions() as db:
         task = await db.get(Task, 'candidate')
         assert task.input_snapshot == snapshot and task.result == result
+
+
+@pytest.mark.asyncio
+async def test_upgrade_retains_unaffected_groups_and_history(canvas_client):
+    from app.models.canvas_assistant import CanvasAssistantPreview
+    from app.models.generation_canvas import CanvasCheckReport
+    from app.schemas.generation_canvas import TextContentCard
+    from app.services.approval import ApprovalAccess, ApprovalScope, ApprovalService
+    from app.services.generation_canvas.approved_edits import CanvasEditApprovals
+    from app.services.generation_canvas.edits import CanvasEditGroup, canvas_edits
+    from app.services.task_service import utcnow
+    client = canvas_client
+    canvas = (await client.post('/canvases', json={'name': '分组'})).raise_for_status().json()['data']
+    key = canvas['id']
+    url = '/canvases/' + key
+    access = ApprovalAccess(scope=ApprovalScope(kind='canvas', id=key), actor_id='artist', permissions={'submit', 'read', 'decide'})
+    async with client.canvas_sessions.begin() as db:
+        plan = await canvas_edits(db, None).preview(key, [
+            CanvasEditGroup(id=name, cards=[TextContentCard(id=name, text='direction.movement')]) for name in ['retired', 'current']])
+        request = await CanvasEditApprovals(db).submit(access, None, plan, object_id='old', version='1', idempotency_key='old')
+        row = await db.get(GenerationCanvas, key)
+        row.document = {**row.document, 'cards': [{'id': 'retired', 'type': 'direction.movement'}]}
+        row.card_types = {'m': 'model.text'}
+        db.add(CanvasAssistantPreview(id='preview', canvas_id=key, source_id='old', model_id='model', basis='old',
+                                      draft=False, snapshot={'proposal': {'target': {'kind': 'movement_field'}}}))
+        source = {'canvas_id': key, 'card_id': 'retired', 'port_id': 'text', 'position': 0}
+        report = {'id': 'old-check', 'check_card_id': 'm', 'created_at': utcnow().isoformat(), 'scope': 'all',
+                  'basis': {'target_card_id': 'm', 'revision': 1, 'basis_hash': 'basis', 'model_id': None,
+                            'parameters': {}, 'input': {'card_id': 'm', 'text': '历史正文'}},
+                  'items': [{'id': 'lost', 'category': 'movement', 'label': '运镜', 'source': source,
+                             'field_id': 'speed', 'requirement': '推近', 'enabled': True}],
+                  'results': [{'item_id': 'lost', 'outcome': 'risk', 'message': '原结论', 'boundary': '文字'}]}
+        db.add(CanvasCheckReport(id='old-check', canvas_id=key, check_card_id='m', created_at=utcnow(), report=report))
+    await upgrade(client)
+    await upgrade(client)
+    async with client.canvas_sessions() as db:
+        assert (await ApprovalService(db).read(access, request.id)).group_states == {'retired': 'expired', 'current': 'pending'}
+        assert await db.get(CanvasAssistantPreview, 'preview') is None
+        assert (await db.get(CanvasCheckReport, 'old-check')).report['basis'] == report['basis']
+    response = await client.post(url + '/checks/m/reports/old-check/recheck', json={'item_id': 'lost', 'clarification': '再核对'})
+    assert response.status_code == 409 and '退役' in response.text, response.text
