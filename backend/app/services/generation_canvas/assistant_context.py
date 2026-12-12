@@ -81,6 +81,7 @@ def resolve_assistant_context(canvas: GenerationCanvas, request: CanvasAssistant
                 pending.append(source.card_id)
     visible = [cards[card_id].model_dump(mode='json') for card_id in adopted]
     for item in visible:
+        item.pop('legacy_criterion', None)
         info = production.get(item['id'], {})
         if info.get('ranges') and item['id'] not in targets and 'text' in item:
             item['text'] = scoped_original(item['text'], info)

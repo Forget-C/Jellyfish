@@ -336,12 +336,40 @@ def _expand_prompt_requirements(cards: list[dict]) -> bool:
     return changed
 
 
+def _convert_criteria(document: dict, card_types: dict) -> bool:
+    """复用原卡、条目和边身份，仅把原有直接关联反向为验收候选。"""
+    converted = set()
+    for card in document['cards']:
+        if card['type'] != 'direction.criterion':
+            continue
+        converted.add(card['id'])
+        card_types[card['id']] = card['type'] = 'review.check'
+        card['legacy_criterion'] = {key: card.pop(key) for key in ('criterion_id', 'source_locator', 'scope') if key in card}
+        card['enabled_categories'] = ['requirements']
+    if not converted:
+        return False
+    order = document.setdefault('input_order', {})
+    for edge in document.get('edges', []):
+        source, target = edge['source_card'], edge['target_card']
+        if source not in converted or edge['target_port'] != 'acceptance_basis':
+            continue
+        edge.update(source_card=target, source_port='check_basis', target_card=source, target_port='check_basis')
+        order.setdefault(source, {}).setdefault('check_basis', []).append(edge['id'])
+        if target in order:
+            order[target].pop('acceptance_basis', None)
+            if not order[target]:
+                del order[target]
+    return True
+
+
 def upgrade_manual_acceptance(connection: Connection) -> None:
-    """同一停写事务内展开旧要求引用并清除自动检查配置，保留历史任务、快照和报告。"""
+    """同一停写事务内展开旧要求引用、转换要求卡并清除自动检查配置，保留历史任务、快照和报告。"""
     protect_manual_acceptance_writes(connection)
     canvases = Table('generation_canvases', MetaData(), autoload_with=connection, resolve_fks=False)
-    for key, document in connection.execute(select(canvases.c.id, canvases.c.document).with_for_update()):
+    rows = select(canvases.c.id, canvases.c.document, canvases.c.card_types).with_for_update()
+    for key, document, card_types in connection.execute(rows):
         changed = _expand_prompt_requirements(document['cards'])
+        changed |= _convert_criteria(document, card_types)
         for card in document['cards']:
             field = 'auto_post_check' if card['type'] == 'review.check' else 'automatic_check'
             if field in card:
@@ -349,4 +377,4 @@ def upgrade_manual_acceptance(connection: Connection) -> None:
                 changed = True
         if changed:
             connection.execute(canvases.update().where(canvases.c.id == key).values(
-                document=document, revision=canvases.c.revision + 1))
+                document=document, card_types=card_types, revision=canvases.c.revision + 1))
