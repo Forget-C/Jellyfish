@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.chapters.storyboard_consolidation import conflicts
 from app.core.contracts.directing.common import Contract, Identity
-from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
+from app.core.contracts.directing.storyboard_interaction import SceneContinuity, StoryboardAnswer
 from app.models.directing import StoryboardDraft
 from app.models.generation_canvas import GenerationCanvas
 from app.models.llm import Model, ModelCategoryKey, Provider
@@ -29,6 +29,7 @@ class GenerationRequest(Contract):
     """核对划分修订，指定场次时仅发起该场，不改变生成范围。"""
 
     revision: int
+    continuity: SceneContinuity | None = None
     scene_id: Identity | None = None
     retry_task_id: Identity | None = None
 
@@ -63,6 +64,7 @@ async def progress(db: AsyncSession, row: StoryboardDraft) -> DraftRead:
         candidate = task.result if task.status == 'succeeded' else None
         runs.append(SceneRun(
             scene_id=scene_id, task_id=task_id, context=task.input_snapshot.get('scene_context'), status=task.status, error=task.error_message,
+            continuity=task.input_snapshot['run_args'].get('continuity'),
             question=task.storyboard_interaction['pending'] if pending else None,
             issues=candidate['review']['issues'] if candidate else [],
             shots=[item['excerpt'] for item in candidate['review_draft']['shots']] if candidate else [],
@@ -74,7 +76,8 @@ async def progress(db: AsyncSession, row: StoryboardDraft) -> DraftRead:
     return draft
 
 
-async def submit_scene(db: AsyncSession, draft: DraftRead, scene: DraftScene, canvas: CanvasRead) -> Task:
+async def submit_scene(db: AsyncSession, draft: DraftRead, scene: DraftScene, canvas: CanvasRead,
+                       continuity: SceneContinuity | None = None) -> Task:
     """只将该场次的摘录交给模型，由共同画布契约校验候选。"""
     model = await get_model_by_category(db, ModelCategoryKey.text)
     provider = await db.get(Provider, model.provider_id)
@@ -86,6 +89,8 @@ async def submit_scene(db: AsyncSession, draft: DraftRead, scene: DraftScene, ca
         'source_version': draft.source_version, 'source_start': scene.span.start, 'source_explanations': [],
         'model_aware_production': True, **await execution_inputs(db, canvas.project_id, draft, scene, context),
     }
+    if continuity:
+        args['continuity'] = continuity.model_dump(mode='json')
     production = None
     if context.model_id:
         video = await db.get(Model, context.model_id)
@@ -120,6 +125,9 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
     if not selected:
         raise HTTPException(422, '请至少选择一个场次')
     tasks = dict(row.task_ids or {})
+    link = body.continuity
+    if link and (not body.scene_id or body.retry_task_id or selected[0].predecessor_id != link.scene_id):
+        raise HTTPException(409, '承接场次已变化')
     if body.retry_task_id:
         # 以失败任务身份区分本次重试与重放，迟到的请求不得重试下一次失败。
         if not body.scene_id or body.scene_id not in tasks:
@@ -129,12 +137,30 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
         previous = await db.get(Task, body.retry_task_id)
         if not previous or previous.status not in ('failed', 'cancelled'):
             raise HTTPException(409, '只能重试失败或已取消的场次')
+        previous_link = previous.input_snapshot['run_args'].get('continuity')
+        if previous_link and previous_link.get('task_id'):
+            link = SceneContinuity.model_validate(previous_link)
         del tasks[body.scene_id]
     pending = [scene for scene in selected if scene.id not in tasks]
+    selected_ids = {scene.id for scene in draft.scenes if scene.selected}
+    if link:
+        if link.scene_id not in selected_ids or tasks.get(link.scene_id) != link.task_id or not link.task_id:
+            raise HTTPException(409, '前场任务已变化')
+        upstream = await db.get(Task, link.task_id)
+        if not upstream or upstream.status != 'succeeded':
+            raise HTTPException(409, '请先完成前场分镜')
+    else:
+        pending = [scene for scene in pending if scene.predecessor_id not in selected_ids]
     if pending:
+        for scene in draft.scenes:
+            if scene.selected and scene.predecessor_id and scene.predecessor_id not in selected_ids and not scene.continuity_text:
+                raise HTTPException(422, f'请补充「{scene.title}」的承接说明或补选前场')
         target = await generation_target(db, project_id, chapter_id, row, draft)
         for scene in pending:
-            task = await submit_scene(db, draft, scene, target)
+            basis = link
+            if scene.predecessor_id and not basis:
+                basis = SceneContinuity(scene_id=scene.predecessor_id, text=scene.continuity_text)
+            task = await submit_scene(db, draft, scene, target, basis)
             tasks[scene.id] = task.id
         row.task_ids = tasks
         await db.flush()

@@ -101,6 +101,8 @@ def draft_storyboard(harness: StoryboardHarness, args: dict) -> SceneStoryboard:
                    '如设计明确要求首帧或首尾帧参考，填写 planned_frame_mode，保留已采用的对象参考需求。'
                    '只返回符合以下结构的 JSON 对象。')
     inputs = storyboard_design_inputs(args)
+    if inputs.get('continuity'):
+        instruction += 'continuity.text 是已确认的前场状态，在本场动作和视觉设计中延续该状态，不作为本场原文引用。'
     if inputs.get('video_timing'):
         instruction += ('首轮拆镜参考 video_timing。逐镜在 object_ids 列出该镜可见或直接参与动作的已知、补漏对象，'
                         '切点前后继承持物、触碰和姿态，直到原文出现改变它的动作。局部特写中出现手或身体一部分，也列入对应人物和仍在接触的道具。'

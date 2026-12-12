@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.services.chapters.storyboard_consolidation import ObjectConflict, conflicts
 from app.core.contracts.directing.common import Contract, Identity, Text
 from app.core.contracts.directing.workspace import SourceSpan
-from app.core.contracts.directing.storyboard_interaction import StoryboardQuestion
+from app.core.contracts.directing.storyboard_interaction import SceneContinuity, StoryboardQuestion
 from app.core.contracts.directing.scene_storyboard import StoryboardReviewIssue
 from app.models.directing import StoryboardDraft
 from app.services.chapters.storyboard_context import SceneContext
@@ -27,6 +27,8 @@ class DraftScene(Contract):
     title: Text = Field(max_length=255)
     span: SourceSpan
     selected: bool = True
+    predecessor_id: Identity | None = None
+    continuity_text: Text | None = Field(default=None, max_length=2000)
 
 
 class DivisionEdit(Contract):
@@ -46,6 +48,7 @@ class SceneRun(Contract):
     task_id: str
     context: SceneContext | None = None
     status: str
+    continuity: SceneContinuity | None = None
     error: str | None = None
     question: StoryboardQuestion | None = None
     issues: list[StoryboardReviewIssue] = Field(default_factory=list)
@@ -105,7 +108,13 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
         raise HTTPException(422, '场次身份重复')
     scenes = sorted(edit.scenes, key=lambda item: item.span.start)
     end = 0
+    earlier = set()
     for item in scenes:
+        if item.predecessor_id and item.predecessor_id not in earlier:
+            raise HTTPException(422, '承接场次必须在当前场次之前')
+        if not item.predecessor_id:
+            item.continuity_text = None
+        earlier.add(item.id)
         span = item.span
         if span.start < end or span.end > len(raw) or not raw[span.start:span.end].strip():
             raise HTTPException(422, '场次范围重叠、越界或缺少正文')
@@ -160,8 +169,12 @@ async def list_drafts(db: AsyncSession, project_id: str, chapter_id: str) -> lis
         tasks = [states[row.task_ids[key]] for key in selected if key in (row.task_ids or {})]
         if tasks:
             done = sum(task.status == 'succeeded' for task in tasks)
+            ready = {key for key, value in row.task_ids.items() if states[value].status == 'succeeded'}
+            waiting = any(scene['id'] in selected and scene['id'] not in row.task_ids
+                          and scene.get('predecessor_id') in ready for scene in row.scenes)
             stage = ('待答复' if any(task.stage == AWAITING_STORYBOARD_ANSWER for task in tasks) else
                      '生成失败' if any(task.status in ('failed', 'cancelled') for task in tasks) else
+                     '待确认承接' if waiting else
                      '待核对' if done == len(selected) else '待生成' if done == len(tasks) else '生成中')
             if done == len(selected) and done > 1 and conflicts(tasks):
                 stage = '待整合确认'

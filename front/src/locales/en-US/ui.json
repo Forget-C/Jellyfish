@@ -1,4 +1,12 @@
 {
+  "补选「{{scene}}」": "Include “{{scene}}”",
+  "确认承接说明": "Confirm continuity notes",
+  "{{scene}}承接说明": "Continuity notes for {{scene}}",
+  "填写「{{scene}}」的结束状态": "Enter the final state of “{{scene}}”",
+  "确认承接并生成": "Confirm continuity and generate",
+  "{{scene}}承接场次": "Preceding scene for {{scene}}",
+  "独立生成": "Generate independently",
+  "等待「{{scene}}」确认承接": "Waiting for continuity confirmation from “{{scene}}”",
   "返回分镜配置": "Back to storyboard settings",
   "保存生成依据": "Save scene inputs",
   "场次原文": "Scene source text",

@@ -560,6 +560,7 @@ export type { SceneCanvasesRead } from './models/SceneCanvasesRead';
 export type { SceneCanvasSummary } from './models/SceneCanvasSummary';
 export type { SceneContext } from './models/SceneContext';
 export type { SceneContextEdit } from './models/SceneContextEdit';
+export type { SceneContinuity } from './models/SceneContinuity';
 export type { SceneCreate } from './models/SceneCreate';
 export type { SceneObjectCandidate } from './models/SceneObjectCandidate';
 export type { SceneObjectCandidateApplication } from './models/SceneObjectCandidateApplication';
