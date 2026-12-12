@@ -15,6 +15,11 @@ from app.schemas.canvas_assistant_media import CanvasAssistantAttachment
 from app.schemas.generation_canvas import CanvasResolvedOutput
 from app.services.generation_canvas.assistant import CanvasAssistant, MODEL_FAILURE_REPLIES, MODEL_INPUT_UNSUPPORTED
 from app.services.generation_canvas.assistant_generation import read_generation
+from app.services.generation_canvas.assistant_checks import describe_entry
+from app.services.generation_canvas.checks import CanvasChecks
+from app.services.generation_canvas.runs import canvas_check_runs
+from app.services.generation_canvas.errors import CanvasDomainError
+from app.schemas.generation_canvas import CanvasDocument
 from app.services.generation_canvas.assistant_media import describe_assistant_media, resolve_assistant_media
 from app.services.task_service import utcnow
 
@@ -90,15 +95,46 @@ async def _run_output(db, canvas_id, version) -> ReviewInput:
     return ReviewInput(version.run_id, version.version, ids[:4], None if ids else '该次运行没有可审看的图片或视频。')
 
 
+async def _acceptance_plan(db, project_id, entry, result):
+    """只列出该次运行的实际产物计划，后续对话确认前不接触验收执行器。"""
+    checks = CanvasChecks(db, project_id)
+    canvas = await checks.store.get(entry.canvas_id)
+    document = CanvasDocument.model_validate(canvas.document)
+    runs = canvas_check_runs(db, project_id)
+    targets = {edge.target_card for edge in document.edges
+               if edge.source_card == entry.card_id and edge.target_port == 'check_basis'}
+    plans = []
+    for card in document.cards:
+        if card.id not in targets or card.type != 'review.check':
+            continue
+        rows = await runs.preview_batch(canvas.id, card.id, 'post', None)
+        model, reason = await checks.check_model(card)
+        for row in rows:
+            if row.product and row.product.run_id == result.run_id and row.target_card_id == entry.card_id:
+                if row.reason or reason:
+                    plans.append(f'验收卡 {card.id} · {row.reason or reason}')
+                else:
+                    plans.append(f'验收卡 {card.id} · {describe_entry(row)} · 验收模型 {model.model_name}，预计调用 {row.estimated_calls} 次。')
+    if plans:
+        return '验收计划：' + '；'.join(plans) + '请在对话中指定验收卡及结果，确认后才会提交验收。'
+    return f'运行 {result.run_id} 暂无可执行的产物验收计划，请先为 {entry.card_id} 准备验收卡和要求。'
+
+
 async def _review_version(sessions, identity, item, question, project_id, model_id) -> CanvasAssistantReviewResult | None:
     canvas_id, source_id, token = identity
     result = CanvasAssistantReviewResult(run_id=item.run_id, version=item.version, reply=item.reason or '')
-    if item.reason:
-        return result
     async with sessions() as db:
         entry = await db.get(CanvasAssistantGeneration, (canvas_id, source_id))
         if entry is None or entry.review_token != token:
             return None
+        if question.startswith(('验收', '检查')):
+            try:
+                result.reply = await _acceptance_plan(db, project_id, entry, result)
+            except CanvasDomainError as error:
+                result.reply = error.detail['message']
+            return result
+        if item.reason:
+            return result
         try:
             model, capability = await CanvasAssistant(db, project_id).prepare_review_model(model_id)
         except HTTPException:

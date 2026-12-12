@@ -54,9 +54,9 @@ def shot_request_matches(text: str, document: CanvasDocument, card_id: str) -> b
 
 
 _CHINESE_REQUEST = re.compile(
-    r'(?:请|帮我|给我)?(?:(?:按|使用)(?:当前|已有|现有)配置)?(?:再)?生成\s*(?P<count>[1-9][0-9]?|[一二两三四五六七八九]?十[一二三四五六七八九]?'
+    r'(?:请|帮我|给我)?(?:(?:按|使用)(?:当前|已有|现有)配置)?(?:先|再)?生成\s*(?P<count>[1-9][0-9]?|[一二两三四五六七八九]?十[一二三四五六七八九]?'
     r'|[一二两三四五六七八九])\s*(?:个)?(?:版|版本|次)'
-    r'(?:[，,。；;]\s*(?:再|完成后|生成后)(?:帮我)?(?P<review>(?:看看|看|复看|审看|点评|检查)[^？?]*))?[。！!]?'
+    r'(?:[，,。；;]?\s*(?:再|完成后|生成后|后)(?:帮我)?(?P<review>(?:看看|看|复看|审看|点评|检查|验收)[^？?]*))?[。！!]?'
 )
 _ENGLISH_REQUEST = re.compile(
     r'(?:please )?(?:re)?generate (?P<count>[1-9][0-9]?|one|two|three) versions?[.!]?', re.IGNORECASE,

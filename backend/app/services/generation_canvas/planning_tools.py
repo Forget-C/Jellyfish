@@ -108,6 +108,7 @@ class CanvasPlanningTools:
         from app.services.generation_canvas.checks import CanvasChecks
         from app.services.generation_canvas.output_resolution import CanvasOutputContext
         from app.services.generation_canvas.runtime import CanvasRuntime
+        from app.services.generation_canvas.runs import canvas_check_runs
         enriched = []
         async with self.sessions() as db:
             snapshot = None
@@ -123,6 +124,15 @@ class CanvasPlanningTools:
                     outputs = context.resolve_outputs(card['id'], model_outputs=snapshot.current_outputs if snapshot else {})
                     card = {**card, 'check_candidates': [row.model_dump(mode='json', include={'source', 'token', 'available'})
                                                           for row in outputs if row.source.card_id in self.planner.readable_card_ids]}
+                    if snapshot and options.include_history and card['id'] in self.context.target_card_ids:
+                        runs = canvas_check_runs(db, self.project_id)
+                        plans = []
+                        for stage in ('pre', 'post'):
+                            entries = await runs.preview_batch(self.canvas_id, card['id'], stage, options.check_model_id)
+                            plans.extend({'stage': stage, **row.model_dump(mode='json', exclude={'basis', 'items'}),
+                                          'requirements': [item.requirement for item in row.items if item.enabled]}
+                                         for row in entries if not row.reason and row.basis)
+                        card['check_plans'] = plans
                 if snapshot and options.include_history and card['type'].startswith('model.') and card['id'] in self.context.target_card_ids:
                     runs = [{'run_id': run.id, 'node_id': node.id, 'status': node.status, 'result_set_id': node.result_set_id,
                              'outputs': [dict(position=index, **output.model_dump(
