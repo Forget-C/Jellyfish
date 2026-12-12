@@ -1,3 +1,4 @@
+import { AcceptanceRequirementsEditor } from './AcceptanceRequirementsEditor'
 import { postCategories } from './postCheckCategories'
 import { currentLanguage } from '../../../i18n'
 import { uiText, useUiText } from '../../../uiText'
@@ -239,6 +240,10 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
     <ConfigProvider theme={{ components: { Switch: { colorPrimary: token.colorTextSecondary, colorPrimaryHover: token.colorText } } }}>
       <CanvasEditorFooter.Provider value={footer}>
         <CanvasEditorTabs activeKey={tab} onChange={setTab} items={[
+          ...direct ? [] : [{ key: 'requirements', label: uiText("验收要求"), children:
+            <section className="canvas-editor-tab-page generation-check-page">
+              <AcceptanceRequirementsEditor card={card} document={state.document} disabled={disabled} onChange={onChange} />
+            </section> }],
           { key: 'pre', label: uiText("生成前检查"), forceRender: true, children: pre },
           ...direct ? [{ key: 'automatic', label: uiText("自动验收"), children: <AutomaticCheckSettings target={state.raw as AutomaticTarget} /> }] : [],
           { key: 'post', label: uiText("生成后检查"), forceRender: true, children: editorOpen && <PostCheckPanel key={state.targetId} checkModelId={state.checkModelId} modelName={state.modelName}
@@ -259,7 +264,7 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
     </ConfigProvider>
     {state.error && <Alert type="warning" showIcon message={state.error} action={<Button size="small" onClick={state.refresh}>{uiText("刷新")}</Button>} />}
     <footer className="generation-check-footer">
-      {tab !== 'history' && tab !== 'automatic' && <label>{uiText("本次验收模型")}
+      {tab !== 'history' && tab !== 'automatic' && tab !== 'requirements' && <label>{uiText("本次验收模型")}
         <Select aria-label={uiText("本次验收模型")} allowClear disabled={disabled || running}
           value={state.checkModelId} placeholder={state.modelName(state.preview?.check_model_id)}
           options={modelOptions} onChange={state.setCheckModelId} />

@@ -293,17 +293,6 @@ class CanvasChecks:
         ).order_by(CanvasCheckReport.created_at.desc(), CanvasCheckReport.id.desc()))
         return await self.read_reports(list(rows))
 
-    async def cancel_changed_targets(self, canvas_id: str, changed: dict[str, str]) -> None:
-        """Called during CAS save with the canvas locked; only original changed targets stop."""
-        if not changed:
-            return
-        rows = await self.db.scalars(select(CanvasCheckReport).where(
-            CanvasCheckReport.canvas_id == canvas_id, CanvasCheckReport.check_card_id.in_(changed),
-        ))
-        related = [row for row in rows
-                   if row.report['basis']['target_card_id'] == changed[row.check_card_id]]
-        await self._cancel_tasks(related, '原检查目标已断开或变更')
-
     async def cancel(self, canvas_id: str, card_id: str, report_id: str) -> CanvasCheckReportRead:
         """Cancel unfinished tasks belonging to the original report only."""
         await self.store.get(canvas_id)

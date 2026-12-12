@@ -38,6 +38,42 @@ try {
   page = await context.newPage()
   page.setDefaultTimeout(12000)
   await context.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
+  const manual = (await (await fetch(base, { method: 'POST', headers: json, body: JSON.stringify({ name: '手动验收' }) })).json()).data
+  const manualUrl = base + '/' + manual.id
+  const manualSeed = await fetch(manualUrl, { method: 'PUT', headers: json, body: JSON.stringify({
+    request_id: 'manual', expected_revision: manual.revision,
+    document: { ...manual.document, cards: [
+      { id: 'model', type: 'model.text', model_id: 'canvas-runtime-text',
+        prompt: { segments: [{ kind: 'text', id: 'prompt', text: '人物左手持伞' }] } },
+      { id: 'review', type: 'review.check' },
+    ], edges: [{ id: 'link', source_card: 'model', source_port: 'check_basis', target_card: 'review', target_port: 'check_basis' }],
+    input_order: { review: { check_basis: ['link'] } } },
+  }) })
+  assert.ok(manualSeed.ok, await manualSeed.text())
+  await page.goto('http://127.0.0.1:4311/canvases/' + manual.id)
+  await openCanvasCard(page, 'review')
+  const review = page.getByRole('dialog')
+  await review.getByRole('tab', { name: '验收要求' }).click()
+  await review.getByRole('textbox', { name: '验收卡名称' }).fill('手部动作')
+  await review.getByRole('button', { name: '添加要求' }).click()
+  const savedRequirement = page.waitForResponse(response => response.url().includes(manualUrl.slice(api.length))
+    && response.request().method() === 'PUT' && response.request().postData()?.includes('右手握伞') && response.ok())
+  await review.getByRole('textbox', { name: '要求内容 1' }).fill('右手握伞')
+  await savedRequirement
+  await page.reload()
+  await openCanvasCard(page, 'review')
+  await review.getByRole('tab', { name: '验收要求' }).click()
+  assert.equal(await review.getByRole('textbox', { name: '验收卡名称' }).inputValue(), '手部动作')
+  assert.equal(await review.getByRole('textbox', { name: '要求内容 1' }).inputValue(), '右手握伞')
+  await review.getByRole('tab', { name: '生成前检查' }).click()
+  await review.getByText('生成检查依据', { exact: true }).click()
+  await review.getByText('人物左手持伞', { exact: true }).first().waitFor()
+  await review.getByRole('combobox', { name: '本次验收模型' }).click()
+  await page.locator('.ant-select-dropdown:visible').getByText('controlled-text', { exact: true }).click()
+  await review.locator('footer').getByText(/预计调用 1 次/).waitFor()
+  await review.locator('footer').getByRole('button', { name: '检查', exact: true }).click()
+  await review.getByRole('tab', { name: '检查记录' }).click()
+  await review.getByRole('tabpanel', { name: '检查记录' }).getByText('改为右手握伞', { exact: true }).waitFor()
   const free = (await (await fetch(base, { method: 'POST', headers: json, body: JSON.stringify({ name: '直接检查' }) })).json()).data
   const freeUrl = base + '/' + free.id
   const saved = await fetch(freeUrl, { method: 'PUT', headers: json, body: JSON.stringify({
