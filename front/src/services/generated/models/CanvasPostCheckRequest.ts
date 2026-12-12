@@ -11,4 +11,5 @@ export type CanvasPostCheckRequest = {
     check_model_id?: (string | null);
     expected_calls: number;
     item_id?: (string | null);
+    quality?: ('artifacts' | 'continuity' | 'motion' | 'consistency' | null);
 };

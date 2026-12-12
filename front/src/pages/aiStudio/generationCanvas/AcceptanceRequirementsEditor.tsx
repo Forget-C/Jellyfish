@@ -7,6 +7,7 @@ import type { CheckCard, AcceptanceCriterionCard, AcceptanceRequirement, ShotDes
 import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
 import { WorkbenchModal } from '../../../components/workbench/WorkbenchModal'
 import { useUiText } from '../../../uiText'
+import { LinkShotTargets } from './LinkShotTargets'
 import type { CardRendererProps } from './rendererRegistry'
 
 type Props = Pick<CardRendererProps, 'document' | 'disabled' | 'onChange' | 'onAcceptanceToggle' | 'onLinkShot'> & {
@@ -127,6 +128,7 @@ export function AcceptanceRequirementsEditor({ card, document, disabled, onChang
         })}</span>
         <AcceptanceTargetCount />
       </div>
+      <LinkShotTargets />
       <WorkbenchButton variant="quiet" disabled={disabled || !onUndoDesign} onClick={onUndoDesign}>{uiText('撤销')}</WorkbenchButton>
       <WorkbenchButton variant="primary" disabled={disabled} onClick={add}>{uiText('添加要求')}</WorkbenchButton>
     </div>, footer)}

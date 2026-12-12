@@ -9,9 +9,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.generation_canvas import CanvasRun, CanvasRunNode, GenerationCanvas
 from app.schemas.canvas_checks import (
     CanvasCheckContent, CanvasContentCheckPreview, CanvasCheckBasis, CanvasCheckExecution, CanvasCheckItem, CanvasCheckOmission, CanvasCheckProduct,
-    CanvasCheckReportRead, CanvasPostCheckPreview, CanvasPostCheckRequest,
+    CanvasCheckReportRead, CanvasPostCheckPreview, CanvasPostCheckRequest, CanvasQualityCategory,
 )
-from app.schemas.generation_canvas import CanvasCompiledInput, CanvasDocument, CheckCard, TextContentCard
+from app.schemas.generation_canvas import AcceptanceRequirement, CanvasCompiledInput, CanvasDocument, CheckCard, TextContentCard
 from app.services.generation_canvas.acceptance import applicable_requirements
 from app.services.generation_canvas.check_media import owned_check_files
 from app.services.generation_canvas.check_models import supports_check_image, supports_check_video
@@ -33,6 +33,12 @@ from app.services.generation_canvas.output_resolution import CanvasOutputContext
 from app.services.task_service import TaskService
 
 QUALITY_REVIEW = '专业审看'
+_QUALITY_TOPICS = {
+    'artifacts': (('image', 'video'), '画面异常：检查变形、画面破损或不合理的遮挡。'),
+    'continuity': (('image', 'video'), '穿帮：检查画面中的人物、道具、服装或环境是否出现矛盾。'),
+    'motion': (('video',), '动作自然度：根据视频中的连续动作检查姿态、重心与运动轨迹。'),
+    'consistency': (('text',), '文字一致性：检查人物、事件顺序与叙述是否前后矛盾。'),
+}
 _RETAINED_STATUSES = ('succeeded', 'failed', 'cancelled')
 
 
@@ -166,7 +172,7 @@ class CanvasPostChecks:
                 for index, output in enumerate(row.outputs) if is_check_product(output)]
 
     async def _prepare(self, canvas: GenerationCanvas, card_id: str, run_id: str, node_id: str, position: int,
-                       *, check_model_id=None, lock_files=False, focus=None):
+                       *, check_model_id=None, lock_files=False, focus=None, quality=None):
         context = CanvasOutputContext(CanvasDocument.model_validate(canvas.document))
         node = await self.history.output_node(canvas.id, run_id, node_id, position)
         card, target_id = check_target(context, card_id, node.card_id)
@@ -175,6 +181,13 @@ class CanvasPostChecks:
                 or not is_check_product(output)):
             raise diagnostic('CHECK_PRODUCT_UNAVAILABLE', '请选择当前连接目标的固定产物',
                              {'card_id': card_id, 'node_id': node_id, 'position': position}, blocks=['check'])
+        if quality:
+            modalities, topic = _QUALITY_TOPICS[quality]
+            if not isinstance(context.cards[card_id], CheckCard) or output['modality'] not in modalities:
+                raise diagnostic('INVALID_QUALITY_REVIEW', '请在验收卡选择适用于该产物的审看类别', {'card_id': card_id}, blocks=['check'])
+            focus = AcceptanceRequirement(id=quality, content=topic, source=QUALITY_REVIEW, stage='post', importance='advisory')
+            # 本次专业审看独立于按要求验收的类别开关，保留原卡配置。
+            card = card.model_copy(update={'post_check_categories': [PRODUCT_TEXT_CATEGORY], 'disabled_items': []})
         run = await self.db.get(CanvasRun, run_id)
         model, unavailable = await self.checks.check_model(card, check_model_id)
         preview, requirements = await self.prepare_product(
@@ -244,10 +257,10 @@ class CanvasPostChecks:
         return items, requirements, reason
 
     async def preview(self, canvas_id: str, card_id: str, run_id: str, node_id: str, position: int,
-                      check_model_id: str | None = None) -> CanvasPostCheckPreview:
+                      check_model_id: str | None = None, quality: CanvasQualityCategory | None = None) -> CanvasPostCheckPreview:
         """Show the pinned historical product and estimated calls without executing a model."""
         canvas = await self.checks.store.get(canvas_id)
-        _, preview, _, _ = await self._prepare(canvas, card_id, run_id, node_id, position, check_model_id=check_model_id)
+        _, preview, _, _ = await self._prepare(canvas, card_id, run_id, node_id, position, check_model_id=check_model_id, quality=quality)
         return preview
 
     async def run(self, canvas_id: str, card_id: str, run_id: str, node_id: str, position: int,
@@ -258,7 +271,7 @@ class CanvasPostChecks:
         if canvas.revision != request.expected_revision:
             raise diagnostic('CHECK_BASIS_CHANGED', '验收卡修订已变，请重新确认产物', target, status=409, blocks=['check'])
         card, preview, requirements, model = await self._prepare(
-            canvas, card_id, run_id, node_id, position, check_model_id=request.check_model_id, lock_files=True)
+            canvas, card_id, run_id, node_id, position, check_model_id=request.check_model_id, lock_files=True, quality=request.quality)
         if preview.basis.basis_hash != request.basis_hash:
             raise diagnostic('CHECK_BASIS_CHANGED', '产物版本与检查依据不一致', target, status=409, blocks=['check'])
         if request.item_id is not None and not any(item.id == request.item_id and item.availability == 'ready'
@@ -275,7 +288,8 @@ class CanvasPostChecks:
         if not preview.items:
             omitted.append(CanvasCheckOmission(item_id=PRODUCT_TEXT_CATEGORY, label=PRODUCT_TEXT_LABEL,
                 source_card_id=preview.basis.target_card_id, status='unavailable', reason=preview.reason))
-        retained = [item for item in preview.items if item.standard and item.enabled and item.availability == 'unavailable']
+        retained = [item for item in preview.items if (item.standard or item.label == QUALITY_REVIEW)
+                    and item.enabled and item.availability == 'unavailable']
         content = preview.content if isinstance(preview, CanvasContentCheckPreview) else None
         product = None if content else preview.product
         report = CanvasCheckReportRead(id=report_id or uuid4().hex, check_card_id=card.id, repair_id=repair_id, created_at=datetime.now(UTC),

@@ -336,7 +336,7 @@ async def get_canvas_check_reports(canvas_id: str, card_id: str,
     return success_response(await canvas_check_runs(db, project_id).reports(canvas_id, card_id))
 
 
-from app.schemas.canvas_checks import CanvasCheckProduct, CanvasContentCheckPreview, CanvasPostCheckPreview, CanvasPostCheckRequest
+from app.schemas.canvas_checks import CanvasCheckProduct, CanvasContentCheckPreview, CanvasPostCheckPreview, CanvasPostCheckRequest, CanvasQualityCategory
 from app.schemas.canvas_checks import CanvasJointChoices, CanvasJointPreview, CanvasJointRequest, CanvasJointRun
 
 
@@ -394,10 +394,11 @@ async def canvas_check_products(canvas_id: str, card_id: str,
             response_model=ApiResponse[CanvasPostCheckPreview], operation_id='canvas_post_check_preview')
 async def canvas_post_check_preview(canvas_id: str, card_id: str, run_id: str, node_id: str, position: int,
                                     check_model_id: str | None = Query(None, min_length=1, max_length=64),
+                                    quality: CanvasQualityCategory | None = None,
                                     project_id: str = '', db: AsyncSession = Depends(get_db, scope='function')):
     """Show one pinned product, original basis and estimated model calls."""
     return success_response(await canvas_generation_inputs(db, project_id).preview_post_check(
-        canvas_id, card_id, run_id, node_id, position, check_model_id))
+        canvas_id, card_id, run_id, node_id, position, check_model_id, quality))
 
 
 @router.post('/{canvas_id}/checks/{card_id}/products/{run_id}/{node_id}/{position}/runs',
