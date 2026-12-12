@@ -1,6 +1,6 @@
 """批量解析任务来源；只提供轻量导航信息，不复制业务详情或任务状态。"""
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.models.experiment_sessions import ExperimentSession
 from app.models.directing import Sequence, DirectingRevision, StoryboardDraft
@@ -14,6 +14,19 @@ _SCRIPT_TARGETS = {
     "character_portrait_analysis", "prop_info_analysis", "scene_info_analysis", "costume_info_analysis",
     "script_processing",
 }
+
+
+def _canvas_sources(target, ids, *columns):
+    from app.models.generation_canvas import GenerationCanvas
+    from app.services.chapters.canvases import delivered_chapter_canvases
+
+    delivered = delivered_chapter_canvases().subquery()
+    chapter_id = func.coalesce(delivered.c.chapter_id, Sequence.chapter_id).label('chapter_id')
+    return (select(*columns, chapter_id).select_from(target)
+            .join(GenerationCanvas, GenerationCanvas.id == target.canvas_id)
+            .outerjoin(delivered, delivered.c.id == GenerationCanvas.id)
+            .outerjoin(Sequence, Sequence.id == GenerationCanvas.sequence_id)
+            .where(target.id.in_(ids)))
 
 
 async def resolve_task_sources(db, rows) -> dict[str, TaskSourceRead]:
@@ -74,7 +87,7 @@ async def resolve_task_sources(db, rows) -> dict[str, TaskSourceRead]:
                 found[row.id] = TaskSourceRead(kind="chapter", id=row.id, title=row.title, chapter_id=row.id, project_id=row.project_id)
         elif kind == "canvas_node":
             from app.models.generation_canvas import CanvasRunNode, GenerationCanvas
-            query = select(CanvasRunNode, GenerationCanvas, Sequence.chapter_id).join(GenerationCanvas, GenerationCanvas.id == CanvasRunNode.canvas_id).outerjoin(Sequence, Sequence.id == GenerationCanvas.sequence_id).where(CanvasRunNode.id.in_(ids))
+            query = _canvas_sources(CanvasRunNode, ids, CanvasRunNode, GenerationCanvas)
             for node, canvas, chapter_id in (await db.execute(query)).all():
                 found[node.id] = TaskSourceRead(kind="generation_canvas", id=canvas.id, title=canvas.document["name"],
                     project_id=canvas.project_id, canvas_id=canvas.id, run_id=node.run_id, node_id=node.id,
@@ -82,10 +95,9 @@ async def resolve_task_sources(db, rows) -> dict[str, TaskSourceRead]:
                     sequence_id=canvas.sequence_id)
         elif kind == 'canvas_check_report':
             from app.models.generation_canvas import CanvasCheckReport, GenerationCanvas
-            query = select(CanvasCheckReport.id, CanvasCheckReport.check_card_id, GenerationCanvas.id.label('canvas_id'),
-                           GenerationCanvas.project_id, GenerationCanvas.sequence_id, Sequence.chapter_id, GenerationCanvas.document['name'].as_string().label('title')).join(
-                               GenerationCanvas, GenerationCanvas.id == CanvasCheckReport.canvas_id
-                           ).outerjoin(Sequence, Sequence.id == GenerationCanvas.sequence_id).where(CanvasCheckReport.id.in_(ids))
+            query = _canvas_sources(
+                CanvasCheckReport, ids, CanvasCheckReport.id, CanvasCheckReport.check_card_id, GenerationCanvas.id.label('canvas_id'),
+                GenerationCanvas.project_id, GenerationCanvas.sequence_id, GenerationCanvas.document['name'].as_string().label('title'))
             for row in (await db.execute(query)).all():
                 found[row.id] = TaskSourceRead(kind='generation_canvas', id=row.canvas_id, title=row.title,
                     project_id=row.project_id, canvas_id=row.canvas_id, check_card_id=row.check_card_id, check_report_id=row.id,

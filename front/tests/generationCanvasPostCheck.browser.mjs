@@ -1,4 +1,4 @@
-import { createStoryboardCanvas, storyboardCanvasApi, storyboardCanvasPath, withFixedSource } from './storyboard-canvas-fixture.mjs'
+import { storyboardCanvasApi, withFixedSource } from './storyboard-canvas-fixture.mjs'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createRequire } from 'node:module'
@@ -43,7 +43,11 @@ try {
     const payload = await response.json()
     return payload.data ?? payload
   }
-  const canvas = await createStoryboardCanvas(base, '固定历史文字检查')
+  const chapters = `${api}/api/v1/studio/chapters`
+  const chapter = await request(chapters, 'POST', {
+    id: 'post-check', project_id: 'canvas-project', title: '固定历史文字检查', index: 1, raw_text: '保留红伞。',
+  })
+  const canvas = await request(`${chapters}/${chapter.id}/canvases?project_id=canvas-project&request_id=${crypto.randomUUID()}`, 'POST')
   const canvasUrl = storyboardCanvasApi(base, canvas.id)
   const controlUrl = `${api}/test/runtime-controls`
   const document = { ...canvas.document, cards: [
@@ -74,7 +78,7 @@ try {
   await run('partial', true)
   assert.deepEqual((await request(controlUrl)).check_calls, [])
 
-  await page.goto(`http://127.0.0.1:4317${storyboardCanvasPath(canvas)}`)
+  await page.goto(`http://127.0.0.1:4317/projects/canvas-project/chapters/${chapter.id}/canvases/${canvas.id}`)
   await openCanvasCard(page, 'check')
   const editor = page.locator('.generation-card-editor:visible')
   await editor.getByRole('tab', { name: '生成后检查', exact: true }).click()
@@ -95,6 +99,10 @@ try {
   await report.getByText('第一段第二段第三段', { exact: true }).filter({ visible: true }).waitFor()
   const history = await request(storyboardCanvasApi(base, canvas.id, `/checks/check/reports`))
   assert.equal(history[0].product.run_id, original.run_id)
+  const tasks = await request(`${api}/api/v1/film/tasks?project_id=canvas-project`)
+  const sources = tasks.items.map(task => task.source).filter(source => source?.canvas_id === canvas.id)
+  assert.equal(sources.find(source => source.run_id === original.run_id)?.chapter_id, chapter.id)
+  assert.equal(sources.find(source => source.check_report_id === history[0].id)?.chapter_id, chapter.id)
   await editor.getByRole('tab', { name: '生成后检查', exact: true }).click()
   await choose(/修订 2.*生成失败/)
   await panel.getByText(/固定文字产物.*保留片段/).waitFor()
