@@ -23,6 +23,7 @@ from app.models.task import Task
 from app.services.chapters.storyboard_objects import expired_references
 from app.schemas.generation_canvas import CanvasFixedSource, CanvasRead, CreativeBasisCard
 from app.services.chapters.storyboard_context import SceneContext, execution_inputs, invalidate_runs
+from app.services.chapters import storyboard_candidates
 from app.services.chapters.storyboards import DraftRead, DraftScene, SceneRun, read_draft
 from app.core.contracts.directing.scene_storyboard import SceneStoryboard, StoryboardField
 from app.services.directing.storyboard_replan import StoryboardChangeProposal
@@ -110,6 +111,18 @@ async def save_division(db, project_id, chapter_id, draft_id, body):
         # 前场可能在划分编辑期间完成，此时没有新的任务完成事件触发调度。
         await start_waiting(db, project_id, await storyboards.load_draft(db, project_id, chapter_id, draft_id))
     return await get_progress(db, project_id, chapter_id, draft_id)
+
+
+async def save_candidates(db, project_id, chapter_id, draft_id, body):
+    """暂存不撤销运行和授权，不修改已采用的依据。"""
+    row = await lock_draft(db, project_id, chapter_id, draft_id)
+    if row.stage != 'configure' or row.revision != body.revision:
+        raise HTTPException(409, '草稿已更新，请刷新后继续')
+    draft = read_draft(row)
+    review = await storyboard_identity.overview(db, project_id, draft)
+    storyboard_candidates.save(row, draft, review, body)
+    await db.flush()
+    return await progress(db, row, project_id)
 
 
 async def save_context(db, project_id, chapter_id, draft_id, body):

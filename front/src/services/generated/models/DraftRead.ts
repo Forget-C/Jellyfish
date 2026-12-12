@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { CandidateBatch } from './CandidateBatch';
 import type { DraftScene } from './DraftScene';
 import type { DraftShootingNote } from './DraftShootingNote';
 import type { SceneContext } from './SceneContext';
@@ -25,6 +26,7 @@ export type DraftRead = {
     delivered?: boolean;
     delivered_tasks?: Record<string, string>;
     shooting_notes?: Array<DraftShootingNote>;
+    candidate_edits?: Record<string, CandidateBatch>;
     contexts?: Record<string, SceneContext>;
     expired_reference_ids?: Array<string>;
     stale_scene_ids?: Array<string>;

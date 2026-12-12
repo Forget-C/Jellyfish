@@ -1,3 +1,4 @@
+import { candidateChoices, useCandidateEdits } from './useCandidateEdits'
 import { useStoryboardImpact } from './useStoryboardImpact'
 import { notesChanged, StoryboardNotes } from './StoryboardNotes'
 import { StoryboardObjectCards } from './StoryboardObjectCards'
@@ -12,10 +13,10 @@ import { FilmService, StudioChaptersService, type CrossSceneItem, type DraftRead
 import { apiErrorMessage } from '../../../services/apiErrorMessage'
 import { useUiText } from '../../../uiText'
 
-type Props = { focusId?: string; actions: HTMLDivElement | null; readOnly: boolean; projectId: string; chapterId: string; draft: DraftRead; scene: DraftScene; onBack: (value?: DraftRead) => void }
+type Props = { focusId?: string; actions: HTMLDivElement | null; readOnly: boolean; projectId: string; chapterId: string; draft: DraftRead; scene: DraftScene; onStaged: (value: DraftRead) => void; onBack: (value?: DraftRead) => void }
 
 /** 只在保存时采用本场输入，返回同一个创建抽屉。 */
-export function StoryboardContextEditor({ focusId, actions, readOnly, projectId, chapterId, draft, scene, onBack }: Props) {
+export function StoryboardContextEditor({ focusId, actions, readOnly, projectId, chapterId, draft, scene, onStaged, onBack }: Props) {
   const uiText = useUiText()
   const confirmImpact = useStoryboardImpact(draft)
   const initial = draft.contexts?.[scene.id]
@@ -24,6 +25,7 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
   const [modelChanged, setModelChanged] = useState(false)
   const [notes, setNotes] = useState(draft.shooting_notes || [])
   const [error, setError] = useState('')
+  const candidates = useCandidateEdits(projectId, chapterId, draft, setError)
   const [saving, setSaving] = useState(false)
   const [references, setReferences] = useState<ObjectOptions>()
   const [loading, setLoading] = useState(false)
@@ -74,7 +76,7 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
           const safe = items.filter(item => !item.reason && item.story_id)
           setReview(items)
           setStoryIds(Object.fromEntries(safe.flatMap(item => item.story_id === item.candidate.id ? [] : [[item.candidate.id, item.story_id!]])))
-          setChoices(Object.fromEntries(safe.map(item => [item.candidate.id, item.asset_id ?? null])))
+          setChoices(Object.fromEntries(safe.filter(item => item.selected !== false).map(item => [item.candidate.id, item.asset_id ?? null])))
         }
         setReferences(data)
         if (running) timer = setTimeout(poll, 1000)
@@ -178,6 +180,22 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
       setSaving(false)
     }
   }
+  const changes = action === 'adopt' ? candidateChoices(review, storyIds, choices, references?.assets ?? []) : []
+  const stage = async () => {
+    setSaving(true)
+    setError('')
+    try {
+      const { data } = await candidates.save(changes)
+      if (data) {
+        setChangedObjects(false)
+        setReload(value => value + 1)
+        onStaged(data)
+      }
+    } catch (cause) {
+      setError(apiErrorMessage(cause))
+      await reloadAssets()
+    } finally { setSaving(false) }
+  }
   const saveLabel = accepting ? uiText("确认采用") : uiText("保存生成依据")
   return <WorkspaceLayout className="management-workspace">
     {actions && createPortal(
@@ -230,6 +248,7 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
             <Alert type="warning" message={uiText("只采用所选对象，其余候选留待核对。依据发生变化时，本场及依赖它的后场需要重新生成。")} />}
           {pending && !editingSaved && <Space wrap>
             {uiText("待采用对象")}
+            {!!changes.length && <Button disabled={saving || readOnly} onClick={() => void stage()}>{uiText("暂存候选修改")}</Button>}
             <Button onClick={() => { setChangedObjects(false); setAction('discard') }}>
               {uiText("放弃候选")}
             </Button>
@@ -239,7 +258,12 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
             candidates={(editingSaved ? initial?.objects : references.candidates) ?? []}
             review={editingSaved ? undefined : review}
             assets={references.assets ?? []} identities={identities} storyIds={storyIds} choices={choices}
-            onChoices={(value, edit) => { if (edit || editingSaved) setChangedObjects(true); setChoices(value); setAction(editingSaved ? 'refresh' : 'adopt') }}
+            onChoices={(value, edit) => {
+              if (edit || editingSaved) setChangedObjects(true)
+              else candidates.select(review.filter(row => (row.candidate.id in value) !== (row.candidate.id in choices)), id => id in value)
+              setChoices(value)
+              setAction(editingSaved ? 'refresh' : 'adopt')
+            }}
             onStoryIds={value => { setChangedObjects(true); setStoryIds(value); setAction(editingSaved ? 'refresh' : 'adopt') }}
             reloadAssets={reloadAssets} />
         </>}

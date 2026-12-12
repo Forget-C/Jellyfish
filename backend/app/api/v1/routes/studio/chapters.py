@@ -31,7 +31,7 @@ from app.schemas.task import TaskCreatedRead, TaskRetryRequest
 from app.schemas.generation_canvas import CanvasRead, CanvasRename, CanvasSaved, ChapterCanvasSummary
 from app.services.chapters.canvases import PAGE_SIZE, canvas_counts, chapter_canvas_page, create_chapter_canvas, delivered_store
 from app.services.chapters.storyboard_abandonment import Abandonment, abandonment
-from app.services.chapters import draft_analysis, storyboard_context, storyboard_delivery, storyboard_generation, storyboard_objects, storyboards
+from app.services.chapters import draft_analysis, storyboard_candidates, storyboard_context, storyboard_delivery, storyboard_generation, storyboard_objects, storyboards
 from app.services.chapters import tasks as chapter_tasks, storyboard_identity
 
 router = APIRouter()
@@ -246,6 +246,14 @@ async def storyboard_editor(chapter_id: str, project_id: str, draft_id: UUID, bo
     """检查、接管或释放单份分镜草稿的编辑权，不改变业务修订。"""
     return success_response(await storyboard_generation.editor_access(
         db, project_id, chapter_id, draft_id, x_storyboard_window, body))
+
+
+@router.put('/{chapter_id}/storyboard-drafts/{draft_id}/candidate-edits', operation_id='save_storyboard_candidate_edits')
+async def save_storyboard_candidate_edits(chapter_id: str, project_id: str, draft_id: UUID,
+                                          body: storyboard_candidates.CandidateSave,
+                                          db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboards.DraftRead]:
+    """仅暂存指定候选的核对选择与编辑，不提前采用。"""
+    return success_response(await storyboard_generation.save_candidates(db, project_id, chapter_id, draft_id, body))
 
 
 @router.put('/{chapter_id}/storyboard-drafts/{draft_id}/temporary-edits', operation_id='save_storyboard_temporary_edits')

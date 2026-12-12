@@ -257,7 +257,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
           onClickCapture={event => { if (editor.readOnly) event.stopPropagation() }}
           onKeyDownCapture={event => { if (editor.readOnly && event.key !== 'Escape') event.stopPropagation() }}>
           {context ? <StoryboardContextEditor key={context.id} actions={actions} readOnly={editor.readOnly || autosave.blocked} projectId={projectId} chapterId={chapter.id}
-            focusId={object.current} draft={draft} scene={context} onBack={closeContext} />
+            focusId={object.current} draft={draft} scene={context} onStaged={setDraft} onBack={closeContext} />
             : step === 'division' ? <DivisionEditor actions={actions} onUpdate={updateDraft} onConfigure={() => go('configure')} readOnly={editor.readOnly} initial={draft} initialFocus={view.scene} autosave={autosave.saveScenes} blocked={autosave.blocked} projectId={projectId} chapterId={chapter.id}
               onEditing={setEditingDivision} onSaved={(id, stage) => {
                 if (stage === 'division') { back(id); return }

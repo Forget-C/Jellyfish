@@ -12,6 +12,7 @@ from app.core.contracts.directing.common import Contract
 from app.core.contracts.directing.scene_objects import SceneObjectCandidate, SceneObjectExtractionInput
 from app.core.contracts.directing.workspace import AssetSummary
 from app.models.task import Task
+from app.services.chapters import storyboard_candidates
 from app.services.directing.workspace import WorkspaceService
 from app.services.one_shot_agents import SCENE_OBJECT_EXTRACTION
 from app.services.one_shot_tasks import find_one_shot_request, submit_one_shot_task
@@ -117,6 +118,7 @@ async def load_object_statuses(db, project_id, draft) -> dict[str, str]:
     draft.object_task_statuses = {}
     draft.object_review_states = {}
     if not scenes:
+        draft.candidate_edits = {}
         return {}
     rows = await db.execute(select(
         Task.target_id, Task.id, Task.status, Task.result['objects'][0]['id'].as_string(),
@@ -150,7 +152,9 @@ async def load_object_statuses(db, project_id, draft) -> dict[str, str]:
             key = compare[task.id]
             if not pending_candidates(task, draft.contexts[key]):
                 draft.object_review_states[key] = 'reviewed'
-    return {key: source for key, source in sources.items() if draft.object_review_states.get(key) == 'pending'}
+    pending = {key: source for key, source in sources.items() if draft.object_review_states.get(key) == 'pending'}
+    storyboard_candidates.restore(draft, pending)
+    return pending
 
 
 def object_blocker(draft, scene_id):
@@ -221,6 +225,10 @@ async def object_options(db, project_id, draft, scene_id):
         if options.candidate_task_id:
             source = await db.get(Task, options.candidate_task_id)
             options.candidates = pending_candidates(source, context)
+            batch = draft.candidate_edits.get(scene_id)
+            if batch and batch.task_id == options.candidate_task_id:
+                for candidate in options.candidates:
+                    storyboard_candidates.apply_text(candidate, batch.items.get(candidate.id))
     return options
 
 

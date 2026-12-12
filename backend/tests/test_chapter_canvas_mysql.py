@@ -312,3 +312,113 @@ async def test_storyboard_first_delivery(monkeypatch):
         app.dependency_overrides.pop(get_db, None)
         worker.text_pool.shutdown(wait=True)
         await engine.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch):
+    """候选暂存不提前采用，过期窗口、修订或批次均不能覆盖已确认内容。"""
+    from langchain_core.language_models.chat_models import BaseChatModel
+    from langchain_core.messages import AIMessage
+    from langchain_core.outputs import ChatGeneration, ChatResult
+    from app import task_worker
+
+    class ExternalModel(BaseChatModel):
+        @property
+        def _llm_type(self):
+            return 'object-test'
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            result = '{"objects":[{"name":"小雨","kind":"character","excerpt":"小雨。","description":"蓝衣"}]}'
+            return ChatResult(generations=[ChatGeneration(message=AIMessage(content=result))])
+
+    monkeypatch.setattr(task_worker, 'build_langchain_chat', lambda **_: ExternalModel())
+    engine = create_async_engine(isolated_database_url())
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+
+    async def database():
+        async with sessions.begin() as session:
+            yield session
+
+    project, chapter = uuid4().hex, uuid4().hex
+    app.dependency_overrides[get_db] = database
+    worker = task_worker.TaskWorker(sessions)
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url='http://test/api/v1/studio/') as client, _default_model(client):
+            (await client.post('projects', json={'id': project, 'name': project, 'style': '真人都市'})).raise_for_status()
+            raw = '小雨。小雨。'
+            (await client.post('chapters', json={'id': chapter, 'project_id': project, 'title': '小雨',
+                                                 'index': 1, 'raw_text': raw})).raise_for_status()
+            query = {'project_id': project}
+            path = f'chapters/{chapter}/storyboard-drafts/{uuid4()}'
+            edit = {'revision': 0, 'source_version': sha256(raw.encode()).hexdigest(), 'stage': 'configure',
+                    'scenes': [{'id': key, 'title': key, 'span': {'start': i * 3, 'end': i * 3 + 3}}
+                               for i, key in enumerate(['a', 'b'])]}
+            (await client.put(path, params=query, json=edit)).raise_for_status()
+            other = f'chapters/{chapter}/storyboard-drafts/{uuid4()}'
+            (await client.put(other, params=query, json=edit)).raise_for_status()
+            old, new = [{'X-Storyboard-Window': str(uuid4())} for _ in range(2)]
+            opened = await client.post(path + '/editor', params=query, headers=old, json={'action': 'open'})
+
+            async def read():
+                return (await client.get(path, params=query)).raise_for_status().json()['data']
+
+            async def extract(window):
+                (await client.post(path + '/objects', headers=window, params={
+                    **query, 'scene_id': 'a', 'request_id': str(uuid4())})).raise_for_status()
+                for _ in range(100):
+                    await worker.tick()
+                    state = await read()
+                    if state['object_task_statuses']['a'] == 'succeeded':
+                        return state['object_task_ids']['a']
+                    await asyncio.sleep(.05)
+                pytest.fail('提取未完成')
+
+            task = await extract(old)
+            original = await read()
+            review = (await client.get(path + '/cross-scene-objects', params=query)).raise_for_status().json()['data']
+            key = review['items'][0]['candidate']['id']
+
+            async def stage(window, revision, batch, **fields):
+                return await client.put(path + '/candidate-edits', params=query, headers=window, json={
+                    'revision': revision, 'changes': {'a': {'task_id': batch, 'items': {key: fields}}}})
+
+            rev = original['revision']
+            (await stage(old, rev, task, selected=False)).raise_for_status()
+            assert (await read())['revision'] == rev
+            take = {'action': 'take', 'epoch': opened.raise_for_status().json()['data']['epoch']}
+            (await client.post(path + '/editor', params=query, headers=new, json=take)).raise_for_status()
+            stale, current = await asyncio.gather(stage(old, rev, task, name='旧窗口'), stage(new, rev, task, name='雨儿'))
+            assert stale.status_code == 409
+            current.raise_for_status()
+            restored = await read()
+            item = restored['candidate_edits']['a']['items'][key]
+            assert item['name'] == '雨儿' and item['selected'] is False
+            assert set(restored['candidate_edits']) == {'a'}
+            assert not (await client.get(other, params=query)).json()['data']['candidate_edits']
+            assert restored['contexts'] == original['contexts']
+            assert (await stage(new, rev, task, name='旧修订')).status_code == 409
+            latest = await extract(new)
+            assert (await stage(new, restored['revision'], task, name='旧批次')).status_code == 409
+            assert not (await read())['candidate_edits']
+            (await stage(new, restored['revision'], latest, name='雨儿', description='红衣')).raise_for_status()
+            revision = (await read())['revision']
+            adopt = {'revision': revision, 'scope': 'object', 'scene_id': 'a', 'object_id': key,
+                     'object_task': latest, 'object_action': 'adopt', 'choices': {key: None}}
+            accepted, competing = await asyncio.gather(
+                client.put(path + '/context', params=query, headers=new, json=adopt),
+                stage(new, revision, latest, name='并发修改'))
+            assert sorted([accepted.status_code, competing.status_code]) == [200, 409]
+            if competing.is_success:
+                adopt['revision'] = (await read())['revision']
+                (await client.put(path + '/context', params=query, headers=new, json=adopt)).raise_for_status()
+            final = await read()
+            obj = final['contexts']['a']['objects'][0]
+            assert obj['name'] == ('并发修改' if competing.is_success else '雨儿')
+            assert obj['description'] == '红衣'
+            assert not final['candidate_edits']
+            assert (await stage(new, final['revision'], latest, name='已处理')).status_code == 409
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+        worker.text_pool.shutdown(wait=True)
+        await engine.dispose()

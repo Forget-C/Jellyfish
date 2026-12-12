@@ -314,6 +314,7 @@ class StoryboardDraft(Base, TimestampMixin):
     waiting_authorizations: Mapped[list[str] | None] = mapped_column(JSON)
     authorization_receipts: Mapped[dict[str, str] | None] = mapped_column(JSON)
     shooting_notes: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
+    candidate_edits: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     temporary_edits: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     editor_window: Mapped[str | None] = mapped_column(String(32))
     editor_epoch: Mapped[int] = mapped_column(Integer, default=0, server_default='0')

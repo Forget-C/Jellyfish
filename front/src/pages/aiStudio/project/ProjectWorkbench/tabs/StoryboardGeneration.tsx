@@ -1,3 +1,4 @@
+import { hasCandidateChanges } from '../../../directing/useCandidateEdits'
 import { CanvasTextPreview } from '../../../../../components/workbench/CanvasTextPreview'
 import '../../../../../components/workbench/workbenchUi.css'
 import { StoryboardObjectDetail } from './StoryboardObjectDetail'
@@ -330,6 +331,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     </WorkspaceScrollPanel>}
     <WorkspaceScrollPanel hidden={!!sharedNotes || !!object} key={progress ? current?.scene.id : configured.id}>
       {!selected.length && <Alert type="info" message={uiText("请选择至少一个场次")} />}
+      {!progress && hasCandidateChanges(draft) && <span role="status">{uiText("有未采用修改")}</span>}
       {!progress && submission}
       {progress && !!draft.expired_reference_ids?.length && <Alert type="error"
         message={uiText("项目参考已失效，请更新对象参考")} action={<Space wrap>

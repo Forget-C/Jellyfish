@@ -1942,6 +1942,8 @@
   "保留当前描述": "Keep current description",
   "采用新描述": "Use new description",
   "有更新": "Update available",
+  "暂存候选修改": "Save candidate changes",
+  "有未采用修改": "Unapplied changes",
   "本场名称": "Name in this scene",
   "本场描述": "Description in this scene",
   "保存本场对象": "Save scene object",

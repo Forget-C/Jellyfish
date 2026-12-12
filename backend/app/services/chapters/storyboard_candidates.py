@@ -1,0 +1,92 @@
+"""暂存只绑定尚待核对的提取对象，不进入生成依据。"""
+from fastapi import HTTPException
+from pydantic import Field
+
+from app.core.contracts.directing.common import Contract, Identity, Text
+
+
+class CandidateEdit(Contract):
+    """缺省字段沿用提取结果，明确清空参考时只使用文字。"""
+
+    selected: bool | None = None
+    name: Text | None = Field(default=None, max_length=255)
+    description: str | None = Field(default=None, max_length=2000)
+    story_id: Identity | None = None
+    reference_changed: bool = False
+    asset_id: Identity | None = None
+    image_file_id: Identity | None = None
+
+
+class CandidateBatch(Contract):
+    """批次变化后不将旧输入套到同名对象上。"""
+
+    task_id: Identity
+    items: dict[Identity, CandidateEdit] = Field(min_length=1, max_length=100)
+
+
+class CandidateSave(Contract):
+    """允许一次保存不同场次中明确修改的对象。"""
+
+    revision: int = Field(ge=0)
+    changes: dict[Identity, CandidateBatch] = Field(min_length=1)
+
+
+def restore(draft, sources):
+    """仅恢复有效来源及仍未处理的候选，失败或取消时沿用回退来源。"""
+    edits = {}
+    for key, batch in draft.candidate_edits.items():
+        if batch.task_id != sources.get(key):
+            continue
+        context = draft.contexts.get(key)
+        if context and context.partial_object_task == batch.task_id:
+            remaining = context.pending_object_ids or []
+            batch.items = {k: v for k, v in batch.items.items() if k in remaining}
+        if batch.items:
+            edits[key] = batch
+    draft.candidate_edits = edits
+
+
+def apply_text(candidate, change):
+    """仅在核对与确认采用时读取暂存文字，保留服务端定位的原文和类型。"""
+    if change:
+        if change.name is not None:
+            candidate.name = change.name
+        if change.description is not None:
+            candidate.description = change.description
+
+
+def save(row, draft, review, body: CandidateSave):
+    """行锁内按草稿修订、场次及候选来源增量合并。仅调整勾选不改变业务修订。"""
+    edits = {key: batch.model_dump(mode='json') for key, batch in draft.candidate_edits.items()}
+    items = {item.candidate.id: item for item in review.items}
+    stories = {(item.candidate.kind, item.story_id or item.candidate.id) for item in review.items}
+    images = {(asset.kind, asset.id): asset.main_image_file_id for asset in review.assets}
+    changed = False
+    for scene, batch in body.changes.items():
+        target = edits.setdefault(scene, {'task_id': batch.task_id, 'items': {}})['items']
+        for key, patch in batch.items.items():
+            item = items.get(key)
+            if (not item or item.adopted or item.read_only or item.task_id != batch.task_id or item.scene_id != scene):
+                raise HTTPException(409, '请刷新并核对最新对象候选')
+            current = target.setdefault(key, {})
+            if patch.selected is not None:
+                current['selected'] = patch.selected
+            if not patch.model_fields_set - {'selected'}:
+                continue
+            kind = item.candidate.kind
+            if patch.story_id and patch.story_id != key and (kind, patch.story_id) not in stories:
+                raise HTTPException(409, '请重新核对本场对象的故事身份')
+            if patch.reference_changed and patch.asset_id and (
+                    not patch.image_file_id or images.get((kind, patch.asset_id)) != patch.image_file_id):
+                raise HTTPException(409, '项目参考已变化，请核对最新图片后重试')
+            for field in ('name', 'description', 'story_id'):
+                if field in patch.model_fields_set:
+                    current[field] = getattr(patch, field)
+            if 'reference_changed' in patch.model_fields_set:
+                current.update(reference_changed=patch.reference_changed,
+                               asset_id=patch.asset_id if patch.reference_changed else None,
+                               image_file_id=patch.image_file_id if patch.reference_changed else None)
+            changed = True
+    row.candidate_edits = edits
+    if changed:
+        row.revision += 1

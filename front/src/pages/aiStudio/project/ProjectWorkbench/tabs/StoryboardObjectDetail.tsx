@@ -1,3 +1,4 @@
+import { candidateChanged, useCandidateEdits } from '../../../directing/useCandidateEdits'
 import { Alert, Button, Image, Input, Select, Space } from 'antd'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { StudioChaptersService, type AssetSummary, type DraftRead, type DraftScene } from '../../../../../services/generated'
@@ -27,7 +28,11 @@ export function StoryboardObjectDetail({ target, draft, scene, back, locateConfl
   const uiText = useUiText()
   const { item, saved, review } = target
   const previous = !saved ? draft.contexts?.[scene.id]?.objects?.find(obj => obj.id === item.id) : undefined
-  const current = previous ?? item
+  const staged = !saved ? draft.candidate_edits?.[scene.id]?.items[item.id] : undefined
+  const current = { name: staged?.name ?? previous?.name ?? item.name,
+    description: staged?.description ?? previous?.description ?? item.description }
+  const [revision] = useState(draft.revision)
+  const outdated = !!review && draft.revision !== revision
   const confirmImpact = useStoryboardImpact(draft)
   const [assets, setAssets] = useState<AssetSummary[]>()
   const [name, setName] = useState(current.name)
@@ -65,11 +70,25 @@ export function StoryboardObjectDetail({ target, draft, scene, back, locateConfl
       return fresh
     } catch (cause) { setError(apiErrorMessage(cause)); return [] }
   }
-  const save = async (keep = false) => {
+  const candidates = useCandidateEdits(projectId, chapterId, draft, setError)
+  const save = async (action: 'keep' | 'stage' | 'save' = 'save') => {
+    const keep = action === 'keep'
     setBusy(true)
     setSaving(true)
     setError('')
     try {
+      if (action === 'stage' && review) {
+        const { data } = await candidates.save([[review, {
+          name: name.trim() !== current.name ? name.trim() : undefined,
+          description: description.trim() !== current.description ? description.trim() : undefined,
+          story_id: identityChanged ? identity || item.id : undefined,
+          ...(assetId !== (item.asset_id ?? null) || (assetId && image !== item.image_file_id)
+            ? { reference_changed: true, asset_id: assetId, image_file_id: image } : {}),
+        }]])
+        if (!data) throw new Error(uiText("草稿保存失败"))
+        onSaved(data)
+        return
+      }
       if (!keep && !await confirmImpact([scene.id])) return
       const { data } = await StudioChaptersService.saveStoryboardContext({
         projectId, chapterId, draftId: draft.id, xStoryboardWindow,
@@ -77,7 +96,7 @@ export function StoryboardObjectDetail({ target, draft, scene, back, locateConfl
           object_name: name.trim(), object_description: description.trim(),
           object_action: keep ? 'keep' : saved ? 'refresh' : 'adopt', object_task: review?.task_id, choices: { [item.id]: assetId },
           expected_images: image ? { [item.id]: image } : {},
-          story_ids: identityChanged || (!saved && !previous) ? { [item.id]: identity || item.id } : {} },
+          story_ids: identityChanged || staged?.story_id || (!saved && !previous) ? { [item.id]: identity || item.id } : {} },
       })
       if (!data) throw new Error(uiText("草稿保存失败"))
       onSaved(data)
@@ -104,11 +123,12 @@ export function StoryboardObjectDetail({ target, draft, scene, back, locateConfl
       <strong>{item.name}</strong>
       <small>{uiText(objectKinds[item.kind])}</small>
     </Space>
+    {outdated && <Alert type="warning" message={uiText("请刷新并核对最新对象候选")} />}
     {previous && <div>
       <p>{uiText("当前描述")} · {previous.description}</p>
       <p>{uiText("新描述")} · {item.description}</p>
       <Space wrap>
-        <Button disabled={busy || dirty} onClick={() => void save(true)}>{uiText("保留当前描述")}</Button>
+        <Button disabled={busy || outdated || dirty} onClick={() => void save('keep')}>{uiText("保留当前描述")}</Button>
         <Button disabled={busy} onClick={() => setDescription(item.description)}>{uiText("采用新描述")}</Button>
       </Space>
     </div>}
@@ -151,10 +171,12 @@ export function StoryboardObjectDetail({ target, draft, scene, back, locateConfl
         onChoose={choose} reloadAssets={reloadAssets} />
       {assetId && <Button disabled={busy} onClick={() => choose(null)}>{uiText("移除关联")}</Button>}
     </Space>}
-    <div>
-      <Button type="primary" loading={saving} disabled={busy || !!duplicate || !name.trim() || !assets || (!!assetId && !image) || (saved && !changed) || (!!previous && !dirty)}
+    <Space wrap>
+      {review && <Button disabled={busy || outdated || !!duplicate || !name.trim() || !assets || (!!assetId && !image) || !changed}
+        onClick={() => void save('stage')}>{uiText("暂存候选修改")}</Button>}
+      <Button type="primary" loading={saving} disabled={busy || outdated || !!duplicate || !name.trim() || !assets || (!!assetId && !image) || (saved && !changed) || (!!previous && !dirty && !candidateChanged(staged))}
         onClick={() => void save()}>{saved ? uiText(textChanged ? "保存本场对象" : "保存对象参考") : uiText("确认采用")}</Button>
-    </div>
+    </Space>
     {!!related.length && <h4>{uiText("同一身份")}</h4>}
     {related.map(({ scene, obj }) => <div key={scene.id + obj.id}>
       {obj.image_file_id && <Image width={84} height={84} style={{ objectFit: 'cover' }}

@@ -1,3 +1,4 @@
+import { candidateChoices, useCandidateEdits } from '../../../directing/useCandidateEdits'
 import { Alert, Button, Checkbox, Empty, Image, Modal, Select, Space, Spin, Tag } from 'antd'
 import { createPortal } from 'react-dom'
 import { StoryboardSecondary } from '../../../directing/StoryboardSecondary'
@@ -29,6 +30,7 @@ export function CrossSceneObjects({ actions, blocked, projectId, chapterId, draf
   const [confirmation, confirm] = useState<CrossSceneAdoption>()
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const candidates = useCandidateEdits(projectId, chapterId, draft, setError)
   const [refresh, retry] = useState(0)
   useWorkspaceDraft({
     name: uiText("跨场对象"), busy: saving, dirty: !!(Object.keys(stories).length || Object.keys(assets).length),
@@ -40,7 +42,10 @@ export function CrossSceneObjects({ actions, blocked, projectId, chapterId, draf
     const request = StudioChaptersService.storyboardCrossSceneObjects({ projectId, chapterId, draftId })
     setError('')
     void request.then(({ data }) => {
-      if (data) setReview(data)
+      if (data) {
+        setReview(data)
+        select(data.items.filter(row => row.selected).map(row => row.candidate.id))
+      }
     }).catch(cause => { if (!request.isCancelled) setError(apiErrorMessage(cause)) })
     return () => request.cancel()
   }, [projectId, chapterId, draftId, draft.revision, tasks, refresh])
@@ -62,6 +67,20 @@ export function CrossSceneObjects({ actions, blocked, projectId, chapterId, draf
     other.candidate.kind === item.candidate.kind && (other.adopted || chosen.includes(other)) && story(other) === story(item)))
   const options = (item: CrossSceneItem) => review?.assets.filter(row => row.kind === item.candidate.kind && row.main_image_file_id)
     .map(row => ({ value: row.id, label: row.name }))
+  const changes = candidateChoices(items, stories, assets, review?.assets ?? [])
+  const stage = async () => {
+    setSaving(true)
+    setError('')
+    try {
+      const { data } = await candidates.save(changes)
+      if (data) {
+        setStories({})
+        setAssets({})
+        onUpdate(data)
+      }
+    } catch (cause) { setError(apiErrorMessage(cause)) }
+    finally { setSaving(false) }
+  }
   const prepare = (rows: CrossSceneItem[], safe: boolean) => {
     if (!review) return
     confirm({ revision: review.revision, safe_only: safe, decisions: Object.fromEntries(rows.map(item => {
@@ -106,7 +125,9 @@ export function CrossSceneObjects({ actions, blocked, projectId, chapterId, draf
       </Button>
     </>, actions)}
     <Space wrap>
-      <Button autoFocus onClick={back}>{uiText("本场对象")}</Button>
+      {!!changes.length && !items.some(row => row.adopted && (id(row) in stories || id(row) in assets)) &&
+        <Button disabled={saving || blocked || !!duplicate} onClick={() => void stage()}>{uiText("暂存候选修改")}</Button>}
+      <Button autoFocus disabled={saving} onClick={back}>{uiText("本场对象")}</Button>
       <span role="status">{uiText("已采用 {{used}} · 待核对 {{count}}", { used: adopted, count: items.length - adopted })}</span>
     </Space>
     {error && <Alert type="error" message={error} action={<Button onClick={() => retry(value => value + 1)}>{uiText("刷新")}</Button>} />}
@@ -135,7 +156,12 @@ export function CrossSceneObjects({ actions, blocked, projectId, chapterId, draf
       const related = items.filter(other => story(other) === story(item))
       return <section key={value}>
         <Checkbox id={'identity-' + value} disabled={item.read_only} aria-label={uiText("选择{{name}}", { name: name(item) })} checked={selected.includes(value)}
-          onChange={event => { select(event.target.checked ? [...selected, value] : selected.filter(key => key !== value)); setShared(undefined) }}>
+          onChange={event => {
+            const checked = event.target.checked
+            if (!item.adopted) candidates.select([item], () => checked)
+            select(checked ? [...selected, value] : selected.filter(key => key !== value))
+            setShared(undefined)
+          }}>
           {name(item)}
         </Checkbox>
         {item.adopted && <Tag color="success">{uiText("已采用")}</Tag>}

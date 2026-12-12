@@ -14,6 +14,7 @@ from app.core.contracts.directing.workspace import SourceSpan
 from app.core.contracts.directing.storyboard_interaction import SceneContinuity, StoryboardQuestion
 from app.core.contracts.directing.scene_storyboard import StoryboardReviewIssue
 from app.models.directing import StoryboardAbandonment, StoryboardDraft
+from app.services.chapters.storyboard_candidates import CandidateBatch
 from app.services.chapters.storyboard_context import DraftShootingNote, SceneContext, invalidate_runs
 from app.services.chapters.storyboard_objects import has_expired_asset
 from app.services.directing.workspace import WorkspaceService
@@ -167,6 +168,7 @@ class DraftRead(DivisionFields):
     delivered: bool = False
     delivered_tasks: dict[str, str] = Field(default_factory=dict)
     shooting_notes: list[DraftShootingNote] = Field(default_factory=list)
+    candidate_edits: dict[str, CandidateBatch] = Field(default_factory=dict)
     contexts: dict[str, SceneContext] = Field(default_factory=dict)
     expired_reference_ids: list[str] = Field(default_factory=list)
     stale_scene_ids: list[str] = Field(default_factory=list)
@@ -234,6 +236,7 @@ def read_draft(row: StoryboardDraft) -> DraftRead:
                          delivered_tasks=row.task_ids or {},
                          name=row.name, raw_text='', source_version='', scenes=[], stage='configure')
     return DraftRead(id=row.id, canvas_id=row.canvas_id, raw_text=row.raw_text, shooting_notes=row.shooting_notes or [],
+                     candidate_edits=row.candidate_edits or {},
                      contexts=row.contexts or {}, source_version=sha256(row.raw_text.encode()).hexdigest(),
                      waiting_scene_ids=row.waiting_authorizations or [], retained_scene_ids=list(row.task_ids or {}),
                      revision=row.revision, name=row.name, scenes=row.scenes, delivering=row.stage in DELIVERY_STAGES,

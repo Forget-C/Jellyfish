@@ -107,6 +107,7 @@ export function useStoryboardEditor(projectId: string, chapterId: string, draftI
           if (disposed || !latest) return
           if (latest.delivered || latest.delivering || latest.delivery_failed !== latestDraft.current?.delivery_failed || reviewRequired || (!transferred && (
             latestDraft.current?.revision !== latest.revision ||
+            JSON.stringify(latestDraft.current?.candidate_edits) !== JSON.stringify(latest.candidate_edits) ||
             latestDraft.current?.temporary_edits?.version !== latest.temporary_edits?.version))) {
             update(latest)
           }

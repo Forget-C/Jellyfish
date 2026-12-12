@@ -9,6 +9,7 @@ from app.core.contracts.directing.common import Contract, Identity
 from app.core.contracts.directing.scene_objects import SceneObjectCandidate
 from app.core.contracts.directing.workspace import AssetSummary
 from app.models.task import Task
+from app.services.chapters import storyboard_candidates
 from app.services.chapters.storyboard_context import SceneContext, invalidate_runs
 from app.services.chapters.storyboard_objects import (
     AdoptedObject, load_object_statuses, pending_candidates, record_adoption,
@@ -35,6 +36,7 @@ class CrossSceneItem(Contract):
     task_id: str
     candidate: SceneObjectCandidate
     adopted: bool
+    selected: bool | None = None
     read_only: bool = False
     story_id: str | None = None
     asset_id: str | None = None
@@ -101,6 +103,28 @@ async def overview(db, project_id, draft):
             item.reason = '同名或身份待核对'
         else:
             item.story_id = obj.id
+    identities = {(item.candidate.kind, item.story_id) for item in items if item.adopted}
+    for item in items:
+        batch = draft.candidate_edits.get(item.scene_id)
+        change = batch.items.get(item.candidate.id) if batch and not item.adopted else None
+        if not change:
+            continue
+        item.selected = change.selected
+        storyboard_candidates.apply_text(item.candidate, change)
+        if change.story_id:
+            if change.story_id == item.candidate.id or (item.candidate.kind, change.story_id) in identities:
+                item.story_id = change.story_id
+                if item.reason not in ('有更新', '参考图已变化'):
+                    item.reason = None
+            else:
+                item.story_id = None
+                item.reason = '同名或身份待核对'
+        if change.reference_changed:
+            item.asset_id, item.image_file_id = change.asset_id, change.image_file_id
+            if change.asset_id and images.get((item.candidate.kind, change.asset_id)) != change.image_file_id:
+                item.reason = '参考图已变化'
+            elif item.reason == '参考图已变化':
+                item.reason = None if item.story_id else '同名或身份待核对'
     return CrossSceneOverview(revision=draft.revision, items=items, assets=assets)
 
 

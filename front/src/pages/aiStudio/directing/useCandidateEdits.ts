@@ -1,0 +1,51 @@
+import { useRef } from 'react'
+import { StudioChaptersService, type AssetSummary, type CandidateBatch, type CandidateEdit, type CrossSceneItem, type DraftRead } from '../../../services/generated'
+import { apiErrorMessage } from '../../../services/apiErrorMessage'
+import { xStoryboardWindow } from './storyboardWindow'
+
+export const candidateChanged = (item?: CandidateEdit) =>
+  !!item && (item.name != null || item.description != null || !!item.story_id || !!item.reference_changed)
+
+export const hasCandidateChanges = (draft: DraftRead) => Object.values(draft.candidate_edits ?? {}).some(batch =>
+  Object.values(batch.items).some(candidateChanged))
+
+export function candidateChoices(rows: CrossSceneItem[], stories: Record<string, string>,
+  choices: Record<string, string | null>, assets: AssetSummary[]): [CrossSceneItem, CandidateEdit][] {
+  const changes: [CrossSceneItem, CandidateEdit][] = []
+  for (const row of rows) {
+    if (row.adopted || row.read_only) continue
+    const id = row.candidate.id
+    const edit: CandidateEdit = {}
+    if (stories[id] && stories[id] !== row.story_id) edit.story_id = stories[id]
+    if (id in choices && (choices[id] !== (row.asset_id ?? null) || row.reason === '参考图已变化')) {
+      edit.reference_changed = true
+      edit.asset_id = choices[id]
+      edit.image_file_id = assets.find(asset => asset.id === choices[id])?.main_image_file_id
+    }
+    if (edit.story_id || edit.reference_changed) changes.push([row, edit])
+  }
+  return changes
+}
+
+/** 勾选随草稿恢复，按点击顺序写入，不占用编辑保护或生成操作。 */
+export function useCandidateEdits(projectId: string, chapterId: string, draft: DraftRead, onError: (error: string) => void) {
+  const pending = useRef(Promise.resolve())
+  const save = (updates: [CrossSceneItem, CandidateEdit][]) => {
+    const changes: Record<string, CandidateBatch> = {}
+    for (const [row, edit] of updates) {
+      if (!row.task_id) continue
+      const batch = changes[row.scene_id] ??= { task_id: row.task_id, items: {} }
+      batch.items[row.candidate.id] = edit
+    }
+    const request = pending.current.then(() => StudioChaptersService.saveStoryboardCandidateEdits({
+      projectId, chapterId, draftId: draft.id, xStoryboardWindow, requestBody: { revision: draft.revision, changes },
+    }))
+    pending.current = request.then(() => {}, () => {})
+    return request
+  }
+  const select = (items: CrossSceneItem[], checked: (id: string) => boolean) => {
+    if (items.length) void save(items.map(item => [item, { selected: checked(item.candidate.id) }]))
+      .catch(error => onError(apiErrorMessage(error)))
+  }
+  return { save, select }
+}
