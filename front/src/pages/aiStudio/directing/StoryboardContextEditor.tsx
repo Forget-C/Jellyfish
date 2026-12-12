@@ -1,11 +1,11 @@
-import { candidateChoices, useCandidateEdits } from './useCandidateEdits'
+import { candidateChoices, useCandidateEdits, useCandidateLoss } from './useCandidateEdits'
 import { useStoryboardImpact } from './useStoryboardImpact'
 import { notesChanged, StoryboardNotes } from './StoryboardNotes'
 import { StoryboardObjectCards } from './StoryboardObjectCards'
 import { VideoModelPicker } from './StoryboardVideoModel'
 import { xStoryboardWindow } from './storyboardWindow'
 import { Alert, Button, Checkbox, Input, Modal, Space } from 'antd'
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import { useWorkspaceDraft } from './WorkspaceDrafts'
 import { WorkspaceLayout, WorkspaceScrollPanel } from '../../../components/layout/PageLayout'
@@ -41,12 +41,10 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
     discard: () => setLeaving(true),
   })
   const [review, setReview] = useState<CrossSceneItem[]>([])
-  const [choices, setChoices] = useState<Record<string, string | null>>({})
-  const [storyIds, setStoryIds] = useState<Record<string, string>>({})
-  const loadSaved = useCallback(() => {
-    setChoices(Object.fromEntries((initial?.objects ?? []).map(item => [item.id, item.asset_id ?? null])))
-    setStoryIds(Object.fromEntries((initial?.objects ?? []).map(item => [item.id, item.story_id ?? ''])))
-  }, [initial])
+  const savedChoices = () => Object.fromEntries((initial?.objects ?? []).map(item => [item.id, item.asset_id ?? null]))
+  const savedStoryIds = () => Object.fromEntries((initial?.objects ?? []).map(item => [item.id, item.story_id ?? '']))
+  const [choices, setChoices] = useState<Record<string, string | null>>(() => editingSaved ? savedChoices() : {})
+  const [storyIds, setStoryIds] = useState<Record<string, string>>(() => editingSaved ? savedStoryIds() : {})
   const identities = draft.scenes.filter(item => item.id !== scene.id)
     .flatMap(item => (draft.contexts?.[item.id]?.objects ?? []).map(obj => ({
       kind: obj.kind, label: [item.title, obj.name, obj.excerpt].join(' · '), value: obj.story_id || obj.id,
@@ -56,9 +54,17 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
   const expired = draft.expired_reference_ids?.includes(scene.id)
   const accepting = action === 'adopt' || action === 'refresh'
   const pending = !!references?.candidates?.length
+  const loss = useCandidateLoss(draft)
+  const affected = references?.candidate_task_id === draft.candidate_edits?.[scene.id]?.task_id ? [scene.id] : []
+  const discard = () => {
+    const apply = () => { setChangedObjects(false); setAction('discard') }
+    const { message } = loss(affected)
+    if (!message) return apply()
+    Modal.confirm({ title: uiText("放弃候选"), content: message, okText: uiText("确认放弃"),
+      cancelText: uiText("取消"), onOk: apply })
+  }
   const [cancelling, setCancelling] = useState(false)
   useEffect(() => {
-    if (editingSaved) loadSaved()
     let active = true
     let timer: ReturnType<typeof setTimeout>
     const poll = async () => {
@@ -68,6 +74,12 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
         })
         if (!active || !data) return
         const running = data.status === 'queued' || data.status === 'running'
+        if (data.task_id && (data.task_id !== draft.object_task_ids?.[scene.id] ||
+            data.status !== draft.object_task_statuses?.[scene.id])) {
+          const latest = await StudioChaptersService.storyboardDraft({ projectId, chapterId, draftId: draft.id })
+          if (!active) return
+          if (latest.data) onStaged(latest.data)
+        }
         if (!editingSaved && !running && data.candidates?.length) {
           const result = await StudioChaptersService.storyboardCrossSceneObjects({ projectId, chapterId, draftId: draft.id })
           if (!active) return
@@ -88,7 +100,7 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
     }
     void poll()
     return () => { active = false; clearTimeout(timer) }
-  }, [projectId, chapterId, draft.id, scene.id, initial, reload, editingSaved, loadSaved])
+  }, [projectId, chapterId, draft.id, draft.object_task_ids, draft.object_task_statuses, scene.id, initial, reload, editingSaved, onStaged])
   const reloadAssets = async () => {
     try {
       const { data } = await StudioChaptersService.storyboardObjectOptions({
@@ -100,16 +112,24 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
     } catch (cause) { setError(apiErrorMessage(cause)); return [] }
   }
   const editSaved = () => {
+    setChoices(savedChoices())
+    setStoryIds(savedStoryIds())
     setEditingSaved(true)
     setAction('refresh')
     setChangedObjects(true)
   }
-  const extract = async () => {
+  const extract = () => {
+    const { message } = loss(affected, true)
+    if (!message) return runExtraction()
+    Modal.confirm({ title: uiText("更新对象"), content: message, okText: uiText("确认提取"),
+      cancelText: uiText("取消"), onOk: () => runExtraction(draft.revision) })
+  }
+  const runExtraction = async (discardCandidateRevision?: number) => {
     setEditingSaved(false)
     setLoading(true)
     try {
       await StudioChaptersService.extractStoryboardObjects({
-        xStoryboardWindow,
+        xStoryboardWindow, discardCandidateRevision,
         projectId, chapterId, draftId: draft.id, sceneId: scene.id, requestId: crypto.randomUUID(),
       })
       setReferences(undefined)
@@ -129,10 +149,12 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
   }
   const skip = () => {
     const count = initial?.objects?.length ?? 0
-    if (!count) { setAction('skip'); return }
+    const { message } = loss(affected)
+    if (!count && !message) { setAction('skip'); return }
     Modal.confirm({
       title: uiText("跳过本场对象参考"), okText: uiText("确认跳过"), cancelText: uiText("取消"),
-      content: uiText("将清除本场已采用的 {{count}} 个对象及其参考。本场和依赖它的后场需要重新生成。", { count }),
+      content: <>{message && <p>{message}</p>}
+        {!!count && uiText("将清除本场已采用的 {{count}} 个对象及其参考。本场和依赖它的后场需要重新生成。", { count })}</>,
       onOk: () => setAction('skip'),
     })
   }
@@ -196,6 +218,7 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
       await reloadAssets()
     } finally { setSaving(false) }
   }
+  const extractionLabel = extracting ? uiText("提取中") : references?.task_id ? uiText("更新对象") : uiText("提取对象")
   const saveLabel = accepting ? uiText("确认采用") : uiText("保存生成依据")
   return <WorkspaceLayout className="management-workspace">
     {actions && createPortal(
@@ -228,8 +251,8 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
             onClick={() => remove(item.id, item.name)}>{uiText("移除对象")}</Button>
         </p>)}
         <Space wrap>
-          <Button aria-label={extracting ? uiText("提取中") : undefined} loading={loading} disabled={extracting || !references} onClick={() => void extract()}>
-            {extracting ? uiText("提取中") : references?.task_id ? uiText("更新对象") : uiText("提取对象")}
+          <Button aria-label={extractionLabel} loading={loading} disabled={extracting || !references} onClick={() => void extract()}>
+            {extractionLabel}
           </Button>
           {extracting && <Button disabled={readOnly} loading={cancelling} onClick={() => void cancelExtraction()}>{uiText("取消提取")}</Button>}
           {!!initial?.objects?.length && <Button disabled={!references} onClick={editSaved}>
@@ -249,7 +272,7 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
           {pending && !editingSaved && <Space wrap>
             {uiText("待采用对象")}
             {!!changes.length && <Button disabled={saving || readOnly} onClick={() => void stage()}>{uiText("暂存候选修改")}</Button>}
-            <Button onClick={() => { setChangedObjects(false); setAction('discard') }}>
+            <Button onClick={discard}>
               {uiText("放弃候选")}
             </Button>
           </Space>}

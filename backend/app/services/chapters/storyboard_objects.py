@@ -43,6 +43,7 @@ class ObjectBatch(Contract):
     request_id: UUID = Field(strict=False)
     revision: int = Field(ge=0)
     targets: dict[str, str | None] = Field(min_length=1)
+    discard_candidate_scenes: list[str] = Field(default_factory=list)
 
 
 class ObjectOptions(Contract):
@@ -102,7 +103,7 @@ async def submit_object_batch(db, project_id, draft, body: ObjectBatch):
         raise HTTPException(409, '划分已变化，请核对后重试')
     await load_object_statuses(db, project_id, draft)
     assets = await WorkspaceService(db, project_id).assets(main_only=True)
-    payload = body.model_dump(mode='json')
+    payload = body.model_dump(mode='json', exclude_defaults=True)
     for scene_id, previous in body.targets.items():
         scene = resolve_scene(draft, scene_id)
         if not scene.selected:
@@ -115,6 +116,7 @@ async def submit_object_batch(db, project_id, draft, body: ObjectBatch):
             if repeated:
                 continue
             raise HTTPException(409, '提取状态已变化，请核对后重试')
+        storyboard_candidates.confirm_loss(draft, {scene.id}, body.discard_candidate_scenes)
         await extract_objects(db, project_id, draft, scene.id, request_id, assets=assets, payload=payload)
 
 

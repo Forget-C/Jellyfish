@@ -154,11 +154,16 @@ async def object_options(db, project_id, chapter_id, draft_id, scene_id):
     return await storyboard_objects.object_options(db, project_id, draft, scene_id)
 
 
-async def extract_objects(db, project_id, chapter_id, draft_id, scene_id, request_id):
+async def extract_objects(db, project_id, chapter_id, draft_id, scene_id, request_id, discard_candidate_revision=None):
     """提交时锁定本次划分，避免混用不同版本的范围。"""
     row = await lock_draft(db, project_id, chapter_id, draft_id)
     row.record_action()
-    return await storyboard_objects.extract_objects(db, project_id, read_draft(row), scene_id, request_id)
+    draft = read_draft(row)
+    if scene_id in draft.candidate_edits:
+        await storyboard_objects.load_object_statuses(db, project_id, draft)
+        confirmed = {scene_id} if discard_candidate_revision == row.revision else set()
+        storyboard_candidates.confirm_loss(draft, {scene_id}, confirmed)
+    return await storyboard_objects.extract_objects(db, project_id, draft, scene_id, request_id)
 
 
 async def cross_scene_objects(db, project_id, chapter_id, draft_id):

@@ -1,4 +1,4 @@
-import { candidateChanged, hasCandidateChanges } from '../../../directing/useCandidateEdits'
+import { candidateChanged, hasCandidateChanges, useCandidateLoss } from '../../../directing/useCandidateEdits'
 import { CanvasTextPreview } from '../../../../../components/workbench/CanvasTextPreview'
 import '../../../../../components/workbench/workbenchUi.css'
 import { StoryboardObjectDetail } from './StoryboardObjectDetail'
@@ -112,8 +112,10 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     finally { setBusy(false) }
   }
   const location = { xStoryboardWindow, projectId, chapterId, draftId }
+  const loss = useCandidateLoss(draft)
   const extract = (ids: string[]) => update(() => StudioChaptersService.extractStoryboardObjectBatch({
     ...location, requestBody: { revision: draft.revision, request_id: crypto.randomUUID(),
+      discard_candidate_scenes: loss(ids).ids,
       targets: Object.fromEntries(ids.map(id => [id, draft.object_task_ids?.[id] ?? null])) },
   }))
   const { current, summary, navigation, completed, nextTodo, todoCount } = useSceneProgress(draft, selected, sceneId, id => onScene(id))

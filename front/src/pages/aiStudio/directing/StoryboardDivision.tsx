@@ -1,3 +1,4 @@
+import { useCandidateLoss } from './useCandidateEdits'
 import { StoryboardSecondary } from './StoryboardSecondary'
 import { useStoryboardImpact } from './useStoryboardImpact'
 import { xStoryboardWindow } from './storyboardWindow'
@@ -156,6 +157,10 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
     requestAnimationFrame(() => document.getElementById('division-row-' + id)?.scrollIntoView({ block: 'nearest' }))
   }
   const confirmImpact = useStoryboardImpact(initial)
+  const loss = useCandidateLoss(initial)
+  const lostCandidates = (values: DraftRead['scenes']) => loss(initial.scenes.filter(old =>
+    !values.some(item => sameSpan(item.span, old.span))).map(old => old.id))
+  const divisionLoss = lostCandidates(scenes)
   const persist = (values: DraftRead['scenes']) => {
     setScenes(values)
     setChecking(false)
@@ -208,13 +213,14 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
     setMergeChoices(undefined)
     const affected = initial.scenes.filter(old => !values.some(item =>
       sameSpan(item.span, old.span) && item.predecessor_id === old.predecessor_id))
-    if (!await confirmImpact(affected.map(item => item.id))) return
+    const { ids, message } = lostCandidates(values)
+    if (!await confirmImpact(affected.map(item => item.id), undefined, gaps.length ? '' : message)) return
     setSaving(true)
     setError('')
     try {
       const { data } = await StudioChaptersService.saveStoryboardDivision({ xStoryboardWindow, projectId, chapterId, draftId: initial.id,
         requestBody: { revision: initial.revision, source_version: initial.source_version, name: submittedName, scenes: values, stage,
-          merge_model_sources: choices } })
+          merge_model_sources: choices, discard_candidate_scenes: ids } })
       if (!data) throw new Error(uiText("草稿保存失败"))
       if (stage === 'division') {
         setAnalysis(undefined)
@@ -229,7 +235,7 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
     setSaving(true)
     try {
       await StudioChaptersService.saveStoryboardDivision({ xStoryboardWindow, projectId, chapterId, draftId: initial.id,
-        requestBody: { revision: initial.revision, source_version: latestVersion, name, scenes: [], stage: 'division' } })
+        requestBody: { revision: initial.revision, source_version: latestVersion, name, scenes: [], stage: 'division', discard_candidate_scenes: lostCandidates([]).ids } })
       saved(initial.id)
     } catch (cause) { setError(apiErrorMessage(cause)) }
     finally { setSaving(false); setSwitching(false) }
@@ -260,7 +266,9 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
       }
     }
     for (const scene of proposal) if (!initial.scenes.some(old => kept.has(old.id) && sameSpan(scene.span, old.span))) review.add(scene.title)
+    const { message } = lostCandidates(proposal)
     return <div className="storyboard-impact">
+      {message && <p>{message}</p>}
       <p>{uiText("可复用")} · {reusable.join('、') || uiText("无")}</p>
       <p>{uiText("需重新核对")} · {[...review].join('、') || uiText("无")}</p>
       <p>{uiText("依赖后场")} · {dependent.join('、') || uiText("无")}</p>
@@ -461,6 +469,7 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
         if (confirmStage) void save(confirmStage)
       }}>
       <p>{consequence}</p>
+      {divisionLoss.message && <p>{divisionLoss.message}</p>}
       {!!gaps.length && <p>{uiText("未覆盖原文")} {uncovered}</p>}
     </Modal>
   </WorkspaceLayout>

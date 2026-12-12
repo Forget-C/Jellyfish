@@ -1,4 +1,5 @@
 import { useRef } from 'react'
+import { useUiText } from '../../../uiText'
 import { StudioChaptersService, type AssetSummary, type CandidateBatch, type CandidateEdit, type CrossSceneItem, type DraftRead } from '../../../services/generated'
 import { apiErrorMessage } from '../../../services/apiErrorMessage'
 import { xStoryboardWindow } from './storyboardWindow'
@@ -8,6 +9,21 @@ export const candidateChanged = (item?: CandidateEdit) =>
 
 export const hasCandidateChanges = (draft: DraftRead) => Object.values(draft.candidate_edits ?? {}).some(batch =>
   Object.values(batch.items).some(candidateChanged))
+
+/** 按实际清除范围合并提醒，忽略仅勾选的候选。 */
+export function useCandidateLoss(draft: DraftRead) {
+  const uiText = useUiText()
+  return (targets: string[], extracting = false) => {
+    const affected = draft.scenes.filter(scene => targets.includes(scene.id) &&
+      Object.values(draft.candidate_edits?.[scene.id]?.items ?? {}).some(candidateChanged))
+    const ids = affected.map(scene => scene.id)
+    const message = ids.length ? uiText(extracting
+      ? "提取成功后将清除 {{count}} 场的未采用修改 · {{scenes}}"
+      : "将清除 {{count}} 场的未采用修改 · {{scenes}}",
+    { count: ids.length, scenes: affected.map(scene => scene.title).join('、') }) : ''
+    return { ids, message }
+  }
+}
 
 export function candidateChoices(rows: CrossSceneItem[], stories: Record<string, string>,
   choices: Record<string, string | null>, assets: AssetSummary[]): [CrossSceneItem, CandidateEdit][] {
