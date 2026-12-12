@@ -16,6 +16,7 @@ class ObjectEvidence(Contract):
     card_id: str
     scene_id: str
     name: str
+    description: str
     excerpt: str
     shot_numbers: list[int]
     file_id: str | None
@@ -46,7 +47,7 @@ def _match_objects(tasks):
         cards = {card['id']: card for card in document['cards']}
         index = document['storyboard']
         snapshot = task.input_snapshot
-        confirmed = {obj['id']: obj.get('story_id') for obj in (snapshot.get('scene_context') or {}).get('objects', [])}
+        confirmed = {obj['id']: obj for obj in (snapshot.get('scene_context') or {}).get('objects', [])}
         assets = {item['id']: item.get('asset_id') for item in snapshot['run_args']['objects']}
         for item in index['objects']:
             identity = item['object_id']
@@ -54,16 +55,19 @@ def _match_objects(tasks):
             reference = cards[item['reference_card_id']]
             evidence = ObjectEvidence(card_id=description['id'], scene_id=snapshot['scene_id'],
                 name=description['name'], excerpt=description['text'],
+                description=confirmed.get(identity, {}).get('description', ''),
                 file_id=(reference.get('image_binding') or {}).get('file_id'),
                 shot_numbers=[i for i, shot in enumerate(index['shots'], 1) if identity in shot['object_ids']])
             asset = assets.get(identity)
-            story = confirmed.get(identity) or identity
+            story = confirmed.get(identity, {}).get('story_id') or identity
             related = [(key, other) for category, key, resource, other in previous
                        if category == description['type'] and other.scene_id != evidence.scene_id
-                       and (key == story or other.name == evidence.name or (asset and asset == resource))]
+                       and (key == story or other.name == evidence.name or (asset and asset == resource)
+                           or (evidence.file_id and evidence.file_id == other.file_id))]
             same = [other for key, other in related if key == story]
             matches = same or [other for _, other in related]
-            if same and all((other.name, other.file_id) == (evidence.name, evidence.file_id) for other in same):
+            if same and all((other.name, other.description, other.file_id)
+                            == (evidence.name, evidence.description, evidence.file_id) for other in same):
                 automatic[evidence.card_id] = ObjectChoice(action='merge', target=same[0].card_id)
             elif matches:
                 result.append(ObjectConflict(current=evidence, previous=matches))

@@ -1,10 +1,9 @@
 import { useUiText } from '../../../../uiText'
 import { usePageTitle } from '../../../../layouts/pageTitle'
-import { useEffect, useRef, useState, type FC } from 'react'
+import { useEffect, useRef, type FC } from 'react'
 import { Card, Button, Space, Dropdown, Empty } from 'antd'
 import type { MenuProps } from 'antd'
 import {
-  PlusOutlined,
   EllipsisOutlined,
   ArrowLeftOutlined,
 } from '@ant-design/icons'
@@ -17,10 +16,7 @@ import { FilesTab } from './tabs/FilesTab'
 import { SettingsTab } from './tabs/SettingsTab'
 import { useProject, useChapters } from './hooks/useProjectData'
 import { WorkspaceLayout, WorkspaceScrollPanel } from '../../../../components'
-import { StudioDirectingService } from '../../../../services/generated'
-import { readRecentWork } from '../../directing/workspaceContext'
-import { chapterLocation, workbenchManagementLocation } from '../../directing/chapterNavigation'
-
+import { ContinueWork } from './ContinueWork'
 import { ProjectToolbarProvider } from './ProjectContentToolbar'
 import './project-production.css'
 
@@ -34,37 +30,10 @@ const ProjectWorkbench: FC = () => {
   const activeTab = resolveProjectTab(tabFromUrl)
   const resourceKind = projectResourceKinds[activeTab as keyof typeof projectResourceKinds]
   const resourceResults = useRef(new Map<string, ProjectResourcePageResult>())
-  const productionPage = activeTab === 'dashboard' || activeTab === 'chapters'
 
   const { project, loading: projectLoading, saving, saveProject } = useProject(projectId)
   usePageTitle(project?.id === projectId ? project?.name : undefined)
   const chapterData = useChapters(projectId)
-  const { chapters } = chapterData
-
-  const [recentDestination, setRecentDestination] = useState<string>()
-  useEffect(() => {
-    let active = true
-    setRecentDestination(undefined)
-    const recent = projectId ? readRecentWork(projectId) : undefined
-    if (projectId && recent && chapters.some(chapter => chapter.id === recent.chapterId)) {
-      StudioDirectingService.directingChapterOverview({ projectId, chapterId: recent.chapterId }).then(response => {
-        const sequence = response.data?.sequences.find(row => row.id === recent.sequenceId)
-        if (active && sequence) {
-          setRecentDestination(workbenchManagementLocation(projectId, recent.chapterId, recent.sequenceId))
-        }
-      }).catch(() => { /* 最近工作不可核实时，仍可从章节浏览。 */ })
-    }
-    return () => { active = false }
-  }, [projectId, chapters])
-  const primaryCta = {
-    label: recentDestination ? uiText("继续工作") : chapters.length ? uiText("进入章节场次") : uiText("创建第一章"),
-    icon: <PlusOutlined />,
-    onClick: () => {
-      if (recentDestination) navigate(recentDestination)
-      else if (chapters.length) navigate(chapterLocation(projectId || ''))
-      else setSearchParams({ tab: 'chapters', create: '1' })
-    },
-  }
 
   // 保留旧的默认分区地址，同时以 URL 为选中状态的唯一来源。
   useEffect(() => {
@@ -108,9 +77,11 @@ const ProjectWorkbench: FC = () => {
 
   return (
     <WorkspaceLayout style={activeTab === 'files' ? { position: 'relative' } : undefined}>
-      <ProjectToolbarProvider title={uiText(projectTabLabel(activeTab) ?? '')} actions={
+      <ProjectToolbarProvider title={uiText(projectTabLabel(activeTab) ?? '')} resume={
+        projectId && !chapterData.loading && <ContinueWork key={projectId} projectId={projectId}
+          hasChapters={!!chapterData.error || chapterData.total > 0 || !!chapterData.chapters.length} />
+      } actions={
         <Space size="small" wrap className="app-page-actions">
-          {(!productionPage || recentDestination) && <Button type="primary" icon={primaryCta.icon} onClick={primaryCta.onClick}>{primaryCta.label}</Button>}
           <Dropdown menu={{ items: moreMenuItems }} placement="bottomRight">
             <Button icon={<EllipsisOutlined />}>{uiText("更多")}</Button>
           </Dropdown>

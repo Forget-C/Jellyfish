@@ -57,8 +57,11 @@ def scene_document(draft: DraftRead, scene: DraftScene, task: Task) -> CanvasDoc
     if (document.id != draft.canvas_id or not index or index.task_id != task.id
             or index.source_version != draft.source_version):
         raise HTTPException(409, '分镜候选不属于当前画布')
+    objects = {obj['id']: obj.get('description') for obj in (snapshot.get('scene_context') or {}).get('objects', [])}
     descriptions = snapshot.get('chapter_descriptions', {})
     for card in document.cards:
+        if card.type in ('content.character', 'content.place', 'content.prop') and objects.get(card.object_id):
+            card.text = objects[card.object_id]
         if card.type == 'direction.shot' and (origin := index.origins.get(card.id)):
             key = origin.semantic_key.removeprefix('shot:')
             if key in descriptions and card.visible_result.text == descriptions[key]:

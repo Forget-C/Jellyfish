@@ -4895,5 +4895,16 @@
   "放弃后不可撤销。": "Discarding this draft cannot be undone.",
   "将删除「{{name}}」的划分、配置和分镜成果，此操作不可撤销。": "The scenes, settings and storyboards for “{{name}}” will be deleted. This cannot be undone.",
   "已完成 {{count}} 场，在途任务 {{active}} 个。": "Completed scenes: {{count}}. Active tasks: {{active}}.",
-  "将请求取消在途任务，已发生的调用费用可能无法撤回。": "Cancellation will be requested for active tasks. Charges already incurred may still apply."
+  "将请求取消在途任务，已发生的调用费用可能无法撤回。": "Cancellation will be requested for active tasks. Charges already incurred may still apply.",
+  "{{chapters}} 章 · {{canvases}} 张画布 · {{drafts}} 创建中 · {{pending}} 待办": "Chapters: {{chapters}} · Canvases: {{canvases}} · In progress: {{drafts}} · To do: {{pending}}",
+  "统计暂不可用": "Statistics temporarily unavailable",
+  "{{drafts}} 创建中 · {{pending}} 待办": "In progress: {{drafts}} · To do: {{pending}}",
+  "已有画布": "Has canvases",
+  "有创建中方案": "Has drafts",
+  "有待处理任务": "Has pending tasks",
+  "项目筛选": "Filter projects",
+  "{{chapters}} 章 · {{canvases}} 张画布 · {{drafts}} 创建中 · {{awaiting_answer}} 待答复 · {{failed}} 失败": "Chapters: {{chapters}} · Canvases: {{canvases}} · In progress: {{drafts}} · Awaiting reply: {{awaiting_answer}} · Failed: {{failed}}",
+  "已交付": "Delivered",
+  "查看章节": "View chapters",
+  "继续工作 · {{name}} · {{status}}": "Continue · {{name}} · {{status}}"
 }
