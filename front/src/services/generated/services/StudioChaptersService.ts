@@ -824,6 +824,45 @@ export class StudioChaptersService {
         });
     }
     /**
+     * Check Chapter Delivery
+     * 只核实原交付请求，返回草稿进度或首次保存结果。
+     * @returns ApiResponse_DraftRead_ Successful Response
+     * @throws ApiError
+     */
+    public static checkChapterDelivery({
+        chapterId,
+        draftId,
+        projectId,
+        requestBody,
+        xStoryboardWindow,
+    }: {
+        chapterId: string,
+        draftId: string,
+        projectId: string,
+        requestBody: DeliveryRequest,
+        xStoryboardWindow?: (string | null),
+    }): CancelablePromise<ApiResponse_DraftRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/storyboard-drafts/{draft_id}/delivery-check',
+            path: {
+                'chapter_id': chapterId,
+                'draft_id': draftId,
+            },
+            headers: {
+                'x-storyboard-window': xStoryboardWindow,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
      * Deliver Chapter Storyboard
      * 确认当前候选。延后交付返回空值，通过草稿读取进度，完成后重放返回首次回执。
      * @returns ApiResponse_Union_CanvasSaved__NoneType__ Successful Response

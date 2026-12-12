@@ -68,7 +68,7 @@ async def editor_access(db: AsyncSession, project_id: str, chapter_id: str, draf
         row = await storyboards.load_draft(db, project_id, chapter_id, draft_id)
     else:
         row = await lock_draft(db, project_id, chapter_id, draft_id, opening=command.action == 'open')
-    if row.stage not in ('delivered', 'delivering'):
+    if row.stage not in ('delivered', *storyboards.DELIVERY_STAGES):
         if command.action == 'take' and command.epoch != row.editor_epoch:
             raise HTTPException(409, '编辑窗口已变化，请核对后重试')
         if command.action == 'release' and row.editor_window == window.hex and command.epoch == row.editor_epoch:
@@ -77,7 +77,7 @@ async def editor_access(db: AsyncSession, project_id: str, chapter_id: str, draf
         if command.action == 'take' or (command.action == 'open' and not row.editor_window):
             row.editor_window = window.hex
             row.editor_epoch += 1
-    return storyboards.EditorAccess(editable=row.editor_window == window.hex and row.stage not in ('delivered', 'delivering'),
+    return storyboards.EditorAccess(editable=row.editor_window == window.hex and row.stage not in ('delivered', *storyboards.DELIVERY_STAGES),
                                     epoch=row.editor_epoch, revision=row.revision)
 
 

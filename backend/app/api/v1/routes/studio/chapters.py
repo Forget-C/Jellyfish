@@ -339,6 +339,14 @@ async def confirm_storyboard_review(chapter_id: str, project_id: str, draft_id: 
         db, project_id, chapter_id, draft_id, task_id, candidate))
 
 
+@router.post('/{chapter_id}/storyboard-drafts/{draft_id}/delivery-check', operation_id='check_chapter_delivery')
+async def check_chapter_delivery(chapter_id: str, project_id: str, draft_id: UUID,
+                                 body: storyboard_delivery.DeliveryRequest,
+                                 db: AsyncSession = Depends(editing_db)) -> ApiResponse[storyboards.DraftRead]:
+    """只核实原交付请求，返回草稿进度或首次保存结果。"""
+    return success_response(await storyboard_delivery.check_delivery(db, project_id, chapter_id, draft_id, body))
+
+
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/deliver', operation_id='deliver_chapter_storyboard')
 async def deliver_chapter_storyboard(chapter_id: str, project_id: str, draft_id: UUID,
                                      body: storyboard_delivery.DeliveryRequest,
