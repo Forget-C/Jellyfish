@@ -17,7 +17,7 @@ try {
   const cross = path + '/cross-scene-objects' + query
   const button = name => page.getByRole('button', { name, exact: true })
   const check = name => page.getByRole('checkbox', { name, exact: true })
-  const edit = button('核对生成依据')
+  const edit = button('管理本场对象')
   const update = button('更新对象')
   const adopt = button('确认采用')
   let windowId
@@ -186,7 +186,7 @@ try {
   assert.deepEqual(saved[0], edited.contexts.group.objects[0])
   await page.reload()
   await button('放弃候选').click()
-  await button('保存生成依据').click()
+  await button('保存对象参考').click()
   await edit.waitFor()
   await request(control, { fail_object_text: text })
   await edit.click()

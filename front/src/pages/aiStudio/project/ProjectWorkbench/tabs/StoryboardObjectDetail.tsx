@@ -1,3 +1,4 @@
+import { useWorkspaceDraft } from '../../../directing/WorkspaceDrafts'
 import { candidateChanged, useCandidateEdits } from '../../../directing/useCandidateEdits'
 import { Alert, Button, Image, Input, Select, Space } from 'antd'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
@@ -92,9 +93,9 @@ export function StoryboardObjectDetail({ target, draft, scene, back, locateConfl
         }]])
         if (!data) throw new Error(uiText("草稿保存失败"))
         onSaved(data)
-        return
+        return true
       }
-      if (!keep && !await confirmImpact([scene.id])) return
+      if (!keep && !await confirmImpact([scene.id])) return false
       const { data } = await StudioChaptersService.saveStoryboardContext({
         projectId, chapterId, draftId: draft.id, xStoryboardWindow,
         requestBody: { revision: draft.revision, scene_id: scene.id, scope: 'object', object_id: item.id,
@@ -106,9 +107,11 @@ export function StoryboardObjectDetail({ target, draft, scene, back, locateConfl
       })
       if (!data) throw new Error(uiText("草稿保存失败"))
       onSaved(data)
+      return true
     } catch (cause) {
       setError(apiErrorMessage(cause))
       await reloadAssets()
+      return false
     } finally { setBusy(false); setSaving(false) }
   }
   const [reading, setReading] = useState(false)
@@ -135,10 +138,17 @@ export function StoryboardObjectDetail({ target, draft, scene, back, locateConfl
     })
   }
   const disabled = busy || outdated || !!duplicate || !name.trim() || !assets || (!!assetId && !image)
+  const leave = useWorkspaceDraft({
+    name: uiText("对象详情"), dirty, busy: saving, discard: back,
+    save: () => save(review ? 'stage' : 'save'),
+    saveBlockedReason: disabled && !saving ? uiText("请先核对本场名称、身份和参考。") : undefined,
+    exitLabels: { title: uiText("有未保存的修改"), cancel: uiText("继续编辑"), confirm: uiText("放弃修改"),
+      description: review ? uiText("保存只暂存候选修改，不会确认采用。") : uiText("保存本场对象后继续？") },
+  })
   const related = peers.filter(peer => peer.value === identity)
   return <section className="storyboard-object-detail" aria-label={uiText("对象详情")}>
     <Space wrap>
-      <Button autoFocus disabled={saving} onClick={back}>{uiText("返回分镜配置")}</Button>
+      <Button autoFocus disabled={saving} onClick={() => leave(back)}>{uiText("返回分镜配置")}</Button>
       <strong>{adding ? uiText("添加对象") : item.name}</strong>
       {adding ? <Select aria-label={uiText("对象类型")} value={kind} disabled={busy}
         options={Object.entries(objectKinds).map(([value, label]) => ({ value, label: uiText(label) }))}
@@ -211,6 +221,7 @@ export function StoryboardObjectDetail({ target, draft, scene, back, locateConfl
         onChoose={choose} reloadAssets={reloadAssets} />
       {assetId && <Button disabled={busy} onClick={() => choose(null)}>{uiText("移除关联")}</Button>}
     </Space>}
+    {dirty && <p role="status">{uiText("请先保存或取消当前修改，再发起生成。")}</p>}
     <Space wrap>
       {review && <Button disabled={disabled || !changed}
         onClick={() => void save('stage')}>{uiText("暂存候选修改")}</Button>}

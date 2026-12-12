@@ -133,7 +133,7 @@ try {
   assert.equal((await selectDefault('story-video-model')).default_video_model_id, 'story-video-model')
   await button('确认划分').click()
   await button('确认离开').click()
-  await button('核对生成依据').waitFor()
+  await button('管理本场对象').waitFor()
   assert.equal((await read()).contexts.opening?.model_id, 'story-video-model')
 
   await selectDefault('alternate')
@@ -150,11 +150,11 @@ try {
   await modelSection(page).getByText('更多能力').click()
   await page.getByText(/首帧.*720p.*秒/).first().waitFor()
   await page.getByText(/规划.*预设视频生成卡.*不会生成视频/).waitFor()
-  await button('核对生成依据').click()
+  await button('更换模型').click()
   await button('仅生成分镜设计').click()
   await page.getByText(/预计时长.*不创建视频生成卡/).waitFor()
-  await button('保存生成依据').click()
-  await button('核对生成依据').waitFor()
+  await button('确认应用').click()
+  await button('管理本场对象').waitFor()
   const both = [...scenes, { id: 'rain', title: '雨景', span: { start: 5, end: 10 } }]
   const configure = { stage: 'configure', source_version, scenes: both }
   const added = await request(path + query, 'PUT', { ...configure, revision: (await read()).revision })
@@ -196,7 +196,7 @@ try {
     const endpoint = chapters + '/queue/storyboard-drafts/' + id + query
     await request(endpoint, 'PUT', { ...configure, scenes, revision: 0 })
     await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=queue&draft=' + id)
-    await button('核对生成依据').waitFor()
+    await button('管理本场对象').waitFor()
     await modelSection(page).getByText(expected, { exact: true }).waitFor()
     return endpoint
   }
@@ -232,7 +232,7 @@ try {
     await button('确认修改').click()
   }
   await adjust('拆分场次')
-  await button('核对生成依据').waitFor()
+  await button('管理本场对象').waitFor()
   const split = await readDivision()
   assert.equal(split.scenes.length, 3)
   for (const scene of split.scenes.slice(0, 2)) {
@@ -240,7 +240,7 @@ try {
     assert.equal(split.contexts[scene.id].individual_model, true)
   }
   await adjust('与后场合并')
-  await button('核对生成依据').waitFor()
+  await button('管理本场对象').waitFor()
   const joined = await readDivision()
   assert.equal(joined.contexts.opening.model_id, null)
   assert.equal(joined.contexts.opening.individual_model, true)
@@ -258,7 +258,7 @@ try {
   await adjust('与后场合并')
   await pick.getByText(/雨景.*viduq2/).click()
   await button('采用所选模型').click()
-  await button('核对生成依据').waitFor()
+  await button('管理本场对象').waitFor()
   await page.reload()
   await modelSection(page).getByText('viduq2', { exact: true }).waitFor()
   const merged = await readDivision()
@@ -280,7 +280,7 @@ try {
   await impact.getByText('直接影响 · 开场').waitFor()
   await impact.getByText('依赖后场 · 雨景').waitFor()
   await button('确认改稿').click()
-  await button('核对生成依据').waitFor()
+  await button('管理本场对象').waitFor()
   const changed = await readDivision()
   assert.equal(changed.runs.length, 0)
   assert.deepEqual(changed.scenes.map(scene => changed.contexts[scene.id].model_id),
@@ -310,9 +310,9 @@ try {
       await page.getByText(name, { exact: true }).last().click()
     } else await picker.getByRole('button', { name: '仅生成分镜设计' }).click()
     await picker.getByRole('button', { name: '确认应用' }).click()
-    await button('核对生成依据').click()
-    await page.getByLabel('拍摄解释', { exact: true }).fill('全段 15 秒，保持同一视点。')
-    await button('保存生成依据').click()
+    await button('编辑本场补充').click()
+    await page.getByLabel('本场补充', { exact: true }).fill('全段 15 秒，保持同一视点。')
+    await button('保存本场补充').click()
     if (model === 'long') await request(api + '/test/runtime-controls', 'POST', { pause_worker: true })
     await button('生成分镜（1 场）').click()
     if (model === 'long') {

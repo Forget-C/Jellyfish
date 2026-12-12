@@ -7,7 +7,7 @@ import { ChapterCanvasRow } from './ChapterCanvasRow'
 import { ChapterCanvasList } from './ChapterCanvasList'
 import { ChapterCanvasActions } from './ChapterCanvasActions'
 import { CloseOutlined } from '@ant-design/icons'
-import { Alert, Button, Dropdown, Input, Modal, Popover } from 'antd'
+import { Alert, Button, Dropdown, Input, Popover } from 'antd'
 import { useRef, useState, useEffect } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { ResourceEditorFrame } from '../../../assets/components/ResourceEditorFrame'
@@ -16,7 +16,8 @@ import { ApiError, StudioChaptersService, type DraftRead, type StoryboardDraftSu
 import { useUiText } from '../../../../../uiText'
 
 import { DivisionEditor, openDivision } from '../../../directing/StoryboardDivision'
-import { StoryboardContextEditor } from '../../../directing/StoryboardContextEditor'
+import { StoryboardReferenceEditor } from '../../../directing/StoryboardReferenceEditor'
+import { useWorkspaceDraftStatus } from '../../../directing/WorkspaceDrafts'
 import { useStoryboardTemporary } from './useStoryboardTemporary'
 import { useStoryboardEditor } from './useStoryboardEditor'
 import { useStoryboardAutosave } from './useStoryboardAutosave'
@@ -44,14 +45,11 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
   const [mode, setMode] = useState(resumeMode)
   const [params, setParams] = useSearchParams()
   const draftId = params.get('draft')
-  const [dirty, setDirty] = useState(false)
+  const [referencesDirty, setReferencesDirty] = useState(false)
+  const detailBack = useRef<() => void>()
+  const { transition: leave } = useWorkspaceDraftStatus()
   const restore = useRef<string>()
   const object = useRef<string>()
-  const leave = (exit: () => void) => {
-    if (!dirty) { exit(); return }
-    Modal.confirm({ zIndex: 2000, title: uiText("放弃未保存的修改？"), okText: uiText("放弃修改"),
-      cancelText: uiText("继续编辑"), onOk: () => { setDirty(false); exit() } })
-  }
   const [search, setSearch] = useState(params.get('canvasSearch') || '')
   const [canvasPage, setCanvasPage] = useState<number>()
   const [expanded, setExpanded] = useState(false)
@@ -199,6 +197,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
     }
     const chooseStep = (target: string) => {
       if (target !== step) go(target)
+      else if (detailBack.current) detailBack.current()
       else if (context) closeContext()
       else if (view?.cross) closeCross()
     }
@@ -238,7 +237,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
           {editor.takeover}
         </span>
       </>}
-      onClose={() => context ? closeContext() : view?.cross ? closeCross() : leave(back)}>
+      onClose={() => detailBack.current ? detailBack.current() : context ? closeContext() : view?.cross ? closeCross() : leave(back)}>
       {error && <Alert type="error" message={error} />}
       {deliveredMismatch && <Alert type="warning" message={uiText("指定任务未用于交付画布")} />}
       {(deliveredMismatch || error && !draft || draft && !draft.delivered && !view) &&
@@ -256,16 +255,17 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
           onMouseDownCapture={event => { if (editor.readOnly) event.stopPropagation() }}
           onClickCapture={event => { if (editor.readOnly) event.stopPropagation() }}
           onKeyDownCapture={event => { if (editor.readOnly && event.key !== 'Escape') event.stopPropagation() }}>
-          {context ? <StoryboardContextEditor key={context.id} actions={actions} readOnly={editor.readOnly || autosave.blocked} projectId={projectId} chapterId={chapter.id}
-            focusId={object.current} draft={draft} scene={context} onStaged={setDraft} onBack={closeContext} />
-            : step === 'division' ? <DivisionEditor actions={actions} onUpdate={updateDraft} onConfigure={() => go('configure')} readOnly={editor.readOnly} initial={draft} initialFocus={view.scene} autosave={autosave.saveScenes} blocked={autosave.blocked} projectId={projectId} chapterId={chapter.id}
+          {step === 'division' ? <DivisionEditor actions={actions} onUpdate={updateDraft} onConfigure={() => go('configure')} readOnly={editor.readOnly} initial={draft} initialFocus={view.scene} autosave={autosave.saveScenes} blocked={autosave.blocked} projectId={projectId} chapterId={chapter.id}
               onEditing={setEditingDivision} onSaved={(id, stage) => {
                 if (stage === 'division') { back(id); return }
                 if (id === draftId) setRefresh(value => value + 1)
                 openDraft(id, stage ?? 'division', undefined, true)
               }} />
-            : <StoryboardGeneration onDeliver={editor.deliver} temporary={temporary} key={step} sceneId={view.scene} onScene={(id, configure) => openDraft(draftId, configure ? 'configure' : step, undefined, true, id)} autosave={autosave.saveScenes} blocked={autosave.blocked || editor.readOnly} draft={draft} projectId={projectId} chapterId={chapter.id}
-              onDirty={setDirty} progress={step === 'progress'} actions={editor.verifying ? null : actions}
+            : <StoryboardGeneration onDeliver={editor.deliver} temporary={temporary} key={step} sceneId={contextId ?? view.scene} onScene={(id, configure) => openDraft(draftId, configure ? 'configure' : step, undefined, true, id)} autosave={autosave.saveScenes} blocked={autosave.blocked || editor.readOnly} draft={draft} projectId={projectId} chapterId={chapter.id}
+              referencePanel={context && <StoryboardReferenceEditor key={context.id} onDirty={setReferencesDirty}
+                readOnly={editor.readOnly || autosave.blocked} projectId={projectId} chapterId={chapter.id}
+                focusId={object.current} draft={draft} scene={context} onStaged={setDraft} onBack={closeContext} />}
+              referencesDirty={referencesDirty} detailBack={detailBack} progress={step === 'progress'} actions={editor.verifying ? null : actions}
               cross={view.cross} onCross={open => open ? leave(() => openDraft(draftId, 'configure', undefined, false, view.scene, true)) : closeCross()}
               focusId={object.current} onContext={(id, objectId, triggerId) => leave(() => {
                 restore.current = triggerId

@@ -130,7 +130,7 @@ async def save_context(db, project_id, chapter_id, draft_id, body):
     row = await lock_draft(db, project_id, chapter_id, draft_id)
     row.record_action()
     draft = read_draft(row)
-    if body.scope == 'context' and body.object_action == 'adopt':
+    if body.scope in ('context', 'references') and body.object_action == 'adopt':
         review = await storyboard_identity.overview(db, project_id, draft)
         for item in review.items:
             key = item.candidate.id

@@ -1,52 +1,36 @@
 import { candidateChoices, useCandidateEdits, useCandidateLoss } from './useCandidateEdits'
 import { useStoryboardImpact } from './useStoryboardImpact'
-import { notesChanged, StoryboardNotes } from './StoryboardNotes'
 import { StoryboardObjectCards } from './StoryboardObjectCards'
-import { VideoModelPicker } from './StoryboardVideoModel'
 import { xStoryboardWindow } from './storyboardWindow'
-import { Alert, Button, Checkbox, Input, Modal, Space } from 'antd'
-import { useCallback, useEffect, useState } from 'react'
-import { createPortal, flushSync } from 'react-dom'
+import { Alert, Button, Checkbox, Modal, Space } from 'antd'
+import { useEffect, useLayoutEffect, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { useWorkspaceDraft } from './WorkspaceDrafts'
-import { WorkspaceLayout, WorkspaceScrollPanel } from '../../../components/layout/PageLayout'
+import { WorkspaceScrollPanel } from '../../../components/layout/PageLayout'
 import { FilmService, StudioChaptersService, type CrossSceneItem, type DraftRead, type DraftScene, type ObjectOptions, type SceneContextEdit } from '../../../services/generated'
 import { apiErrorMessage } from '../../../services/apiErrorMessage'
 import { useUiText } from '../../../uiText'
 
-type Props = { focusId?: string; actions: HTMLDivElement | null; readOnly: boolean; projectId: string; chapterId: string; draft: DraftRead; scene: DraftScene; onStaged: (value: DraftRead) => void; onBack: (value?: DraftRead) => void }
+type Props = { focusId?: string; onDirty: (value: boolean) => void; readOnly: boolean; projectId: string; chapterId: string; draft: DraftRead; scene: DraftScene; onStaged: (value: DraftRead) => void; onBack: (value?: DraftRead) => void }
 
-/** 只在保存时采用本场输入，返回同一个创建抽屉。 */
-export function StoryboardContextEditor({ focusId, actions, readOnly, projectId, chapterId, draft, scene, onStaged, onBack }: Props) {
+/** 仅核对本场对象，保存候选编辑与确认采用分别处理。 */
+export function StoryboardReferenceEditor({ focusId, onDirty, readOnly, projectId, chapterId, draft, scene, onStaged, onBack }: Props) {
   const uiText = useUiText()
   const confirmImpact = useStoryboardImpact(draft)
   const initial = draft.contexts?.[scene.id]
-  const [note, setNote] = useState(initial?.note || '')
-  const [model, setModel] = useState(initial?.model_id)
-  const [modelChanged, setModelChanged] = useState(false)
-  const [notes, setNotes] = useState(draft.shooting_notes || [])
   const [error, setError] = useState('')
   const candidates = useCandidateEdits(projectId, chapterId, draft, setError)
   const [saving, setSaving] = useState(false)
   const [references, setReferences] = useState<ObjectOptions>()
   const [loading, setLoading] = useState(false)
-  const [action, setAction] = useState<SceneContextEdit['object_action']>('saved')
+  const [action, setAction] = useState<SceneContextEdit['object_action']>(initial?.objects?.some(item => item.id === focusId) ? 'refresh' : 'saved')
   const [editingSaved, setEditingSaved] = useState(!!initial?.objects?.some(item => item.id === focusId))
-  const [changedObjects, setChangedObjects] = useState(false)
   const [leaving, setLeaving] = useState(false)
-  const dirty = JSON.stringify(notes) !== JSON.stringify(draft.shooting_notes || []) || note !== (initial?.note || '') ||
-    modelChanged || changedObjects || action === 'skip' || action === 'discard'
-  useWorkspaceDraft({
-    name: uiText("生成依据"), busy: !leaving && saving,
-    dirty: !leaving && dirty,
-    discard: () => setLeaving(true),
-  })
   const [review, setReview] = useState<CrossSceneItem[]>([])
-  const [choices, setChoices] = useState<Record<string, string | null>>({})
-  const [storyIds, setStoryIds] = useState<Record<string, string>>({})
-  const loadSaved = useCallback(() => {
-    setChoices(Object.fromEntries((initial?.objects ?? []).map(item => [item.id, item.asset_id ?? null])))
-    setStoryIds(Object.fromEntries((initial?.objects ?? []).map(item => [item.id, item.story_id ?? ''])))
-  }, [initial])
+  const savedChoices = () => Object.fromEntries((initial?.objects ?? []).map(item => [item.id, item.asset_id ?? null]))
+  const savedStories = () => Object.fromEntries((initial?.objects ?? []).map(item => [item.id, item.story_id ?? '']))
+  const [choices, setChoices] = useState<Record<string, string | null>>(() => editingSaved ? savedChoices() : {})
+  const [storyIds, setStoryIds] = useState<Record<string, string>>(() => editingSaved ? savedStories() : {})
   const identities = draft.scenes.filter(item => item.id !== scene.id)
     .flatMap(item => (draft.contexts?.[item.id]?.objects ?? []).map(obj => ({
       kind: obj.kind, label: [item.title, obj.name, obj.excerpt].join(' · '), value: obj.story_id || obj.id,
@@ -59,7 +43,7 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
   const loss = useCandidateLoss(draft)
   const affected = references?.candidate_task_id === draft.candidate_edits?.[scene.id]?.task_id ? [scene.id] : []
   const discard = () => {
-    const apply = () => { setChangedObjects(false); setAction('discard') }
+    const apply = () => { setAction('discard') }
     const { message } = loss(affected)
     if (!message) return apply()
     Modal.confirm({ title: uiText("放弃候选"), content: message, okText: uiText("确认放弃"),
@@ -67,7 +51,6 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
   }
   const [cancelling, setCancelling] = useState(false)
   useEffect(() => {
-    if (editingSaved) loadSaved()
     let active = true
     let timer: ReturnType<typeof setTimeout>
     const poll = async () => {
@@ -103,7 +86,7 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
     }
     void poll()
     return () => { active = false; clearTimeout(timer) }
-  }, [projectId, chapterId, draft.id, draft.object_task_ids, draft.object_task_statuses, scene.id, initial, reload, editingSaved, loadSaved, onStaged])
+  }, [projectId, chapterId, draft.id, draft.object_task_ids, draft.object_task_statuses, scene.id, initial, reload, editingSaved, onStaged])
   const reloadAssets = async () => {
     try {
       const { data } = await StudioChaptersService.storyboardObjectOptions({
@@ -117,7 +100,8 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
   const editSaved = () => {
     setEditingSaved(true)
     setAction('refresh')
-    setChangedObjects(true)
+    setChoices(savedChoices())
+    setStoryIds(savedStories())
   }
   const extract = () => {
     const { message } = loss(affected, true)
@@ -164,7 +148,7 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
     content: uiText("只移除本场对象及其关联，保留项目资源与待核对候选。"),
     onOk: () => save(id),
   })
-  const save = async (removeId?: string) => {
+  const save = async (removeId?: string, continuing = false) => {
     setSaving(true)
     setError('')
     const expectedImages = Object.fromEntries(Object.entries(choices).flatMap(([id, asset]) => {
@@ -174,9 +158,7 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
     try {
       const affected = draft.scenes.filter(item => {
         if (removeId) return item.id === scene.id
-        if (notesChanged(draft.shooting_notes || [], notes, item)) return true
         if (item.id !== scene.id) return false
-        if (note.trim() !== (initial?.note || '') || (model ?? null) !== (initial?.model_id ?? null)) return true
         const old = initial?.objects || []
         if (action === 'saved' || action === 'discard') return false
         if (action === 'skip') return old.length > 0
@@ -188,19 +170,22 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
             (candidate && (candidate.description !== obj.description || candidate.name !== obj.name))
         })
       })
-      if (!await confirmImpact(affected.map(item => item.id))) { setSaving(false); return }
+      if (!await confirmImpact(affected.map(item => item.id))) { setSaving(false); return false }
       const { data } = await StudioChaptersService.saveStoryboardContext({ xStoryboardWindow, projectId, chapterId, draftId: draft.id,
         requestBody: removeId ? { revision: draft.revision, scene_id: scene.id, scope: 'remove_object', object_id: removeId }
-          : { revision: draft.revision, scene_id: scene.id, note, shooting_notes: notes, model_id: model ?? null, model_changed: modelChanged,
+          : { revision: draft.revision, scene_id: scene.id, scope: 'references',
           object_action: action, object_task: references?.candidate_task_id, choices, expected_images: expectedImages,
           story_ids: Object.fromEntries(Object.entries(storyIds).filter(([id, value]) => id in choices && value)) } })
       if (!data) throw new Error(uiText("草稿保存失败"))
       flushSync(() => setLeaving(true))
-      onBack(data)
+      if (continuing) onStaged(data)
+      else onBack(data)
+      return true
     } catch (cause) {
       if (accepting) await reloadAssets()
       setError(apiErrorMessage(cause))
       setSaving(false)
+      return false
     }
   }
   const changes = action === 'adopt' ? candidateChoices(review, storyIds, choices, references?.assets ?? []) : []
@@ -210,36 +195,40 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
     try {
       const { data } = await candidates.save(changes)
       if (data) {
-        setChangedObjects(false)
         setReload(value => value + 1)
         onStaged(data)
       }
+      return !!data
     } catch (cause) {
       setError(apiErrorMessage(cause))
       await reloadAssets()
+      return false
     } finally { setSaving(false) }
   }
-  const saveLabel = accepting ? uiText("确认采用") : uiText("保存生成依据")
-  return <WorkspaceLayout className="management-workspace">
-    {actions && createPortal(
-      <Button type="primary" disabled={readOnly || !action || (action === 'adopt' && !Object.keys(choices).length) || loading || notes.some(item => !item.text.trim()) || (action === 'saved' && expired)}
-        aria-label={saveLabel} loading={saving} onClick={() => void save()}>{saveLabel}</Button>,
-      actions,
-    )}
-    <WorkspaceScrollPanel className="management-division">
+  const dirty = !leaving && (!!changes.length || action === 'skip' || action === 'discard' ||
+    (editingSaved && !!initial?.objects?.some(item => choices[item.id] !== (item.asset_id ?? null) ||
+      (storyIds[item.id] || item.id) !== (item.story_id || item.id))))
+  useLayoutEffect(() => {
+    onDirty(dirty || saving && !leaving)
+    return () => onDirty(false)
+  }, [dirty, saving, leaving, onDirty])
+  useWorkspaceDraft({
+    name: uiText("对象参考"), busy: !leaving && saving, dirty, discard: () => setLeaving(true),
+    save: readOnly ? undefined : () => changes.length ? stage() : save(undefined, true),
+  })
+  const extractionLabel = extracting ? uiText("提取中") : references?.task_id ? uiText("更新对象") : uiText("提取对象")
+  const saveLabel = accepting ? uiText("确认采用") : uiText("保存对象参考")
+  return <WorkspaceScrollPanel>
+    <section aria-label={uiText("管理本场对象")}>
       <Space wrap>
         <Button autoFocus disabled={saving} onClick={() => onBack()}>{uiText("返回分镜配置")}</Button>
-        <strong>{scene.title}</strong>
+        <strong>{scene.title} · {uiText("对象参考")}</strong>
+        <Button type="primary" disabled={readOnly || !action || (action === 'adopt' && !Object.keys(choices).length) || loading || (action === 'saved' && expired)}
+          aria-label={saveLabel} loading={saving} onClick={() => void save()}>{saveLabel}</Button>
       </Space>
       {error && <Alert type="error" message={error} />}
-      <div style={{ maxWidth: 760, margin: '0 auto', padding: 16 }}>
-        <h3>{uiText("场次原文")} · {draft.source_version.slice(0, 8)}</h3>
-        <p>{Array.from(draft.raw_text).slice(scene.span.start, scene.span.end).join('')}</p>
-        <h3>{uiText("拍摄解释")}</h3>
-        <StoryboardNotes {...{ projectId, chapterId, draft, scene, notes }} onChange={setNotes} />
-        <h4>{uiText("本场补充")}</h4>
-        <Input.TextArea aria-label={uiText("拍摄解释")} value={note} maxLength={10000} rows={4} onChange={event => setNote(event.target.value)} />
-        <h3>{uiText("对象参考")}</h3>
+      {dirty && <p role="status">{uiText("请先保存或取消当前修改，再发起生成。")}</p>}
+      <div>
         {expired && <Alert type="warning" message={uiText("「{{name}}」的项目参考已失效", { name: scene.title })}
           description={uiText("请更新参考图、改选资源或跳过对象参考。")} />}
         {references?.status === 'succeeded' && !pending && !initial?.objects?.length && references.candidate_task_id &&
@@ -251,16 +240,16 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
             onClick={() => remove(item.id, item.name)}>{uiText("移除对象")}</Button>
         </p>)}
         <Space wrap>
-          <Button aria-label={extracting ? uiText("提取中") : undefined} loading={loading} disabled={extracting || !references} onClick={() => void extract()}>
-            {extracting ? uiText("提取中") : references?.task_id ? uiText("更新对象") : uiText("提取对象")}
+          <Button aria-label={extractionLabel} loading={loading} disabled={dirty || extracting || !references} onClick={() => void extract()}>
+            {extractionLabel}
           </Button>
           {extracting && <Button disabled={readOnly} loading={cancelling} onClick={() => void cancelExtraction()}>{uiText("取消提取")}</Button>}
-          {!!initial?.objects?.length && <Button disabled={!references} onClick={editSaved}>
+          {!!initial?.objects?.length && <Button disabled={dirty || !references} onClick={editSaved}>
             {expired ? uiText("更新参考图") : uiText("改选已采用参考")}
           </Button>}
-          {!!initial?.objects?.length && <Button type={action === 'saved' ? 'primary' : 'default'} disabled={expired}
-            onClick={() => { setEditingSaved(false); setChangedObjects(false); setAction('saved') }}>{uiText("沿用已保存参考")}</Button>}
-          <Button type={action === 'skip' ? 'primary' : 'default'} onClick={skip}>{uiText("跳过对象参考")}</Button>
+          {!!initial?.objects?.length && <Button type={action === 'saved' ? 'primary' : 'default'} disabled={dirty || expired}
+            onClick={() => { setEditingSaved(false); setAction('saved') }}>{uiText("沿用已保存参考")}</Button>}
+          <Button type={action === 'skip' ? 'primary' : 'default'} disabled={dirty} onClick={skip}>{uiText("跳过对象参考")}</Button>
         </Space>
         {extracting && !editingSaved && !!references?.candidates?.length && <>
           <p>{uiText("正在重新提取，上一批候选暂时只读")}</p>
@@ -272,7 +261,7 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
           {pending && !editingSaved && <Space wrap>
             {uiText("待采用对象")}
             {!!changes.length && <Button disabled={saving || readOnly} onClick={() => void stage()}>{uiText("暂存候选修改")}</Button>}
-            <Button onClick={discard}>
+            <Button disabled={dirty} onClick={discard}>
               {uiText("放弃候选")}
             </Button>
           </Space>}
@@ -282,17 +271,14 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
             review={editingSaved ? undefined : review}
             assets={references.assets ?? []} identities={identities} storyIds={storyIds} choices={choices}
             onChoices={(value, edit) => {
-              if (edit || editingSaved) setChangedObjects(true)
-              else candidates.select(review.filter(row => (row.candidate.id in value) !== (row.candidate.id in choices)), id => id in value)
+              if (!edit && !editingSaved) candidates.select(review.filter(row => (row.candidate.id in value) !== (row.candidate.id in choices)), id => id in value)
               setChoices(value)
               setAction(editingSaved ? 'refresh' : 'adopt')
             }}
-            onStoryIds={value => { setChangedObjects(true); setStoryIds(value); setAction(editingSaved ? 'refresh' : 'adopt') }}
+            onStoryIds={value => { setStoryIds(value); setAction(editingSaved ? 'refresh' : 'adopt') }}
             reloadAssets={reloadAssets} />
         </>}
-        <h3>{uiText("目标视频模型")}</h3>
-        <VideoModelPicker model={model} onChange={value => { setModelChanged(true); setModel(value) }} />
       </div>
-    </WorkspaceScrollPanel>
-  </WorkspaceLayout>
+    </section>
+  </WorkspaceScrollPanel>
 }

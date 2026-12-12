@@ -5,12 +5,12 @@
 import type { DraftShootingNote } from './DraftShootingNote';
 import type { SourceSpan } from './SourceSpan';
 /**
- * note 只保存本场补充，shared_notes 只保存共享解释，object 和 remove_object 只更新指定对象。
+ * references 只处理对象参考，note 只保存本场补充，shared_notes 只保存共享解释，object 和 remove_object 只更新指定对象。
  */
 export type SceneContextEdit = {
     revision: number;
     scene_id: string;
-    scope?: 'context' | 'note' | 'remove_object' | 'shared_notes' | 'object';
+    scope?: 'context' | 'references' | 'note' | 'remove_object' | 'shared_notes' | 'object';
     object_id?: (string | null);
     object_kind?: ('character' | 'scene' | 'prop' | null);
     object_span?: (SourceSpan | null);
