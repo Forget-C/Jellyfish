@@ -1,5 +1,10 @@
 """检查模型的媒体能力与请求协议；只消费受理时冻结的配置。"""
+import json
 from typing import Any
+
+from langchain_core.messages import HumanMessage, SystemMessage
+
+from app.services.chat.tool_results import model_message_tokens
 
 from app.core.contracts.generation import FrozenGenerationConfig
 from app.core.contracts.model_capabilities import ModelCapabilityProfile
@@ -45,3 +50,13 @@ def check_model_parameters(model: FrozenGenerationConfig) -> dict[str, Any]:
         extra_body['enable_thinking'] = False
     params['extra_body'] = extra_body
     return params
+
+
+def fits_check_context(model, instructions, payload, media_count):
+    """按已声明的输入窗口估算本组文字和媒体，预览与受理使用相同预算。"""
+    profile = model.capability_profile or {}
+    limit = profile.get('max_input_tokens') or profile.get('context_window')
+    if not limit:
+        return True
+    message = HumanMessage(content=json.dumps(payload, ensure_ascii=False))
+    return model_message_tokens(SystemMessage(content=instructions)) + model_message_tokens(message) + media_count * 2048 <= limit

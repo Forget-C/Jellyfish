@@ -1,4 +1,5 @@
 """按明确引用的顺序固定整组材料，一个问题只产生一个结论。"""
+from collections import defaultdict
 from datetime import UTC, datetime
 import json
 from typing import Literal
@@ -11,10 +12,9 @@ from app.schemas.canvas_checks import (
     CanvasBatchEntry, CanvasCheckBasis, CanvasCheckExecution, CanvasCheckMaterial, CanvasCheckReportRead, CanvasCheckResult,
 )
 from app.schemas.generation_canvas import CanvasCompiledInput, CanvasDocument, MediaContentCard
-from app.services.chat.tool_results import model_message_tokens
 from app.services.generation_canvas.check_group_reply import parse_group_reply
 from app.services.generation_canvas.check_media import load_private_image, load_private_video_sequence, owned_check_files
-from app.services.generation_canvas.check_models import supports_check_image, supports_check_video
+from app.services.generation_canvas.check_models import fits_check_context, supports_check_image, supports_check_video
 from app.services.generation_canvas.check_product_text import PRODUCT_TEXT_CATEGORY
 from app.services.generation_canvas.check_rechecks import recheck_prompt
 from app.services.generation_canvas.check_requirements import standard_rows
@@ -57,12 +57,8 @@ def _payload(materials, items):
 
 def fits_capacity(model, materials, items):
     """沿用画布的媒体附件数量和会话输入估算；超过模型声明时不拆分问题。"""
-    profile = model.capability_profile or {}
-    limit = profile.get('max_input_tokens') or profile.get('context_window')
-    media = [row for row in materials if row.modality != 'text']
-    message = HumanMessage(content=json.dumps(_payload(materials, items), ensure_ascii=False))
-    cost = model_message_tokens(SystemMessage(content=_INSTRUCTIONS)) + model_message_tokens(message) + len(media) * 2048
-    return not limit or cost <= limit
+    return fits_check_context(model, _INSTRUCTIONS, _payload(materials, items),
+                              sum(row.modality != 'text' for row in materials))
 
 
 async def _readable(checks, context, material, model, lock):
@@ -95,6 +91,9 @@ async def material_entries(checks, context, canvas, card_id, outputs, check_mode
         return entries
     candidates = {identity_key(row.source): row for row in context.resolve_outputs(card_id, model_outputs=outputs)}
     model, issue = await checks.check_model(card, check_model_id)
+    # 本次预览绑定一份画布修订、一个模型和同一产物观察方式，缓存不跨请求。
+    resolved = {}
+    groups = defaultdict(list)
     for standard in card.acceptance_requirements:
         if not standard.enabled or standard.stage == 'pre' or not standard.content.strip() or not standard.document:
             continue
@@ -116,22 +115,37 @@ async def material_entries(checks, context, canvas, card_id, outputs, check_mode
             material = CanvasCheckMaterial(source=source, token=token, modality=row.modality if row else 'text',
                 text=row.text if row else None, file_id=row.file_id if row else None, result_set_id=row.result_set_id if row else None)
             materials.append(material)
-            if not reason and (not row or not row.available or not await _readable(checks, context, material, model, lock)):
-                reason = f'{token} 无法读取，请核对引用、权限、文件格式、视频时长和模型能力'
+            if not reason:
+                if key not in resolved:
+                    readable = row and row.available and await _readable(checks, context, material, model, lock)
+                    resolved[key] = material.duration_ms, readable
+                material.duration_ms, readable = resolved[key]
+                if not readable:
+                    reason = f'{token} 无法读取，请核对引用、权限、文件格式、视频时长和模型能力'
         item.requirement = ''.join(part.text if part.kind == 'text' else tokens[identity_key(part.source)] for part in parts)
         if not reason and not fits_capacity(model, materials, [item]):
             reason = '材料数量或模型输入容量超限，请调整本条要求'
         item.estimated_calls = int(not reason)
         if reason:
             item.availability, item.reason = 'unavailable', reason
-        anchor = materials[0].source.card_id
-        stamp = digest([canvas.id, card_id, canvas.revision, item.model_dump(mode='json'),
-                        [row.model_dump(mode='json') for row in materials], model.model_dump(mode='json') if model else None])
-        basis = CanvasCheckBasis(target_card_id=anchor, revision=canvas.revision, basis_hash=stamp, model_id=None,
-                                 input=CanvasCompiledInput(card_id=anchor, revision=canvas.revision), parameters={})
-        entries.append(CanvasBatchEntry(key=stamp, target_card_id=anchor, current=True, revision=canvas.revision,
-            basis=basis, materials=materials, items=[item], check_model_id=card.check_model_id,
-            observation_method='materials', estimated_calls=item.estimated_calls, reason=reason))
+        versions = [row.model_dump(mode='json') for row in materials]
+        signature = digest([canvas.id, card_id, canvas.revision, versions, model.model_dump(mode='json') if model else None])
+        group = None if reason else next((row for row in groups[signature]
+                                          if fits_capacity(model, materials, [*row.items, item])), None)
+        if group is None:
+            anchor = materials[0].source.card_id
+            basis = CanvasCheckBasis(target_card_id=anchor, revision=canvas.revision, basis_hash=signature, model_id=None,
+                                     input=CanvasCompiledInput(card_id=anchor, revision=canvas.revision), parameters={})
+            group = CanvasBatchEntry(key=signature, target_card_id=anchor, current=True, revision=canvas.revision,
+                basis=basis, materials=materials, check_model_id=card.check_model_id,
+                observation_method='materials', estimated_calls=item.estimated_calls, reason=reason)
+            entries.append(group)
+            if not reason:
+                groups[signature].append(group)
+        group.items.append(item)
+    for entry in entries:
+        entry.key = digest([entry.key, [item.model_dump(mode='json') for item in entry.items]])
+        entry.basis.basis_hash = entry.key
     return entries
 
 
