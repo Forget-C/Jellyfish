@@ -14,6 +14,7 @@ from app.schemas.canvas_assistant_subtasks import CanvasAssistantSubtask
 from app.schemas.generation_canvas import CanvasDocument
 from app.services.generation_canvas.allowed_cards import validate_canvas_cards
 from app.services.generation_canvas.catalog import CARD_TITLES
+from app.services.generation_canvas.prompt_basis import production_scope, requests_prompt, scoped_original
 from app.services.generation_canvas.assistant_targets import explicit_generation_quantity, named_shot_cards
 
 _CANVAS_DISCOVERY = re.compile(
@@ -50,11 +51,16 @@ def resolve_assistant_context(canvas: GenerationCanvas, request: CanvasAssistant
                 raise HTTPException(422, 'CANVAS_TARGET_UNRESOLVED')
             targets = [card_id for card_id in cards if card_id in priority] if priority else selection
             scope = 'selection'
+        elif not whole_canvas and requests_prompt(intent) and any(
+            cards[key].type == 'direction.shot' for key in (priority or selection) if key in cards
+        ):
+            # 自动范围下也先定位镜头，再按当前制作展开，避免把整张画布都授权给初稿。
+            targets = [key for key in cards if key in priority and cards[key].type == 'direction.shot'] if priority else selection
+            scope = 'selection'
         else:
             priority.update(selection)
             targets = sorted(cards, key=lambda card_id: card_id not in priority)
 
-    from app.services.generation_canvas.prompt_basis import production_scope, scoped_original
     production = production_scope(draft, targets, intent)
     adopted = dict.fromkeys(sorted(targets, key=lambda card_id: card_id not in priority))
     adopted.update(dict.fromkeys(production))

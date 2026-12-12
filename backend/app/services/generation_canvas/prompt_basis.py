@@ -4,6 +4,11 @@ from app.schemas.generation_canvas import ModelCard, PromptBasis, PromptBasisSta
 from app.services.generation_canvas.execution_basis import digest
 
 
+def requests_prompt(intent: str) -> bool:
+    """镜头初稿和提示词编辑需要展开当前制作。"""
+    return any(word in intent.lower() for word in ('提示词', '初稿', 'prompt'))
+
+
 def production_scope(document, targets, request):
     """只将选定镜头的实际制作目标加入可编辑范围，相关依据保持只读。"""
     cards = {card.id: card for card in document.cards}
@@ -16,12 +21,9 @@ def production_scope(document, targets, request):
             continue
         record = records.get(shot.id)
         roles = {item.model_card_id: item.role for item in shot.productions}
-        if record:
-            for item in record.model_card_ids:
-                roles.setdefault(item, 'segment' if any(seg.model_card_id == item for seg in record.segments) else 'image')
         if shot.id not in selected and selected.isdisjoint(roles):
             continue
-        if shot.id in selected and any(word in request.lower() for word in ('提示词', '初稿', 'prompt')):
+        if shot.id in selected and requests_prompt(request):
             targets.extend(key for key in roles if key in cards and key not in targets)
         details[shot.id] = {'kind': 'shot_intent'}
         sequence = [key for key, role in roles.items() if role == 'segment']
@@ -31,7 +33,7 @@ def production_scope(document, targets, request):
             info = details[key] = {'kind': 'production', 'shot_card_id': shot.id, 'role': role}
             if role == 'segment':
                 info.update(segment_index=sequence.index(key) + 1, segment_count=len(sequence))
-            if record:
+            if record and role == 'segment':
                 segment = next((seg for seg in record.segments if seg.model_card_id == key), None)
                 if segment:
                     info['coverage'] = segment.model_dump(mode='json', exclude_none=True)
@@ -46,7 +48,8 @@ def production_scope(document, targets, request):
             original = details.setdefault(document.fixed_source.card_id, {'kind': 'original'})
             if scene and document.fixed_source.whole_chapter:
                 original.setdefault('ranges', []).append([scene.start, scene.end])
-        selected_segments = [seg for seg in record.segments if seg.model_card_id in targets]
+        selected_segments = [seg for seg in record.segments
+                             if seg.model_card_id in targets and roles.get(seg.model_card_id) == 'segment']
         participants = (set(record.object_ids) if shot.id in selected or not selected_segments
                         else {key for seg in selected_segments for key in seg.object_ids})
         for obj in board.objects:
@@ -70,8 +73,13 @@ def production_scope(document, targets, request):
                 if 0 <= index + offset < len(board.shots):
                     neighbor = board.shots[index + offset]
                     context = {'kind': 'previous_shot' if offset < 0 else 'next_shot'}
-                    if offset < 0 and neighbor.segments and neighbor.segments[-1].end_state:
-                        context['end_state'] = neighbor.segments[-1].end_state.model_dump(mode='json')
+                    previous = cards.get(neighbor.card_id)
+                    if offset < 0 and isinstance(previous, ShotDesignCard):
+                        last = next((item.model_card_id for item in reversed(previous.productions)
+                                     if item.role == 'segment'), None)
+                        tail = next((seg for seg in neighbor.segments if seg.model_card_id == last), None)
+                        if tail and tail.end_state:
+                            context['end_state'] = tail.end_state.model_dump(mode='json')
                     details.setdefault(neighbor.card_id, context)
     return {key: value for key, value in details.items() if key in cards}
 

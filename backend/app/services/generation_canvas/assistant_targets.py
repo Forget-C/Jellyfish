@@ -2,7 +2,7 @@
 
 import re
 
-from app.schemas.generation_canvas import CanvasDocument
+from app.schemas.generation_canvas import CanvasDocument, ShotDesignCard
 
 _SHOT = re.compile(r'(?:第\s*(?P<ordinal>[\d一二两三四五六七八九十]+)\s*(?:个)?镜头|'
                    r'镜头\s*(?:第\s*)?(?P<label>[\d一二两三四五六七八九十]+)|'
@@ -21,14 +21,19 @@ def _shot_number(match) -> int:
 
 
 def _shot_cards(document: CanvasDocument, number: int) -> set[str]:
-    groups = [group for group in document.groups
-              if (label := _SHOT.fullmatch(group.name.strip())) and _shot_number(label) == number]
-    if groups:
-        return set(groups[0].card_ids) if len(groups) == 1 else set()
-    if document.storyboard is None or not 1 <= number <= len(document.storyboard.shots):
-        return set()
-    shot = document.storyboard.shots[number - 1]
-    return {shot.card_id, *shot.model_card_ids, *(segment.model_card_id for segment in shot.segments)}
+    # 编号定位镜头身份。可编辑的制作始终取自该镜头，不从历史交付或分组补齐。
+    if document.storyboard and 1 <= number <= len(document.storyboard.shots):
+        ids = {document.storyboard.shots[number - 1].card_id}
+    else:
+        groups = [group for group in document.groups
+                  if (label := _SHOT.fullmatch(group.name.strip())) and _shot_number(label) == number]
+        if len(groups) != 1:
+            return set()
+        ids = set(groups[0].card_ids)
+    shots = [card for card in document.cards if card.id in ids and isinstance(card, ShotDesignCard)]
+    if not shots:
+        return ids
+    return {shot.id for shot in shots} | {item.model_card_id for shot in shots for item in shot.productions}
 
 
 def named_shot_cards(text: str, document: CanvasDocument) -> set[str] | None:
