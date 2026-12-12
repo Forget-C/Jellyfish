@@ -83,7 +83,8 @@ try {
   for (const definition of definitions) {
     const id = definition.type.slice('direction.'.length)
     const detail = await openCanvasCard(page, id)
-    assert.equal(await detail.getByText('revision 1', { exact: true }).count(), 1, `${id}: saved canvas revision in footer`)
+    assert.equal(await detail.getByText(/revision \d+|编辑沿用画布自动保存/).count(), 0)
+    assert.equal(await detail.getByRole('button', { name: '整理布局', exact: true }).count(), 0)
     assert.equal(await detail.locator('summary').filter({ hasText: '查看已保存完整' }).count(), 0, `${id}: no redundant output preview`)
     assert.equal(await detail.getByRole('button', { name: /预设|高级设置|对比|应用|示例/ }).count(), 0)
     if (id === 'shot') {
@@ -102,8 +103,10 @@ try {
       assert.match(await duration.getAttribute('aria-placeholder'), /3～5 秒/)
       assert.equal(await detail.getByText('设计参数', { exact: true }).count(), 0)
       await page.setViewportSize({ width: 390, height: 844 })
+      await page.locator('.generation-card-editor:visible[data-narrow="true"]').waitFor()
       assert.ok((await role.boundingBox()).y < (await duration.boundingBox()).y)
       await page.setViewportSize({ width: 1440, height: 1000 })
+      await page.locator('.generation-card-editor:visible[data-narrow="false"]').waitFor()
     }
     const heading = detail.locator('.design-preset-advanced-heading')
     assert.equal(await heading.evaluate(node => !!node.closest('.design-preset-advanced')), false, `${definition.title}: heading stays outside scrolling content`)
@@ -116,8 +119,8 @@ try {
       await page.setViewportSize({ width, height: width === 1440 ? 1000 : 844 })
       for (const token of await detail.locator('.generation-prompt-token').all()) assert.deepEqual(await token.evaluate(node => { const style = getComputedStyle(node); return [style.fontSize, style.fontWeight] }), ['14px', '400'])
       for (const metadata of await detail.locator('.design-field-metadata').all()) assert.deepEqual(await metadata.evaluate(node => { const style = getComputedStyle(node); return [style.fontSize, style.fontWeight, style.whiteSpace] }), [id === 'shot' ? '12px' : '11px', '400', 'nowrap'])
-      const revision = detail.locator('.design-preset-revision')
-      assert.equal(await revision.evaluate(node => { const box = node.getBoundingClientRect(), parent = node.closest('.generation-editor-actions').getBoundingClientRect(); return box.left >= parent.left && box.right <= parent.right && box.top >= parent.top && box.bottom <= parent.bottom }), true, `${id}: footer revision fits ${width}px`)
+      const undo = detail.getByRole('button', { name: '撤销', exact: true })
+      assert.equal(await undo.evaluate(node => { const box = node.getBoundingClientRect(), parent = node.closest('.generation-editor-actions').getBoundingClientRect(); return box.left >= parent.left && box.right <= parent.right && box.top >= parent.top && box.bottom <= parent.bottom }), true, `${id}: footer undo fits ${width}px`)
       const scopeButton = detail.getByRole('button', { name: /整卡适用限制/ })
       await scopeButton.click()
       for (const input of await detail.locator('.design-scope-panel input').all()) if (await input.isEnabled()) await inspectFocus(input, id, width)
@@ -159,7 +162,7 @@ try {
     const box = await duration.boundingBox()
     assert.ok(box.y >= bounds.y && box.y + box.height <= bounds.y + bounds.height)
   }
-  await shot.getByText(/revision [2-9]/).waitFor()
+  await page.getByLabel('画布保存状态').getByText('已保存', { exact: true }).waitFor()
   await page.reload()
   await openCanvasCard(page, 'shot')
   assert.equal(await duration.innerText(), '3～5 秒')
