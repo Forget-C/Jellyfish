@@ -9,7 +9,8 @@ from app.core.contracts.directing.scene_storyboard import (
     StoryboardTaskRead, StoryboardTaskSummary,
 )
 from app.schemas.canvas_checks import CanvasRepairReview, CanvasJointChoices, CanvasJointPreview, CanvasJointRequest, CanvasJointRun
-from app.schemas.canvas_checks import CanvasCheckRecheckRequest, CanvasCheckReportRead, CanvasCheckRequest, CanvasPostCheckRequest
+from app.services.generation_canvas.batch_checks import CanvasBatchChecks
+from app.schemas.canvas_checks import CanvasBatchEntry, CanvasBatchRun, CanvasCheckRecheckRequest, CanvasCheckReportRead, CanvasCheckRequest, CanvasPostCheckRequest
 from app.schemas.generation_canvas import (
     CanvasCardOutputs, CanvasResolvedOutput, CanvasRunAccepted, CanvasRunRead, CanvasRunSubmit, CanvasRuntimeEvent, CanvasSnapshot,
     ImageContentCard, TextContentCard, VideoContentCard,
@@ -69,6 +70,12 @@ class CanvasRuns(Protocol):
 
 class CanvasCheckRuns(Protocol):
     """在画布当前生成依据或历史成果上明确执行检查。"""
+
+    async def preview_batch(self, canvas_id: str, card_id: str, stage: str, check_model_id: str | None) -> list[CanvasBatchEntry]:
+        ...
+
+    async def run_batch(self, canvas_id: str, card_id: str, body: CanvasBatchRun) -> list[CanvasCheckReportRead]:
+        ...
 
     async def run_check(self, canvas_id: str, card_id: str, body: CanvasCheckRequest) -> CanvasCheckReportRead:
         ...
@@ -196,8 +203,15 @@ class _ScopedCanvasCheckRuns:
     def __init__(self, db: AsyncSession, project_id: str | None):
         self.checks = CanvasChecks(db, project_id)
         self.post_checks = CanvasPostChecks(db, project_id)
+        self.batch = CanvasBatchChecks(db, project_id)
         self.joint = CanvasJointChecks(db, project_id)
         self.rechecks = CanvasCheckRechecks(db, project_id)
+
+    async def preview_batch(self, canvas_id: str, card_id: str, stage: str, check_model_id: str | None) -> list[CanvasBatchEntry]:
+        return await self.batch.preview(canvas_id, card_id, stage, check_model_id)
+
+    async def run_batch(self, canvas_id: str, card_id: str, body: CanvasBatchRun) -> list[CanvasCheckReportRead]:
+        return await self.batch.run(canvas_id, card_id, body)
 
     async def run_check(self, canvas_id: str, card_id: str, body: CanvasCheckRequest) -> CanvasCheckReportRead:
         return await self.checks.run(canvas_id, card_id, body)
