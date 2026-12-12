@@ -2,6 +2,12 @@
 
 Status: ready-for-agent
 
+Completion: resolved
+
+Integration branch: codex-chapter-canvas-upgrade
+
+Validated revision: 036ae3c9
+
 ## Problem Statement
 
 创作者在章节列表、独立划分页和场次工作台之间切换时，容易丢失阅读位置，也难以判断哪些编辑已经保存、哪些会启动生成。多场共用解释或参考时，逐场重复操作容易让不同方案互相影响。

@@ -2,6 +2,12 @@
 
 Status: ready-for-agent
 
+Completion: resolved
+
+Integration branch: codex-chapter-canvas-upgrade
+
+Validated revision: 036ae3c9
+
 ## Problem Statement
 
 创作者希望先试一场，再把其余场次交给后台。勾选、可立即执行、需等待承接和已完成容易混淆。改稿、取消或重做失败时，创作者需要知道哪些结果仍可交付，并能决定最终何时把各场内容写入一张画布。

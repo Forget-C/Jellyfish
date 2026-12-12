@@ -2,6 +2,12 @@
 
 Status: ready-for-agent
 
+Completion: resolved
+
+Integration branch: codex-chapter-canvas-upgrade
+
+Validated revision: 036ae3c9
+
 ## Problem Statement
 
 同一项目可能同时有缺原文的章节、正式画布和待处理草稿。按旧制作阶段分流会掩盖并行工作，还可能把创作者带回旧场次页面。后台更新也不能准确代表创作者上次主动打开的方案。

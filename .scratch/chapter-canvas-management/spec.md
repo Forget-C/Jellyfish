@@ -2,6 +2,12 @@
 
 Status: ready-for-agent
 
+Completion: resolved
+
+Integration branch: codex-chapter-canvas-upgrade
+
+Validated revision: 036ae3c9
+
 ## Problem Statement
 
 同一章节有多套创作方案时，创作者很难只凭名称和更新时间辨认画布。创建中的方案多了会挤占正式画布的浏览空间。退出流程后，创作者也需要一个清晰的办法放弃不再需要的尝试，避免影响其他方案。
