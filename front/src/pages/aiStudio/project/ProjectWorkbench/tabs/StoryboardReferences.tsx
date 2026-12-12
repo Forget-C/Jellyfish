@@ -24,7 +24,8 @@ export function StoryboardReferences({ projectId, chapterId, draft, sceneId, foc
   const uiText = useUiText()
   const context = draft.contexts?.[sceneId]
   const adopted = context?.objects ?? []
-  const task = draft.object_task_statuses?.[sceneId] === 'succeeded' ? draft.object_task_ids?.[sceneId] : undefined
+  const task = draft.object_task_ids?.[sceneId]
+  const statusOfTask = draft.object_task_statuses?.[sceneId]
   const [options, setOptions] = useState<ObjectOptions>()
   const [error, setError] = useState('')
   const pending = task && task !== context?.reviewed_task
@@ -35,7 +36,7 @@ export function StoryboardReferences({ projectId, chapterId, draft, sceneId, foc
     void request.then(({ data }) => setOptions(data ?? undefined))
       .catch(cause => { if (!request.isCancelled) setError(apiErrorMessage(cause)) })
     return () => request.cancel()
-  }, [projectId, chapterId, draft.id, sceneId, pending, task])
+  }, [projectId, chapterId, draft.id, sceneId, pending, task, statusOfTask])
   const candidates = pending && options?.task_id === task ? (options.candidates ?? [])
     .filter(item => !adopted.some(saved => saved.id === item.id)).map(item => ({
       ...item, image_file_id: options.assets?.find(asset => asset.id === item.suggested_asset_id && asset.kind === item.kind)?.main_image_file_id,
@@ -49,7 +50,7 @@ export function StoryboardReferences({ projectId, chapterId, draft, sceneId, foc
       alt={uiText(saved ? "{{name}}已选参考图" : "{{name}}的参考图", { name: item.name })} src={buildFileDownloadUrl(item.image_file_id)} />
       : <Icon role="img" aria-label={kind} />
   }
-  if (!objects.length && !error) return uiText(pending ? "待采用对象" : "未指定")
+  if (!objects.length && !error) return uiText(pending && !options ? "待采用对象" : "未指定")
   return <section className="storyboard-references" aria-label={uiText("对象参考")}>
     {error && <Alert type="error" message={error} />}
     {(expanded ? objects : objects.slice(0, 3)).map(item => {
@@ -69,7 +70,8 @@ export function StoryboardReferences({ projectId, chapterId, draft, sceneId, foc
             {preview(other)} {scene.title} · {other.description}
           </p>)}
         </details>
-        <Button autoFocus={!saved && item.id === focusId} id={'object-' + item.id} type="link" disabled={disabled} onClick={() => edit(sceneId, item.id)}>{uiText("编辑")}</Button>
+        <Button autoFocus={!saved && item.id === focusId} id={'object-' + item.id} type="link" disabled={disabled || (!saved && (statusOfTask === 'queued' || statusOfTask === 'running'))}
+          onClick={() => edit(sceneId, item.id)}>{uiText("编辑")}</Button>
       </article>
     })}
     {objects.length > 3 && <Button type="text" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
