@@ -11,9 +11,11 @@ from app.schemas.canvas_checks import (
     CanvasCheckContent, CanvasContentCheckPreview, CanvasCheckBasis, CanvasCheckExecution, CanvasCheckItem, CanvasCheckOmission, CanvasCheckProduct,
     CanvasCheckReportRead, CanvasPostCheckPreview, CanvasPostCheckRequest, CanvasQualityCategory,
 )
-from app.schemas.generation_canvas import AcceptanceRequirement, CanvasCompiledInput, CanvasDocument, CheckCard, TextContentCard
+from app.schemas.generation_canvas import AcceptanceRequirement, CanvasCompiledInput, CanvasDocument, CheckCard, ImageContentCard, TextContentCard, VideoContentCard
 from app.services.generation_canvas.acceptance import applicable_requirements
-from app.services.generation_canvas.check_media import owned_check_files
+from app.services.generation_canvas.check_media import (
+    load_private_image, load_private_video_frame, load_private_video_sequence, owned_check_files,
+)
 from app.services.generation_canvas.check_models import supports_check_image, supports_check_video
 from app.services.generation_canvas.check_product_text import (
     PRODUCT_TEXT_CATEGORY, PRODUCT_TEXT_LABEL, text_product_items,
@@ -115,26 +117,39 @@ class CanvasPostChecks:
         canvas = await self.checks.store.get(canvas_id, lock=lock)
         context = CanvasOutputContext(CanvasDocument.model_validate(canvas.document))
         card, source = context.cards.get(card_id), context.cards.get(target_id)
-        if not isinstance(card, CheckCard) or not isinstance(source, TextContentCard) or not any(
+        if not isinstance(card, CheckCard) or not isinstance(source, (TextContentCard, ImageContentCard, VideoContentCard)) or not any(
                 edge.target_port == 'check_basis' and edge.source_card == target_id
                 for edge in context.incoming.get(card_id, ())):
-            raise diagnostic('CHECK_CONTENT_UNAVAILABLE', '请选择本卡直接连接的文本内容卡',
+            raise diagnostic('CHECK_CONTENT_UNAVAILABLE', '请选择本卡直接连接的文本、图片或视频内容卡',
                              {'card_id': card_id}, blocks=['check'])
         model, reason = await self.checks.check_model(card, check_model_id)
-        content = CanvasCheckContent(card_id=source.id, text=source.text)
+        if isinstance(source, TextContentCard):
+            content = CanvasCheckContent(card_id=source.id, text=source.text)
+            if not source.text.strip():
+                reason = '文本内容卡正文为空，请先填写正文'
+        else:
+            content = CanvasCheckContent(card_id=source.id, modality=source.type.split('.')[1], file_id=source.file_id)
+            if source.uploading or not source.file_id:
+                reason = '内容卡素材尚未上传完成'
         compiled = CanvasCompiledInput(card_id=source.id, revision=canvas.revision)
         standards = list(applicable_requirements(context.document, card, 'post'))
-        if not source.text.strip():
-            reason = '文本内容卡正文为空，请先填写正文'
-        elif not standards:
+        if not standards:
             reason = '没有适用于内容验收的要求'
         basis = CanvasCheckBasis(target_card_id=target_id, revision=canvas.revision, model_id=None,
             parameters={}, input=compiled, basis_hash=digest([content.model_dump(), card.model_dump()]))
-        items, requirements = text_product_items(compiled, unavailable=reason, canvas_id=canvas_id, standards=standards)
+        if content.modality == 'text':
+            items, requirements = text_product_items(compiled, unavailable=reason, canvas_id=canvas_id, standards=standards)
+        else:
+            items, requirements, reason = await self._visual_items(compiled, content, model, reason, generation=None,
+                canvas_id=canvas_id, standards=standards, lock_files=lock)
+        for item in items:
+            item.estimated_calls = int(item.availability == 'ready')
         select_product_scope(card, items)
         selected, _ = select_check_items(items, None)
+        method, calls = (('text', int(bool(selected))) if content.modality == 'text'
+                         else _visual_method(content.modality, selected, requirements))
         preview = CanvasContentCheckPreview(revision=canvas.revision, content=content, basis=basis, items=items,
-            check_model_id=card.check_model_id, estimated_calls=int(bool(selected)), reason=reason)
+            check_model_id=card.check_model_id, estimated_calls=calls, observation_method=method, reason=reason)
         return card, preview, requirements, model
 
     async def preview_content(self, canvas_id, card_id, target_id, check_model_id=None):
@@ -246,8 +261,30 @@ class CanvasPostChecks:
         if not ready:
             return items, requirements, next((item.reason for item in items if item.reason), reason)
         references = {requirements[item.id]['reference_file_id'] for item in ready}
-        files = await owned_check_files(self.db, self.project_id, (references - {None}) | {product.file_id}, lock=lock_files)
+        content = isinstance(product, CanvasCheckContent)
+        files = await owned_check_files(self.db, self.project_id, (references - {None}) | {product.file_id},
+            lock=lock_files, content_ref=f'{canvas_id}:{product.card_id}' if content else None)
         product_file = files.get(product.file_id)
+        if content:
+            for (edge, _), group in visual_check_groups(ready, requirements).items():
+                if not product_file or product_file.type != product.modality:
+                    failure = '内容卡素材不存在或无权读取'
+                else:
+                    key = product_file.storage_key
+                    if product.modality == 'image':
+                        readable = await load_private_image(key)
+                    elif edge == VIDEO_SEQUENCE:
+                        readable = await load_private_video_sequence(key, include_audio=False)
+                    else:
+                        readable = await load_private_video_frame(key, edge)
+                    if readable:
+                        continue
+                    failure = '内容卡素材无法读取，请检查文件、格式、容量和时长'
+                unavailable_ids = {row['item_id'] for row in group}
+                for item in ready:
+                    if item.id in unavailable_ids:
+                        item.availability, item.reason = 'unavailable', failure
+            return items, requirements, None if any(item.availability == 'ready' for item in ready) else ready[0].reason
         for item in ready:
             reference = requirements[item.id]['reference_file_id']
             if not product_file or product_file.type != product.modality:
@@ -298,7 +335,7 @@ class CanvasPostChecks:
             configuration=check_configuration(card, product=True),
             enabled_item_ids=[item.id for item in preview.items if item.enabled])
         tasks = {}
-        if selected and model and (content or product.modality == 'text'):
+        if selected and model and (content or product).modality == 'text':
             task = await TaskService(self.db).submit(kind='canvas_check', project_id=self.project_id,
                 target_type=CHECK_REPORT_TARGET, target_id=report.id, title=PRODUCT_TEXT_LABEL,
                 provider_id=model.provider_id, expected_target_version=preview.revision, snapshot={
@@ -318,7 +355,7 @@ class CanvasPostChecks:
 
     async def _submit_visual(self, report, selected, observations, model, revision):
         """Store actual file identities and a private model route before Worker reads bytes."""
-        product = report.product
+        product = report.content or report.product
         tasks = {}
         for (edge, reference_id), requirements in visual_check_groups(selected, observations).items():
             inputs = [('check_product', 0, product.file_id)]
@@ -326,7 +363,7 @@ class CanvasPostChecks:
                 inputs.append(('check_reference', 0, reference_id))
             observation = {'file_id': product.file_id, 'modality': product.modality, 'frame_edge': edge,
                            'reference_file_id': reference_id, 'requirements': requirements,
-                           'incomplete': product.generation_status != 'succeeded'}
+                           'incomplete': report.product is not None and product.generation_status != 'succeeded'}
             category, title = VISUAL_PRODUCT_CHECK, VISUAL_PRODUCT_LABEL
             if edge == VIDEO_SEQUENCE:
                 category, title = VIDEO_PRODUCT_CHECK, VIDEO_PRODUCT_LABEL

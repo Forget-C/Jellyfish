@@ -13,7 +13,7 @@ import { CanvasEditorFooter, CanvasEditorTitle } from './CanvasCardEditor'
 import { CanvasEditorTabs } from './CanvasEditorTabs'
 import { JointCheckPanel } from './JointCheckPanel'
 import { PostCheckPanel } from './PostCheckPanel'
-import { BasisDetails, CheckReportDetails, StandardScope } from './CheckReportDetails'
+import { BasisDetails, CheckReportDetails, FixedContent, StandardScope } from './CheckReportDetails'
 import { checkApplicability, productApplicability, reportPending, useCheckCard } from './CheckCardSession'
 import './checkCard.css'
 
@@ -225,8 +225,13 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
             </section> }],
           ...contentTarget ? [{ key: 'post', label: uiText("产物验收"), children:
             <section className="canvas-editor-tab-page generation-check-page">
-              <strong>{uiText("文本内容卡")} · {contentTarget.id}</strong>
-              <p style={{ whiteSpace: 'pre-wrap' }}>{state.preview?.content?.text}</p>
+              <strong>{targetName} · {contentTarget.id}</strong>
+              {state.preview?.content?.file_id
+                ? <FixedContent content={state.preview.content} active={visible && tab === 'post'} />
+                : <p style={{ whiteSpace: 'pre-wrap' }}>{state.preview?.content?.text}</p>}
+              {state.preview?.observation_method === 'video_frame' && <p>{uiText("只观察实际解码的静帧。其他时刻、动作过程和音轨未核验。")}</p>}
+              {(state.preview?.observation_method === 'video_sequence' || state.preview?.observation_method === 'video_mixed')
+                && <p>{uiText("视频序列按采样画面核对可见过程，证据时间为模型估计。音轨和声画同步未核验。")}</p>}
               {items.map(item => <div className="generation-check-item" key={item.id}>
                 <span>{itemName(item)}</span>
                 {item.reason && <p>{item.reason}</p>}
