@@ -79,6 +79,8 @@ node front/tests/shellFocus.browser.mjs
 
 - `chapter-canvas` 从章节和项目概览打开画布抽屉，验证直接创建、封面、管理和编辑器返回。
 - `storyboard-draft` 验证手动与智能划分、自动保存、编辑权和恢复。`storyboard-impact` 验证修改依据与交付前确认。
+- `storyboard-preset` 和 `storyboard-availability` 分别验证草稿的初始模型与重划继承、目标模型停用与交付边界。
+- `chapter-identity` 核对多场对象和专用参考，`chapter-delivery-progress` 验证交付只读、回执核实及失败重试。
 - `chapter-delivery` 通过隔离后端与真实 Worker 验证对象参考、多场任务、答复、取消、失败恢复、首次交付和返回。
 - `scene-canvas-legacy-routes` 验证旧管理页、场次列表、单场分镜地址不可访问，旧查询参数不会启动制作流程。
 - `scene-canvas-workbench` 等场次媒体回归使用公开接口准备独立场次。单独运行 `independent-canvas` 验证自由画布与项目画布隔离。
