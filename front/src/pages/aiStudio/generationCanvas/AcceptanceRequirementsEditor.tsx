@@ -1,5 +1,7 @@
-import { useState } from 'react'
-import { Checkbox, Flex, Input, Select, Switch } from 'antd'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { MoreOutlined } from '@ant-design/icons'
+import { Checkbox, Dropdown, Flex, Input, Select, Switch } from 'antd'
 import type { CheckCard, AcceptanceCriterionCard, AcceptanceRequirement, ShotDesignCard, ImageModelCard, TextModelCard, VideoModelCard } from '../../../services/generated'
 import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
 import { WorkbenchModal } from '../../../components/workbench/WorkbenchModal'
@@ -7,10 +9,12 @@ import { useUiText } from '../../../uiText'
 import type { CardRendererProps } from './rendererRegistry'
 
 type Props = Pick<CardRendererProps, 'document' | 'disabled' | 'onChange' | 'onAcceptanceToggle' | 'onLinkShot'> & {
+  footer?: HTMLElement | null
+  onUndoDesign?: () => void
   card: CheckCard | AcceptanceCriterionCard | ImageModelCard | TextModelCard | VideoModelCard
 }
 
-export function AcceptanceRequirementsEditor({ card, document, disabled, onChange, onAcceptanceToggle, onLinkShot }: Props) {
+export function AcceptanceRequirementsEditor({ card, document, disabled, onChange, onAcceptanceToggle, onLinkShot, footer, onUndoDesign }: Props) {
   const uiText = useUiText()
   const [open, setOpen] = useState(false)
   const [shotId, setShotId] = useState<string>()
@@ -18,7 +22,32 @@ export function AcceptanceRequirementsEditor({ card, document, disabled, onChang
   const items = card.acceptance_requirements || []
   const groups = document.cards?.filter((group): group is AcceptanceCriterionCard => group.type === 'direction.criterion') || []
   const save = (next: AcceptanceRequirement[]) => onChange({ ...card, acceptance_requirements: next })
+  const list = useRef<HTMLDivElement>(null)
+  const fresh = useRef<string>()
+  const [focusId, setFocusId] = useState<string>()
+  useLayoutEffect(() => {
+    if (!footer) { fresh.current = undefined; return }
+    if (!focusId) return
+    const input = list.current?.querySelector<HTMLTextAreaElement>(`[data-requirement-id="${CSS.escape(focusId)}"] textarea`)
+    input?.scrollIntoView({ block: 'nearest' })
+    input?.focus({ preventScroll: true })
+    setFocusId(undefined)
+  }, [focusId, footer])
+  const add = () => {
+    // 只有本次打开后新建且从未改过的空行可复用，旧空行保留独立身份。
+    const empty = items.find(item => item.id === fresh.current)
+    if (empty && !empty.content && empty.enabled !== false && (!empty.stage || empty.stage === 'both')
+      && (!empty.importance || empty.importance === 'required') && !empty.source && !empty.scope) {
+      setFocusId(empty.id)
+      return
+    }
+    const id = crypto.randomUUID()
+    fresh.current = id
+    save([...items, { id, content: '' }])
+    setFocusId(id)
+  }
   const move = (index: number, delta: number) => {
+    fresh.current = undefined
     const next = [...items]
     next.splice(index + delta, 0, ...next.splice(index, 1))
     save(next)
@@ -30,7 +59,7 @@ export function AcceptanceRequirementsEditor({ card, document, disabled, onChang
   const shots = document.cards?.filter((item): item is ShotDesignCard => item.type === 'direction.shot') ?? []
   const shot = shots.find(item => item.id === shotId)
   const missing = shot?.productions?.some(item => !linked.has(item.model_card_id))
-  const editor = <Flex vertical gap="middle" data-design-field="acceptance_requirements">
+  const editor = <Flex ref={list} vertical gap="middle" data-design-field="acceptance_requirements">
     {review && <label>{uiText('验收卡名称')}<Input aria-label={uiText('验收卡名称')} disabled={disabled}
       value={(card as CheckCard).name} onChange={event => onChange({ ...card as CheckCard, name: event.target.value })} /></label>}
     {card.type === 'direction.criterion' && <details>
@@ -47,7 +76,7 @@ export function AcceptanceRequirementsEditor({ card, document, disabled, onChang
         {uiText('关联到本镜头全部制作')}
       </WorkbenchButton>
     </Flex>}
-    <span>{uiText('关联验收要求不会修改提示词或自动发起检查。')}</span>
+    {!review && <span>{uiText('关联验收要求不会修改提示词或自动发起检查。')}</span>}
     {onAcceptanceToggle && groups.map(group => <div key={group.id}>
       <Checkbox checked={document.edges?.some(edge => edge.target_card === card.id && edge.target_port === 'acceptance_basis' && edge.source_card === group.id) || false}
         disabled={disabled || !group.name?.trim()} onChange={event => onAcceptanceToggle(group.id, event.target.checked)}>
@@ -57,9 +86,12 @@ export function AcceptanceRequirementsEditor({ card, document, disabled, onChang
     </div>)}
     {onAcceptanceToggle && <strong>{uiText('本卡局部要求')}</strong>}
     {items.map((item, index) => {
-      const update = (patch: Partial<AcceptanceRequirement>) => save(items.map(other => other.id === item.id ? { ...item, ...patch } : other))
-      return <Flex vertical gap="small" key={item.id}>
-        <Input.TextArea placeholder={uiText('例如：右手始终握伞')} autoSize={{ minRows: 2, maxRows: 8 }} maxLength={16000} disabled={disabled} aria-label={uiText('要求内容 {{index}}', { index: index + 1 })} value={item.content} onChange={event => update({ content: event.target.value })} />
+      const update = (patch: Partial<AcceptanceRequirement>) => {
+        if (item.id === fresh.current) fresh.current = undefined
+        save(items.map(other => other.id === item.id ? { ...item, ...patch } : other))
+      }
+      return <Flex vertical gap="small" key={item.id} data-requirement-id={item.id}>
+        <Input.TextArea placeholder={uiText('例如：右手始终握伞')} autoSize={{ minRows: review ? 1 : 2, maxRows: 8 }} maxLength={16000} disabled={disabled} aria-label={uiText('要求内容 {{index}}', { index: index + 1 })} value={item.content} onChange={event => update({ content: event.target.value })} />
         <Flex wrap gap="small" align="center">
           {!review && <Input style={{ width: 160 }} disabled={disabled} maxLength={1000} aria-label={uiText('适用范围')} placeholder={uiText('适用范围')} value={item.scope} onChange={event => update({ scope: event.target.value })} />}
           {!review && <Input style={{ width: 160 }} disabled={disabled} maxLength={1000} aria-label={uiText('来源')} placeholder={uiText('来源')} value={item.source} onChange={event => update({ source: event.target.value })} />}
@@ -68,13 +100,34 @@ export function AcceptanceRequirementsEditor({ card, document, disabled, onChang
           <Select aria-label={uiText('检查阶段')} disabled={disabled} value={item.stage || 'both'} onChange={stage => update({ stage })}
             options={[{ value: 'both', label: uiText('生成前后') }, { value: 'pre', label: uiText('生成前') }, { value: 'post', label: uiText('生成后') }]} />
           <Switch disabled={disabled} aria-label={uiText('启用')} checked={item.enabled !== false} onChange={enabled => update({ enabled })} />
-          <WorkbenchButton disabled={disabled || !index} onClick={() => move(index, -1)}>{uiText('上移')}</WorkbenchButton>
-          <WorkbenchButton disabled={disabled || index === items.length - 1} onClick={() => move(index, 1)}>{uiText('下移')}</WorkbenchButton>
-          <WorkbenchButton disabled={disabled} variant="danger" onClick={() => save(items.filter(other => other.id !== item.id))}>{uiText('删除')}</WorkbenchButton>
+          {review ? <Dropdown trigger={['click']} disabled={disabled} menu={{ items: [
+            { key: 'up', label: uiText('上移'), disabled: !index, onClick: () => move(index, -1) },
+            { key: 'down', label: uiText('下移'), disabled: index === items.length - 1, onClick: () => move(index, 1) },
+            { key: 'remove', label: uiText('删除'), danger: true, onClick: () => save(items.filter(other => other.id !== item.id)) },
+          ] }}>
+            <WorkbenchButton variant="quiet" disabled={disabled} icon={<MoreOutlined />}
+              aria-label={uiText('更多操作：{{name}}', { name: uiText('要求内容 {{index}}', { index: index + 1 }) })} />
+          </Dropdown> : <>
+            <WorkbenchButton disabled={disabled || !index} onClick={() => move(index, -1)}>{uiText('上移')}</WorkbenchButton>
+            <WorkbenchButton disabled={disabled || index === items.length - 1} onClick={() => move(index, 1)}>{uiText('下移')}</WorkbenchButton>
+            <WorkbenchButton disabled={disabled} variant="danger" onClick={() => save(items.filter(other => other.id !== item.id))}>{uiText('删除')}</WorkbenchButton>
+          </>}
         </Flex>
+        {review && item.source && <small className="check-requirement-source">{uiText('来源：{{name}}', { name: item.source })}</small>}
       </Flex>
     })}
-    <WorkbenchButton disabled={disabled} onClick={() => save([...items, { id: crypto.randomUUID(), content: '' }])}>{uiText('添加要求')}</WorkbenchButton>
+    {!review && <WorkbenchButton disabled={disabled} onClick={() => save([...items, { id: crypto.randomUUID(), content: '' }])}>{uiText('添加要求')}</WorkbenchButton>}
+    {review && footer && createPortal(<div className="check-requirement-actions">
+      <div>
+        <span>{uiText('启用 {{enabled}} 条 · 共 {{total}} 条', {
+          enabled: items.filter(item => item.enabled !== false && item.content.trim()).length, total: items.length,
+        })}</span>
+        <span>{uiText('关联目标 {{count}} 张', { count: new Set(document.edges?.filter(edge =>
+          edge.target_card === card.id && edge.target_port === 'check_basis').map(edge => edge.source_card)).size })}</span>
+      </div>
+      <WorkbenchButton variant="quiet" disabled={disabled || !onUndoDesign} onClick={onUndoDesign}>{uiText('撤销')}</WorkbenchButton>
+      <WorkbenchButton variant="primary" disabled={disabled} onClick={add}>{uiText('添加要求')}</WorkbenchButton>
+    </div>, footer)}
   </Flex>
   if (review || card.type === 'direction.criterion') return editor
   return <>

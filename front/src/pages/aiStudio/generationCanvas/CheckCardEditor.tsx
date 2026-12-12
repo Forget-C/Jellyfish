@@ -209,7 +209,8 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
         <CanvasEditorTabs activeKey={tab} onChange={setTab} items={[
           ...direct ? [] : [{ key: 'requirements', label: uiText("验收要求"), children:
             <section className="canvas-editor-tab-page generation-check-page">
-              <AcceptanceRequirementsEditor card={card} document={state.document} disabled={disabled} onChange={onChange} />
+              <AcceptanceRequirementsEditor footer={tab === 'requirements' && visible ? footer : null}
+                onUndoDesign={state.onUndoDesign} card={card} document={state.document} disabled={disabled} onChange={onChange} />
             </section> }],
           { key: 'pre', label: uiText("生成前检查"), forceRender: true, children: pre },
           { key: 'post', label: uiText("生成后检查"), forceRender: true, children: editorOpen && <PostCheckPanel key={state.targetId} checkModelId={state.checkModelId} modelName={state.modelName}
@@ -236,7 +237,6 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
           options={modelOptions} onChange={state.setCheckModelId} />
       </label>}
       <div ref={setFooter}>
-        {tab === 'requirements' && <Button variant="quiet" disabled={disabled || !state.onUndoDesign} onClick={state.onUndoDesign}>{uiText("撤销")}</Button>}
         {tab === 'pre' && action}
         {tab === 'history' && <Button variant="quiet" disabled={loading} onClick={state.refresh}>{uiText("刷新")}</Button>}
       </div>
