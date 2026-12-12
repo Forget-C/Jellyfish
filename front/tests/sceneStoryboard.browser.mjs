@@ -1,14 +1,14 @@
-import { selectPreparedCharacter, storyboardCanvasApi } from './storyboard-canvas-fixture.mjs'
+import { storyboardCanvasApi } from './storyboard-canvas-fixture.mjs'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { prepareImageScene } from './sceneImageFixture.mjs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createServer } from 'vite'
 import { browserOutput, browserCleanup, captureBackend } from './browser-runtime.mjs'
-import { omitMissingStoryboardImages, openStoryboardDefaultModels, openReadyStoryboard, closeCanvasDetails, openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
+import { omitMissingStoryboardImages, openStoryboardDefaultModels, closeCanvasDetails, openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 
 const { chromium } = createRequire(import.meta.url)('playwright')
 const root = fileURLToPath(new URL('..', import.meta.url))
@@ -37,31 +37,18 @@ try {
   }
   assert.ok(ready)
   await request(`${studio}/chapters`, 'POST', { id: chapter, project_id: project, index: 0, title: '候车', raw_text: excerpt })
-  const scenes = `${studio}/projects/${project}/directing/chapters/${chapter}/sequences`
-  const sequence = await request(scenes, 'POST', { title: '两人等候', position: 0,
-    source_version: createHash('sha256').update(excerpt).digest('hex'), span: { start: 0, end: Array.from(excerpt).length } })
   server = await createServer({ root, cacheDir: join(output, 'vite-cache'), server: { host: '127.0.0.1', port: 4260, strictPort: true, proxy: { '/api': api } } })
   await server.listen()
   browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL })
   page = await browser.newPage({ viewport: { width: 1440, height: 960 } })
   await page.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
   page.setDefaultTimeout(16000)
-  const prep = `http://127.0.0.1:4260/projects/${project}/chapters/${chapter}/workbench-management?sequence=${sequence.id}&step=storyboard`
-  await page.goto(prep.replace('step=storyboard', 'step=objects'))
-  await page.getByRole('button', { name: '提取对象', exact: true }).click()
-  await page.locator('.ant-modal-confirm').filter({ hasText: '确认提取对象？' }).getByRole('button', { name: '开始提取', exact: true }).click()
-  const front = page.getByRole('region', { name: '阿同 · 前门的阿同', exact: true })
-  const resourceImages = `${studio}/entities/character/object-browser-character/images`
-  const referenceImage = (await request(resourceImages)).items[0]
-  await request(`${resourceImages}/${referenceImage.id}`, 'PATCH', { is_primary: true })
-  await selectPreparedCharacter(page, front, '已有角色')
-  // 通过公开接口建立旧图片分镜，验证现有画布的编辑与引用契约。
+  const { generate, url } = await prepareImageScene(request, studio, project, 'http://127.0.0.1:4260', chapter, excerpt, '前门的阿同')
   const storyboardName = '完整图片分镜验收'
-  await request(`${scenes}/${sequence.id}/storyboards`, 'POST', {
+  const task = await generate({
     request_id: 'existing-image-storyboard', name: storyboardName, mode: 'complete', pending_modality: 'image',
   })
-  await page.goto(prep)
-  await openReadyStoryboard(page, storyboardName)
+  await page.goto(url(task.canvas_id))
   const id = new URL(page.url()).searchParams.get('canvas')
   const canvas = `${studio}/generation-canvases/${id}?project_id=${project}`
   const read = () => request(canvas)
@@ -120,17 +107,16 @@ try {
   assert.equal(result.source_locator, '前门的阿同拿着信封。')
   assert.equal(result.extraction_context, 'storyboard')
   assert.ok(edited.document.storyboard.origins[shots[0].card_id].manually_edited)
-  await page.goto(`http://127.0.0.1:4260/projects/${project}/chapters/${chapter}/sequences/${sequence.id}/canvas-workbench?canvas=${id}`)
+  await page.goto(url(id))
   await page.getByRole('button', { name: '适应全部', exact: true }).click()
   await openCanvasCard(page, shots[0].card_id)
   await visible.waitFor()
   assert.equal(await visible.innerText(), result.text)
   await page.screenshot({ path: join(output, 'storyboard-edited.png'), animations: 'disabled' })
-  await request(`${scenes}/${sequence.id}/storyboards`, 'POST', {
+  const faithfulTask = await generate({
     request_id: 'historical-faithful-storyboard', name: '忠实分镜验收', mode: 'faithful', pending_modality: 'video',
   })
-  await page.goto(prep)
-  await openReadyStoryboard(page, '忠实分镜验收')
+  await page.goto(url(faithfulTask.canvas_id))
   const faithfulId = new URL(page.url()).searchParams.get('canvas')
   assert.notEqual(faithfulId, id)
   const faithfulRead = () => request(`${studio}/generation-canvases/${faithfulId}?project_id=${project}`)

@@ -1,14 +1,14 @@
-import { selectPreparedCharacter, storyboardCanvasApi } from './storyboard-canvas-fixture.mjs'
+import { storyboardCanvasApi } from './storyboard-canvas-fixture.mjs'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { prepareImageScene } from './sceneImageFixture.mjs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createServer } from 'vite'
 import { browserOutput, browserCleanup, captureBackend } from './browser-runtime.mjs'
-import { openReadyStoryboard, closeCanvasDetails, openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
+import { closeCanvasDetails, openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 
 const { chromium } = createRequire(import.meta.url)('playwright')
 const root = fileURLToPath(new URL('..', import.meta.url))
@@ -38,40 +38,19 @@ try {
   }
   assert.ok(ready)
   await request(`${studio}/chapters`, 'POST', { id: chapter, project_id: project, index: 0, title: '码头', raw_text: excerpt })
-  const sequences = `${studio}/projects/${project}/directing/chapters/${chapter}/sequences`
-  const sequence = await request(sequences, 'POST', { title: '打开铜匣', position: 0,
-    source_version: createHash('sha256').update(excerpt).digest('hex'), span: { start: 0, end: Array.from(excerpt).length } })
   server = await createServer({ root, cacheDir: join(output, 'vite-cache'), server: { host: '127.0.0.1', port: 4319, strictPort: true, proxy: { '/api': api } } })
   await server.listen()
   browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL })
   const page = await browser.newPage({ viewport: { width: 1440, height: 960 } })
   await page.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
   page.setDefaultTimeout(20000)
-  const prep = `${origin}/projects/${project}/chapters/${chapter}/workbench-management?sequence=${sequence.id}&step=storyboard`
-  await page.goto(prep.replace('step=storyboard', 'step=objects'))
-  await page.getByRole('button', { name: '提取对象', exact: true }).click()
-  await page.locator('.ant-modal-confirm').filter({ hasText: '确认提取对象？' }).getByRole('button', { name: '开始提取', exact: true }).click()
-  const object = page.getByRole('region', { name: '林舟 · 林舟在码头', exact: true })
-  const resourceImages = `${studio}/entities/character/object-browser-character/images`
-  const referenceImage = (await request(resourceImages)).items[0]
-  await request(`${resourceImages}/${referenceImage.id}`, 'PATCH', { is_primary: true })
-  await selectPreparedCharacter(page, object, '已有角色')
-  await page.getByRole('navigation', { name: '制作步骤' }).getByRole('button', { name: '分镜画布', exact: true }).click()
-  // 使用已指定生产模型的任务验证历史/API 客户端的模型分段契约。
+  const { generate, url } = await prepareImageScene(request, studio, project, origin, chapter, excerpt, '林舟在码头')
   const storyboardName = '分段分镜验收'
-  const task = await request(`${sequences}/${sequence.id}/storyboards`, 'POST', {
+  const task = await generate({
     name: storyboardName, mode: 'complete', request_id: 'scope-with-production-model',
     production_model_id: 'scope-browser-video',
   })
-  let outcome
-  for (let attempt = 0; attempt < 150; attempt++) {
-    outcome = await request(`${sequences}/${sequence.id}/storyboards/${task.task_id}`)
-    if (['succeeded', 'failed'].includes(outcome.status)) break
-    await delay(100)
-  }
-  assert.equal(outcome.status, 'succeeded', outcome.error)
-  await page.goto(prep)
-  await openReadyStoryboard(page, storyboardName)
+  await page.goto(url(task.canvas_id))
   const id = new URL(page.url()).searchParams.get('canvas')
   const path = `${studio}/generation-canvases/${id}?project_id=${project}`
   const poll = async predicate => {
