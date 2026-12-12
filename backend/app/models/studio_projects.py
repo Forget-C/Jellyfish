@@ -116,13 +116,13 @@ class Chapter(Base, TimestampMixin):
     @property
     def next_canvas_name(self) -> str:
         """显示预计名称，首次持久化时在章节锁内重新计算。"""
-        suffix = f" · 画布 {self.canvas_serial + 1:02d}"
+        suffix = f" · 画布 {(self.canvas_serial or 0) + 1:02d}"
         return self.title[:255 - len(suffix)] + suffix
 
     def allocate_canvas_name(self) -> str:
         """调用方已锁定当前章节，手工命名的方案同样占用序号。"""
         name = self.next_canvas_name
-        self.canvas_serial += 1
+        self.canvas_serial = (self.canvas_serial or 0) + 1
         return name
 
     source_explanations: Mapped[list[dict] | None] = mapped_column(JSON, nullable=True)
