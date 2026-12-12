@@ -12,7 +12,7 @@ export type AdoptedObject = {
     name: string;
     description: string;
     excerpt: string;
-    span: SourceSpan;
+    span: (SourceSpan | null);
     suggested_asset_id?: (string | null);
     suggested_story_id?: (string | null);
     asset_id?: (string | null);

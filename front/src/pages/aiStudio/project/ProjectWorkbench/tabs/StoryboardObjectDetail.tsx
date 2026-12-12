@@ -163,13 +163,16 @@ export function StoryboardObjectDetail({ target, draft, scene, back, locateConfl
         onChange={event => setDescription(event.target.value)} />
     </label>
     {adding ? <>
-      <h4>{uiText("本场原文")}</h4>
+      <h4>{uiText("本场原文")} · {uiText("可选")}</h4>
       <textarea ref={source} readOnly rows={4} aria-label={uiText("本场原文")} value={raw} />
       <Space wrap>
         <Button disabled={busy} onClick={link}>{uiText("确定选段")}</Button>
-        {span ? <span>{uiText("原文依据")} · {sourceSlice(raw, span)}</span> : uiText("请先选择一段原文")}
+        {span ? <>
+          <span>{uiText("原文依据")} · {sourceSlice(raw, span)}</span>
+          <Button disabled={busy} onClick={() => setSpan(null)}>{uiText("取消选段")}</Button>
+        </> : uiText("未关联原文")}
       </Space>
-    </> : <Space wrap>
+    </> : !span ? <span>{uiText("未关联原文")}</span> : <Space wrap>
       <span>{uiText("原文依据")} · {item.excerpt}</span>
       <Button type="link" ref={locateButton} onClick={locate}>{uiText("定位原文")}</Button>
     </Space>}
@@ -211,7 +214,7 @@ export function StoryboardObjectDetail({ target, draft, scene, back, locateConfl
     <Space wrap>
       {review && <Button disabled={disabled || !changed}
         onClick={() => void save('stage')}>{uiText("暂存候选修改")}</Button>}
-      <Button type="primary" loading={saving} disabled={disabled || (adding && !span) || (saved && !changed) || (!!previous && !dirty && !candidateChanged(staged))}
+      <Button type="primary" loading={saving} disabled={disabled || (saved && !changed) || (!!previous && !dirty && !candidateChanged(staged))}
         onClick={() => void save()}>{saved ? uiText(textChanged ? "保存本场对象" : "保存对象参考") : uiText("确认采用")}</Button>
     </Space>
     {!!related.length && <h4>{uiText("同一身份")}</h4>}

@@ -2,11 +2,12 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { AdoptedObject } from './AdoptedObject';
 import type { SceneObjectCandidate } from './SceneObjectCandidate';
 export type CrossSceneItem = {
     scene_id: string;
     task_id: (string | null);
-    candidate: SceneObjectCandidate;
+    candidate: (SceneObjectCandidate | AdoptedObject);
     adopted: boolean;
     selected?: (boolean | null);
     read_only?: boolean;

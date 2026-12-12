@@ -44,7 +44,8 @@ def storyboard_design_fields() -> dict[str, list[str]]:
 def storyboard_design_inputs(args: dict) -> dict:
     """Expose only frozen evidence and the shared design vocabulary to the model."""
     inputs = {'mode': args['mode'], 'script_text': args['script_text'],
-            'objects': [{key: item[key] for key in ('id', 'kind', 'name', 'excerpt', 'story_id', 'description') if key in item}
+            'objects': [{key: item[key] for key in ('id', 'kind', 'name', 'excerpt', 'story_id', 'description',
+                                                       'manual_scene_id', 'span') if key in item}
                         for item in args['objects']],
             'source_explanations': args.get('source_explanations', []), 'source_start': args.get('source_start'),
             'shooting_notes': args.get('shooting_notes', []), 'supported_design_fields': storyboard_design_fields(),
@@ -241,10 +242,13 @@ class StoryboardAssembly:
         return {'card_id': self.baseline.fixed_source.card_id, 'field_id': field_id,
                 'start': start, 'end': end, 'excerpt': excerpt, 'source_version': self.args['source_version']}
 
-    def _card(self, key: str, card_type: str, *, sources: list[dict] | None = None, **fields) -> dict:
+    def _card(self, key: str, card_type: str, *, sources: list[dict] | None = None,
+              manual_scene_id: str | None = None, **fields) -> dict:
         card = {'id': self._id(f'{key}:{card_type}'), 'type': card_type, **fields}
         self.document['cards'].append(card)
         self.index['origins'][card['id']] = {'semantic_key': key, 'sources': sources or []}
+        if manual_scene_id:
+            self.index['origins'][card['id']]['manual_scene_ids'] = [manual_scene_id]
         return card
 
     def _edge(self, source: dict, port: str, target: dict, target_port: str) -> str:
@@ -291,18 +295,22 @@ class StoryboardAssembly:
                 distinct_name = f'{name[:244]}（{number}）'
                 number += 1
             names.add((category, distinct_name))
-            source = self._source(row['excerpt'])
+            manual = row.get('manual_scene_id')
+            span = row.get('span') if manual else None
+            sources = [] if manual and not row['excerpt'] else [
+                self._source(row['excerpt'], start=span['start'] if span else None)]
+            origin = {'sources': sources, 'manual_scene_id': manual}
             key = f'object:{object_id}'
-            description = self._card(key, f'content.{category}', sources=[source], name=distinct_name,
-                                     object_id=object_id, text=row['excerpt'])
-            reference = self._card(key + ':ref', f'reference.{category}', sources=[source], type_version=2,
+            description = self._card(key, f'content.{category}', **origin, name=distinct_name,
+                                     object_id=object_id, text=row['excerpt'] or row.get('description') or name)
+            reference = self._card(key + ':ref', f'reference.{category}', **origin, type_version=2,
                                    name=distinct_name, name_binding=self._output(description, 'object', object_id))
             self._edge(description, 'object', reference, 'name')
             members += [description['id'], reference['id']]
             if self.args.get('scene_object_sequence_id') and 'semantic_id' not in row:
                 reference['scene_object_source'] = {'sequence_id': self.args['scene_object_sequence_id'], 'object_id': object_id}
             elif file_id := row.get('image_file_id'):
-                image = self._card(key + ':image', 'content.image', file_id=file_id, sources=[source])
+                image = self._card(key + ':image', 'content.image', file_id=file_id, **origin)
                 self._edge(image, 'image', reference, 'image_source')
                 reference['image_binding'] = {'file_id': file_id, 'source': self._output(image, 'image')}
                 members.append(image['id'])

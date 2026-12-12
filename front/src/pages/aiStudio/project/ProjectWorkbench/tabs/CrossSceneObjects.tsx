@@ -166,7 +166,7 @@ export function CrossSceneObjects({ actions, blocked, projectId, chapterId, draf
         </Checkbox>
         {item.adopted && <Tag color="success">{uiText("已采用")}</Tag>}
         {unresolved(item) && <Tag color="warning">{uiText(item.reason!)}</Tag>}
-        <p>{item.candidate.description} · {item.candidate.excerpt}</p>
+        <p>{item.candidate.description} · {item.candidate.excerpt || uiText("未关联原文")}</p>
         {related.length > 1 && <p>{uiText("同一身份")} · {related.map(title).join('、')}</p>}
         {!item.read_only && selected.includes(value) && <Space wrap>
           <Select aria-label={uiText("{{name}}的故事身份", { name: name(item) })} placeholder={uiText("请选择故事身份")}

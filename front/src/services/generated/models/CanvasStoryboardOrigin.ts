@@ -10,6 +10,7 @@ import type { CanvasStoryboardApplicability } from './CanvasStoryboardApplicabil
 export type CanvasStoryboardOrigin = {
     semantic_key: string;
     sources?: Array<CanvasSourceIndex>;
+    manual_scene_ids?: Array<string>;
     manually_edited?: boolean;
     applicability?: (CanvasStoryboardApplicability | null);
 };

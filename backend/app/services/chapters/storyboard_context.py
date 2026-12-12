@@ -225,7 +225,14 @@ async def execution_inputs(db, project_id, draft, scene, context):
     option = await video_option(db, context.model_id) if context.model_id else None
     if context.objects:
         validate_assets(await WorkspaceService(db, project_id).assets(main_only=True), context.objects)
-    objects = [{**item.model_dump(include={'id', 'kind', 'name', 'excerpt', 'description', 'asset_id', 'image_file_id'}),
+    raw = draft.raw_text[scene.span.start:scene.span.end]
+    for item in context.objects:
+        if item.manual_scene_id and item.manual_scene_id != scene.id:
+            raise HTTPException(422, '请核对手动对象所属场次')
+        if item.span and (item.span.end > len(raw) or raw[item.span.start:item.span.end] != item.excerpt):
+            raise HTTPException(422, '请核对本场对象的原文选段')
+    fields = {'id', 'kind', 'name', 'excerpt', 'description', 'asset_id', 'image_file_id', 'manual_scene_id'}
+    objects = [{**item.model_dump(include=fields | {'span'} if item.manual_scene_id else fields),
                 'story_id': item.story_id or item.id}
                for item in context.objects]
     notes = [ShootingNote(id=scene.id, text=context.note, scope=scene.span.model_dump()).model_dump(mode='json')
