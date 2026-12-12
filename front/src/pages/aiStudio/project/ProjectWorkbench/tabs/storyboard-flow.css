@@ -80,3 +80,14 @@
   .storyboard-range-items { max-height: 28dvh; }
   .storyboard-range-items[data-expanded=false] { display: none; }
 }
+
+.storyboard-editor-fields {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}

@@ -111,13 +111,14 @@ export function StoryboardGeneration({ projectId, chapterId, draft, progress, on
         opinion: action === 'opinion' ? opinions[question.id] : null },
     }))
   }
+  const generateLabel = draft.scenes.length === 1 ? uiText("开始生成") : uiText("开始生成（{{count}} 场）", { count: pending.length })
   return <WorkspaceLayout className="storyboard-generation">
     <PageToolbar>
       {progress && summary}
       {!progress && <Button disabled={busy || !selected.length} onClick={() => setBatch(true)}>{uiText("批量选模")}</Button>}
       <Button disabled={busy} onClick={onBack}>{progress ? uiText("修改配置") : uiText("上一步")}</Button>
-      {(!draft.canvas_id || pending.length > 0 || !selected.length) && <Button disabled={busy || pending.some(missingContinuity) || !pending.length} type="primary" loading={submitting} onClick={() => generate()}>
-        {draft.scenes.length === 1 ? uiText("开始生成") : uiText("开始生成（{{count}} 场）", { count: pending.length })}
+      {(!draft.canvas_id || pending.length > 0 || !selected.length) && <Button aria-label={generateLabel} disabled={busy || pending.some(missingContinuity) || !pending.length} type="primary" loading={submitting} onClick={() => generate()}>
+        {generateLabel}
       </Button>}
       {progress && !!draft.runs?.length && draft.runs.length === selected.length && draft.runs.every(run => run.status === 'succeeded') && <Space wrap>
         {draft.runs.some(run => run.issues?.length) && <Checkbox checked={accepted} onChange={event => setAccepted(event.target.checked)}>

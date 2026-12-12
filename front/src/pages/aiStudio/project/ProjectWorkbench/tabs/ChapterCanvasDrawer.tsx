@@ -194,7 +194,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
             {uiText("查看待答复问题")}
           </Button>}
         </nav>
-        <fieldset disabled={editor.readOnly} style={{ display: 'contents' }}
+        <fieldset disabled={editor.readOnly} className="storyboard-editor-fields"
           onMouseDownCapture={event => { if (editor.readOnly) event.stopPropagation() }}
           onClickCapture={event => { if (editor.readOnly) event.stopPropagation() }}
           onKeyDownCapture={event => { if (editor.readOnly && event.key !== 'Escape') event.stopPropagation() }}>
