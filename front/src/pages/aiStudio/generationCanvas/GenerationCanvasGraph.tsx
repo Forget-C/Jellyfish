@@ -31,6 +31,7 @@ import type { CSSProperties, PointerEvent, ReactNode, SetStateAction } from 'rea
 import { AimOutlined, MinusOutlined, PlusOutlined, CloseOutlined, ScissorOutlined, GroupOutlined, MoreOutlined, AppstoreOutlined } from '@ant-design/icons'
 import { WorkbenchModal, WorkbenchDialogActions } from '../../../components/workbench/WorkbenchModal'
 import { WorkbenchIconButton } from '../../../components/workbench/WorkbenchButton'
+import { productionLabels } from './ShotProductions'
 import { CanvasToolbarMenu } from './CanvasToolbarMenu'
 import { ConfigProvider, Dropdown, Modal, Input, Select, Space, Tooltip, Image } from 'antd'
 import { StudioGenerationCanvasesService as Canvases, StudioFilesService, LlmService } from '../../../services/generated'
@@ -219,6 +220,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
   const connectionTrigger = useRef<HTMLElement>()
   const connectionMenu = useRef<HTMLDivElement>(null)
   const [detailTrigger, setDetailTrigger] = useState<HTMLElement>()
+  const [showAllProductions, setShowAllProductions] = useState(false)
   const [minimapOpen, setMinimapOpen] = useState(false)
   const [reason, setReason] = useState('')
   const [invalidRequirementNames, setInvalidRequirementNames] = useState<Set<string>>(() => new Set())
@@ -1425,6 +1427,30 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
     const stack = stackFor(id), frame = stack && groupFrames.get(stack.id)
     return frame ? sidePoint(frame, frame.width, frame.height, side) : sidePoint(point(id), cardSizes[id]?.width || 400, cardSizes[id]?.height || 172, side)
   }
+  // 制作归属只投影为视图，不写入素材线、端口排序或生成依赖。
+  const productionPaths = cards.flatMap(shot => {
+    if (!('productions' in shot) || !shot.productions?.length) return []
+    const source = shot.id
+    let segment = 0
+    return shot.productions.map(({ model_card_id: target, role }) => {
+      if (role === 'segment') segment++
+      if (!showAllProductions && !selected.includes(source) && !selected.includes(target)) return null
+      const sourceStack = stackFor(source), targetStack = stackFor(target)
+      if ((hidden.has(source) && !sourceStack) || (hidden.has(target) && !targetStack)
+        || (sourceStack && sourceStack.id === targetStack?.id)) return null
+      const sides = defaultSides(point(source), point(target))
+      const from = anchor(source, sides.source), to = anchor(target, sides.target)
+      // 与同端点的素材线分道，标签跟随三次曲线中点。
+      const lane = -48
+      const horizontal = Math.abs(to.x - from.x) >= Math.abs(to.y - from.y)
+      const text = uiText(productionLabels[role]) + (role === 'segment' ? ' ' + segment : '')
+      return <CanvasEdge key={JSON.stringify([source, target])} className="generation-production-edge"
+        d={connectionPath(from, to, sides.source, sides.target, lane)}
+        label={`${cardLabel(source)} → ${cardLabel(target)} · ${text}`}
+        caption={{ x: (from.x + to.x) / 2 + (horizontal ? 0 : lane * .75),
+          y: (from.y + to.y) / 2 + (horizontal ? lane * .75 : 0) - 6, text }} />
+    })
+  })
   const resultPath = (source: string, target: string, label: string, result: LinkedResult, adopted = false, edge?: GenerationEdge, lane = 0) => {
     const sides = defaultSides(point(source), point(target))
     const resultSource = edge ? result.output.source : undefined
@@ -1660,6 +1686,9 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
           onClick={() => { if (layout.canUndo) layout.undo(); else history?.undo() }}>{uiText("撤销布局整理")}</Button>
         <Button aria-label={minimapOpen ? uiText("收起小地图") : uiText("展开小地图")} aria-expanded={minimapOpen} onClick={() => setMinimapOpen(value => !value)}>{minimapOpen ? uiText("收起小地图") : uiText("展开小地图")}</Button>
         <Button aria-label={uiText("框选")} variant="quiet" aria-pressed={selecting} onClick={() => setSelecting(value => !value)}>{uiText("框选")}</Button>
+        <Button variant={showAllProductions ? "primary" : "quiet"} aria-pressed={showAllProductions} onClick={() => setShowAllProductions(value => !value)}>
+          {uiText("显示全部制作连线")}
+        </Button>
         <Select aria-label={uiText("选择连线")} placeholder={uiText("选择连线")} value={inspectedEdge?.id} allowClear showSearch optionFilterProp="label" style={{ width: '100%' }}
           options={visibleSourceEdges(document).map(edge => ({ value: edge.id, label: edgeLabel(edge) }))} onChange={id => selectEdge(id)} />
       </CanvasToolbarMenu>
@@ -1752,6 +1781,7 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
       {selectionBox && <div className="generation-selection-box" aria-hidden="true" style={{ left: selectionBox.x, top: selectionBox.y, width: selectionBox.width, height: selectionBox.height }} />}
       <div className="generation-world" onLoadCapture={measure} onLoadedMetadataCapture={measure} style={{ visibility: sizesReady ? undefined : 'hidden', transform: `translate(${transform.x}px, ${transform.y}px) scale(${transform.scale})`, '--generation-canvas-scale': transform.scale } as CSSProperties}>
         <svg className="generation-edges" width={12000} height={12000}>
+          {productionPaths}
           {linkedResults.map(result => resultPath(result.output.source.card_id, result.id, '随生成更新 · ' + linkedResultTitle(result.output), result))}
           {projectedConnections.map(({ edge, results, projected, direct }) => {
             if (projected) return [...results, ...direct.map(output => ({ id: edge.source_card, output }))].map((result, index) => {
