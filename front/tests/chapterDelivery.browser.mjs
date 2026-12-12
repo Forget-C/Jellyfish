@@ -878,7 +878,7 @@ try {
   for (let i = 0; i < 5; i++) await input.press('Shift+ArrowLeft')
   await button('添加场次').click()
   await button('确认本次划分').click()
-  await button('生成分镜（1 场）').click()
+  await button('生成剩余分镜（1 场）').click()
   await button('创建画布').waitFor()
   page.off('request', trackEditor)
   assert.ok(!editorCommands.includes('release'), '同一草稿切换原文不应释放编辑权')
