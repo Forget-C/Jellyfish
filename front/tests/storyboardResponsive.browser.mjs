@@ -1,0 +1,180 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { join } from 'node:path'
+import { chapterDeliveryRuntime } from './browser-runtime.mjs'
+
+const { api, studio, origin, device, output, cleanup } = await chapterDeliveryRuntime({
+  prefix: 'jellyfish-responsive-', port: 4828, apiPort: 8828,
+  env: { CANVAS_BROWSER_STORYBOARD_RECOVERY: '1', CANVAS_TEST_CONTEXT: '1', CANVAS_BROWSER_STORYBOARD_REEXTRACT: '1' },
+})
+const page = await device({ hasTouch: true, reducedMotion: 'reduce' })
+try {
+  const project = 'canvas-project'
+  const id = crypto.randomUUID()
+  const path = studio + '/chapters/costume/storyboard-drafts/' + id
+  const query = '?project_id=' + project
+  const send = async (url, data, method = data ? 'POST' : 'GET') => {
+    const response = await page.request.fetch(url, { method, data })
+    assert.ok(response.ok(), await response.text())
+    return (await response.json()).data
+  }
+  const read = () => send(path + query)
+  const text = '甲组。阿玉。乙组。窗。'
+  const source_version = createHash('sha256').update(text).digest('hex')
+  await send(studio + '/chapters', { id: 'costume', project_id: project, title: '换装', index: 0, raw_text: text,
+    source_explanations: [{ id: 'rain', policy_version: 2, source_version, excerpt: '窗', start: 9, end: 10, text: '窗是旧木窗' }] })
+  await send(path + query, { revision: 0, stage: 'configure', source_version,
+    scenes: [{ id: 'a', title: '甲组' + 'LongSceneName'.repeat(6), span: { start: 0, end: 6 } },
+      { id: 'b', title: '乙组', span: { start: 6, end: text.length } }] }, 'PUT')
+  const save = async data => send(path + '/context' + query, { revision: (await read()).revision, scene_id: 'b', ...data }, 'PUT')
+  await save({ note: '窗边停留', model_id: 'story-video-model', shooting_notes: [
+    { id: 'chapter', text: '全程低机位' }, { id: 'window', text: '逆光', choice: 'delegate', scope: { start: 9, end: 10 } },
+    { id: 'other', text: '全景', scope: { start: 0, end: 2 } }] })
+  const cup = crypto.randomUUID()
+  await save({ scope: 'object', object_id: cup, object_action: 'add', object_name: '杯子',
+    object_kind: 'prop', choices: { [cup]: null } })
+  const key = crypto.randomUUID()
+  await save({ scope: 'object', object_id: key, object_action: 'add', object_name: '小玉',
+    object_kind: 'character', object_description: '暗红外套', choices: { [key]: 'object-browser-character' },
+    expected_images: { [key]: 'object-browser-image' } })
+  const url = origin + '/projects/' + project + '?tab=chapters&canvases=costume&draft=' + id
+  const button = name => page.getByRole('button', { name, exact: true })
+  const drawer = page.getByRole('dialog', { name: /生成分镜/ })
+  const snapshot = name => page.screenshot({ path: join(output, name + '.png'), animations: 'disabled' })
+  const scenes = drawer.getByRole('navigation', { name: '场次范围' })
+  const sizes = [[1440, 900], [1366, 768], [1024, 440], [768, 760], [767, 760], [390, 844], [375, 768]]
+  const geometry = async (start, width, height) => {
+    await page.setViewportSize({ width, height })
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    await drawer.getByLabel('画布名称', { exact: true }).scrollIntoViewIfNeeded()
+    const frame = await drawer.boundingBox()
+    const top = await button('关闭').evaluate(node => {
+      while (!node.contains(document.querySelector('input[aria-label="画布名称"]'))) node = node.parentElement
+      return node.getBoundingClientRect().toJSON()
+    })
+    const content = await start.boundingBox()
+    if (width >= 1024) assert.equal(top.height, 56)
+    assert.equal(content.y - top.bottom, 12)
+    assert.equal(content.x - frame.x, width < 768 ? 16 : 20)
+    assert.deepEqual(await drawer.evaluate(node => [node, ...node.querySelectorAll('section, nav')]
+      .filter(el => el.scrollWidth > el.clientWidth + 1).map(el => [el.className, el.scrollWidth, el.clientWidth])), [])
+    if (width >= 768) {
+      const right = await drawer.locator('.storyboard-progress > .app-workspace-scroll:visible, .storyboard-division-panel:visible').boundingBox()
+      assert.equal(Math.round(right.x - content.x - content.width), 16)
+      assert.equal(Math.round(frame.x + frame.width - right.x - right.width), 20)
+    }
+    assert.deepEqual(await drawer.evaluate((node, min) => [...node.querySelectorAll('button')]
+      .filter(el => el.offsetHeight && el.offsetHeight < min).map(el => el.innerText), width < 768 ? 36 : 32), [])
+  }
+  const reader = drawer.getByRole('region', { name: '完整章节原文' })
+  await page.goto(origin + '/projects/' + project + '?tab=chapters&canvases=costume&draft=new')
+  await drawer.getByText('还没有场次').waitFor()
+  await geometry(reader, 1440, 900)
+  await snapshot('empty')
+  for (const theme of ['solid', 'gradient']) {
+    await page.evaluate(value => localStorage.setItem('jellyfish_appearance', value), theme)
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto(url + '&step=division&scene=b')
+    await drawer.getByText('2 场 · 全部覆盖', { exact: true }).waitFor({ state: 'attached' })
+    await reader.waitFor()
+    for (const size of sizes) await geometry(reader, ...size)
+    await reader.getByLabel('键盘／触屏选择').locator('xpath=ancestor::label').tap()
+    const source = reader.getByLabel('键盘或触屏选择原文')
+    await source.press('Home')
+    await source.press('Shift+ArrowRight')
+    await reader.getByText('已选 1 字').waitFor()
+    await button('场次列表').tap()
+    await snapshot('division-' + theme)
+    await button('查看原文').tap()
+    await reader.getByText('已选 1 字').waitFor()
+    assert.deepEqual(await source.evaluate(el => [el.selectionStart, el.selectionEnd]), [0, 1])
+    await button('取消选区').tap()
+    await button('1/3 场次划分').press('Enter')
+    await page.getByRole('menuitem', { name: '分镜配置' }).click()
+    await scenes.waitFor()
+    for (const size of sizes) {
+      await geometry(scenes, ...size)
+      if (size[0] === 1440) {
+        await snapshot('desktop-' + theme)
+        const batch = await button('批量提取对象').boundingBox()
+        const all = await drawer.getByRole('checkbox', { name: '全选' }).boundingBox()
+        assert.ok(Math.abs(batch.y + batch.height / 2 - all.y - all.height / 2) < 2)
+      }
+    }
+    await snapshot('config-' + theme)
+  }
+  const scope = button('生成范围')
+  await scope.tap()
+  const checkbox = drawer.getByRole('checkbox', { name: /^甲组/ })
+  await checkbox.tap()
+  await drawer.getByText('已选 1/2').waitFor()
+  const picker = drawer.getByRole('combobox', { name: '当前场次' })
+  await picker.tap()
+  await page.getByText(/^1 · 甲组/).last().tap()
+  await drawer.getByRole('heading', { name: /^甲组/ }).waitFor()
+  assert.ok(!await checkbox.isChecked())
+  await picker.tap()
+  await page.getByText('2 · 乙组', { exact: true }).last().tap()
+  await drawer.getByRole('heading', { name: '乙组' }).waitFor()
+  assert.ok(!await checkbox.isChecked())
+  await checkbox.tap()
+  await drawer.getByText('已选 2/2').waitFor()
+  await scope.tap()
+  const card = button('查看小玉详情')
+  await card.scrollIntoViewIfNeeded()
+  await snapshot('mobile-objects')
+  const before = await card.boundingBox()
+  await card.tap()
+  const detail = drawer.getByRole('region', { name: '对象详情' })
+  const note = detail.getByLabel('本场描述')
+  await note.fill('深色外套')
+  await snapshot('edit')
+  await detail.getByLabel('小玉的故事身份').press('Enter')
+  await page.keyboard.press('Escape')
+  await detail.getByRole('img', { name: '小玉已选参考图' }).tap()
+  await page.locator('.ant-image-preview').waitFor()
+  await page.keyboard.press('Escape')
+  await page.locator('.ant-image-preview').waitFor({ state: 'hidden' })
+  assert.equal(await note.inputValue(), '深色外套')
+  await button('返回分镜配置').tap()
+  await button('放弃修改').click()
+  await card.and(page.locator(':focus')).waitFor()
+  assert.deepEqual(await card.boundingBox(), before)
+  const controls = api + '/test/runtime-controls'
+  const control = async data => assert.ok((await page.request.post(controls, { data })).ok())
+  await control({ storyboard_release: 10, storyboard_review_release: 0, storyboard_review_fail_on: 1 })
+  await button('生成本场分镜').tap()
+  const progress = drawer.locator('.storyboard-sidebar')
+  const selector = drawer.getByRole('combobox', { name: '查看场次' })
+  await selector.waitFor()
+  const beforeRefresh = await progress.boundingBox()
+  const poll = page.waitForResponse(res => res.request().method() === 'GET' && res.url().includes('/storyboard-drafts/') && !res.url().includes('/editor'))
+  await control({ storyboard_review_release: 10 })
+  await poll
+  await button('重试本场').waitFor()
+  assert.deepEqual(await progress.boundingBox(), beforeRefresh)
+  await button('重试本场').scrollIntoViewIfNeeded()
+  await snapshot('retry')
+  await button('重试本场').tap()
+  await drawer.getByText('镜头草案', { exact: true }).waitFor()
+  for (const size of sizes) await geometry(progress, ...size)
+  await progress.getByText(/已完成 · 1 镜 · 乙组/).waitFor()
+  await drawer.getByText('生成依据', { exact: true }).click()
+  const evidence = drawer.getByRole('region', { name: '任务受理依据' })
+  await evidence.getByText('窗边停留').scrollIntoViewIfNeeded()
+  await snapshot('evidence')
+  await page.evaluate(() => localStorage.setItem('jellyfish_appearance', 'solid'))
+  await page.reload()
+  await selector.waitFor()
+  for (const size of sizes) await geometry(progress, ...size)
+  await geometry(progress, 1440, 900)
+  await drawer.getByText('生成依据', { exact: true }).click()
+  await evidence.getByText('窗边停留').scrollIntoViewIfNeeded()
+  await snapshot('desktop-evidence')
+} catch (error) {
+  await page.screenshot({ path: join(output, 'failure.png') })
+  throw error
+} finally {
+  console.log(output)
+  await cleanup()
+}

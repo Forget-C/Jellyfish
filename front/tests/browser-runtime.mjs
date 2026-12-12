@@ -70,8 +70,8 @@ export async function chapterDeliveryRuntime({ prefix, port, apiPort, env }) {
       server: { host: '127.0.0.1', port, strictPort: true, proxy: { '/api': api } } })
     await server.listen()
     browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL || 'chrome' })
-    const device = async () => {
-      const page = await browser.newPage()
+    const device = async options => {
+      const page = await browser.newPage(options)
       page.setDefaultTimeout(15000)
       await page.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
       return page
