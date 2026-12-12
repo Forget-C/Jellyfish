@@ -45,8 +45,24 @@
 #chapter-canvases .resource-editor-drawer-content,
 #chapter-canvases .resource-editor-drawer-content > div { display: flex; flex-direction: column; height: 100%; min-height: 0; gap: 12px; }
 .chapter-canvas-list { flex: 1; min-height: 0; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
-.chapter-canvas-list li { display: grid; gap: 4px; padding: 12px 4px; border-bottom: 1px solid var(--app-border); }
-.chapter-canvas-list a, .chapter-canvas-list small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.chapter-canvas-list a { font-weight: 600; }
-.chapter-canvas-list small { color: var(--app-text-secondary); }
+.chapter-canvas-row { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--app-border); }
+.chapter-canvas-open {
+  display: flex; flex: 1; align-items: center; min-width: 0; gap: 12px; padding: 12px 4px;
+  font: inherit; color: var(--app-text); text-align: left; background: transparent; border: 0; cursor: pointer;
+}
+.chapter-canvas-open:is(:hover, :focus-visible) { background: var(--app-selected); color: var(--app-accent); }
+.chapter-canvas-open:focus-visible { outline: 2px solid var(--app-accent); outline-offset: -2px; }
+.chapter-canvas-thumbnail {
+  display: flex; align-items: center; justify-content: center; flex: none; width: 88px; height: 44px; overflow: hidden;
+  border-radius: 6px; background: var(--app-selected); color: var(--app-muted); font-size: 18px;
+}
+.chapter-canvas-thumbnail img { min-width: 0; width: 100%; height: 100%; object-fit: cover; }
+.chapter-canvas-thumbnail .canvas-list-placeholder::before, .chapter-canvas-thumbnail .canvas-list-placeholder::after { display: none; }
+.chapter-canvas-info { display: grid; gap: 4px; min-width: 0; }
+.chapter-canvas-info strong, .chapter-canvas-info small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.chapter-canvas-info small { color: var(--app-text-secondary); }
+@media (max-width: 767px) {
+  .chapter-canvas-thumbnail { width: 72px; height: 36px; }
+  .chapter-canvas-open { gap: 10px; padding-block: 9px; }
+}
 .chapter-canvas-pages { display: flex; justify-content: center; align-items: center; gap: 12px; margin-top: auto; min-height: 40px; }

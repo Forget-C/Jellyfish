@@ -1,4 +1,4 @@
-import { renameFreeCanvas } from './generationCanvasWorkbench.browser-helpers.mjs'
+import { openCanvasSettings } from './generationCanvasWorkbench.browser-helpers.mjs'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createRequire } from 'node:module'
@@ -12,7 +12,7 @@ const root = fileURLToPath(new URL('..', import.meta.url))
 const output = await browserOutput('jellyfish-chapter-canvas-')
 const api = 'http://127.0.0.1:8591'
 const backend = spawn(process.env.CANVAS_TEST_PYTHON || 'python3', ['-m', 'tests.generation_canvas_browser_server'], {
-  cwd: join(root, '../backend'), env: { ...process.env, PYTHONPATH: join(root, '../backend'), CANVAS_BROWSER_DATABASE: join(output, 'browser.sqlite'), CANVAS_BROWSER_PORT: '8591' }, stdio: ['ignore', 'pipe', 'pipe'],
+  cwd: join(root, '../backend'), env: { ...process.env, PYTHONPATH: join(root, '../backend'), CANVAS_BROWSER_DATABASE: join(output, 'browser.sqlite'), CANVAS_BROWSER_MEDIA_STORAGE: join(output, 'media'), CANVAS_BROWSER_PORT: '8591' }, stdio: ['ignore', 'pipe', 'pipe'],
 })
 captureBackend(backend, output)
 let server, browser, page
@@ -28,7 +28,7 @@ try {
   server = await createServer({ root, cacheDir: join(output, 'vite-cache'), server: { host: '127.0.0.1', port: 4591, strictPort: true, open: false, proxy: { '/api': api } } })
   await server.listen()
   browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL || 'chrome' })
-  page = await browser.newPage({ viewport: { width: 1366, height: 768 } })
+  page = await browser.newPage({ reducedMotion: 'reduce', viewport: { width: 1366, height: 768 } })
   page.setDefaultTimeout(12000)
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
@@ -123,12 +123,40 @@ try {
   assert.equal(await drawer.getByRole('button', { name: '下一页', exact: true }).isDisabled(), true)
   await page.setViewportSize({ width: 1366, height: 768 })
   const original = await links.first().getAttribute('href')
-  await links.first().click()
-  await renameFreeCanvas(page, '刚更新的方案')
+  await links.first().press('Enter')
+  const updatedName = '刚更新的方案' + '清晨窗外的雨'.repeat(18)
+  const settings = await openCanvasSettings(page)
+  await settings.getByRole('textbox', { name: '画布名称' }).fill(updatedName)
+  const buffer = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMwCFgAAAHUASELh2rEAAAAAElFTkSuQmCC', 'base64')
+  await settings.getByLabel('上传画布封面').setInputFiles({ name: '封面.png', mimeType: 'image/png', buffer })
+  await settings.getByRole('button', { name: '保存设置' }).click()
+  await settings.waitFor({ state: 'hidden' })
   await button('返回章节画布').click()
   await drawer.getByRole('link', { name: '刚更新的方案' }).waitFor()
   assert.equal(await links.first().getAttribute('href'), original)
-  await page.waitForFunction(() => document.activeElement.textContent === '刚更新的方案')
+  const updated = drawer.getByRole('link', { name: updatedName, exact: true })
+  await updated.and(page.locator(':focus')).waitFor()
+  const cover = updated.locator('img')
+  await cover.waitFor()
+  await cover.evaluate(image => image.decode())
+  assert.equal(await cover.evaluate(image => getComputedStyle(image).objectFit), 'cover')
+  assert.equal((await cover.boundingBox()).width, 88)
+  await page.setViewportSize({ width: 380, height: 768 })
+  await drawer.getByText('1 / 2', { exact: true }).waitFor()
+  assert.equal((await cover.boundingBox()).width, 72)
+  assert.equal((await cover.boundingBox()).height, 36)
+  assert.ok(await drawer.evaluate(node => node.scrollWidth <= node.clientWidth))
+  const start = await updated.getByText(updatedName).boundingBox()
+  assert.equal(start.x, (await links.nth(1).locator('strong').boundingBox()).x)
+  for (const status of [403, 404, 0]) {
+    await page.route('**/files/*/download', route => status ? route.fulfill({ status }) : route.abort(), { times: 1 })
+    await page.reload()
+    await updated.and(page.locator(':focus')).waitFor()
+    await updated.locator('svg').waitFor()
+    assert.equal(await cover.count(), 0)
+    assert.equal((await updated.getByText(updatedName).boundingBox()).x, start.x)
+  }
+  await page.setViewportSize({ width: 1366, height: 768 })
   await page.keyboard.press('Escape')
   await page.getByRole('cell', { name: '11 张画布' }).waitFor()
   await button('工作台管理').or(button('划分场次')).waitFor()
