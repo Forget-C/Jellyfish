@@ -49,10 +49,10 @@ try {
   const base = studio + '/chapters/' + chapter
   const query = '?project_id=' + project
   const create = page.getByRole('button', { name: '创建画布', exact: true })
-  for (const slow of [false, true]) {
+  for (const name of ['快速交付', '慢速交付', '丢失响应', '保存失败']) {
     const id = crypto.randomUUID()
     const path = base + '/storyboard-drafts/' + id
-    const name = slow ? '慢速交付' : '快速交付'
+    const slow = name !== '快速交付'
     const draft = await request(path + query, 'PUT', { revision: 0, name, stage: 'configure',
       source_version: createHash('sha256').update(excerpt).digest('hex'),
       scenes: [{ id: 'rain', title: '下雨', span: { start: 0, end: excerpt.length } }] })
@@ -62,7 +62,77 @@ try {
     await page.getByText('待创建画布', { exact: true }).waitFor()
     assert.ok(await page.getByLabel('画布名称').isEditable())
     const control = api + '/test/runtime-controls'
+    if (name === '保存失败') {
+      const retry = page.getByRole('button', { name: '重试创建', exact: true })
+      await page.route('**/storyboard-drafts/*/deliver?*', route => route.abort(), { times: 1 })
+      await create.click()
+      await retry.waitFor()
+      await request(control, 'POST', { reject_canvas_receipts: true })
+      await retry.click()
+      await page.getByText('创建画布失败，分镜成果已保留。', { exact: true }).waitFor()
+      const failed = await request(path + query)
+      assert.ok(failed.delivery_failed && !failed.delivering && !failed.delivered)
+      assert.equal(failed.runs[0].task_id, state.runs[0].task_id)
+      assert.equal((await request(base + '/canvases' + query)).pagination.total, 3)
+      assert.equal((await fetch(studio + '/generation-canvases/' + state.canvas_id + query)).status, 404)
+      await page.getByRole('button', { name: '返回', exact: true }).click()
+      await page.getByRole('button', { name: /保存失败.*重试创建/ }).click()
+      await retry.waitFor()
+      await page.getByLabel('画布名称').fill('重试沿用原画布')
+      await page.getByLabel('画布名称').press('Enter')
+      await page.getByText('已保存', { exact: true }).waitFor()
+      await request(control, 'POST', { reject_canvas_receipts: false, pause_worker: true })
+      await page.route('**/storyboard-drafts/*/deliver?*', async route => {
+        assert.ok((await route.fetch()).ok())
+        await route.abort()
+      }, { times: 1 })
+      const interrupted = page.waitForRequest('**/storyboard-drafts/*/delivery-check?*')
+      await page.route('**/storyboard-drafts/*/delivery-check?*', route => route.abort(), { times: 1 })
+      await retry.click()
+      await interrupted
+      await page.getByText('正在确认画布创建结果', { exact: true }).waitFor()
+      assert.equal(await retry.count(), 0)
+      await page.reload()
+      await page.getByText('正在确认画布创建结果', { exact: true }).waitFor()
+      await request(control, 'POST', { pause_worker: false })
+      await page.waitForURL('**/canvases/' + state.canvas_id)
+      const delivered = await request(path + query)
+      assert.deepEqual(delivered.delivered_tasks, { rain: state.runs[0].task_id })
+      assert.equal((await request(base + '/canvases' + query)).pagination.total, 4)
+      const saved = await request(studio + '/generation-canvases/' + state.canvas_id + query)
+      assert.equal(saved.document.name, '重试沿用原画布')
+      continue
+    }
     if (slow) await request(control, 'POST', { pause_worker: true })
+    if (name === '丢失响应') {
+      await page.route('**/storyboard-drafts/*/deliver?*', async route => {
+        assert.ok((await route.fetch()).ok())
+        await route.abort()
+      }, { times: 1 })
+      await page.route('**/storyboard-drafts/*/delivery-check?*', route => route.abort(), { times: 1 })
+      const verify = async tab => {
+        await tab.getByText('正在确认画布创建结果', { exact: true }).waitFor()
+        assert.ok(!await tab.getByLabel('画布名称').isEditable())
+        assert.equal(await tab.getByRole('button', { name: /重试创建|接管编辑/ }).count(), 0)
+      }
+      const checked = page.waitForResponse(res => res.url().includes('/delivery-check?') && res.ok())
+      await create.click()
+      await verify(page)
+      await checked
+      await page.getByRole('button', { name: '返回', exact: true }).click()
+      await page.getByRole('button', { name: /丢失响应.*正在确认画布创建结果/ }).click()
+      await verify(page)
+      const other = await device()
+      await other.goto(address)
+      await verify(other)
+      await request(control, 'POST', { pause_worker: false })
+      await other.waitForURL('**/canvases/' + state.canvas_id)
+      await page.waitForURL('**/canvases/' + state.canvas_id)
+      const delivered = await request(path + query)
+      assert.deepEqual(delivered.delivered_tasks, { rain: state.runs[0].task_id })
+      assert.equal((await request(base + '/canvases' + query)).pagination.total, 3)
+      continue
+    }
     const submitted = page.waitForResponse(res => res.url().includes('/deliver?'))
     await create.click()
     const response = await submitted

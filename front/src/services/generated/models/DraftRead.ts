@@ -21,6 +21,8 @@ export type DraftRead = {
     raw_text: string;
     canvas_id?: (string | null);
     delivering?: boolean;
+    verifying_delivery?: boolean;
+    delivery_failed?: boolean;
     delivered?: boolean;
     delivered_tasks?: Record<string, string>;
     shooting_notes?: Array<DraftShootingNote>;

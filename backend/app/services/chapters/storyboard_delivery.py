@@ -19,8 +19,8 @@ from app.schemas.generation_canvas import (
     CanvasStoryboardScene, TextContentCard,
 )
 from app.services.chapters.canvases import DELIVERY_RECEIPT
-from app.services.chapters.storyboard_generation import lock_draft
-from app.services.chapters.storyboards import DraftRead, DraftScene, missing_continuity, read_draft, review_status
+from app.services.chapters.storyboard_generation import lock_draft, progress
+from app.services.chapters.storyboards import DELIVERY_STAGES, DraftRead, DraftScene, check_editor, missing_continuity, read_draft, review_status
 from app.services.generation_canvas.store import CanvasStore
 from app.services.directing.storyboard_assembly import record_production_basis
 
@@ -161,6 +161,34 @@ def assemble_scenes(draft: DraftRead, candidates: dict[str, CanvasDocument], lin
     return document
 
 
+def record_failure(row: StoryboardDraft, revision: int, task_ids: list[str]) -> None:
+    """结束本次尝试并拒绝原请求迟到写入，保留候选和原画布。"""
+    row.stage = 'configure'
+    row.revision = revision + 1
+    row.delivery_request = {'failed': True, 'task_ids': task_ids}
+
+
+async def check_delivery(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUID,
+                         body: DeliveryRequest) -> DraftRead:
+    """核对原请求与首次保存回执，不重新发起交付。"""
+    row = await lock_draft(db, project_id, chapter_id, draft_id, opening=True)
+    if not body.canvas_id or row.canvas_id != body.canvas_id:
+        raise HTTPException(409, '目标画布已变化')
+    if row.stage == 'delivered':
+        await deliver(db, project_id, chapter_id, draft_id, body)
+    elif row.stage in DELIVERY_STAGES:
+        if row.delivery_request != body.model_dump(mode='json', exclude={'defer'}):
+            raise HTTPException(409, '交付请求已变化')
+        row.stage = 'verifying'
+    elif row.stage == 'configure' and row.revision == body.revision:
+        check_editor(db, row)
+        selected = [(row.task_ids or {}).get(scene['id']) for scene in row.scenes if scene.get('selected', True)]
+        if not selected or None in selected or sorted(selected) != sorted(body.task_ids):
+            raise HTTPException(409, '请核对最新场次任务')
+        record_failure(row, body.revision, body.task_ids)
+    return await progress(db, row, project_id)
+
+
 async def deliver(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUID,
                   body: DeliveryRequest) -> CanvasSaved | None:
     """核实请求时只读首次保存回执，不读取已被继续编辑的画布修订。"""
@@ -252,18 +280,18 @@ async def advance_delivery(sessions) -> None:
     """领取一份已授权草稿。崩溃时事务回滚，下一次轮询仍可领取原请求。"""
     async with sessions.begin() as db:
         pending = (await db.execute(select(StoryboardDraft, Chapter.project_id).join(Chapter)
-            .where(StoryboardDraft.stage == 'delivering').order_by(StoryboardDraft.last_action_at)
+            .where(StoryboardDraft.stage.in_(DELIVERY_STAGES)).order_by(StoryboardDraft.last_action_at)
             .limit(1).with_for_update(skip_locked=True))).first()
         if not pending:
             return
         row, project_id = pending
+        request = row.delivery_request
         try:
             async with db.begin_nested():
-                body = DeliveryRequest.model_validate(row.delivery_request)
+                body = DeliveryRequest.model_validate(request)
                 row.stage = 'configure'
                 await db.flush()
                 await deliver(db, project_id, row.chapter_id, UUID(row.id), body)
         except Exception:
             logging.getLogger(__name__).exception('Storyboard delivery failed')
-            row.stage = 'configure'
-            row.delivery_request = None
+            record_failure(row, request['revision'], request['task_ids'])
