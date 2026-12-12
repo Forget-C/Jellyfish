@@ -107,6 +107,8 @@ class ControlledModel:
         if args.get('script_text') == '窗外大雨。' and 'division_baseline' in args:
             return SimpleNamespace(content=json.dumps({'scenes': [
                 {'title': '雨夜', 'excerpt': '窗外大雨。', 'purpose': '近景'}]}, ensure_ascii=False))
+        if args.get('script_text') == '空镜。':
+            return SimpleNamespace(content=json.dumps({'shots': [{'id': 'invalid', 'excerpt': '原文不存在的场景'}]}))
         if 'shooting_preparation' in args and args['script_text'] == '序。窗外大雨。':
             return SimpleNamespace(content=json.dumps({'issues': [{'id': 'light', 'kind': 'optional',
                 'category': 'visibility', 'problem': '视线不明', 'suggestion': '注意前景', 'proposed_change': 'add'}]}))

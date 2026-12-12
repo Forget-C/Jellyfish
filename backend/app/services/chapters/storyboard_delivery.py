@@ -17,7 +17,7 @@ from app.schemas.generation_canvas import (
 )
 from app.services.chapters.canvases import DELIVERY_RECEIPT
 from app.services.chapters.storyboard_generation import lock_draft
-from app.services.chapters.storyboards import DraftRead, DraftScene, read_draft
+from app.services.chapters.storyboards import DraftRead, DraftScene, read_draft, review_status
 from app.services.generation_canvas.store import CanvasStore
 
 
@@ -26,11 +26,10 @@ class DeliveryRequest(Contract):
 
     revision: int
     task_ids: list[str]
-    accept_issues: bool = False
     choices: dict[str, ObjectChoice] = Field(default_factory=dict)
 
 
-def scene_document(draft: DraftRead, scene: DraftScene, task: Task, accept_issues: bool) -> CanvasDocument:
+def scene_document(draft: DraftRead, scene: DraftScene, task: Task) -> CanvasDocument:
     """以本次采用的整章版本定位场次，镜头与场次都引用同一张原文卡。"""
     snapshot, result = task.input_snapshot, task.result or {}
     start, end = scene.span.start, scene.span.end
@@ -42,10 +41,7 @@ def scene_document(draft: DraftRead, scene: DraftScene, task: Task, accept_issue
     args = snapshot['run_args']
     if (args['source_version'], args['script_text'], args['source_start']) != (draft.source_version, excerpt, start):
         raise HTTPException(409, '场次原文依据已变化')
-    if (task.status != 'succeeded' or result.get('review_state') not in ('passed', 'warning', 'conflict')
-            or result.get('production_conflicts') or result.get('unresolved_replan')):
-        raise HTTPException(409, '场次依据已变化或生成尚未完成')
-    if result['review_state'] != 'passed' and not accept_issues:
+    if review_status(task) != 'passed':
         raise HTTPException(409, '请先核对分镜审查问题')
     document = CanvasDocument.model_validate(result['document'])
     # 保留既有任务时，前面新增或移除场次会改变显示序号，不改变镜头身份。
@@ -179,7 +175,7 @@ async def deliver(db: AsyncSession, project_id: str, chapter_id: str, draft_id: 
         raise HTTPException(409, '场次任务已变化')
     if await expired_references(db, project_id, draft):
         raise HTTPException(409, '项目参考已失效，请更新对象参考')
-    candidates = {scene.id: scene_document(draft, scene, tasks[row.task_ids[scene.id]], body.accept_issues)
+    candidates = {scene.id: scene_document(draft, scene, tasks[row.task_ids[scene.id]])
                   for scene in selected}
     choices = resolve_objects([tasks[row.task_ids[scene.id]] for scene in selected], body.choices)
     links = {scene.id: tasks[row.task_ids[scene.id]].input_snapshot['run_args'].get('continuity')

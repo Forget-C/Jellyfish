@@ -197,8 +197,9 @@ async def progress(db: AsyncSession, row: StoryboardDraft, project_id: str) -> D
             scene_id=scene_id, task_id=task_id, context=task.input_snapshot.get('scene_context'), status=task.status, error=task.error_message,
             continuity=task.input_snapshot['run_args'].get('continuity'),
             source_text=task.input_snapshot['run_args']['script_text'], text_model=task.input_snapshot['model_name'],
-            history=history, question=history.pending_question,
-            issues=candidate['review']['issues'] if candidate else [],
+            history=history, question=history.pending_question, review_status=storyboards.review_status(task),
+            candidate_revision=storyboards.candidate_revision(task) if candidate else None,
+            issues=(candidate.get('review') or {}).get('issues', []) if candidate else [],
             descriptions=[(item.get('visible_result') or {}).get('text') or item['excerpt']
                           for item in candidate['review_draft']['shots']] if candidate else [],
             shots=[item['excerpt'] for item in candidate['review_draft']['shots']] if candidate else [],
@@ -336,7 +337,7 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
         if link.scene_id not in selected_ids or tasks.get(link.scene_id) != link.task_id or not link.task_id:
             raise HTTPException(409, '前场任务已变化')
         upstream = await db.get(Task, link.task_id)
-        if not upstream or upstream.status != 'succeeded':
+        if not upstream or storyboards.review_status(upstream) != 'passed':
             raise HTTPException(409, '请先完成前场分镜')
     if pending:
         await check_scene_inputs(db, project_id, draft)
@@ -373,7 +374,7 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
 def _ending(scene, prior):
     """只承接已核实的手工说明或末镜有原文出处的唯一事实，创作取舍留给用户。"""
     result = prior.result or {}
-    if prior.status != 'succeeded' or result.get('review_state') != 'passed':
+    if storyboards.review_status(prior) != 'passed':
         return None
     if scene.continuity_text:
         return scene.continuity_text
@@ -493,6 +494,23 @@ async def answer(db: AsyncSession, project_id: str, chapter_id: str, draft_id: U
     row.record_action()
     await TaskService(db).answer_storyboard_question(task_id, body, current_scene=True)
     _consume_input(row, task_id)
+    return await progress(db, row, project_id)
+
+
+async def confirm_review(db, project_id, chapter_id, draft_id, task_id, candidate):
+    """在草稿锁内一次确认本场本修订，其他候选和整合选择保持不变。"""
+    row = await lock_draft(db, project_id, chapter_id, draft_id)
+    if row.stage != 'configure' or task_id not in (row.task_ids or {}).values():
+        raise HTTPException(409, '请刷新后核对当前候选')
+    task = await db.get(Task, task_id, with_for_update=True)
+    if (not task or task.target_id != row.id or storyboards.candidate_revision(task) != candidate
+            or storyboards.review_status(task) not in ('passed', 'pending')):
+        raise HTTPException(409, '核对依据已变化或仍有结构错误')
+    if storyboards.review_status(task) == 'pending':
+        task.result = {**task.result, 'confirmed_candidate': candidate}
+        row.record_action()
+        await db.flush()
+        await start_waiting(db, project_id, row)
     return await progress(db, row, project_id)
 
 

@@ -665,6 +665,47 @@ export class StudioChaptersService {
         });
     }
     /**
+     * Confirm Storyboard Review
+     * 确认当前场次警告。
+     * @returns ApiResponse_DraftRead_ Successful Response
+     * @throws ApiError
+     */
+    public static confirmStoryboardReview({
+        chapterId,
+        draftId,
+        taskId,
+        projectId,
+        candidate,
+        xStoryboardWindow,
+    }: {
+        chapterId: string,
+        draftId: string,
+        taskId: string,
+        projectId: string,
+        candidate: string,
+        xStoryboardWindow?: (string | null),
+    }): CancelablePromise<ApiResponse_DraftRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/storyboard-drafts/{draft_id}/tasks/{task_id}/review',
+            path: {
+                'chapter_id': chapterId,
+                'draft_id': draftId,
+                'task_id': taskId,
+            },
+            headers: {
+                'x-storyboard-window': xStoryboardWindow,
+            },
+            query: {
+                'project_id': projectId,
+                'candidate': candidate,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
      * Deliver Chapter Storyboard
      * 确认当前候选并首次写入正式画布。
      * @returns ApiResponse_CanvasSaved_ Successful Response
