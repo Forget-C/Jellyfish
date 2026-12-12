@@ -52,7 +52,8 @@ export const rendererRegistry: Record<string, ComponentType<CardRendererProps>> 
   'reference.place': NamedImageReferenceEditor,
   'reference.prop': NamedImageReferenceEditor,
   'reference.costume': NamedImageReferenceEditor,
-  'content.text': ({ card, onChange, disabled }) => <TextContentEditor card={card as TextContentCard} onChange={onChange} disabled={disabled} />,
+  'content.text': ({ card, onChange, disabled, document, onLocateDesign }) => <TextContentEditor document={document}
+    onLocate={id => onLocateDesign?.(id, '')} card={card as TextContentCard} onChange={onChange} disabled={disabled} />,
   ...Object.fromEntries(DESCRIPTION_CARD_TYPES.map(type => [type, ({ card, onChange, disabled }: CardRendererProps) => <ObjectDescriptionEditor card={card as DescriptionCardData} onChange={onChange} disabled={disabled} />])),
   'content.basis': ({ card, document, onChange, disabled }) => <TextContentEditor card={card as CreativeBasisCard}
     onChange={fixedCanvasSource(document, card.id) ? undefined : onChange} disabled={disabled} />,

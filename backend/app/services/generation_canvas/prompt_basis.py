@@ -1,6 +1,6 @@
 """按制作归属整理只读创作上下文。记录采纳来源时不创建生成输入。"""
 
-from app.schemas.generation_canvas import ModelCard, PromptBasis, ShotDesignCard
+from app.schemas.generation_canvas import ModelCard, PromptBasis, PromptBasisStatus, ShotDesignCard
 from app.services.generation_canvas.execution_basis import digest
 
 
@@ -88,12 +88,17 @@ def capture_basis(document, target: ModelCard, source_ids: list[str]) -> list[Pr
         if source is None or source.id == target.id:
             continue
         content = source.model_dump(mode='json', include={
-            'type', 'name', 'text', 'narrative_role', 'visible_result', 'estimated_duration',
+            'type', 'name', 'text',
             'shot_id', 'object_id', 'file_id', 'image_binding', 'prompt', 'angle',
         })
         if 'text' in content:
             content['text'] = scoped_original(content['text'], scope.get(key, {}))
         if isinstance(source, ShotDesignCard):
+            for field in ('narrative_role', 'visible_result', 'estimated_duration'):
+                value = getattr(source, field)
+                content[field] = value.model_dump(mode='json', include={'state', 'purpose', 'text'})
+                if value.document:
+                    content[field]['segments'] = [part.model_dump(mode='json', exclude={'id'}) for part in value.document.segments]
             content['participants'] = sorted(binding.source.card_id for binding in source.input_bindings
                                              if binding.input_port == 'participant')
         if key == scope.get(target.id, {}).get('shot_card_id'):
@@ -107,3 +112,16 @@ def capture_basis(document, target: ModelCard, source_ids: list[str]) -> list[Pr
                            for binding in target.input_bindings if binding.source.card_id == key]
         result.append(PromptBasis(card_id=key, fingerprint=digest(content)))
     return result
+
+
+def review_basis(document, target: ModelCard) -> list[PromptBasisStatus]:
+    """只比较已采纳来源。缺失有稳定指纹，复核后若来源恢复仍会重新提示。"""
+    if not target.prompt_basis:
+        return []
+    latest = capture_basis(document, target, [item.card_id for item in target.prompt_basis])
+    fingerprints = {item.card_id: item.fingerprint for item in latest}
+    missing = digest(None)
+    return [PromptBasisStatus(card_id=item.card_id, fingerprint=fingerprints.get(item.card_id, missing),
+                              missing=item.card_id not in fingerprints,
+                              changed=item.fingerprint != fingerprints.get(item.card_id, missing))
+            for item in target.prompt_basis]

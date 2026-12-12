@@ -1,6 +1,6 @@
 import type { AssistantLayoutEditor, AssistantLayoutOutcome } from './assistantLayoutEditor'
 import { useUiText } from '../../../uiText'
-import { PromptDraftContext, PromptEditingContext, PromptEditingActiveContext } from './PromptEditingContext'
+import { PromptBasisAnalysisContext, PromptDraftContext, PromptEditingContext, PromptEditingActiveContext } from './PromptEditingContext'
 import { useMemo, useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Alert, Empty, Space } from 'antd'
@@ -124,6 +124,7 @@ export function GenerationCanvasWorkspace({
   const assistantGroupingBefore = useRef<{ sourceId: string, document: CanvasDocument }>()
   const [assistantMarks, setAssistantMarks] = useState<{ scope: string, value?: AssistantHighlight }>()
   const [cardLocation, setCardLocation] = useState<{ scope: string, cardId: string, serial: number }>()
+  const basisAnalysis = useRef<(cardId: string, sourceId: string) => void>(null)
   const [selectedCards, setSelectedCards] = useState<string[]>([])
   const activePromptDrafts = useRef(new Map<string, () => GenerationCard>())
   const reportPromptDraft = useCallback((sessionId: string, readDraft?: () => GenerationCard) => {
@@ -325,7 +326,7 @@ export function GenerationCanvasWorkspace({
       </WorkbenchModal>
     {!!promptEditors.size && <Alert type="info" message={uiText("提示词正在编辑，请保存修改或取消编辑后再离开、预检或生成。")} />}
     {!document || !current ? <Empty className="generation-empty" description={uiText("创建或选择一张画布")} /> : <div className="generation-stage">
-      <PromptEditingContext.Provider value={reportPromptEditing}><PromptDraftContext.Provider value={reportPromptDraft}><PromptEditingActiveContext.Provider value={!!promptEditors.size}><GenerationCanvasGraph assistantLayout={assistantLayout}
+      <PromptBasisAnalysisContext.Provider value={(id, source) => basisAnalysis.current?.(id, source)}><PromptEditingContext.Provider value={reportPromptEditing}><PromptDraftContext.Provider value={reportPromptDraft}><PromptEditingActiveContext.Provider value={!!promptEditors.size}><GenerationCanvasGraph assistantLayout={assistantLayout}
         assistantHighlight={assistantHighlight?.hidden ? undefined : assistantHighlight}
         cardLocation={cardLocation?.scope === scope ? cardLocation : undefined} onAssistantSelection={setSelectedCards} layoutPolicy={layoutPolicy?.(document, beforeApplication)} onCatalogReady={configureCatalog} history={{ canUndo: editor.canUndo, canUndoArrangement: editor.canUndoArrangement, record: editor.recordAction, undo: () => { if (!promptEditors.size && editor.undo() === 'document') runtime.invalidate() }, redo: () => { if (!promptEditors.size && editor.redo() === 'document') runtime.invalidate() } }} contentHistory={<div className="canvas-history-controls" aria-label={uiText("画布操作历史")}>
         <WorkbenchIconButton label={uiText("撤销操作")} variant="quiet" icon={<UndoOutlined />} disabled={!!promptEditors.size || !ownership.editable || !!editor.recovery || !editor.canUndo} onClick={() => { if (!promptEditors.size && editor.undo() === 'document') runtime.invalidate() }} />
@@ -343,9 +344,9 @@ export function GenerationCanvasWorkspace({
           },
         }))}
         runtime={{ outputs: runtime.snapshot.current_outputs, outputsVerified: runtime.outputsVerified, runs: runtime.snapshot.runs, nodes: runtime.latestNodes, busyCards: runtime.busyCards, checking: runtime.checking,
-          disabled: uncreated || runtime.storageBlocked || !!runtime.pending || !!runtime.checking || runtime.submitting || editor.conflict, precheck: cardId => { if (!promptEditors.size) void runtime.precheck(cardId) } }} /></PromptEditingActiveContext.Provider></PromptDraftContext.Provider></PromptEditingContext.Provider>
+          disabled: uncreated || runtime.storageBlocked || !!runtime.pending || !!runtime.checking || runtime.submitting || editor.conflict, precheck: cardId => { if (!promptEditors.size) void runtime.precheck(cardId) } }} /></PromptEditingActiveContext.Provider></PromptDraftContext.Provider></PromptEditingContext.Provider></PromptBasisAnalysisContext.Provider>
       {canvasId && current.id === canvasId &&
-        <CanvasAssistant key={scope} assistantUndone={editor.assistantUndone} document={document} highlight={assistantHighlight}
+        <CanvasAssistant key={scope} basisAnalysis={basisAnalysis} assistantUndone={editor.assistantUndone} document={document} highlight={assistantHighlight}
           onHighlight={value => { storeAssistantHighlight(scope, value); setAssistantMarks({ scope, value }) }}
           onLocate={cardId => setCardLocation({ scope, cardId, serial: Date.now() })}
           canvasId={canvasId} projectId={projectId} storyboard={Boolean(projectId)} cards={document.cards ?? []} localDraft={uncreated} saveForAssistant={editor.saveForAssistant} draftPromoting={uncreated && saving}
