@@ -161,7 +161,7 @@ export function StoryboardObjectCards({ focusId, projectId, candidates, review, 
 
 export function ObjectResourceControls({ projectId, item, assets, assetId, disabled, onChoose, reloadAssets }: {
   projectId: string
-  item: Candidate
+  item: Pick<Candidate, 'kind' | 'name' | 'description'>
   assets: AssetSummary[]
   assetId?: string | null
   disabled: boolean

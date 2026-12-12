@@ -84,7 +84,7 @@ class StoryboardHarness:
 def draft_storyboard(harness: StoryboardHarness, args: dict) -> SceneStoryboard:
     """Draft against frozen evidence and verify every model-supplied reference."""
     instruction = (f'{harness.design_instructions}\n场次原文在 script_text，补漏对象放入 missed_objects。'
-                   '对象 name 必须逐字出现在其 excerpt 内。不同同类对象分别截取能标识自己的短摘录，不能共用一段出处。'
+                   '补漏对象 name 必须逐字出现在其 excerpt 内。不同同类对象分别截取能标识自己的短摘录，不能共用一段出处。'
                    '所有摘录必须能在原文中唯一定位，'
                    '每镜只引用本镜头范围内的摘录。保留标点。fact.text 必须是其 excerpt 的连续原文。'
                    '拍摄要求在 shooting_notes，作为镜头切点、视点和秒数的依据；创作安排在完整模式用 proposal。'
@@ -101,12 +101,17 @@ def draft_storyboard(harness: StoryboardHarness, args: dict) -> SceneStoryboard:
                    '如设计明确要求首帧或首尾帧参考，填写 planned_frame_mode，保留已采用的对象参考需求。'
                    '只返回符合以下结构的 JSON 对象。')
     inputs = storyboard_design_inputs(args)
+    if inputs['objects']:
+        instruction += ('objects 是可供设计选用的已采用对象，无需全部出镜。story_id 标识故事身份，镜头引用本场 id。'
+                        'excerpt 是原文摘录，本场 name 可与原文不同，description 是创作者的本场要求，不得当作原文事实。'
+                        '按 shooting_notes 中的拍摄解释和本场补充落实必须出镜的要求。')
     if inputs.get('continuity'):
         instruction += 'continuity.text 是已确认的前场状态，在本场动作和视觉设计中延续该状态，不作为本场原文引用。'
     if inputs.get('video_timing'):
         instruction += ('首轮拆镜参考 video_timing。逐镜在 object_ids 列出该镜可见或直接参与动作的已知、补漏对象，'
                         '切点前后继承持物、触碰和姿态，直到原文出现改变它的动作。局部特写中出现手或身体一部分，也列入对应人物和仍在接触的道具。'
                         '用 beat 写清接触何时保持、何时解除，不能在同一结束姿态同时要求二者；只有实际采用图片参考才受 prepared_reference_ids 限制。'
+                        '该列表仅表示参考图可用于制作规划，未提供图片内容，不得推断画面或声称看过图片。'
                         '同一视点连续的动作用一个故事镜头，把整镜时长写入 estimated_seconds；明确切镜则逐镜写指定秒数。'
                         '单次时长不足由下一阶段按模型能力拆制作片段。每镜先用 beat 写出可以直接拍摄的动作、视点、声音和衔接。'
                         '当创作者只指定节奏、切点、拍法时，在 beat 中落实即可，场次和镜头的 designs 默认留空。'

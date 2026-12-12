@@ -434,6 +434,10 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
             <section>
               <Space wrap>
                 <h4 tabIndex={-1} id={'references-' + scene.id}>{uiText("对象参考")}</h4>
+                {!progress && <Button disabled={busy || supplement !== undefined} onClick={event => setObject({
+                  adding: true, saved: false, trigger: event.currentTarget,
+                  item: { id: crypto.randomUUID(), kind: 'character', name: '', description: '', excerpt: '' },
+                })}>{uiText("添加对象")}</Button>}
                 {!progress && <Button id="storyboard-cross-trigger" disabled={busy} onClick={() => onCross(true)}>
                   {uiText("跨场对象")}
                 </Button>}
