@@ -32,6 +32,57 @@ try {
   page.setDefaultTimeout(12000)
   page.on('pageerror', error => console.log('PAGE ERROR', error.message))
   await page.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
+  const headers = { 'Content-Type': 'application/json' }
+  const draft = (await (await fetch(base, { method: 'POST', headers, body: JSON.stringify({ name: '镜头验收' }) })).json()).data
+  const url = base + '/' + draft.id
+  const read = async () => (await (await fetch(url)).json()).data.document
+  const production = ids => ids.map((model_card_id, i) => ({ model_card_id, role: i === 2 ? 'alternative' : 'image' }))
+  const write = async (document, expected_revision) => {
+    const response = await fetch(url, { method: 'PUT', headers, body: JSON.stringify({ request_id: 'shot-' + expected_revision, expected_revision, document }) })
+    assert.ok(response.ok, await response.text())
+  }
+  const fixed = { id: 'original', source_card: 'base', source_port: 'check_basis', target_card: 'check', target_port: 'check_basis' }
+  await write({ ...draft.document, cards: [
+    { id: 'check', type: 'review.check', name: '形象验收' },
+    { id: 'rain', type: 'direction.shot', name: '雨夜重逢', productions: production(['base', 'oldA', 'oldB']) },
+    { id: 'empty', type: 'direction.shot', name: '空镜' },
+    ...['base', 'oldA', 'oldB', 'newA', 'newB'].map(id => ({ id, type: 'model.image', model_id: 'canvas-image-model' })),
+  ], edges: [fixed], input_order: { check: { check_basis: ['original'] } } }, 0)
+  await page.goto('http://127.0.0.1:4283/canvases/' + draft.id)
+  const check = await openCanvasCard(page, 'check')
+  await check.getByRole('tab', { name: '验收要求' }).click()
+  const linkShot = async () => {
+    await page.getByRole('button', { name: '按镜头关联' }).click()
+    const dialog = page.getByRole('dialog', { name: '按镜头关联' })
+    const select = dialog.getByRole('combobox', { name: '选择镜头' })
+    await select.fill('雨夜')
+    await page.locator('.ant-select-dropdown:visible').getByText('雨夜重逢').click()
+    return dialog
+  }
+  const shotPreview = await linkShot()
+  await shotPreview.getByText(/base.*已关联/).waitFor()
+  await shotPreview.getByText(/oldB.*备选拍法.*待补齐/).waitFor()
+  const changed = await read()
+  changed.cards.find(c => c.id === 'rain').productions = production(['base', 'newA', 'newB'])
+  await write(changed, 1)
+  const confirm = shotPreview.getByRole('button', { name: '确认补齐' })
+  await confirm.click()
+  await shotPreview.getByText(/重新确认/).waitFor()
+  await shotPreview.getByText(/newB.*备选拍法.*待补齐/).waitFor()
+  assert.equal((await read()).edges.length, 1)
+  const saveBatch = () => page.waitForResponse(r => r.url().includes('/' + draft.id) && r.request().method() === 'PUT' && r.ok())
+  await Promise.all([saveBatch(), confirm.click()])
+  assert.deepEqual((await read()).edges.map(e => e.source_card), ['base', 'newA', 'newB'])
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.locator('.generation-card-editor:visible[data-narrow="true"]').waitFor()
+  await linkShot()
+  await shotPreview.getByText('无需补齐', { exact: true }).waitFor()
+  assert.ok(await confirm.isDisabled())
+  await shotPreview.getByRole('button', { name: '取消' }).click()
+  await Promise.all([saveBatch(), page.getByRole('button', { name: '撤销', exact: true }).click()])
+  assert.deepEqual((await read()).edges.map(e => e.id), ['original'])
+
+  await page.setViewportSize({ width: 1440, height: 1000 })
   const canvas = (await (await fetch(base, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: '多图与未完成成果' }) })).json()).data
   const document = { ...canvas.document, cards: [
     { id: 'shared', type: 'direction.criterion', criterion_id: 'criteria', name: '标准', acceptance_requirements: [{ id: 'a', content: '右手握伞' }, { id: 'b', content: '保持中景' }] },

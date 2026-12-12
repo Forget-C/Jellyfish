@@ -98,6 +98,7 @@
 .check-requirement-actions > div span { white-space: nowrap; }
 .check-requirement-actions .wb-action.ant-btn { font-size: 13px; min-height: 34px; }
 @media (max-width: 700px) {
+  .check-requirement-actions { flex-wrap: wrap; justify-content: flex-end; }
   .check-requirement-actions .wb-action.ant-btn { min-height: 40px; padding-inline: 8px; }
 }
 .generation-check-page [data-requirement-id] { gap: 6px; padding-bottom: 12px; border-bottom: 1px solid var(--wb-border); }
