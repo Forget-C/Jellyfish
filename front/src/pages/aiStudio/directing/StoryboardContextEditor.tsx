@@ -8,7 +8,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import { useWorkspaceDraft } from './WorkspaceDrafts'
 import { WorkspaceLayout, WorkspaceScrollPanel } from '../../../components/layout/PageLayout'
-import { StudioChaptersService, type DraftRead, type DraftScene, type ObjectOptions, type SceneContextEdit } from '../../../services/generated'
+import { StudioChaptersService, type CrossSceneItem, type DraftRead, type DraftScene, type ObjectOptions, type SceneContextEdit } from '../../../services/generated'
 import { apiErrorMessage } from '../../../services/apiErrorMessage'
 import { useUiText } from '../../../uiText'
 
@@ -37,6 +37,7 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
       changedObjects || (action === 'skip' && !!initial?.objects?.length)),
     discard: () => setLeaving(true),
   })
+  const [review, setReview] = useState<CrossSceneItem[]>([])
   const [choices, setChoices] = useState<Record<string, string | null>>({})
   const [storyIds, setStoryIds] = useState<Record<string, string>>({})
   const loadSaved = useCallback(() => {
@@ -62,15 +63,19 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
           projectId, chapterId, draftId: draft.id, sceneId: scene.id,
         })
         if (!active || !data) return
+        if (!editingSaved && data.candidates?.length) {
+          const result = await StudioChaptersService.storyboardCrossSceneObjects({ projectId, chapterId, draftId: draft.id })
+          if (!active) return
+          const items = result.data?.items.filter(item => item.scene_id === scene.id && !item.adopted && item.task_id === data.task_id) || []
+          if (items.length !== data.candidates.length) throw new Error(uiText("请刷新并核对最新对象候选"))
+          const safe = items.filter(item => !item.reason && item.story_id)
+          setReview(items)
+          setStoryIds(Object.fromEntries(safe.flatMap(item => item.story_id === item.candidate.id ? [] : [[item.candidate.id, item.story_id!]])))
+          setChoices(Object.fromEntries(safe.map(item => [item.candidate.id, item.asset_id ?? null])))
+        }
         setReferences(data)
         if (editingSaved) { loadSaved(); return }
         if (data.status === 'queued' || data.status === 'running') timer = setTimeout(poll, 1000)
-        else if (data.status === 'succeeded') {
-          setStoryIds(Object.fromEntries((initial?.objects ?? []).flatMap(item =>
-            item.story_id ? [[item.id, item.story_id]] : [])))
-          setChoices(Object.fromEntries((data.candidates || []).map(item =>
-            [item.id, initial?.objects?.find(saved => saved.id === item.id)?.asset_id || null])))
-        }
         if (data.task_id && data.task_id !== initial?.reviewed_task) {
           if (data.status === 'succeeded') setAction(value => value ?? 'adopt')
           if (seenTask !== data.task_id) setAction(data.status === 'succeeded' ? 'adopt' : undefined)
@@ -133,7 +138,7 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
           const obj = old.find(item => item.id === id)
           const candidate = action === 'adopt' && references?.candidates?.find(item => item.id === id)
           return !obj || choices[id] !== (obj.asset_id ?? null) || expectedImages[id] !== (obj.image_file_id ?? undefined) ||
-            (storyIds[id] || null) !== (obj.story_id ?? null) ||
+            (storyIds[id] || id) !== (obj.story_id || id) ||
             (candidate && (candidate.description !== obj.description || candidate.name !== obj.name))
         })
       })
@@ -154,7 +159,7 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
   const saveLabel = accepting ? uiText("确认采用") : uiText("保存生成依据")
   return <WorkspaceLayout className="management-workspace">
     {actions && createPortal(
-      <Button type="primary" disabled={readOnly || !action || loading || notes.some(item => !item.text.trim()) || (action === 'saved' && expired)}
+      <Button type="primary" disabled={readOnly || !action || (action === 'adopt' && !Object.keys(choices).length) || loading || notes.some(item => !item.text.trim()) || (action === 'saved' && expired)}
         aria-label={saveLabel} loading={saving} onClick={() => void save()}>{saveLabel}</Button>,
       actions,
     )}
@@ -198,8 +203,9 @@ export function StoryboardContextEditor({ focusId, actions, readOnly, projectId,
           <StoryboardObjectCards projectId={projectId} focusId={focusId}
             browseKey={'storyboard-objects:' + JSON.stringify([projectId, chapterId, draft.id, scene.id])}
             candidates={(editingSaved ? initial?.objects : references.candidates) ?? []}
+            review={editingSaved ? undefined : review}
             assets={references.assets ?? []} earlier={earlier} storyIds={storyIds} choices={choices}
-            onChoices={value => { setChangedObjects(true); setChoices(value); setAction(editingSaved ? 'refresh' : 'adopt') }}
+            onChoices={(value, edit) => { if (edit || editingSaved) setChangedObjects(true); setChoices(value); setAction(editingSaved ? 'refresh' : 'adopt') }}
             onStoryIds={value => { setChangedObjects(true); setStoryIds(value); setAction(editingSaved ? 'refresh' : 'adopt') }}
             reloadAssets={reloadAssets} />
         </>}

@@ -67,10 +67,14 @@ async def overview(db, project_id, draft):
             old = saved.get(candidate.id)
             adopted = candidate.id not in candidates
             asset_id = old.asset_id if old else candidate.suggested_asset_id
+            # 采用前比对提取时的主图，避免把后续更新的图片当作用户已核对的参考。
+            image = images.get((candidate.kind, asset_id))
+            if not old and asset_id:
+                image = task.input_snapshot.get('suggested_images', {}).get(asset_id)
             items.append(CrossSceneItem(scene_id=scene.id, task_id=task.id if task else context.reviewed_task,
                 candidate=SceneObjectCandidate.model_validate(candidate.model_dump(exclude={'story_id', 'image_file_id'})),
                 adopted=adopted, story_id=(old.story_id or old.id) if old else None,
-                asset_id=asset_id, image_file_id=old.image_file_id if old else images.get((candidate.kind, asset_id))))
+                asset_id=asset_id, image_file_id=old.image_file_id if old else image))
     names = Counter((item.candidate.kind, item.candidate.name) for item in items)
     local_names = Counter((item.scene_id, item.candidate.kind, item.candidate.name) for item in items)
     files = Counter(item.image_file_id for item in items if item.image_file_id)
@@ -79,15 +83,18 @@ async def overview(db, project_id, draft):
         key = obj.kind, obj.name
         if item.asset_id and (not item.image_file_id or item.image_file_id != images.get((obj.kind, item.asset_id))):
             item.reason = '参考图已变化'
-        if item.adopted:
+        if item.adopted or item.reason:
+            continue
+        if item.story_id:
+            item.reason = '已有对象待核对'
             continue
         hint = obj.suggested_story_id
-        if hint and local_names[item.scene_id, *key] == 1 and confirmed[key] == {hint} and obj.name in obj.excerpt:
+        if files[item.image_file_id] > 1:
+            item.reason = '共用参考图待核对'
+        elif hint and local_names[item.scene_id, *key] == 1 and confirmed[key] == {hint} and obj.name in obj.excerpt:
             item.story_id = hint
         elif names[key] > 1 or confirmed[key] or hint:
             item.reason = '同名或身份待核对'
-        elif files[item.image_file_id] > 1:
-            item.reason = '共用参考图待核对'
         else:
             item.story_id = obj.id
     return CrossSceneOverview(revision=draft.revision, items=items, assets=assets)

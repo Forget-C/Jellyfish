@@ -72,6 +72,7 @@ async def extract_objects(db, project_id, draft, scene_id, request_id, *, assets
     return await submit_one_shot_task(
         db, operation=SCENE_OBJECT_EXTRACTION, request_id=request_id.hex, inputs=inputs,
         target_type='storyboard_objects', target_id=key, project_id=project_id, reject_active=True,
+        snapshot_metadata={'suggested_images': {a.id: a.main_image_file_id for a in assets[:120]}},
         title='提取场次对象', request_payload=payload, metadata={'draft_id': draft.id, 'scene_id': scene.id})
 
 
@@ -191,7 +192,8 @@ async def adopt_objects(db, project_id, draft, edit, context):
         if identity not in candidates:
             raise HTTPException(422, '该对象不属于本场候选')
         item = AdoptedObject(**candidates[identity].model_dump(exclude={'asset_id', 'image_file_id', 'story_id'}))
-        if story_id := edit.story_ids.get(identity):
+        story_id = edit.story_ids.get(identity)
+        if story_id and story_id != identity:
             if (story_id, item.kind) not in available or story_id in used:
                 raise HTTPException(422, '请重新核对本场对象的故事身份')
             used.add(story_id)
