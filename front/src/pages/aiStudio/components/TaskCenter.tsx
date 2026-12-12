@@ -1,14 +1,14 @@
 import { uiText, useUiText } from '../../../uiText'
 import type { ButtonProps } from 'antd'
 import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
-import { Button, Drawer, Empty, Progress, Segmented, Select, Tag } from 'antd'
+import { Button, Drawer, Empty, Progress, Segmented, Select, Tag, notification } from 'antd'
 import {
   ArrowLeftOutlined,
   ArrowRightOutlined,
   CloseCircleOutlined,
   DownOutlined,
 } from '@ant-design/icons'
-import { useEffect, useId, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import type { TaskUiItem } from './taskUiStore'
 import {
@@ -95,6 +95,26 @@ export function TaskCenter({ workbench = false }: { workbench?: boolean }) {
   )
   const activeContexts = useMemo(() => flattenPageContexts(contextScopes), [contextScopes])
   const resolvedTasks = useResolvedTaskCenterTasks(tasks, navigate)
+  const [notices, noticeHolder] = notification.useNotification({ maxCount: 3 })
+  const shown = useRef(new Set<string>())
+  useEffect(() => {
+    const draft = new URLSearchParams(location.search).get('draft')?.replace(/-/g, '')
+    for (const task of resolvedTasks) {
+      const source = task.source
+      if (source?.kind !== 'storyboard_draft' || !source.project_id || !task.onNavigate ||
+        location.pathname !== '/projects/' + encodeURIComponent(source.project_id) || draft ||
+        (!source.question_id && task.status !== 'failed')) continue
+      const key = task.taskId + ':' + (source.question_id || task.status)
+      if (shown.current.has(key)) continue
+      shown.current.add(key)
+      notices.open({
+        key, duration: 8, message: task.title, description: source.title,
+        btn: <Button onClick={() => { notices.destroy(key); setOpen(false); task.onNavigate?.() }}>
+          {source.question_id ? uiText("查看分镜问题") : uiText("查看分镜异常")}
+        </Button>,
+      })
+    }
+  }, [resolvedTasks, notices, location.pathname, location.search, setOpen])
   const taskKindOptions = Array.from(new Set(resolvedTasks.map(task => task.taskKind || task.title).filter((kind): kind is string => !!kind)))
     .map(value => ({ value, label: TASK_KIND_TITLE_MAP[value] ? uiText(TASK_KIND_TITLE_MAP[value]) : value }))
   const summaryCounts = useMemo(
@@ -154,6 +174,7 @@ export function TaskCenter({ workbench = false }: { workbench?: boolean }) {
   })()
   return (
     <>
+      {noticeHolder}
       <TaskCenterButton workbench={workbench} type="text" className="app-task-trigger" aria-label={uiText("任务中心")} aria-expanded={open} onClick={toggleOpen}>
         {uiText("任务")} {(!workbench || summaryCounts.active > 0) && <span className="app-task-count" aria-label={`${workbench ? uiText("排队及运行任务") : uiText("运行中任务")} ${summaryCounts.active}`}>{workbench && summaryCounts.active > 99 ? '99+' : summaryCounts.active}</span>}<DownOutlined className={workbench ? 'canvas-menu-chevron' : undefined} />
       </TaskCenterButton>

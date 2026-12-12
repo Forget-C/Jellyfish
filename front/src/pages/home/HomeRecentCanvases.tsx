@@ -1,6 +1,7 @@
 import { useUiText } from '../../uiText'
 import { useEffect, useRef, useState } from 'react'
 import { PictureOutlined } from '@ant-design/icons'
+import { Link } from 'react-router-dom'
 import { StudioHomeService } from '../../services/generated'
 import { buildFileDownloadUrl } from '../aiStudio/assets/utils'
 import { HomeRecentFeedback, homeUpdatedAtFormat, useHomeRecentList } from './HomeRecentList'
@@ -49,16 +50,20 @@ export function HomeRecentCanvases() {
     <div className="home-slot-frame">
       <div className="home-canvas-grid">
         {canvases.map(canvas => <article className="home-canvas-card" key={canvas.id}>
-          <CanvasCover key={canvas.cover_file_id} fileId={canvas.cover_file_id} />
-          <div className="home-canvas-caption">
-            <h3 title={canvas.name}>{canvas.name}</h3>
-            <p>
-              <span className="home-canvas-source" title={canvas.project_name ?? undefined}>
-                {canvas.kind === 'free' ? uiText("独立画布") : canvas.project_name}
-              </span>
-              <time dateTime={canvas.updated_at}>{homeUpdatedAtFormat().format(new Date(canvas.updated_at))}</time>
-            </p>
-          </div>
+          <Link aria-label={canvas.name} className="home-canvas-link" to={canvas.kind === 'free'
+            ? '/canvases/' + encodeURIComponent(canvas.id)
+            : '/projects/' + encodeURIComponent(canvas.project_id!) + '/chapters/' + encodeURIComponent(canvas.chapter_id!) + '/canvases/' + encodeURIComponent(canvas.id)}>
+            <CanvasCover key={canvas.cover_file_id} fileId={canvas.cover_file_id} />
+            <div className="home-canvas-caption">
+              <h3 title={canvas.name}>{canvas.name}</h3>
+              <p>
+                <span className="home-canvas-source" title={canvas.project_name ?? undefined}>
+                  {canvas.kind === 'free' ? uiText("独立画布") : canvas.project_name}
+                </span>
+                <time dateTime={canvas.updated_at}>{homeUpdatedAtFormat().format(new Date(canvas.updated_at))}</time>
+              </p>
+            </div>
+          </Link>
         </article>)}
         {result.status === 'loading' && <HomePlaceholders kind="canvas" />}
       </div>

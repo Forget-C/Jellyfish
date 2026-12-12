@@ -3,13 +3,32 @@ from typing import Literal
 
 from fastapi import HTTPException
 from pydantic import Field
+from sqlalchemy import select
 
 from app.core.contracts.directing.common import Contract, Identity
-from app.core.contracts.directing.shooting_preparation import ShootingNote, ShootingPreparation
+from app.core.contracts.directing.shooting_preparation import (
+    ShootingCheckInput, ShootingCheckReport, ShootingNote, ShootingPreparation,
+)
 from app.services.chapters.storyboard_objects import AdoptedObject, adopt_objects, last_extraction, validate_assets
 from app.services.directing.workspace import WorkspaceService
-from app.models.directing import ChapterShootingExplanation
+from app.models.task import Task
+from app.services.one_shot_agents import CHAPTER_SHOOTING_CHECK
+from app.services.one_shot_tasks import submit_one_shot_task
 from app.services.generation_canvas.model_options import get_canvas_model_option
+
+
+class DraftShootingNote(ShootingNote):
+    """同一份原文的共享解释，只保存逐场排除的例外。"""
+
+    excluded: list[Identity] = Field(default_factory=list)
+
+
+class DraftAnalysis(Contract):
+    """分析候选只读，不自动采用。"""
+
+    status: str
+    report: ShootingCheckReport | None = None
+    error: str | None = None
 
 
 class SceneContextEdit(Contract):
@@ -17,11 +36,14 @@ class SceneContextEdit(Contract):
 
     revision: int
     scene_id: Identity
+    shooting_notes: list[DraftShootingNote] | None = Field(default=None, max_length=100)
     note: str = Field(default='', max_length=10000)
     model_id: Identity | None = None
+    model_changed: bool = False
     object_task: str | None = None
-    object_action: Literal['saved', 'skip', 'adopt'] = 'skip'
+    object_action: Literal['saved', 'skip', 'adopt', 'refresh'] = 'skip'
     choices: dict[str, str | None] = Field(default_factory=dict)
+    expected_images: dict[str, Identity] = Field(default_factory=dict)
     story_ids: dict[str, Identity] = Field(default_factory=dict)
 
 
@@ -31,8 +53,10 @@ class SceneContext(Contract):
     note: str = ''
     model_id: str | None = None
     model_name: str | None = None
+    individual_model: bool = False
     objects: list[AdoptedObject] = Field(default_factory=list)
     reviewed_task: str | None = None
+    partial_object_task: str | None = None
 
 
 async def video_option(db, model_id):
@@ -47,8 +71,11 @@ def invalidate_runs(row, scenes, affected):
     """按原文顺序传递依赖变化。仅移除草稿指针，历史任务仍可追溯。"""
     selected = {scene.id for scene in scenes if scene.selected}
     for scene in scenes:
-        if scene.predecessor_id in selected and scene.predecessor_id in affected:
+        if scene.predecessor_id in affected and (scene.predecessor_id in selected or not scene.continuity_text):
             affected.add(scene.id)
+    if row.waiting_authorizations:
+        row.waiting_authorizations = [scene.id for scene in scenes if scene.id in row.waiting_authorizations
+                                      and scene.selected and scene.predecessor_id in selected and scene.id not in affected]
     row.task_ids = {key: task for key, task in (row.task_ids or {}).items() if key not in affected}
 
 
@@ -61,6 +88,9 @@ async def prepare_context(db, project_id, row, draft, edit: SceneContextEdit):
     context = SceneContext(note=edit.note.strip(), model_id=edit.model_id, model_name=option.name if option else None)
     await adopt_objects(db, project_id, draft, edit, context)
     previous = draft.contexts.get(scene.id, SceneContext())
+    context.individual_model = previous.individual_model or edit.model_changed or previous.model_id != context.model_id
+    if edit.shooting_notes is not None:
+        update_notes(row, draft, edit.shooting_notes)
     if (previous.note, previous.model_id, previous.objects) != (context.note, context.model_id, context.objects):
         invalidate_runs(row, draft.scenes, {scene.id})
     row.contexts = {**(row.contexts or {}), scene.id: context.model_dump(mode='json')}
@@ -68,21 +98,95 @@ async def prepare_context(db, project_id, row, draft, edit: SceneContextEdit):
     await db.flush()
 
 
-async def available_notes(db, chapter_id, version, scene):
-    """仅提示同版、已采用且范围与本场相交的解释。"""
-    record = await db.get(ChapterShootingExplanation, (chapter_id, version))
-    if not record:
-        return []
-    return [note.text for note in ShootingPreparation.model_validate(record.preparation).notes
-            if note.choice == 'adopt' and (not note.scope or (
-                note.scope.start < scene.span.end and scene.span.start < note.scope.end))]
+class BatchVideoModel(Contract):
+    """仅在用户明确选择时覆盖本场单独设置的模型或纯设计选项。"""
+
+    revision: int
+    model_id: Identity | None
+    overwrite: bool = False
+
+
+async def apply_video_model(db, row, draft, edit: BatchVideoModel):
+    """锁内按当前勾选范围一次应用，不改动对象和解释。"""
+    if row.stage != 'configure' or row.revision != edit.revision:
+        raise HTTPException(409, '请刷新后核对生成范围')
+    option = await video_option(db, edit.model_id) if edit.model_id else None
+    contexts = dict(row.contexts or {})
+    changed = set()
+    count = 0
+    for scene in draft.scenes:
+        context = draft.contexts.get(scene.id, SceneContext())
+        if not scene.selected or (context.individual_model and not edit.overwrite):
+            continue
+        count += 1
+        if context.model_id != edit.model_id:
+            changed.add(scene.id)
+        context.model_id = edit.model_id
+        context.model_name = option.name if option else None
+        context.individual_model = False
+        contexts[scene.id] = context.model_dump(mode='json')
+    if not count:
+        raise HTTPException(422, '没有可应用的场次')
+    invalidate_runs(row, draft.scenes, changed)
+    row.contexts = contexts
+    row.revision += 1
+    await db.flush()
+
+
+def applicable_notes(notes, scene):
+    """整章默认全部适用，选段取相交，例外按场次身份排除。"""
+    return [ShootingNote.model_validate(note.model_dump(exclude={'excluded'})) for note in notes
+            if note.choice in ('adopt', 'delegate') and scene.id not in note.excluded
+            and (not note.scope or note.scope.start < scene.span.end and scene.span.start < note.scope.end)]
+
+
+def update_notes(row, draft, notes):
+    """只有真实参与生成的解释变化才使对应场次失效。"""
+    scene_ids = {scene.id for scene in draft.scenes}
+    if len({note.id for note in notes}) != len(notes):
+        raise HTTPException(422, '解释身份重复')
+    for note in notes:
+        if note.id in scene_ids or not set(note.excluded) <= scene_ids:
+            raise HTTPException(422, '请核对解释与场次身份')
+        if span := note.scope:
+            excerpt = draft.raw_text[span.start:span.end]
+            if span.end > len(draft.raw_text) or not excerpt.strip():
+                raise HTTPException(422, '请核对解释原文范围')
+            note.excerpt = excerpt
+        else:
+            note.excerpt = ''
+    affected = {scene.id for scene in draft.scenes
+                if applicable_notes(draft.shooting_notes, scene) != applicable_notes(notes, scene)}
+    if affected:
+        invalidate_runs(row, draft.scenes, affected)
+    row.shooting_notes = [note.model_dump(mode='json') for note in notes]
+
+
+async def analyze_notes(db, project_id, draft, request_id):
+    """全章检查使用本份草稿的固定原文和已确认解释。"""
+    preparation = ShootingPreparation(notes=[ShootingNote.model_validate(note.model_dump(exclude={'excluded'}))
+                                            for note in draft.shooting_notes if note.choice in ('adopt', 'delegate')])
+    return await submit_one_shot_task(db, operation=CHAPTER_SHOOTING_CHECK, request_id=request_id.hex,
+        inputs=ShootingCheckInput(script_text=draft.raw_text, shooting_preparation=preparation),
+        target_type='storyboard_notes', target_id=draft.id, project_id=project_id, reject_active=True,
+        metadata={'source_version': draft.source_version}, title='草稿拍摄解释分析')
+
+
+async def latest_analysis(db, project_id, draft):
+    """旧版分析不跨原文恢复。"""
+    task = await db.scalar(select(Task).where(Task.project_id == project_id,
+        Task.target_type == 'storyboard_notes', Task.target_id == draft.id,
+        Task.input_snapshot['task_public_metadata']['source_version'].as_string() == draft.source_version)
+        .order_by(Task.created_at.desc(), Task.id.desc()).limit(1))
+    return DraftAnalysis(status=task.status, report=task.result if task.status == 'succeeded' else None,
+                         error=task.error_message) if task else DraftAnalysis(status='idle')
 
 
 async def execution_inputs(db, project_id, draft, scene, context):
     """将实际执行依据固定在任务输入中。"""
     option = await video_option(db, context.model_id) if context.model_id else None
     extraction = await last_extraction(db, project_id, draft, scene)
-    if extraction and extraction.id != context.reviewed_task:
+    if extraction and extraction.id != context.reviewed_task and not context.objects:
         raise HTTPException(409, '请先核对本场对象，等待提取、沿用已保存参考或跳过')
     if context.objects:
         validate_assets(await WorkspaceService(db, project_id).assets(main_only=True), context.objects)
@@ -90,6 +194,7 @@ async def execution_inputs(db, project_id, draft, scene, context):
                for item in context.objects]
     notes = [ShootingNote(id=scene.id, text=context.note, scope=scene.span.model_dump()).model_dump(mode='json')
              ] if context.note else []
+    notes.extend(note.model_dump(mode='json') for note in applicable_notes(draft.shooting_notes, scene))
     return {'shooting_notes': notes, 'objects': objects, 'production_model_id': context.model_id,
             'pending_modality': 'video' if option else 'image', 'production_model_name': option.name if option else None,
             'production_capability': option.capability.model_dump(mode='json') if option else None}

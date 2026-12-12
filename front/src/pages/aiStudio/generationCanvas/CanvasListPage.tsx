@@ -2,24 +2,16 @@ import { currentLanguage } from '../../../i18n'
 import { useUiText } from '../../../uiText'
 import { useCallback, useEffect, useState } from 'react'
 import { Alert, Button, Dropdown, Empty, Input, Modal, Spin } from 'antd'
-import { ArrowRightOutlined, ClockCircleOutlined, DeleteOutlined, EditOutlined, MoreOutlined, PictureOutlined, PlusOutlined, SearchOutlined } from '@ant-design/icons'
+import { ArrowRightOutlined, ClockCircleOutlined, DeleteOutlined, EditOutlined, MoreOutlined, PlusOutlined, SearchOutlined } from '@ant-design/icons'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { CardListPagination } from '../../../components/layout/CardListPagination'
 import { PageToolbar, WorkspaceLayout, WorkspaceScrollPanel } from '../../../components/layout/PageLayout'
 import { useCardPageSize } from '../../../components/layout/useCardPageSize'
 import { StudioGenerationCanvasesService as Canvases, type CanvasSummary } from '../../../services/generated'
-import { buildFileDownloadUrl } from '../assets/utils'
+import { CanvasCover } from './CanvasCover'
 import { apiErrorMessage } from '../../../services/apiErrorMessage'
 import { CanvasDeletionDialog } from './CanvasDeletionDialog'
 import './canvas-list.css'
-
-function CanvasCover({ fileId }: { fileId: CanvasSummary['cover_file_id'] }) {
-  const [failed, setFailed] = useState(false)
-  return <div className="canvas-list-cover" aria-hidden="true">
-    {fileId && !failed ? <img alt="" src={buildFileDownloadUrl(fileId)} onError={() => setFailed(true)} />
-      : <span className="canvas-list-placeholder"><PictureOutlined /></span>}
-  </div>
-}
 
 /** 仅消费摘要；详情正文在进入编辑器时加载。 */
 export function CanvasListPage() {
@@ -146,7 +138,9 @@ export function CanvasListPage() {
                 {items.map(canvas => {
                   const updated = new Date(canvas.updated_at).toLocaleString(currentLanguage())
                   return <article key={canvas.id} className="canvas-list-card">
-                    <CanvasCover key={canvas.cover_file_id} fileId={canvas.cover_file_id} />
+                    <div className="canvas-list-cover" aria-hidden="true">
+                      <CanvasCover key={canvas.cover_file_id} fileId={canvas.cover_file_id} />
+                    </div>
                     <div className="canvas-list-card-body">
                       <h2 title={canvas.name}>
                         <Link to={`/canvases/${canvas.id}`} state={returnState} className="canvas-list-link">

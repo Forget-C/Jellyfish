@@ -72,6 +72,7 @@
 - [画布视频参数提交与参考素材省略（已实施）](adr/0029-canvas-video-parameter-submission.md)
 - [画布视频生成与编辑共用卡片（已实施）](adr/0030-unify-canvas-video-card.md)
 - [场次划分随章节画布交付](adr/0031-chapter-canvas-storyboard-ownership.md)
+- [章节分镜的创作依据与执行授权](adr/0032-storyboard-draft-authorization.md)
 
 ## 开发与维护指南
 

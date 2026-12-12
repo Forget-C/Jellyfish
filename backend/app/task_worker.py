@@ -781,7 +781,10 @@ class TaskWorker:
                 'structure_history': checkpoint.get('structure_history')}
             if checkpoint.get('decision_reason'):
                 result['decision_reason'] = checkpoint['decision_reason']
-            if harness and task.target_type != 'storyboard_draft':
+            if task.target_type == 'storyboard_draft':
+                from app.services.chapters.storyboard_generation import finish_draft_task
+                await finish_draft_task(db, task, result)
+            elif harness:
                 from app.services.directing.scene_storyboard import SceneStoryboardService
                 await SceneStoryboardService(db, task.project_id).finish_interactive_storyboard(
                     task, {**result, 'skills': harness.skills})
@@ -1331,7 +1334,7 @@ class TaskWorker:
         inputs = self._storyboard_review_inputs(task, checkpoint)
         if guidance and guidance.get('rejected_approaches'):
             inputs['rejected_approaches'] = guidance['rejected_approaches']
-        repair = checkpoint.get('review_repair')
+        repair = checkpoint.get('review_repair') or task.input_snapshot.get('chapter_recheck')
         if repair:
             scope = repair['recheck_shot_ids']
             if scope and 'effective_canvas' in inputs:

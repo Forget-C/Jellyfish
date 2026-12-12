@@ -1,0 +1,342 @@
+import { useStoryboardImpact } from './useStoryboardImpact'
+import { xStoryboardWindow } from './storyboardWindow'
+import { Alert, Button, Dropdown, Input, Modal, Select, Space } from 'antd'
+import { flushSync } from 'react-dom'
+import type { SaveDraftScenes } from '../project/ProjectWorkbench/tabs/useStoryboardAutosave'
+import { useWorkspaceDraft } from './WorkspaceDrafts'
+import { useEffect, useState } from 'react'
+import { PageToolbar, WorkspaceLayout, WorkspaceScrollPanel } from '../../../components/layout/PageLayout'
+import { ApiError, StudioChaptersService, type DraftRead, type DivisionAnalysis, type SourceSpan } from '../../../services/generated'
+import { apiErrorMessage } from '../../../services/apiErrorMessage'
+import { useUiText } from '../../../uiText'
+import { MoreOutlined } from '@ant-design/icons'
+import { StoryboardRangeReview, invalidDivision, type RangeEdit } from './StoryboardRangeReview'
+import { sameSpan } from './sourceSelection'
+import { ChapterSourceSelection } from './ChapterSourceSelection'
+import './workspace.css'
+import './storyboard-division.css'
+
+/** 新建时暂不持久化，首次保存仍由服务端核对所见版本。 */
+export async function openDivision(projectId: string, chapterId: string, draftId: string): Promise<DraftRead> {
+  if (draftId !== 'new') {
+    const { data } = await StudioChaptersService.storyboardDraft({ projectId, chapterId, draftId })
+    if (!data) throw new Error('未找到分镜草稿')
+    return data
+  }
+  const { data } = await StudioChaptersService.getChapterApiV1StudioChaptersChapterIdGet({ chapterId })
+  if (!data?.raw_text?.trim() || data.project_id !== projectId) throw new Error('请先保存本章原文')
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(data.raw_text))
+  const id = crypto.randomUUID().replace(/-/g, '')
+  return { id, revision: 0, raw_text: data.raw_text, stage: 'division', scenes: [], name: data.next_canvas_name || data.title,
+    source_version: Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('') }
+}
+
+
+type DivisionProps = {
+  initial: DraftRead
+  initialFocus?: string
+  projectId: string
+  chapterId: string
+  onSaved: (id: string, stage?: DraftRead['stage']) => void
+  onEditing: (editing: boolean) => void
+  autosave: SaveDraftScenes
+  readOnly: boolean
+  blocked: boolean
+}
+
+/** 所有位置统一使用 Unicode 字符索引，原文只读。 */
+export function DivisionEditor({ initial, initialFocus, projectId, chapterId, onSaved, onEditing, autosave, readOnly, blocked }: DivisionProps) {
+  const uiText = useUiText()
+  const [latestVersion, setLatestVersion] = useState<string>()
+  const [switching, setSwitching] = useState(false)
+  useEffect(() => {
+    if (!initial.revision) return
+    let active = true
+    void openDivision(projectId, chapterId, 'new').then(latest => {
+      if (active && latest.source_version !== initial.source_version) setLatestVersion(latest.source_version)
+    }).catch(cause => { if (active) setError(apiErrorMessage(cause)) })
+    return () => { active = false }
+  }, [initial, projectId, chapterId])
+  const name = initial.name
+  const submittedName = !initial.revision && name === initial.name ? undefined : name
+  const [scenes, setScenes] = useState(initial.scenes)
+  useEffect(() => setScenes(initial.scenes), [initial.scenes])
+  const [span, setSpan] = useState<SourceSpan>()
+  const [focus, setFocus] = useState<string | undefined>(initialFocus)
+  const [edit, setEdit] = useState<RangeEdit>()
+  const [fontSize, setFontSize] = useState(16)
+  const [list, showList] = useState(false)
+  const [locate, setLocate] = useState<SourceSpan>()
+  const [submitting, setSaving] = useState(false)
+  const saving = submitting || blocked
+  const [error, setError] = useState('')
+  const [confirmStage, setConfirmStage] = useState<DraftRead['stage']>()
+  const [leaving, setLeaving] = useState(false)
+  // 已完成保存的内部导航先解除退出保护，避免同一修改被重复确认。
+  const saved = (id: string, stage?: DraftRead['stage']) => {
+    flushSync(() => setLeaving(true))
+    onSaved(id, stage)
+  }
+  const [analysis, setAnalysis] = useState<DivisionAnalysis>()
+  const [checking, setChecking] = useState(!!initial.analysis_task_id)
+  const running = checking
+  const candidate = analysis?.status === 'succeeded'
+  useEffect(() => {
+    setChecking(!!initial.analysis_task_id)
+    setAnalysis(undefined)
+  }, [initial.analysis_task_id])
+  useEffect(() => {
+    if (!checking) return
+    let active = true
+    let timer: ReturnType<typeof setTimeout>
+    const poll = async () => {
+      try {
+        const { data } = await StudioChaptersService.storyboardDivisionAnalysis({ projectId, chapterId, draftId: initial.id })
+        if (!active) return
+        if (!data || data.task_id !== initial.analysis_task_id) throw new Error(uiText("分析任务已变化，请刷新后核对"))
+        setAnalysis(data)
+        if (data.status === 'queued' || data.status === 'running') {
+          timer = setTimeout(poll, 1000)
+          return
+        }
+        if (data.status === 'succeeded') setScenes(data.candidates)
+      } catch (cause) {
+        if (active) { setError(apiErrorMessage(cause)); setAnalysis(undefined) }
+      }
+      if (active) setChecking(false)
+    }
+    void poll()
+    return () => { active = false; clearTimeout(timer) }
+  }, [checking, projectId, chapterId, initial.id, initial.analysis_task_id])
+  const analyze = async () => {
+    setSaving(true)
+    setError('')
+    const request = { xStoryboardWindow, projectId, chapterId, draftId: initial.id,
+      requestBody: { revision: initial.revision, source_version: initial.source_version, name: submittedName, scenes, stage: 'division' as const } }
+    try {
+      try {
+        await StudioChaptersService.submitStoryboardDivisionAnalysis(request)
+      } catch (cause) {
+        if (cause instanceof ApiError && cause.status < 500) throw cause
+        // 提交结果未知时只重放同一草稿、同一修订的请求。
+        await StudioChaptersService.submitStoryboardDivisionAnalysis(request)
+      }
+      saved(initial.id)
+    } catch (cause) { setError(apiErrorMessage(cause)) }
+    finally { setSaving(false) }
+  }
+  const chars = Array.from(initial.raw_text)
+  const gaps = [...scenes.map((scene, i) => [scenes[i - 1]?.span.end || 0, scene.span.start]),
+    [scenes[scenes.length - 1]?.span.end || 0, chars.length]].map(([start, end]) => ({
+    start, end, text: chars.slice(start, end).join('').trim(),
+  })).filter(gap => gap.text)
+  const missing = gaps.reduce((count, gap) => count + gap.end - gap.start, 0)
+  const showSource = (range: SourceSpan, id?: string) => {
+    setFocus(id)
+    setLocate({ start: range.start, end: range.end })
+    showList(false)
+  }
+  const showScene = (id: string) => {
+    setLocate(undefined)
+    setFocus(id)
+    showList(true)
+    requestAnimationFrame(() => document.getElementById('division-row-' + id)?.scrollIntoView({ block: 'nearest' }))
+  }
+  const confirmImpact = useStoryboardImpact(initial)
+  const persist = (values: DraftRead['scenes']) => {
+    setScenes(values)
+    if (candidate || initial.runs?.length && initial.scenes.some(old =>
+      !values.some(item => item.id === old.id && sameSpan(item.span, old.span)))) return
+    setChecking(false)
+    if (!values.length || !invalidDivision(values, chars)) {
+      setAnalysis(undefined)
+      void autosave(values, 'division')
+    }
+  }
+  const dirty = scenes !== initial.scenes && scenes !== analysis?.candidates
+  useEffect(() => {
+    onEditing(saving || !!analysis || dirty || !!span || !!edit)
+    return () => onEditing(false)
+  }, [saving, analysis, dirty, span, edit, onEditing])
+  const partial = scenes.length > 0 && gaps.length > 0
+  const consequence = uiText("未覆盖部分本次不生成分镜。画布仍保留整章原文，交付后可用画布助手追加。")
+  const warn = dirty || partial || !!span || !!edit
+  const uncovered = gaps.map(gap => `${gap.start + 1}–${gap.end} ${gap.text.slice(0, 24)}`).join('、')
+  useWorkspaceDraft({
+    name: uiText("场次划分"), dirty: !leaving && warn, busy: !leaving && submitting,
+    saveWarning: partial ? uiText("未覆盖原文") + ' ' + uncovered : undefined,
+    exitLabels: {
+      title: uiText("离开划分"), cancel: uiText("继续划分"), confirm: uiText("确认离开"),
+      description: [partial && consequence, (dirty || blocked || span || edit) && uiText("离开将放弃未保存的修改或选区。")].filter(Boolean).join(' '),
+    },
+    discard: () => setLeaving(true),
+  })
+  const save = async (stage: DraftRead['stage'], values = scenes) => {
+    const changed = initial.scenes.filter(old => !values.some(item => item.id === old.id &&
+      sameSpan(item.span, old.span) && item.predecessor_id === old.predecessor_id))
+    if (!await confirmImpact(changed.map(item => item.id))) return
+    setSaving(true)
+    setError('')
+    try {
+      const { data } = await StudioChaptersService.saveStoryboardDivision({ xStoryboardWindow, projectId, chapterId, draftId: initial.id,
+        requestBody: { revision: initial.revision, source_version: initial.source_version, name: submittedName, scenes: values, stage } })
+      if (!data) throw new Error(uiText("草稿保存失败"))
+      if (stage === 'division') {
+        setAnalysis(undefined)
+        setScenes(values)
+        saved(data.id)
+      } else saved(data.id, stage)
+    } catch (cause) { setError(apiErrorMessage(cause)) }
+    finally { setSaving(false) }
+  }
+  const switchSource = async () => {
+    if (!latestVersion) return
+    setSaving(true)
+    try {
+      await StudioChaptersService.saveStoryboardDivision({ xStoryboardWindow, projectId, chapterId, draftId: initial.id,
+        requestBody: { revision: initial.revision, source_version: latestVersion, name, scenes: [], stage: 'division' } })
+      saved(initial.id)
+    } catch (cause) { setError(apiErrorMessage(cause)) }
+    finally { setSaving(false); setSwitching(false) }
+  }
+  const submit = (stage: DraftRead['stage']) => gaps.length ? setConfirmStage(stage) : void save(stage)
+  const overlap = span && scenes.some(scene => scene.span.start < span.end && scene.span.end > span.start)
+  const invalid = invalidDivision(scenes, chars)
+  const reason = span || edit ? uiText("请先完成或取消当前操作") : invalid ? uiText(invalid) : ''
+  const valid = name.trim() && scenes.every(scene => scene.title.trim())
+  const locked = saving
+  const impact = (proposal: DraftRead['scenes']) => {
+    const kept = new Set<string>()
+    const repeat: string[] = []
+    const review = new Set<string>()
+    const reusable: string[] = []
+    for (const old of initial.scenes) {
+      const match = proposal.find(scene => scene.id === old.id && sameSpan(scene.span, old.span))
+      if (match && old.predecessor_id === match.predecessor_id && (!old.predecessor_id || kept.has(old.predecessor_id))) {
+        reusable.push(old.title)
+        kept.add(old.id)
+      } else {
+        review.add(old.title)
+        if (initial.runs?.some(run => run.scene_id === old.id)) repeat.push(old.title)
+      }
+    }
+    for (const scene of proposal) if (!kept.has(scene.id)) review.add(scene.title)
+    return <div className="storyboard-impact">
+      <p>{uiText("可复用")} · {reusable.join('、') || uiText("无")}</p>
+      <p>{uiText("需重新核对")} · {[...review].join('、') || uiText("无")}</p>
+      <p>{uiText("需重新生成")} · {repeat.join('、') || uiText("无")}</p>
+    </div>
+  }
+  const select = (value?: SourceSpan) => { setLocate(undefined); setSpan(value) }
+  return <WorkspaceLayout className="management-workspace">
+    <PageToolbar className="management-division-heading">
+      <Space wrap>
+        {!candidate && <Button disabled={!valid || locked || running || !!span || !!edit} onClick={() => void analyze()}>
+          {analysis && !running ? uiText("重试智能划分") : uiText("智能划分")}
+        </Button>}
+        {analysis && !running && <Button disabled={locked} onClick={() => void save(initial.stage, initial.scenes)}>
+          {candidate ? uiText("放弃候选") : uiText("放弃分析")}
+        </Button>}
+        <Button id="confirm-storyboard-division" type="primary" disabled={!valid || locked || running || !!reason} onClick={() => submit('configure')}>{uiText("确认本次划分")}</Button>
+      </Space>
+      {reason && <span role="status">{reason}</span>}
+      <Space wrap>
+        <span>{uiText("{{count}} 场 · 已覆盖 {{covered}} 字 · 未覆盖 {{missing}} 字", { count: scenes.length, covered: chars.length - missing, missing })}</span>
+        {partial && <Button onClick={() => {
+          const i = gaps.findIndex(gap => gap.start === locate?.start)
+          showSource(gaps[(i + 1) % gaps.length])
+        }}>{uiText("定位未覆盖原文")}</Button>}
+        <Button className="storyboard-division-toggle" onClick={() => showList(!list)}>{list ? uiText("查看原文") : uiText("场次列表")}</Button>
+      </Space>
+    </PageToolbar>
+    <WorkspaceScrollPanel className="management-division">
+      {error && <Alert type="error" message={error} />}
+      {latestVersion && <Alert type="info" message={uiText("章节原文已更新，当前仍沿用原版本")}
+        action={<Space wrap>
+          <Button onClick={() => setLatestVersion(undefined)}>{uiText("沿用原版")}</Button>
+          <Button disabled={saving} onClick={() => setSwitching(true)}>{uiText("改用最新原文")}</Button>
+        </Space>} />}
+      <Modal open={switching} title={uiText("改用最新原文")} onCancel={() => setSwitching(false)}
+        confirmLoading={saving} okButtonProps={{ disabled: readOnly }} okText={uiText("确认切换并重新划分")} onOk={() => void switchSource()}>
+        {uiText("改用新版需重新划分，重新核对拍摄解释、对象参考和生成成果。原任务仍保留，其他方案不受影响。")}
+        {impact([])}
+      </Modal>
+      {analysis && <Alert type={running || analysis.status === 'succeeded' ? 'info' : 'warning'}
+        message={running ? uiText("正在智能划分") : analysis.status === 'succeeded' ? uiText("待确认划分") : uiText("智能划分失败，请重新划分")}
+        description={<><span>{analysis.task_id}</span>{candidate && impact(scenes)}</>} />}
+      <div className={list ? 'storyboard-division-columns show-list' : 'storyboard-division-columns show-source'}>
+        <ChapterSourceSelection projectId={projectId} chapterId={chapterId} browseKey={JSON.stringify([chapterId, initial.id.replace(/-/g, '')])} raw={initial.raw_text}
+          marks={scenes.map(scene => ({ ...scene, label: scene.title }))} span={span} focusId={focus}
+          readOnly={readOnly} fontSize={fontSize} locate={locate} onSelect={select} onScene={showScene} actions={<>
+            <Select aria-label={uiText("原文字号")} value={fontSize} onChange={setFontSize}
+              options={[14, 16, 18, 20, 24].map(value => ({ value, label: uiText("{{value}} 号", { value }) }))} />
+            <Button disabled={saving || !span || overlap || !chars.slice(span.start, span.end).join('').trim()}
+            onClick={() => {
+              if (!span) return
+              const scene = { id: crypto.randomUUID(), title: uiText("场次 {{n}}", { n: scenes.length + 1 }), span }
+              persist([...scenes, scene].sort((a, b) => a.span.start - b.span.start))
+              setSpan(undefined)
+              setFocus(scene.id)
+            }}>{uiText("添加场次")}</Button>
+            {span && <>
+              {!overlap && scenes.map((scene, index) => (scene.span.start === span.end || scene.span.end === span.start) &&
+                <Button disabled={locked} key={scene.id} onClick={() => setEdit({ index, action: 'append', selection: span })}>
+                  {uiText("并入场次 {{n}}", { n: index + 1 })}
+                </Button>)}
+              <Button onClick={() => void navigator.clipboard.writeText(chars.slice(span.start, span.end).join(''))
+                .catch(cause => setError(apiErrorMessage(cause)))}>{uiText("复制选区")}</Button>
+              <Button onClick={() => select(undefined)}>{uiText("取消选区")}</Button>
+              {overlap && <span>{uiText("选区与已有场次重叠")}</span>}
+            </>}
+          </>} />
+        <div className="storyboard-division-scenes">
+          {!scenes.length && <p>{uiText("还没有场次")}</p>}
+          {scenes.map((scene, i) => <article key={scene.id} id={'division-row-' + scene.id}
+            aria-label={uiText("场次 {{n}}", { n: i + 1 })} data-active={focus === scene.id}>
+            <header>
+              <strong>{i + 1}</strong>
+              <Input disabled={locked} aria-label={uiText("场次名称")} maxLength={255} value={scene.title} onFocus={() => setFocus(scene.id)}
+                onBlur={event => {
+                  if (dirty && event.relatedTarget?.id !== 'confirm-storyboard-division') persist(scenes)
+                }}
+                onPressEnter={event => { if (!event.nativeEvent.isComposing) event.currentTarget.blur() }}
+                onChange={event => {
+                  if (running) { setChecking(false); setAnalysis(undefined) }
+                  setScenes(scenes.map((item, index) => index === i ? { ...item, title: event.target.value } : item))
+                }} />
+              <Dropdown trigger={['click']} disabled={locked || !valid} menu={{ items: [
+                { key: 'range', label: uiText("调整范围") },
+                { key: 'split', label: uiText("拆分场次") },
+                { key: 'merge', label: uiText("与后场合并"), disabled: !scenes[i + 1] },
+                { key: 'remove', label: uiText("移除场次"), danger: true },
+              ], onClick: ({ key }) => setEdit({ action: key as RangeEdit['action'], index: i, selection: span }) }}>
+                <Button type="text" aria-label={uiText("场次 {{n}} 操作", { n: i + 1 })} icon={<MoreOutlined />} />
+              </Dropdown>
+            </header>
+            <button type="button" aria-label={uiText("定位场次 {{n}} 原文", { n: i + 1 })} onClick={() => showSource(scene.span, scene.id)}>
+              <span>{chars.slice(scene.span.start, scene.span.end).join('')}</span>
+              <small>{uiText("{{n}} 字", { n: scene.span.end - scene.span.start })}</small>
+            </button>
+          </article>)}
+        </div>
+      </div>
+      {edit && <StoryboardRangeReview readOnly={readOnly} scenes={scenes} raw={initial.raw_text} edit={edit} onCancel={() => setEdit(undefined)}
+        onApply={values => {
+          persist(values)
+          setEdit(undefined)
+          select(undefined)
+          setFocus(values[edit.index]?.id)
+        }} />}
+    </WorkspaceScrollPanel>
+    <Modal open={!!confirmStage} title={uiText("离开划分")} okText={uiText("确认离开")}
+      cancelText={uiText("继续划分")} okButtonProps={{ disabled: saving || readOnly }}
+      onCancel={() => setConfirmStage(undefined)}
+      onOk={() => {
+        setConfirmStage(undefined)
+        if (confirmStage) void save(confirmStage)
+      }}>
+      <p>{consequence}</p>
+      {!!gaps.length && <p>{uiText("未覆盖原文")} {uncovered}</p>}
+    </Modal>
+  </WorkspaceLayout>
+}

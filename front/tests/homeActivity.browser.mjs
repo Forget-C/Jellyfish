@@ -21,7 +21,7 @@ const olderSessions = Array.from({ length: 5 }, (_, index) => ({
 }))
 const updated_at = '2026-11-10T10:30:00Z'
 const canvasRows = [
-  { id: 'scene-canvas', kind: 'scene', name: '真实场次画布', project_name: project.name, cover_file_id: 'home-cover', updated_at },
+  { id: 'scene-canvas', kind: 'scene', name: '真实章节画布', project_id: 'p1', chapter_id: 'ch1', project_name: project.name, cover_file_id: 'home-cover', updated_at },
   { id: 'free-canvas', kind: 'free', name: '真实生成画布', project_name: null, cover_file_id: null, updated_at },
 ]
 const coverSizes = [[360, 160], [180, 480], [240, 240]]
@@ -72,7 +72,11 @@ try {
     if (pathname.endsWith('/film/tasks')) return respond({ items: [], next_cursor: null })
     if (pathname.endsWith('/projects')) {
       if (state === 'error') return fail()
-      return respond(list(visibleRows([project, partialProject, newProject])))
+      return respond(list(visibleRows([project, partialProject, newProject]).map(row => ({
+        ...row, facts: state === 'partial-error' && row.id === 'p2' ? null : {
+          chapters: 2, canvases: 3, drafts: 1, pending: 2, awaiting_answer: 1, failed: 1, missing_source: false,
+        },
+      }))))
     }
     if (pathname.endsWith('/projects/p1')) return respond(project)
     if (pathname.endsWith('/chapters')) {
@@ -106,14 +110,11 @@ try {
   const main = await page.getByRole('main').boundingBox()
   assert.ok(canvasHeading.y - main.y <= 32, '首页首个可见区块应紧接页面顶栏')
   await progress.getByRole('link', { name: project.name, exact: true }).waitFor()
-  await progress.getByText('第 2 章 · 第二章验收', { exact: true }).waitFor()
+  await progress.getByText('2 章 · 3 张画布 · 1 创建中 · 2 待办', { exact: true }).first().waitFor()
   assert.equal(await progress.getByRole('listitem').count(), 3)
-  await progress.getByText('待补原文', { exact: true }).first().waitFor()
   assert.equal(await progress.getByText('85%').count(), 0)
   const example = progress.getByRole('region', { name: '项目进展示例', exact: true })
-  await example.getByText('示例数据', { exact: true }).waitFor()
-  assert.equal(await example.getByRole('link').count(), 0)
-  assert.equal(await example.getByRole('button').count(), 0)
+  assert.equal(await example.count(), 0)
   await sessions.getByRole('link', { name: new RegExp(session.title) }).waitFor()
   await sessions.getByText(session.last_message_preview, { exact: false }).first().waitFor()
   assert.equal(await sessions.getByRole('listitem').count(), 3)
@@ -189,7 +190,7 @@ try {
       await drawerCard.click()
       const drawerPreview = page.getByRole('dialog', { name: await drawerCard.getAttribute('aria-label'), exact: true })
       await drawerPreview.getByText('场景', { exact: true }).waitFor()
-      await drawerPreview.getByRole('button', { name: 'Close', exact: true }).click({ trial: true })
+      await drawerPreview.getByRole('button', { name: /^(关闭|Close)$/ }).click({ trial: true })
       await page.waitForFunction(() => document.activeElement?.closest('.home-asset-preview'))
       await page.keyboard.press('Escape')
       await drawerPreview.waitFor({ state: 'hidden' })
@@ -223,10 +224,10 @@ try {
   await page.unroute(brokenImage, failImage)
   await page.reload()
 
-  const edit = progress.getByRole('link', { name: '编辑原文', exact: true })
+  const edit = progress.getByRole('link', { name: project.name, exact: true })
   await edit.focus()
   await page.keyboard.press('Enter')
-  await page.waitForURL(url => url.pathname === '/projects/p1' && url.searchParams.get('edit') === 'ch1')
+  await page.waitForURL(url => url.pathname === '/projects/p1')
   await page.goto(origin)
   await sessions.getByRole('link', { name: new RegExp(session.title) }).click()
   await page.waitForURL(url => url.pathname === '/lab' && url.searchParams.get('session') === session.id)
@@ -446,7 +447,7 @@ try {
   await sessions.getByText('暂无实验室会话', { exact: true }).waitFor()
   state = 'partial-error'
   await page.reload()
-  await progress.getByText('读取章节失败', { exact: true }).waitFor()
+  await progress.getByText('统计暂不可用', { exact: true }).waitFor()
   await sessions.getByText('部分实验室会话读取失败', { exact: true }).waitFor()
   await sessions.getByRole('link', { name: new RegExp(session.title) }).waitFor()
   state = 'error'

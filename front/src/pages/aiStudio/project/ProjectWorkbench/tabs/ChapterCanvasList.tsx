@@ -1,15 +1,18 @@
+import { chapterCanvasLocation } from '../../../directing/chapterNavigation'
+import { ChapterCanvasActions } from './ChapterCanvasActions'
 import { Alert, Button, Empty, Grid, Pagination, Spin } from 'antd'
 import { useEffect, useRef, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { ChapterCanvasRow } from './ChapterCanvasRow'
+import { useSearchParams } from 'react-router-dom'
 import { StudioChaptersService, type PaginatedData_ChapterCanvasSummary_ } from '../../../../../services/generated'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../../uiText'
 
 /** 首次返回按画布身份定位，主动翻页后只按页码读取。 */
-export function ChapterCanvasList({ projectId, chapterId }: { projectId: string; chapterId: string }) {
+export function ChapterCanvasList({ projectId, chapterId, q, onDeleted }: { q: string; projectId: string; chapterId: string; onDeleted: () => void }) {
   const uiText = useUiText()
   const [params] = useSearchParams()
-  const [query, setQuery] = useState<{ page: number; focus?: string }>({ page: 1, focus: params.get('focusCanvas') || undefined })
+  const [query, setQuery] = useState<{ page: number; focus?: string }>({ page: 1, focus: q === (params.get('canvasSearch') || '') ? params.get('focusCanvas') ?? undefined : undefined })
   const [data, setData] = useState<PaginatedData_ChapterCanvasSummary_>()
   const [error, setError] = useState('')
   const list = useRef<HTMLUListElement>(null)
@@ -18,13 +21,13 @@ export function ChapterCanvasList({ projectId, chapterId }: { projectId: string;
   useEffect(() => {
     setError('')
     setData(undefined)
-    const request = StudioChaptersService.chapterCanvasList({ projectId, chapterId, ...query })
+    const request = StudioChaptersService.chapterCanvasList({ projectId, chapterId, q: q || undefined, ...query })
     void request.then(response => {
       if (!response.data) throw new Error(uiText("画布列表读取失败"))
       setData(response.data)
     }).catch(cause => { if (!request.isCancelled) setError(apiErrorMessage(cause)) })
     return () => request.cancel()
-  }, [projectId, chapterId, query, uiText])
+  }, [projectId, chapterId, q, query, uiText])
   useEffect(() => {
     if (target.current) target.current.focus()
     else list.current?.scrollTo(0, 0)
@@ -32,13 +35,19 @@ export function ChapterCanvasList({ projectId, chapterId }: { projectId: string;
   const { page, max_page: pages, total } = data?.pagination ?? { page: 1, max_page: 0, total: 0 }
   const go = (next: number) => setQuery({ page: next })
   return <>
+    {data && <div className="chapter-canvas-heading"><strong>{uiText("画布")}</strong><span>{total}</span></div>}
     {error ? <Alert type="error" message={error} action={<Button onClick={() => setQuery({ ...query })}>{uiText("重试")}</Button>} />
       : !data ? <Spin /> : !total ? <Empty description={uiText("暂无画布")} />
         : <ul className="chapter-canvas-list" ref={list}>
           {data.items.map(item => <li key={item.id}>
-            <Link ref={query.focus === item.id ? target : undefined} title={item.name}
-              to={`/projects/${encodeURIComponent(projectId)}/chapters/${encodeURIComponent(chapterId)}/canvases/${encodeURIComponent(item.id)}`}>{item.name}</Link>
-            <small><time dateTime={item.updated_at}>{new Date(item.updated_at).toLocaleString()}</time>{item.scene_summary && ' · ' + item.scene_summary}</small>
+            <ChapterCanvasRow name={item.name} search={q} cover={item.cover_file_id} linkRef={query.focus === item.id ? target : undefined}
+              to={chapterCanvasLocation(projectId, chapterId, item.id)}
+              actions={<ChapterCanvasActions projectId={projectId} chapterId={chapterId} item={item}
+                onChanged={deleted => {
+                  if (deleted) onDeleted()
+                  setQuery({ page, focus: deleted ? undefined : item.id })
+                }} />}
+              detail={<><time dateTime={item.updated_at}>{new Date(item.updated_at).toLocaleString()}</time>{item.scene_summary && ' · ' + item.scene_summary}</>} />
           </li>)}
         </ul>}
     <footer className="chapter-canvas-pages">

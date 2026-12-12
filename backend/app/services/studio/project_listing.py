@@ -1,14 +1,73 @@
-"""全量查询项目，先应用制作阶段和排序，再分页。"""
+"""全量查询项目，先应用项目事实筛选和排序，再分页。"""
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import String, and_, cast, func, literal, or_, select
+from sqlalchemy.orm import aliased
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.utils import apply_order, normalize_q, paginate
+from app.models.directing import StoryboardDraft
 from app.models.studio import Chapter, Project
+from app.models.task import Task
+from app.schemas.studio.projects import ProjectFacts, ProjectRead
+from app.services.chapters.canvases import delivered_chapter_canvases
+from app.services.task_service import AWAITING_STORYBOARD_ANSWER
 
 PROJECT_ORDER_FIELDS = {"name", "created_at", "updated_at", "progress"}
 # 与项目卡片的 String.trim() 一致，覆盖制表符、换行和全角空格。
 _BLANK_SOURCE = "^[\u0009-\u000d\u0020\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]*$"
+
+
+def _drafts():
+    return select(Chapter.project_id).join(StoryboardDraft).where(StoryboardDraft.stage != "delivered")
+
+
+def _pending_tasks():
+    """忽略已重试的故障以及已被替换或不再属于当前草稿的分镜任务。"""
+    retry = aliased(Task)
+    retried = select(retry.id).where(retry.retry_of_task_id == Task.id).exists()
+    active = select(StoryboardDraft.id).join(Chapter).where(
+        Chapter.project_id == Task.project_id, StoryboardDraft.stage != 'delivered',
+        StoryboardDraft.id == Task.target_id,
+        cast(StoryboardDraft.task_ids, String).contains(literal('"') + Task.id + '"'),
+    ).exists()
+    return select(Task.project_id, Task.status).where(
+        or_(Task.status == "failed",
+            and_(Task.status == "running", Task.stage == AWAITING_STORYBOARD_ANSWER)),
+        ~retried,
+        or_(Task.target_type.is_(None), Task.target_type != "storyboard_draft", active),
+    )
+
+
+def _formal():
+    return delivered_chapter_canvases().with_only_columns(Chapter.project_id)
+
+
+async def project_summaries(db: AsyncSession, projects: list[Project]) -> list[ProjectRead]:
+    """按本页项目批量读取全量章节及任务，不逐项请求章节正文。"""
+    ids = [item.id for item in projects]
+    if not ids:
+        return []
+    chapters = await db.execute(select(
+        Chapter.project_id, func.count(), func.max(Chapter.raw_text.regexp_match(_BLANK_SOURCE)),
+    ).where(Chapter.project_id.in_(ids)).group_by(Chapter.project_id))
+    source = {key: (count, bool(missing)) for key, count, missing in chapters}
+    canvases, drafts = [
+        dict((await db.execute(stmt.add_columns(func.count()).where(
+            Chapter.project_id.in_(ids)).group_by(Chapter.project_id))).all())
+        for stmt in (_formal(), _drafts())
+    ]
+    tasks = await db.execute(_pending_tasks().add_columns(func.count()).where(
+        Task.project_id.in_(ids)).group_by(Task.project_id, Task.status))
+    pending = {(key, status): count for key, status, count in tasks}
+    rows = []
+    for project in projects:
+        key = project.id
+        count, missing = source.get(key, (0, True))
+        facts = ProjectFacts(chapters=count, missing_source=missing, canvases=canvases.get(key, 0),
+                             drafts=drafts.get(key, 0), awaiting_answer=pending.get((key, "running"), 0),
+                             failed=pending.get((key, "failed"), 0))
+        rows.append(ProjectRead.model_validate(project).model_copy(update={"facts": facts}))
+    return rows
 
 
 async def list_project_page(
@@ -17,7 +76,7 @@ async def list_project_page(
     q: str | None,
     order: str | None,
     is_desc: bool,
-    missing_source: bool,
+    stage: str | None,
     page: int,
     page_size: int,
 ) -> tuple[list[Project], int]:
@@ -29,11 +88,17 @@ async def list_project_page(
             Project.description.icontains(keyword, autoescape=True),
         ))
     project_chapters = select(Chapter.id).where(Chapter.project_id == Project.id)
-    if missing_source:
+    if stage == "edit_raw":
         stmt = stmt.where(or_(
             ~project_chapters.exists(),
             project_chapters.where(Chapter.raw_text.regexp_match(_BLANK_SOURCE)).exists(),
         ))
+    elif stage == "canvas":
+        stmt = stmt.where(Project.id.in_(_formal()))
+    elif stage == "draft":
+        stmt = stmt.where(Project.id.in_(_drafts()))
+    elif stage == "pending":
+        stmt = stmt.where(Project.id.in_(_pending_tasks().with_only_columns(Task.project_id)))
     if order == "chapter_count":
         chapter_count = project_chapters.with_only_columns(func.count(Chapter.id)).scalar_subquery()
         stmt = stmt.order_by(chapter_count.desc() if is_desc else chapter_count.asc())

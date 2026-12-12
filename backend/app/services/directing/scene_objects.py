@@ -37,12 +37,15 @@ def object_candidates(result: SceneObjectExtraction, args: dict) -> list[SceneOb
     """用冻结文本核对唯一摘录与资产建议，生成与名称无关的稳定身份。"""
     text = args['script_text']
     valid_assets = {(item['kind'], item['id']) for item in args['existing_assets']}
+    known = {(item['kind'], item['id']) for item in args.get('confirmed_stories', [])}
     objects, ids = [], set()
     for row in result.objects:
         start = text.find(row.excerpt)
         end = start + len(row.excerpt)
         if start < 0 or text.find(row.excerpt, start + 1) >= 0:
             raise ValueError('对象出处必须是本场原文中可唯一定位的完整摘录')
+        if row.story_id and (row.kind, row.story_id) not in known:
+            raise ValueError('对象身份必须来自已确认的故事对象')
         if row.asset_id and (row.kind, row.asset_id) not in valid_assets:
             raise ValueError('对象建议关联了不存在或类型不符的项目资产')
         identity = sha256(f"{args['sequence_id']}:{args['source_digest']}:{row.kind}:{start}:{end}".encode()).hexdigest()
@@ -50,7 +53,8 @@ def object_candidates(result: SceneObjectExtraction, args: dict) -> list[SceneOb
             raise ValueError('同类型对象必须使用可独立定位的原文出处')
         ids.add(identity)
         objects.append(SceneObjectCandidate(id=identity, kind=row.kind, name=row.name, description=row.description,
-            excerpt=row.excerpt, span=SourceSpan(start=start, end=end), suggested_asset_id=row.asset_id))
+            excerpt=row.excerpt, span=SourceSpan(start=start, end=end), suggested_asset_id=row.asset_id,
+            suggested_story_id=row.story_id))
     return objects
 
 

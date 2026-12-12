@@ -1,5 +1,4 @@
 """以保存的整章正文创建独立画布。"""
-from datetime import UTC, datetime
 from hashlib import sha256
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
@@ -17,7 +16,7 @@ DELIVERY_RECEIPT = 'chapter-create'
 PAGE_SIZE = 10
 
 
-def _delivered():
+def delivered_chapter_canvases():
     """两种创建方式都在首次交付时写入唯一回执，预建目标不占用页码。"""
     return (select(Chapter.id.label('chapter_id'), GenerationCanvas.id, GenerationCanvas.updated_at)
             .select_from(Chapter)
@@ -27,20 +26,33 @@ def _delivered():
                    GenerationCanvas.document['fixed_source']['chapter_id'].as_string() == Chapter.id))
 
 
+async def delivered_store(db: AsyncSession, project_id: str, chapter_id: str, canvas_id: str) -> CanvasStore:
+    """只有当前章节已交付的画布才允许从列表管理。"""
+    if not await db.scalar(delivered_chapter_canvases().where(
+            Chapter.id == chapter_id, Chapter.project_id == project_id, GenerationCanvas.id == canvas_id)):
+        raise HTTPException(404, '未找到该章节画布')
+    return CanvasStore(db, project_id)
+
+
 async def canvas_counts(db: AsyncSession, chapter_ids: list[str]) -> dict[str, int]:
     """章节列表和概览一次聚合当前页的正式画布数量。"""
     if not chapter_ids:
         return {}
-    rows = _delivered().where(Chapter.id.in_(chapter_ids)).subquery()
+    rows = delivered_chapter_canvases().where(Chapter.id.in_(chapter_ids)).subquery()
     return dict((await db.execute(select(rows.c.chapter_id, func.count()).group_by(rows.c.chapter_id))).all())
 
 
-async def chapter_canvas_page(db: AsyncSession, project_id: str, chapter_id: str, page: int, focus: str | None):
+async def chapter_canvas_page(db: AsyncSession, project_id: str, chapter_id: str, page: int, focus: str | None,
+                              q: str | None = None):
     """返回编辑器时按当前稳定排序定位画布。只为目标页读取文档摘要。"""
     scope = (Chapter.project_id == project_id, Chapter.id == chapter_id)
     if not await db.scalar(select(Chapter.id).where(*scope)):
         raise HTTPException(404, 'Chapter not found in project')
-    rows = _delivered().where(*scope).subquery()
+    selected = delivered_chapter_canvases().where(*scope)
+    if q and q.strip():
+        name = GenerationCanvas.document['name'].as_string()
+        selected = selected.where(func.lower(name).contains(q.strip().lower(), autoescape=True))
+    rows = selected.subquery()
     total = await db.scalar(select(func.count()).select_from(rows))
     order = (rows.c.updated_at.desc(), rows.c.id.desc())
     if focus:
@@ -88,7 +100,7 @@ async def create_chapter_canvas(db: AsyncSession, project_id: str, chapter_id: s
     basis = CreativeBasisCard(id=uuid4().hex, text=chapter.raw_text, selection_start=0,
                               selection_end=len(chapter.raw_text), source_locator=f'{chapter.title} · {version[:8]}')
     source = CanvasFixedSource(card_id=basis.id, chapter_id=chapter.id, chapter_version=version, whole_chapter=True)
-    await store.create(f'画布-{datetime.now(UTC):%Y%m%d-%H%M%S}', scene=SceneCanvasSeed(
+    await store.create(chapter.allocate_canvas_name(), scene=SceneCanvasSeed(
         sequence_id=None, basis=basis, canvas_id=canvas_id, fixed_source=source))
     await store.record_save_receipt(canvas_id, DELIVERY_RECEIPT, digest, {'canvas_id': canvas_id})
     return await store.read(canvas_id)

@@ -104,6 +104,14 @@ class ControlledModel:
         if os.environ.get('CANVAS_BROWSER_SCENE_OBJECTS') != '1':
             raise AssertionError('Unexpected direct text request')
         args = json.loads(messages[1].content)
+        if args.get('script_text') == '窗外大雨。' and 'division_baseline' in args:
+            return SimpleNamespace(content=json.dumps({'scenes': [
+                {'title': '雨夜', 'excerpt': '窗外大雨。', 'purpose': '近景'}]}, ensure_ascii=False))
+        if args.get('script_text') == '空镜。':
+            return SimpleNamespace(content=json.dumps({'shots': [{'id': 'invalid', 'excerpt': '原文不存在的场景'}]}))
+        if 'shooting_preparation' in args and args['script_text'] == '序。窗外大雨。':
+            return SimpleNamespace(content=json.dumps({'issues': [{'id': 'light', 'kind': 'optional',
+                'category': 'visibility', 'problem': '视线不明', 'suggestion': '注意前景', 'proposed_change': 'add'}]}))
         if args.get('script_text') == '大雨。' and 'approved_change' in args:
             change = args['approved_change']
             if change['kind'] == 'split':
@@ -233,11 +241,25 @@ class ControlledModel:
                         shots[7]['visible_result'] = {'state': 'undecided', 'text': '谁赢了？奥特曼负伤。'}
                         shots[8]['visible_result'] = {'state': 'proposal', 'text': '奥特曼拖着受伤的腿离场。'}
             return SimpleNamespace(content=json.dumps(result, ensure_ascii=False))
+        if args.get('script_text', '').startswith('丙组。') and 'mode' not in args:
+            known = next(item for item in args['confirmed_stories'] if item['name'] == '甲成员06')
+            return SimpleNamespace(content=json.dumps({'objects': [
+                {'kind': 'character', 'name': '甲成员06', 'excerpt': '甲成员06。', 'story_id': known['id']},
+                {'kind': 'character', 'name': '甲成员07', 'excerpt': '甲成员07。'}]}))
+        if args.get('script_text', '').startswith(('甲组。', '乙组。')) and 'mode' not in args:
+            text = args['script_text']
+            names = text.rstrip('。').split('。')[1:]
+            return SimpleNamespace(content=json.dumps({'objects': [
+                {'kind': 'character', 'name': name, 'excerpt': name + '。', 'description': text[0] + '组服装'}
+                for name in names]}))
+        if control.get('fail_object_text') and args.get('script_text') == control['fail_object_text'] and 'mode' not in args:
+            raise RuntimeError('controlled object extraction failure')
         if args.get('script_text') in ('阿青进门。', '阿青换装。', '阿青离场。'):
             text = args['script_text']
             if 'mode' not in args:
                 return SimpleNamespace(content=json.dumps({'objects': [
-                    {'name': '阿青', 'kind': 'character', 'excerpt': text}]}))
+                    {'name': '阿青', 'kind': 'character', 'excerpt': text,
+                     'description': '受伤的阿青' if text == '阿青离场。' else ''}]}))
             if args.get('objects'):
                 return SimpleNamespace(content=json.dumps({'shots': [
                     {'id': 'enter', 'excerpt': text, 'object_ids': [args['objects'][0]['id']]}]}))
@@ -253,8 +275,15 @@ class ControlledModel:
             assert args['shooting_notes'][0]['text'] == '雨景使用低机位'
             return SimpleNamespace(content=json.dumps({'shots': [{'id': 'rain', 'excerpt': '窗外大雨。',
                 'object_ids': [args['objects'][0]['id']]}]}))
+        if args.get('script_text') in ('起身。', '转身。', '站定。', '穿衣。', '出门。', '挥手。', '入场。', '落座。') and 'mode' in args:
+            text = args['script_text']
+            return SimpleNamespace(content=json.dumps({'shots': [{'id': 'entry', 'excerpt': text,
+                'visible_result': {'state': 'fact', 'text': text, 'excerpt': text}}]}))
         if args.get('script_text') in ('窗外大雨。', '序。', '窗外', '大雨。') and 'mode' in args:
-            return SimpleNamespace(content=json.dumps({'shots': [{'id': 'rain', 'excerpt': args['script_text']}]}))
+            shot = {'id': 'rain', 'excerpt': args['script_text']}
+            if args['script_text'] == '序。':
+                shot['estimated_seconds'] = 5
+            return SimpleNamespace(content=json.dumps({'shots': [shot]}))
         assert '前门的阿同' in args['script_text']
         if os.environ.get('CANVAS_BROWSER_STORYBOARD_REEXTRACT') == '1' and '放下信封' in args['script_text']:
             revised = '前门的阿同放下信封。'
@@ -485,7 +514,7 @@ async def set_control(body: dict = Body(...)):
         from app.models.generation_canvas import CanvasEvent
         async with sessions.begin() as db:
             await db.execute(delete(CanvasEvent))
-    for key in ('hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
+    for key in ('fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
         if key in body:
             control[key] = body[key]
     if storyboard_video_fixture:

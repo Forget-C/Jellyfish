@@ -311,6 +311,13 @@ class StoryboardDraft(Base, TimestampMixin):
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     chapter_id: Mapped[str] = mapped_column(ForeignKey('chapters.id', ondelete='CASCADE'), index=True)
     revision: Mapped[int] = mapped_column(Integer)
+    waiting_authorizations: Mapped[list[str] | None] = mapped_column(JSON)
+    authorization_receipts: Mapped[dict[str, str] | None] = mapped_column(JSON)
+    shooting_notes: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
+    temporary_edits: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    editor_window: Mapped[str | None] = mapped_column(String(32))
+    editor_epoch: Mapped[int] = mapped_column(Integer, default=0, server_default='0')
+    analysis_revision: Mapped[int | None] = mapped_column(Integer)
     stage: Mapped[str] = mapped_column(String(32))
     name: Mapped[str] = mapped_column(String(255))
     raw_text: Mapped[str] = mapped_column(Text().with_variant(MEDIUMTEXT(), 'mysql'))
@@ -318,3 +325,21 @@ class StoryboardDraft(Base, TimestampMixin):
     contexts: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     task_ids: Mapped[dict[str, str] | None] = mapped_column(JSON)
     scenes: Mapped[list[dict[str, Any]]] = mapped_column(JSON)
+
+    last_action_at: Mapped[datetime] = mapped_column(
+        DateTime().with_variant(DATETIME(fsp=6), 'mysql'), default=revision_created_at,
+        server_default=HighPrecisionCurrentTimestamp(),
+    )
+
+    def record_action(self) -> None:
+        """仅记录用户主动操作，后台任务不改变列表顺序。"""
+        self.last_action_at = revision_created_at()
+
+
+class StoryboardAbandonment(Base):
+    """仅保留流程身份，防止首次保存重放恢复已放弃的草稿。"""
+
+    __tablename__ = 'storyboard_abandonments'
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    chapter_id: Mapped[str] = mapped_column(ForeignKey('chapters.id', ondelete='CASCADE'))

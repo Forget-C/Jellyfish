@@ -12,12 +12,11 @@ import {
 } from '@ant-design/icons'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { PageToolbar, WorkspaceLayout, WorkspaceScrollPanel } from '../../../components/layout/PageLayout'
-import { StudioChaptersService, StudioProjectsService } from '../../../services/generated'
+import { StudioProjectsService } from '../../../services/generated'
 import type { ProjectRead } from '../../../services/generated'
 import { apiErrorMessage } from '../../../services/apiErrorMessage'
 import { projectStyleLabel } from './ProjectVisualStyleAndStyleFields'
 import { ProjectCover } from './ProjectCover'
-import { summarizeProjectChapters, type ProjectStageSummary } from './projectStageSummary'
 import { ProjectCreateDrawer } from './ProjectCreateDrawer'
 import { useCardPageSize } from '../../../components/layout/useCardPageSize'
 import { CardListPagination } from '../../../components/layout/CardListPagination'
@@ -25,17 +24,15 @@ import { useProjectStyleOptions } from './useProjectStyleOptions'
 
 import './project-lobby.css'
 
-type FilterTab = 'all' | 'editRaw'
+const filters = { all: '全部项目', edit_raw: '待补原文', canvas: '已有画布', draft: '有创建中方案', pending: '有待处理任务' }
+type FilterTab = keyof typeof filters
 type SortKey = 'updatedAt' | 'name' | 'chapters'
 const projectOrder = { updatedAt: 'updated_at', name: 'name', chapters: 'chapter_count' } as const
 const desktopToolbar = '(min-width: 1024px)'
-type ProjectView = Pick<ProjectRead, 'id' | 'name' | 'cover_file_id'> & {
+type ProjectView = Pick<ProjectRead, 'id' | 'name' | 'cover_file_id' | 'facts'> & {
   style?: string
   updatedAt: string
 }
-type ProjectCardStage = ProjectStageSummary & { chapterCount?: number }
-type ProjectStageState = ProjectCardStage | 'error' | 'retrying'
-
 const sortOptions: { key: SortKey; label: string }[] = [
   { key: 'updatedAt', label: '最近更新' },
   { key: 'name', label: '名称' },
@@ -51,6 +48,7 @@ const toUIProject = (p: ProjectRead): ProjectView => {
   return {
     id: p.id,
     name: p.name,
+    facts: p.facts,
     cover_file_id: p.cover_file_id,
     style: p.style?.trim() || undefined,
     updatedAt,
@@ -81,7 +79,8 @@ function ProjectLobby() {
   const { panel, measureGrid, measureCard, pageSize } = useCardPageSize()
   const search = query.get('q') ?? ''
   const keyword = search.trim()
-  const filterTab: FilterTab = query.get('stage') === 'edit_raw' ? 'editRaw' : 'all'
+  const requested = query.get('stage') as FilterTab
+  const filterTab = Object.prototype.hasOwnProperty.call(filters, requested) ? requested : 'all'
   const order = query.get('sort')
   const sortKey: SortKey = order === 'name' || order === 'chapters' ? order : 'updatedAt'
   const sortOrder = query.get('direction') === 'asc' ? 'asc' : 'desc'
@@ -98,7 +97,6 @@ function ProjectLobby() {
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [batchDeleting, setBatchDeleting] = useState(false)
   const [createDrawerOpen, setCreateDrawerOpen] = useState(false)
-  const [projectStageMap, setProjectStageMap] = useState<Partial<Record<string, ProjectStageState>>>({})
   const styleOptions = useProjectStyleOptions()
 
   const useMock = import.meta.env.VITE_USE_MOCK === 'true'
@@ -129,7 +127,7 @@ function ProjectLobby() {
     try {
       const res = await StudioProjectsService.listProjectsApiV1StudioProjectsGet({
         q: keyword || undefined,
-        stage: filterTab === 'editRaw' ? 'edit_raw' : undefined,
+        stage: filterTab === 'all' ? undefined : filterTab,
         page,
         pageSize,
         order: projectOrder[sortKey],
@@ -167,61 +165,6 @@ function ProjectLobby() {
     const first = (page - 1) * pageSize
     if (first !== offset) setPage(page)
   }, [offset, page, pageSize, setPage])
-
-  const readProjectStage = useCallback(async (
-    projectId: string, isCurrent: () => boolean = () => true,
-  ): Promise<ProjectCardStage | 'error'> => {
-    try {
-      const response = await StudioChaptersService.listChaptersApiV1StudioChaptersGet({
-        projectId, page: 1, pageSize: 100,
-      })
-      const data = response.data
-      if (!data?.items || data.items.some(chapter => chapter.project_id !== projectId)) return 'error'
-      const total = data.pagination?.total
-      if (!data.items.length && total > 0) return 'error'
-      const chapterCount = !data.items.length ? 0
-        : Number.isSafeInteger(total) && total >= data.items.length ? total : undefined
-      let summary = summarizeProjectChapters(projectId, data.items)
-      let loaded = data.items.length
-      let chapterPage = 1
-      while (chapterCount !== undefined && loaded >= chapterPage * 100 && loaded < chapterCount && summary.key !== 'edit_raw') {
-        if (!isCurrent()) return 'error'
-        chapterPage += 1
-        const next = await StudioChaptersService.listChaptersApiV1StudioChaptersGet({
-          projectId, page: chapterPage, pageSize: 100,
-        })
-        const items = next.data?.items
-        if (!items?.length || items.some(chapter => chapter.project_id !== projectId)) return 'error'
-        const nextSummary = summarizeProjectChapters(projectId, items)
-        if (nextSummary.key === 'edit_raw') summary = nextSummary
-        loaded += items.length
-      }
-      return { ...summary, chapterCount }
-    } catch {
-      return 'error'
-    }
-  }, [])
-
-  useEffect(() => {
-    if (loading || loadError) return
-    let active = true
-    projects.forEach(project => {
-      void readProjectStage(project.id, () => active).then(summary => {
-        if (active) setProjectStageMap(previous => ({ ...previous, [project.id]: summary }))
-      })
-    })
-    return () => { active = false }
-  }, [loadError, loading, projects, readProjectStage])
-
-  const retryProjectStage = async (projectId: string, trigger?: HTMLButtonElement) => {
-    if (projectStageMap[projectId] !== 'error') return
-    setProjectStageMap(previous => ({ ...previous, [projectId]: 'retrying' }))
-    const summary = await readProjectStage(projectId)
-    if (summary !== 'error' && trigger && trigger === document.activeElement) {
-      trigger.closest('article')?.querySelector<HTMLAnchorElement>('.project-lobby-identity')?.focus()
-    }
-    setProjectStageMap(previous => ({ ...previous, [projectId]: summary }))
-  }
 
   const changePage = (nextPage: number) => {
     setSelectedIds([])
@@ -298,12 +241,12 @@ function ProjectLobby() {
         onChange={event => changeQuery('q', event.target.value)}
       />
       <Select
-        aria-label={uiText("制作阶段筛选")}
+        aria-label={uiText("项目筛选")}
         classNames={{ popup: { root: "project-lobby-options" } }}
         virtual={false}
         value={filterTab}
-        options={[{ value: 'all', label: uiText("全部状态") }, { value: 'editRaw', label: uiText("待补原文") }]}
-        onChange={value => changeQuery('stage', value === 'editRaw' ? 'edit_raw' : '')}
+        options={Object.entries(filters).map(([value, label]) => ({ value, label: uiText(label) }))}
+        onChange={value => changeQuery('stage', value === 'all' ? '' : value)}
       />
       <Dropdown menu={optionsMenu} classNames={{ root: "project-lobby-options" }} trigger={['click']} autoFocus>
         <Button icon={<MoreOutlined />}>{uiText("排序与批量")}</Button>
@@ -359,16 +302,8 @@ function ProjectLobby() {
               )}
               <div className="app-card-list-grid project-lobby-grid">
                 {projects.map(project => {
-                  const summary = projectStageMap[project.id]
-                  const stage = typeof summary === 'object' ? summary : undefined
+                  const { facts } = project
                   const styleLabel = project.style && projectStyleLabel(project.style)
-                  const noChapter = stage?.key === 'create_first_chapter'
-                  const statusText = uiText(summary === 'error' ? '读取失败' : '读取中')
-                  const chapterText = stage ? (stage.chapter ? uiText("第 {{index}} 章 · {{title}}", stage.chapter) : uiText("未创建章节")) : statusText
-                  const sequenceText = !stage ? statusText
-                    : noChapter || stage.sequenceCount === 0 ? uiText("未创建场次")
-                      : stage.sequenceCount === undefined ? uiText("场次数未知") : uiText("本章 {{count}} 场", { count: stage.sequenceCount })
-                  const countText = stage?.chapterCount === undefined ? uiText("章节数未知") : uiText("共 {{count}} 章", { count: stage.chapterCount })
                   return (
                     <article className="project-lobby-card" key={project.id}>
                       <ProjectCover projectId={project.id} demo={useMock} source={buildFileDownloadUrl(project.cover_file_id)} />
@@ -390,26 +325,21 @@ function ProjectLobby() {
                         </div>
                         <div className="project-lobby-card-row">
                           <FileTextOutlined aria-hidden />
-                          <span className="project-lobby-truncate" title={chapterText}>{chapterText}</span>
-                          {!multiSelectMode && (summary === 'error' || summary === 'retrying') && (
-                            <button type="button" className="project-lobby-retry" aria-label={uiText("重试读取章节")}
-                              aria-disabled={summary === 'retrying'} onClick={event => void retryProjectStage(project.id, event.currentTarget)}>
-                              {uiText("重试")}
-                            </button>
-                          )}
+                          <span className="project-lobby-truncate">{facts
+                            ? uiText("{{drafts}} 创建中 · {{pending}} 待办", facts) : uiText("统计暂不可用")}</span>
+                          {facts?.missing_source && <Tag bordered={false} className="project-lobby-status">{uiText("待补原文")}</Tag>}
                         </div>
                         <div className="project-lobby-card-row project-lobby-counts">
-                          <span className="project-lobby-count-item">
-                            <VideoCameraOutlined aria-hidden />
-                            <span className="project-lobby-truncate">{sequenceText}</span>
-                          </span>
-                          {stage && (
+                          {facts && <>
+                            <span className="project-lobby-count-item">
+                              <VideoCameraOutlined aria-hidden />
+                              <span className="project-lobby-truncate">{uiText("{{count}} 张画布", { count: facts.canvases })}</span>
+                            </span>
                             <span className="project-lobby-count-item">
                               <BookOutlined aria-hidden />
-                              <span className="project-lobby-truncate">{countText}</span>
+                              <span className="project-lobby-truncate">{uiText("共 {{count}} 章", { count: facts.chapters })}</span>
                             </span>
-                          )}
-                          {stage?.key === 'edit_raw' && <Tag bordered={false} className="project-lobby-status">{uiText("待补原文")}</Tag>}
+                          </>}
                         </div>
                       </div>
                       <div className="project-lobby-card-control">

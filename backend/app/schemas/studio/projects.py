@@ -45,7 +45,25 @@ class ProjectUpdate(BaseModel):
     stats: dict[str, Any] | None = None
 
 
+class ProjectFacts(BaseModel):
+    """项目全量统计，不受章节列表分页或单一制作阶段影响。"""
+
+    chapters: int
+    missing_source: bool
+    canvases: int
+    drafts: int
+    awaiting_answer: int
+    failed: int
+
+    @computed_field
+    @property
+    def pending(self) -> int:
+        """需要创作者处理的当前任务数。"""
+        return self.awaiting_answer + self.failed
+
+
 class ProjectRead(ProjectBase):
+    facts: ProjectFacts | None = None
     cover_file_id: str | None = Field(None, description="已保存的项目封面副本 ID")
     model_config = ConfigDict(from_attributes=True)
 
@@ -89,6 +107,7 @@ class ChapterRead(ChapterBase):
         """当前原文与全部解释的编辑基线。"""
         return chapter_basis_version(self.raw_text, [item.model_dump() for item in self.source_explanations or []])
 
+    next_canvas_name: str = Field(default="", description="当前预计的下一个画布名称")
     canvas_count: int | None = Field(None, description="已交付章节画布数")
     sequence_count: int = Field(0, description="已确认场次数")
 

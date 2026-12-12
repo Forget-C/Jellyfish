@@ -61,6 +61,8 @@ class TaskSourceRead(BaseModel):
     project_id: str | None = None
     chapter_id: str | None = None
     sequence_id: str | None = None
+    scene_id: str | None = None
+    question_id: str | None = None
     canvas_id: str | None = None
     run_id: str | None = None
     node_id: str | None = None

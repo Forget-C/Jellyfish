@@ -125,7 +125,7 @@ try {
   const dropped = await page.locator(`[data-card-id="${doc.cards.find(card => card.type === 'content.image').id}"]`).evaluate(node=>({x:parseFloat(node.style.left),y:parseFloat(node.style.top)}))
   assert.ok(Math.abs(dropped.x*dropView.scale+dropView.x-1000)<3 && Math.abs(dropped.y*dropView.scale+dropView.y-450)<3,'drop world position matches the pointer before editor reveal')
   await categories.getByRole('button', { name: '基础卡', exact: true }).click()
-  await list.getByRole('button', { name: '图片卡', exact: true }).dragTo(page.getByRole('button', { name: '返回工作台管理', exact: true }))
+  await list.getByRole('button', { name: '图片卡', exact: true }).dragTo(page.getByRole('button', { name: '返回章节画布', exact: true }))
   assert.equal((await (await fetch(storyboardCanvasApi(base, id))).json()).data.document.cards.length, 5)
   await page.keyboard.press('Escape')
   assert.equal(await list.isVisible(), false)

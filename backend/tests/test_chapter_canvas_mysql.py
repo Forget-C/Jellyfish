@@ -1,5 +1,7 @@
 """从公开接口核实直接创建请求在 MySQL 下的竞争和重放。"""
 import asyncio
+from contextlib import asynccontextmanager
+from hashlib import sha256
 from uuid import uuid4
 
 import pytest
@@ -41,7 +43,7 @@ async def test_concurrent_direct_creation():
             document = created['document']
             assert document['fixed_source']['chapter_id'] == chapter
             assert document['fixed_source']['whole_chapter']
-            assert document['name']
+            assert document['name'] == '落日 · 画布 01'
             assert [card['text'] for card in document['cards']] == ['她关上门。']
             (await client.patch(f'chapters/{chapter}', json={'raw_text': '她走进房间。'})).raise_for_status()
             replay = (await client.post(path, params=params)).raise_for_status().json()['data']
@@ -55,6 +57,214 @@ async def test_concurrent_direct_creation():
             assert [item['id'] for item in listing['items']] == [created['id']]
             chapters = (await client.get('chapters', params={'project_id': project})).raise_for_status().json()['data']
             assert chapters['items'][0]['canvas_count'] == 1
+
+            draft_path = f'chapters/{chapter}/storyboard-drafts/{uuid4()}'
+            edit = {'revision': 0, 'source_version': sha256('她走进房间。'.encode()).hexdigest(),
+                    'scenes': [], 'stage': 'division'}
+            create, draft = await asyncio.gather(
+                client.post(path, params={**params, 'request_id': str(uuid4())}),
+                client.put(draft_path, params={'project_id': project}, json=edit))
+            saved = draft.raise_for_status().json()['data']
+            assert {create.raise_for_status().json()['data']['document']['name'], saved['name']} == {
+                '落日 · 画布 02', '落日 · 画布 03'}
+            replay = await client.put(draft_path, params={'project_id': project}, json=edit)
+            assert replay.raise_for_status().json()['data'] == saved
+            next_canvas = await client.post(path, params={**params, 'request_id': str(uuid4())})
+            assert next_canvas.raise_for_status().json()['data']['document']['name'] == '落日 · 画布 04'
+            other = uuid4().hex
+            (await client.post('chapters', json={'id': other, 'project_id': project, 'title': '别章',
+                                                  'index': 2, 'raw_text': '另一个故事。'})).raise_for_status()
+            for endpoint, target, revision in [('canvases', created['id'], created['revision']),
+                                                ('storyboard-drafts', saved['id'], saved['revision'])]:
+                payload = {'expected_revision': revision, 'name': '同名'}
+                url = f'chapters/{other}/{endpoint}/{target}/name'
+                query = {'project_id': project}
+                assert (await client.patch(url, params=query, json=payload)).status_code == 404
+                url = f'chapters/{chapter}/{endpoint}/{target}/name'
+                (await client.patch(url, params=query, json=payload)).raise_for_status()
+                assert (await client.patch(url, params=query, json={**payload, 'name': '过期'})).status_code == 409
+            assert (await client.get(draft_path, params=query)).json()['data']['name'] == '同名'
+            current = (await client.get(draft_path, params=query)).json()['data']
+            autosave = {**edit, 'revision': current['revision'],
+                        'scenes': [{'id': 'door', 'title': '进门', 'span': {'start': 0, 'end': 6}}]}
+            first, duplicate = await asyncio.gather(*(client.put(draft_path, params=query, json=autosave)
+                                                       for _ in range(2)))
+            result = first.raise_for_status().json()['data']
+            assert result == duplicate.raise_for_status().json()['data']
+            assert result['revision'] == current['revision'] + 1
+            emptied = await client.put(draft_path, params=query, json={**edit, 'revision': result['revision']})
+            assert emptied.raise_for_status().json()['data']['scenes'] == []
+            late = await client.put(draft_path, params=query, json=autosave)
+            assert late.status_code == 409
+            assert (await client.get(draft_path, params=query)).json()['data']['scenes'] == []
+            listing = (await client.get(path, params=query)).json()['data']['items']
+            assert [item['id'] for item in listing if item['name'] == '同名'] == [created['id']]
+            editor = draft_path + '/editor'
+            windows = [{'X-Storyboard-Window': str(uuid4())} for _ in range(3)]
+            opened = await client.post(editor, params=query, headers=windows[0], json={'action': 'open'})
+            access = opened.raise_for_status().json()['data']
+            assert access['editable']
+            read = await client.post(editor, params=query, headers=windows[1], json={'action': 'open'})
+            assert not read.raise_for_status().json()['data']['editable']
+            take = {'action': 'take', 'epoch': access['epoch']}
+            claims = await asyncio.gather(*(client.post(editor, params=query, headers=window, json=take)
+                                            for window in windows[1:]))
+            assert sorted(response.status_code for response in claims) == [200, 409]
+            winner = windows[1 + next(i for i, response in enumerate(claims) if response.is_success)]
+            payload = {**autosave, 'revision': emptied.json()['data']['revision']}
+            for invalid in [windows[0], {}]:
+                stale = await client.put(draft_path, params=query, headers=invalid, json=payload)
+                assert stale.status_code == 409
+            updated = await client.put(draft_path, params=query, headers=winner, json=payload)
+            assert updated.raise_for_status().json()['data']['scenes'][0]['title'] == '进门'
+            assert (await client.put(draft_path, params=query, headers=winner, json=edit)).status_code == 409
+            await _verify_generation(client, draft_path, query, winner, edit, updated.json()['data']['revision'])
     finally:
         app.dependency_overrides.pop(get_db)
+        await engine.dispose()
+
+
+@asynccontextmanager
+async def _default_model(client):
+    from app.bootstrap import bootstrap_all_registries
+    bootstrap_all_registries()
+    provider, model = uuid4().hex, uuid4().hex
+    llm = 'http://test/api/v1/llm'
+    (await client.post(llm + '/providers', json={
+        'id': provider, 'name': provider, 'provider_key': 'openai', 'api_key': 'fixture',
+        'base_url': 'https://text.test/v1', 'status': 'active'})).raise_for_status()
+    (await client.post(llm + '/models', json={
+        'id': model, 'name': model, 'category': 'text', 'provider_id': provider})).raise_for_status()
+    settings = llm + '/model-settings'
+    original = (await client.get(settings)).raise_for_status().json()['data']['default_text_model_id']
+    (await client.put(settings, json={'default_text_model_id': model})).raise_for_status()
+    try:
+        yield
+    finally:
+        (await client.put(settings, json={'default_text_model_id': original})).raise_for_status()
+
+
+async def _verify_generation(client, path, query, window, edit, revision):
+    """提交同一请求两次并丢弃首次响应。只产生一个预建目标和一个可执行任务。"""
+    async with _default_model(client):
+        scenes = [{'id': str(i), 'title': str(i), 'span': {'start': i * 2, 'end': i * 2 + 2},
+                   'selected': i != 0, 'predecessor_id': '0' if i == 2 else None} for i in range(3)]
+        saved = await client.put(path, params=query, headers=window,
+                                 json={**edit, 'revision': revision, 'stage': 'configure', 'scenes': scenes})
+        body = {'revision': saved.raise_for_status().json()['data']['revision'], 'request_id': str(uuid4())}
+
+        async def submit(data):
+            return await client.post(path + '/generate', params=query, headers=window, json=data)
+
+        first, second = await asyncio.gather(submit(body), submit(body))
+        first.raise_for_status()
+        received = second.raise_for_status().json()['data']
+        assert [run['scene_id'] for run in received['runs']] == ['1']
+        assert received['canvas_id']
+        assert (await submit({**body, 'scene_id': '2'})).status_code == 409
+        scenes[2]['continuity_text'] = '仍在屋内'
+        changed = await client.put(path, params=query, headers=window,
+                                   json={**edit, 'stage': 'configure', 'revision': body['revision'], 'scenes': scenes})
+        current = changed.raise_for_status().json()['data']
+        assert current['runs'] == received['runs']
+        replay = (await submit(body)).raise_for_status().json()['data']
+        assert replay['canvas_id'] == received['canvas_id']
+        assert replay['runs'] == received['runs']
+        remaining = (await submit({'revision': current['revision'], 'request_id': str(uuid4())})).raise_for_status().json()['data']
+        assert [run['scene_id'] for run in remaining['runs']] == ['1', '2']
+        assert remaining['canvas_id'] == received['canvas_id']
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_storyboard_first_delivery(monkeypatch):
+    """同一保存请求可重放。改稿与交付只能有一个成功。"""
+    import json
+    from langchain_core.language_models.chat_models import BaseChatModel
+    from langchain_core.messages import AIMessage
+    from langchain_core.outputs import ChatGeneration, ChatResult
+
+    from app import task_worker
+
+    class ExternalModel(BaseChatModel):
+        @property
+        def _llm_type(self):
+            return 'delivery-test'
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            args = json.loads(messages[1].content)
+            result = {'issues': []} if 'storyboard_draft' in args else {
+                'shots': [{'id': 'rain', 'excerpt': args['script_text']}]}
+            return ChatResult(generations=[ChatGeneration(message=AIMessage(content=json.dumps(result, ensure_ascii=False)))])
+
+    monkeypatch.setattr(task_worker, 'build_langchain_chat', lambda **_: ExternalModel())
+    engine = create_async_engine(isolated_database_url())
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+
+    async def database():
+        async with sessions.begin() as session:
+            yield session
+
+    project, chapter = uuid4().hex, uuid4().hex
+    app.dependency_overrides[get_db] = database
+    worker = task_worker.TaskWorker(sessions)
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url='http://test/api/v1/studio/') as client, _default_model(client):
+            (await client.post('projects', json={'id': project, 'name': project, 'style': '真人都市'})).raise_for_status()
+            raw = '序。窗外大雨。'
+            (await client.post('chapters', json={'id': chapter, 'project_id': project, 'title': '雨景',
+                                                 'index': 1, 'raw_text': raw})).raise_for_status()
+            query = {'project_id': project}
+            listing = f'chapters/{chapter}/canvases'
+            for index in range(2):
+                path = f'chapters/{chapter}/storyboard-drafts/{uuid4()}'
+                edit = {'revision': 0, 'source_version': sha256(raw.encode()).hexdigest(), 'stage': 'configure',
+                        'scenes': [{'id': 'rain', 'title': '下雨', 'span': {'start': 4, 'end': 7}}]}
+                draft = (await client.put(path, params=query, json=edit)).raise_for_status().json()['data']
+                revision = draft['revision']
+                (await client.post(path + '/generate', params=query, json={'revision': revision})).raise_for_status()
+                for _ in range(120):
+                    await worker.tick()
+                    state = (await client.get(path, params=query)).raise_for_status().json()['data']
+                    run = state['runs'][0]
+                    if run['status'] in ('failed', 'succeeded'):
+                        break
+                    await asyncio.sleep(.05)
+                assert run['review_status'] == 'passed', run
+                payload = {'revision': revision, 'task_ids': [run['task_id']]}
+                target = path + '/deliver'
+                assert (await client.get(listing, params=query)).json()['data']['pagination']['total'] == index
+                if not index:
+                    inputs = {'version': 0, 'descriptions': {run['task_id']: {'0': '未采用的描述'}},
+                              'opinions': {}, 'choices': {}}
+                    saved = (await client.put(path + '/temporary-edits', params=query, json={
+                        'revision': revision, 'inputs': inputs})).raise_for_status().json()['data']
+                    assert (await client.post(target, params=query, json=payload)).status_code == 409
+                    payload['discard_edits_version'] = saved['version'] - 1
+                    assert (await client.post(target, params=query, json=payload)).status_code == 409
+                    payload['discard_edits_version'] = saved['version']
+                    concurrent = client.post(target, params=query, json=payload)
+                else:
+                    concurrent = client.put(path + '/context', params=query, json={
+                        'revision': revision, 'scene_id': 'rain', 'note': '调整说明'})
+                first, second = await asyncio.gather(client.post(target, params=query, json=payload), concurrent)
+                assert sorted([first.status_code, second.status_code]) == ([200, 409] if index else [200, 200])
+                latest = (await client.get(path, params=query)).json()['data']
+                formal = (await client.get(listing, params=query)).json()['data']
+                assert latest['delivered'] == first.is_success
+                assert formal['pagination']['total'] == index + int(first.is_success)
+                if first.is_success:
+                    replay = (await client.post(target, params=query, json=payload)).raise_for_status().json()['data']
+                    assert replay == first.json()['data']
+                    if not index:
+                        assert replay == second.json()['data']
+                    assert replay['canvas_id'] == state['canvas_id']
+                    doc = (await client.get('generation-canvases/' + state['canvas_id'], params=query)).json()['data']['document']
+                    assert [card['text'] for card in doc['cards'] if card['type'] == 'content.basis'] == [raw]
+                    assert doc['storyboard']['scenes'][0]['task_id'] == run['task_id']
+                else:
+                    assert (await client.post(target, params=query, json=payload)).status_code == 409
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+        worker.text_pool.shutdown(wait=True)
         await engine.dispose()

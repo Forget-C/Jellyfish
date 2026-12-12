@@ -1,3 +1,4 @@
+import { rememberCanvas } from '../project/ProjectWorkbench/recentCanvas'
 import { useUiText } from '../../../uiText'
 import { createGraphRules } from './graphRules'
 import { createCanvasOperations } from './canvasOperations'
@@ -118,6 +119,7 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
         setError(uiText("此画布不属于当前章节"))
         return
       }
+      if (chapterId) rememberCanvas(projectId, { chapterId, id: canvasId, kind: 'canvas' })
       state.current = { scope: key, current: server, document: server.document, conflict: false }
       const handoff = storyboardHandoffs.get(key)
       storyboardHandoffs.delete(key)

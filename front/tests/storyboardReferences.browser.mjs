@@ -1,8 +1,7 @@
-import { selectPreparedCharacter, storyboardCanvasApi } from './storyboard-canvas-fixture.mjs'
-import { openStoryboardDefaultModels, openReadyStoryboard } from './generationCanvasWorkbench.browser-helpers.mjs'
+import { storyboardCanvasApi } from './storyboard-canvas-fixture.mjs'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { prepareImageScene } from './sceneImageFixture.mjs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -37,31 +36,19 @@ try {
   }
   assert.ok(ready)
   await request(`${studio}/chapters`, 'POST', { id: chapter, project_id: project, index: 0, title: '候车', raw_text: excerpt })
-  const scenes = `${studio}/projects/${project}/directing/chapters/${chapter}/sequences`
-  const sequence = await request(scenes, 'POST', { title: '两人等候', position: 0,
-    source_version: createHash('sha256').update(excerpt).digest('hex'), span: { start: 0, end: Array.from(excerpt).length } })
   server = await createServer({ root, cacheDir: join(output, 'vite-cache'), server: { host: '127.0.0.1', port: 4264, strictPort: true, proxy: { '/api': api } } })
   await server.listen()
   browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL })
   page = await browser.newPage({ viewport: { width: 1440, height: 960 } })
   await page.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
   page.setDefaultTimeout(16000)
-  const prep = `http://127.0.0.1:4264/projects/${project}/chapters/${chapter}/workbench-management?sequence=${sequence.id}&step=storyboard`
-  await page.goto(prep.replace('step=storyboard', 'step=objects'))
-  await page.getByRole('button', { name: '提取对象', exact: true }).click()
-  await page.locator('.ant-modal-confirm').filter({ hasText: '确认提取对象？' }).getByRole('button', { name: '开始提取', exact: true }).click()
-  const front = page.getByRole('region', { name: '阿同 · 前门的阿同', exact: true })
-  const resourceImages = `${studio}/entities/character/object-browser-character/images`
-  const referenceImage = (await request(resourceImages)).items[0]
-  await request(`${resourceImages}/${referenceImage.id}`, 'PATCH', { is_primary: true })
-  await selectPreparedCharacter(page, front, '已有角色')
-  // 通过公开接口建立旧图片分镜，验证现有画布的编辑与引用契约。
+  const { scene, generate, url } = await prepareImageScene(request, studio, project, 'http://127.0.0.1:4264', chapter, excerpt, '前门的阿同')
+  await request(api + '/api/v1/llm/models/story-image-model', 'PATCH', { name: 'gpt-image-1' })
   const storyboardName = '已有图片分镜'
-  await request(`${scenes}/${sequence.id}/storyboards`, 'POST', {
-    request_id: 'existing-image-storyboard', name: storyboardName, mode: 'faithful', pending_modality: 'image',
+  const task = await generate({
+    request_id: 'existing-image-storyboard', name: storyboardName, mode: 'faithful', pending_modality: 'image', production_model_id: 'story-image-model',
   })
-  await page.goto(prep)
-  await openReadyStoryboard(page, storyboardName)
+  await page.goto(url(task.canvas_id))
   const id = new URL(page.url()).searchParams.get('canvas')
   const canvas = `${studio}/generation-canvases/${id}?project_id=${project}`
   const read = () => request(canvas)
@@ -75,7 +62,6 @@ try {
   }
   const pending = await poll(state => !!state.document.storyboard)
   const modelCards = pending.document.storyboard.shots.flatMap(shot => shot.model_card_ids)
-  await openStoryboardDefaultModels(page, modelCards, '分镜测试图片模型')
   const applied = await poll(state => modelCards.every(id =>
     state.document.cards.find(card => card.id === id)?.model_id === 'story-image-model'))
   const references = page.getByRole('button', { name: '对象参考', exact: true })
@@ -115,7 +101,7 @@ try {
   assert.deepEqual(await media(0), ['object-browser-image'])
   assert.deepEqual(await media(1), [])
   assert.deepEqual(await media(2), ['object-browser-image'])
-  const taskPath = `${scenes}/${sequence.id}/storyboards`
+  const taskPath = `${scene}/storyboards`
   const otherTask = await request(taskPath, 'POST', { request_id: 'second-reference-canvas', name: '独立方案',
     mode: 'faithful', production_model_id: 'story-image-model' })
   let other
@@ -169,7 +155,7 @@ try {
   await poll(state => !!state.document.storyboard.shots[0].reference_overrides?.[objects[0].object_id])
   assert.deepEqual(await media(0), [files['替代图']])
 
-  await page.goto(`http://127.0.0.1:4264/projects/${project}/chapters/${chapter}/sequences/${sequence.id}/canvas-workbench?canvas=${id}`)
+  await page.goto(url(id))
   await references.click()
   await shoot.getByText('镜头指定', { exact: true }).waitFor()
   const waitForReferenceDialog = width => page.waitForFunction(viewport => {

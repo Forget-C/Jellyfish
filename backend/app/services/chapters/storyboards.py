@@ -1,6 +1,7 @@
 """独立分镜草稿。用户确认前的划分不写入章节的历史场次。"""
 from hashlib import sha256
-from typing import Literal
+from json import dumps
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -8,16 +9,41 @@ from pydantic import Field
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.chapters.storyboard_consolidation import ObjectConflict, conflicts
+from app.services.chapters.storyboard_consolidation import ObjectChoice, ObjectConflict, conflicts
 from app.core.contracts.directing.common import Contract, Identity, Text
 from app.core.contracts.directing.workspace import SourceSpan
 from app.core.contracts.directing.storyboard_interaction import SceneContinuity, StoryboardQuestion
 from app.core.contracts.directing.scene_storyboard import StoryboardReviewIssue
-from app.models.directing import StoryboardDraft
-from app.services.chapters.storyboard_context import SceneContext, invalidate_runs
+from app.models.directing import StoryboardAbandonment, StoryboardDraft
+from app.services.chapters.storyboard_context import DraftShootingNote, SceneContext, invalidate_runs
+from app.services.chapters.storyboard_objects import has_expired_asset
+from app.services.directing.workspace import WorkspaceService
 from app.models.task import Task
+from app.schemas.storyboard_interaction import StoryboardHistory
 from app.services.task_service import AWAITING_STORYBOARD_ANSWER
 from app.models.studio import Chapter
+
+
+class EditorCommand(Contract):
+    """打开及接管可改变编辑者，刷新只做核对。"""
+
+    action: Literal['open', 'check', 'take', 'release']
+    epoch: int | None = Field(default=None, ge=0)
+
+
+class EditorAccess(Contract):
+    """不向旁观窗口泄露当前写入凭据。"""
+
+    editable: bool
+    epoch: int
+    revision: int
+
+
+def check_editor(db: AsyncSession, row: StoryboardDraft) -> None:
+    """在业务写入所持的同一行锁内核实窗口，未启用窗口的接口草稿仍按修订校验。"""
+    if ('storyboard_window' in db.info and row.editor_epoch and row.stage != 'delivered'
+            and row.editor_window != db.info['storyboard_window']):
+        raise HTTPException(409, '当前窗口只读，请先接管编辑')
 
 
 class DraftScene(Contract):
@@ -36,9 +62,29 @@ class DivisionEdit(Contract):
 
     revision: int = Field(ge=0)
     source_version: str
-    name: Text = Field(max_length=255)
+    name: Text | None = Field(default=None, max_length=255)
     scenes: list[DraftScene]
     stage: Literal['division', 'configure']
+
+
+def candidate_revision(task):
+    """警告决定只属于当前任务中的这一版镜头和核对意见。"""
+    result = task.result or {}
+    basis = [task.id, result.get('review_draft'), result.get('review'), result.get('review_state')]
+    return sha256(dumps(basis, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def review_status(task):
+    """任务完成并不意味着已通过结构检查和必要的创作确认。"""
+    if task.status != 'succeeded':
+        return None
+    result = task.result or {}
+    if (result.get('review_state') not in ('passed', 'warning', 'conflict') or result.get('unresolved_replan')
+            or result.get('structure_issues') or result.get('production_conflicts') or not result.get('document')):
+        return 'blocked'
+    if result['review_state'] == 'passed' or result.get('confirmed_candidate') == candidate_revision(task):
+        return 'passed'
+    return 'pending'
 
 
 class SceneRun(Contract):
@@ -46,36 +92,106 @@ class SceneRun(Contract):
 
     scene_id: str
     task_id: str
+    source_text: str
+    text_model: str
+    review_status: Literal["passed", "pending", "blocked"] | None = None
+    candidate_revision: str | None = None
+    history: StoryboardHistory
     context: SceneContext | None = None
     status: str
+    cancel_requested: bool = False
     continuity: SceneContinuity | None = None
     error: str | None = None
     question: StoryboardQuestion | None = None
     issues: list[StoryboardReviewIssue] = Field(default_factory=list)
     shots: list[str] = Field(default_factory=list)
+    previous_shots: list[str] = Field(default_factory=list)
     descriptions: list[str] = Field(default_factory=list)
+
+
+class TemporaryOpinion(Contract):
+    """意见同时绑定任务、问题和提问时的修订。"""
+
+    question_id: str
+    draft_revision: str
+    text: str = Field(max_length=16000)
+
+
+class TemporaryInputs(Contract):
+    """任务 ID 定位意见与镜头，描述卡 ID 定位待整合决定。"""
+
+    version: int = Field(ge=0)
+    opinions: dict[str, TemporaryOpinion]
+    descriptions: dict[str, dict[str, Annotated[str, Field(max_length=4000)]]]
+    choices: dict[str, ObjectChoice]
+
+
+class TemporarySave(Contract):
+    revision: int = Field(ge=0)
+    inputs: TemporaryInputs
 
 
 class DraftRead(DivisionEdit):
     """本次流程采用的整章正文与场次范围。"""
 
     id: str
+    name: Text = Field(max_length=255)
     raw_text: str
     canvas_id: str | None = None
     delivered: bool = False
+    delivered_tasks: dict[str, str] = Field(default_factory=dict)
+    shooting_notes: list[DraftShootingNote] = Field(default_factory=list)
     contexts: dict[str, SceneContext] = Field(default_factory=dict)
     expired_reference_ids: list[str] = Field(default_factory=list)
     stale_scene_ids: list[str] = Field(default_factory=list)
+    comparison_shots: dict[str, list[str]] = Field(default_factory=dict)
+    analysis_task_id: str | None = None
+    object_task_ids: dict[str, str] = Field(default_factory=dict)
+    object_task_statuses: dict[str, str] = Field(default_factory=dict)
+    waiting_scene_ids: list[str] = Field(default_factory=list)
+    blocked_scenes: dict[str, str] = Field(default_factory=dict)
     conflicts: list[ObjectConflict] = Field(default_factory=list)
     runs: list[SceneRun] = Field(default_factory=list)
+    temporary_edits: TemporaryInputs | None = None
+    outdated_edits: bool = False
+
+
+def applicable_inputs(draft: DraftRead, inputs: TemporaryInputs, tasks: dict[str, str]) -> TemporaryInputs:
+    """只恢复有效场次的原任务。整合选择还要求所有相关来源仍是原候选。"""
+    runs = {item.task_id: item for item in draft.runs if tasks.get(item.scene_id) == item.task_id}
+    active = {item.scene_id for item in runs.values()}
+    result = TemporaryInputs(version=inputs.version, opinions={}, descriptions={}, choices={})
+    for task_id, opinion in inputs.opinions.items():
+        run = runs.get(task_id)
+        if (run and run.question and run.question.id == opinion.question_id
+                and run.question.draft_revision == opinion.draft_revision):
+            result.opinions[task_id] = opinion
+    for task_id, edits in inputs.descriptions.items():
+        run = runs.get(task_id)
+        if run and run.status == 'succeeded':
+            values = {str(i): edits[str(i)] for i in range(len(run.shots)) if str(i) in edits}
+            if values:
+                result.descriptions[task_id] = values
+    for item in draft.conflicts:
+        key = item.current.card_id
+        choice = inputs.choices.get(key)
+        if not choice or any(evidence.scene_id not in active for evidence in [item.current, *item.previous]):
+            continue
+        if (choice.action == 'separate' and choice.target is None) or (
+                choice.action != 'separate' and choice.target in {source.card_id for source in item.previous}):
+            result.choices[key] = choice
+    return result
 
 
 def read_draft(row: StoryboardDraft) -> DraftRead:
     """版本只取决于本份草稿采用的正文。"""
     if row.stage == 'delivered':
         return DraftRead(id=row.id, canvas_id=row.canvas_id, delivered=True, revision=row.revision,
+                         delivered_tasks=row.task_ids or {},
                          name=row.name, raw_text='', source_version='', scenes=[], stage='configure')
-    return DraftRead(id=row.id, canvas_id=row.canvas_id, raw_text=row.raw_text, contexts=row.contexts or {}, source_version=sha256(row.raw_text.encode()).hexdigest(),
+    return DraftRead(id=row.id, canvas_id=row.canvas_id, raw_text=row.raw_text, shooting_notes=row.shooting_notes or [],
+                     contexts=row.contexts or {}, source_version=sha256(row.raw_text.encode()).hexdigest(),
+                     waiting_scene_ids=row.waiting_authorizations or [],
                      revision=row.revision, name=row.name, scenes=row.scenes, stage=row.stage)
 
 
@@ -89,7 +205,7 @@ async def load_draft(db: AsyncSession, project_id: str, chapter_id: str, draft_i
 
 
 async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUID,
-                        edit: DivisionEdit) -> DraftRead:
+                        edit: DivisionEdit, *, analyzing: bool = False) -> DraftRead:
     """首次保存锁章防止源版本漂移，继续编辑使用既有草稿原文。"""
     if db.get_bind().dialect.name == 'sqlite':
         await db.execute(update(Chapter).where(Chapter.id == chapter_id, Chapter.project_id == project_id)
@@ -102,14 +218,22 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
     if row and row.chapter_id != chapter.id:
         raise HTTPException(404, '未找到该分镜草稿')
     if not row:
+        if await db.get(StoryboardAbandonment, draft_id.hex, with_for_update=True):
+            raise HTTPException(409, '此草稿已放弃创建')
         row = StoryboardDraft(id=draft_id.hex, chapter_id=chapter.id, revision=0, raw_text=chapter.raw_text)
+        if window := db.info.get('storyboard_window'):
+            row.editor_window = window
+            row.editor_epoch = 1
+    check_editor(db, row)
     if row.stage == 'delivered':
         raise HTTPException(409, '画布已经交付')
     # 唯一允许换版的请求是显式退回空划分。旧范围不得直接套用新版。
-    if (row.revision == edit.revision and edit.stage == 'division' and not edit.scenes
+    reset = not analyzing and edit.stage == 'division' and not edit.scenes
+    if (reset and row.revision == edit.revision
             and edit.source_version != sha256(row.raw_text.encode()).hexdigest()
             and edit.source_version == sha256(chapter.raw_text.encode()).hexdigest()):
         row.raw_text = chapter.raw_text
+        row.shooting_notes = None
     raw = row.raw_text
     if not raw.strip() or sha256(raw.encode()).hexdigest() != edit.source_version:
         raise HTTPException(409, '章节原文已变化，请刷新后重新划分')
@@ -131,29 +255,58 @@ async def save_division(db: AsyncSession, project_id: str, chapter_id: str, draf
             raise HTTPException(422, '场次范围重叠、越界或缺少正文')
         end = span.end
     content = [item.model_dump(mode='json') for item in scenes]
+    stage = edit.stage
+    if analyzing and row.stage == 'configure':
+        # 重划只提交分析，不通过分析请求改变已确认的划分和任务。
+        if row.scenes != content:
+            raise HTTPException(409, '场次已变更，请先保存本次划分')
+        stage = row.stage
     if row.revision != edit.revision:
+        same_name = edit.name is None or row.name == edit.name
+        same_analysis = not analyzing or row.analysis_revision == row.revision
         if (row.revision == edit.revision + 1 and row.scenes == content
-                and row.name == edit.name and row.stage == edit.stage):
+                and same_name and row.stage == stage and same_analysis):
             return read_draft(row)
         raise HTTPException(409, '草稿已更新，请刷新后继续')
     previous = {scene['id']: scene['span'] for scene in row.scenes or []}
+    if row.shooting_notes:
+        retained = {item.id for item in scenes if previous.get(item.id) == item.span.model_dump()}
+        row.shooting_notes = [dict(note, excluded=[key for key in note['excluded'] if key in retained])
+                              for note in row.shooting_notes]
     row.contexts = {scene.id: row.contexts[scene.id] for scene in scenes if scene.id in (row.contexts or {})
                     and previous.get(scene.id) == scene.span.model_dump()}
-    if row.task_ids:
+    if row.task_ids or row.waiting_authorizations:
         old = {item['id']: DraftScene.model_validate(item) for item in row.scenes}
         chosen = {item.id for item in scenes if item.selected}
         affected = {item.id for item in scenes if item.id not in old or item.span != old[item.id].span
                     or item.predecessor_id != old[item.id].predecessor_id
-                    or (item.predecessor_id and (
-                        old[item.predecessor_id].selected != (item.predecessor_id in chosen)
-                        or (item.predecessor_id not in chosen and item.continuity_text != old[item.id].continuity_text)))}
-        row.task_ids = {item.id: row.task_ids[item.id] for item in scenes if item.id in row.task_ids}
+                    or (item.predecessor_id and item.continuity_text and
+                        old[item.predecessor_id].selected != (item.predecessor_id in chosen))}
+        row.task_ids = {item.id: row.task_ids[item.id] for item in scenes if item.id in (row.task_ids or {})}
+        affected.update(item.id for item in scenes if item.id in old and item.continuity_text != old[item.id].continuity_text)
         invalidate_runs(row, scenes, affected)
+        suspended = missing_continuity(content)
+        row.waiting_authorizations = [key for key in row.waiting_authorizations or [] if key not in suspended]
+    if not row.revision:
+        row.name = chapter.allocate_canvas_name()
     row.revision += 1
-    row.name, row.scenes, row.stage = edit.name, content, edit.stage
+    row.analysis_revision = row.revision if analyzing else None
+    row.name, row.scenes, row.stage = edit.name or row.name, content, stage
+    row.record_action()
     db.add(row)
     await db.flush()
     return read_draft(row)
+
+
+def missing_continuity(scenes):
+    """暂时缺少承接时保留候选身份，补选后仍按实际依赖校验。"""
+    selected = {item['id'] for item in scenes if item.get('selected', True)}
+    missing = set()
+    for item in scenes:
+        prior = item.get('predecessor_id')
+        if prior and (prior in missing or (prior not in selected and not item.get('continuity_text'))):
+            missing.add(item['id'])
+    return missing
 
 
 class StoryboardDraftSummary(Contract):
@@ -161,6 +314,7 @@ class StoryboardDraftSummary(Contract):
 
     id: str
     name: str
+    revision: int
     stage: Literal['division', 'configure']
     progress: str | None = None
 
@@ -170,12 +324,13 @@ class StoryboardDraftSummary(Contract):
 async def list_drafts(db: AsyncSession, project_id: str, chapter_id: str) -> list[StoryboardDraftSummary]:
     """只列本章的可恢复流程，独立于正式画布分页。"""
     rows = await db.execute(select(StoryboardDraft.id, StoryboardDraft.name, StoryboardDraft.stage,
-                                   StoryboardDraft.revision, StoryboardDraft.scenes, StoryboardDraft.task_ids).join(Chapter)
+                                   StoryboardDraft.revision, StoryboardDraft.analysis_revision,
+                                   StoryboardDraft.scenes, StoryboardDraft.task_ids).join(Chapter)
                             .where(Chapter.id == chapter_id, Chapter.project_id == project_id,
                                    StoryboardDraft.stage != 'delivered')
-                            .order_by(StoryboardDraft.updated_at.desc(), StoryboardDraft.id))
+                            .order_by(StoryboardDraft.last_action_at.desc(), StoryboardDraft.id))
     drafts = rows.all()
-    targets = [f'{row.id}:{row.revision}' for row in drafts if row.stage == 'division']
+    targets = [f'{row.id}:{row.analysis_revision}' for row in drafts if row.analysis_revision]
     statuses = dict((await db.execute(select(Task.target_id, Task.status).where(
         Task.project_id == project_id, Task.target_type == 'storyboard_division',
         Task.target_id.in_(targets)))).all()) if targets else {}
@@ -183,22 +338,33 @@ async def list_drafts(db: AsyncSession, project_id: str, chapter_id: str) -> lis
     states = {task.id: task for task in (await db.execute(select(Task.id, Task.stage, Task.status, Task.input_snapshot, Task.result)
                                                           .where(Task.id.in_(ids)))).all()} if ids else {}
     summaries = []
+    assets = None
     for row in drafts:
-        item = StoryboardDraftSummary(id=row.id, name=row.name, stage=row.stage,
-                                      analysis_status=statuses.get(f'{row.id}:{row.revision}'))
+        item = StoryboardDraftSummary(id=row.id, name=row.name, stage=row.stage, revision=row.revision,
+                                      analysis_status=statuses.get(f'{row.id}:{row.analysis_revision}'))
         selected = [scene['id'] for scene in row.scenes if scene.get('selected', True)]
-        tasks = [states[row.task_ids[key]] for key in selected if key in (row.task_ids or {})]
-        if tasks:
-            done = sum(task.status == 'succeeded' for task in tasks)
-            ready = {key for key, value in row.task_ids.items() if states[value].status == 'succeeded'}
+        suspended = missing_continuity(row.scenes)
+        tasks = [states[row.task_ids[key]] for key in selected if key in (row.task_ids or {}) and key not in suspended]
+        if tasks and not item.analysis_status:
+            done = sum(review_status(task) == 'passed' for task in tasks)
+            ready = {key for key, value in row.task_ids.items() if review_status(states[value]) == 'passed'}
             waiting = any(scene['id'] in selected and scene['id'] not in row.task_ids
                           and scene.get('predecessor_id') in ready for scene in row.scenes)
             stage = ('待答复' if any(task.stage == AWAITING_STORYBOARD_ANSWER for task in tasks) else
                      '生成失败' if any(task.status in ('failed', 'cancelled') for task in tasks) else
-                     '待确认承接' if waiting else
-                     '待核对' if done == len(selected) else '待生成' if done == len(tasks) else '生成中')
-            if done == len(selected) and done > 1 and conflicts(tasks):
-                stage = '待整合确认'
+                     '待核对' if any(review_status(task) in ('pending', 'blocked') for task in tasks) else
+                     '待确认承接' if waiting or suspended.intersection(selected) else
+                     '待创建画布' if done == len(selected) else '待生成' if done == len(tasks) else '生成中')
+            if done == len(selected):
+                if done > 1 and conflicts(tasks):
+                    stage = '待整合确认'
+                references = [SceneContext.model_validate(task.input_snapshot['scene_context']).objects for task in tasks
+                              if (task.input_snapshot.get('scene_context') or {}).get('objects')]
+                if references:
+                    if assets is None:
+                        assets = await WorkspaceService(db, project_id).assets(main_only=True)
+                    if any(has_expired_asset(assets, objects) for objects in references):
+                        stage = '参考已失效'
             item.progress = f'{stage} · {done}/{len(selected)}'
         summaries.append(item)
     return summaries

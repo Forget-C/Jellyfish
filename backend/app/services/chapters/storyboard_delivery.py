@@ -12,12 +12,12 @@ from app.models.generation_canvas import GenerationCanvas
 from app.models.task import Task
 from app.services.chapters.storyboard_objects import expired_references
 from app.schemas.generation_canvas import (
-    CanvasDocument, CanvasSave, CanvasSaved, CanvasSourceIndex, CanvasStoryboardOrigin,
+    CanvasDocument, CanvasSave, CanvasSaved, CanvasSourceIndex, CanvasStoryboardOrigin, CanvasStoryboardApplicability,
     CanvasStoryboardScene, TextContentCard,
 )
 from app.services.chapters.canvases import DELIVERY_RECEIPT
 from app.services.chapters.storyboard_generation import lock_draft
-from app.services.chapters.storyboards import DraftRead, DraftScene, read_draft
+from app.services.chapters.storyboards import DraftRead, DraftScene, missing_continuity, read_draft, review_status
 from app.services.generation_canvas.store import CanvasStore
 
 
@@ -26,11 +26,11 @@ class DeliveryRequest(Contract):
 
     revision: int
     task_ids: list[str]
-    accept_issues: bool = False
+    discard_edits_version: int | None = None
     choices: dict[str, ObjectChoice] = Field(default_factory=dict)
 
 
-def scene_document(draft: DraftRead, scene: DraftScene, task: Task, accept_issues: bool) -> CanvasDocument:
+def scene_document(draft: DraftRead, scene: DraftScene, task: Task) -> CanvasDocument:
     """以本次采用的整章版本定位场次，镜头与场次都引用同一张原文卡。"""
     snapshot, result = task.input_snapshot, task.result or {}
     start, end = scene.span.start, scene.span.end
@@ -42,10 +42,7 @@ def scene_document(draft: DraftRead, scene: DraftScene, task: Task, accept_issue
     args = snapshot['run_args']
     if (args['source_version'], args['script_text'], args['source_start']) != (draft.source_version, excerpt, start):
         raise HTTPException(409, '场次原文依据已变化')
-    if (task.status != 'succeeded' or result.get('review_state') not in ('passed', 'warning', 'conflict')
-            or result.get('production_conflicts') or result.get('unresolved_replan')):
-        raise HTTPException(409, '场次依据已变化或生成尚未完成')
-    if result['review_state'] != 'passed' and not accept_issues:
+    if review_status(task) != 'passed':
         raise HTTPException(409, '请先核对分镜审查问题')
     document = CanvasDocument.model_validate(result['document'])
     # 保留既有任务时，前面新增或移除场次会改变显示序号，不改变镜头身份。
@@ -61,21 +58,45 @@ def scene_document(draft: DraftRead, scene: DraftScene, task: Task, accept_issue
     if (document.id != draft.canvas_id or not index or index.task_id != task.id
             or index.source_version != draft.source_version):
         raise HTTPException(409, '分镜候选不属于当前画布')
+    objects = {obj['id']: obj.get('description') for obj in (snapshot.get('scene_context') or {}).get('objects', [])}
     descriptions = snapshot.get('chapter_descriptions', {})
     for card in document.cards:
+        if card.type in ('content.character', 'content.place', 'content.prop') and objects.get(card.object_id):
+            card.text = objects[card.object_id]
         if card.type == 'direction.shot' and (origin := index.origins.get(card.id)):
             key = origin.semantic_key.removeprefix('shot:')
             if key in descriptions and card.visible_result.text == descriptions[key]:
                 card.visible_result.authorship = 'user'
                 origin.manually_edited = True
-    source = CanvasSourceIndex(card_id=document.fixed_source.card_id, start=start, end=end,
-                               excerpt=excerpt, source_version=draft.source_version)
-    for note in args.get('shooting_notes', []):
-        explanation = TextContentCard(id=uuid4().hex, text=note['text'])
-        document.cards.insert(2, explanation)
-        document.display_titles[f'card:{explanation.id}'] = f'拍摄解释 · {scene.title}'
-        index.origins[explanation.id] = CanvasStoryboardOrigin(semantic_key=f'note:{scene.id}', sources=[source])
     return document
+
+
+def append_notes(document, draft, tasks):
+    """合并共享说明，以本次实际采用的解释身份和原文交集记录适用镜头。"""
+    index = document.storyboard
+    by_note = {}
+    for scene in index.scenes:
+        if not scene.task_id:
+            continue
+        for note in tasks[scene.task_id].input_snapshot['run_args'].get('shooting_notes', []):
+            span = note.get('scope') or {'start': 0, 'end': len(draft.raw_text)}
+            start, end = span['start'], span['end']
+            if note['id'] not in by_note:
+                card = TextContentCard(id=uuid4().hex, text=note['text'])
+                document.cards.append(card)
+                title = '交由生成设计' if note.get('choice') == 'delegate' else '拍摄解释'
+                if note['id'] == scene.scene_id:
+                    title += f' · {scene.title}'
+                document.display_titles[f'card:{card.id}'] = title
+                source = CanvasSourceIndex(card_id=document.fixed_source.card_id, start=start, end=end,
+                    excerpt=draft.raw_text[start:end], source_version=draft.source_version)
+                by_note[note['id']] = CanvasStoryboardApplicability(fields=['text'], shot_ids=[],
+                                                                    phase='all', occurrence_ids=[])
+                index.origins[card.id] = CanvasStoryboardOrigin(semantic_key=f"note:{note['id']}", sources=[source],
+                                                                applicability=by_note[note['id']])
+            by_note[note['id']].shot_ids.extend(
+                shot.shot_id for shot in index.shots if shot.shot_id in scene.shot_ids
+                and any(source.start < end and start < source.end for source in index.origins[shot.card_id].sources))
 
 
 def assemble_scenes(draft: DraftRead, candidates: dict[str, CanvasDocument], links: dict) -> CanvasDocument:
@@ -151,6 +172,8 @@ async def deliver(db: AsyncSession, project_id: str, chapter_id: str, draft_id: 
         raise HTTPException(409, '请先确认当前场次范围')
     draft = read_draft(row)
     selected = [scene for scene in draft.scenes if scene.selected]
+    if missing_continuity(row.scenes).intersection(active):
+        raise HTTPException(409, '请核对承接依据')
     if not selected or {scene.id for scene in selected} != set(active):
         raise HTTPException(409, '仍有场次待生成')
     tasks = {task.id: task for task in (await db.scalars(select(Task).where(Task.id.in_(body.task_ids)))).all()}
@@ -158,12 +181,24 @@ async def deliver(db: AsyncSession, project_id: str, chapter_id: str, draft_id: 
         raise HTTPException(409, '场次任务已变化')
     if await expired_references(db, project_id, draft):
         raise HTTPException(409, '项目参考已失效，请更新对象参考')
-    candidates = {scene.id: scene_document(draft, scene, tasks[row.task_ids[scene.id]], body.accept_issues)
+    if row.temporary_edits:
+        inputs = row.temporary_edits['inputs']
+        for task in tasks.values():
+            edits = inputs['descriptions'].get(task.id, {})
+            if not edits:
+                continue
+            shots = (task.result or {}).get('review_draft', {}).get('shots', [])
+            changed = any(str(i) in edits and edits[str(i)] != ((shot.get('visible_result') or {}).get('text') or shot['excerpt'])
+                          for i, shot in enumerate(shots))
+            if changed and body.discard_edits_version != inputs['version']:
+                raise HTTPException(409, '请先核对尚未应用的镜头描述')
+    candidates = {scene.id: scene_document(draft, scene, tasks[row.task_ids[scene.id]])
                   for scene in selected}
     choices = resolve_objects([tasks[row.task_ids[scene.id]] for scene in selected], body.choices)
     links = {scene.id: tasks[row.task_ids[scene.id]].input_snapshot['run_args'].get('continuity')
              for scene in selected}
     document = assemble_scenes(draft, candidates, links)
+    append_notes(document, draft, tasks)
     document.name = draft.name
     if len(selected) > 1:
         consolidate(document, choices)
@@ -176,8 +211,12 @@ async def deliver(db: AsyncSession, project_id: str, chapter_id: str, draft_id: 
     await db.flush()
     receipt = await store.save(canvas.id, CanvasSave(request_id=DELIVERY_RECEIPT,
                                expected_revision=canvas.revision, document=document.model_dump()))
+    row.waiting_authorizations = None
+    row.authorization_receipts = None
     row.task_ids = active
+    row.shooting_notes = None
     row.contexts = None
+    row.temporary_edits = None
     row.stage, row.raw_text, row.scenes = 'delivered', '', []
     await db.flush()
     return CanvasSaved.model_validate(receipt)

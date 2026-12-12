@@ -9,8 +9,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.core.db import Base
 from app.dependencies import get_db
 from app.main import app
-from app.models.directing import Sequence
-from app.models.generation_canvas import GenerationCanvas
+from app.models.generation_canvas import CanvasSaveReceipt, GenerationCanvas
 from app.models.studio import Actor, Chapter, Costume, FileItem, Project, Prop, PropImage, Scene
 
 
@@ -41,22 +40,26 @@ async def test_recent_canvases_mix_free_and_scene_canvases(home_api):
         db.add_all([
             Project(id="project", name="真实项目", style="现实主义"),
             Chapter(id="chapter", project_id="project", index=1, title="第一章"),
-            Sequence(id="sequence", chapter_id="chapter", position=1, title="第一场", source={}),
         ])
         for canvas_id, kind, day in [("free", "free", 3), ("scene-b", "scene", 3), ("scene-a", "scene", 2),
                                      ("old", "free", 1), ("detached", "scene", 4)]:
             db.add(GenerationCanvas(
                 id=canvas_id, kind=kind, project_id="project" if kind == "scene" else None,
-                sequence_id="sequence" if canvas_id.startswith("scene") else None,
                 updated_at=datetime(2026, 11, day),
-                document={"name": canvas_id, "cover_file_id": "cover"} if canvas_id == "free" else {"name": canvas_id},
+                document={"name": canvas_id, "cover_file_id": "cover"} if canvas_id == "free" else {
+                    "name": canvas_id, "fixed_source": {"chapter_id": "chapter"}},
             ))
+            if canvas_id.startswith("scene"):
+                db.add(CanvasSaveReceipt(canvas_id=canvas_id, request_id="chapter-create",
+                                         request_hash="hash", response={"canvas_id": canvas_id}))
 
     response = await client.get("recent-canvases")
     assert response.status_code == 200, response.text
     rows = response.json()["data"]
     assert [row["id"] for row in rows] == ["scene-b", "free", "scene-a"]
     assert [row["project_name"] for row in rows] == ["真实项目", None, "真实项目"]
+    assert rows[0]["chapter_id"] == "chapter" and rows[0]["project_id"] == "project"
+    assert rows[1]["chapter_id"] is None and rows[1]["project_id"] is None
     assert rows[0]["cover_file_id"] is None and rows[1]["cover_file_id"] == "cover"
     assert rows[0]["updated_at"] == "2026-11-03T00:00:00Z"
     assert "document" not in rows[0]

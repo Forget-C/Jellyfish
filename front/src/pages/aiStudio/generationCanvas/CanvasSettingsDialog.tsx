@@ -80,7 +80,10 @@ export function CanvasSettingsDialog({ document, recoveredDraft, blocked, pendin
         if (localFile) {
           if (uploaded.current?.file !== localFile) {
             const { data } = await StudioFilesService.uploadFileApiApiV1StudioFilesUploadPost({
-              formData: { file: localFile as unknown as string },
+              formData: {
+                file: localFile as unknown as string,
+                ...(document.project_id ? { project_id: document.project_id, usage_kind: 'generation_upload' } : {}),
+              },
             })
             if (!mounted.current) return
             if (data?.type !== 'image' || !data.id) throw new Error(uiText("未能确认封面图片上传"))
@@ -108,7 +111,7 @@ export function CanvasSettingsDialog({ document, recoveredDraft, blocked, pendin
         <Button form="canvas-settings-form" htmlType="submit" variant="primary" loading={busy}
           disabled={disabled || (!pending && (!dirty || !name.trim()))}>{pending ? uiText("核实保存结果") : uiText("保存设置")}</Button>
       </WorkbenchDialogActions>}>
-    {library ? <FileLibraryImagePicker autoFocus disabled={inputsDisabled} onSelect={id => {
+    {library ? <FileLibraryImagePicker autoFocus projectId={document.project_id || undefined} disabled={inputsDisabled} onSelect={id => {
       chooseCover(id)
       returnFromLibrary()
     }} /> : <form id="canvas-settings-form" className="canvas-settings-form"

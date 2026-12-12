@@ -1,6 +1,11 @@
+import { chapterCanvasLocation } from '../../../directing/chapterNavigation'
+import { rememberCanvas } from '../recentCanvas'
+import { currentProgress, useStoryboardLocation } from './storyboardNavigation'
 import { StoryboardGeneration } from './StoryboardGeneration'
+import { ChapterCanvasRow } from './ChapterCanvasRow'
 import { ChapterCanvasList } from './ChapterCanvasList'
-import { Alert, Button, Dropdown, Modal } from 'antd'
+import { ChapterCanvasActions } from './ChapterCanvasActions'
+import { Alert, Button, Dropdown, Input, Modal } from 'antd'
 import { useRef, useState, useEffect } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { ResourceEditorFrame } from '../../../assets/components/ResourceEditorFrame'
@@ -8,7 +13,12 @@ import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { ApiError, StudioChaptersService, type DraftRead, type StoryboardDraftSummary } from '../../../../../services/generated'
 import { useUiText } from '../../../../../uiText'
 
-import { divisionLocation } from '../../../directing/StoryboardDivisionPage'
+import { DivisionEditor, openDivision } from '../../../directing/StoryboardDivision'
+import { StoryboardContextEditor } from '../../../directing/StoryboardContextEditor'
+import { useStoryboardTemporary } from './useStoryboardTemporary'
+import { useStoryboardEditor } from './useStoryboardEditor'
+import { useStoryboardAutosave } from './useStoryboardAutosave'
+import './storyboard-flow.css'
 
 type Props = {
   projectId: string
@@ -16,10 +26,11 @@ type Props = {
   resumeMode: string | null
   onEdit: (mode: string) => void
   onClose: () => void
+  onDeleted: () => void
 }
 
 /** 创建身份先于请求保存，响应未知时只能核实同一次创建。 */
-export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, onClose }: Props) {
+export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, onClose, onDeleted }: Props) {
   const uiText = useUiText()
   const navigate = useNavigate()
   const storageKey = 'chapter-canvas-create:' + JSON.stringify([projectId, chapter.id])
@@ -38,17 +49,32 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
     Modal.confirm({ zIndex: 2000, title: uiText("放弃未保存的修改？"), okText: uiText("放弃修改"),
       cancelText: uiText("继续编辑"), onOk: () => { setDirty(false); exit() } })
   }
+  const [search, setSearch] = useState(params.get('canvasSearch') || '')
+  const [expanded, setExpanded] = useState(false)
+  const q = search.trim()
+  const [refresh, setRefresh] = useState(0)
   const [drafts, setDrafts] = useState<StoryboardDraftSummary[]>([])
   useEffect(() => {
     if (draftId) return
     const request = StudioChaptersService.listStoryboardDrafts({ projectId, chapterId: chapter.id })
     void request.then(({ data }) => setDrafts(data ?? [])).catch(cause => { if (!request.isCancelled) setError(apiErrorMessage(cause)) })
     return () => request.cancel()
-  }, [projectId, chapter.id, draftId])
+  }, [projectId, chapter.id, draftId, refresh])
+  useEffect(() => {
+    if (draftId || !drafts.length) return
+    const timer = setTimeout(() => setRefresh(value => value + 1), 3000)
+    return () => clearTimeout(timer)
+  }, [draftId, drafts])
+  const matches = q ? drafts.filter(item => item.name.toLowerCase().includes(q.toLowerCase())) : drafts
+  const visible = q || expanded ? matches : matches.slice(0, 3)
   const [draft, setDraft] = useState<DraftRead>()
+  const openedDraft = draft?.revision && !draft.delivered && draft.id === draftId?.replace(/-/g, '').toLowerCase() ? draft.id : null
+  useEffect(() => {
+    if (openedDraft) rememberCanvas(projectId, { chapterId: chapter.id, id: openedDraft, kind: 'draft' })
+  }, [openedDraft, projectId, chapter.id])
   const storyboard = () => {
     setMode('storyboard')
-    if (!needsSource) navigate(divisionLocation(projectId, chapter.id))
+    if (!needsSource) openDraft('new')
   }
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -66,7 +92,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
       const { data } = await StudioChaptersService.chapterCanvasCreate({ projectId, chapterId: chapter.id, requestId })
       if (!data) throw new Error(uiText("创建结果未知"))
       sessionStorage.removeItem(storageKey)
-      if (frame.current) navigate(`/projects/${encodeURIComponent(projectId)}/chapters/${encodeURIComponent(chapter.id)}/canvases/${data.id}`)
+      if (frame.current) navigate(chapterCanvasLocation(projectId, chapter.id, data.id))
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 422) {
         sessionStorage.removeItem(storageKey)
@@ -76,55 +102,175 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
       setError(apiErrorMessage(cause))
     } finally { setSaving(false) }
   }
+  const [editingDivision, setEditingDivision] = useState(false)
+  const view = useStoryboardLocation(projectId, chapter.id, draft, params)
+  const requestedTask = params.get('task')
+  const requestedScene = params.get('scene')
+  const deliveredMismatch = !!draft?.delivered && !!requestedTask && !(requestedScene
+    ? draft.delivered_tasks?.[requestedScene] === requestedTask
+    : Object.values(draft.delivered_tasks || {}).includes(requestedTask))
+  const contextId = view?.context
   useEffect(() => {
-    if (!draftId) { setDraft(undefined); return }
-    const request = StudioChaptersService.storyboardDraft({ projectId, chapterId: chapter.id, draftId })
-    void request.then(({ data }) => setDraft(data ?? undefined)).catch(cause => { if (!request.isCancelled) setError(apiErrorMessage(cause)) })
-    return () => request.cancel()
-  }, [projectId, chapter.id, draftId])
+    if (!draft?.delivered || !draft.canvas_id || deliveredMismatch || draft.id !== draftId?.replace(/-/g, '')) return
+    navigate(chapterCanvasLocation(projectId, chapter.id, draft.canvas_id), { replace: true })
+  }, [draft, projectId, chapter.id, navigate, draftId, deliveredMismatch])
+  const context = draft?.scenes.find(scene => scene.id === contextId)
+  const openDraft = (id: string | null, step?: string, detail?: string, replace = false, scene?: string) => {
+    const next = new URLSearchParams(params)
+    for (const key of ['mode', 'task', 'question']) next.delete(key)
+    for (const [key, value] of Object.entries({ draft: id, step, scene, context: detail })) {
+      if (value) next.set(key, value)
+      else next.delete(key)
+    }
+    setMode(null)
+    setError('')
+    setParams(next, { replace })
+  }
+  const firstSave = useRef<string>()
+  // 保存响应使用无连字符的 UUID。等价地址切换不能释放再抢占同一份草稿的编辑权。
+  const editor = useStoryboardEditor(projectId, chapter.id, draftId?.replace(/-/g, '').toLowerCase() ?? null, draft, setDraft)
+  const temporary = useStoryboardTemporary(projectId, chapter.id, draft, editor.readOnly, setDraft)
+  const autosave = useStoryboardAutosave(projectId, chapter.id, draft, editor.readOnly, value => {
+    setDraft(value)
+    if (draftId === 'new') {
+      firstSave.current = value.id
+      const next = new URLSearchParams(params)
+      next.set('draft', value.id)
+      setParams(next, { replace: true, state: { directingContextSync: true } })
+    }
+  }, () => setRefresh(value => value + 1))
   useEffect(() => {
-    if (!draftId && restore.current) {
-      const target = document.getElementById('resume-' + restore.current)
+    if (draftId && draftId === firstSave.current) {
+      firstSave.current = undefined
+      return
+    }
+    setDraft(undefined)
+    if (!draftId) return
+    let active = true
+    void openDivision(projectId, chapter.id, draftId).then(value => {
+      if (active) setDraft(value)
+    }).catch(cause => { if (active) setError(apiErrorMessage(cause)) })
+    return () => { active = false }
+  }, [projectId, chapter.id, draftId, refresh])
+  useEffect(() => {
+    if (restore.current && !contextId) {
+      const target = document.getElementById(restore.current)
       if (target) { target.focus(); restore.current = undefined }
     }
-  }, [draftId, drafts])
-  if (draftId) return <ResourceEditorFrame id="storyboard-config" actions={null} open drawer drawerWidth={720}
-    title={uiText("生成分镜")} backLabel={uiText("返回")} onClose={() => leave(() => {
-      restore.current = draftId.replace(/-/g, '')
+  }, [draftId, drafts, contextId, draft])
+  useEffect(() => {
+    if (draftId && !contextId && !view?.scene && !restore.current) {
+      document.querySelector<HTMLButtonElement>('#storyboard-config .resource-editor-page-heading button')?.focus()
+    }
+  }, [draftId, contextId])
+  if (draftId) {
+    const confirmed = draft?.stage === 'configure' && !editingDivision
+    const step = view?.step
+    const pending = draft?.runs?.find(run => run.question)
+    const resume = () => {
+      if (!draft) return
+      const current = currentProgress(draft)
+      openDraft(draftId, current.step, current.context, true, current.scene)
+    }
+    const go = (target: string) => leave(() => openDraft(draftId, target, undefined, false, target === 'division' ? undefined : view?.scene))
+    const back = (id = draftId) => {
+      restore.current = id === 'new' ? 'chapter-new-canvas' : 'resume-' + id.replace(/-/g, '')
       setDrafts([])
-      const next = new URLSearchParams(params)
-      next.delete('draft')
-      setParams(next, { replace: true })
-    })}>
-    {error && <Alert type="error" message={error} />}
-    {draft && <StoryboardGeneration onDirty={setDirty} leave={leave} key={draft.id} initial={draft} projectId={projectId} chapterId={chapter.id} />}
-  </ResourceEditorFrame>
+      openDraft(null, undefined, undefined, true)
+    }
+    const closeContext = (value?: DraftRead) => {
+      restore.current = 'context-' + contextId
+      if (value) setDraft(value)
+      openDraft(draftId, step, undefined, true, contextId)
+    }
+    const steps = [
+      { id: 'division', label: uiText("场次划分"), enabled: true },
+      { id: 'configure', label: uiText("分镜配置"), enabled: confirmed },
+      { id: 'progress', label: uiText("分镜生成"), enabled: confirmed && !!draft?.canvas_id },
+    ]
+    return <ResourceEditorFrame id="storyboard-config" actions={null} open drawer
+      title={uiText("生成分镜 · {{title}}", { title: chapter.title })} backLabel={uiText("返回")}
+      titleExtra={view && <>{autosave.heading}{temporary.status}</>}
+      onClose={() => context ? closeContext() : leave(back)}>
+      {error && <Alert type="error" message={error} />}
+      {editor.notice}
+      {autosave.feedback}
+      {temporary.feedback}
+      {deliveredMismatch && <Alert type="warning" message={uiText("指定任务未用于交付画布")} />}
+      {(deliveredMismatch || error && !draft || draft && !draft.delivered && !view) &&
+        <Button onClick={onClose}>{uiText("返回章节列表")}</Button>}
+      {draft && !draft.delivered && !view && <Alert type="warning" message={params.has('question')
+        ? uiText("指定问题已答复或已不属于当前任务") : params.has('task')
+          ? uiText("指定任务已被替换或不属于当前场次") : uiText("指定场次已移除或已重新划分")}
+        action={<Button onClick={resume}>{uiText("返回当前进度")}</Button>} />}
+      {draft && view && <>
+        <nav className="storyboard-steps" aria-label={uiText("生成分镜步骤")}>
+          {steps.map(({ id, label, enabled }, index) => <Button key={id} type="text" aria-label={label}
+            aria-current={step === id ? 'step' : undefined} disabled={!enabled || !!context}
+            onClick={() => { if (id !== step) go(id) }}><span>{index + 1}</span>{label}</Button>)}
+          {pending && step !== 'progress' && <Button onClick={() => leave(() => openDraft(draftId, 'progress', undefined, false, pending.scene_id))}>
+            {uiText("查看待答复问题")}
+          </Button>}
+        </nav>
+        <fieldset disabled={editor.readOnly} className="storyboard-editor-fields"
+          onMouseDownCapture={event => { if (editor.readOnly) event.stopPropagation() }}
+          onClickCapture={event => { if (editor.readOnly) event.stopPropagation() }}
+          onKeyDownCapture={event => { if (editor.readOnly && event.key !== 'Escape') event.stopPropagation() }}>
+          {context ? <StoryboardContextEditor key={context.id} projectId={projectId} chapterId={chapter.id}
+            draft={draft} scene={context} onBack={closeContext} />
+            : step === 'division' ? <DivisionEditor readOnly={editor.readOnly} initial={draft} initialFocus={view.scene} autosave={autosave.saveScenes} blocked={autosave.blocked} projectId={projectId} chapterId={chapter.id}
+              onEditing={setEditingDivision} onSaved={(id, stage) => {
+                if (stage === 'division') { back(id); return }
+                if (id === draftId) setRefresh(value => value + 1)
+                openDraft(id, stage ?? 'division', undefined, true)
+              }} />
+            : <StoryboardGeneration temporary={temporary} key={step} sceneId={view.scene} onScene={id => openDraft(draftId, step, undefined, true, id)} autosave={autosave.saveScenes} blocked={autosave.blocked} draft={draft} projectId={projectId} chapterId={chapter.id}
+              onDirty={setDirty} progress={step === 'progress'} onBack={() => go(step === 'progress' ? 'configure' : 'division')}
+              onContext={id => leave(() => openDraft(draftId, step, id))}
+              onUpdate={(value, started) => {
+                setDraft(value)
+                const replaced = requestedTask && !value.runs?.some(run => run.task_id === requestedTask)
+                const answered = params.has('question') && !value.runs?.some(run => run.question?.id === params.get('question'))
+                if (started || started !== undefined && (replaced || answered)) {
+                  openDraft(draftId, 'progress', undefined, true, view.scene)
+                }
+              }} />}
+        </fieldset>
+      </>}
+    </ResourceEditorFrame>
+  }
   return <ResourceEditorFrame id="chapter-canvases" open drawer drawerWidth={720}
     title={uiText("画布 · {{title}}", { title: chapter.title })} backLabel={uiText("返回")} onClose={onClose}
     actions={<Dropdown trigger={['click']} disabled={saving || !!pending} menu={{
       items: [{ key: 'direct', label: uiText("直接创建") },
         { key: 'storyboard', label: uiText("生成分镜") }], onClick: ({ key }) => key === 'storyboard' ? storyboard() : void create(),
-    }}><Button type="primary">{uiText("新建画布")}</Button></Dropdown>}>
+    }}><Button id="chapter-new-canvas" type="primary">{uiText("新建画布")}</Button></Dropdown>}>
     <div ref={frame}>
       {error && <Alert type="error" message={error} />}
       {pending ? <Button loading={saving} onClick={() => void create()}>{uiText("核实创建结果")}</Button>
         : mode && <Alert type="info" showIcon message={!needsSource ? uiText("章节原文已保存") : uiText("请先保存章节原文")}
           action={!needsSource ? <Button onClick={mode === 'storyboard' ? storyboard : () => void create()}>{mode === 'storyboard' ? uiText("生成分镜") : uiText("直接创建")}</Button>
             : <Button onClick={() => onEdit(mode)}>{uiText("编辑原文")}</Button>} />}
-      {!!drafts.length && <section style={{ maxHeight: '30vh', overflowY: 'auto' }}>
-        <strong>{uiText("创建中")}</strong>
-        {drafts.map(item => <Button block type="text" id={"resume-" + item.id} key={item.id} onClick={() => {
-          if (item.stage === 'division') navigate(divisionLocation(projectId, chapter.id, item.id))
-          else {
-            const next = new URLSearchParams(params)
-            next.set('draft', item.id)
-            setParams(next)
-          }
-        }}>{item.name} · {item.progress || (item.analysis_status === 'succeeded' ? uiText("待确认划分")
-          : item.analysis_status === 'queued' || item.analysis_status === 'running' ? uiText("正在智能划分")
-            : item.stage === 'division' ? uiText("划分场次") : uiText("配置分镜"))}</Button>)}
+      <Input allowClear aria-label={uiText("搜索画布名称")} placeholder={uiText("搜索画布名称")}
+        value={search} onChange={event => setSearch(event.target.value)} />
+      {!!matches.length && <section aria-label={uiText("创建中")} className="chapter-canvas-drafts">
+        <div className="chapter-canvas-heading">
+          <strong>{uiText("创建中")}</strong><span>{matches.length}</span>
+          {!q && matches.length > 3 && <Button type="link" size="small" aria-expanded={expanded}
+            onClick={() => setExpanded(!expanded)}>{expanded ? uiText("收起") : uiText("查看全部")}</Button>}
+        </div>
+        <div className="chapter-canvas-draft-items">
+          {visible.map(item => <ChapterCanvasRow key={item.id} id={"resume-" + item.id} name={item.name}
+            actions={<ChapterCanvasActions projectId={projectId} chapterId={chapter.id} item={item} draft
+              onChanged={() => setRefresh(value => value + 1)} />}
+            detail={item.progress || (item.analysis_status === 'succeeded' ? uiText("待确认划分")
+              : item.analysis_status === 'queued' || item.analysis_status === 'running' ? uiText("正在智能划分")
+                : item.analysis_status === 'failed' ? uiText("智能划分失败")
+                  : item.stage === 'division' ? uiText("划分场次") : uiText("配置分镜"))}
+            onClick={() => openDraft(item.id)} />)}
+        </div>
       </section>}
-      <ChapterCanvasList projectId={projectId} chapterId={chapter.id} />
+      <ChapterCanvasList key={q} q={q} onDeleted={onDeleted} projectId={projectId} chapterId={chapter.id} />
     </div>
   </ResourceEditorFrame>
 }

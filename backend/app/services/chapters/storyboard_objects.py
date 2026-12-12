@@ -1,5 +1,6 @@
 """逐场提取的候选与采用结果分离，不写入章节工作台。"""
 from hashlib import sha256
+from uuid import UUID, uuid5
 
 from fastapi import HTTPException
 from pydantic import Field
@@ -11,7 +12,7 @@ from app.core.contracts.directing.workspace import AssetSummary
 from app.models.task import Task
 from app.services.directing.workspace import WorkspaceService
 from app.services.one_shot_agents import SCENE_OBJECT_EXTRACTION
-from app.services.one_shot_tasks import submit_one_shot_task
+from app.services.one_shot_tasks import find_one_shot_request, submit_one_shot_task
 
 
 class AdoptedObject(SceneObjectCandidate):
@@ -19,6 +20,14 @@ class AdoptedObject(SceneObjectCandidate):
 
     image_file_id: str | None = None
     story_id: str | None = None
+
+
+class ObjectBatch(Contract):
+    """只处理明确勾选的场次，之前的任务身份用于核实重新提取意图。"""
+
+    request_id: UUID = Field(strict=False)
+    revision: int = Field(ge=0)
+    targets: dict[str, str | None] = Field(min_length=1)
 
 
 class ObjectOptions(Contract):
@@ -44,21 +53,63 @@ def scene_key(draft, scene):
     return sha256(f'{draft.id}:{scene.id}:{draft.source_version}:{scene.span.start}:{scene.span.end}'.encode()).hexdigest()
 
 
-async def extract_objects(db, project_id, draft, scene_id, request_id):
+async def extract_objects(db, project_id, draft, scene_id, request_id, *, assets=None, payload=None):
     """沿用对象提取 Worker，结果仅作为候选提供。"""
     scene = resolve_scene(draft, scene_id)
     key = scene_key(draft, scene)
-    assets = await WorkspaceService(db, project_id).assets(main_only=True)
+    if assets is None:
+        assets = await WorkspaceService(db, project_id).assets(main_only=True)
+    known = {obj.story_id or obj.id: obj for key, context in draft.contexts.items() if key != scene_id
+             for obj in context.objects}
     inputs = SceneObjectExtractionInput(
         sequence_id=scene.id, script_text=draft.raw_text[scene.span.start:scene.span.end],
         source_start=scene.span.start, source_version=draft.source_version, source_digest=key,
         source_explanations=[], explanation_version=sha256(b'[]').hexdigest(), preparation_revision=draft.revision,
+        confirmed_stories=[{'id': key, 'kind': obj.kind, 'name': obj.name, 'description': obj.description[:800]}
+                           for key, obj in list(known.items())[:120]],
         existing_assets=[{'id': a.id, 'kind': a.kind, 'name': a.name, 'description': a.description[:800]}
                          for a in assets[:120]])
     return await submit_one_shot_task(
         db, operation=SCENE_OBJECT_EXTRACTION, request_id=request_id.hex, inputs=inputs,
         target_type='storyboard_objects', target_id=key, project_id=project_id, reject_active=True,
-        title='提取场次对象', metadata={'draft_id': draft.id, 'scene_id': scene.id})
+        title='提取场次对象', request_payload=payload, metadata={'draft_id': draft.id, 'scene_id': scene.id})
+
+
+async def submit_object_batch(db, project_id, draft, body: ObjectBatch):
+    """锁定划分版本和目标，按场次派发独立任务，重复请求沿用同一批次。"""
+    if draft.stage != 'configure' or body.revision != draft.revision:
+        raise HTTPException(409, '划分已变化，请核对后重试')
+    current = await latest_object_tasks(db, project_id, draft)
+    assets = await WorkspaceService(db, project_id).assets(main_only=True)
+    payload = body.model_dump(mode='json')
+    for scene_id, previous in body.targets.items():
+        scene = resolve_scene(draft, scene_id)
+        if not scene.selected:
+            raise HTTPException(409, '请先勾选要提取的场次')
+        request_id = uuid5(body.request_id, scene_id)
+        if current.get(scene_id, (None,))[0] != previous:
+            repeated = await find_one_shot_request(
+                db, operation=SCENE_OBJECT_EXTRACTION, request_id=request_id.hex,
+                request_payload=payload, target_type='storyboard_objects', target_id=scene_key(draft, scene))
+            if repeated:
+                continue
+            raise HTTPException(409, '提取状态已变化，请核对后重试')
+        await extract_objects(db, project_id, draft, scene.id, request_id, assets=assets, payload=payload)
+
+
+async def latest_object_tasks(db, project_id, draft) -> dict[str, tuple[str, str]]:
+    """恢复入口一次查询各场次当前范围内的最新任务，不加载候选及资源库。"""
+    scenes = {scene_key(draft, scene): scene.id for scene in draft.scenes}
+    if not scenes:
+        return {}
+    rows = await db.execute(select(Task.target_id, Task.id, Task.status).where(
+        Task.kind == SCENE_OBJECT_EXTRACTION.key, Task.target_type == 'storyboard_objects',
+        Task.project_id == project_id, Task.target_id.in_(scenes))
+        .order_by(Task.created_at.desc(), Task.id.desc()))
+    tasks = {}
+    for target, task_id, status in rows:
+        tasks.setdefault(scenes[target], (task_id, status))
+    return tasks
 
 
 async def last_extraction(db, project_id, draft, scene):
@@ -93,9 +144,15 @@ async def adopt_objects(db, project_id, draft, edit, context):
         context.objects = previous.objects
         validate_assets(options.assets, context.objects)
         return
-    if edit.object_task != options.task_id or options.status != 'succeeded':
-        raise HTTPException(409, '请刷新并核对最新对象候选')
-    candidates = {item.id: item for item in options.candidates}
+    if edit.object_action == 'refresh':
+        previous = draft.contexts.get(edit.scene_id)
+        if not previous or not previous.objects:
+            raise HTTPException(409, '请重新核对已采用对象')
+        candidates = {item.id: item for item in previous.objects}
+    else:
+        if edit.object_task != options.task_id or options.status != 'succeeded':
+            raise HTTPException(409, '请刷新并核对最新对象候选')
+        candidates = {item.id: item for item in options.candidates}
     # 故事身份只能来自同一草稿此前已采用的对象，不将项目资产当作身份。
     earlier = draft.scenes[:next(i for i, scene in enumerate(draft.scenes) if scene.id == edit.scene_id)]
     available = {(obj.story_id or obj.id, obj.kind) for scene in earlier if scene.id in draft.contexts
@@ -104,7 +161,7 @@ async def adopt_objects(db, project_id, draft, edit, context):
     for identity, asset_id in edit.choices.items():
         if identity not in candidates:
             raise HTTPException(422, '该对象不属于本场候选')
-        item = AdoptedObject(**candidates[identity].model_dump())
+        item = AdoptedObject(**candidates[identity].model_dump(exclude={'asset_id', 'image_file_id', 'story_id'}))
         if story_id := edit.story_ids.get(identity):
             if (story_id, item.kind) not in available or story_id in used:
                 raise HTTPException(422, '请重新核对本场对象的故事身份')
@@ -114,6 +171,8 @@ async def adopt_objects(db, project_id, draft, edit, context):
             asset = next((a for a in options.assets if a.id == asset_id and a.kind == item.kind), None)
             if not asset or not asset.main_image_file_id:
                 raise HTTPException(409, '项目参考已失效，请更新对象参考')
+            if edit.expected_images.get(identity) != asset.main_image_file_id:
+                raise HTTPException(409, '项目参考已变化，请核对最新图片后重试')
             item.asset_id, item.image_file_id = asset.id, asset.main_image_file_id
         context.objects.append(item)
 

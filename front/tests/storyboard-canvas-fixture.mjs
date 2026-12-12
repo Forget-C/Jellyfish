@@ -47,13 +47,3 @@ export function withFixedSource(canvas, document) {
   const source = canvas.document.cards.find(card => card.id === canvas.document.fixed_source.card_id)
   return { ...document, cards: [...document.cards, source] }
 }
-
-/** 沿用场次对象的资源选用流程，参考图取资源主图。 */
-export async function selectPreparedCharacter(page, object, assetName) {
-  await object.getByRole('button', { name: '选用', exact: true }).click()
-  const picker = page.getByRole('dialog', { name: '选用项目资源', exact: true })
-  await picker.getByRole('button', { name: '选择' + assetName, exact: true }).click()
-  await picker.getByRole('button', { name: '确认选用', exact: true }).click()
-  await picker.waitFor({ state: 'hidden' })
-  await object.getByRole('img', { name: /已选参考图$/ }).waitFor()
-}

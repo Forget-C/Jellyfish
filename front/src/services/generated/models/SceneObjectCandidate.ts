@@ -14,6 +14,6 @@ export type SceneObjectCandidate = {
     excerpt: string;
     span: SourceSpan;
     suggested_asset_id?: (string | null);
+    suggested_story_id?: (string | null);
     asset_id?: (string | null);
 };
-

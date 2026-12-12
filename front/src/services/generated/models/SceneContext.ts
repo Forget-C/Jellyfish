@@ -10,6 +10,8 @@ export type SceneContext = {
     note?: string;
     model_id?: (string | null);
     model_name?: (string | null);
+    individual_model?: boolean;
     objects?: Array<AdoptedObject>;
     reviewed_task?: (string | null);
+    partial_object_task?: (string | null);
 };
