@@ -19,7 +19,8 @@ async def test_requirement_paths_release_independently(canvas_client):
              {'id': 'middle', 'kind': 'text', 'text': '再核对'},
              {'id': 'second', 'kind': 'reference', 'source': source('a')}]}}},
         {'id': 'c', 'type': 'direction.shot', 'shot_id': 'c', 'name': '设计一', 'visible_result': {'state': 'fact', 'text': '设计正文'}},
-        {'id': 'd', 'type': 'model.text'}], edges=[
+        {'id': 'd', 'type': 'model.text', 'input_bindings': [
+            {'id': 'shot', 'input_port': 'text', 'source': source('c')}]}], edges=[
         {'id': 'ab', 'source_card': 'a', 'source_port': 'text', 'target_card': 'b', 'target_port': 'text'},
         {'id': 'bc', 'source_card': 'b', 'source_port': 'criterion', 'target_card': 'c', 'target_port': 'acceptance_basis'},
         *[{'id': name + 'd', 'source_card': name, 'source_port': 'text', 'target_card': 'd', 'target_port': 'text'} for name in ['b', 'c']]],
@@ -67,6 +68,7 @@ async def test_requirement_paths_release_independently(canvas_client):
     disconnect('bc')
     await save()
     assert (await used())[0] == {'a', 'c'}
+    doc['cards'][-1]['input_bindings'] = [b for b in doc['cards'][-1]['input_bindings'] if b['id'] != 'shot']
     disconnect('cd')
     await save()
     assert (await used())[0] == {'a'}

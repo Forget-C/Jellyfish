@@ -44,6 +44,7 @@ try {
     { id: 'shot', type: 'direction.shot', estimated_duration: { text: '12 秒', state: 'proposal' },
       visible_result: { text: '保留灯光', state: 'fact' } },
     { id: 'target', type: 'model.video', config: { seconds: 5 }, input_bindings: [
+      { id: 'use-shot', input_port: 'text', source: { canvas_id: canvas.id, card_id: 'shot', port_id: 'text', position: 0 } },
       { id: 'upstream-binding', input_port: 'text',
         source: { canvas_id: canvas.id, card_id: 'upstream', port_id: 'text', position: 0 } },
     ] },
@@ -253,7 +254,11 @@ try {
   const many = await createStoryboardCanvas(base, '检查清单边界')
   const manyUrl = storyboardCanvasApi(base, many.id)
   const shots = Array.from({ length: 6 }, (_, index) => ({ id: `shot-${index}`, name: `镜头${index + 1}`, type: 'direction.shot', estimated_duration: { text: '12 秒', state: 'proposal' } }))
-  const manyDocument = { ...many.document, cards: [...shots, { id: 'target', type: 'model.video', config: { seconds: 5 } }, { id: 'check', type: 'review.check', enabled_categories: ['P06'] }],
+  const shotTarget = (canvasId, selected) => ({
+    id: 'target', type: 'model.video', config: { seconds: 5 },
+    input_bindings: selected.map(shot => ({ id: shot.id, input_port: 'text', source: { canvas_id: canvasId, card_id: shot.id, port_id: 'text', position: 0 } })),
+  })
+  const manyDocument = { ...many.document, cards: [...shots, shotTarget(many.id, shots), { id: 'check', type: 'review.check', enabled_categories: ['P06'] }],
     edges: [...shots.map(shot => ({ id: `adopt-${shot.id}`, source_card: shot.id, source_port: 'text', target_card: 'target', target_port: 'text' })), { id: 'observe', source_card: 'target', source_port: 'check_basis', target_card: 'check', target_port: 'check_basis' }],
     input_order: { target: { text: shots.map(shot => `adopt-${shot.id}`) }, check: { check_basis: ['observe'] } } }
   const seeded = await fetch(manyUrl, { method: 'PUT', headers: json, body: JSON.stringify({ request_id: 'seed-many', expected_revision: 0, document: withFixedSource(many, manyDocument) }) })
@@ -305,7 +310,7 @@ try {
   const single = await createStoryboardCanvas(base, '未纳入整卡的单项检查')
   const singleSeed = await fetch(storyboardCanvasApi(base, single.id), { method: 'PUT', headers: json, body: JSON.stringify({
     request_id: 'seed-single', expected_revision: 0,
-    document: { ...single.document, cards: [...single.document.cards, shots[0], ...manyDocument.cards.slice(-2)],
+    document: { ...single.document, cards: [...single.document.cards, shots[0], shotTarget(single.id, [shots[0]]), manyDocument.cards.at(-1)],
       edges: manyDocument.edges.filter(edge => ['adopt-shot-0', 'observe'].includes(edge.id)),
       input_order: { target: { text: ['adopt-shot-0'] }, check: { check_basis: ['observe'] } } },
   }) })

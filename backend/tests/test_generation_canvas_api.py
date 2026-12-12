@@ -1024,3 +1024,47 @@ async def test_model_options_filter_before_paging_and_resolve_unlisted_models_by
     assert current['capability']['video_modes']['first_last_frames']['supported'] is True
     disabled = (await canvas_client.get('/canvases/models/disabled-early/capability')).json()['data']
     assert disabled['name'] == 'viduq2-pro-disabled' and disabled['unavailable_reason'] == 'provider_disabled'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('kind', ['free', 'scene', 'chapter'])
+async def test_standalone_shot_on_each_canvas(canvas_client, scene_canvas_path, kind):
+    from uuid import uuid4
+    if kind == 'chapter':
+        created = await canvas_client.post('/chapters/chapter/canvases', params={'project_id': 'p', 'request_id': uuid4()})
+    else:
+        created = await canvas_client.post(scene_canvas_path if kind == 'scene' else '/canvases', json={})
+    assert created.is_success, created.text
+    canvas = created.json()['data']
+    url = '/canvases/' + canvas['id'] if kind == 'free' else canvas_url('/canvases/p/' + canvas['id'])
+    catalog = (await canvas_client.get(url + '/catalog')).json()['data']
+    assert 'direction.shot' in {card['type'] for card in catalog['cards']}
+    document = canvas['document']
+    document['cards'].append({'id': 'idea', 'type': 'direction.shot'})
+    saved = await canvas_client.put(url, json={'request_id': 'idea', 'expected_revision': canvas['revision'], 'document': document})
+    assert saved.is_success, saved.text
+    loaded = (await canvas_client.get(url)).json()['data']
+    shot = loaded['document']['cards'][-1]
+    assert shot['shot_id']
+    shot['name'] = '手部特写'
+    shot['visible_result'] = {'state': 'proposal', 'text': '握伞'}
+    updated = await canvas_client.put(url, json={'request_id': 'edit', 'expected_revision': loaded['revision'],
+                                                 'document': loaded['document']})
+    assert updated.is_success, updated.text
+    edited = (await canvas_client.get(url)).json()['data']['document']['cards'][-1]
+    assert edited['shot_id'] == shot['shot_id'] and edited['visible_result']['text'] == '握伞'
+
+
+@pytest.mark.asyncio
+async def test_copied_shot_keeps_description_and_name_with_new_identity(canvas_client):
+    canvas = (await canvas_client.post('/canvases', json={})).json()['data']
+    url = '/canvases/' + canvas['id']
+    document = canvas['document']
+    document['cards'] = [{'id': identity, 'type': 'direction.shot', 'name': '转身',
+                          'visible_result': {'state': 'proposal', 'text': '停步回头'}}
+                         for identity in ('original', 'copy')]
+    saved = await canvas_client.put(url, json={'request_id': 'copy', 'expected_revision': 0, 'document': document})
+    assert saved.is_success, saved.text
+    first, second = (await canvas_client.get(url)).json()['data']['document']['cards']
+    assert first['shot_id'] != second['shot_id']
+    assert first['visible_result']['text'] == second['visible_result']['text'] == '停步回头'

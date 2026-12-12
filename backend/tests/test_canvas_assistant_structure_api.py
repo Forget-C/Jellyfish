@@ -516,6 +516,8 @@ async def test_approve_reference_as_first_frame(recorded_media_storage, monkeypa
     (False, {'kind': 'add_model_card', 'modality': 'image', 'prompt': '安静湖面'}, 'model.image'),
     (False, {'kind': 'add_movement_card', 'movement_speed': '慢推'}, None),
     (True, {'kind': 'add_movement_card', 'movement_speed': '慢推'}, 'direction.movement'),
+    (False, {'kind': 'add_catalog_card', 'card_type': 'direction.shot'}, 'direction.shot'),
+    (True, {'kind': 'add_catalog_card', 'card_type': 'direction.shot'}, 'direction.shot'),
     (False, {'kind': 'add_catalog_card', 'card_type': 'direction.camera'}, None),
     (True, {'kind': 'add_catalog_card', 'card_type': 'direction.camera'}, 'direction.camera'),
 ])
@@ -540,6 +542,8 @@ async def test_catalog_limits_assistant_card_creation(canvas_client, monkeypatch
     current = (await canvas_client.get(url)).json()['data']
     created = next(card for card in current['document']['cards'] if card['id'] == proposal['card_id'])
     assert created['type'] == expected
+    if expected == 'direction.shot':
+        assert created['shot_id']
     if expected == 'direction.movement':
         assert created['fields']['movement_speed']['text'] == '慢推'
 

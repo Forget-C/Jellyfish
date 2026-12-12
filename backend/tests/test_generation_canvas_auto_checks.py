@@ -11,7 +11,7 @@ from app.models.llm import Model, Provider
 from app.services.task_service import AUTO_CHECK_DISPATCH, TaskService
 from app.task_worker import TaskWorker
 from tests.test_generation_canvas_check_reference_media import solid_png
-from tests.test_generation_canvas_checks import connect_check, save_canvas
+from tests.test_generation_canvas_checks import connect_check, save_canvas, shot_binding
 from tests.test_generation_canvas_images import image_storage  # noqa: F401
 from tests.test_generation_canvas_runs import runtime  # noqa: F401
 
@@ -29,7 +29,7 @@ async def test_complete_result_sets_use_frozen_automatic_checks_and_durable_edge
     client, url = runtime.client, runtime.url
     checks = (url + f'/checks/check')
     document = runtime.document
-    document['cards'][0].update(id='image', type='model.image', config={'count': 3})
+    document['cards'][0].update(id='image', type='model.image', config={'count': 3}, input_bindings=[shot_binding(document)])
     document['cards'].extend([
         {'id': 'shot', 'type': 'direction.shot', 'visible_result': {'text': '红色背景', 'state': 'fact'}},
         {'id': 'style', 'type': 'direction.style', 'fields': {'colors': {'text': '暖色风格', 'state': 'fact'}}},

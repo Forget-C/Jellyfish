@@ -804,6 +804,13 @@ class ShotDesignCard(NarrativeDirectionCard):
     input_ports: ClassVar[tuple[str, ...]] = ('participant', 'covered_beat', 'related_event', 'blocking_basis', 'acceptance_basis', 'text', 'image', 'video', 'anchor')
     output_ports: ClassVar[tuple[str, ...]] = ('text', 'shot')
 
+    @model_validator(mode='after')
+    def ensure_shot_identity(self):
+        """独立建镜头时复用稳定卡片身份，预演、保存与重试结果一致。"""
+        if self.shot_id is None:
+            self.shot_id = self.id
+        return self
+
 
 class ConstraintMediaExample(DesignMediaExample):
     """前后态与证据固定到直接媒体产物及对应字段。"""
