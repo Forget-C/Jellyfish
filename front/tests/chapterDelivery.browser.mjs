@@ -832,7 +832,7 @@ try {
   await page.setViewportSize({ width: 390, height: 844 })
   const picker = drawer.getByRole('combobox', { name: '查看场次' })
   await picker.click()
-  await page.getByText('转场 · 已完成 · 1 镜', { exact: true }).last().click()
+  await page.getByText('2 · 已完成 · 1 镜 · 转场', { exact: true }).last().click()
   await expandShot()
   await button('待办（1）').click()
   await button('重试本场').click()
