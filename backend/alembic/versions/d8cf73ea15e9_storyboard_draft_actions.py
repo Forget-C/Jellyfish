@@ -12,8 +12,11 @@ depends_on = None
 
 def upgrade() -> None:
     """Record subsecond actions even for multiple consecutive drafts."""
-    op.add_column('storyboard_drafts', sa.Column('last_action_at', DATETIME(fsp=6),
-                  nullable=False, server_default=sa.text('CURRENT_TIMESTAMP(6)')))
+    now = 'CURRENT_TIMESTAMP(6)' if op.get_context().dialect.name == 'mysql' else 'CURRENT_TIMESTAMP'
+    op.add_column('storyboard_drafts', sa.Column(
+        'last_action_at', sa.DateTime().with_variant(DATETIME(fsp=6), 'mysql'),
+        nullable=False, server_default=sa.text(now),
+    ))
 
 
 def downgrade() -> None:

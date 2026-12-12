@@ -308,13 +308,6 @@ class StoryboardDraft(Base, TimestampMixin):
 
     __tablename__ = 'storyboard_drafts'
 
-    # 仅用户编辑或发起操作时更新，后台任务不改变列表顺序。
-    last_action_at: Mapped[datetime] = mapped_column(DateTime().with_variant(DATETIME(fsp=6), 'mysql'),
-                                                     default=revision_created_at, server_default=HighPrecisionCurrentTimestamp())
-
-    def record_action(self) -> None:
-        self.last_action_at = revision_created_at()
-
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     chapter_id: Mapped[str] = mapped_column(ForeignKey('chapters.id', ondelete='CASCADE'), index=True)
     revision: Mapped[int] = mapped_column(Integer)
@@ -326,3 +319,12 @@ class StoryboardDraft(Base, TimestampMixin):
     contexts: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     task_ids: Mapped[dict[str, str] | None] = mapped_column(JSON)
     scenes: Mapped[list[dict[str, Any]]] = mapped_column(JSON)
+
+    last_action_at: Mapped[datetime] = mapped_column(
+        DateTime().with_variant(DATETIME(fsp=6), 'mysql'), default=revision_created_at,
+        server_default=HighPrecisionCurrentTimestamp(),
+    )
+
+    def record_action(self) -> None:
+        """仅记录用户主动操作，后台任务不改变列表顺序。"""
+        self.last_action_at = revision_created_at()
