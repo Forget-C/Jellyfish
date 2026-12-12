@@ -68,7 +68,7 @@ async def _readable(checks, context, material, model, lock):
         return False
     source = material.source
     card = context.cards[source.card_id]
-    ref = f'{source.canvas_id}:{card.id}' if isinstance(card, MediaContentCard) else None
+    ref = f'{source.canvas_id}:{card.id}' if isinstance(card, MediaContentCard) and card.file_id == material.file_id else None
     files = await owned_check_files(checks.db, checks.project_id, {material.file_id}, lock=lock, content_ref=ref)
     file = files.get(material.file_id)
     if not file or file.type != material.modality:
@@ -149,13 +149,48 @@ async def material_entries(checks, context, canvas, card_id, outputs, check_mode
     return entries
 
 
+async def review_materials(post, canvas, context, card_id, original, item, link, body):
+    """替换与返工目标和输出位置匹配的唯一材料，保留其他版本和问题原文。"""
+    checks = post.checks
+    node = await post.history.output_node(canvas.id, body.run_id, body.node_id, body.position)
+    output = node.outputs[body.position]
+    materials = [row.model_copy() for row in original.materials]
+    target = next((row for row in materials if row.source.card_id == link.target_id and row.source.position == body.position), None)
+    issue = {'card_id': card_id, 'report_id': original.id}
+    if not target or output['source'] != target.source.model_dump(mode='json') or output['modality'] != target.modality:
+        raise diagnostic('CHECK_REPAIR_UNAVAILABLE', '请选择原问题对应的输出位置', issue, blocks=['check'])
+    target.text, target.file_id, target.result_set_id = output.get('text'), output.get('file_id'), node.result_set_id
+    card = context.cards[card_id]
+    model, reason = await checks.check_model(card, body.check_model_id)
+    if not model:
+        raise diagnostic('CHECK_REPAIR_UNAVAILABLE', reason, issue, blocks=['check'])
+    for row in materials:
+        if not await _readable(checks, context, row, model, True):
+            raise diagnostic('CHECK_REPAIR_UNAVAILABLE', f'{row.token} 无法读取，请核对文件、权限与模型能力', issue, blocks=['check'])
+    if not fits_capacity(model, materials, [item]):
+        raise diagnostic('CHECK_REPAIR_UNAVAILABLE', '本次复验超出模型输入容量', issue, blocks=['check'])
+    stamp = digest([canvas.id, card_id, canvas.revision, [row.model_dump(mode='json') for row in materials],
+                    item.model_dump(mode='json'), model.model_dump(mode='json')])
+    basis = original.basis.model_copy(update={'revision': canvas.revision, 'basis_hash': stamp,
+        'input': original.basis.input.model_copy(update={'revision': canvas.revision})})
+    entry = CanvasBatchEntry(key=stamp, target_card_id=basis.target_card_id, current=False, revision=canvas.revision,
+        basis=basis, materials=materials, items=[item], check_model_id=body.check_model_id,
+        observation_method='materials', estimated_calls=1)
+    return await _submit(checks, canvas.id, card, model, entry, repair_id=link.id)
+
+
 async def submit_materials(checks, canvas_id, card_id, row):
     canvas = await checks.store.get(canvas_id, lock=True)
     card = next(card for card in CanvasDocument.model_validate(canvas.document).cards if card.id == card_id)
     model, reason = await checks.check_model(card, row.check_model_id)
     if not model:
         raise diagnostic('CHECK_BASIS_CHANGED', reason, {'card_id': card_id}, status=409, blocks=['check'])
-    report = CanvasCheckReportRead(id=uuid4().hex, check_card_id=card_id, created_at=datetime.now(UTC), scope='all',
+    return await _submit(checks, canvas_id, card, model, row)
+
+
+async def _submit(checks, canvas_id, card, model, row, *, repair_id=None):
+    report = CanvasCheckReportRead(id=uuid4().hex, check_card_id=card.id, created_at=datetime.now(UTC),
+        scope='item' if repair_id else 'all', repair_id=repair_id,
         basis=row.basis, materials=row.materials, items=row.items, results=[], check_model_id=row.check_model_id,
         configuration=check_configuration(card, product=True))
     task = await TaskService(checks.db).submit(kind='canvas_check', project_id=checks.project_id,
