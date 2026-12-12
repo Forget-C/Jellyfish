@@ -11,6 +11,6 @@ export type CanvasStoryboardScene = {
     title: string;
     start: number;
     end: number;
-    task_id: string;
+    task_id: (string | null);
     shot_ids: Array<string>;
 };

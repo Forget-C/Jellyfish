@@ -979,7 +979,7 @@ class CanvasStoryboardScene(BaseModel):
     title: str
     start: int = Field(ge=0)
     end: int = Field(gt=0)
-    task_id: str
+    task_id: str | None
     shot_ids: list[str]
 
 

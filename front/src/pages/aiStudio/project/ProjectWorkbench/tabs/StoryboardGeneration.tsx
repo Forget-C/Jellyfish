@@ -14,7 +14,7 @@ export function StoryboardGeneration({ projectId, chapterId, initial }: Props) {
   const [draft, setDraft] = useState(initial)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [opinion, setOpinion] = useState('')
+  const [opinions, setOpinions] = useState<Record<string, string>>({})
   const [accepted, setAccepted] = useState(false)
   const [retrySave, setRetrySave] = useState(false)
   const draftId = initial.id
@@ -40,11 +40,17 @@ export function StoryboardGeneration({ projectId, chapterId, initial }: Props) {
     try {
       const { data } = await send()
       if (data) setDraft(data)
-      setOpinion('')
     } catch (cause) { setError(apiErrorMessage(cause)) }
     finally { setBusy(false) }
   }
   const location = { projectId, chapterId, draftId }
+  const selected = draft.scenes.filter(scene => scene.selected !== false)
+  const select = (checked: boolean, sceneId?: string) => {
+    const scenes = draft.scenes.map(scene => !sceneId || scene.id === sceneId ? { ...scene, selected: checked } : scene)
+    void update(() => StudioChaptersService.saveStoryboardDivision({ ...location, requestBody: {
+      scenes, stage: 'configure', name: draft.name, revision: draft.revision, source_version: draft.source_version,
+    } }))
+  }
   const deliver = async () => {
     if (busy || !draft.runs) return
     setBusy(true)
@@ -65,15 +71,19 @@ export function StoryboardGeneration({ projectId, chapterId, initial }: Props) {
     if (!question) return
     void update(() => StudioChaptersService.answerChapterStoryboard({ ...location, taskId: run.task_id,
       requestBody: { action, question_id: question.id, draft_revision: question.draft_revision,
-        opinion: action === 'opinion' ? opinion : null },
+        opinion: action === 'opinion' ? opinions[question.id] : null },
     }))
   }
   return <>
     <h3>{draft.name}</h3>
     {error && <Alert type="error" message={error} action={<Button onClick={() => void update(() => StudioChaptersService.storyboardDraft(location))}>{uiText("刷新")}</Button>} />}
     <Button disabled={busy || !!draft.canvas_id} onClick={() => navigate(divisionLocation(projectId, chapterId, draft.id))}>{uiText("调整划分")}</Button>
+    {!draft.canvas_id && draft.scenes.length > 1 && <Checkbox disabled={busy}
+      checked={selected.length === draft.scenes.length} indeterminate={!!selected.length && selected.length < draft.scenes.length}
+      onChange={event => select(event.target.checked)}>{uiText("全选")}</Checkbox>}
     {draft.scenes.map(scene => <section key={scene.id}>
-      <strong>{scene.title}</strong>
+      {draft.canvas_id ? <strong>{scene.title}</strong> : <Checkbox disabled={busy} checked={scene.selected !== false}
+        onChange={event => select(event.target.checked, scene.id)}>{scene.title}</Checkbox>}
       <p>{draft.contexts?.[scene.id]?.note}</p>
       <p>{draft.contexts?.[scene.id]?.model_name}</p>
       {draft.contexts?.[scene.id]?.objects?.map(item => <p key={item.id}>{item.name} · {item.excerpt}</p>)}
@@ -81,10 +91,17 @@ export function StoryboardGeneration({ projectId, chapterId, initial }: Props) {
         + '?context=' + encodeURIComponent(scene.id))}>{uiText("核对生成依据")}</Button>}
       <p>{Array.from(draft.raw_text).slice(scene.span.start, scene.span.end).join('')}</p>
     </section>)}
-    {!draft.canvas_id && draft.scenes.length === 1 && <Button type="primary" loading={busy} onClick={() => void update(() =>
-      StudioChaptersService.generateChapterStoryboard({ ...location, requestBody: { revision: draft.revision } }))}>{uiText("开始生成")}</Button>}
-    {running && <p role="status">{uiText("生成中")}</p>}
+    {!draft.canvas_id && <Button disabled={!selected.length} type="primary" loading={busy} onClick={() => void update(() =>
+      StudioChaptersService.generateChapterStoryboard({ ...location, requestBody: { revision: draft.revision } }))}>
+      {draft.scenes.length === 1 ? uiText("开始生成") : uiText("开始生成（{{count}} 场）", { count: selected.length })}
+    </Button>}
+    {draft.canvas_id && <p>{draft.runs?.filter(run => run.status === 'succeeded').length}/{selected.length}</p>}
+    {running && selected.length === 1 && <p role="status">{uiText("生成中")}</p>}
     {draft.runs?.map(run => <section key={run.task_id}>
+      {selected.length > 1 && <h4>{draft.scenes.find(scene => scene.id === run.scene_id)?.title}
+        {!run.question && run.status === 'queued' && uiText("排队中")}
+        {!run.question && run.status === 'running' && uiText("生成中")}
+      </h4>}
       {run.error && <Alert type="error" message={run.error} />}
       {run.question && <>
         <h4>{run.question.question}</h4>
@@ -93,8 +110,8 @@ export function StoryboardGeneration({ projectId, chapterId, initial }: Props) {
         <Space wrap>
           <Button disabled={busy} onClick={() => answer(run, 'agree')}>{uiText("同意建议")}</Button>
           <Button disabled={busy} onClick={() => answer(run, 'reject')}>{uiText("拒绝建议")}</Button>
-          <Input value={opinion} aria-label={uiText("其他意见")} onChange={event => setOpinion(event.target.value)} />
-          <Button disabled={busy || !opinion.trim()} onClick={() => answer(run, 'opinion')}>{uiText("提交意见")}</Button>
+          <Input value={opinions[run.question.id] || ''} aria-label={uiText("其他意见")} onChange={event => setOpinions({ ...opinions, [run.question!.id]: event.target.value })} />
+          <Button disabled={busy || !opinions[run.question.id]?.trim()} onClick={() => answer(run, 'opinion')}>{uiText("提交意见")}</Button>
         </Space>
       </>}
       {run.status === 'succeeded' && <>
@@ -103,7 +120,7 @@ export function StoryboardGeneration({ projectId, chapterId, initial }: Props) {
         {run.issues?.map((issue, i) => <Alert key={i} type="warning" message={issue.requirements} description={issue.suggestion} />)}
       </>}
     </section>)}
-    {!!draft.runs?.length && draft.runs.every(run => run.status === 'succeeded') && <Space wrap>
+    {!!draft.runs?.length && draft.runs.length === selected.length && draft.runs.every(run => run.status === 'succeeded') && <Space wrap>
       {draft.runs.some(run => run.issues?.length) && <Checkbox checked={accepted} onChange={event => setAccepted(event.target.checked)}>
         {uiText("已核对以上问题，仍采用本次分镜")}
       </Checkbox>}

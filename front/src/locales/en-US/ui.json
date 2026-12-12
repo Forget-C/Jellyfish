@@ -2070,6 +2070,7 @@
   "开始于": "Started at",
   "开始划分": "Start division",
   "开始提取": "Start extraction",
+  "开始生成（{{count}} 场）": "Start generation ({{count}} scenes)",
   "开始生成": "Start generation",
   "开始生成即授权将通过审查的完整分镜自动保存到这张新画布。": "Starting generation authorizes the assistant to save the complete storyboard to this new canvas once it passes review.",
   "引用": "References",

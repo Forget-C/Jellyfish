@@ -53,10 +53,18 @@ async def chapter_canvas_page(db: AsyncSession, project_id: str, chapter_id: str
     summaries = await db.execute(select(
         GenerationCanvas.id, GenerationCanvas.revision, GenerationCanvas.updated_at,
         GenerationCanvas.document['name'].as_string().label('name'),
-        GenerationCanvas.document['storyboard']['scenes'][0]['title'].as_string().label('scene_summary'),
+        GenerationCanvas.document['storyboard']['scenes'].label('scenes'),
         GenerationCanvas.document['cover_file_id'].as_string().label('cover_file_id'),
     ).where(GenerationCanvas.id.in_(ids), GenerationCanvas.project_id == project_id))
-    by_id = {row["id"]: ChapterCanvasSummary.model_validate(row) for row in summaries.mappings()}
+    by_id = {}
+    for row in summaries.mappings():
+        fields = dict(row)
+        scenes = fields.pop('scenes') or []
+        summary = scenes[0]['title'] if scenes else None
+        if len(scenes) > 1:
+            generated = sum(bool(scene.get('task_id')) for scene in scenes)
+            summary = f'已生成 {generated}/{len(scenes)} 场'
+        by_id[row['id']] = ChapterCanvasSummary(**fields, scene_summary=summary)
     return [by_id[key] for key in ids if key in by_id], page, total
 
 

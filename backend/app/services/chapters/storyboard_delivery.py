@@ -2,6 +2,7 @@
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.directing.common import Contract
@@ -47,19 +48,56 @@ def scene_document(draft: DraftRead, scene: DraftScene, task: Task, accept_issue
     if (document.id != draft.canvas_id or not index or index.task_id != task.id
             or index.source_version != draft.source_version):
         raise HTTPException(409, '分镜候选不属于当前画布')
-    card = TextContentCard(id=uuid4().hex, text=excerpt)
-    document.cards.insert(1, card)
-    document.display_titles[f'card:{card.id}'] = f'场次 · {scene.title}'
     source = CanvasSourceIndex(card_id=document.fixed_source.card_id, start=start, end=end,
                                excerpt=excerpt, source_version=draft.source_version)
-    index.origins[card.id] = CanvasStoryboardOrigin(semantic_key=f'scene:{scene.id}', sources=[source])
     for note in args.get('shooting_notes', []):
         explanation = TextContentCard(id=uuid4().hex, text=note['text'])
         document.cards.insert(2, explanation)
         document.display_titles[f'card:{explanation.id}'] = f'拍摄解释 · {scene.title}'
         index.origins[explanation.id] = CanvasStoryboardOrigin(semantic_key=f'note:{scene.id}', sources=[source])
-    index.scenes.append(CanvasStoryboardScene(scene_id=scene.id, title=scene.title, card_id=card.id,
-                        start=start, end=end, task_id=task.id, shot_ids=[shot.shot_id for shot in index.shots]))
+    return document
+
+
+def assemble_scenes(draft: DraftRead, candidates: dict[str, CanvasDocument]) -> CanvasDocument:
+    """保持原文顺序，合并各场独立图，未生成场次也保留摘录与来源。"""
+    document = next(iter(candidates.values()))
+    index = document.storyboard
+    basis_id = document.fixed_source.card_id
+    cards = [next(card for card in document.cards if card.id == basis_id)]
+    for scene in draft.scenes:
+        part = candidates.get(scene.id)
+        start, end = scene.span.start, scene.span.end
+        excerpt = draft.raw_text[start:end]
+        card = TextContentCard(id=uuid4().hex, text=excerpt)
+        cards.append(card)
+        suffix = '' if part else ' · 未生成'
+        document.display_titles[f'card:{card.id}'] = f'场次 · {scene.title}{suffix}'
+        source = CanvasSourceIndex(card_id=basis_id, start=start, end=end, excerpt=excerpt,
+                                   source_version=draft.source_version)
+        index.origins[card.id] = CanvasStoryboardOrigin(semantic_key=f'scene:{scene.id}', sources=[source])
+        index.scenes.append(CanvasStoryboardScene(scene_id=scene.id, title=scene.title, card_id=card.id,
+            start=start, end=end, task_id=part.storyboard.task_id if part else None,
+            shot_ids=[shot.shot_id for shot in part.storyboard.shots] if part else []))
+        if not part:
+            continue
+        if part.fixed_source != document.fixed_source:
+            raise HTTPException(409, '场次原文依据已变化')
+        cards.extend(item for item in part.cards if item.id != basis_id)
+        if part is document:
+            continue
+        document.edges.extend(part.edges)
+        document.input_order.update(part.input_order)
+        document.display_titles.update(part.display_titles)
+        for group in part.groups:
+            if basis_id in group.card_ids:
+                common = next(existing for existing in document.groups if basis_id in existing.card_ids)
+                common.card_ids.extend(key for key in group.card_ids if key != basis_id)
+            else:
+                document.groups.append(group)
+        index.origins.update(part.storyboard.origins)
+        index.objects.extend(part.storyboard.objects)
+        index.shots.extend(part.storyboard.shots)
+    document.cards = cards
     return document
 
 
@@ -67,7 +105,7 @@ async def deliver(db: AsyncSession, project_id: str, chapter_id: str, draft_id: 
                   body: DeliveryRequest) -> CanvasSaved:
     """核实请求时只读首次保存回执，不读取已被继续编辑的画布修订。"""
     row = await lock_draft(db, project_id, chapter_id, draft_id)
-    if not row.canvas_id or row.revision != body.revision or list((row.task_ids or {}).values()) != body.task_ids:
+    if not row.canvas_id or row.revision != body.revision or sorted((row.task_ids or {}).values()) != sorted(body.task_ids):
         raise HTTPException(409, '请核对最新场次任务')
     store = CanvasStore(db, project_id)
     if row.stage == 'delivered':
@@ -75,19 +113,27 @@ async def deliver(db: AsyncSession, project_id: str, chapter_id: str, draft_id: 
         if not receipt:
             raise HTTPException(404, '画布不存在')
         return CanvasSaved.model_validate(receipt)
-    if row.stage != 'configure' or len(row.scenes) != 1:
+    if row.stage != 'configure':
         raise HTTPException(409, '请先确认当前场次范围')
     draft = read_draft(row)
-    scene = draft.scenes[0]
-    task = await db.get(Task, row.task_ids[scene.id])
-    document = scene_document(draft, scene, task, body.accept_issues)
+    selected = [scene for scene in draft.scenes if scene.selected]
+    if not selected or {scene.id for scene in selected} != set(row.task_ids or {}):
+        raise HTTPException(409, '仍有场次待生成')
+    tasks = {task.id: task for task in (await db.scalars(select(Task).where(Task.id.in_(body.task_ids)))).all()}
+    if len(tasks) != len(selected):
+        raise HTTPException(409, '场次任务已变化')
+    candidates = {scene.id: scene_document(draft, scene, tasks[row.task_ids[scene.id]], body.accept_issues)
+                  for scene in selected}
+    document = assemble_scenes(draft, candidates)
     canvas = await db.get(GenerationCanvas, row.canvas_id, with_for_update=True)
     if not canvas or canvas.project_id != project_id or canvas.kind != 'creating':
         raise HTTPException(409, '目标画布已变化')
+    if any(task.result['base_revision'] != canvas.revision for task in tasks.values()):
+        raise HTTPException(409, '目标画布版本已变化')
     canvas.kind = 'scene'
     await db.flush()
     receipt = await store.save(canvas.id, CanvasSave(request_id=DELIVERY_RECEIPT,
-                               expected_revision=task.result['base_revision'], document=document.model_dump()))
+                               expected_revision=canvas.revision, document=document.model_dump()))
     row.contexts = None
     row.stage, row.raw_text, row.scenes = 'delivered', '', []
     await db.flush()
