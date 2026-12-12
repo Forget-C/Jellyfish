@@ -10,6 +10,7 @@ from app.core.contracts.generation_canvas import (
 )
 from app.schemas.canvas_checks import CanvasCheckItem, CanvasCheckMediaObservation, CanvasCheckResult
 from app.services.generation_canvas.check_group_reply import parse_product_reply
+from app.services.generation_canvas.compiler import AUDIO_TERMS
 from app.services.generation_canvas.check_product_text import text_product_items
 from app.services.generation_canvas.check_product_video import VIDEO_SEQUENCE
 from app.services.generation_canvas.formatting import STATE_LABELS
@@ -20,7 +21,7 @@ _OBJECT = 'R02'
 _LABELS = {_OBJECT: '对象与外观落实'}
 _AUDIO_UNVERIFIED = '音轨未核验，声画同步未核验'
 _AUDIO_REQUIRED = re.compile(
-    r'音轨|声音|声画|对白|台词|发音|音乐|音效|配音|旁白|人声|语音|口型同步|听见|听到|静音|配乐|环境声'
+    rf'{AUDIO_TERMS}|音轨|声画|发音|人声|语音|口型同步|听见|听到|静音|配乐|无声|响起'
     r'|\b(audio|sound|speech|dialogue|voice|music|lip.sync)\b', re.I,
 )
 VISUAL_PRODUCT_INSTRUCTIONS = (

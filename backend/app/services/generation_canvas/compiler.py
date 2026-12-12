@@ -13,12 +13,12 @@ from app.services.generation_canvas.reference_rules import reference_name_issue,
 
 COMMAND_PORTS = {'首帧参考': 'first_frame', '尾帧参考': 'last_frame', '关键帧参考': 'key_frame', '主体参考': 'subject_image'}
 
-_AUDIO_TERMS = r'声音|对白|台词|旁白|音乐|音效|配音|环境声|动作声|脚步声|风声|雨声|雷声|铃声'
+AUDIO_TERMS = r'声音|对白|台词|旁白|音乐|音效|配音|环境声|动作声|脚步声|风声|雨声|雷声|铃声'
 _AUDIO_EXCLUSION = re.compile(
-    rf'后期(?:制作|配音|混音|添加)|后配|静音|无声|(?:不需要|不要|不含|没有|取消|关闭|无)(?:任何|背景)?(?:{_AUDIO_TERMS})'
+    rf'后期(?:制作|配音|混音|添加)|后配|静音|无声|(?:不需要|不要|不含|没有|取消|关闭|无)(?:任何|背景)?(?:{AUDIO_TERMS})'
     r'|\b(?:silent|muted?|no audio)\b', re.I)
 _AUDIO_REQUEST = re.compile(
-    rf'{_AUDIO_TERMS}|响起|听到|听见|[说喊问答][:：“「‘"]|\b(?:dialogue|voiceover|sound effects?|says|speaks)\b', re.I)
+    rf'{AUDIO_TERMS}|响起|听到|听见|[说喊问答][:：“「‘"]|\b(?:dialogue|voiceover|sound effects?|says|speaks)\b', re.I)
 
 
 def requests_sound(text: str) -> bool:

@@ -233,3 +233,27 @@ def test_current_openapi_excludes_retired_designs():
     assert 'movement_field' not in public
     assert 'frame_targets' not in public
     assert {'ShotDesignCard', 'AcceptanceCriterionCard', 'CheckCard'} <= schema['components']['schemas'].keys()
+
+
+@pytest.mark.asyncio
+async def test_upgrade_keeps_suspended_subject_order_without_removed_references(runtime):
+    async with runtime.sessions.begin() as db:
+        row = await db.get(GenerationCanvas, runtime.canvas_id)
+        doc = legacy(runtime.document)
+        video = next(card for card in doc['cards'] if card['id'] == 'v')
+        video['model_id'] = 'video-provider'
+        video['input_bindings'].append(next(card for card in doc['cards'] if card['id'] == 'm')['input_bindings'][0])
+        video['prompt'] = {'segments': [{'id': 'r', 'kind': 'reference', 'binding_id': 'old'},
+                                        {'id': 'body', 'kind': 'text', 'text': '回望'}]}
+        doc['storyboard'] = {'visual_continuity': {'v': {'suspended': {
+            'model_id': 'video-provider', 'prompt_order': ['r', 'subject', 'body'],
+            'input_bindings': {'0': video['input_bindings'].pop(0)},
+            'prompt_segments': {'1': {'id': 'subject', 'kind': 'reference', 'binding_id': 'first'}},
+        }}}}
+        row.document = doc
+    await migrate(runtime.sessions)
+    async with runtime.sessions() as db:
+        doc = (await db.get(GenerationCanvas, runtime.canvas_id)).document
+        saved = doc['storyboard']['visual_continuity']['v']['suspended']
+        assert saved['prompt_order'] == ['subject', 'body']
+        assert saved['prompt_segments']['1']['binding_id'] == 'first'

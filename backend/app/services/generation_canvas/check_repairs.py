@@ -8,6 +8,7 @@ from app.schemas.canvas_checks import CanvasCheckRepair, CanvasJointProduct, Can
 from app.schemas.generation_canvas import AcceptanceRequirement
 from app.services.generation_canvas.checks import CanvasChecks
 from app.services.generation_canvas.errors import diagnostic
+from app.services.generation_canvas.post_checks import QUALITY_REVIEW
 
 
 async def issue_context(db, canvas, issue, context):
@@ -90,9 +91,14 @@ async def review_repair(service, canvas_id, card_id, report_id, repair_id, body)
         if body.joint_side:
             raise invalid
         finding = next(result for result in original.results if result.item_id == link.item_id)
-        focus = AcceptanceRequirement(id=link.id, stage='post', source='原问题复验',
-            content=(item.requirement or finding.message)[:16000], scope=item.standard.scope if item.standard else '',
-            importance=item.standard.importance if item.standard else 'required')
+        quality = item.standard is None and item.label == QUALITY_REVIEW
+        if quality:
+            focus = AcceptanceRequirement(id=link.id, stage='post', source=QUALITY_REVIEW,
+                content=f'复看原风险是否仍然存在。原观察：{finding.message}', importance='advisory')
+        else:
+            focus = AcceptanceRequirement(id=link.id, stage='post', source='原问题复验',
+                content=(item.requirement or finding.message)[:16000], scope=item.standard.scope if item.standard else '',
+                importance=item.standard.importance if item.standard else 'required')
         card, preview, requirements, model = await service.post_checks._prepare(canvas, link.target_id,
             body.run_id, body.node_id, body.position, check_model_id=body.check_model_id, lock_files=True, focus=focus)
         if preview.estimated_calls != body.expected_calls:

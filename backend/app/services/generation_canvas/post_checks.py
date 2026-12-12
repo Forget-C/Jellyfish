@@ -32,6 +32,7 @@ from app.services.generation_canvas.historical_content import CanvasHistoricalCo
 from app.services.generation_canvas.output_resolution import CanvasOutputContext
 from app.services.task_service import TaskService
 
+QUALITY_REVIEW = '专业审看'
 _RETAINED_STATUSES = ('succeeded', 'failed', 'cancelled')
 
 
@@ -185,7 +186,7 @@ class CanvasPostChecks:
             item, = items
             row = requirements[item.id] if product.modality == 'text' else requirements[item.id]['requirement']
             item.label = row['origin'] = focus.source
-            if focus.importance == 'advisory':
+            if focus.source == QUALITY_REVIEW:
                 row['quality_review'] = True
                 item.standard = None
         for item in items:

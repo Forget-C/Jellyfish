@@ -13,7 +13,7 @@ from app.services.generation_canvas.checks import CanvasChecks, public_check_bas
 from app.services.generation_canvas.execution_basis import digest
 from app.services.generation_canvas.errors import CanvasDomainError
 from app.services.generation_canvas.joint_checks import CanvasJointChecks
-from app.services.generation_canvas.post_checks import CanvasPostChecks
+from app.services.generation_canvas.post_checks import QUALITY_REVIEW, CanvasPostChecks
 
 _QUALITY = '仅提出有依据的专业风险和改进建议。核查穿帮、动作自然度、画面异常或文字前后不一致'
 _METHODS = {'text': '文字', 'image': '图片', 'video_sequence': '连续视频画面', 'video_frame': '视频静帧'}
@@ -70,7 +70,7 @@ async def _review(checks, canvas, card_id, report_id, receipt, focus, quality, r
     canvas_id = canvas.id
     product = run_id is not None
     standard = AcceptanceRequirement(id=report_id, content=_QUALITY if quality else focus,
-        stage='post' if product else 'pre', source='专业审看' if quality else '本次专项',
+        stage='post' if product else 'pre', source=QUALITY_REVIEW if quality else '本次专项',
         importance='advisory' if quality else 'required')
     if product:
         service = CanvasPostChecks(checks.db, checks.project_id)

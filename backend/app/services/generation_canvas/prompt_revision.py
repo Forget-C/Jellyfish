@@ -54,7 +54,7 @@ def _reference(document, card, target):
     return PromptReference(id=target.segment_id, kind='reference', binding_id=binding.id, source=source)
 
 
-def apply_revision(document, card, target, text):
+def apply_revision(document, card, target, text, *, outputs=None):
     """在命中处原位替换，保留本次未复核的依据、其他引用和媒体用途。"""
     parts = card.prompt.segments
     index = next((i for i, part in enumerate(parts) if part.id == target.segment_id), len(parts))
@@ -73,5 +73,5 @@ def apply_revision(document, card, target, text):
     parts[index:index + 1] = replacement
     if target.basis_ids:
         tracked = {item.card_id: item for item in card.prompt_basis}
-        tracked.update((item.card_id, item) for item in capture_basis(document, card, target.basis_ids))
+        tracked.update((item.card_id, item) for item in capture_basis(document, card, target.basis_ids, outputs=outputs))
         card.prompt_basis = list(tracked.values())

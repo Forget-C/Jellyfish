@@ -60,8 +60,11 @@ async def test_joint_check_pins_both_sides(runtime, image_storage, tmp_path, mon
                                                'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1'], input=video)
                 assert rgb[channel] > 200
             reply = {'outcome': 'nonconforming', 'message': '接缝换手', 'suggestion': '统一持物手',
-                     'left': {'description': '左手', 'start_ms': 2000, 'end_ms': 2900},
-                     'right': {'description': '右手', 'start_ms': 0, 'end_ms': 600 if len(calls) == 1 else 4000}}
+                     'left': {'description': '左手', 'start_ms': 2000, 'end_ms': 3000},
+                     'right': {'description': '右手', 'start_ms': 0, 'end_ms': 600 if len(calls) in (1, 4) else 4000}}
+            if len(calls) == 2:
+                reply['left']['end_ms'] = 2500
+                reply['right'].update(start_ms=500, end_ms=1000)
             return httpx.Response(200, json={'choices': [{'index': 0, 'finish_reason': 'stop',
                 'message': {'role': 'assistant', 'content': json.dumps(reply)}}]})
         if request.method == 'POST':
@@ -132,7 +135,18 @@ async def test_joint_check_pins_both_sides(runtime, image_storage, tmp_path, mon
                 if method == 'frames':
                     assert [side['frame_at_ms'] for side in finding['observed_media']] == [2900, 0]
                 else:
-                    assert len(finding['observed_media']) == 1
+                    assert not finding['observed_media']
+
+            assert report['recheck_item_ids'] == ['joint:0']
+            clarification = {'item_id': 'joint:0', 'clarification': '核对持物手'}
+            review = await client.post(url + f"/checks/a/reports/{report['id']}/recheck", json=clarification)
+            assert review.is_success, review.text
+            await advance()
+            reviewed = (await client.get(url + '/checks/a/reports')).json()['data'][0]
+            assert reviewed['joint_products'] == [old, other]
+            assert reviewed['items'] == report['items'] and reviewed['results'] == [result]
+            assert calls[-1]['recheck']['clarification'] == '核对持物手'
+            assert calls[-1]['recheck']['original_result']['message'] == '接缝换手'
 
             async with runtime.sessions.begin() as db:
                 assistant = await db.get(Model, 'joint')
@@ -166,6 +180,6 @@ async def test_joint_check_pins_both_sides(runtime, image_storage, tmp_path, mon
                 assert done['type'] == 'turn.completed', done
             queued = (await client.get(url + '/checks/a/reports')).json()['data'][0]
             assert queued['joint_products'] == [other, current] and queued['id'] in done['detail']['reply']
-            assert len(calls) == 3
+            assert len(calls) == 4
         finally:
             worker.text_pool.shutdown(wait=False)

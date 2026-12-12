@@ -122,3 +122,49 @@ async def test_reference_uses_stable_file_and_role(runtime, image_storage):
     current = (await client.get(url)).json()['data']['document']
     doc.update(edges=current['edges'], input_order=current['input_order'])
     assert (await inspect(5))['changed']
+
+
+@pytest.mark.asyncio
+async def test_new_output_at_adopted_position_requires_prompt_review(runtime, image_storage):
+    import asyncio
+    import base64
+    from app.task_worker import TaskWorker
+    from tests.test_generation_canvas_images import accept, image_card
+
+    client, url, doc = runtime.client, runtime.url, runtime.document
+    await image_card(runtime, count=1)
+    source = {'canvas_id': runtime.canvas_id, 'card_id': 'image', 'port_id': 'image', 'position': 0}
+    video = {'id': 'video', 'type': 'model.video',
+             'input_bindings': [{'id': 'first', 'input_port': 'first_frame', 'source': source}],
+             'prompt_basis': [{'card_id': 'image', 'fingerprint': '0' * 64}]}
+    doc['cards'].append(video)
+    doc['edges'] = [{'id': 'edge', 'source_card': 'image', 'source_port': 'image', 'target_card': 'video', 'target_port': 'first_frame'}]
+    doc['input_order'] = {'video': {'first_frame': ['edge']}}
+    await save_canvas(client, url, doc, 2)
+
+    async def inspect():
+        data = (await client.get(url + '/cards/video/compile')).raise_for_status().json()['data']
+        return data['prompt_basis_status'][0], data['media'][0]['file_id']
+
+    images = iter([b'one', b'two'])
+    def provider(_request):
+        return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(next(images)).decode()}]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as transport:
+        worker = TaskWorker(runtime.sessions, client=transport)
+        try:
+            await accept(runtime)
+            await worker.tick()
+            await asyncio.gather(*worker.jobs.values())
+            status, first = await inspect()
+            video['prompt_basis'][0]['fingerprint'] = status['fingerprint']
+            await save_canvas(client, url, doc, 3)
+            assert not (await inspect())[0]['changed']
+            await accept(runtime, 'replace')
+            await worker.tick()
+            await asyncio.gather(*worker.jobs.values())
+            status, second = await inspect()
+            assert first != second
+            assert status['changed']
+        finally:
+            worker.text_pool.shutdown(wait=False)

@@ -110,13 +110,13 @@ class CanvasJointChecks(CanvasPostChecks):
         for index, pair in enumerate(pairwise(products)):
             key = f'joint:{index}'
             label = f'接缝 {index + 1} → {index + 2}'
+            observation = {'method': preview.method, 'pair': [item.model_dump(mode='json') for item in pair]}
             report.items.append(CanvasCheckItem(id=key, category=JOINT_CATEGORY, label=label, source=pair[0].source,
-                field_id=key, requirement=preview.scope, enabled=True, estimated_calls=1))
+                field_id=key, input_stamp=digest(observation), requirement=preview.scope, enabled=True, estimated_calls=1))
             task = await TaskService(self.db).submit(kind='canvas_check', project_id=self.project_id,
                 target_type=CHECK_REPORT_TARGET, target_id=report.id, title=label, provider_id=model.provider_id,
                 expected_target_version=revision, snapshot={'check_category': JOINT_CATEGORY, 'item_id': key,
-                    'execution_config': model.model_dump(mode='json'), 'observation': {
-                        'method': preview.method, 'pair': [item.model_dump(mode='json') for item in pair]}},
+                    'execution_config': model.model_dump(mode='json'), 'observation': observation},
                 inputs=[('check_product', ordinal, item.file_id) for ordinal, item in enumerate(pair) if item.file_id])
             tasks[key] = task.id
             report.executions.append(CanvasCheckExecution(item_id=key, status='queued'))

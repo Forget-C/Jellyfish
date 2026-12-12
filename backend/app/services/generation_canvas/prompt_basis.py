@@ -82,7 +82,7 @@ def scoped_original(text, context):
     return '\n'.join(text[start:end] for start, end in spans) if spans else text
 
 
-def capture_basis(document, target: ModelCard, source_ids: list[str]) -> list[PromptBasis]:
+def capture_basis(document, target: ModelCard, source_ids: list[str], *, outputs=None) -> list[PromptBasis]:
     """用卡片身份和本次有关的内容计算指纹；不保留整份历史或显示信息。"""
     cards = {card.id: card for card in document.cards}
     scope = production_scope(document, [target.id], '')
@@ -114,15 +114,20 @@ def capture_basis(document, target: ModelCard, source_ids: list[str]) -> list[Pr
                 content['ranges'] = [(item.card_id, item.start, item.end) for item in origin.sources]
         content['uses'] = [binding.model_dump(mode='json', exclude={'id', 'prompt_owned'})
                            for binding in target.input_bindings if binding.source.card_id == key]
+        if isinstance(source, ModelCard):
+            used = {binding.source.position for binding in target.input_bindings if binding.source.card_id == key}
+            for row in (outputs or {}).get(key, ()):
+                if row.source.position in used and row.file_id:
+                    content.setdefault('files', {})[str(row.source.position)] = row.file_id
         result.append(PromptBasis(card_id=key, fingerprint=digest(content)))
     return result
 
 
-def review_basis(document, target: ModelCard) -> list[PromptBasisStatus]:
+def review_basis(document, target: ModelCard, outputs) -> list[PromptBasisStatus]:
     """只比较已采纳来源。缺失有稳定指纹，复核后若来源恢复仍会重新提示。"""
     if not target.prompt_basis:
         return []
-    latest = capture_basis(document, target, [item.card_id for item in target.prompt_basis])
+    latest = capture_basis(document, target, [item.card_id for item in target.prompt_basis], outputs=outputs)
     fingerprints = {item.card_id: item.fingerprint for item in latest}
     missing = digest(None)
     return [PromptBasisStatus(card_id=item.card_id, fingerprint=fingerprints.get(item.card_id, missing),

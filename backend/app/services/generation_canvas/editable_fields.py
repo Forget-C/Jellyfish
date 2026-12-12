@@ -132,10 +132,10 @@ def normalize_text(target: CanvasEditTarget, text: str) -> str:
     return text
 
 
-def apply_text(card, field, target: CanvasEditTarget, text: str, document) -> None:
+def apply_text(card, field, target: CanvasEditTarget, text: str, document, *, outputs=None) -> None:
     """Update editable text and record manual authorship where applicable."""
     if isinstance(target, ModelPromptSegmentEdit):
-        apply_revision(document, card, target, text)
+        apply_revision(document, card, target, text, outputs=outputs)
     else:
         field.text = normalize_text(target, text)
     if isinstance(field, DesignField):
