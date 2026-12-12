@@ -1,3 +1,4 @@
+import { rememberCanvas } from '../recentCanvas'
 import { currentProgress, useStoryboardLocation } from './storyboardNavigation'
 import { StoryboardGeneration } from './StoryboardGeneration'
 import { ChapterCanvasRow } from './ChapterCanvasRow'
@@ -66,6 +67,10 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
   const matches = q ? drafts.filter(item => item.name.toLowerCase().includes(q.toLowerCase())) : drafts
   const visible = q || expanded ? matches : matches.slice(0, 3)
   const [draft, setDraft] = useState<DraftRead>()
+  const openedDraft = draft?.revision && !draft.delivered && draft.id === draftId?.replace(/-/g, '').toLowerCase() ? draft.id : null
+  useEffect(() => {
+    if (openedDraft) rememberCanvas(projectId, { chapterId: chapter.id, id: openedDraft, kind: 'draft' })
+  }, [openedDraft, projectId, chapter.id])
   const storyboard = () => {
     setMode('storyboard')
     if (!needsSource) openDraft('new')

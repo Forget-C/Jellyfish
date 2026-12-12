@@ -71,3 +71,4 @@
   .chapter-canvas-open { gap: 10px; padding-block: 9px; }
 }
 .chapter-canvas-pages { display: flex; justify-content: center; align-items: center; gap: 12px; margin-top: auto; min-height: 40px; }
+.project-continue-work { max-width: min(348px, 65vw); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
