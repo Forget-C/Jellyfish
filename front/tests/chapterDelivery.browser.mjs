@@ -701,6 +701,7 @@ try {
   await drawer.locator('section section').filter({ hasText: '开场' }).getByRole('button', { name: '核对生成依据' }).click()
   await page.getByLabel('拍摄解释', { exact: true }).fill('保留环境声')
   await button('保存生成依据').click()
+  await button('确认改稿').click()
   await drawer.getByText('依据已变化，请重新生成').waitFor()
   await request(controls, 'POST', { storyboard_review_release: 100 })
   await drawer.getByText('2/3', { exact: true }).waitFor()

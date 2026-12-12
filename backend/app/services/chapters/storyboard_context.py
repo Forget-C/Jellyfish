@@ -70,7 +70,7 @@ def invalidate_runs(row, scenes, affected):
     """按原文顺序传递依赖变化。仅移除草稿指针，历史任务仍可追溯。"""
     selected = {scene.id for scene in scenes if scene.selected}
     for scene in scenes:
-        if scene.predecessor_id in selected and scene.predecessor_id in affected:
+        if scene.predecessor_id in affected and (scene.predecessor_id in selected or not scene.continuity_text):
             affected.add(scene.id)
     if row.waiting_authorizations:
         row.waiting_authorizations = [scene.id for scene in scenes if scene.id in row.waiting_authorizations

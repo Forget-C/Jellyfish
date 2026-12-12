@@ -25,6 +25,7 @@ export type DraftRead = {
     contexts?: Record<string, SceneContext>;
     expired_reference_ids?: Array<string>;
     stale_scene_ids?: Array<string>;
+    comparison_shots?: Record<string, Array<string>>;
     analysis_task_id?: (string | null);
     object_task_ids?: Record<string, string>;
     object_task_statuses?: Record<string, string>;
