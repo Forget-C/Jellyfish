@@ -81,7 +81,7 @@ class _Upgrade:
     def table(self, name):
         return Table(name, self.metadata, autoload_with=self.db, resolve_fks=False)
 
-    def tasks(self):
+    def tasks(self, *, check_only=False):
         tasks = self.table('tasks')
         nodes = self.table('generation_canvas_run_nodes')
         reports = self.table('generation_canvas_check_reports')
@@ -122,6 +122,8 @@ class _Upgrade:
                 active.append(f'{row.canvas_id}/{row.request_id}')
         if active:
             raise RuntimeError('请先结束以下画布任务，再重试升级：' + '、'.join(sorted(set(active))))
+        if check_only:
+            return
         for key, row in interrupted.items():
             pending = row.pending_request
             command = pending.get('command') or {}
@@ -245,6 +247,12 @@ class _Upgrade:
                 updated['_retired_items'] = stale
             if updated != report:
                 self.db.execute(reports.update().where(reports.c.id == key).values(report=updated))
+
+
+def require_idle_canvases(connection: Connection, affected: dict[str, set[str]]) -> None:
+    """布局迁移只检查活动写入，无需作废卡片或历史任务。"""
+    if affected:
+        _Upgrade(connection, affected).tasks(check_only=True)
 
 
 def protect_retired_writes(connection: Connection, *, affected: dict[str, set[str]] | None = None) -> None:

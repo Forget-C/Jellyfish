@@ -295,9 +295,9 @@ def _normalize_document(document, previous_document):
         if edge.order_anchor and edge.order_anchor.edge_id not in edges and previous_anchors.get(edge.id) == edge.order_anchor:
             edge.order_anchor = None
     validate_stack_edit(previous_document.model_dump(), document)
-    # 分镜索引只标识自动编组。人工编组与堆叠即使只剩一张也要保留。
-    if document.storyboard:
-        automatic = {shot.group_id for shot in document.storyboard.shots}
-        document.groups = [group for group in document.groups
-                           if group.kind == 'stack' or group.id not in automatic or len(group.card_ids) > 1]
+    if document.storyboard and document.groups:
+        from app.services.generation_canvas.storyboard_groups import automatic_singletons
+        released = automatic_singletons(document.id, document.storyboard.model_dump(),
+                                        [group.model_dump() for group in document.groups])
+        document.groups = [group for group in document.groups if group.id not in released]
     return document
