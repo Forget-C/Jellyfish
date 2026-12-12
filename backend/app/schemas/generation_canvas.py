@@ -1251,6 +1251,8 @@ class CanvasAutomaticCheckEstimate(BaseModel):
     check_card_id: str
     target_card_id: str
     product_count: int
+    check_model_id: str | None = None
+    check_model_name: str | None = None
     observation_method: Literal['text', 'image', 'video_frame', 'video_sequence', 'video_mixed']
     estimated_calls: int
     reason: str | None = None

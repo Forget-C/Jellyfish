@@ -25,10 +25,11 @@ export function CheckCardFace({ onOpen }: { onOpen: (trigger: HTMLElement) => vo
   return <section className="generation-check-face" aria-label={uiText("生成前检查摘要")}>
     <p className="generation-check-target" title={state.cardName(state.targetId)}>{uiText("目标 ·")} {state.cardName(state.targetId)}</p>
     <p className="generation-check-counts" role="status">{uiText("已启用")} {enabledItems.length} {uiText("项")}{[...counts].map(([label, count]) => ` · ${uiText(label)} ${count}`).join('')}</p>
+    {state.preview?.basis && <p className="generation-check-target">{uiText("预计调用 {{calls}} 次", { calls: state.preview.estimated_calls || 0 })} · {state.modelName(state.preview.check_model_id)}</p>}
     <div className="generation-check-face-items">
       {faceItems.slice(0, 4).map(item => <div key={item.id} className="generation-check-face-row">
         <Button variant="quiet" className="generation-check-item-link" aria-label={uiText("查看检查项：{{value1}}", { value1: itemName(item) })} title={`${itemName(item)}：${item.requirement}`}
-          onClick={event => open(event.currentTarget, item.id)}><span className="generation-check-face-title"><span>{itemName(item)}</span><CheckStatus status={itemState(item)}>{item.label} · {uiText(itemState(item))}</CheckStatus></span></Button>
+          onClick={event => open(event.currentTarget, item.id)}><span className="generation-check-face-title"><span>{itemName(item)}</span><CheckStatus status={itemState(item)}>{item.label} · {uiText(itemState(item))} · {uiText("{{count}} 次", { count: item.estimated_calls || 0 })}</CheckStatus></span></Button>
         <Button size="small" aria-label={`${uiText(latest(item.id) ? '重新检查此项' : '检查此项')}：${itemName(item)}`}
           disabled={blocked || !!pending || item.availability === 'unavailable'} onClick={() => void state.run(item.id)}>{latest(item.id) ? uiText("重查") : uiText("检查")}</Button>
       </div>)}

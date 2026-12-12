@@ -313,9 +313,10 @@ from app.schemas.canvas_checks import CanvasCheckPreview, CanvasCheckReportRead,
 @router.get('/{canvas_id}/checks/{card_id}', response_model=ApiResponse[CanvasCheckPreview],
             operation_id='canvas_check_preview')
 async def preview_canvas_check(canvas_id: str, card_id: str,
+                               check_model_id: str | None = Query(None, min_length=1, max_length=64),
                                project_id: str = '', db: AsyncSession = Depends(get_db, scope='function')):
     """按生成卡或检查卡入口查看已保存目标的实际输入与可用检查项。"""
-    return success_response(await canvas_generation_inputs(db, project_id).preview_check(canvas_id, card_id))
+    return success_response(await canvas_generation_inputs(db, project_id).preview_check(canvas_id, card_id, check_model_id))
 
 
 @router.post('/{canvas_id}/checks/{card_id}/runs', response_model=ApiResponse[CanvasCheckReportRead],
@@ -348,9 +349,11 @@ async def canvas_check_products(canvas_id: str, card_id: str,
 @router.get('/{canvas_id}/checks/{card_id}/products/{run_id}/{node_id}/{position}',
             response_model=ApiResponse[CanvasPostCheckPreview], operation_id='canvas_post_check_preview')
 async def canvas_post_check_preview(canvas_id: str, card_id: str, run_id: str, node_id: str, position: int,
+                                    check_model_id: str | None = Query(None, min_length=1, max_length=64),
                                     project_id: str = '', db: AsyncSession = Depends(get_db, scope='function')):
     """Show one pinned product, original basis and estimated model calls."""
-    return success_response(await canvas_generation_inputs(db, project_id).preview_post_check(canvas_id, card_id, run_id, node_id, position))
+    return success_response(await canvas_generation_inputs(db, project_id).preview_post_check(
+        canvas_id, card_id, run_id, node_id, position, check_model_id))
 
 
 @router.post('/{canvas_id}/checks/{card_id}/products/{run_id}/{node_id}/{position}/runs',

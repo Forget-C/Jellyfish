@@ -163,6 +163,12 @@ class ModelSettings(Base):
         nullable=True,
         comment="默认文本模型 ID",
     )
+    default_check_model_id: Mapped[str | None] = mapped_column(
+        String(64),
+        ForeignKey("models.id", ondelete="SET NULL"),
+        nullable=True,
+        comment="默认验收模型 ID",
+    )
     default_image_model_id: Mapped[str | None] = mapped_column(
         String(64),
         ForeignKey("models.id", ondelete="SET NULL"),
