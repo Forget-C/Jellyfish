@@ -1,5 +1,5 @@
 import { Alert, Button, Checkbox, Input, InputNumber, Select, Space } from 'antd'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { StudioChaptersService, type CandidateRevision, type DraftRead, type ObjectChoice, type ObjectConflict, type DraftScene, type SceneRun, type StoryboardAnswer } from '../../../../../services/generated'
@@ -42,7 +42,7 @@ export function StoryboardGeneration({ projectId, chapterId, draft, progress, on
     draft.runs?.some(run => run.question && opinions[run.question.id]) ||
     draft.scenes.some(scene => scene.selected !== false && scene.predecessor_id && !scene.continuity_text &&
       notes[scene.id] && !draft.runs?.some(run => run.scene_id === scene.id))
-  useEffect(() => { onDirty(dirty) }, [dirty, onDirty])
+  useLayoutEffect(() => { onDirty(dirty) }, [dirty, onDirty])
   const [retrySave, setRetrySave] = useState(false)
   const draftId = draft.id
   const canvasPath = (id: string) => `/projects/${encodeURIComponent(projectId)}/chapters/${encodeURIComponent(chapterId)}/canvases/${encodeURIComponent(id)}`
