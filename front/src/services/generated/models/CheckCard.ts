@@ -10,7 +10,6 @@ export type CheckCard = {
     type_version?: number;
     type?: string;
     enabled_categories?: Array<string>;
-    auto_post_check?: boolean;
     post_check_categories?: Array<string>;
     check_model_id?: (string | null);
     disabled_items?: Array<string>;

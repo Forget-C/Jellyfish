@@ -1,4 +1,8 @@
 {
+  "复制检查配置": "Copy review settings",
+  "自动验收模型": "Automatic review model",
+  "设置只影响之后提交的生成。联合验收和临时专项需要手动发起。": "Changes apply to future submissions only. Joint and ad hoc reviews must be started manually.",
+  "自动验收": "Automatic review",
   "第 {{index}} / {{total}} 段": "Segment {{index}} of {{total}}",
   "仅本段排除": "Exclude from this segment",
   "动态引用 {{source}}": "Live reference to {{source}}",
