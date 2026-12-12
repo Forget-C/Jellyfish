@@ -66,7 +66,7 @@ export function DesignCardEditor({ card: raw, document, onChange, disabled, edit
       value={card.name} disabled={disabled} error={!shot && requirementNameValidationRequested && !card.name?.trim() ? '请先填写验收要求名称' : undefined}
       onChange={name => onChange({ ...card, name })} />
     <div className="design-preset-advanced-heading">
-      <h3>{uiText(shot ? '设计参数' : '共享验收要求')}</h3>
+      {!shot && <h3>{uiText('共享验收要求')}</h3>}
       <DesignScopePopover card={card} disabled={disabled} onChange={onChange} editorOpen={editorOpen} />
     </div>
     <section className="design-preset-advanced">
