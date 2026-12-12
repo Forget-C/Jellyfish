@@ -6,13 +6,9 @@
   height: 100%;
   overflow-wrap: anywhere;
 }
-#storyboard-config .resource-editor-page-heading strong {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 400;
-  color: var(--app-text-secondary);
-}
+#storyboard-config .resource-editor-page-heading { flex: 1; }
+#storyboard-config .resource-editor-page-heading .ant-input { width: 220px; min-width: 80px; }
+#storyboard-config .resource-editor-page-heading [role="status"] { flex-shrink: 0; color: var(--app-text-secondary); font-size: 12px; }
 .storyboard-steps { display: flex; justify-content: center; align-items: center; min-height: 56px; gap: 12px; }
 .storyboard-steps .ant-btn[aria-current] { background: var(--app-selected); color: var(--app-accent); font-weight: 600; }
 #storyboard-config .app-workspace { flex-direction: column; flex: 1; min-height: 0; }
@@ -34,4 +30,9 @@
   .storyboard-division-columns { grid-template-columns: minmax(0, 1fr); height: auto; }
   #storyboard-config .ant-space-item { max-width: 100%; }
   #storyboard-config .chapter-source-reader-tools { flex-wrap: wrap; }
+}
+@media (max-width: 767px) {
+  #storyboard-config .resource-editor-page-heading { flex-wrap: wrap; }
+  #storyboard-config .resource-editor-page-heading .ant-input { flex: 1; width: 120px; }
+  #storyboard-config .resource-editor-page-actions:empty { display: none; }
 }

@@ -22,7 +22,7 @@ export async function openDivision(projectId: string, chapterId: string, draftId
   const { data } = await StudioChaptersService.getChapterApiV1StudioChaptersChapterIdGet({ chapterId })
   if (!data?.raw_text?.trim() || data.project_id !== projectId) throw new Error('请先保存本章原文')
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(data.raw_text))
-  const id = crypto.randomUUID()
+  const id = crypto.randomUUID().replace(/-/g, '')
   return { id, revision: 0, raw_text: data.raw_text, stage: 'division', scenes: [], name: data.next_canvas_name || data.title,
     source_version: Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('') }
 }
@@ -53,9 +53,10 @@ export function DivisionEditor({ initial, projectId, chapterId, onSaved, onEditi
     }).catch(cause => { if (active) setError(apiErrorMessage(cause)) })
     return () => { active = false }
   }, [initial, projectId, chapterId])
-  const [name, setName] = useState(initial.name)
+  const name = initial.name
   const submittedName = !initial.revision && name === initial.name ? undefined : name
   const [scenes, setScenes] = useState(initial.scenes)
+  useEffect(() => setScenes(initial.scenes), [initial.scenes])
   const [span, setSpan] = useState<SourceSpan>()
   const [focus, setFocus] = useState<string>()
   const [saving, setSaving] = useState(false)
@@ -114,7 +115,7 @@ export function DivisionEditor({ initial, projectId, chapterId, onSaved, onEditi
     [scenes[scenes.length - 1]?.span.end || 0, chars.length]].map(([start, end]) => ({
     start, end, text: chars.slice(start, end).join('').trim(),
   })).filter(gap => gap.text)
-  const dirty = name !== initial.name || (scenes !== initial.scenes && scenes !== analysis?.candidates)
+  const dirty = scenes !== initial.scenes && scenes !== analysis?.candidates
   useEffect(() => {
     onEditing(saving || dirty || !!span)
     return () => onEditing(false)
@@ -153,9 +154,7 @@ export function DivisionEditor({ initial, projectId, chapterId, onSaved, onEditi
   return <WorkspaceLayout className="management-workspace">
     <PageToolbar className="management-division-heading">
       <Space wrap>
-        <Input maxLength={255} disabled={saving} aria-label={uiText("画布名称")} value={name} onChange={event => setName(event.target.value)} />
         <Button disabled={!valid || saving || running} onClick={() => void analyze()}>{uiText("智能划分")}</Button>
-        <Button disabled={!valid || saving || running} onClick={() => submit('division')}>{uiText("保存进度")}</Button>
         <Button type="primary" disabled={!valid || !scenes.length || saving || running} onClick={() => submit('configure')}>{uiText("确认本次划分")}</Button>
       </Space>
     </PageToolbar>
