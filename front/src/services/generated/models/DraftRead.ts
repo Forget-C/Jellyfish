@@ -21,6 +21,7 @@ export type DraftRead = {
     raw_text: string;
     canvas_id?: (string | null);
     delivered?: boolean;
+    delivered_tasks?: Record<string, string>;
     shooting_notes?: Array<DraftShootingNote>;
     contexts?: Record<string, SceneContext>;
     expired_reference_ids?: Array<string>;

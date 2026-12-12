@@ -3,7 +3,8 @@
 from sqlalchemy import select
 
 from app.models.experiment_sessions import ExperimentSession
-from app.models.directing import Sequence, DirectingRevision
+from app.models.directing import Sequence, DirectingRevision, StoryboardDraft
+from app.models.task import Task
 from app.models.studio import Actor, Character, Scene, Prop, Costume, Chapter, Project
 from app.schemas.task import TaskSourceRead
 
@@ -34,6 +35,23 @@ async def resolve_task_sources(db, rows) -> dict[str, TaskSourceRead]:
     for kind, identities in grouped.items():
         ids = set(identities.values())
         found = {}
+        if kind in ('storyboard_draft', 'storyboard_division', 'storyboard_objects'):
+            metadata = Task.input_snapshot['task_public_metadata']
+            generating = kind == 'storyboard_draft'
+            draft_id = Task.target_id if generating else metadata['draft_id'].as_string()
+            scene_id = Task.input_snapshot['scene_id'].as_string() if generating else metadata['scene_id'].as_string()
+            query = select(Task.id, StoryboardDraft.id.label('draft_id'), StoryboardDraft.name, StoryboardDraft.task_ids, Chapter.id.label('chapter_id'),
+                           Chapter.project_id, scene_id.label('scene_id'),
+                           Task.storyboard_interaction['pending']['id'].as_string().label('question_id')).select_from(Task).join(
+                StoryboardDraft, StoryboardDraft.id == draft_id).join(Chapter, Chapter.id == StoryboardDraft.chapter_id).where(
+                    Task.id.in_(identities.keys()), Chapter.project_id == Task.project_id)
+            if generating:
+                query = query.where(Task.input_snapshot['chapter_id'].as_string() == Chapter.id)
+            for row in await db.execute(query):
+                current = not generating or (row.task_ids or {}).get(row.scene_id) == row.id
+                result[row.id] = TaskSourceRead(kind=kind if current else 'storyboard_stale', id=row.draft_id, title=row.name, project_id=row.project_id,
+                    chapter_id=row.chapter_id, scene_id=row.scene_id, question_id=row.question_id)
+            continue
         if kind in _ASSETS:
             model = _ASSETS[kind]
             columns = [model.id, model.name]
