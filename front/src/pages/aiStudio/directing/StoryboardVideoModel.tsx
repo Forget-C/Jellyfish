@@ -1,3 +1,4 @@
+import { useStoryboardImpact } from './useStoryboardImpact'
 import { xStoryboardWindow } from './storyboardWindow'
 import { Alert, Button, Modal, Radio, Select, Space } from 'antd'
 import { useEffect, useState } from 'react'
@@ -58,6 +59,7 @@ export function BatchVideoModelDialog({ draft, projectId, chapterId, onClose, on
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const selected = draft.scenes.filter(scene => scene.selected !== false)
+  const confirmImpact = useStoryboardImpact(draft)
   const defaults = selected.filter(scene => !draft.contexts?.[scene.id]?.individual_model)
   const targets = overwrite ? selected : defaults
   const affected = new Set<string>()
@@ -69,6 +71,8 @@ export function BatchVideoModelDialog({ draft, projectId, chapterId, onClose, on
   const save = async () => {
     setSaving(true)
     try {
+      if (!await confirmImpact(targets.filter(item => affected.has(item.id) &&
+        (draft.contexts?.[item.id]?.model_id ?? null) !== model).map(item => item.id))) { setSaving(false); return }
       const { data } = await StudioChaptersService.applyStoryboardVideoModel({ xStoryboardWindow, projectId, chapterId, draftId: draft.id,
         requestBody: { revision: draft.revision, model_id: model, overwrite } })
       if (!data) throw new Error(uiText("草稿保存失败"))
