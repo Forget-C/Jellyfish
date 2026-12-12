@@ -399,7 +399,12 @@ try {
   await request(controls, 'POST', { storyboard_review_fail_on: reviewed + 1, storyboard_review_conflict_on: reviewed + 2 })
   await button('开始生成（2 场）').click()
   const progressList = drawer.getByRole('navigation', { name: '场次进度' })
-  const chooseScene = title => progressList.getByRole('button').filter({ hasText: title }).click()
+  const chooseScene = async title => {
+    const row = progressList.getByRole('button').filter({ hasText: title })
+    await row.click()
+    await page.waitForURL(url => url.searchParams.get('scene') === scenes.find(item => item.title === title).id)
+    assert.equal(await row.getAttribute('aria-pressed'), 'true')
+  }
   await progressList.getByText('待答复', { exact: true }).waitFor()
   await progressList.getByText('生成失败', { exact: true }).waitFor()
   await progressList.getByRole('button').filter({ hasText: '待答复' }).click()
@@ -523,6 +528,7 @@ try {
   await chooseScene('雨景')
   const unsaved = drawer.getByLabel('雨景承接说明')
   await unsaved.fill('未保存的承接')
+  assert.equal(await unsaved.inputValue(), '未保存的承接')
   for (const exit of [() => page.keyboard.press('Escape'), () => button('返回').click(),
     () => page.mouse.click(25, 25)]) {
     await exit()
