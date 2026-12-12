@@ -27,7 +27,8 @@ type CheckSessionProps = CardRendererProps & { reportTarget?: CanvasInspectTarge
 function useCheckSession(props: CheckSessionProps) {
   const uiText = useUiText()
   const { card: raw, document, savedRevision, documentPending, disabled, modelOutputs, automaticCheckRunId, reportTarget, editorOpen } = props
-  const card = raw as CheckCard
+  const direct = raw.type?.startsWith('model.') === true
+  const card: CheckCard = direct ? { id: raw.id } : raw as CheckCard
   const { cardTitles, cardDefinitions } = useGraphRules()
   const [preview, setPreview] = useState<CanvasCheckPreview>()
   const [reports, setReports] = useState<CanvasCheckReportRead[]>([])
@@ -48,7 +49,7 @@ function useCheckSession(props: CheckSessionProps) {
   const { id: canvasId } = document
   const projectId = document.project_id || ''
   const cardId = card.id
-  const saved = props.savedCard?.type === 'review.check'
+  const saved = props.savedCard?.type === raw.type && props.savedCard?.id === cardId
   const observedIds = preview?.basis?.observed_model_inputs || []
   const observedKey = JSON.stringify(observedIds)
   const observedStamp = JSON.stringify(observedIds.map(id => modelOutputs?.[id]?.map(output =>
@@ -86,7 +87,7 @@ function useCheckSession(props: CheckSessionProps) {
   }, [uiText, projectId, canvasId, cardId, savedRevision, saved, refresh, editorOpen])
 
   const checking = reports.some(reportPending)
-  const targetId = document.edges?.find(edge => edge.target_card === card.id && edge.target_port === 'check_basis')?.source_card
+  const targetId = direct ? cardId : document.edges?.find(edge => edge.target_card === card.id && edge.target_port === 'check_basis')?.source_card
   const expectedProducts = Math.max(1, targetId ? modelOutputs?.[targetId]?.length || 0 : 0)
   // 等待本轮全部产物的自动报告，避免第一份报告完成后漏掉其余产物。
   const awaitingAutomatic = !!automaticCheckRunId && new Set(reports.filter(entry => entry.automatic && entry.product?.run_id === automaticCheckRunId).map(entry => entry.product!.position)).size < expectedProducts
@@ -134,7 +135,10 @@ function useCheckSession(props: CheckSessionProps) {
       const response = await Canvases.canvasCheckRun({ projectId, canvasId, cardId, requestBody: {
         expected_revision: basis.revision, basis_hash: basis.basis_hash, item_id: itemId,
       } })
-      if (response.data) showReport(response.data)
+      if (response.data) {
+        showReport(response.data)
+        if (direct) { setSelectedReportId(response.data.id); setTab('history') }
+      }
     } catch (issue) {
       setError(issue instanceof ApiError && issue.status === 409 ? uiText("检查依据已变，请核对更新后的内容再重查") : uiText("本次检查未完成，历史报告保留"))
       setRefresh(value => value + 1)
@@ -144,7 +148,7 @@ function useCheckSession(props: CheckSessionProps) {
     if (cancelling || disabled) return
     setCancelling(true); setError('')
     try {
-      const response = await Canvases.canvasCheckCancel({ projectId, canvasId, cardId, reportId })
+      const response = await Canvases.canvasCheckCancel({ projectId, canvasId, cardId: reports.find(row => row.id === reportId)?.check_card_id || cardId, reportId })
       if (response.data) mergeReports([response.data])
     } catch { setError(uiText("取消请求结果待核实，请查看刷新后的检查状态")); setRefresh(value => value + 1) }
     finally { setCancelling(false) }
@@ -194,7 +198,7 @@ function useCheckSession(props: CheckSessionProps) {
   const openItem = (id: string) => { setTab('pre'); setItemTarget({ id, serial: Date.now() }) }
   const openReport = (id: string, itemId?: string) => { setReportFilter('all'); setReportSelection({ id, itemId }); setTab('history') }
   const report = reports.find(row => row.id === selectedReportId) || reports[0]
-  return { ...props, card, projectId, canvasId, cardId, preview, basis, reports, report, items, categories, selectedCategories,
+  return { ...props, direct, card, projectId, canvasId, cardId, preview, basis, reports, report, items, categories, selectedCategories,
     enabledItems, included, comparable, blocked, ready, reason, running, cancelling, checking, loading, error, run, cancel, showReport,
     refresh: () => setRefresh(value => value + 1), tab, setTab, itemTarget, openItem, postTarget, setPostTarget,
     selectedReportId, reportSelection, setSelectedReportId, automaticWaitExpired, currentPending, itemChecking, reportFilter, setReportFilter, latest, itemState, faceItems, cardName, itemName, targetId, openReport, canLocateSource }

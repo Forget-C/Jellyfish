@@ -124,8 +124,10 @@ async def test_save_stops_only_checks_whose_original_target_was_removed(runtime,
     document['cards'][3]['enabled_categories'] = []
     document['cards'][3]['disabled_items'] = [original['items'][0]['id']]
     await save_canvas(client, url, document, 3)
-    unchanged = (await reports(client, checks))[0]
-    assert unchanged['id'] == original['id']
+    shared = await reports(client, checks)
+    assert shared == await reports(client, url + '/checks/model')
+    assert [row['id'] for row in shared] == [other['id'], original['id'], complete['id']]
+    unchanged = shared[1]
     assert unchanged['executions'][0]['status'] == 'queued'
     assert not unchanged['executions'][0].get('cancel_requested')
 
@@ -144,7 +146,8 @@ async def test_save_stops_only_checks_whose_original_target_was_removed(runtime,
     assert cancelled['executions'][0]['status'] == 'cancelled'
     assert cancelled['results'] == []
     assert retained == complete
-    assert (await reports(client, other_url))[0] == other
+    assert await reports(client, other_url) == [other, cancelled, retained]
+    assert await reports(client, url + '/checks/model') == [other, cancelled, retained]
     active = (await client.get((url + f'/runtime'))).json()['data']
     node = next(node for run in active['runs'] if run['id'] == generation['run_id'] for node in run['nodes'])
     assert node['status'] == 'queued'

@@ -22,6 +22,7 @@
 .generation-check-post-link.wb-action { width: 100%; justify-content: flex-start; font-size: 11px; overflow: hidden; }
 .generation-check-post-link.wb-action > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .generation-check-editor { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; gap: 12px; }
+.generation-check-editor .canvas-editor-tabs .ant-tabs-body { height: 100%; min-height: 0; }
 .generation-check-settings { flex: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center; gap: 8px 24px; }
 .generation-check-settings p, .generation-check-settings label { display: flex; align-items: center; gap: 8px; font-size: 12px; }
 .generation-check-settings p { margin: 0; white-space: nowrap; }

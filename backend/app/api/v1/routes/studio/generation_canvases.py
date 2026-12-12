@@ -314,7 +314,7 @@ from app.schemas.canvas_checks import CanvasCheckPreview, CanvasCheckReportRead,
             operation_id='canvas_check_preview')
 async def preview_canvas_check(canvas_id: str, card_id: str,
                                project_id: str = '', db: AsyncSession = Depends(get_db, scope='function')):
-    """查看该检查卡连接的已保存模型及可用项目。"""
+    """按生成卡或检查卡入口查看已保存目标的实际输入与可用检查项。"""
     return success_response(await canvas_generation_inputs(db, project_id).preview_check(canvas_id, card_id))
 
 
@@ -330,7 +330,7 @@ async def run_canvas_check(canvas_id: str, card_id: str, body: CanvasCheckReques
             operation_id='canvas_check_reports')
 async def get_canvas_check_reports(canvas_id: str, card_id: str,
                                    project_id: str = '', db: AsyncSession = Depends(get_db, scope='function')):
-    """按原检查卡身份读取该项目画布内的报告。"""
+    """在当前画布按生成目标读取报告，检查卡还保留本卡过去发起的报告。"""
     return success_response(await canvas_check_runs(db, project_id).reports(canvas_id, card_id))
 
 
@@ -373,7 +373,7 @@ async def cancel_canvas_check(canvas_id: str, card_id: str, report_id: str,
             operation_id='canvas_check_archived_reports')
 async def get_archived_canvas_check_reports(canvas_id: str,
                                             project_id: str = '', db: AsyncSession = Depends(get_db, scope='function')):
-    """读取当前画布中已删检查卡留下的原报告。"""
+    """读取当前画布中已删除入口留下的原报告。"""
     return success_response(await canvas_check_runs(db, project_id).archived_reports(canvas_id))
 
 
