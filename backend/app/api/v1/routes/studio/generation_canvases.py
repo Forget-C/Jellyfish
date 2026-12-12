@@ -336,6 +336,29 @@ async def get_canvas_check_reports(canvas_id: str, card_id: str,
 
 
 from app.schemas.canvas_checks import CanvasCheckProduct, CanvasPostCheckPreview, CanvasPostCheckRequest
+from app.schemas.canvas_checks import CanvasJointChoices, CanvasJointPreview, CanvasJointRequest, CanvasJointRun
+
+
+@router.get('/{canvas_id}/checks/{card_id}/joint', response_model=ApiResponse[CanvasJointChoices], operation_id='canvas_joint_choices')
+async def canvas_joint_choices(canvas_id: str, card_id: str, project_id: str = '', db: AsyncSession = Depends(get_db, scope='function')):
+    """读取联合验收可选产物与当前镜头的连续制作顺序。"""
+    return success_response(await canvas_check_runs(db, project_id).joint_choices(canvas_id, card_id))
+
+
+@router.post('/{canvas_id}/checks/{card_id}/joint/preview', response_model=ApiResponse[CanvasJointPreview],
+             operation_id='canvas_joint_preview')
+async def canvas_joint_preview(canvas_id: str, card_id: str, body: CanvasJointRequest,
+                               project_id: str = '', db: AsyncSession = Depends(get_db, scope='function')):
+    """仅核对用户选择的产物顺序、观察范围和预计调用。"""
+    return success_response(await canvas_check_runs(db, project_id).preview_joint(canvas_id, card_id, body))
+
+
+@router.post('/{canvas_id}/checks/{card_id}/joint/runs', response_model=ApiResponse[CanvasCheckReportRead],
+             operation_id='canvas_joint_run')
+async def canvas_joint_run(canvas_id: str, card_id: str, body: CanvasJointRun,
+                           project_id: str = '', db: AsyncSession = Depends(get_db, scope='function')):
+    """按确认的联合范围受理独立报告。"""
+    return success_response(await canvas_check_runs(db, project_id).run_joint(canvas_id, card_id, body))
 
 
 @router.get('/{canvas_id}/checks/{card_id}/products', response_model=ApiResponse[list[CanvasCheckProduct]],

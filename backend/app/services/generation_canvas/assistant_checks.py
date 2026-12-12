@@ -1,4 +1,4 @@
-"""助手只能提出单次验收，用户确认后按原范围受理为独立任务。"""
+"""助手可提出单次或联合验收，用户确认后按原范围受理为独立任务。"""
 from typing import Annotated
 
 from langchain.tools import ToolRuntime, tool
@@ -7,22 +7,25 @@ from pydantic import StringConstraints
 
 from app.models.canvas_assistant import CanvasAssistantSession
 from app.models.generation_canvas import CanvasCheckReport
-from app.schemas.canvas_checks import CanvasCheckRequest
+from app.schemas.canvas_checks import CanvasCheckRequest, CanvasJointProduct, CanvasJointRequest, CanvasJointRun
 from app.schemas.generation_canvas import AcceptanceRequirement
 from app.services.generation_canvas.checks import CanvasChecks, public_check_basis
 from app.services.generation_canvas.execution_basis import digest
 from app.services.generation_canvas.errors import CanvasDomainError
+from app.services.generation_canvas.joint_checks import CanvasJointChecks
 from app.services.generation_canvas.post_checks import CanvasPostChecks
 
 _QUALITY = '仅提出有依据的专业风险和改进建议。核查穿帮、动作自然度、画面异常或文字前后不一致'
 _METHODS = {'text': '文字', 'image': '图片', 'video_sequence': '连续视频画面', 'video_frame': '视频静帧'}
 
 
-def _invalid_scope(context, card_id, focus, quality, run_id, node_id, position):
+def _invalid_scope(context, card_id, focus, quality, run_id, node_id, position, joint):
     product = any(value is not None for value in (run_id, node_id, position))
     if product and not (run_id and node_id and position is not None and position >= 0):
         return '请指定完整的运行、节点和从零开始的输出位置。'
-    if quality == bool(focus) or quality and not product:
+    if joint and (product or quality or focus):
+        return '镜头联合验收请仅指定片段生成卡和验收模型。'
+    if not joint and (quality == bool(focus) or quality and not product):
         return '请指定单次要求，或为一个具体产物选择专业审看。'
     if not any(card['id'] == card_id and card['type'].startswith('model.') for card in context.cards
                if card['id'] in context.target_card_ids):
@@ -36,11 +39,11 @@ def assistant_check_tool(planning, turn_id):
     async def request_canvas_check(runtime: ToolRuntime, card_id: str,
                                    focus: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)] | None = None,
                                    quality: bool = False, run_id: str | None = None, node_id: str | None = None,
-                                   position: int | None = None,
+                                   position: int | None = None, joint: bool = False,
                                    check_model_id: str | None = None) -> str:
-        """单次验收已保存输入，若指定运行、节点和输出位置则验收对应产物。只填本次 focus 或对产物用 quality 请求专业审看。"""
+        """单次验收已保存输入，若指定运行、节点和输出位置则验收对应产物。只填本次 focus 或对产物用 quality 请求专业审看。joint 仅按同镜头片段顺序预填联合验收。"""
         context = planning.context
-        if reason := _invalid_scope(context, card_id, focus, quality, run_id, node_id, position):
+        if reason := _invalid_scope(context, card_id, focus, quality, run_id, node_id, position, joint):
             return reason
         canvas_id = planning.canvas_id
         async with planning.sessions.begin() as db:
@@ -50,11 +53,14 @@ def assistant_check_tool(planning, turn_id):
             if not session or (session.pending_request or {}).get('command', {}).get('request_id') != turn_id or not session.pending_token:
                 return '本轮已结束，未提交验收。'
             report_id = digest([canvas_id, session.conversation_generation, turn_id, runtime.tool_call_id])[:32]
-            receipt = f'已提交单次验收，可在生成卡 {card_id} 的检查记录查看报告 {report_id}。'
+            kind = '联合' if joint else '单次'
+            receipt = f'已提交{kind}验收，可在生成卡 {card_id} 的检查记录查看报告 {report_id}。'
             if await db.get(CanvasCheckReport, report_id):
                 return receipt
             if canvas.revision != context.revision or not canvas.card_types.get(card_id, '').startswith('model.'):
                 return '画布已变化，请按已保存版本重新发起验收。'
+            if joint:
+                return await _joint_review(checks, canvas_id, card_id, report_id, receipt, check_model_id)
             return await _review(checks, canvas, card_id, report_id, receipt, focus, quality,
                                  run_id, node_id, position, check_model_id)
     return request_canvas_check
@@ -99,4 +105,27 @@ async def _review(checks, canvas, card_id, report_id, receipt, focus, quality, r
         request = CanvasCheckRequest(expected_revision=canvas.revision, basis_hash=public.basis_hash,
                                      check_model_id=card.check_model_id, expected_calls=1)
         await checks.run(canvas_id, card_id, request, focus=standard, report_id=report_id)
+    return receipt
+
+
+async def _joint_review(checks, canvas_id, card_id, report_id, receipt, check_model_id):
+    service = CanvasJointChecks(checks.db, checks.project_id)
+    choices = await service.choices(canvas_id, card_id)
+    if len(choices.segment_order) < 2:
+        return '当前镜头没有可预填的连续片段，请在生成卡的联合验收中手动选择产物。'
+    products = [next(row for row in choices.products if row.source.card_id == key) for key in choices.segment_order]
+    refs = [CanvasJointProduct(run_id=row.run_id, node_id=row.node_id, position=row.position) for row in products]
+    preview = await service.preview_joint(canvas_id, card_id, CanvasJointRequest(
+        products=refs, check_model_id=check_model_id))
+    if preview.reason:
+        return preview.reason
+    order = ' → '.join(f'{row.source.card_id}（修订 {row.revision}，运行 {row.run_id}，位置 {row.position + 1}）'
+                       for row in products)
+    answer = interrupt({'text': f'联合验收顺序 {order}。{preview.scope}验收模型 {preview.check_model_name}，'
+                                f'预计调用 {preview.estimated_calls} 次。可在生成卡的联合验收中调整顺序和版本。是否提交？',
+                        'options': ['确认联合验收', '暂不验收'], 'check_signature': preview.basis_hash})
+    if answer != {'answer': '确认联合验收', 'check_signature': preview.basis_hash}:
+        return '未确认当前联合验收范围，未提交任务。'
+    await service.run_joint(canvas_id, card_id, CanvasJointRun(products=refs, check_model_id=check_model_id,
+        basis_hash=preview.basis_hash, expected_calls=preview.estimated_calls), report_id=report_id)
     return receipt

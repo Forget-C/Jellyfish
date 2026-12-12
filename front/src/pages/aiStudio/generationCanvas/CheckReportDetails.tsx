@@ -79,7 +79,12 @@ export function CheckReportDetails({ report, applicability, retry, recheck, item
       <p>{uiText("本次复核说明")} {report.recheck.clarification}</p>
     </details>}
     {showContext && report.automatic && <p>{uiText("完整交付后自动检查")}</p>}
-    {showContext && report.product && <HistoricalCheckProduct product={report.product} active={active} />}
+    {showContext && (report.joint_products?.length ? <ol aria-label={uiText("接缝顺序")}>
+      {report.joint_products.map((product, index) => <li key={`${product.node_id}:${product.position}`}>
+        {index + 1} · {product.source.card_id} · {product.run_id.slice(0, 8)}
+        <HistoricalCheckProduct product={product} active={active} />
+      </li>)}
+    </ol> : report.product && <HistoricalCheckProduct product={report.product} active={active} />)}
     {showContext && selected && !report.results.some(result => result.item_id === selected.id) && <>
       <p>{uiText("本报告要求 ·")} {selected.label} · {selected.requirement}</p>{sourceAction?.(selected)}
     </>}
@@ -90,6 +95,7 @@ export function CheckReportDetails({ report, applicability, retry, recheck, item
           {item && <span>{item.label} · </span>}
           <span role="status">{execution.status === 'running' && execution.cancel_requested
             ? uiText("已请求取消，等待执行结束") : uiText(executionStates[execution.status])}</span>
+          {!!report.joint_products?.length && item && <p>{item.requirement}</p>}
           {execution.reason && ` · ${execution.reason}`}
           {execution.status === 'failed' && retry?.(execution.item_id)}
         </li>
@@ -97,8 +103,10 @@ export function CheckReportDetails({ report, applicability, retry, recheck, item
     </ul>}
     {report.results.filter(result => !itemId || result.item_id === itemId).map(result => {
       const item = report.items.find(row => row.id === result.item_id)
+      const status = applicability?.(item)
       return <article key={result.item_id}><strong>{uiText(outcomes[result.outcome])}</strong>
-        {report.product ? <p>{uiText("此结论仅适用于固定历史产物")}</p> : applicability && <p role="status">{uiText(applicability(item))}</p>}
+        {report.product && <p>{uiText("此结论仅适用于固定历史产物")}</p>}
+        {status && <p role="status">{uiText(status)}</p>}
         {item && <><p>{uiText("本报告要求 ·")} {uiText(item.label)} · {item.requirement}</p><details><summary>{uiText("历史来源身份")}</summary><p>{item.source.card_id} / {item.field_id}</p></details>{!item.standard && sourceAction?.(item)}</>}
         {item?.scope_editable && item.scope_note && <p>{uiText("本轮检查范围：")}{item.scope_note}</p>}
         {item?.standard && <StandardScope item={item} />}
@@ -133,6 +141,6 @@ export function CheckReportDetails({ report, applicability, retry, recheck, item
     {!!report.omitted?.length && <ul aria-label={uiText("本轮未执行")}>
       {report.omitted.filter(item => !itemId || item.item_id === itemId).map(item => <li key={item.item_id}>{item.label} · {item.source_card_id} · {report.items.find(entry => entry.id === item.item_id)?.requirement} {item.reason}</li>)}
     </ul>}
-    {showContext && <BasisDetails basis={report.basis} label={uiText("本报告固定依据")} />}
+    {showContext && !report.joint_products?.length && <BasisDetails basis={report.basis} label={uiText("本报告固定依据")} />}
   </>
 }

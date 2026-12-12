@@ -1,5 +1,6 @@
 """Actual canvas page/Worker fixture; only provider HTTP and object storage replaced."""
 import asyncio
+import json
 import os
 from pathlib import Path
 from contextlib import asynccontextmanager
@@ -32,11 +33,29 @@ async def head(*, key):
 
 
 def provider(request):
+    if request.url.host == 'joint.test':
+        content = json.loads(request.content)['messages'][1]['content']
+        context = json.loads(content[0]['text'])
+        if 'left' in context:
+            control.setdefault('seams', []).append([item['type'] for item in content[1:]])
+            reply = {'outcome': 'nonconforming', 'message': '接缝处换手', 'suggestion': '下一段改回左手',
+                     'left': {'description': '左手持物', 'start_ms': 2000, 'end_ms': 2900},
+                     'right': {'description': '右手持物', 'start_ms': 0, 'end_ms': 800}}
+        else:
+            reply = {'results': [{'item_id': row['item_id'], 'outcome': 'conforming', 'message': '可见持物',
+                                  'visible_evidence': '手中有方块'} for row in context['requirements']]}
+        return httpx.Response(200, json={'choices': [{'index': 0, 'finish_reason': 'stop', 'message': {
+            'role': 'assistant', 'content': json.dumps(reply)}}]})
     control['calls'].append({'method': request.method, 'url': str(request.url), 'body': __import__('json').loads(request.content) if request.content else None})
     if request.method == 'POST':
         return httpx.Response(200, json={'task_id': 'video-result', 'id': 'video-result'})
     if request.url.host == 'media.test':
-        return httpx.Response(200, content=Path(os.environ['CANVAS_VIDEO_FIXTURE']).read_bytes(), headers={'Content-Type': 'video/mp4'})
+        path = os.environ['CANVAS_VIDEO_FIXTURE']
+        if os.environ.get('CANVAS_SECOND_FIXTURE'):
+            if control.get('first_delivered'):
+                path = os.environ['CANVAS_SECOND_FIXTURE']
+            control['first_delivered'] = True
+        return httpx.Response(200, content=Path(path).read_bytes(), headers={'Content-Type': 'video/mp4'})
     if not control['release']:
         return httpx.Response(200, json={'status': 'running'})
     return httpx.Response(200, json={'status': 'succeeded', 'content': {'video_url': 'https://media.test/output.mp4'}, 'creations': [{'url': 'https://media.test/output.mp4'}]})
@@ -81,6 +100,11 @@ async def seed():
         db.add_all([Provider(id='frames-provider', provider_key='volcengine', name='volcengine', api_key='test', base_url='https://video.test'), Provider(id='subjects-provider', provider_key='vidu', name='vidu', api_key='test', base_url='https://video.test')])
         db.add(Provider(id='omni-provider', provider_key='kling', name='kling', api_key='test', base_url='https://video.test'))
         await db.flush()
+        if os.environ.get('CANVAS_SECOND_FIXTURE'):
+            db.add(Provider(id='joint-provider', provider_key='aliyun_bailian', name='vision', api_key='test',
+                            base_url='https://joint.test/compatible-mode/v1'))
+            await db.flush()
+            db.add(Model(id='joint-vl', name='qwen3-vl-plus', provider_id='joint-provider', category='text'))
         db.add(Model(id='video-omni', name='kling-3.0', category='video', provider_id='omni-provider',
                      capability_profile={'video_modes': {'subject_reference': {'supported': True, 'reference_kinds': [],
                          'native_audio_output': False, 'audio_switch': False}}}))

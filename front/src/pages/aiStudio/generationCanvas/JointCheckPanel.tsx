@@ -1,0 +1,100 @@
+import { useEffect, useState } from 'react'
+import { Alert, Select } from 'antd'
+import { useUiText } from '../../../uiText'
+import { WorkbenchButton as Button } from '../../../components/workbench/WorkbenchButton'
+import { StudioGenerationCanvasesService as Canvases } from '../../../services/generated'
+import type { CanvasCheckProduct, CanvasJointChoices, CanvasJointPreview } from '../../../services/generated'
+import { useCheckCard } from './CheckCardSession'
+import { historicalProductOptionLabel } from './HistoricalCheckProduct'
+
+const identity = (item: CanvasCheckProduct) => `${item.node_id}:${item.position}`
+
+export function JointCheckPanel() {
+  const uiText = useUiText()
+  const state = useCheckCard()
+  const { projectId, canvasId, cardId, checkModelId, targetId, cardName } = state
+  const [choices, setChoices] = useState<CanvasJointChoices>()
+  const [selected, setSelected] = useState<CanvasCheckProduct[]>([])
+  const [plan, setPlan] = useState<CanvasJointPreview>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let current = true
+    Canvases.canvasJointChoices({ projectId, canvasId, cardId }).then(response => {
+      if (current && response.data) setChoices(response.data)
+    }).catch(() => { if (current) setError(uiText("读取历史产物失败")) })
+    return () => { current = false }
+  }, [projectId, canvasId, cardId, uiText])
+
+  const available = choices?.products ?? []
+  const suggestions = choices?.segment_order.map(id => available.find(row =>
+    row.source.card_id === id && row.generation_status === 'succeeded')) ?? []
+  const label = (row: CanvasCheckProduct) => `${cardName(row.source.card_id)} · ${historicalProductOptionLabel(row)}`
+  const move = (index: number, step: number) => {
+    const order = [...selected]
+    order.splice(index + step, 0, ...order.splice(index, 1))
+    setSelected(order)
+  }
+  const review = async () => {
+    setBusy(true)
+    setError('')
+    const products = selected.map(({ run_id, node_id, position }) => ({ run_id, node_id, position }))
+    const options = { projectId, canvasId, cardId }
+    try {
+      if (!plan) {
+        const { data } = await Canvases.canvasJointPreview({ ...options, requestBody: { products, check_model_id: checkModelId } })
+        if (data) setPlan(data)
+      } else {
+        const { data } = await Canvases.canvasJointRun({ ...options, requestBody: {
+          products, check_model_id: checkModelId, expected_calls: plan.estimated_calls, basis_hash: plan.basis_hash,
+        } })
+        if (data) {
+          state.showReport(data)
+          state.setCheckModelId(undefined)
+          state.openReport(data.id)
+        }
+      }
+    } catch {
+      setPlan(undefined)
+      setError(uiText("检查依据或预计调用已变化，请重新确认"))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const includesTarget = selected.some(row => row.source.card_id === targetId)
+  return <section className="canvas-editor-tab-page generation-check-page generation-check-report" aria-label={uiText("联合验收")}>
+    <p>{uiText("按播放顺序选择至少两份产物，包含当前目标。只检查相邻接缝。")}</p>
+    {error && <Alert type="warning" showIcon message={error} />}
+    {!plan && <>
+      <label>{uiText("添加历史产物")}
+        <Select aria-label={uiText("添加历史产物")} showSearch optionFilterProp="label" value={null}
+          disabled={busy} loading={!choices && !error} placeholder={uiText("请选择要检查的具体产物")}
+          options={available.filter(row => !selected.includes(row)).map(row => ({ value: identity(row), label: label(row) }))}
+          onChange={key => {
+            const row = available.find(item => identity(item) === key)
+            if (row) setSelected([...selected, row])
+          }} />
+      </label>
+      {suggestions.length >= 2 && <Button variant="quiet" size="small" disabled={busy || suggestions.some(row => !row)}
+        onClick={() => setSelected(suggestions.filter((row): row is CanvasCheckProduct => !!row))}>{uiText("按制作片段预填")}</Button>}
+    </>}
+    <ol aria-label={uiText("接缝顺序")}>
+      {selected.map((row, index) => <li key={identity(row)} className="generation-check-item">
+        <span>{index + 1} · {label(row)}</span>
+        {!plan && <div>
+          <Button size="small" variant="quiet" disabled={busy || !index} onClick={() => move(index, -1)}>{uiText("上移")}</Button>
+          <Button size="small" variant="quiet" disabled={busy || index === selected.length - 1} onClick={() => move(index, 1)}>{uiText("下移")}</Button>
+          <Button size="small" variant="quiet" disabled={busy} onClick={() => setSelected(selected.filter(item => item !== row))}>{uiText("移除")}</Button>
+        </div>}
+      </li>)}
+    </ol>
+    {plan ? <>
+      <p>{plan.scope}</p>
+      <p>{plan.check_model_name || uiText("未选择验收模型")} · {uiText("预计调用 {{count}} 次", { count: plan.estimated_calls })}</p>
+      {plan.reason && <Alert type="warning" showIcon message={plan.reason} />}
+      <Button disabled={busy} onClick={() => setPlan(undefined)}>{uiText("取消确认")}</Button>
+      <Button variant="primary" loading={busy} disabled={state.blocked || !plan.estimated_calls} onClick={() => void review()}>{uiText("确认联合验收")}</Button>
+    </> : <Button variant="primary" loading={busy} disabled={state.blocked || selected.length < 2 || !includesTarget}
+      onClick={() => void review()}>{uiText("核对联合验收")}</Button>}
+  </section>
+}

@@ -96,6 +96,8 @@ async def persist_check_report(db: AsyncSession, canvas_id: str, report: CanvasC
     """Publish the fixed public report and its private task index in the admission transaction."""
     report.recheck_item_ids = _rule_rechecks(report)
     stored = report.model_dump(mode='json')
+    if report.joint_products:
+        stored['_joint_targets'] = {product.source.card_id: True for product in report.joint_products}
     if tasks:
         stored['_tasks'] = tasks
     db.add(CanvasCheckReport(id=report.id, canvas_id=canvas_id, check_card_id=report.check_card_id,
@@ -267,13 +269,13 @@ class CanvasChecks:
         canvas = await self.store.get(canvas_id)
         target = CanvasCheckReport.report['basis']['target_card_id'].as_string()
         if canvas.card_types.get(card_id, '').startswith('model.'):
-            match = target == card_id
+            match = (target == card_id) | CanvasCheckReport.report['_joint_targets'][card_id].as_boolean().is_(True)
         elif canvas.card_types.get(card_id) == 'review.check':
             match = CanvasCheckReport.check_card_id == card_id
             observer = next((edge['source_card'] for edge in canvas.document.get('edges', [])
                              if edge['target_card'] == card_id and edge['target_port'] == 'check_basis'), None)
             if observer:
-                match |= target == observer
+                match |= (target == observer) | CanvasCheckReport.report['_joint_targets'][observer].as_boolean().is_(True)
         else:
             raise diagnostic('CHECK_CARD_NOT_FOUND', '检查卡不存在', {'card_id': card_id}, status=404, blocks=[])
         rows = await self.db.scalars(select(CanvasCheckReport).where(
@@ -310,10 +312,11 @@ class CanvasChecks:
         return (await self.read_reports([row]))[0]
 
     async def report_row(self, canvas_id: str, card_id: str, report_id: str) -> CanvasCheckReport:
-        """Find a report in the caller's already authorized canvas, including deleted card identities."""
+        """原入口或报告固定的生成目标可以操作报告，不跟随检查卡的新连线。"""
+        target = CanvasCheckReport.report['basis']['target_card_id'].as_string()
         row = await self.db.scalar(select(CanvasCheckReport).where(
-            CanvasCheckReport.canvas_id == canvas_id, CanvasCheckReport.check_card_id == card_id,
-            CanvasCheckReport.id == report_id,
+            CanvasCheckReport.canvas_id == canvas_id, CanvasCheckReport.id == report_id,
+            (CanvasCheckReport.check_card_id == card_id) | (target == card_id),
         ))
         if row is None:
             raise diagnostic('CHECK_REPORT_NOT_FOUND', '检查报告不存在', {'card_id': card_id}, status=404, blocks=[])
@@ -360,7 +363,8 @@ class CanvasChecks:
                         result = results.get(execution.item_id) if isinstance(results, dict) else fact.result
                         if result:
                             report.results.append(CanvasCheckResult.model_validate(result))
-                            report.recheck_item_ids.append(execution.item_id)
+                            if not report.joint_products:
+                                report.recheck_item_ids.append(execution.item_id)
                         else:
                             execution.status, execution.reason = 'failed', '检查模型未返回可解析的本项结论'
             retired = row.report.get('_retired_items', ())
