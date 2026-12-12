@@ -13,7 +13,7 @@ import { CanvasEditorFooter, CanvasEditorTitle } from './CanvasCardEditor'
 import { CanvasEditorTabs } from './CanvasEditorTabs'
 import { PostCheckPanel } from './PostCheckPanel'
 import { BasisDetails, CheckReportDetails, StandardScope } from './CheckReportDetails'
-import { checkApplicability, reportPending, useCheckCard } from './CheckCardSession'
+import { checkApplicability, productApplicability, reportPending, useCheckCard } from './CheckCardSession'
 import './checkCard.css'
 
 export function checkReportLabel(report: CanvasCheckReportRead) {
@@ -211,7 +211,11 @@ export function CheckCardEditor() {
     {report ? <>
       <ReportChanges report={report} />
       {reportPending(report) && <Button size="small" loading={cancelling} disabled={disabled || cancelling} onClick={() => void cancel(report.id)}>{uiText("取消本轮检查")}</Button>}
-      {hasReportItem ? <CheckReportDetails report={report} itemId={selectedItemId} showContext active={visible && tab === 'history'} models={state.models} applicability={report.product ? undefined : applicability(report)} recheck={recheck}
+      {report.product && report.basis.target_card_id === state.targetId && <Button size="small" disabled={!!documentPending}
+        onClick={() => { state.setPostTarget({ reportId: report.id, serial: Date.now() }); setTab('post') }}>
+        {uiText("按当前标准重验此产物")}
+      </Button>}
+      {hasReportItem ? <CheckReportDetails report={report} itemId={selectedItemId} showContext active={visible && tab === 'history'} models={state.models} applicability={report.product ? item => productApplicability(report, item, state.document) : applicability(report)} recheck={recheck}
         sourceAction={item => sourceAction(item, true)}
         retry={id => !report.product && items.some(item => item.id === id && item.availability === 'ready') && <Button size="small" disabled={blocked} onClick={() => void run(id)}>{uiText("重新检查此项")}</Button>} />
         : <p role="status">{uiText("指定报告条目暂不可用")}</p>}
@@ -240,12 +244,16 @@ export function CheckCardEditor() {
       <CanvasEditorTabs activeKey={tab} onChange={setTab} items={[
         { key: 'pre', label: uiText("生成前检查"), forceRender: true, children: pre },
         ...direct ? [{ key: 'automatic', label: uiText("自动验收"), children: <AutomaticCheckSettings target={state.raw as AutomaticTarget} /> }] : [],
-        ...direct ? [] : [{ key: 'post', label: uiText("生成后检查"), forceRender: true, children: <PostCheckPanel checkModelId={state.checkModelId} modelName={state.modelName}
+        { key: 'post', label: uiText("生成后检查"), forceRender: true, children: <PostCheckPanel checkModelId={state.checkModelId} modelName={state.modelName}
           projectId={projectId} canvasId={canvasId} cardId={cardId} savedRevision={savedRevision}
-          active={!!editorOpen && tab === 'post'} disabled={!!disabled || !!documentPending || cancelling} reports={reports} onReport={accepted => { showReport(accepted); state.setCheckModelId(undefined) }}
+          active={!!editorOpen && tab === 'post'} disabled={!!disabled || !!documentPending || cancelling} reports={reports} onReport={accepted => {
+            showReport(accepted)
+            state.setCheckModelId(undefined)
+            if (direct) state.openReport(accepted.id)
+          }}
           card={card} updateCard={onChange} configDisabled={!!disabled || cancelling} automaticCheckRunId={automaticCheckRunId}
           automaticWaitExpired={state.automaticWaitExpired} targetReportId={state.postTarget?.reportId} targetSerial={state.postTarget?.serial} onOpenReport={state.openReport} onCancel={cancel} cancelling={cancelling}
-          onRefreshReports={state.refresh} /> }],
+          onRefreshReports={state.refresh} /> },
         { key: 'history', label: uiText("检查记录"), forceRender: true, children: history },
       ]} />
     </ConfigProvider>

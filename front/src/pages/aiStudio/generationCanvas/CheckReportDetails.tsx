@@ -97,8 +97,10 @@ export function CheckReportDetails({ report, applicability, retry, recheck, item
     </ul>}
     {report.results.filter(result => !itemId || result.item_id === itemId).map(result => {
       const item = report.items.find(row => row.id === result.item_id)
+      const status = applicability?.(item)
       return <article key={result.item_id}><strong>{uiText(outcomes[result.outcome])}</strong>
-        {report.product ? <p>{uiText("此结论仅适用于固定历史产物")}</p> : applicability && <p role="status">{uiText(applicability(item))}</p>}
+        {report.product && <p>{uiText("此结论仅适用于固定历史产物")}</p>}
+        {status && <p role="status">{uiText(status)}</p>}
         {item && <><p>{uiText("本报告要求 ·")} {uiText(item.label)} · {item.requirement}</p><details><summary>{uiText("历史来源身份")}</summary><p>{item.source.card_id} / {item.field_id}</p></details>{!item.standard && sourceAction?.(item)}</>}
         {item?.scope_editable && item.scope_note && <p>{uiText("本轮检查范围：")}{item.scope_note}</p>}
         {item?.standard && <StandardScope item={item} />}

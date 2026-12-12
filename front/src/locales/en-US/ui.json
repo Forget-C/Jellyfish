@@ -1,4 +1,6 @@
 {
+  "按当前标准重验此产物": "Check this output against current criteria",
+  "验收标准已变化，原结论待复核": "The criteria have changed. Review this earlier finding.",
   "复制检查配置": "Copy review settings",
   "自动验收模型": "Automatic review model",
   "设置只影响之后提交的生成。联合验收和临时专项需要手动发起。": "Changes apply to future submissions only. Joint and ad hoc reviews must be started manually.",

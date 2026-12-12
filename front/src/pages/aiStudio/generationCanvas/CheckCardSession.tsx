@@ -22,6 +22,24 @@ export function checkApplicability(previous: CanvasCheckItem | undefined, curren
   return previous.input_stamp === current.input_stamp ? '仍适用于当前输入' : '依据已变化，请重新检查'
 }
 
+/** 历史产物始终固定，只对照该条标准的来源、适用范围和内容。 */
+export function productApplicability(report: CanvasCheckReportRead, item: CanvasCheckItem | undefined, document: CardRendererProps['document']) {
+  const standard = item?.standard
+  if (!standard || !item || standard.id === report.id || standard.id === report.recheck?.report_id) return ''
+  const target = report.basis.target_card_id
+  const owner = item.source.card_id
+  const linked = target === owner || document.edges?.some(edge => edge.source_card === owner
+    && edge.target_card === target && edge.target_port === 'acceptance_basis')
+  const source = document.cards?.find(card => card.id === owner)
+  const current = linked && source && 'acceptance_requirements' in source
+    ? source.acceptance_requirements?.find(entry => entry.id === standard.id) : undefined
+  if (!current || current.enabled === false || current.content !== standard.content || current.source !== standard.source
+    || current.stage !== standard.stage || current.importance !== standard.importance || current.scope !== standard.scope) {
+    return '验收标准已变化，原结论待复核'
+  }
+  return ''
+}
+
 /** 一张卡只有一个保留会话；详情关闭、编组隐藏不影响已受理检查的观察。 */
 type CheckSessionProps = CardRendererProps & { reportTarget?: CanvasInspectTarget }
 

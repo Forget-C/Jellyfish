@@ -310,10 +310,11 @@ class CanvasChecks:
         return (await self.read_reports([row]))[0]
 
     async def report_row(self, canvas_id: str, card_id: str, report_id: str) -> CanvasCheckReport:
-        """Find a report in the caller's already authorized canvas, including deleted card identities."""
+        """原入口或报告固定的生成目标可以操作报告，不跟随检查卡的新连线。"""
+        target = CanvasCheckReport.report['basis']['target_card_id'].as_string()
         row = await self.db.scalar(select(CanvasCheckReport).where(
-            CanvasCheckReport.canvas_id == canvas_id, CanvasCheckReport.check_card_id == card_id,
-            CanvasCheckReport.id == report_id,
+            CanvasCheckReport.canvas_id == canvas_id, CanvasCheckReport.id == report_id,
+            (CanvasCheckReport.check_card_id == card_id) | (target == card_id),
         ))
         if row is None:
             raise diagnostic('CHECK_REPORT_NOT_FOUND', '检查报告不存在', {'card_id': card_id}, status=404, blocks=[])
