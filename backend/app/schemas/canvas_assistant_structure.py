@@ -143,11 +143,22 @@ class ConnectCardsTarget(ConnectCards):
     connection_id: str
 
 
-ProposedStructure = Annotated[
+ProposedStructure = (
     AddTextCard | AddModelCard | AddMovementCard | AddCatalogCard | AdoptFirstFrame | ReplaceFirstFrame
-    | AdjustShotMovement | ChapterScene | ConnectCards,
-    Field(discriminator='kind')
-]
+    | AdjustShotMovement | ConnectCards
+)
+
+
+class StructurePreview(BaseModel):
+    """Ordinary canvases do not expose chapter-only actions to the model."""
+
+    change: Annotated[ProposedStructure, Field(discriminator='kind')]
+
+
+class ChapterStructurePreview(BaseModel):
+    """Allow scene changes only when the canvas uses the entire chapter."""
+
+    change: Annotated[ProposedStructure | ChapterScene, Field(discriminator='kind')]
 
 
 class AddCanvasCardTarget(BaseModel):

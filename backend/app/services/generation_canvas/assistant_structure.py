@@ -11,8 +11,8 @@ from app.core.contracts.generation_canvas import InputBinding, MovementDesignFie
 from app.schemas.canvas_assistant_edit import CanvasAssistantChange, CanvasAssistantEditGroup, CanvasAssistantProposal, CanvasAssistantProposalIssue
 from app.schemas.canvas_assistant_structure import (
     AddCanvasCardTarget, AddCatalogCard, AddModelCard, AddMovementCard, AddTextCard, AdoptFirstFrame, AdoptFirstFrameTarget,
-    AdjustShotMovement, AdjustShotMovementTarget, ChapterScene, ChapterSceneTarget,
-    ConnectCards, ConnectCardsTarget, ProposedStructure, ReplaceFirstFrame,
+    AdjustShotMovement, AdjustShotMovementTarget, ChapterScene, ChapterSceneTarget, ChapterStructurePreview,
+    ConnectCards, ConnectCardsTarget, ProposedStructure, ReplaceFirstFrame, StructurePreview,
 )
 from app.schemas.canvas_edit_intents import CanvasEditIntent
 from app.schemas.generation_canvas import (
@@ -107,8 +107,10 @@ def _replaceable_first_frame(card: VideoModelCard):
 
 def structural_preview_tool(draft, kind: str, sources):
     """Expose one read-only preview over the catalog and attached reference files."""
-    @tool
-    def preview_canvas_structure(change: ProposedStructure) -> str:
+    source = draft.visible_document.fixed_source
+
+    @tool(args_schema=ChapterStructurePreview if source and source.whole_chapter else StructurePreview)
+    def preview_canvas_structure(change: ProposedStructure | ChapterScene) -> str:
         """Preview card creation, a candidate connection or first-frame use explicitly requested by the user."""
         if draft.proposal:
             raise ToolException('A preview has already been prepared for this turn')
