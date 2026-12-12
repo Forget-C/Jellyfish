@@ -46,8 +46,8 @@ try {
     { id: 'm', type: 'model.image', model_id: 'canvas-image-model', config: { count: 3 }, prompt: { segments: [
       { id: 'description', kind: 'text', text: '保持红色背景' },
     ] } },
-    { id: 'check', type: 'review.check', acceptance_requirements: [{ id: 'color', content: '保持红色背景' }], check_model_id: 'auto-vision' },
-    { id: 'other', type: 'review.check', acceptance_requirements: [{ id: 'color', content: '保持红色背景' }], check_model_id: 'auto-vision' },
+    { id: 'check', type: 'review.check', check_model_id: 'auto-vision' },
+    { id: 'other', type: 'review.check', acceptance_requirements: [{ id: 'color', content: '保持红色背景', enabled: false }], check_model_id: 'auto-vision' },
   ], edges: [
     { id: 'observe', source_card: 'm', source_port: 'check_basis', target_card: 'check', target_port: 'check_basis' },
     { id: 'second', source_card: 'm', source_port: 'check_basis', target_card: 'other', target_port: 'check_basis' },
@@ -85,6 +85,35 @@ try {
   }
   assert.deepEqual(await request(storyboardCanvasApi(base, canvas.id, '/checks/check/reports')), [])
   assert.deepEqual((await request(`${api}/test/image-controls`)).check_calls, [])
+  await page.reload()
+  await openCanvasCard(page, 'check')
+  await page.getByRole('tab', { name: '生成后检查', exact: true }).click()
+  await editor.locator('.ant-select').click()
+  await page.locator('.ant-select-dropdown:visible').getByText(/位置 2$/).click()
+  await editor.getByRole('button', { name: '画面异常', exact: true }).click()
+  const review = page.getByRole('button', { name: '开始审看', exact: true })
+  await review.waitFor()
+  assert.deepEqual((await request(`${api}/test/image-controls`)).check_calls, [])
+  await review.click()
+  await editor.getByRole('region', { name: '所选产物检查结果' }).waitFor()
+  await editor.getByText('仅核对当前固定图片', { exact: false }).first().waitFor()
+  const calls = (await request(`${api}/test/image-controls`)).check_calls
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0][0].quality_review, true)
+  assert.deepEqual((await request(canvasUrl)).document.cards.find(card => card.id === 'check').acceptance_requirements ?? [], [])
+  await request(`${api}/test/image-controls`, 'POST', { lose_media: true })
+  await page.reload()
+  await openCanvasCard(page, 'other')
+  await page.getByRole('tab', { name: '生成后检查', exact: true }).click()
+  await editor.locator('.ant-select').click()
+  await page.locator('.ant-select-dropdown:visible').getByText(/位置 1$/).click()
+  await editor.getByRole('button', { name: '穿帮', exact: true }).click()
+  await review.click()
+  const limited = editor.getByRole('region', { name: '所选产物检查结果' })
+  await limited.getByText(/无法判断/).first().waitFor()
+  assert.equal((await request(`${api}/test/image-controls`)).check_calls.length, 1)
+  const other = (await request(canvasUrl)).document.cards.find(card => card.id === 'other')
+  assert.deepEqual(other.acceptance_requirements.map(item => [item.id, item.enabled]), [['color', false]])
   console.log('three outputs without automatic checks passed')
 } catch (error) {
   await page?.screenshot({ path: join(output, 'failure.png') }).catch(() => {})

@@ -87,7 +87,7 @@ export function CheckReportDetails({ report, applicability, retry, recheck, item
       </li>)}
     </ol> : report.product && <HistoricalCheckProduct product={report.product} active={active} />)}
     {showContext && selected && !report.results.some(result => result.item_id === selected.id) && <>
-      <p>{uiText("本报告要求 ·")} {selected.label} · {selected.requirement}</p>{sourceAction?.(selected)}
+      <p>{selected.label !== '专业审看' && uiText("本报告要求 ·")} {uiText(selected.label)} · {selected.requirement}</p>{sourceAction?.(selected)}
     </>}
     {!!report.executions?.length && <ul aria-label={uiText("模型检查执行状态")}>
       {report.executions.filter(execution => !itemId || execution.item_id === itemId).map(execution => {
@@ -108,7 +108,7 @@ export function CheckReportDetails({ report, applicability, retry, recheck, item
       return <article key={result.item_id}><strong>{uiText(outcomes[result.outcome])}</strong>
         {report.product && <p>{uiText("此结论仅适用于固定历史产物")}</p>}
         {status && <p role="status">{uiText(status)}</p>}
-        {item && <><p>{uiText("本报告要求 ·")} {uiText(item.label)} · {item.requirement}</p><details><summary>{uiText("历史来源身份")}</summary><p>{item.source.card_id} / {item.field_id}</p></details>{!item.standard && sourceAction?.(item)}</>}
+        {item && <><p>{item.label !== '专业审看' && uiText("本报告要求 ·")} {uiText(item.label)} · {item.requirement}</p><details><summary>{uiText("历史来源身份")}</summary><p>{item.source.card_id} / {item.field_id}</p></details>{!item.standard && sourceAction?.(item)}</>}
         {item?.scope_editable && item.scope_note && <p>{uiText("本轮检查范围：")}{item.scope_note}</p>}
         {item?.standard && <StandardScope item={item} />}
         <p>{result.message}</p>
