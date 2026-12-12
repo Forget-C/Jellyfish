@@ -1494,7 +1494,11 @@ class TaskWorker:
         snapshot = task.input_snapshot
         observation = snapshot['observation']
         category = snapshot.get('check_category', 'P01')
-        if category == 'joint':
+        if category == 'materials':
+            from app.services.generation_canvas.material_checks import observe_materials
+            results = await observe_materials(self.sessions, task, await self._frozen_text_model(task))
+            result = {'results': {key: value.model_dump(mode='json') for key, value in results.items()}} if results else None
+        elif category == 'joint':
             from app.services.generation_canvas.joint_evidence import observe_joint
             item = await observe_joint(self.sessions, task, await self._frozen_text_model(task))
             result = item.model_dump(mode='json') if item is not None else None

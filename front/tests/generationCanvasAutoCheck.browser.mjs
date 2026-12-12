@@ -108,7 +108,13 @@ try {
   saved.document.edges.push({ id: 'link', source_card: 'asset', source_port: 'check_basis', target_card: 'independent', target_port: 'check_basis' })
   saved.document.input_order.independent = { check_basis: ['link'] }
   saved.document.cards.push({ id: 'multi', type: 'review.check', check_model_id: 'auto-vision',
-    acceptance_requirements: [{ id: 'red', content: '保持红色背景' }] })
+    acceptance_requirements: [{ id: 'red', content: '保持红色背景' },
+      { id: 'pair', content: '@图片3 与 @图片1 对照颜色', document: { segments: [
+        { kind: 'reference', id: 'third', source: { canvas_id: canvas.id, card_id: 'm', port_id: 'image', position: 2 } },
+        { kind: 'text', id: 'separator', text: ' 与 ' },
+        { kind: 'reference', id: 'first', source: { canvas_id: canvas.id, card_id: 'm', port_id: 'image', position: 0 } },
+        { kind: 'text', id: 'question', text: ' 对照颜色' },
+      ] } }] })
   for (const source of ['m', 'asset']) {
     saved.document.edges.push({ id: 'multi-' + source, source_card: source, source_port: 'check_basis', target_card: 'multi', target_port: 'check_basis' })
   }
@@ -127,9 +133,12 @@ try {
   await page.getByRole('tab', { name: '生成后检查', exact: true }).click()
   await page.getByRole('button', { name: '批量验收' }).click()
   const plan = page.getByRole('dialog', { name: '逐份验收', exact: true })
-  await plan.getByText('已选 4 份 · 预计调用 4 次', { exact: true }).waitFor()
+  await plan.getByText('已选 5 份 · 预计调用 5 次', { exact: true }).waitFor()
   assert.equal((await request(`${api}/test/image-controls`)).check_calls.length, 2)
-  await plan.getByRole('checkbox').last().uncheck()
+  const comparison = plan.getByRole('checkbox', { name: /@图片3 与 @图片1 对照颜色/ })
+  assert.ok(await comparison.isChecked())
+  await comparison.uncheck()
+  await plan.getByRole('checkbox').nth(3).uncheck()
   await plan.getByText('已选 3 份 · 预计调用 3 次', { exact: true }).waitFor()
   await plan.getByRole('button', { name: '确认逐份验收' }).click()
   await plan.getByRole('button', { name: '查看报告' }).nth(2).click()

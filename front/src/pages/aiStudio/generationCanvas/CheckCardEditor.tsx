@@ -21,6 +21,7 @@ import './checkCard.css'
 export function checkReportLabel(report: CanvasCheckReportRead) {
   const time = new Date(report.created_at).toLocaleString(currentLanguage(), { hour12: false })
   if (report.joint_products?.length) return `${time} · ${uiText("衔接检查")} · ${report.joint_products.map(row => row.source.card_id).join(' → ')}`
+  if (report.materials?.length) return `${time} · ${uiText("多材料验收")} · ${report.materials.map(row => row.token).join(' → ')}`
   if (report.content) return `${time} · ${uiText("产物验收")} · ${report.content.card_id} · ${uiText("修订")} ${report.basis.revision}`
   const subject = report.product ? uiText("产物 {{position}} · 运行 {{run}}", { position: report.product.position + 1, run: report.product.run_id.slice(0, 8) }) : uiText("目标 {{id}}", { id: report.basis.target_card_id.slice(0, 8) })
   return `${time} · ${uiText(report.automatic ? '自动生成后' : report.product ? '生成后' : '生成前')} · ${uiText(report.recheck ? '复核' : report.scope === 'item' ? '单项' : '整卡')} · ${subject}`
@@ -33,7 +34,7 @@ function ReportChanges({ report }: { report: CanvasCheckReportRead }) {
   const saved = !report.automatic && savedCard?.type === 'review.check' ? savedCard as CheckCard : undefined
   const config = report.configuration
   const sorted = (values?: string[]) => JSON.stringify([...(values || [])].sort())
-  const post = !!(report.product || report.content)
+  const post = !!(report.product || report.content || report.materials?.length)
   const rangeChanged = saved && config && (sorted(config.categories) !== sorted(post ? saved.post_check_categories : saved.enabled_categories)
     || sorted(config.disabled_items) !== sorted(saved.disabled_items?.filter(id => id.startsWith('R') === post))
     || !post && JSON.stringify(Object.entries(config.scope_notes).sort()) !== JSON.stringify(Object.entries(saved.scope_notes || {}).sort()))
@@ -66,7 +67,7 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
   const models = (state.models || []).filter(model => model.category === 'text')
   const modelOptions = models.map(model => ({ value: model.id, label: model.name }))
   if (card.check_model_id && !models.some(model => model.id === card.check_model_id)) modelOptions.push({ value: card.check_model_id, label: uiText("已保存的模型暂不可用") })
-  const visibleReports = reports.filter(report => filter === 'all' || (filter === 'post') === !!(report.product || report.content))
+  const visibleReports = reports.filter(report => filter === 'all' || (filter === 'post') === !!(report.product || report.content || report.materials?.length))
   const selectedId = state.selectedReportId
   const { reportSelection } = state
   const selectedItemId = reportSelection?.itemId
@@ -194,7 +195,7 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
     </details>}
   </section>
   const history = <section className="canvas-editor-tab-page generation-check-page generation-check-report" aria-label={uiText("检查报告")}>
-    <label>{uiText("记录范围")}<Select aria-label={uiText("检查记录筛选")} value={filter} onChange={value => { setFilter(value); state.setSelectedReportId(reports.find(row => value === 'all' || (value === 'post') === !!(row.product || row.content))?.id) }} options={[{ value: 'all', label: uiText("全部") }, { value: 'pre', label: uiText("生成前") }, { value: 'post', label: uiText("生成后") }]} /></label>
+    <label>{uiText("记录范围")}<Select aria-label={uiText("检查记录筛选")} value={filter} onChange={value => { setFilter(value); state.setSelectedReportId(reports.find(row => value === 'all' || (value === 'post') === !!(row.product || row.content || row.materials?.length))?.id) }} options={[{ value: 'all', label: uiText("全部") }, { value: 'pre', label: uiText("生成前") }, { value: 'post', label: uiText("生成后") }]} /></label>
     {visibleReports.length > 0 && <label>{uiText("检查报告")}<Select aria-label={uiText("选择检查报告")} placeholder={uiText("请选择检查报告")} value={report?.id} onChange={selectReport} options={visibleReports.map(entry => ({ value: entry.id, label: checkReportLabel(entry) }))} /></label>}
     {report ? <>
       <ReportChanges report={report} />
@@ -203,16 +204,16 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
         onClick={() => { state.setPostTarget({ reportId: report.id, serial: Date.now() }); setTab('post') }}>
         {uiText("按当前标准重验此产物")}
       </Button>}
-      {hasReportItem ? <CheckReportDetails report={report} itemId={selectedItemId} showContext active={visible && tab === 'history'} models={state.models} applicability={report.product || report.content ? item => productApplicability(report, item, state.document) : applicability(report)} recheck={recheck}
+      {hasReportItem ? <CheckReportDetails report={report} itemId={selectedItemId} showContext active={visible && tab === 'history'} models={state.models} applicability={report.product || report.content || report.materials?.length ? item => productApplicability(report, item, state.document) : applicability(report)} recheck={recheck}
         sourceAction={item => <>
-          {!report.product && !report.content && state.targets.includes(report.basis.target_card_id) &&
+          {!report.product && !report.content && !report.materials?.length && state.targets.includes(report.basis.target_card_id) &&
             <Button size="small" variant="quiet" onClick={() => {
               state.setTargetId(report.basis.target_card_id)
               state.openItem(item.id)
             }}>{uiText("定位检查项")}</Button>}
           {!item.standard && sourceAction(item, true)}
         </>}
-        retry={id => !report.product && !report.content && items.some(item => item.id === id && item.availability === 'ready') && <Button size="small" disabled={blocked} onClick={() => void run(id)}>{uiText("重新检查此项")}</Button>} />
+        retry={id => !report.product && !report.content && !report.materials?.length && items.some(item => item.id === id && item.availability === 'ready') && <Button size="small" disabled={blocked} onClick={() => void run(id)}>{uiText("重新检查此项")}</Button>} />
         : <p role="status">{uiText("指定报告条目暂不可用")}</p>}
       {selectedItemId && <Button variant="quiet" onClick={() => selectReport(report.id)}>{uiText("查看整份报告")}</Button>}
       {reports[0] && report.id !== reports[0].id && <Button variant="quiet" onClick={() => { setFilter('all'); state.openReport(reports[0].id) }}>{uiText("查看最新报告")}</Button>}
