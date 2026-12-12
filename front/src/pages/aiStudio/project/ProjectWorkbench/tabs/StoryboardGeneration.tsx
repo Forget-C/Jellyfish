@@ -4,7 +4,7 @@ import { useStoryboardImpact } from '../../../directing/useStoryboardImpact'
 import { intersects } from '../../../directing/StoryboardNotes'
 import { useStoryboardSubmission } from './useStoryboardSubmission'
 import { ObjectBatchButton, StoryboardRange } from './StoryboardRange'
-import { BatchVideoModelDialog, VideoModelInfo } from '../../../directing/StoryboardVideoModel'
+import { StoryboardVideoModelDialog, VideoModelInfo } from '../../../directing/StoryboardVideoModel'
 import { xStoryboardWindow } from '../../../directing/storyboardWindow'
 import { Alert, Button, Dropdown, Input, InputNumber, Modal, Select, Space } from 'antd'
 import { useEffect, useLayoutEffect, useState } from 'react'
@@ -38,7 +38,7 @@ type Props = {
 
 export function StoryboardGeneration({ temporary, projectId, chapterId, draft, progress, onDeliver, onDirty, onUpdate, onContext, cross, onCross, actions, autosave, blocked, sceneId, onScene }: Props) {
   const uiText = useUiText()
-  const [batch, setBatch] = useState(false)
+  const [modelTarget, setModelTarget] = useState<DraftScene | 'batch'>()
   const [submitting, setBusy] = useState(false)
   const busy = submitting || !!draft.delivering || blocked || temporary.pending
   const [error, setError] = useState('')
@@ -189,12 +189,12 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     </Modal>
     {unknown && <Alert type="warning" message={uiText("发起结果未知，请核实原请求")} action={
       <Button disabled={busy} onClick={() => submit(unknown)}>{uiText("核实发起结果")}</Button>} />}
-    {batch && <BatchVideoModelDialog draft={draft} chapterId={chapterId} projectId={projectId}
-      onSaved={onUpdate} onClose={() => setBatch(false)} />}
+    {modelTarget && <StoryboardVideoModelDialog scene={modelTarget === 'batch' ? undefined : modelTarget} draft={draft} chapterId={chapterId} projectId={projectId}
+      onSaved={onUpdate} onClose={() => setModelTarget(undefined)} />}
     <div className="storyboard-progress">
     <div className="storyboard-sidebar">
       {progress ? <><Space wrap>{summary}</Space>{navigation}</> :
-        <StoryboardRange draft={draft} extract={extract} current={configured} busy={busy} choose={onScene} select={select}
+        <StoryboardRange changeModel={setModelTarget} draft={draft} extract={extract} current={configured} busy={busy} choose={onScene} select={select}
           summary={<div className="storyboard-range-summary">
             {group(uiText("已选") + ' ' + selected.length + '/' + draft.scenes.length, selected)}
             {group(uiText("立即") + ' ' + pending.length, pending, undefined, uiText("立即生成") + ' ' + pending.length)}
@@ -204,7 +204,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
             {group(uiText("受阻") + ' ' + blockedScenes.length, blockedScenes, blockedReason)}
           </div>}>
           <ObjectBatchButton error={error} draft={draft} busy={busy} extract={extract} />
-          <Button disabled={busy || !selected.length} onClick={() => setBatch(true)}>{uiText("目标视频模型")}</Button>
+          <Button disabled={busy || !selected.length} onClick={() => setModelTarget('batch')}>{uiText("目标视频模型")}</Button>
         </StoryboardRange>}
     </div>
     <WorkspaceScrollPanel key={progress ? current?.scene.id : configured.id}>
@@ -246,7 +246,10 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
             <dt>{uiText("对象参考")}</dt>
             {!context?.objects?.length && <dd>{uiText("未指定")}</dd>}
             {context?.objects?.map(item => <dd key={item.id}>{item.name} · {item.excerpt}</dd>)}
-            <dt>{uiText("目标视频模型")}</dt><dd>{context?.model_name || uiText("仅生成分镜设计")}</dd>
+            <dt>{uiText("目标视频模型")}</dt><dd>
+              {context?.model_name || uiText("仅生成分镜设计")}
+              {!progress && <Button type="link" disabled={busy} onClick={() => setModelTarget(scene)}>{uiText("更换模型")}</Button>}
+            </dd>
             <dd><VideoModelInfo model={context?.model_id} /></dd>
             {context?.individual_model && <dd>{uiText("已单独配置")}</dd>}
           </dl>

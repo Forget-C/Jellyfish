@@ -120,7 +120,7 @@ async def save_context(db, project_id, chapter_id, draft_id, body):
 
 
 async def apply_video_model(db, project_id, chapter_id, draft_id, body):
-    """批量选模与失效范围计算共用一次草稿修订。"""
+    """单场或批量选模与失效范围计算共用一次草稿修订。"""
     row = await lock_draft(db, project_id, chapter_id, draft_id)
     row.record_action()
     await storyboard_context.apply_video_model(db, row, read_draft(row), body)

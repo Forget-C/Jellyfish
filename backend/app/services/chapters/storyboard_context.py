@@ -54,6 +54,7 @@ class SceneContext(Contract):
     model_id: str | None = None
     model_name: str | None = None
     individual_model: bool = False
+    batch_model: bool = False
     objects: list[AdoptedObject] = Field(default_factory=list)
     reviewed_task: str | None = None
     partial_object_task: str | None = None
@@ -89,6 +90,7 @@ async def prepare_context(db, project_id, row, draft, edit: SceneContextEdit):
     await adopt_objects(db, project_id, draft, edit, context)
     previous = draft.contexts.get(scene.id, SceneContext())
     context.individual_model = previous.individual_model or edit.model_changed or previous.model_id != context.model_id
+    context.batch_model = previous.batch_model and not context.individual_model
     if edit.shooting_notes is not None:
         update_notes(row, draft, edit.shooting_notes)
     if (previous.note, previous.model_id, previous.objects) != (context.note, context.model_id, context.objects):
@@ -99,15 +101,16 @@ async def prepare_context(db, project_id, row, draft, edit: SceneContextEdit):
 
 
 class BatchVideoModel(Contract):
-    """仅在用户明确选择时覆盖本场单独设置的模型或纯设计选项。"""
+    """单独设置指定场次，未指定场次时仅批量更新勾选范围。"""
 
     revision: int
     model_id: Identity | None
+    scene_id: Identity | None = None
     overwrite: bool = False
 
 
 async def apply_video_model(db, row, draft, edit: BatchVideoModel):
-    """锁内按当前勾选范围一次应用，不改动对象和解释。"""
+    """单场改选与勾选范围无关，均只更新模型与来源，不改动对象和解释。"""
     if row.stage != 'configure' or row.revision != edit.revision:
         raise HTTPException(409, '请刷新后核对生成范围')
     option = await video_option(db, edit.model_id) if edit.model_id else None
@@ -116,14 +119,18 @@ async def apply_video_model(db, row, draft, edit: BatchVideoModel):
     count = 0
     for scene in draft.scenes:
         context = draft.contexts.get(scene.id, SceneContext())
-        if not scene.selected or (context.individual_model and not edit.overwrite):
+        if edit.scene_id:
+            if scene.id != edit.scene_id:
+                continue
+        elif not scene.selected or (context.individual_model and not edit.overwrite):
             continue
         count += 1
         if context.model_id != edit.model_id:
             changed.add(scene.id)
         context.model_id = edit.model_id
         context.model_name = option.name if option else None
-        context.individual_model = False
+        context.individual_model = edit.scene_id is not None
+        context.batch_model = not context.individual_model
         contexts[scene.id] = context.model_dump(mode='json')
     if not count:
         raise HTTPException(422, '没有可应用的场次')

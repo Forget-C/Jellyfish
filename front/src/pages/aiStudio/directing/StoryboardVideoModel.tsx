@@ -2,7 +2,7 @@ import { useStoryboardImpact } from './useStoryboardImpact'
 import { xStoryboardWindow } from './storyboardWindow'
 import { Alert, Button, Modal, Radio, Select, Space } from 'antd'
 import { useEffect, useState } from 'react'
-import { StudioGenerationCanvasesService, StudioChaptersService, type CanvasModelOption, type DraftRead } from '../../../services/generated'
+import { StudioGenerationCanvasesService, StudioChaptersService, type CanvasModelOption, type DraftRead, type DraftScene } from '../../../services/generated'
 import { apiErrorMessage } from '../../../services/apiErrorMessage'
 import { useUiText } from '../../../uiText'
 import { VIDEO_MODES } from '../models/MediaCapabilityFields'
@@ -68,46 +68,39 @@ export function VideoModelInfo({ model }: { model?: string | null }) {
   </>
 }
 
-export function BatchVideoModelDialog({ draft, projectId, chapterId, onClose, onSaved }: {
-  draft: DraftRead; projectId: string; chapterId: string; onClose: () => void; onSaved: (draft: DraftRead) => void
+export function StoryboardVideoModelDialog({ scene, draft, projectId, chapterId, onClose, onSaved }: {
+  scene?: DraftScene; draft: DraftRead; projectId: string; chapterId: string; onClose: () => void; onSaved: (draft: DraftRead) => void
 }) {
   const uiText = useUiText()
-  const [model, setModel] = useState<string | null>(null)
+  const [model, setModel] = useState<string | null>(scene ? draft.contexts?.[scene.id]?.model_id ?? null : null)
   const [overwrite, setOverwrite] = useState(false)
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const selected = draft.scenes.filter(scene => scene.selected !== false)
   const confirmImpact = useStoryboardImpact(draft)
   const defaults = selected.filter(scene => !draft.contexts?.[scene.id]?.individual_model)
-  const targets = overwrite ? selected : defaults
-  const affected = new Set<string>()
-  for (const scene of selected) {
-    if ((targets.includes(scene) && (draft.contexts?.[scene.id]?.model_id ?? null) !== model)
-      || (scene.predecessor_id && affected.has(scene.predecessor_id))) affected.add(scene.id)
-  }
-  const rerun = draft.scenes.filter(scene => affected.has(scene.id) && draft.runs?.some(run => run.scene_id === scene.id))
+  const targets = scene ? [scene] : overwrite ? selected : defaults
+  const changed = targets.filter(item => (draft.contexts?.[item.id]?.model_id ?? null) !== model)
   const save = async () => {
     setSaving(true)
     try {
-      if (!await confirmImpact(targets.filter(item => affected.has(item.id) &&
-        (draft.contexts?.[item.id]?.model_id ?? null) !== model).map(item => item.id))) { setSaving(false); return }
+      if (!await confirmImpact(changed.map(item => item.id))) { setSaving(false); return }
       const { data } = await StudioChaptersService.applyStoryboardVideoModel({ xStoryboardWindow, projectId, chapterId, draftId: draft.id,
-        requestBody: { revision: draft.revision, model_id: model, overwrite } })
+        requestBody: { revision: draft.revision, model_id: model, scene_id: scene?.id, overwrite } })
       if (!data) throw new Error(uiText("草稿保存失败"))
       onSaved(data)
       onClose()
     } catch (cause) { setError(apiErrorMessage(cause)); setSaving(false) }
   }
-  return <Modal open zIndex={2000} title={uiText("应用到所选场次")} okText={uiText("确认应用")} cancelText={uiText("取消")}
+  return <Modal open zIndex={2000} title={scene ? uiText("改选目标视频模型") : uiText("应用到所选场次")} okText={uiText("确认应用")} cancelText={uiText("取消")}
     onCancel={() => { if (!saving) onClose() }} confirmLoading={saving} okButtonProps={{ disabled: !targets.length }} onOk={() => void save()}>
     <VideoModelPicker model={model} onChange={setModel} />
-    <Radio.Group value={overwrite} onChange={event => setOverwrite(event.target.value)}>
-      <Radio value={false}>{uiText("仅未单独配置（{{count}} 场）", { count: defaults.length })}</Radio>
+    {!scene && <Radio.Group value={overwrite} onChange={event => setOverwrite(event.target.value)}>
+      <Radio value={false}>{uiText("仅未单独设置（{{count}} 场）", { count: defaults.length })}</Radio>
       <Radio value={true}>{uiText("覆盖全部所选（{{count}} 场）", { count: selected.length })}</Radio>
-    </Radio.Group>
+    </Radio.Group>}
     <p>{uiText("应用范围")} · {targets.map(scene => scene.title).join('、') || uiText("无")}</p>
     {overwrite && <p>{uiText("所选场次的单独设置将被清除")}</p>}
-    {!!rerun.length && <Alert type="warning" message={uiText("需要重新生成")} description={rerun.map(scene => scene.title).join('、')} />}
     {error && <Alert type="error" message={error} />}
   </Modal>
 }
