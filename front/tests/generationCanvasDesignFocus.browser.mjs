@@ -91,6 +91,20 @@ try {
       assert.deepEqual(labels, ['可见结果内容', '叙事作用内容', '预计时长内容'])
       assert.equal(await detail.getByRole('region', { name: '镜头制作' }).evaluate(node => !!(node.compareDocumentPosition(document.querySelector('[aria-label="预计时长内容"]')) & Node.DOCUMENT_POSITION_PRECEDING)), true)
     }
+    if (id === 'shot') {
+      const box = await detail.boundingBox()
+      assert.ok(box.width >= 760 && box.width <= 800 && box.height < 580, JSON.stringify(box))
+      const [result, role, duration] = await detail.getByRole('textbox', { name: /内容$/ }).all()
+      const [first, left, right] = await Promise.all([result, role, duration].map(field => field.boundingBox()))
+      assert.ok(first.height <= 40 && first.y < left.y && left.y === right.y)
+      assert.ok(left.width / right.width > 1.9 && left.width / right.width < 2.1)
+      assert.ok(Math.abs(first.width - (right.x + right.width - left.x)) < 1)
+      assert.match(await duration.getAttribute('aria-placeholder'), /3～5 秒/)
+      assert.equal(await detail.getByText('设计参数', { exact: true }).count(), 0)
+      await page.setViewportSize({ width: 390, height: 844 })
+      assert.ok((await role.boundingBox()).y < (await duration.boundingBox()).y)
+      await page.setViewportSize({ width: 1440, height: 1000 })
+    }
     const heading = detail.locator('.design-preset-advanced-heading')
     assert.equal(await heading.evaluate(node => !!node.closest('.design-preset-advanced')), false, `${definition.title}: heading stays outside scrolling content`)
     const headingBox = await heading.boundingBox()
@@ -101,7 +115,7 @@ try {
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: width === 1440 ? 1000 : 844 })
       for (const token of await detail.locator('.generation-prompt-token').all()) assert.deepEqual(await token.evaluate(node => { const style = getComputedStyle(node); return [style.fontSize, style.fontWeight] }), ['14px', '400'])
-      for (const metadata of await detail.locator('.design-field-metadata').all()) assert.deepEqual(await metadata.evaluate(node => { const style = getComputedStyle(node); return [style.fontSize, style.fontWeight, style.whiteSpace] }), ['11px', '400', 'nowrap'])
+      for (const metadata of await detail.locator('.design-field-metadata').all()) assert.deepEqual(await metadata.evaluate(node => { const style = getComputedStyle(node); return [style.fontSize, style.fontWeight, style.whiteSpace] }), [id === 'shot' ? '12px' : '11px', '400', 'nowrap'])
       const revision = detail.locator('.design-preset-revision')
       assert.equal(await revision.evaluate(node => { const box = node.getBoundingClientRect(), parent = node.closest('.generation-editor-actions').getBoundingClientRect(); return box.left >= parent.left && box.right <= parent.right && box.top >= parent.top && box.bottom <= parent.bottom }), true, `${id}: footer revision fits ${width}px`)
       const scopeButton = detail.getByRole('button', { name: /整卡适用限制/ })
@@ -128,6 +142,27 @@ try {
     await page.setViewportSize({ width: 1440, height: 1000 })
     console.log('CHECKED focus', definition.type)
   }
+  const shot = await openCanvasCard(page, 'shot')
+  const duration = shot.getByRole('textbox', { name: '预计时长内容' })
+  await duration.fill('3～5 秒')
+  const visible = shot.getByRole('textbox', { name: '可见结果内容' })
+  const initial = await shot.boundingBox()
+  await visible.fill('从窗外望向室内，人物沿墙慢慢前行。'.repeat(18))
+  const expanded = await shot.boundingBox()
+  assert.equal(expanded.y, initial.y)
+  assert.ok(expanded.height > initial.height + 60)
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 480 })
+    const bounds = await shot.boundingBox()
+    assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= 480)
+    await duration.scrollIntoViewIfNeeded()
+    const box = await duration.boundingBox()
+    assert.ok(box.y >= bounds.y && box.y + box.height <= bounds.y + bounds.height)
+  }
+  await shot.getByText(/revision [2-9]/).waitFor()
+  await page.reload()
+  await openCanvasCard(page, 'shot')
+  assert.equal(await duration.innerText(), '3～5 秒')
   console.log('Focus controls checked:', checked)
   assert.deepEqual(failures, [], 'focused controls must retain their entire outline on all four sides')
 } finally { await cleanup() }

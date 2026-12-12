@@ -72,7 +72,7 @@ try {
   const strip = detail.getByRole('region', { name: '关联来源', exact: true })
   await page.locator('[data-card-id="empty"]').press('Enter')
   await strip.waitFor()
-  const heading = detail.getByText('设计参数', { exact: true })
+  const heading = detail.getByRole('textbox', { name: '可见结果内容', exact: true })
   await delay(300)
   const before = await heading.boundingBox()
   assert.equal(await strip.locator('.generation-material-reference').count(), 0)
