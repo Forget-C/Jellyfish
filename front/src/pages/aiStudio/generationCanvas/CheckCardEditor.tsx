@@ -232,7 +232,9 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
   }}>
     <div className="generation-check-settings">
       <p>{uiText("生成目标")} <Tooltip title={targetName} trigger={['hover', 'focus', 'click']}><span tabIndex={0}>{targetName}</span></Tooltip></p>
-      {!direct && <label>{uiText("检查模型")}<Select aria-label={uiText("文字检查模型")} placeholder={uiText("沿用默认验收模型")} allowClear disabled={disabled || running} value={card.check_model_id ?? undefined} options={modelOptions} onChange={value => onChange({ ...card, check_model_id: value ?? null })} /></label>}
+      {!direct && (tab === 'history'
+        ? <p style={{ height: token.controlHeight }}>{report && <span>{uiText("检查模型")} · {state.modelName(report.check_model_id)}</span>}</p>
+        : <label>{uiText("本卡默认模型")}<Select aria-label={uiText("本卡默认模型")} placeholder={uiText("沿用默认验收模型")} allowClear disabled={disabled || running} value={card.check_model_id ?? undefined} options={modelOptions} onChange={value => onChange({ ...card, check_model_id: value ?? null })} /></label>)}
     </div>
     <ConfigProvider theme={{ components: { Switch: { colorPrimary: token.colorTextSecondary, colorPrimaryHover: token.colorText } } }}>
       <CanvasEditorFooter.Provider value={footer}>

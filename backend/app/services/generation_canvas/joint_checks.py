@@ -44,12 +44,19 @@ class CanvasJointChecks(CanvasPostChecks):
                          if shot and info.get('shot_card_id') == shot and info.get('role') == 'segment')
         products = await self.retained_products(canvas_id, ids)
         order = [key for _, key in ordered] if details.get(target, {}).get('role') == 'segment' else []
-        if order:
-            current = set(await self.db.scalars(select(CanvasCurrentOutput.result_set_id).where(
-                CanvasCurrentOutput.canvas_id == canvas_id, CanvasCurrentOutput.card_id.in_(order))))
-            products.sort(key=lambda row: row.result_set_id not in current)
-            if not set(order).issubset(row.source.card_id for row in products if row.result_set_id in current):
-                order = []
+        if len(order) < 2:
+            return CanvasJointChoices(products=products, segment_order=[])
+        current = set(await self.db.scalars(select(CanvasCurrentOutput.result_set_id).where(
+            CanvasCurrentOutput.canvas_id == canvas_id, CanvasCurrentOutput.card_id.in_(order))))
+        # 手工仍可选历史版本。仅完整且可用的当前产物可供界面和助手预填。
+        candidates = [row for row in products if row.result_set_id in current and row.generation_status == 'succeeded']
+        files = await owned_check_files(self.db, self.project_id, {row.file_id for row in candidates if row.file_id})
+        available = {(row.node_id, row.position) for row in candidates
+                     if row.file_id in files and files[row.file_id].type == row.modality}
+        if set(order).issubset(row.source.card_id for row in candidates if (row.node_id, row.position) in available):
+            products.sort(key=lambda row: (row.node_id, row.position) not in available)
+        else:
+            order = []
         return CanvasJointChoices(products=products, segment_order=order)
 
     async def _plan(self, canvas_id, card_id, body, *, lock):

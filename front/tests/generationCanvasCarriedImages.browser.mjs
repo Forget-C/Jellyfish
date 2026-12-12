@@ -40,7 +40,9 @@ try {
   assert.ok(uploaded.ok,await uploaded.clone().text());const file=(await uploaded.json()).data.id
   const identity=id=>({canvas_id:canvas.id,card_id:id,port_id:id==='reference'?'image':'text',position:0})
   const document={...canvas.document,cards:[{id:'reference',type:'content.image',file_id:file},
-    {id:'shot',type:'direction.shot',visible_result:{state:'proposal',document:{segments:[{id:'before',kind:'text',text:'参考人物：'},{id:'image',kind:'reference',source:identity('reference')}]}}},
+    {id:'second',type:'direction.shot',productions:[{model_card_id:'v1',role:'segment'},{model_card_id:'alt',role:'alternative'},{model_card_id:'v2',role:'segment'}]},
+    ...['v1','v2','alt'].map(id=>({id,type:'model.video'})),
+    {id:'shot',type:'direction.shot',productions:[{model_card_id:'image',role:'start_frame'}],visible_result:{state:'proposal',document:{segments:[{id:'before',kind:'text',text:'参考人物：'},{id:'image',kind:'reference',source:identity('reference')}]}}},
     {id:'image',type:'model.image',model_id:'canvas-image-model',prompt:{segments:[{id:'description',kind:'reference',binding_id:'use-shot'}]},input_bindings:[{id:'use-shot',input_port:'text',source:identity('shot')},{id:'direct-image',input_port:'image',prompt_owned:false,source:identity('reference')}]}],
     edges:[{id:'ref',source_card:'reference',source_port:'image',target_card:'shot',target_port:'image'}, {id:'design',source_card:'shot',source_port:'text',target_card:'image',target_port:'text'},
       {id:'direct-image-edge',source_card:'reference',source_port:'image',target_card:'image',target_port:'image'}],
@@ -50,7 +52,23 @@ try {
   const poll=async predicate=>{for(let i=0;i<80;i++){const state=await read();if(predicate(state))return state;await delay(100)}throw Error('carried save did not arrive')}
   const compiled=async()=> (await (await fetch(storyboardCanvasApi(base, canvas.id, `/cards/image/compile`))).json()).data
   await page.goto(`http://127.0.0.1:4667${storyboardCanvasPath(canvas)}`)
+  const lines = page.locator('.generation-production-edge')
+  const layout = page.getByRole('button', { name: '布局', exact: true })
+  await layout.click()
+  assert.equal(await lines.count(), 0)
+  const toggle = page.getByRole('button', { name: '显示全部制作连线', exact: true })
+  await toggle.click()
+  assert.deepEqual(await lines.locator('text').allTextContents(), ['制作片段 1', '备选拍法', '制作片段 2', '起始图'])
+  await toggle.click()
+  assert.equal(await lines.count(), 0)
+  await page.keyboard.press('Escape')
   await page.locator('[data-card-id="image"]').press('Enter')
+  await lines.locator('text').filter({ hasText: '起始图' }).waitFor({ state: 'attached' })
+  const material = page.locator('[data-generation-edge-id="design"] .canvas-edge-line')
+  assert.notEqual(await lines.locator('.canvas-edge-line').getAttribute('d'), await material.getAttribute('d'))
+  assert.notEqual(await lines.locator('.canvas-edge-line').evaluate(path => getComputedStyle(path).strokeDasharray), 'none')
+  assert.equal(await lines.count(), 1)
+  assert.equal((await read()).revision, 1)
   await page.getByRole('region',{name:'关联来源',exact:true}).getByRole('button',{name:/镜头卡/}).click()
   await poll(state=>state.document.cards.find(c=>c.id==='image').input_bindings?.length===2)
   await page.getByRole('region',{name:'随设计携带的素材',exact:true}).waitFor()
@@ -72,6 +90,14 @@ try {
   const field=page.getByRole('textbox',{name:'可见结果内容',exact:true})
   await field.waitFor();await delay(350);await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='可见结果内容')
   await page.screenshot({path:join(output,'carried-image-origin.png'),animations:'disabled'})
+  assert.deepEqual(await lines.locator('text').allTextContents(), ['起始图'])
+  const role = page.getByRole('combobox', { name: /的制作用途$/ })
+  await role.click()
+  await page.getByRole('option', { name: '结束图', exact: true }).click()
+  assert.deepEqual(await lines.locator('text').allTextContents(), ['结束图'])
+  await page.getByRole('button', { name: /^解除制作归属/ }).click()
+  assert.equal(await lines.count(), 0)
+  assert.equal(await material.count(), 1)
   await field.fill('改为纯文字风格')
   await poll(state=>state.document.cards.find(c=>c.id==='shot').visible_result.document.segments.every(s=>s.kind==='text'))
   await page.getByRole('button',{name:'关闭详情',exact:true}).click()
