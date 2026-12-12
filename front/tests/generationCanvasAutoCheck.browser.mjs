@@ -43,7 +43,9 @@ try {
   const canvas = await createStoryboardCanvas(base, '完整交付后自动检查')
   const canvasUrl = storyboardCanvasApi(base, canvas.id)
   const document = { ...canvas.document, cards: [
-    { id: 'm', type: 'model.image', model_id: 'canvas-image-model', config: { count: 3 } },
+    { id: 'm', type: 'model.image', model_id: 'canvas-image-model', config: { count: 3 }, input_bindings: [
+      { id: 'use-shot', input_port: 'text', source: { canvas_id: canvas.id, card_id: 'shot', port_id: 'text', position: 0 } },
+    ] },
     { id: 'shot', type: 'direction.shot', visible_result: { state: 'fact', text: '保持红色背景' } },
     { id: 'check', type: 'review.check', check_model_id: 'auto-vision' },
   ], edges: [

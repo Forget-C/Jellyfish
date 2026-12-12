@@ -7,12 +7,13 @@ from types import SimpleNamespace
 import pytest
 
 from app.task_worker import TaskWorker
-from tests.test_generation_canvas_checks import save_canvas
+from tests.test_generation_canvas_checks import save_canvas, shot_binding
 from tests.test_generation_canvas_runs import runtime  # noqa: F401
 
 
 async def save_requirements(runtime, cards, prompt=''):
     model = {'id': 'model', 'type': 'model.video', 'config': {'seconds': 5},
+             'input_bindings': [shot_binding(runtime.document, card['id']) for card in cards if card['type'] == 'direction.shot'],
              'prompt': {'segments': [{'id': 'brief', 'kind': 'text', 'text': prompt}]}}
     edges = [{'id': f"use-{card['id']}", 'source_card': card['id'], 'source_port': 'text',
               'target_card': 'model', 'target_port': 'text'} for card in cards]

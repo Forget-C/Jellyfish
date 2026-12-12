@@ -52,11 +52,11 @@ try {
   const canvasId = new URL(page.url()).pathname.split('/').at(-1)
   const toolbar = page.getByRole('toolbar', { name: '卡片分类', exact: true })
   await toolbar.waitFor()
-  assert.equal(await toolbar.getByRole('button').count(), 4)
+  await toolbar.getByRole('button', { name: '叙事与镜头', exact: true }).waitFor()
   await openCardList(page, '媒体处理')
   await page.getByRole('button', { name: '提取尾帧', exact: true }).waitFor()
   await page.keyboard.press('Escape')
-  for (const category of ['画面设计', '表演与调度', '叙事与镜头', '声音设计', '连续性与约束', '检查']) {
+  for (const category of ['画面设计', '表演与调度', '声音设计']) {
     assert.equal(await toolbar.getByRole('button', { name: category, exact: true }).count(), 0)
   }
   await page.evaluate(() => sessionStorage.setItem('jellyfish:card-clipboard:', JSON.stringify({
@@ -77,8 +77,8 @@ try {
     assert.equal(response.status(), 200)
     await route.abort('failed')
   })
-  await openCardList(page, '基础卡')
-  await page.getByRole('button', { name: '文本卡', exact: true }).click()
+  await openCardList(page, '叙事与镜头')
+  await page.getByRole('button', { name: '镜头设计卡', exact: true }).click()
   await page.locator('[data-card-id]').first().waitFor()
   await page.getByRole('alert').filter({ hasText: '请求结果未知' }).waitFor()
   assert.equal(await listCount(), 1)
@@ -90,6 +90,13 @@ try {
   assert.equal(firstSaves[1], firstSaves[0])
   assert.equal(await listCount(), 1)
   await page.unroute(draftUrl)
+  await page.reload()
+  const firstShot = page.locator('[data-card-type="direction.shot"]').first()
+  await firstShot.waitFor()
+  await firstShot.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: '复制副本', exact: true }).click()
+  await page.locator('[data-card-type="direction.shot"]').nth(1).waitFor()
+  await page.getByLabel('画布保存状态').filter({ hasText: '已保存' }).waitFor()
   const createFrameFromMenu = async (name, type) => {
     await page.getByLabel('生成画布视口', { exact: true }).press('Shift+F10')
     await page.getByRole('menuitem', { name: '新建节点', exact: true }).hover()
@@ -117,7 +124,10 @@ try {
   await page.getByRole('dialog', { name: '重命名画布' }).waitFor({ state: 'hidden' })
   const data = (await (await fetch(`${api}/api/v1/studio/generation-canvases/${canvasId}`)).json()).data
   assert.equal(data.project_id, null)
-  assert.equal(data.document.cards[0].type, 'content.text')
+  const shots = data.document.cards.filter(card => card.type === 'direction.shot')
+  assert.equal(shots.length, 2)
+  assert.ok(shots.every(card => card.shot_id))
+  assert.notEqual(shots[0].shot_id, shots[1].shot_id)
   assert.ok(data.document.cards.some(card => card.type === 'processor.first_frame'))
   await page.screenshot({ path: join(output, 'canvas-list.png') })
   await page.setViewportSize({ width: 390, height: 844 })

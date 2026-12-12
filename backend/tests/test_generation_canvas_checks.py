@@ -8,12 +8,18 @@ from app.models.llm import Provider
 from tests.test_generation_canvas_api import canvas_client, canvas_file_store  # noqa: F401
 
 
+def shot_binding(document, source='shot'):
+    """Check fixtures explicitly use a shot. A connection alone is only a candidate."""
+    return {'id': f'input-{source}', 'input_port': 'text',
+            'source': {'canvas_id': document['id'], 'card_id': source, 'port_id': 'text', 'position': 0}}
+
+
 def duration_canvas(document):
     """本次生成明确采用的镜头时长，另有一张未采用设计作对照。"""
     document.update(cards=[
         {'id': 'shot', 'type': 'direction.shot', 'estimated_duration': {'text': '12 秒', 'state': 'proposal'}},
         {'id': 'unused', 'type': 'direction.shot', 'estimated_duration': {'text': '30 秒', 'state': 'fact'}},
-        {'id': 'model', 'type': 'model.video', 'config': {'seconds': 5}},
+        {'id': 'model', 'type': 'model.video', 'config': {'seconds': 5}, 'input_bindings': [shot_binding(document)]},
         {'id': 'check', 'type': 'review.check'},
     ], edges=[
         {'id': 'adopt', 'source_card': 'shot', 'source_port': 'text', 'target_card': 'model', 'target_port': 'text'},
@@ -139,7 +145,8 @@ async def test_check_item_applicability_is_independent_of_revision_and_enabled_s
     document['cards'][2].update(model_id='canvas-video', config={'seconds': 5, 'ratio': '16:9'})
     document['cards'][3]['enabled_categories'] = ['P06']
     document['cards'] += [
-        {'id': 'second-model', 'type': 'model.video', 'model_id': 'canvas-video', 'config': {'seconds': 8, 'ratio': '16:9'}},
+        {'id': 'second-model', 'type': 'model.video', 'input_bindings': [shot_binding(document, 'unused')],
+         'model_id': 'canvas-video', 'config': {'seconds': 8, 'ratio': '16:9'}},
         {'id': 'second-check', 'type': 'review.check'},
     ]
     connect_check(document)

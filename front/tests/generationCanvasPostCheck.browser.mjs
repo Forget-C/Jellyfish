@@ -48,7 +48,9 @@ try {
   const controlUrl = `${api}/test/runtime-controls`
   const document = { ...canvas.document, cards: [
     { id: 'shot', type: 'direction.shot', visible_result: { text: '保留红伞', state: 'fact' } },
-    { id: 'target', type: 'model.text', model_id: 'canvas-runtime-text' },
+    { id: 'target', type: 'model.text', model_id: 'canvas-runtime-text', input_bindings: [
+      { id: 'use-shot', input_port: 'text', source: { canvas_id: canvas.id, card_id: 'shot', port_id: 'text', position: 0 } },
+    ] },
     { id: 'check', type: 'review.check', check_model_id: 'canvas-runtime-text' },
   ], edges: [
     { id: 'adopt', source_card: 'shot', source_port: 'text', target_card: 'target', target_port: 'text' },

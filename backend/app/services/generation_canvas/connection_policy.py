@@ -51,7 +51,8 @@ def connection_policies(cards):
             for output, port in options:
                 mode = 'candidate'
                 if len(options) == 1:
-                    if source.type.startswith('direction.') and target.type.startswith('model.') and output == port == 'text':
+                    if (source.type.startswith('direction.') and source.type != 'direction.shot'
+                            and target.type.startswith('model.') and output == port == 'text'):
                         mode = 'adopt_design'
                     elif source.type == 'direction.criterion' and target.type.startswith('direction.') and output == 'criterion' and port == 'acceptance_basis':
                         mode = 'associate_acceptance'

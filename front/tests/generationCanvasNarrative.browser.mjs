@@ -47,7 +47,9 @@ try {
     { id: 'shot', type: 'direction.shot', shot_id: 'reaction', name: '反应镜头' },
     { id: 'performance', type: 'direction.performance' },
     { id: 'photo', type: 'direction.camera', fields: { viewpoint: { state: 'proposal', text: '人物居右' } } },
-    { id: 'consumer', type: 'model.image', model_id: 'canvas-image-model' }],
+    { id: 'consumer', type: 'model.image', model_id: 'canvas-image-model', input_bindings: [
+      { id: 'use-shot', input_port: 'text', source: { canvas_id: canvas.id, card_id: 'shot', port_id: 'text', position: 0 } },
+    ] }],
     edges: [
       ...['overview', 'beat', 'event', 'shot'].map(id => ({ id: 'brief-' + id, source_card: 'brief', source_port: 'text', target_card: id, target_port: 'text' })),
       { id: 'event', source_card: 'event', source_port: 'event', target_card: 'shot', target_port: 'related_event' },
