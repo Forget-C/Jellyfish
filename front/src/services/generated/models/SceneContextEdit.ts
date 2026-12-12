@@ -10,6 +10,7 @@ export type SceneContextEdit = {
     scene_id: string;
     note?: string;
     model_id?: (string | null);
+    model_changed?: boolean;
     object_task?: (string | null);
     object_action?: 'saved' | 'skip' | 'adopt';
     choices?: Record<string, (string | null)>;

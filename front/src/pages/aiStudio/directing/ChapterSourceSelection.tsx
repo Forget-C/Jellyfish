@@ -9,10 +9,11 @@ import { readSourceSelection, textareaSpan } from './sourceSelection'
 export type SourceMark = { id: string; label: string; span: SourceSpan; candidate?: boolean }
 
 /** 只读原文与原生选区共用真实文本；边界标签用装饰层呈现，不进入复制或偏移。 */
-export function ChapterSourceSelection({ projectId, chapterId, browseKey = chapterId, raw, marks, span, pendingSpan, focusId, onSelect, onScene, actions, preserveFocusScroll = false, readOnly = false }: {
+export function ChapterSourceSelection({ projectId, chapterId, browseKey = chapterId, raw, marks, span, pendingSpan, focusId, locate, fontSize, onSelect, onScene, actions, preserveFocusScroll = false, readOnly = false }: {
   projectId: string; chapterId: string; browseKey?: string; raw: string; marks: SourceMark[]; span?: SourceSpan; pendingSpan?: SourceSpan; focusId?: string
   onSelect: (span?: SourceSpan) => void; onScene: (id: string) => void
   actions?: ReactNode; preserveFocusScroll?: boolean
+  locate?: SourceSpan; fontSize?: number
   readOnly?: boolean
 }) {
   const uiText = useUiText()
@@ -66,6 +67,12 @@ export function ChapterSourceSelection({ projectId, chapterId, browseKey = chapt
       plain.current?.setSelectionRange(chars.slice(0, pendingSpan?.start ?? span?.start ?? 0).join('').replace(/\r\n?/g, '\n').length, chars.slice(0, pendingSpan?.end ?? pendingSpan?.start ?? span?.start ?? 0).join('').replace(/\r\n?/g, '\n').length)
     }
   }, [native, raw, focusId])
+  useLayoutEffect(() => {
+    if (!locate) return
+    setNative(false)
+    const frame = requestAnimationFrame(() => root.current?.querySelector<HTMLElement>('[data-source-start="' + locate.start + '"]')?.scrollIntoView({ block: 'center' }))
+    return () => cancelAnimationFrame(frame)
+  }, [locate])
   const previousPending = useRef(pendingSpan)
   useLayoutEffect(() => {
     if (!pendingSpan && previousPending.current && plain.current) {
@@ -89,7 +96,7 @@ export function ChapterSourceSelection({ projectId, chapterId, browseKey = chapt
       </Space>
     </div>
     {native ? <>
-      <textarea ref={plain} aria-label={uiText("键盘或触屏选择原文")} className="chapter-source-native" readOnly value={raw} onScroll={event => rememberScroll(event.currentTarget.scrollTop)} onKeyDown={event => {
+      <textarea ref={plain} aria-label={uiText("键盘或触屏选择原文")} style={{ fontSize }} className="chapter-source-native" readOnly value={raw} onScroll={event => rememberScroll(event.currentTarget.scrollTop)} onKeyDown={event => {
         // 只读文本在部分平台上用方向键滚动；显式提供逐字符键盘选择，跳过 UTF-16 代理对。
         if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key) || event.altKey) return
         if (['ArrowLeft', 'ArrowRight'].includes(event.key) && (event.metaKey || event.ctrlKey)) return
@@ -110,7 +117,7 @@ export function ChapterSourceSelection({ projectId, chapterId, browseKey = chapt
       }} onSelect={event => {
         const input = event.currentTarget, value = textareaSpan(raw, input.selectionStart, input.selectionEnd, true)
         if (!readOnly && (value || document.activeElement === input)) onSelect(value)
-      }} /></> : <div ref={root} className="chapter-source-text" onScroll={event => rememberScroll(event.currentTarget.scrollTop)} onPointerDown={() => { dragging.current = true }} onClick={event => {
+      }} /></> : <div ref={root} style={{ fontSize }} className="chapter-source-text" onScroll={event => rememberScroll(event.currentTarget.scrollTop)} onPointerDown={() => { dragging.current = true }} onClick={event => {
         if (selectedByPointer.current) { selectedByPointer.current = false; return }
         if (!document.getSelection()?.isCollapsed) return
         const target = (event.target as HTMLElement).closest<HTMLElement>('[data-mark-id]')
@@ -122,7 +129,7 @@ export function ChapterSourceSelection({ projectId, chapterId, browseKey = chapt
         const confirmed = owners.filter(mark => !mark.candidate)
         const labels = marks.filter(mark => mark.span.start === start).map(mark => uiText("{{label}}开始", { label: mark.label }))
         const endings = marks.filter(mark => mark.span.end === end).map(mark => uiText("{{label}}结束", { label: mark.label }))
-        return <span key={start} data-source-start={start} data-mark-id={owners[0]?.id}
+        return <span key={start} data-source-start={start} data-current={owners.some(mark => mark.id === focusId) || locate?.start === start || undefined} data-mark-id={owners[0]?.id}
           className={`${confirmed.length ? 'source-assigned' : ''} ${owners.some(mark => mark.candidate) ? 'source-candidate' : ''} ${confirmed.length > 1 ? 'source-conflict' : ''} ${active ? 'source-selection' : ''}`}
           title={owners.map(mark => mark.label).join(' / ')}>
           {!!labels.length && <i aria-hidden="true" className="source-boundary" data-label={labels.join(' · ')} />}

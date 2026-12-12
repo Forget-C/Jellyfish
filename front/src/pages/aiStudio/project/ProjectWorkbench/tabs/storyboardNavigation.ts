@@ -86,5 +86,17 @@ export function useStoryboardLocation(project: string, chapter: string, draft: D
     panel.addEventListener('scroll', remember)
     return () => panel.removeEventListener('scroll', remember)
   }, [key, step, context, scene])
+  useLayoutEffect(() => {
+    const list = document.querySelector<HTMLElement>('#storyboard-config .storyboard-range-items, #storyboard-config .storyboard-progress-list')
+    if (!list) return
+    const listKey = key + ':list'
+    try { list.scrollTop = Number(localStorage.getItem(listKey)) || 0 } catch { /* 可继续切场。 */ }
+    list.querySelector<HTMLElement>('[aria-current="true"], [aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' })
+    const remember = () => {
+      try { localStorage.setItem(listKey, String(list.scrollTop)) } catch { /* 不影响操作。 */ }
+    }
+    list.addEventListener('scroll', remember)
+    return () => list.removeEventListener('scroll', remember)
+  }, [key, step, context, scene])
   return view
 }

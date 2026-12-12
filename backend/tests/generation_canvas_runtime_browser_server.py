@@ -254,7 +254,10 @@ class ControlledModel:
             return SimpleNamespace(content=json.dumps({'shots': [{'id': 'rain', 'excerpt': '窗外大雨。',
                 'object_ids': [args['objects'][0]['id']]}]}))
         if args.get('script_text') in ('窗外大雨。', '序。', '窗外', '大雨。') and 'mode' in args:
-            return SimpleNamespace(content=json.dumps({'shots': [{'id': 'rain', 'excerpt': args['script_text']}]}))
+            shot = {'id': 'rain', 'excerpt': args['script_text']}
+            if args['script_text'] == '序。':
+                shot['estimated_seconds'] = 5
+            return SimpleNamespace(content=json.dumps({'shots': [shot]}))
         assert '前门的阿同' in args['script_text']
         if os.environ.get('CANVAS_BROWSER_STORYBOARD_REEXTRACT') == '1' and '放下信封' in args['script_text']:
             revised = '前门的阿同放下信封。'
