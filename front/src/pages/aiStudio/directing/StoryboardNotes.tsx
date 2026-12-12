@@ -3,10 +3,10 @@ import { useEffect, useRef, useState } from 'react'
 import { StudioChaptersService, type DraftAnalysis, type DraftRead, type DraftScene, type DraftShootingNote } from '../../../services/generated'
 import { apiErrorMessage } from '../../../services/apiErrorMessage'
 import { useUiText } from '../../../uiText'
-import { textareaSpan } from './sourceSelection'
+import { selectionSpan, sourceSlice, textareaSpan } from './sourceSelection'
 import { xStoryboardWindow } from './storyboardWindow'
 
-export function intersects(note: DraftShootingNote, scene: DraftScene) {
+export function intersects(note: Pick<DraftShootingNote, 'scope'>, scene: DraftScene) {
   return !note.scope || (note.scope.start < scene.span.end && scene.span.start < note.scope.end)
 }
 
@@ -28,8 +28,11 @@ export function StoryboardNotes({ projectId, chapterId, draft, scene, notes, onC
   const uiText = useUiText()
   const source = useRef<HTMLTextAreaElement>(null)
   const [reading, setReading] = useState<'select' | 'locate'>()
+  const [selecting, setSelecting] = useState<string>()
+  const [ranges, setRanges] = useState(new Map<string, DraftShootingNote['scope']>())
   const opener = useRef<HTMLElement>()
-  const read = (button: HTMLElement, mode: 'select' | 'locate') => {
+  const read = (button: HTMLElement, mode: 'select' | 'locate', issueId?: string) => {
+    setSelecting(issueId)
     opener.current = button
     setReading(mode)
     source.current?.focus()
@@ -58,6 +61,8 @@ export function StoryboardNotes({ projectId, chapterId, draft, scene, notes, onC
   }, [chapterId, projectId, draft.id, reload])
   const analyze = async () => {
     setError('')
+    setRanges(new Map())
+    setReading(undefined)
     setAnalysis({ status: 'queued' })
     try {
       await StudioChaptersService.analyzeStoryboardNotes({ projectId, chapterId, draftId: draft.id,
@@ -65,8 +70,8 @@ export function StoryboardNotes({ projectId, chapterId, draft, scene, notes, onC
       setReload(value => value + 1)
     } catch (cause) { setError(apiErrorMessage(cause)); setAnalysis(undefined) }
   }
-  const add = (text = '', scope?: DraftShootingNote['scope']) => {
-    onChange([...notes, { id: crypto.randomUUID(), choice: 'adopt', source: text ? 'check' : 'user', text, scope }])
+  const add = (scope?: DraftShootingNote['scope']) => {
+    onChange([...notes, { id: crypto.randomUUID(), choice: 'adopt', source: 'user', text: '', scope }])
   }
   const select = () => {
     const input = source.current
@@ -76,7 +81,8 @@ export function StoryboardNotes({ projectId, chapterId, draft, scene, notes, onC
     }
     const scope = textareaSpan(draft.raw_text, input.selectionStart, input.selectionEnd)
     if (!scope) return
-    add('', scope)
+    if (selecting) setRanges(new Map(ranges).set(selecting, scope))
+    else add(scope)
     setError('')
     closeReader()
   }
@@ -90,6 +96,32 @@ export function StoryboardNotes({ projectId, chapterId, draft, scene, notes, onC
       input.setSelectionRange(scope ? offset(scope.start) : 0, scope ? offset(scope.end) : input.value.length)
     })
   }
+  const issues = analysis?.report?.issues ?? []
+  const suggestions = issues.filter(issue => !issue.suggestion || !notes.some(note =>
+    note.text === issue.suggestion && (note.excerpt || '') === (issue.excerpt || ''))).map(issue => {
+    const quote = issue.excerpt ?? ''
+    const start = draft.raw_text.indexOf(quote)
+    const basis = quote && start >= 0 && start === draft.raw_text.lastIndexOf(quote)
+      ? selectionSpan(draft.raw_text, start, start + quote.length) : undefined
+    const missing = issue.scope !== 'chapter' && (issue.scope !== 'excerpt' || !basis)
+    const scope = missing ? ranges.get(issue.id)
+      : issue.scope === 'chapter' ? null : basis
+    const target = issue.proposed_change === 'update' ? notes.find(note => note.id === issue.note_id) : undefined
+    const canApply = scope !== undefined && (issue.proposed_change === 'add' || !!target)
+    const batch = canApply && issue.proposed_change === 'add' && !issue.note_id &&
+      (issue.kind === 'optional' || issue.kind === 'supported') &&
+      !notes.some(note => note.text === issue.suggestion) && !issues.some(other => other !== issue && other.suggestion === issue.suggestion)
+    const decision = (choice: DraftShootingNote['choice']): DraftShootingNote => ({
+      id: crypto.randomUUID(), text: issue.suggestion || issue.problem, excerpt: quote, source: 'check', scope, choice,
+    })
+    const apply = (choice: DraftShootingNote['choice']) => {
+      const value = decision(choice)
+      if (target && choice !== 'skip') onChange(notes.map(note => note === target ? { ...target, ...value, id: target.id } : note))
+      else onChange([...notes, value])
+    }
+    return { issue, basis, scope, missing, target, canApply, batch, decision, apply }
+  })
+  const batch = suggestions.filter(item => item.batch)
   return <>
     <Space wrap>
       <Button loading={busy} onClick={() => void analyze()}>{uiText("分析全章解释")}</Button>
@@ -98,9 +130,32 @@ export function StoryboardNotes({ projectId, chapterId, draft, scene, notes, onC
       <span>{uiText("可跳过")}</span>
     </Space>
     {(error || analysis?.error) && <Alert type="error" message={error || analysis?.error} />}
-    {analysis?.report?.issues?.map(issue => <p key={issue.id}>{issue.problem} {issue.excerpt}
-      {issue.suggestion && <Button disabled={notes.some(item => item.text === issue.suggestion)}
-        onClick={() => add(issue.suggestion)}>{uiText("添加建议")} · {issue.suggestion}</Button>}</p>)}
+    {!!batch.length && <Button onClick={() => onChange([...notes, ...batch.map(item => item.decision('adopt'))])}>
+      {uiText("采用无冲突建议（{{count}}）", { count: batch.length })}
+    </Button>}
+    {suggestions.map(({ issue, basis, scope, missing, target, canApply, apply }) => <article key={issue.id} aria-label={issue.suggestion || issue.problem}
+      style={{ marginBlock: 12, overflowWrap: 'anywhere' }}>
+      <strong>{issue.problem}</strong>
+      {issue.suggestion && <p>{issue.suggestion}</p>}
+      <Space wrap>
+        {issue.excerpt ? <span>{uiText("原文依据")} · {issue.excerpt}</span> : uiText("暂无出处")}
+        {basis && <Button type="link" onClick={event => locate(event.currentTarget, basis)}>{uiText("定位原文")}</Button>}
+      </Space>
+      <p>{scope === undefined ? uiText("请选择适用范围") : scope === null ? uiText("全章")
+        : <>{uiText("适用场次")} · {draft.scenes.filter(item => intersects({ scope }, item) && !target?.excluded?.includes(item.id)).map(item => item.title).join('、')}</>}</p>
+      {missing && scope && <p>{sourceSlice(draft.raw_text, scope)}</p>}
+      {target && <p>{uiText("将更新解释")} · {target.text}</p>}
+      {issue.kind === 'conflict' && <strong>{uiText("需要核对")}</strong>}
+      {issue.proposed_change && <Space wrap>
+        {missing && <>
+          <Button onClick={event => read(event.currentTarget, 'select', issue.id)}>{uiText("补充范围")}</Button>
+          <Button onClick={() => setRanges(new Map(ranges).set(issue.id, null))}>{uiText("适用全章")}</Button>
+        </>}
+        <Button disabled={!canApply} onClick={() => apply('adopt')}>{uiText("采用解释")}</Button>
+        <Button disabled={!canApply} onClick={() => apply('delegate')}>{uiText("交由生成设计")}</Button>
+        <Button aria-label={uiText("忽略")} onClick={() => apply('skip')}>{uiText("忽略")}</Button>
+      </Space>}
+    </article>)}
     {analysis?.report && !analysis.report.issues?.length && <p>{uiText("暂无建议")}</p>}
     {reading && <div onKeyDown={event => {
       if (event.key !== 'Escape') return
@@ -113,11 +168,16 @@ export function StoryboardNotes({ projectId, chapterId, draft, scene, notes, onC
         <Button onClick={closeReader}>{uiText("收起原文")}</Button></Space>
     </div>}
     {notes.map(note => {
+      if (note.source === 'check' && note.choice === 'skip') return <p key={note.id}>
+        {uiText("已忽略")} · {note.text}
+        <Button type="link" onClick={() => onChange(notes.filter(item => item !== note))}>{uiText("撤销忽略")}</Button>
+      </p>
       const update = (change: Partial<DraftShootingNote>) => onChange(notes.map(item => item === note ? { ...item, ...change } : item))
       const excluded = note.excluded || []
       const omit = excluded.includes(scene.id)
       const applies = draft.scenes.filter(item => intersects(note, item) && !excluded.includes(item.id))
       return <div key={note.id} style={{ marginBlock: 12 }}>
+        {note.source === 'check' && note.excerpt && !note.scope && <p>{uiText("原文依据")} · {note.excerpt}</p>}
         <p>{uiText("适用场次")} · {applies.map(item => item.title).join('、') || uiText("无")}</p>
         <Space wrap>
           {note.scope ? Array.from(draft.raw_text).slice(note.scope.start, note.scope.end).join('') : uiText("全章")}

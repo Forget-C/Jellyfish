@@ -11,6 +11,13 @@ import { defaultObjectFilters, ObjectFilters, objectKinds, objectPage, pageSize,
 
 const icons = { character: UserOutlined, scene: EnvironmentOutlined, prop: InboxOutlined }
 
+export type ReferenceTarget = {
+  item: AdoptedObject
+  saved: boolean
+  review?: CrossSceneItem
+  trigger: HTMLElement
+}
+
 type Props = {
   projectId: string
   chapterId: string
@@ -18,7 +25,7 @@ type Props = {
   sceneId: string
   focusId?: string
   disabled: boolean
-  edit: (id: string, objectId: string) => void
+  edit: (target: ReferenceTarget) => void
 }
 
 /** 身份相同的对象可以有各自的描述和已确认参考图。 */
@@ -98,28 +105,21 @@ export function StoryboardReferences({ projectId, chapterId, draft, sceneId, foc
     <div className="storyboard-reference-grid">
       {visible.map(({ item, reason, image }) => {
         const status = saved ? uiText("已采用") : uiText("待采用")
-        const related = draft.scenes.filter(scene => scene.id !== sceneId).flatMap(scene =>
-          (draft.contexts?.[scene.id]?.objects ?? []).filter(other => (other.story_id || other.id) === (item.story_id || item.id))
-            .map(other => ({ scene, other })))
+        const open = (trigger: HTMLElement) => edit({ item, saved, trigger,
+          review: saved ? undefined : review?.find(row => row.candidate.id === item.id) })
         return <article key={item.id} aria-label={item.name + ' · ' + status} onFocusCapture={() => {
           try { localStorage.setItem(browseKey + ':card', item.id) } catch { /* 仍可继续浏览。 */ }
         }}>
           {preview(image === 'expired' ? { ...item, image_file_id: null } : item, saved)}
-          <details>
-            <summary>
-              <strong title={item.name}>{item.name}</strong>
-              <small>{uiText(objectKinds[item.kind])}</small>
-              {reason && <span>{uiText(reason)}</span>}
-              <p>{item.description}</p>
-            </summary>
-            <p>{uiText("原文依据")} · {item.excerpt}</p>
-            {!!related.length && <strong>{uiText("同一身份")}</strong>}
-            {related.map(({ scene, other }) => <div key={scene.id + other.id}>
-              {preview(other)} {scene.title} · {other.description}
-            </div>)}
-          </details>
+          <button type="button" className="storyboard-reference-main" disabled={disabled || (!saved && extracting)}
+            aria-label={uiText("查看{{name}}详情", { name: item.name })} onClick={event => open(event.currentTarget)}>
+            <strong title={item.name}>{item.name}</strong>
+            <small>{uiText(objectKinds[item.kind])}</small>
+            {reason && <span>{uiText(reason)}</span>}
+            <span className="storyboard-reference-description">{item.description}</span>
+          </button>
           <Button autoFocus={!saved && item.id === focusId} id={'object-' + item.id} type="link" disabled={disabled || (!saved && extracting)}
-            onClick={() => edit(sceneId, item.id)}>{uiText("编辑")}</Button>
+            onClick={event => open(event.currentTarget)}>{uiText("编辑")}</Button>
         </article>
       })}
     </div>

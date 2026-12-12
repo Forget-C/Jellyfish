@@ -1,6 +1,7 @@
 import { CanvasTextPreview } from '../../../../../components/workbench/CanvasTextPreview'
 import '../../../../../components/workbench/workbenchUi.css'
-import { StoryboardReferences } from './StoryboardReferences'
+import { StoryboardObjectDetail } from './StoryboardObjectDetail'
+import { StoryboardReferences, type ReferenceTarget } from './StoryboardReferences'
 import { StoryboardSecondary } from '../../../directing/StoryboardSecondary'
 import { CrossSceneObjects } from './CrossSceneObjects'
 import { useStoryboardImpact } from '../../../directing/useStoryboardImpact'
@@ -59,6 +60,16 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   }
   const ready = !draft.expired_reference_ids?.length
     && draft.runs?.every(run => run.review_status === 'passed')
+  const [objectChanged, setObjectChanged] = useState(false)
+  const [object, setObject] = useState<ReferenceTarget>()
+  const closeObject = () => {
+    setObject(undefined)
+    setObjectChanged(false)
+    requestAnimationFrame(() => {
+      if (object?.trigger.isConnected) object.trigger.focus({ preventScroll: true })
+      else document.getElementById('references-' + configured.id)?.focus()
+    })
+  }
   const manageTrigger = useRef<HTMLButtonElement>(null)
   const [sharedNotes, setSharedNotes] = useState<DraftShootingNote[]>()
   const noteTrigger = useRef<HTMLButtonElement>(null)
@@ -69,7 +80,8 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   const configured = draft.scenes.find(scene => scene.id === (sceneId ?? firstScene)) ?? draft.scenes[0]
   const noteChanged = sharedNotes ? JSON.stringify(sharedNotes) !== JSON.stringify(draft.shooting_notes ?? [])
     : supplement !== undefined && supplement.trim() !== (draft.contexts?.[configured.id]?.note ?? '')
-  const dirty = noteChanged || draft.scenes.some(scene => scene.selected !== false && scene.predecessor_id && !scene.continuity_text &&
+  const localChanged = objectChanged || noteChanged
+  const dirty = localChanged || draft.scenes.some(scene => scene.selected !== false && scene.predecessor_id && !scene.continuity_text &&
       notes[scene.id] && !draft.runs?.some(run => run.scene_id === scene.id))
   useLayoutEffect(() => { onDirty(dirty) }, [dirty, onDirty])
   const retrySave = !!draft.delivery_failed && ready
@@ -152,10 +164,11 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
   const leaveNote = (id?: string) => {
     if (submitting) return
     const leave = () => {
-      closeNote()
+      if (object) closeObject()
+      else closeNote()
       if (id) onScene(id)
     }
-    if (!noteChanged) { leave(); return }
+    if (!localChanged) { leave(); return }
     Modal.confirm({ zIndex: 2000, title: uiText("放弃未保存的修改？"), okText: uiText("放弃修改"),
       cancelText: uiText("继续编辑"), onOk: leave })
   }
@@ -240,7 +253,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
         ? <Button type="primary" onClick={() => onScene(nextTodo.scene.id)}>{uiText("处理待办（{{count}}）", { count: todoCount })}</Button>
         : !starting.length && blockedScenes.length
         ? group(uiText("处理受阻（{{count}} 场）", { count: blockedScenes.length }), blockedScenes, blockedReason, undefined, true)
-        : (!draft.canvas_id || starting.length > 0 || !selected.length) && <Button aria-label={generateLabel} disabled={busy || noteChanged || !!unknown || !starting.length} type="primary" loading={submitting} onClick={() => generate()}>
+        : (!draft.canvas_id || starting.length > 0 || !selected.length) && <Button aria-label={generateLabel} disabled={busy || localChanged || !!unknown || !starting.length} type="primary" loading={submitting} onClick={() => generate()}>
         {generateLabel}
       </Button>}
       {progress && !nextTodo && !starting.length && !blockedScenes.length && completed < selected.length &&
@@ -268,7 +281,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     <div className="storyboard-progress">
     <div className="storyboard-sidebar">
       {progress ? <><Space wrap>{summary}</Space>{navigation}</> :
-        <StoryboardRange changeModel={setModelTarget} draft={draft} extract={extract} current={configured} busy={busy || noteChanged} choose={chooseScene} select={select}
+        <StoryboardRange changeModel={setModelTarget} draft={draft} extract={extract} current={configured} busy={busy || localChanged} choose={chooseScene} select={select}
           summary={<div className="storyboard-range-summary">
             {group(uiText("已选") + ' ' + selected.length + '/' + draft.scenes.length, selected)}
             {group(uiText("立即") + ' ' + pending.length, pending, undefined, uiText("立即生成") + ' ' + pending.length)}
@@ -277,7 +290,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
                 + (authorized.includes(scene) ? ' · ' + uiText("已授权") : ''), uiText("等待承接") + ' ' + waiting.length)}
             {group(uiText("受阻") + ' ' + blockedScenes.length, blockedScenes, blockedReason)}
           </div>}>
-          <StoryboardBatchActions error={error} draft={draft} busy={busy || noteChanged} extract={extract}
+          <StoryboardBatchActions error={error} draft={draft} busy={busy || localChanged} extract={extract}
             changeModel={() => setModelTarget('batch')} />
         </StoryboardRange>}
     </div>
@@ -295,7 +308,12 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
         </fieldset>
       </section>
     </WorkspaceScrollPanel>}
-    <WorkspaceScrollPanel hidden={!!sharedNotes} key={progress ? current?.scene.id : configured.id}>
+    {object && <WorkspaceScrollPanel>
+      <StoryboardObjectDetail target={object} draft={draft} scene={configured} projectId={projectId} chapterId={chapterId}
+        busy={busy} setBusy={setBusy} onDirty={setObjectChanged} back={() => leaveNote()}
+        onSaved={data => { onUpdate(data); closeObject() }} />
+    </WorkspaceScrollPanel>}
+    <WorkspaceScrollPanel hidden={!!sharedNotes || !!object} key={progress ? current?.scene.id : configured.id}>
       {!selected.length && <Alert type="info" message={uiText("请选择至少一个场次")} />}
       {!progress && submission}
       {progress && !!draft.expired_reference_ids?.length && <Alert type="error"
@@ -317,7 +335,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
           <header>
             <h3>{scene.title}</h3>
             {draft.scenes.length > 1 && pending.includes(scene) &&
-              <Button disabled={!!unknown || busy || noteChanged} onClick={() => generate(scene.id)}>{uiText("生成本场分镜")}</Button>}
+              <Button disabled={!!unknown || busy || localChanged} onClick={() => generate(scene.id)}>{uiText("生成本场分镜")}</Button>}
           </header>
           {draft.video_model_issues?.[scene.id] === 'missing' && <Alert type="error"
             message={uiText("视频模型「{{model}}」已删除或类别已变更，请重新选择或仅生成分镜设计", { model: context?.model_name })} />}
@@ -352,7 +370,7 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
                   onChange={value => saveScenes(draft.scenes.map(item => item.id === scene.id
                     ? { ...item, predecessor_id: value ?? null, continuity_text: null } : item))} />}
                 {previous && scene.selected !== false && !draft.runs?.some(item => item.scene_id === scene.id) &&
-                  <ContinuityEditor scene={scene} previous={previous} prior={prior} busy={busy || noteChanged || !!unknown || blockedScenes.includes(scene) && previous.selected !== false}
+                  <ContinuityEditor scene={scene} previous={previous} prior={prior} busy={busy || localChanged || !!unknown || blockedScenes.includes(scene) && previous.selected !== false}
                     note={notes[scene.id] ?? ''} onChange={text => setNotes({ ...notes, [scene.id]: text })}
                     onInclude={() => select(true, previous.id)} onConfirm={text => {
                       if (previous.selected === false) {
@@ -398,12 +416,14 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
               </>}
             </section>
             <section>
-              <h4>{uiText("对象参考")}</h4>
+              <h4 tabIndex={-1} id={'references-' + scene.id}>{uiText("对象参考")}</h4>
               {draft.object_review_states?.[scene.id] === 'empty' && !context?.objects?.length &&
                 draft.object_task_statuses?.[scene.id] === 'succeeded' ? <Space wrap>
                 <span>{uiText("未识别到对象，可直接生成分镜")}</span>
                 <Button disabled={busy || scene.selected === false} onClick={() => void extract([scene.id])}>{uiText("重新提取")}</Button>
-              </Space> : <StoryboardReferences projectId={projectId} chapterId={chapterId} focusId={focusId} draft={draft} sceneId={scene.id} disabled={busy} edit={onContext} />}
+              </Space> : <StoryboardReferences projectId={projectId} chapterId={chapterId} focusId={focusId} draft={draft} sceneId={scene.id}
+                disabled={busy || supplement !== undefined}
+                edit={target => progress ? onContext(scene.id, target.item.id) : setObject(target)} />}
             </section>
             {contextButton(scene)}
           </>}

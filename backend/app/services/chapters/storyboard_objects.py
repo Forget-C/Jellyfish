@@ -251,7 +251,9 @@ async def adopt_objects(db, project_id, draft, edit, context):
             raise HTTPException(422, '该对象不属于本场候选')
         item = AdoptedObject(**candidates[identity].model_dump(exclude={'asset_id', 'image_file_id', 'story_id'}))
         story_id = edit.story_ids.get(identity)
-        if story_id and story_id != identity:
+        if edit.scope == 'object' and edit.object_action == 'refresh':
+            item.story_id = objects[identity].story_id
+        elif story_id and story_id != identity:
             if (story_id, item.kind) not in available or story_id in used:
                 raise HTTPException(422, '请重新核对本场对象的故事身份')
             used.add(story_id)
