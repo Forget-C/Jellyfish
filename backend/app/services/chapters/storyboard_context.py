@@ -32,10 +32,11 @@ class DraftAnalysis(Contract):
 
 
 class SceneContextEdit(Contract):
-    """只接受人工选定的模型身份和拍摄要求。"""
+    """scope 为 note 时只保存本场补充，保留模型、对象及共享解释。"""
 
     revision: int
     scene_id: Identity
+    scope: Literal['context', 'note'] = 'context'
     shooting_notes: list[DraftShootingNote] | None = Field(default=None, max_length=100)
     note: str = Field(default='', max_length=10000)
     model_id: Identity | None = None
@@ -85,14 +86,17 @@ async def prepare_context(db, project_id, row, draft, edit: SceneContextEdit):
     scene = next((item for item in draft.scenes if item.id == edit.scene_id), None)
     if not scene or row.stage != 'configure' or row.revision != edit.revision:
         raise HTTPException(409, '请刷新后核对当前场次')
-    option = await video_option(db, edit.model_id) if edit.model_id else None
-    context = SceneContext(note=edit.note.strip(), model_id=edit.model_id, model_name=option.name if option else None)
-    await adopt_objects(db, project_id, draft, edit, context)
     previous = draft.contexts.get(scene.id, SceneContext())
-    context.individual_model = previous.individual_model or edit.model_changed or previous.model_id != context.model_id
-    context.batch_model = previous.batch_model and not context.individual_model
-    if edit.shooting_notes is not None:
-        update_notes(row, draft, edit.shooting_notes)
+    if edit.scope == 'note':
+        context = previous.model_copy(update={'note': edit.note.strip()})
+    else:
+        option = await video_option(db, edit.model_id) if edit.model_id else None
+        context = SceneContext(note=edit.note.strip(), model_id=edit.model_id, model_name=option.name if option else None)
+        await adopt_objects(db, project_id, draft, edit, context)
+        context.individual_model = previous.individual_model or edit.model_changed or previous.model_id != context.model_id
+        context.batch_model = previous.batch_model and not context.individual_model
+        if edit.shooting_notes is not None:
+            update_notes(row, draft, edit.shooting_notes)
     if (previous.note, previous.model_id, previous.objects) != (context.note, context.model_id, context.objects):
         invalidate_runs(row, draft.scenes, {scene.id})
     row.contexts = {**(row.contexts or {}), scene.id: context.model_dump(mode='json')}
