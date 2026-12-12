@@ -35,6 +35,8 @@ def assistant_card_configuration(operation, card_id):
     if isinstance(operation, AddCatalogCard):
         card_model = canvas_card_models().get(operation.card_type)
         if card_model:
+            if operation.card_type == 'direction.criterion':
+                return card_model(id=card_id, criterion_id=card_id), ''
             return card_model(id=card_id, type=operation.card_type), ''
         raise ValueError('Unknown canvas card type')
     if isinstance(operation, AddTextCard):
@@ -64,6 +66,7 @@ def assistant_card_copy(source, card_id):
     if bound(data):
         raise ToolException('请先解除原卡已采用的输入，再复制卡片。')
     basis = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+    data.pop('productions', None)
     data['id'] = card_id
     for field in ('object_id', 'beat_id', 'event_id', 'shot_id', 'anchor_id', 'blocking_id',
                   'dialogue_id', 'criterion_id'):

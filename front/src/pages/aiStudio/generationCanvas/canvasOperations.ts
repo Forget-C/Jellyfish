@@ -127,7 +127,7 @@ export function createCanvasOperations({ connectionReason, sourceOptions, connec
       }
       let changed: CanvasDocument = { ...document, cards: document.cards?.map(card => card.id === next.id ? next : card) }
       if ('input_bindings' in next) {
-        for (const edge of document.edges || []) if (edge.target_card === next.id && connectionPolicy(document, edge)?.cancel === 'remove_connection' && !next.input_bindings?.some(binding => binding.source.card_id === edge.source_card && binding.source.port_id === edge.source_port && binding.input_port === edge.target_port)) changed = disconnect(changed, edge.id)
+        for (const edge of document.edges || []) if (edge.target_card === next.id && !(edge.target_port === 'acceptance_basis' && next.type?.startsWith('model.')) && connectionPolicy(document, edge)?.cancel === 'remove_connection' && !next.input_bindings?.some(binding => binding.source.card_id === edge.source_card && binding.source.port_id === edge.source_port && binding.input_port === edge.target_port)) changed = disconnect(changed, edge.id)
       }
       // 已明确选择内容与用途时，一次更新同时补足直接来源边。
       if ('input_bindings' in next) for (const binding of next.input_bindings || []) {
@@ -190,7 +190,10 @@ export function createCanvasOperations({ connectionReason, sourceOptions, connec
       let next = document
       for (const edge of next.edges || []) if (ids.includes(edge.source_card) || ids.includes(edge.target_card)) next = disconnect(next, edge.id)
       const order = { ...next.input_order }; ids.forEach(id => delete order[id])
-      return { document: { ...next, cards: next.cards?.filter(card => !ids.includes(card.id)), input_order: order,
+      const cards = next.cards?.filter(card => !ids.includes(card.id)).map(card =>
+        'productions' in card && card.productions?.some(item => ids.includes(item.model_card_id))
+          ? { ...card, productions: card.productions.filter(item => !ids.includes(item.model_card_id)) } : card)
+      return { document: { ...next, cards, input_order: order,
         groups: next.groups?.map(group => ({ ...group, card_ids: group.card_ids?.filter(card => !ids.includes(card)) })) } }
     },
     disconnect(document: CanvasDocument, edge: GenerationEdge, confirmed = false): CanvasOperationResult {

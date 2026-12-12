@@ -2,7 +2,7 @@
 from app.core.contracts.generation_canvas import CanvasStoryboardMode, StoryboardBoundaryState, ReferenceDesignField, StyleDesignFields, CameraDesignFields, LightingDesignFields, FocusDesignFields, MovementDesignFields, MovementPhase
 from datetime import datetime
 from typing import Annotated, Any, ClassVar, Literal
-from pydantic import PrivateAttr, BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AfterValidator, PrivateAttr, BaseModel, ConfigDict, Field, field_validator, model_validator
 from app.core.contracts.directing.storyboard_prompt import GeneratedVideoPrompt
 from app.core.contracts.directing.storyboard_interaction import SceneContinuity
 from app.schemas.common import ApiResponse
@@ -144,8 +144,30 @@ class CanvasDetachedResult(BaseModel):
     content_card_id: str = Field(min_length=1, max_length=64)
 
 
+class AcceptanceRequirement(BaseModel):
+    """条目身份由所属卡和 id 共同确定，独立于排列和内容。"""
+    model_config = ConfigDict(extra='forbid')
+    id: str = Field(min_length=1, max_length=64, pattern=r'^[A-Za-z0-9_-]+$')
+    content: str = Field(max_length=16000)
+    importance: Literal['required', 'advisory'] = 'required'
+    scope: str = Field(default='', max_length=1000)
+    stage: Literal['pre', 'post', 'both'] = 'both'
+    source: str = Field(default='', max_length=1000)
+    enabled: bool = True
+
+
+def _unique_requirements(items: list[AcceptanceRequirement]):
+    if len({item.id for item in items}) != len(items):
+        raise ValueError('同卡验收要求身份必须唯一')
+    return items
+
+
+AcceptanceRequirements = Annotated[list[AcceptanceRequirement], AfterValidator(_unique_requirements)]
+
+
 class ModelCard(CardDefinition):
     """模型切换只替换模型身份；未完成配置也可持久保存。"""
+    acceptance_requirements: AcceptanceRequirements = Field(default_factory=list, exclude_if=lambda value: not value)
     model_id: str | None = None
     show_result_cards: bool = Field(default=False, exclude_if=lambda value: not value, description='在画布展开正式结果，仅控制显示')
     detached_results: list[CanvasDetachedResult] = Field(default_factory=list, exclude_if=lambda value: not value)
@@ -158,6 +180,8 @@ class ModelCard(CardDefinition):
         positions = [result.position for result in self.detached_results]
         if len(positions) != len(set(positions)):
             raise ValueError('同一输出位置只能保留最后一次固定记录')
+        if any(binding.input_port == 'acceptance_basis' for binding in self.input_bindings):
+            raise ValueError('生成卡验收关联只使用验收连线，不能作为模型输入绑定')
         bindings = {binding.id: binding for binding in self.input_bindings}
         if len(bindings) != len(self.input_bindings):
             raise ValueError('输入绑定身份必须唯一')
@@ -207,7 +231,7 @@ class TextModelCard(ModelCard):
     """纯文本模型，不虚报多模态理解能力。"""
     type: Literal['model.text'] = 'model.text'
     config: TextModelConfig = Field(default_factory=TextModelConfig)
-    input_ports: ClassVar[tuple[str, ...]] = ('text', 'reference_video')
+    input_ports: ClassVar[tuple[str, ...]] = ('acceptance_basis', 'text', 'reference_video')
     output_ports: ClassVar[tuple[str, ...]] = ('text', 'check_basis')
 
 
@@ -216,7 +240,7 @@ class ImageModelCard(ModelCard):
     type: Literal['model.image'] = 'model.image'
     config: ImageModelConfig = Field(default_factory=ImageModelConfig)
     frame_targets: list[ImageFrameTarget] = Field(default_factory=list)
-    input_ports: ClassVar[tuple[str, ...]] = ('text', 'image', 'reference_video')
+    input_ports: ClassVar[tuple[str, ...]] = ('acceptance_basis', 'text', 'image', 'reference_video')
     output_ports: ClassVar[tuple[str, ...]] = ('image', 'check_basis')
 
 
@@ -228,7 +252,7 @@ class VideoModelCard(ModelCard):
     generated_prompt: GeneratedVideoPrompt | None = Field(default=None, exclude_if=lambda value: value is None)
     config: VideoModelConfig = Field(default_factory=VideoModelConfig)
     design_media_uses: list[DesignMediaUse] = Field(default_factory=list)
-    input_ports: ClassVar[tuple[str, ...]] = ('text', 'first_frame', 'last_frame', 'key_frame', 'reference_image', 'reference_video', 'base_video', 'subject_image', 'subject_video')
+    input_ports: ClassVar[tuple[str, ...]] = ('acceptance_basis', 'text', 'first_frame', 'last_frame', 'key_frame', 'reference_image', 'reference_video', 'base_video', 'subject_image', 'subject_video')
     output_ports: ClassVar[tuple[str, ...]] = ('video', 'check_basis')
 
     @model_validator(mode='after')
@@ -581,6 +605,7 @@ class AcceptanceCriterionCard(GuidanceDirectionCard):
     """稳定要求身份独立于标准正文，使用方明确选择引用。"""
     examples: list[DesignMediaExample] = Field(default_factory=list, max_length=0)
     type: Literal['direction.criterion'] = Field(default='direction.criterion', json_schema_extra={'enum': ['direction.criterion']})
+    acceptance_requirements: AcceptanceRequirements = Field(default_factory=list, exclude_if=lambda value: not value)
     criterion_id: str | None = Field(default=None, min_length=1, max_length=64)
     standard: ReferenceDesignField = Field(default_factory=lambda: ReferenceDesignField(purpose='constraint'))
     output_ports: ClassVar[tuple[str, ...]] = ('text', 'criterion')
@@ -793,11 +818,19 @@ class NarrativeEventCard(NarrativeDirectionCard):
     output_ports: ClassVar[tuple[str, ...]] = ('text', 'event')
 
 
+class ShotProduction(BaseModel):
+    """制作归属不构成素材输入，只有 segment 的相对顺序表示连续制作。"""
+    model_config = ConfigDict(extra='forbid')
+    model_card_id: str = Field(min_length=1, max_length=64)
+    role: Literal['image', 'start_frame', 'end_frame', 'segment', 'alternative', 'text']
+
+
 class ShotDesignCard(NarrativeDirectionCard):
     """shot 的专用字段及可选直接关系。"""
     examples: list[DesignMediaExample] = Field(default_factory=list, max_length=0)
     type: Literal['direction.shot'] = Field(default='direction.shot', json_schema_extra={'enum': ['direction.shot']})
     shot_id: str | None = Field(default=None, min_length=1, max_length=64)
+    productions: list[ShotProduction] = Field(default_factory=list, exclude_if=lambda value: not value)
     narrative_role: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
     visible_result: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
     estimated_duration: ReferenceDesignField = Field(default_factory=ReferenceDesignField)

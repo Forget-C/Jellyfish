@@ -47,14 +47,14 @@ def connection_policies(cards):
                        and not (target.type.startswith('processor.') and source.type not in ('content.video', 'model.video'))
                        and not (target.type.startswith('reference.') and port.id == 'image_source' and source.type != 'content.image')
                        and not (target.type.startswith('reference.') and port.id == 'name' and source.type != target.type.replace('reference.', 'content.'))
-                       and not (source.type == 'direction.criterion' and target.type.startswith('direction.') and output.id == 'text')]
+                       and not (source.type == 'direction.criterion' and target.type.startswith(('direction.', 'model.')) and output.id == 'text')]
             for output, port in options:
                 mode = 'candidate'
                 if len(options) == 1:
                     if (source.type.startswith('direction.') and source.type != 'direction.shot'
                             and target.type.startswith('model.') and output == port == 'text'):
                         mode = 'adopt_design'
-                    elif source.type == 'direction.criterion' and target.type.startswith('direction.') and output == 'criterion' and port == 'acceptance_basis':
+                    elif source.type == 'direction.criterion' and target.type.startswith(('direction.', 'model.')) and output == 'criterion' and port == 'acceptance_basis':
                         mode = 'associate_acceptance'
                 frame = source.type == 'direction.movement' and target.type == 'direction.composition'
                 policies.append(CanvasConnectionPolicy(source_type=source.type, source_port=output, target_type=target.type, target_port=port,

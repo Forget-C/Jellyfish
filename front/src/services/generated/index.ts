@@ -9,6 +9,8 @@ export type { OpenAPIConfig } from './core/OpenAPI';
 
 export type { AcceptanceCriterionCard } from './models/AcceptanceCriterionCard';
 export type { AcceptanceCriterionFields } from './models/AcceptanceCriterionFields';
+export type { AcceptanceRequirement } from './models/AcceptanceRequirement';
+export type { AcceptanceRequirementEdit } from './models/AcceptanceRequirementEdit';
 export type { ActivityDesignFields } from './models/ActivityDesignFields';
 export type { ActorCreate } from './models/ActorCreate';
 export type { ActorImageParametersRead } from './models/ActorImageParametersRead';
@@ -593,6 +595,7 @@ export type { ShootingPreparation_Output } from './models/ShootingPreparation_Ou
 export type { ShootingScope } from './models/ShootingScope';
 export type { ShotDesignCard } from './models/ShotDesignCard';
 export type { ShotDesignFields } from './models/ShotDesignFields';
+export type { ShotProduction } from './models/ShotProduction';
 export type { SoundArrangementCard } from './models/SoundArrangementCard';
 export type { SoundDesignFields } from './models/SoundDesignFields';
 export type { Source } from './models/Source';

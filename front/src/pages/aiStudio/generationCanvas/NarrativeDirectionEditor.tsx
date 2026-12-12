@@ -1,3 +1,4 @@
+import { ShotProductions } from './ShotProductions'
 import { useUiText } from '../../../uiText'
 import { DesignPresetEditor } from './DesignPresetEditor'
 import { DesignScopePopover } from './DesignScopePopover'
@@ -36,6 +37,7 @@ export function NarrativeDirectionEditor({ card: raw, document, savedRevision, m
   const fields = Object.fromEntries(designFieldEntries(card))
   const relations = <>
     <DesignNameField label={{ 'direction.narrative': '叙事名称', 'direction.beat': '节拍名称', 'direction.event': '事件名称', 'direction.shot': '镜头名称' }[card.type!]} placeholder={{ 'direction.narrative': '例如：车站告别', 'direction.beat': '例如：发现钥匙', 'direction.event': '例如：门外响起脚步声', 'direction.shot': '例如：手部取钥匙特写' }[card.type!]} value={card.name} disabled={disabled} onChange={name => onChange({ ...card, name })} />
+    {card.type === 'direction.shot' && <ShotProductions shot={card} document={document} disabled={disabled} onChange={productions => onChange({ ...card, productions })} />}
     {!['direction.narrative', 'direction.event'].includes(card.type!) && beats.length > 0 && <details><summary>{uiText("叙事关系 · 已选")} {bindings.length} {uiText("项")}</summary>
     {card.type === 'direction.shot' && beats.length > 0 && <section aria-label={uiText("已选覆盖节拍顺序")} onPointerDown={beatSort.onPointerDown} onClickCapture={beatSort.onClickCapture} onKeyDown={beatSort.onKeyDown}><h3>{uiText("已选覆盖节拍顺序")}</h3>{beats.map((binding, index) => {
       const item = resolved.candidates.find(candidate => sourceKey(candidate.source) === sourceKey(binding.source))

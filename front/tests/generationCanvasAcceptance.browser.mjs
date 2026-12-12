@@ -34,12 +34,40 @@ try {
   await page.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
   const canvas = (await (await fetch(base, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: '多图与未完成成果' }) })).json()).data
   const document = { ...canvas.document, cards: [
+    { id: 'shared', type: 'direction.criterion', criterion_id: 'criteria', name: '标准', acceptance_requirements: [{ id: 'a', content: '构图稳定' }, { id: 'b', content: '光线充足' }] },
     { id: 'm', type: 'model.image', model_id: 'canvas-image-model', prompt: { segments: [{ id: 'p', kind: 'text', text: '三张完整图片' }] }, config: { count: 3, target_ratio: '1:1', resolution_profile: 'standard' } },
     { id: 'consumer', type: 'model.image', model_id: 'canvas-image-model', prompt: { segments: [] }, config: { count: 3 } }],
     edges: [{ id: 'downstream', source_card: 'm', source_port: 'image', target_card: 'consumer', target_port: 'image' }], input_order: { consumer: { image: ['downstream'] } } }
   const seeded = await fetch(`${base}/${canvas.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ request_id: 'seed', expected_revision: 0, document }) })
   assert.ok(seeded.ok, await seeded.text())
   await page.goto(`http://127.0.0.1:4283/canvases/${canvas.id}`)
+  await openCanvasCard(page, 'shared')
+  await page.locator('.wb-details:visible').getByRole('button', { name: '验收要求', exact: true }).click()
+  const group = page.getByRole('dialog', { name: '验收要求', exact: true })
+  await group.getByRole('button', { name: '上移' }).last().click()
+  await group.getByLabel('要求内容 1').fill('光线柔和')
+  await group.getByRole('button', { name: '完成' }).click()
+  await closeCanvasDetails(page)
+  for (const id of ['m', 'consumer']) {
+    await openCanvasCard(page, id)
+    await page.locator('.wb-details:visible').getByRole('button', { name: '验收要求', exact: true }).click()
+    const editor = page.getByRole('dialog', { name: '验收要求', exact: true })
+    await editor.getByRole('checkbox', { name: '关联验收要求：标准' }).check()
+    if (id === 'm') {
+      await editor.getByRole('button', { name: '添加要求' }).click()
+      await editor.getByLabel('要求内容 1').fill('仅本卡')
+    }
+    await editor.getByRole('button', { name: '完成' }).click()
+    await closeCanvasDetails(page)
+  }
+  await page.getByRole('button', { name: '保存画布', exact: true }).click()
+  await page.getByRole('status').filter({ hasText: '已保存' }).waitFor()
+  const reopened = (await (await fetch(`${base}/${canvas.id}`)).json()).data.document
+  assert.deepEqual(reopened.edges.filter(edge => edge.target_port === 'acceptance_basis').map(edge => edge.target_card).sort(), ['consumer', 'm'])
+  assert.equal(reopened.cards.find(item => item.id === 'm').acceptance_requirements[0].content, '仅本卡')
+  assert.equal(reopened.cards.find(item => item.id === 'consumer').acceptance_requirements?.length || 0, 0)
+  assert.deepEqual(reopened.cards.find(item => item.id === 'shared').acceptance_requirements.map(item => [item.id, item.content]), [['b', '光线柔和'], ['a', '构图稳定']])
+  await page.reload()
   await openCanvasCard(page, 'm')
   const card = page.locator('.wb-details:visible')
   const preview = page.getByRole('dialog', { name: '运行预检', exact: true })

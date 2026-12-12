@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createServer } from 'vite'
 import { browserOutput, browserCleanup, captureBackend } from './browser-runtime.mjs'
-import { renameFreeCanvas, openCardList } from './generationCanvasWorkbench.browser-helpers.mjs'
+import { renameFreeCanvas, openCardList, openCanvasCard, closeCanvasDetails } from './generationCanvasWorkbench.browser-helpers.mjs'
 const { chromium } = createRequire(import.meta.url)('playwright')
 const root = fileURLToPath(new URL('..', import.meta.url))
 const output = await browserOutput('jellyfish-independent-canvas-')
@@ -97,6 +97,44 @@ try {
   await page.getByRole('menuitem', { name: '复制副本', exact: true }).click()
   await page.locator('[data-card-type="direction.shot"]').nth(1).waitFor()
   await page.getByLabel('画布保存状态').filter({ hasText: '已保存' }).waitFor()
+  const shotUrl = api + '/api/v1/studio/generation-canvases/' + canvasId
+  const state = (await (await fetch(shotUrl)).json()).data
+  const [shot, other] = state.document.cards
+  const names = ['开场', '收尾', '停步', '回头', '另一种拍法']
+  const models = names.map((_, index) => ({ id: 'model-' + index, type: index < 2 ? 'model.image' : 'model.video' }))
+  const seed = await fetch(shotUrl, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+    expected_revision: state.revision, request_id: 'production-options', document: { ...state.document, cards: [...state.document.cards, ...models],
+      display_titles: Object.fromEntries(models.map((card, index) => ['card:' + card.id, names[index]])) },
+  }) })
+  assert.ok(seed.ok, await seed.text())
+  await page.reload()
+  const detail = await openCanvasCard(page, shot.id)
+  const add = detail.getByRole('combobox', { name: '关联制作' })
+  for (const title of ['开场 · 起始图', '收尾 · 结束图', '停步 · 制作片段', '回头 · 制作片段', '另一种拍法 · 备选拍法']) {
+    await add.click()
+    await page.getByText(title, { exact: true }).click()
+  }
+  await detail.getByRole('button', { name: '上移回头', exact: true }).click()
+  await closeCanvasDetails(page)
+  await page.getByLabel('画布保存状态').filter({ hasText: '已保存' }).waitFor()
+  await page.reload()
+  await openCanvasCard(page, shot.id)
+  await detail.getByText('1. 回头', { exact: true }).waitFor()
+  await detail.getByText('2. 停步', { exact: true }).waitFor()
+  const reloaded = (await (await fetch(shotUrl)).json()).data.document
+  const roles = reloaded.cards.find(card => card.id === shot.id).productions
+  assert.deepEqual(roles.map(item => item.role), ['start_frame', 'end_frame', 'segment', 'segment', 'alternative'])
+  assert.deepEqual(roles.map(item => item.model_card_id), ['model-0', 'model-1', 'model-3', 'model-2', 'model-4'])
+  await openCanvasCard(page, other.id)
+  assert.ok(await add.isDisabled())
+  await closeCanvasDetails(page)
+  const alternative = page.locator('[data-card-id="model-4"]')
+  await alternative.press('Shift+F10')
+  await page.getByRole('menuitem', { name: '删除', exact: true }).click()
+  await page.getByRole('button', { name: '确认删除', exact: true }).click()
+  await page.getByLabel('画布保存状态').filter({ hasText: '已保存' }).waitFor()
+  const afterDelete = (await (await fetch(shotUrl)).json()).data.document
+  assert.deepEqual(afterDelete.cards.find(card => card.id === shot.id).productions, roles.slice(0, -1))
   const createFrameFromMenu = async (name, type) => {
     await page.getByLabel('生成画布视口', { exact: true }).press('Shift+F10')
     await page.getByRole('menuitem', { name: '新建节点', exact: true }).hover()
